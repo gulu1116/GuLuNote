@@ -1,0 +1,178 @@
+from app.worker.main import handlers
+import re
+import os
+from pathlib import PurePosixPath
+from sqlalchemy import select, update
+from app.core.types import uid, now
+from app.core.errors import require
+from app.modules.notes import service as notes
+from app.modules.notes.schema import notes as nt
+from app.modules.catalog.schema import closure
+from app.modules.catalog.service import path
+from app.modules.assets.schema import assets
+from app.worker.queue import enqueue, publish
+from .schema import transfers
+from .archive import pack
+
+
+def create_export(tx, cmd):
+    ids = set(cmd.target_ids)
+    if cmd.kind == "folder_zip":
+        fids = select(closure.c.descendant_id).where(
+            closure.c.library_id == tx.lid, closure.c.ancestor_id.in_(ids)
+        )
+        ids = set(
+            tx.conn.execute(
+                select(nt.c.id).where(nt.c.folder_id.in_(fids), nt.c.library_id == tx.lid)
+            ).scalars()
+        )
+    require(ids, "INVALID_INPUT", "没有可导出的笔记", 422)
+    snapshots = []
+    for id in sorted(ids):
+        n = notes.get(tx.conn, tx.lid, id)
+        snapshots.append(
+            {**notes.public(n), "path": [f["name"] for f in path(tx.conn, tx.lid, n["folder_id"])]}
+        )
+    tid = uid()
+    jid = enqueue(tx, "export", {"transfer_id": tid}, "export:" + cmd.operation_id)
+    tx.conn.execute(
+        transfers.insert().values(
+            id=tid,
+            library_id=tx.lid,
+            epoch=tx.epoch,
+            kind=cmd.kind,
+            state="pending",
+            payload_json={"notes": snapshots, "include_assets": cmd.include_assets},
+            job_id=jid,
+            created_at=now(),
+        )
+    )
+    return {"transfer_id": tid, "job_id": jid}
+
+
+def export(db, job):
+    tid = job["payload_json"]["transfer_id"]
+    with db.engine.connect() as c:
+        t = dict(c.execute(select(transfers).where(transfers.c.id == tid)).mappings().one())
+        schema = c.exec_driver_sql("SELECT version_num FROM alembic_version").scalar()
+        aa = [
+            dict(a)
+            for a in c.execute(
+                select(assets).where(
+                    assets.c.owner_note_id.in_([n["id"] for n in t["payload_json"]["notes"]]),
+                    assets.c.state == "ready",
+                )
+            ).mappings()
+        ]
+
+    def safe(s):
+        return re.sub(r'[\x00-\x1f/\\:*?"<>|]', "_", s)[:100] or "未命名"
+
+    mapping = {
+        n["id"]: "notes/"
+        + "/".join(safe(p) for p in n["path"])
+        + "/"
+        + safe(n["title"])
+        + "__"
+        + n["id"][:8]
+        + ".md"
+        for n in t["payload_json"]["notes"]
+    }
+    files = {}
+    objects = []
+    assetmap = {a["id"]: "assets/" + a["id"] + "/" + safe(a["original_name"]) for a in aa}
+    if t["payload_json"]["include_assets"]:
+        for a in aa:
+            files[assetmap[a["id"]]] = (db.asset_root / a["storage_key"]).read_bytes()
+    for n in t["payload_json"]["notes"]:
+        output = mapping[n["id"]]
+        body = n["markdown"]
+        for aid, target in assetmap.items():
+            replacement = (
+                os.path.relpath(target, str(PurePosixPath(output).parent))
+                if target in files
+                else "#asset-not-included"
+            )
+            body = body.replace("asset:" + aid, replacement)
+        for nid, target in mapping.items():
+            body = body.replace(
+                "note:" + nid, os.path.relpath(target, str(PurePosixPath(output).parent))
+            )
+        files[output] = body.encode()
+        objects.append(
+            {"source_id": n["id"], "path": output, "title": n["title"], "folder": n["path"]}
+        )
+    key = tid + (".pdf" if t["kind"] == "note_pdf" else ".zip")
+    out = db.config.root / "exports" / key
+    if t["kind"] == "note_pdf":
+        render_pdf(tid, out)
+    else:
+        pack(
+            out,
+            files,
+            {
+                "format": "gulunote-export",
+                "app_version": "0.1.0",
+                "schema_revision": schema,
+                "notes": objects,
+            },
+        )
+
+    def finish(tx):
+        for n in t["payload_json"]["notes"]:
+            notes.get(tx.conn, tx.lid, n["id"])
+        tx.conn.execute(
+            update(transfers).where(transfers.c.id == tid).values(state="succeeded", result_key=key)
+        )
+        return {"transfer_id": tid}
+
+    try:
+        publish(db, job, finish)
+    except Exception:
+        out.unlink(missing_ok=True)
+        raise
+
+
+handlers["export"] = export
+
+
+def render_pdf(tid, out):
+    from playwright.sync_api import sync_playwright
+    from urllib.parse import urlparse
+
+    origin = os.environ.get("GULUNOTE_RENDER_ORIGIN", "http://127.0.0.1:8000")
+    require(
+        urlparse(origin).hostname in {"127.0.0.1", "localhost"},
+        "INVALID_INPUT",
+        "PDF渲染只允许本机服务",
+        422,
+    )
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True, args=["--no-sandbox"])
+        page = browser.new_page()
+        page.route(
+            "**/*",
+            lambda route: route.continue_()
+            if route.request.url.startswith(origin + "/") or route.request.url.startswith("data:")
+            else route.abort(),
+        )
+        try:
+            page.goto(origin + "/print/transfer/" + tid)
+            page.locator("[data-print-ready]").first.wait_for(timeout=60000)
+            page.evaluate("document.fonts.ready")
+            page.wait_for_function(
+                "Array.from(document.querySelectorAll('.diagram')).every(e=>e.querySelector('svg'))",
+                timeout=30000,
+            )
+            page.evaluate(
+                "Promise.all(Array.from(document.images).map(i=>i.decode().catch(()=>null)))"
+            )
+            page.pdf(
+                path=str(out.with_suffix(".tmp")),
+                format="A4",
+                print_background=True,
+                margin={"top": "15mm", "bottom": "15mm", "left": "12mm", "right": "12mm"},
+            )
+            out.with_suffix(".tmp").replace(out)
+        finally:
+            browser.close()

@@ -2,62 +2,218 @@ from sqlalchemy import select, delete, update
 from app.core.types import uid, name_parts
 from app.core.errors import require
 from app.infrastructure.uow import internal
-from .schema import sections, folders, closure, tags
+from .schema import sections, folders, closure
+
 
 def initialize(db):
-    with db.engine.connect() as c: epoch=db.identity(c)['epoch']
-    def action(tx):
-        for code,name in [('work','工作'),('study','学习'),('life','生活'),('inbox','待整理')]:
-            if tx.conn.scalar(select(sections.c.id).where(sections.c.library_id==tx.lid,sections.c.code==code)): continue
-            sid,fid=uid(),uid(); n,k,h=name_parts(name)
-            tx.conn.execute(sections.insert().values(id=sid,library_id=tx.lid,code=code,root_folder_id=fid))
-            tx.conn.execute(folders.insert().values(id=fid,library_id=tx.lid,parent_id=None,section_id=sid,name=n,name_key=k,name_key_hash=h,is_root=True,state='active',revision=1))
-            tx.conn.execute(closure.insert().values(library_id=tx.lid,ancestor_id=fid,descendant_id=fid,depth=0))
-    internal(db,epoch,action)
+    with db.engine.connect() as c:
+        epoch = db.identity(c)["epoch"]
 
-def folder(c,lid,id):
-    f=c.execute(select(folders).where(folders.c.id==id,folders.c.library_id==lid)).mappings().first()
-    require(f,'NOT_FOUND','目录不存在',404)
-    blocked=c.scalar(select(folders.c.id).join(closure,closure.c.ancestor_id==folders.c.id).where(closure.c.descendant_id==id,folders.c.state!='active'))
-    require(not blocked,'NOTE_DELETED','目录正在删除，内容不可读写',410)
+    def action(tx):
+        for code, name in [
+            ("work", "工作"),
+            ("study", "学习"),
+            ("life", "生活"),
+            ("inbox", "待整理"),
+        ]:
+            if tx.conn.scalar(
+                select(sections.c.id).where(
+                    sections.c.library_id == tx.lid, sections.c.code == code
+                )
+            ):
+                continue
+            sid, fid = uid(), uid()
+            n, k, h = name_parts(name)
+            tx.conn.execute(
+                sections.insert().values(id=sid, library_id=tx.lid, code=code, root_folder_id=fid)
+            )
+            tx.conn.execute(
+                folders.insert().values(
+                    id=fid,
+                    library_id=tx.lid,
+                    parent_id=None,
+                    section_id=sid,
+                    name=n,
+                    name_key=k,
+                    name_key_hash=h,
+                    is_root=True,
+                    state="active",
+                    revision=1,
+                )
+            )
+            tx.conn.execute(
+                closure.insert().values(
+                    library_id=tx.lid, ancestor_id=fid, descendant_id=fid, depth=0
+                )
+            )
+
+    internal(db, epoch, action)
+
+
+def folder(c, lid, id):
+    f = (
+        c.execute(select(folders).where(folders.c.id == id, folders.c.library_id == lid))
+        .mappings()
+        .first()
+    )
+    require(f, "NOT_FOUND", "目录不存在", 404)
+    blocked = c.scalar(
+        select(folders.c.id)
+        .join(closure, closure.c.ancestor_id == folders.c.id)
+        .where(closure.c.descendant_id == id, folders.c.state != "active")
+    )
+    require(not blocked, "NOTE_DELETED", "目录正在删除，内容不可读写", 410)
     return dict(f)
 
-def path(c,lid,id):
-    folder(c,lid,id)
-    return [dict(x) for x in c.execute(select(folders.c.id,folders.c.name).join(closure,closure.c.ancestor_id==folders.c.id).where(closure.c.library_id==lid,closure.c.descendant_id==id).order_by(closure.c.depth.desc())).mappings()]
 
-def create(tx,parent_id,name):
-    p=folder(tx.conn,tx.lid,parent_id); n,k,h=name_parts(name)
-    require(not tx.conn.scalar(select(folders.c.id).where(folders.c.library_id==tx.lid,folders.c.parent_id==parent_id,folders.c.name_key_hash==h)),'NAME_CONFLICT','同一目录下已有同名目录')
-    id=uid()
-    tx.conn.execute(folders.insert().values(id=id,library_id=tx.lid,parent_id=parent_id,section_id=p['section_id'],name=n,name_key=k,name_key_hash=h,is_root=False,state='active',revision=1))
-    ancestors=list(tx.conn.execute(select(closure).where(closure.c.library_id==tx.lid,closure.c.descendant_id==parent_id)).mappings())
-    tx.conn.execute(closure.insert(),[dict(library_id=tx.lid,ancestor_id=a['ancestor_id'],descendant_id=id,depth=a['depth']+1) for a in ancestors]+[dict(library_id=tx.lid,ancestor_id=id,descendant_id=id,depth=0)])
-    tx.bump_tree(); tx.change('folder',id,1)
-    return {'id':id,'revision':'1'}
+def path(c, lid, id):
+    folder(c, lid, id)
+    return [
+        dict(x)
+        for x in c.execute(
+            select(folders.c.id, folders.c.name)
+            .join(closure, closure.c.ancestor_id == folders.c.id)
+            .where(closure.c.library_id == lid, closure.c.descendant_id == id)
+            .order_by(closure.c.depth.desc())
+        ).mappings()
+    ]
 
-def modify(tx,id,cmd,moving=False):
-    f=folder(tx.conn,tx.lid,id)
-    require(not f['is_root'],'ROOT_PROTECTED','系统根目录不可修改')
-    require(f['revision']==int(cmd.expected_revision),'REVISION_CONFLICT','目录已改变，请刷新')
-    parent=cmd.target_parent_id if moving else f['parent_id']
-    p=folder(tx.conn,tx.lid,parent)
+
+def create(tx, parent_id, name):
+    p = folder(tx.conn, tx.lid, parent_id)
+    n, k, h = name_parts(name)
+    require(
+        not tx.conn.scalar(
+            select(folders.c.id).where(
+                folders.c.library_id == tx.lid,
+                folders.c.parent_id == parent_id,
+                folders.c.name_key_hash == h,
+            )
+        ),
+        "NAME_CONFLICT",
+        "同一目录下已有同名目录",
+    )
+    id = uid()
+    tx.conn.execute(
+        folders.insert().values(
+            id=id,
+            library_id=tx.lid,
+            parent_id=parent_id,
+            section_id=p["section_id"],
+            name=n,
+            name_key=k,
+            name_key_hash=h,
+            is_root=False,
+            state="active",
+            revision=1,
+        )
+    )
+    ancestors = list(
+        tx.conn.execute(
+            select(closure).where(
+                closure.c.library_id == tx.lid, closure.c.descendant_id == parent_id
+            )
+        ).mappings()
+    )
+    tx.conn.execute(
+        closure.insert(),
+        [
+            dict(
+                library_id=tx.lid,
+                ancestor_id=a["ancestor_id"],
+                descendant_id=id,
+                depth=a["depth"] + 1,
+            )
+            for a in ancestors
+        ]
+        + [dict(library_id=tx.lid, ancestor_id=id, descendant_id=id, depth=0)],
+    )
+    tx.bump_tree()
+    tx.change("folder", id, 1)
+    return {"id": id, "revision": "1"}
+
+
+def modify(tx, id, cmd, moving=False):
+    f = folder(tx.conn, tx.lid, id)
+    require(not f["is_root"], "ROOT_PROTECTED", "系统根目录不可修改")
+    require(f["revision"] == int(cmd.expected_revision), "REVISION_CONFLICT", "目录已改变，请刷新")
+    parent = cmd.target_parent_id if moving else f["parent_id"]
+    p = folder(tx.conn, tx.lid, parent)
     if moving:
-        require(int(cmd.expected_tree_revision)==tx.head['tree_revision'],'TREE_CHANGED','目录结构已变化')
-        require(not tx.conn.scalar(select(closure.c.depth).where(closure.c.ancestor_id==id,closure.c.descendant_id==parent)) and id!=parent,'FOLDER_CYCLE','不能移到自身或下级目录')
-    n,k,h=name_parts(f['name'] if moving else cmd.name)
-    require(not tx.conn.scalar(select(folders.c.id).where(folders.c.parent_id==parent,folders.c.name_key_hash==h,folders.c.id!=id,folders.c.library_id==tx.lid)),'NAME_CONFLICT','目标已有同名目录')
+        require(
+            int(cmd.expected_tree_revision) == tx.head["tree_revision"],
+            "TREE_CHANGED",
+            "目录结构已变化",
+        )
+        require(
+            not tx.conn.scalar(
+                select(closure.c.depth).where(
+                    closure.c.ancestor_id == id, closure.c.descendant_id == parent
+                )
+            )
+            and id != parent,
+            "FOLDER_CYCLE",
+            "不能移到自身或下级目录",
+        )
+    n, k, h = name_parts(f["name"] if moving else cmd.name)
+    require(
+        not tx.conn.scalar(
+            select(folders.c.id).where(
+                folders.c.parent_id == parent,
+                folders.c.name_key_hash == h,
+                folders.c.id != id,
+                folders.c.library_id == tx.lid,
+            )
+        ),
+        "NAME_CONFLICT",
+        "目标已有同名目录",
+    )
     if moving:
-        sub=list(tx.conn.execute(select(closure).where(closure.c.ancestor_id==id)).mappings()); ids=[s['descendant_id'] for s in sub]
-        tx.conn.execute(delete(closure).where(closure.c.descendant_id.in_(ids),closure.c.ancestor_id.not_in(ids)))
-        anc=list(tx.conn.execute(select(closure).where(closure.c.descendant_id==parent)).mappings())
-        tx.conn.execute(closure.insert(),[dict(library_id=tx.lid,ancestor_id=a['ancestor_id'],descendant_id=s['descendant_id'],depth=a['depth']+1+s['depth']) for a in anc for s in sub])
-        tx.conn.execute(update(folders).where(folders.c.id.in_(ids)).values(section_id=p['section_id']))
+        sub = list(tx.conn.execute(select(closure).where(closure.c.ancestor_id == id)).mappings())
+        ids = [s["descendant_id"] for s in sub]
+        tx.conn.execute(
+            delete(closure).where(
+                closure.c.descendant_id.in_(ids), closure.c.ancestor_id.not_in(ids)
+            )
+        )
+        anc = list(
+            tx.conn.execute(select(closure).where(closure.c.descendant_id == parent)).mappings()
+        )
+        tx.conn.execute(
+            closure.insert(),
+            [
+                dict(
+                    library_id=tx.lid,
+                    ancestor_id=a["ancestor_id"],
+                    descendant_id=s["descendant_id"],
+                    depth=a["depth"] + 1 + s["depth"],
+                )
+                for a in anc
+                for s in sub
+            ],
+        )
+        tx.conn.execute(
+            update(folders).where(folders.c.id.in_(ids)).values(section_id=p["section_id"])
+        )
         from app.modules.notes.schema import notes
-        inbox=tx.conn.scalar(select(sections.c.code).where(sections.c.id==p['section_id']))=='inbox'
-        vals={'revision':notes.c.revision+1}
-        if inbox: vals['is_favorite']=False
+
+        inbox = (
+            tx.conn.scalar(select(sections.c.code).where(sections.c.id == p["section_id"]))
+            == "inbox"
+        )
+        vals = {"revision": notes.c.revision + 1}
+        if inbox:
+            vals["is_favorite"] = False
         tx.conn.execute(update(notes).where(notes.c.folder_id.in_(ids)).values(**vals))
-    tx.conn.execute(update(folders).where(folders.c.id==id).values(name=n,name_key=k,name_key_hash=h,parent_id=parent,revision=f['revision']+1))
-    tx.bump_tree(); tx.change('folder',id,f['revision']+1,'scope_invalidated')
-    return {'id':id,'revision':str(f['revision']+1),'tree_revision':str(tx.head['tree_revision'])}
+    tx.conn.execute(
+        update(folders)
+        .where(folders.c.id == id)
+        .values(name=n, name_key=k, name_key_hash=h, parent_id=parent, revision=f["revision"] + 1)
+    )
+    tx.bump_tree()
+    tx.change("folder", id, f["revision"] + 1, "scope_invalidated")
+    return {
+        "id": id,
+        "revision": str(f["revision"] + 1),
+        "tree_revision": str(tx.head["tree_revision"]),
+    }

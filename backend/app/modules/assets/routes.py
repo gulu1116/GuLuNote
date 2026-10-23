@@ -1,96 +1,219 @@
 from typing import Literal
 from pathlib import Path
-import hashlib,os,fcntl
+import hashlib
+import os
 from fastapi import Request
 from fastapi.responses import FileResponse
 from starlette.concurrency import run_in_threadpool
 from pydantic import Field
-from sqlalchemy import select,update,delete
-from app.core.types import Command,Empty,Expected,uid,iso
+from sqlalchemy import select, update, delete
+from app.core.types import Command, Empty, Expected, uid, iso
 from app.core.errors import require
-from app.main import response,respond
-from app.infrastructure.uow import transact,internal
+from app.main import response, respond
+from app.infrastructure.uow import transact, internal
 from app.modules.notes import service as notes
 from . import service
-from .schema import uploads,assets,refs,links
+from .schema import uploads, assets, refs, links
+
+
 class New(Command):
-    note_id:str
-    category:Literal['image','attachment']
-    file_name:str=Field(min_length=1,max_length=255)
-    declared_mime:str=Field(default='application/octet-stream',max_length=255)
-    expected_bytes:int=Field(ge=0)
+    note_id: str
+    category: Literal["image", "attachment"]
+    file_name: str = Field(min_length=1, max_length=255)
+    declared_mime: str = Field(default="application/octet-stream", max_length=255)
+    expected_bytes: int = Field(ge=0)
+
 
 def register(app):
-    db=app.state.db;app.state.assets_ready=True
-    @app.post('/api/v1/uploads')
-    def create(cmd:New,request:Request):return respond(request,transact(db,cmd,'POST /uploads',lambda tx:service.create(tx,cmd)))
-    @app.put('/api/v1/uploads/{id}/body')
-    async def body(id:str,request:Request):
-        epoch=request.headers.get('x-library-epoch');token=uid();key='staging/'+token
+    db = app.state.db
+    app.state.assets_ready = True
+
+    @app.post("/api/v1/uploads")
+    def create(cmd: New, request: Request):
+        return respond(
+            request, transact(db, cmd, "POST /uploads", lambda tx: service.create(tx, cmd))
+        )
+
+    @app.put("/api/v1/uploads/{id}/body")
+    async def body(id: str, request: Request):
+        epoch = request.headers.get("x-library-epoch")
+        token = uid()
+        key = "staging/" + token
+
         def begin(tx):
-            u=service.get_upload(tx,id);require(u['state'] in {'created','failed'},'UPLOAD_BUSY','上传会话不可覆盖')
-            tx.conn.execute(update(uploads).where(uploads.c.id==id).values(state='receiving',receive_token=token,temp_key=key));return u
-        u=await run_in_threadpool(internal,db,epoch,begin);size=0;h=hashlib.sha256();path=db.config.root/key
+            u = service.get_upload(tx, id)
+            require(u["state"] in {"created", "failed"}, "UPLOAD_BUSY", "上传会话不可覆盖")
+            tx.conn.execute(
+                update(uploads)
+                .where(uploads.c.id == id)
+                .values(state="receiving", receive_token=token, temp_key=key)
+            )
+            return u
+
+        u = await run_in_threadpool(internal, db, epoch, begin)
+        size = 0
+        h = hashlib.sha256()
+        path = db.config.root / key
         try:
-            with open(path,'xb') as f:
+            with open(path, "xb") as f:
                 async for chunk in request.stream():
-                    size+=len(chunk)
-                    require(size<=u['expected_bytes'],'INVALID_INPUT','实际大小超出声明大小',413)
-                    await run_in_threadpool(f.write,chunk);h.update(chunk)
-                f.flush();os.fsync(f.fileno())
-            require(size==u['expected_bytes'],'UPLOAD_INCOMPLETE','接收大小不符',422)
+                    size += len(chunk)
+                    require(
+                        size <= u["expected_bytes"], "INVALID_INPUT", "实际大小超出声明大小", 413
+                    )
+                    await run_in_threadpool(f.write, chunk)
+                    h.update(chunk)
+                f.flush()
+                os.fsync(f.fileno())
+            require(size == u["expected_bytes"], "UPLOAD_INCOMPLETE", "接收大小不符", 422)
+
             def finish(tx):
-                current=service.get_upload(tx,id)
-                require(current['state']=='receiving' and current['receive_token']==token,'UPLOAD_CANCELLED','上传已取消或失效')
-                tx.conn.execute(update(uploads).where(uploads.c.id==id).values(state='received',received_bytes=size,sha256=h.hexdigest()))
-                return {'received_bytes':size,'sha256':h.hexdigest()}
-            result=await run_in_threadpool(internal,db,epoch,finish)
+                current = service.get_upload(tx, id)
+                require(
+                    current["state"] == "receiving" and current["receive_token"] == token,
+                    "UPLOAD_CANCELLED",
+                    "上传已取消或失效",
+                )
+                tx.conn.execute(
+                    update(uploads)
+                    .where(uploads.c.id == id)
+                    .values(state="received", received_bytes=size, sha256=h.hexdigest())
+                )
+                return {"received_bytes": size, "sha256": h.hexdigest()}
+
+            result = await run_in_threadpool(internal, db, epoch, finish)
         except Exception:
+
             def failed(tx):
-                tx.conn.execute(update(uploads).where(uploads.c.id==id,uploads.c.receive_token==token,uploads.c.state=='receiving').values(state='failed'))
-            await run_in_threadpool(internal,db,epoch,failed);path.unlink(missing_ok=True);raise
-        return response(request,result)
-    @app.post('/api/v1/uploads/{id}/complete')
-    def complete(id:str,cmd:Empty,request:Request):return respond(request,transact(db,cmd,'POST /uploads/'+id+'/complete',lambda tx:service.complete(db,tx,id),guard=lambda tx:service.get_upload(tx,id)))
-    @app.post('/api/v1/uploads/{id}/cancel')
-    def cancel(id:str,cmd:Empty,request:Request):
+                tx.conn.execute(
+                    update(uploads)
+                    .where(
+                        uploads.c.id == id,
+                        uploads.c.receive_token == token,
+                        uploads.c.state == "receiving",
+                    )
+                    .values(state="failed")
+                )
+
+            await run_in_threadpool(internal, db, epoch, failed)
+            path.unlink(missing_ok=True)
+            raise
+        return response(request, result)
+
+    @app.post("/api/v1/uploads/{id}/complete")
+    def complete(id: str, cmd: Empty, request: Request):
+        return respond(
+            request,
+            transact(
+                db,
+                cmd,
+                "POST /uploads/" + id + "/complete",
+                lambda tx: service.complete(db, tx, id),
+                guard=lambda tx: service.get_upload(tx, id),
+            ),
+        )
+
+    @app.post("/api/v1/uploads/{id}/cancel")
+    def cancel(id: str, cmd: Empty, request: Request):
         def action(tx):
-            u=service.get_upload(tx,id)
-            if u['state']!='finalized':tx.conn.execute(update(uploads).where(uploads.c.id==id).values(state='cancelled'))
-            return {'state':'finalized' if u['state']=='finalized' else 'cancelled'}
-        return respond(request,transact(db,cmd,'POST /uploads/'+id+'/cancel',action))
-    @app.get('/api/v1/notes/{id}/assets')
-    def listing(id:str,request:Request):
+            u = service.get_upload(tx, id)
+            if u["state"] != "finalized":
+                tx.conn.execute(update(uploads).where(uploads.c.id == id).values(state="cancelled"))
+            return {"state": "finalized" if u["state"] == "finalized" else "cancelled"}
+
+        return respond(request, transact(db, cmd, "POST /uploads/" + id + "/cancel", action))
+
+    @app.get("/api/v1/notes/{id}/assets")
+    def listing(id: str, request: Request):
         with db.engine.connect() as c:
-            lid=db.identity(c)['id'];notes.get(c,lid,id)
-            rows=[dict(r) for r in c.execute(select(assets).where(assets.c.owner_note_id==id,assets.c.state=='ready')).mappings()]
-            for r in rows:r['created_at']=iso(r['created_at']);r.pop('storage_key')
-        return response(request,{'items':rows})
+            lid = db.identity(c)["id"]
+            notes.get(c, lid, id)
+            rows = [
+                dict(r)
+                for r in c.execute(
+                    select(assets).where(assets.c.owner_note_id == id, assets.c.state == "ready")
+                ).mappings()
+            ]
+            for r in rows:
+                r["created_at"] = iso(r["created_at"])
+                r.pop("storage_key")
+        return response(request, {"items": rows})
+
     def downloadable(id):
         with db.engine.connect() as c:
-            lid=db.identity(c)['id'];a=c.execute(select(assets).where(assets.c.id==id,assets.c.library_id==lid)).mappings().first()
-            require(a and a['state']=='ready','ASSET_DELETED','附件不可用',410);notes.get(c,lid,a['owner_note_id']);return dict(a)
-    @app.get('/api/v1/assets/{id}/download')
-    def download(id:str):
-        a=downloadable(id);return FileResponse(db.asset_root/a['storage_key'],filename=Path(a['original_name']).name,media_type='application/octet-stream',headers={'X-Content-Type-Options':'nosniff'})
-    @app.get('/api/v1/assets/{id}/thumbnail')
-    def thumbnail(id:str):
-        a=downloadable(id);require(a['thumbnail_status']=='ready','PREVIEW_UNAVAILABLE','缩略图不可用',404)
-        return FileResponse(db.config.root/'thumbnails'/f'{id}.png',media_type='image/png')
-    @app.post('/api/v1/notes/{id}/assets/{aid}/detach')
-    def detach(id:str,aid:str,cmd:Expected,request:Request):
+            lid = db.identity(c)["id"]
+            a = (
+                c.execute(select(assets).where(assets.c.id == id, assets.c.library_id == lid))
+                .mappings()
+                .first()
+            )
+            require(a and a["state"] == "ready", "ASSET_DELETED", "附件不可用", 410)
+            notes.get(c, lid, a["owner_note_id"])
+            return dict(a)
+
+    @app.get("/api/v1/assets/{id}/download")
+    def download(id: str):
+        a = downloadable(id)
+        return FileResponse(
+            db.asset_root / a["storage_key"],
+            filename=Path(a["original_name"]).name,
+            media_type="application/octet-stream",
+            headers={"X-Content-Type-Options": "nosniff"},
+        )
+
+    @app.get("/api/v1/assets/{id}/thumbnail")
+    def thumbnail(id: str):
+        a = downloadable(id)
+        require(a["thumbnail_status"] == "ready", "PREVIEW_UNAVAILABLE", "缩略图不可用", 404)
+        return FileResponse(db.config.root / "thumbnails" / f"{id}.png", media_type="image/png")
+
+    @app.post("/api/v1/notes/{id}/assets/{aid}/detach")
+    def detach(id: str, aid: str, cmd: Expected, request: Request):
         def action(tx):
-            n=notes.get(tx.conn,tx.lid,id);require(n['revision']==int(cmd.expected_revision),'REVISION_CONFLICT','笔记已变化')
-            a=tx.conn.execute(select(assets).where(assets.c.id==aid,assets.c.owner_note_id==id)).mappings().first();require(a,'NOT_FOUND','附件不存在',404)
-            require(not tx.conn.scalar(select(refs.c.asset_id).where(refs.c.asset_id==aid,refs.c.ref_kind=='current')),'ASSET_IN_USE','请先从正文移除引用')
-            tx.conn.execute(delete(refs).where(refs.c.asset_id==aid,refs.c.ref_kind.in_(['explicit','pending_insert'])))
-            return {'detached':True,'history_retained':bool(tx.conn.scalar(select(refs.c.asset_id).where(refs.c.asset_id==aid).limit(1)))}
-        return respond(request,transact(db,cmd,f'POST /notes/{id}/assets/{aid}/detach',action))
-    @app.get('/api/v1/notes/{id}/backlinks')
-    def backlinks(id:str,request:Request):
+            n = notes.get(tx.conn, tx.lid, id)
+            require(n["revision"] == int(cmd.expected_revision), "REVISION_CONFLICT", "笔记已变化")
+            a = (
+                tx.conn.execute(
+                    select(assets).where(assets.c.id == aid, assets.c.owner_note_id == id)
+                )
+                .mappings()
+                .first()
+            )
+            require(a, "NOT_FOUND", "附件不存在", 404)
+            require(
+                not tx.conn.scalar(
+                    select(refs.c.asset_id).where(
+                        refs.c.asset_id == aid, refs.c.ref_kind == "current"
+                    )
+                ),
+                "ASSET_IN_USE",
+                "请先从正文移除引用",
+            )
+            tx.conn.execute(
+                delete(refs).where(
+                    refs.c.asset_id == aid, refs.c.ref_kind.in_(["explicit", "pending_insert"])
+                )
+            )
+            return {
+                "detached": True,
+                "history_retained": bool(
+                    tx.conn.scalar(select(refs.c.asset_id).where(refs.c.asset_id == aid).limit(1))
+                ),
+            }
+
+        return respond(request, transact(db, cmd, f"POST /notes/{id}/assets/{aid}/detach", action))
+
+    @app.get("/api/v1/notes/{id}/backlinks")
+    def backlinks(id: str, request: Request):
         with db.engine.connect() as c:
-            lid=db.identity(c)['id'];notes.get(c,lid,id);rows=[]
-            for nid in c.execute(select(links.c.source_id).where(links.c.target_id==id,links.c.library_id==lid)).scalars():
-                try:rows.append(notes.public(notes.get(c,lid,nid),False))
-                except Exception:continue
-        return response(request,{'items':rows})
+            lid = db.identity(c)["id"]
+            notes.get(c, lid, id)
+            rows = []
+            for nid in c.execute(
+                select(links.c.source_id).where(links.c.target_id == id, links.c.library_id == lid)
+            ).scalars():
+                try:
+                    rows.append(notes.public(notes.get(c, lid, nid), False))
+                except Exception:
+                    continue
+        return response(request, {"items": rows})

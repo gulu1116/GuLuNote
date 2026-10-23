@@ -5,8 +5,12 @@ class Problem(Exception):
         self.retryable, self.details = retryable, details or {}
 
     def body(self):
-        return {'code': self.code, 'message': self.message,
-                'retryable': self.retryable, 'details': self.details}
+        return {
+            "code": self.code,
+            "message": self.message,
+            "retryable": self.retryable,
+            "details": self.details,
+        }
 
 
 def require(condition, code, message, status=409):

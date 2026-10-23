@@ -75,6 +75,23 @@ index bd6737f..4cdd94c 100644
  self.addEventListener('fetch',event=>{const req=event.request,url=new URL(req.url);if(req.method!=='GET'||url.origin!==self.location.origin||url.pathname.startsWith('/api/'))return;if(req.mode==='navigate'){event.respondWith(fetch(req).catch(()=>caches.open(CACHE).then(cache=>cache.match('/index.html'))));return;}if(url.pathname.startsWith('/assets/'))event.respondWith(caches.open(CACHE).then(async cache=>{const saved=await cache.match(req);if(saved)return saved;const response=await fetch(req);if(response.ok)await cache.put(req,response.clone());return response;}));});`;
  await writeFile(path.join(root, "sw.js"), source);
  console.log(`Offline shell: ${paths.length} local resources, build ${hash}`);
+diff --git a/src/App.tsx b/src/App.tsx
+index df473ed..54971e4 100644
+--- a/src/App.tsx
++++ b/src/App.tsx
+@@ -1,3 +1,4 @@
++import {PrintTransfer} from './pages/PrintTransfer';
+ import { Component, type ErrorInfo, type ReactNode } from "react";
+ import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+ import { LibraryProvider } from "./data/context";
+@@ -39,6 +40,7 @@ export default function App() {
+         <LibraryProvider>
+           <BrowserRouter>
+             <Routes>
++              <Route path="print/transfer/:id" element={<PrintTransfer/>}/>
+               <Route element={<AppShell />}>
+                 <Route index element={<Navigate to="/home" replace />} />
+                 <Route path="home" element={<Home />} />
 diff --git a/src/components/AppShell.tsx b/src/components/AppShell.tsx
 index 4941bcc..b211cb0 100644
 --- a/src/components/AppShell.tsx
@@ -258,10 +275,10 @@ index 63208d3..7b2f9b8 100644
      signal.addEventListener(
 diff --git a/src/data/server.ts b/src/data/server.ts
 new file mode 100644
-index 0000000..9af0e63
+index 0000000..5148277
 --- /dev/null
 +++ b/src/data/server.ts
-@@ -0,0 +1,120 @@
+@@ -0,0 +1,121 @@
 +import { openDB } from 'idb';
 +import { defaultPreferences, type LibraryData, type Note, type Folder, type Section, uid } from './types';
 +import type { Command } from './repository';
@@ -382,6 +399,7 @@ index 0000000..9af0e63
 + const r=await write('/ai/questions',{question,scope:selected,provider_id:await selectedProvider()});const result=await waitAI(r.request_id,signal);
 + return {text:result.result_json.answer,mock:result.result_json.mock,evidence:result.evidence.filter((e:any)=>result.result_json.citations.includes(e.evidence_id)).map((e:any)=>({id:e.evidence_id,noteId:e.note_id,title:e.title,path:e.path_json.join(' / '),quote:e.excerpt,revision:e.source_revision}))};
 +}
++export async function exportServer(id:string,pdf=false){const r=await write('/exports',{kind:pdf?'note_pdf':'note_markdown',target_ids:[id],include_assets:true});for(;;){const j=await api('/jobs/'+r.job_id);if(j.state==='succeeded'){window.open('/api/v1/transfers/'+r.transfer_id+'/download','_blank');return;}if(['failed','cancelled','needs_confirmation'].includes(j.state))throw Error(j.last_error||'导出失败');await new Promise(r=>setTimeout(r,700));}}
 diff --git a/src/data/types.ts b/src/data/types.ts
 index 36dc89e..a0f6fab 100644
 --- a/src/data/types.ts
@@ -430,6 +448,32 @@ index f98671f..568b4d6 100644
              <>
                <div className="question-bubble">
                  自动保存和手动保存有什么区别？
+diff --git a/src/pages/Editor.tsx b/src/pages/Editor.tsx
+index 75d9b5b..5504023 100644
+--- a/src/pages/Editor.tsx
++++ b/src/pages/Editor.tsx
+@@ -1,3 +1,4 @@
++import {exportServer} from '../data/server';
+ import { useEffect, useRef, useState, lazy, Suspense } from "react";
+ import { useParams, useSearchParams } from "react-router-dom";
+ import { useLibrary } from "../data/context";
+@@ -348,7 +349,7 @@ function NoteEditor({ note }: { note: Note }) {
+           <button
+             className="text-button"
+             onClick={() =>
+-              void exportNote({ ...note, title, body }, data!).catch((e) =>
++              void (demoMode?exportNote({ ...note, title, body }, data!):save(false).then(()=>{if(dirty.current) throw Error("保存尚未成功，请联网后重试导出");return exportServer(note.id);})).catch((e) =>
+                 setError(e.message),
+               )
+             }
+@@ -358,6 +359,7 @@ function NoteEditor({ note }: { note: Note }) {
+           <button
+             className="text-button"
+             onClick={() => {
++              if(!demoMode){void save(false).then(()=>{if(dirty.current) throw Error("保存尚未成功，请联网后重试导出");return exportServer(note.id,true);}).catch(e=>setError(e.message));return;}
+               setMode("read");
+               setTimeout(() => window.print(), 300);
+             }}
 diff --git a/src/pages/Library.tsx b/src/pages/Library.tsx
 index 7fd0535..ff96f3e 100644
 --- a/src/pages/Library.tsx
@@ -457,6 +501,18 @@ index 7fd0535..ff96f3e 100644
      } catch {}
    };
    return (
+diff --git a/src/pages/PrintTransfer.tsx b/src/pages/PrintTransfer.tsx
+new file mode 100644
+index 0000000..0e96c95
+--- /dev/null
++++ b/src/pages/PrintTransfer.tsx
+@@ -0,0 +1,6 @@
++import {useLibrary} from '../data/context';
++import {useEffect,useState} from 'react';
++import {useParams} from 'react-router-dom';
++import {api} from '../data/server';
++import {MarkdownView} from '../components/MarkdownView';
++export function PrintTransfer(){const {data}=useLibrary();const {id}=useParams();const [notes,setNotes]=useState<any[]>();const [error,setError]=useState('');useEffect(()=>{void api(`/transfers/${id}/render`).then(r=>setNotes(r.notes)).catch(e=>setError(e.message));},[id]);return <main className="print-transfer"><style>{`@media print { .sidebar,.topbar,.toast,.click-phrase,.copy-code {display:none!important} body, .app-shell,.workspace,.content-panel {background:white!important;color:black!important;display:block!important;margin:0!important;padding:0!important;width:auto!important;overflow:visible!important} .print-transfer{font-size:12pt;color:#111;background:white} pre{white-space:pre-wrap;overflow-wrap:anywhere} table{width:100%;table-layout:fixed} th,td{overflow-wrap:anywhere} thead{display:table-header-group} img,svg{max-width:100%;height:auto} .print-note{break-after:page} }`}</style>{!data?<p>正在读取知识库</p>:error?<p role="alert">{error}</p>:notes?.map(n=><article className="print-note" key={n.id} data-print-ready="true"><h1>{n.title}</h1><MarkdownView body={n.markdown}/></article>)}</main>;}
 diff --git a/src/pages/Search.tsx b/src/pages/Search.tsx
 index ea27fac..45ee5ba 100644
 --- a/src/pages/Search.tsx

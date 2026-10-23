@@ -1,158 +1,368 @@
+from app.worker.main import handlers
 from datetime import timedelta
-from sqlalchemy import select,update,delete
-from app.core.errors import require,Problem
-from app.core.types import uid,now,iso,content_hash,digest
-from app.infrastructure.schema import cursors,settings,tombstones
-from app.modules.catalog.schema import folders,sections,closure,note_tags
+from sqlalchemy import select, update, delete
+from app.core.errors import require, Problem
+from app.core.types import uid, now, iso, content_hash, digest
+from app.infrastructure.schema import cursors, settings, tombstones
+from app.modules.catalog.schema import folders, sections, closure, note_tags
 from app.modules.catalog.service import folder
-from app.worker.queue import enqueue,publish
-from .schema import notes,versions,previews
+from app.worker.queue import enqueue, publish
+from .schema import notes, versions, previews
 
-save_hooks=[]
-version_hooks=[]
-delete_hooks=[]
+save_hooks = []
+version_hooks = []
+delete_hooks = []
 
-def get(c,lid,id):
-    n=c.execute(select(notes).where(notes.c.id==id,notes.c.library_id==lid)).mappings().first()
+
+def get(c, lid, id):
+    n = (
+        c.execute(select(notes).where(notes.c.id == id, notes.c.library_id == lid))
+        .mappings()
+        .first()
+    )
     if not n:
-        deleted=c.scalar(select(tombstones.c.entity_id).where(tombstones.c.library_id==lid,tombstones.c.entity_id==id))
-        raise Problem('NOTE_DELETED' if deleted else 'NOT_FOUND','笔记已删除' if deleted else '笔记不存在',410 if deleted else 404)
-    require(n['state']=='active','NOTE_DELETED','笔记已删除或正在删除',410)
-    folder(c,lid,n['folder_id'])
+        deleted = c.scalar(
+            select(tombstones.c.entity_id).where(
+                tombstones.c.library_id == lid, tombstones.c.entity_id == id
+            )
+        )
+        raise Problem(
+            "NOTE_DELETED" if deleted else "NOT_FOUND",
+            "笔记已删除" if deleted else "笔记不存在",
+            410 if deleted else 404,
+        )
+    require(n["state"] == "active", "NOTE_DELETED", "笔记已删除或正在删除", 410)
+    folder(c, lid, n["folder_id"])
     return dict(n)
 
-def public(n,body=True):
-    d=dict(n); d['revision']=str(d['revision'])
-    for k in ['created_at','updated_at']: d[k]=iso(d[k])
-    if not body:d.pop('markdown',None)
+
+def public(n, body=True):
+    d = dict(n)
+    d["revision"] = str(d["revision"])
+    for k in ["created_at", "updated_at"]:
+        d[k] = iso(d[k])
+    if not body:
+        d.pop("markdown", None)
     return d
 
-def setting(c,lid,key,default):
-    r=c.execute(select(settings.c.value_json).where(settings.c.library_id==lid,settings.c.key==key)).first()
+
+def setting(c, lid, key, default):
+    r = c.execute(
+        select(settings.c.value_json).where(settings.c.library_id == lid, settings.c.key == key)
+    ).first()
     return r[0] if r else default
 
-def create(tx,cmd):
-    fid=cmd.folder_id or tx.conn.scalar(select(sections.c.root_folder_id).where(sections.c.library_id==tx.lid,sections.c.code=='inbox'))
-    folder(tx.conn,tx.lid,fid)
-    id=uid(); title=cmd.title if cmd.title.strip() else '未命名笔记'
-    n=dict(id=id,library_id=tx.lid,folder_id=fid,title=title,markdown=cmd.markdown,content_hash=content_hash(title,cmd.markdown),revision=1,is_favorite=False,is_pinned=False,state='active',created_at=now(),updated_at=now())
+
+def create(tx, cmd, id=None):
+    fid = cmd.folder_id or tx.conn.scalar(
+        select(sections.c.root_folder_id).where(
+            sections.c.library_id == tx.lid, sections.c.code == "inbox"
+        )
+    )
+    folder(tx.conn, tx.lid, fid)
+    id = id or uid()
+    title = cmd.title if cmd.title.strip() else "未命名笔记"
+    n = dict(
+        id=id,
+        library_id=tx.lid,
+        folder_id=fid,
+        title=title,
+        markdown=cmd.markdown,
+        content_hash=content_hash(title, cmd.markdown),
+        revision=1,
+        is_favorite=False,
+        is_pinned=False,
+        state="active",
+        created_at=now(),
+        updated_at=now(),
+    )
     tx.conn.execute(notes.insert().values(**n))
-    for hook in save_hooks:hook(tx,n)
-    tx.head['search_revision']+=1;tx.change('note',id,1)
-    return {'id':id,'revision':'1'}
+    for hook in save_hooks:
+        hook(tx, n)
+    tx.head["search_revision"] += 1
+    tx.change("note", id, 1)
+    return {"id": id, "revision": "1"}
 
-def prune(tx,id,limit):
-    old=list(tx.conn.execute(select(versions.c.id).where(versions.c.note_id==id).order_by(versions.c.created_at.desc(),versions.c.id.desc()).offset(limit)).scalars())
+
+def prune(tx, id, limit):
+    old = list(
+        tx.conn.execute(
+            select(versions.c.id)
+            .where(versions.c.note_id == id)
+            .order_by(versions.c.created_at.desc(), versions.c.id.desc())
+            .offset(limit)
+        ).scalars()
+    )
     for vid in old:
-        for hook in version_hooks:hook(tx,None,vid)
-    if old:tx.conn.execute(delete(versions).where(versions.c.id.in_(old)))
+        for hook in version_hooks:
+            hook(tx, None, vid)
+    if old:
+        tx.conn.execute(delete(versions).where(versions.c.id.in_(old)))
 
-def save(tx,id,cmd):
-    n=get(tx.conn,tx.lid,id)
-    key=(cursors.c.library_id==tx.lid)&(cursors.c.epoch==tx.epoch)&(cursors.c.writer_id==cmd.writer_id)&(cursors.c.note_id==id)
-    last=tx.conn.scalar(select(cursors.c.last_seq).where(key))
-    require(last is None or int(cmd.client_seq)>last,'STALE_CLIENT_OPERATION','旧保存序号已停止，草稿仍可取出')
-    require(int(cmd.base_revision)<=n['revision'],'BASE_REVISION_AHEAD','基础版本高于服务端版本')
-    overwritten=int(cmd.base_revision)<n['revision']
-    n.update(title=cmd.title if cmd.title.strip() else '未命名笔记',markdown=cmd.markdown,revision=n['revision']+1,updated_at=now())
-    n['content_hash']=content_hash(n['title'],n['markdown'])
-    for hook in save_hooks:hook(tx,n)
-    tx.conn.execute(update(notes).where(notes.c.id==id).values(**n))
-    snapshot=None
-    if cmd.save_kind=='manual':
-        latest=tx.conn.scalar(select(versions.c.content_hash).where(versions.c.note_id==id).order_by(versions.c.created_at.desc(),versions.c.id.desc()).limit(1))
-        if latest!=n['content_hash']:
-            snapshot=uid()
-            tx.conn.execute(versions.insert().values(id=snapshot,note_id=id,library_id=tx.lid,title=n['title'],markdown=n['markdown'],content_hash=n['content_hash'],operation_id=cmd.operation_id,created_at=now()))
-            for hook in version_hooks:hook(tx,n,snapshot)
-            prune(tx,id,setting(tx.conn,tx.lid,'version_limit',20))
-    if last is None:tx.conn.execute(cursors.insert().values(library_id=tx.lid,epoch=tx.epoch,writer_id=cmd.writer_id,note_id=id,last_seq=int(cmd.client_seq)))
-    else:tx.conn.execute(update(cursors).where(key).values(last_seq=int(cmd.client_seq)))
-    tx.head['search_revision']+=1;tx.change('note',id,n['revision'])
-    return dict(note_id=id,revision=str(n['revision']),accepted_client_seq=cmd.client_seq,saved_at=iso(n['updated_at']),snapshot_created=bool(snapshot),snapshot_id=snapshot,overwrote_newer_revision=overwritten)
 
-def restore(tx,id,cmd):
-    n=get(tx.conn,tx.lid,id)
-    require(n['revision']==int(cmd.current_revision),'REVISION_CONFLICT','笔记已变化，请重新确认恢复')
-    v=tx.conn.execute(select(versions).where(versions.c.id==cmd.version_id,versions.c.note_id==id,versions.c.library_id==tx.lid)).mappings().first()
-    require(v,'NOT_FOUND','历史版本不存在',404)
-    n.update(title=v['title'],markdown=v['markdown'],content_hash=v['content_hash'],revision=n['revision']+1,updated_at=now())
-    for hook in save_hooks:hook(tx,n)
-    tx.conn.execute(update(notes).where(notes.c.id==id).values(**n))
-    tx.head['search_revision']+=1;tx.change('note',id,n['revision'])
-    return {'id':id,'revision':str(n['revision'])}
+def save(tx, id, cmd):
+    n = get(tx.conn, tx.lid, id)
+    key = (
+        (cursors.c.library_id == tx.lid)
+        & (cursors.c.epoch == tx.epoch)
+        & (cursors.c.writer_id == cmd.writer_id)
+        & (cursors.c.note_id == id)
+    )
+    last = tx.conn.scalar(select(cursors.c.last_seq).where(key))
+    require(
+        last is None or int(cmd.client_seq) > last,
+        "STALE_CLIENT_OPERATION",
+        "旧保存序号已停止，草稿仍可取出",
+    )
+    require(
+        int(cmd.base_revision) <= n["revision"], "BASE_REVISION_AHEAD", "基础版本高于服务端版本"
+    )
+    overwritten = int(cmd.base_revision) < n["revision"]
+    n.update(
+        title=cmd.title if cmd.title.strip() else "未命名笔记",
+        markdown=cmd.markdown,
+        revision=n["revision"] + 1,
+        updated_at=now(),
+    )
+    n["content_hash"] = content_hash(n["title"], n["markdown"])
+    for hook in save_hooks:
+        hook(tx, n)
+    tx.conn.execute(update(notes).where(notes.c.id == id).values(**n))
+    snapshot = None
+    if cmd.save_kind == "manual":
+        latest = tx.conn.scalar(
+            select(versions.c.content_hash)
+            .where(versions.c.note_id == id)
+            .order_by(versions.c.created_at.desc(), versions.c.id.desc())
+            .limit(1)
+        )
+        if latest != n["content_hash"]:
+            snapshot = uid()
+            tx.conn.execute(
+                versions.insert().values(
+                    id=snapshot,
+                    note_id=id,
+                    library_id=tx.lid,
+                    title=n["title"],
+                    markdown=n["markdown"],
+                    content_hash=n["content_hash"],
+                    operation_id=cmd.operation_id,
+                    created_at=now(),
+                )
+            )
+            for hook in version_hooks:
+                hook(tx, n, snapshot)
+            prune(tx, id, setting(tx.conn, tx.lid, "version_limit", 20))
+    if last is None:
+        tx.conn.execute(
+            cursors.insert().values(
+                library_id=tx.lid,
+                epoch=tx.epoch,
+                writer_id=cmd.writer_id,
+                note_id=id,
+                last_seq=int(cmd.client_seq),
+            )
+        )
+    else:
+        tx.conn.execute(update(cursors).where(key).values(last_seq=int(cmd.client_seq)))
+    tx.head["search_revision"] += 1
+    tx.change("note", id, n["revision"])
+    return dict(
+        note_id=id,
+        revision=str(n["revision"]),
+        accepted_client_seq=cmd.client_seq,
+        saved_at=iso(n["updated_at"]),
+        snapshot_created=bool(snapshot),
+        snapshot_id=snapshot,
+        overwrote_newer_revision=overwritten,
+    )
 
-def metadata(tx,id,cmd,kind):
-    n=get(tx.conn,tx.lid,id)
-    require(n['revision']==int(cmd.expected_revision),'REVISION_CONFLICT','笔记已变化，请刷新')
-    vals={}
-    if kind=='move':
-        f=folder(tx.conn,tx.lid,cmd.target_folder_id);vals['folder_id']=f['id']
-        if tx.conn.scalar(select(sections.c.code).where(sections.c.id==f['section_id']))=='inbox':vals['is_favorite']=False
-    elif kind=='tags':
+
+def restore(tx, id, cmd):
+    n = get(tx.conn, tx.lid, id)
+    require(
+        n["revision"] == int(cmd.current_revision),
+        "REVISION_CONFLICT",
+        "笔记已变化，请重新确认恢复",
+    )
+    v = (
+        tx.conn.execute(
+            select(versions).where(
+                versions.c.id == cmd.version_id,
+                versions.c.note_id == id,
+                versions.c.library_id == tx.lid,
+            )
+        )
+        .mappings()
+        .first()
+    )
+    require(v, "NOT_FOUND", "历史版本不存在", 404)
+    n.update(
+        title=v["title"],
+        markdown=v["markdown"],
+        content_hash=v["content_hash"],
+        revision=n["revision"] + 1,
+        updated_at=now(),
+    )
+    for hook in save_hooks:
+        hook(tx, n)
+    tx.conn.execute(update(notes).where(notes.c.id == id).values(**n))
+    tx.head["search_revision"] += 1
+    tx.change("note", id, n["revision"])
+    return {"id": id, "revision": str(n["revision"])}
+
+
+def metadata(tx, id, cmd, kind):
+    n = get(tx.conn, tx.lid, id)
+    require(n["revision"] == int(cmd.expected_revision), "REVISION_CONFLICT", "笔记已变化，请刷新")
+    vals = {}
+    if kind == "move":
+        f = folder(tx.conn, tx.lid, cmd.target_folder_id)
+        vals["folder_id"] = f["id"]
+        if (
+            tx.conn.scalar(select(sections.c.code).where(sections.c.id == f["section_id"]))
+            == "inbox"
+        ):
+            vals["is_favorite"] = False
+    elif kind == "tags":
         from app.modules.catalog.schema import tags
-        ids=sorted(set(cmd.tag_ids))
-        found=set(tx.conn.execute(select(tags.c.id).where(tags.c.library_id==tx.lid,tags.c.id.in_(ids))).scalars())
-        require(found==set(ids),'INVALID_INPUT','标签不存在',422)
-        tx.conn.execute(delete(note_tags).where(note_tags.c.note_id==id))
-        if ids:tx.conn.execute(note_tags.insert(),[dict(note_id=id,tag_id=t,library_id=tx.lid) for t in ids])
-    else:
-        if kind=='favorite' and cmd.value:
-            f=folder(tx.conn,tx.lid,n['folder_id'])
-            require(tx.conn.scalar(select(sections.c.code).where(sections.c.id==f['section_id']))!='inbox','INVALID_INPUT','待整理区不支持收藏',422)
-        vals['is_favorite' if kind=='favorite' else 'is_pinned']=cmd.value
-    vals.update(revision=n['revision']+1,updated_at=now())
-    tx.conn.execute(update(notes).where(notes.c.id==id).values(**vals));tx.head['search_revision']+=1;tx.change('note',id,vals['revision'])
-    return {'id':id,'revision':str(vals['revision'])}
 
-def dependencies(tx,kind,id):
-    fs=[]
-    if kind=='folder':
-        f=folder(tx.conn,tx.lid,id);require(not f['is_root'],'ROOT_PROTECTED','系统根不可删除')
-        fs=list(tx.conn.execute(select(closure.c.descendant_id).where(closure.c.ancestor_id==id)).scalars())
-        ns=list(tx.conn.execute(select(notes.c.id,notes.c.revision).where(notes.c.folder_id.in_(fs))).all())
+        ids = sorted(set(cmd.tag_ids))
+        found = set(
+            tx.conn.execute(
+                select(tags.c.id).where(tags.c.library_id == tx.lid, tags.c.id.in_(ids))
+            ).scalars()
+        )
+        require(found == set(ids), "INVALID_INPUT", "标签不存在", 422)
+        tx.conn.execute(delete(note_tags).where(note_tags.c.note_id == id))
+        if ids:
+            tx.conn.execute(
+                note_tags.insert(), [dict(note_id=id, tag_id=t, library_id=tx.lid) for t in ids]
+            )
     else:
-        n=get(tx.conn,tx.lid,id);ns=[(id,n['revision'])]
-    ids=[n[0] for n in ns]
-    vs=list(tx.conn.execute(select(versions.c.id).where(versions.c.note_id.in_(ids))).scalars())
-    extra=[]
+        if kind == "favorite" and cmd.value:
+            f = folder(tx.conn, tx.lid, n["folder_id"])
+            require(
+                tx.conn.scalar(select(sections.c.code).where(sections.c.id == f["section_id"]))
+                != "inbox",
+                "INVALID_INPUT",
+                "待整理区不支持收藏",
+                422,
+            )
+        vals["is_favorite" if kind == "favorite" else "is_pinned"] = cmd.value
+    vals.update(revision=n["revision"] + 1, updated_at=now())
+    tx.conn.execute(update(notes).where(notes.c.id == id).values(**vals))
+    tx.head["search_revision"] += 1
+    tx.change("note", id, vals["revision"])
+    return {"id": id, "revision": str(vals["revision"])}
+
+
+def dependencies(tx, kind, id):
+    fs = []
+    if kind == "folder":
+        f = folder(tx.conn, tx.lid, id)
+        require(not f["is_root"], "ROOT_PROTECTED", "系统根不可删除")
+        fs = list(
+            tx.conn.execute(
+                select(closure.c.descendant_id).where(closure.c.ancestor_id == id)
+            ).scalars()
+        )
+        ns = list(
+            tx.conn.execute(
+                select(notes.c.id, notes.c.revision).where(notes.c.folder_id.in_(fs))
+            ).all()
+        )
+    else:
+        n = get(tx.conn, tx.lid, id)
+        ns = [(id, n["revision"])]
+    ids = [n[0] for n in ns]
+    vs = list(tx.conn.execute(select(versions.c.id).where(versions.c.note_id.in_(ids))).scalars())
+    extra = []
     from app.infrastructure.schema import metadata as tables
-    if 'assets' in tables.tables:
-        a=tables.tables['assets'];extra=[tuple(r) for r in tx.conn.execute(select(a.c.id,a.c.state).where(a.c.owner_note_id.in_(ids)))]
-    return fs,ids,digest([tx.head['tree_revision'],sorted(ns),sorted(vs),sorted(extra)])
 
-def preview(tx,cmd):
-    fs,ns,h=dependencies(tx,cmd.target_type,cmd.target_id);id=uid()
-    tx.conn.execute(previews.insert().values(id=id,library_id=tx.lid,epoch=tx.epoch,target_type=cmd.target_type,target_id=cmd.target_id,dependency_hash=h,expires_at=now()+timedelta(minutes=5)))
-    return {'preview_token':id,'folders':len(fs),'notes':len(ns),'warning':'永久删除，没有回收站'}
+    if "assets" in tables.tables:
+        a = tables.tables["assets"]
+        extra = [
+            tuple(r)
+            for r in tx.conn.execute(select(a.c.id, a.c.state).where(a.c.owner_note_id.in_(ids)))
+        ]
+    return fs, ids, digest([tx.head["tree_revision"], sorted(ns), sorted(vs), sorted(extra)])
 
-def delete_confirm(tx,cmd):
-    p=tx.conn.execute(select(previews).where(previews.c.id==cmd.preview_token,previews.c.library_id==tx.lid,previews.c.epoch==tx.epoch)).mappings().first()
-    require(p and p['expires_at']>now(),'TREE_CHANGED','删除预览已过期')
-    fs,ns,h=dependencies(tx,p['target_type'],p['target_id'])
-    require(h==p['dependency_hash'],'TREE_CHANGED','内容或附件已改变，请重新预览')
-    tx.conn.execute(update(notes).where(notes.c.id.in_(ns)).values(state='deleting'))
-    if fs:tx.conn.execute(update(folders).where(folders.c.id.in_(fs)).values(state='deleting'))
+
+def preview(tx, cmd):
+    fs, ns, h = dependencies(tx, cmd.target_type, cmd.target_id)
+    id = uid()
+    tx.conn.execute(
+        previews.insert().values(
+            id=id,
+            library_id=tx.lid,
+            epoch=tx.epoch,
+            target_type=cmd.target_type,
+            target_id=cmd.target_id,
+            dependency_hash=h,
+            expires_at=now() + timedelta(minutes=5),
+        )
+    )
+    return {
+        "preview_token": id,
+        "folders": len(fs),
+        "notes": len(ns),
+        "warning": "永久删除，没有回收站",
+    }
+
+
+def delete_confirm(tx, cmd):
+    p = (
+        tx.conn.execute(
+            select(previews).where(
+                previews.c.id == cmd.preview_token,
+                previews.c.library_id == tx.lid,
+                previews.c.epoch == tx.epoch,
+            )
+        )
+        .mappings()
+        .first()
+    )
+    require(p and p["expires_at"] > now(), "TREE_CHANGED", "删除预览已过期")
+    fs, ns, h = dependencies(tx, p["target_type"], p["target_id"])
+    require(h == p["dependency_hash"], "TREE_CHANGED", "内容或附件已改变，请重新预览")
+    tx.conn.execute(update(notes).where(notes.c.id.in_(ns)).values(state="deleting"))
+    if fs:
+        tx.conn.execute(update(folders).where(folders.c.id.in_(fs)).values(state="deleting"))
     for id in ns:
-        for hook in delete_hooks:hook(tx,id)
-        tx.change('note',id,0,'delete')
+        for hook in delete_hooks:
+            hook(tx, id)
+        tx.change("note", id, 0, "delete")
     tx.bump_tree()
-    jid=enqueue(tx,'delete',{'notes':ns,'folders':fs},'delete:'+cmd.operation_id)
-    return {'deletion_job_id':jid,'state':'deleting'}
+    jid = enqueue(tx, "delete", {"notes": ns, "folders": fs}, "delete:" + cmd.operation_id)
+    return {"deletion_job_id": jid, "state": "deleting"}
 
-def cleanup(db,job):
+
+def cleanup(db, job):
     def action(tx):
-        for id in job['payload_json']['notes']:
-            for hook in delete_hooks:hook(tx,id)
-            tx.conn.execute(delete(versions).where(versions.c.note_id==id))
-            tx.conn.execute(delete(note_tags).where(note_tags.c.note_id==id))
-            tx.conn.execute(delete(notes).where(notes.c.id==id))
-            tx.conn.execute(tombstones.insert().values(library_id=tx.lid,epoch=tx.epoch,entity_type='note',entity_id=id,delete_seq=tx.head['last_change_seq'],deleted_at=now()))
-        fs=job['payload_json']['folders']
+        for id in job["payload_json"]["notes"]:
+            for hook in delete_hooks:
+                hook(tx, id)
+            tx.conn.execute(delete(versions).where(versions.c.note_id == id))
+            tx.conn.execute(delete(note_tags).where(note_tags.c.note_id == id))
+            tx.conn.execute(delete(notes).where(notes.c.id == id))
+            tx.conn.execute(
+                tombstones.insert().values(
+                    library_id=tx.lid,
+                    epoch=tx.epoch,
+                    entity_type="note",
+                    entity_id=id,
+                    delete_seq=tx.head["last_change_seq"],
+                    deleted_at=now(),
+                )
+            )
+        fs = job["payload_json"]["folders"]
         if fs:
             tx.conn.execute(delete(closure).where(closure.c.descendant_id.in_(fs)))
             tx.conn.execute(delete(folders).where(folders.c.id.in_(fs)))
-        return {'content_deleted':True}
-    publish(db,job,action)
-from app.worker.main import handlers
-handlers['delete']=cleanup
+        return {"content_deleted": True}
+
+    publish(db, job, action)
+
+
+handlers["delete"] = cleanup

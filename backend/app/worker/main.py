@@ -3,7 +3,7 @@ import threading
 import time
 from app.core.config import Config
 from app.infrastructure.db import Database
-from .queue import claim, renew, fail, publish
+from .queue import claim, renew, fail
 
 handlers = {}
 
@@ -13,6 +13,7 @@ def run_once(db):
     if not job:
         return False
     stop = threading.Event()
+
     def heartbeat():
         while not stop.wait(15):
             try:
@@ -20,15 +21,16 @@ def run_once(db):
                     break
             except Exception:
                 break
+
     thread = threading.Thread(target=heartbeat, daemon=True)
     thread.start()
     try:
-        if job['type'] not in handlers:
-            raise ValueError('UNKNOWN_JOB_TYPE')
-        handlers[job['type']](db, job)
+        if job["type"] not in handlers:
+            raise ValueError("UNKNOWN_JOB_TYPE")
+        handlers[job["type"]](db, job)
     except Exception as e:
-        fail(db, job, getattr(e, 'code', type(e).__name__))
-        logging.getLogger('gulunote').warning('job_failed type=%s id=%s', job['type'], job['id'])
+        fail(db, job, getattr(e, "code", type(e).__name__))
+        logging.getLogger("gulunote").warning("job_failed type=%s id=%s", job["type"], job["id"])
     finally:
         stop.set()
         thread.join(1)
@@ -38,8 +40,9 @@ def run_once(db):
 def load_handlers():
     # Stage modules register only their implemented task handlers.
     import importlib.util
-    for name in ['notes', 'assets', 'tasks', 'ai', 'transfer']:
-        module = f'app.modules.{name}.service'
+
+    for name in ["notes", "assets", "tasks", "ai", "transfer"]:
+        module = f"app.modules.{name}.service"
         try:
             spec = importlib.util.find_spec(module)
         except ModuleNotFoundError:
@@ -60,5 +63,5 @@ def main():
             time.sleep(1)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()

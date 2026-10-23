@@ -4,13 +4,14 @@ from app.infrastructure.db import Database
 from app.infrastructure.schema import metadata
 import importlib
 import importlib.util
-for module in ['catalog','notes','assets','search','tasks','ai','transfer']:
+
+for module in ["catalog", "notes", "assets", "search", "tasks", "ai", "transfer"]:
     try:
-        spec = importlib.util.find_spec(f'app.modules.{module}.schema')
+        spec = importlib.util.find_spec(f"app.modules.{module}.schema")
     except ModuleNotFoundError:
         spec = None
     if spec:
-        importlib.import_module(f'app.modules.{module}.schema')
+        importlib.import_module(f"app.modules.{module}.schema")
 db = Database(Config.load())
 with db.engine.connect() as conn:
     context.configure(connection=conn, target_metadata=metadata, compare_type=True)

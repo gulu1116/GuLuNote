@@ -1,24 +1,61 @@
 import httpx
-from sqlalchemy import select
 from app.worker.main import run_once
-from app.modules.ai.schema import requests
 from app.modules.ai.provider import invoke
 from test_notes import post
 
-def test_mock_sources_and_deletion(client,db):
-    c=client;n=post(c,'/notes',title='上传失败',markdown='上传失败后每小时重试。').json()['data']['id']
-    p=post(c,'/providers',display_name='模拟验收',kind='mock').json()['data']['id']
-    r=post(c,'/ai/questions',question='上传失败',provider_id=p,scope={'kind':'selected_notes','note_ids':[n]}).json()['data']['request_id']
+
+def test_mock_sources_and_deletion(client, db):
+    c = client
+    n = post(c, "/notes", title="上传失败", markdown="上传失败后每小时重试。").json()["data"]["id"]
+    p = post(c, "/providers", display_name="模拟验收", kind="mock").json()["data"]["id"]
+    r = post(
+        c,
+        "/ai/questions",
+        question="上传失败",
+        provider_id=p,
+        scope={"kind": "selected_notes", "note_ids": [n]},
+    ).json()["data"]["request_id"]
     assert run_once(db)
-    result=c.get('/api/v1/ai/requests/'+r).json()['data'];assert result['state']=='completed';assert result['result_json']['mock'];assert result['evidence'][0]['note_id']==n
-    preview=post(c,'/deletion-previews',target_type='note',target_id=n).json()['data']['preview_token'];post(c,'/deletions',preview_token=preview)
-    result=c.get('/api/v1/ai/requests/'+r).json()['data'];assert result['state']=='sources_deleted' and result['result_json'] is None and result['evidence'][0]['excerpt']==''
+    result = c.get("/api/v1/ai/requests/" + r).json()["data"]
+    assert result["state"] == "completed"
+    assert result["result_json"]["mock"]
+    assert result["evidence"][0]["note_id"] == n
+    preview = post(c, "/deletion-previews", target_type="note", target_id=n).json()["data"][
+        "preview_token"
+    ]
+    post(c, "/deletions", preview_token=preview)
+    result = c.get("/api/v1/ai/requests/" + r).json()["data"]
+    assert (
+        result["state"] == "sources_deleted"
+        and result["result_json"] is None
+        and result["evidence"][0]["excerpt"] == ""
+    )
+
 
 def test_http_adapter_simulated_transport():
-    seen=[]
+    seen = []
+
     def handle(req):
         seen.append(req)
-        return httpx.Response(200,json={'choices':[{'message':{'content':'{"answer":"依据资料","citations":["E1"]}'}}]})
-    p={'kind':'openai_compatible_chat_completions','endpoint':'https://provider.example/v1','model':'configured-model','parameters_json':{}}
-    result=invoke(p,'test-secret',[{'role':'user','content':'synthetic'}],'question',httpx.MockTransport(handle))
-    assert result['citations']==['E1'];assert seen[0].url.path=='/v1/chat/completions'
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": '{"answer":"依据资料","citations":["E1"]}'}}]
+            },
+        )
+
+    p = {
+        "kind": "openai_compatible_chat_completions",
+        "endpoint": "https://provider.example/v1",
+        "model": "configured-model",
+        "parameters_json": {},
+    }
+    result = invoke(
+        p,
+        "test-secret",
+        [{"role": "user", "content": "synthetic"}],
+        "question",
+        httpx.MockTransport(handle),
+    )
+    assert result["citations"] == ["E1"]
+    assert seen[0].url.path == "/v1/chat/completions"

@@ -1,4 +1,3 @@
-import os
 import pytest
 from sqlalchemy import delete
 from app.core.config import Config
@@ -7,10 +6,13 @@ from app.infrastructure.schema import metadata
 from app.main import create_app
 from fastapi.testclient import TestClient
 
+
 @pytest.fixture
 def db():
     cfg = Config.load()
-    assert cfg.mode == 'test' and '/test' in str(cfg.root) and 'gulunote_test' in cfg.db_url
+    assert cfg.mode == "test" and "/test" in str(cfg.root) and "gulunote_test" in cfg.db_url
+    (cfg.root / "runtime/maintenance.json").unlink(missing_ok=True)
+    (cfg.root / "runtime/active.json").unlink(missing_ok=True)
     db = Database(cfg)
     with db.engine.begin() as c:
         for t in reversed(metadata.sorted_tables):
@@ -18,16 +20,18 @@ def db():
     db.initialize()
     try:
         from app.modules.catalog.service import initialize
+
         initialize(db)
     except ImportError:
         pass
     yield db
     db.engine.dispose()
 
+
 @pytest.fixture
 def client(db):
     with TestClient(create_app(db.config, management=True)) as c:
-        b = c.get('/api/v1/bootstrap').json()['data']
-        c.headers['x-csrf-token'] = b['csrf_token']
-        c.epoch = b['library_epoch']
+        b = c.get("/api/v1/bootstrap").json()["data"]
+        c.headers["x-csrf-token"] = b["csrf_token"]
+        c.epoch = b["library_epoch"]
         yield c

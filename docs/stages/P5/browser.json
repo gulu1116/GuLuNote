@@ -1,4 +1,5 @@
 {
+  "pdf_real_render": "passed",
   "desktop_real_save": "passed",
   "offline_reload_reconnect": "passed",
   "mobile_viewport": "passed",

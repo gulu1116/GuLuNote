@@ -5,16 +5,44 @@ from app.infrastructure.pagination import page
 from app.main import response
 from . import service
 
+
 def register(app):
-    db=app.state.db
-    @app.get('/api/v1/search')
-    def search(request:Request,q:str='',scope_kind:str='all',folder_id:str|None=None,section_id:str|None=None,note_ids:str|None=None,tag_ids:str|None=None,favorite:bool|None=None,sort:str='relevance',cursor:str|None=None,limit:int=30):
-        scope={'kind':scope_kind}
-        if folder_id:scope['folder_id']=folder_id
-        if section_id:scope['section_id']=section_id
-        if note_ids:scope['note_ids']=sorted(set(note_ids.split(',')))
+    db = app.state.db
+
+    @app.get("/api/v1/search")
+    def search(
+        request: Request,
+        q: str = "",
+        scope_kind: str = "all",
+        folder_id: str | None = None,
+        section_id: str | None = None,
+        note_ids: str | None = None,
+        tag_ids: str | None = None,
+        favorite: bool | None = None,
+        sort: str = "relevance",
+        cursor: str | None = None,
+        limit: int = 30,
+    ):
+        scope = {"kind": scope_kind}
+        if folder_id:
+            scope["folder_id"] = folder_id
+        if section_id:
+            scope["section_id"] = section_id
+        if note_ids:
+            scope["note_ids"] = sorted(set(note_ids.split(",")))
         with db.engine.connect() as c:
-            lid=db.identity(c)['id'];rev=c.scalar(select(heads.c.search_revision).where(heads.c.library_id==lid))
-            rows=service.search(c,lid,q,scope,tag_ids.split(',') if tag_ids else [],favorite,sort)
-        result=page(rows,cursor,limit,[q,scope,tag_ids,favorite,sort,str(rev)],(db.config.root/'secrets/session.key').read_bytes());result['search_revision']=str(rev);result['query_mode']='keyword'
-        return response(request,result)
+            lid = db.identity(c)["id"]
+            rev = c.scalar(select(heads.c.search_revision).where(heads.c.library_id == lid))
+            rows = service.search(
+                c, lid, q, scope, tag_ids.split(",") if tag_ids else [], favorite, sort
+            )
+        result = page(
+            rows,
+            cursor,
+            limit,
+            [q, scope, tag_ids, favorite, sort, str(rev)],
+            (db.config.root / "secrets/session.key").read_bytes(),
+        )
+        result["search_revision"] = str(rev)
+        result["query_mode"] = "keyword"
+        return response(request, result)
