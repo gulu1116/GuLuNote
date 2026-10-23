@@ -1,0 +1,14 @@
+
+> gulunote-front@1.0.0 test
+> VITE_DATA_MODE=demo vitest run
+
+
+ RUN  v3.2.4 /workspace/scratch/3270703563cf/GuLuNote/front
+
+ ✓ tests/raw-baseline.test.ts (30 tests) 8ms
+ ✓ tests/domain.test.ts (13 tests) 32ms
+
+ Test Files  2 passed (2)
+      Tests  43 passed (43)
+   Start at  06:01:38
+   Duration  725ms (transform 198ms, setup 0ms, collect 498ms, tests 40ms, environment 1ms, prepare 198ms)
