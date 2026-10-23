@@ -2,6 +2,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/common.sh "$@"
+if [[ ! -f front/src/data/server.ts ]]; then
+  echo '缺少真实服务前端适配；请先按README应用 frontend-patches/integration.patch。' >&2
+  exit 1
+fi
 if [[ $MODE == compose ]]; then
   docker compose --env-file .env -f deploy/compose.yaml build
   exit

@@ -1,0 +1,11 @@
+.git
+.env
+.venv
+data
+front/node_modules
+front/dist
+front/.env*
+**/__pycache__
+**/*.tsbuildinfo
+history.bundle
+docs

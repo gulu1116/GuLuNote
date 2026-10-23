@@ -73,5 +73,7 @@ info = {
     "cpu_count": os.cpu_count(),
     "results": results,
 }
-Path("docs/stages/P8/performance.json").write_text(json.dumps(info, ensure_ascii=False, indent=2))
+evidence = Path(os.getenv("GULUNOTE_EVIDENCE_DIR", str(cfg.root / "evidence")))
+evidence.mkdir(parents=True, exist_ok=True)
+(evidence / "performance.json").write_text(json.dumps(info, ensure_ascii=False, indent=2))
 print(json.dumps(info, ensure_ascii=False, indent=2))

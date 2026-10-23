@@ -13,7 +13,10 @@ assert os.environ.get("GULUNOTE_MODE") == "test"
 env = {**os.environ, "GULUNOTE_ORIGINS": "http://127.0.0.1:8000"}
 Path(os.environ["GULUNOTE_DATA_ROOT"], "runtime/maintenance.json").unlink(missing_ok=True)
 Path(os.environ["GULUNOTE_DATA_ROOT"], "runtime/active.json").unlink(missing_ok=True)
-log = open("data/test/logs/browser-server.log", "w")
+root = Path(os.environ["GULUNOTE_DATA_ROOT"])
+evidence = Path(os.getenv("GULUNOTE_EVIDENCE_DIR", str(root / "evidence")))
+evidence.mkdir(parents=True, exist_ok=True)
+log = open(root / "logs/browser-server.log", "w")
 server = subprocess.Popen(
     [sys.executable, "-m", "uvicorn", "app.main:admin", "--factory", "--port", "8000"],
     env=env,
@@ -68,7 +71,7 @@ try:
         assert j["state"] == "succeeded", j
         pdf = c.get("/api/v1/transfers/" + e["transfer_id"] + "/download").content
         assert pdf.startswith(b"%PDF")
-        Path("data/test/exports/browser-check.pdf").write_bytes(pdf)
+        (evidence / "browser-check.pdf").write_bytes(pdf)
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True, args=["--no-sandbox"])
         context = browser.new_context()
@@ -107,9 +110,7 @@ try:
             "browser": browser.version,
             "console_errors": errors,
         }
-        Path("docs/stages/P5/browser.json").write_text(
-            json.dumps(result, ensure_ascii=False, indent=2)
-        )
+        (evidence / "browser.json").write_text(json.dumps(result, ensure_ascii=False, indent=2))
         print(json.dumps(result, ensure_ascii=False))
         browser.close()
 finally:

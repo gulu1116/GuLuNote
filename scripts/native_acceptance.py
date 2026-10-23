@@ -18,6 +18,8 @@ env = {
     "GULUNOTE_ORIGINS": f"http://127.0.0.1:{port}",
 }
 root = Path(env["GULUNOTE_DATA_ROOT"])
+evidence = Path(os.getenv("GULUNOTE_EVIDENCE_DIR", str(root / "evidence")))
+evidence.mkdir(parents=True, exist_ok=True)
 log = open(root / "logs/native-acceptance.log", "w")
 process = None
 
@@ -87,7 +89,7 @@ try:
         "clean_os_dependency_install": "not_verified",
         "compose_runtime": "not_verified",
     }
-    Path("docs/stages/P8/native.json").write_text(json.dumps(result, ensure_ascii=False, indent=2))
+    (evidence / "native.json").write_text(json.dumps(result, ensure_ascii=False, indent=2))
     print(json.dumps(result, ensure_ascii=False, indent=2))
 finally:
     if process and process.poll() is None:

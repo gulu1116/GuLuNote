@@ -15,6 +15,17 @@ class Config:
     @classmethod
     def load(cls):
         url = os.environ.get("GULUNOTE_DB_URL", "")
+        if not url and os.getenv("GULUNOTE_DB_HOST"):
+            from sqlalchemy.engine import URL
+
+            url = URL.create(
+                "mysql+pymysql",
+                username=os.getenv("GULUNOTE_DB_USER", "gulunote"),
+                password=os.environ["GULUNOTE_DB_PASSWORD"],
+                host=os.environ["GULUNOTE_DB_HOST"],
+                database=os.getenv("GULUNOTE_DB_NAME", "gulunote"),
+                query={"charset": "utf8mb4"},
+            ).render_as_string(hide_password=False)
         if not url.startswith("mysql+pymysql://"):
             raise ValueError("请设置 GULUNOTE_DB_URL，必须使用 MySQL + PyMySQL")
         mode = os.getenv("GULUNOTE_MODE", "real")

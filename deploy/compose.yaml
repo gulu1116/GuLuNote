@@ -1,7 +1,8 @@
-# Candidate configuration; real Docker acceptance is still required.
+# Build frontend and backend together; keep all persistent data outside the image.
 services:
   mysql:
     image: mysql:8.4.6
+    restart: unless-stopped
     environment:
       MYSQL_DATABASE: gulunote
       MYSQL_USER: gulunote
@@ -17,7 +18,10 @@ services:
   migrate:
     build: {context: .., dockerfile: deploy/Dockerfile}
     environment: &env
-      GULUNOTE_DB_URL: mysql+pymysql://gulunote:${MYSQL_PASSWORD}@mysql/gulunote?charset=utf8mb4
+      GULUNOTE_DB_HOST: mysql
+      GULUNOTE_DB_NAME: gulunote
+      GULUNOTE_DB_USER: gulunote
+      GULUNOTE_DB_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD}
       GULUNOTE_DATA_ROOT: /data
       GULUNOTE_FRONT_DIST: /app/front/dist
       GULUNOTE_RENDER_ORIGIN: http://127.0.0.1:8000
@@ -29,6 +33,7 @@ services:
   app:
     build: {context: .., dockerfile: deploy/Dockerfile}
     init: true
+    restart: unless-stopped
     environment:
       <<: *env
       GULUNOTE_BIND: 0.0.0.0
@@ -39,5 +44,10 @@ services:
     command: ["python", "-m", "app.supervisor.main"]
     depends_on: {migrate: {condition: service_completed_successfully}}
     stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/ready', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
 volumes:
   mysql-data:
