@@ -1,0 +1,12 @@
+{
+  "uid": 1000,
+  "source_build_migration_health": "passed",
+  "worker_pdf_math_diagram_image": "passed",
+  "portable_roundtrip": "passed",
+  "note_id": "58d8dbf1-49b4-4011-a904-510cec8cdbc0",
+  "epoch": "41596c38-d71c-4523-b889-732e1e308e21",
+  "pdf_bytes": 82545,
+  "restart_persistence": "passed",
+  "candidate_input_validation": "passed",
+  "pdf_visual_qa": "passed"
+}

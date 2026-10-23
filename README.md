@@ -1,6 +1,6 @@
 # GuLuNote 开发候选版
 
-这是基于上传前端和00～09/P0～P8文档实施的可运行开发候选版，**尚未达到原计划全部放行条件**。已实现的本地笔记系统经过真实MySQL、API和浏览器测试；AI外部接入、真手机、Compose、恢复故障等结论见 `docs/stages/P8/report.md` 和 `docs/acceptance-matrix.md`。请先用独立测试资料验证。
+本项目已完成一轮深度审查与修复，覆盖真实前后端、离线草稿、后台任务、附件、导入导出、恢复与依赖安全。当前验证与剩余限制见 `docs/stages/review-20261023/review.json` 和 `docs/known-issues.md`；P0～P8报告保留历史状态，不能代替当前验收，也不能据局部通过宣称全部初版需求完成。
 
 ## 目录与前端补丁
 
@@ -14,9 +14,9 @@
 先将原上传压缩包中的 `front/` 放到本项目根目录，然后应用补丁（只应用一次）：
 
 ```bash
+git apply --check --directory=front frontend-patches/integration.patch
+git apply --directory=front frontend-patches/integration.patch
 cd front
-git apply --check ../frontend-patches/integration.patch
-git apply ../frontend-patches/integration.patch
 npm ci
 npm run typecheck
 npm test
@@ -24,7 +24,7 @@ npm run build
 cd ..
 ```
 
-使用Node 22与npm；当前环境精确版本见 `docs/stages/P8/candidate.json`。默认真实API，原演示只用于显式 `VITE_DATA_MODE=demo` 测试。旧演示IndexedDB不删除，但尚无把其中用户数据迁入后端的自动向导；先通过旧界面导出。新缓存数据库为 `gulunote-server-v1` v2。
+使用Node 22与npm；当前依赖以 `front/package-lock.json` 和 `requirements.lock` 为准，审查环境见本轮验收记录。默认真实API，原演示只用于显式 `VITE_DATA_MODE=demo` 测试。旧演示IndexedDB不删除，但尚无把其中用户数据迁入后端的自动向导；先通过旧界面导出。新缓存数据库为 `gulunote-server-v1` v2。
 
 ## 原生安装与运行（Linux）
 
@@ -36,7 +36,7 @@ CREATE USER 'gulunote'@'localhost' IDENTIFIED BY 'REPLACE_WITH_YOUR_PASSWORD';
 GRANT ALL PRIVILEGES ON gulunote.* TO 'gulunote'@'localhost';
 ```
 
-复制 `.env.example` 为 `.env` 并填写URL。URL中密码的特殊字符需百分号编码；`.env`由shell读取，复杂值用单引号包裹。`GULUNOTE_DATA_ROOT`推荐绝对路径，保护该目录权限，备份密钥另行保管。首次联网准备：
+复制 `deploy/native.env.example` 为 `.env` 并填写URL。URL中密码的特殊字符需百分号编码；`.env`由shell读取，复杂值用单引号包裹。`GULUNOTE_DATA_ROOT`推荐绝对路径，保护该目录权限，备份密钥另行保管。首次联网准备：
 
 ```bash
 ./scripts/bootstrap.sh --mode native
@@ -50,9 +50,9 @@ GRANT ALL PRIVILEGES ON gulunote.* TO 'gulunote'@'localhost';
 
 MySQL须自行启动并持久运行。首次运行由迁移脚本创建四分区及基础设置；不要用 `metadata.create_all` 代替迁移。升级前停止服务、备份，再执行 `.venv/bin/python scripts/migrate.py`；当前尚未完成所有历史版本升级矩阵。
 
-## Compose候选配置（未运行验证）
+## Compose安装与运行
 
-本环境无Docker，以下配置未经实际容器验收，不能替代原生测试。先补入并构建前端，在 `.env` 额外设置 `MYSQL_PASSWORD`、`MYSQL_ROOT_PASSWORD`（推荐随机十六进制密码，避免URL转义问题）。设置绝对 `GULUNOTE_DATA_ROOT`。
+复制 `deploy/compose.env.example` 为根目录 `.env`，填写独立密码和绝对 `GULUNOTE_DATA_ROOT`。构建会在Node容器中编译已应用补丁的前端，再安装Python依赖和PDF渲染所需的Chromium headless shell，无需预先生成 `front/dist`。数据库密码通过独立环境变量组装URL，避免特殊字符破坏连接字符串。
 
 ```bash
 ./scripts/bootstrap.sh --mode compose
@@ -61,7 +61,7 @@ MySQL须自行启动并持久运行。首次运行由迁移脚本创建四分区
 ./scripts/stop.sh --mode compose
 ```
 
-Compose含MySQL、一次性迁移、supervisor应用容器；本机8000端口只绑定127.0.0.1。8443映射只在LAN listener启用后提供业务连接。普通停止保留卷，切勿用 `down -v` 作为修复手段。同一数据目录不得同时运行原生和Compose。容器目前以镜像默认用户运行，UID/卷权限仍需目标机确认。
+Compose含MySQL、一次性迁移、supervisor应用容器；本机8000端口只绑定127.0.0.1。8443映射只在LAN listener启用后提供业务连接。普通停止保留卷，切勿用 `down -v` 作为修复手段。同一数据目录不得同时运行原生和Compose。应用和迁移容器默认使用UID/GID 1000；数据目录需允许该身份读写。其他UID的宿主机请显式设置Compose的 `user` 或调整测试目录归属，不要对整个项目放宽权限。
 
 ## LAN与HTTPS
 
@@ -71,7 +71,7 @@ LAN入口不提供密钥配置管理接口。当前应用面向可信个人局�
 
 ## 数据、AI与恢复
 
-使用说明和数据操作见 `docs/operations.md`。完整恢复需停服务并使用具备CREATE DATABASE权限的专用恢复账号；不建议把该权限授予日常应用账号。代码不会执行备份中的SQL。
+使用说明和数据操作见 `docs/operations.md`。完整恢复需停服务。日常应用账号保持当前库权限，可用 `GULUNOTE_RESTORE_DB_URL` 指定同一MySQL服务上的专用恢复账号；该账号须能CREATE DATABASE及向原应用账号授予新库权限。恢复会先核验新库，再切换活动指针；中断后由supervisor按journal核验或回退。代码不会执行备份中的SQL。
 
 AI默认无配置，不会在打开/保存时自动调用。可配置Chat Completions兼容HTTPS服务；只经Mock/模拟HTTP验收。Codex尚未完成官方授权与工具隔离，实现明确拒绝调用，不能配置成已可用。
 
@@ -92,3 +92,18 @@ PYTHONPATH=backend .venv/bin/python scripts/acceptance_environment.py scripts/pe
 验收脚本只用合成资料。数据库和证据会保留供检查；运行前确认环境变量，不要用正式库测试。浏览器验收需要已构建front、Chromium和可用8000端口。性能脚本每项30次，API计时不代表浏览器端到端。
 
 从bundle恢复Git：`git clone history.bundle GuLuNote-history`。交付版本索引见顶层 `DELIVERY.json`，阶段提交见 `docs/stages/P8/commits.json`。不得将候选版的局部通过改写为整个初版验收通过。
+
+本轮完整浏览器回归（仅独立测试库）：
+
+```bash
+PYTHONPATH=backend .venv/bin/python scripts/acceptance_environment.py scripts/system_acceptance.py
+```
+
+重新生成或核验累计补丁时，必须保存一份未应用补丁的原始 `front`，不能把当前目录当作基线：
+
+```bash
+python3 scripts/frontend_patch.py --baseline /path/to/original/front
+python3 scripts/frontend_patch.py --baseline /path/to/original/front --check
+```
+
+顶层 `DELIVERY.json` 与 `history.bundle` 保留原交付快照；本轮修复版本以当前Feature分支和 `docs/stages/review-20261023/` 记录为准。
