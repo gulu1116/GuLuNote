@@ -93,6 +93,42 @@ index 4941bcc..b211cb0 100644
      } catch {
      } finally {
        setCreating(false);
+diff --git a/src/components/EditorPanels.tsx b/src/components/EditorPanels.tsx
+index 658c526..35fc271 100644
+--- a/src/components/EditorPanels.tsx
++++ b/src/components/EditorPanels.tsx
+@@ -1,3 +1,4 @@
++import {ServerAnalysis} from './ServerAI';
+ import { useState } from "react";
+ import { useNavigate } from "react-router-dom";
+ import { useLibrary } from "../data/context";
+@@ -278,7 +279,7 @@ export function References({
+     </Modal>
+   );
+ }
+-export function Analysis({
++function DemoAnalysis({
+   note,
+   onClose,
+ }: {
+@@ -372,3 +373,5 @@ export function Analysis({
+     </Modal>
+   );
+ }
++
++export function Analysis(props:{note:Note;onClose:()=>void}){return demoMode?<DemoAnalysis {...props}/>:<ServerAnalysis {...props}/>;}
+diff --git a/src/components/ServerAI.tsx b/src/components/ServerAI.tsx
+new file mode 100644
+index 0000000..ebd3fa2
+--- /dev/null
++++ b/src/components/ServerAI.tsx
+@@ -0,0 +1,6 @@
++import {useEffect,useState} from 'react';
++import {api,write,selectedProvider,waitAI} from '../data/server';
++import {Modal,ErrorMessage} from './Primitives';
++import {type Note} from '../data/types';
++export function ProviderChoice(){const [items,setItems]=useState<any[]>([]);const [value,setValue]=useState(localStorage.getItem('gulunote.provider')||'');useEffect(()=>{void api('/providers').then(r=>setItems(r.items)).catch(()=>{});},[]);return <select aria-label="服务商与模型" value={value} onChange={e=>{setValue(e.target.value);localStorage.setItem('gulunote.provider',e.target.value);}}><option value="">选择服务商与模型</option>{items.map(p=><option key={p.id} value={p.id}>{p.display_name} · {p.kind==='mock'?'模拟服务':p.model}</option>)}</select>;}
++export function ServerAnalysis({note,onClose}:{note:Note;onClose:()=>void}){const [result,setResult]=useState<any>();const [error,setError]=useState('');const [busy,setBusy]=useState(false);return <Modal title="分析当前笔记" onClose={onClose}><p>将发送已保存的标题和正文。摘要独立存储，不改写正文。</p><ProviderChoice/><ErrorMessage message={error}/><button className="primary" disabled={busy} onClick={async()=>{setBusy(true);try{const r=await write('/ai/analyses',{note_id:note.id,source_revision:String(note.revision),provider_id:await selectedProvider()});setResult(await waitAI(r.request_id));}catch(e){setError((e as Error).message);}finally{setBusy(false);}}}>确认分析</button>{result&&<><p>{result.result_json.mock?'模拟结果':'分析结果'}</p><p>{result.result_json.summary}</p><p>关键词：{result.result_json.keywords.join('、')}</p><p>标签建议：{result.result_json.tag_suggestions.join('、')}</p><button onClick={async()=>{try{const ids=[];const all=(await api('/tags')).items;for(const name of result.result_json.tag_suggestions){ids.push(all.find((t:any)=>t.name===name)?.id||(await write('/tags',{name})).id);}await write(`/ai/analyses/${result.id}/apply`,{source_revision:result.analysis.source_revision,tree_revision:result.analysis.tree_revision,content_hash:result.analysis.content_hash,tag_ids:ids});onClose();}catch(e){setError((e as Error).message);}}}>确认添加建议标签</button></>}</Modal>;}
 diff --git a/src/data/context.tsx b/src/data/context.tsx
 index 295b8b6..60853ba 100644
 --- a/src/data/context.tsx
@@ -120,11 +156,11 @@ index 295b8b6..60853ba 100644
        {toast && (
          <div className="toast" role="status">
 diff --git a/src/data/repository.ts b/src/data/repository.ts
-index 63208d3..f1de8a5 100644
+index 63208d3..7b2f9b8 100644
 --- a/src/data/repository.ts
 +++ b/src/data/repository.ts
 @@ -1,3 +1,5 @@
-+import {loadServer, executeServer, uploadServer, draftPut, draftGet, draftClear} from './server';
++import {loadServer, executeServer, uploadServer, draftPut, draftGet, draftClear, askServer} from './server';
 +export {resolveCreated} from './server';
  import { openDB } from "idb";
  import { seed } from "./seed";
@@ -206,12 +242,26 @@ index 63208d3..f1de8a5 100644
    }
    const database = await db;
    const tx = database.transaction("library", "readwrite");
+@@ -301,12 +300,7 @@ export async function askLibrary(
+   data: LibraryData,
+   signal: AbortSignal,
+ ): Promise<Answer> {
+-  if (!demoMode)
+-    return request("/ai/ask", {
+-      method: "POST",
+-      body: JSON.stringify({ question, scope }),
+-      signal,
+-    });
++  if (!demoMode)return askServer(question,scope,signal);
+   await new Promise<void>((resolve, reject) => {
+     const t = setTimeout(resolve, 500);
+     signal.addEventListener(
 diff --git a/src/data/server.ts b/src/data/server.ts
 new file mode 100644
-index 0000000..d59ee79
+index 0000000..9af0e63
 --- /dev/null
 +++ b/src/data/server.ts
-@@ -0,0 +1,109 @@
+@@ -0,0 +1,120 @@
 +import { openDB } from 'idb';
 +import { defaultPreferences, type LibraryData, type Note, type Folder, type Section, uid } from './types';
 +import type { Command } from './repository';
@@ -321,6 +371,17 @@ index 0000000..d59ee79
 + if(tag){const t=tags.find(t=>t.name===tag);if(t)params.set('tag_ids',t.id);}if(favorite)params.set('favorite','true');
 + const rows:any[]=[];let cursor='';do{if(cursor)params.set('cursor',cursor);const r=await api('/search?'+params,{signal});rows.push(...r.items);cursor=r.next_cursor||'';}while(cursor);return rows.map(r=>r.note_id);
 +}
++export async function selectedProvider(){const id=localStorage.getItem('gulunote.provider');if(!id)throw Error('请先在当前页面选择服务商；未配置时到设置添加。');return id;}
++export async function waitAI(id:string,signal?:AbortSignal){
++ try{for(;;){if(signal?.aborted)throw new DOMException('已取消','AbortError');const r=await api('/ai/requests/'+id,{signal});if(r.state==='completed')return r;if(!['queued','generating'].includes(r.state))throw Error(r.error||r.result_json?.error||r.state);await new Promise(r=>setTimeout(r,700));}}
++ catch(e){if(signal?.aborted)await write('/ai/requests/'+id+'/cancel').catch(()=>{});throw e;}
++}
++export async function askServer(question:string,scope:string,signal:AbortSignal){
++ const section=boot.sections.find((r:any)=>r.code===scope);
++ const selected=scope==='all'?{kind:'all'}:section?{kind:'section',section_id:section.id}:state.notes.some(n=>n.id===scope)?{kind:'selected_notes',note_ids:[scope]}:{kind:'folder',folder_id:scope};
++ const r=await write('/ai/questions',{question,scope:selected,provider_id:await selectedProvider()});const result=await waitAI(r.request_id,signal);
++ return {text:result.result_json.answer,mock:result.result_json.mock,evidence:result.evidence.filter((e:any)=>result.result_json.citations.includes(e.evidence_id)).map((e:any)=>({id:e.evidence_id,noteId:e.note_id,title:e.title,path:e.path_json.join(' / '),quote:e.excerpt,revision:e.source_revision}))};
++}
 diff --git a/src/data/types.ts b/src/data/types.ts
 index 36dc89e..a0f6fab 100644
 --- a/src/data/types.ts
@@ -343,6 +404,32 @@ index 36dc89e..a0f6fab 100644
  };
  export type Answer = { text: string; evidence: Evidence[]; mock: boolean };
  export const uid = () => {
+diff --git a/src/pages/Assistant.tsx b/src/pages/Assistant.tsx
+index f98671f..568b4d6 100644
+--- a/src/pages/Assistant.tsx
++++ b/src/pages/Assistant.tsx
+@@ -1,3 +1,4 @@
++import {ProviderChoice} from '../components/ServerAI';
+ import { useEffect, useRef, useState } from "react";
+ import { useNavigate } from "react-router-dom";
+ import { useLibrary } from "../data/context";
+@@ -53,6 +54,7 @@ export function Assistant() {
+         description="回答旁保留来源；知识库没有充分依据时，明确说明。"
+       />
+       <div className="scope-bar">
++        {!demoMode && <ProviderChoice/>}
+         <span className="tag">范围：{scopeName}</span>
+         <span>
+           服务商与模型：{demoMode ? "Mock · 演示检索" : "当前服务配置"}
+@@ -67,7 +69,7 @@ export function Assistant() {
+       </div>
+       <div className="answer-grid">
+         <div className="answer-body">
+-          {initial ? (
++          {initial && !demoMode ? <p>请选择范围与服务商，再发送问题。</p> : initial ? (
+             <>
+               <div className="question-bubble">
+                 自动保存和手动保存有什么区别？
 diff --git a/src/pages/Library.tsx b/src/pages/Library.tsx
 index 7fd0535..ff96f3e 100644
 --- a/src/pages/Library.tsx
@@ -407,14 +494,28 @@ index ea27fac..45ee5ba 100644
          className="search-form"
          onSubmit={(e) => {
 diff --git a/src/pages/Settings.tsx b/src/pages/Settings.tsx
-index 3882e6d..9301e6e 100644
+index 3882e6d..100d27b 100644
 --- a/src/pages/Settings.tsx
 +++ b/src/pages/Settings.tsx
-@@ -1,3 +1,4 @@
+@@ -1,3 +1,5 @@
++import {write} from '../data/server';
 +import { resolveCreated } from '../data/repository';
  import { useState } from "react";
  import { useNavigate, useParams } from "react-router-dom";
  import { useLibrary } from "../data/context";
+@@ -266,10 +268,8 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
+             disabled={demoMode || busy || !provider.name || !provider.model}
+             onClick={() =>
+               void action(async () => {
+-                await request("/providers", {
+-                  method: "POST",
+-                  body: JSON.stringify(provider),
+-                });
++                const p=await write('/providers',{display_name:provider.name,kind:'openai_compatible_chat_completions',endpoint:provider.endpoint,model:provider.model});
++                if(provider.key)await write(`/providers/${p.id}/credentials`,{action:'set',secret:provider.key,expected_revision:p.revision});
+                 setProvider({ ...provider, key: "" });
+                 notify("服务配置已保存，尚未测试连接");
+               })
 diff --git a/tests/raw-baseline.test.ts b/tests/raw-baseline.test.ts
 new file mode 100644
 index 0000000..cabef97
