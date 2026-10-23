@@ -1,0 +1,327 @@
+diff --git a/src/data/repository.ts b/src/data/repository.ts
+index cfb18cb..7590a1f 100644
+--- a/src/data/repository.ts
++++ b/src/data/repository.ts
+@@ -38,6 +38,7 @@ export type Command =
+   | {
+       type: "note.content";
+       id: string;
++      libraryEpoch?: string;
+       title: string;
+       body: string;
+       manual: boolean;
+@@ -258,20 +259,26 @@ export async function execute(c: Command) {
+   await tx.done;
+   return next;
+ }
+-export async function putDraft(id: string, title: string, body: string) {
+-  if (!demoMode) return draftPut(id, title, body);
++export async function putDraft(
++  id: string,
++  title: string,
++  body: string,
++  epoch?: string,
++) {
++  if (!demoMode) return draftPut(id, title, body, epoch);
+   await (
+     await db
+   ).put("drafts", { id, title, body, updatedAt: Date.now() }, id);
+ }
+ export async function getDraft(
+   id: string,
++  epoch?: string,
+ ): Promise<{ title: string; body: string; updatedAt: number } | undefined> {
+-  if (!demoMode) return draftGet(id);
++  if (!demoMode) return draftGet(id, epoch);
+   return (await db).get("drafts", id);
+ }
+-export async function clearDraft(id: string) {
+-  if (!demoMode) return draftClear(id);
++export async function clearDraft(id: string, epoch?: string) {
++  if (!demoMode) return draftClear(id, epoch);
+   await (await db).delete("drafts", id);
+ }
+ export async function uploadAsset(noteId: string, file: File) {
+diff --git a/src/data/server.ts b/src/data/server.ts
+index 1c0112c..a3e06de 100644
+--- a/src/data/server.ts
++++ b/src/data/server.ts
+@@ -30,12 +30,9 @@ let online = true;
+ export const getSyncNotice = () => syncNotice;
+ const aliases = new Map<string, string>();
+ export const resolveCreated = (id: string) => aliases.get(id) || id;
+-const writer =
+-  typeof sessionStorage === "undefined"
+-    ? uid()
+-    : sessionStorage.getItem("gulunote-writer") || uid();
+-if (typeof sessionStorage !== "undefined")
+-  sessionStorage.setItem("gulunote-writer", writer);
++// Browsers clone sessionStorage when duplicating a tab. Each document needs its
++// own writer identity; older drafts remain available through explicit recovery.
++const writer = uid();
+ export async function api<T = any>(
+   path: string,
+   options: RequestInit = {},
+@@ -118,7 +115,10 @@ async function fetchServer(): Promise<LibraryData> {
+     const db = await local;
+     const cached = await db.get("state", "cache");
+     if (!cached) throw e;
+-    boot = await db.get("state", "bootstrap");
++    boot = {
++      ...(await db.get("state", "bootstrap")),
++      library_epoch: cached.epoch,
++    };
+     state = cached.data;
+     online = false;
+     syncNotice = "当前使用浏览器缓存，修改将在连接恢复后同步";
+@@ -154,7 +154,7 @@ async function fetchServer(): Promise<LibraryData> {
+           .map((h) => h.id)
+           .join(","),
+     );
+-    appendBundle(batch, roots, ns, vs, assets, nextFolders);
++    appendBundle(batch, roots, ns, vs, assets, nextFolders, epoch);
+   }
+   const nextTasks = new Map();
+   const tasks = (await all("/tasks")).map((t: any) => {
+@@ -201,6 +201,7 @@ function appendBundle(
+   vs: LibraryData["versions"],
+   assets: LibraryData["assets"],
+   folderMap: Map<string, any> = folderHeads,
++  epoch: string = boot.library_epoch,
+ ) {
+   for (const a of batch.assets)
+     assets.push({
+@@ -229,6 +230,7 @@ function appendBundle(
+       state?.folders.find((f) => f.id === n.folder_id)?.section;
+     ns.push({
+       id: n.id,
++      libraryEpoch: epoch,
+       title: n.title,
+       body: n.markdown,
+       section,
+@@ -297,12 +299,13 @@ async function applyServer(c: Command) {
+       if (!n) throw Error("笔记不可用，草稿已保留");
+       const database = await local;
+       const tx = database.transaction(["outbox", "counters"], "readwrite");
+-      const key = boot.library_epoch + ":" + writer + ":" + id;
++      const epoch = c.libraryEpoch || n.libraryEpoch || boot.library_epoch;
++      const key = epoch + ":" + writer + ":" + id;
+       const seq =
+         BigInt((await tx.objectStore("counters").get(key)) || "0") + 1n;
+       const op = {
+         operation_id: uid(),
+-        library_epoch: boot.library_epoch,
++        library_epoch: epoch,
+         writer_id: writer,
+         client_seq: String(seq),
+         base_revision: String(n.revision),
+@@ -570,7 +573,12 @@ export function flush() {
+ export async function pending() {
+   return (await local).count("outbox");
+ }
+-export async function draftPut(id: string, title: string, body: string) {
++export async function draftPut(
++  id: string,
++  title: string,
++  body: string,
++  epoch?: string,
++) {
+   if (!boot) boot = await (await local).get("state", "bootstrap");
+   if (!boot) throw Error("无法确定知识库身份");
+   await (
+@@ -578,17 +586,15 @@ export async function draftPut(id: string, title: string, body: string) {
+   ).put(
+     "drafts",
+     { title, body, updatedAt: Date.now() },
+-    boot.library_epoch + ":" + writer + ":" + id,
++    (epoch || boot.library_epoch) + ":" + writer + ":" + id,
+   );
+ }
+-export async function draftGet(id: string) {
++export async function draftGet(id: string, epoch?: string) {
+   if (!boot) boot = await (await local).get("state", "bootstrap");
+   if (!boot) return undefined;
++  epoch ||= boot.library_epoch;
+   const db = await local;
+-  const own = await db.get(
+-    "drafts",
+-    boot.library_epoch + ":" + writer + ":" + id,
+-  );
++  const own = await db.get("drafts", epoch + ":" + writer + ":" + id);
+   if (own) return own;
+   const tx = db.transaction("drafts");
+   const keys = await tx.store.getAllKeys();
+@@ -596,7 +602,7 @@ export async function draftGet(id: string) {
+   const recovered = values
+     .filter(
+       (_, i) =>
+-        String(keys[i]).startsWith(boot.library_epoch + ":") &&
++        String(keys[i]).startsWith(epoch + ":") &&
+         String(keys[i]).endsWith(":" + id),
+     )
+     .filter(
+@@ -608,11 +614,11 @@ export async function draftGet(id: string) {
+     .sort((a, b) => b.updatedAt - a.updatedAt)[0];
+   return recovered ? { ...recovered, recovered: true } : undefined;
+ }
+-export async function draftClear(id: string) {
++export async function draftClear(id: string, epoch?: string) {
+   if (boot)
+     await (
+       await local
+-    ).delete("drafts", boot.library_epoch + ":" + writer + ":" + id);
++    ).delete("drafts", (epoch || boot.library_epoch) + ":" + writer + ":" + id);
+ }
+ export async function exportLocalDrafts() {
+   const db = await local;
+diff --git a/src/data/types.ts b/src/data/types.ts
+index a0f6fab..54f875b 100644
+--- a/src/data/types.ts
++++ b/src/data/types.ts
+@@ -13,6 +13,7 @@ export type Folder = {
+ };
+ export type Note = {
+   id: string;
++  libraryEpoch?: string;
+   title: string;
+   body: string;
+   section: Section;
+diff --git a/src/pages/Editor.tsx b/src/pages/Editor.tsx
+index 8cd2237..aeded5d 100644
+--- a/src/pages/Editor.tsx
++++ b/src/pages/Editor.tsx
+@@ -30,7 +30,7 @@ export function Editor() {
+   const { data } = useLibrary();
+   const note = data!.notes.find((n) => n.id === id);
+   return note ? (
+-    <NoteEditor key={id} note={note} />
++    <NoteEditor key={`${note.libraryEpoch || "demo"}:${id}`} note={note} />
+   ) : (
+     <section className="content-panel glass">
+       <Empty>这篇笔记不存在或已经被删除。</Empty>
+@@ -77,10 +77,16 @@ function NoteEditor({ note }: { note: Note }) {
+     const operation = queue.current
+       .catch(() => {})
+       .then(async () => {
+-        await run({ type: "note.content", id: note.id, ...payload, manual });
++        await run({
++          type: "note.content",
++          id: note.id,
++          libraryEpoch: note.libraryEpoch,
++          ...payload,
++          manual,
++        });
+         if (seq.current === version) {
+           dirty.current = false;
+-          await clearDraft(note.id);
++          await clearDraft(note.id, note.libraryEpoch);
+           if (mounted.current) {
+             setStatus(
+               demoMode
+@@ -100,7 +106,12 @@ function NoteEditor({ note }: { note: Note }) {
+       await operation;
+     } catch (e) {
+       try {
+-        await putDraft(note.id, current.current.title, current.current.body);
++        await putDraft(
++          note.id,
++          current.current.title,
++          current.current.body,
++          note.libraryEpoch,
++        );
+         if (mounted.current) setStatus("已保存在此浏览器，等待连接恢复");
+       } catch {
+         if (mounted.current) setStatus("当前更改尚未持久保存");
+@@ -114,7 +125,7 @@ function NoteEditor({ note }: { note: Note }) {
+   useEffect(() => {
+     mounted.current = true;
+     let active = true;
+-    getDraft(note.id)
++    getDraft(note.id, note.libraryEpoch)
+       .then((draft) => {
+         if (
+           active &&
+@@ -141,7 +152,12 @@ function NoteEditor({ note }: { note: Note }) {
+       clearTimeout(timer.current);
+       clearTimeout(draftTimer.current);
+       if (dirty.current)
+-        void putDraft(note.id, current.current.title, current.current.body);
++        void putDraft(
++          note.id,
++          current.current.title,
++          current.current.body,
++          note.libraryEpoch,
++        ).catch(() => {});
+     };
+   }, [note.id]);
+   useEffect(() => {
+@@ -177,7 +193,7 @@ function NoteEditor({ note }: { note: Note }) {
+     clearTimeout(draftTimer.current);
+     {
+       const v = seq.current;
+-      void putDraft(note.id, next.title, next.body)
++      void putDraft(note.id, next.title, next.body, note.libraryEpoch)
+         .then(() => {
+           if (mounted.current && dirty.current && v === seq.current)
+             setStatus("已保存在此浏览器");
+@@ -490,7 +506,7 @@ function NoteEditor({ note }: { note: Note }) {
+             setTitle(v.title);
+             setBody(v.body);
+             current.current = { title: v.title, body: v.body };
+-            await clearDraft(note.id);
++            await clearDraft(note.id, note.libraryEpoch);
+             setStatus(demoMode ? "已在此浏览器恢复所选版本" : "已恢复所选版本");
+             setRichKey((k) => k + 1);
+             setMode("source");
+diff --git a/tests/server.test.ts b/tests/server.test.ts
+index f1e42cf..f4ea874 100644
+--- a/tests/server.test.ts
++++ b/tests/server.test.ts
+@@ -228,3 +228,47 @@ it("rejects a success response without the API envelope", async () => {
+   );
+   await expect(server.api("/broken")).rejects.toThrow("无效响应");
+ });
++
++it("keeps a live editor's old epoch after a background reconnect and restore", async () => {
++  const opened = (await server.loadServer()).notes[0];
++  epoch = "epoch-b";
++  await server.synchronize();
++  await server.draftPut(
++    note.id,
++    "恢复前草稿",
++    "不能写入新库",
++    opened.libraryEpoch,
++  );
++  calls = [];
++  await expect(
++    server.executeServer({
++      type: "note.content",
++      id: note.id,
++      libraryEpoch: opened.libraryEpoch,
++      title: "恢复前草稿",
++      body: "不能写入新库",
++      manual: true,
++    }),
++  ).rejects.toThrow("隔离");
++  expect(note.markdown).toBe("服务端正文");
++  expect(calls.some((c) => c.path.endsWith("/content"))).toBe(false);
++  expect((await server.listDrafts())[0]).toMatchObject({
++    epoch: "epoch-a",
++    body: "不能写入新库",
++  });
++  expect(await server.draftGet(note.id, "epoch-b")).toBeUndefined();
++});
++
++it("assigns separate writers even when a duplicated tab inherits sessionStorage", async () => {
++  sessionStorage.setItem("gulunote-writer", "copied-writer");
++  await server.draftPut(note.id, "第一页", "第一份未提交草稿");
++  vi.resetModules();
++  const second = await import("../src/data/server");
++  await second.loadServer();
++  await second.draftPut(note.id, "第二页", "第二份未提交草稿");
++  const drafts = await second.listDrafts();
++  expect(drafts).toHaveLength(2);
++  expect(new Set(drafts.map((d) => d.key)).size).toBe(2);
++  expect((await server.draftGet(note.id)).body).toBe("第一份未提交草稿");
++  expect((await second.draftGet(note.id)).body).toBe("第二份未提交草稿");
++});
