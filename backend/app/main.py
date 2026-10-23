@@ -14,6 +14,7 @@ from app.core.config import Config
 from app.core.errors import Problem, require
 from app.core.types import Empty, uid, iso
 from app.infrastructure.db import Database
+from app.infrastructure.runtime_gate import session_secret
 from app.infrastructure.schema import jobs, heads
 from app.infrastructure.uow import Ack, transact
 from app.worker.queue import TERMINAL
@@ -43,16 +44,7 @@ def respond(request, ack: Ack):
 def create_app(config=None, management=False):
     config = config or Config.load()
     db = Database(config)
-    secret_file = config.root / "secrets/session.key"
-    try:
-        with open(secret_file, "xb") as f:
-            import os
-
-            os.chmod(secret_file, 0o600)
-            f.write(secrets.token_bytes(32))
-    except FileExistsError:
-        pass
-    secret = secret_file.read_bytes()
+    secret = session_secret(config.root)
     app = FastAPI(title="GuLuNote", version="0.1.0")
     app.state.db = db
     app.state.management = management
@@ -69,14 +61,19 @@ def create_app(config=None, management=False):
         request.state.request_id = uid()
         started = time.monotonic()
         try:
-            host = urlparse("http://" + request.headers.get("host", "")).hostname
+            try:
+                host = urlparse("http://" + request.headers.get("host", "")).hostname
+            except ValueError:
+                host = None
             require(host in config.hosts, "INVALID_HOST", "访问地址不在允许列表中", 403)
             origin = request.headers.get("origin")
             require(
                 not origin or origin in config.origins, "INVALID_ORIGIN", "请求来源不受信任", 403
             )
             if request.url.path.startswith("/api/v1/") and request.url.path not in {
-                "/api/v1/bootstrap", "/api/v1/health/live", "/api/v1/runtime/status",
+                "/api/v1/bootstrap",
+                "/api/v1/health/live",
+                "/api/v1/runtime/status",
                 "/api/v1/runtime/access",
             }:
                 db.gate.check()
@@ -165,6 +162,29 @@ def create_app(config=None, management=False):
                 "meta": {"request_id": request.state.request_id},
             },
             status_code=503,
+        )
+
+    @app.exception_handler(OSError)
+    async def storage_error(request: Request, exc: OSError):
+        import errno
+
+        full = exc.errno in {errno.ENOSPC, errno.EDQUOT}
+        logger.error(
+            "storage_unavailable request_id=%s errno=%s", request.state.request_id, exc.errno
+        )
+        return JSONResponse(
+            {
+                "error": {
+                    "code": "STORAGE_FULL" if full else "STORAGE_UNAVAILABLE",
+                    "message": "存储空间不足，请保留草稿并释放空间后重试"
+                    if full
+                    else "文件暂不可用，请保留草稿并检查存储后重试",
+                    "retryable": True,
+                    "request_id": request.state.request_id,
+                }
+            },
+            status_code=507 if full else 503,
+            headers={"Cache-Control": "no-store"},
         )
 
     @app.get("/api/v1/health/live")
@@ -367,7 +387,10 @@ def create_app(config=None, management=False):
             require(not path.startswith("api/"), "NOT_FOUND", "接口不存在", 404)
             target = (config.front / path).resolve()
             require(target.is_relative_to(config.front), "INVALID_INPUT", "路径无效", 422)
-            return FileResponse(target if target.is_file() else config.front / "index.html")
+            if path.startswith("assets/") or target.suffix:
+                require(target.is_file(), "NOT_FOUND", "资源不存在", 404)
+            target = target if target.is_file() else config.front / "index.html"
+            return FileResponse(target, headers={"Cache-Control": "no-cache"})
 
     return app
 

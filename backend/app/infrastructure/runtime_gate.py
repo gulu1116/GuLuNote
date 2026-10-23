@@ -35,18 +35,22 @@ def durable_write(path: Path, content: bytes):
 
 def atomic_json(path: Path, value):
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    temp = path.with_name(path.name + f".{os.getpid()}.tmp")
-    with open(temp, "w", encoding="utf-8") as f:
-        os.chmod(temp, 0o600)
-        json.dump(value, f, ensure_ascii=False, sort_keys=True)
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(temp, path)
-    fd = os.open(path.parent, os.O_DIRECTORY)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
+    durable_write(path, json.dumps(value, ensure_ascii=False, sort_keys=True).encode("utf-8"))
+
+
+def session_secret(root: Path):
+    import secrets
+
+    path = root / "secrets/session.key"
+    # Readers must not observe an empty key while another API process starts.
+    with open(root / "runtime/session-key.lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if not path.exists():
+            durable_write(path, secrets.token_bytes(32))
+        secret = path.read_bytes()
+        if len(secret) != 32:
+            raise ValueError("会话密钥文件损坏，请检查 secrets/session.key；未覆盖现有文件")
+        return secret
 
 
 class RuntimeGate:

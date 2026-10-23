@@ -88,3 +88,65 @@ def test_counter_bounds():
     for value in ["18446744073709551616", "-1", "01", 1]:
         with pytest.raises(ValidationError):
             adapter.validate_python(value)
+
+
+def test_runtime_json_writers_do_not_share_temporary_files(tmp_path, monkeypatch):
+    import json
+    import threading
+    from app.infrastructure import runtime_gate
+
+    barrier = threading.Barrier(2)
+    original = runtime_gate.os.replace
+
+    def simultaneous(source, destination):
+        barrier.wait(timeout=5)
+        return original(source, destination)
+
+    monkeypatch.setattr(runtime_gate.os, "replace", simultaneous)
+    path = tmp_path / "status.json"
+    with ThreadPoolExecutor(2) as pool:
+        list(pool.map(lambda n: runtime_gate.atomic_json(path, {"writer": n}), [1, 2]))
+    assert json.loads(path.read_text()) in [{"writer": 1}, {"writer": 2}]
+    assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_concurrent_session_key_initialization(tmp_path):
+    from app.infrastructure.runtime_gate import session_secret
+
+    (tmp_path / "runtime").mkdir()
+    (tmp_path / "secrets").mkdir()
+    with ThreadPoolExecutor(8) as pool:
+        keys = list(pool.map(lambda _: session_secret(tmp_path), range(20)))
+    assert len(set(keys)) == 1 and len(keys[0]) == 32
+    key = tmp_path / "secrets/session.key"
+    assert key.stat().st_mode & 0o777 == 0o600
+    key.write_bytes(b"broken")
+    with pytest.raises(ValueError, match="密钥文件损坏"):
+        session_secret(tmp_path)
+    assert key.read_bytes() == b"broken"
+
+
+def test_missing_asset_is_not_html_and_storage_error_is_actionable(db, tmp_path):
+    import errno
+    from dataclasses import replace
+    from fastapi.testclient import TestClient
+    from app.main import create_app
+
+    (tmp_path / "index.html").write_text("<p>application shell</p>")
+    app = create_app(replace(db.config, front=tmp_path))
+
+    @app.get("/api/v1/review/storage-full")
+    def fail_storage():
+        raise OSError(errno.ENOSPC, "synthetic failure", "/private/path")
+
+    app.router.routes.insert(0, app.router.routes.pop())
+    with TestClient(app) as client:
+        assert client.get("/notes/example").status_code == 200
+        assert client.get("/assets/missing.jpg").status_code == 404
+        assert client.get("/missing.js").status_code == 404
+        assert client.get("/", headers={"host": "[malformed"}).status_code == 403
+        response = client.get("/api/v1/review/storage-full")
+        assert response.status_code == 507
+        assert response.json()["error"]["code"] == "STORAGE_FULL"
+        assert response.json()["error"]["request_id"]
+        assert "/private/path" not in response.text
