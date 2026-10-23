@@ -1,10 +1,9 @@
 """Conservative delayed cleanup. Losing the observation journal restarts the grace period."""
 
-from datetime import datetime, timezone
 import json
 import re
 import time
-from sqlalchemy import select, update, delete
+from sqlalchemy import select, update
 from app.infrastructure.runtime_gate import atomic_json
 from app.infrastructure.uow import internal
 from app.infrastructure.schema import jobs
@@ -45,13 +44,9 @@ def collect(db, at=None):
         ):
             release_pins(tx, tid)
             tx.conn.execute(update(transfers).where(transfers.c.id == tid).values(state=state))
-        cutoff = datetime.fromtimestamp(at - GRACE, timezone.utc).replace(tzinfo=None)
-        old_assets = select(assets.c.id).where(
-            assets.c.library_id == tx.lid, assets.c.created_at < cutoff
-        )
-        tx.conn.execute(
-            delete(refs).where(refs.c.asset_id.in_(old_assets), refs.c.ref_kind == "pending_insert")
-        )
+        # A pending image can still belong to an offline draft on another device.
+        # Only saving its reference, explicitly detaching it, or deleting its owner
+        # may release this protection; elapsed time cannot prove abandonment.
         protected = set(tx.conn.execute(select(refs.c.asset_id)).scalars())
         for a in tx.conn.execute(
             select(assets).where(assets.c.library_id == tx.lid, assets.c.state == "ready")
