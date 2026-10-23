@@ -1,9 +1,28 @@
-# 前端适配补丁
+# 前端累计适配补丁
 
-integration.patch相对用户上传的原front目录生成，包含18个新增或修改文件；不包含完整前端或素材。按根README的git apply步骤使用，不要对已应用过补丁的目录重复应用。
+`integration.patch` 相对原上传front目录生成，保留原布局、素材和编辑器，包含真实API接入及本轮深度审查修复。当前工作目录的front已应用，不能再次应用。
 
-修改范围：真实数据repository/IndexedDB队列、连接与草稿状态、搜索/AI接口、编辑器导出、打印页、少量路由/ID适配、必要类型与测试；保留原布局、素材和编辑器。新server.ts用50篇批量接口装配原LibraryData，后端默认真实模式。
+在另一个未修改的原始front上，从项目根目录执行一次：
 
-原演示数据继续保留，测试显式demo；不自动迁移旧演示中用户输入。Codex和网页完整备份目前禁用且解释原因，CLI备份可用。前端未修复问题逐条列在docs/known-issues.md的FE01～FE16，不代表这18个文件已完成全部UI验收。
+```bash
+git apply --check --directory=front frontend-patches/integration.patch
+git apply --directory=front frontend-patches/integration.patch
+cd front
+npm ci
+npm run typecheck
+npm test
+npm run build
+```
 
-原包应用检查已执行，并逐文件与当前前端字节比较通过，证据为docs/stages/P8/patch-check.json。不要将前端累计patch当成后端源码；后端在backend目录完整交付。
+默认真实API。旧演示只在显式 `VITE_DATA_MODE=demo` 构建时启用；旧浏览器数据不自动删除或迁移。完整系统按根README运行。
+
+本轮修复涵盖持久草稿与增量同步、后台状态刷新、过期会话重试、真实导出下载、ZIP预检导入、服务商管理、分析确认与追问、计划周期边界、打印样式及依赖安全补丁。原始资产不变。
+
+维护时保留原始front的独立副本；生成脚本不再修改基线，也不依赖旧机器上的压缩包绝对路径：
+
+```bash
+python3 scripts/frontend_patch.py --baseline /path/to/original/front
+python3 scripts/frontend_patch.py --baseline /path/to/original/front --check
+```
+
+脚本先生成累计补丁，再从新复制的原始基线验证应用并逐文件核对。验收摘要见 `docs/stages/review-20261023/patch-check.json`；已修复与未完成边界见 `docs/known-issues.md`。

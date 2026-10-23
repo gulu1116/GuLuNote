@@ -1,8 +1,79 @@
+diff --git a/.env.example b/.env.example
+index b108391..7758a84 100644
+--- a/.env.example
++++ b/.env.example
+@@ -1,3 +1,3 @@
+ # demo: 浏览器独立体验；api: 接入同源后端，不会退回演示数据
+-VITE_DATA_MODE=demo
++VITE_DATA_MODE=api
+ VITE_API_BASE=/api/v1
+diff --git a/README.md b/README.md
+index 585b77a..b250c8d 100644
+--- a/README.md
++++ b/README.md
+@@ -2,14 +2,15 @@
+ 
+ **最终视觉依据：`GuLuNote_最终界面设计_完整交付包.zip`。技术与需求 v1.0 仅补充功能边界。**
+ 
+-本目录是 React + TypeScript + Vite 前端工程，包含源代码、固定依赖锁文件、原始视觉资产、已构建静态页面、启动脚本和验收记录。解压后的目录为 **`GuLuNote/front/`**。没有后端、MySQL 服务或真实模型服务。
++本目录是 React + TypeScript + Vite 前端工程，已接入根目录的 FastAPI/MySQL 后端，默认使用真实同源 API。完整系统安装、运行、备份和验证请按根目录 [README](../README.md)；单独启动静态服务不能替代后端。
+ 
+ ## 1. 立即打开
+ 
+-已提供 `dist/`，安装 Python 3 的电脑无需 Node 即可查看：
++需要单独体验原浏览器演示时，先显式构建演示版：
+ 
+ ```bash
+ cd GuLuNote/front
++VITE_DATA_MODE=demo npm run build
+ python3 scripts/serve.py
+ ```
+ 
+@@ -21,7 +22,7 @@ python3 scripts/serve.py
+ python3 scripts/serve.py --host 0.0.0.0 --port 4173
+ ```
+ 
+-手机访问电脑实际局域网 IP 的 4173 端口。**当前默认是浏览器演示模式，各设备分别保存演示数据，尚不共享知识库。** 普通局域网 HTTP 可查看在线界面；Service Worker 离线壳需要 localhost 或可信 HTTPS。
++手机访问电脑实际局域网 IP 的 4173 端口。此处显式构建的演示版各设备分别保存数据。真实跨设备访问需使用根目录运行说明的 HTTPS LAN 入口；离线壳需要 localhost 或可信 HTTPS。
+ 
+ ## 2. 开发与重新构建
+ 
+@@ -58,11 +59,11 @@ npm run build
+ 
+ ## 4. 数据与接口边界
+ 
+-默认 `VITE_DATA_MODE=demo`，首次打开写入少量与设计一致的演示笔记/任务，之后读写当前浏览器。刷新不会重置；更换浏览器、清除站点数据会丢失该浏览器中的数据，请用设置中的备份入口保留需要的内容。
++默认使用真实 API；只有显式 `VITE_DATA_MODE=demo` 才使用原演示库。演示与真实缓存分库，切换不会删除原数据。本机草稿与待同步队列持久化到 IndexedDB，不能清除站点数据代替修复同步问题。
+ 
+ 设置中可查看 AI 与连接界面，但 **API Key、Codex 授权、真实上传、MySQL、跨设备同步、完整服务端备份与后台作业需要后端**。浏览器模式不会显示“已连接服务端”或“模型调用成功”。
+ 
+-`src/data/repository.ts` 中保留 HTTP 接口适配入口。`.env.example` 提供切换参数，详细对接说明在 [docs/后端对接边界.md](docs/后端对接边界.md)。**API 模式是待联调接口，不是已完成的全栈版本**；正式后端 DTO、分页、保存幂等、离线提交队列、SSE、授权、上传会话需要联合确认与联调。
++`src/data/server.ts` 实现真实 API、幂等保存、增量失效同步、上传会话、后台导出与 AI 请求。原 [后端对接边界](docs/后端对接边界.md) 记录前端初始交付状态；当前接口以根目录 `contracts/openapi.json` 为准，剩余限制见 `../docs/known-issues.md`。
+ 
+ ## 5. 目录说明
+ 
 diff --git a/package-lock.json b/package-lock.json
-index 7153c13..ed7f8f1 100644
+index 7153c13..f924eea 100644
 --- a/package-lock.json
 +++ b/package-lock.json
-@@ -30,6 +30,7 @@
+@@ -17,51 +17,43 @@
+         "@tiptap/pm": "3.32.0",
+         "@tiptap/react": "3.32.0",
+         "@tiptap/starter-kit": "3.32.0",
+-        "fflate": "0.8.2",
++        "fflate": "0.8.3",
+         "idb": "8.0.3",
+-        "katex": "0.16.22",
+-        "mermaid": "11.10.1",
++        "katex": "0.18.2",
++        "mermaid": "11.17.2",
+         "react": "19.1.1",
+         "react-dom": "19.1.1",
+         "react-markdown": "10.1.0",
+-        "react-router-dom": "7.8.2",
++        "react-router-dom": "7.18.4",
+         "rehype-katex": "7.0.1",
+         "remark-gfm": "4.0.1",
          "remark-math": "6.0.0"
        },
        "devDependencies": {
@@ -10,7 +81,485 @@ index 7153c13..ed7f8f1 100644
          "@types/react": "19.1.12",
          "@types/react-dom": "19.1.9",
          "@vitejs/plugin-react": "5.0.2",
-@@ -2356,6 +2357,16 @@
+         "fake-indexeddb": "6.2.2",
+         "prettier": "3.6.2",
+         "typescript": "5.9.2",
+-        "vite": "7.1.4",
+-        "vitest": "3.2.4"
++        "vite": "7.3.7",
++        "vitest": "5.0.5"
+       }
+     },
+     "node_modules/@antfu/install-pkg": {
+-      "version": "1.1.0",
+-      "resolved": "https://registry.npmjs.org/@antfu/install-pkg/-/install-pkg-1.1.0.tgz",
+-      "integrity": "sha512-MGQsmw10ZyI+EJo45CdSER4zEb+p31LpDAFp2Z3gkSd1yqVZGi0Ebx++YTEMonJy4oChEMLsxZ64j8FH6sSqtQ==",
++      "version": "2.1.0",
++      "resolved": "https://registry.npmjs.org/@antfu/install-pkg/-/install-pkg-2.1.0.tgz",
++      "integrity": "sha512-sdg9NxU3zR4Mnawfbc/x6GB5Wf17WYud5qOuEuxXjaKpYpMkISSJEjItGebXJ2bQ4DIcly4NYH23mtkGJjvKUw==",
+       "license": "MIT",
+       "dependencies": {
+-        "package-manager-detector": "^1.3.0",
+-        "tinyexec": "^1.0.1"
++        "package-manager-detector": "^1.8.0",
++        "tinyexec": "^1.3.1"
+       },
+       "funding": {
+         "url": "https://github.com/sponsors/antfu"
+       }
+     },
+-    "node_modules/@antfu/utils": {
+-      "version": "8.1.1",
+-      "resolved": "https://registry.npmjs.org/@antfu/utils/-/utils-8.1.1.tgz",
+-      "integrity": "sha512-Mex9nXf9vR6AhcXmMrlz/HVgYYZpVGJ6YlPgwl7UnaFpnshXs6EK/oa5Gpf3CzENMjkvEx2tQtntGnb7UtSTOQ==",
+-      "license": "MIT",
+-      "funding": {
+-        "url": "https://github.com/sponsors/antfu"
+-      }
+-    },
+     "node_modules/@babel/code-frame": {
+       "version": "7.29.7",
+       "resolved": "https://registry.npmjs.org/@babel/code-frame/-/code-frame-7.29.7.tgz",
+@@ -350,55 +342,10 @@
+       "integrity": "sha512-jigsZK+sMF/cuiB7sERuo9V7N9jx+dhmHHnQyDSVdpZwVutaBu7WvNYqMDLSgFgfB30n452TP3vjDAvFC973mA==",
+       "license": "MIT"
+     },
+-    "node_modules/@chevrotain/cst-dts-gen": {
+-      "version": "11.0.3",
+-      "resolved": "https://registry.npmjs.org/@chevrotain/cst-dts-gen/-/cst-dts-gen-11.0.3.tgz",
+-      "integrity": "sha512-BvIKpRLeS/8UbfxXxgC33xOumsacaeCKAjAeLyOn7Pcp95HiRbrpl14S+9vaZLolnbssPIUuiUd8IvgkRyt6NQ==",
+-      "license": "Apache-2.0",
+-      "dependencies": {
+-        "@chevrotain/gast": "11.0.3",
+-        "@chevrotain/types": "11.0.3",
+-        "lodash-es": "4.17.21"
+-      }
+-    },
+-    "node_modules/@chevrotain/cst-dts-gen/node_modules/lodash-es": {
+-      "version": "4.17.21",
+-      "resolved": "https://registry.npmjs.org/lodash-es/-/lodash-es-4.17.21.tgz",
+-      "integrity": "sha512-mKnC+QJ9pWVzv+C4/U3rRsHapFfHvQFoFB92e52xeyGMcX6/OlIl78je1u8vePzYZSkkogMPJ2yjxxsb89cxyw==",
+-      "license": "MIT"
+-    },
+-    "node_modules/@chevrotain/gast": {
+-      "version": "11.0.3",
+-      "resolved": "https://registry.npmjs.org/@chevrotain/gast/-/gast-11.0.3.tgz",
+-      "integrity": "sha512-+qNfcoNk70PyS/uxmj3li5NiECO+2YKZZQMbmjTqRI3Qchu8Hig/Q9vgkHpI3alNjr7M+a2St5pw5w5F6NL5/Q==",
+-      "license": "Apache-2.0",
+-      "dependencies": {
+-        "@chevrotain/types": "11.0.3",
+-        "lodash-es": "4.17.21"
+-      }
+-    },
+-    "node_modules/@chevrotain/gast/node_modules/lodash-es": {
+-      "version": "4.17.21",
+-      "resolved": "https://registry.npmjs.org/lodash-es/-/lodash-es-4.17.21.tgz",
+-      "integrity": "sha512-mKnC+QJ9pWVzv+C4/U3rRsHapFfHvQFoFB92e52xeyGMcX6/OlIl78je1u8vePzYZSkkogMPJ2yjxxsb89cxyw==",
+-      "license": "MIT"
+-    },
+-    "node_modules/@chevrotain/regexp-to-ast": {
+-      "version": "11.0.3",
+-      "resolved": "https://registry.npmjs.org/@chevrotain/regexp-to-ast/-/regexp-to-ast-11.0.3.tgz",
+-      "integrity": "sha512-1fMHaBZxLFvWI067AVbGJav1eRY7N8DDvYCTwGBiE/ytKBgP8azTdgyrKyWZ9Mfh09eHWb5PgTSO8wi7U824RA==",
+-      "license": "Apache-2.0"
+-    },
+     "node_modules/@chevrotain/types": {
+-      "version": "11.0.3",
+-      "resolved": "https://registry.npmjs.org/@chevrotain/types/-/types-11.0.3.tgz",
+-      "integrity": "sha512-gsiM3G8b58kZC2HaWR50gu6Y1440cHiJ+i3JUvcp/35JchYejb2+5MVeJK0iKThYpAa/P2PYFV4hoi44HD+aHQ==",
+-      "license": "Apache-2.0"
+-    },
+-    "node_modules/@chevrotain/utils": {
+-      "version": "11.0.3",
+-      "resolved": "https://registry.npmjs.org/@chevrotain/utils/-/utils-11.0.3.tgz",
+-      "integrity": "sha512-YslZMgtJUyuMbZ+aKvfF3x1f5liK4mWNxghFRv7jqRR9C3R3fAOGTTKvxXDa2Y1s9zSbcpuO0cAxDYsc9SrXoQ==",
++      "version": "11.1.2",
++      "resolved": "https://registry.npmjs.org/@chevrotain/types/-/types-11.1.2.tgz",
++      "integrity": "sha512-U+HFai5+zmJCkK86QsaJtoITlboZHBqrVketcO2ROv865xfCMSFpELQoz1GkX5GzME8pTa+3kbKrZHQtI0gdbw==",
+       "license": "Apache-2.0"
+     },
+     "node_modules/@codemirror/autocomplete": {
+@@ -553,9 +500,9 @@
+       }
+     },
+     "node_modules/@esbuild/aix-ppc64": {
+-      "version": "0.25.12",
+-      "resolved": "https://registry.npmjs.org/@esbuild/aix-ppc64/-/aix-ppc64-0.25.12.tgz",
+-      "integrity": "sha512-Hhmwd6CInZ3dwpuGTF8fJG6yoWmsToE+vYgD4nytZVxcu1ulHpUQRAB1UJ8+N1Am3Mz4+xOByoQoSZf4D+CpkA==",
++      "version": "0.28.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/aix-ppc64/-/aix-ppc64-0.28.2.tgz",
++      "integrity": "sha512-XExcO+dvLKvVtNTibSTBej1NCAbaGhWn9Ww1ZPx80qsahhPFe/8jgWP0IchNe0F3HwkU7n8ejhH8bjonqht8mQ==",
+       "cpu": [
+         "ppc64"
+       ],
+@@ -570,9 +517,9 @@
+       }
+     },
+     "node_modules/@esbuild/android-arm": {
+-      "version": "0.25.12",
+-      "resolved": "https://registry.npmjs.org/@esbuild/android-arm/-/android-arm-0.25.12.tgz",
+-      "integrity": "sha512-VJ+sKvNA/GE7Ccacc9Cha7bpS8nyzVv0jdVgwNDaR4gDMC/2TTRc33Ip8qrNYUcpkOHUT5OZ0bUcNNVZQ9RLlg==",
++      "version": "0.28.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/android-arm/-/android-arm-0.28.2.tgz",
++      "integrity": "sha512-kXXoiPVVGQcnIYGOeaovwOURpniDBpSq4A03qkQ+BMQqtGG6HYap3xne9C1O1yo4TR3qxlCX5IqqmX6fFo2Lqg==",
+       "cpu": [
+         "arm"
+       ],
+@@ -587,9 +534,9 @@
+       }
+     },
+     "node_modules/@esbuild/android-arm64": {
+-      "version": "0.25.12",
+-      "resolved": "https://registry.npmjs.org/@esbuild/android-arm64/-/android-arm64-0.25.12.tgz",
+-      "integrity": "sha512-6AAmLG7zwD1Z159jCKPvAxZd4y/VTO0VkprYy+3N2FtJ8+BQWFXU+OxARIwA46c5tdD9SsKGZ/1ocqBS/gAKHg==",
++      "version": "0.28.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/android-arm64/-/android-arm64-0.28.2.tgz",
++      "integrity": "sha512-5YfKeeI8qWfBZIX+u2xZC3Zlb3Os/gLS2sbEKM+I4ZOcsWmHS2WLysCcQZDAFRslDUU5Oiq44gf6PYN1vGwG5A==",
+       "cpu": [
+         "arm64"
+       ],
+@@ -604,9 +551,9 @@
+       }
+     },
+     "node_modules/@esbuild/android-x64": {
+-      "version": "0.25.12",
+-      "resolved": "https://registry.npmjs.org/@esbuild/android-x64/-/android-x64-0.25.12.tgz",
+-      "integrity": "sha512-5jbb+2hhDHx5phYR2By8GTWEzn6I9UqR11Kwf22iKbNpYrsmRB18aX/9ivc5cabcUiAT/wM+YIZ6SG9QO6a8kg==",
++      "version": "0.28.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/android-x64/-/android-x64-0.28.2.tgz",
++      "integrity": "sha512-O387ite7SzUyCcy3JQX4P4bLtEA7bLLkx+esve5JHnyYfNTxcVpXZo9jhdB0lTKN44gztELTdU7nS8Nr16Fs1Q==",
+       "cpu": [
+         "x64"
+       ],
+@@ -621,9 +568,9 @@
+       }
+     },
+     "node_modules/@esbuild/darwin-arm64": {
+-      "version": "0.25.12",
+-      "resolved": "https://registry.npmjs.org/@esbuild/darwin-arm64/-/darwin-arm64-0.25.12.tgz",
+-      "integrity": "sha512-N3zl+lxHCifgIlcMUP5016ESkeQjLj/959RxxNYIthIg+CQHInujFuXeWbWMgnTo4cp5XVHqFPmpyu9J65C1Yg==",
++      "version": "0.28.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/darwin-arm64/-/darwin-arm64-0.28.2.tgz",
++      "integrity": "sha512-n4KqkOQrraxHJcgjM1RvwbigfQKIKJVpM7xp+KsxiyUSrRdIXnt73VhrPAx0fV44hgfmIVKjxMN9J1t5jySVkw==",
+       "cpu": [
+         "arm64"
+       ],
+@@ -638,9 +585,9 @@
+       }
+     },
+     "node_modules/@esbuild/darwin-x64": {
+-      "version": "0.25.12",
+-      "resolved": "https://registry.npmjs.org/@esbuild/darwin-x64/-/darwin-x64-0.25.12.tgz",
+-      "integrity": "sha512-HQ9ka4Kx21qHXwtlTUVbKJOAnmG1ipXhdWTmNXiPzPfWKpXqASVcWdnf2bnL73wgjNrFXAa3yYvBSd9pzfEIpA==",
++      "version": "0.28.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/darwin-x64/-/darwin-x64-0.28.2.tgz",
++      "integrity": "sha512-uq6suIWYP37qzGddBKPw5QEQPi6HiLGsO7UmkpfyaYNQ3D+rN6w6WfwH+nuqcGXWvawGwxOEroO4YGnFh95azw==",
+       "cpu": [
+         "x64"
+       ],
+@@ -655,9 +602,9 @@
+       }
+     },
+     "node_modules/@esbuild/freebsd-arm64": {
+-      "version": "0.25.12",
+-      "resolved": "https://registry.npmjs.org/@esbuild/freebsd-arm64/-/freebsd-arm64-0.25.12.tgz",
+-      "integrity": "sha512-gA0Bx759+7Jve03K1S0vkOu5Lg/85dou3EseOGUes8flVOGxbhDDh/iZaoek11Y8mtyKPGF3vP8XhnkDEAmzeg==",
++      "version": "0.28.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/freebsd-arm64/-/freebsd-arm64-0.28.2.tgz",
++      "integrity": "sha512-n+I0BTSRIoy+d6RPKnEVwql5UwBJolytvY4mAOIEJorKlqgPII8ix6slVVrfZ5Tnj7glIZvloylbB/EJPMWEXw==",
+       "cpu": [
+         "arm64"
+       ],
+@@ -672,9 +619,9 @@
+       }
+     },
+     "node_modules/@esbuild/freebsd-x64": {
+-      "version": "0.25.12",
+-      "resolved": "https://registry.npmjs.org/@esbuild/freebsd-x64/-/freebsd-x64-0.25.12.tgz",
+-      "integrity": "sha512-TGbO26Yw2xsHzxtbVFGEXBFH0FRAP7gtcPE7P5yP7wGy7cXK2oO7RyOhL5NLiqTlBh47XhmIUXuGciXEqYFfBQ==",
++      "version": "0.28.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/freebsd-x64/-/freebsd-x64-0.28.2.tgz",
++      "integrity": "sha512-78XJTJkvPs0kz2w61301PJjXl4g7q3JqiYMZ/M/yVI73EHBrCRTgkhu9oqG7vPqq+a/yadEW8aD+agKlk5xrmg==",
+       "cpu": [
+         "x64"
+       ],
+@@ -689,9 +636,9 @@
+       }
+     },
+     "node_modules/@esbuild/linux-arm": {
+-      "version": "0.25.12",
+-      "resolved": "https://registry.npmjs.org/@esbuild/linux-arm/-/linux-arm-0.25.12.tgz",
+-      "integrity": "sha512-lPDGyC1JPDou8kGcywY0YILzWlhhnRjdof3UlcoqYmS9El818LLfJJc3PXXgZHrHCAKs/Z2SeZtDJr5MrkxtOw==",
++      "version": "0.28.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/linux-arm/-/linux-arm-0.28.2.tgz",
++      "integrity": "sha512-XlDnu2q5yoqems+xay6wSAcg9DDD7K9RLKZEBOMZm3ckNpJBvOX20tSfby8KfrrhINDyv9V2YVZKY/SpoGJI8w==",
+       "cpu": [
+         "arm"
+       ],
+@@ -706,9 +653,9 @@
+       }
+     },
+     "node_modules/@esbuild/linux-arm64": {
+-      "version": "0.25.12",
+-      "resolved": "https://registry.npmjs.org/@esbuild/linux-arm64/-/linux-arm64-0.25.12.tgz",
+-      "integrity": "sha512-8bwX7a8FghIgrupcxb4aUmYDLp8pX06rGh5HqDT7bB+8Rdells6mHvrFHHW2JAOPZUbnjUpKTLg6ECyzvas2AQ==",
++      "version": "0.28.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/linux-arm64/-/linux-arm64-0.28.2.tgz",
++      "integrity": "sha512-pW4AC0P3it8c7do9MVM4p51FzHzdM/TZrerurgRcHJ2WTa1VQ1CIq18xncfpBJw4ojkiZZrKW2yIBWBP92j6Ug==",
+       "cpu": [
+         "arm64"
+       ],
+@@ -723,9 +670,9 @@
+       }
+     },
+     "node_modules/@esbuild/linux-ia32": {
+-      "version": "0.25.12",
+-      "resolved": "https://registry.npmjs.org/@esbuild/linux-ia32/-/linux-ia32-0.25.12.tgz",
+-      "integrity": "sha512-0y9KrdVnbMM2/vG8KfU0byhUN+EFCny9+8g202gYqSSVMonbsCfLjUO+rCci7pM0WBEtz+oK/PIwHkzxkyharA==",
++      "version": "0.28.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/linux-ia32/-/linux-ia32-0.28.2.tgz",
++      "integrity": "sha512-CYbnj78HsIeA+DhgUKgFCfvNsTHFhMMrinUrMZpDXJXKN8T3XViTZ/+wtHeVxEWY8ewSzTFN+nRmSwO2tZaLUQ==",
+       "cpu": [
+         "ia32"
+       ],
+@@ -740,9 +687,9 @@
+       }
+     },
+     "node_modules/@esbuild/linux-loong64": {
+-      "version": "0.25.12",
+-      "resolved": "https://registry.npmjs.org/@esbuild/linux-loong64/-/linux-loong64-0.25.12.tgz",
+-      "integrity": "sha512-h///Lr5a9rib/v1GGqXVGzjL4TMvVTv+s1DPoxQdz7l/AYv6LDSxdIwzxkrPW438oUXiDtwM10o9PmwS/6Z0Ng==",
++      "version": "0.28.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/linux-loong64/-/linux-loong64-0.28.2.tgz",
++      "integrity": "sha512-buwkd8nsph4R+ajRvw0qM5Hja/TXQow3ptzWO2EbG/cqcIkHloRrdlBtQlshyYGTNFvfkfJ5tpPLVkY4DtsPfQ==",
+       "cpu": [
+         "loong64"
+       ],
+@@ -757,9 +704,9 @@
+       }
+     },
+     "node_modules/@esbuild/linux-mips64el": {
+-      "version": "0.25.12",
+-      "resolved": "https://registry.npmjs.org/@esbuild/linux-mips64el/-/linux-mips64el-0.25.12.tgz",
+-      "integrity": "sha512-iyRrM1Pzy9GFMDLsXn1iHUm18nhKnNMWscjmp4+hpafcZjrr2WbT//d20xaGljXDBYHqRcl8HnxbX6uaA/eGVw==",
++      "version": "0.28.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/linux-mips64el/-/linux-mips64el-0.28.2.tgz",
++      "integrity": "sha512-ZVykbDyk7519VwiNb9Lcj9m8XM6v5V9uKPvrEMkkEedVewf+0itkhahp4HDpgERXhwLRpWFypsGbG/J8s0QjJA==",
+       "cpu": [
+         "mips64el"
+       ],
+@@ -774,9 +721,9 @@
+       }
+     },
+     "node_modules/@esbuild/linux-ppc64": {
+-      "version": "0.25.12",
+-      "resolved": "https://registry.npmjs.org/@esbuild/linux-ppc64/-/linux-ppc64-0.25.12.tgz",
+-      "integrity": "sha512-9meM/lRXxMi5PSUqEXRCtVjEZBGwB7P/D4yT8UG/mwIdze2aV4Vo6U5gD3+RsoHXKkHCfSxZKzmDssVlRj1QQA==",
++      "version": "0.28.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/linux-ppc64/-/linux-ppc64-0.28.2.tgz",
++      "integrity": "sha512-CAXl+Dtd9UUuJd8pKKdwh6MLm3MUMiqMPmhZ3tTSXPqfyQ3vDl6R5hZdZ/kYojK4ofXtdfSv1tFq8XzWx3heNQ==",
+       "cpu": [
+         "ppc64"
+       ],
+@@ -791,9 +738,9 @@
+       }
+     },
+     "node_modules/@esbuild/linux-riscv64": {
+-      "version": "0.25.12",
+-      "resolved": "https://registry.npmjs.org/@esbuild/linux-riscv64/-/linux-riscv64-0.25.12.tgz",
+-      "integrity": "sha512-Zr7KR4hgKUpWAwb1f3o5ygT04MzqVrGEGXGLnj15YQDJErYu/BGg+wmFlIDOdJp0PmB0lLvxFIOXZgFRrdjR0w==",
++      "version": "0.28.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/linux-riscv64/-/linux-riscv64-0.28.2.tgz",
++      "integrity": "sha512-GeXCej4IQtU1B+QlDV8W/RRvbzI3O/Stss+/bCXv4lZls5WGRtu2a+3JkA3i4qIUlMXpcHebWpF8AkJhATowuA==",
+       "cpu": [
+         "riscv64"
+       ],
+@@ -808,9 +755,9 @@
+       }
+     },
+     "node_modules/@esbuild/linux-s390x": {
+-      "version": "0.25.12",
+-      "resolved": "https://registry.npmjs.org/@esbuild/linux-s390x/-/linux-s390x-0.25.12.tgz",
+-      "integrity": "sha512-MsKncOcgTNvdtiISc/jZs/Zf8d0cl/t3gYWX8J9ubBnVOwlk65UIEEvgBORTiljloIWnBzLs4qhzPkJcitIzIg==",
++      "version": "0.28.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/linux-s390x/-/linux-s390x-0.28.2.tgz",
++      "integrity": "sha512-3H1weTYZPxt/WOhByszQZybS9w5lKzUn1FDMsgEChbHWQwHYQQRfBxgCcZvPhjHfKyJjIievvMmEUawJrdY9Dg==",
+       "cpu": [
+         "s390x"
+       ],
+@@ -825,9 +772,9 @@
+       }
+     },
+     "node_modules/@esbuild/linux-x64": {
+-      "version": "0.25.12",
+-      "resolved": "https://registry.npmjs.org/@esbuild/linux-x64/-/linux-x64-0.25.12.tgz",
+-      "integrity": "sha512-uqZMTLr/zR/ed4jIGnwSLkaHmPjOjJvnm6TVVitAa08SLS9Z0VM8wIRx7gWbJB5/J54YuIMInDquWyYvQLZkgw==",
++      "version": "0.28.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/linux-x64/-/linux-x64-0.28.2.tgz",
++      "integrity": "sha512-4xTZr1FUmSoQW4XIWmit3tzQrUTZM+N3P0XV8xROKYF50XfI7xeO90+1bZvNwxIufQ9hDQVRJH5YhgPVF8A/HQ==",
+       "cpu": [
+         "x64"
+       ],
+@@ -842,9 +789,9 @@
+       }
+     },
+     "node_modules/@esbuild/netbsd-arm64": {
+-      "version": "0.25.12",
+-      "resolved": "https://registry.npmjs.org/@esbuild/netbsd-arm64/-/netbsd-arm64-0.25.12.tgz",
+-      "integrity": "sha512-xXwcTq4GhRM7J9A8Gv5boanHhRa/Q9KLVmcyXHCTaM4wKfIpWkdXiMog/KsnxzJ0A1+nD+zoecuzqPmCRyBGjg==",
++      "version": "0.28.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/netbsd-arm64/-/netbsd-arm64-0.28.2.tgz",
++      "integrity": "sha512-sSATRjPeDBg3pdgHoQfoYBob11Kk1FGa9lui5RIHZCoCkJa9QKlvl3/vKz2usCmYYjs7ymJR/2Nnsqe+Hjt5nw==",
+       "cpu": [
+         "arm64"
+       ],
+@@ -859,9 +806,9 @@
+       }
+     },
+     "node_modules/@esbuild/netbsd-x64": {
+-      "version": "0.25.12",
+-      "resolved": "https://registry.npmjs.org/@esbuild/netbsd-x64/-/netbsd-x64-0.25.12.tgz",
+-      "integrity": "sha512-Ld5pTlzPy3YwGec4OuHh1aCVCRvOXdH8DgRjfDy/oumVovmuSzWfnSJg+VtakB9Cm0gxNO9BzWkj6mtO1FMXkQ==",
++      "version": "0.28.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/netbsd-x64/-/netbsd-x64-0.28.2.tgz",
++      "integrity": "sha512-lqnzCV+mM0gIADaKihiCg6ifgfU2L3h5E33rNQBN1Y4MaVGnzryzmvvf7UHxprpQdE8hpqLolJ9Rl+SkIRDpyw==",
+       "cpu": [
+         "x64"
+       ],
+@@ -876,9 +823,9 @@
+       }
+     },
+     "node_modules/@esbuild/openbsd-arm64": {
+-      "version": "0.25.12",
+-      "resolved": "https://registry.npmjs.org/@esbuild/openbsd-arm64/-/openbsd-arm64-0.25.12.tgz",
+-      "integrity": "sha512-fF96T6KsBo/pkQI950FARU9apGNTSlZGsv1jZBAlcLL1MLjLNIWPBkj5NlSz8aAzYKg+eNqknrUJ24QBybeR5A==",
++      "version": "0.28.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/openbsd-arm64/-/openbsd-arm64-0.28.2.tgz",
++      "integrity": "sha512-AL2qJILH7lNjrDmCQDvdxMfAUIv8KMNZOvrwAQ8i8//ntL9FflhOyMJ8OZSMBb8/AWXe3/5v5S20y3zCoZWKoQ==",
+       "cpu": [
+         "arm64"
+       ],
+@@ -893,9 +840,9 @@
+       }
+     },
+     "node_modules/@esbuild/openbsd-x64": {
+-      "version": "0.25.12",
+-      "resolved": "https://registry.npmjs.org/@esbuild/openbsd-x64/-/openbsd-x64-0.25.12.tgz",
+-      "integrity": "sha512-MZyXUkZHjQxUvzK7rN8DJ3SRmrVrke8ZyRusHlP+kuwqTcfWLyqMOE3sScPPyeIXN/mDJIfGXvcMqCgYKekoQw==",
++      "version": "0.28.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/openbsd-x64/-/openbsd-x64-0.28.2.tgz",
++      "integrity": "sha512-QtiuPytchRyC4rwUKhexJdQKvDuZ6hWloi3igqPQNUJCS1/v9EiO3UTOXR6A3FoMo4fnAKbWJdqaIwhOzh8qEw==",
+       "cpu": [
+         "x64"
+       ],
+@@ -910,9 +857,9 @@
+       }
+     },
+     "node_modules/@esbuild/openharmony-arm64": {
+-      "version": "0.25.12",
+-      "resolved": "https://registry.npmjs.org/@esbuild/openharmony-arm64/-/openharmony-arm64-0.25.12.tgz",
+-      "integrity": "sha512-rm0YWsqUSRrjncSXGA7Zv78Nbnw4XL6/dzr20cyrQf7ZmRcsovpcRBdhD43Nuk3y7XIoW2OxMVvwuRvk9XdASg==",
++      "version": "0.28.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/openharmony-arm64/-/openharmony-arm64-0.28.2.tgz",
++      "integrity": "sha512-WkhYDmpTjLvGlScA1rwjRUmhl4k8oXR3cIbtqWmELgU/dFeHHlEllxDvdWcNJV9rbzCexB5vz8gtNewWLgCT7Q==",
+       "cpu": [
+         "arm64"
+       ],
+@@ -927,9 +874,9 @@
+       }
+     },
+     "node_modules/@esbuild/sunos-x64": {
+-      "version": "0.25.12",
+-      "resolved": "https://registry.npmjs.org/@esbuild/sunos-x64/-/sunos-x64-0.25.12.tgz",
+-      "integrity": "sha512-3wGSCDyuTHQUzt0nV7bocDy72r2lI33QL3gkDNGkod22EsYl04sMf0qLb8luNKTOmgF/eDEDP5BFNwoBKH441w==",
++      "version": "0.28.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/sunos-x64/-/sunos-x64-0.28.2.tgz",
++      "integrity": "sha512-GPMSkTOtMnv2U2F8gxe4Io6qmVs+YKyp832Etqqxr0hFngmXQ3rzwytelm3GIn7T4VviRUlf3sOgBOiTdvaf7g==",
+       "cpu": [
+         "x64"
+       ],
+@@ -944,9 +891,9 @@
+       }
+     },
+     "node_modules/@esbuild/win32-arm64": {
+-      "version": "0.25.12",
+-      "resolved": "https://registry.npmjs.org/@esbuild/win32-arm64/-/win32-arm64-0.25.12.tgz",
+-      "integrity": "sha512-rMmLrur64A7+DKlnSuwqUdRKyd3UE7oPJZmnljqEptesKM8wx9J8gx5u0+9Pq0fQQW8vqeKebwNXdfOyP+8Bsg==",
++      "version": "0.28.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/win32-arm64/-/win32-arm64-0.28.2.tgz",
++      "integrity": "sha512-PIhhEkE9uPBleRBrQEJpUn7MBnibZzbGzYWPmY3x+YoVg/95zbjB4CxPPOQ8l5tYYM4mMaCthF8/1DIfBQQyWQ==",
+       "cpu": [
+         "arm64"
+       ],
+@@ -961,9 +908,9 @@
+       }
+     },
+     "node_modules/@esbuild/win32-ia32": {
+-      "version": "0.25.12",
+-      "resolved": "https://registry.npmjs.org/@esbuild/win32-ia32/-/win32-ia32-0.25.12.tgz",
+-      "integrity": "sha512-HkqnmmBoCbCwxUKKNPBixiWDGCpQGVsrQfJoVGYLPT41XWF8lHuE5N6WhVia2n4o5QK5M4tYr21827fNhi4byQ==",
++      "version": "0.28.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/win32-ia32/-/win32-ia32-0.28.2.tgz",
++      "integrity": "sha512-YmJbfTlvU7Sdn9BB+4PRES4oB6pxgS37MAONj+hBr/cpXS1aBPKXxNnDbu+QCWPj0o9dgyxeq79g6c5P8KeuYA==",
+       "cpu": [
+         "ia32"
+       ],
+@@ -978,9 +925,9 @@
+       }
+     },
+     "node_modules/@esbuild/win32-x64": {
+-      "version": "0.25.12",
+-      "resolved": "https://registry.npmjs.org/@esbuild/win32-x64/-/win32-x64-0.25.12.tgz",
+-      "integrity": "sha512-alJC0uCZpTFrSL0CCDjcgleBXPnCrEAhTBILpeAp7M/OFgoqtAetfBzX0xM00MUsVVPpVjlPuMbREqnZCXaTnA==",
++      "version": "0.28.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/win32-x64/-/win32-x64-0.28.2.tgz",
++      "integrity": "sha512-5ebpxr3nWMzrL/rnUI755Jkuee0bHL/Gq0WTF9lvcpv73wAp5eu8MfBUgWK9bhWvZjj7yX8etf/8tI8Ney695g==",
+       "cpu": [
+         "x64"
+       ],
+@@ -1029,19 +976,14 @@
+       "license": "MIT"
+     },
+     "node_modules/@iconify/utils": {
+-      "version": "2.3.0",
+-      "resolved": "https://registry.npmjs.org/@iconify/utils/-/utils-2.3.0.tgz",
+-      "integrity": "sha512-GmQ78prtwYW6EtzXRU1rY+KwOKfz32PD7iJh6Iyqw68GiKuoZ2A6pRtzWONz5VQJbp50mEjXh/7NkumtrAgRKA==",
++      "version": "3.1.7",
++      "resolved": "https://registry.npmjs.org/@iconify/utils/-/utils-3.1.7.tgz",
++      "integrity": "sha512-JZHlwdID+dy+lTgbYC8NEC4zeugqeYsc6jewvzb4c58kHauJn+X7rNwQjxz5p2qSjqaEeQoLkCIQ9v/H4PK0/w==",
+       "license": "MIT",
+       "dependencies": {
+-        "@antfu/install-pkg": "^1.0.0",
+-        "@antfu/utils": "^8.1.0",
++        "@antfu/install-pkg": "^2.0.1",
+         "@iconify/types": "^2.0.0",
+-        "debug": "^4.4.0",
+-        "globals": "^15.14.0",
+-        "kolorist": "^1.8.0",
+-        "local-pkg": "^1.0.0",
+-        "mlly": "^1.7.4"
++        "import-meta-resolve": "^4.2.0"
+       }
+     },
+     "node_modules/@jridgewell/gen-mapping": {
+@@ -1168,12 +1110,12 @@
+       "license": "MIT"
+     },
+     "node_modules/@mermaid-js/parser": {
+-      "version": "0.6.3",
+-      "resolved": "https://registry.npmjs.org/@mermaid-js/parser/-/parser-0.6.3.tgz",
+-      "integrity": "sha512-lnjOhe7zyHjc+If7yT4zoedx2vo4sHaTmtkl1+or8BRTnCtDmcTpAjpzDSfCZrshM5bCoz0GyidzadJAH1xobA==",
++      "version": "1.2.1",
++      "resolved": "https://registry.npmjs.org/@mermaid-js/parser/-/parser-1.2.1.tgz",
++      "integrity": "sha512-n12NohV3mrUyUL2o93IgG/ifeW9FTyeJn3zDxkhwa8MJ9Fxg3HQMlA3RiGmD/3UnJvheztkjjQAjA2T4LmUcpw==",
+       "license": "MIT",
+       "dependencies": {
+-        "langium": "3.3.1"
++        "@chevrotain/types": "~11.1.2"
+       }
+     },
+     "node_modules/@napi-rs/lzma-linux-x64-gnu": {
+@@ -2356,6 +2298,16 @@
        "integrity": "sha512-GsCCIZDE/p3i96vtEqx+7dBUGXrc7zeSK3wwPHIaRThS+9OhWIXRqzs4d6k1SVU8g91DrNRWxWUGhp5KXQb2VA==",
        "license": "MIT"
      },
@@ -27,22 +576,1181 @@ index 7153c13..ed7f8f1 100644
      "node_modules/@types/react": {
        "version": "19.1.12",
        "resolved": "https://registry.npmjs.org/@types/react/-/react-19.1.12.tgz",
-@@ -5927,6 +5938,13 @@
-       "integrity": "sha512-JFNbkD1Svwe0KvGi8GOeLcP4kAWQ609twvCdcHxq1oSL8svv39ZuSvajcD8B+5D0eL4+s1Is2D/O6KN3qcTeRA==",
+@@ -2399,6 +2351,16 @@
+       "integrity": "sha512-1mEZtMKPM09vDmQt5y7YvmN2+DFTP7Tg0EWXdic8/C6VRnpb33e4ghisCIE3WZjsE2N8mf+QV1Zqh7ZFYLWInQ==",
+       "license": "ISC"
+     },
++    "node_modules/@upsetjs/venn.js": {
++      "version": "2.0.0",
++      "resolved": "https://registry.npmjs.org/@upsetjs/venn.js/-/venn.js-2.0.0.tgz",
++      "integrity": "sha512-WbBhLrooyePuQ1VZxrJjtLvTc4NVfpOyKx0sKqioq9bX1C1m7Jgykkn8gLrtwumBioXIqam8DLxp88Adbue6Hw==",
++      "license": "MIT",
++      "optionalDependencies": {
++        "d3-selection": "^3.0.0",
++        "d3-transition": "^3.0.1"
++      }
++    },
+     "node_modules/@vitejs/plugin-react": {
+       "version": "5.0.2",
+       "resolved": "https://registry.npmjs.org/@vitejs/plugin-react/-/plugin-react-5.0.2.tgz",
+@@ -2420,40 +2382,24 @@
+         "vite": "^4.2.0 || ^5.0.0 || ^6.0.0 || ^7.0.0"
+       }
+     },
+-    "node_modules/@vitest/expect": {
+-      "version": "3.2.4",
+-      "resolved": "https://registry.npmjs.org/@vitest/expect/-/expect-3.2.4.tgz",
+-      "integrity": "sha512-Io0yyORnB6sikFlt8QW5K7slY4OjqNX9jmJQ02QDda8lyM6B5oNgVWoSoKPac8/kgnCUzuHQKrSLtu/uOqqrig==",
+-      "dev": true,
+-      "license": "MIT",
+-      "dependencies": {
+-        "@types/chai": "^5.2.2",
+-        "@vitest/spy": "3.2.4",
+-        "@vitest/utils": "3.2.4",
+-        "chai": "^5.2.0",
+-        "tinyrainbow": "^2.0.0"
+-      },
+-      "funding": {
+-        "url": "https://opencollective.com/vitest"
+-      }
+-    },
+     "node_modules/@vitest/mocker": {
+-      "version": "3.2.4",
+-      "resolved": "https://registry.npmjs.org/@vitest/mocker/-/mocker-3.2.4.tgz",
+-      "integrity": "sha512-46ryTE9RZO/rfDd7pEqFl7etuyzekzEhUbTW3BvmeO/BcCMEgq59BKhek3dXDWgAj4oMK6OZi+vRr1wPW6qjEQ==",
++      "version": "5.0.5",
++      "resolved": "https://registry.npmjs.org/@vitest/mocker/-/mocker-5.0.5.tgz",
++      "integrity": "sha512-xLL3lkDegJZw+MGoGaCCsFayDZthGgpAtr3Vziyfc4p7xH89K7KRPcRBBh/kEYm0Aqkt5DtTmkYpBtRV/FrHZg==",
+       "dev": true,
+       "license": "MIT",
+       "dependencies": {
+-        "@vitest/spy": "3.2.4",
++        "@jridgewell/trace-mapping": "0.3.31",
++        "@vitest/spy": "5.0.5",
+         "estree-walker": "^3.0.3",
+-        "magic-string": "^0.30.17"
++        "magic-string": "^1.4.3"
+       },
+       "funding": {
+         "url": "https://opencollective.com/vitest"
+       },
+       "peerDependencies": {
+-        "msw": "^2.4.9",
+-        "vite": "^5.0.0 || ^6.0.0 || ^7.0.0-0"
++        "msw": "^2.4.9 || ^3.0.0",
++        "vite": "^6.0.0 || ^7.0.0 || ^8.0.0"
+       },
+       "peerDependenciesMeta": {
+         "msw": {
+@@ -2464,115 +2410,16 @@
+         }
+       }
+     },
+-    "node_modules/@vitest/pretty-format": {
+-      "version": "3.2.7",
+-      "resolved": "https://registry.npmjs.org/@vitest/pretty-format/-/pretty-format-3.2.7.tgz",
+-      "integrity": "sha512-KUHlwqVu0sRlhCdyPdQ/wBoTfRahjUky1MubOmYw9fWfIZy1gNoHpuaaQBPAaMaVYdQYHJLurzj8ECCj5OwTqA==",
+-      "dev": true,
+-      "license": "MIT",
+-      "dependencies": {
+-        "tinyrainbow": "^2.0.0"
+-      },
+-      "funding": {
+-        "url": "https://opencollective.com/vitest"
+-      }
+-    },
+-    "node_modules/@vitest/runner": {
+-      "version": "3.2.4",
+-      "resolved": "https://registry.npmjs.org/@vitest/runner/-/runner-3.2.4.tgz",
+-      "integrity": "sha512-oukfKT9Mk41LreEW09vt45f8wx7DordoWUZMYdY/cyAk7w5TWkTRCNZYF7sX7n2wB7jyGAl74OxgwhPgKaqDMQ==",
+-      "dev": true,
+-      "license": "MIT",
+-      "dependencies": {
+-        "@vitest/utils": "3.2.4",
+-        "pathe": "^2.0.3",
+-        "strip-literal": "^3.0.0"
+-      },
+-      "funding": {
+-        "url": "https://opencollective.com/vitest"
+-      }
+-    },
+-    "node_modules/@vitest/snapshot": {
+-      "version": "3.2.4",
+-      "resolved": "https://registry.npmjs.org/@vitest/snapshot/-/snapshot-3.2.4.tgz",
+-      "integrity": "sha512-dEYtS7qQP2CjU27QBC5oUOxLE/v5eLkGqPE0ZKEIDGMs4vKWe7IjgLOeauHsR0D5YuuycGRO5oSRXnwnmA78fQ==",
+-      "dev": true,
+-      "license": "MIT",
+-      "dependencies": {
+-        "@vitest/pretty-format": "3.2.4",
+-        "magic-string": "^0.30.17",
+-        "pathe": "^2.0.3"
+-      },
+-      "funding": {
+-        "url": "https://opencollective.com/vitest"
+-      }
+-    },
+-    "node_modules/@vitest/snapshot/node_modules/@vitest/pretty-format": {
+-      "version": "3.2.4",
+-      "resolved": "https://registry.npmjs.org/@vitest/pretty-format/-/pretty-format-3.2.4.tgz",
+-      "integrity": "sha512-IVNZik8IVRJRTr9fxlitMKeJeXFFFN0JaB9PHPGQ8NKQbGpfjlTx9zO4RefN8gp7eqjNy8nyK3NZmBzOPeIxtA==",
+-      "dev": true,
+-      "license": "MIT",
+-      "dependencies": {
+-        "tinyrainbow": "^2.0.0"
+-      },
+-      "funding": {
+-        "url": "https://opencollective.com/vitest"
+-      }
+-    },
+     "node_modules/@vitest/spy": {
+-      "version": "3.2.4",
+-      "resolved": "https://registry.npmjs.org/@vitest/spy/-/spy-3.2.4.tgz",
+-      "integrity": "sha512-vAfasCOe6AIK70iP5UD11Ac4siNUNJ9i/9PZ3NKx07sG6sUxeag1LWdNrMWeKKYBLlzuK+Gn65Yd5nyL6ds+nw==",
+-      "dev": true,
+-      "license": "MIT",
+-      "dependencies": {
+-        "tinyspy": "^4.0.3"
+-      },
+-      "funding": {
+-        "url": "https://opencollective.com/vitest"
+-      }
+-    },
+-    "node_modules/@vitest/utils": {
+-      "version": "3.2.4",
+-      "resolved": "https://registry.npmjs.org/@vitest/utils/-/utils-3.2.4.tgz",
+-      "integrity": "sha512-fB2V0JFrQSMsCo9HiSq3Ezpdv4iYaXRG1Sx8edX3MwxfyNn83mKiGzOcH+Fkxt4MHxr3y42fQi1oeAInqgX2QA==",
++      "version": "5.0.5",
++      "resolved": "https://registry.npmjs.org/@vitest/spy/-/spy-5.0.5.tgz",
++      "integrity": "sha512-lwJRExuH417257Q5wv9QYugN9IMJkoxcrKrYxGPQkBzl7wlNpTUxD/5yNX4ESKVUIShKPgkGchYPFMWOOk0wzw==",
+       "dev": true,
+       "license": "MIT",
+-      "dependencies": {
+-        "@vitest/pretty-format": "3.2.4",
+-        "loupe": "^3.1.4",
+-        "tinyrainbow": "^2.0.0"
+-      },
+-      "funding": {
+-        "url": "https://opencollective.com/vitest"
+-      }
+-    },
+-    "node_modules/@vitest/utils/node_modules/@vitest/pretty-format": {
+-      "version": "3.2.4",
+-      "resolved": "https://registry.npmjs.org/@vitest/pretty-format/-/pretty-format-3.2.4.tgz",
+-      "integrity": "sha512-IVNZik8IVRJRTr9fxlitMKeJeXFFFN0JaB9PHPGQ8NKQbGpfjlTx9zO4RefN8gp7eqjNy8nyK3NZmBzOPeIxtA==",
+-      "dev": true,
+-      "license": "MIT",
+-      "dependencies": {
+-        "tinyrainbow": "^2.0.0"
+-      },
+       "funding": {
+         "url": "https://opencollective.com/vitest"
+       }
+     },
+-    "node_modules/acorn": {
+-      "version": "8.19.0",
+-      "resolved": "https://registry.npmjs.org/acorn/-/acorn-8.19.0.tgz",
+-      "integrity": "sha512-oJlA3XiRm7Cyk6qFD2Jn8ak9B7jSy0qy00ADO3+8dpT0LSjFihQYv4C02LFCSYJV3Q37xYwwRy5m+IpIiUzqWw==",
+-      "license": "MIT",
+-      "bin": {
+-        "acorn": "bin/acorn"
+-      },
+-      "engines": {
+-        "node": ">=0.4.0"
+-      }
+-    },
+     "node_modules/assertion-error": {
+       "version": "2.0.1",
+       "resolved": "https://registry.npmjs.org/assertion-error/-/assertion-error-2.0.1.tgz",
+@@ -2640,16 +2487,6 @@
+         "node": "^6 || ^7 || ^8 || ^9 || ^10 || ^11 || ^12 || >=13.7"
+       }
+     },
+-    "node_modules/cac": {
+-      "version": "6.7.14",
+-      "resolved": "https://registry.npmjs.org/cac/-/cac-6.7.14.tgz",
+-      "integrity": "sha512-b6Ilus+c3RrdDk+JhLKUAQfzzgLEPy6wcXqS7f/xe1EETvsDP6GORG7SFuOs6cID5YkqchW/LXZbX5bc8j7ZcQ==",
+-      "dev": true,
+-      "license": "MIT",
+-      "engines": {
+-        "node": ">=8"
+-      }
+-    },
+     "node_modules/caniuse-lite": {
+       "version": "1.0.30001818",
+       "resolved": "https://registry.npmjs.org/caniuse-lite/-/caniuse-lite-1.0.30001818.tgz",
+@@ -2682,18 +2519,11 @@
+       }
+     },
+     "node_modules/chai": {
+-      "version": "5.3.3",
+-      "resolved": "https://registry.npmjs.org/chai/-/chai-5.3.3.tgz",
+-      "integrity": "sha512-4zNhdJD/iOjSH0A05ea+Ke6MU5mmpQcbQsSOkgdaUMJ9zTlDTD/GYlwohmIE2u0gaxHYiVHEn1Fw9mZ/ktJWgw==",
++      "version": "6.3.0",
++      "resolved": "https://registry.npmjs.org/chai/-/chai-6.3.0.tgz",
++      "integrity": "sha512-XWAtwJ6OHO+tj0EKCs0Y2UamnyOxseZWltU4x2U2wh8g4AigdjwvtUjvLP2tqkA/avxHEtzxNaqGq/YGNwckKg==",
+       "dev": true,
+       "license": "MIT",
+-      "dependencies": {
+-        "assertion-error": "^2.0.1",
+-        "check-error": "^2.1.1",
+-        "deep-eql": "^5.0.1",
+-        "loupe": "^3.1.0",
+-        "pathval": "^2.0.0"
+-      },
+       "engines": {
+         "node": ">=18"
+       }
+@@ -2738,48 +2568,6 @@
+         "url": "https://github.com/sponsors/wooorm"
+       }
+     },
+-    "node_modules/check-error": {
+-      "version": "2.1.3",
+-      "resolved": "https://registry.npmjs.org/check-error/-/check-error-2.1.3.tgz",
+-      "integrity": "sha512-PAJdDJusoxnwm1VwW07VWwUN1sl7smmC3OKggvndJFadxxDRyFJBX/ggnu/KE4kQAB7a3Dp8f/YXC1FlUprWmA==",
+-      "dev": true,
+-      "license": "MIT",
+-      "engines": {
+-        "node": ">= 16"
+-      }
+-    },
+-    "node_modules/chevrotain": {
+-      "version": "11.0.3",
+-      "resolved": "https://registry.npmjs.org/chevrotain/-/chevrotain-11.0.3.tgz",
+-      "integrity": "sha512-ci2iJH6LeIkvP9eJW6gpueU8cnZhv85ELY8w8WiFtNjMHA5ad6pQLaJo9mEly/9qUyCpvqX8/POVUTf18/HFdw==",
+-      "license": "Apache-2.0",
+-      "dependencies": {
+-        "@chevrotain/cst-dts-gen": "11.0.3",
+-        "@chevrotain/gast": "11.0.3",
+-        "@chevrotain/regexp-to-ast": "11.0.3",
+-        "@chevrotain/types": "11.0.3",
+-        "@chevrotain/utils": "11.0.3",
+-        "lodash-es": "4.17.21"
+-      }
+-    },
+-    "node_modules/chevrotain-allstar": {
+-      "version": "0.3.1",
+-      "resolved": "https://registry.npmjs.org/chevrotain-allstar/-/chevrotain-allstar-0.3.1.tgz",
+-      "integrity": "sha512-b7g+y9A0v4mxCW1qUhf3BSVPg+/NvGErk/dOkrDaHA0nQIQGAtrOjlX//9OQtRlSCy+x9rfB5N8yC71lH1nvMw==",
+-      "license": "MIT",
+-      "dependencies": {
+-        "lodash-es": "^4.17.21"
+-      },
+-      "peerDependencies": {
+-        "chevrotain": "^11.0.0"
+-      }
+-    },
+-    "node_modules/chevrotain/node_modules/lodash-es": {
+-      "version": "4.17.21",
+-      "resolved": "https://registry.npmjs.org/lodash-es/-/lodash-es-4.17.21.tgz",
+-      "integrity": "sha512-mKnC+QJ9pWVzv+C4/U3rRsHapFfHvQFoFB92e52xeyGMcX6/OlIl78je1u8vePzYZSkkogMPJ2yjxxsb89cxyw==",
+-      "license": "MIT"
+-    },
+     "node_modules/comma-separated-tokens": {
+       "version": "2.0.3",
+       "resolved": "https://registry.npmjs.org/comma-separated-tokens/-/comma-separated-tokens-2.0.3.tgz",
+@@ -2799,12 +2587,6 @@
+         "node": ">= 12"
+       }
+     },
+-    "node_modules/confbox": {
+-      "version": "0.3.1",
+-      "resolved": "https://registry.npmjs.org/confbox/-/confbox-0.3.1.tgz",
+-      "integrity": "sha512-cKUSoKa8YxFZZSmraVi7onONx3amu77ngK3kGpsYHDH7drPwCRkQE1RYMPlLRrMtnciRj274XNRxcHxnKmDSnA==",
+-      "license": "MIT"
+-    },
+     "node_modules/convert-source-map": {
+       "version": "2.0.0",
+       "resolved": "https://registry.npmjs.org/convert-source-map/-/convert-source-map-2.0.0.tgz",
+@@ -3345,9 +3127,9 @@
+       }
+     },
+     "node_modules/dagre-d3-es": {
+-      "version": "7.0.11",
+-      "resolved": "https://registry.npmjs.org/dagre-d3-es/-/dagre-d3-es-7.0.11.tgz",
+-      "integrity": "sha512-tvlJLyQf834SylNKax8Wkzco/1ias1OPw8DcUMDE7oUIoSEW25riQVuiu/0OWEFqT0cxHT3Pa9/D82Jr47IONw==",
++      "version": "7.0.14",
++      "resolved": "https://registry.npmjs.org/dagre-d3-es/-/dagre-d3-es-7.0.14.tgz",
++      "integrity": "sha512-P4rFMVq9ESWqmOgK+dlXvOtLwYg0i7u0HBGJER0LZDJT2VHIPAMZ/riPxqJceWMStH5+E61QxFra9kIS3AqdMg==",
+       "license": "MIT",
+       "dependencies": {
+         "d3": "^7.9.0",
+@@ -3390,16 +3172,6 @@
+         "url": "https://github.com/sponsors/wooorm"
+       }
+     },
+-    "node_modules/deep-eql": {
+-      "version": "5.0.2",
+-      "resolved": "https://registry.npmjs.org/deep-eql/-/deep-eql-5.0.2.tgz",
+-      "integrity": "sha512-h5k/5U50IJJFpzfL6nO9jaaumfjO/f2NjK/oYB2Djzm4p9L+3T9qWpZqZ2hAbLPuuYq9wrU08WQyBTL5GbPk5Q==",
+-      "dev": true,
+-      "license": "MIT",
+-      "engines": {
+-        "node": ">=6"
+-      }
+-    },
+     "node_modules/delaunator": {
+       "version": "5.1.0",
+       "resolved": "https://registry.npmjs.org/delaunator/-/delaunator-5.1.0.tgz",
+@@ -3460,16 +3232,28 @@
+       }
+     },
+     "node_modules/es-module-lexer": {
+-      "version": "1.7.0",
+-      "resolved": "https://registry.npmjs.org/es-module-lexer/-/es-module-lexer-1.7.0.tgz",
+-      "integrity": "sha512-jEQoCwk8hyb2AZziIOLhDqpm5+2ww5uIE6lkO/6jcOCusfk6LhMHpXXfBLXTZ7Ydyt0j4VoUQv6uGNYbdW+kBA==",
++      "version": "2.3.2",
++      "resolved": "https://registry.npmjs.org/es-module-lexer/-/es-module-lexer-2.3.2.tgz",
++      "integrity": "sha512-poHGpORABojJJucnV9KbOavETW8lBVnphkW77ER5/BQ5Fz7oXSoCNek7IH3vR5nRjdsEz926ibFYX8KtLQmdyw==",
+       "dev": true,
        "license": "MIT"
      },
++    "node_modules/es-toolkit": {
++      "version": "1.52.0",
++      "resolved": "https://registry.npmjs.org/es-toolkit/-/es-toolkit-1.52.0.tgz",
++      "integrity": "sha512-XTNEJQh1tY1ZJVcf6ayP/2n4ZPyaHlW2FWs7xvw5ddPuhUVjLD3olQVQS7kf58JbAB48iL0uL/jerTrjtV3lDA==",
++      "license": "MIT",
++      "workspaces": [
++        "docs",
++        "benchmarks",
++        "tests/types",
++        "tests/browser-compat"
++      ]
++    },
+     "node_modules/esbuild": {
+-      "version": "0.25.12",
+-      "resolved": "https://registry.npmjs.org/esbuild/-/esbuild-0.25.12.tgz",
+-      "integrity": "sha512-bbPBYYrtZbkt6Os6FiTLCTFxvq4tt3JKall1vRwshA3fdVztsLAatFaZobhkBC8/BrPetoa0oksYoKXoG4ryJg==",
++      "version": "0.28.2",
++      "resolved": "https://registry.npmjs.org/esbuild/-/esbuild-0.28.2.tgz",
++      "integrity": "sha512-HKVLS8dvII+xoKW9kmqxbRKrnWEXfJJr/FZhhJmiqIB0e053QNYFqOBouTMO/k5sID4MvCiUCvv8b9M4h32wIA==",
+       "dev": true,
+       "hasInstallScript": true,
+       "license": "MIT",
+@@ -3480,32 +3264,32 @@
+         "node": ">=18"
+       },
+       "optionalDependencies": {
+-        "@esbuild/aix-ppc64": "0.25.12",
+-        "@esbuild/android-arm": "0.25.12",
+-        "@esbuild/android-arm64": "0.25.12",
+-        "@esbuild/android-x64": "0.25.12",
+-        "@esbuild/darwin-arm64": "0.25.12",
+-        "@esbuild/darwin-x64": "0.25.12",
+-        "@esbuild/freebsd-arm64": "0.25.12",
+-        "@esbuild/freebsd-x64": "0.25.12",
+-        "@esbuild/linux-arm": "0.25.12",
+-        "@esbuild/linux-arm64": "0.25.12",
+-        "@esbuild/linux-ia32": "0.25.12",
+-        "@esbuild/linux-loong64": "0.25.12",
+-        "@esbuild/linux-mips64el": "0.25.12",
+-        "@esbuild/linux-ppc64": "0.25.12",
+-        "@esbuild/linux-riscv64": "0.25.12",
+-        "@esbuild/linux-s390x": "0.25.12",
+-        "@esbuild/linux-x64": "0.25.12",
+-        "@esbuild/netbsd-arm64": "0.25.12",
+-        "@esbuild/netbsd-x64": "0.25.12",
+-        "@esbuild/openbsd-arm64": "0.25.12",
+-        "@esbuild/openbsd-x64": "0.25.12",
+-        "@esbuild/openharmony-arm64": "0.25.12",
+-        "@esbuild/sunos-x64": "0.25.12",
+-        "@esbuild/win32-arm64": "0.25.12",
+-        "@esbuild/win32-ia32": "0.25.12",
+-        "@esbuild/win32-x64": "0.25.12"
++        "@esbuild/aix-ppc64": "0.28.2",
++        "@esbuild/android-arm": "0.28.2",
++        "@esbuild/android-arm64": "0.28.2",
++        "@esbuild/android-x64": "0.28.2",
++        "@esbuild/darwin-arm64": "0.28.2",
++        "@esbuild/darwin-x64": "0.28.2",
++        "@esbuild/freebsd-arm64": "0.28.2",
++        "@esbuild/freebsd-x64": "0.28.2",
++        "@esbuild/linux-arm": "0.28.2",
++        "@esbuild/linux-arm64": "0.28.2",
++        "@esbuild/linux-ia32": "0.28.2",
++        "@esbuild/linux-loong64": "0.28.2",
++        "@esbuild/linux-mips64el": "0.28.2",
++        "@esbuild/linux-ppc64": "0.28.2",
++        "@esbuild/linux-riscv64": "0.28.2",
++        "@esbuild/linux-s390x": "0.28.2",
++        "@esbuild/linux-x64": "0.28.2",
++        "@esbuild/netbsd-arm64": "0.28.2",
++        "@esbuild/netbsd-x64": "0.28.2",
++        "@esbuild/openbsd-arm64": "0.28.2",
++        "@esbuild/openbsd-x64": "0.28.2",
++        "@esbuild/openharmony-arm64": "0.28.2",
++        "@esbuild/sunos-x64": "0.28.2",
++        "@esbuild/win32-arm64": "0.28.2",
++        "@esbuild/win32-ia32": "0.28.2",
++        "@esbuild/win32-x64": "0.28.2"
+       }
+     },
+     "node_modules/escalade": {
+@@ -3560,12 +3344,6 @@
+         "node": ">=12.0.0"
+       }
+     },
+-    "node_modules/exsolve": {
+-      "version": "1.1.3",
+-      "resolved": "https://registry.npmjs.org/exsolve/-/exsolve-1.1.3.tgz",
+-      "integrity": "sha512-kuzL9zherLQoqDeQaS55AiiIg1kb4KYXaSusTtgZTPlvKP2gGCI82LNmBNh5RjDVUXIcmgx+/Mx7vPwRzBbhJA==",
+-      "license": "MIT"
+-    },
+     "node_modules/extend": {
+       "version": "3.0.2",
+       "resolved": "https://registry.npmjs.org/extend/-/extend-3.0.2.tgz",
+@@ -3591,6 +3369,15 @@
+         "node": ">=6.0.0"
+       }
+     },
++    "node_modules/fastdom": {
++      "version": "1.0.12",
++      "resolved": "https://registry.npmjs.org/fastdom/-/fastdom-1.0.12.tgz",
++      "integrity": "sha512-LB+xjSTEbjHE1cWsxu+tN2Xqr1kpi+V9aADI7sVM5ZMaXyYGPHULQMzpJMYqOTULK/73pUkWVzzObFRBkPr+hg==",
++      "license": "MIT",
++      "dependencies": {
++        "strictdom": "^1.0.1"
++      }
++    },
+     "node_modules/fdir": {
+       "version": "6.5.0",
+       "resolved": "https://registry.npmjs.org/fdir/-/fdir-6.5.0.tgz",
+@@ -3610,9 +3397,9 @@
+       }
+     },
+     "node_modules/fflate": {
+-      "version": "0.8.2",
+-      "resolved": "https://registry.npmjs.org/fflate/-/fflate-0.8.2.tgz",
+-      "integrity": "sha512-cPJU47OaAoCbg0pBvzsgpTPhmhqI5eJjh/JIu8tPj5q+T7iLvW/JAYUqmE7KOB4R1ZyEhzBaIQpQpardBF5z8A==",
++      "version": "0.8.3",
++      "resolved": "https://registry.npmjs.org/fflate/-/fflate-0.8.3.tgz",
++      "integrity": "sha512-tbZNuJrLwGUp3zshBtdy4W+ORxZuIh8a5ilyIEQDC5rY1f3U20JMry0Ll3WBzU58EZKsEuJFXhb5gwv8CsPvgA==",
+       "license": "MIT"
+     },
+     "node_modules/fsevents": {
+@@ -3640,18 +3427,6 @@
+         "node": ">=6.9.0"
+       }
+     },
+-    "node_modules/globals": {
+-      "version": "15.15.0",
+-      "resolved": "https://registry.npmjs.org/globals/-/globals-15.15.0.tgz",
+-      "integrity": "sha512-7ACyT3wmyp3I61S4fG682L0VA2RGD9otkqGJIwNUMF1SWUombIIk+af1unuDYgMm082aHYwD+mzJvv9Iu8dsgg==",
+-      "license": "MIT",
+-      "engines": {
+-        "node": ">=18"
+-      },
+-      "funding": {
+-        "url": "https://github.com/sponsors/sindresorhus"
+-      }
+-    },
+     "node_modules/hachure-fill": {
+       "version": "0.5.2",
+       "resolved": "https://registry.npmjs.org/hachure-fill/-/hachure-fill-0.5.2.tgz",
+@@ -3854,6 +3629,16 @@
+       "integrity": "sha512-LtwtVyVYO5BqRvcsKuB2iUMnHwPVByPCXFXOpuU96IZPPoPN6xjOGxZQ74pgSVVLQWtUOYgyeL4GE98BY5D3wg==",
+       "license": "ISC"
+     },
++    "node_modules/import-meta-resolve": {
++      "version": "4.2.0",
++      "resolved": "https://registry.npmjs.org/import-meta-resolve/-/import-meta-resolve-4.2.0.tgz",
++      "integrity": "sha512-Iqv2fzaTQN28s/FwZAoFq0ZSs/7hMAHJVX+w8PZl3cY19Pxk6jFFalxQoIfW2826i/fDLXv8IiEZRIT0lDuWcg==",
++      "license": "MIT",
++      "funding": {
++        "type": "github",
++        "url": "https://github.com/sponsors/wooorm"
++      }
++    },
+     "node_modules/inline-style-parser": {
+       "version": "0.2.7",
+       "resolved": "https://registry.npmjs.org/inline-style-parser/-/inline-style-parser-0.2.7.tgz",
+@@ -3959,9 +3744,9 @@
+       }
+     },
+     "node_modules/katex": {
+-      "version": "0.16.22",
+-      "resolved": "https://registry.npmjs.org/katex/-/katex-0.16.22.tgz",
+-      "integrity": "sha512-XCHRdUw4lf3SKBaJe4EvgqIuWwkPSo9XoeO8GjQW94Bp7TWv9hNhzZjZ+OH9yf1UmLygb7DIT5GSFQiyt16zYg==",
++      "version": "0.18.2",
++      "resolved": "https://registry.npmjs.org/katex/-/katex-0.18.2.tgz",
++      "integrity": "sha512-3snve4y0SXTMequLim1FMiPvLGElySam0blN5xQZBqEY3lOJz1TnuaaiugnBZBqHzlSAGmFTYL7MCQkORuLKCA==",
+       "funding": [
+         "https://opencollective.com/katex",
+         "https://github.com/sponsors/katex"
+@@ -3979,28 +3764,6 @@
+       "resolved": "https://registry.npmjs.org/khroma/-/khroma-2.1.0.tgz",
+       "integrity": "sha512-Ls993zuzfayK269Svk9hzpeGUKob/sIgZzyHYdjQoAdQetRKpOLj+k/QQQ/6Qi0Yz65mlROrfd+Ev+1+7dz9Kw=="
+     },
+-    "node_modules/kolorist": {
+-      "version": "1.8.0",
+-      "resolved": "https://registry.npmjs.org/kolorist/-/kolorist-1.8.0.tgz",
+-      "integrity": "sha512-Y+60/zizpJ3HRH8DCss+q95yr6145JXZo46OTpFvDZWLfRCE4qChOyk1b26nMaNpfHHgxagk9dXT5OP0Tfe+dQ==",
+-      "license": "MIT"
+-    },
+-    "node_modules/langium": {
+-      "version": "3.3.1",
+-      "resolved": "https://registry.npmjs.org/langium/-/langium-3.3.1.tgz",
+-      "integrity": "sha512-QJv/h939gDpvT+9SiLVlY7tZC3xB2qK57v0J04Sh9wpMb6MP1q8gB21L3WIo8T5P1MSMg3Ep14L7KkDCFG3y4w==",
+-      "license": "MIT",
+-      "dependencies": {
+-        "chevrotain": "~11.0.3",
+-        "chevrotain-allstar": "~0.3.0",
+-        "vscode-languageserver": "~9.0.1",
+-        "vscode-languageserver-textdocument": "~1.0.11",
+-        "vscode-uri": "~3.0.8"
+-      },
+-      "engines": {
+-        "node": ">=16.0.0"
+-      }
+-    },
+     "node_modules/layout-base": {
+       "version": "1.0.2",
+       "resolved": "https://registry.npmjs.org/layout-base/-/layout-base-1.0.2.tgz",
+@@ -4013,23 +3776,6 @@
+       "integrity": "sha512-P8aEP5U/D1/IlTY2OeYsErdwh9bGuLE30NcXtKEjgdHcahveQoQwM2yZNsioQHsWFz0P7KKudisbrzCgR0sDHg==",
+       "license": "MIT"
+     },
+-    "node_modules/local-pkg": {
+-      "version": "1.2.1",
+-      "resolved": "https://registry.npmjs.org/local-pkg/-/local-pkg-1.2.1.tgz",
+-      "integrity": "sha512-++gUqRDEvcnN6Zhqrr+y/CkVEHhlrR96vZn3nZZPYzMcBUyBtTKzB9NadClFIsIVSsu+3i9tfk/erqy9kAmt7Q==",
+-      "license": "MIT",
+-      "dependencies": {
+-        "mlly": "^1.7.4",
+-        "pkg-types": "^2.3.0",
+-        "quansync": "^0.2.11"
+-      },
+-      "engines": {
+-        "node": ">=14"
+-      },
+-      "funding": {
+-        "url": "https://github.com/sponsors/antfu"
+-      }
+-    },
+     "node_modules/lodash-es": {
+       "version": "4.18.1",
+       "resolved": "https://registry.npmjs.org/lodash-es/-/lodash-es-4.18.1.tgz",
+@@ -4046,13 +3792,6 @@
+         "url": "https://github.com/sponsors/wooorm"
+       }
+     },
+-    "node_modules/loupe": {
+-      "version": "3.2.1",
+-      "resolved": "https://registry.npmjs.org/loupe/-/loupe-3.2.1.tgz",
+-      "integrity": "sha512-CdzqowRJCeLU72bHvWqwRBBlLcMEtIvGrlvef74kMnV2AolS9Y8xUv1I0U/MNAWMhBlKIoyuEgoJ0t/bbwHbLQ==",
+-      "dev": true,
+-      "license": "MIT"
+-    },
+     "node_modules/lru-cache": {
+       "version": "5.1.1",
+       "resolved": "https://registry.npmjs.org/lru-cache/-/lru-cache-5.1.1.tgz",
+@@ -4064,13 +3803,13 @@
+       }
+     },
+     "node_modules/magic-string": {
+-      "version": "0.30.21",
+-      "resolved": "https://registry.npmjs.org/magic-string/-/magic-string-0.30.21.tgz",
+-      "integrity": "sha512-vd2F4YUyEXKGcLHoq+TEyCjxueSeHnFxyyjNp80yg0XV4vUhnDer/lvvlqM/arB5bXQN5K2/3oinyCRyx8T2CQ==",
++      "version": "1.4.3",
++      "resolved": "https://registry.npmjs.org/magic-string/-/magic-string-1.4.3.tgz",
++      "integrity": "sha512-z12OxmaPGE0F4xlpGdjuAUckipLpQlTAuAmyGhNoD7ODpYUzvDfvtxUbjM/jwznyP178oju/KDdyi220wNJ0RQ==",
+       "dev": true,
+       "license": "MIT",
+       "dependencies": {
+-        "@jridgewell/sourcemap-codec": "^1.5.5"
++        "@jridgewell/sourcemap-codec": "^1.6.0"
+       }
+     },
+     "node_modules/markdown-table": {
+@@ -4387,31 +4126,33 @@
+       }
+     },
+     "node_modules/mermaid": {
+-      "version": "11.10.1",
+-      "resolved": "https://registry.npmjs.org/mermaid/-/mermaid-11.10.1.tgz",
+-      "integrity": "sha512-0PdeADVWURz7VMAX0+MiMcgfxFKY4aweSGsjgFihe3XlMKNqmai/cugMrqTd3WNHM93V+K+AZL6Wu6tB5HmxRw==",
++      "version": "11.17.2",
++      "resolved": "https://registry.npmjs.org/mermaid/-/mermaid-11.17.2.tgz",
++      "integrity": "sha512-V6K3C8EBdEsPFZXSKMJe6ppQOENxuHARr9GvHX4hh47lAbhMRD9qf4oEK7LoaRQxULMa80/qt5gHO73aCleBBg==",
+       "license": "MIT",
+       "dependencies": {
+-        "@braintree/sanitize-url": "^7.0.4",
+-        "@iconify/utils": "^2.1.33",
+-        "@mermaid-js/parser": "^0.6.2",
++        "@braintree/sanitize-url": "^7.1.2",
++        "@iconify/utils": "^3.0.2",
++        "@mermaid-js/parser": "^1.2.1",
+         "@types/d3": "^7.4.3",
+-        "cytoscape": "^3.29.3",
++        "@upsetjs/venn.js": "^2.0.0",
++        "cytoscape": "^3.34.0",
+         "cytoscape-cose-bilkent": "^4.1.0",
+         "cytoscape-fcose": "^2.2.0",
+         "d3": "^7.9.0",
+         "d3-sankey": "^0.12.3",
+-        "dagre-d3-es": "7.0.11",
+-        "dayjs": "^1.11.13",
+-        "dompurify": "^3.2.5",
+-        "katex": "^0.16.22",
++        "dagre-d3-es": "7.0.14",
++        "dayjs": "^1.11.21",
++        "dompurify": "^3.3.3",
++        "es-toolkit": "^1.45.1",
++        "fastdom": "1.0.12",
++        "katex": "^0.16.47",
+         "khroma": "^2.1.0",
+-        "lodash-es": "^4.17.21",
+-        "marked": "^16.0.0",
++        "marked": "^16.3.0",
+         "roughjs": "^4.6.6",
+         "stylis": "^4.3.6",
+         "ts-dedent": "^2.2.0",
+-        "uuid": "^11.1.0"
++        "uuid": "^11.1.0 || ^12 || ^13 || ^14.0.0"
+       }
+     },
+     "node_modules/micromark": {
+@@ -5017,35 +4758,6 @@
+       ],
+       "license": "MIT"
+     },
+-    "node_modules/mlly": {
+-      "version": "1.8.2",
+-      "resolved": "https://registry.npmjs.org/mlly/-/mlly-1.8.2.tgz",
+-      "integrity": "sha512-d+ObxMQFmbt10sretNDytwt85VrbkhhUA/JBGm1MPaWJ65Cl4wOgLaB1NYvJSZ0Ef03MMEU/0xpPMXUIQ29UfA==",
+-      "license": "MIT",
+-      "dependencies": {
+-        "acorn": "^8.16.0",
+-        "pathe": "^2.0.3",
+-        "pkg-types": "^1.3.1",
+-        "ufo": "^1.6.3"
+-      }
+-    },
+-    "node_modules/mlly/node_modules/confbox": {
+-      "version": "0.1.8",
+-      "resolved": "https://registry.npmjs.org/confbox/-/confbox-0.1.8.tgz",
+-      "integrity": "sha512-RMtmw0iFkeR4YV+fUOSucriAQNb9g8zFR52MWCtl+cCZOFRNL6zeB395vPzFhEjjn4fMxXudmELnl/KF/WrK6w==",
+-      "license": "MIT"
+-    },
+-    "node_modules/mlly/node_modules/pkg-types": {
+-      "version": "1.3.1",
+-      "resolved": "https://registry.npmjs.org/pkg-types/-/pkg-types-1.3.1.tgz",
+-      "integrity": "sha512-/Jm5M4RvtBFVkKWRu2BLUTNP8/M2a+UwuAX+ae4770q1qVGtfjG+WTCupoZixokjmHiry8uI+dlY8KXYV5HVVQ==",
+-      "license": "MIT",
+-      "dependencies": {
+-        "confbox": "^0.1.8",
+-        "mlly": "^1.7.4",
+-        "pathe": "^2.0.1"
+-      }
+-    },
+     "node_modules/ms": {
+       "version": "2.1.3",
+       "resolved": "https://registry.npmjs.org/ms/-/ms-2.1.3.tgz",
+@@ -5081,6 +4793,20 @@
+         "node": ">=18"
+       }
+     },
++    "node_modules/obug": {
++      "version": "3.0.0",
++      "resolved": "https://registry.npmjs.org/obug/-/obug-3.0.0.tgz",
++      "integrity": "sha512-5vvB5+W7ePv+p3uqxi+RcW1XAzLW0/hxt3/4X4Lc4qHudzOhmBiBwOY6DRob4WnanAEGvNcLjF+KNOufrUoEQw==",
++      "dev": true,
++      "funding": [
++        "https://github.com/sponsors/sxzz",
++        "https://opencollective.com/debug"
++      ],
++      "license": "MIT",
++      "engines": {
++        "node": ">=12.20.0"
++      }
++    },
+     "node_modules/orderedmap": {
+       "version": "2.1.1",
+       "resolved": "https://registry.npmjs.org/orderedmap/-/orderedmap-2.1.1.tgz",
+@@ -5136,22 +4862,6 @@
+       "integrity": "sha512-NOnmBpt5Y2RWbuv0LMzsayp3lVylAHLPUTut412ZA3l+C4uw4ZVkQbjShYCQ8TCpUMdPapr4YjUqLYD6v68j+w==",
+       "license": "MIT"
+     },
+-    "node_modules/pathe": {
+-      "version": "2.0.3",
+-      "resolved": "https://registry.npmjs.org/pathe/-/pathe-2.0.3.tgz",
+-      "integrity": "sha512-WUjGcAqP1gQacoQe+OBJsFA7Ld4DyXuUIjZ5cc75cLHvJ7dtNsTugphxIADwspS+AraAUePCKrSVtPLFj/F88w==",
+-      "license": "MIT"
+-    },
+-    "node_modules/pathval": {
+-      "version": "2.0.1",
+-      "resolved": "https://registry.npmjs.org/pathval/-/pathval-2.0.1.tgz",
+-      "integrity": "sha512-//nshmD55c46FuFw26xV/xFAaB5HF9Xdap7HJBBnrKdAd6/GxDBaNA1870O79+9ueg61cZLSVc+OaFlfmObYVQ==",
+-      "dev": true,
+-      "license": "MIT",
+-      "engines": {
+-        "node": ">= 14.16"
+-      }
+-    },
+     "node_modules/picocolors": {
+       "version": "1.1.1",
+       "resolved": "https://registry.npmjs.org/picocolors/-/picocolors-1.1.1.tgz",
+@@ -5172,17 +4882,6 @@
+         "url": "https://github.com/sponsors/jonschlinkert"
+       }
+     },
+-    "node_modules/pkg-types": {
+-      "version": "2.4.0",
+-      "resolved": "https://registry.npmjs.org/pkg-types/-/pkg-types-2.4.0.tgz",
+-      "integrity": "sha512-07Fys7iVx0X6TcviMOgogM1Lk33ZyqOezMnU79S+kffWqwolG/5W9V8EgQSeYCIfFTYVgssRbnH630Oa2+soBA==",
+-      "license": "MIT",
+-      "dependencies": {
+-        "confbox": "^0.3.1",
+-        "exsolve": "^1.1.3",
+-        "pathe": "^2.0.3"
+-      }
+-    },
+     "node_modules/points-on-curve": {
+       "version": "0.2.0",
+       "resolved": "https://registry.npmjs.org/points-on-curve/-/points-on-curve-0.2.0.tgz",
+@@ -5393,22 +5092,6 @@
+         "prosemirror-transform": "^1.1.0"
+       }
+     },
+-    "node_modules/quansync": {
+-      "version": "0.2.11",
+-      "resolved": "https://registry.npmjs.org/quansync/-/quansync-0.2.11.tgz",
+-      "integrity": "sha512-AifT7QEbW9Nri4tAwR5M/uzpBuqfZf+zwaEM/QkzEjj7NBuFD2rBuy0K3dE+8wltbezDV7JMA0WfnCPYRSYbXA==",
+-      "funding": [
+-        {
+-          "type": "individual",
+-          "url": "https://github.com/sponsors/antfu"
+-        },
+-        {
+-          "type": "individual",
+-          "url": "https://github.com/sponsors/sxzz"
+-        }
+-      ],
+-      "license": "MIT"
+-    },
+     "node_modules/react": {
+       "version": "19.1.1",
+       "resolved": "https://registry.npmjs.org/react/-/react-19.1.1.tgz",
+@@ -5468,9 +5151,9 @@
+       }
+     },
+     "node_modules/react-router": {
+-      "version": "7.8.2",
+-      "resolved": "https://registry.npmjs.org/react-router/-/react-router-7.8.2.tgz",
+-      "integrity": "sha512-7M2fR1JbIZ/jFWqelpvSZx+7vd7UlBTfdZqf6OSdF9g6+sfdqJDAWcak6ervbHph200ePlu+7G8LdoiC3ReyAQ==",
++      "version": "7.18.4",
++      "resolved": "https://registry.npmjs.org/react-router/-/react-router-7.18.4.tgz",
++      "integrity": "sha512-PUPQcMhMGRAslLcvtlPz/kmzBEWPhLdgLFrL7pLNepBL6dX0lWj4WD2cUYVgYCuT3jxvghYFg81cDTj44DhetQ==",
+       "license": "MIT",
+       "dependencies": {
+         "cookie": "^1.0.1",
+@@ -5490,12 +5173,12 @@
+       }
+     },
+     "node_modules/react-router-dom": {
+-      "version": "7.8.2",
+-      "resolved": "https://registry.npmjs.org/react-router-dom/-/react-router-dom-7.8.2.tgz",
+-      "integrity": "sha512-Z4VM5mKDipal2jQ385H6UBhiiEDlnJPx6jyWsTYoZQdl5TrjxEV2a9yl3Fi60NBJxYzOTGTTHXPi0pdizvTwow==",
++      "version": "7.18.4",
++      "resolved": "https://registry.npmjs.org/react-router-dom/-/react-router-dom-7.18.4.tgz",
++      "integrity": "sha512-yrfmJHIpDG7taCpqKjT1G5B6q3O2K+RN8/fgNf0lTjCwiPbQ0ei6vXX9ZjQR+7ld8Tr7Z5xmyMnZ8YJrphWQUw==",
+       "license": "MIT",
+       "dependencies": {
+-        "react-router": "7.8.2"
++        "react-router": "7.18.4"
+       },
+       "engines": {
+         "node": ">=20.0.0"
+@@ -5710,13 +5393,6 @@
+       "integrity": "sha512-oeM1lpU/UvhTxw+g3cIfxXHyJRc/uidd3yK1P242gzHds0udQBYzs3y8j4gCCW+ZJ7ad0yctld8RYO+bdurlvw==",
+       "license": "MIT"
+     },
+-    "node_modules/siginfo": {
+-      "version": "2.0.0",
+-      "resolved": "https://registry.npmjs.org/siginfo/-/siginfo-2.0.0.tgz",
+-      "integrity": "sha512-ybx0WO1/8bSBLEWXZvEd7gMW3Sn3JFlW3TvX1nREbDLRNQNaeNN8WK0meBwPdAaOI7TtRRRJn/Es1zhrrCHu7g==",
+-      "dev": true,
+-      "license": "ISC"
+-    },
+     "node_modules/source-map-js": {
+       "version": "1.2.2",
+       "resolved": "https://registry.npmjs.org/source-map-js/-/source-map-js-1.2.2.tgz",
+@@ -5737,18 +5413,17 @@
+         "url": "https://github.com/sponsors/wooorm"
+       }
+     },
+-    "node_modules/stackback": {
+-      "version": "0.0.2",
+-      "resolved": "https://registry.npmjs.org/stackback/-/stackback-0.0.2.tgz",
+-      "integrity": "sha512-1XMJE5fQo1jGH6Y/7ebnwPOBEkIEnT4QF32d5R1+VXdXveM0IBMJt8zfaxX1P3QhVwrYe+576+jkANtSS2mBbw==",
++    "node_modules/std-env": {
++      "version": "4.3.0",
++      "resolved": "https://registry.npmjs.org/std-env/-/std-env-4.3.0.tgz",
++      "integrity": "sha512-OtU/EgQ1kIm5KwqQpBC6ZEMXrZRui11w8zgfTWp8cdO9B8OaPsbA8bTHO2P+HNo1VlUTGMVBwPhydu6poeXiag==",
+       "dev": true,
+       "license": "MIT"
+     },
+-    "node_modules/std-env": {
+-      "version": "3.10.0",
+-      "resolved": "https://registry.npmjs.org/std-env/-/std-env-3.10.0.tgz",
+-      "integrity": "sha512-5GS12FdOZNliM5mAOxFRg7Ir0pWz8MdpYm6AY6VPkGpbA7ZzmbzNcBJQ0GPvvyWgcY7QAhCgf9Uy89I03faLkg==",
+-      "dev": true,
++    "node_modules/strictdom": {
++      "version": "1.0.1",
++      "resolved": "https://registry.npmjs.org/strictdom/-/strictdom-1.0.1.tgz",
++      "integrity": "sha512-cEmp9QeXXRmjj/rVp9oyiqcvyocWab/HaoN4+bwFeZ7QzykJD6L3yD4v12K1x0tHpqRqVpJevN3gW7kyM39Bqg==",
+       "license": "MIT"
+     },
+     "node_modules/stringify-entities": {
+@@ -5765,26 +5440,6 @@
+         "url": "https://github.com/sponsors/wooorm"
+       }
+     },
+-    "node_modules/strip-literal": {
+-      "version": "3.1.0",
+-      "resolved": "https://registry.npmjs.org/strip-literal/-/strip-literal-3.1.0.tgz",
+-      "integrity": "sha512-8r3mkIM/2+PpjHoOtiAW8Rg3jJLHaV7xPwG+YRGrv6FP0wwk/toTpATxWYOW0BKdWwl82VT2tFYi5DlROa0Mxg==",
+-      "dev": true,
+-      "license": "MIT",
+-      "dependencies": {
+-        "js-tokens": "^9.0.1"
+-      },
+-      "funding": {
+-        "url": "https://github.com/sponsors/antfu"
+-      }
+-    },
+-    "node_modules/strip-literal/node_modules/js-tokens": {
+-      "version": "9.0.1",
+-      "resolved": "https://registry.npmjs.org/js-tokens/-/js-tokens-9.0.1.tgz",
+-      "integrity": "sha512-mxa9E9ITFOt0ban3j6L5MpjwegGz6lBQmM1IJkWeBZGcMxto50+eWdjC/52xDbS2vy0k7vIMK0Fe2wfL9OQSpQ==",
+-      "dev": true,
+-      "license": "MIT"
+-    },
+     "node_modules/style-mod": {
+       "version": "4.1.4",
+       "resolved": "https://registry.npmjs.org/style-mod/-/style-mod-4.1.4.tgz",
+@@ -5816,11 +5471,14 @@
+       "license": "MIT"
+     },
+     "node_modules/tinybench": {
+-      "version": "2.9.0",
+-      "resolved": "https://registry.npmjs.org/tinybench/-/tinybench-2.9.0.tgz",
+-      "integrity": "sha512-0+DUvqWMValLmha6lr4kD8iAMK1HzV0/aKnCtWb9v9641TnP/MFb7Pc2bxoxQjTXAErryXVgUOfv2YqNllqGeg==",
++      "version": "6.2.2",
++      "resolved": "https://registry.npmjs.org/tinybench/-/tinybench-6.2.2.tgz",
++      "integrity": "sha512-nIZ2N2dFpjBsg2hgitKu7mA+FvsIJuGJOwysRngmVRRmWgR/UyPjwJj8c/fT/dhm8EkHnF5EOogRf+0Z2qrimA==",
+       "dev": true,
+-      "license": "MIT"
++      "license": "MIT",
++      "engines": {
++        "node": ">=20.0.0"
++      }
+     },
+     "node_modules/tinyexec": {
+       "version": "1.3.1",
+@@ -5848,36 +5506,6 @@
+         "url": "https://github.com/sponsors/SuperchupuDev"
+       }
+     },
+-    "node_modules/tinypool": {
+-      "version": "1.1.1",
+-      "resolved": "https://registry.npmjs.org/tinypool/-/tinypool-1.1.1.tgz",
+-      "integrity": "sha512-Zba82s87IFq9A9XmjiX5uZA/ARWDrB03OHlq+Vw1fSdt0I+4/Kutwy8BP4Y/y/aORMo61FQ0vIb5j44vSo5Pkg==",
+-      "dev": true,
+-      "license": "MIT",
+-      "engines": {
+-        "node": "^18.0.0 || >=20.0.0"
+-      }
+-    },
+-    "node_modules/tinyrainbow": {
+-      "version": "2.0.0",
+-      "resolved": "https://registry.npmjs.org/tinyrainbow/-/tinyrainbow-2.0.0.tgz",
+-      "integrity": "sha512-op4nsTR47R6p0vMUUoYl/a+ljLFVtlfaXkLQmqfLR1qHma1h/ysYk4hEXZ880bf2CYgTskvTa/e196Vd5dDQXw==",
+-      "dev": true,
+-      "license": "MIT",
+-      "engines": {
+-        "node": ">=14.0.0"
+-      }
+-    },
+-    "node_modules/tinyspy": {
+-      "version": "4.0.6",
+-      "resolved": "https://registry.npmjs.org/tinyspy/-/tinyspy-4.0.6.tgz",
+-      "integrity": "sha512-u8KszXvGfU68hVcZpRHKG28T0krMuv2G5nDhiHaMLen/gIuFEgIJhaJuO69qjnXg5paSrbPMFfx3brNuN8eVSg==",
+-      "dev": true,
+-      "license": "MIT",
+-      "engines": {
+-        "node": ">=14.0.0"
+-      }
+-    },
+     "node_modules/trim-lines": {
+       "version": "3.0.1",
+       "resolved": "https://registry.npmjs.org/trim-lines/-/trim-lines-3.0.1.tgz",
+@@ -5921,10 +5549,11 @@
+         "node": ">=14.17"
+       }
+     },
+-    "node_modules/ufo": {
+-      "version": "1.6.4",
+-      "resolved": "https://registry.npmjs.org/ufo/-/ufo-1.6.4.tgz",
+-      "integrity": "sha512-JFNbkD1Svwe0KvGi8GOeLcP4kAWQ609twvCdcHxq1oSL8svv39ZuSvajcD8B+5D0eL4+s1Is2D/O6KN3qcTeRA==",
 +    "node_modules/undici-types": {
 +      "version": "6.21.0",
 +      "resolved": "https://registry.npmjs.org/undici-types/-/undici-types-6.21.0.tgz",
 +      "integrity": "sha512-iwDZqg0QAGrg9Rav5H4n0M64c3mkR59cJ6wQp+7C4nI0gsmExaedaYLNO44eT4AtBBwjbTiGPMlt2Md0T9H9JQ==",
 +      "dev": true,
-+      "license": "MIT"
-+    },
+       "license": "MIT"
+     },
      "node_modules/unified": {
-       "version": "11.0.5",
-       "resolved": "https://registry.npmjs.org/unified/-/unified-11.0.5.tgz",
+@@ -6138,18 +5767,18 @@
+       }
+     },
+     "node_modules/vite": {
+-      "version": "7.1.4",
+-      "resolved": "https://registry.npmjs.org/vite/-/vite-7.1.4.tgz",
+-      "integrity": "sha512-X5QFK4SGynAeeIt+A7ZWnApdUyHYm+pzv/8/A57LqSGcI88U6R6ipOs3uCesdc6yl7nl+zNO0t8LmqAdXcQihw==",
++      "version": "7.3.7",
++      "resolved": "https://registry.npmjs.org/vite/-/vite-7.3.7.tgz",
++      "integrity": "sha512-AHEzTORMbi7/7aXp7w7KZ5+DCUdSeLsJz0grY8xHpc9DHdYb0vQu6DqJfm2tOw3gDExNgPgnJTXxM6syYFHaCA==",
+       "dev": true,
+       "license": "MIT",
+       "dependencies": {
+-        "esbuild": "^0.25.0",
++        "esbuild": "^0.27.0 || ^0.28.0",
+         "fdir": "^6.5.0",
+         "picomatch": "^4.0.3",
+         "postcss": "^8.5.6",
+         "rollup": "^4.43.0",
+-        "tinyglobby": "^0.2.14"
++        "tinyglobby": "^0.2.15"
+       },
+       "bin": {
+         "vite": "bin/vite.js"
+@@ -6212,89 +5841,73 @@
+         }
+       }
+     },
+-    "node_modules/vite-node": {
+-      "version": "3.2.4",
+-      "resolved": "https://registry.npmjs.org/vite-node/-/vite-node-3.2.4.tgz",
+-      "integrity": "sha512-EbKSKh+bh1E1IFxeO0pg1n4dvoOTt0UDiXMd/qn++r98+jPO1xtJilvXldeuQ8giIB5IkpjCgMleHMNEsGH6pg==",
+-      "dev": true,
+-      "license": "MIT",
+-      "dependencies": {
+-        "cac": "^6.7.14",
+-        "debug": "^4.4.1",
+-        "es-module-lexer": "^1.7.0",
+-        "pathe": "^2.0.3",
+-        "vite": "^5.0.0 || ^6.0.0 || ^7.0.0-0"
+-      },
+-      "bin": {
+-        "vite-node": "vite-node.mjs"
+-      },
+-      "engines": {
+-        "node": "^18.0.0 || ^20.0.0 || >=22.0.0"
+-      },
+-      "funding": {
+-        "url": "https://opencollective.com/vitest"
+-      }
+-    },
+     "node_modules/vitest": {
+-      "version": "3.2.4",
+-      "resolved": "https://registry.npmjs.org/vitest/-/vitest-3.2.4.tgz",
+-      "integrity": "sha512-LUCP5ev3GURDysTWiP47wRRUpLKMOfPh+yKTx3kVIEiu5KOMeqzpnYNsKyOoVrULivR8tLcks4+lga33Whn90A==",
++      "version": "5.0.5",
++      "resolved": "https://registry.npmjs.org/vitest/-/vitest-5.0.5.tgz",
++      "integrity": "sha512-cPODOMF8YnkiiYtDdHo6n4wWmBrOBBbOIYH2d33M4l3CdNn72h+qMmO6uXffUN6A5AZFXNND/d+krS9mgkXRfg==",
+       "dev": true,
+       "license": "MIT",
+       "dependencies": {
+         "@types/chai": "^5.2.2",
+-        "@vitest/expect": "3.2.4",
+-        "@vitest/mocker": "3.2.4",
+-        "@vitest/pretty-format": "^3.2.4",
+-        "@vitest/runner": "3.2.4",
+-        "@vitest/snapshot": "3.2.4",
+-        "@vitest/spy": "3.2.4",
+-        "@vitest/utils": "3.2.4",
+-        "chai": "^5.2.0",
+-        "debug": "^4.4.1",
+-        "expect-type": "^1.2.1",
+-        "magic-string": "^0.30.17",
+-        "pathe": "^2.0.3",
+-        "picomatch": "^4.0.2",
+-        "std-env": "^3.9.0",
+-        "tinybench": "^2.9.0",
+-        "tinyexec": "^0.3.2",
+-        "tinyglobby": "^0.2.14",
+-        "tinypool": "^1.1.1",
+-        "tinyrainbow": "^2.0.0",
+-        "vite": "^5.0.0 || ^6.0.0 || ^7.0.0-0",
+-        "vite-node": "3.2.4",
+-        "why-is-node-running": "^2.3.0"
++        "@vitest/mocker": "5.0.5",
++        "chai": "^6.3.0",
++        "es-module-lexer": "^2.3.2",
++        "expect-type": "^1.4.0",
++        "magic-string": "^1.4.3",
++        "obug": "^3.0.0",
++        "picomatch": "^4.0.7",
++        "std-env": "^4.3.0",
++        "tinybench": "^6.2.2",
++        "tinyexec": "^1.3.1",
++        "tinyglobby": "^0.2.17",
++        "why-is-node-running": "3.2.1"
+       },
+       "bin": {
+         "vitest": "vitest.mjs"
+       },
+       "engines": {
+-        "node": "^18.0.0 || ^20.0.0 || >=22.0.0"
++        "node": "^22.12.0 || ^24.0.0 || >=26.0.0"
+       },
+       "funding": {
+         "url": "https://opencollective.com/vitest"
+       },
+       "peerDependencies": {
+         "@edge-runtime/vm": "*",
+-        "@types/debug": "^4.1.12",
+-        "@types/node": "^18.0.0 || ^20.0.0 || >=22.0.0",
+-        "@vitest/browser": "3.2.4",
+-        "@vitest/ui": "3.2.4",
++        "@opentelemetry/api": "^1.9.0",
++        "@types/node": "^22.0.0 || >=24.0.0",
++        "@vitest/browser-playwright": "5.0.5",
++        "@vitest/browser-preview": "5.0.5",
++        "@vitest/browser-webdriverio": "^5.0.0-beta.5 || >=5.0.0",
++        "@vitest/coverage-istanbul": "5.0.5",
++        "@vitest/coverage-v8": "5.0.5",
++        "@vitest/ui": "5.0.5",
+         "happy-dom": "*",
+-        "jsdom": "*"
++        "jsdom": "*",
++        "vite": "^6.4.0 || ^7.0.0 || ^8.0.0"
+       },
+       "peerDependenciesMeta": {
+         "@edge-runtime/vm": {
+           "optional": true
+         },
+-        "@types/debug": {
++        "@opentelemetry/api": {
+           "optional": true
+         },
+         "@types/node": {
+           "optional": true
+         },
+-        "@vitest/browser": {
++        "@vitest/browser-playwright": {
++          "optional": true
++        },
++        "@vitest/browser-preview": {
++          "optional": true
++        },
++        "@vitest/browser-webdriverio": {
++          "optional": true
++        },
++        "@vitest/coverage-istanbul": {
++          "optional": true
++        },
++        "@vitest/coverage-v8": {
+           "optional": true
+         },
+         "@vitest/ui": {
+@@ -6305,65 +5918,12 @@
+         },
+         "jsdom": {
+           "optional": true
++        },
++        "vite": {
++          "optional": false
+         }
+       }
+     },
+-    "node_modules/vitest/node_modules/tinyexec": {
+-      "version": "0.3.2",
+-      "resolved": "https://registry.npmjs.org/tinyexec/-/tinyexec-0.3.2.tgz",
+-      "integrity": "sha512-KQQR9yN7R5+OSwaK0XQoj22pwHoTlgYqmUscPYoknOoWCWfj/5/ABTMRi69FrKU5ffPVh5QcFikpWJI/P1ocHA==",
+-      "dev": true,
+-      "license": "MIT"
+-    },
+-    "node_modules/vscode-jsonrpc": {
+-      "version": "8.2.0",
+-      "resolved": "https://registry.npmjs.org/vscode-jsonrpc/-/vscode-jsonrpc-8.2.0.tgz",
+-      "integrity": "sha512-C+r0eKJUIfiDIfwJhria30+TYWPtuHJXHtI7J0YlOmKAo7ogxP20T0zxB7HZQIFhIyvoBPwWskjxrvAtfjyZfA==",
+-      "license": "MIT",
+-      "engines": {
+-        "node": ">=14.0.0"
+-      }
+-    },
+-    "node_modules/vscode-languageserver": {
+-      "version": "9.0.1",
+-      "resolved": "https://registry.npmjs.org/vscode-languageserver/-/vscode-languageserver-9.0.1.tgz",
+-      "integrity": "sha512-woByF3PDpkHFUreUa7Hos7+pUWdeWMXRd26+ZX2A8cFx6v/JPTtd4/uN0/jB6XQHYaOlHbio03NTHCqrgG5n7g==",
+-      "license": "MIT",
+-      "dependencies": {
+-        "vscode-languageserver-protocol": "3.17.5"
+-      },
+-      "bin": {
+-        "installServerIntoExtension": "bin/installServerIntoExtension"
+-      }
+-    },
+-    "node_modules/vscode-languageserver-protocol": {
+-      "version": "3.17.5",
+-      "resolved": "https://registry.npmjs.org/vscode-languageserver-protocol/-/vscode-languageserver-protocol-3.17.5.tgz",
+-      "integrity": "sha512-mb1bvRJN8SVznADSGWM9u/b07H7Ecg0I3OgXDuLdn307rl/J3A9YD6/eYOssqhecL27hK1IPZAsaqh00i/Jljg==",
+-      "license": "MIT",
+-      "dependencies": {
+-        "vscode-jsonrpc": "8.2.0",
+-        "vscode-languageserver-types": "3.17.5"
+-      }
+-    },
+-    "node_modules/vscode-languageserver-textdocument": {
+-      "version": "1.0.15",
+-      "resolved": "https://registry.npmjs.org/vscode-languageserver-textdocument/-/vscode-languageserver-textdocument-1.0.15.tgz",
+-      "integrity": "sha512-Gsfr9S8LU3S6885cS+NaleasJ0n3V5y/SOTqHCifQiXWFw3G9w9/YItDfwHrlCz+dSZWWZ8ilYVMcJe7Sz7Sxw==",
+-      "license": "MIT"
+-    },
+-    "node_modules/vscode-languageserver-types": {
+-      "version": "3.17.5",
+-      "resolved": "https://registry.npmjs.org/vscode-languageserver-types/-/vscode-languageserver-types-3.17.5.tgz",
+-      "integrity": "sha512-Ld1VelNuX9pdF39h2Hgaeb5hEZM2Z3jUrrMgWQAu82jMtZp7p3vJT3BzToKtZI7NgQssZje5o0zryOrhQvzQAg==",
+-      "license": "MIT"
+-    },
+-    "node_modules/vscode-uri": {
+-      "version": "3.0.8",
+-      "resolved": "https://registry.npmjs.org/vscode-uri/-/vscode-uri-3.0.8.tgz",
+-      "integrity": "sha512-AyFQ0EVmsOZOlAnxoFOGOq1SQDWAB7C6aqMGS23svWAllfOaxbuFvcT8D1i8z3Gyn8fraVeZNNmN6e9bxxXkKw==",
+-      "license": "MIT"
+-    },
+     "node_modules/w3c-keyname": {
+       "version": "2.2.8",
+       "resolved": "https://registry.npmjs.org/w3c-keyname/-/w3c-keyname-2.2.8.tgz",
+@@ -6381,20 +5941,16 @@
+       }
+     },
+     "node_modules/why-is-node-running": {
+-      "version": "2.3.0",
+-      "resolved": "https://registry.npmjs.org/why-is-node-running/-/why-is-node-running-2.3.0.tgz",
+-      "integrity": "sha512-hUrmaWBdVDcxvYqnyh09zunKzROWjbZTiNy8dBEjkS7ehEDQibXJ7XvlmtbwuTclUiIyN+CyXQD4Vmko8fNm8w==",
++      "version": "3.2.1",
++      "resolved": "https://registry.npmjs.org/why-is-node-running/-/why-is-node-running-3.2.1.tgz",
++      "integrity": "sha512-Tb2FUhB4vUsGQlfSquQLYkApkuPAFQXGFzxWKHHumVz2dK+X1RUm/HnID4+TfIGYJ1kTcwOaCk/buYCEJr6YjQ==",
+       "dev": true,
+       "license": "MIT",
+-      "dependencies": {
+-        "siginfo": "^2.0.0",
+-        "stackback": "0.0.2"
+-      },
+       "bin": {
+         "why-is-node-running": "cli.js"
+       },
+       "engines": {
+-        "node": ">=8"
++        "node": ">=20.11"
+       }
+     },
+     "node_modules/yallist": {
 diff --git a/package.json b/package.json
-index 7e4ddae..6c5676b 100644
+index 7e4ddae..ce4ff63 100644
 --- a/package.json
 +++ b/package.json
 @@ -8,7 +8,7 @@
@@ -54,7 +1762,24 @@ index 7e4ddae..6c5676b 100644
      "verify:assets": "python3 scripts/verify_assets.py",
      "format": "prettier --write src tests scripts/*.mjs"
    },
-@@ -35,6 +35,7 @@
+@@ -22,26 +22,30 @@
+     "@tiptap/pm": "3.32.0",
+     "@tiptap/react": "3.32.0",
+     "@tiptap/starter-kit": "3.32.0",
+-    "fflate": "0.8.2",
++    "fflate": "0.8.3",
+     "idb": "8.0.3",
+-    "katex": "0.16.22",
+-    "mermaid": "11.10.1",
++    "katex": "0.18.2",
++    "mermaid": "11.17.2",
+     "react": "19.1.1",
+     "react-dom": "19.1.1",
+     "react-markdown": "10.1.0",
+-    "react-router-dom": "7.8.2",
++    "react-router-dom": "7.18.4",
+     "rehype-katex": "7.0.1",
+     "remark-gfm": "4.0.1",
      "remark-math": "6.0.0"
    },
    "devDependencies": {
@@ -62,6 +1787,18 @@ index 7e4ddae..6c5676b 100644
      "@types/react": "19.1.12",
      "@types/react-dom": "19.1.9",
      "@vitejs/plugin-react": "5.0.2",
+     "fake-indexeddb": "6.2.2",
+     "prettier": "3.6.2",
+     "typescript": "5.9.2",
+-    "vite": "7.1.4",
+-    "vitest": "3.2.4"
++    "vite": "7.3.7",
++    "vitest": "5.0.5"
++  },
++  "overrides": {
++    "katex": "$katex"
+   }
+ }
 diff --git a/scripts/generate-sw.mjs b/scripts/generate-sw.mjs
 index bd6737f..4cdd94c 100644
 --- a/scripts/generate-sw.mjs
@@ -134,42 +1871,95 @@ index 658c526..35fc271 100644
  }
 +
 +export function Analysis(props:{note:Note;onClose:()=>void}){return demoMode?<DemoAnalysis {...props}/>:<ServerAnalysis {...props}/>;}
+diff --git a/src/components/MarkdownView.tsx b/src/components/MarkdownView.tsx
+index b6a451b..74ccc84 100644
+--- a/src/components/MarkdownView.tsx
++++ b/src/components/MarkdownView.tsx
+@@ -25,7 +25,14 @@ export function useAssetUrl(asset: Asset | undefined) {
+ }
+ function AssetImage({ id, alt }: { id: string; alt?: string }) {
+   const { data } = useLibrary();
+-  const asset = data!.assets.find((a) => a.id === id);
++  const asset = data!.assets.find((a) => a.id === id) || {
++    id,
++    noteId: "",
++    name: alt || id,
++    type: "",
++    size: 0,
++    createdAt: "",
++  };
+   const url = useAssetUrl(asset);
+   return url ? (
+     <img src={url} alt={alt || asset?.name} loading="lazy" />
+@@ -41,7 +48,14 @@ function AssetLink({
+   children: React.ReactNode;
+ }) {
+   const { data } = useLibrary();
+-  const asset = data!.assets.find((a) => a.id === id);
++  const asset = data!.assets.find((a) => a.id === id) || {
++    id,
++    noteId: "",
++    name: id,
++    type: "",
++    size: 0,
++    createdAt: "",
++  };
+   const url = useAssetUrl(asset);
+   return url ? (
+     <a href={url} download={asset?.name}>
 diff --git a/src/components/ServerAI.tsx b/src/components/ServerAI.tsx
 new file mode 100644
-index 0000000..544d869
+index 0000000..4ef8d82
 --- /dev/null
 +++ b/src/components/ServerAI.tsx
-@@ -0,0 +1,104 @@
+@@ -0,0 +1,157 @@
 +import { useEffect, useState } from "react";
 +import { api, write, selectedProvider, waitAI } from "../data/server";
 +import { Modal, ErrorMessage } from "./Primitives";
 +import { type Note } from "../data/types";
++import { useLibrary } from "../data/context";
++import { folderPath } from "../lib/domain";
 +export function ProviderChoice() {
 +  const [items, setItems] = useState<any[]>([]);
 +  const [value, setValue] = useState(
 +    localStorage.getItem("gulunote.provider") || "",
 +  );
++  const [error, setError] = useState("");
++  const load = () =>
++    api("/providers")
++      .then((r) => {
++        setItems(r.items);
++        setError("");
++        if (value && !r.items.some((p: any) => p.id === value)) {
++          setValue("");
++          localStorage.removeItem("gulunote.provider");
++        }
++      })
++      .catch((e) => setError(e.message));
 +  useEffect(() => {
-+    void api("/providers")
-+      .then((r) => setItems(r.items))
-+      .catch(() => {});
++    void load();
 +  }, []);
 +  return (
-+    <select
-+      aria-label="服务商与模型"
-+      value={value}
-+      onChange={(e) => {
-+        setValue(e.target.value);
-+        localStorage.setItem("gulunote.provider", e.target.value);
-+      }}
-+    >
-+      <option value="">选择服务商与模型</option>
-+      {items.map((p) => (
-+        <option key={p.id} value={p.id}>
-+          {p.display_name} · {p.kind === "mock" ? "模拟服务" : p.model}
-+        </option>
-+      ))}
-+    </select>
++    <>
++      <ErrorMessage message={error} retry={() => void load()} />
++      <select
++        aria-label="服务商与模型"
++        value={value}
++        onChange={(e) => {
++          setValue(e.target.value);
++          localStorage.setItem("gulunote.provider", e.target.value);
++        }}
++      >
++        <option value="">选择服务商与模型</option>
++        {items
++          .filter((p) => p.kind !== "codex")
++          .map((p) => (
++            <option key={p.id} value={p.id}>
++              {p.display_name} · {p.kind === "mock" ? "模拟服务" : p.model}
++            </option>
++          ))}
++      </select>
++    </>
 +  );
 +}
 +export function ServerAnalysis({
@@ -182,6 +1972,8 @@ index 0000000..544d869
 +  const [result, setResult] = useState<any>();
 +  const [error, setError] = useState("");
 +  const [busy, setBusy] = useState(false);
++  const { data, reload } = useLibrary();
++  const [folder, setFolder] = useState("");
 +  return (
 +    <Modal title="分析当前笔记" onClose={onClose}>
 +      <p>将发送已保存的标题和正文。摘要独立存储，不改写正文。</p>
@@ -192,6 +1984,9 @@ index 0000000..544d869
 +        disabled={busy}
 +        onClick={async () => {
 +          setBusy(true);
++          setError("");
++          setResult(undefined);
++          setFolder("");
 +          try {
 +            const r = await write("/ai/analyses", {
 +              note_id: note.id,
@@ -214,76 +2009,576 @@ index 0000000..544d869
 +          <p>{result.result_json.summary}</p>
 +          <p>关键词：{result.result_json.keywords.join("、")}</p>
 +          <p>标签建议：{result.result_json.tag_suggestions.join("、")}</p>
++          <label>
++            目录建议（确认后才移动）
++            <select
++              className="form-input"
++              value={folder}
++              onChange={(e) => setFolder(e.target.value)}
++            >
++              <option value="">保持当前目录</option>
++              {result.result_json.folder_candidates.map((f: any) => (
++                <option key={f.folder_id} value={f.folder_id}>
++                  {folderPath(data!.folders, f.folder_id, note.section)} ·{" "}
++                  {f.reason}
++                </option>
++              ))}
++              {(result.result_json.new_folder_proposals || []).map(
++                (p: any, i: number) => (
++                  <option key={i} value={`new:${i}`}>
++                    新建 {p.segments.join(" / ")} · {p.reason}
++                  </option>
++                ),
++              )}
++            </select>
++          </label>
 +          <button
++            disabled={busy}
 +            onClick={async () => {
++              setBusy(true);
++              setError("");
 +              try {
-+                const ids = [];
-+                const all = (await api("/tags")).items;
-+                for (const name of result.result_json.tag_suggestions) {
-+                  ids.push(
-+                    all.find((t: any) => t.name === name)?.id ||
-+                      (await write("/tags", { name })).id,
-+                  );
-+                }
 +                await write(`/ai/analyses/${result.id}/apply`, {
 +                  source_revision: result.analysis.source_revision,
 +                  tree_revision: result.analysis.tree_revision,
 +                  content_hash: result.analysis.content_hash,
-+                  tag_ids: ids,
++                  tag_names: result.result_json.tag_suggestions,
++                  ...(folder.startsWith("new:")
++                    ? {
++                        new_folder_proposal:
++                          result.result_json.new_folder_proposals[
++                            Number(folder.slice(4))
++                          ],
++                      }
++                    : folder
++                      ? { folder_id: folder }
++                      : {}),
 +                });
++                await reload();
 +                onClose();
 +              } catch (e) {
 +                setError((e as Error).message);
++              } finally {
++                setBusy(false);
 +              }
 +            }}
 +          >
-+            确认添加建议标签
++            确认应用所选目录与建议标签
 +          </button>
 +        </>
 +      )}
 +    </Modal>
 +  );
 +}
+diff --git a/src/components/ServerSettings.tsx b/src/components/ServerSettings.tsx
+new file mode 100644
+index 0000000..a7a573d
+--- /dev/null
++++ b/src/components/ServerSettings.tsx
+@@ -0,0 +1,375 @@
++import { useEffect, useState } from "react";
++import { api, connect, write } from "../data/server";
++import { useLibrary } from "../data/context";
++import { ErrorMessage } from "./Primitives";
++
++type Provider = {
++  id: string;
++  revision: string;
++  display_name: string;
++  kind: string;
++  endpoint: string;
++  model: string;
++  key_configured: boolean;
++  parameters_json: Record<string, unknown>;
++};
++const empty = { id: "", name: "", endpoint: "", model: "", key: "" };
++export function ProviderSettings() {
++  const [items, setItems] = useState<Provider[]>([]),
++    [form, setForm] = useState(empty);
++  const [error, setError] = useState(""),
++    [message, setMessage] = useState(""),
++    [busy, setBusy] = useState(false),
++    [local, setLocal] = useState(false);
++  const load = async () => {
++    const [r, b] = await Promise.all([
++      api<{ items: Provider[] }>("/providers"),
++      connect(),
++    ]);
++    setItems(r.items);
++    setLocal(b.capabilities.management);
++  };
++  useEffect(() => {
++    void load().catch((e) => setError(e.message));
++  }, []);
++  const act = async (fn: () => Promise<void>) => {
++    setBusy(true);
++    setError("");
++    setMessage("");
++    try {
++      await fn();
++      await load();
++    } catch (e) {
++      setError((e as Error).message);
++    } finally {
++      setBusy(false);
++    }
++  };
++  return (
++    <>
++      <ErrorMessage message={error} retry={() => void act(load)} />
++      {!local && <p>请通过电脑本机入口管理服务商和密钥。</p>}
++      {message && <p role="status">{message}</p>}
++      {items.map((p) => (
++        <div className="file-row" key={p.id}>
++          <strong>
++            {p.display_name} · {p.model || p.kind}
++          </strong>
++          <small>{p.key_configured ? "已配置密钥" : "未配置密钥"}</small>
++          <button
++            disabled={busy || !local || p.kind === "codex"}
++            onClick={() =>
++              setForm({
++                id: p.id,
++                name: p.display_name,
++                endpoint: p.endpoint,
++                model: p.model,
++                key: "",
++              })
++            }
++          >
++            编辑
++          </button>
++          <button
++            disabled={busy || !local || p.kind === "codex"}
++            onClick={() =>
++              void act(async () => {
++                const r = await write(`/providers/${p.id}/test`, {
++                  expected_revision: p.revision,
++                });
++                const deadline = Date.now() + 300000;
++                while (Date.now() < deadline) {
++                  const j = await api(`/jobs/${r.job_id}`);
++                  if (j.state === "succeeded") {
++                    setMessage("连接测试成功（仅发送测试文字）");
++                    return;
++                  }
++                  if (
++                    ["failed", "cancelled", "needs_confirmation"].includes(
++                      j.state,
++                    )
++                  )
++                    throw Error(j.last_error || "测试未成功");
++                  await new Promise((r) => setTimeout(r, 700));
++                }
++                throw Error("连接测试仍在后台运行，请在后台任务查看");
++              })
++            }
++          >
++            测试连接
++          </button>
++          {p.key_configured && (
++            <button
++              disabled={busy || !local}
++              onClick={() =>
++                void act(async () => {
++                  await write(`/providers/${p.id}/credentials`, {
++                    expected_revision: p.revision,
++                    action: "clear",
++                  });
++                  setMessage("密钥配置已清除");
++                })
++              }
++            >
++              清除密钥
++            </button>
++          )}
++          <button
++            disabled={busy || !local}
++            onClick={() => {
++              if (confirm("删除此服务商配置？正在处理的相关请求将取消。"))
++                void act(async () => {
++                  await write(`/providers/${p.id}/delete`, {
++                    expected_revision: p.revision,
++                  });
++                  if (localStorage.getItem("gulunote.provider") === p.id)
++                    localStorage.removeItem("gulunote.provider");
++                  if (form.id === p.id) setForm(empty);
++                });
++            }}
++          >
++            删除配置
++          </button>
++        </div>
++      ))}
++      <h3>{form.id ? "编辑配置" : "添加兼容 Chat Completions 的服务"}</h3>
++      {(
++        [
++          ["name", "服务名称"],
++          ["endpoint", "HTTPS API 地址"],
++          ["model", "模型"],
++          ["key", "API Key（地址不变时留空保留，切换地址需重新填写）"],
++        ] as const
++      ).map(([key, label]) => (
++        <label key={key}>
++          {label}
++          <input
++            className="form-input"
++            type={key === "key" ? "password" : "text"}
++            autoComplete="off"
++            value={form[key]}
++            onChange={(e) => setForm({ ...form, [key]: e.target.value })}
++          />
++        </label>
++      ))}
++      <button
++        className="primary"
++        disabled={
++          busy || !local || !form.name.trim() || !form.endpoint || !form.model
++        }
++        onClick={() =>
++          void act(async () => {
++            const old = items.find((p) => p.id === form.id);
++            const p = await write(
++              old ? `/providers/${old.id}` : "/providers",
++              {
++                display_name: form.name,
++                endpoint: form.endpoint,
++                model: form.model,
++                kind: "openai_compatible_chat_completions",
++                parameters: old?.parameters_json || {},
++                ...(old ? { expected_revision: old.revision } : {}),
++              },
++              old ? "PUT" : "POST",
++            );
++            setForm({ ...form, id: p.id, key: "" });
++            if (form.key)
++              await write(`/providers/${p.id}/credentials`, {
++                expected_revision: p.revision,
++                action: "set",
++                secret: form.key,
++              });
++            setForm(empty);
++            setMessage("配置已保存，请单独执行连接测试");
++          })
++        }
++      >
++        {busy ? "正在处理" : "保存服务配置"}
++      </button>
++      {form.id && (
++        <button disabled={busy} onClick={() => setForm(empty)}>
++          取消编辑
++        </button>
++      )}
++      <p>Codex 官方授权与隔离尚未完成，当前不能调用。</p>
++    </>
++  );
++}
++
++export function RuntimeAccess() {
++  const [status, setStatus] = useState<{
++      state: string;
++      urls?: string[];
++      error?: string;
++    }>(),
++    [local, setLocal] = useState(false),
++    [error, setError] = useState("");
++  const [busy, setBusy] = useState(false);
++  const load = async () => {
++    const [s, b] = await Promise.all([api("/runtime/access"), connect()]);
++    setStatus(s);
++    setLocal(b.capabilities.management);
++  };
++  useEffect(() => {
++    let active = true;
++    const tick = () => {
++      if (active) void load().catch((e) => setError(e.message));
++    };
++    tick();
++    const t = setInterval(tick, 2000);
++    return () => {
++      active = false;
++      clearInterval(t);
++    };
++  }, []);
++  return (
++    <>
++      <p>局域网监听：{status?.state || "正在检查"}</p>
++      {status?.urls?.map((u) => (
++        <p key={u}>
++          <a href={u}>{u}</a>
++        </p>
++      ))}
++      <ErrorMessage message={error || status?.error || ""} />
++      <p>启用前需配置证书、允许的地址和来源；手机须信任该证书。</p>
++      <button
++        className="secondary"
++        disabled={!local || busy}
++        onClick={() => {
++          setBusy(true);
++          setError("");
++          void write("/runtime/lan", {
++            action:
++              status?.state === "running" || status?.state === "starting"
++                ? "disable"
++                : "enable",
++          })
++            .then(() => load())
++            .catch((e) => setError(e.message))
++            .finally(() => setBusy(false));
++        }}
++      >
++        {status?.state === "running" || status?.state === "starting"
++          ? "关闭局域网访问"
++          : "启用局域网访问"}
++      </button>
++      {!local && <p>局域网开关只能通过本机入口操作。</p>}
++    </>
++  );
++}
++
++export function ArchiveImport() {
++  const { data, reload, notify } = useLibrary();
++  const [target, setTarget] = useState(""),
++    [policy, setPolicy] = useState("rename"),
++    [preview, setPreview] = useState<{
++      transfer_id: string;
++      preview_token: string;
++      notes: Array<{ title: string; path: string }>;
++    }>();
++  const [error, setError] = useState(""),
++    [busy, setBusy] = useState(false);
++  return (
++    <div className="file-row">
++      <h3>导入便携笔记包</h3>
++      <ErrorMessage message={error} />
++      <label>
++        目标目录
++        <select
++          className="form-input"
++          value={target}
++          disabled={busy || !!preview}
++          onChange={(e) => setTarget(e.target.value)}
++        >
++          <option value="">待整理</option>
++          {data!.folders.map((f) => (
++            <option key={f.id} value={f.id}>
++              {f.name}
++            </option>
++          ))}
++        </select>
++      </label>
++      <label>
++        同名笔记
++        <select
++          className="form-input"
++          value={policy}
++          disabled={busy}
++          onChange={(e) => setPolicy(e.target.value)}
++        >
++          <option value="rename">重命名导入</option>
++          <option value="skip">跳过并保留已有笔记链接</option>
++        </select>
++      </label>
++      <input
++        type="file"
++        aria-label="选择便携笔记包"
++        accept=".zip"
++        disabled={busy}
++        onChange={(e) => {
++          const file = e.target.files?.[0];
++          e.target.value = "";
++          if (!file) return;
++          setBusy(true);
++          setError("");
++          setPreview(undefined);
++          void (async () => {
++            if (file.size > 64 * 1024 * 1024)
++              throw Error("便携笔记包不能超过64MiB");
++            const encoded = await new Promise<string>((resolve, reject) => {
++              const reader = new FileReader();
++              reader.onload = () =>
++                resolve(String(reader.result).split(",")[1]);
++              reader.onerror = () => reject(Error("文件读取失败"));
++              reader.readAsDataURL(file);
++            });
++            setPreview(
++              await write("/imports/prepare", {
++                archive_base64: encoded,
++                target_folder_id: target || null,
++              }),
++            );
++          })()
++            .catch((e) => setError(e.message))
++            .finally(() => setBusy(false));
++        }}
++      />
++      {preview && (
++        <>
++          <p>预检通过：{preview.notes.length} 篇笔记</p>
++          {preview.notes.slice(0, 50).map((n) => (
++            <p key={n.path}>
++              {n.title} · {n.path}
++            </p>
++          ))}
++          <button
++            disabled={busy}
++            onClick={() => {
++              setBusy(true);
++              setError("");
++              void write(`/imports/${preview.transfer_id}/commit`, {
++                preview_token: preview.preview_token,
++                conflict_policy: policy,
++              })
++                .then(async (r) => {
++                  setPreview(undefined);
++                  await reload();
++                  notify(
++                    `已导入 ${r.imported.length} 篇，跳过 ${r.skipped.length} 篇`,
++                  );
++                })
++                .catch((e) => setError(e.message))
++                .finally(() => setBusy(false));
++            }}
++          >
++            确认导入
++          </button>
++          <button disabled={busy} onClick={() => setPreview(undefined)}>
++            取消
++          </button>
++        </>
++      )}
++      {busy && <p role="status">正在处理导入…</p>}
++    </div>
++  );
++}
 diff --git a/src/data/context.tsx b/src/data/context.tsx
-index 295b8b6..471fb55 100644
+index 295b8b6..03fd851 100644
 --- a/src/data/context.tsx
 +++ b/src/data/context.tsx
-@@ -1,3 +1,4 @@
-+import { flush, pending, exportLocalDrafts } from "./server";
+@@ -1,9 +1,13 @@
++import { synchronize, pending, exportLocalDrafts, listDrafts } from "./server";
++import { Modal } from "../components/Primitives";
++import { downloadBlob, safeName } from "../lib/export";
  import {
    createContext,
    useCallback,
-@@ -54,6 +55,15 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
+   useContext,
+   useEffect,
+   useState,
++  useRef,
+   type ReactNode,
+ } from "react";
+ import { type LibraryData } from "./types";
+@@ -24,11 +28,17 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
+     [loading, setLoading] = useState(true),
+     [error, setError] = useState(""),
+     [toast, setToast] = useState("");
++  const generation = useRef(0);
++  const mutations = useRef(0);
+   const reload = useCallback(async () => {
++    const version = ++generation.current;
+     setLoading(true);
+     try {
+-      setData(await loadLibrary());
+-      setError("");
++      const next = await loadLibrary();
++      if (version === generation.current) {
++        setData(next);
++        setError("");
++      }
+     } catch (e) {
+       setError((e as Error).message);
+     } finally {
+@@ -45,15 +55,58 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
+     }
+   }, [toast]);
+   const run = useCallback(async (c: Command) => {
++    const version = ++generation.current;
++    mutations.current++;
+     try {
+       const result = await execute(c);
+-      setData(result);
+-      setError("");
++      if (version === generation.current) {
++        setData(result);
++        setError("");
++      }
+     } catch (e) {
+       setError((e as Error).message);
        throw e;
++    } finally {
++      mutations.current--;
      }
    }, []);
 +  const [pendingCount, setPendingCount] = useState(0);
++  const [syncMessage, setSyncMessage] = useState("");
++  const [drafts, setDrafts] = useState<Awaited<
++    ReturnType<typeof listDrafts>
++  > | null>(null);
 +  useEffect(() => {
 +    if (demoMode) return;
-+    const timer = setInterval(() => {
-+      void pending().then(setPendingCount);
-+      void flush().catch(() => {});
-+    }, 5000);
-+    return () => clearInterval(timer);
++    let active = true;
++    const sync = async () => {
++      const version = generation.current;
++      try {
++        const result = await synchronize();
++        if (!active) return;
++        if (result.data && version === generation.current && !mutations.current)
++          setData(result.data);
++        setPendingCount(result.pending);
++        setSyncMessage(result.message);
++      } catch (e) {
++        if (active) {
++          setSyncMessage(
++            (e as Error).message || "连接不可用，草稿保留在浏览器",
++          );
++          setPendingCount(await pending());
++        }
++      }
++    };
++    void sync();
++    const timer = setInterval(() => void sync(), 5000);
++    window.addEventListener("online", sync);
++    window.addEventListener("focus", sync);
++    return () => {
++      active = false;
++      clearInterval(timer);
++      window.removeEventListener("online", sync);
++      window.removeEventListener("focus", sync);
++    };
 +  }, []);
    return (
      <LibraryContext.Provider
        value={{
-@@ -67,6 +77,35 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
+@@ -67,6 +120,78 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
          mode: demoMode ? "demo" : "api",
        }}
      >
-+      {!demoMode && pendingCount > 0 && (
-+        <div role="status">
-+          待同步 {pendingCount} 项{" "}
++      {!demoMode && (
++        <div className="sync-status" role="status">
++          {pendingCount > 0 && <>待同步或已隔离 {pendingCount} 项 </>}
++          {syncMessage}
 +          <button
 +            onClick={() =>
-+              void flush()
-+                .then(() => pending().then(setPendingCount))
++              void synchronize()
++                .then((r) => {
++                  if (r.data) setData(r.data);
++                  setPendingCount(r.pending);
++                  setSyncMessage(r.message);
++                })
 +                .catch((e) => setError(e.message))
 +            }
 +          >
 +            重试同步
++          </button>
++          <button
++            onClick={() =>
++              void listDrafts()
++                .then(setDrafts)
++                .catch((e) => setError(e.message))
++            }
++          >
++            本机草稿
 +          </button>
 +          <button
 +            onClick={() =>
@@ -302,20 +2597,57 @@ index 295b8b6..471fb55 100644
 +          </button>
 +        </div>
 +      )}
++      {drafts && (
++        <Modal title="本机草稿" onClose={() => setDrafts(null)}>
++          <p>
++            包含其他标签页及旧知识库的草稿。旧知识库草稿只供取出核对，不会自动提交。
++          </p>
++          {!drafts.length && (
++            <p>没有未提交草稿；待同步内容也可通过“取出本机草稿”导出。</p>
++          )}
++          {drafts.map((d) => (
++            <div className="file-row" key={d.key}>
++              <strong>{d.title || "未命名笔记"}</strong>
++              <small>
++                {new Date(d.updatedAt).toLocaleString()} · {d.noteId} · 知识库{" "}
++                {d.epoch}
++              </small>
++              <button
++                onClick={() =>
++                  downloadBlob(
++                    new Blob([d.body], { type: "text/markdown;charset=utf-8" }),
++                    safeName(d.title) + "-草稿.md",
++                  )
++                }
++              >
++                下载草稿
++              </button>
++            </div>
++          ))}
++        </Modal>
++      )}
        {children}
        {toast && (
          <div className="toast" role="status">
 diff --git a/src/data/repository.ts b/src/data/repository.ts
-index 63208d3..7b2f9b8 100644
+index 63208d3..cfb18cb 100644
 --- a/src/data/repository.ts
 +++ b/src/data/repository.ts
-@@ -1,3 +1,5 @@
-+import {loadServer, executeServer, uploadServer, draftPut, draftGet, draftClear, askServer} from './server';
-+export {resolveCreated} from './server';
+@@ -1,3 +1,13 @@
++import {
++  loadServer,
++  executeServer,
++  uploadServer,
++  draftPut,
++  draftGet,
++  draftClear,
++  askServer,
++} from "./server";
++export { resolveCreated } from "./server";
  import { openDB } from "idb";
  import { seed } from "./seed";
  import {
-@@ -15,7 +17,7 @@ import {
+@@ -15,7 +25,7 @@ import {
    folderPath,
    searchNotes,
  } from "../lib/domain";
@@ -324,7 +2656,7 @@ index 63208d3..7b2f9b8 100644
  const base = import.meta.env.VITE_API_BASE || "/api/v1";
  const db = openDB("gulunote-front-v1", 1, {
    upgrade(db) {
-@@ -83,7 +85,7 @@ export async function request<T>(
+@@ -83,7 +93,7 @@ export async function request<T>(
    }
  }
  export async function loadLibrary(): Promise<LibraryData> {
@@ -333,7 +2665,7 @@ index 63208d3..7b2f9b8 100644
    const database = await db;
    let data = await database.get("library", "state");
    if (!data) {
-@@ -104,7 +106,7 @@ export function applyCommand(data: LibraryData, c: Command): LibraryData {
+@@ -104,7 +114,7 @@ export function applyCommand(data: LibraryData, c: Command): LibraryData {
        n.title = c.title.trim() || "未命名笔记";
        n.body = c.body;
        n.updatedAt = new Date().toISOString();
@@ -342,7 +2674,7 @@ index 63208d3..7b2f9b8 100644
        if (c.manual) {
          const latest = d.versions.find((v) => v.noteId === n.id);
          if (!latest || latest.title !== n.title || latest.body !== n.body)
-@@ -188,7 +190,7 @@ export function applyCommand(data: LibraryData, c: Command): LibraryData {
+@@ -188,7 +198,7 @@ export function applyCommand(data: LibraryData, c: Command): LibraryData {
        if (!v || !n) throw Error("版本或笔记已不存在");
        n.title = v.title;
        n.body = v.body;
@@ -351,7 +2683,7 @@ index 63208d3..7b2f9b8 100644
        n.updatedAt = new Date().toISOString();
        break;
      }
-@@ -238,9 +240,7 @@ function apiCommand(c: Command): [string, string, unknown] {
+@@ -238,9 +248,7 @@ function apiCommand(c: Command): [string, string, unknown] {
  }
  export async function execute(c: Command) {
    if (!demoMode) {
@@ -362,23 +2694,23 @@ index 63208d3..7b2f9b8 100644
    }
    const database = await db;
    const tx = database.transaction("library", "readwrite");
-@@ -251,6 +251,7 @@ export async function execute(c: Command) {
+@@ -251,6 +259,7 @@ export async function execute(c: Command) {
    return next;
  }
  export async function putDraft(id: string, title: string, body: string) {
-+  if(!demoMode)return draftPut(id,title,body);
++  if (!demoMode) return draftPut(id, title, body);
    await (
      await db
    ).put("drafts", { id, title, body, updatedAt: Date.now() }, id);
-@@ -258,18 +259,16 @@ export async function putDraft(id: string, title: string, body: string) {
+@@ -258,18 +267,16 @@ export async function putDraft(id: string, title: string, body: string) {
  export async function getDraft(
    id: string,
  ): Promise<{ title: string; body: string; updatedAt: number } | undefined> {
-+  if(!demoMode)return draftGet(id);
++  if (!demoMode) return draftGet(id);
    return (await db).get("drafts", id);
  }
  export async function clearDraft(id: string) {
-+  if(!demoMode)return draftClear(id);
++  if (!demoMode) return draftClear(id);
    await (await db).delete("drafts", id);
  }
  export async function uploadAsset(noteId: string, file: File) {
@@ -392,7 +2724,16 @@ index 63208d3..7b2f9b8 100644
    }
    const database = await db;
    const tx = database.transaction("library", "readwrite");
-@@ -301,12 +300,7 @@ export async function askLibrary(
+@@ -293,7 +300,7 @@ export async function uploadAsset(noteId: string, file: File) {
+   });
+   await tx.store.put(d, "state");
+   await tx.done;
+-  return d;
++  return { ...d, uploadedAssetId: d.assets.at(-1)!.id };
+ }
+ export async function askLibrary(
+   question: string,
+@@ -301,12 +308,7 @@ export async function askLibrary(
    data: LibraryData,
    signal: AbortSignal,
  ): Promise<Answer> {
@@ -402,16 +2743,16 @@ index 63208d3..7b2f9b8 100644
 -      body: JSON.stringify({ question, scope }),
 -      signal,
 -    });
-+  if (!demoMode)return askServer(question,scope,signal);
++  if (!demoMode) return askServer(question, scope, signal);
    await new Promise<void>((resolve, reject) => {
      const t = setTimeout(resolve, 500);
      signal.addEventListener(
 diff --git a/src/data/server.ts b/src/data/server.ts
 new file mode 100644
-index 0000000..33bd717
+index 0000000..1c0112c
 --- /dev/null
 +++ b/src/data/server.ts
-@@ -0,0 +1,595 @@
+@@ -0,0 +1,860 @@
 +import { openDB } from "idb";
 +import {
 +  defaultPreferences,
@@ -438,6 +2779,10 @@ index 0000000..33bd717
 +let state: LibraryData;
 +let tags: any[] = [];
 +let folderHeads = new Map<string, any>();
++let refreshing: Promise<LibraryData> | undefined;
++let syncNotice = "";
++let online = true;
++export const getSyncNotice = () => syncNotice;
 +const aliases = new Map<string, string>();
 +export const resolveCreated = (id: string) => aliases.get(id) || id;
 +const writer =
@@ -449,6 +2794,7 @@ index 0000000..33bd717
 +export async function api<T = any>(
 +  path: string,
 +  options: RequestInit = {},
++  retrySession = true,
 +): Promise<T> {
 +  const res = await fetch("/api/v1" + path, {
 +    ...options,
@@ -462,15 +2808,28 @@ index 0000000..33bd717
 +  const body = await res
 +    .json()
 +    .catch(() => ({ error: { message: "服务返回了无法解析的响应" } }));
++  if (
++    !res.ok &&
++    body.error?.code === "CSRF_FAILED" &&
++    retrySession &&
++    path !== "/bootstrap"
++  ) {
++    await connect();
++    return api<T>(path, options, false);
++  }
 +  if (!res.ok)
 +    throw Object.assign(new Error(body.error?.message || "请求失败"), {
 +      code: body.error?.code,
 +      status: res.status,
 +    });
++  if (!Object.prototype.hasOwnProperty.call(body, "data"))
++    throw Error("服务返回了无效响应，请重试");
 +  return body.data;
 +}
 +export async function connect() {
 +  boot = await api("/bootstrap");
++  if (!online) syncNotice = "";
++  online = true;
 +  await (await local).put("state", boot, "bootstrap");
 +  return boot;
 +}
@@ -500,7 +2859,14 @@ index 0000000..33bd717
 +  } while (cursor);
 +  return rows;
 +}
-+export async function loadServer(): Promise<LibraryData> {
++export function loadServer(): Promise<LibraryData> {
++  if (!refreshing)
++    refreshing = fetchServer().finally(() => {
++      refreshing = undefined;
++    });
++  return refreshing;
++}
++async function fetchServer(): Promise<LibraryData> {
 +  try {
 +    await connect();
 +  } catch (e) {
@@ -509,14 +2875,17 @@ index 0000000..33bd717
 +    if (!cached) throw e;
 +    boot = await db.get("state", "bootstrap");
 +    state = cached.data;
++    online = false;
++    syncNotice = "当前使用浏览器缓存，修改将在连接恢复后同步";
 +    return state;
 +  }
 +  const roots = boot.sections;
-+  folderHeads = new Map();
++  const epoch = boot.library_epoch;
++  const nextFolders = new Map();
 +  const fs: Folder[] = [];
 +  async function walk(parent: string, section: Section, root: string) {
 +    for (const f of await all(`/folders/${parent}/children`)) {
-+      folderHeads.set(f.id, f);
++      nextFolders.set(f.id, f);
 +      fs.push({
 +        id: f.id,
 +        name: f.name,
@@ -527,7 +2896,7 @@ index 0000000..33bd717
 +    }
 +  }
 +  for (const r of roots) await walk(r.root_folder_id, r.code, r.root_folder_id);
-+  tags = (await api("/tags")).items;
++  const nextTags = (await api("/tags")).items;
 +  const ns: Note[] = [];
 +  const vs: any[] = [];
 +  const assets: any[] = [];
@@ -540,46 +2909,11 @@ index 0000000..33bd717
 +          .map((h) => h.id)
 +          .join(","),
 +    );
-+    for (const a of batch.assets)
-+      assets.push({
-+        id: a.id,
-+        noteId: a.owner_note_id,
-+        name: a.original_name,
-+        type: a.mime,
-+        size: a.bytes,
-+        createdAt: a.created_at,
-+        url: `/api/v1/assets/${a.id}/download`,
-+      });
-+    for (const v of batch.versions)
-+      vs.push({
-+        id: v.id,
-+        noteId: v.note_id,
-+        title: v.title,
-+        body: v.markdown,
-+        createdAt: v.created_at,
-+      });
-+    for (const n of batch.notes) {
-+      const f = folderHeads.get(n.folder_id);
-+      const root = roots.find((r: any) => r.root_folder_id === n.folder_id);
-+      const section =
-+        root?.code || roots.find((r: any) => r.id === f?.section_id)?.code;
-+      ns.push({
-+        id: n.id,
-+        title: n.title,
-+        body: n.markdown,
-+        section,
-+        folderId: root ? null : n.folder_id,
-+        tags: n.tags || [],
-+        pinned: n.is_pinned,
-+        favorite: n.is_favorite,
-+        revision: n.revision,
-+        createdAt: n.created_at,
-+        updatedAt: n.updated_at,
-+      });
-+    }
++    appendBundle(batch, roots, ns, vs, assets, nextFolders);
 +  }
++  const nextTasks = new Map();
 +  const tasks = (await all("/tasks")).map((t: any) => {
-+    taskHeads.set(t.id, t);
++    nextTasks.set(t.id, t);
 +    return {
 +      id: t.id,
 +      title: t.title,
@@ -591,8 +2925,8 @@ index 0000000..33bd717
 +      done: !!t.completed_at,
 +    };
 +  });
-+  settings = await api("/settings");
-+  state = {
++  const nextSettings = await api("/settings");
++  const nextState = {
 +    notes: ns,
 +    folders: fs,
 +    tasks,
@@ -600,9 +2934,91 @@ index 0000000..33bd717
 +    versions: vs,
 +    preferences: {
 +      ...defaultPreferences,
-+      historyLimit: settings.version_limit.value,
-+      attachmentLimit: settings.attachment_max_bytes.value / 1048576,
++      ...((await (await local).get("state", "preferences")) || {}),
++      historyLimit: nextSettings.version_limit.value,
++      attachmentLimit: nextSettings.attachment_max_bytes.value / 1048576,
 +    },
++  };
++  if ((await connect()).library_epoch !== epoch)
++    throw Error("知识库已切换，请重新加载");
++  await (await local).put("state", { epoch, data: nextState }, "cache");
++  folderHeads = nextFolders;
++  taskHeads = nextTasks;
++  tags = nextTags;
++  settings = nextSettings;
++  state = nextState;
++  return state;
++}
++function appendBundle(
++  batch: any,
++  roots: any[],
++  ns: Note[],
++  vs: LibraryData["versions"],
++  assets: LibraryData["assets"],
++  folderMap: Map<string, any> = folderHeads,
++) {
++  for (const a of batch.assets)
++    assets.push({
++      id: a.id,
++      noteId: a.owner_note_id,
++      name: a.original_name,
++      type: a.mime,
++      size: a.bytes,
++      createdAt: a.created_at,
++      url: `/api/v1/assets/${a.id}/download`,
++    });
++  for (const v of batch.versions)
++    vs.push({
++      id: v.id,
++      noteId: v.note_id,
++      title: v.title,
++      body: v.markdown,
++      createdAt: v.created_at,
++    });
++  for (const n of batch.notes) {
++    const f = folderMap.get(n.folder_id);
++    const root = roots.find((r: any) => r.root_folder_id === n.folder_id);
++    const section =
++      root?.code ||
++      roots.find((r: any) => r.id === f?.section_id)?.code ||
++      state?.folders.find((f) => f.id === n.folder_id)?.section;
++    ns.push({
++      id: n.id,
++      title: n.title,
++      body: n.markdown,
++      section,
++      folderId: root ? null : n.folder_id,
++      tags: n.tags || [],
++      pinned: n.is_pinned,
++      favorite: n.is_favorite,
++      revision: n.revision,
++      createdAt: n.created_at,
++      updatedAt: n.updated_at,
++    });
++  }
++}
++async function refreshNotes(ids: string[]) {
++  if (!state) return loadServer();
++  const unique = [...new Set(ids)];
++  const notes: Note[] = [],
++    versions: LibraryData["versions"] = [],
++    assets: LibraryData["assets"] = [];
++  for (let offset = 0; offset < unique.length; offset += 50) {
++    const batch = await api(
++      "/sync/note-bundles?note_ids=" +
++        unique.slice(offset, offset + 50).join(","),
++    );
++    appendBundle(batch, boot.sections, notes, versions, assets);
++  }
++  const selected = new Set(unique);
++  state = {
++    ...state,
++    notes: [...state.notes.filter((n) => !selected.has(n.id)), ...notes],
++    versions: [
++      ...state.versions.filter((v) => !selected.has(v.noteId)),
++      ...versions,
++    ],
++    assets: [...state.assets.filter((a) => !selected.has(a.noteId)), ...assets],
 +  };
 +  await (
 +    await local
@@ -611,7 +3027,14 @@ index 0000000..33bd717
 +}
 +const root = (section: string) =>
 +  boot.sections.find((r: any) => r.code === section).root_folder_id;
-+export async function executeServer(c: Command) {
++let commands: Promise<unknown> = Promise.resolve();
++export function executeServer(c: Command): Promise<LibraryData> {
++  const operation = commands.catch(() => {}).then(() => applyServer(c));
++  commands = operation;
++  return operation;
++}
++async function applyServer(c: Command) {
++  if (refreshing) await refreshing;
 +  if (!boot) await connect();
 +  const id = "id" in c ? c.id : "";
 +  let n = state.notes.find((n) => n.id === id);
@@ -648,6 +3071,9 @@ index 0000000..33bd717
 +        .put({ ...op, note_id: id, created_at: Date.now() });
 +      await tx.done;
 +      await flush();
++      const remaining = await database.get("outbox", op.operation_id);
++      if (remaining)
++        throw Error(remaining.blocked_reason || "修改已保存在浏览器，等待同步");
 +      break;
 +    }
 +    case "note.meta": {
@@ -731,6 +3157,10 @@ index 0000000..33bd717
 +    }
 +    case "history.restore": {
 +      await flush();
++      if (
++        (await (await local).getAll("outbox")).some((op) => op.note_id === id)
++      )
++        throw Error("这篇笔记仍有待同步内容，请先取出或完成同步后再恢复历史");
 +      const current = await api("/notes/" + id);
 +      await write(`/notes/${id}/restore`, {
 +        version_id: c.versionId,
@@ -786,18 +3216,30 @@ index 0000000..33bd717
 +          "PUT",
 +        );
 +      }
++      await (
++        await local
++      ).put(
++        "state",
++        {
++          fontSize: c.preferences.fontSize,
++          readingWidth: c.preferences.readingWidth,
++        },
++        "preferences",
++      );
 +      break;
 +    default:
 +      throw Error("此功能尚未接入真实服务");
 +  }
-+  return loadServer();
++  return c.type === "note.content" ? refreshNotes([c.id]) : loadServer();
 +}
-+let sending: Promise<void> | undefined;
++let sending: Promise<number> | undefined;
 +export function flush() {
 +  if (sending) return sending;
 +  sending = (async () => {
-+    await connect();
 +    const db = await local;
++    if (!(await db.count("outbox"))) return 0;
++    await connect();
++    let sent = 0;
 +    const token = uid();
 +    const tx = db.transaction("state", "readwrite");
 +    const lease = await tx.store.get("sender");
@@ -814,27 +3256,59 @@ index 0000000..33bd717
 +          Number(BigInt(a.client_seq) - BigInt(b.client_seq)),
 +      );
 +      for (const stored of ops) {
-+        if (stored.library_epoch !== boot.library_epoch)
-+          throw Error("知识库已恢复，旧草稿被隔离，请先取出核对");
++        if (stored.blocked_reason) continue;
++        if (stored.library_epoch !== boot.library_epoch) {
++          await db.put("outbox", {
++            ...stored,
++            blocked_reason: "知识库已恢复，旧草稿已隔离，请取出核对",
++          });
++          continue;
++        }
 +        const identity = await api("/sync/entities?note_ids=" + stored.note_id);
-+        if (identity.items[0].state !== "active")
-+          throw Error("笔记已删除，旧草稿保留，不能重新创建");
-+        const { note_id, created_at, ...op } = stored;
-+        await api(`/notes/${note_id}/content`, {
-+          method: "PUT",
-+          body: JSON.stringify(op),
-+        });
-+        const ack = db.transaction(["state", "outbox"], "readwrite");
++        if (identity.items[0].state !== "active") {
++          await db.put("outbox", {
++            ...stored,
++            blocked_reason: "笔记已删除，旧草稿已隔离，请取出核对",
++          });
++          continue;
++        }
++        const { note_id, created_at, blocked_reason, ...op } = stored;
++        let result;
++        try {
++          result = await api(`/notes/${note_id}/content`, {
++            method: "PUT",
++            body: JSON.stringify(op),
++          });
++        } catch (e) {
++          const error = e as Error & { status?: number };
++          if ([404, 409, 410, 422].includes(error.status || 0)) {
++            await db.put("outbox", {
++              ...stored,
++              blocked_reason: error.message,
++            });
++            continue;
++          }
++          throw e;
++        }
++        if (result.overwrote_newer_revision)
++          syncNotice =
++            "此保存覆盖了较新的服务端版本，请核对正文；其他页面也将收到更新。";
++        const ack = db.transaction(["state", "outbox", "drafts"], "readwrite");
 +        const current = await ack.objectStore("state").get("sender");
 +        if (current?.token !== token) {
 +          await ack.done;
 +          throw Error("同步已由其他页面接管");
 +        }
 +        await ack.objectStore("outbox").delete(op.operation_id);
++        const draftKey = op.library_epoch + ":" + op.writer_id + ":" + note_id;
++        const draft = await ack.objectStore("drafts").get(draftKey);
++        if (draft?.title === op.title && draft?.body === op.markdown)
++          await ack.objectStore("drafts").delete(draftKey);
 +        await ack
 +          .objectStore("state")
 +          .put({ token, until: Date.now() + 30000 }, "sender");
 +        await ack.done;
++        sent++;
 +      }
 +    } finally {
 +      const release = db.transaction("state", "readwrite");
@@ -842,6 +3316,7 @@ index 0000000..33bd717
 +        await release.store.delete("sender");
 +      await release.done;
 +    }
++    return sent;
 +  })().finally(() => {
 +    sending = undefined;
 +  });
@@ -863,9 +3338,30 @@ index 0000000..33bd717
 +}
 +export async function draftGet(id: string) {
 +  if (!boot) boot = await (await local).get("state", "bootstrap");
-+  return boot
-+    ? (await local).get("drafts", boot.library_epoch + ":" + writer + ":" + id)
-+    : undefined;
++  if (!boot) return undefined;
++  const db = await local;
++  const own = await db.get(
++    "drafts",
++    boot.library_epoch + ":" + writer + ":" + id,
++  );
++  if (own) return own;
++  const tx = db.transaction("drafts");
++  const keys = await tx.store.getAllKeys();
++  const values = await tx.store.getAll();
++  const recovered = values
++    .filter(
++      (_, i) =>
++        String(keys[i]).startsWith(boot.library_epoch + ":") &&
++        String(keys[i]).endsWith(":" + id),
++    )
++    .filter(
++      (d) =>
++        !state?.notes.find((n) => n.id === id) ||
++        d.updatedAt >
++          Date.parse(state.notes.find((n) => n.id === id)!.updatedAt),
++    )
++    .sort((a, b) => b.updatedAt - a.updatedAt)[0];
++  return recovered ? { ...recovered, recovered: true } : undefined;
 +}
 +export async function draftClear(id: string) {
 +  if (boot)
@@ -876,9 +3372,85 @@ index 0000000..33bd717
 +export async function exportLocalDrafts() {
 +  const db = await local;
 +  return {
-+    drafts: await db.getAll("drafts"),
++    drafts: await listDrafts(),
 +    outbox: await db.getAll("outbox"),
 +  };
++}
++export async function listDrafts(): Promise<
++  Array<{
++    key: string;
++    title: string;
++    body: string;
++    updatedAt: number;
++    epoch: string;
++    noteId: string;
++  }>
++> {
++  const db = await local;
++  const tx = db.transaction("drafts");
++  const keys = await tx.store.getAllKeys();
++  const values = await tx.store.getAll();
++  return values
++    .map((d, i) => ({
++      ...d,
++      key: String(keys[i]),
++      epoch: String(keys[i]).split(":")[0],
++      noteId: String(keys[i]).split(":").at(-1)!,
++    }))
++    .sort((a, b) => b.updatedAt - a.updatedAt);
++}
++
++let synchronizing:
++  | Promise<{ data?: LibraryData; pending: number; message: string }>
++  | undefined;
++export function synchronize() {
++  if (synchronizing) return synchronizing;
++  synchronizing = (async () => {
++    await connect();
++    const epoch = boot.library_epoch;
++    const db = await local;
++    const saved = await db.get("state", "sync_cursor");
++    let cursor = saved?.epoch === boot.library_epoch ? saved.cursor : "";
++    let window = "";
++    let changed = !saved || saved.epoch !== boot.library_epoch;
++    let full = changed;
++    const affected = new Set<string>();
++    for (;;) {
++      const p = new URLSearchParams({ limit: "100" });
++      if (cursor) p.set("cursor", cursor);
++      if (window) p.set("window_token", window);
++      const page = await api("/sync/changes?" + p);
++      changed ||= page.items.length > 0;
++      for (const change of page.items) {
++        if (change.entity_type === "note") affected.add(change.entity_id);
++        else full = true;
++      }
++      cursor = page.next_cursor;
++      window = page.window_token;
++      if (!page.has_more) break;
++    }
++    for (const op of await db.getAll("outbox"))
++      if (op.library_epoch === epoch) affected.add(op.note_id);
++    const sent = await flush();
++    const data =
++      changed || sent
++        ? full
++          ? await loadServer()
++          : await refreshNotes([...affected])
++        : undefined;
++    if (!online || epoch !== boot.library_epoch)
++      throw Error("连接或知识库已改变，稍后重新同步");
++    await db.put("state", { epoch, cursor }, "sync_cursor");
++    const count = await pending();
++    return {
++      data: data || state,
++      pending: count,
++      message: count ? "存在待同步或已隔离的内容，请检查本机草稿" : syncNotice,
++    };
++  })().finally(() => {
++    synchronizing = undefined;
++  });
++  return synchronizing;
 +}
 +
 +export async function uploadServer(noteId: string, file: File) {
@@ -897,8 +3469,11 @@ index 0000000..33bd717
 +      "X-Library-Epoch": boot.library_epoch,
 +    },
 +  });
-+  await write(`/uploads/${u.upload_id}/complete`);
-+  return loadServer();
++  const completed = await write(`/uploads/${u.upload_id}/complete`);
++  return {
++    ...(await loadServer()),
++    uploadedAssetId: completed.asset_id as string,
++  };
 +}
 +
 +export async function searchServer(
@@ -941,7 +3516,8 @@ index 0000000..33bd717
 +}
 +export async function waitAI(id: string, signal?: AbortSignal) {
 +  try {
-+    for (;;) {
++    const deadline = Date.now() + 300000;
++    while (Date.now() < deadline) {
 +      if (signal?.aborted) throw new DOMException("已取消", "AbortError");
 +      const r = await api("/ai/requests/" + id, { signal });
 +      if (r.state === "completed") return r;
@@ -949,6 +3525,7 @@ index 0000000..33bd717
 +        throw Error(r.error || r.result_json?.error || r.state);
 +      await new Promise((r) => setTimeout(r, 700));
 +    }
++    throw Error("等待模型结果超时，可稍后在后台任务查看");
 +  } catch (e) {
 +    if (signal?.aborted)
 +      await write("/ai/requests/" + id + "/cancel").catch(() => {});
@@ -969,11 +3546,25 @@ index 0000000..33bd717
 +        : state.notes.some((n) => n.id === scope)
 +          ? { kind: "selected_notes", note_ids: [scope] }
 +          : { kind: "folder", folder_id: scope };
++  const providerId = await selectedProvider();
++  const provider = (await api("/providers")).items.find(
++    (p: any) => p.id === providerId,
++  );
++  if (!provider) throw Error("所选服务商已删除，请重新选择");
++  const key = JSON.stringify([
++    boot.library_epoch,
++    providerId,
++    provider.revision,
++    selected,
++  ]);
++  if (conversation?.key !== key) conversation = undefined;
 +  const r = await write("/ai/questions", {
 +    question,
 +    scope: selected,
-+    provider_id: await selectedProvider(),
++    provider_id: providerId,
++    ...(conversation ? { session_id: conversation.id } : {}),
 +  });
++  conversation = { key, id: r.session_id };
 +  const result = await waitAI(r.request_id, signal);
 +  return {
 +    text: result.result_json.answer,
@@ -990,22 +3581,37 @@ index 0000000..33bd717
 +      })),
 +  };
 +}
++let conversation: { key: string; id: string } | undefined;
++export const resetConversation = () => {
++  conversation = undefined;
++};
 +export async function exportServer(id: string, pdf = false) {
 +  const r = await write("/exports", {
 +    kind: pdf ? "note_pdf" : "note_markdown",
 +    target_ids: [id],
 +    include_assets: true,
 +  });
-+  for (;;) {
++  const url = await waitExport(r);
++  const link = document.createElement("a");
++  link.href = url;
++  link.download = pdf ? "GuLuNote-export.pdf" : "GuLuNote-export.zip";
++  document.body.append(link);
++  link.click();
++  link.remove();
++  return url;
++}
++async function waitExport(r: { job_id: string; transfer_id: string }) {
++  const deadline = Date.now() + 120000;
++  while (Date.now() < deadline) {
 +    const j = await api("/jobs/" + r.job_id);
 +    if (j.state === "succeeded") {
-+      window.open("/api/v1/transfers/" + r.transfer_id + "/download", "_blank");
-+      return;
++      return "/api/v1/transfers/" + r.transfer_id + "/download";
 +    }
 +    if (["failed", "cancelled", "needs_confirmation"].includes(j.state))
 +      throw Error(j.last_error || "导出失败");
 +    await new Promise((r) => setTimeout(r, 700));
 +  }
++  throw Error("导出仍在后台处理，请在后台任务完成后下载");
 +}
 diff --git a/src/data/types.ts b/src/data/types.ts
 index 36dc89e..a0f6fab 100644
@@ -1029,34 +3635,105 @@ index 36dc89e..a0f6fab 100644
  };
  export type Answer = { text: string; evidence: Evidence[]; mock: boolean };
  export const uid = () => {
+diff --git a/src/lib/domain.ts b/src/lib/domain.ts
+index 7e24c37..dece614 100644
+--- a/src/lib/domain.ts
++++ b/src/lib/domain.ts
+@@ -100,23 +100,28 @@ export function taskInView(t: Task, view: string, base = today()) {
+   if (view === "long") return t.period === "none";
+   if (!t.date) return false;
+   if (view === "day") return t.period === "day" && t.date === base;
+-  const d = new Date(base + "T12:00:00");
+-  const monday = new Date(d);
+-  monday.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+-  const sunday = new Date(monday);
+-  sunday.setDate(monday.getDate() + 6);
+-  if (view === "week")
+-    return (
+-      ["day", "week"].includes(t.period) &&
+-      t.date >= monday.toLocaleDateString("sv-SE") &&
+-      t.date <= sunday.toLocaleDateString("sv-SE")
+-    );
+-  if (view === "month")
+-    return (
+-      ["day", "week", "month"].includes(t.period) &&
+-      t.date.slice(0, 7) === base.slice(0, 7)
+-    );
+-  return t.date.slice(0, 4) === base.slice(0, 4);
++  const rank: Record<string, number> = { day: 0, week: 1, month: 2, year: 3 };
++  if (!(view in rank) || !(t.period in rank) || rank[t.period] > rank[view])
++    return false;
++  const interval = (kind: string, date: string) => {
++    const start = new Date(normalizePlanDate(kind, date) + "T12:00:00");
++    const end = new Date(start);
++    if (kind === "month") end.setMonth(end.getMonth() + 1);
++    else if (kind === "year") end.setFullYear(end.getFullYear() + 1);
++    else end.setDate(end.getDate() + (kind === "week" ? 7 : 1));
++    return [start.getTime(), end.getTime()];
++  };
++  const [a, b] = interval(view, base),
++    [x, y] = interval(t.period, t.date);
++  return x < b && a < y;
++}
++export function normalizePlanDate(kind: string, value: string) {
++  if (!["day", "week", "month", "year"].includes(kind) || !value) return "";
++  const date = new Date(value + "T12:00:00");
++  if (kind === "week") date.setDate(date.getDate() - ((date.getDay() + 6) % 7));
++  if (kind === "month" || kind === "year") date.setDate(1);
++  if (kind === "year") date.setMonth(0);
++  return date.toLocaleDateString("sv-SE");
+ }
+ export const taskPeriod = (t: Task) =>
+   t.period === "none"
 diff --git a/src/pages/Assistant.tsx b/src/pages/Assistant.tsx
-index f98671f..568b4d6 100644
+index f98671f..02ff32f 100644
 --- a/src/pages/Assistant.tsx
 +++ b/src/pages/Assistant.tsx
-@@ -1,3 +1,4 @@
-+import {ProviderChoice} from '../components/ServerAI';
+@@ -1,3 +1,5 @@
++import { ProviderChoice } from "../components/ServerAI";
++import { resetConversation } from "../data/server";
  import { useEffect, useRef, useState } from "react";
  import { useNavigate } from "react-router-dom";
  import { useLibrary } from "../data/context";
-@@ -53,6 +54,7 @@ export function Assistant() {
+@@ -18,6 +20,9 @@ export function Assistant() {
+     [busy, setBusy] = useState(false),
+     [evidence, setEvidence] = useState<Evidence | null>(null);
+   const abort = useRef<AbortController | null>(null);
++  useEffect(() => {
++    resetConversation();
++  }, []);
+   useEffect(() => () => abort.current?.abort(), []);
+   const scopeName =
+     scope === "all"
+@@ -53,6 +58,7 @@ export function Assistant() {
          description="回答旁保留来源；知识库没有充分依据时，明确说明。"
        />
        <div className="scope-bar">
-+        {!demoMode && <ProviderChoice/>}
++        {!demoMode && <ProviderChoice />}
          <span className="tag">范围：{scopeName}</span>
          <span>
            服务商与模型：{demoMode ? "Mock · 演示检索" : "当前服务配置"}
-@@ -67,7 +69,7 @@ export function Assistant() {
+@@ -67,7 +73,9 @@ export function Assistant() {
        </div>
        <div className="answer-grid">
          <div className="answer-body">
 -          {initial ? (
-+          {initial && !demoMode ? <p>请选择范围与服务商，再发送问题。</p> : initial ? (
++          {initial && !demoMode ? (
++            <p>请选择范围与服务商，再发送问题。</p>
++          ) : initial ? (
              <>
                <div className="question-bubble">
                  自动保存和手动保存有什么区别？
+@@ -194,6 +202,7 @@ export function Assistant() {
+             value={scope}
+             onChange={(e) => {
+               setScope(e.target.value);
++              resetConversation();
+               setAnswer(null);
+               setSubmitted("");
+               setError("");
 diff --git a/src/pages/Editor.tsx b/src/pages/Editor.tsx
-index 75d9b5b..77d0c86 100644
+index 75d9b5b..8cd2237 100644
 --- a/src/pages/Editor.tsx
 +++ b/src/pages/Editor.tsx
 @@ -1,3 +1,4 @@
@@ -1064,7 +3741,159 @@ index 75d9b5b..77d0c86 100644
  import { useEffect, useRef, useState, lazy, Suspense } from "react";
  import { useParams, useSearchParams } from "react-router-dom";
  import { useLibrary } from "../data/context";
-@@ -348,9 +349,15 @@ function NoteEditor({ note }: { note: Note }) {
+@@ -51,6 +52,10 @@ function NoteEditor({ note }: { note: Note }) {
+     [busy, setBusy] = useState(false),
+     [richKey, setRichKey] = useState(0),
+     [compact, setCompact] = useState(false);
++  const [recoveredDraft, setRecoveredDraft] = useState<{
++    title: string;
++    body: string;
++  } | null>(null);
+   const dirty = useRef(false),
+     seq = useRef(0),
+     timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined),
+@@ -63,6 +68,7 @@ function NoteEditor({ note }: { note: Note }) {
+   const save = async (manual: boolean) => {
+     clearTimeout(timer.current);
+     clearTimeout(draftTimer.current);
++    if (composing) return;
+     if (!manual && !dirty.current) return;
+     const payload = { ...current.current };
+     const version = seq.current;
+@@ -116,6 +122,10 @@ function NoteEditor({ note }: { note: Note }) {
+           !dirty.current &&
+           (draft.body !== note.body || draft.title !== note.title)
+         ) {
++          if ("recovered" in draft && draft.recovered) {
++            setRecoveredDraft(draft);
++            return;
++          }
+           setTitle(draft.title);
+           setBody(draft.body);
+           current.current = { title: draft.title, body: draft.body };
+@@ -134,6 +144,29 @@ function NoteEditor({ note }: { note: Note }) {
+         void putDraft(note.id, current.current.title, current.current.body);
+     };
+   }, [note.id]);
++  useEffect(() => {
++    if (dirty.current) {
++      if (
++        current.current.title === note.title &&
++        current.current.body === note.body
++      ) {
++        dirty.current = false;
++        setStatus(demoMode ? "已保存在此浏览器" : "已保存到本地服务");
++        setError("");
++      }
++      return;
++    }
++    if (
++      current.current.title !== note.title ||
++      current.current.body !== note.body
++    ) {
++      setTitle(note.title);
++      setBody(note.body);
++      current.current = { title: note.title, body: note.body };
++      setRichKey((k) => k + 1);
++      setStatus("已接收服务端更新");
++    }
++  }, [note.revision, note.title, note.body]);
+   const edit = (next: { title: string; body: string }) => {
+     current.current = next;
+     setTitle(next.title);
+@@ -142,7 +175,7 @@ function NoteEditor({ note }: { note: Note }) {
+     seq.current++;
+     setStatus("有未保存更改");
+     clearTimeout(draftTimer.current);
+-    draftTimer.current = setTimeout(() => {
++    {
+       const v = seq.current;
+       void putDraft(note.id, next.title, next.body)
+         .then(() => {
+@@ -155,7 +188,7 @@ function NoteEditor({ note }: { note: Note }) {
+             setError("浏览器存储不可用，请复制或下载草稿。");
+           }
+         });
+-    }, 300);
++    }
+     clearTimeout(timer.current);
+     if (!composing)
+       timer.current = setTimeout(() => void saveRef.current(false), 3000);
+@@ -220,7 +253,8 @@ function NoteEditor({ note }: { note: Note }) {
+       try {
+         const next = await uploadAsset(note.id, file);
+         replace(next);
+-        const a = next.assets.at(-1)!;
++        const a = next.assets.find((a) => a.id === next.uploadedAssetId);
++        if (!a) throw Error("服务未返回新附件，请刷新后检查");
+         if (a.type.startsWith("image/"))
+           insert(`![${a.name.replace(/[[\]]/g, "")}](asset:${a.id})`);
+         setStatus("文件已保存");
+@@ -247,6 +281,8 @@ function NoteEditor({ note }: { note: Note }) {
+             className="title-input"
+             aria-label="笔记标题"
+             value={title}
++            onCompositionStart={() => setComposing(true)}
++            onCompositionEnd={() => setComposing(false)}
+             onChange={(e) =>
+               edit({ ...current.current, title: e.target.value })
+             }
+@@ -289,7 +325,18 @@ function NoteEditor({ note }: { note: Note }) {
+           <button className="secondary" onClick={() => setPanel("history")}>
+             手动历史
+           </button>
+-          <button className="secondary" onClick={() => setPanel("analysis")}>
++          <button
++            className="secondary"
++            disabled={busy || composing}
++            onClick={() =>
++              void save(false)
++                .then(() => {
++                  if (dirty.current) throw Error("请先保存正文，再进行分析");
++                  setPanel("analysis");
++                })
++                .catch((e) => setError(e.message))
++            }
++          >
+             AI 分析
+           </button>
+           <button
+@@ -302,8 +349,34 @@ function NoteEditor({ note }: { note: Note }) {
+         </div>
+       </div>
+       <ErrorMessage message={error} />
++      {recoveredDraft && (
++        <div className="inline-note">
++          发现其他标签页留下的草稿。
++          <button
++            onClick={() => {
++              edit(recoveredDraft);
++              setRecoveredDraft(null);
++            }}
++          >
++            恢复此草稿
++          </button>
++          <button
++            onClick={() => {
++              downloadBlob(
++                new Blob([recoveredDraft.body], { type: "text/markdown" }),
++                safeName(recoveredDraft.title) + "-草稿.md",
++              );
++            }}
++          >
++            下载草稿
++          </button>
++          <button onClick={() => setRecoveredDraft(null)}>暂不恢复</button>
++        </div>
++      )}
+       <div
+         className="writing-grid"
++        onCompositionStart={() => setComposing(true)}
++        onCompositionEnd={() => setComposing(false)}
+         data-mode={mode}
+         style={
+           {
+@@ -348,9 +421,15 @@ function NoteEditor({ note }: { note: Note }) {
            <button
              className="text-button"
              onClick={() =>
@@ -1083,7 +3912,7 @@ index 75d9b5b..77d0c86 100644
              }
            >
              导出 Markdown
-@@ -358,6 +365,16 @@ function NoteEditor({ note }: { note: Note }) {
+@@ -358,6 +437,16 @@ function NoteEditor({ note }: { note: Note }) {
            <button
              className="text-button"
              onClick={() => {
@@ -1127,9 +3956,70 @@ index 7fd0535..ff96f3e 100644
      } catch {}
    };
    return (
+diff --git a/src/pages/Planner.tsx b/src/pages/Planner.tsx
+index bc50f0c..20baae0 100644
+--- a/src/pages/Planner.tsx
++++ b/src/pages/Planner.tsx
+@@ -2,7 +2,7 @@ import { useState } from "react";
+ import { useSearchParams, useNavigate } from "react-router-dom";
+ import { useLibrary } from "../data/context";
+ import { type Task, today, uid } from "../data/types";
+-import { taskInView, taskPeriod } from "../lib/domain";
++import { taskInView, taskPeriod, normalizePlanDate } from "../lib/domain";
+ import {
+   Icon,
+   Modal,
+@@ -40,7 +40,7 @@ function TaskDialog({ task, onClose }: { task: Task; onClose: () => void }) {
+                   task: {
+                     ...draft,
+                     title: draft.title.trim(),
+-                    date: draft.period === "none" ? "" : draft.date,
++                    date: normalizePlanDate(draft.period, draft.date),
+                   },
+                 });
+                 onClose();
+@@ -109,7 +109,10 @@ function TaskDialog({ task, onClose }: { task: Task; onClose: () => void }) {
+                   setDraft({
+                     ...draft,
+                     period: e.target.value as Task["period"],
+-                    date: draft.date || today(),
++                    date: normalizePlanDate(
++                      e.target.value,
++                      draft.date || today(),
++                    ),
+                   })
+                 }
+               >
+@@ -143,7 +146,12 @@ function TaskDialog({ task, onClose }: { task: Task; onClose: () => void }) {
+                 className="form-input"
+                 type="date"
+                 value={draft.date}
+-                onChange={(e) => setDraft({ ...draft, date: e.target.value })}
++                onChange={(e) =>
++                  setDraft({
++                    ...draft,
++                    date: normalizePlanDate(draft.period, e.target.value),
++                  })
++                }
+               />
+             </label>
+           )}
+@@ -193,8 +201,10 @@ export function Planner() {
+       id: uid(),
+       title: "",
+       description: "",
+-      period: view === "day" ? "day" : "none",
+-      date: view === "day" ? date : "",
++      period: ["day", "week", "month", "year"].includes(view)
++        ? (view as Task["period"])
++        : "none",
++      date: normalizePlanDate(view, date),
+       due: "",
+       done: false,
+       noteId: "",
 diff --git a/src/pages/PrintTransfer.tsx b/src/pages/PrintTransfer.tsx
 new file mode 100644
-index 0000000..dbbd4db
+index 0000000..ee237d5
 --- /dev/null
 +++ b/src/pages/PrintTransfer.tsx
 @@ -0,0 +1,33 @@
@@ -1150,7 +4040,7 @@ index 0000000..dbbd4db
 +  }, [id]);
 +  return (
 +    <main className="print-transfer">
-+      <style>{`@media print { .sidebar,.topbar,.toast,.click-phrase,.copy-code {display:none!important} body, .app-shell,.workspace,.content-panel {background:white!important;color:black!important;display:block!important;margin:0!important;padding:0!important;width:auto!important;overflow:visible!important} .print-transfer{font-size:12pt;color:#111;background:white} pre{white-space:pre-wrap;overflow-wrap:anywhere} table{width:100%;table-layout:fixed} th,td{overflow-wrap:anywhere} thead{display:table-header-group} img,svg{max-width:100%;height:auto} .print-note{break-after:page} }`}</style>
++      <style>{`@media print { .sidebar,.topbar,.toast,.click-phrase,.copy-code,.sync-status {display:none!important} body, .app-shell,.workspace,.content-panel {background:white!important;color:black!important;display:block!important;margin:0!important;padding:0!important;width:auto!important;overflow:visible!important} .print-transfer{font:12pt/1.65 Ui,sans-serif;color:#111;background:white} .print-transfer h1{font:700 24pt/1.3 Ui,sans-serif;margin:0 0 18pt} .print-transfer h2{font:700 18pt/1.4 Ui,sans-serif} .print-transfer h3{font:700 14pt/1.4 Ui,sans-serif} pre{white-space:pre-wrap;overflow-wrap:anywhere} table{width:100%;table-layout:fixed} th,td{overflow-wrap:anywhere} thead{display:table-header-group} img,svg{max-width:100%;height:auto} .print-note{break-after:page} .print-note:last-child{break-after:auto} }`}</style>
 +      {!data ? (
 +        <p>正在读取知识库</p>
 +      ) : error ? (
@@ -1203,41 +4093,124 @@ index ea27fac..45ee5ba 100644
          className="search-form"
          onSubmit={(e) => {
 diff --git a/src/pages/Settings.tsx b/src/pages/Settings.tsx
-index 3882e6d..933c581 100644
+index 3882e6d..8fde2c6 100644
 --- a/src/pages/Settings.tsx
 +++ b/src/pages/Settings.tsx
-@@ -1,3 +1,5 @@
-+import { write } from "../data/server";
+@@ -1,8 +1,15 @@
++import { api, exportServer } from "../data/server";
++import {
++  ProviderSettings,
++  RuntimeAccess,
++  ArchiveImport,
++} from "../components/ServerSettings";
 +import { resolveCreated } from "../data/repository";
  import { useState } from "react";
  import { useNavigate, useParams } from "react-router-dom";
  import { useLibrary } from "../data/context";
-@@ -266,10 +268,18 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
-             disabled={demoMode || busy || !provider.name || !provider.model}
-             onClick={() =>
-               void action(async () => {
+ import { type LibraryData, type Preferences, uid } from "../data/types";
+-import { demoMode, restoreDemo, request } from "../data/repository";
++import { demoMode, restoreDemo } from "../data/repository";
+ import { PageHead, Modal, ErrorMessage } from "../components/Primitives";
+ import { AppearanceDialog } from "../components/AppearanceDialog";
+ import { backupBrowser, inspectBackup } from "../lib/backup";
+@@ -59,13 +66,8 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
+     [error, setError] = useState(""),
+     [busy, setBusy] = useState(false),
+     [restore, setRestore] = useState<LibraryData | null>(null),
+-    [imports, setImports] = useState<{ name: string; body: string }[]>([]),
+-    [provider, setProvider] = useState({
+-      name: "",
+-      model: "",
+-      endpoint: "",
+-      key: "",
+-    });
++    [imports, setImports] = useState<{ name: string; body: string }[]>([]);
++
+   const title = cards.find((c) => c[0] === tab)?.[1] || "设置";
+   const action = async (fn: () => Promise<unknown>) => {
+     setBusy(true);
+@@ -202,116 +204,17 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
+             {demoMode ? "未接入" : connectionError ? "不可达" : "已连接"}
+           </p>
+           <p>当前页面地址：{location.origin}</p>
+-          <p className="inline-note">
+-            局域网开关与地址由实际服务提供。浏览器演示中的笔记保存在当前设备，不会自动同步到手机。
+-          </p>
++          {!demoMode && <RuntimeAccess />}
+           <button className="secondary" onClick={() => void reload()}>
+             重新检查
+           </button>
+         </>
+       )}
+-      {tab === "ai" && (
+-        <>
+-          <span className="tag">
+-            {demoMode ? "Mock 模式 · 未调用真实模型" : "真实服务配置"}
+-          </span>
+-          <p className="inline-note">
+-            API
+-            密钥仅发送给同源后端，不保存在浏览器本地。配置与测试连接分别执行。
+-          </p>
+-          <label>
+-            服务名称
+-            <input
+-              className="form-input"
+-              value={provider.name}
+-              onChange={(e) =>
+-                setProvider({ ...provider, name: e.target.value })
+-              }
+-            />
+-          </label>
+-          <label>
+-            API 地址
+-            <input
+-              className="form-input"
+-              value={provider.endpoint}
+-              onChange={(e) =>
+-                setProvider({ ...provider, endpoint: e.target.value })
+-              }
+-            />
+-          </label>
+-          <label>
+-            模型
+-            <input
+-              className="form-input"
+-              value={provider.model}
+-              onChange={(e) =>
+-                setProvider({ ...provider, model: e.target.value })
+-              }
+-            />
+-          </label>
+-          <label>
+-            API Key
+-            <input
+-              type="password"
+-              autoComplete="off"
+-              className="form-input"
+-              value={provider.key}
+-              onChange={(e) =>
+-                setProvider({ ...provider, key: e.target.value })
+-              }
+-            />
+-          </label>
+-          <button
+-            className="primary"
+-            disabled={demoMode || busy || !provider.name || !provider.model}
+-            onClick={() =>
+-              void action(async () => {
 -                await request("/providers", {
 -                  method: "POST",
 -                  body: JSON.stringify(provider),
-+                const p = await write("/providers", {
-+                  display_name: provider.name,
-+                  kind: "openai_compatible_chat_completions",
-+                  endpoint: provider.endpoint,
-+                  model: provider.model,
-                 });
-+                if (provider.key)
-+                  await write(`/providers/${p.id}/credentials`, {
-+                    action: "set",
-+                    secret: provider.key,
-+                    expected_revision: p.revision,
-+                  });
-                 setProvider({ ...provider, key: "" });
-                 notify("服务配置已保存，尚未测试连接");
-               })
-@@ -279,35 +289,10 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
-           </button>
-           <hr />
-           <h3>Codex 账号</h3>
+-                });
+-                setProvider({ ...provider, key: "" });
+-                notify("服务配置已保存，尚未测试连接");
+-              })
+-            }
+-          >
+-            保存服务配置
+-          </button>
+-          <hr />
+-          <h3>Codex 账号</h3>
 -          <p>
 -            授权状态：
 -            {demoMode
@@ -1261,19 +4234,35 @@ index 3882e6d..933c581 100644
 -            }
 -          >
 -            开始授权
-+          <p>当前版本尚未完成官方授权与隔离验证，暂不开放调用。</p>
-+          <button className="secondary" disabled>
-+            授权暂不可用
-           </button>
+-          </button>
 -          {demoMode && (
 -            <p className="inline-note">
 -              真实模型调用与账号授权需接入后端后启用。
 -            </p>
 -          )}
-         </>
-       )}
+-        </>
+-      )}
++      {tab === "ai" &&
++        (demoMode ? <p>Mock 模式 · 未调用真实模型</p> : <ProviderSettings />)}
        {tab === "data" && (
-@@ -407,25 +392,18 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
+         <>
++          {!demoMode && <ArchiveImport />}
+           <div className="file-row">
+             <h3>导入 Markdown</h3>
+             <p className="inline-note">
+@@ -387,7 +290,10 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
+               defaultValue=""
+               onChange={(e) => {
+                 const n = data!.notes.find((n) => n.id === e.target.value);
+-                if (n) void action(() => exportNote(n, data!));
++                if (n)
++                  void action(() =>
++                    demoMode ? exportNote(n, data!) : exportServer(n.id),
++                  );
+                 e.target.value = "";
+               }}
+             >
+@@ -407,25 +313,18 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
              <p className="inline-note">
                {demoMode
                  ? "包含此浏览器的笔记、目录、任务、附件与手动版本。此包不是 MySQL 服务端备份。"
@@ -1303,14 +4292,331 @@ index 3882e6d..933c581 100644
              </button>
            </div>
            <div className="file-row">
+@@ -479,7 +378,12 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
+ export function Activity() {
+   const { mode } = useLibrary();
+   const [jobs, setJobs] = useState<
+-      { id: string; state: string; phase: string }[]
++      {
++        id: string;
++        state: string;
++        phase: string;
++        result_json?: { transfer_id?: string };
++      }[]
+     >([]),
+     [error, setError] = useState("");
+   return (
+@@ -498,7 +402,7 @@ export function Activity() {
+           <button
+             className="secondary"
+             onClick={() =>
+-              request<{ items: typeof jobs }>("/jobs")
++              api<{ items: typeof jobs }>("/jobs")
+                 .then((r) => setJobs(r.items))
+                 .catch((e) => setError(e.message))
+             }
+@@ -510,6 +414,14 @@ export function Activity() {
+             <div className="file-row" key={j.id}>
+               {j.phase}
+               <small>{j.state}</small>
++              {j.state === "succeeded" && j.result_json?.transfer_id && (
++                <a
++                  href={`/api/v1/transfers/${j.result_json.transfer_id}/download`}
++                  download
++                >
++                  下载导出文件
++                </a>
++              )}
+             </div>
+           ))}
+         </>
+diff --git a/src/styles/application.css b/src/styles/application.css
+index 33559a9..ae6b826 100644
+--- a/src/styles/application.css
++++ b/src/styles/application.css
+@@ -319,6 +319,11 @@ select:focus-visible {
+ .diagram {
+   overflow: auto;
+ }
++.diagram > svg {
++  width: 100%;
++  height: auto;
++  stroke-width: initial;
++}
+ .code-container {
+   position: relative;
+ }
+diff --git a/tests/domain.test.ts b/tests/domain.test.ts
+index 48645ff..4f95e54 100644
+--- a/tests/domain.test.ts
++++ b/tests/domain.test.ts
+@@ -196,3 +196,14 @@ describe("浏览器持久化", () => {
+     expect(await getDraft("note-1")).toBeUndefined();
+   });
+ });
++
++it("跨月与跨年的周计划按实际周期重叠显示", () => {
++  const task = {
++    ...seed().tasks[0],
++    period: "week" as const,
++    date: "2025-12-29",
++  };
++  expect(taskInView(task, "month", "2026-01-01")).toBe(true);
++  expect(taskInView(task, "year", "2026-01-01")).toBe(true);
++  expect(taskInView(task, "day", "2026-01-01")).toBe(false);
++});
 diff --git a/tests/raw-baseline.test.ts b/tests/raw-baseline.test.ts
 new file mode 100644
-index 0000000..cabef97
+index 0000000..0fbdb57
 --- /dev/null
 +++ b/tests/raw-baseline.test.ts
-@@ -0,0 +1,5 @@
-+import {it,expect} from 'vitest';
-+import {readFileSync,readdirSync} from 'node:fs';
-+import {splitBlocks} from '../src/components/RichEditor';
-+const dir='/workspace/scratch/3270703563cf/GuLuNote/contracts/markdown-fixtures';
-+for(const f of readdirSync(dir).filter(f=>f.endsWith('.md'))) it('raw roundtrip '+f,()=>{const raw=readFileSync(dir+'/'+f,'utf8');expect(splitBlocks(raw).map(b=>b.raw).join('')).toBe(raw)});
+@@ -0,0 +1,13 @@
++import { it, expect } from "vitest";
++import { readFileSync, readdirSync } from "node:fs";
++import { splitBlocks } from "../src/components/RichEditor";
++const dir = new URL("../../contracts/markdown-fixtures/", import.meta.url);
++for (const f of readdirSync(dir).filter((f) => f.endsWith(".md")))
++  it("raw roundtrip " + f, () => {
++    const raw = readFileSync(new URL(f, dir), "utf8");
++    expect(
++      splitBlocks(raw)
++        .map((b) => b.raw)
++        .join(""),
++    ).toBe(raw);
++  });
+diff --git a/tests/server.test.ts b/tests/server.test.ts
+new file mode 100644
+index 0000000..f1e42cf
+--- /dev/null
++++ b/tests/server.test.ts
+@@ -0,0 +1,230 @@
++import { beforeEach, expect, it, vi } from "vitest";
++import { IDBFactory } from "fake-indexeddb";
++import "fake-indexeddb/auto";
++
++let server: typeof import("../src/data/server");
++let offline: boolean;
++let epoch: string;
++let changed: boolean;
++let calls: Array<{ path: string; body: any }>;
++let note: {
++  id: string;
++  title: string;
++  markdown: string;
++  folder_id: string;
++  revision: string;
++  created_at: string;
++  updated_at: string;
++  is_pinned: boolean;
++  is_favorite: boolean;
++};
++let csrfFailure: boolean;
++function storage() {
++  const values = new Map<string, string>();
++  return {
++    getItem: (key: string) => values.get(key) || null,
++    setItem: (key: string, value: string) => values.set(key, value),
++    removeItem: (key: string) => values.delete(key),
++  };
++}
++beforeEach(async () => {
++  vi.resetModules();
++  vi.stubGlobal("indexedDB", new IDBFactory());
++  vi.stubGlobal("localStorage", storage());
++  vi.stubGlobal("sessionStorage", storage());
++  offline = false;
++  csrfFailure = false;
++  epoch = "epoch-a";
++  changed = true;
++  calls = [];
++  note = {
++    id: "note-a",
++    title: "原文",
++    markdown: "服务端正文",
++    folder_id: "root-a",
++    revision: "1",
++    created_at: "2026-01-01T00:00:00Z",
++    updated_at: "2026-01-01T00:00:00Z",
++    is_pinned: false,
++    is_favorite: false,
++  };
++  vi.stubGlobal(
++    "fetch",
++    vi.fn(async (input: string, options: RequestInit = {}) => {
++      if (offline) throw new TypeError("offline");
++      const url = new URL(input, "http://localhost");
++      const path = url.pathname.replace("/api/v1", "");
++      const body = options.body ? JSON.parse(String(options.body)) : undefined;
++      calls.push({ path, body });
++      if (path.endsWith("/content") && csrfFailure) {
++        csrfFailure = false;
++        return Response.json(
++          { error: { code: "CSRF_FAILED" } },
++          { status: 403 },
++        );
++      }
++      let data: unknown;
++      if (path === "/bootstrap")
++        data = {
++          library_epoch: epoch,
++          csrf_token: "token",
++          tree_revision: "1",
++          sections: [
++            { id: "section-a", code: "inbox", root_folder_id: "root-a" },
++          ],
++          capabilities: { management: true },
++        };
++      else if (
++        path.endsWith("/children") ||
++        path === "/tasks" ||
++        path === "/tags"
++      )
++        data = { items: [] };
++      else if (path === "/notes") data = { items: [note], next_cursor: null };
++      else if (path === "/sync/note-bundles")
++        data = { notes: [note], versions: [], assets: [] };
++      else if (path === "/settings")
++        data = {
++          version_limit: { value: 20, revision: "0" },
++          attachment_max_bytes: { value: 5242880, revision: "0" },
++        };
++      else if (path === "/sync/entities")
++        data = {
++          items: [{ id: note.id, state: "active", revision: note.revision }],
++        };
++      else if (path === "/sync/changes") {
++        data = {
++          items: changed ? [{ entity_type: "note", entity_id: note.id }] : [],
++          next_cursor: "cursor",
++          window_token: "window",
++          has_more: false,
++        };
++        changed = false;
++      } else if (path.endsWith("/content")) {
++        note = {
++          ...note,
++          title: body.title,
++          markdown: body.markdown,
++          revision: String(Number(note.revision) + 1),
++        };
++        changed = true;
++        data = { revision: note.revision };
++      } else if (path.startsWith("/settings/") && options.method === "PUT")
++        data = { revision: "1" };
++      else throw Error("Unexpected request: " + path);
++      return Response.json({ data });
++    }),
++  );
++  server = await import("../src/data/server");
++  await server.loadServer();
++});
++
++it("retains offline outbox and refreshes state after background synchronization", async () => {
++  await server.draftPut(note.id, "草稿标题", "离线正文");
++  offline = true;
++  await expect(
++    server.executeServer({
++      type: "note.content",
++      id: note.id,
++      title: "草稿标题",
++      body: "离线正文",
++      manual: false,
++    }),
++  ).rejects.toThrow();
++  expect(await server.pending()).toBe(1);
++  offline = false;
++  const result = await server.synchronize();
++  expect(result.pending).toBe(0);
++  expect(result.data?.notes[0].body).toBe("离线正文");
++  expect(await server.draftGet(note.id)).toBeUndefined();
++});
++
++it("isolates old epoch writes without blocking current saves", async () => {
++  offline = true;
++  await expect(
++    server.executeServer({
++      type: "note.content",
++      id: note.id,
++      title: "旧库草稿",
++      body: "旧库正文",
++      manual: false,
++    }),
++  ).rejects.toThrow();
++  offline = false;
++  epoch = "epoch-b";
++  await server.loadServer();
++  await server.executeServer({
++    type: "note.content",
++    id: note.id,
++    title: "新库",
++    body: "新库正文",
++    manual: false,
++  });
++  expect(note.markdown).toBe("新库正文");
++  const exported = await server.exportLocalDrafts();
++  expect(exported.outbox).toHaveLength(1);
++  expect(exported.outbox[0].blocked_reason).toContain("隔离");
++  expect(
++    calls
++      .filter((c) => c.path.endsWith("/content"))
++      .every((c) => c.body.library_epoch === "epoch-b"),
++  ).toBe(true);
++});
++
++it("discovers another writer draft with its identity and requires explicit recovery", async () => {
++  await server.draftPut(note.id, "遗留草稿", "新标签页仍可取出");
++  vi.resetModules();
++  sessionStorage.removeItem("gulunote-writer");
++  server = await import("../src/data/server");
++  await server.connect();
++  const draft = await server.draftGet(note.id);
++  expect(draft.recovered).toBe(true);
++  expect(draft.body).toBe("新标签页仍可取出");
++  expect((await server.listDrafts())[0]).toMatchObject({
++    epoch: "epoch-a",
++    noteId: note.id,
++    title: "遗留草稿",
++  });
++});
++
++it("refreshes an expired CSRF session while preserving the immutable operation", async () => {
++  csrfFailure = true;
++  await server.executeServer({
++    type: "note.content",
++    id: note.id,
++    title: "标题",
++    body: "正文",
++    manual: true,
++  });
++  const attempts = calls.filter((c) => c.path.endsWith("/content"));
++  expect(attempts).toHaveLength(2);
++  expect(attempts[0].body).toEqual(attempts[1].body);
++  expect(await server.pending()).toBe(0);
++});
++
++it("does not reload complete bundles when the synchronization cursor is unchanged", async () => {
++  await server.synchronize();
++  calls = [];
++  expect((await server.synchronize()).data?.notes[0].id).toBe(note.id);
++  expect(calls.some((c) => c.path === "/sync/note-bundles")).toBe(false);
++});
++
++it("persists browser reading settings through a server refresh", async () => {
++  const data = await server.loadServer();
++  await server.executeServer({
++    type: "preferences",
++    preferences: { ...data.preferences, fontSize: 19, readingWidth: 820 },
++  });
++  expect((await server.loadServer()).preferences).toMatchObject({
++    fontSize: 19,
++    readingWidth: 820,
++  });
++});
++
++it("rejects a success response without the API envelope", async () => {
++  vi.stubGlobal(
++    "fetch",
++    vi.fn(async () => Response.json({ unexpected: true })),
++  );
++  await expect(server.api("/broken")).rejects.toThrow("无效响应");
++});
