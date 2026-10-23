@@ -5,7 +5,7 @@ from typing import Literal
 from fastapi import Request
 from fastapi.responses import StreamingResponse
 from pydantic import Field
-from sqlalchemy import select, update
+from sqlalchemy import select, update, delete
 from app.core.types import Command, Expected, Empty, Counter, uid
 from app.core.errors import require
 from app.main import response, respond
@@ -31,6 +31,10 @@ class Credential(Expected):
     secret: str = ""
 
 
+class EditProvider(Provider):
+    expected_revision: Counter
+
+
 class Question(Command):
     question: str = Field(min_length=1, max_length=20000)
     scope: dict = Field(default_factory=lambda: {"kind": "all"})
@@ -51,6 +55,8 @@ class Apply(Command):
     content_hash: str
     folder_id: str | None = None
     tag_ids: list[str] = []
+    tag_names: list[str] = Field(default_factory=list, max_length=30)
+    new_folder_proposal: dict | None = None
 
 
 def register(app):
@@ -131,6 +137,94 @@ def register(app):
         # Do not persist a plaintext credential in the operation payload hash or receipt.
         return respond(request, transact(db, cmd, "POST /providers/" + id + "/credentials", action))
 
+    @app.put("/api/v1/providers/{id}")
+    def edit_provider(id: str, cmd: EditProvider, request: Request):
+        require(app.state.management, "LOCAL_ONLY", "请在本机管理模型配置", 403)
+        if cmd.kind == "openai_compatible_chat_completions":
+            validate_endpoint(cmd.endpoint, db.config.mode)
+        require(
+            set(cmd.parameters) <= {"temperature", "max_tokens", "scenario"},
+            "INVALID_INPUT",
+            "模型参数未登记",
+            422,
+        )
+
+        def action(tx):
+            p = service.provider(tx, id)
+            require(
+                p["revision"] == int(cmd.expected_revision), "REVISION_CONFLICT", "模型配置已变化"
+            )
+            tx.conn.execute(
+                update(providers)
+                .where(providers.c.id == id)
+                .values(
+                    display_name=cmd.display_name,
+                    kind=cmd.kind,
+                    endpoint=cmd.endpoint,
+                    model=cmd.model,
+                    parameters_json=cmd.parameters,
+                    secret_ref=p["secret_ref"]
+                    if p["endpoint"] == cmd.endpoint and p["kind"] == cmd.kind
+                    else None,
+                    revision=p["revision"] + 1,
+                )
+            )
+            return {"id": id, "revision": str(p["revision"] + 1)}
+
+        return respond(request, transact(db, cmd, "PUT /providers/" + id, action))
+
+    @app.post("/api/v1/providers/{id}/delete")
+    def delete_provider(id: str, cmd: Expected, request: Request):
+        require(app.state.management, "LOCAL_ONLY", "请在本机管理模型配置", 403)
+
+        def action(tx):
+            p = service.provider(tx, id)
+            require(
+                p["revision"] == int(cmd.expected_revision), "REVISION_CONFLICT", "模型配置已变化"
+            )
+            active = list(
+                tx.conn.execute(
+                    select(requests.c.job_id).where(
+                        requests.c.provider_id == id, requests.c.state.in_(["queued", "generating"])
+                    )
+                ).scalars()
+            )
+            tx.conn.execute(
+                update(requests).where(requests.c.job_id.in_(active)).values(state="cancelled")
+            )
+            tx.conn.execute(
+                update(jobs)
+                .where(jobs.c.id.in_(active))
+                .values(state="cancelled", cancel_requested=True)
+            )
+            tx.conn.execute(delete(providers).where(providers.c.id == id))
+            return {"id": id}
+
+        return respond(request, transact(db, cmd, "POST /providers/" + id + "/delete", action))
+
+    @app.post("/api/v1/providers/{id}/test")
+    def test_provider(id: str, cmd: Expected, request: Request):
+        require(app.state.management, "LOCAL_ONLY", "请在本机测试模型配置", 403)
+
+        def action(tx):
+            from app.worker.queue import enqueue
+
+            p = service.provider(tx, id)
+            require(
+                p["revision"] == int(cmd.expected_revision), "REVISION_CONFLICT", "模型配置已变化"
+            )
+            require(p["kind"] != "codex", "CODEX_ISOLATION_UNVERIFIED", "Codex隔离尚未验证", 422)
+            jid = enqueue(
+                tx,
+                "provider_test",
+                {"provider_id": id, "revision": p["revision"]},
+                "provider_test:" + cmd.operation_id,
+                max_attempts=1,
+            )
+            return {"job_id": jid}
+
+        return respond(request, transact(db, cmd, "POST /providers/" + id + "/test", action))
+
     @app.post("/api/v1/ai/questions")
     def question(cmd: Question, request: Request):
         return respond(
@@ -175,7 +269,7 @@ def register(app):
             if (
                 r["state"] in {"queued", "generating"}
                 and job
-                and job["state"] in {"failed", "needs_confirmation"}
+                and job["state"] in {"failed", "needs_confirmation", "cancelled"}
             ):
                 data["state"] = job["state"]
                 data["error"] = job["last_error"]
@@ -266,7 +360,63 @@ def register(app):
                 "笔记或目录已变化，请重新分析",
             )
             rev = n["revision"]
-            if cmd.folder_id:
+            tag_ids = list(cmd.tag_ids)
+            if cmd.tag_names:
+                from app.modules.catalog.schema import tags
+                from app.core.types import name_parts
+
+                for name in cmd.tag_names:
+                    display, key, h = name_parts(name, 128)
+                    tid = tx.conn.scalar(
+                        select(tags.c.id).where(
+                            tags.c.library_id == tx.lid, tags.c.name_key_hash == h
+                        )
+                    )
+                    if not tid:
+                        tid = uid()
+                        tx.conn.execute(
+                            tags.insert().values(
+                                id=tid,
+                                library_id=tx.lid,
+                                name=display,
+                                name_key=key,
+                                name_key_hash=h,
+                                revision=1,
+                            )
+                        )
+                        tx.change("tag", tid, 1)
+                    tag_ids.append(tid)
+            target = cmd.folder_id
+            if cmd.new_folder_proposal:
+                from app.modules.catalog import service as catalog
+                from app.modules.catalog.schema import folders
+                from app.core.types import name_parts
+
+                proposal = cmd.new_folder_proposal
+                require(
+                    not target
+                    and any(
+                        proposal.get("parent_id") == p.get("parent_id")
+                        and proposal.get("segments") == p.get("segments")
+                        for p in a["result_json"].get("new_folder_proposals", [])
+                    ),
+                    "INVALID_INPUT",
+                    "请确认有效的新建目录建议",
+                    422,
+                )
+                target = catalog.folder(tx.conn, tx.lid, proposal["parent_id"])["id"]
+                for segment in proposal["segments"]:
+                    display, key, h = name_parts(segment)
+                    existing = tx.conn.scalar(
+                        select(folders.c.id).where(
+                            folders.c.library_id == tx.lid,
+                            folders.c.parent_id == target,
+                            folders.c.name_key_hash == h,
+                            folders.c.state == "active",
+                        )
+                    )
+                    target = existing or catalog.create(tx, target, display)["id"]
+            if target:
                 r = notes.metadata(
                     tx,
                     n["id"],
@@ -274,12 +424,12 @@ def register(app):
                         operation_id=cmd.operation_id,
                         library_epoch=tx.epoch,
                         expected_revision=str(rev),
-                        target_folder_id=cmd.folder_id,
+                        target_folder_id=target,
                     ),
                     "move",
                 )
                 rev = int(r["revision"])
-            if cmd.tag_ids:
+            if tag_ids:
                 from app.modules.catalog.schema import note_tags
 
                 existing = list(
@@ -294,7 +444,7 @@ def register(app):
                         operation_id=cmd.operation_id,
                         library_epoch=tx.epoch,
                         expected_revision=str(rev),
-                        tag_ids=existing + cmd.tag_ids,
+                        tag_ids=existing + tag_ids,
                     ),
                     "tags",
                 )

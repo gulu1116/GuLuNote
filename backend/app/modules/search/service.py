@@ -43,10 +43,14 @@ notes.delete_hooks.append(remove)
 
 
 def scope_query(c, lid, scope):
+    require(isinstance(scope, dict), "INVALID_INPUT", "检索范围无效", 422)
     q = select(nt).where(nt.c.library_id == lid, nt.c.state == "active")
     kind = scope.get("kind", "all")
     require(
-        kind in {"all", "section", "folder", "selected_notes"}, "INVALID_INPUT", "检索范围无效", 422
+        isinstance(kind, str) and kind in {"all", "section", "folder", "selected_notes"},
+        "INVALID_INPUT",
+        "检索范围无效",
+        422,
     )
     allowed = {
         "all": {"kind"},
@@ -54,7 +58,9 @@ def scope_query(c, lid, scope):
         "folder": {"kind", "folder_id"},
         "selected_notes": {"kind", "note_ids"},
     }[kind]
-    require(set(scope) <= allowed, "INVALID_INPUT", "检索范围字段不匹配", 422)
+    require(set(scope) == allowed, "INVALID_INPUT", "检索范围字段不匹配", 422)
+    if kind in {"folder", "section"}:
+        require(isinstance(scope.get(kind + "_id"), str), "INVALID_INPUT", "范围身份无效", 422)
     if kind == "folder":
         fid = scope.get("folder_id")
         folder(c, lid, fid)
@@ -75,7 +81,12 @@ def scope_query(c, lid, scope):
         )
     if kind == "selected_notes":
         ids = scope.get("note_ids", [])
-        require(ids, "INVALID_INPUT", "请选择笔记", 422)
+        require(
+            isinstance(ids, list) and ids and all(isinstance(id, str) for id in ids),
+            "INVALID_INPUT",
+            "请选择有效笔记",
+            422,
+        )
         for id in ids:
             notes.get(c, lid, id)
         q = q.where(nt.c.id.in_(ids))

@@ -1,0 +1,210 @@
+import pytest
+from app.core.types import uid
+from app.worker.main import run_once
+from test_notes import post
+
+
+def test_ai_followup_uses_validated_history_and_generic_cancel_is_terminal(client, db, monkeypatch):
+    from app.modules.ai import service
+
+    captured = []
+
+    def invoke(p, secret, messages, kind):
+        captured.append(messages)
+        return {"answer": "有依据的回答", "citations": ["E1"]}
+
+    monkeypatch.setattr(service, "invoke", invoke)
+    nid = post(client, "/notes", title="上传", markdown="每小时重试").json()["data"]["id"]
+    pid = post(client, "/providers", display_name="测试", kind="mock").json()["data"]["id"]
+    first = post(
+        client,
+        "/ai/questions",
+        provider_id=pid,
+        question="上传",
+        scope={"kind": "selected_notes", "note_ids": [nid]},
+    ).json()["data"]
+    run_once(db)
+    second = post(
+        client,
+        "/ai/questions",
+        provider_id=pid,
+        question="继续解释",
+        session_id=first["session_id"],
+        scope={"kind": "selected_notes", "note_ids": [nid]},
+    ).json()["data"]
+    run_once(db)
+    assert (
+        client.get("/api/v1/ai/requests/" + second["request_id"]).json()["data"]["state"]
+        == "completed"
+    )
+    assert len(captured) == 2 and any(m["role"] == "assistant" for m in captured[1])
+    assert (
+        post(
+            client,
+            "/ai/questions",
+            provider_id=pid,
+            question="其他范围",
+            session_id=first["session_id"],
+            scope={"kind": "all"},
+        ).status_code
+        == 409
+    )
+    third = post(client, "/ai/questions", provider_id=pid, question="上传").json()["data"]
+    post(client, "/jobs/" + third["job_id"] + "/cancel")
+    assert (
+        client.get("/api/v1/ai/requests/" + third["request_id"]).json()["data"]["state"]
+        == "cancelled"
+    )
+
+
+def test_provider_edit_test_delete_and_job_listing(client, db):
+    p = post(client, "/providers", display_name="测试", kind="mock").json()["data"]
+    edited = client.put(
+        "/api/v1/providers/" + p["id"],
+        json={
+            "operation_id": uid(),
+            "library_epoch": client.epoch,
+            "expected_revision": "1",
+            "display_name": "修改后",
+            "kind": "mock",
+        },
+    ).json()["data"]
+    job = post(client, f"/providers/{p['id']}/test", expected_revision=edited["revision"]).json()[
+        "data"
+    ]
+    run_once(db)
+    assert client.get("/api/v1/jobs/" + job["job_id"]).json()["data"]["state"] == "succeeded"
+    assert client.get("/api/v1/jobs").json()["data"]["items"][0]["id"] == job["job_id"]
+    assert post(client, f"/providers/{p['id']}/delete", expected_revision="1").status_code == 409
+    assert (
+        post(
+            client, f"/providers/{p['id']}/delete", expected_revision=edited["revision"]
+        ).status_code
+        == 200
+    )
+
+
+def test_ai_new_folder_and_tags_apply_atomically_and_invalid_result_is_terminal(
+    client, db, monkeypatch
+):
+    from app.modules.ai import service
+
+    root = next(
+        r["root_folder_id"]
+        for r in client.get("/api/v1/sections").json()["data"]["items"]
+        if r["code"] == "work"
+    )
+    nid = post(client, "/notes", title="原文", markdown="保持正文").json()["data"]["id"]
+    pid = post(client, "/providers", display_name="模拟分析", kind="mock").json()["data"]["id"]
+    proposal = {"parent_id": root, "segments": ["新路径"], "reason": "明确确认"}
+    monkeypatch.setattr(
+        service,
+        "invoke",
+        lambda *args: {
+            "summary": "摘要",
+            "keywords": ["原文"],
+            "folder_candidates": [],
+            "new_folder_proposals": [proposal],
+            "tag_suggestions": ["标签"],
+        },
+    )
+    request = post(
+        client, "/ai/analyses", note_id=nid, source_revision="1", provider_id=pid
+    ).json()["data"]
+    assert run_once(db)
+    result = client.get("/api/v1/ai/requests/" + request["request_id"]).json()["data"]
+    analysis = result["analysis"]
+    applied = post(
+        client,
+        f"/ai/analyses/{request['request_id']}/apply",
+        source_revision=analysis["source_revision"],
+        tree_revision=analysis["tree_revision"],
+        content_hash=analysis["content_hash"],
+        new_folder_proposal=proposal,
+        tag_names=["标签"],
+    )
+    assert applied.status_code == 200
+    note = client.get("/api/v1/notes/" + nid).json()["data"]
+    assert note["markdown"] == "保持正文" and note["tags"] == ["标签"]
+    assert (
+        client.get(f"/api/v1/folders/{note['folder_id']}/path").json()["data"]["items"][-1]["name"]
+        == "新路径"
+    )
+    monkeypatch.setattr(service, "invoke", lambda *args: {"answer": "错误结构", "citations": [{}]})
+    bad = post(client, "/ai/questions", provider_id=pid, question="原文").json()["data"]
+    assert run_once(db)
+    assert (
+        client.get("/api/v1/ai/requests/" + bad["request_id"]).json()["data"]["state"]
+        == "needs_confirmation"
+    )
+
+
+@pytest.mark.parametrize("endpoint", ["https://first.example/v1", "https://second.example/v1"])
+def test_provider_endpoint_change_does_not_reuse_other_service_secret(client, endpoint):
+    p = post(
+        client,
+        "/providers",
+        display_name="测试",
+        kind="openai_compatible_chat_completions",
+        endpoint="https://first.example/v1",
+        model="synthetic",
+    ).json()["data"]
+    post(
+        client,
+        f"/providers/{p['id']}/credentials",
+        expected_revision="1",
+        action="set",
+        secret="synthetic-only",
+    )
+    r = client.put(
+        "/api/v1/providers/" + p["id"],
+        json={
+            "operation_id": uid(),
+            "library_epoch": client.epoch,
+            "expected_revision": "2",
+            "display_name": "测试",
+            "kind": "openai_compatible_chat_completions",
+            "endpoint": endpoint,
+            "model": "synthetic",
+        },
+    )
+    assert r.status_code == 200
+    configured = next(
+        x for x in client.get("/api/v1/providers").json()["data"]["items"] if x["id"] == p["id"]
+    )
+    assert configured["key_configured"] == (endpoint == "https://first.example/v1")
+
+
+@pytest.mark.parametrize(
+    "endpoint", ["https://", "https://[broken", "https://example.org:not-a-port"]
+)
+def test_invalid_provider_endpoint_returns_validation_error(client, endpoint):
+    assert (
+        post(
+            client,
+            "/providers",
+            display_name="地址校验",
+            kind="openai_compatible_chat_completions",
+            endpoint=endpoint,
+        ).status_code
+        == 422
+    )
+
+
+@pytest.mark.parametrize(
+    "scope",
+    [
+        {"kind": []},
+        {"kind": "folder"},
+        {"kind": "section", "section_id": None},
+        {"kind": "selected_notes", "note_ids": [{}]},
+    ],
+)
+def test_invalid_ai_scope_returns_validation_error(client, scope):
+    p = post(client, "/providers", display_name="范围校验", kind="mock").json()["data"]
+    assert (
+        post(
+            client, "/ai/questions", provider_id=p["id"], question="有效问题", scope=scope
+        ).status_code
+        == 422
+    )

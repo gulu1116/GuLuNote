@@ -8,7 +8,11 @@ from app.core.errors import Problem, require
 
 
 def validate_endpoint(endpoint, mode):
-    u = urlparse(endpoint)
+    try:
+        u = urlparse(endpoint)
+        u.port
+    except ValueError:
+        raise Problem("INVALID_INPUT", "服务地址无效", 422)
     require(
         not u.username and not u.password and not u.query and not u.fragment,
         "INVALID_INPUT",
@@ -16,8 +20,11 @@ def validate_endpoint(endpoint, mode):
         422,
     )
     require(
-        u.scheme == "https"
-        or (mode == "test" and u.scheme == "http" and u.hostname in {"127.0.0.1", "localhost"}),
+        bool(u.hostname)
+        and (
+            u.scheme == "https"
+            or (mode == "test" and u.scheme == "http" and u.hostname in {"127.0.0.1", "localhost"})
+        ),
         "INVALID_INPUT",
         "服务地址必须使用HTTPS",
         422,
