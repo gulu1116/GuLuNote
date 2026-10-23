@@ -1,21 +1,19 @@
 # GuLuNote 开发候选版
 
-本项目已完成一轮深度审查与修复，覆盖真实前后端、离线草稿、后台任务、附件、导入导出、恢复与依赖安全。最近一轮验证与剩余限制见 [2026-10-23 审查记录](docs/archive/2026-10-23_01-development-history/docs/stages/review-20261023/review.json) 和 [问题与功能边界](docs/archive/2026-10-23_01-development-history/docs/known-issues.md)；P0～P8报告保留历史状态，不能代替当前验收，也不能据局部通过宣称全部初版需求完成。
+本项目已完成一轮深度审查与修复，覆盖真实前后端、离线草稿、后台任务、附件、导入导出、恢复与依赖安全。最近一轮验证与剩余限制见 [2026-10-23 审查记录](docs/stages/review-20261023/review.json) 和 [问题与功能边界](docs/archive/2026-10-23_01-development-history/docs/known-issues.md)；P0～P8报告保留历史状态，不能代替当前验收，也不能据局部通过宣称全部初版需求完成。
 
-## 目录与前端补丁
+## 目录与前端
 
 - `backend/`：FastAPI业务、worker/supervisor及Alembic迁移。
 - `tests/`、`scripts/`：回归、性能/浏览器验收和启动脚本。
 - `contracts/openapi.json`：当前接口；可在运行服务的 `/docs` 查看。
-- `frontend-patches/integration.patch`：相对上传前端的累计最小范围补丁，不包含完整前端。
+- `front/`：当前前端源码、依赖、素材及构建产物，已包含接入修复和高清背景。
 - [docs/archive/](docs/archive/README.md)：按日期与序号保存需求设计、阶段报告、已修复问题和验收证据；后续开发过程文档也统一归档到这里。
-- `docs/archive/2026-10-23_01-development-history/history.bundle`：原交付的Git历史快照。
+- `docs/archive/history.bundle`：原交付的Git历史快照。
 
-先将原上传压缩包中的 `front/` 放到本项目根目录，然后应用补丁（只应用一次）：
+当前 `front/` 已包含修复，可直接安装依赖并构建。原交付补丁保存在 `docs/archive/frontend-patches/`，日常运行无需重新应用：
 
 ```bash
-git apply --check --directory=front frontend-patches/integration.patch
-git apply --directory=front frontend-patches/integration.patch
 cd front
 npm ci
 npm run typecheck
@@ -91,7 +89,7 @@ PYTHONPATH=backend .venv/bin/python scripts/acceptance_environment.py scripts/pe
 
 验收脚本只用合成资料。数据库和证据会保留供检查；运行前确认环境变量，不要用正式库测试。浏览器验收需要已构建front、Chromium和可用8000端口。性能脚本每项30次，API计时不代表浏览器端到端。
 
-从原交付bundle恢复Git：`git clone docs/archive/2026-10-23_01-development-history/history.bundle GuLuNote-history`。原交付版本索引见 [DELIVERY.json](docs/archive/2026-10-23_01-development-history/DELIVERY.json)，阶段提交见 [P8 提交记录](docs/archive/2026-10-23_01-development-history/docs/stages/P8/commits.json)。不得将候选版的局部通过改写为整个初版验收通过。
+从原交付bundle恢复Git：`git clone docs/archive/history.bundle GuLuNote-history`。原交付版本索引见 [DELIVERY.json](docs/archive/DELIVERY.json)，阶段提交见 [P8 提交记录](docs/stages/P8/commits.json)。不得将候选版的局部通过改写为整个初版验收通过。
 
 本轮完整浏览器回归（仅独立测试库）：
 
@@ -99,11 +97,6 @@ PYTHONPATH=backend .venv/bin/python scripts/acceptance_environment.py scripts/pe
 PYTHONPATH=backend .venv/bin/python scripts/acceptance_environment.py scripts/system_acceptance.py
 ```
 
-重新生成或核验累计补丁时，必须保存一份未应用补丁的原始 `front`，不能把当前目录当作基线：
-
-```bash
-python3 scripts/frontend_patch.py --baseline /path/to/original/front
-python3 scripts/frontend_patch.py --baseline /path/to/original/front --check
-```
+旧缓存与原交付的补丁生成工具已归档，位置及文件校验值见 [工作区附属资料归档](docs/archive/2026-10-23_02-workspace-extras/README.md)。测试代码、测试样本和验收脚本保留原位，以上验证命令继续使用。
 
 归档中的 `DELIVERY.json` 与 `history.bundle` 保留原交付快照；修复后的代码以当前 Git 提交为准，验证范围见归档的审查记录。归档按 `YYYY-MM-DD_序号-主题/` 命名，文件原路径、大小和 SHA-256 记录在批次 `INDEX.json` 中。
