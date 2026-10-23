@@ -26,7 +26,8 @@ services:
       GULUNOTE_FRONT_DIST: /app/front/dist
       GULUNOTE_RENDER_ORIGIN: http://127.0.0.1:8000
       GULUNOTE_HOSTS: ${GULUNOTE_HOSTS:-localhost,127.0.0.1}
-      GULUNOTE_ORIGINS: ${GULUNOTE_ORIGINS:-http://127.0.0.1:8000,http://localhost:8000}
+      # Keep the internal renderer origin when the published host port is customized.
+      GULUNOTE_ORIGINS: ${GULUNOTE_ORIGINS:-http://localhost:8000},http://127.0.0.1:8000
     volumes: ["${GULUNOTE_DATA_ROOT:-../data}:/data"]
     command: ["python", "scripts/migrate.py"]
     depends_on: {mysql: {condition: service_healthy}}

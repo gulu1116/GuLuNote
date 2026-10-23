@@ -101,7 +101,15 @@ try:
             page = context.new_page()
             errors = []
             page.on("pageerror", lambda e: errors.append(str(e)))
+            page.goto(origin + "/api/v1/health/live")
+            page.evaluate(
+                "async () => { await caches.open('gulunote-shell-obsolete'); await caches.open('unrelated-cache'); }"
+            )
             page.goto(origin + "/home")
+            page.evaluate("navigator.serviceWorker.ready")
+            cache_names = page.evaluate("caches.keys()")
+            assert "gulunote-shell-obsolete" not in cache_names and "unrelated-cache" in cache_names
+            results["service_worker_removes_only_old_application_caches"] = "passed"
             page.get_by_role("button", name="新建笔记", exact=True).first.click()
             page.locator(".cm-content").wait_for()
             nid = page.url.rsplit("/", 1)[-1]
@@ -123,6 +131,12 @@ try:
             wait_body(nid, "另一设备修改")
             expect(page.locator(".cm-content")).to_have_text("另一设备修改", timeout=15000)
             results["cross_device_incremental_refresh"] = "passed"
+            revision = current(nid)["revision"]
+            page.wait_for_timeout(8500)
+            assert current(nid)["revision"] == revision, (
+                "Receiving a remote update must not auto-save it again"
+            )
+            results["remote_update_does_not_create_save_loop"] = "passed"
             second_context.close()
 
             page.evaluate("navigator.serviceWorker.ready")
@@ -211,13 +225,189 @@ try:
             )
             results["portable_import_preview_commit_ui"] = "passed"
 
+            page.goto(origin + "/notes/" + nid)
+            page.get_by_role("button", name="附件 1", exact=True).click()
+            intercepted = []
+            page.route("**/uploads/*/body", lambda route: intercepted.append(route))
+            page.get_by_role("dialog").locator('input[type="file"]').set_input_files(
+                {"name": "已取消.txt", "mimeType": "text/plain", "buffer": b"cancel this upload"}
+            )
+            for _ in range(100):
+                if intercepted:
+                    break
+                page.wait_for_timeout(50)
+            assert intercepted, "Upload request was not started"
+            page.get_by_role("button", name="取消上传", exact=True).click()
+            expect(
+                page.get_by_role("dialog").get_by_text("已取消.txt：上传已取消", exact=True)
+            ).to_be_visible(timeout=10000)
+            for blocked_route in intercepted:
+                blocked_route.abort()
+            page.unroute("**/uploads/*/body")
+            from app.infrastructure.db import Database
+            from app.modules.assets.schema import uploads
+            from sqlalchemy import select
+
+            check_db = Database(cfg)
+            with check_db.engine.connect() as connection:
+                assert (
+                    connection.scalar(
+                        select(uploads.c.state).where(
+                            uploads.c.note_id == nid,
+                            uploads.c.original_name == "已取消.txt",
+                        )
+                    )
+                    == "cancelled"
+                )
+            check_db.engine.dispose()
+            assert len(api.get(f"/api/v1/notes/{nid}/assets").json()["data"]["items"]) == 1
+            results["upload_cancel_has_no_visible_attachment"] = "passed"
+            before_preview = current(nid)["markdown"]
+            page.get_by_role("button", name="只读查看", exact=True).click()
+            expect(page.get_by_label("验收附件.txt 只读内容")).to_have_text("attachment bytes")
+            assert current(nid)["markdown"] == before_preview
+            results["text_attachment_read_only_preview"] = "passed"
+
+            # Copy an image through a real clipboard event, then delete its owner.
+            import base64
+            import re
+
+            image_bytes = base64.b64decode(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="
+            )
+            source = post("/notes", title="图片复制来源")["id"]
+            upload = post(
+                "/uploads",
+                note_id=source,
+                category="image",
+                file_name="复制图.png",
+                declared_mime="image/png",
+                expected_bytes=len(image_bytes),
+            )["upload_id"]
+            response = api.put(
+                f"/api/v1/uploads/{upload}/body",
+                content=image_bytes,
+                headers={
+                    "Content-Type": "application/octet-stream",
+                    "X-Library-Epoch": boot["library_epoch"],
+                },
+            )
+            response.raise_for_status()
+            source_asset = post(f"/uploads/{upload}/complete")["asset_id"]
+            target_note = post("/notes", title="独立图片副本")["id"]
+            page.goto(origin + "/notes/" + target_note)
+            page.locator(".cm-content").wait_for()
+            page.locator(".cm-content").evaluate(
+                """(element, text) => {
+                const clipboard = new DataTransfer(); clipboard.setData('text/plain', text);
+                element.dispatchEvent(new ClipboardEvent('paste', {clipboardData: clipboard, bubbles: true, cancelable: true}));
+            }""",
+                f"![复制图](asset:{source_asset})",
+            )
+            expect(page.locator(".cm-content")).to_contain_text("![复制图](asset:", timeout=20000)
+            copied_body = page.locator(".cm-content").inner_text().strip()
+            copied_asset = re.search(r"asset:([a-f0-9-]{36})", copied_body)[1]
+            assert copied_asset != source_asset
+            wait_body(target_note, copied_body)
+            preview = post("/deletion-previews", target_type="note", target_id=source)
+            post("/deletions", preview_token=preview["preview_token"])
+            assert api.get(f"/api/v1/assets/{source_asset}/download").status_code == 410
+            assert api.get(f"/api/v1/assets/{copied_asset}/download").content == image_bytes
+            results["clipboard_image_copy_survives_source_deletion"] = "passed"
+
+            # Rendering switches must affect only presentation, including safe HTML.
+            sample = "# 显示验收\n\n正文[^1]\n\n[^1]: 脚注说明\n\n<div><strong>安全排版</strong><script>window.acceptanceUnsafe=true</script></div>\n\n$x^2$\n"
+            reading_note = post("/notes", title="显示设置验收", markdown=sample)["id"]
+            page.goto(origin + "/notes/" + reading_note)
+            page.get_by_role("tab", name="预览", exact=True).click()
+            expect(page.locator(".reading-block strong")).to_have_count(0)
+            expect(page.locator(".reading-block [data-footnotes]")).to_have_count(0)
+            page.goto(origin + "/settings/editor")
+            page.get_by_label("显示脚注", exact=True).check()
+            page.get_by_label("预览顶部显示自动目录", exact=True).check()
+            page.get_by_label("显示安全的 HTML 排版", exact=True).check()
+            page.get_by_role("button", name="保存设置", exact=True).click()
+            expect(page.get_by_role("dialog")).to_have_count(0)
+            page.goto(origin + "/notes/" + reading_note)
+            page.get_by_role("tab", name="预览", exact=True).click()
+            expect(page.locator(".reading-block strong")).to_have_text("安全排版")
+            expect(page.locator(".reading-block [data-footnotes]")).to_be_visible()
+            expect(page.locator('.reading-block a[href="#user-content-heading-1"]')).to_be_visible()
+            assert page.evaluate("window.acceptanceUnsafe") is None
+            page.get_by_role("tab", name="富文本", exact=True).click()
+            page.locator(".rich-editor").wait_for()
+            page.get_by_role("tab", name="编辑", exact=True).click()
+            page.wait_for_timeout(3500)
+            assert current(reading_note)["markdown"] == sample
+            assert current(reading_note)["revision"] == "1"
+            results["markdown_options_safe_html_rich_roundtrip"] = "passed"
+
+            page.goto(origin + "/search?q=验收附件.txt")
+            expect(page.locator(".result-row").first).to_be_visible(timeout=15000)
+            results["attachment_filename_search_ui"] = "passed"
+
+            page.goto(origin + "/settings/storage")
+            expect(page.get_by_label("服务端存储占用")).to_contain_text("数据库估算")
+            page.get_by_label("允许的视频扩展名", exact=False).fill(".mp4, .webm, .mov")
+            page.get_by_role("button", name="保存设置", exact=True).click()
+            expect(page.get_by_role("dialog")).to_have_count(0)
+            assert api.get("/api/v1/settings").json()["data"]["video_extensions"]["value"] == [
+                ".mp4",
+                ".webm",
+                ".mov",
+            ]
+            page.goto(origin + "/settings/editor")
+            page.get_by_label("知识库时区", exact=True).fill("America/Los_Angeles")
+            page.get_by_role("button", name="保存设置", exact=True).click()
+            expect(page.get_by_role("dialog")).to_have_count(0)
+            page.goto(origin + "/planner")
+            expected_date = page.evaluate(
+                "new Date().toLocaleDateString('sv-SE', {timeZone:'America/Los_Angeles'})"
+            )
+            expect(page.get_by_label("查看计划日期")).to_have_value(expected_date)
+            results["storage_video_settings_and_library_timezone"] = "passed"
+
+            scope_notes = [
+                post("/notes", title=f"范围验证{i}", markdown=f"范围验证内容{i}")["id"]
+                for i in range(3)
+            ]
+            page.goto(origin + "/assistant")
+            page.get_by_label("服务商与模型", exact=True).select_option(index=1)
+            page.get_by_role("button", name="调整范围", exact=True).click()
+            page.get_by_role("combobox", name="问答范围", exact=True).select_option("selected")
+            page.get_by_label("范围验证0", exact=True).check()
+            page.get_by_label("范围验证1", exact=True).check()
+            page.get_by_role("button", name="确认范围", exact=True).click()
+            page.get_by_label("问题", exact=True).fill("范围验证")
+            with page.expect_request("**/api/v1/ai/questions") as question_request:
+                page.get_by_role("button", name="发送问题", exact=True).click()
+            assert question_request.value.post_data_json["scope"] == {
+                "kind": "selected_notes",
+                "note_ids": sorted(scope_notes[:2]),
+            }
+            expect(page.get_by_text("Mock 演示结果 · 未调用外部模型", exact=True)).to_be_visible(
+                timeout=15000
+            )
+            results["selected_notes_question_scope_mock_answer"] = "passed"
+            page.goto(origin + "/notes/" + scope_notes[0])
+            page.get_by_role("button", name="AI 分析", exact=True).click()
+            page.get_by_role("button", name="确认分析", exact=True).click()
+            checkbox = page.get_by_role("dialog").get_by_label("模拟", exact=True)
+            expect(checkbox).not_to_be_checked(timeout=15000)
+            page.get_by_role("button", name="确认应用所选目录与标签", exact=True).click()
+            expect(page.get_by_role("dialog")).to_have_count(0)
+            assert current(scope_notes[0])["tags"] == []
+            assert current(scope_notes[0])["markdown"] == "范围验证内容0"
+            results["reject_ai_tag_suggestions_preserves_note"] = "passed"
+
             for route in ["/home", "/search?q=新稿", "/planner", "/assistant", "/activity"]:
                 page.goto(origin + route)
                 page.locator(".content-panel").first.wait_for()
                 page.wait_for_timeout(300)
-            page.set_viewport_size({"width": 390, "height": 844})
             page.goto(origin + "/notes/" + nid)
             page.locator(".cm-content").wait_for()
+            page.screenshot(path=str(evidence / "desktop-editor.png"), full_page=True)
+            page.set_viewport_size({"width": 390, "height": 844})
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 2")
             page.screenshot(path=str(evidence / "mobile-editor.png"), full_page=True)
             assert not errors, errors
@@ -248,7 +438,40 @@ try:
                 ).status_code
                 == 403
             )
-            post("/runtime/lan", action="disable")
+            # Hold a synthetic AI request open to verify closing a real TLS/SSE connection.
+            from concurrent.futures import ThreadPoolExecutor
+            from threading import Event
+            from sqlalchemy import update
+            from app.modules.ai.schema import requests
+
+            check_db = Database(cfg)
+            with check_db.engine.begin() as connection:
+                request_id = connection.scalar(select(requests.c.id).limit(1))
+                assert request_id
+                connection.execute(
+                    update(requests).where(requests.c.id == request_id).values(state="generating")
+                )
+            check_db.engine.dispose()
+            streaming = Event()
+
+            def read_stream():
+                with httpx.Client(verify=False, trust_env=False, timeout=15) as listener:
+                    try:
+                        with listener.stream(
+                            "GET", f"https://127.0.0.1:8443/api/v1/ai/requests/{request_id}/events"
+                        ) as stream:
+                            stream.raise_for_status()
+                            for line in stream.iter_lines():
+                                if line.startswith(": heartbeat"):
+                                    streaming.set()
+                    except httpx.RemoteProtocolError:
+                        pass  # Terminating the listener closes an in-flight chunked response.
+
+            with ThreadPoolExecutor(1) as pool:
+                stream_result = pool.submit(read_stream)
+                assert streaming.wait(5), "SSE connection did not become active"
+                post("/runtime/lan", action="disable")
+                stream_result.result(timeout=12)
             for _ in range(100):
                 if api.get("/api/v1/runtime/access").json()["data"]["state"] == "disabled":
                     break
@@ -261,6 +484,9 @@ try:
                 raise AssertionError("Disabled LAN still accepts connections")
             assert api.get("/api/v1/health/ready").status_code == 200
         results["lan_https_enable_disable_management_boundary"] = "passed"
+        results["disabling_lan_closes_existing_sse_connection"] = (
+            "passed (real TLS connection; held-open AI state is a test fixture)"
+        )
     (evidence / "system-acceptance.json").write_text(
         json.dumps(results, ensure_ascii=False, indent=2)
     )
