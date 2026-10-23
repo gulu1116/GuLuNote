@@ -181,6 +181,14 @@ def create_app(config=None, management=False):
             continue
         if spec:
             importlib.import_module(module).register(app)
+    if config.front.exists():
+        from fastapi.responses import FileResponse
+        @app.get('/{path:path}', include_in_schema=False)
+        def frontend(path: str):
+            require(not path.startswith('api/'), 'NOT_FOUND', '接口不存在', 404)
+            target=(config.front/path).resolve()
+            require(target.is_relative_to(config.front), 'INVALID_INPUT', '路径无效', 422)
+            return FileResponse(target if target.is_file() else config.front/'index.html')
     return app
 
 

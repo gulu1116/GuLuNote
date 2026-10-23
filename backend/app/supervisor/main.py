@@ -5,6 +5,8 @@ import signal
 import subprocess
 import sys
 import time
+import json
+from app.infrastructure.runtime_gate import atomic_json
 from app.core.config import Config
 
 def main():
@@ -25,6 +27,24 @@ def main():
     children.append(subprocess.Popen([sys.executable,'-m','uvicorn','app.main:admin','--factory','--host','127.0.0.1','--port',os.getenv('GULUNOTE_PORT','8000')]))
     children.append(subprocess.Popen([sys.executable,'-m','app.worker.main']))
     print('GuLuNote API: http://127.0.0.1:'+os.getenv('GULUNOTE_PORT','8000'),flush=True)
-    while all(p.poll() is None for p in children): time.sleep(.5)
+    lan=None
+    command=cfg.root/'runtime/lan-command.json';status=cfg.root/'runtime/lan-status.json'
+    atomic_json(status,{'state':'disabled'})
+    while all(p.poll() is None for p in children[:2]):
+        if command.exists():
+            cmd=json.loads(command.read_text());command.unlink()
+            if cmd['action']=='disable':
+                if lan:
+                    lan.kill();lan.wait();children.remove(lan);lan=None
+                atomic_json(status,{'state':'disabled','operation_id':cmd['operation_id']})
+            elif not lan:
+                cert=os.getenv('GULUNOTE_TLS_CERT');key=os.getenv('GULUNOTE_TLS_KEY')
+                if not cert or not key:atomic_json(status,{'state':'failed','error':'请先配置受手机信任的证书与私钥'})
+                else:
+                    port=os.getenv('GULUNOTE_LAN_PORT','8443')
+                    lan=subprocess.Popen([sys.executable,'-m','uvicorn','app.main:api','--factory','--host','0.0.0.0','--port',port,'--ssl-certfile',cert,'--ssl-keyfile',key]);children.append(lan)
+                    time.sleep(.3)
+                    atomic_json(status,{'state':'running' if lan.poll() is None else 'failed','port':port})
+        time.sleep(.5)
     stop()
 if __name__=='__main__': main()
