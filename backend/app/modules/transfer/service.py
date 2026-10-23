@@ -13,6 +13,7 @@ from app.modules.assets.schema import assets
 from app.worker.queue import enqueue, publish
 from .schema import transfers
 from .archive import pack
+from .links import rewrite
 
 
 def create_export(tx, cmd):
@@ -87,17 +88,17 @@ def export(db, job):
     for n in t["payload_json"]["notes"]:
         output = mapping[n["id"]]
         body = n["markdown"]
+        replacements = {}
         for aid, target in assetmap.items():
             replacement = (
                 os.path.relpath(target, str(PurePosixPath(output).parent))
                 if target in files
                 else "#asset-not-included"
             )
-            body = body.replace("asset:" + aid, replacement)
+            replacements["asset:" + aid] = replacement
         for nid, target in mapping.items():
-            body = body.replace(
-                "note:" + nid, os.path.relpath(target, str(PurePosixPath(output).parent))
-            )
+            replacements["note:" + nid] = os.path.relpath(target, str(PurePosixPath(output).parent))
+        body = rewrite(body, replacements)
         files[output] = body.encode()
         objects.append(
             {"source_id": n["id"], "path": output, "title": n["title"], "folder": n["path"]}

@@ -4,9 +4,16 @@ from typing import Annotated
 from uuid import UUID, uuid4
 import json
 import unicodedata
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
 
-Counter = Annotated[str, Field(pattern=r"^(0|[1-9][0-9]{0,19})$")]
+
+def uint64(value):
+    if int(value) > 18446744073709551615:
+        raise ValueError("计数器超出uint64范围")
+    return value
+
+
+Counter = Annotated[str, Field(pattern=r"^(0|[1-9][0-9]{0,19})$"), AfterValidator(uint64)]
 
 
 def uid():

@@ -58,3 +58,11 @@ def test_portable_roundtrip(client, db, tmp_path):
     ).json()["data"]
     assert len(result["imported"]) == 1 and result["imported"][0] != n
     assert c.get("/api/v1/notes/" + result["imported"][0]).json()["data"]["markdown"] == "原始正文"
+
+
+def test_rewrite_preserves_literal_code():
+    from app.modules.transfer.links import rewrite
+
+    source = "[图](asset:abc)\r\n`[图](asset:abc)`\r\n\r\n```md\r\n[图](asset:abc)\r\n```\r\n"
+    result = rewrite(source, {"asset:abc": "../assets/file.png"})
+    assert result == source.replace("[图](asset:abc)", "[图](../assets/file.png)", 1)

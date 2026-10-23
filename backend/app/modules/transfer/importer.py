@@ -15,6 +15,7 @@ from app.modules.catalog.schema import folders, sections
 from app.modules.assets.schema import assets, refs
 from .schema import transfers
 from .archive import unpack, verify
+from .links import rewrite
 
 
 def prepare(db, tx, cmd):
@@ -185,7 +186,7 @@ def commit(db, tx, id, cmd):
                 )
                 replacement = "asset:" + aid
             if replacement:
-                body = body.replace("](" + url + ")", "](" + replacement + ")")
+                body = rewrite(body, {url: replacement})
         current = notes.get(tx.conn, tx.lid, n["id"])
         current.update(markdown=body, content_hash=content_hash(title, body))
         for hook in notes.save_hooks:

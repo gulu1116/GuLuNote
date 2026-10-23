@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime
 from typing import Literal, Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from fastapi import Request
@@ -60,6 +60,15 @@ def register(app):
 
         with db.engine.connect() as c:
             lid = db.identity(c)["id"]
+            timezone = (
+                c.scalar(
+                    select(settings.c.value_json).where(
+                        settings.c.library_id == lid, settings.c.key == "timezone"
+                    )
+                )
+                or DEFAULTS["timezone"]
+            )
+            anchor = anchor_date or datetime.now(ZoneInfo(timezone)).date()
             rows = []
             for t in c.execute(
                 select(tasks)
@@ -70,7 +79,7 @@ def register(app):
                     continue
                 if q.casefold() not in (t["title"] + " " + t["description"]).casefold():
                     continue
-                if service.in_view(t, view, anchor_date or date.today()):
+                if service.in_view(t, view, anchor):
                     item = service.public(t)
                     item["note_ids"] = list(
                         c.execute(

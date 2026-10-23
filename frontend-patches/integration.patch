@@ -136,39 +136,172 @@ index 658c526..35fc271 100644
 +export function Analysis(props:{note:Note;onClose:()=>void}){return demoMode?<DemoAnalysis {...props}/>:<ServerAnalysis {...props}/>;}
 diff --git a/src/components/ServerAI.tsx b/src/components/ServerAI.tsx
 new file mode 100644
-index 0000000..ebd3fa2
+index 0000000..544d869
 --- /dev/null
 +++ b/src/components/ServerAI.tsx
-@@ -0,0 +1,6 @@
-+import {useEffect,useState} from 'react';
-+import {api,write,selectedProvider,waitAI} from '../data/server';
-+import {Modal,ErrorMessage} from './Primitives';
-+import {type Note} from '../data/types';
-+export function ProviderChoice(){const [items,setItems]=useState<any[]>([]);const [value,setValue]=useState(localStorage.getItem('gulunote.provider')||'');useEffect(()=>{void api('/providers').then(r=>setItems(r.items)).catch(()=>{});},[]);return <select aria-label="服务商与模型" value={value} onChange={e=>{setValue(e.target.value);localStorage.setItem('gulunote.provider',e.target.value);}}><option value="">选择服务商与模型</option>{items.map(p=><option key={p.id} value={p.id}>{p.display_name} · {p.kind==='mock'?'模拟服务':p.model}</option>)}</select>;}
-+export function ServerAnalysis({note,onClose}:{note:Note;onClose:()=>void}){const [result,setResult]=useState<any>();const [error,setError]=useState('');const [busy,setBusy]=useState(false);return <Modal title="分析当前笔记" onClose={onClose}><p>将发送已保存的标题和正文。摘要独立存储，不改写正文。</p><ProviderChoice/><ErrorMessage message={error}/><button className="primary" disabled={busy} onClick={async()=>{setBusy(true);try{const r=await write('/ai/analyses',{note_id:note.id,source_revision:String(note.revision),provider_id:await selectedProvider()});setResult(await waitAI(r.request_id));}catch(e){setError((e as Error).message);}finally{setBusy(false);}}}>确认分析</button>{result&&<><p>{result.result_json.mock?'模拟结果':'分析结果'}</p><p>{result.result_json.summary}</p><p>关键词：{result.result_json.keywords.join('、')}</p><p>标签建议：{result.result_json.tag_suggestions.join('、')}</p><button onClick={async()=>{try{const ids=[];const all=(await api('/tags')).items;for(const name of result.result_json.tag_suggestions){ids.push(all.find((t:any)=>t.name===name)?.id||(await write('/tags',{name})).id);}await write(`/ai/analyses/${result.id}/apply`,{source_revision:result.analysis.source_revision,tree_revision:result.analysis.tree_revision,content_hash:result.analysis.content_hash,tag_ids:ids});onClose();}catch(e){setError((e as Error).message);}}}>确认添加建议标签</button></>}</Modal>;}
+@@ -0,0 +1,104 @@
++import { useEffect, useState } from "react";
++import { api, write, selectedProvider, waitAI } from "../data/server";
++import { Modal, ErrorMessage } from "./Primitives";
++import { type Note } from "../data/types";
++export function ProviderChoice() {
++  const [items, setItems] = useState<any[]>([]);
++  const [value, setValue] = useState(
++    localStorage.getItem("gulunote.provider") || "",
++  );
++  useEffect(() => {
++    void api("/providers")
++      .then((r) => setItems(r.items))
++      .catch(() => {});
++  }, []);
++  return (
++    <select
++      aria-label="服务商与模型"
++      value={value}
++      onChange={(e) => {
++        setValue(e.target.value);
++        localStorage.setItem("gulunote.provider", e.target.value);
++      }}
++    >
++      <option value="">选择服务商与模型</option>
++      {items.map((p) => (
++        <option key={p.id} value={p.id}>
++          {p.display_name} · {p.kind === "mock" ? "模拟服务" : p.model}
++        </option>
++      ))}
++    </select>
++  );
++}
++export function ServerAnalysis({
++  note,
++  onClose,
++}: {
++  note: Note;
++  onClose: () => void;
++}) {
++  const [result, setResult] = useState<any>();
++  const [error, setError] = useState("");
++  const [busy, setBusy] = useState(false);
++  return (
++    <Modal title="分析当前笔记" onClose={onClose}>
++      <p>将发送已保存的标题和正文。摘要独立存储，不改写正文。</p>
++      <ProviderChoice />
++      <ErrorMessage message={error} />
++      <button
++        className="primary"
++        disabled={busy}
++        onClick={async () => {
++          setBusy(true);
++          try {
++            const r = await write("/ai/analyses", {
++              note_id: note.id,
++              source_revision: String(note.revision),
++              provider_id: await selectedProvider(),
++            });
++            setResult(await waitAI(r.request_id));
++          } catch (e) {
++            setError((e as Error).message);
++          } finally {
++            setBusy(false);
++          }
++        }}
++      >
++        确认分析
++      </button>
++      {result && (
++        <>
++          <p>{result.result_json.mock ? "模拟结果" : "分析结果"}</p>
++          <p>{result.result_json.summary}</p>
++          <p>关键词：{result.result_json.keywords.join("、")}</p>
++          <p>标签建议：{result.result_json.tag_suggestions.join("、")}</p>
++          <button
++            onClick={async () => {
++              try {
++                const ids = [];
++                const all = (await api("/tags")).items;
++                for (const name of result.result_json.tag_suggestions) {
++                  ids.push(
++                    all.find((t: any) => t.name === name)?.id ||
++                      (await write("/tags", { name })).id,
++                  );
++                }
++                await write(`/ai/analyses/${result.id}/apply`, {
++                  source_revision: result.analysis.source_revision,
++                  tree_revision: result.analysis.tree_revision,
++                  content_hash: result.analysis.content_hash,
++                  tag_ids: ids,
++                });
++                onClose();
++              } catch (e) {
++                setError((e as Error).message);
++              }
++            }}
++          >
++            确认添加建议标签
++          </button>
++        </>
++      )}
++    </Modal>
++  );
++}
 diff --git a/src/data/context.tsx b/src/data/context.tsx
-index 295b8b6..60853ba 100644
+index 295b8b6..471fb55 100644
 --- a/src/data/context.tsx
 +++ b/src/data/context.tsx
 @@ -1,3 +1,4 @@
-+import {flush,pending,exportLocalDrafts} from './server';
++import { flush, pending, exportLocalDrafts } from "./server";
  import {
    createContext,
    useCallback,
-@@ -54,6 +55,8 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
+@@ -54,6 +55,15 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
        throw e;
      }
    }, []);
-+  const [pendingCount,setPendingCount]=useState(0);
-+  useEffect(()=>{if(demoMode)return;const timer=setInterval(()=>{void pending().then(setPendingCount);void flush().catch(()=>{});},5000);return()=>clearInterval(timer);},[]);
++  const [pendingCount, setPendingCount] = useState(0);
++  useEffect(() => {
++    if (demoMode) return;
++    const timer = setInterval(() => {
++      void pending().then(setPendingCount);
++      void flush().catch(() => {});
++    }, 5000);
++    return () => clearInterval(timer);
++  }, []);
    return (
      <LibraryContext.Provider
        value={{
-@@ -67,6 +70,7 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
+@@ -67,6 +77,35 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
          mode: demoMode ? "demo" : "api",
        }}
      >
-+      {!demoMode && pendingCount>0 && <div role="status">待同步 {pendingCount} 项 <button onClick={()=>void flush().then(()=>pending().then(setPendingCount)).catch(e=>setError(e.message))}>重试同步</button><button onClick={()=>void exportLocalDrafts().then(d=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(d)],{type:'application/json'}));a.download='GuLuNote-local-drafts.json';a.click();URL.revokeObjectURL(a.href);})}>取出本机草稿</button></div>}
++      {!demoMode && pendingCount > 0 && (
++        <div role="status">
++          待同步 {pendingCount} 项{" "}
++          <button
++            onClick={() =>
++              void flush()
++                .then(() => pending().then(setPendingCount))
++                .catch((e) => setError(e.message))
++            }
++          >
++            重试同步
++          </button>
++          <button
++            onClick={() =>
++              void exportLocalDrafts().then((d) => {
++                const a = document.createElement("a");
++                a.href = URL.createObjectURL(
++                  new Blob([JSON.stringify(d)], { type: "application/json" }),
++                );
++                a.download = "GuLuNote-local-drafts.json";
++                a.click();
++                URL.revokeObjectURL(a.href);
++              })
++            }
++          >
++            取出本机草稿
++          </button>
++        </div>
++      )}
        {children}
        {toast && (
          <div className="toast" role="status">
@@ -275,131 +408,605 @@ index 63208d3..7b2f9b8 100644
      signal.addEventListener(
 diff --git a/src/data/server.ts b/src/data/server.ts
 new file mode 100644
-index 0000000..5148277
+index 0000000..33bd717
 --- /dev/null
 +++ b/src/data/server.ts
-@@ -0,0 +1,121 @@
-+import { openDB } from 'idb';
-+import { defaultPreferences, type LibraryData, type Note, type Folder, type Section, uid } from './types';
-+import type { Command } from './repository';
-+const local=openDB('gulunote-server-v1',2,{upgrade(db){if(!db.objectStoreNames.contains('state'))db.createObjectStore('state');if(!db.objectStoreNames.contains('outbox'))db.createObjectStore('outbox',{keyPath:'operation_id'});if(!db.objectStoreNames.contains('counters'))db.createObjectStore('counters');if(!db.objectStoreNames.contains('drafts'))db.createObjectStore('drafts');}});
-+let taskHeads=new Map<string,any>();let settings:any={};
-+let boot:any;let state:LibraryData;let tags:any[]=[];let folderHeads=new Map<string,any>();
-+const aliases=new Map<string,string>();
-+export const resolveCreated=(id:string)=>aliases.get(id)||id;
-+const writer=typeof sessionStorage==='undefined'?uid():(sessionStorage.getItem('gulunote-writer')||uid());if(typeof sessionStorage!=='undefined')sessionStorage.setItem('gulunote-writer',writer);
-+export async function api<T=any>(path:string,options:RequestInit={}):Promise<T>{
-+ const res=await fetch('/api/v1'+path,{...options,signal:options.signal||AbortSignal.timeout(15000),headers:{'Content-Type':'application/json',...(boot?{'X-CSRF-Token':boot.csrf_token}:{}),...options.headers}});
-+ const body=await res.json().catch(()=>({error:{message:'服务返回了无法解析的响应'}}));
-+ if(!res.ok)throw Object.assign(new Error(body.error?.message||'请求失败'),{code:body.error?.code,status:res.status});
-+ return body.data;
+@@ -0,0 +1,595 @@
++import { openDB } from "idb";
++import {
++  defaultPreferences,
++  type LibraryData,
++  type Note,
++  type Folder,
++  type Section,
++  uid,
++} from "./types";
++import type { Command } from "./repository";
++const local = openDB("gulunote-server-v1", 2, {
++  upgrade(db) {
++    if (!db.objectStoreNames.contains("state")) db.createObjectStore("state");
++    if (!db.objectStoreNames.contains("outbox"))
++      db.createObjectStore("outbox", { keyPath: "operation_id" });
++    if (!db.objectStoreNames.contains("counters"))
++      db.createObjectStore("counters");
++    if (!db.objectStoreNames.contains("drafts")) db.createObjectStore("drafts");
++  },
++});
++let taskHeads = new Map<string, any>();
++let settings: any = {};
++let boot: any;
++let state: LibraryData;
++let tags: any[] = [];
++let folderHeads = new Map<string, any>();
++const aliases = new Map<string, string>();
++export const resolveCreated = (id: string) => aliases.get(id) || id;
++const writer =
++  typeof sessionStorage === "undefined"
++    ? uid()
++    : sessionStorage.getItem("gulunote-writer") || uid();
++if (typeof sessionStorage !== "undefined")
++  sessionStorage.setItem("gulunote-writer", writer);
++export async function api<T = any>(
++  path: string,
++  options: RequestInit = {},
++): Promise<T> {
++  const res = await fetch("/api/v1" + path, {
++    ...options,
++    signal: options.signal || AbortSignal.timeout(15000),
++    headers: {
++      "Content-Type": "application/json",
++      ...(boot ? { "X-CSRF-Token": boot.csrf_token } : {}),
++      ...options.headers,
++    },
++  });
++  const body = await res
++    .json()
++    .catch(() => ({ error: { message: "服务返回了无法解析的响应" } }));
++  if (!res.ok)
++    throw Object.assign(new Error(body.error?.message || "请求失败"), {
++      code: body.error?.code,
++      status: res.status,
++    });
++  return body.data;
 +}
-+export async function connect(){boot=await api('/bootstrap');await (await local).put('state',boot,'bootstrap');return boot;}
-+export async function write(path:string,data:object={},method='POST'){if(!boot)await connect();return api(path,{method,body:JSON.stringify({operation_id:uid(),library_epoch:boot.library_epoch,...data})});}
-+async function all(path:string){let rows:any[]=[];let cursor='';do{const r=await api(path+(path.includes('?')?'&':'?')+'limit=100'+(cursor?'&cursor='+encodeURIComponent(cursor):''));rows.push(...r.items);cursor=r.next_cursor||'';}while(cursor);return rows;}
-+export async function loadServer():Promise<LibraryData>{
-+ try{await connect();}catch(e){const db=await local;const cached=await db.get('state','cache');if(!cached)throw e;boot=await db.get('state','bootstrap');state=cached.data;return state;}
-+ const roots=boot.sections;folderHeads=new Map();const fs:Folder[]=[];
-+ async function walk(parent:string,section:Section,root:string){for(const f of await all(`/folders/${parent}/children`)){folderHeads.set(f.id,f);fs.push({id:f.id,name:f.name,section,parentId:f.parent_id===root?null:f.parent_id});await walk(f.id,section,root);}}
-+ for(const r of roots)await walk(r.root_folder_id,r.code,r.root_folder_id);
-+ tags=(await api('/tags')).items;
-+ const ns:Note[]=[];const vs:any[]=[];const assets:any[]=[];
-+ for(const h of await all('/notes')){
-+  const n=await api('/notes/'+h.id);
-+  for(const a of (await api(`/notes/${n.id}/assets`)).items)assets.push({id:a.id,noteId:n.id,name:a.original_name,type:a.mime,size:a.bytes,createdAt:a.created_at,url:`/api/v1/assets/${a.id}/download`});const f=folderHeads.get(n.folder_id);const root=roots.find((r:any)=>r.root_folder_id===n.folder_id);const section=root?.code||roots.find((r:any)=>r.id===f?.section_id)?.code;
-+  ns.push({id:n.id,title:n.title,body:n.markdown,section,folderId:root?null:n.folder_id,tags:n.tags||[],pinned:n.is_pinned,favorite:n.is_favorite,revision:n.revision,createdAt:n.created_at,updatedAt:n.updated_at});
-+  for(const v of (await api(`/notes/${n.id}/versions`)).items){const full=await api(`/notes/${n.id}/versions/${v.id}`);vs.push({id:v.id,noteId:n.id,title:v.title,body:full.markdown,createdAt:v.created_at});}
-+ }
-+ const tasks=(await all('/tasks')).map((t:any)=>{taskHeads.set(t.id,t);return {id:t.id,title:t.title,description:t.description,period:t.plan_kind,date:t.plan_start||'',due:t.due_date||'',noteId:t.note_ids[0]||'',done:!!t.completed_at};});
-+ settings=await api('/settings');state={notes:ns,folders:fs,tasks,assets,versions:vs,preferences:{...defaultPreferences,historyLimit:settings.version_limit.value,attachmentLimit:settings.attachment_max_bytes.value/1048576}};
-+ await (await local).put('state',{epoch:boot.library_epoch,data:state},'cache');return state;
++export async function connect() {
++  boot = await api("/bootstrap");
++  await (await local).put("state", boot, "bootstrap");
++  return boot;
 +}
-+const root=(section:string)=>boot.sections.find((r:any)=>r.code===section).root_folder_id;
-+export async function executeServer(c:Command){
-+ if(!boot)await connect();
-+ const id='id'in c?c.id:'';let n=state.notes.find(n=>n.id===id);
-+ switch(c.type){
-+ case 'note.create':{const r=await write('/notes',{title:c.note.title,markdown:c.note.body,folder_id:c.note.folderId||root(c.note.section)});aliases.set(c.note.id,r.id);break;}
-+ case 'note.content':{
-+  if(!n)throw Error('笔记不可用，草稿已保留');
-+  const database=await local;const tx=database.transaction(['outbox','counters'],'readwrite');const key=boot.library_epoch+':'+writer+':'+id;const seq=BigInt(await tx.objectStore('counters').get(key)||'0')+1n;
-+  const op={operation_id:uid(),library_epoch:boot.library_epoch,writer_id:writer,client_seq:String(seq),base_revision:String(n.revision),save_kind:c.manual?'manual':'auto',title:c.title,markdown:c.body};
-+  await tx.objectStore('counters').put(String(seq),key);await tx.objectStore('outbox').put({...op,note_id:id,created_at:Date.now()});await tx.done;
-+  await flush();break;}
-+ case 'note.meta':{
-+  const patch=c.patch;
-+  for(const [field,value] of Object.entries(patch)){
-+   n=await api('/notes/'+id);const expected_revision=String(n!.revision);
-+   if(field==='section')continue;
-+   if(field==='folderId')await write(`/notes/${id}/move`,{expected_revision,target_folder_id:value||root(patch.section||state.notes.find(n=>n.id===id)!.section)});
-+   if(field==='favorite'||field==='pinned')await write(`/notes/${id}/${field==='pinned'?'pin':field}`,{expected_revision,value},'PUT');
-+   if(field==='tags'){
-+    const ids=[];for(const name of value as string[]){let t=tags.find(t=>t.name===name);if(!t){t={...await write('/tags',{name}),name};tags.push(t);}ids.push(t.id);}
-+    await write(`/notes/${id}/tags`,{expected_revision,tag_ids:ids},'PUT');
-+   }
-+  }break;}
-+ case 'folder.save':{
-+  const f=c.folder;const old=folderHeads.get(f.id);const parent=f.parentId||root(f.section);
-+  if(!old){const r=await write('/folders',{parent_id:parent,name:f.name});aliases.set(f.id,r.id);}
-+  else{let rev=old.revision;if(old.name!==f.name){const r=await write(`/folders/${f.id}/name`,{name:f.name,expected_revision:rev},'PUT');rev=r.revision;}if(old.parent_id!==parent){await connect();await write(`/folders/${f.id}/move`,{expected_revision:rev,expected_tree_revision:boot.tree_revision,target_parent_id:parent});}}
-+  break;}
-+ case 'note.delete':case 'folder.delete':{const p=await write('/deletion-previews',{target_type:c.type==='note.delete'?'note':'folder',target_id:id});if(!confirm(`将永久删除 ${p.folders} 个目录、${p.notes} 篇笔记。继续？`))throw Error('已取消删除');await write('/deletions',{preview_token:p.preview_token});break;}
-+ case 'history.restore':{await flush();const current=await api('/notes/'+id);await write(`/notes/${id}/restore`,{version_id:c.versionId,current_revision:current.revision});break;}
-+ case 'asset.delete':{const a=state.assets.find(a=>a.id===id)!;const n=await api('/notes/'+a.noteId);await write(`/notes/${a.noteId}/assets/${id}/detach`,{expected_revision:n.revision});break;}
-+ case 'task.save':{const t=c.task;const old=taskHeads.get(t.id);const fields={title:t.title,description:t.description,plan_kind:t.period,plan_start:t.date||null,due_date:t.due||null,note_ids:t.noteId?[t.noteId]:[]};const r=await write(old?`/tasks/${t.id}`:'/tasks',old?{...fields,expected_revision:old.revision}:fields,old?'PUT':'POST');if(t.done!==!!old?.completed_at)await write(`/tasks/${r.id}/completion`,{expected_revision:r.revision,completed:t.done},'PUT');break;}
-+ case 'task.delete':await write(`/tasks/${id}/delete`,{expected_revision:taskHeads.get(id).revision});break;
-+ case 'preferences':for(const [key,value] of Object.entries({version_limit:c.preferences.historyLimit,attachment_max_bytes:c.preferences.attachmentLimit*1048576})){await write('/settings/'+key,{expected_revision:settings[key].revision,value},'PUT');}break;
-+ default:throw Error('此功能尚未接入真实服务');
-+ }
-+ return loadServer();
++export async function write(path: string, data: object = {}, method = "POST") {
++  if (!boot) await connect();
++  return api(path, {
++    method,
++    body: JSON.stringify({
++      operation_id: uid(),
++      library_epoch: boot.library_epoch,
++      ...data,
++    }),
++  });
 +}
-+let sending:Promise<void>|undefined;
-+export function flush(){if(sending)return sending;sending=(async()=>{
-+ await connect();const db=await local;const token=uid();const tx=db.transaction('state','readwrite');const lease=await tx.store.get('sender');
-+ if(lease&&lease.until>Date.now()){await tx.done;throw Error('另一页面正在同步，请稍后重试');}
-+ await tx.store.put({token,until:Date.now()+30000},'sender');await tx.done;
-+ try{
-+ const ops=(await db.getAll('outbox')).sort((a,b)=>a.created_at-b.created_at||Number(BigInt(a.client_seq)-BigInt(b.client_seq)));
-+ for(const stored of ops){
-+  if(stored.library_epoch!==boot.library_epoch)throw Error('知识库已恢复，旧草稿被隔离，请先取出核对');
-+  const identity=await api('/sync/entities?note_ids='+stored.note_id);
-+  if(identity.items[0].state!=='active')throw Error('笔记已删除，旧草稿保留，不能重新创建');
-+  const {note_id,created_at,...op}=stored;await api(`/notes/${note_id}/content`,{method:'PUT',body:JSON.stringify(op)});
-+  const ack=db.transaction(['state','outbox'],'readwrite');const current=await ack.objectStore('state').get('sender');if(current?.token!==token){await ack.done;throw Error('同步已由其他页面接管');}
-+  await ack.objectStore('outbox').delete(op.operation_id);await ack.objectStore('state').put({token,until:Date.now()+30000},'sender');await ack.done;
-+ }
-+ }finally{const release=db.transaction('state','readwrite');if((await release.store.get('sender'))?.token===token)await release.store.delete('sender');await release.done;}
-+})().finally(()=>{sending=undefined;});return sending;}
-+export async function pending(){return (await local).count('outbox');}
-+export async function draftPut(id:string,title:string,body:string){if(!boot)boot=await(await local).get('state','bootstrap');if(!boot)throw Error('无法确定知识库身份');await(await local).put('drafts',{title,body,updatedAt:Date.now()},boot.library_epoch+':'+writer+':'+id);}
-+export async function draftGet(id:string){if(!boot)boot=await(await local).get('state','bootstrap');return boot?(await local).get('drafts',boot.library_epoch+':'+writer+':'+id):undefined;}
-+export async function draftClear(id:string){if(boot)await(await local).delete('drafts',boot.library_epoch+':'+writer+':'+id);}
-+export async function exportLocalDrafts(){const db=await local;return {drafts:await db.getAll('drafts'),outbox:await db.getAll('outbox')};}
++async function all(path: string) {
++  let rows: any[] = [];
++  let cursor = "";
++  do {
++    const r = await api(
++      path +
++        (path.includes("?") ? "&" : "?") +
++        "limit=100" +
++        (cursor ? "&cursor=" + encodeURIComponent(cursor) : ""),
++    );
++    rows.push(...r.items);
++    cursor = r.next_cursor || "";
++  } while (cursor);
++  return rows;
++}
++export async function loadServer(): Promise<LibraryData> {
++  try {
++    await connect();
++  } catch (e) {
++    const db = await local;
++    const cached = await db.get("state", "cache");
++    if (!cached) throw e;
++    boot = await db.get("state", "bootstrap");
++    state = cached.data;
++    return state;
++  }
++  const roots = boot.sections;
++  folderHeads = new Map();
++  const fs: Folder[] = [];
++  async function walk(parent: string, section: Section, root: string) {
++    for (const f of await all(`/folders/${parent}/children`)) {
++      folderHeads.set(f.id, f);
++      fs.push({
++        id: f.id,
++        name: f.name,
++        section,
++        parentId: f.parent_id === root ? null : f.parent_id,
++      });
++      await walk(f.id, section, root);
++    }
++  }
++  for (const r of roots) await walk(r.root_folder_id, r.code, r.root_folder_id);
++  tags = (await api("/tags")).items;
++  const ns: Note[] = [];
++  const vs: any[] = [];
++  const assets: any[] = [];
++  const headers = await all("/notes");
++  for (let offset = 0; offset < headers.length; offset += 50) {
++    const batch = await api(
++      "/sync/note-bundles?note_ids=" +
++        headers
++          .slice(offset, offset + 50)
++          .map((h) => h.id)
++          .join(","),
++    );
++    for (const a of batch.assets)
++      assets.push({
++        id: a.id,
++        noteId: a.owner_note_id,
++        name: a.original_name,
++        type: a.mime,
++        size: a.bytes,
++        createdAt: a.created_at,
++        url: `/api/v1/assets/${a.id}/download`,
++      });
++    for (const v of batch.versions)
++      vs.push({
++        id: v.id,
++        noteId: v.note_id,
++        title: v.title,
++        body: v.markdown,
++        createdAt: v.created_at,
++      });
++    for (const n of batch.notes) {
++      const f = folderHeads.get(n.folder_id);
++      const root = roots.find((r: any) => r.root_folder_id === n.folder_id);
++      const section =
++        root?.code || roots.find((r: any) => r.id === f?.section_id)?.code;
++      ns.push({
++        id: n.id,
++        title: n.title,
++        body: n.markdown,
++        section,
++        folderId: root ? null : n.folder_id,
++        tags: n.tags || [],
++        pinned: n.is_pinned,
++        favorite: n.is_favorite,
++        revision: n.revision,
++        createdAt: n.created_at,
++        updatedAt: n.updated_at,
++      });
++    }
++  }
++  const tasks = (await all("/tasks")).map((t: any) => {
++    taskHeads.set(t.id, t);
++    return {
++      id: t.id,
++      title: t.title,
++      description: t.description,
++      period: t.plan_kind,
++      date: t.plan_start || "",
++      due: t.due_date || "",
++      noteId: t.note_ids[0] || "",
++      done: !!t.completed_at,
++    };
++  });
++  settings = await api("/settings");
++  state = {
++    notes: ns,
++    folders: fs,
++    tasks,
++    assets,
++    versions: vs,
++    preferences: {
++      ...defaultPreferences,
++      historyLimit: settings.version_limit.value,
++      attachmentLimit: settings.attachment_max_bytes.value / 1048576,
++    },
++  };
++  await (
++    await local
++  ).put("state", { epoch: boot.library_epoch, data: state }, "cache");
++  return state;
++}
++const root = (section: string) =>
++  boot.sections.find((r: any) => r.code === section).root_folder_id;
++export async function executeServer(c: Command) {
++  if (!boot) await connect();
++  const id = "id" in c ? c.id : "";
++  let n = state.notes.find((n) => n.id === id);
++  switch (c.type) {
++    case "note.create": {
++      const r = await write("/notes", {
++        title: c.note.title,
++        markdown: c.note.body,
++        folder_id: c.note.folderId || root(c.note.section),
++      });
++      aliases.set(c.note.id, r.id);
++      break;
++    }
++    case "note.content": {
++      if (!n) throw Error("笔记不可用，草稿已保留");
++      const database = await local;
++      const tx = database.transaction(["outbox", "counters"], "readwrite");
++      const key = boot.library_epoch + ":" + writer + ":" + id;
++      const seq =
++        BigInt((await tx.objectStore("counters").get(key)) || "0") + 1n;
++      const op = {
++        operation_id: uid(),
++        library_epoch: boot.library_epoch,
++        writer_id: writer,
++        client_seq: String(seq),
++        base_revision: String(n.revision),
++        save_kind: c.manual ? "manual" : "auto",
++        title: c.title,
++        markdown: c.body,
++      };
++      await tx.objectStore("counters").put(String(seq), key);
++      await tx
++        .objectStore("outbox")
++        .put({ ...op, note_id: id, created_at: Date.now() });
++      await tx.done;
++      await flush();
++      break;
++    }
++    case "note.meta": {
++      const patch = c.patch;
++      for (const [field, value] of Object.entries(patch)) {
++        n = await api("/notes/" + id);
++        const expected_revision = String(n!.revision);
++        if (field === "section") continue;
++        if (field === "folderId")
++          await write(`/notes/${id}/move`, {
++            expected_revision,
++            target_folder_id:
++              value ||
++              root(
++                patch.section || state.notes.find((n) => n.id === id)!.section,
++              ),
++          });
++        if (field === "favorite" || field === "pinned")
++          await write(
++            `/notes/${id}/${field === "pinned" ? "pin" : field}`,
++            { expected_revision, value },
++            "PUT",
++          );
++        if (field === "tags") {
++          const ids = [];
++          for (const name of value as string[]) {
++            let t = tags.find((t) => t.name === name);
++            if (!t) {
++              t = { ...(await write("/tags", { name })), name };
++              tags.push(t);
++            }
++            ids.push(t.id);
++          }
++          await write(
++            `/notes/${id}/tags`,
++            { expected_revision, tag_ids: ids },
++            "PUT",
++          );
++        }
++      }
++      break;
++    }
++    case "folder.save": {
++      const f = c.folder;
++      const old = folderHeads.get(f.id);
++      const parent = f.parentId || root(f.section);
++      if (!old) {
++        const r = await write("/folders", { parent_id: parent, name: f.name });
++        aliases.set(f.id, r.id);
++      } else {
++        let rev = old.revision;
++        if (old.name !== f.name) {
++          const r = await write(
++            `/folders/${f.id}/name`,
++            { name: f.name, expected_revision: rev },
++            "PUT",
++          );
++          rev = r.revision;
++        }
++        if (old.parent_id !== parent) {
++          await connect();
++          await write(`/folders/${f.id}/move`, {
++            expected_revision: rev,
++            expected_tree_revision: boot.tree_revision,
++            target_parent_id: parent,
++          });
++        }
++      }
++      break;
++    }
++    case "note.delete":
++    case "folder.delete": {
++      const p = await write("/deletion-previews", {
++        target_type: c.type === "note.delete" ? "note" : "folder",
++        target_id: id,
++      });
++      if (!confirm(`将永久删除 ${p.folders} 个目录、${p.notes} 篇笔记。继续？`))
++        throw Error("已取消删除");
++      await write("/deletions", { preview_token: p.preview_token });
++      break;
++    }
++    case "history.restore": {
++      await flush();
++      const current = await api("/notes/" + id);
++      await write(`/notes/${id}/restore`, {
++        version_id: c.versionId,
++        current_revision: current.revision,
++      });
++      break;
++    }
++    case "asset.delete": {
++      const a = state.assets.find((a) => a.id === id)!;
++      const n = await api("/notes/" + a.noteId);
++      await write(`/notes/${a.noteId}/assets/${id}/detach`, {
++        expected_revision: n.revision,
++      });
++      break;
++    }
++    case "task.save": {
++      const t = c.task;
++      const old = taskHeads.get(t.id);
++      const fields = {
++        title: t.title,
++        description: t.description,
++        plan_kind: t.period,
++        plan_start: t.date || null,
++        due_date: t.due || null,
++        note_ids: t.noteId ? [t.noteId] : [],
++      };
++      const r = await write(
++        old ? `/tasks/${t.id}` : "/tasks",
++        old ? { ...fields, expected_revision: old.revision } : fields,
++        old ? "PUT" : "POST",
++      );
++      if (t.done !== !!old?.completed_at)
++        await write(
++          `/tasks/${r.id}/completion`,
++          { expected_revision: r.revision, completed: t.done },
++          "PUT",
++        );
++      break;
++    }
++    case "task.delete":
++      await write(`/tasks/${id}/delete`, {
++        expected_revision: taskHeads.get(id).revision,
++      });
++      break;
++    case "preferences":
++      for (const [key, value] of Object.entries({
++        version_limit: c.preferences.historyLimit,
++        attachment_max_bytes: c.preferences.attachmentLimit * 1048576,
++      })) {
++        await write(
++          "/settings/" + key,
++          { expected_revision: settings[key].revision, value },
++          "PUT",
++        );
++      }
++      break;
++    default:
++      throw Error("此功能尚未接入真实服务");
++  }
++  return loadServer();
++}
++let sending: Promise<void> | undefined;
++export function flush() {
++  if (sending) return sending;
++  sending = (async () => {
++    await connect();
++    const db = await local;
++    const token = uid();
++    const tx = db.transaction("state", "readwrite");
++    const lease = await tx.store.get("sender");
++    if (lease && lease.until > Date.now()) {
++      await tx.done;
++      throw Error("另一页面正在同步，请稍后重试");
++    }
++    await tx.store.put({ token, until: Date.now() + 30000 }, "sender");
++    await tx.done;
++    try {
++      const ops = (await db.getAll("outbox")).sort(
++        (a, b) =>
++          a.created_at - b.created_at ||
++          Number(BigInt(a.client_seq) - BigInt(b.client_seq)),
++      );
++      for (const stored of ops) {
++        if (stored.library_epoch !== boot.library_epoch)
++          throw Error("知识库已恢复，旧草稿被隔离，请先取出核对");
++        const identity = await api("/sync/entities?note_ids=" + stored.note_id);
++        if (identity.items[0].state !== "active")
++          throw Error("笔记已删除，旧草稿保留，不能重新创建");
++        const { note_id, created_at, ...op } = stored;
++        await api(`/notes/${note_id}/content`, {
++          method: "PUT",
++          body: JSON.stringify(op),
++        });
++        const ack = db.transaction(["state", "outbox"], "readwrite");
++        const current = await ack.objectStore("state").get("sender");
++        if (current?.token !== token) {
++          await ack.done;
++          throw Error("同步已由其他页面接管");
++        }
++        await ack.objectStore("outbox").delete(op.operation_id);
++        await ack
++          .objectStore("state")
++          .put({ token, until: Date.now() + 30000 }, "sender");
++        await ack.done;
++      }
++    } finally {
++      const release = db.transaction("state", "readwrite");
++      if ((await release.store.get("sender"))?.token === token)
++        await release.store.delete("sender");
++      await release.done;
++    }
++  })().finally(() => {
++    sending = undefined;
++  });
++  return sending;
++}
++export async function pending() {
++  return (await local).count("outbox");
++}
++export async function draftPut(id: string, title: string, body: string) {
++  if (!boot) boot = await (await local).get("state", "bootstrap");
++  if (!boot) throw Error("无法确定知识库身份");
++  await (
++    await local
++  ).put(
++    "drafts",
++    { title, body, updatedAt: Date.now() },
++    boot.library_epoch + ":" + writer + ":" + id,
++  );
++}
++export async function draftGet(id: string) {
++  if (!boot) boot = await (await local).get("state", "bootstrap");
++  return boot
++    ? (await local).get("drafts", boot.library_epoch + ":" + writer + ":" + id)
++    : undefined;
++}
++export async function draftClear(id: string) {
++  if (boot)
++    await (
++      await local
++    ).delete("drafts", boot.library_epoch + ":" + writer + ":" + id);
++}
++export async function exportLocalDrafts() {
++  const db = await local;
++  return {
++    drafts: await db.getAll("drafts"),
++    outbox: await db.getAll("outbox"),
++  };
++}
 +
-+export async function uploadServer(noteId:string,file:File){
-+ const u=await write('/uploads',{note_id:noteId,category:file.type.startsWith('image/')?'image':'attachment',file_name:file.name,declared_mime:file.type||'application/octet-stream',expected_bytes:file.size});
-+ await api(`/uploads/${u.upload_id}/body`,{method:'PUT',body:file,headers:{'Content-Type':'application/octet-stream','X-Library-Epoch':boot.library_epoch}});
-+ await write(`/uploads/${u.upload_id}/complete`);return loadServer();
++export async function uploadServer(noteId: string, file: File) {
++  const u = await write("/uploads", {
++    note_id: noteId,
++    category: file.type.startsWith("image/") ? "image" : "attachment",
++    file_name: file.name,
++    declared_mime: file.type || "application/octet-stream",
++    expected_bytes: file.size,
++  });
++  await api(`/uploads/${u.upload_id}/body`, {
++    method: "PUT",
++    body: file,
++    headers: {
++      "Content-Type": "application/octet-stream",
++      "X-Library-Epoch": boot.library_epoch,
++    },
++  });
++  await write(`/uploads/${u.upload_id}/complete`);
++  return loadServer();
 +}
 +
-+export async function searchServer(q:string,scope:string,tag:string,favorite:boolean,sort:string,signal:AbortSignal){
-+ const params=new URLSearchParams({q,limit:'100',sort:sort==='time'?'updated_desc':'relevance'});
-+ if(scope!=='all'){const section=boot.sections.find((r:any)=>r.code===scope);params.set('scope_kind',section?'section':'folder');params.set(section?'section_id':'folder_id',section?.id||scope);}
-+ if(tag){const t=tags.find(t=>t.name===tag);if(t)params.set('tag_ids',t.id);}if(favorite)params.set('favorite','true');
-+ const rows:any[]=[];let cursor='';do{if(cursor)params.set('cursor',cursor);const r=await api('/search?'+params,{signal});rows.push(...r.items);cursor=r.next_cursor||'';}while(cursor);return rows.map(r=>r.note_id);
++export async function searchServer(
++  q: string,
++  scope: string,
++  tag: string,
++  favorite: boolean,
++  sort: string,
++  signal: AbortSignal,
++) {
++  const params = new URLSearchParams({
++    q,
++    limit: "100",
++    sort: sort === "time" ? "updated_desc" : "relevance",
++  });
++  if (scope !== "all") {
++    const section = boot.sections.find((r: any) => r.code === scope);
++    params.set("scope_kind", section ? "section" : "folder");
++    params.set(section ? "section_id" : "folder_id", section?.id || scope);
++  }
++  if (tag) {
++    const t = tags.find((t) => t.name === tag);
++    if (t) params.set("tag_ids", t.id);
++  }
++  if (favorite) params.set("favorite", "true");
++  const rows: any[] = [];
++  let cursor = "";
++  do {
++    if (cursor) params.set("cursor", cursor);
++    const r = await api("/search?" + params, { signal });
++    rows.push(...r.items);
++    cursor = r.next_cursor || "";
++  } while (cursor);
++  return rows.map((r) => r.note_id);
 +}
-+export async function selectedProvider(){const id=localStorage.getItem('gulunote.provider');if(!id)throw Error('请先在当前页面选择服务商；未配置时到设置添加。');return id;}
-+export async function waitAI(id:string,signal?:AbortSignal){
-+ try{for(;;){if(signal?.aborted)throw new DOMException('已取消','AbortError');const r=await api('/ai/requests/'+id,{signal});if(r.state==='completed')return r;if(!['queued','generating'].includes(r.state))throw Error(r.error||r.result_json?.error||r.state);await new Promise(r=>setTimeout(r,700));}}
-+ catch(e){if(signal?.aborted)await write('/ai/requests/'+id+'/cancel').catch(()=>{});throw e;}
++export async function selectedProvider() {
++  const id = localStorage.getItem("gulunote.provider");
++  if (!id) throw Error("请先在当前页面选择服务商；未配置时到设置添加。");
++  return id;
 +}
-+export async function askServer(question:string,scope:string,signal:AbortSignal){
-+ const section=boot.sections.find((r:any)=>r.code===scope);
-+ const selected=scope==='all'?{kind:'all'}:section?{kind:'section',section_id:section.id}:state.notes.some(n=>n.id===scope)?{kind:'selected_notes',note_ids:[scope]}:{kind:'folder',folder_id:scope};
-+ const r=await write('/ai/questions',{question,scope:selected,provider_id:await selectedProvider()});const result=await waitAI(r.request_id,signal);
-+ return {text:result.result_json.answer,mock:result.result_json.mock,evidence:result.evidence.filter((e:any)=>result.result_json.citations.includes(e.evidence_id)).map((e:any)=>({id:e.evidence_id,noteId:e.note_id,title:e.title,path:e.path_json.join(' / '),quote:e.excerpt,revision:e.source_revision}))};
++export async function waitAI(id: string, signal?: AbortSignal) {
++  try {
++    for (;;) {
++      if (signal?.aborted) throw new DOMException("已取消", "AbortError");
++      const r = await api("/ai/requests/" + id, { signal });
++      if (r.state === "completed") return r;
++      if (!["queued", "generating"].includes(r.state))
++        throw Error(r.error || r.result_json?.error || r.state);
++      await new Promise((r) => setTimeout(r, 700));
++    }
++  } catch (e) {
++    if (signal?.aborted)
++      await write("/ai/requests/" + id + "/cancel").catch(() => {});
++    throw e;
++  }
 +}
-+export async function exportServer(id:string,pdf=false){const r=await write('/exports',{kind:pdf?'note_pdf':'note_markdown',target_ids:[id],include_assets:true});for(;;){const j=await api('/jobs/'+r.job_id);if(j.state==='succeeded'){window.open('/api/v1/transfers/'+r.transfer_id+'/download','_blank');return;}if(['failed','cancelled','needs_confirmation'].includes(j.state))throw Error(j.last_error||'导出失败');await new Promise(r=>setTimeout(r,700));}}
++export async function askServer(
++  question: string,
++  scope: string,
++  signal: AbortSignal,
++) {
++  const section = boot.sections.find((r: any) => r.code === scope);
++  const selected =
++    scope === "all"
++      ? { kind: "all" }
++      : section
++        ? { kind: "section", section_id: section.id }
++        : state.notes.some((n) => n.id === scope)
++          ? { kind: "selected_notes", note_ids: [scope] }
++          : { kind: "folder", folder_id: scope };
++  const r = await write("/ai/questions", {
++    question,
++    scope: selected,
++    provider_id: await selectedProvider(),
++  });
++  const result = await waitAI(r.request_id, signal);
++  return {
++    text: result.result_json.answer,
++    mock: result.result_json.mock,
++    evidence: result.evidence
++      .filter((e: any) => result.result_json.citations.includes(e.evidence_id))
++      .map((e: any) => ({
++        id: e.evidence_id,
++        noteId: e.note_id,
++        title: e.title,
++        path: e.path_json.join(" / "),
++        quote: e.excerpt,
++        revision: e.source_revision,
++      })),
++  };
++}
++export async function exportServer(id: string, pdf = false) {
++  const r = await write("/exports", {
++    kind: pdf ? "note_pdf" : "note_markdown",
++    target_ids: [id],
++    include_assets: true,
++  });
++  for (;;) {
++    const j = await api("/jobs/" + r.job_id);
++    if (j.state === "succeeded") {
++      window.open("/api/v1/transfers/" + r.transfer_id + "/download", "_blank");
++      return;
++    }
++    if (["failed", "cancelled", "needs_confirmation"].includes(j.state))
++      throw Error(j.last_error || "导出失败");
++    await new Promise((r) => setTimeout(r, 700));
++  }
++}
 diff --git a/src/data/types.ts b/src/data/types.ts
 index 36dc89e..a0f6fab 100644
 --- a/src/data/types.ts
@@ -449,28 +1056,47 @@ index f98671f..568b4d6 100644
                <div className="question-bubble">
                  自动保存和手动保存有什么区别？
 diff --git a/src/pages/Editor.tsx b/src/pages/Editor.tsx
-index 75d9b5b..5504023 100644
+index 75d9b5b..77d0c86 100644
 --- a/src/pages/Editor.tsx
 +++ b/src/pages/Editor.tsx
 @@ -1,3 +1,4 @@
-+import {exportServer} from '../data/server';
++import { exportServer } from "../data/server";
  import { useEffect, useRef, useState, lazy, Suspense } from "react";
  import { useParams, useSearchParams } from "react-router-dom";
  import { useLibrary } from "../data/context";
-@@ -348,7 +349,7 @@ function NoteEditor({ note }: { note: Note }) {
+@@ -348,9 +349,15 @@ function NoteEditor({ note }: { note: Note }) {
            <button
              className="text-button"
              onClick={() =>
 -              void exportNote({ ...note, title, body }, data!).catch((e) =>
-+              void (demoMode?exportNote({ ...note, title, body }, data!):save(false).then(()=>{if(dirty.current) throw Error("保存尚未成功，请联网后重试导出");return exportServer(note.id);})).catch((e) =>
-                 setError(e.message),
-               )
+-                setError(e.message),
+-              )
++              void (
++                demoMode
++                  ? exportNote({ ...note, title, body }, data!)
++                  : save(false).then(() => {
++                      if (dirty.current)
++                        throw Error("保存尚未成功，请联网后重试导出");
++                      return exportServer(note.id);
++                    })
++              ).catch((e) => setError(e.message))
              }
-@@ -358,6 +359,7 @@ function NoteEditor({ note }: { note: Note }) {
+           >
+             导出 Markdown
+@@ -358,6 +365,16 @@ function NoteEditor({ note }: { note: Note }) {
            <button
              className="text-button"
              onClick={() => {
-+              if(!demoMode){void save(false).then(()=>{if(dirty.current) throw Error("保存尚未成功，请联网后重试导出");return exportServer(note.id,true);}).catch(e=>setError(e.message));return;}
++              if (!demoMode) {
++                void save(false)
++                  .then(() => {
++                    if (dirty.current)
++                      throw Error("保存尚未成功，请联网后重试导出");
++                    return exportServer(note.id, true);
++                  })
++                  .catch((e) => setError(e.message));
++                return;
++              }
                setMode("read");
                setTimeout(() => window.print(), 300);
              }}
@@ -503,16 +1129,43 @@ index 7fd0535..ff96f3e 100644
    return (
 diff --git a/src/pages/PrintTransfer.tsx b/src/pages/PrintTransfer.tsx
 new file mode 100644
-index 0000000..0e96c95
+index 0000000..dbbd4db
 --- /dev/null
 +++ b/src/pages/PrintTransfer.tsx
-@@ -0,0 +1,6 @@
-+import {useLibrary} from '../data/context';
-+import {useEffect,useState} from 'react';
-+import {useParams} from 'react-router-dom';
-+import {api} from '../data/server';
-+import {MarkdownView} from '../components/MarkdownView';
-+export function PrintTransfer(){const {data}=useLibrary();const {id}=useParams();const [notes,setNotes]=useState<any[]>();const [error,setError]=useState('');useEffect(()=>{void api(`/transfers/${id}/render`).then(r=>setNotes(r.notes)).catch(e=>setError(e.message));},[id]);return <main className="print-transfer"><style>{`@media print { .sidebar,.topbar,.toast,.click-phrase,.copy-code {display:none!important} body, .app-shell,.workspace,.content-panel {background:white!important;color:black!important;display:block!important;margin:0!important;padding:0!important;width:auto!important;overflow:visible!important} .print-transfer{font-size:12pt;color:#111;background:white} pre{white-space:pre-wrap;overflow-wrap:anywhere} table{width:100%;table-layout:fixed} th,td{overflow-wrap:anywhere} thead{display:table-header-group} img,svg{max-width:100%;height:auto} .print-note{break-after:page} }`}</style>{!data?<p>正在读取知识库</p>:error?<p role="alert">{error}</p>:notes?.map(n=><article className="print-note" key={n.id} data-print-ready="true"><h1>{n.title}</h1><MarkdownView body={n.markdown}/></article>)}</main>;}
+@@ -0,0 +1,33 @@
++import { useLibrary } from "../data/context";
++import { useEffect, useState } from "react";
++import { useParams } from "react-router-dom";
++import { api } from "../data/server";
++import { MarkdownView } from "../components/MarkdownView";
++export function PrintTransfer() {
++  const { data } = useLibrary();
++  const { id } = useParams();
++  const [notes, setNotes] = useState<any[]>();
++  const [error, setError] = useState("");
++  useEffect(() => {
++    void api(`/transfers/${id}/render`)
++      .then((r) => setNotes(r.notes))
++      .catch((e) => setError(e.message));
++  }, [id]);
++  return (
++    <main className="print-transfer">
++      <style>{`@media print { .sidebar,.topbar,.toast,.click-phrase,.copy-code {display:none!important} body, .app-shell,.workspace,.content-panel {background:white!important;color:black!important;display:block!important;margin:0!important;padding:0!important;width:auto!important;overflow:visible!important} .print-transfer{font-size:12pt;color:#111;background:white} pre{white-space:pre-wrap;overflow-wrap:anywhere} table{width:100%;table-layout:fixed} th,td{overflow-wrap:anywhere} thead{display:table-header-group} img,svg{max-width:100%;height:auto} .print-note{break-after:page} }`}</style>
++      {!data ? (
++        <p>正在读取知识库</p>
++      ) : error ? (
++        <p role="alert">{error}</p>
++      ) : (
++        notes?.map((n) => (
++          <article className="print-note" key={n.id} data-print-ready="true">
++            <h1>{n.title}</h1>
++            <MarkdownView body={n.markdown} />
++          </article>
++        ))
++      )}
++    </main>
++  );
++}
 diff --git a/src/pages/Search.tsx b/src/pages/Search.tsx
 index ea27fac..45ee5ba 100644
 --- a/src/pages/Search.tsx
@@ -550,28 +1203,106 @@ index ea27fac..45ee5ba 100644
          className="search-form"
          onSubmit={(e) => {
 diff --git a/src/pages/Settings.tsx b/src/pages/Settings.tsx
-index 3882e6d..100d27b 100644
+index 3882e6d..933c581 100644
 --- a/src/pages/Settings.tsx
 +++ b/src/pages/Settings.tsx
 @@ -1,3 +1,5 @@
-+import {write} from '../data/server';
-+import { resolveCreated } from '../data/repository';
++import { write } from "../data/server";
++import { resolveCreated } from "../data/repository";
  import { useState } from "react";
  import { useNavigate, useParams } from "react-router-dom";
  import { useLibrary } from "../data/context";
-@@ -266,10 +268,8 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
+@@ -266,10 +268,18 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
              disabled={demoMode || busy || !provider.name || !provider.model}
              onClick={() =>
                void action(async () => {
 -                await request("/providers", {
 -                  method: "POST",
 -                  body: JSON.stringify(provider),
--                });
-+                const p=await write('/providers',{display_name:provider.name,kind:'openai_compatible_chat_completions',endpoint:provider.endpoint,model:provider.model});
-+                if(provider.key)await write(`/providers/${p.id}/credentials`,{action:'set',secret:provider.key,expected_revision:p.revision});
++                const p = await write("/providers", {
++                  display_name: provider.name,
++                  kind: "openai_compatible_chat_completions",
++                  endpoint: provider.endpoint,
++                  model: provider.model,
+                 });
++                if (provider.key)
++                  await write(`/providers/${p.id}/credentials`, {
++                    action: "set",
++                    secret: provider.key,
++                    expected_revision: p.revision,
++                  });
                  setProvider({ ...provider, key: "" });
                  notify("服务配置已保存，尚未测试连接");
                })
+@@ -279,35 +289,10 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
+           </button>
+           <hr />
+           <h3>Codex 账号</h3>
+-          <p>
+-            授权状态：
+-            {demoMode
+-              ? "未接入，演示模式无法进行账号授权"
+-              : "请连接官方授权服务"}
+-          </p>
+-          <button
+-            className="secondary"
+-            disabled={demoMode || busy}
+-            onClick={() =>
+-              void action(async () => {
+-                const result = await request<{ auth_url: string }>(
+-                  "/providers/codex/login",
+-                  { method: "POST", body: "{}" },
+-                );
+-                const url = new URL(result.auth_url);
+-                if (url.protocol !== "https:")
+-                  throw Error("授权地址格式不正确");
+-                window.open(url.href, "_blank", "noopener,noreferrer");
+-              })
+-            }
+-          >
+-            开始授权
++          <p>当前版本尚未完成官方授权与隔离验证，暂不开放调用。</p>
++          <button className="secondary" disabled>
++            授权暂不可用
+           </button>
+-          {demoMode && (
+-            <p className="inline-note">
+-              真实模型调用与账号授权需接入后端后启用。
+-            </p>
+-          )}
+         </>
+       )}
+       {tab === "data" && (
+@@ -407,25 +392,18 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
+             <p className="inline-note">
+               {demoMode
+                 ? "包含此浏览器的笔记、目录、任务、附件与手动版本。此包不是 MySQL 服务端备份。"
+-                : "由后端创建数据库与附件的一致性备份。"}
++                : "当前请按运行说明停止服务后备份；网页备份入口尚未开放。"}
+             </p>
+             <button
+               className="secondary"
+-              disabled={busy}
++              disabled={busy || !demoMode}
+               onClick={() =>
+                 void action(async () => {
+-                  if (demoMode) await backupBrowser(data!);
+-                  else {
+-                    await request("/backups", {
+-                      method: "POST",
+-                      body: JSON.stringify({ operation_id: uid() }),
+-                    });
+-                    notify("备份任务已提交，请在后台任务中查看");
+-                  }
++                  await backupBrowser(data!);
+                 })
+               }
+             >
+-              创建备份
++              {demoMode ? "创建备份" : "请使用运行说明中的备份流程"}
+             </button>
+           </div>
+           <div className="file-row">
 diff --git a/tests/raw-baseline.test.ts b/tests/raw-baseline.test.ts
 new file mode 100644
 index 0000000..cabef97

@@ -1,0 +1,9 @@
+.git
+.env
+.env.*
+.venv
+data
+node_modules
+front/node_modules
+__pycache__
+*.bundle

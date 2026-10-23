@@ -77,3 +77,14 @@ def test_security(client):
         ).status_code
         == 403
     )
+
+
+def test_counter_bounds():
+    from pydantic import TypeAdapter, ValidationError
+    from app.core.types import Counter
+
+    adapter = TypeAdapter(Counter)
+    assert adapter.validate_python("18446744073709551615") == "18446744073709551615"
+    for value in ["18446744073709551616", "-1", "01", 1]:
+        with pytest.raises(ValidationError):
+            adapter.validate_python(value)

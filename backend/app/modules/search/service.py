@@ -112,9 +112,13 @@ def search(c, lid, query, scope, tag_ids=None, favorite=None, sort="relevance"):
             else 2
         )
     out = []
+    paths = {}
     for n in rows:
         try:
-            p = path(c, lid, n["folder_id"])
+            fid = n["folder_id"]
+            if fid not in paths:
+                paths[fid] = path(c, lid, fid)
+            p = paths[fid]
         except Exception:
             continue
         text = n["markdown"]

@@ -1,5 +1,6 @@
 import pytest
 from sqlalchemy import delete
+from sqlalchemy.engine import make_url
 from app.core.config import Config
 from app.infrastructure.db import Database
 from app.infrastructure.schema import metadata
@@ -10,7 +11,8 @@ from fastapi.testclient import TestClient
 @pytest.fixture
 def db():
     cfg = Config.load()
-    assert cfg.mode == "test" and "/test" in str(cfg.root) and "gulunote_test" in cfg.db_url
+    assert cfg.mode == "test" and "test" in cfg.root.parts
+    assert make_url(cfg.db_url).database.startswith("gulunote_test")
     (cfg.root / "runtime/maintenance.json").unlink(missing_ok=True)
     (cfg.root / "runtime/active.json").unlink(missing_ok=True)
     db = Database(cfg)

@@ -75,7 +75,9 @@ def register(app):
 
         with db.engine.connect() as c:
             lid = db.identity(c)["id"]
-            q = select(notes).where(notes.c.library_id == lid, notes.c.state == "active")
+            q = select(*[col for col in notes.c if col.name != "markdown"]).where(
+                notes.c.library_id == lid, notes.c.state == "active"
+            )
             if folder_id:
                 q = q.where(notes.c.folder_id == folder_id)
             rows = [

@@ -1,0 +1,52 @@
+"""Replace inline Markdown destinations without reserializing the source document.
+
+Reference definitions and escaped/percent-encoded destinations are preserved unchanged.
+This intentionally limited syntax is reported in the export/import limitations.
+"""
+
+import re
+from markdown_it import MarkdownIt
+
+
+def rewrite(markdown, replacements):
+    if not replacements:
+        return markdown
+    lines = markdown.splitlines(keepends=True)
+    offsets = [0]
+    for line in lines:
+        offsets.append(offsets[-1] + len(line))
+    edits = []
+    for block in MarkdownIt("commonmark").parse(markdown):
+        if block.type != "inline" or not block.map:
+            continue
+        allowed = {
+            t.attrGet("href") or t.attrGet("src")
+            for t in block.children or []
+            if t.type in {"link_open", "image"}
+        }
+        start, end = (offsets[i] for i in block.map)
+        source = markdown[start:end]
+        # Exact matched backtick runs, including multiline code spans.
+        code = []
+        pos = 0
+        while pos < len(source):
+            opening = re.search(r"`+", source[pos:])
+            if not opening:
+                break
+            a, b = pos + opening.start(), pos + opening.end()
+            closing = re.search(r"(?<!`)" + "`" * (b - a) + r"(?!`)", source[b:])
+            if closing:
+                last = b + closing.end()
+                code.append((a, last))
+                pos = last
+            else:
+                pos = b
+        for old in allowed & replacements.keys():
+            pattern = re.compile(r"\]\([ \t\r\n]*(<?)(" + re.escape(old) + r")(>?)(?=[ \t\r\n]|\))")
+            for m in pattern.finditer(source):
+                if bool(m[1]) != bool(m[3]) or any(a <= m.start() < b for a, b in code):
+                    continue
+                edits.append((start + m.start(2), start + m.end(2), replacements[old]))
+    for a, b, value in sorted(set(edits), reverse=True):
+        markdown = markdown[:a] + value + markdown[b:]
+    return markdown

@@ -59,3 +59,42 @@ def test_http_adapter_simulated_transport():
     )
     assert result["citations"] == ["E1"]
     assert seen[0].url.path == "/v1/chat/completions"
+
+
+def test_http_simulated_failures_and_bounded_retries(monkeypatch):
+    import pytest
+    from app.core.errors import Problem
+    from app.modules.ai import provider
+
+    monkeypatch.setattr(provider.time, "sleep", lambda _: None)
+    p = {
+        "kind": "openai_compatible_chat_completions",
+        "endpoint": "https://provider.example/v1",
+        "model": "synthetic-model",
+        "parameters_json": {},
+    }
+    for code, expected_count, error in [
+        (401, 1, "PROVIDER_AUTH_REQUIRED"),
+        (429, 3, "PROVIDER_ERROR"),
+        (503, 3, "PROVIDER_ERROR"),
+        (200, 1, "PROVIDER_FORMAT"),
+    ]:
+        seen = []
+
+        def handle(req):
+            seen.append(req)
+            return httpx.Response(code, json={"wrong": "format"}, headers={"Retry-After": "0"})
+
+        with pytest.raises(Problem) as raised:
+            invoke(p, "synthetic-secret", [], "question", httpx.MockTransport(handle))
+        assert raised.value.code == error
+        assert len(seen) == expected_count
+    seen = []
+
+    def timeout(req):
+        seen.append(req)
+        raise httpx.ReadTimeout("synthetic timeout", request=req)
+
+    with pytest.raises(Problem) as raised:
+        invoke(p, "synthetic-secret", [], "question", httpx.MockTransport(timeout))
+    assert raised.value.code == "PROVIDER_UNAVAILABLE" and len(seen) == 3

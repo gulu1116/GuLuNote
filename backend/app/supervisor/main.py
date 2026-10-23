@@ -21,6 +21,8 @@ def main():
         raise SystemExit("此数据目录已有运行实例")
     (cfg.root / "runtime/supervisor.pid").write_text(str(os.getpid()))
     children = []
+    shutdown = cfg.root / "runtime/stop-request.json"
+    shutdown.unlink(missing_ok=True)
 
     def stop(*args):
         for p in children:
@@ -45,7 +47,7 @@ def main():
                 "app.main:admin",
                 "--factory",
                 "--host",
-                "127.0.0.1",
+                os.getenv("GULUNOTE_BIND", "127.0.0.1"),
                 "--port",
                 os.getenv("GULUNOTE_PORT", "8000"),
             ]
@@ -58,6 +60,9 @@ def main():
     status = cfg.root / "runtime/lan-status.json"
     atomic_json(status, {"state": "disabled"})
     while all(p.poll() is None for p in children[:2]):
+        if shutdown.exists():
+            shutdown.unlink()
+            stop()
         if command.exists():
             cmd = json.loads(command.read_text())
             command.unlink()

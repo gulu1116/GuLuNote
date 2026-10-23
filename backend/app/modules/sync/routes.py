@@ -106,6 +106,68 @@ def register(app):
                     out.append({"id": id, "state": "deleted"})
         return response(request, {"items": out})
 
+    @app.get("/api/v1/sync/note-bundles")
+    def bundles(request: Request, note_ids: str):
+        """Bounded bulk fetch for the existing frontend's library data model."""
+        from app.modules.notes.schema import notes, versions
+        from app.modules.notes.service import public
+        from app.modules.assets.schema import assets
+        from app.modules.catalog.schema import folders, tags, note_tags
+        from app.core.types import iso
+
+        ids = sorted(set(note_ids.split(",")))
+        require(1 <= len(ids) <= 50, "INVALID_INPUT", "每批最多50篇", 422)
+        with db.engine.connect().execution_options(isolation_level="REPEATABLE READ") as c:
+            with c.begin():
+                lid = db.identity(c)["id"]
+                rows = [
+                    public(r)
+                    for r in c.execute(
+                        select(notes)
+                        .join(folders, folders.c.id == notes.c.folder_id)
+                        .where(
+                            notes.c.id.in_(ids),
+                            notes.c.library_id == lid,
+                            notes.c.state == "active",
+                            folders.c.state == "active",
+                        )
+                    ).mappings()
+                ]
+                visible = [n["id"] for n in rows]
+                names = {}
+                for nid, name in c.execute(
+                    select(note_tags.c.note_id, tags.c.name)
+                    .join(tags, tags.c.id == note_tags.c.tag_id)
+                    .where(note_tags.c.note_id.in_(visible))
+                ):
+                    names.setdefault(nid, []).append(name)
+                for n in rows:
+                    n["tags"] = names.get(n["id"], [])
+                vv = [
+                    dict(v)
+                    for v in c.execute(
+                        select(versions).where(
+                            versions.c.note_id.in_(visible), versions.c.library_id == lid
+                        )
+                    ).mappings()
+                ]
+                aa = [
+                    dict(a)
+                    for a in c.execute(
+                        select(assets).where(
+                            assets.c.owner_note_id.in_(visible),
+                            assets.c.library_id == lid,
+                            assets.c.state == "ready",
+                        )
+                    ).mappings()
+                ]
+                for v in vv:
+                    v["created_at"] = iso(v["created_at"])
+                for a in aa:
+                    a["created_at"] = iso(a["created_at"])
+                    a.pop("storage_key")
+        return response(request, {"notes": rows, "versions": vv, "assets": aa})
+
     @app.get("/api/v1/runtime/access")
     def access(request: Request):
         p = db.config.root / "runtime/lan-status.json"

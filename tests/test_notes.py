@@ -82,3 +82,72 @@ def test_tree_cycle_and_inbox(client):
         ).status_code
         == 422
     )
+
+
+def test_deep_tree_and_history_restore_preserves_location(client):
+    c = client
+    roots = c.get("/api/v1/sections").json()["data"]["items"]
+    root = next(r["root_folder_id"] for r in roots if r["code"] == "work")
+    target = root
+    for level in range(8):
+        target = post(c, "/folders", parent_id=target, name=f"深层{level}").json()["data"]["id"]
+    path = c.get(f"/api/v1/folders/{target}/path").json()["data"]["items"]
+    assert len(path) == 9 and path[-1]["name"] == "深层7"
+    n = post(c, "/notes", title="原始标题", markdown="原始正文", folder_id=target).json()["data"]
+    id = n["id"]
+
+    def put(suffix, **fields):
+        return c.put(
+            f"/api/v1/notes/{id}/" + suffix,
+            json={"operation_id": uid(), "library_epoch": c.epoch, **fields},
+        )
+
+    writer = uid()
+    assert (
+        put(
+            "content",
+            writer_id=writer,
+            client_seq="1",
+            base_revision="1",
+            save_kind="manual",
+            title="检查点",
+            markdown="保留原文\r\n",
+        ).status_code
+        == 200
+    )
+    version = c.get(f"/api/v1/notes/{id}/versions").json()["data"]["items"][0]
+    current = c.get(f"/api/v1/notes/{id}").json()["data"]
+    assert (
+        post(
+            c, f"/notes/{id}/move", expected_revision=current["revision"], target_folder_id=root
+        ).status_code
+        == 200
+    )
+    current = c.get(f"/api/v1/notes/{id}").json()["data"]
+    assert put("favorite", expected_revision=current["revision"], value=True).status_code == 200
+    current = c.get(f"/api/v1/notes/{id}").json()["data"]
+    assert (
+        put(
+            "content",
+            writer_id=writer,
+            client_seq="2",
+            base_revision=current["revision"],
+            save_kind="auto",
+            title="后续",
+            markdown="后续正文",
+        ).status_code
+        == 200
+    )
+    current = c.get(f"/api/v1/notes/{id}").json()["data"]
+    assert (
+        post(
+            c,
+            f"/notes/{id}/restore",
+            version_id=version["id"],
+            current_revision=current["revision"],
+        ).status_code
+        == 200
+    )
+    restored = c.get(f"/api/v1/notes/{id}").json()["data"]
+    assert restored["folder_id"] == root and restored["is_favorite"]
+    assert restored["title"] == "检查点" and restored["markdown"] == "保留原文\r\n"
