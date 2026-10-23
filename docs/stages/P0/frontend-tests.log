@@ -1,0 +1,57 @@
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm.
+
+> gulunote-front@1.0.0 test
+> vitest run --reporter=verbose
+
+
+ RUN  v3.2.4 /workspace/scratch/3270703563cf/inspection/GuLuNote/front
+
+ ✓ tests/raw-baseline.test.ts > raw roundtrip 01.md 2ms
+ ✓ tests/raw-baseline.test.ts > raw roundtrip 02.md 0ms
+ ✓ tests/raw-baseline.test.ts > raw roundtrip 03.md 0ms
+ ✓ tests/raw-baseline.test.ts > raw roundtrip 04.md 0ms
+ ✓ tests/raw-baseline.test.ts > raw roundtrip 05.md 0ms
+ ✓ tests/raw-baseline.test.ts > raw roundtrip 06.md 0ms
+ ✓ tests/raw-baseline.test.ts > raw roundtrip 07.md 0ms
+ ✓ tests/raw-baseline.test.ts > raw roundtrip 08.md 0ms
+ ✓ tests/raw-baseline.test.ts > raw roundtrip 09.md 0ms
+ ✓ tests/raw-baseline.test.ts > raw roundtrip 10.md 0ms
+ ✓ tests/raw-baseline.test.ts > raw roundtrip 11.md 0ms
+ ✓ tests/raw-baseline.test.ts > raw roundtrip 12.md 0ms
+ ✓ tests/raw-baseline.test.ts > raw roundtrip 13.md 0ms
+ ✓ tests/raw-baseline.test.ts > raw roundtrip 14.md 0ms
+ ✓ tests/raw-baseline.test.ts > raw roundtrip 15.md 0ms
+ ✓ tests/raw-baseline.test.ts > raw roundtrip 16.md 0ms
+ ✓ tests/raw-baseline.test.ts > raw roundtrip 17.md 0ms
+ ✓ tests/raw-baseline.test.ts > raw roundtrip 18.md 0ms
+ ✓ tests/raw-baseline.test.ts > raw roundtrip 19.md 0ms
+ ✓ tests/raw-baseline.test.ts > raw roundtrip 20.md 0ms
+ ✓ tests/raw-baseline.test.ts > raw roundtrip 21.md 0ms
+ ✓ tests/raw-baseline.test.ts > raw roundtrip 22.md 0ms
+ ✓ tests/raw-baseline.test.ts > raw roundtrip 23.md 0ms
+ ✓ tests/raw-baseline.test.ts > raw roundtrip 24.md 0ms
+ ✓ tests/raw-baseline.test.ts > raw roundtrip 25.md 0ms
+ ✓ tests/raw-baseline.test.ts > raw roundtrip 26.md 0ms
+ ✓ tests/raw-baseline.test.ts > raw roundtrip 27.md 0ms
+ ✓ tests/raw-baseline.test.ts > raw roundtrip 28.md 0ms
+ ✓ tests/raw-baseline.test.ts > raw roundtrip 29.md 0ms
+ ✓ tests/raw-baseline.test.ts > raw roundtrip 30.md 0ms
+ ✓ tests/domain.test.ts > 目录和笔记不变量 > 拒绝把目录移进自身的后代 19ms
+ ✓ tests/domain.test.ts > 目录和笔记不变量 > 拒绝同层重名，允许不同父目录下同名 1ms
+ ✓ tests/domain.test.ts > 目录和笔记不变量 > 跨分区移动目录保留身份并连带移动子树与笔记 1ms
+ ✓ tests/domain.test.ts > 目录和笔记不变量 > 移入待整理取消收藏，元数据不改正文时间 0ms
+ ✓ tests/domain.test.ts > 目录和笔记不变量 > 自动保存无快照，手动保存去重并保持历史限额 2ms
+ ✓ tests/domain.test.ts > 目录和笔记不变量 > 历史恢复只覆盖标题正文，不改变标签目录 1ms
+ ✓ tests/domain.test.ts > 目录和笔记不变量 > 笔记删除后拒绝旧草稿提交，不复活笔记 1ms
+ ✓ tests/domain.test.ts > 目录和笔记不变量 > 删除目录连带子树，完整路径可计算 1ms
+ ✓ tests/domain.test.ts > 检索、计划与原文保护 > 中文短词、下划线、C++ 与 WBC 精确词可检索 1ms
+ ✓ tests/domain.test.ts > 检索、计划与原文保护 > 今天只包含日事项，不把年度与未定日期塞入今天 0ms
+ ✓ tests/domain.test.ts > 检索、计划与原文保护 > 外观非法值回默认，题词序号保持范围 0ms
+ ✓ tests/domain.test.ts > 检索、计划与原文保护 > 切富文本未编辑时能逐字拼回复杂 Markdown 1ms
+ ✓ tests/domain.test.ts > 浏览器持久化 > 实际执行后重新读取仍保留笔记，恢复备份清除旧草稿 4ms
+
+ Test Files  2 passed (2)
+      Tests  43 passed (43)
+   Start at  04:56:54
+   Duration  550ms (transform 151ms, setup 0ms, collect 394ms, tests 41ms, environment 1ms, prepare 153ms)
+
