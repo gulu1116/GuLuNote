@@ -49,7 +49,9 @@ def register(app):
         return response(request,page(rows,cursor,limit,[folder_id,str(revision)],(db.config.root/'secrets/session.key').read_bytes()))
     @app.get('/api/v1/notes/{id}')
     def get(id:str,request:Request):
-        with db.engine.connect() as c:data=service.public(service.get(c,db.identity(c)['id'],id))
+        with db.engine.connect() as c:
+            data=service.public(service.get(c,db.identity(c)['id'],id))
+            data['tags']=list(c.execute(select(tags.c.name).join(note_tags,note_tags.c.tag_id==tags.c.id).where(note_tags.c.note_id==id)).scalars())
         return response(request,data)
     @app.put('/api/v1/notes/{id}/content')
     def save(id:str,cmd:Save,request:Request):return write(request,cmd,'PUT /notes/'+id+'/content',lambda tx:service.save(tx,id,cmd),lambda tx:service.get(tx.conn,tx.lid,id))
