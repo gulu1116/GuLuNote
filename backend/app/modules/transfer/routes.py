@@ -27,7 +27,7 @@ class ImportMarkdown(Command):
 
 
 class ImportArchive(Command):
-    archive_base64: str
+    archive_base64: str = Field(max_length=90 * 1024 * 1024)
     target_folder_id: str | None = None
 
 
@@ -134,17 +134,24 @@ def register(app):
     def import_md(cmd: ImportMarkdown, request: Request):
         def action(tx):
             from app.modules.notes.schema import notes as nt
+            from app.modules.catalog.schema import sections
 
-            existing = (
-                tx.conn.scalar(
-                    select(nt.c.id).where(
-                        nt.c.library_id == tx.lid,
-                        nt.c.folder_id == cmd.target_folder_id,
-                        nt.c.title == cmd.title,
-                    )
+            target = cmd.target_folder_id or tx.conn.scalar(
+                select(sections.c.root_folder_id).where(
+                    sections.c.library_id == tx.lid, sections.c.code == "inbox"
                 )
-                if cmd.target_folder_id
-                else None
+            )
+
+            existing = tx.conn.scalar(
+                select(nt.c.id)
+                .where(
+                    nt.c.library_id == tx.lid,
+                    nt.c.folder_id == target,
+                    nt.c.title == cmd.title,
+                    nt.c.state == "active",
+                )
+                .order_by(nt.c.id)
+                .limit(1)
             )
             if existing and cmd.conflict_policy == "skip":
                 return {"skipped": True}
@@ -154,7 +161,7 @@ def register(app):
                     operation_id=cmd.operation_id,
                     library_epoch=tx.epoch,
                     folder_id=cmd.target_folder_id,
-                    title=cmd.title,
+                    title=cmd.title[:508] + "（导入）" if existing else cmd.title,
                     markdown=cmd.markdown.removeprefix("\ufeff"),
                 ),
             )

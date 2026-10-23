@@ -63,8 +63,8 @@ def register(app):
                     )
                     await run_in_threadpool(f.write, chunk)
                     h.update(chunk)
-                f.flush()
-                os.fsync(f.fileno())
+                await run_in_threadpool(f.flush)
+                await run_in_threadpool(os.fsync, f.fileno())
             require(size == u["expected_bytes"], "UPLOAD_INCOMPLETE", "接收大小不符", 422)
 
             def finish(tx):
@@ -95,8 +95,10 @@ def register(app):
                     .values(state="failed")
                 )
 
-            await run_in_threadpool(internal, db, epoch, failed)
-            path.unlink(missing_ok=True)
+            try:
+                await run_in_threadpool(internal, db, epoch, failed)
+            finally:
+                path.unlink(missing_ok=True)
             raise
         return response(request, result)
 
@@ -131,7 +133,15 @@ def register(app):
             rows = [
                 dict(r)
                 for r in c.execute(
-                    select(assets).where(assets.c.owner_note_id == id, assets.c.state == "ready")
+                    select(assets).where(
+                        assets.c.owner_note_id == id,
+                        assets.c.state == "ready",
+                        assets.c.id.in_(
+                            select(refs.c.asset_id).where(
+                                refs.c.ref_kind.in_(["explicit", "current", "pending_insert"])
+                            )
+                        ),
+                    )
                 ).mappings()
             ]
             for r in rows:
@@ -194,6 +204,7 @@ def register(app):
                     refs.c.asset_id == aid, refs.c.ref_kind.in_(["explicit", "pending_insert"])
                 )
             )
+            tx.change("asset", aid, 1, "detached")
             return {
                 "detached": True,
                 "history_retained": bool(

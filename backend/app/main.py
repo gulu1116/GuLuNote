@@ -75,6 +75,11 @@ def create_app(config=None, management=False):
             require(
                 not origin or origin in config.origins, "INVALID_ORIGIN", "请求来源不受信任", 403
             )
+            if request.url.path.startswith("/api/v1/") and request.url.path not in {
+                "/api/v1/bootstrap", "/api/v1/health/live", "/api/v1/runtime/status",
+                "/api/v1/runtime/access",
+            }:
+                db.gate.check()
             if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
                 require(
                     request.headers.get("sec-fetch-site") not in {"cross-site"},
@@ -281,6 +286,32 @@ def create_app(config=None, management=False):
             )
         return response(request, result, lib["epoch"])
 
+    @app.get("/api/v1/jobs")
+    def list_jobs(request: Request, cursor: str | None = None, limit: int = 30):
+        from app.infrastructure.pagination import page
+
+        with db.engine.connect() as c:
+            lib = db.identity(c)
+            rows = [
+                dict(r)
+                for r in c.execute(
+                    select(
+                        jobs.c.id,
+                        jobs.c.type,
+                        jobs.c.state,
+                        jobs.c.phase,
+                        jobs.c.last_error,
+                        jobs.c.result_json,
+                        jobs.c.created_at,
+                    )
+                    .where(jobs.c.library_id == lib["id"], jobs.c.epoch == lib["epoch"])
+                    .order_by(jobs.c.created_at.desc(), jobs.c.id)
+                ).mappings()
+            ]
+            for r in rows:
+                r["created_at"] = iso(r["created_at"])
+        return response(request, page(rows, cursor, limit, "jobs", secret), lib["epoch"])
+
     @app.post("/api/v1/jobs/{job_id}/cancel")
     def cancel_job(job_id: str, command: Empty, request: Request):
         def execute(tx):
@@ -301,6 +332,15 @@ def create_app(config=None, management=False):
                     .where(jobs.c.id == job_id)
                     .values(state="cancelled", cancel_requested=True)
                 )
+                if j["type"] == "export":
+                    from app.modules.transfer.service import release_pins
+                    from app.modules.transfer.schema import transfers
+
+                    tid = j["payload_json"]["transfer_id"]
+                    release_pins(tx, tid)
+                    tx.conn.execute(
+                        update(transfers).where(transfers.c.id == tid).values(state="cancelled")
+                    )
             return {
                 "job_id": job_id,
                 "state": "cancelled" if j["state"] not in TERMINAL else j["state"],

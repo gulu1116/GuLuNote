@@ -1,15 +1,16 @@
-from app.worker.main import handlers
+from app.worker.registry import handlers
 import re
 import os
+from urllib.parse import quote
 from pathlib import PurePosixPath
-from sqlalchemy import select, update
+from sqlalchemy import select, update, delete
 from app.core.types import uid, now
 from app.core.errors import require
 from app.modules.notes import service as notes
 from app.modules.notes.schema import notes as nt
 from app.modules.catalog.schema import closure
 from app.modules.catalog.service import path
-from app.modules.assets.schema import assets
+from app.modules.assets.schema import assets, refs
 from app.worker.queue import enqueue, publish
 from .schema import transfers
 from .archive import pack
@@ -35,6 +36,19 @@ def create_export(tx, cmd):
             {**notes.public(n), "path": [f["name"] for f in path(tx.conn, tx.lid, n["folder_id"])]}
         )
     tid = uid()
+    aa = [
+        dict(a)
+        for a in tx.conn.execute(
+            select(assets).where(
+                assets.c.library_id == tx.lid,
+                assets.c.owner_note_id.in_(ids),
+                assets.c.state == "ready",
+            )
+        ).mappings()
+    ]
+    for a in aa:
+        a["created_at"] = notes.iso(a["created_at"])
+        tx.conn.execute(refs.insert().values(asset_id=a["id"], ref_kind="export", ref_owner_id=tid))
     jid = enqueue(tx, "export", {"transfer_id": tid}, "export:" + cmd.operation_id)
     tx.conn.execute(
         transfers.insert().values(
@@ -43,7 +57,7 @@ def create_export(tx, cmd):
             epoch=tx.epoch,
             kind=cmd.kind,
             state="pending",
-            payload_json={"notes": snapshots, "include_assets": cmd.include_assets},
+            payload_json={"notes": snapshots, "assets": aa, "include_assets": cmd.include_assets},
             job_id=jid,
             created_at=now(),
         )
@@ -51,20 +65,39 @@ def create_export(tx, cmd):
     return {"transfer_id": tid, "job_id": jid}
 
 
+def release_pins(tx, tid):
+    ids = list(
+        tx.conn.execute(
+            select(refs.c.asset_id).where(refs.c.ref_kind == "export", refs.c.ref_owner_id == tid)
+        ).scalars()
+    )
+    tx.conn.execute(delete(refs).where(refs.c.ref_kind == "export", refs.c.ref_owner_id == tid))
+    for aid in ids:
+        a = tx.conn.execute(select(assets).where(assets.c.id == aid)).mappings().first()
+        if (
+            a
+            and a["state"] == "delete_pending"
+            and not tx.conn.scalar(select(refs.c.asset_id).where(refs.c.asset_id == aid).limit(1))
+        ):
+            enqueue(tx, "asset_delete", {"asset_id": aid}, "asset_delete:" + aid)
+
+
 def export(db, job):
     tid = job["payload_json"]["transfer_id"]
     with db.engine.connect() as c:
         t = dict(c.execute(select(transfers).where(transfers.c.id == tid)).mappings().one())
         schema = c.exec_driver_sql("SELECT version_num FROM alembic_version").scalar()
-        aa = [
-            dict(a)
-            for a in c.execute(
-                select(assets).where(
-                    assets.c.owner_note_id.in_([n["id"] for n in t["payload_json"]["notes"]]),
-                    assets.c.state == "ready",
-                )
-            ).mappings()
-        ]
+        aa = t["payload_json"].get("assets")
+        if aa is None:
+            aa = [
+                dict(a)
+                for a in c.execute(
+                    select(assets).where(
+                        assets.c.owner_note_id.in_([n["id"] for n in t["payload_json"]["notes"]]),
+                        assets.c.state == "ready",
+                    )
+                ).mappings()
+            ]
 
     def safe(s):
         return re.sub(r'[\x00-\x1f/\\:*?"<>|]', "_", s)[:100] or "未命名"
@@ -84,27 +117,43 @@ def export(db, job):
     assetmap = {a["id"]: "assets/" + a["id"] + "/" + safe(a["original_name"]) for a in aa}
     if t["payload_json"]["include_assets"]:
         for a in aa:
-            files[assetmap[a["id"]]] = (db.asset_root / a["storage_key"]).read_bytes()
+            content = (db.asset_root / a["storage_key"]).read_bytes()
+            from .archive import sha
+
+            require(sha(content) == a["sha256"], "FILE_CORRUPT", "附件完整性校验失败", 422)
+            files[assetmap[a["id"]]] = content
     for n in t["payload_json"]["notes"]:
         output = mapping[n["id"]]
         body = n["markdown"]
         replacements = {}
         for aid, target in assetmap.items():
             replacement = (
-                os.path.relpath(target, str(PurePosixPath(output).parent))
+                quote(os.path.relpath(target, str(PurePosixPath(output).parent)), safe="/")
                 if target in files
                 else "#asset-not-included"
             )
             replacements["asset:" + aid] = replacement
         for nid, target in mapping.items():
-            replacements["note:" + nid] = os.path.relpath(target, str(PurePosixPath(output).parent))
+            replacements["note:" + nid] = quote(
+                os.path.relpath(target, str(PurePosixPath(output).parent)), safe="/"
+            )
         body = rewrite(body, replacements)
         files[output] = body.encode()
         objects.append(
             {"source_id": n["id"], "path": output, "title": n["title"], "folder": n["path"]}
         )
     key = tid + (".pdf" if t["kind"] == "note_pdf" else ".zip")
-    out = db.config.root / "exports" / key
+    out = (
+        db.config.root
+        / "exports"
+        / (
+            tid
+            + "-"
+            + job["lease_token"]
+            + ".staging"
+            + (".pdf" if t["kind"] == "note_pdf" else ".zip")
+        )
+    )
     if t["kind"] == "note_pdf":
         render_pdf(tid, out)
     else:
@@ -122,9 +171,16 @@ def export(db, job):
     def finish(tx):
         for n in t["payload_json"]["notes"]:
             notes.get(tx.conn, tx.lid, n["id"])
+        os.replace(out, db.config.root / "exports" / key)
+        fd = os.open(out.parent, os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
         tx.conn.execute(
             update(transfers).where(transfers.c.id == tid).values(state="succeeded", result_key=key)
         )
+        release_pins(tx, tid)
         return {"transfer_id": tid}
 
     try:
@@ -174,6 +230,8 @@ def render_pdf(tid, out):
                 print_background=True,
                 margin={"top": "15mm", "bottom": "15mm", "left": "12mm", "right": "12mm"},
             )
+            with open(out.with_suffix(".tmp"), "rb") as f:
+                os.fsync(f.fileno())
             out.with_suffix(".tmp").replace(out)
         finally:
             browser.close()

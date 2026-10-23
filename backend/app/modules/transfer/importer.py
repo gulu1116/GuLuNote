@@ -3,10 +3,14 @@
 import base64
 import posixpath
 import hashlib
+import io
+import mimetypes
+from urllib.parse import unquote, urlsplit
 from pathlib import PurePosixPath
 from sqlalchemy import select, update
-from app.core.types import uid, now, content_hash
+from app.core.types import uid, now, content_hash, name_parts
 from app.core.errors import require
+from app.infrastructure.runtime_gate import durable_write
 from app.modules.notes import service as notes
 from app.modules.notes.routes import New
 from app.modules.notes.schema import notes as nt
@@ -27,15 +31,41 @@ def prepare(db, tx, cmd):
         len(data) <= 64 * 1024 * 1024, "INVALID_ARCHIVE", "当前导入接口最多64MiB，请拆分导入", 413
     )
     id = uid()
-    file = db.config.root / "staging" / (id + ".zip")
-    file.write_bytes(data)
-    files = unpack(file)
+    file = db.config.root / "staging" / ("import-" + id + ".zip")
+    files = unpack(io.BytesIO(data), max_bytes=256 * 1024 * 1024)
     manifest = verify(files, "gulunote-export")
+    entries = manifest.get("notes")
+    require(
+        isinstance(entries, list) and 0 < len(entries) <= 10000,
+        "INVALID_ARCHIVE",
+        "笔记清单无效",
+        422,
+    )
+    if cmd.target_folder_id:
+        catalog.folder(tx.conn, tx.lid, cmd.target_folder_id)
     plan = []
-    for n in manifest["notes"]:
+    paths = set()
+    for n in entries:
         require(
-            n["path"] in files and n["path"].endswith(".md"), "INVALID_ARCHIVE", "缺少笔记文件", 422
+            isinstance(n, dict)
+            and isinstance(n.get("path"), str)
+            and isinstance(n.get("title"), str)
+            and len(n["title"]) <= 512
+            and isinstance(n.get("folder", []), list),
+            "INVALID_ARCHIVE",
+            "笔记条目无效",
+            422,
         )
+        require(
+            n["path"] in files and n["path"].endswith(".md") and n["path"] not in paths,
+            "INVALID_ARCHIVE",
+            "笔记文件缺失或重复",
+            422,
+        )
+        paths.add(n["path"])
+        for part in n.get("folder", []):
+            require(isinstance(part, str), "INVALID_ARCHIVE", "目录名称无效", 422)
+            name_parts(part)
         try:
             body = files[n["path"]].decode("utf-8-sig")
         except UnicodeError:
@@ -56,7 +86,28 @@ def prepare(db, tx, cmd):
         "target_folder_id": cmd.target_folder_id,
         "tree_revision": str(tx.head["tree_revision"]),
         "token": uid(),
+        "asset_ids": {},
     }
+    from markdown_it import MarkdownIt
+
+    for n in plan:
+        ids = {}
+        for tok in MarkdownIt().parse(n["markdown"]):
+            for child in tok.children or []:
+                if child.type not in {"link_open", "image"}:
+                    continue
+                url = child.attrGet("src") or child.attrGet("href") or ""
+                parsed = urlsplit(url)
+                if parsed.scheme or parsed.netloc or not parsed.path or parsed.path.startswith("/"):
+                    continue
+                target = posixpath.normpath(
+                    posixpath.join(posixpath.dirname(n["path"]), unquote(parsed.path))
+                )
+                require(not target.startswith("../"), "INVALID_ARCHIVE", "引用越出包范围", 422)
+                if target in files and target not in paths:
+                    ids.setdefault(target, uid())
+        payload["asset_ids"][n["id"]] = ids
+    durable_write(file, data)
     tx.conn.execute(
         transfers.insert().values(
             id=id,
@@ -113,25 +164,38 @@ def commit(db, tx, id, cmd):
     mapping = {n["path"]: n["id"] for n in p["notes"]}
     made = []
     skipped = []
+    planned = []
     for n in p["notes"]:
         parent = root
         for name in n["folder"]:
-            from app.core.types import name_parts
-
             display, key, h = name_parts(name)
             existing = tx.conn.scalar(
                 select(folders.c.id).where(
-                    folders.c.parent_id == parent, folders.c.name_key_hash == h
+                    folders.c.parent_id == parent,
+                    folders.c.name_key_hash == h,
+                    folders.c.library_id == tx.lid,
+                    folders.c.state == "active",
                 )
             )
             parent = existing or catalog.create(tx, parent, name)["id"]
         exists = tx.conn.scalar(
-            select(nt.c.id).where(nt.c.folder_id == parent, nt.c.title == n["title"])
+            select(nt.c.id)
+            .where(
+                nt.c.folder_id == parent,
+                nt.c.title == n["title"],
+                nt.c.library_id == tx.lid,
+                nt.c.state == "active",
+            )
+            .order_by(nt.c.id)
+            .limit(1)
         )
         if exists and cmd.conflict_policy == "skip":
             skipped.append(n["path"])
-            continue
-        title = n["title"] + "（导入）" if exists else n["title"]
+            mapping[n["path"]] = exists
+        else:
+            planned.append((n, parent, exists))
+    for n, parent, exists in planned:
+        title = n["title"][:508] + "（导入）" if exists else n["title"]
         notes.create(
             tx,
             New(
@@ -153,37 +217,42 @@ def commit(db, tx, id, cmd):
                     url = child.attrGet("src") or child.attrGet("href")
                     urls.add(url)
         for url in urls:
-            if ":" in url or url.startswith(("#", "/")):
+            parsed = urlsplit(url)
+            if parsed.scheme or parsed.netloc or not parsed.path or parsed.path.startswith("/"):
                 continue
-            target = posixpath.normpath(posixpath.join(posixpath.dirname(n["path"]), url))
+            target = posixpath.normpath(
+                posixpath.join(posixpath.dirname(n["path"]), unquote(parsed.path))
+            )
             require(not target.startswith("../"), "INVALID_ARCHIVE", "引用越出包范围", 422)
             replacement = None
             if target in mapping:
                 replacement = "note:" + mapping[target]
             elif target in files:
-                aid = uid()
-                key = aid + "/original"
-                dest = db.asset_root / key
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                dest.write_bytes(files[target])
-                tx.conn.execute(
-                    assets.insert().values(
-                        id=aid,
-                        library_id=tx.lid,
-                        owner_note_id=n["id"],
-                        storage_key=key,
-                        original_name=PurePosixPath(target).name,
-                        mime="application/octet-stream",
-                        bytes=len(files[target]),
-                        sha256=hashlib.sha256(files[target]).hexdigest(),
-                        state="ready",
-                        thumbnail_status="unsupported",
-                        created_at=now(),
+                aid = p.get("asset_ids", {}).get(n["id"], {}).get(target) or uid()
+                if not tx.conn.scalar(select(assets.c.id).where(assets.c.id == aid)):
+                    key = aid + "/original"
+                    dest = db.asset_root / key
+                    durable_write(dest, files[target])
+                    tx.conn.execute(
+                        assets.insert().values(
+                            id=aid,
+                            library_id=tx.lid,
+                            owner_note_id=n["id"],
+                            storage_key=key,
+                            original_name=PurePosixPath(target).name,
+                            mime=mimetypes.guess_type(target)[0] or "application/octet-stream",
+                            bytes=len(files[target]),
+                            sha256=hashlib.sha256(files[target]).hexdigest(),
+                            state="ready",
+                            thumbnail_status="unsupported",
+                            created_at=now(),
+                        )
                     )
-                )
-                tx.conn.execute(
-                    refs.insert().values(asset_id=aid, ref_kind="explicit", ref_owner_id=n["id"])
-                )
+                    tx.conn.execute(
+                        refs.insert().values(
+                            asset_id=aid, ref_kind="explicit", ref_owner_id=n["id"]
+                        )
+                    )
                 replacement = "asset:" + aid
             if replacement:
                 body = rewrite(body, {url: replacement})
@@ -199,3 +268,22 @@ def commit(db, tx, id, cmd):
         made.append(n["id"])
     tx.conn.execute(update(transfers).where(transfers.c.id == id).values(state="succeeded"))
     return {"imported": made, "skipped": skipped}
+
+
+def recover_imports(db):
+    """Compensate uncommitted deterministic files while the instance lock is held."""
+    with db.engine.connect() as c:
+        rows = list(c.execute(select(transfers).where(transfers.c.kind == "import")).mappings())
+        known = {r["payload_json"]["file"] for r in rows}
+        for row in rows:
+            if row["state"] != "preview":
+                continue
+            for ids in row["payload_json"].get("asset_ids", {}).values():
+                for aid in ids.values():
+                    if not c.scalar(select(assets.c.id).where(assets.c.id == aid)):
+                        (db.asset_root / aid / "original").unlink(missing_ok=True)
+    import time
+
+    for file in (db.config.root / "staging").glob("import-*.zip"):
+        if file.name not in known and time.time() - file.stat().st_mtime > 86400:
+            file.unlink()

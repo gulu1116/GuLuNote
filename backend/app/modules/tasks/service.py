@@ -1,4 +1,4 @@
-from app.worker.main import handlers
+from app.worker.registry import handlers
 from datetime import date, timedelta
 from sqlalchemy import select, update, delete
 from app.core.types import uid, now, iso
@@ -10,6 +10,13 @@ from .schema import tasks, task_links
 
 
 def period(kind, start):
+    try:
+        return _period(kind, start)
+    except (ValueError, OverflowError):
+        require(False, "INVALID_INPUT", "计划日期超出可表示范围", 422)
+
+
+def _period(kind, start):
     if kind == "none":
         return None, None
     require(start is not None, "INVALID_INPUT", "计划日期不能为空", 422)

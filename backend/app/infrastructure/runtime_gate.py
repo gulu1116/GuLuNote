@@ -5,6 +5,32 @@ import json
 import os
 import time
 from app.core.errors import Problem
+from uuid import uuid4
+
+
+def durable_write(path: Path, content: bytes):
+    created = []
+    parent = path.parent
+    while not parent.exists():
+        created.append(parent)
+        parent = parent.parent
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_name(path.name + "." + uuid4().hex + ".tmp")
+    try:
+        with open(temp, "xb") as f:
+            os.chmod(temp, 0o600)
+            f.write(content)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(temp, path)
+        for directory in dict.fromkeys([path.parent, *[p.parent for p in created]]):
+            fd = os.open(directory, os.O_DIRECTORY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+    finally:
+        temp.unlink(missing_ok=True)
 
 
 def atomic_json(path: Path, value):

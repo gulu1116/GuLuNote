@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 from datetime import datetime, date
 from pathlib import Path
+from uuid import UUID
 import argparse
 import fcntl
 import json
@@ -25,7 +26,7 @@ from app.infrastructure.schema import (
     tombstones,
     heads,
 )
-from app.infrastructure.runtime_gate import atomic_json
+from app.infrastructure.runtime_gate import atomic_json, durable_write
 from app.modules.transfer.archive import pack, unpack, verify, sha
 
 
@@ -37,7 +38,7 @@ def models():
 
 
 @contextmanager
-def maintenance(db, operation):
+def maintenance(db, operation, recovery=None):
     root = db.config.root
     with open(root / "runtime/instance.lock", "a") as instance:
         try:
@@ -45,13 +46,91 @@ def maintenance(db, operation):
         except BlockingIOError:
             raise SystemExit("请先停止应用；备份/恢复需离线维护，不能与运行实例并行")
         require(not db.gate.intent.exists(), "MAINTENANCE", "上次维护尚未处理，请检查journal", 423)
-        atomic_json(db.gate.intent, {"operation": operation})
+        atomic_json(db.gate.intent, {"operation": operation, **(recovery or {})})
         with open(root / "runtime/write.lock", "a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             try:
                 yield
-            finally:
+            except BaseException:
+                # Restore may already have switched the pointer. Startup must inspect
+                # its durable journal before any API or worker can start writing.
+                if operation != "restore":
+                    db.gate.intent.unlink(missing_ok=True)
+                raise
+            else:
                 db.gate.intent.unlink(missing_ok=True)
+
+
+def recover_maintenance(config):
+    """Called only by the instance-lock owner, before starting API/worker."""
+    intent = config.root / "runtime/maintenance.json"
+    if not intent.exists():
+        return
+    intent_data = json.loads(intent.read_text())
+    operation = intent_data.get("operation")
+    if operation == "backup":
+        atomic_json(config.root / "runtime/backup-journal.json", {"phase": "interrupted"})
+        intent.unlink()
+        return
+    require(operation == "restore", "MAINTENANCE", "未知维护状态，请检查journal", 423)
+    journal = config.root / "runtime/restore-journal.json"
+    record = json.loads(journal.read_text()) if journal.exists() else {}
+    if "old" in intent_data:
+        if record.get("new", {}).get("generation") != intent_data.get("generation"):
+            record = {"phase": "interrupted", "old": intent_data["old"]}
+    completed = record.get("phase") == "completed"
+    require("old" in record, "MAINTENANCE", "恢复journal缺少旧库指针", 423)
+    target = record.get("new") if completed else record["old"]
+    require(isinstance(target, dict), "MAINTENANCE", "恢复目标无效", 423)
+    models()
+    url = make_url(config.db_url)
+    engine = create_engine(url.set(database=target.get("db_schema", url.database)))
+    try:
+        with engine.connect() as c:
+            identity = c.execute(select(libraries)).mappings().one()
+            require(
+                not target.get("epoch") or identity["epoch"] == target["epoch"],
+                "RESTORE_FAILED",
+                "恢复目标身份不符",
+                423,
+            )
+            from app.modules.notes.schema import notes
+            from app.modules.assets.schema import assets
+            from app.modules.catalog.schema import folders
+            from app.core.types import content_hash
+
+            fids = set(c.execute(select(folders.c.id)).scalars())
+            for n in c.execute(select(notes)).mappings():
+                require(
+                    n["folder_id"] in fids
+                    and content_hash(n["title"], n["markdown"]) == n["content_hash"],
+                    "RESTORE_FAILED",
+                    "恢复目标笔记校验失败",
+                    423,
+                )
+            root = config.root / target.get("asset_root", "attachments")
+            for a in c.execute(select(assets).where(assets.c.state == "ready")).mappings():
+                file = (root / a["storage_key"]).resolve()
+                require(
+                    file.is_relative_to(root.resolve())
+                    and file.is_file()
+                    and sha(file.read_bytes()) == a["sha256"],
+                    "RESTORE_FAILED",
+                    "恢复目标附件校验失败",
+                    423,
+                )
+    finally:
+        engine.dispose()
+    atomic_json(config.root / "runtime/active.json", target)
+    atomic_json(
+        journal,
+        {
+            **record,
+            "phase": "completed" if completed else "rolled_back",
+            "recovered_at": iso(now()),
+        },
+    )
+    intent.unlink()
 
 
 def encode(v):
@@ -138,26 +217,80 @@ def restore(db, source, confirm):
     models()
     files = unpack(source)
     m = verify(files, "gulunote-backup")
-    tables = json.loads(files["database.json"])
-    require(set(tables) == set(metadata.tables), "INVALID_BACKUP", "表登记不一致，拒绝恢复", 422)
+    try:
+        tables = json.loads(files["database.json"])
+    except (KeyError, ValueError):
+        require(False, "INVALID_BACKUP", "数据库快照缺失或无效", 422)
+    require(
+        isinstance(tables, dict) and set(tables) == set(metadata.tables),
+        "INVALID_BACKUP",
+        "表登记不一致，拒绝恢复",
+        422,
+    )
+    from app.infrastructure.schema import CHAR
+
+    for name, table in metadata.tables.items():
+        require(isinstance(tables[name], list), "INVALID_BACKUP", "表数据必须是列表", 422)
+        for row in tables[name]:
+            require(
+                isinstance(row, dict) and set(row) == set(table.c.keys()),
+                "INVALID_BACKUP",
+                "备份字段不匹配",
+                422,
+            )
+            for column in table.c:
+                value = row[column.name]
+                if (
+                    value is not None
+                    and isinstance(column.type, CHAR)
+                    and column.type.length == 36
+                    and column.name != "writer_id"
+                ):
+                    try:
+                        valid = str(UUID(value)) == value and UUID(value).version == 4
+                    except (ValueError, TypeError, AttributeError):
+                        valid = False
+                    require(valid, "INVALID_BACKUP", "备份包含无效身份字段", 422)
+    for asset in tables["assets"]:
+        require(
+            asset["storage_key"] == asset["id"] + "/original",
+            "INVALID_BACKUP",
+            "附件存储路径无效",
+            422,
+        )
     with db.engine.connect() as c:
         current = c.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one()
+        application_account = c.exec_driver_sql("SELECT CURRENT_USER()").scalar_one()
     require(m["schema_revision"] == current, "SCHEMA_MISMATCH", "本版本仅恢复相同迁移版本备份", 422)
     generation = uid()
     schema = "gulunote_restore_" + generation.replace("-", "")
     asset_key = "stores/" + generation + "/attachments"
     target = db.config.root / asset_key
     url = make_url(db.config.db_url)
-    admin = create_engine(url.set(database=None))
+    admin_url = make_url(os.getenv("GULUNOTE_RESTORE_DB_URL", db.config.db_url))
+    require(
+        admin_url.drivername == url.drivername
+        and admin_url.host == url.host
+        and admin_url.port == url.port,
+        "INVALID_INPUT",
+        "恢复账号必须连接相同的MySQL服务",
+        422,
+    )
+    admin = create_engine(admin_url.set(database=None))
     newurl = url.set(database=schema)
     journal = db.config.root / "runtime/restore-journal.json"
     old = db.gate.read_active()
-    with maintenance(db, "restore"):
+    with maintenance(db, "restore", {"old": old, "generation": generation}):
         atomic_json(journal, {"phase": "preparing", "old": old, "schema": schema})
         with admin.begin() as c:
             c.exec_driver_sql(
                 "CREATE DATABASE `" + schema + "` CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin"
             )
+            if application_account != c.exec_driver_sql("SELECT CURRENT_USER()").scalar_one():
+                account, host = application_account.rsplit("@", 1)
+                c.exec_driver_sql(
+                    "GRANT ALL PRIVILEGES ON `" + schema + "`.* TO %s@%s", (account, host)
+                )
         temp_root = db.config.root / "staging" / generation
         temp_root.mkdir(parents=True)
         env = {
@@ -196,9 +329,47 @@ def restore(db, source, confirm):
             from app.modules.assets.schema import assets, uploads
 
             allfolders = {r["id"]: r for r in c.execute(select(folders)).mappings()}
+            from app.modules.catalog.schema import closure, sections
+
+            library = c.execute(select(libraries)).mappings().one()
+            for name, table in metadata.tables.items():
+                if "library_id" in table.c:
+                    require(
+                        not c.scalar(
+                            select(table.c.library_id)
+                            .where(table.c.library_id != library["id"])
+                            .limit(1)
+                        ),
+                        "INVALID_BACKUP",
+                        "备份包含其他知识库的数据",
+                        422,
+                    )
+            roots = {r["root_folder_id"]: r for r in c.execute(select(sections)).mappings()}
+            require(
+                {r["code"] for r in roots.values()} == {"work", "study", "life", "inbox"}
+                and len(roots) == 4,
+                "INVALID_BACKUP",
+                "系统分区不完整",
+                422,
+            )
+            expected_closure = set()
             for f in allfolders.values():
+                require(
+                    (
+                        f["is_root"]
+                        and f["id"] in roots
+                        and f["parent_id"] is None
+                        and f["section_id"] == roots[f["id"]]["id"]
+                    )
+                    or (not f["is_root"] and f["parent_id"] in allfolders),
+                    "INVALID_BACKUP",
+                    "目录根或父级无效",
+                    422,
+                )
                 seen = set()
                 node = f
+                depth = 0
+                expected_closure.add((f["id"], f["id"], 0))
                 while node["parent_id"]:
                     require(
                         node["id"] not in seen and node["parent_id"] in allfolders,
@@ -208,6 +379,25 @@ def restore(db, source, confirm):
                     )
                     seen.add(node["id"])
                     node = allfolders[node["parent_id"]]
+                    depth += 1
+                    require(
+                        node["section_id"] == f["section_id"],
+                        "INVALID_BACKUP",
+                        "目录分区不一致",
+                        422,
+                    )
+                    expected_closure.add((node["id"], f["id"], depth))
+            require(
+                set(
+                    c.execute(
+                        select(closure.c.ancestor_id, closure.c.descendant_id, closure.c.depth)
+                    ).all()
+                )
+                == expected_closure,
+                "INVALID_BACKUP",
+                "目录闭包与父级关系不一致",
+                422,
+            )
             allnotes = {r["id"]: r for r in c.execute(select(notes)).mappings()}
             from app.core.types import content_hash
 
@@ -238,8 +428,8 @@ def restore(db, source, confirm):
                     "附件路径越界",
                     422,
                 )
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                dest.write_bytes(files[key])
+                durable_write(dest, files[key])
+            source_epoch = c.scalar(select(libraries.c.epoch))
             epoch = uid()
             c.execute(update(libraries).values(epoch=epoch))
             for t in [receipts, cursors, changes, tombstones]:
@@ -249,6 +439,23 @@ def restore(db, source, confirm):
                 update(jobs)
                 .where(jobs.c.state.not_in(["succeeded", "failed", "cancelled"]))
                 .values(state="needs_confirmation", lease_token=None)
+            )
+            c.execute(
+                update(jobs)
+                .where(
+                    jobs.c.epoch == source_epoch,
+                    jobs.c.state == "needs_confirmation",
+                    jobs.c.type.in_(["delete", "asset_delete", "thumbnail", "history_prune"]),
+                )
+                .values(
+                    epoch=epoch,
+                    state="pending",
+                    attempt=0,
+                    lease_token=None,
+                    lease_until=None,
+                    run_after=now(),
+                    cancel_requested=False,
+                )
             )
             c.execute(
                 update(uploads).where(uploads.c.state != "finalized").values(state="cancelled")
@@ -262,8 +469,10 @@ def restore(db, source, confirm):
                 .values(state="needs_confirmation")
             )
             from app.modules.transfer.schema import transfers
+            from app.modules.assets.schema import refs
 
             c.execute(update(transfers).values(state="expired", result_key=None))
+            c.execute(delete(refs).where(refs.c.ref_kind == "export"))
             lid = c.scalar(select(libraries.c.id))
         target.mkdir(parents=True, exist_ok=True)
         active = {
@@ -277,13 +486,18 @@ def restore(db, source, confirm):
         atomic_json(db.gate.active, active)
         try:
             fresh = Database(db.config)
-            with fresh.engine.connect() as c:
-                require(fresh.identity(c)["epoch"] == epoch, "RESTORE_FAILED", "新库核验失败")
+            try:
+                with fresh.engine.connect() as c:
+                    require(fresh.identity(c)["epoch"] == epoch, "RESTORE_FAILED", "新库核验失败")
+            finally:
+                fresh.engine.dispose()
         except Exception:
             atomic_json(db.gate.active, old)
             atomic_json(journal, {"phase": "rolled_back", "old": old})
             raise
         atomic_json(journal, {"phase": "completed", "old": old, "new": active})
+        engine.dispose()
+        admin.dispose()
     return active
 
 

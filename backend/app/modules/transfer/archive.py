@@ -5,6 +5,7 @@ import json
 import stat
 import zipfile
 import re
+import os
 from pathlib import PurePosixPath
 from app.core.errors import require
 
@@ -14,6 +15,13 @@ def sha(data):
 
 
 def unpack(path, max_bytes=2 * 1024**3):
+    try:
+        return _unpack(path, max_bytes)
+    except (zipfile.BadZipFile, RuntimeError, NotImplementedError, OSError):
+        require(False, "INVALID_ARCHIVE", "压缩包损坏或使用了不支持的编码", 422)
+
+
+def _unpack(path, max_bytes):
     files = {}
     total = 0
     with zipfile.ZipFile(path) as z:
@@ -67,7 +75,14 @@ def pack(path, files, manifest):
         for name, data in files.items():
             z.writestr(name, data)
         z.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
+    with open(tmp, "rb") as f:
+        os.fsync(f.fileno())
     tmp.replace(path)
+    fd = os.open(path.parent, os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
 def verify(files, format):
@@ -76,14 +91,36 @@ def verify(files, format):
     except (KeyError, ValueError):
         require(False, "INVALID_ARCHIVE", "缺失或无效的清单", 422)
     require(
-        m.get("format") == format and m.get("format_version") == 1 and m.get("complete") is True,
+        isinstance(m, dict)
+        and m.get("format") == format
+        and m.get("format_version") == 1
+        and m.get("complete") is True,
         "INVALID_ARCHIVE",
         "包格式不支持或未完成",
         422,
     )
-    expected = {f["path"] for f in m["files"]}
+    entries = m.get("files")
     require(
-        expected == set(files) - {"manifest.json"}, "INVALID_ARCHIVE", "包内文件与清单不一致", 422
+        isinstance(entries, list)
+        and all(
+            isinstance(f, dict)
+            and isinstance(f.get("path"), str)
+            and type(f.get("bytes")) is int
+            and f["bytes"] >= 0
+            and isinstance(f.get("sha256"), str)
+            and re.fullmatch(r"[a-f0-9]{64}", f["sha256"])
+            for f in entries
+        ),
+        "INVALID_ARCHIVE",
+        "清单条目无效",
+        422,
+    )
+    expected = {f["path"] for f in entries}
+    require(
+        len(expected) == len(entries) and expected == set(files) - {"manifest.json"},
+        "INVALID_ARCHIVE",
+        "包内文件与清单不一致",
+        422,
     )
     for f in m["files"]:
         require(

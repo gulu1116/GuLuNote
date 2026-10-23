@@ -188,6 +188,13 @@ def fail(db, job, code):
                 run_after=now() + timedelta(seconds=2 if j["attempt"] == 1 else 10),
             )
         )
+        if j["type"] == "export" and state in TERMINAL:
+            from app.modules.transfer.service import release_pins
+            from app.modules.transfer.schema import transfers
+
+            tid = j["payload_json"]["transfer_id"]
+            release_pins(tx, tid)
+            tx.conn.execute(update(transfers).where(transfers.c.id == tid).values(state="failed"))
 
     try:
         internal(db, job["epoch"], command)

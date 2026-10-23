@@ -1,4 +1,4 @@
-from app.worker.main import handlers
+from app.worker.registry import handlers
 from datetime import timedelta
 from sqlalchemy import select, update, delete
 from app.core.errors import require, Problem

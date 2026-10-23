@@ -4,8 +4,7 @@ import time
 from app.core.config import Config
 from app.infrastructure.db import Database
 from .queue import claim, renew, fail
-
-handlers = {}
+from .registry import handlers
 
 
 def run_once(db):
@@ -54,8 +53,17 @@ def load_handlers():
 def main():
     db = Database(Config.load())
     load_handlers()
+    last_cleanup = 0
     while True:
         try:
+            if time.monotonic() - last_cleanup >= 60:
+                from .maintenance import collect
+
+                try:
+                    collect(db)
+                except Exception:
+                    logging.getLogger("gulunote").warning("maintenance_cleanup_failed")
+                last_cleanup = time.monotonic()
             worked = run_once(db)
         except Exception:
             worked = False

@@ -1,10 +1,11 @@
 """Replace inline Markdown destinations without reserializing the source document.
 
-Reference definitions and escaped/percent-encoded destinations are preserved unchanged.
-This intentionally limited syntax is reported in the export/import limitations.
+Inline and reference destinations are replaced while titles, code and line endings stay intact.
 """
 
 import re
+import string
+from urllib.parse import unquote
 from markdown_it import MarkdownIt
 
 
@@ -16,7 +17,26 @@ def rewrite(markdown, replacements):
     for line in lines:
         offsets.append(offsets[-1] + len(line))
     edits = []
-    for block in MarkdownIt("commonmark").parse(markdown):
+    env = {}
+    blocks = MarkdownIt("commonmark").parse(markdown, env)
+    for reference in env.get("references", {}).values():
+        if reference["href"] not in replacements:
+            continue
+        start, end = (offsets[i] for i in reference["map"])
+        source = markdown[start:end]
+        match = re.match(
+            r"[ \t]{0,3}\[(?:\\.|[^\]\\])+\]:[ \t\r\n]*(?:<([^>\r\n]*)>|((?:\\.|[^\s\\])+))", source
+        )
+        if match:
+            group = 1 if match[1] is not None else 2
+            edits.append(
+                (
+                    start + match.start(group),
+                    start + match.end(group),
+                    replacements[reference["href"]],
+                )
+            )
+    for block in blocks:
         if block.type != "inline" or not block.map:
             continue
         allowed = {
@@ -42,11 +62,15 @@ def rewrite(markdown, replacements):
             else:
                 pos = b
         for old in allowed & replacements.keys():
-            pattern = re.compile(r"\]\([ \t\r\n]*(<?)(" + re.escape(old) + r")(>?)(?=[ \t\r\n]|\))")
-            for m in pattern.finditer(source):
-                if bool(m[1]) != bool(m[3]) or any(a <= m.start() < b for a, b in code):
-                    continue
-                edits.append((start + m.start(2), start + m.end(2), replacements[old]))
+            for spelling in {old, unquote(old)}:
+                escaped = "".join(
+                    (r"(?:\\)?" if c in string.punctuation else "") + re.escape(c) for c in spelling
+                )
+                pattern = re.compile(r"\]\([ \t\r\n]*(<?)(" + escaped + r")(>?)(?=[ \t\r\n]|\))")
+                for m in pattern.finditer(source):
+                    if bool(m[1]) != bool(m[3]) or any(a <= m.start() < b for a, b in code):
+                        continue
+                    edits.append((start + m.start(2), start + m.end(2), replacements[old]))
     for a, b, value in sorted(set(edits), reverse=True):
         markdown = markdown[:a] + value + markdown[b:]
     return markdown

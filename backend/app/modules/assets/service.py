@@ -1,4 +1,4 @@
-from app.worker.main import handlers
+from app.worker.registry import handlers
 import hashlib
 import os
 import fcntl
@@ -151,14 +151,16 @@ def version(tx, n, vid):
 def deleted(tx, id):
     ids = list(tx.conn.execute(select(assets.c.id).where(assets.c.owner_note_id == id)).scalars())
     tx.conn.execute(update(assets).where(assets.c.id.in_(ids)).values(state="delete_pending"))
-    tx.conn.execute(delete(refs).where(refs.c.asset_id.in_(ids)))
+    tx.conn.execute(delete(refs).where(refs.c.asset_id.in_(ids), refs.c.ref_kind != "export"))
     tx.conn.execute(delete(links).where(links.c.source_id == id))
     for aid in ids:
-        enqueue(tx, "asset_delete", {"asset_id": aid}, "asset_delete:" + aid)
+        if not tx.conn.scalar(select(refs.c.asset_id).where(refs.c.asset_id == aid).limit(1)):
+            enqueue(tx, "asset_delete", {"asset_id": aid}, "asset_delete:" + aid)
 
 
 def thumbnail(db, job):
-    from PIL import Image, UnidentifiedImageError
+    import subprocess
+    import sys
 
     aid = job["payload_json"]["asset_id"]
     with db.engine.connect() as c:
@@ -166,10 +168,22 @@ def thumbnail(db, job):
     tmp = db.config.root / "staging" / f"{aid}-{job['lease_token']}.png"
     status = "ready"
     try:
-        with Image.open(db.asset_root / a["storage_key"]) as im:
-            im.thumbnail((1024, 1024))
-            im.convert("RGB").save(tmp, "PNG")
-    except (UnidentifiedImageError, Image.DecompressionBombError, OSError):
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "app.modules.assets.thumbnail",
+                str(db.asset_root / a["storage_key"]),
+                str(tmp),
+            ],
+            timeout=15,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+        if result.returncode != 0:
+            status = "unsupported"
+    except (subprocess.TimeoutExpired, OSError):
         status = "unsupported"
 
     def action(tx):

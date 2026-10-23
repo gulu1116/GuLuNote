@@ -1,0 +1,397 @@
+import base64
+import json
+import os
+import pytest
+from sqlalchemy import select, update
+from app.core.errors import Problem
+from app.core.types import uid, now
+from app.infrastructure.db import Database
+from app.infrastructure.schema import jobs
+from app.infrastructure.runtime_gate import atomic_json
+from app.modules.assets.schema import assets, refs
+from app.modules.transfer.archive import pack, verify
+from app.modules.transfer import service as transfer
+from app.modules.transfer.importer import recover_imports
+from app.supervisor import backup as maintenance
+from app.worker.main import run_once
+from app.worker.queue import claim
+from test_notes import post
+
+
+def portable(tmp_path, entries, files):
+    path = tmp_path / "portable.zip"
+    pack(path, files, {"format": "gulunote-export", "notes": entries})
+    return base64.b64encode(path.read_bytes()).decode()
+
+
+def upload(client, note_id):
+    u = post(
+        client,
+        "/uploads",
+        note_id=note_id,
+        category="attachment",
+        file_name="a.txt",
+        expected_bytes=4,
+    ).json()["data"]["upload_id"]
+    assert (
+        client.put(
+            f"/api/v1/uploads/{u}/body",
+            content=b"data",
+            headers={"content-type": "application/octet-stream", "x-library-epoch": client.epoch},
+        ).status_code
+        == 200
+    )
+    return post(client, f"/uploads/{u}/complete").json()["data"]["asset_id"]
+
+
+@pytest.mark.parametrize(
+    "manifest",
+    [
+        [],
+        None,
+        {},
+        {"files": [{}]},
+        {"format": "gulunote-export", "format_version": 1, "complete": True, "files": [None]},
+    ],
+)
+def test_invalid_manifest_has_structured_error(manifest):
+    with pytest.raises(Problem) as error:
+        verify({"manifest.json": json.dumps(manifest).encode()}, "gulunote-export")
+    assert error.value.code == "INVALID_ARCHIVE"
+
+
+def test_invalid_zip_and_missing_target_rejected(client, tmp_path):
+    assert (
+        post(
+            client, "/imports/prepare", archive_base64=base64.b64encode(b"not a zip").decode()
+        ).status_code
+        == 422
+    )
+    blob = portable(tmp_path, [{"path": "a.md", "title": "A"}], {"a.md": b"A"})
+    assert (
+        post(client, "/imports/prepare", archive_base64=blob, target_folder_id=uid()).status_code
+        == 404
+    )
+
+
+def test_skipped_import_links_resolve_to_existing_note(client, tmp_path):
+    existing = post(client, "/notes", title="A", markdown="保留").json()["data"]["id"]
+    blob = portable(
+        tmp_path,
+        [{"path": "a.md", "title": "A"}, {"path": "b.md", "title": "B"}],
+        {"a.md": b"ignored", "b.md": b"[A](a.md)"},
+    )
+    p = post(client, "/imports/prepare", archive_base64=blob).json()["data"]
+    r = post(
+        client,
+        f"/imports/{p['transfer_id']}/commit",
+        preview_token=p["preview_token"],
+        conflict_policy="skip",
+    ).json()["data"]
+    assert r["skipped"] == ["a.md"] and len(r["imported"]) == 1
+    assert (
+        client.get("/api/v1/notes/" + r["imported"][0]).json()["data"]["markdown"]
+        == f"[A](note:{existing})"
+    )
+
+
+def test_markdown_import_conflict_policy_applies_to_default_inbox(client):
+    post(client, "/notes", title="重复", markdown="保留")
+    assert post(
+        client, "/imports/markdown", title="重复", markdown="跳过", conflict_policy="skip"
+    ).json()["data"]["skipped"]
+    result = post(client, "/imports/markdown", title="重复", markdown="新稿").json()["data"]
+    assert client.get("/api/v1/notes/" + result["id"]).json()["data"]["title"] == "重复（导入）"
+
+
+def test_export_pins_survive_note_deletion_and_release_on_cancel(client, db):
+    nid = post(client, "/notes").json()["data"]["id"]
+    aid = upload(client, nid)
+    export = post(client, "/exports", kind="note_markdown", target_ids=[nid]).json()["data"]
+    preview = post(client, "/deletion-previews", target_type="note", target_id=nid).json()["data"]
+    post(client, "/deletions", preview_token=preview["preview_token"])
+    with db.engine.connect() as c:
+        a = c.execute(select(assets).where(assets.c.id == aid)).mappings().one()
+        assert c.scalar(
+            select(refs.c.asset_id).where(refs.c.asset_id == aid, refs.c.ref_kind == "export")
+        )
+        assert (db.asset_root / a["storage_key"]).read_bytes() == b"data"
+    assert post(client, "/jobs/" + export["job_id"] + "/cancel").status_code == 200
+    for _ in range(8):
+        if not run_once(db):
+            break
+    assert not (db.asset_root / a["storage_key"]).exists()
+
+
+def test_stale_export_worker_cannot_delete_successful_output(client, db):
+    nid = post(client, "/notes", markdown="稳定正文").json()["data"]["id"]
+    result = post(client, "/exports", kind="note_markdown", target_ids=[nid]).json()["data"]
+    old = claim(db)
+    with db.engine.begin() as c:
+        c.execute(update(jobs).where(jobs.c.id == old["id"]).values(lease_until=now()))
+    current = claim(db)
+    transfer.export(db, current)
+    path = db.config.root / "exports" / (result["transfer_id"] + ".zip")
+    content = path.read_bytes()
+    with pytest.raises(Problem):
+        transfer.export(db, old)
+    assert path.read_bytes() == content
+
+
+@pytest.mark.parametrize("phase", ["switched", "completed"])
+def test_restore_interruption_recovers_valid_generation(client, db, tmp_path, monkeypatch, phase):
+    nid = post(client, "/notes", title="恢复前", markdown="备份正文").json()["data"]["id"]
+    target = tmp_path / "backup.zip"
+    maintenance.backup(db, target)
+    assert (
+        client.put(
+            f"/api/v1/notes/{nid}/content",
+            json={
+                "operation_id": uid(),
+                "library_epoch": client.epoch,
+                "writer_id": uid(),
+                "client_seq": "1",
+                "base_revision": "1",
+                "save_kind": "auto",
+                "title": "恢复前",
+                "markdown": "当前正文",
+            },
+        ).status_code
+        == 200
+    )
+
+    def interrupt(path, value):
+        atomic_json(path, value)
+        if (phase == "switched" and path == db.gate.active) or (
+            phase == "completed"
+            and path.name == "restore-journal.json"
+            and value.get("phase") == "completed"
+        ):
+            raise SystemExit("simulated process crash")
+
+    monkeypatch.setattr(maintenance, "atomic_json", interrupt)
+    with pytest.raises(SystemExit):
+        maintenance.restore(db, target, True)
+    assert db.gate.intent.exists()
+    monkeypatch.setattr(maintenance, "atomic_json", atomic_json)
+    maintenance.recover_maintenance(db.config)
+    assert not db.gate.intent.exists()
+    fresh = Database(db.config)
+    try:
+        from app.modules.notes.schema import notes
+
+        with fresh.engine.connect() as c:
+            assert c.scalar(select(notes.c.markdown).where(notes.c.id == nid)) == (
+                "备份正文" if phase == "completed" else "当前正文"
+            )
+    finally:
+        fresh.engine.dispose()
+        db.gate.active.unlink(missing_ok=True)
+
+
+def test_interrupted_import_files_are_compensated_and_retry_keeps_ids(client, db, tmp_path):
+    from app.modules.notes import service as notes
+
+    blob = portable(
+        tmp_path, [{"path": "a.md", "title": "A"}], {"a.md": b"![a](a.png)", "a.png": b"image"}
+    )
+    p = post(client, "/imports/prepare", archive_base64=blob).json()["data"]
+
+    def fail_on_asset(tx, n):
+        if "asset:" in n["markdown"]:
+            raise RuntimeError("simulated rollback")
+
+    notes.save_hooks.append(fail_on_asset)
+    try:
+        with pytest.raises(RuntimeError):
+            post(client, f"/imports/{p['transfer_id']}/commit", preview_token=p["preview_token"])
+    finally:
+        notes.save_hooks.remove(fail_on_asset)
+    from app.modules.transfer.schema import transfers
+
+    with db.engine.connect() as c:
+        payload = c.scalar(
+            select(transfers.c.payload_json).where(transfers.c.id == p["transfer_id"])
+        )
+    aid = next(iter(next(iter(payload["asset_ids"].values())).values()))
+    dest = db.asset_root / aid / "original"
+    assert dest.exists()
+    recover_imports(db)
+    assert not dest.exists()
+    r = post(client, f"/imports/{p['transfer_id']}/commit", preview_token=p["preview_token"])
+    assert r.status_code == 200 and dest.read_bytes() == b"image"
+
+
+def test_detached_assets_observe_grace_period_and_gc_preserves_active_refs(client, db):
+    from app.worker.maintenance import collect, GRACE
+    import time
+
+    nid = post(client, "/notes").json()["data"]["id"]
+    removed, retained = upload(client, nid), upload(client, nid)
+    post(client, f"/notes/{nid}/assets/{removed}/detach", expected_revision="1")
+    assert removed not in {
+        a["id"] for a in client.get(f"/api/v1/notes/{nid}/assets").json()["data"]["items"]
+    }
+    started = time.time()
+    collect(db, at=started)
+    collect(db, at=started + GRACE - 1)
+    assert client.get(f"/api/v1/assets/{removed}/download").status_code == 200
+    collect(db, at=started + GRACE + 1)
+    for _ in range(5):
+        if not run_once(db):
+            break
+    assert client.get(f"/api/v1/assets/{removed}/download").status_code == 410
+    assert client.get(f"/api/v1/assets/{retained}/download").content == b"data"
+
+
+def test_cleanup_recovers_expired_export_and_reclaims_only_unreferenced_secrets(client, db):
+    from app.worker.maintenance import collect, GRACE
+    import time
+
+    nid = post(client, "/notes").json()["data"]["id"]
+    aid = upload(client, nid)
+    export = post(client, "/exports", kind="note_markdown", target_ids=[nid]).json()["data"]
+    with db.engine.begin() as c:
+        c.execute(update(jobs).where(jobs.c.id == export["job_id"]).values(state="failed"))
+    secret = db.config.root / "secrets" / uid()
+    secret.write_text("abandoned synthetic secret")
+    old = time.time() - GRACE - 10
+    os.utime(secret, (old, old))
+    collect(db)
+    with db.engine.connect() as c:
+        assert not c.scalar(
+            select(refs.c.asset_id).where(refs.c.asset_id == aid, refs.c.ref_kind == "export")
+        )
+    assert not secret.exists() and (db.config.root / "secrets/session.key").exists()
+
+
+def test_invalid_task_dates_and_views_return_validation_errors(client):
+    assert client.get("/api/v1/tasks?view=invalid").status_code == 422
+    assert (
+        post(
+            client, "/tasks", title="超出日期", plan_kind="day", plan_start="9999-12-31"
+        ).status_code
+        == 422
+    )
+
+
+def test_restore_restarts_pending_local_cleanup_in_new_epoch(client, db, tmp_path):
+    from app.modules.notes.schema import notes
+
+    nid = post(client, "/notes", title="删除中的笔记").json()["data"]["id"]
+    preview = post(client, "/deletion-previews", target_type="note", target_id=nid).json()["data"]
+    post(client, "/deletions", preview_token=preview["preview_token"])
+    target = tmp_path / "pending-cleanup.zip"
+    maintenance.backup(db, target)
+    maintenance.restore(db, target, True)
+    fresh = Database(db.config)
+    try:
+        assert run_once(fresh)
+        with fresh.engine.connect() as c:
+            assert not c.scalar(select(notes.c.id).where(notes.c.id == nid))
+    finally:
+        fresh.engine.dispose()
+        db.gate.active.unlink(missing_ok=True)
+
+
+def test_restore_rejects_storage_paths_even_for_deleted_assets(client, db, tmp_path):
+    from app.modules.transfer.archive import unpack
+
+    nid = post(client, "/notes").json()["data"]["id"]
+    upload(client, nid)
+    target = tmp_path / "backup.zip"
+    maintenance.backup(db, target)
+    files = unpack(target)
+    manifest = verify(files, "gulunote-backup")
+    tables = json.loads(files["database.json"])
+    tables["assets"][0].update(state="deleted", storage_key="/tmp/escape-original")
+    files["database.json"] = json.dumps(tables).encode()
+    files.pop("manifest.json")
+    malicious = tmp_path / "malicious.zip"
+    pack(malicious, files, manifest)
+    with pytest.raises(Problem) as error:
+        maintenance.restore(db, malicious, True)
+    assert error.value.code == "INVALID_BACKUP"
+    assert not db.gate.intent.exists()
+
+
+def test_portable_reference_links_unicode_spaces_and_escaped_paths_preserve_source():
+    from app.modules.transfer.links import rewrite
+
+    source = '[ref][x]\r\n\r\n[x]: <asset:abc> "标题"\r\n`[literal](asset:abc)`\r\n'
+    assert rewrite(source, {"asset:abc": "assets/a%20b.png"}) == source.replace(
+        "<asset:abc>", "<assets/a%20b.png>"
+    )
+    assert rewrite("[图](中文.png)", {"%E4%B8%AD%E6%96%87.png": "asset:abc"}) == "[图](asset:abc)"
+    assert rewrite(r"[图](a\(1\).png)", {"a(1).png": "asset:abc"}) == "[图](asset:abc)"
+
+
+def test_restore_uses_separate_admin_and_preserves_application_access(
+    client, db, tmp_path, monkeypatch
+):
+    from dataclasses import replace
+    from sqlalchemy.engine import make_url
+
+    nid = post(client, "/notes", markdown="专用恢复账号").json()["data"]["id"]
+    url = make_url(db.config.db_url)
+    username = "review_restore_" + uid().replace("-", "")[:8]
+    with db.engine.begin() as c:
+        c.exec_driver_sql(
+            "CREATE USER %s@'%%' IDENTIFIED BY %s", (username, "synthetic-test-password")
+        )
+        c.exec_driver_sql(
+            "GRANT ALL PRIVILEGES ON `" + url.database + "`.* TO %s@'%%'", (username,)
+        )
+    app_url = url.set(username=username, password="synthetic-test-password").render_as_string(
+        hide_password=False
+    )
+    app_db = Database(replace(db.config, db_url=app_url))
+    monkeypatch.setenv("GULUNOTE_RESTORE_DB_URL", db.config.db_url)
+    target = tmp_path / "application-backup.zip"
+    try:
+        maintenance.backup(app_db, target)
+        maintenance.restore(app_db, target, True)
+        fresh = Database(app_db.config)
+        try:
+            from app.modules.notes.schema import notes
+
+            with fresh.engine.connect() as c:
+                assert c.scalar(select(notes.c.markdown).where(notes.c.id == nid)) == "专用恢复账号"
+        finally:
+            fresh.engine.dispose()
+    finally:
+        db.gate.active.unlink(missing_ok=True)
+        app_db.engine.dispose()
+
+
+@pytest.mark.parametrize("valid", [True, False])
+def test_isolated_thumbnail_keeps_original_for_valid_and_invalid_images(client, db, valid):
+    import io
+    from PIL import Image
+
+    buffer = io.BytesIO()
+    Image.new("RGB", (8, 8), "green").save(buffer, "PNG")
+    content = buffer.getvalue() if valid else b"not an image"
+    nid = post(client, "/notes").json()["data"]["id"]
+    upload_id = post(
+        client,
+        "/uploads",
+        note_id=nid,
+        category="image",
+        file_name="test.png",
+        declared_mime="image/png",
+        expected_bytes=len(content),
+    ).json()["data"]["upload_id"]
+    assert (
+        client.put(
+            f"/api/v1/uploads/{upload_id}/body",
+            content=content,
+            headers={"content-type": "application/octet-stream", "x-library-epoch": client.epoch},
+        ).status_code
+        == 200
+    )
+    aid = post(client, f"/uploads/{upload_id}/complete").json()["data"]["asset_id"]
+    assert run_once(db)
+    assert client.get(f"/api/v1/assets/{aid}/download").content == content
+    preview = client.get(f"/api/v1/assets/{aid}/thumbnail")
+    assert preview.status_code == (200 if valid else 404)

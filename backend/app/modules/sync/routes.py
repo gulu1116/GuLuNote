@@ -111,7 +111,7 @@ def register(app):
         """Bounded bulk fetch for the existing frontend's library data model."""
         from app.modules.notes.schema import notes, versions
         from app.modules.notes.service import public
-        from app.modules.assets.schema import assets
+        from app.modules.assets.schema import assets, refs
         from app.modules.catalog.schema import folders, tags, note_tags
         from app.core.types import iso
 
@@ -158,6 +158,11 @@ def register(app):
                             assets.c.owner_note_id.in_(visible),
                             assets.c.library_id == lid,
                             assets.c.state == "ready",
+                            assets.c.id.in_(
+                                select(refs.c.asset_id).where(
+                                    refs.c.ref_kind.in_(["explicit", "current", "pending_insert"])
+                                )
+                            ),
                         )
                     ).mappings()
                 ]

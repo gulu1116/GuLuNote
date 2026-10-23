@@ -49,7 +49,7 @@ def register(app):
     @app.get("/api/v1/tasks")
     def listing(
         request: Request,
-        view: str = "all",
+        view: Literal["all", "none", "day", "week", "month", "year"] = "all",
         anchor_date: date | None = None,
         completed: bool | None = None,
         q: str = "",
