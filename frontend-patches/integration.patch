@@ -7,8 +7,1206 @@ index b108391..7758a84 100644
 -VITE_DATA_MODE=demo
 +VITE_DATA_MODE=api
  VITE_API_BASE=/api/v1
+diff --git a/DELIVERY_MANIFEST.json b/DELIVERY_MANIFEST.json
+deleted file mode 100644
+index 4e373fd..0000000
+--- a/DELIVERY_MANIFEST.json
++++ /dev/null
+@@ -1,1192 +0,0 @@
+-{
+-  "name": "GuLuNote frontend handoff",
+-  "date": "2026-10-22",
+-  "root": "GuLuNote/front",
+-  "files": [
+-    {
+-      "path": ".dockerignore",
+-      "bytes": 43,
+-      "sha256": "9b2bb9d2a02950e25c39f09f559737a58de0d908384f05334ea3f4fbe1aa088f"
+-    },
+-    {
+-      "path": ".env.example",
+-      "bytes": 125,
+-      "sha256": "ad157c6925074a44f9e9acbf6d9313d49ad0845eb264b4dfeb5b4e29a99ac0ec"
+-    },
+-    {
+-      "path": ".gitignore",
+-      "bytes": 45,
+-      "sha256": "41412a6f9fed23d31560a2118840586ecdb63e3f55553a6c0cea63d0991a3b09"
+-    },
+-    {
+-      "path": ".prettierignore",
+-      "bytes": 59,
+-      "sha256": "e22b75674a4bf50bb41c76027e69d9899a120a2b0d15eef4a5f99ec39c7adaca"
+-    },
+-    {
+-      "path": "Dockerfile",
+-      "bytes": 227,
+-      "sha256": "a7a0cd8bf50ba110937276bc8d315475576df9e82c6eeb5376596bcff473df0d"
+-    },
+-    {
+-      "path": "README.md",
+-      "bytes": 5893,
+-      "sha256": "d17e4ea1e8b46754c23a10b3e2e05daff082fbfcd606562746c02bc9ed708b4f"
+-    },
+-    {
+-      "path": "THIRD_PARTY_NOTICES.md",
+-      "bytes": 1058,
+-      "sha256": "64d1c748dca9a7c5444ba3286dd5ffc3f5198d3bc2d2e9d73e702d463fe04447"
+-    },
+-    {
+-      "path": "design-spec/appearance-defaults.json",
+-      "bytes": 240,
+-      "sha256": "9733440cea9de07d8c460c46f115158a88c06d853191e4f4315c8860314ea869"
+-    },
+-    {
+-      "path": "design-spec/design-tokens.json",
+-      "bytes": 2050,
+-      "sha256": "7af086f8e59a48a558a2b614dada552ecc8052786f17eeb23dc5e46282602ab0"
+-    },
+-    {
+-      "path": "design-spec/phrases.json",
+-      "bytes": 586,
+-      "sha256": "c726082db55bebdaf6460628c918316ddc606cc0a3745fee046ff126b8da6617"
+-    },
+-    {
+-      "path": "design-spec/source-assets.json",
+-      "bytes": 3485,
+-      "sha256": "cc75ce67c37e95ac04301655524486b5e8d35cb0d94198826e6ef10ae9cb0db7"
+-    },
+-    {
+-      "path": "design-spec/页面与状态.md",
+-      "bytes": 3076,
+-      "sha256": "f2043a6c4a3f8e5875ddcdfd576169cb81ca46f4a0fa651828423876f3cbc879"
+-    },
+-    {
+-      "path": "design-spec/验收清单.md",
+-      "bytes": 2291,
+-      "sha256": "8eceb94733eabb57d2874b60c5463ade473e33468bd49994d900ecb925b52149"
+-    },
+-    {
+-      "path": "dist/assets/KaTeX_AMS-Regular-BQhdFMY1.woff2",
+-      "bytes": 28076,
+-      "sha256": "0cdd387c9590a1a9f9794560022dbb59654a7d86f187aa0c81495ad42d3a7308"
+-    },
+-    {
+-      "path": "dist/assets/KaTeX_AMS-Regular-DMm9YOAa.woff",
+-      "bytes": 33516,
+-      "sha256": "30da91e84c893f875e252689faebdc590b2871145e8adc7f9a9d4dbd8ce0b251"
+-    },
+-    {
+-      "path": "dist/assets/KaTeX_AMS-Regular-DRggAlZN.ttf",
+-      "bytes": 63632,
+-      "sha256": "68534840bcfdd2bffb6f0e8deb48684dd01e7f04ea2813267577afb906de1d13"
+-    },
+-    {
+-      "path": "dist/assets/KaTeX_Caligraphic-Bold-ATXxdsX0.ttf",
+-      "bytes": 12368,
+-      "sha256": "07d8e303ce4fc12b4bb54f1004170dd190a1f3db45d400fe68060df3e0897268"
+-    },
+-    {
+-      "path": "dist/assets/KaTeX_Caligraphic-Bold-BEiXGLvX.woff",
+-      "bytes": 7716,
+-      "sha256": "1ae6bd7475590e97e7f145a89e09ccde322f7a6bc0b91607b1c8b8ee28290fed"
+-    },
+-    {
+-      "path": "dist/assets/KaTeX_Caligraphic-Bold-Dq_IR9rO.woff2",
+-      "bytes": 6912,
+-      "sha256": "de7701e42cf1f4cf0b766c03fb27977207eee2f4fd5d76fa82188406da43ea4c"
+-    },
+-    {
+-      "path": "dist/assets/KaTeX_Caligraphic-Regular-CTRA-rTL.woff",
+-      "bytes": 7656,
+-      "sha256": "3398dd02302557a793f2863f88e02d96ce10df2abffa07c8e9fa90775116e65c"
+-    },
+-    {
+-      "path": "dist/assets/KaTeX_Caligraphic-Regular-Di6jR-x-.woff2",
+-      "bytes": 6908,
+-      "sha256": "5d53e70ad607c2352162dec9e0923fb54ecdafaccbf604cd8dcf7d00facb989b"
+-    },
+-    {
+-      "path": "dist/assets/KaTeX_Caligraphic-Regular-wX97UBjC.ttf",
+-      "bytes": 12344,
+-      "sha256": "ed0b74372feefcbb9c0666b2e210da37b7e49fa7fbbf3eeb11db5f693dacfbb7"
+-    },
+-    {
+-      "path": "dist/assets/KaTeX_Fraktur-Bold-BdnERNNW.ttf",
+-      "bytes": 19584,
+-      "sha256": "9163df9c7122432e6495b4229fa9071cf9ae86a758ae5efc4924ec2e1a6dbce1"
+-    },
+-    {
+-      "path": "dist/assets/KaTeX_Fraktur-Bold-BsDP51OF.woff",
+-      "bytes": 13296,
+-      "sha256": "9be7ceb88004ab8ad124082246fbfcca4091e36385d4ec6ed1df67375dad50fb"
+-    },
+-    {
+-      "path": "dist/assets/KaTeX_Fraktur-Bold-CL6g_b3V.woff2",
+-      "bytes": 11348,
+-      "sha256": "74444efd593c005e3f4573b44524704c0af0a937fe911cca9e94068d0d140d3f"
+-    },
+-    {
+-      "path": "dist/assets/KaTeX_Fraktur-Regular-CB_wures.ttf",
+-      "bytes": 19572,
+-      "sha256": "1e6f9579e90e2cac37f8f60a597c436e075c114385652b7cbeb0dec0421291b3"
+-    },
+-    {
+-      "path": "dist/assets/KaTeX_Fraktur-Regular-CTYiF6lA.woff2",
+-      "bytes": 11316,
+-      "sha256": "51814d270d06ff0255dba0799994fa4d8c84d11f09951d47595f4abb1f3602dc"
+-    },
+-    {
+-      "path": "dist/assets/KaTeX_Fraktur-Regular-Dxdc4cR9.woff",
+-      "bytes": 13208,
+-      "sha256": "5e28753be717dac97f559f49bc10be9cf3c124ddcabda6659d11cb68febc6463"
+-    },
+-    {
+-      "path": "dist/assets/KaTeX_Main-Bold-Cx986IdX.woff2",
+-      "bytes": 25324,
+-      "sha256": "0f60d1b897938ec918c8ce073092411baf9438f6739465693ff18b0f9d20b021"
+-    },
+-    {
+-      "path": "dist/assets/KaTeX_Main-Bold-Jm3AIy58.woff",
+-      "bytes": 29912,
+-      "sha256": "c76c5d696297d51b9cb1639c7da4334f0e7dec81b42b11213b5e25ef671bb822"
+-    },
+-    {
+-      "path": "dist/assets/KaTeX_Main-Bold-waoOVXN0.ttf",
+-      "bytes": 51336,
+-      "sha256": "138ac28d1663b3037e9c5f52371fa5c63d8324f4a38d22cd573e6ea3a3fd0cf8"
+-    },
+-    {
+-      "path": "dist/assets/KaTeX_Main-BoldItalic-DxDJ3AOS.woff2",
+-      "bytes": 16780,
+-      "sha256": "99cd42a3c072d918f2f44984a807cf7aa16e13545fd0875fc07c6c65f99e715b"
+-    },
+-    {
+-      "path": "dist/assets/KaTeX_Main-BoldItalic-DzxPMmG6.ttf",
+-      "bytes": 32968,
+-      "sha256": "70ee1f64a20f2048c21940ef46d0144fd215baa953ca69afd1e31e98544f708f"
+-    },
+-    {
+-      "path": "dist/assets/KaTeX_Main-BoldItalic-SpSLRI95.woff",
+-      "bytes": 19412,
+-      "sha256": "a6f7ec0d846ac7ad975adb8959c37ed49b94acbc4ae436db9ce9e20287e4a64c"
+-    },
+-    {
+-      "path": "dist/assets/KaTeX_Main-Italic-3WenGoN9.ttf",
+-      "bytes": 33580,
+-      "sha256": "0d85ae7cc30f23790a7f1a58c4a112fdca8aae769b6ba11429af1d98b1b6cb3a"
+-    },
+-    {
+-      "path": "dist/assets/KaTeX_Main-Italic-BMLOBm91.woff",
+-      "bytes": 19676,
+-      "sha256": "f1d6ef86f3b11a528bd5185199bd2443ecb2b0dead96d88674b5a2c12be24bdf"
+-    },
+-    {
+-      "path": "dist/assets/KaTeX_Main-Italic-NWA7e6Wa.woff2",
+-      "bytes": 16988,
+-      "sha256": "97479ca6cce906abc961ecac96faa5f9ca2e61b8e7670d475826bcdee9a7c267"
+-    },
+-    {
+-      "path": "dist/assets/KaTeX_Main-Regular-B22Nviop.woff2",
+-      "bytes": 26272,
+-      "sha256": "c2342cd8b869e01752a9321dc17213fc40d4d04c79688c1d43f2cf316abd7866"
+-    },
+-    {
+-      "path": "dist/assets/KaTeX_Main-Regular-Dr94JaBh.woff",
+-      "bytes": 30772,
+-      "sha256": "c6368d87e8a1a3a5d337623d83d8dc4b868f242a9ad476237d6f8d1e0f168cdc"
+-    },
+-    {
+-      "path": "dist/assets/KaTeX_Main-Regular-ypZvNtVU.ttf",
+-      "bytes": 53580,
+-      "sha256": "d0332f52868370fd83ae7fa46470f90c8f2eab2fcf12bc4f88080b340c95a830"
+-    },
+-    {
+-      "path": "dist/assets/KaTeX_Math-BoldItalic-B3XSjfu4.ttf",
+-      "bytes": 31196,
+-      "sha256": "f9377ab0271cda59af24bcffbd46a4d0c8a3572ffafdbb38de2ad5ea7b0d5ee5"
+-    },
+-    {
+-      "path": "dist/assets/KaTeX_Math-BoldItalic-CZnvNsCZ.woff2",
+-      "bytes": 16400,
+-      "sha256": "dc47344dbb6cb5b655c8460d561f4df5f501b90c804ad3c6cec65fe322351ab1"
+-    },
+-    {
+-      "path": "dist/assets/KaTeX_Math-BoldItalic-iY-2wyZ7.woff",
+-      "bytes": 18668,
+-      "sha256": "850c0af5c2238497febaf5e461d880bf458c341f42f4f330f1b1ab5698b1998e"
+-    },
+-    {
+-      "path": "dist/assets/KaTeX_Math-Italic-DA0__PXp.woff",
+-      "bytes": 18748,
+-      "sha256": "8a8d244581371912b8f3f5a23e2437cb2a59cd9bcaebb0346e722c05737a2571"
+-    },
+-    {
+-      "path": "dist/assets/KaTeX_Math-Italic-flOr_0UB.ttf",
+-      "bytes": 31308,
+-      "sha256": "08ce98e51b04d58945a301e639e02b6998af29fdfd61a7b8afdd07bbfc479d4a"
+-    },
+-    {
+-      "path": "dist/assets/KaTeX_Math-Italic-t53AETM-.woff2",
+-      "bytes": 16440,
+-      "sha256": "7af58c5ec8f132a2ddde9027c6d7814decce4d3b822a11192a42a20e2e973264"
+-    },
+-    {
+-      "path": "dist/assets/KaTeX_SansSerif-Bold-CFMepnvq.ttf",
+-      "bytes": 24504,
+-      "sha256": "1ece03f79f95277d57dc7f6b435a74e1379b0d46104a8530286b60ff49369ea0"
+-    },
+-    {
+-      "path": "dist/assets/KaTeX_SansSerif-Bold-D1sUS0GD.woff2",
+-      "bytes": 12216,
+-      "sha256": "e99ae51144bf1232efcc1bfe5add36262c6866b0faab24fa75740e1b98577a62"
+-    },
+-    {
+-      "path": "dist/assets/KaTeX_SansSerif-Bold-DbIhKOiC.woff",
+-      "bytes": 14408,
+-      "sha256": "ece03cfd83e22c212cdef66feb8442d25a083beb988db3f1883f3f9738d750ba"
+-    },
+-    {
+-      "path": "dist/assets/KaTeX_SansSerif-Italic-C3H0VqGB.woff2",
+-      "bytes": 12028,
+-      "sha256": "00b26ac825e2095056396e0553b8ac26d3f8ad158c3826e28b4c45b385c4714a"
+-    },
+-    {
+-      "path": "dist/assets/KaTeX_SansSerif-Italic-DN2j7dab.woff",
+-      "bytes": 14112,
+-      "sha256": "91ee67500cc0129aa0ace3ac5c61ff1692102f0f31d02b69347fba35dcb75bf2"
+-    },
+-    {
+-      "path": "dist/assets/KaTeX_SansSerif-Italic-YYjJ1zSn.ttf",
+-      "bytes": 22364,
+-      "sha256": "3931dd81faed86ba021bb2bbdc36f5bed9a38d6b4f4077aca59b265aa1b02083"
+-    },
+-    {
+-      "path": "dist/assets/KaTeX_SansSerif-Regular-BNo7hRIc.ttf",
+-      "bytes": 19436,
+-      "sha256": "f36ea897e19f4a2e571d1e900e4e3710e438deb05a842486045ba0a3e616a4ad"
+-    },
+-    {
+-      "path": "dist/assets/KaTeX_SansSerif-Regular-CS6fqUqJ.woff",
+-      "bytes": 12316,
+-      "sha256": "11e4dc8a6471ff6d6ee561d53d10fde8f7489e798257ff449c5d37c197435605"
+-    },
+-    {
+-      "path": "dist/assets/KaTeX_SansSerif-Regular-DDBCnlJ7.woff2",
+-      "bytes": 10344,
+-      "sha256": "68e8c73ef42afd3ccec58bf0fba302cce448938e7fc020a5e31f8a952eee1342"
+-    },
+-    {
+-      "path": "dist/assets/KaTeX_Script-Regular-C5JkGWo-.ttf",
+-      "bytes": 16648,
+-      "sha256": "1c67f068fea8bb09bf099c088b1cf64bd27516a6e07f4684344873564bb66a67"
+-    },
+-    {
+-      "path": "dist/assets/KaTeX_Script-Regular-D3wIWfF6.woff2",
+-      "bytes": 9644,
+-      "sha256": "036d4e95149b69ff9bcc0cd55771efeb25ffa3947293e69acd78d5ac328c684b"
+-    },
+-    {
+-      "path": "dist/assets/KaTeX_Script-Regular-D5yQViql.woff",
+-      "bytes": 10588,
+-      "sha256": "d96cdf2b3bdd4d64a8fd5f74a4c467f123a8a73931cd435889f08ffaf9bf947a"
+-    },
+-    {
+-      "path": "dist/assets/KaTeX_Size1-Regular-C195tn64.woff",
+-      "bytes": 6496,
+-      "sha256": "c943cc986384f59e86bea5fd7dc50a9c4dfe567a7c05eb40d6790720dead97c9"
+-    },
+-    {
+-      "path": "dist/assets/KaTeX_Size1-Regular-Dbsnue_I.ttf",
+-      "bytes": 12228,
+-      "sha256": "95b6d2f1a50173bfedb8c63e1d1c99b10427d0a4df4201cb44513b226951a22b"
+-    },
+-    {
+-      "path": "dist/assets/KaTeX_Size1-Regular-mCD8mA8B.woff2",
+-      "bytes": 5468,
+-      "sha256": "6b47c40166b6dbe21a5dfca7718413f2147fd2399be1ba605d8ad39cedf25dfe"
+-    },
+-    {
+-      "path": "dist/assets/KaTeX_Size2-Regular-B7gKUWhC.ttf",
+-      "bytes": 11508,
+-      "sha256": "a6b2099fb555c60e3a0db3a08842ebf1d732c6eb4e4bf44913613bed4fc4e39b"
+-    },
+-    {
+-      "path": "dist/assets/KaTeX_Size2-Regular-Dy4dx90m.woff2",
+-      "bytes": 5208,
+-      "sha256": "d04c54219f9eaec6d4d4fd42dfb28785975a4794d6b2fc71e566b9cd6db842dd"
+-    },
+-    {
+-      "path": "dist/assets/KaTeX_Size2-Regular-oD1tc_U0.woff",
+-      "bytes": 6188,
+-      "sha256": "2014c523c3210bcc166648c4d4cc57f05b747df07a24277bf71c51e67dc79e3d"
+-    },
+-    {
+-      "path": "dist/assets/KaTeX_Size3-Regular-CTq5MqoE.woff",
+-      "bytes": 4420,
+-      "sha256": "6ab6b62e9b62dae2c00dd90f791bd10950be0ecc3490d7d6045f51c2e8fe0949"
+-    },
+-    {
+-      "path": "dist/assets/KaTeX_Size3-Regular-DgpXs0kz.ttf",
+-      "bytes": 7588,
+-      "sha256": "500e04d54f0d51666332c9d2089aa803be22aa878eca539e59fa53c6e522b082"
+-    },
+-    {
+-      "path": "dist/assets/KaTeX_Size4-Regular-BF-4gkZK.woff",
+-      "bytes": 5980,
+-      "sha256": "99f9c6750b489c9462bf04900bd3f939df9b829339daaaaa99ef5495cdddea58"
+-    },
+-    {
+-      "path": "dist/assets/KaTeX_Size4-Regular-DWFBv043.ttf",
+-      "bytes": 10364,
+-      "sha256": "c647367d1dd4e162468717d020e1fc0f1dc5c26ebfdffbe55261713bf88c5877"
+-    },
+-    {
+-      "path": "dist/assets/KaTeX_Size4-Regular-Dl5lxZxV.woff2",
+-      "bytes": 4928,
+-      "sha256": "a4af7d414440a1c1790825cfb700cf9cf43b0f2c4b04f0ebc523011ad9853ec0"
+-    },
+-    {
+-      "path": "dist/assets/KaTeX_Typewriter-Regular-C0xS9mPB.woff",
+-      "bytes": 16028,
+-      "sha256": "e14fed02b1aba7ce9f5afd5844b5d0321b22351febc720e0de8b8723527609f7"
+-    },
+-    {
+-      "path": "dist/assets/KaTeX_Typewriter-Regular-CO6r4hn1.woff2",
+-      "bytes": 13568,
+-      "sha256": "71d517d67827787cfabdf186914cc3358eda539e37931941f2b2fd4a21f68c0b"
+-    },
+-    {
+-      "path": "dist/assets/KaTeX_Typewriter-Regular-D3Ib7_Hf.ttf",
+-      "bytes": 27556,
+-      "sha256": "f01f3e87d9c6a61c0c081ceb577abd864eb00a612f7ac1620dd6915fad2ef5aa"
+-    },
+-    {
+-      "path": "dist/assets/RichEditor-D2djzUdE.js",
+-      "bytes": 405747,
+-      "sha256": "710fb15c455df2e4e369cb67d5de787b54a5c4508373398168cbcc9868a16eac"
+-    },
+-    {
+-      "path": "dist/assets/_baseUniq-Uw71P8m1.js",
+-      "bytes": 8484,
+-      "sha256": "0b2c3ad73150ffefa557c7668c98943cdb23bf8a1c8095dac232607dc0c15d74"
+-    },
+-    {
+-      "path": "dist/assets/arc-Cd8EyDs-.js",
+-      "bytes": 3441,
+-      "sha256": "082975b900c80cacf41ca9f73a17983df583e45785eaaeb9d82a2c8201fa6dfd"
+-    },
+-    {
+-      "path": "dist/assets/architectureDiagram-KFL7JDKH-BM_5LWDy.js",
+-      "bytes": 148482,
+-      "sha256": "2a8ddf15463c2d687f972e4944594c1e673d40aa4cdd72a12f1d6232d018a3ae"
+-    },
+-    {
+-      "path": "dist/assets/backgrounds/cloud.jpg",
+-      "bytes": 154837,
+-      "sha256": "9cab4d021334be7c9b9dfc0627a0ca754390177b978c10ef00c7a712aebf5150"
+-    },
+-    {
+-      "path": "dist/assets/backgrounds/forest.jpg",
+-      "bytes": 463854,
+-      "sha256": "c9e38ef59c1e1ea7830341e55673175576e83f1c73486b9fcf8ee004bc330cf3"
+-    },
+-    {
+-      "path": "dist/assets/backgrounds/lake.jpg",
+-      "bytes": 302757,
+-      "sha256": "881c80b97d1abf3861c22d97836985fddbffa57a01f3408fbf629ecbf98324c9"
+-    },
+-    {
+-      "path": "dist/assets/backgrounds/wild.jpg",
+-      "bytes": 156477,
+-      "sha256": "66097f3fd2d1e5f2006cf93480a67feb362cd38337803fc430416a8fcb11db7d"
+-    },
+-    {
+-      "path": "dist/assets/blockDiagram-ZYB65J3Q-HKchfiGP.js",
+-      "bytes": 71807,
+-      "sha256": "e93e5e8e223ac1f4107fd956bbb339871053d0230ede6dddc3eceda8ef92558d"
+-    },
+-    {
+-      "path": "dist/assets/c4Diagram-AAMF2YG6-BIQrXozv.js",
+-      "bytes": 70136,
+-      "sha256": "7644dbecac44357252b8c98b33d885d4768b6c8b6983fca85ab61c757175e8aa"
+-    },
+-    {
+-      "path": "dist/assets/calligraphy/fengyue-title.png",
+-      "bytes": 501268,
+-      "sha256": "a2284a011281e9e44c75d5157d932e694af474187b89c1dacf7ca877f6bd59fb"
+-    },
+-    {
+-      "path": "dist/assets/channel-DOMcOfbg.js",
+-      "bytes": 115,
+-      "sha256": "a4874148751c1e321a1a6b342b81f9115b847dfd44d4d784fb11b9ae5a874913"
+-    },
+-    {
+-      "path": "dist/assets/chunk-ANTBXLJU-FHW05ACr.js",
+-      "bytes": 227,
+-      "sha256": "3e4e6c43ec125414cba2b2cf87c1278fdaee22f68012e1d72679ab33a561705f"
+-    },
+-    {
+-      "path": "dist/assets/chunk-FHKO5MBM-C1JWKHCc.js",
+-      "bytes": 193,
+-      "sha256": "01f31245d19b4101be6d9808658071866fca8a26b0424d2962e7200aff06a75f"
+-    },
+-    {
+-      "path": "dist/assets/chunk-GLLZNHP4-CR556OnJ.js",
+-      "bytes": 366,
+-      "sha256": "2666bca8032302068f6a5dfc43bade489b85ceaf307813f20980100b64755c30"
+-    },
+-    {
+-      "path": "dist/assets/chunk-JBRWN2VN-Co0SqRkN.js",
+-      "bytes": 45221,
+-      "sha256": "544c867202c6b721fb849c0c558ce314ac3d7172649617c8452c6b73b28e0202"
+-    },
+-    {
+-      "path": "dist/assets/chunk-LXBSTHXV-DGEVq_bQ.js",
+-      "bytes": 36337,
+-      "sha256": "09730a964d032a7e98d0e64cfb5301b020e665034bcd6f1124324824030e473d"
+-    },
+-    {
+-      "path": "dist/assets/chunk-NRVI72HA-CauETuBN.js",
+-      "bytes": 506,
+-      "sha256": "3dbe38f2941891fb6611ef69e252be68108da2de9d006e2ca022143cc895d52a"
+-    },
+-    {
+-      "path": "dist/assets/chunk-OMD6QJNC-CEaHzWrU.js",
+-      "bytes": 1437,
+-      "sha256": "96f72848c0b357dbf528f5485578c94125b12d5d12b1e88f8742816b32bd43f5"
+-    },
+-    {
+-      "path": "dist/assets/chunk-WVR4S24B-CeH9GG_B.js",
+-      "bytes": 235,
+-      "sha256": "1e6016551e05adc0164f16a17353d46ad09e1539b42554a387190fa9b0d3ff99"
+-    },
+-    {
+-      "path": "dist/assets/classDiagram-3BZAVTQC-V3JNhInn.js",
+-      "bytes": 430,
+-      "sha256": "f4fc6fd4350a52fbd8bf7fbec212549a50c55c136825c7d0bac8ebf92490eefc"
+-    },
+-    {
+-      "path": "dist/assets/classDiagram-v2-QTMF73CY-V3JNhInn.js",
+-      "bytes": 430,
+-      "sha256": "f4fc6fd4350a52fbd8bf7fbec212549a50c55c136825c7d0bac8ebf92490eefc"
+-    },
+-    {
+-      "path": "dist/assets/clone-CoR_bwrk.js",
+-      "bytes": 92,
+-      "sha256": "b3dab06c8fe13b16da93e93a506cda6de8025c2851491186d92d896f634bf959"
+-    },
+-    {
+-      "path": "dist/assets/cytoscape.esm-CjX6Hyah.js",
+-      "bytes": 443929,
+-      "sha256": "063ce5435b9dba56969ace67a007d6d0e7ecf06408f48e1011ad5915e80f21b4"
+-    },
+-    {
+-      "path": "dist/assets/dagre-2BBEFEWP-B4fq6dgL.js",
+-      "bytes": 10992,
+-      "sha256": "f1543b5a37afe1e740c81be279acb1529e2d730dce76c651d54455bee7158959"
+-    },
+-    {
+-      "path": "dist/assets/decor/mountain-moon.svg",
+-      "bytes": 698,
+-      "sha256": "1fc6063c55aaedd3f456e111ac0f5081f88c5939f47ec62509bd080eb7fdc695"
+-    },
+-    {
+-      "path": "dist/assets/defaultLocale-DX6XiGOO.js",
+-      "bytes": 4688,
+-      "sha256": "0cefbd76f932c4eea4758d28169802589b1ad15b46607253de4bd82328998ece"
+-    },
+-    {
+-      "path": "dist/assets/diagram-4IRLE6MV-Cv5_ufsd.js",
+-      "bytes": 15834,
+-      "sha256": "f26588fdadcb30735a9e434ab548fc448737a917de9fa6b80b6329d4bc082b5d"
+-    },
+-    {
+-      "path": "dist/assets/diagram-GUPCWM2R-Bta32jU5.js",
+-      "bytes": 4269,
+-      "sha256": "c8fe1a7f3fd1468b3106e91eb74bd46875612e1631fd6c689a8033095199ba73"
+-    },
+-    {
+-      "path": "dist/assets/diagram-RP2FKANI-C2DsQPVi.js",
+-      "bytes": 5874,
+-      "sha256": "272f5a14f29b64b8181af7863a2b840e98379cdbc4dde4e87409ce4f750e7b15"
+-    },
+-    {
+-      "path": "dist/assets/erDiagram-HZWUO2LU-CKmHWRWr.js",
+-      "bytes": 25242,
+-      "sha256": "e6725669826bd766aaefad9e9c38a79196fb3d322d788e0278d0c660985fcdb3"
+-    },
+-    {
+-      "path": "dist/assets/flowDiagram-THRYKUMA-BUAfhVRA.js",
+-      "bytes": 60451,
+-      "sha256": "f54dd32db675063b08d9b104a5f653ec6521ee37c903313fd8385f0ae3cb659e"
+-    },
+-    {
+-      "path": "dist/assets/fonts/DejaVu-图标轮廓许可.txt",
+-      "bytes": 3859,
+-      "sha256": "63d3ba759d12804c5b31a9d5940d855c1820d1f5999e6b0872eb1c7ff045fbc9"
+-    },
+-    {
+-      "path": "dist/assets/fonts/MaShanZheng-Regular.ttf",
+-      "bytes": 5857936,
+-      "sha256": "6d2546bb189c732a8ca29af9e22457b152387d158aa459e4ac2ce1e51788b7fb"
+-    },
+-    {
+-      "path": "dist/assets/fonts/NotoSansSC-VF.ttf",
+-      "bytes": 36144788,
+-      "sha256": "990c807e79c25662a5a9ecf7f971baeb2bf2eab9a559e5ecf15cdfdb8561d21f"
+-    },
+-    {
+-      "path": "dist/assets/fonts/NotoSerifSC-VF.ttf",
+-      "bytes": 25125512,
+-      "sha256": "050080d9255a86808f2945bffac582b31ef32bc36411ce29563b4961670c66f9"
+-    },
+-    {
+-      "path": "dist/assets/fonts/OFL-MaShanZheng.txt",
+-      "bytes": 4397,
+-      "sha256": "d7bdb1cee215b689e23c2f95672a6084c790542170648267a55114103d756a08"
+-    },
+-    {
+-      "path": "dist/assets/fonts/OFL-NotoSans.txt",
+-      "bytes": 4301,
+-      "sha256": "6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2"
+-    },
+-    {
+-      "path": "dist/assets/fonts/OFL-NotoSerif.txt",
+-      "bytes": 4350,
+-      "sha256": "5e0da210fb04058a8c0087985d2d456b931c2579811a49655721d3cf0c36b6d6"
+-    },
+-    {
+-      "path": "dist/assets/fonts/brush.woff2",
+-      "bytes": 388804,
+-      "sha256": "7759dacfc9748837539cfc17f9b2da418c2c11d9d449bb60d8b9cd88cf3ba6e7"
+-    },
+-    {
+-      "path": "dist/assets/fonts/serif.woff2",
+-      "bytes": 386928,
+-      "sha256": "92b54cab157d714ca7e60377358d4c1876207e7d9529e15a03b03d2da854570c"
+-    },
+-    {
+-      "path": "dist/assets/fonts/ui.woff2",
+-      "bytes": 448424,
+-      "sha256": "6470b1a1816d5821de042016a7bb522a3ac2c95b9915c340b038e674654cae98"
+-    },
+-    {
+-      "path": "dist/assets/ganttDiagram-WV7ZQ7D5-B6CcWkk6.js",
+-      "bytes": 62690,
+-      "sha256": "3828e3b59511f82688b4873e0568de77f2f3bf2b28002569f8635549b485159b"
+-    },
+-    {
+-      "path": "dist/assets/gitGraphDiagram-OJR772UL-ChdQMpup.js",
+-      "bytes": 24099,
+-      "sha256": "4001db46810454b40fd47928b74f86eddd8784bed077ae42d3810e568a46ac20"
+-    },
+-    {
+-      "path": "dist/assets/graph-DYIkyuyD.js",
+-      "bytes": 9370,
+-      "sha256": "f2ff352cd373d1b9eae6f628c7c77290ce721762f1c4d67e1764ad390fe5e690"
+-    },
+-    {
+-      "path": "dist/assets/icons/arrow.svg",
+-      "bytes": 219,
+-      "sha256": "7cd685161cc818fc79f3ad8414dc1fef369e9b207efa855c686602272636d75b"
+-    },
+-    {
+-      "path": "dist/assets/icons/book.svg",
+-      "bytes": 240,
+-      "sha256": "b2b6a515a76fe2e71549ea56a1a89c7162a947e8062d2836d10ce111d852277a"
+-    },
+-    {
+-      "path": "dist/assets/icons/calendar.svg",
+-      "bytes": 330,
+-      "sha256": "34c9bd73c8206ec1845a98b85244ab46b90a9595e62e7620ae74c75d5e9f0b2a"
+-    },
+-    {
+-      "path": "dist/assets/icons/check.svg",
+-      "bytes": 211,
+-      "sha256": "0d094fc03d0cacaef68cbd3074ec09bba5d97a0585176917abd102090ac7bd68"
+-    },
+-    {
+-      "path": "dist/assets/icons/close.svg",
+-      "bytes": 218,
+-      "sha256": "ca667958d936788e93619f912072c691a76b31224d50ad06d27687a094280a37"
+-    },
+-    {
+-      "path": "dist/assets/icons/folder.svg",
+-      "bytes": 215,
+-      "sha256": "39fbf41eed4564dacf9c38b77811c4f919e784055b24c35d281e7db085113f92"
+-    },
+-    {
+-      "path": "dist/assets/icons/half.svg",
+-      "bytes": 646,
+-      "sha256": "7680a5ed08cdc41dda8bae4eda3c66d4434474ccabc34ba6f7d18abb34e91c9c"
+-    },
+-    {
+-      "path": "dist/assets/icons/home.svg",
+-      "bytes": 239,
+-      "sha256": "2ed5913b9a1d0c23486399d9ef69db8b362c27b9bb6b2e90d09e79ce1c19c17e"
+-    },
+-    {
+-      "path": "dist/assets/icons/inbox.svg",
+-      "bytes": 416,
+-      "sha256": "c58c6aaeab544fa232b3c1f78ca067c9ce10d9053022f4a8b044c00744c03b26"
+-    },
+-    {
+-      "path": "dist/assets/icons/life.svg",
+-      "bytes": 919,
+-      "sha256": "092b08b17f81a026457567e4746874aa237d64b4b7b31702b995ed72d5a45a04"
+-    },
+-    {
+-      "path": "dist/assets/icons/menu.svg",
+-      "bytes": 222,
+-      "sha256": "f3f142056150f7b424141e06f5116c1a45cc7cade983ade665bb556e9971b44f"
+-    },
+-    {
+-      "path": "dist/assets/icons/moon.svg",
+-      "bytes": 233,
+-      "sha256": "262a47d3f90fe0dc5b8ac836ac53a8110dd94d670f4120d2ba8dadf7c182aaea"
+-    },
+-    {
+-      "path": "dist/assets/icons/pin.svg",
+-      "bytes": 235,
+-      "sha256": "9b97183619b974b6c2ab0af0950bd4a1db467dd5eceef28516f82f3919aebead"
+-    },
+-    {
+-      "path": "dist/assets/icons/plus.svg",
+-      "bytes": 214,
+-      "sha256": "26dceb8f0b3672faebd1edf167a5bcec756223026306fdc3962ee224d792b19d"
+-    },
+-    {
+-      "path": "dist/assets/icons/search.svg",
+-      "bytes": 243,
+-      "sha256": "fe6de7469a2f34e3c0d44077f02e8e1e6014a815b124a0bf50a2a5eec0e3bcbb"
+-    },
+-    {
+-      "path": "dist/assets/icons/settings.svg",
+-      "bytes": 285,
+-      "sha256": "fbe435dc3c2c5e9c0bb4b681abfd34b92b952169def208ede2b8e1b3690812d8"
+-    },
+-    {
+-      "path": "dist/assets/icons/spark.svg",
+-      "bytes": 780,
+-      "sha256": "eb3bd1d0a60d09ae73ecc001c5ee1d563ede478c73c7dab0c9c2fc123c16e912"
+-    },
+-    {
+-      "path": "dist/assets/icons/study.svg",
+-      "bytes": 241,
+-      "sha256": "5ce49d32f77c243964f8e8d2858c266f8c23ce48a0c168eb27dfaf97ada4a0b3"
+-    },
+-    {
+-      "path": "dist/assets/icons/work.svg",
+-      "bytes": 273,
+-      "sha256": "f9df888cfdfaa439ec2a1911b460e47be35f74fd15ce4ddaf543764bfdcd988a"
+-    },
+-    {
+-      "path": "dist/assets/index-BTRSXGUX.js",
+-      "bytes": 1269970,
+-      "sha256": "567acedc7f926a33c8fdb90f2decab575f77351403c9d0c9464c1fdbf750b72a"
+-    },
+-    {
+-      "path": "dist/assets/index-BXoxDK98.css",
+-      "bytes": 69374,
+-      "sha256": "e7df952b56bcc65e06ffce262a9466c7f1adc09b9dc47fe6ebead6474a6d6667"
+-    },
+-    {
+-      "path": "dist/assets/infoDiagram-DDUCL6P7-LjfoNRAJ.js",
+-      "bytes": 655,
+-      "sha256": "23c171cf051bcbf49ba84512d8efafbef6ea61fb724c6c1706edfe99a4c18087"
+-    },
+-    {
+-      "path": "dist/assets/init-Gi6I4Gst.js",
+-      "bytes": 147,
+-      "sha256": "379fa880c14ad48f43b0c23ff56b30b2b808e8460fd9f9cad8bf7cb278c5b814"
+-    },
+-    {
+-      "path": "dist/assets/journeyDiagram-FFXJYRFH-nn3Ue1aC.js",
+-      "bytes": 23541,
+-      "sha256": "f07202a7de0a44732ba951603aef962d5d45ee485a3c5f130e23111969382cf8"
+-    },
+-    {
+-      "path": "dist/assets/kanban-definition-KOZQBZVT-BNvQ2b8m.js",
+-      "bytes": 20197,
+-      "sha256": "c8091b7a42fc784d4ab465e4db07c3829a76181208bb299b2fe80404120f4c28"
+-    },
+-    {
+-      "path": "dist/assets/layout-BMAV8IcO.js",
+-      "bytes": 29110,
+-      "sha256": "2ab586628ec990e16ab293fc13ce4af6249762415c23531148a489563787c50c"
+-    },
+-    {
+-      "path": "dist/assets/linear-98QLvVQ6.js",
+-      "bytes": 5661,
+-      "sha256": "d91431792986923b0ff9d2e2159e3bf50bfe82ca9df70740eb037e28662b4265"
+-    },
+-    {
+-      "path": "dist/assets/mermaid.core-Cz1PhfU7.js",
+-      "bytes": 492907,
+-      "sha256": "d22dc5fe6725091fee5a448319ca78262d709c310e6fb3728c2f2d6ac5330502"
+-    },
+-    {
+-      "path": "dist/assets/min-Bim-oxn9.js",
+-      "bytes": 594,
+-      "sha256": "887f65c0ae7bddc5e8e499b2f45f2539c6d69a181999b61bd427fc43d66bfc27"
+-    },
+-    {
+-      "path": "dist/assets/mindmap-definition-LNHGMQRG-DC6_uluO.js",
+-      "bytes": 101619,
+-      "sha256": "c1ac671739d03cb8c8d90d54cb15aa36756c730cd01afaf28eb0179b35ea9e05"
+-    },
+-    {
+-      "path": "dist/assets/ordinal-Cboi1Yqb.js",
+-      "bytes": 1189,
+-      "sha256": "71be569ce2355b7f256a834b3a4c11668fe80a880b3587c1b3b14e9e5dedf478"
+-    },
+-    {
+-      "path": "dist/assets/pieDiagram-DBDJKBY4-CYDGTxJW.js",
+-      "bytes": 5208,
+-      "sha256": "1a55ad4dedc0d5ae7636dea780b40515a6733613e0b84f2e7b5dac8734e09ac5"
+-    },
+-    {
+-      "path": "dist/assets/quadrantDiagram-YPSRARAO-BvrucTG4.js",
+-      "bytes": 33841,
+-      "sha256": "289661149a84f56d7717871b59f5c704f26a22948bcfc53dce46bd32b3286f22"
+-    },
+-    {
+-      "path": "dist/assets/requirementDiagram-EGVEC5DT-CRs_9dyf.js",
+-      "bytes": 30087,
+-      "sha256": "3c26b19adeaf31dd85018e9a5e1daf4f003287d4aa7ce23c068dbbd21ecb8eae"
+-    },
+-    {
+-      "path": "dist/assets/sankeyDiagram-HRAUVNP4-DjFC4aRZ.js",
+-      "bytes": 22109,
+-      "sha256": "bd846969af6cc6d2d82d5872561d3c5bccf68cf2e2b8965eed664b9da202bcf4"
+-    },
+-    {
+-      "path": "dist/assets/sequenceDiagram-4MX5Z3NR-yDCtYeRz.js",
+-      "bytes": 88567,
+-      "sha256": "f4806b67654e9f0451b6ee385fa2b7436e1a8e82c53961f2ca7b98e032576fcf"
+-    },
+-    {
+-      "path": "dist/assets/stateDiagram-UUKSUZ4H-HfsU764T.js",
+-      "bytes": 10378,
+-      "sha256": "1fc481f7c44ce78e95f7f1a9b807206f8c6981a4a62989e883fd905426d8e2cd"
+-    },
+-    {
+-      "path": "dist/assets/stateDiagram-v2-EYPG3UTE-Dc4vj-ES.js",
+-      "bytes": 391,
+-      "sha256": "a3a41e1572b89e6c27724cafc3c7bc689825ad88e027752cad4873e5d56cefd6"
+-    },
+-    {
+-      "path": "dist/assets/timeline-definition-3HZDQTIS-Dgq9ox7x.js",
+-      "bytes": 23584,
+-      "sha256": "917ff7c6ea5e747879d68b681197d6b01f7b8d5e7e984a542393ec5027c7b927"
+-    },
+-    {
+-      "path": "dist/assets/treemap-KMMF4GRG-B6gGLEN8.js",
+-      "bytes": 375193,
+-      "sha256": "473ee0a2d79ee6d2af11655f75476db7c0204e42c20013b9550bca74ee9fc8f3"
+-    },
+-    {
+-      "path": "dist/assets/xychartDiagram-FDP5SA34-XZlyyjnB.js",
+-      "bytes": 40210,
+-      "sha256": "0fa2f04be83d77f5dab80405d631f4fe63ffc7d2c05601de0b2800ce63012684"
+-    },
+-    {
+-      "path": "dist/index.html",
+-      "bytes": 708,
+-      "sha256": "83506067f8e48337b6430486b598edd9058b2f5822ceef9177a9ab9bf9358b94"
+-    },
+-    {
+-      "path": "dist/sw.js",
+-      "bytes": 4564,
+-      "sha256": "ff0bafae4a5cd5f9a825ad00d68b158714068e4a6443e88d94dfabe266f6e469"
+-    },
+-    {
+-      "path": "docs/layout-checks.json",
+-      "bytes": 1112,
+-      "sha256": "3ad89bc5f2fd5c5b502dc73e7cab3b04eb6d767b3c6a4723b3f1bccb6b1af7fb"
+-    },
+-    {
+-      "path": "docs/后端对接边界.md",
+-      "bytes": 3376,
+-      "sha256": "fad200906c16cfcd599f50c8bf233b9817e18ab2176839df383014a37aadeb57"
+-    },
+-    {
+-      "path": "docs/设计对应与验收.md",
+-      "bytes": 5240,
+-      "sha256": "0863085921d2408e1362be32292b82da15efd0a0100336c8712dcca63d77f9ca"
+-    },
+-    {
+-      "path": "index.html",
+-      "bytes": 609,
+-      "sha256": "4c3700018d312c3e03c1b0cec20ecaa8d110ada34e48f7f8e5b8c60122265433"
+-    },
+-    {
+-      "path": "nginx.conf",
+-      "bytes": 403,
+-      "sha256": "55e75dfcf387d55fcc43f5042aa932e84a20436cfd6eb860bd202ab5e46869bb"
+-    },
+-    {
+-      "path": "package-lock.json",
+-      "bytes": 239569,
+-      "sha256": "943fac69bf875d9dfb0ad713c27500e2f8579b54c5d20e26c3659c03bc4bb4a9"
+-    },
+-    {
+-      "path": "package.json",
+-      "bytes": 1335,
+-      "sha256": "b4d8379a8c5df8456410232466bf3bf2bf39353d01cb56140b9eeedfcfab3738"
+-    },
+-    {
+-      "path": "public/assets/backgrounds/cloud.jpg",
+-      "bytes": 154837,
+-      "sha256": "9cab4d021334be7c9b9dfc0627a0ca754390177b978c10ef00c7a712aebf5150"
+-    },
+-    {
+-      "path": "public/assets/backgrounds/forest.jpg",
+-      "bytes": 463854,
+-      "sha256": "c9e38ef59c1e1ea7830341e55673175576e83f1c73486b9fcf8ee004bc330cf3"
+-    },
+-    {
+-      "path": "public/assets/backgrounds/lake.jpg",
+-      "bytes": 302757,
+-      "sha256": "881c80b97d1abf3861c22d97836985fddbffa57a01f3408fbf629ecbf98324c9"
+-    },
+-    {
+-      "path": "public/assets/backgrounds/wild.jpg",
+-      "bytes": 156477,
+-      "sha256": "66097f3fd2d1e5f2006cf93480a67feb362cd38337803fc430416a8fcb11db7d"
+-    },
+-    {
+-      "path": "public/assets/calligraphy/fengyue-title.png",
+-      "bytes": 501268,
+-      "sha256": "a2284a011281e9e44c75d5157d932e694af474187b89c1dacf7ca877f6bd59fb"
+-    },
+-    {
+-      "path": "public/assets/decor/mountain-moon.svg",
+-      "bytes": 698,
+-      "sha256": "1fc6063c55aaedd3f456e111ac0f5081f88c5939f47ec62509bd080eb7fdc695"
+-    },
+-    {
+-      "path": "public/assets/fonts/DejaVu-图标轮廓许可.txt",
+-      "bytes": 3859,
+-      "sha256": "63d3ba759d12804c5b31a9d5940d855c1820d1f5999e6b0872eb1c7ff045fbc9"
+-    },
+-    {
+-      "path": "public/assets/fonts/MaShanZheng-Regular.ttf",
+-      "bytes": 5857936,
+-      "sha256": "6d2546bb189c732a8ca29af9e22457b152387d158aa459e4ac2ce1e51788b7fb"
+-    },
+-    {
+-      "path": "public/assets/fonts/NotoSansSC-VF.ttf",
+-      "bytes": 36144788,
+-      "sha256": "990c807e79c25662a5a9ecf7f971baeb2bf2eab9a559e5ecf15cdfdb8561d21f"
+-    },
+-    {
+-      "path": "public/assets/fonts/NotoSerifSC-VF.ttf",
+-      "bytes": 25125512,
+-      "sha256": "050080d9255a86808f2945bffac582b31ef32bc36411ce29563b4961670c66f9"
+-    },
+-    {
+-      "path": "public/assets/fonts/OFL-MaShanZheng.txt",
+-      "bytes": 4397,
+-      "sha256": "d7bdb1cee215b689e23c2f95672a6084c790542170648267a55114103d756a08"
+-    },
+-    {
+-      "path": "public/assets/fonts/OFL-NotoSans.txt",
+-      "bytes": 4301,
+-      "sha256": "6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2"
+-    },
+-    {
+-      "path": "public/assets/fonts/OFL-NotoSerif.txt",
+-      "bytes": 4350,
+-      "sha256": "5e0da210fb04058a8c0087985d2d456b931c2579811a49655721d3cf0c36b6d6"
+-    },
+-    {
+-      "path": "public/assets/fonts/brush.woff2",
+-      "bytes": 388804,
+-      "sha256": "7759dacfc9748837539cfc17f9b2da418c2c11d9d449bb60d8b9cd88cf3ba6e7"
+-    },
+-    {
+-      "path": "public/assets/fonts/serif.woff2",
+-      "bytes": 386928,
+-      "sha256": "92b54cab157d714ca7e60377358d4c1876207e7d9529e15a03b03d2da854570c"
+-    },
+-    {
+-      "path": "public/assets/fonts/ui.woff2",
+-      "bytes": 448424,
+-      "sha256": "6470b1a1816d5821de042016a7bb522a3ac2c95b9915c340b038e674654cae98"
+-    },
+-    {
+-      "path": "public/assets/icons/arrow.svg",
+-      "bytes": 219,
+-      "sha256": "7cd685161cc818fc79f3ad8414dc1fef369e9b207efa855c686602272636d75b"
+-    },
+-    {
+-      "path": "public/assets/icons/book.svg",
+-      "bytes": 240,
+-      "sha256": "b2b6a515a76fe2e71549ea56a1a89c7162a947e8062d2836d10ce111d852277a"
+-    },
+-    {
+-      "path": "public/assets/icons/calendar.svg",
+-      "bytes": 330,
+-      "sha256": "34c9bd73c8206ec1845a98b85244ab46b90a9595e62e7620ae74c75d5e9f0b2a"
+-    },
+-    {
+-      "path": "public/assets/icons/check.svg",
+-      "bytes": 211,
+-      "sha256": "0d094fc03d0cacaef68cbd3074ec09bba5d97a0585176917abd102090ac7bd68"
+-    },
+-    {
+-      "path": "public/assets/icons/close.svg",
+-      "bytes": 218,
+-      "sha256": "ca667958d936788e93619f912072c691a76b31224d50ad06d27687a094280a37"
+-    },
+-    {
+-      "path": "public/assets/icons/folder.svg",
+-      "bytes": 215,
+-      "sha256": "39fbf41eed4564dacf9c38b77811c4f919e784055b24c35d281e7db085113f92"
+-    },
+-    {
+-      "path": "public/assets/icons/half.svg",
+-      "bytes": 646,
+-      "sha256": "7680a5ed08cdc41dda8bae4eda3c66d4434474ccabc34ba6f7d18abb34e91c9c"
+-    },
+-    {
+-      "path": "public/assets/icons/home.svg",
+-      "bytes": 239,
+-      "sha256": "2ed5913b9a1d0c23486399d9ef69db8b362c27b9bb6b2e90d09e79ce1c19c17e"
+-    },
+-    {
+-      "path": "public/assets/icons/inbox.svg",
+-      "bytes": 416,
+-      "sha256": "c58c6aaeab544fa232b3c1f78ca067c9ce10d9053022f4a8b044c00744c03b26"
+-    },
+-    {
+-      "path": "public/assets/icons/life.svg",
+-      "bytes": 919,
+-      "sha256": "092b08b17f81a026457567e4746874aa237d64b4b7b31702b995ed72d5a45a04"
+-    },
+-    {
+-      "path": "public/assets/icons/menu.svg",
+-      "bytes": 222,
+-      "sha256": "f3f142056150f7b424141e06f5116c1a45cc7cade983ade665bb556e9971b44f"
+-    },
+-    {
+-      "path": "public/assets/icons/moon.svg",
+-      "bytes": 233,
+-      "sha256": "262a47d3f90fe0dc5b8ac836ac53a8110dd94d670f4120d2ba8dadf7c182aaea"
+-    },
+-    {
+-      "path": "public/assets/icons/pin.svg",
+-      "bytes": 235,
+-      "sha256": "9b97183619b974b6c2ab0af0950bd4a1db467dd5eceef28516f82f3919aebead"
+-    },
+-    {
+-      "path": "public/assets/icons/plus.svg",
+-      "bytes": 214,
+-      "sha256": "26dceb8f0b3672faebd1edf167a5bcec756223026306fdc3962ee224d792b19d"
+-    },
+-    {
+-      "path": "public/assets/icons/search.svg",
+-      "bytes": 243,
+-      "sha256": "fe6de7469a2f34e3c0d44077f02e8e1e6014a815b124a0bf50a2a5eec0e3bcbb"
+-    },
+-    {
+-      "path": "public/assets/icons/settings.svg",
+-      "bytes": 285,
+-      "sha256": "fbe435dc3c2c5e9c0bb4b681abfd34b92b952169def208ede2b8e1b3690812d8"
+-    },
+-    {
+-      "path": "public/assets/icons/spark.svg",
+-      "bytes": 780,
+-      "sha256": "eb3bd1d0a60d09ae73ecc001c5ee1d563ede478c73c7dab0c9c2fc123c16e912"
+-    },
+-    {
+-      "path": "public/assets/icons/study.svg",
+-      "bytes": 241,
+-      "sha256": "5ce49d32f77c243964f8e8d2858c266f8c23ce48a0c168eb27dfaf97ada4a0b3"
+-    },
+-    {
+-      "path": "public/assets/icons/work.svg",
+-      "bytes": 273,
+-      "sha256": "f9df888cfdfaa439ec2a1911b460e47be35f74fd15ce4ddaf543764bfdcd988a"
+-    },
+-    {
+-      "path": "scripts/generate-sw.mjs",
+-      "bytes": 1851,
+-      "sha256": "b4be1f1aeeb4a485a13905158483382ae2f621820ac3fd45820293343ee589fe"
+-    },
+-    {
+-      "path": "scripts/serve.py",
+-      "bytes": 1445,
+-      "sha256": "8f95c921590f60d9f9d0fcb7c7e4a63c0cc1d93e81663f2732da9f3c49640165"
+-    },
+-    {
+-      "path": "scripts/verify_assets.py",
+-      "bytes": 659,
+-      "sha256": "e42cc99026579b4961bf4f13692945ba4ae46c8607f55c54b8150e471d97b9f6"
+-    },
+-    {
+-      "path": "src/App.tsx",
+-      "bytes": 2764,
+-      "sha256": "ae82ed03d0b1735618aebcf1fc9fe93146b7eda91ec0e546a23157f1d8fd7875"
+-    },
+-    {
+-      "path": "src/components/AppShell.tsx",
+-      "bytes": 9996,
+-      "sha256": "5c1ce312a06effa96f29b91eb39f39e3a80cee7000b1bf54b44eb7be3fc56659"
+-    },
+-    {
+-      "path": "src/components/AppearanceDialog.tsx",
+-      "bytes": 6764,
+-      "sha256": "80835a5b998b04889ec5e47f740382d75c2df43f956f768c90bd22a9654f99df"
+-    },
+-    {
+-      "path": "src/components/EditorPanels.tsx",
+-      "bytes": 11131,
+-      "sha256": "0fc247a977b651e898662658173470e3431501cf9f42abe8650ac4fde66e2aac"
+-    },
+-    {
+-      "path": "src/components/HomeHero.tsx",
+-      "bytes": 8441,
+-      "sha256": "8de26a8f7a7f31ff0d650f070fd93af804644fa2bf5f5fa9c8b8e36510d34017"
+-    },
+-    {
+-      "path": "src/components/MarkdownView.tsx",
+-      "bytes": 5333,
+-      "sha256": "716cbc0e8b361ac8e439b618d0542959283dcdcffa5246bb910f7f7199aec137"
+-    },
+-    {
+-      "path": "src/components/NoteList.tsx",
+-      "bytes": 1777,
+-      "sha256": "9ed4fcb4a1f11320d07b5c72f6b3d77cd1190b23340928cc8f99cc36e55d1539"
+-    },
+-    {
+-      "path": "src/components/Primitives.tsx",
+-      "bytes": 5646,
+-      "sha256": "c9deccd7db8b40fa9d33c5d0f2c457cdb627fd5eefe7352e7fa237ca9e37d592"
+-    },
+-    {
+-      "path": "src/components/RichEditor.tsx",
+-      "bytes": 4271,
+-      "sha256": "27512cd61b481737f75c331ce5ec3b858460e2600fad520ba9a0caba35835839"
+-    },
+-    {
+-      "path": "src/components/SourceEditor.tsx",
+-      "bytes": 4088,
+-      "sha256": "961f40e7d8097aa4c475f7cfeb812a88ca2e1583d1b132983d78dbfd1bc5807f"
+-    },
+-    {
+-      "path": "src/data/context.tsx",
+-      "bytes": 1925,
+-      "sha256": "ae5c29488b9cbae5826095a60110f137053c032aa8205f811d7106b0d1df6259"
+-    },
+-    {
+-      "path": "src/data/repository.ts",
+-      "bytes": 10933,
+-      "sha256": "bddf1bd7bf48ce70dbaab1caeece182373a3b100bc5bd6fd8f4dd72955aade6a"
+-    },
+-    {
+-      "path": "src/data/seed.ts",
+-      "bytes": 3838,
+-      "sha256": "a37bcea0f0d46438e3634aeed6721fe5ba7f8c79b46f9e2a5b96198216ced41f"
+-    },
+-    {
+-      "path": "src/data/types.ts",
+-      "bytes": 2496,
+-      "sha256": "1be9c07dee9d5c8feaa45e3b3a5aa5fb0e010a21f563c942cb5c045971724cd4"
+-    },
+-    {
+-      "path": "src/hooks/appearance.tsx",
+-      "bytes": 3989,
+-      "sha256": "4dd93618236e119004eb6db5daa062771a86c233af3b581d64fcf00bb1b93171"
+-    },
+-    {
+-      "path": "src/lib/backup.ts",
+-      "bytes": 2628,
+-      "sha256": "e86ca971bf910bd78548b2025c23cb8a9bf2faa31e5344403f1041d43d54a703"
+-    },
+-    {
+-      "path": "src/lib/domain.ts",
+-      "bytes": 3854,
+-      "sha256": "a6ea5b0db8ae565cac12c0e0116647d3124634c00003fa019c06d4085a7bc65e"
+-    },
+-    {
+-      "path": "src/lib/export.ts",
+-      "bytes": 1706,
+-      "sha256": "b11ae709acb05a046e529151562809142e9985f50466b1c45b6cfb116434d6d6"
+-    },
+-    {
+-      "path": "src/lib/icons.json",
+-      "bytes": 3454,
+-      "sha256": "48416e1ec69f8599e459f3b2695da3fe18798c8e2711ccc971eff3ebbb003cf8"
+-    },
+-    {
+-      "path": "src/main.tsx",
+-      "bytes": 458,
+-      "sha256": "0d9b7982e13f3bf7629f332e8b0630709fe3c3222e1b68121d0e2d6bb902bb50"
+-    },
+-    {
+-      "path": "src/pages/Assistant.tsx",
+-      "bytes": 9262,
+-      "sha256": "9855f41cb2a8baaebd905e27df28c557d657d66fb16a83be936e39a44dd62ff6"
+-    },
+-    {
+-      "path": "src/pages/Editor.tsx",
+-      "bytes": 14056,
+-      "sha256": "8a0b82c0cb0c8681f5f8d1b6bb8104a2f85b187e131badcb27c55170a2b25351"
+-    },
+-    {
+-      "path": "src/pages/Home.tsx",
+-      "bytes": 7336,
+-      "sha256": "310cdee768c62263c6b77fbae938f9f616bf924589fcca180907d78fd34d14c7"
+-    },
+-    {
+-      "path": "src/pages/Library.tsx",
+-      "bytes": 15019,
+-      "sha256": "e06610ee805449cfbf67074290b1f761b1a44065ba1b54af19687199f62a6e4b"
+-    },
+-    {
+-      "path": "src/pages/Planner.tsx",
+-      "bytes": 10106,
+-      "sha256": "6d239e95dbf8efc6644a392afe3145f1132a0a9ebf908d5581251c1a2f5d6f36"
+-    },
+-    {
+-      "path": "src/pages/Search.tsx",
+-      "bytes": 8106,
+-      "sha256": "ba63e04746def0eabd18fdc828571122ade9954be3ee39e7000adf5854113039"
+-    },
+-    {
+-      "path": "src/pages/Settings.tsx",
+-      "bytes": 17582,
+-      "sha256": "192f9de5ca80fa21da6700513f087df4da26225d72d3a914d6dea41d7dcb2d84"
+-    },
+-    {
+-      "path": "src/styles/application.css",
+-      "bytes": 11969,
+-      "sha256": "b7d366cc48e180939e9af87b5bd4eb4673d7aa89d990b740434e032933860889"
+-    },
+-    {
+-      "path": "src/styles/design.css",
+-      "bytes": 37250,
+-      "sha256": "fcb5d177a301d5ef95d9b88d85bf421ae8791239f40c2376995f61bc1550224f"
+-    },
+-    {
+-      "path": "tests/domain.test.ts",
+-      "bytes": 6333,
+-      "sha256": "11bdf819ac730a29705133a6ae67aa272fd94acb2bee7e87b6afab07ab78d255"
+-    },
+-    {
+-      "path": "tsconfig.json",
+-      "bytes": 342,
+-      "sha256": "d0aa39e3fbc5e5bedb4d9995ccfaea7cd1063299fa1b48f3bd194230e8643907"
+-    },
+-    {
+-      "path": "vite.config.ts",
+-      "bytes": 294,
+-      "sha256": "36da9748ad7f08a13fd01c0e67c803c1ae3e5e2d021aa87b58222da2550c2881"
+-    }
+-  ]
+-}
 diff --git a/README.md b/README.md
-index 585b77a..b250c8d 100644
+index 585b77a..39f4f4f 100644
 --- a/README.md
 +++ b/README.md
 @@ -2,14 +2,15 @@
@@ -48,10 +1246,497 @@ index 585b77a..b250c8d 100644
  设置中可查看 AI 与连接界面，但 **API Key、Codex 授权、真实上传、MySQL、跨设备同步、完整服务端备份与后台作业需要后端**。浏览器模式不会显示“已连接服务端”或“模型调用成功”。
  
 -`src/data/repository.ts` 中保留 HTTP 接口适配入口。`.env.example` 提供切换参数，详细对接说明在 [docs/后端对接边界.md](docs/后端对接边界.md)。**API 模式是待联调接口，不是已完成的全栈版本**；正式后端 DTO、分页、保存幂等、离线提交队列、SSE、授权、上传会话需要联合确认与联调。
-+`src/data/server.ts` 实现真实 API、幂等保存、增量失效同步、上传会话、后台导出与 AI 请求。原 [后端对接边界](docs/后端对接边界.md) 记录前端初始交付状态；当前接口以根目录 `contracts/openapi.json` 为准，剩余限制见 `../docs/known-issues.md`。
++`src/data/server.ts` 实现真实 API、幂等保存、增量失效同步、上传会话、后台导出与 AI 请求。原 [后端对接边界](../docs/archive/2026-10-23_01-development-history/front/docs/后端对接边界.md) 记录前端初始交付状态；当前接口以根目录 `contracts/openapi.json` 为准，剩余限制见 [问题与功能边界](../docs/archive/2026-10-23_01-development-history/docs/known-issues.md)。
  
  ## 5. 目录说明
  
+@@ -76,12 +77,13 @@ npm run build
+ | `src/styles/design.css` | 最终交付包 CSS，只调整资产引用路径 |
+ | `src/styles/application.css` | 可操作控件、错误状态与无障碍补充 |
+ | `public/assets/` | 交付包完整原始资产与字体许可 |
+-| `design-spec/` | 设计令牌、外观默认值、词库、验收清单与资产哈希 |
++| `design-spec/source-assets.json` | 资产校验脚本使用的原始资产哈希 |
++| `../docs/archive/` | 历史设计规范、前端交付说明与验收记录 |
+ | `dist/` | 已构建、可直接静态服务的版本 |
+ | `scripts/` | 静态启动、离线壳生成、原始资产校验 |
+ | `tests/` | 目录、保存、恢复、检索、原文及持久化规则验证 |
+ 
+-阅读 [设计对应与验收.md](docs/设计对应与验收.md) 查看来源对应、实际验证和未覆盖的设备/服务范围。
++阅读 [设计对应与验收.md](../docs/archive/2026-10-23_01-development-history/front/docs/设计对应与验收.md) 查看原始交付的来源对应、实际验证和未覆盖的设备/服务范围。开发过程文档统一保存到根目录 `docs/archive/`，按日期与序号建立归档批次。
+ 
+ ## 6. 设计资产说明
+ 
+diff --git a/design-spec/appearance-defaults.json b/design-spec/appearance-defaults.json
+deleted file mode 100644
+index 6eabbb4..0000000
+--- a/design-spec/appearance-defaults.json
++++ /dev/null
+@@ -1,11 +0,0 @@
+-{
+-  "glassEnabled": true,
+-  "backgroundId": "wild",
+-  "transparency": 28,
+-  "colorMode": "light",
+-  "titleAssetId": "fengyue-final",
+-  "subtitleVisible": true,
+-  "clickPhraseEnabled": true,
+-  "reduceMotion": false,
+-  "nextPhraseIndex": 0
+-}
+diff --git a/design-spec/design-tokens.json b/design-spec/design-tokens.json
+deleted file mode 100644
+index 7ee5e50..0000000
+--- a/design-spec/design-tokens.json
++++ /dev/null
+@@ -1,116 +0,0 @@
+-{
+-  "identity": {
+-    "name": "GuLuNote",
+-    "title": "风月不言说",
+-    "subtitle": "让思绪，有处安放"
+-  },
+-  "light": {
+-    "background": "#F5F2EB",
+-    "surface": "#FFFEFA",
+-    "ink": "#263D38",
+-    "secondary": "#586760",
+-    "muted": "#666E65",
+-    "accent": "#48695B",
+-    "soft": "#E4EBE3",
+-    "seal": "#A34F3E",
+-    "focus": "#2B6F68"
+-  },
+-  "dark": {
+-    "background": "#182721",
+-    "surface": "#20352D",
+-    "ink": "#ECEDE3",
+-    "secondary": "#C8D2C5",
+-    "muted": "#B6C4B9",
+-    "accent": "#A7C4AA",
+-    "soft": "#3D5549"
+-  },
+-  "glass": {
+-    "enabled": true,
+-    "transparency": 28,
+-    "min": 0,
+-    "max": 60,
+-    "backdropBlur": 0,
+-    "fillAlphaFormula": "1 - transparency / 100"
+-  },
+-  "spacing": [
+-    4,
+-    8,
+-    12,
+-    16,
+-    24,
+-    32,
+-    48
+-  ],
+-  "radius": {
+-    "hero": 24,
+-    "panel": 18,
+-    "card": 12,
+-    "button": 9,
+-    "tag": 4
+-  },
+-  "hero": {
+-    "desktopHeight": 270,
+-    "mobileHeight": 214,
+-    "titleDesktop": {
+-      "left": 28,
+-      "top": -8,
+-      "widthPercent": 74,
+-      "height": 250
+-    },
+-    "titleMobile": {
+-      "left": 14,
+-      "top": 38,
+-      "widthPercent": 92,
+-      "height": 113
+-    },
+-    "titleAsset": "assets/calligraphy/fengyue-title.png",
+-    "imageSize": [
+-      2172,
+-      724
+-    ],
+-    "inkBboxExclusive": [
+-      22,
+-      134,
+-      2155,
+-      563
+-    ],
+-    "compactHeight": 240
+-  },
+-  "phrase": {
+-    "defaultVisible": false,
+-    "enabled": true,
+-    "autoCycle": false,
+-    "durationMs": 1800,
+-    "enterMs": 280,
+-    "holdUntilMs": 1280,
+-    "dyIn": 6,
+-    "dyOut": -3,
+-    "desktopSize": 28,
+-    "desktopSpacing": 5,
+-    "mobileSize": 22,
+-    "mobileSpacing": 3,
+-    "safeInset": 16,
+-    "obstacleGap": 8,
+-    "anchors": [
+-      {
+-        "id": "A",
+-        "leftPercent": 78,
+-        "top": 65
+-      },
+-      {
+-        "id": "B",
+-        "leftPercent": 82,
+-        "top": 113
+-      },
+-      {
+-        "id": "C",
+-        "leftPercent": 72,
+-        "top": 196
+-      }
+-    ],
+-    "compactAnchor": {
+-      "right": 20,
+-      "top": 170
+-    }
+-  }
+-}
+diff --git a/design-spec/phrases.json b/design-spec/phrases.json
+deleted file mode 100644
+index a8b80a3..0000000
+--- a/design-spec/phrases.json
++++ /dev/null
+@@ -1,46 +0,0 @@
+-[
+-  {
+-    "id": "p01",
+-    "text": "星垂野阔"
+-  },
+-  {
+-    "id": "p02",
+-    "text": "空林出月"
+-  },
+-  {
+-    "id": "p03",
+-    "text": "万山纵游"
+-  },
+-  {
+-    "id": "p04",
+-    "text": "天光憔悴"
+-  },
+-  {
+-    "id": "p05",
+-    "text": "见秋知岁"
+-  },
+-  {
+-    "id": "p06",
+-    "text": "无木成林"
+-  },
+-  {
+-    "id": "p07",
+-    "text": "无水行舟"
+-  },
+-  {
+-    "id": "p08",
+-    "text": "积深不厚"
+-  },
+-  {
+-    "id": "p09",
+-    "text": "积年不旧"
+-  },
+-  {
+-    "id": "p10",
+-    "text": "不期而遇"
+-  },
+-  {
+-    "id": "p11",
+-    "text": "一期一会"
+-  }
+-]
+diff --git "a/design-spec/\351\241\265\351\235\242\344\270\216\347\212\266\346\200\201.md" "b/design-spec/\351\241\265\351\235\242\344\270\216\347\212\266\346\200\201.md"
+deleted file mode 100644
+index b964ee0..0000000
+--- "a/design-spec/\351\241\265\351\235\242\344\270\216\347\212\266\346\200\201.md"
++++ /dev/null
+@@ -1,44 +0,0 @@
+-# 页面与状态清单
+-
+-
+-
+-| 页面 | 正式路由建议 | 页面职责 |
+-| --- | --- | --- |
+-| 工作台 | `/home` | 主题、最近/置顶、今日小事、待办摘要 |
+-| 目录 | `/sections/:section/folders/:id` | 树、子目录、笔记列表 |
+-| 待整理 | `/inbox` | 未归类笔记与主动整理 |
+-| 笔记 | `/notes/:id` | 编辑、预览、分栏与附属面板 |
+-| 搜索 | `/search?q=...` | 范围、筛选、结果和定位 |
+-| 计划 | `/planner?view=day` | 今天、周、月、年、长期 |
+-| AI 助手 | `/assistant` | 范围、问题、回答、引用 |
+-| 设置 | `/settings/:tab` | 外观、编辑、AI、文件、数据、连接 |
+-| 后台任务 | `/activity` | 导入、导出、备份等真实进度 |
+-
+-页面样例用本地内存路由切换展示布局，正式应用应接入真实 URL、浏览器前进后退和滚动恢复。附件、历史、引用和分析放在笔记内的抽屉/弹窗，不增加一排常驻主导航。
+-
+-≥1280px：220px 全局导航，32px 主间隔；工作台为主要笔记列表 + 300px 事项栏。1024–1279px：导航和列表适当收紧，必要时把事项栏移到下方。768–1023px：采用紧凑导航与单主内容，主题中的短词收成固定小槽。≤767px：隐藏桌面侧栏，顶部品牌与动作，底部四导航，单列内容。参考页面最大外框宽 1660px。
+-
+-手机主题框高 214px，标题容器左距 14px、上距 38px、宽约 92%、高 113px；320px 宽时高度 100px、上距 43px。五字完整保持一行，不能裁掉两端。功能内容仍在首屏出现，不把首页做成纯主题封面。
+-
+-手机编辑时主操作和保存状态保持可见。软键盘弹出时收起底部主导航，工具条避开安全区；页面样例展示静态布局，真实键盘与安全区需在设备上验收。代码块和长表格局部横滚，整个页面不能横向溢出。200% 辅助字号时允许主题区增高或改流式布局。
+-
+-
+-## 统一状态
+-
+-
+-
+-| 场景 | 视觉 | 文字与动作 |
+-| --- | --- | --- |
+-| 初次无笔记 | 简洁空卡、主要按钮 | 先写一篇，再慢慢归类；新建/导入 |
+-| 列表加载 | 与内容同尺寸骨架 | 不跳高、不闪出虚假空态 |
+-| 列表错误 | 可读提示区 | 没有读到内容，请重试；保留筛选 |
+-| 保存中 | 小状态文字/进度点 | 正在保存；不覆盖编辑内容 |
+-| 上传失败 | 文件行错误状态 | 文件名、原因、重试/取消 |
+-| AI 未配置 | 清楚连接入口 | 先配置 AI 服务；其他功能正常 |
+-| AI 取消 | 静态终态 | 已停止；保留问题及已收到内容 |
+-| 备份处理中 | 阶段、百分比或不定进度 | 不虚构精确百分比 |
+-| 删除确认 | 明确对象与范围 | 删除后不可直接找回；取消/删除 |
+-| 状态未知 | 中性说明 | 状态暂不可用；不伪造成功或 0 |
+-
+-Toast 用于短暂结果和非阻塞提示，约 2–3 秒。保存失败、数据覆盖、无法持久化等重要信息应留在可见状态区，不能只闪一下就消失。危险操作与普通主按钮颜色区分。
+-
+diff --git "a/design-spec/\351\252\214\346\224\266\346\270\205\345\215\225.md" "b/design-spec/\351\252\214\346\224\266\346\270\205\345\215\225.md"
+deleted file mode 100644
+index e7ba134..0000000
+--- "a/design-spec/\351\252\214\346\224\266\346\270\205\345\215\225.md"
++++ /dev/null
+@@ -1,35 +0,0 @@
+-# 最终界面验收清单
+-
+-
+-
+-| 编号 | 验收项 | 通过条件 |
+-| --- | --- | --- |
+-| V01 | 应用与主题 | GuLuNote、风月不言说、副题准确 |
+-| V02 | 字距与章法 | 五字横向成行，有呼吸感，笔锋完整 |
+-| V03 | 风字辨识 | 内部交叉清楚，缩小后仍可辨 |
+-| V04 | 默认首页 | 无默认四字词、无教学提示或自动出现 |
+-| V05 | 第一次/第二次点击 | 星垂野阔、空林出月，留白内显示 |
+-| V06 | 效果结束 | 约 1800ms 清空，不自动出下一词 |
+-| V07 | 11 词循环 | 第 12 次回首词，相邻词不重复 |
+-| V08 | 快速连点 | 仅最新一词，无叠字、旧回调误删和补播 |
+-| V09 | 点击开关 | 关即清空，重开不自动出词 |
+-| V10 | 减少动态 | 即时显示/收起，无淡变和位移 |
+-| V11 | 功能兼容 | 搜索、标签、任务、导航正常响应 |
+-| V12 | 模态、切页、失焦 | 清理词节点和计时器 |
+-| V13 | 拖动与键盘 | 无拖动误触，键盘普通操作不生成装饰 |
+-| V14 | 位置安全 | 320/390/768/1024/1280/1440px 无越界、无遮挡 |
+-| V15 | 侧栏细节 | 搜索、四个分区图形、数量、夜读、状态完整 |
+-| V16 | 材质 | 玻璃清透不模糊，关闭恢复纸面 |
+-| V17 | 四图与明暗 | 图片焦点正确、字体清楚、正文稳定 |
+-| V18 | 最近/置顶 | 同级切换，空态独立，不重建主题 |
+-| V19 | 今日与待办 | 有未完成任务时不错误回退待整理 |
+-| V20 | 编辑与保存 | 状态依据真实持久化结果，手动历史语义准确 |
+-| V21 | AI 与引用 | 范围可见、主动调用、引用可追溯、不改正文 |
+-| V22 | 空错加载 | 空、失败、加载、未知状态明确区分 |
+-| V23 | 模态焦点 | 焦点限制/恢复、Escape、读屏标签正确 |
+-| V24 | 字体与资源失败 | 可读回退，正文和按钮不被阻塞 |
+-| V25 | 辅助字号/强制颜色 | 无功能丢失，装饰可退让 |
+-| V26 | 包完整性 | 所有资源本地可用，校验通过，无缺图缺字体 |
+-
+-页面样例已做的检查与正式产品待验事项见 `docs/验证记录.md`。后端持久化、真实上传、AI 请求、设备性能、完整辅助技术和所有图片/透明度组合属于实际开发验收；设计图和演示不能代替这些结果。
+-
+diff --git a/docs/layout-checks.json b/docs/layout-checks.json
+deleted file mode 100644
+index 9a83d38..0000000
+--- a/docs/layout-checks.json
++++ /dev/null
+@@ -1,54 +0,0 @@
+-{
+-  "date": "2026-10-22",
+-  "method": "Cloud Chrome, same-origin iframe viewport check",
+-  "results": [
+-    {
+-      "viewport": 320,
+-      "scrollWidth": 320,
+-      "heroWidth": 296,
+-      "heroHeight": 214,
+-      "overflow": false,
+-      "phraseCountOnClick": 1
+-    },
+-    {
+-      "viewport": 390,
+-      "scrollWidth": 390,
+-      "heroWidth": 358,
+-      "heroHeight": 214,
+-      "overflow": false,
+-      "phraseCountOnClick": 1
+-    },
+-    {
+-      "viewport": 768,
+-      "scrollWidth": 768,
+-      "heroWidth": 550,
+-      "heroHeight": 240,
+-      "overflow": false,
+-      "phraseCountOnClick": 1
+-    },
+-    {
+-      "viewport": 1024,
+-      "scrollWidth": 1024,
+-      "heroWidth": 777,
+-      "heroHeight": 270,
+-      "overflow": false,
+-      "phraseCountOnClick": 1
+-    },
+-    {
+-      "viewport": 1280,
+-      "scrollWidth": 1280,
+-      "heroWidth": 976,
+-      "heroHeight": 270,
+-      "overflow": false,
+-      "phraseCountOnClick": 1
+-    },
+-    {
+-      "viewport": 1440,
+-      "scrollWidth": 1440,
+-      "heroWidth": 1136,
+-      "heroHeight": 270,
+-      "overflow": false,
+-      "phraseCountOnClick": 1
+-    }
+-  ]
+-}
+diff --git "a/docs/\345\220\216\347\253\257\345\257\271\346\216\245\350\276\271\347\225\214.md" "b/docs/\345\220\216\347\253\257\345\257\271\346\216\245\350\276\271\347\225\214.md"
+deleted file mode 100644
+index 121dfeb..0000000
+--- "a/docs/\345\220\216\347\253\257\345\257\271\346\216\245\350\276\271\347\225\214.md"
++++ /dev/null
+@@ -1,42 +0,0 @@
+-# 后端对接边界
+-
+-**交付物只包含前端。默认浏览器演示可以独立运行；HTTP 适配层是后端联调的起点。**
+-
+-## 1. 模块位置
+-
+-- 页面通过 `useLibrary()` 获取数据，不直接访问 MySQL 或文件系统。
+-- `src/data/types.ts` 定义前端领域对象。
+-- `src/data/repository.ts` 分开浏览器演示与 HTTP 实现。
+-- `VITE_DATA_MODE=api` 启用 HTTP，所有请求走同源 `VITE_API_BASE`，默认 `/api/v1`。请求失败不会悄悄回到演示模式。
+-- Vite 开发代理默认转到 `127.0.0.1:8000`，正式部署需配置自己的反向代理。
+-
+-## 2. 当前适配约定
+-
+-前端当前以一个 `LibraryData` 快照驱动页面，HTTP 初始化入口为 **`GET /frontend/bootstrap`**，返回 notes、folders、tasks、versions、assets、preferences。该入口是本交付明确的前端聚合约定，**并非声称 v1.0 已定义或已有后端实现**。
+-
+-写入命令集中在 `apiCommand()`；笔记正文用 `PUT /notes/{id}/content`，元信息、目录、任务、历史、设置等由该函数映射。返回成功后刷新快照。后端如直接使用 v1.0 的拆分 API，应改造这一层，把列表、分页、字段命名、revision 和作业结果映射成前端对象，页面视觉无需修改。
+-
+-当前 HTTP 映射尚未实现 v1.0 全套幂等/同步协议，**不建议直接指向存有正式笔记的服务**。需要联合确认的差异包括：
+-
+-| 领域 | 联调时要补齐的正式协议 |
+-| --- | --- |
+-| 初始化 | 正式 `/bootstrap` 的 library_id/epoch、分页目录与笔记获取、能力开关 |
+-| 内容保存 | markdown 字段映射、稳定 operation_id、client_id/client_seq/base_revision、返回覆盖标记、手动检查点 outbox |
+-| 元信息 | `/metadata` 或明确 move/tags/favorite/pin 命令，expected_revision |
+-| 目录删除 | `/deletion-previews` 影响范围与 token，再 `/deletions`；按 job_id 查询清理状态 |
+-| 历史恢复 | 正式 `/notes/{id}/restore`、version_id/current_revision，409 再确认 |
+-| 附件 | `/uploads` 会话、传输/取消/重试、complete、ready 后稳定 asset 引用、真实下载 URL |
+-| 搜索 | 服务端分页、中文/技术词匹配、scope、snippets/anchor、结果定位 |
+-| AI | analyses/questions、SSE events、取消、provider/scope_hash、引用版本校验、来源失效 |
+-| 服务与授权 | 掩码配置、独立测试连接、Codex 官方授权状态轮询与退出 |
+-| 数据任务 | exports/imports/backups/restores 的预检、确认、作业阶段、真实下载地址 |
+-| 离线 | 缓存已访问笔记、不可变提交队列、库身份变化、删除 tombstone、恢复顺序与重试 |
+-| 局域网 | 真实监听开关与地址，不能只变更前端显示 |
+-
+-## 3. 已有状态原则
+-
+-浏览器演示只有 IndexedDB 写入成功才显示浏览器已保存。服务模式只有 HTTP 成功才允许进入后续成功状态。保存失败会保留浏览器草稿及当前输入，不把 AI、上传或授权操作伪造为成功。
+-
+-真实 API 模式不得把浏览器导出包称为 MySQL 全量备份，不得把 Mock 回答作为真实模型验收。服务密钥只允许提交给同源后端，不写入 localStorage、IndexedDB 或普通备份。
+-
+-本文件列出的是后端集成边界；页面外观、主题素材、组件与浏览器本地交互已经包含在交付中。
+diff --git "a/docs/\350\256\276\350\256\241\345\257\271\345\272\224\344\270\216\351\252\214\346\224\266.md" "b/docs/\350\256\276\350\256\241\345\257\271\345\272\224\344\270\216\351\252\214\346\224\266.md"
+deleted file mode 100644
+index e55dbfc..0000000
+--- "a/docs/\350\256\276\350\256\241\345\257\271\345\272\224\344\270\216\351\252\214\346\224\266.md"
++++ /dev/null
+@@ -1,75 +0,0 @@
+-# 设计对应与前端验收
+-
+-日期：2026-10-22。范围：本次 `GuLuNote/front/` 前端交付。
+-
+-## 一、依据与优先级
+-
+-1. 最终界面交付包的 Markdown 规范、`preview/style.css`、页面样例、图稿和 `assets/` 是视觉依据。
+-2. 产品需求 v1.0 解释数据含义、保存/历史、任务、AI 用户确认等规则。
+-3. 技术与界面设计 v1.0 补充 React/TypeScript/Vite、源码编辑、富文本原文保护、Markdown 渲染等技术方向。
+-
+-不会采用 v1.0 的“栖墨/QIMO”名称或其界面代替最终 GuLuNote 方案。最终原始素材全部复制，CSS 仅把 `../assets/` 改为 `/assets/`，功能补充单独放置。
+-
+-## 二、视觉对应
+-
+-| 最终规范 | 实现 |
+-| --- | --- |
+-| 风月不言说横排五字、字距保留、完整笔锋 | 原始 2172×724 RGBA 字稿，CSS alpha mask，未逐字重排或横向拉伸 |
+-| 主题区/朱印/副题/山月 | `HomeHero.tsx`；朱印按实际墨迹边界计算；日期由当前时区生成 |
+-| 浅色与夜读语义色 | 原始 CSS `--ink/--paper/--accent/--soft` 等变量 |
+-| 玻璃透明度默认 28%，不模糊 | `--alpha=1-transparency/100`；`backdrop-filter:none` |
+-| 山野、林间、暮云、湖山 | 四张原图，原裁切焦点，cover，不拉伸 |
+-| 关闭玻璃恢复纸面 | 隐藏 scene/veil；保留书法/副题/山月 |
+-| 恢复默认外观 | 浅色纸面，山野记录，28%；保留题词与减少动态选择 |
+-| 点击题词 | 原词库 11 项，1800ms，一次一词，字体/字号/锚点与规范对应 |
+-| 最近/置顶同级标签 | 原有 tabs 外观，切换列表不重新挂载主题 |
+-| 今日与长期事项分开 | 今天只读日安排，摘要依据全部未完成演示任务判定 |
+-| 正文稳定纸面 | 编辑页强制不透明正文背景，主题和题词不进入编辑器 |
+-| 外观草稿预览 | 原两栏弹窗；应用才持久化，取消不改变主页 |
+-| 小屏 | 原手机单列主题与底栏；点击品牌可展开知识库导航，保持顶部两个动作按钮 |
+-
+-为接入真实前端状态，示意数量、固定日期、“已连接 · 示意”和固定成功提示分别替换成实际演示数据计数、当前日期及真实的浏览器保存状态。它们不是视觉风格替换。
+-
+-## 三、实际验证记录
+-
+-| 检查 | 结果 |
+-| --- | --- |
+-| TypeScript 严格检查与 Vite production build | 通过 |
+-| 核心逻辑测试 | 13 项通过 |
+-| 原始视觉资源哈希 | 全部原始资产与来源字节一致 |
+-| 浏览器首页与外观弹窗 | 已对照最终图稿检查书法、构图、背景、玻璃、侧栏与组件布局 |
+-| 外观候选切换后取消 | 主页仍为原背景，未写入候选外观 |
+-| 置顶标签 | 列表收为实际置顶项；主题未重挂载 |
+-| 点击题词 | 各检查宽度都能显示单个词；1800ms 后清空；打开模态清空 |
+-| 新建、编辑、手动保存 | 通过；普通 HTTP 下 UUID 使用 getRandomValues 回退 |
+-| 刷新笔记页 | 标题和正文保留 |
+-| 公式与任务清单预览 | KaTeX 和 GFM 复选框显示正常 |
+-| 手动历史 | 手动保存出现一条真实版本记录 |
+-| 富文本模式 | 标题可编辑；公式、清单、技术源码保留；切回源码保留其他块 |
+-| 普通搜索 | `run_id` 能找到刚保存的笔记并高亮 |
+-| 计划事项 | 添加日事项、保存、完成与展开已完成入口通过 |
+-
+-### 响应式实测
+-
+-在同一浏览器的固定宽度 iframe 中检查真实应用；这属于 CSS 布局检查，不等同于真实手机设备验收。
+-
+-| 内容视口宽度 | 文档滚动宽度 | 主题宽度 | 主题高度 | 首页横向溢出 |
+-| ---: | ---: | ---: | ---: | --- |
+-| 320 | 320 | 296 | 214 | 无 |
+-| 390 | 390 | 358 | 214 | 无 |
+-| 768 | 768 | 550 | 240 | 无 |
+-| 1024 | 1024 | 777 | 270 | 无 |
+-| 1280 | 1280 | 976 | 270 | 无 |
+-| 1440 | 1440 | 1136 | 270 | 无 |
+-
+-### 测试覆盖的关键规则
+-
+-目录防环与重名、目录跨分区移动、待整理取消收藏、元数据不改变正文修改时间、自动保存不创建快照、手动版本去重和保留上限、历史恢复不回退目录/标签、已删除笔记不被旧内容复活、目录级联删除、中文/技术词搜索、任务时间范围、外观非法值回退、富文本未修改时逐字往返、IndexedDB 保存后重新读取、恢复数据前清理旧草稿。
+-
+-## 四、明确的验证范围
+-
+-这次是前端交付，未验证真实后端、MySQL、跨设备同步、真实模型/账号授权、上传会话、服务端备份恢复和后台任务。API 适配层保留对接入口，不能据此宣称全栈接口已经联调通过。
+-
+-尚需在目标设备检查：真实手机软键盘、安全区、触控笔、读屏软件、200% 辅助字号、系统强制颜色、每种图片/透明度/主题组合的文字对比度、目标机器性能，以及可信 HTTPS 下的离线应用壳。当前代码包含对应响应式、减少动态和失败回退处理，但不会将未实际执行的设备验收写为通过。
+-
+-富文本是受控辅助编辑，复杂结构仍由源码卡片编辑；自定义 HTML 不执行，未知语法原文保留。浏览器 PDF 导出使用打印功能，分页会受浏览器与打印设置影响。
 diff --git a/package-lock.json b/package-lock.json
 index 7153c13..f924eea 100644
 --- a/package-lock.json

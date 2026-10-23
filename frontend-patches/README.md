@@ -25,4 +25,4 @@ python3 scripts/frontend_patch.py --baseline /path/to/original/front
 python3 scripts/frontend_patch.py --baseline /path/to/original/front --check
 ```
 
-脚本先生成累计补丁，再从新复制的原始基线验证应用并逐文件核对。验收摘要见 `docs/stages/review-20261023/patch-check.json`；已修复与未完成边界见 `docs/known-issues.md`。
+脚本先生成累计补丁，再从新复制的原始基线验证应用并逐文件核对。上轮验收摘要见 [补丁核验记录](../docs/archive/2026-10-23_01-development-history/docs/stages/review-20261023/patch-check.json)；已修复与未完成边界见 [问题记录](../docs/archive/2026-10-23_01-development-history/docs/known-issues.md)。本次文档归档后的补丁核验见 [归档验证记录](../docs/archive/2026-10-23_01-development-history/archive-check.json)。

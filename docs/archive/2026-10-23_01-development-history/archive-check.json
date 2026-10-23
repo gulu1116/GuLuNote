@@ -1,0 +1,92 @@
+{
+  "archive_date": "2026-10-23",
+  "verified_at": "2026-10-23T15:17:33+08:00",
+  "source_head": "91decab4f7bc2fae8c6282334bba53abc8a6938c",
+  "scope": "历史文档归档、入口引用与前端历史资料移出；本批未修改业务代码。",
+  "file_integrity": {
+    "status": "passed",
+    "files": 199,
+    "moved": 196,
+    "readme_copies": 3,
+    "bytes": 153836032,
+    "tracked_before": 39,
+    "method": "逐文件比较归档前后的文件大小和 SHA-256"
+  },
+  "readme_policy": {
+    "status": "passed",
+    "original_historical_readmes_retained": 3,
+    "original_readme_snapshots": 3
+  },
+  "preexisting_deletions_preserved": {
+    "status": "passed",
+    "count": 18
+  },
+  "frontend": {
+    "typecheck": "passed",
+    "tests": {
+      "passed": 51,
+      "failed": 0
+    },
+    "production_build": "passed",
+    "original_assets": {
+      "matched": 35,
+      "mismatched": 0
+    },
+    "patch": {
+      "patch_sha256": "78a583a29e20cbe714d017200ec520665a2f96c92d94843abac7847441a4ae70",
+      "bytes": 236452,
+      "apply_check": "passed",
+      "byte_match": "passed"
+    },
+    "change_scope": {
+      "status": "passed",
+      "runtime_sources_unchanged": true,
+      "removed_historical_files": [
+        "DELIVERY_MANIFEST.json",
+        "design-spec/appearance-defaults.json",
+        "design-spec/design-tokens.json",
+        "design-spec/phrases.json",
+        "design-spec/页面与状态.md",
+        "design-spec/验收清单.md",
+        "docs/layout-checks.json",
+        "docs/后端对接边界.md",
+        "docs/设计对应与验收.md"
+      ],
+      "updated_frontend_files": [
+        "README.md"
+      ],
+      "added_frontend_files": []
+    }
+  },
+  "git_bundle": {
+    "status": "passed",
+    "path": "history.bundle",
+    "history": "原交付完整历史快照；本轮新提交以当前仓库为准"
+  },
+  "version_control": {
+    "original_tracked_files": 39,
+    "original_local_files": 160,
+    "policy": "保持原跟踪边界，本地原件物理归档；不将原未跟踪的大型交付材料自动加入 Git。"
+  },
+  "original_design_package": {
+    "status": "passed",
+    "manifest_entries": 93,
+    "original_layout_differences_resolved": [
+      {
+        "original_manifest_path": "GuLuNote_最终界面设计.md",
+        "actual_archive_path": "docs/GuLuNote_最终界面设计.md"
+      },
+      {
+        "original_manifest_path": "GuLuNote_最终界面设计.pdf",
+        "actual_archive_path": "docs/GuLuNote_最终界面设计.pdf"
+      }
+    ],
+    "note": "原清单未改写，两个主文档在归档前已位于项目 docs/ 下。"
+  },
+  "entry_links": {
+    "status": "passed",
+    "readme_files": 8,
+    "local_links_checked": 60
+  },
+  "status": "passed"
+}

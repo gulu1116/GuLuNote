@@ -1,0 +1,1627 @@
+{
+  "archive_date": "2026-10-23",
+  "batch": "01",
+  "purpose": "开发过程中的需求、设计、阶段报告、已修复问题、验收证据及原始交付快照归档",
+  "source_head": "91decab4f7bc2fae8c6282334bba53abc8a6938c",
+  "path_base": "所有 archived_path 均相对于本 INDEX.json 所在目录，original_path 相对于项目根目录。",
+  "readme_policy": "原位置 README.md 保留；历史文档包的 README 另存原文副本，保持包内资料和原始校验清单完整。",
+  "tracking_policy": "保持原有版本控制边界：原已跟踪文件以重命名提交，原未跟踪交付材料保留为本地归档；前端历史文件的移出由累计补丁记录。",
+  "preexisting_missing_documents": [
+    "docs/sources/01-_-_v1.0.md",
+    "docs/sources/02-00_-.md",
+    "docs/sources/03-09_-.md",
+    "docs/sources/04-P0_-.md",
+    "docs/sources/05-P1_-.md",
+    "docs/sources/06-P2_-.md",
+    "docs/sources/07-P3_-.md",
+    "docs/sources/08-P4_-.md",
+    "docs/sources/09-P5_-.md",
+    "docs/sources/10-P6_AI-.md",
+    "docs/sources/11-P7_-.md",
+    "docs/sources/12-P8_-.md",
+    "docs/sources/13-README.md",
+    "docs/sources/15-GuLuNote_-.md",
+    "docs/sources/SHA256.json"
+  ],
+  "summary": {
+    "files": 199,
+    "moved": 196,
+    "readme_copies": 3,
+    "bytes": 153836032,
+    "tracked_before": 39
+  },
+  "files": [
+    {
+      "original_path": "DELIVERY.json",
+      "archived_path": "DELIVERY.json",
+      "action": "move",
+      "bytes": 20637,
+      "sha256": "deff8d4f3279fc20a159be9aaf62cabc77208f13bac0e41f33d67c5c9442fd7c",
+      "tracked_before": false
+    },
+    {
+      "original_path": "START_HERE.md",
+      "archived_path": "START_HERE.md",
+      "action": "move",
+      "bytes": 651,
+      "sha256": "b50d7b7662cb8e2612440f447f020cdba90699adf50c30ac130601e4bb156d5c",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/11.jpg",
+      "archived_path": "docs/11.jpg",
+      "action": "move",
+      "bytes": 99647,
+      "sha256": "3a26c8ef5507dc6201447804ce4a0413334b3fb11182cfb8e4a12cdc04025ce7",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/22.jpg",
+      "archived_path": "docs/22.jpg",
+      "action": "move",
+      "bytes": 1299070,
+      "sha256": "f8c961a5d73c381edcd6b911aaf370b826d60a74cd9374c3af0a9fbcac775186",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/33.jpg",
+      "archived_path": "docs/33.jpg",
+      "action": "move",
+      "bytes": 1113237,
+      "sha256": "90f62ba0b839c63031ccf660b1c81b359c463c25224bdf90af0e1309d9ba50ad",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/44.png",
+      "archived_path": "docs/44.png",
+      "action": "move",
+      "bytes": 1162014,
+      "sha256": "29d9ec04d6d3e373a7a37b23d96dbc31e200a646ab3c4cc196827c95622c7dd5",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/MANIFEST.json",
+      "archived_path": "docs/GuLuNote_Final_Design/MANIFEST.json",
+      "action": "move",
+      "bytes": 14983,
+      "sha256": "c18e704f61b9727769db8cec5d8c9b9d08bd375358ebd224ec00e137c7918825",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/README.md",
+      "archived_path": "docs/GuLuNote_Final_Design/README.md",
+      "action": "copy_readme",
+      "bytes": 2224,
+      "sha256": "8f51ecd509facf8b7dc86bfcd7122fca62aaaad004aec032f0d759d12fb12ca6",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/SHA256SUMS.txt",
+      "archived_path": "docs/GuLuNote_Final_Design/SHA256SUMS.txt",
+      "action": "move",
+      "bytes": 8419,
+      "sha256": "cfff36cb852d2c5d84d03071608104a9c9fc1882e50c952ce0af1db86fbb619f",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/assets/backgrounds/cloud.jpg",
+      "archived_path": "docs/GuLuNote_Final_Design/assets/backgrounds/cloud.jpg",
+      "action": "move",
+      "bytes": 154837,
+      "sha256": "9cab4d021334be7c9b9dfc0627a0ca754390177b978c10ef00c7a712aebf5150",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/assets/backgrounds/forest.jpg",
+      "archived_path": "docs/GuLuNote_Final_Design/assets/backgrounds/forest.jpg",
+      "action": "move",
+      "bytes": 463854,
+      "sha256": "c9e38ef59c1e1ea7830341e55673175576e83f1c73486b9fcf8ee004bc330cf3",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/assets/backgrounds/lake.jpg",
+      "archived_path": "docs/GuLuNote_Final_Design/assets/backgrounds/lake.jpg",
+      "action": "move",
+      "bytes": 302757,
+      "sha256": "881c80b97d1abf3861c22d97836985fddbffa57a01f3408fbf629ecbf98324c9",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/assets/backgrounds/wild.jpg",
+      "archived_path": "docs/GuLuNote_Final_Design/assets/backgrounds/wild.jpg",
+      "action": "move",
+      "bytes": 156477,
+      "sha256": "66097f3fd2d1e5f2006cf93480a67feb362cd38337803fc430416a8fcb11db7d",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/assets/calligraphy/fengyue-title.png",
+      "archived_path": "docs/GuLuNote_Final_Design/assets/calligraphy/fengyue-title.png",
+      "action": "move",
+      "bytes": 501268,
+      "sha256": "a2284a011281e9e44c75d5157d932e694af474187b89c1dacf7ca877f6bd59fb",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/assets/decor/mountain-moon.svg",
+      "archived_path": "docs/GuLuNote_Final_Design/assets/decor/mountain-moon.svg",
+      "action": "move",
+      "bytes": 698,
+      "sha256": "1fc6063c55aaedd3f456e111ac0f5081f88c5939f47ec62509bd080eb7fdc695",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/assets/fonts/DejaVu-图标轮廓许可.txt",
+      "archived_path": "docs/GuLuNote_Final_Design/assets/fonts/DejaVu-图标轮廓许可.txt",
+      "action": "move",
+      "bytes": 3859,
+      "sha256": "63d3ba759d12804c5b31a9d5940d855c1820d1f5999e6b0872eb1c7ff045fbc9",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/assets/fonts/MaShanZheng-Regular.ttf",
+      "archived_path": "docs/GuLuNote_Final_Design/assets/fonts/MaShanZheng-Regular.ttf",
+      "action": "move",
+      "bytes": 5857936,
+      "sha256": "6d2546bb189c732a8ca29af9e22457b152387d158aa459e4ac2ce1e51788b7fb",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/assets/fonts/NotoSansSC-VF.ttf",
+      "archived_path": "docs/GuLuNote_Final_Design/assets/fonts/NotoSansSC-VF.ttf",
+      "action": "move",
+      "bytes": 36144788,
+      "sha256": "990c807e79c25662a5a9ecf7f971baeb2bf2eab9a559e5ecf15cdfdb8561d21f",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/assets/fonts/NotoSerifSC-VF.ttf",
+      "archived_path": "docs/GuLuNote_Final_Design/assets/fonts/NotoSerifSC-VF.ttf",
+      "action": "move",
+      "bytes": 25125512,
+      "sha256": "050080d9255a86808f2945bffac582b31ef32bc36411ce29563b4961670c66f9",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/assets/fonts/OFL-MaShanZheng.txt",
+      "archived_path": "docs/GuLuNote_Final_Design/assets/fonts/OFL-MaShanZheng.txt",
+      "action": "move",
+      "bytes": 4397,
+      "sha256": "d7bdb1cee215b689e23c2f95672a6084c790542170648267a55114103d756a08",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/assets/fonts/OFL-NotoSans.txt",
+      "archived_path": "docs/GuLuNote_Final_Design/assets/fonts/OFL-NotoSans.txt",
+      "action": "move",
+      "bytes": 4301,
+      "sha256": "6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/assets/fonts/OFL-NotoSerif.txt",
+      "archived_path": "docs/GuLuNote_Final_Design/assets/fonts/OFL-NotoSerif.txt",
+      "action": "move",
+      "bytes": 4350,
+      "sha256": "5e0da210fb04058a8c0087985d2d456b931c2579811a49655721d3cf0c36b6d6",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/assets/fonts/brush.woff2",
+      "archived_path": "docs/GuLuNote_Final_Design/assets/fonts/brush.woff2",
+      "action": "move",
+      "bytes": 388804,
+      "sha256": "7759dacfc9748837539cfc17f9b2da418c2c11d9d449bb60d8b9cd88cf3ba6e7",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/assets/fonts/serif.woff2",
+      "archived_path": "docs/GuLuNote_Final_Design/assets/fonts/serif.woff2",
+      "action": "move",
+      "bytes": 386928,
+      "sha256": "92b54cab157d714ca7e60377358d4c1876207e7d9529e15a03b03d2da854570c",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/assets/fonts/ui.woff2",
+      "archived_path": "docs/GuLuNote_Final_Design/assets/fonts/ui.woff2",
+      "action": "move",
+      "bytes": 448424,
+      "sha256": "6470b1a1816d5821de042016a7bb522a3ac2c95b9915c340b038e674654cae98",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/assets/icons/arrow.svg",
+      "archived_path": "docs/GuLuNote_Final_Design/assets/icons/arrow.svg",
+      "action": "move",
+      "bytes": 219,
+      "sha256": "7cd685161cc818fc79f3ad8414dc1fef369e9b207efa855c686602272636d75b",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/assets/icons/book.svg",
+      "archived_path": "docs/GuLuNote_Final_Design/assets/icons/book.svg",
+      "action": "move",
+      "bytes": 240,
+      "sha256": "b2b6a515a76fe2e71549ea56a1a89c7162a947e8062d2836d10ce111d852277a",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/assets/icons/calendar.svg",
+      "archived_path": "docs/GuLuNote_Final_Design/assets/icons/calendar.svg",
+      "action": "move",
+      "bytes": 330,
+      "sha256": "34c9bd73c8206ec1845a98b85244ab46b90a9595e62e7620ae74c75d5e9f0b2a",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/assets/icons/check.svg",
+      "archived_path": "docs/GuLuNote_Final_Design/assets/icons/check.svg",
+      "action": "move",
+      "bytes": 211,
+      "sha256": "0d094fc03d0cacaef68cbd3074ec09bba5d97a0585176917abd102090ac7bd68",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/assets/icons/close.svg",
+      "archived_path": "docs/GuLuNote_Final_Design/assets/icons/close.svg",
+      "action": "move",
+      "bytes": 218,
+      "sha256": "ca667958d936788e93619f912072c691a76b31224d50ad06d27687a094280a37",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/assets/icons/folder.svg",
+      "archived_path": "docs/GuLuNote_Final_Design/assets/icons/folder.svg",
+      "action": "move",
+      "bytes": 215,
+      "sha256": "39fbf41eed4564dacf9c38b77811c4f919e784055b24c35d281e7db085113f92",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/assets/icons/half.svg",
+      "archived_path": "docs/GuLuNote_Final_Design/assets/icons/half.svg",
+      "action": "move",
+      "bytes": 646,
+      "sha256": "7680a5ed08cdc41dda8bae4eda3c66d4434474ccabc34ba6f7d18abb34e91c9c",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/assets/icons/home.svg",
+      "archived_path": "docs/GuLuNote_Final_Design/assets/icons/home.svg",
+      "action": "move",
+      "bytes": 239,
+      "sha256": "2ed5913b9a1d0c23486399d9ef69db8b362c27b9bb6b2e90d09e79ce1c19c17e",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/assets/icons/inbox.svg",
+      "archived_path": "docs/GuLuNote_Final_Design/assets/icons/inbox.svg",
+      "action": "move",
+      "bytes": 416,
+      "sha256": "c58c6aaeab544fa232b3c1f78ca067c9ce10d9053022f4a8b044c00744c03b26",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/assets/icons/life.svg",
+      "archived_path": "docs/GuLuNote_Final_Design/assets/icons/life.svg",
+      "action": "move",
+      "bytes": 919,
+      "sha256": "092b08b17f81a026457567e4746874aa237d64b4b7b31702b995ed72d5a45a04",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/assets/icons/menu.svg",
+      "archived_path": "docs/GuLuNote_Final_Design/assets/icons/menu.svg",
+      "action": "move",
+      "bytes": 222,
+      "sha256": "f3f142056150f7b424141e06f5116c1a45cc7cade983ade665bb556e9971b44f",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/assets/icons/moon.svg",
+      "archived_path": "docs/GuLuNote_Final_Design/assets/icons/moon.svg",
+      "action": "move",
+      "bytes": 233,
+      "sha256": "262a47d3f90fe0dc5b8ac836ac53a8110dd94d670f4120d2ba8dadf7c182aaea",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/assets/icons/pin.svg",
+      "archived_path": "docs/GuLuNote_Final_Design/assets/icons/pin.svg",
+      "action": "move",
+      "bytes": 235,
+      "sha256": "9b97183619b974b6c2ab0af0950bd4a1db467dd5eceef28516f82f3919aebead",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/assets/icons/plus.svg",
+      "archived_path": "docs/GuLuNote_Final_Design/assets/icons/plus.svg",
+      "action": "move",
+      "bytes": 214,
+      "sha256": "26dceb8f0b3672faebd1edf167a5bcec756223026306fdc3962ee224d792b19d",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/assets/icons/search.svg",
+      "archived_path": "docs/GuLuNote_Final_Design/assets/icons/search.svg",
+      "action": "move",
+      "bytes": 243,
+      "sha256": "fe6de7469a2f34e3c0d44077f02e8e1e6014a815b124a0bf50a2a5eec0e3bcbb",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/assets/icons/settings.svg",
+      "archived_path": "docs/GuLuNote_Final_Design/assets/icons/settings.svg",
+      "action": "move",
+      "bytes": 285,
+      "sha256": "fbe435dc3c2c5e9c0bb4b681abfd34b92b952169def208ede2b8e1b3690812d8",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/assets/icons/spark.svg",
+      "archived_path": "docs/GuLuNote_Final_Design/assets/icons/spark.svg",
+      "action": "move",
+      "bytes": 780,
+      "sha256": "eb3bd1d0a60d09ae73ecc001c5ee1d563ede478c73c7dab0c9c2fc123c16e912",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/assets/icons/study.svg",
+      "archived_path": "docs/GuLuNote_Final_Design/assets/icons/study.svg",
+      "action": "move",
+      "bytes": 241,
+      "sha256": "5ce49d32f77c243964f8e8d2858c266f8c23ce48a0c168eb27dfaf97ada4a0b3",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/assets/icons/work.svg",
+      "archived_path": "docs/GuLuNote_Final_Design/assets/icons/work.svg",
+      "action": "move",
+      "bytes": 273,
+      "sha256": "f9df888cfdfaa439ec2a1911b460e47be35f74fd15ce4ddaf543764bfdcd988a",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/docs/document.css",
+      "archived_path": "docs/GuLuNote_Final_Design/docs/document.css",
+      "action": "move",
+      "bytes": 1534,
+      "sha256": "66d61fb3412ae06a81b033e9e54b5c07e82f74e5f9ba9393b9a201147aa14dd0",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/docs/layout-checks.json",
+      "archived_path": "docs/GuLuNote_Final_Design/docs/layout-checks.json",
+      "action": "move",
+      "bytes": 6100,
+      "sha256": "6157d61305cdbe2b3e86df5e30382dd7dfa31bcc0e99dc168cd15c17c06547aa",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/docs/书法制作记录.txt",
+      "archived_path": "docs/GuLuNote_Final_Design/docs/书法制作记录.txt",
+      "action": "move",
+      "bytes": 1578,
+      "sha256": "868e172d83b3668263aa7a94345611f02c1f1aa1746f2af88649c6df4b6569f8",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/docs/完整规范.html",
+      "archived_path": "docs/GuLuNote_Final_Design/docs/完整规范.html",
+      "action": "move",
+      "bytes": 51436,
+      "sha256": "a48649df3436cd1929a4c509f9e2c4588f3e4198ef0ad07d074500de391c409f",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/docs/开发交接.md",
+      "archived_path": "docs/GuLuNote_Final_Design/docs/开发交接.md",
+      "action": "move",
+      "bytes": 3331,
+      "sha256": "24e20fae55cbcfb4453e9d093c51af0526b54b6bdfe9e626704c4d4a5e7d28d0",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/docs/点击效果说明.md",
+      "archived_path": "docs/GuLuNote_Final_Design/docs/点击效果说明.md",
+      "action": "move",
+      "bytes": 5323,
+      "sha256": "fcf0a8d410a548cf0e2e9131ae705085aaf7570eac6a9a38a80fc15b39ba9b1b",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/docs/素材与字体说明.md",
+      "archived_path": "docs/GuLuNote_Final_Design/docs/素材与字体说明.md",
+      "action": "move",
+      "bytes": 1819,
+      "sha256": "22021b0a19c8b8ffd38d5708e3ac348fc41dd97b592e4fc09baa4eb299acc46c",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/docs/验证记录.md",
+      "archived_path": "docs/GuLuNote_Final_Design/docs/验证记录.md",
+      "action": "move",
+      "bytes": 1843,
+      "sha256": "6008a3f7dab94df3b472a3d2448c9611c6a51aee9997cb895cb093b8ccbb52b9",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/motion/01-before-click.png",
+      "archived_path": "docs/GuLuNote_Final_Design/motion/01-before-click.png",
+      "action": "move",
+      "bytes": 459275,
+      "sha256": "35f5a848ecf57c89b54cddb6c9d9aa9dd43286306163be6d6f23d748cdd89884",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/motion/02-visible.png",
+      "archived_path": "docs/GuLuNote_Final_Design/motion/02-visible.png",
+      "action": "move",
+      "bytes": 463348,
+      "sha256": "00105080d9f46b4c82d9c2ffcd5af07332fcb86d9a0e141d8784c5a7645cd257",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/motion/03-after-clear.png",
+      "archived_path": "docs/GuLuNote_Final_Design/motion/03-after-clear.png",
+      "action": "move",
+      "bytes": 459275,
+      "sha256": "35f5a848ecf57c89b54cddb6c9d9aa9dd43286306163be6d6f23d748cdd89884",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/motion/home-click.mp4",
+      "archived_path": "docs/GuLuNote_Final_Design/motion/home-click.mp4",
+      "action": "move",
+      "bytes": 598552,
+      "sha256": "2814842304682c74df4f22f8b04b55b8cba422bf46b921cff1ba8803f0a34942",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/motion/home-click.webm",
+      "archived_path": "docs/GuLuNote_Final_Design/motion/home-click.webm",
+      "action": "move",
+      "bytes": 640133,
+      "sha256": "ed7e6d01f6fe6407bfbde21a2d662fdef00784e2108f08049f0e6afd0fb296a8",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/motion/index.html",
+      "archived_path": "docs/GuLuNote_Final_Design/motion/index.html",
+      "action": "move",
+      "bytes": 2680,
+      "sha256": "439b2571c1e72c6568d7578e335098a654e037f64d829435d68fceb404657bbe",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/preview/app.js",
+      "archived_path": "docs/GuLuNote_Final_Design/preview/app.js",
+      "action": "move",
+      "bytes": 40463,
+      "sha256": "6ea720f23f555578db4a9da73b7fc0265d80ff63aa0eeb353969219743068121",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/preview/catalog.html",
+      "archived_path": "docs/GuLuNote_Final_Design/preview/catalog.html",
+      "action": "move",
+      "bytes": 11770,
+      "sha256": "86df0a6eca13c2c87a784b0880ac3b6680026631aa2abf4608d8017e13b5bfe5",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/preview/index.html",
+      "archived_path": "docs/GuLuNote_Final_Design/preview/index.html",
+      "action": "move",
+      "bytes": 520,
+      "sha256": "1f999daae9578ecfe7089a5070a2888a75919cb5bd0c0aaba7fd2b39a298e7cb",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/preview/style.css",
+      "archived_path": "docs/GuLuNote_Final_Design/preview/style.css",
+      "action": "move",
+      "bytes": 37262,
+      "sha256": "4ee2725576958a223b01c18f44dcd387f3afdc7a664d2f9215f19989c2fef60a",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/screens/01-home.png",
+      "archived_path": "docs/GuLuNote_Final_Design/screens/01-home.png",
+      "action": "move",
+      "bytes": 1495924,
+      "sha256": "42c73bb0775d831e474d53b6767f400384e76a5dc4d1f472da01474d5c2860fc",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/screens/02-title.png",
+      "archived_path": "docs/GuLuNote_Final_Design/screens/02-title.png",
+      "action": "move",
+      "bytes": 459275,
+      "sha256": "35f5a848ecf57c89b54cddb6c9d9aa9dd43286306163be6d6f23d748cdd89884",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/screens/03-sidebar.png",
+      "archived_path": "docs/GuLuNote_Final_Design/screens/03-sidebar.png",
+      "action": "move",
+      "bytes": 221402,
+      "sha256": "0561136c0103830039054c4d46e35e1a2ef1ea7c6acff71f2bd2573b76ba647b",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/screens/04-click-first.png",
+      "archived_path": "docs/GuLuNote_Final_Design/screens/04-click-first.png",
+      "action": "move",
+      "bytes": 1499447,
+      "sha256": "2054e80241b74fdedf2e4d2b2cb975f6b451c3fd7f0fef40932a9cc3c9101460",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/screens/05-click-second.png",
+      "archived_path": "docs/GuLuNote_Final_Design/screens/05-click-second.png",
+      "action": "move",
+      "bytes": 1498714,
+      "sha256": "e48e1941b04aa6309d53508f259489c23992a8d4081ef403c4c63d7b7b095d4c",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/screens/06-click-third.png",
+      "archived_path": "docs/GuLuNote_Final_Design/screens/06-click-third.png",
+      "action": "move",
+      "bytes": 1499339,
+      "sha256": "879b166c1e35b58054aeab6b5cb0e1f56d3b37f9947c9da22feab5fb17c29565",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/screens/07-paper.png",
+      "archived_path": "docs/GuLuNote_Final_Design/screens/07-paper.png",
+      "action": "move",
+      "bytes": 266931,
+      "sha256": "df8365a9f8b21a1d115ea39a8a9329ee87b7648ea465fcc86d06fb58c3a89205",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/screens/08-night.png",
+      "archived_path": "docs/GuLuNote_Final_Design/screens/08-night.png",
+      "action": "move",
+      "bytes": 1280578,
+      "sha256": "48a9cf422599eed84ee2163702fed4d816aadb52a8163e5a3d34929081114312",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/screens/09-forest.png",
+      "archived_path": "docs/GuLuNote_Final_Design/screens/09-forest.png",
+      "action": "move",
+      "bytes": 1545165,
+      "sha256": "e0253ec178e798db8d394f22ce650da424f30ae4294022e2b00bc48afb4b852a",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/screens/10-lake.png",
+      "archived_path": "docs/GuLuNote_Final_Design/screens/10-lake.png",
+      "action": "move",
+      "bytes": 1444074,
+      "sha256": "cd507e7a7952ffc8cbae771f7f22322cc1c63d09ce0717a33ef9ec6bd52f7221",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/screens/11-no-tasks.png",
+      "archived_path": "docs/GuLuNote_Final_Design/screens/11-no-tasks.png",
+      "action": "move",
+      "bytes": 1592059,
+      "sha256": "0dbb8304fb05f220cd9a76a42a99a8a95e7f5b36c929fab5ec2a367207ec8cad",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/screens/12-mobile-home.png",
+      "archived_path": "docs/GuLuNote_Final_Design/screens/12-mobile-home.png",
+      "action": "move",
+      "bytes": 405091,
+      "sha256": "ba96bd41837f86046ea80c0f42db008f5e0af3373020969adf864677944b4c6e",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/screens/13-mobile-click.png",
+      "archived_path": "docs/GuLuNote_Final_Design/screens/13-mobile-click.png",
+      "action": "move",
+      "bytes": 408257,
+      "sha256": "7ccfced5985e1a83113d2016893b1c5077780af573dc91167f38b374bf1422d3",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/screens/14-library.png",
+      "archived_path": "docs/GuLuNote_Final_Design/screens/14-library.png",
+      "action": "move",
+      "bytes": 1320652,
+      "sha256": "74fefe3ada7a3d47b819a4dcfc53d90f109cdf6218625578f902e0b76fc2bb49",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/screens/15-inbox.png",
+      "archived_path": "docs/GuLuNote_Final_Design/screens/15-inbox.png",
+      "action": "move",
+      "bytes": 1298006,
+      "sha256": "e794fdd521c5385fd38adc8129bcf1666abcffdc2b21e8a660aba0664b3cf420",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/screens/16-editor.png",
+      "archived_path": "docs/GuLuNote_Final_Design/screens/16-editor.png",
+      "action": "move",
+      "bytes": 669702,
+      "sha256": "f4ecb77d5327e498365b5d6ddf05e9fd4cf072096341c7c3837aa62a99c74031",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/screens/17-editor-split.png",
+      "archived_path": "docs/GuLuNote_Final_Design/screens/17-editor-split.png",
+      "action": "move",
+      "bytes": 732790,
+      "sha256": "e753d16a5ae9a0186e213bcfbbfca14f98355d4ba817e526f842bddd226b591e",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/screens/18-attachments.png",
+      "archived_path": "docs/GuLuNote_Final_Design/screens/18-attachments.png",
+      "action": "move",
+      "bytes": 666521,
+      "sha256": "09713aeeaaf277f9c6c4405d40ab7eb02da91c3d3b5a4f2883df6e0436623cb8",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/screens/19-history.png",
+      "archived_path": "docs/GuLuNote_Final_Design/screens/19-history.png",
+      "action": "move",
+      "bytes": 680673,
+      "sha256": "94cc2e67ba395ae6b54d48c18a22b98a87c2a0c337d86d7434b6c3829e363878",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/screens/20-analysis.png",
+      "archived_path": "docs/GuLuNote_Final_Design/screens/20-analysis.png",
+      "action": "move",
+      "bytes": 681052,
+      "sha256": "66e0d146f6f83f94f76d3ed8311d527b81e2624000f8074d7689f6d47aac18e4",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/screens/21-search.png",
+      "archived_path": "docs/GuLuNote_Final_Design/screens/21-search.png",
+      "action": "move",
+      "bytes": 1538049,
+      "sha256": "1398a8b24e92adfeb4fd664ae1bf490bc407865f34a72e2bb2fce453e107c675",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/screens/22-planner.png",
+      "archived_path": "docs/GuLuNote_Final_Design/screens/22-planner.png",
+      "action": "move",
+      "bytes": 1575795,
+      "sha256": "902a5136071e31ed020e8eb84ef7fe33407cc4c996b1b7c1f45af81d9eafa88f",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/screens/23-assistant.png",
+      "archived_path": "docs/GuLuNote_Final_Design/screens/23-assistant.png",
+      "action": "move",
+      "bytes": 1121885,
+      "sha256": "15b2bd1698b8493637df3b1fdd8ac2f6de7c894612e1c4477975a6babeddd3f0",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/screens/24-settings.png",
+      "archived_path": "docs/GuLuNote_Final_Design/screens/24-settings.png",
+      "action": "move",
+      "bytes": 1288238,
+      "sha256": "d23ac500de0c5a7afa3576a722f4e8eed51352dbd90a8759c6a08bdb9a81bf82",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/screens/25-data.png",
+      "archived_path": "docs/GuLuNote_Final_Design/screens/25-data.png",
+      "action": "move",
+      "bytes": 1061276,
+      "sha256": "3799a8bb352a3a6f99f71e404bd56b6b0adc835179d57d61bc496e67a6e0e472",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/screens/26-appearance.png",
+      "archived_path": "docs/GuLuNote_Final_Design/screens/26-appearance.png",
+      "action": "move",
+      "bytes": 994762,
+      "sha256": "30352d35a85086109fb245e54b5f546328dc2b8e11a3cc70766a2f6a87c288a4",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/screens/27-catalog.png",
+      "archived_path": "docs/GuLuNote_Final_Design/screens/27-catalog.png",
+      "action": "move",
+      "bytes": 256169,
+      "sha256": "cad373fb33c2b3a59f35e1c77c3aac82cb596e933ca81639f2590c1a9f93fd62",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/screens/motion-02-visible.png",
+      "archived_path": "docs/GuLuNote_Final_Design/screens/motion-02-visible.png",
+      "action": "move",
+      "bytes": 463348,
+      "sha256": "00105080d9f46b4c82d9c2ffcd5af07332fcb86d9a0e141d8784c5a7645cd257",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/screens/motion-03-empty.png",
+      "archived_path": "docs/GuLuNote_Final_Design/screens/motion-03-empty.png",
+      "action": "move",
+      "bytes": 459275,
+      "sha256": "35f5a848ecf57c89b54cddb6c9d9aa9dd43286306163be6d6f23d748cdd89884",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/spec/appearance-defaults.json",
+      "archived_path": "docs/GuLuNote_Final_Design/spec/appearance-defaults.json",
+      "action": "move",
+      "bytes": 240,
+      "sha256": "9733440cea9de07d8c460c46f115158a88c06d853191e4f4315c8860314ea869",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/spec/design-tokens.json",
+      "archived_path": "docs/GuLuNote_Final_Design/spec/design-tokens.json",
+      "action": "move",
+      "bytes": 2050,
+      "sha256": "7af086f8e59a48a558a2b614dada552ecc8052786f17eeb23dc5e46282602ab0",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/spec/phrases.json",
+      "archived_path": "docs/GuLuNote_Final_Design/spec/phrases.json",
+      "action": "move",
+      "bytes": 586,
+      "sha256": "c726082db55bebdaf6460628c918316ddc606cc0a3745fee046ff126b8da6617",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/spec/页面与状态.md",
+      "archived_path": "docs/GuLuNote_Final_Design/spec/页面与状态.md",
+      "action": "move",
+      "bytes": 3076,
+      "sha256": "f2043a6c4a3f8e5875ddcdfd576169cb81ca46f4a0fa651828423876f3cbc879",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/spec/验收清单.md",
+      "archived_path": "docs/GuLuNote_Final_Design/spec/验收清单.md",
+      "action": "move",
+      "bytes": 2291,
+      "sha256": "8eceb94733eabb57d2874b60c5463ade473e33468bd49994d900ecb925b52149",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/tools/build_manifest.py",
+      "archived_path": "docs/GuLuNote_Final_Design/tools/build_manifest.py",
+      "action": "move",
+      "bytes": 804,
+      "sha256": "7849c154cc2080faa7041d2731ba131fa0516c3a31de2e3add85a999941572c5",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/tools/serve.py",
+      "archived_path": "docs/GuLuNote_Final_Design/tools/serve.py",
+      "action": "move",
+      "bytes": 343,
+      "sha256": "4ba9f2de0d908df1a14371af1f9964ef5cf479b46b9a412265929c39801176ab",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/tools/verify_package.py",
+      "archived_path": "docs/GuLuNote_Final_Design/tools/verify_package.py",
+      "action": "move",
+      "bytes": 541,
+      "sha256": "f17e8731f0a6d8f1e1a899b4ea4e5f06a44982359cb3df0808273244ab4aabd4",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/README.md",
+      "archived_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/README.md",
+      "action": "copy_readme",
+      "bytes": 1820,
+      "sha256": "fbc8b281b1b03f02f97196d393ababe31b0eb10df5f0afe58cb2ffb465872337",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/assets/OFL-Sans.txt",
+      "archived_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/assets/OFL-Sans.txt",
+      "action": "move",
+      "bytes": 4301,
+      "sha256": "6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/assets/OFL-Serif.txt",
+      "archived_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/assets/OFL-Serif.txt",
+      "action": "move",
+      "bytes": 4350,
+      "sha256": "5e0da210fb04058a8c0087985d2d456b931c2579811a49655721d3cf0c36b6d6",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/assets/sans.woff2",
+      "archived_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/assets/sans.woff2",
+      "action": "move",
+      "bytes": 526648,
+      "sha256": "58ffb3626f32d594971743db30ad21a7989b45f92c536e23c96073f8533f1ce6",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/assets/serif.woff2",
+      "archived_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/assets/serif.woff2",
+      "action": "move",
+      "bytes": 447152,
+      "sha256": "7d1b4b37381917e55b55dd86ae55110d65d4865d73fed7c3e92acaaa20467b2f",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/figures/01-home.png",
+      "archived_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/figures/01-home.png",
+      "action": "move",
+      "bytes": 289505,
+      "sha256": "4e16b16af573fb541057cbd0c39941193efd3297293945258034be71c7fab4e0",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/figures/02-editor.png",
+      "archived_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/figures/02-editor.png",
+      "action": "move",
+      "bytes": 271440,
+      "sha256": "7dcc0753b42e12df14aeaa22563f83f61be4b62b14bbe8fb0a232e761b0eb620",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/figures/03-reader.png",
+      "archived_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/figures/03-reader.png",
+      "action": "move",
+      "bytes": 264730,
+      "sha256": "21f30f088e01f976c803b1f9b0c7c077d9917e5a34d5bc29c7da3d315a10be27",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/figures/04-search.png",
+      "archived_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/figures/04-search.png",
+      "action": "move",
+      "bytes": 218483,
+      "sha256": "9b6decdc47ee48548b3d14965c346bda28bf4305f8698b2c1f11d692de411d1d",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/figures/05-assistant.png",
+      "archived_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/figures/05-assistant.png",
+      "action": "move",
+      "bytes": 296179,
+      "sha256": "ccc672675ff6c391217e1e40a45cee397787992a2a466805d71a3ab739af30ff",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/figures/06-planner.png",
+      "archived_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/figures/06-planner.png",
+      "action": "move",
+      "bytes": 193759,
+      "sha256": "34ce3cefc032152f840847754c4aabf20db893bd74b6728e6ccbf564a8a4153f",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/figures/07-settings.png",
+      "archived_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/figures/07-settings.png",
+      "action": "move",
+      "bytes": 189920,
+      "sha256": "181371a0597dba400ea60c06485c6a611b7218ad137e97ae417abf5166454bfd",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/figures/08-inbox.png",
+      "archived_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/figures/08-inbox.png",
+      "action": "move",
+      "bytes": 228726,
+      "sha256": "6928bd0488e0f6be2e05415421cffb918e8d011d64087f30c2858f908a0a1c20",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/figures/09-mobile-home.png",
+      "archived_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/figures/09-mobile-home.png",
+      "action": "move",
+      "bytes": 134503,
+      "sha256": "293b845af66e28854277461dfb043ac1ff5d0f4a592b3120fc877504d0424349",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/figures/10-mobile-editor.png",
+      "archived_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/figures/10-mobile-editor.png",
+      "action": "move",
+      "bytes": 103243,
+      "sha256": "7b8755b9750c486d68f3bc154c3b67e7052d5ed081af81685bbd2815bafe83c1",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/figures/11-dark.png",
+      "archived_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/figures/11-dark.png",
+      "action": "move",
+      "bytes": 292736,
+      "sha256": "d8ae4896d32c85ce7d4c2b3302d521bdcc724305a944ba167cfb57ca4de292aa",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/figures/12-classification.png",
+      "archived_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/figures/12-classification.png",
+      "action": "move",
+      "bytes": 332861,
+      "sha256": "0739cebc50e2863e43b6cb8e4cbe9ecd57a96d877c44d454a318ca0ea92fd5dd",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/figures/13-offline.png",
+      "archived_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/figures/13-offline.png",
+      "action": "move",
+      "bytes": 279278,
+      "sha256": "964d224fe6fdc9ee18e5c6b0c6fda66115e381935f1b3e93ac2df73904380bd0",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/figures/14-mobile-assistant.png",
+      "archived_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/figures/14-mobile-assistant.png",
+      "action": "move",
+      "bytes": 147346,
+      "sha256": "89997012e2577a914aa14d8ec466154b97745795195df54bc30f6e45081336af",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/figures/architecture.svg",
+      "archived_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/figures/architecture.svg",
+      "action": "move",
+      "bytes": 705716,
+      "sha256": "07defb2413a72c775ab4d016f7de16eb80dec9c567e5d98aa6836246ae9de72b",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/figures/save-flow.svg",
+      "archived_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/figures/save-flow.svg",
+      "action": "move",
+      "bytes": 705506,
+      "sha256": "cc66eca579549d89d4936d438b1e23c1d8bb242e956ae12d838849afeecd1d9f",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/gallery.html",
+      "archived_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/gallery.html",
+      "action": "move",
+      "bytes": 7457,
+      "sha256": "f7e980b5a43b7543a94ad1f5e560c47ed764594bf06bf42f85e52175a18f490b",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/manifest.json",
+      "archived_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/manifest.json",
+      "action": "move",
+      "bytes": 4504,
+      "sha256": "7a71b3bc13376c0e0f45478ef72a5b0d4d20c3b482c1996f869db0a33980523e",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/specs/api-contracts.md",
+      "archived_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/specs/api-contracts.md",
+      "action": "move",
+      "bytes": 8373,
+      "sha256": "145e32eb87344df3e2a53347fe3b226c80d38403b073933b4c88cd9aeb3bdf52",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/specs/data-dictionary.md",
+      "archived_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/specs/data-dictionary.md",
+      "action": "move",
+      "bytes": 9129,
+      "sha256": "ff75918790a071e8f6dd9a7605586b4224a4a908bb86cfa55571065c16ea59a2",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/specs/design-tokens.json",
+      "archived_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/specs/design-tokens.json",
+      "action": "move",
+      "bytes": 1295,
+      "sha256": "6b3539a29fcec5cb467d4c546a49d2674969c5c3c691197eb90823f5a57cac4c",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/ui/app.js",
+      "archived_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/ui/app.js",
+      "action": "move",
+      "bytes": 32061,
+      "sha256": "c3c1ca263fac7113dee207264b88c611cbbad47fdf3f9ea27f86a20cc079bf8e",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/ui/index.html",
+      "archived_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/ui/index.html",
+      "action": "move",
+      "bytes": 2229,
+      "sha256": "940fccba7c17ee77b19a5eb65ec7e58bf8cc6577e3ed26e78349c271497cdfdb",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/ui/theme.css",
+      "archived_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/ui/theme.css",
+      "action": "move",
+      "bytes": 20671,
+      "sha256": "49e4a6b58a1e906c1cf7ceea659aa2640695d99efff01cc9a324829df1516a25",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/交付检查说明.md",
+      "archived_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/交付检查说明.md",
+      "action": "move",
+      "bytes": 1347,
+      "sha256": "30bd836127dff79b09bca1e2612858463815a33276578f7b17396442c24df668",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/开始阅读.html",
+      "archived_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/开始阅读.html",
+      "action": "move",
+      "bytes": 5764,
+      "sha256": "248b52fdd035d8993630054acf50c7770da3f83bb06660a0399a178a971538eb",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/技术与界面设计文档.html",
+      "archived_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/技术与界面设计文档.html",
+      "action": "move",
+      "bytes": 138208,
+      "sha256": "dfa161cf9e3da47f4ef2e2aef8109cd746b816820f99ca427b6ef6f1cf3e2433",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/技术与界面设计文档_v1.0.md",
+      "archived_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/技术与界面设计文档_v1.0.md",
+      "action": "move",
+      "bytes": 94914,
+      "sha256": "360022e1f5b2bcaec4e88d9ec538517968319306ee79d97eb48c4ce8f398af4a",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/智能笔记_技术与界面设计文档_v1.0.pdf",
+      "archived_path": "docs/GuLuNote_Final_Design/智能笔记技术与界面设计_v1.0/智能笔记_技术与界面设计文档_v1.0.pdf",
+      "action": "move",
+      "bytes": 6956669,
+      "sha256": "f93a24431756f8a665ac6bb7374858295f4019759db107156ff04ba4290378d5",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_最终界面设计.md",
+      "archived_path": "docs/GuLuNote_最终界面设计.md",
+      "action": "move",
+      "bytes": 41565,
+      "sha256": "162793b827faaf9adf422d32cd67f478579b153ee4568fce8f122c4c8129fed6",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_最终界面设计.pdf",
+      "archived_path": "docs/GuLuNote_最终界面设计.pdf",
+      "action": "move",
+      "bytes": 35074951,
+      "sha256": "2e6cdf7fd5365dff232001f63d4b9cf089fb44cb5944961822cb94cd0b56d03e",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/GuLuNote_系统功能开发计划.md",
+      "archived_path": "docs/GuLuNote_系统功能开发计划.md",
+      "action": "move",
+      "bytes": 71167,
+      "sha256": "7b43fc42ba87efb14b2fd0deddca13443fcc6c594f574f22ef8de4047ebd1d53",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/acceptance-matrix.md",
+      "archived_path": "docs/acceptance-matrix.md",
+      "action": "move",
+      "bytes": 27011,
+      "sha256": "414debe8e82c52e26d7b4f1916c7816fcc407161dc70c427eb02892f3b547a92",
+      "tracked_before": true
+    },
+    {
+      "original_path": "docs/known-issues.md",
+      "archived_path": "docs/known-issues.md",
+      "action": "move",
+      "bytes": 6349,
+      "sha256": "46226f97e713a46cdd74a5e921836de8ae7fade3a3c562eecb59a23d3136898d",
+      "tracked_before": true
+    },
+    {
+      "original_path": "docs/operations.md",
+      "archived_path": "docs/operations.md",
+      "action": "move",
+      "bytes": 4864,
+      "sha256": "ea4d864d7580a72bcc7cfb4e6623b06acf2a2b17c97232a3f7db1735ce690365",
+      "tracked_before": true
+    },
+    {
+      "original_path": "docs/stages/0_plan/00_全局架构与统一契约.md",
+      "archived_path": "docs/stages/0_plan/00_全局架构与统一契约.md",
+      "action": "move",
+      "bytes": 17570,
+      "sha256": "5518a76f04e9731e67b830cd9f004964d7f228aae7a637d34d9d33c42698fb0e",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/stages/0_plan/09_需求追踪与验收矩阵.md",
+      "archived_path": "docs/stages/0_plan/09_需求追踪与验收矩阵.md",
+      "action": "move",
+      "bytes": 36878,
+      "sha256": "0b28ff9bcc640b91f5942fc5ea179a2527dd52beae9b2b260c5adbd967e2036e",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/stages/0_plan/P0_现状核对与关键预研设计.md",
+      "archived_path": "docs/stages/0_plan/P0_现状核对与关键预研设计.md",
+      "action": "move",
+      "bytes": 10368,
+      "sha256": "9c13718b3fdb64cec3e5de51320d4a6765427194a0acd477247dc266b7ba2dd2",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/stages/0_plan/P1_后端与运行基础设计.md",
+      "archived_path": "docs/stages/0_plan/P1_后端与运行基础设计.md",
+      "action": "move",
+      "bytes": 11998,
+      "sha256": "ed78f1e042711bf1933496584a36d83d10a3cdaef20122e8c27eb3d15d4dc350",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/stages/0_plan/P2_笔记组织与可靠保存设计.md",
+      "archived_path": "docs/stages/0_plan/P2_笔记组织与可靠保存设计.md",
+      "action": "move",
+      "bytes": 15145,
+      "sha256": "e23025228092265c27238f7b8e1655c766dd3ecdf121a64a4485b73b001ccd30",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/stages/0_plan/P3_编辑器附件与内部引用设计.md",
+      "archived_path": "docs/stages/0_plan/P3_编辑器附件与内部引用设计.md",
+      "action": "move",
+      "bytes": 13948,
+      "sha256": "30c3668476b96aeb2e23a4bb9111081e598a81fcd7b86842682e83927564cb34",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/stages/0_plan/P4_搜索计划与设置设计.md",
+      "archived_path": "docs/stages/0_plan/P4_搜索计划与设置设计.md",
+      "action": "move",
+      "bytes": 11238,
+      "sha256": "558180419932a806eba1f12f3e402038f41342ca4126a72f921c567a0328db9f",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/stages/0_plan/P5_离线同步与手机访问设计.md",
+      "archived_path": "docs/stages/0_plan/P5_离线同步与手机访问设计.md",
+      "action": "move",
+      "bytes": 11832,
+      "sha256": "f4568ac23c29acc92054332a470f5eeb836b7eb5b67f08d62256392ae8344a9e",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/stages/0_plan/P6_AI整理与知识库问答设计.md",
+      "archived_path": "docs/stages/0_plan/P6_AI整理与知识库问答设计.md",
+      "action": "move",
+      "bytes": 16683,
+      "sha256": "b43b677c8aa9e7613771b0fe3461466ec21b51d4f7a1e6c822a62675e6594fa2",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/stages/0_plan/P7_导入导出与备份恢复设计.md",
+      "archived_path": "docs/stages/0_plan/P7_导入导出与备份恢复设计.md",
+      "action": "move",
+      "bytes": 17586,
+      "sha256": "5db91132dff49044f5bf65b818ab7d5df0cb749b48e8c352985db5639ddd64dd",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/stages/0_plan/P8_集成验收与交付设计.md",
+      "archived_path": "docs/stages/0_plan/P8_集成验收与交付设计.md",
+      "action": "move",
+      "bytes": 9883,
+      "sha256": "aaf38c5ed833be7fff30eba931e1e646edfcf432a715c60f939cf609e21acb57",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/stages/0_plan/README.md",
+      "archived_path": "docs/stages/0_plan/README.md",
+      "action": "copy_readme",
+      "bytes": 11913,
+      "sha256": "d647db23d274093ed4c2b632f6d062617ee33b670c98d183eab06bd0858418bf",
+      "tracked_before": false
+    },
+    {
+      "original_path": "docs/stages/P0/data-transition.md",
+      "archived_path": "docs/stages/P0/data-transition.md",
+      "action": "move",
+      "bytes": 382,
+      "sha256": "a7a38e42128fe0ca26a65ab09efd622cd40166ff3a5d23439d46444d5904c6c3",
+      "tracked_before": true
+    },
+    {
+      "original_path": "docs/stages/P0/decisions.md",
+      "archived_path": "docs/stages/P0/decisions.md",
+      "action": "move",
+      "bytes": 897,
+      "sha256": "aeae227888757f64ac629b81977171bc4fc0a0a3f13559b0e998b6b19614260e",
+      "tracked_before": true
+    },
+    {
+      "original_path": "docs/stages/P0/dependency-baseline.md",
+      "archived_path": "docs/stages/P0/dependency-baseline.md",
+      "action": "move",
+      "bytes": 323,
+      "sha256": "923488cadb7ea8ad9f848e73fa45beceaa107c97dba9a8458e3bc5cf632096d0",
+      "tracked_before": true
+    },
+    {
+      "original_path": "docs/stages/P0/frontend-build.log",
+      "archived_path": "docs/stages/P0/frontend-build.log",
+      "action": "move",
+      "bytes": 8753,
+      "sha256": "8ba9b7321d29ec4dfd67b04b17b65bf5ce963e1d70450ed4be7a305e5978f627",
+      "tracked_before": true
+    },
+    {
+      "original_path": "docs/stages/P0/frontend-map.md",
+      "archived_path": "docs/stages/P0/frontend-map.md",
+      "action": "move",
+      "bytes": 1432,
+      "sha256": "2819ccd9c1a1e8b2a2ea41ad9d7c619aa95763a649c1a2325a7ae992a13b89d4",
+      "tracked_before": true
+    },
+    {
+      "original_path": "docs/stages/P0/frontend-tests.log",
+      "archived_path": "docs/stages/P0/frontend-tests.log",
+      "action": "move",
+      "bytes": 3687,
+      "sha256": "8ce11ef5ebd5df6d40c406465df61aba9fb0edd47493843dd4a0c4c152dc2f38",
+      "tracked_before": true
+    },
+    {
+      "original_path": "docs/stages/P0/report.md",
+      "archived_path": "docs/stages/P0/report.md",
+      "action": "move",
+      "bytes": 990,
+      "sha256": "b47779119bb7886287ec17be8a0d918a9da7a661a3d3ed3f4cbedc43cce5816b",
+      "tracked_before": true
+    },
+    {
+      "original_path": "docs/stages/P0/search-spike.json",
+      "archived_path": "docs/stages/P0/search-spike.json",
+      "action": "move",
+      "bytes": 733,
+      "sha256": "6df19b86422926dad2368f43e031b68d090660328e399e3f47b22f4a84a7653b",
+      "tracked_before": true
+    },
+    {
+      "original_path": "docs/stages/P0/search_spike.py",
+      "archived_path": "docs/stages/P0/search_spike.py",
+      "action": "move",
+      "bytes": 1835,
+      "sha256": "0b2dd0396ad00f0f7905fd264bb39672c9b0fd877ccc1efb5401467a5e39bc52",
+      "tracked_before": true
+    },
+    {
+      "original_path": "docs/stages/P1/report.md",
+      "archived_path": "docs/stages/P1/report.md",
+      "action": "move",
+      "bytes": 716,
+      "sha256": "464342d2def3cb5c9907ac13dbcf92830fd8d6b9a798dc1af0a116573b101e19",
+      "tracked_before": true
+    },
+    {
+      "original_path": "docs/stages/P2/report.md",
+      "archived_path": "docs/stages/P2/report.md",
+      "action": "move",
+      "bytes": 1023,
+      "sha256": "886bfd9df990e980f4811d6deb7b8b7247f5c6415b7960cef22a8fd8d1a46bb5",
+      "tracked_before": true
+    },
+    {
+      "original_path": "docs/stages/P3/report.md",
+      "archived_path": "docs/stages/P3/report.md",
+      "action": "move",
+      "bytes": 939,
+      "sha256": "cb8cae87d3536aae6431f19cc152649c937242bf6277b75d38a4a52d076b090f",
+      "tracked_before": true
+    },
+    {
+      "original_path": "docs/stages/P4/report.md",
+      "archived_path": "docs/stages/P4/report.md",
+      "action": "move",
+      "bytes": 826,
+      "sha256": "bab342983a99b00ce07eed950b55166200871dc7bcdafd3c53ae962fe63ee731",
+      "tracked_before": true
+    },
+    {
+      "original_path": "docs/stages/P5/browser.json",
+      "archived_path": "docs/stages/P5/browser.json",
+      "action": "move",
+      "bytes": 223,
+      "sha256": "54fba700dbc74686cb0c7b0b063bc755d680ab8f967d95ec16790e43847d9a33",
+      "tracked_before": true
+    },
+    {
+      "original_path": "docs/stages/P5/report.md",
+      "archived_path": "docs/stages/P5/report.md",
+      "action": "move",
+      "bytes": 1126,
+      "sha256": "f416ab103393aa0dd68a8f83cae1faf685e44f1b45e9294b81bc1492d9311fee",
+      "tracked_before": true
+    },
+    {
+      "original_path": "docs/stages/P6/report.md",
+      "archived_path": "docs/stages/P6/report.md",
+      "action": "move",
+      "bytes": 1043,
+      "sha256": "724fdf5e469dc494c119d0d79067eca68c605e8aeba88eaf51b876d91f556197",
+      "tracked_before": true
+    },
+    {
+      "original_path": "docs/stages/P7/report.md",
+      "archived_path": "docs/stages/P7/report.md",
+      "action": "move",
+      "bytes": 1442,
+      "sha256": "76e756ac0c3a464bfdd454a7e025d839275bbc05db4afef3f2aa8e5dc657f200",
+      "tracked_before": true
+    },
+    {
+      "original_path": "docs/stages/P8/backend-tests.txt",
+      "archived_path": "docs/stages/P8/backend-tests.txt",
+      "action": "move",
+      "bytes": 636,
+      "sha256": "7f4736f9d8f8e44601bbd8125822e7e4a21f2050f7bd405b99cd048663b8d05a",
+      "tracked_before": true
+    },
+    {
+      "original_path": "docs/stages/P8/candidate.json",
+      "archived_path": "docs/stages/P8/candidate.json",
+      "action": "move",
+      "bytes": 16964,
+      "sha256": "7eb3f0a0c970bc652d51688e53ca1c961d7f88b62db3926f72fd8c86f2eef36e",
+      "tracked_before": true
+    },
+    {
+      "original_path": "docs/stages/P8/commits.json",
+      "archived_path": "docs/stages/P8/commits.json",
+      "action": "move",
+      "bytes": 1528,
+      "sha256": "d007333f0ff6a415bd3833be6ba9362a422d9bd4cf1d2308aa275da4314b941b",
+      "tracked_before": true
+    },
+    {
+      "original_path": "docs/stages/P8/dependency-install.txt",
+      "archived_path": "docs/stages/P8/dependency-install.txt",
+      "action": "move",
+      "bytes": 9175,
+      "sha256": "ac54a05f36a57f35f6b970c34dc134d432bb62927f47cd6948f99f4b559e12f4",
+      "tracked_before": true
+    },
+    {
+      "original_path": "docs/stages/P8/frontend-build.txt",
+      "archived_path": "docs/stages/P8/frontend-build.txt",
+      "action": "move",
+      "bytes": 8654,
+      "sha256": "8a9a642345a93634420ee19a95631125b7ae310dbfb4fc82837b95b151e57a7f",
+      "tracked_before": true
+    },
+    {
+      "original_path": "docs/stages/P8/frontend-tests.txt",
+      "archived_path": "docs/stages/P8/frontend-tests.txt",
+      "action": "move",
+      "bytes": 398,
+      "sha256": "6aba2a5d78f1fc128674ef5929934769b83c20da48092effc766c0a0fa90e29f",
+      "tracked_before": true
+    },
+    {
+      "original_path": "docs/stages/P8/matrix-summary.json",
+      "archived_path": "docs/stages/P8/matrix-summary.json",
+      "action": "move",
+      "bytes": 67,
+      "sha256": "df288504bd5bfc660c3392b509a9764878c32ca6f95fbb00f6440709f25501ce",
+      "tracked_before": true
+    },
+    {
+      "original_path": "docs/stages/P8/native.json",
+      "archived_path": "docs/stages/P8/native.json",
+      "action": "move",
+      "bytes": 487,
+      "sha256": "e74ae7f86a60077013bc6344a29f0ec47eab3fe2bd3eff17e71245001242fec5",
+      "tracked_before": true
+    },
+    {
+      "original_path": "docs/stages/P8/patch-check.json",
+      "archived_path": "docs/stages/P8/patch-check.json",
+      "action": "move",
+      "bytes": 718,
+      "sha256": "90ea48ec3ff41189348af13a9c3a42d91bbd2c0759b34bed106ef7018a27e5fd",
+      "tracked_before": true
+    },
+    {
+      "original_path": "docs/stages/P8/performance.json",
+      "archived_path": "docs/stages/P8/performance.json",
+      "action": "move",
+      "bytes": 977,
+      "sha256": "576e8aff80e9849d26f821af7263d134af8dd3d4ad3cb3e30521d400ff07d51b",
+      "tracked_before": true
+    },
+    {
+      "original_path": "docs/stages/P8/report.md",
+      "archived_path": "docs/stages/P8/report.md",
+      "action": "move",
+      "bytes": 3300,
+      "sha256": "8fb1744358820de749654900059d22bf9ced73e05d8fe9f236c3f6f7dc99fc5e",
+      "tracked_before": true
+    },
+    {
+      "original_path": "docs/stages/P8/ruff.txt",
+      "archived_path": "docs/stages/P8/ruff.txt",
+      "action": "move",
+      "bytes": 19,
+      "sha256": "82b3e6a6c090a57601d22943bd23fca9218d1031dbe5a7b754092f9a156b4f18",
+      "tracked_before": true
+    },
+    {
+      "original_path": "docs/stages/review-20261023/browser.json",
+      "archived_path": "docs/stages/review-20261023/browser.json",
+      "action": "move",
+      "bytes": 541,
+      "sha256": "19475ac649f2353aeb4e8383d8adb5af997e5981a0b81e7e1727432e94dd27c7",
+      "tracked_before": true
+    },
+    {
+      "original_path": "docs/stages/review-20261023/compose.json",
+      "archived_path": "docs/stages/review-20261023/compose.json",
+      "action": "move",
+      "bytes": 374,
+      "sha256": "0ca66fddc46c4af4c08cdd2f94ec9ca4ecf6b16ca68070ed43a1c1108800b627",
+      "tracked_before": true
+    },
+    {
+      "original_path": "docs/stages/review-20261023/native.json",
+      "archived_path": "docs/stages/review-20261023/native.json",
+      "action": "move",
+      "bytes": 486,
+      "sha256": "e1d6139462912f84a17a6c1a03615440ae994806f5f5c7fb2648a5885e46e4dc",
+      "tracked_before": true
+    },
+    {
+      "original_path": "docs/stages/review-20261023/npm-audit.json",
+      "archived_path": "docs/stages/review-20261023/npm-audit.json",
+      "action": "move",
+      "bytes": 365,
+      "sha256": "f62d4862cba8a0320922d66a1f6bc28d9b25f34d5e0b9d1b0a59e21fe94fa683",
+      "tracked_before": true
+    },
+    {
+      "original_path": "docs/stages/review-20261023/patch-check.json",
+      "archived_path": "docs/stages/review-20261023/patch-check.json",
+      "action": "move",
+      "bytes": 161,
+      "sha256": "13bb71e3ad9850189032efe23050064a18d4a758deaacc3e82b488030d8c8547",
+      "tracked_before": true
+    },
+    {
+      "original_path": "docs/stages/review-20261023/pip-audit.json",
+      "archived_path": "docs/stages/review-20261023/pip-audit.json",
+      "action": "move",
+      "bytes": 2166,
+      "sha256": "819945b0e8f1c3c2c066daed5163a4a17679f14c5a7f26d293721c7e5f10ee9d",
+      "tracked_before": true
+    },
+    {
+      "original_path": "docs/stages/review-20261023/review.json",
+      "archived_path": "docs/stages/review-20261023/review.json",
+      "action": "move",
+      "bytes": 6409,
+      "sha256": "6578a5636dbf133200ac90e5254378f976de87222340fb79fd569d2c91d6940b",
+      "tracked_before": true
+    },
+    {
+      "original_path": "docs/智能笔记软件_初版产品需求文档_v1.0.md",
+      "archived_path": "docs/智能笔记软件_初版产品需求文档_v1.0.md",
+      "action": "move",
+      "bytes": 72019,
+      "sha256": "9beb3c32442afffce02ad8a8ce0c0e2073faec66f915dcad865c7c2fc89178c6",
+      "tracked_before": false
+    },
+    {
+      "original_path": "front/DELIVERY_MANIFEST.json",
+      "archived_path": "front/DELIVERY_MANIFEST.json",
+      "action": "move",
+      "bytes": 40301,
+      "sha256": "646514196485035501a3cf26b9f553fb2a33f4628a42f771318e529173ee2d52",
+      "tracked_before": false
+    },
+    {
+      "original_path": "front/design-spec/appearance-defaults.json",
+      "archived_path": "front/design-spec/appearance-defaults.json",
+      "action": "move",
+      "bytes": 240,
+      "sha256": "9733440cea9de07d8c460c46f115158a88c06d853191e4f4315c8860314ea869",
+      "tracked_before": false
+    },
+    {
+      "original_path": "front/design-spec/design-tokens.json",
+      "archived_path": "front/design-spec/design-tokens.json",
+      "action": "move",
+      "bytes": 2050,
+      "sha256": "7af086f8e59a48a558a2b614dada552ecc8052786f17eeb23dc5e46282602ab0",
+      "tracked_before": false
+    },
+    {
+      "original_path": "front/design-spec/phrases.json",
+      "archived_path": "front/design-spec/phrases.json",
+      "action": "move",
+      "bytes": 586,
+      "sha256": "c726082db55bebdaf6460628c918316ddc606cc0a3745fee046ff126b8da6617",
+      "tracked_before": false
+    },
+    {
+      "original_path": "front/design-spec/页面与状态.md",
+      "archived_path": "front/design-spec/页面与状态.md",
+      "action": "move",
+      "bytes": 3076,
+      "sha256": "f2043a6c4a3f8e5875ddcdfd576169cb81ca46f4a0fa651828423876f3cbc879",
+      "tracked_before": false
+    },
+    {
+      "original_path": "front/design-spec/验收清单.md",
+      "archived_path": "front/design-spec/验收清单.md",
+      "action": "move",
+      "bytes": 2291,
+      "sha256": "8eceb94733eabb57d2874b60c5463ade473e33468bd49994d900ecb925b52149",
+      "tracked_before": false
+    },
+    {
+      "original_path": "front/docs/layout-checks.json",
+      "archived_path": "front/docs/layout-checks.json",
+      "action": "move",
+      "bytes": 1112,
+      "sha256": "3ad89bc5f2fd5c5b502dc73e7cab3b04eb6d767b3c6a4723b3f1bccb6b1af7fb",
+      "tracked_before": false
+    },
+    {
+      "original_path": "front/docs/后端对接边界.md",
+      "archived_path": "front/docs/后端对接边界.md",
+      "action": "move",
+      "bytes": 3376,
+      "sha256": "fad200906c16cfcd599f50c8bf233b9817e18ab2176839df383014a37aadeb57",
+      "tracked_before": false
+    },
+    {
+      "original_path": "front/docs/设计对应与验收.md",
+      "archived_path": "front/docs/设计对应与验收.md",
+      "action": "move",
+      "bytes": 5240,
+      "sha256": "0863085921d2408e1362be32292b82da15efd0a0100336c8712dcca63d77f9ca",
+      "tracked_before": false
+    },
+    {
+      "original_path": "history.bundle",
+      "archived_path": "history.bundle",
+      "action": "move",
+      "bytes": 378781,
+      "sha256": "482bcc4f6221f096d96445c693556d5d038b4b034b9ebf1b8988fe4f75e279cf",
+      "tracked_before": false
+    },
+    {
+      "original_path": "prompt/PRD_discuss.md",
+      "archived_path": "prompt/PRD_discuss.md",
+      "action": "move",
+      "bytes": 18320,
+      "sha256": "ceb9b862aba3a49158753c7323caef1e402bf283ab103e4dbbf8c1a0dd608428",
+      "tracked_before": false
+    }
+  ]
+}
