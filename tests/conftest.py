@@ -10,6 +10,11 @@ from fastapi.testclient import TestClient
 
 @pytest.fixture
 def db():
+    # Targeted runs may not have imported every module's tables yet. Register
+    # all schemas before resetting the isolated database, just as migrations do.
+    from app.supervisor.backup import models
+
+    models()
     cfg = Config.load()
     assert cfg.mode == "test" and "test" in cfg.root.parts
     assert make_url(cfg.db_url).database.startswith("gulunote_test")

@@ -258,6 +258,23 @@ def restore(db, source, confirm):
             "附件存储路径无效",
             422,
         )
+    from .validation import validate_relationships
+
+    require(
+        isinstance(m.get("schema_revision"), str)
+        and isinstance(m.get("counts"), dict)
+        and set(m["counts"]) == set(tables)
+        and all(
+            type(count) is int and count == len(tables[name]) for name, count in m["counts"].items()
+        ),
+        "INVALID_BACKUP",
+        "备份版本或数量清单无效",
+        422,
+    )
+    try:
+        validate_relationships(tables)
+    except (TypeError, ValueError, KeyError, AttributeError):
+        require(False, "INVALID_BACKUP", "备份数据类型或关联无效", 422)
     with db.engine.connect() as c:
         current = c.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one()
         application_account = c.exec_driver_sql("SELECT CURRENT_USER()").scalar_one()

@@ -1,0 +1,59 @@
+"""Restore must reject inconsistent relationships before changing the active library."""
+
+import json
+import pytest
+from app.core.types import uid
+from test_notes import post
+
+
+@pytest.mark.parametrize("damage", ["history", "tag", "asset_ref", "task", "counts"])
+def test_restore_rejects_broken_relationships_before_changing_library(client, db, tmp_path, damage):
+    from app.supervisor import backup
+    from app.modules.transfer.archive import unpack, pack
+    from app.core.errors import Problem
+    from test_review_regressions import upload
+
+    nid = post(client, "/notes", title="关系验收", markdown="当前正文").json()["data"]["id"]
+    aid = upload(client, nid)
+    response = client.put(
+        f"/api/v1/notes/{nid}/content",
+        json={
+            "operation_id": uid(),
+            "library_epoch": client.epoch,
+            "writer_id": uid(),
+            "client_seq": "1",
+            "base_revision": "1",
+            "save_kind": "manual",
+            "title": "关系验收",
+            "markdown": f"[附件](asset:{aid})",
+        },
+    )
+    assert response.status_code == 200
+    post(client, "/tasks", title="关联事项", note_ids=[nid])
+    target = tmp_path / "backup.zip"
+    backup.backup(db, target)
+    files = unpack(target)
+    manifest = json.loads(files.pop("manifest.json"))
+    tables = json.loads(files["database.json"])
+    if damage == "history":
+        tables["note_versions"][0]["markdown"] = "正文被改动但摘要校验未更新"
+    elif damage == "tag":
+        tables["note_tags"].append(
+            {"note_id": nid, "tag_id": uid(), "library_id": tables["libraries"][0]["id"]}
+        )
+        manifest["counts"]["note_tags"] = 1
+    elif damage == "asset_ref":
+        tables["asset_refs"] = [r for r in tables["asset_refs"] if r["ref_kind"] != "version"]
+        manifest["counts"]["asset_refs"] = len(tables["asset_refs"])
+    elif damage == "task":
+        tables["task_note_links"][0]["task_id"] = uid()
+    else:
+        manifest["counts"] = {}
+    files["database.json"] = json.dumps(tables).encode()
+    pack(target, files, manifest)
+    with pytest.raises(Problem) as failure:
+        backup.restore(db, target, True)
+    assert failure.value.code == "INVALID_BACKUP"
+    assert not db.gate.intent.exists() and not db.gate.active.exists()
+    assert client.get(f"/api/v1/notes/{nid}").status_code == 200
+    assert client.get(f"/api/v1/assets/{aid}/download").content == b"data"
