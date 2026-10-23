@@ -1,0 +1,98 @@
+import hashlib,os,fcntl
+from sqlalchemy import select,update,delete
+from app.core.errors import require
+from app.core.types import uid,now
+from app.infrastructure.uow import internal
+from app.modules.notes import service as notes
+from app.modules.notes.document_parser import parse
+from app.worker.queue import enqueue,publish
+from .schema import uploads,assets,refs,links
+
+def get_upload(tx,id):
+    u=tx.conn.execute(select(uploads).where(uploads.c.id==id,uploads.c.library_id==tx.lid,uploads.c.epoch==tx.epoch)).mappings().first()
+    require(u,'NOT_FOUND','上传会话不存在',404);notes.get(tx.conn,tx.lid,u['note_id']);return dict(u)
+
+def create(tx,cmd):
+    notes.get(tx.conn,tx.lid,cmd.note_id)
+    if cmd.category=='attachment':require(cmd.expected_bytes<=notes.setting(tx.conn,tx.lid,'attachment_max_bytes',5242880),'ATTACHMENT_TOO_LARGE','附件超过当前大小上限',413)
+    id,aid=uid(),uid()
+    tx.conn.execute(uploads.insert().values(id=id,library_id=tx.lid,epoch=tx.epoch,note_id=cmd.note_id,category=cmd.category,original_name=cmd.file_name,declared_mime=cmd.declared_mime,expected_bytes=cmd.expected_bytes,state='created',reserved_asset_id=aid,final_key=aid+'/original'))
+    return {'upload_id':id}
+
+def complete(db,tx,id):
+    u=get_upload(tx,id)
+    if u['state']=='finalized':return {'asset_id':u['reserved_asset_id'],'state':'ready'}
+    require(u['state']=='received','UPLOAD_NOT_READY','上传尚未完整接收',422)
+    aid=u['reserved_asset_id'];dest=db.asset_root/u['final_key'];src=db.config.root/u['temp_key'];dest.parent.mkdir(parents=True,exist_ok=True)
+    with open(db.config.root/'runtime'/('asset-'+aid+'.lock'),'a') as lock:
+        try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:require(False,'ASSET_BUSY','附件正在处理中，请重试',409)
+        # Stable ID and final key were committed when the upload was created.
+        if dest.exists():require(hashlib.sha256(dest.read_bytes()).hexdigest()==u['sha256'],'FILE_CORRUPT','文件完整性不符',422)
+        else:
+            require(src.exists(),'UPLOAD_NOT_READY','暂存文件缺失，请重新上传',422)
+            os.replace(src,dest)
+            fd=os.open(dest.parent,os.O_DIRECTORY);os.fsync(fd);os.close(fd)
+        tx.conn.execute(assets.insert().values(id=aid,library_id=tx.lid,owner_note_id=u['note_id'],upload_id=id,storage_key=u['final_key'],original_name=u['original_name'],mime=u['declared_mime'],bytes=u['received_bytes'],sha256=u['sha256'],state='ready',thumbnail_status='pending' if u['category']=='image' else 'unsupported',created_at=now()))
+        tx.conn.execute(refs.insert().values(asset_id=aid,ref_kind='pending_insert' if u['category']=='image' else 'explicit',ref_owner_id=u['note_id']))
+        tx.conn.execute(update(uploads).where(uploads.c.id==id).values(state='finalized'))
+        if u['category']=='image':enqueue(tx,'thumbnail',{'asset_id':aid},'thumbnail:'+aid)
+        tx.change('asset',aid,1)
+    return {'asset_id':aid,'state':'ready'}
+
+def saved(tx,n):
+    ns,ids,_=parse(n['markdown'])
+    for id in ids:
+        a=tx.conn.execute(select(assets).where(assets.c.id==id,assets.c.library_id==tx.lid)).mappings().first()
+        require(a and a['owner_note_id']==n['id'] and a['state']=='ready','ASSET_NOT_READY','图片或附件不属于当前笔记，或已不可用',422)
+    tx.conn.execute(delete(refs).where(refs.c.ref_kind=='current',refs.c.ref_owner_id==n['id']))
+    for id in ids:
+        tx.conn.execute(refs.insert().values(asset_id=id,ref_kind='current',ref_owner_id=n['id']))
+        tx.conn.execute(delete(refs).where(refs.c.asset_id==id,refs.c.ref_kind=='pending_insert'))
+    tx.conn.execute(delete(links).where(links.c.source_id==n['id']))
+    if ns:tx.conn.execute(links.insert(),[dict(source_id=n['id'],target_id=id,library_id=tx.lid) for id in ns])
+
+def version(tx,n,vid):
+    tx.conn.execute(delete(refs).where(refs.c.ref_kind=='version',refs.c.ref_owner_id==vid))
+    if n:
+        for id in parse(n['markdown'])[1]:tx.conn.execute(refs.insert().values(asset_id=id,ref_kind='version',ref_owner_id=vid))
+
+def deleted(tx,id):
+    ids=list(tx.conn.execute(select(assets.c.id).where(assets.c.owner_note_id==id)).scalars())
+    tx.conn.execute(update(assets).where(assets.c.id.in_(ids)).values(state='delete_pending'))
+    tx.conn.execute(delete(refs).where(refs.c.asset_id.in_(ids)))
+    tx.conn.execute(delete(links).where(links.c.source_id==id))
+    for aid in ids:enqueue(tx,'asset_delete',{'asset_id':aid},'asset_delete:'+aid)
+
+def thumbnail(db,job):
+    from PIL import Image,UnidentifiedImageError
+    aid=job['payload_json']['asset_id']
+    with db.engine.connect() as c:a=c.execute(select(assets).where(assets.c.id==aid)).mappings().one()
+    tmp=db.config.root/'staging'/f"{aid}-{job['lease_token']}.png"
+    status='ready'
+    try:
+        with Image.open(db.asset_root/a['storage_key']) as im:
+            im.thumbnail((1024,1024));im.convert('RGB').save(tmp,'PNG')
+    except (UnidentifiedImageError,Image.DecompressionBombError,OSError):status='unsupported'
+    def action(tx):
+        current=tx.conn.execute(select(assets).where(assets.c.id==aid)).mappings().one()
+        require(current['state']=='ready','ASSET_DELETED','附件已删除',410)
+        notes.get(tx.conn,tx.lid,current['owner_note_id'])
+        if status=='ready':os.replace(tmp,db.config.root/'thumbnails'/f'{aid}.png')
+        tx.conn.execute(update(assets).where(assets.c.id==aid).values(thumbnail_status=status));return {'thumbnail_status':status}
+    try:publish(db,job,action)
+    finally:tmp.unlink(missing_ok=True)
+
+def remove(db,job):
+    aid=job['payload_json']['asset_id']
+    def action(tx):
+        a=tx.conn.execute(select(assets).where(assets.c.id==aid)).mappings().first()
+        if not a:return {}
+        require(a['state']=='delete_pending' and not tx.conn.scalar(select(refs.c.asset_id).where(refs.c.asset_id==aid).limit(1)),'ASSET_IN_USE','附件仍被引用')
+        (db.asset_root/a['storage_key']).unlink(missing_ok=True)
+        (db.config.root/'thumbnails'/f'{aid}.png').unlink(missing_ok=True)
+        tx.conn.execute(update(assets).where(assets.c.id==aid).values(state='deleted'));return {'deleted':True}
+    publish(db,job,action)
+notes.save_hooks.append(saved);notes.version_hooks.append(version);notes.delete_hooks.append(deleted)
+from app.worker.main import handlers
+handlers.update(thumbnail=thumbnail,asset_delete=remove)

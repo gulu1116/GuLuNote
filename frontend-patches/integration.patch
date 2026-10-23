@@ -42,9 +42,18 @@ index 7153c13..ed7f8f1 100644
        "version": "11.0.5",
        "resolved": "https://registry.npmjs.org/unified/-/unified-11.0.5.tgz",
 diff --git a/package.json b/package.json
-index 7e4ddae..967dedb 100644
+index 7e4ddae..6c5676b 100644
 --- a/package.json
 +++ b/package.json
+@@ -8,7 +8,7 @@
+     "build": "tsc -b && vite build && node scripts/generate-sw.mjs",
+     "preview": "vite preview --host 0.0.0.0 --port 4173",
+     "typecheck": "tsc -b",
+-    "test": "vitest run",
++    "test": "VITE_DATA_MODE=demo vitest run",
+     "verify:assets": "python3 scripts/verify_assets.py",
+     "format": "prettier --write src tests scripts/*.mjs"
+   },
 @@ -35,6 +35,7 @@
      "remark-math": "6.0.0"
    },
@@ -63,11 +72,11 @@ index 4941bcc..09c1540 100644
  import { useLocation, useNavigate, Outlet } from "react-router-dom";
  import { useLibrary } from "../data/context";
 diff --git a/src/data/repository.ts b/src/data/repository.ts
-index 63208d3..ff33694 100644
+index 63208d3..d137311 100644
 --- a/src/data/repository.ts
 +++ b/src/data/repository.ts
 @@ -1,3 +1,5 @@
-+import {loadServer, executeServer} from './server';
++import {loadServer, executeServer, uploadServer} from './server';
 +export {resolveCreated} from './server';
  import { openDB } from "idb";
  import { seed } from "./seed";
@@ -119,12 +128,25 @@ index 63208d3..ff33694 100644
    }
    const database = await db;
    const tx = database.transaction("library", "readwrite");
+@@ -265,11 +265,7 @@ export async function clearDraft(id: string) {
+ }
+ export async function uploadAsset(noteId: string, file: File) {
+   if (!demoMode) {
+-    const form = new FormData();
+-    form.append("file", file);
+-    form.append("note_id", noteId);
+-    await request("/assets", { method: "POST", body: form });
+-    return loadLibrary();
++    return uploadServer(noteId, file);
+   }
+   const database = await db;
+   const tx = database.transaction("library", "readwrite");
 diff --git a/src/data/server.ts b/src/data/server.ts
 new file mode 100644
-index 0000000..bee7eeb
+index 0000000..3a53572
 --- /dev/null
 +++ b/src/data/server.ts
-@@ -0,0 +1,72 @@
+@@ -0,0 +1,80 @@
 +import { openDB } from 'idb';
 +import { defaultPreferences, type LibraryData, type Note, type Folder, type Section, uid } from './types';
 +import type { Command } from './repository';
@@ -132,7 +154,7 @@ index 0000000..bee7eeb
 +let boot:any;let state:LibraryData;let tags:any[]=[];let folderHeads=new Map<string,any>();
 +const aliases=new Map<string,string>();
 +export const resolveCreated=(id:string)=>aliases.get(id)||id;
-+const writer=sessionStorage.getItem('gulunote-writer')||uid();sessionStorage.setItem('gulunote-writer',writer);
++const writer=typeof sessionStorage==='undefined'?uid():(sessionStorage.getItem('gulunote-writer')||uid());if(typeof sessionStorage!=='undefined')sessionStorage.setItem('gulunote-writer',writer);
 +export async function api<T=any>(path:string,options:RequestInit={}):Promise<T>{
 + const res=await fetch('/api/v1'+path,{...options,headers:{'Content-Type':'application/json',...(boot?{'X-CSRF-Token':boot.csrf_token}:{}),...options.headers}});
 + const body=await res.json().catch(()=>({error:{message:'服务返回了无法解析的响应'}}));
@@ -148,13 +170,14 @@ index 0000000..bee7eeb
 + async function walk(parent:string,section:Section,root:string){for(const f of await all(`/folders/${parent}/children`)){folderHeads.set(f.id,f);fs.push({id:f.id,name:f.name,section,parentId:f.parent_id===root?null:f.parent_id});await walk(f.id,section,root);}}
 + for(const r of roots)await walk(r.root_folder_id,r.code,r.root_folder_id);
 + tags=(await api('/tags')).items;
-+ const ns:Note[]=[];const vs:any[]=[];
++ const ns:Note[]=[];const vs:any[]=[];const assets:any[]=[];
 + for(const h of await all('/notes')){
-+  const n=await api('/notes/'+h.id);const f=folderHeads.get(n.folder_id);const root=roots.find((r:any)=>r.root_folder_id===n.folder_id);const section=root?.code||roots.find((r:any)=>r.id===f?.section_id)?.code;
++  const n=await api('/notes/'+h.id);
++  for(const a of (await api(`/notes/${n.id}/assets`)).items)assets.push({id:a.id,noteId:n.id,name:a.original_name,type:a.mime,size:a.bytes,createdAt:a.created_at,url:`/api/v1/assets/${a.id}/download`});const f=folderHeads.get(n.folder_id);const root=roots.find((r:any)=>r.root_folder_id===n.folder_id);const section=root?.code||roots.find((r:any)=>r.id===f?.section_id)?.code;
 +  ns.push({id:n.id,title:n.title,body:n.markdown,section,folderId:root?null:n.folder_id,tags:n.tags||[],pinned:n.is_pinned,favorite:n.is_favorite,revision:n.revision,createdAt:n.created_at,updatedAt:n.updated_at});
 +  for(const v of (await api(`/notes/${n.id}/versions`)).items){const full=await api(`/notes/${n.id}/versions/${v.id}`);vs.push({id:v.id,noteId:n.id,title:v.title,body:full.markdown,createdAt:v.created_at});}
 + }
-+ state={notes:ns,folders:fs,tasks:[],assets:[],versions:vs,preferences:{...defaultPreferences}};
++ state={notes:ns,folders:fs,tasks:[],assets,versions:vs,preferences:{...defaultPreferences}};
 + await (await local).put('state',{epoch:boot.library_epoch,data:state},'cache');return state;
 +}
 +const root=(section:string)=>boot.sections.find((r:any)=>r.code===section).root_folder_id;
@@ -188,6 +211,7 @@ index 0000000..bee7eeb
 +  break;}
 + case 'note.delete':case 'folder.delete':{const p=await write('/deletion-previews',{target_type:c.type==='note.delete'?'note':'folder',target_id:id});if(!confirm(`将永久删除 ${p.folders} 个目录、${p.notes} 篇笔记。继续？`))throw Error('已取消删除');await write('/deletions',{preview_token:p.preview_token});break;}
 + case 'history.restore':{await flush();const current=await api('/notes/'+id);await write(`/notes/${id}/restore`,{version_id:c.versionId,current_revision:current.revision});break;}
++ case 'asset.delete':{const a=state.assets.find(a=>a.id===id)!;const n=await api('/notes/'+a.noteId);await write(`/notes/${a.noteId}/assets/${id}/detach`,{expected_revision:n.revision});break;}
 + default:throw Error('此功能尚未接入真实服务');
 + }
 + return loadServer();
@@ -197,6 +221,12 @@ index 0000000..bee7eeb
 + const db=await local;const ops=(await db.getAll('outbox')).sort((a,b)=>a.created_at-b.created_at||Number(BigInt(a.client_seq)-BigInt(b.client_seq)));
 + for(const stored of ops){if(stored.library_epoch!==boot.library_epoch)throw Error('知识库已恢复，旧草稿被隔离，请先取出核对');const {note_id,created_at,...op}=stored;await api(`/notes/${note_id}/content`,{method:'PUT',body:JSON.stringify(op)});await db.delete('outbox',op.operation_id);}
 +})().finally(()=>{sending=undefined;});return sending;}
++
++export async function uploadServer(noteId:string,file:File){
++ const u=await write('/uploads',{note_id:noteId,category:file.type.startsWith('image/')?'image':'attachment',file_name:file.name,declared_mime:file.type||'application/octet-stream',expected_bytes:file.size});
++ await api(`/uploads/${u.upload_id}/body`,{method:'PUT',body:file,headers:{'Content-Type':'application/octet-stream','X-Library-Epoch':boot.library_epoch}});
++ await write(`/uploads/${u.upload_id}/complete`);return loadServer();
++}
 diff --git a/src/data/types.ts b/src/data/types.ts
 index 36dc89e..a0f6fab 100644
 --- a/src/data/types.ts
