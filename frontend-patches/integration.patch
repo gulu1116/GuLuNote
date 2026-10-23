@@ -1,0 +1,268 @@
+diff --git a/package-lock.json b/package-lock.json
+index 7153c13..ed7f8f1 100644
+--- a/package-lock.json
++++ b/package-lock.json
+@@ -30,6 +30,7 @@
+         "remark-math": "6.0.0"
+       },
+       "devDependencies": {
++        "@types/node": "^22.15.30",
+         "@types/react": "19.1.12",
+         "@types/react-dom": "19.1.9",
+         "@vitejs/plugin-react": "5.0.2",
+@@ -2356,6 +2357,16 @@
+       "integrity": "sha512-GsCCIZDE/p3i96vtEqx+7dBUGXrc7zeSK3wwPHIaRThS+9OhWIXRqzs4d6k1SVU8g91DrNRWxWUGhp5KXQb2VA==",
+       "license": "MIT"
+     },
++    "node_modules/@types/node": {
++      "version": "22.15.30",
++      "resolved": "https://registry.npmjs.org/@types/node/-/node-22.15.30.tgz",
++      "integrity": "sha512-6Q7lr06bEHdlfplU6YRbgG1SFBdlsfNC4/lX+SkhiTs0cpJkOElmWls8PxDFv4yY/xKb8Y6SO0OmSX4wgqTZbA==",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "undici-types": "~6.21.0"
++      }
++    },
+     "node_modules/@types/react": {
+       "version": "19.1.12",
+       "resolved": "https://registry.npmjs.org/@types/react/-/react-19.1.12.tgz",
+@@ -5927,6 +5938,13 @@
+       "integrity": "sha512-JFNbkD1Svwe0KvGi8GOeLcP4kAWQ609twvCdcHxq1oSL8svv39ZuSvajcD8B+5D0eL4+s1Is2D/O6KN3qcTeRA==",
+       "license": "MIT"
+     },
++    "node_modules/undici-types": {
++      "version": "6.21.0",
++      "resolved": "https://registry.npmjs.org/undici-types/-/undici-types-6.21.0.tgz",
++      "integrity": "sha512-iwDZqg0QAGrg9Rav5H4n0M64c3mkR59cJ6wQp+7C4nI0gsmExaedaYLNO44eT4AtBBwjbTiGPMlt2Md0T9H9JQ==",
++      "dev": true,
++      "license": "MIT"
++    },
+     "node_modules/unified": {
+       "version": "11.0.5",
+       "resolved": "https://registry.npmjs.org/unified/-/unified-11.0.5.tgz",
+diff --git a/package.json b/package.json
+index 7e4ddae..967dedb 100644
+--- a/package.json
++++ b/package.json
+@@ -35,6 +35,7 @@
+     "remark-math": "6.0.0"
+   },
+   "devDependencies": {
++    "@types/node": "^22.15.30",
+     "@types/react": "19.1.12",
+     "@types/react-dom": "19.1.9",
+     "@vitejs/plugin-react": "5.0.2",
+diff --git a/src/components/AppShell.tsx b/src/components/AppShell.tsx
+index 4941bcc..09c1540 100644
+--- a/src/components/AppShell.tsx
++++ b/src/components/AppShell.tsx
+@@ -1,3 +1,4 @@
++import { resolveCreated } from '../data/repository';
+ import { useEffect, useState, type ReactNode } from "react";
+ import { useLocation, useNavigate, Outlet } from "react-router-dom";
+ import { useLibrary } from "../data/context";
+diff --git a/src/data/repository.ts b/src/data/repository.ts
+index 63208d3..ff33694 100644
+--- a/src/data/repository.ts
++++ b/src/data/repository.ts
+@@ -1,3 +1,5 @@
++import {loadServer, executeServer} from './server';
++export {resolveCreated} from './server';
+ import { openDB } from "idb";
+ import { seed } from "./seed";
+ import {
+@@ -15,7 +17,7 @@ import {
+   folderPath,
+   searchNotes,
+ } from "../lib/domain";
+-export const demoMode = import.meta.env.VITE_DATA_MODE !== "api";
++export const demoMode = import.meta.env.VITE_DATA_MODE === "demo";
+ const base = import.meta.env.VITE_API_BASE || "/api/v1";
+ const db = openDB("gulunote-front-v1", 1, {
+   upgrade(db) {
+@@ -83,7 +85,7 @@ export async function request<T>(
+   }
+ }
+ export async function loadLibrary(): Promise<LibraryData> {
+-  if (!demoMode) return request<LibraryData>("/frontend/bootstrap");
++  if (!demoMode) return loadServer();
+   const database = await db;
+   let data = await database.get("library", "state");
+   if (!data) {
+@@ -104,7 +106,7 @@ export function applyCommand(data: LibraryData, c: Command): LibraryData {
+       n.title = c.title.trim() || "未命名笔记";
+       n.body = c.body;
+       n.updatedAt = new Date().toISOString();
+-      n.revision++;
++      n.revision = String(BigInt(n.revision) + 1n);
+       if (c.manual) {
+         const latest = d.versions.find((v) => v.noteId === n.id);
+         if (!latest || latest.title !== n.title || latest.body !== n.body)
+@@ -188,7 +190,7 @@ export function applyCommand(data: LibraryData, c: Command): LibraryData {
+       if (!v || !n) throw Error("版本或笔记已不存在");
+       n.title = v.title;
+       n.body = v.body;
+-      n.revision++;
++      n.revision = String(BigInt(n.revision) + 1n);
+       n.updatedAt = new Date().toISOString();
+       break;
+     }
+@@ -238,9 +240,7 @@ function apiCommand(c: Command): [string, string, unknown] {
+ }
+ export async function execute(c: Command) {
+   if (!demoMode) {
+-    const [url, method, payload] = apiCommand(c);
+-    await request(url, { method, body: JSON.stringify(payload) });
+-    return loadLibrary();
++    return executeServer(c);
+   }
+   const database = await db;
+   const tx = database.transaction("library", "readwrite");
+diff --git a/src/data/server.ts b/src/data/server.ts
+new file mode 100644
+index 0000000..bee7eeb
+--- /dev/null
++++ b/src/data/server.ts
+@@ -0,0 +1,72 @@
++import { openDB } from 'idb';
++import { defaultPreferences, type LibraryData, type Note, type Folder, type Section, uid } from './types';
++import type { Command } from './repository';
++const local=openDB('gulunote-server-v1',1,{upgrade(db){db.createObjectStore('state');db.createObjectStore('outbox',{keyPath:'operation_id'});db.createObjectStore('counters');}});
++let boot:any;let state:LibraryData;let tags:any[]=[];let folderHeads=new Map<string,any>();
++const aliases=new Map<string,string>();
++export const resolveCreated=(id:string)=>aliases.get(id)||id;
++const writer=sessionStorage.getItem('gulunote-writer')||uid();sessionStorage.setItem('gulunote-writer',writer);
++export async function api<T=any>(path:string,options:RequestInit={}):Promise<T>{
++ const res=await fetch('/api/v1'+path,{...options,headers:{'Content-Type':'application/json',...(boot?{'X-CSRF-Token':boot.csrf_token}:{}),...options.headers}});
++ const body=await res.json().catch(()=>({error:{message:'服务返回了无法解析的响应'}}));
++ if(!res.ok)throw Object.assign(new Error(body.error?.message||'请求失败'),{code:body.error?.code,status:res.status});
++ return body.data;
++}
++export async function connect(){boot=await api('/bootstrap');return boot;}
++export async function write(path:string,data:object={},method='POST'){if(!boot)await connect();return api(path,{method,body:JSON.stringify({operation_id:uid(),library_epoch:boot.library_epoch,...data})});}
++async function all(path:string){let rows:any[]=[];let cursor='';do{const r=await api(path+(path.includes('?')?'&':'?')+'limit=100'+(cursor?'&cursor='+encodeURIComponent(cursor):''));rows.push(...r.items);cursor=r.next_cursor||'';}while(cursor);return rows;}
++export async function loadServer():Promise<LibraryData>{
++ await connect();
++ const roots=boot.sections;folderHeads=new Map();const fs:Folder[]=[];
++ async function walk(parent:string,section:Section,root:string){for(const f of await all(`/folders/${parent}/children`)){folderHeads.set(f.id,f);fs.push({id:f.id,name:f.name,section,parentId:f.parent_id===root?null:f.parent_id});await walk(f.id,section,root);}}
++ for(const r of roots)await walk(r.root_folder_id,r.code,r.root_folder_id);
++ tags=(await api('/tags')).items;
++ const ns:Note[]=[];const vs:any[]=[];
++ for(const h of await all('/notes')){
++  const n=await api('/notes/'+h.id);const f=folderHeads.get(n.folder_id);const root=roots.find((r:any)=>r.root_folder_id===n.folder_id);const section=root?.code||roots.find((r:any)=>r.id===f?.section_id)?.code;
++  ns.push({id:n.id,title:n.title,body:n.markdown,section,folderId:root?null:n.folder_id,tags:n.tags||[],pinned:n.is_pinned,favorite:n.is_favorite,revision:n.revision,createdAt:n.created_at,updatedAt:n.updated_at});
++  for(const v of (await api(`/notes/${n.id}/versions`)).items){const full=await api(`/notes/${n.id}/versions/${v.id}`);vs.push({id:v.id,noteId:n.id,title:v.title,body:full.markdown,createdAt:v.created_at});}
++ }
++ state={notes:ns,folders:fs,tasks:[],assets:[],versions:vs,preferences:{...defaultPreferences}};
++ await (await local).put('state',{epoch:boot.library_epoch,data:state},'cache');return state;
++}
++const root=(section:string)=>boot.sections.find((r:any)=>r.code===section).root_folder_id;
++export async function executeServer(c:Command){
++ if(!boot)await connect();
++ const id='id'in c?c.id:'';let n=state.notes.find(n=>n.id===id);
++ switch(c.type){
++ case 'note.create':{const r=await write('/notes',{title:c.note.title,markdown:c.note.body,folder_id:c.note.folderId||root(c.note.section)});aliases.set(c.note.id,r.id);break;}
++ case 'note.content':{
++  if(!n)throw Error('笔记不可用，草稿已保留');
++  const database=await local;const tx=database.transaction(['outbox','counters'],'readwrite');const key=boot.library_epoch+':'+writer+':'+id;const seq=BigInt(await tx.objectStore('counters').get(key)||'0')+1n;
++  const op={operation_id:uid(),library_epoch:boot.library_epoch,writer_id:writer,client_seq:String(seq),base_revision:String(n.revision),save_kind:c.manual?'manual':'auto',title:c.title,markdown:c.body};
++  await tx.objectStore('counters').put(String(seq),key);await tx.objectStore('outbox').put({...op,note_id:id,created_at:Date.now()});await tx.done;
++  await flush();break;}
++ case 'note.meta':{
++  const patch=c.patch;
++  for(const [field,value] of Object.entries(patch)){
++   n=await api('/notes/'+id);const expected_revision=String(n!.revision);
++   if(field==='section')continue;
++   if(field==='folderId')await write(`/notes/${id}/move`,{expected_revision,target_folder_id:value||root(patch.section||state.notes.find(n=>n.id===id)!.section)});
++   if(field==='favorite'||field==='pinned')await write(`/notes/${id}/${field==='pinned'?'pin':field}`,{expected_revision,value},'PUT');
++   if(field==='tags'){
++    const ids=[];for(const name of value as string[]){let t=tags.find(t=>t.name===name);if(!t){t={...await write('/tags',{name}),name};tags.push(t);}ids.push(t.id);}
++    await write(`/notes/${id}/tags`,{expected_revision,tag_ids:ids},'PUT');
++   }
++  }break;}
++ case 'folder.save':{
++  const f=c.folder;const old=folderHeads.get(f.id);const parent=f.parentId||root(f.section);
++  if(!old){const r=await write('/folders',{parent_id:parent,name:f.name});aliases.set(f.id,r.id);}
++  else{let rev=old.revision;if(old.name!==f.name){const r=await write(`/folders/${f.id}/name`,{name:f.name,expected_revision:rev},'PUT');rev=r.revision;}if(old.parent_id!==parent){await connect();await write(`/folders/${f.id}/move`,{expected_revision:rev,expected_tree_revision:boot.tree_revision,target_parent_id:parent});}}
++  break;}
++ case 'note.delete':case 'folder.delete':{const p=await write('/deletion-previews',{target_type:c.type==='note.delete'?'note':'folder',target_id:id});if(!confirm(`将永久删除 ${p.folders} 个目录、${p.notes} 篇笔记。继续？`))throw Error('已取消删除');await write('/deletions',{preview_token:p.preview_token});break;}
++ case 'history.restore':{await flush();const current=await api('/notes/'+id);await write(`/notes/${id}/restore`,{version_id:c.versionId,current_revision:current.revision});break;}
++ default:throw Error('此功能尚未接入真实服务');
++ }
++ return loadServer();
++}
++let sending:Promise<void>|undefined;
++export function flush(){if(sending)return sending;sending=(async()=>{
++ const db=await local;const ops=(await db.getAll('outbox')).sort((a,b)=>a.created_at-b.created_at||Number(BigInt(a.client_seq)-BigInt(b.client_seq)));
++ for(const stored of ops){if(stored.library_epoch!==boot.library_epoch)throw Error('知识库已恢复，旧草稿被隔离，请先取出核对');const {note_id,created_at,...op}=stored;await api(`/notes/${note_id}/content`,{method:'PUT',body:JSON.stringify(op)});await db.delete('outbox',op.operation_id);}
++})().finally(()=>{sending=undefined;});return sending;}
+diff --git a/src/data/types.ts b/src/data/types.ts
+index 36dc89e..a0f6fab 100644
+--- a/src/data/types.ts
++++ b/src/data/types.ts
+@@ -22,7 +22,7 @@ export type Note = {
+   favorite: boolean;
+   updatedAt: string;
+   createdAt: string;
+-  revision: number;
++  revision: string | number;
+   summary?: string;
+ };
+ export type Task = {
+@@ -85,7 +85,7 @@ export type Evidence = {
+   title: string;
+   path: string;
+   quote: string;
+-  revision: number;
++  revision: string | number;
+ };
+ export type Answer = { text: string; evidence: Evidence[]; mock: boolean };
+ export const uid = () => {
+diff --git a/src/pages/Library.tsx b/src/pages/Library.tsx
+index 7fd0535..ff96f3e 100644
+--- a/src/pages/Library.tsx
++++ b/src/pages/Library.tsx
+@@ -1,3 +1,4 @@
++import { resolveCreated } from '../data/repository';
+ import { useState } from "react";
+ import { useNavigate, useParams, useLocation } from "react-router-dom";
+ import { useLibrary } from "../data/context";
+@@ -236,7 +237,7 @@ function FolderDialog({
+         type: "folder.save",
+         folder: { ...draft, name: draft.name.trim() },
+       });
+-      navigate(`/sections/${draft.section}/folders/${draft.id}`);
++      navigate(`/sections/${draft.section}/folders/${resolveCreated(draft.id)}`);
+       onClose();
+     } catch (e) {
+       setError((e as Error).message);
+@@ -408,7 +409,7 @@ export function Library() {
+           updatedAt: new Date().toISOString(),
+         },
+       });
+-      navigate("/notes/" + id);
++      navigate("/notes/" + resolveCreated(id));
+     } catch {}
+   };
+   return (
+diff --git a/src/pages/Settings.tsx b/src/pages/Settings.tsx
+index 3882e6d..9301e6e 100644
+--- a/src/pages/Settings.tsx
++++ b/src/pages/Settings.tsx
+@@ -1,3 +1,4 @@
++import { resolveCreated } from '../data/repository';
+ import { useState } from "react";
+ import { useNavigate, useParams } from "react-router-dom";
+ import { useLibrary } from "../data/context";
+diff --git a/tests/raw-baseline.test.ts b/tests/raw-baseline.test.ts
+new file mode 100644
+index 0000000..cabef97
+--- /dev/null
++++ b/tests/raw-baseline.test.ts
+@@ -0,0 +1,5 @@
++import {it,expect} from 'vitest';
++import {readFileSync,readdirSync} from 'node:fs';
++import {splitBlocks} from '../src/components/RichEditor';
++const dir='/workspace/scratch/3270703563cf/GuLuNote/contracts/markdown-fixtures';
++for(const f of readdirSync(dir).filter(f=>f.endsWith('.md'))) it('raw roundtrip '+f,()=>{const raw=readFileSync(dir+'/'+f,'utf8');expect(splitBlocks(raw).map(b=>b.raw).join('')).toBe(raw)});

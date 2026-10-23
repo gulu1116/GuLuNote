@@ -1,0 +1,107 @@
+from typing import Literal
+from pydantic import Field
+from fastapi import Request
+from sqlalchemy import select,delete,update
+from app.core.types import Command,Expected,Counter,name_parts,uid
+from app.core.errors import require
+from app.main import response,respond
+from app.infrastructure.uow import transact
+from app.infrastructure.schema import heads
+from app.modules.catalog.schema import tags,note_tags
+from . import service
+from .schema import notes,versions
+class New(Command):
+    folder_id:str|None=None
+    title:str=Field(default='',max_length=512)
+    markdown:str=''
+class Save(Command):
+    writer_id:str
+    client_seq:Counter
+    base_revision:Counter
+    save_kind:Literal['auto','manual']
+    title:str=Field(max_length=512)
+    markdown:str
+class Restore(Command):
+    version_id:str
+    current_revision:Counter
+class Move(Expected): target_folder_id:str
+class Flag(Expected): value:bool
+class Tags(Expected):tag_ids:list[str]
+class Tag(Command):name:str
+class Preview(Command):
+    target_type:Literal['note','folder']
+    target_id:str
+class Delete(Command):preview_token:str
+
+def register(app):
+    db=app.state.db
+    def write(request,cmd,route,action,guard=None):return respond(request,transact(db,cmd,route,action,guard=guard))
+    @app.post('/api/v1/notes')
+    def create(cmd:New,request:Request):return write(request,cmd,'POST /notes',lambda tx:service.create(tx,cmd))
+    @app.get('/api/v1/notes')
+    def listing(request:Request,folder_id:str|None=None,cursor:str|None=None,limit:int=30):
+        from app.infrastructure.pagination import page
+        with db.engine.connect() as c:
+            lid=db.identity(c)['id'];q=select(notes).where(notes.c.library_id==lid,notes.c.state=='active')
+            if folder_id:q=q.where(notes.c.folder_id==folder_id)
+            rows=[service.public(r,False) for r in c.execute(q.order_by(notes.c.is_pinned.desc(),notes.c.updated_at.desc(),notes.c.id)).mappings()]
+            revision=c.scalar(select(heads.c.search_revision).where(heads.c.library_id==lid))
+        return response(request,page(rows,cursor,limit,[folder_id,str(revision)],(db.config.root/'secrets/session.key').read_bytes()))
+    @app.get('/api/v1/notes/{id}')
+    def get(id:str,request:Request):
+        with db.engine.connect() as c:data=service.public(service.get(c,db.identity(c)['id'],id))
+        return response(request,data)
+    @app.put('/api/v1/notes/{id}/content')
+    def save(id:str,cmd:Save,request:Request):return write(request,cmd,'PUT /notes/'+id+'/content',lambda tx:service.save(tx,id,cmd),lambda tx:service.get(tx.conn,tx.lid,id))
+    @app.get('/api/v1/notes/{id}/versions')
+    def history(id:str,request:Request):
+        with db.engine.connect() as c:
+            lid=db.identity(c)['id'];service.get(c,lid,id)
+            rows=[dict(r) for r in c.execute(select(versions).where(versions.c.note_id==id,versions.c.library_id==lid).order_by(versions.c.created_at.desc(),versions.c.id.desc())).mappings()]
+            for r in rows:r['created_at']=service.iso(r['created_at']);r.pop('markdown')
+        return response(request,{'items':rows,'has_more':False,'next_cursor':None})
+    @app.get('/api/v1/notes/{id}/versions/{vid}')
+    def version(id:str,vid:str,request:Request):
+        with db.engine.connect() as c:
+            lid=db.identity(c)['id'];service.get(c,lid,id)
+            v=c.execute(select(versions).where(versions.c.note_id==id,versions.c.id==vid,versions.c.library_id==lid)).mappings().first()
+            require(v,'NOT_FOUND','历史版本不存在',404);v=dict(v);v['created_at']=service.iso(v['created_at'])
+        return response(request,v)
+    @app.post('/api/v1/notes/{id}/restore')
+    def restore(id:str,cmd:Restore,request:Request):return write(request,cmd,'POST /notes/'+id+'/restore',lambda tx:service.restore(tx,id,cmd))
+    @app.post('/api/v1/notes/{id}/move')
+    def move(id:str,cmd:Move,request:Request):return write(request,cmd,'POST /notes/'+id+'/move',lambda tx:service.metadata(tx,id,cmd,'move'))
+    @app.put('/api/v1/notes/{id}/favorite')
+    def favorite(id:str,cmd:Flag,request:Request):return write(request,cmd,'PUT /notes/'+id+'/favorite',lambda tx:service.metadata(tx,id,cmd,'favorite'))
+    @app.put('/api/v1/notes/{id}/pin')
+    def pin(id:str,cmd:Flag,request:Request):return write(request,cmd,'PUT /notes/'+id+'/pin',lambda tx:service.metadata(tx,id,cmd,'pin'))
+    @app.put('/api/v1/notes/{id}/tags')
+    def set_tags(id:str,cmd:Tags,request:Request):return write(request,cmd,'PUT /notes/'+id+'/tags',lambda tx:service.metadata(tx,id,cmd,'tags'))
+    @app.get('/api/v1/tags')
+    def get_tags(request:Request):
+        with db.engine.connect() as c:
+            rows=[dict(r) for r in c.execute(select(tags).where(tags.c.library_id==db.identity(c)['id'])).mappings()]
+            for r in rows:r['revision']=str(r['revision'])
+        return response(request,{'items':rows})
+    @app.post('/api/v1/tags')
+    def create_tag(cmd:Tag,request:Request):
+        def action(tx):
+            n,k,h=name_parts(cmd.name,128)
+            require(not tx.conn.scalar(select(tags.c.id).where(tags.c.library_id==tx.lid,tags.c.name_key_hash==h)),'NAME_CONFLICT','标签已存在')
+            id=uid();tx.conn.execute(tags.insert().values(id=id,library_id=tx.lid,name=n,name_key=k,name_key_hash=h,revision=1));tx.change('tag',id,1)
+            return {'id':id,'revision':'1'}
+        return write(request,cmd,'POST /tags',action)
+    @app.post('/api/v1/tags/{id}/delete')
+    def delete_tag(id:str,cmd:Expected,request:Request):
+        def action(tx):
+            t=tx.conn.execute(select(tags).where(tags.c.id==id,tags.c.library_id==tx.lid)).mappings().first();require(t,'NOT_FOUND','标签不存在',404)
+            require(t['revision']==int(cmd.expected_revision),'REVISION_CONFLICT','标签已变化')
+            ids=list(tx.conn.execute(select(note_tags.c.note_id).where(note_tags.c.tag_id==id)).scalars())
+            tx.conn.execute(update(notes).where(notes.c.id.in_(ids)).values(revision=notes.c.revision+1))
+            tx.conn.execute(delete(note_tags).where(note_tags.c.tag_id==id));tx.conn.execute(delete(tags).where(tags.c.id==id));tx.head['search_revision']+=1;tx.change('tag',id,0,'delete')
+            return {'id':id}
+        return write(request,cmd,'POST /tags/'+id+'/delete',action)
+    @app.post('/api/v1/deletion-previews')
+    def preview(cmd:Preview,request:Request):return write(request,cmd,'POST /deletion-previews',lambda tx:service.preview(tx,cmd))
+    @app.post('/api/v1/deletions')
+    def deletion(cmd:Delete,request:Request):return write(request,cmd,'POST /deletions',lambda tx:service.delete_confirm(tx,cmd))

@@ -125,6 +125,13 @@ def create_app(config=None, management=False):
                     metadata.tables['sections'].c.library_id == lib['id'])).mappings()]
         raw = f'{int(time.time())}:{secrets.token_hex(16)}'
         token = raw + '.' + hmac.new(secret, raw.encode(), hashlib.sha256).hexdigest()
+        existing = request.cookies.get('gulunote_session', '')
+        try:
+            oldraw, oldsig = existing.rsplit('.', 1)
+            if hmac.compare_digest(oldsig, hmac.new(secret, oldraw.encode(), hashlib.sha256).hexdigest()) and 0 <= time.time()-int(oldraw.split(':')[0]) < 86400:
+                token = existing
+        except (ValueError, IndexError):
+            pass
         out = response(request, {'library_id': lib['id'], 'library_epoch': lib['epoch'],
             'schema_version': schema, 'api_version': '1', 'timezone': lib['timezone'],
             'sections_ready': bool(sections), 'sections': sections, 'tree_revision': str(head['tree_revision']),
