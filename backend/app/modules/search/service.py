@@ -1,12 +1,13 @@
 import unicodedata
 import shlex
-from sqlalchemy import select, delete, or_
-from app.core.errors import require
+from sqlalchemy import select, delete, or_, func
+from app.core.errors import require, Problem
 from app.modules.notes import service as notes
 from app.modules.notes.schema import notes as nt
 from app.modules.notes.document_parser import parse
 from app.modules.catalog.schema import folders, closure, note_tags
 from app.modules.catalog.service import path, folder
+from app.modules.assets.schema import assets, refs
 from .schema import documents, blocks
 
 
@@ -93,12 +94,14 @@ def scope_query(c, lid, scope):
     return q
 
 
-def search(c, lid, query, scope, tag_ids=None, favorite=None, sort="relevance"):
+def search(c, lid, query, scope, tag_ids=None, favorite=None, sort="relevance", updated_since=None):
     try:
         words = [norm(w) for w in shlex.split(query)]
     except ValueError:
         require(False, "INVALID_INPUT", "搜索引号未闭合", 422)
     q = scope_query(c, lid, scope)
+    if updated_since is not None:
+        q = q.where(nt.c.updated_at >= updated_since)
     if favorite is not None:
         q = q.where(nt.c.is_favorite == favorite)
     for tid in tag_ids or []:
@@ -111,6 +114,19 @@ def search(c, lid, query, scope, tag_ids=None, favorite=None, sort="relevance"):
             or_(
                 documents.c.title_search.like(escaped, escape="!"),
                 documents.c.body_search.like(escaped, escape="!"),
+                select(assets.c.id)
+                .where(
+                    assets.c.owner_note_id == nt.c.id,
+                    assets.c.library_id == lid,
+                    assets.c.state == "ready",
+                    func.lower(assets.c.original_name).like(escaped, escape="!"),
+                    assets.c.id.in_(
+                        select(refs.c.asset_id).where(
+                            refs.c.ref_kind.in_(["current", "explicit", "pending_insert"])
+                        )
+                    ),
+                )
+                .exists(),
             )
         )
     rows = list(c.execute(q.order_by(nt.c.updated_at.desc(), nt.c.id)).mappings())
@@ -130,8 +146,10 @@ def search(c, lid, query, scope, tag_ids=None, favorite=None, sort="relevance"):
             if fid not in paths:
                 paths[fid] = path(c, lid, fid)
             p = paths[fid]
-        except Exception:
-            continue
+        except Problem as exc:
+            if exc.status in {404, 410}:
+                continue
+            raise
         text = n["markdown"]
         position = next((norm(text).find(w) for w in words if w in norm(text)), 0)
         excerpt = text[max(0, position - 60) : position + 300]

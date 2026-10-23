@@ -2,7 +2,7 @@ from app.worker.registry import handlers
 from datetime import date, timedelta
 from sqlalchemy import select, update, delete
 from app.core.types import uid, now, iso
-from app.core.errors import require
+from app.core.errors import require, Problem
 from app.modules.notes import service as notes
 from app.modules.notes.schema import notes as nt
 from app.worker.queue import publish
@@ -100,11 +100,28 @@ def save(tx, cmd, id=None):
         tx.conn.execute(update(tasks).where(tasks.c.id == id).values(**v))
     else:
         tx.conn.execute(tasks.insert().values(id=id, library_id=tx.lid, created_at=now(), **v))
+    old_links = (
+        set(
+            tx.conn.execute(
+                select(task_links.c.note_id).where(task_links.c.task_id == id)
+            ).scalars()
+        )
+        if old
+        else set()
+    )
+    broken = set()
     for nid in cmd.note_ids:
-        notes.get(tx.conn, tx.lid, nid)
+        try:
+            notes.get(tx.conn, tx.lid, nid)
+        except Problem as exc:
+            if nid not in old_links or exc.status not in {404, 410}:
+                raise
+            broken.add(nid)
     tx.conn.execute(delete(task_links).where(task_links.c.task_id == id))
     for nid in set(cmd.note_ids):
-        tx.conn.execute(task_links.insert().values(task_id=id, note_id=nid, is_broken=False))
+        tx.conn.execute(
+            task_links.insert().values(task_id=id, note_id=nid, is_broken=nid in broken)
+        )
     tx.change("task", id, v["revision"])
     return {"id": id, "revision": str(v["revision"])}
 
@@ -119,4 +136,20 @@ def prune(db, job):
     publish(db, job, action)
 
 
+def note_deleted(tx, nid):
+    ids = list(
+        tx.conn.execute(
+            select(task_links.c.task_id).where(
+                task_links.c.note_id == nid, task_links.c.is_broken.is_(False)
+            )
+        ).scalars()
+    )
+    tx.conn.execute(update(task_links).where(task_links.c.note_id == nid).values(is_broken=True))
+    for id in ids:
+        tx.conn.execute(update(tasks).where(tasks.c.id == id).values(revision=tasks.c.revision + 1))
+        revision = tx.conn.scalar(select(tasks.c.revision).where(tasks.c.id == id))
+        tx.change("task", id, revision)
+
+
+notes.delete_hooks.append(note_deleted)
 handlers["history_prune"] = prune

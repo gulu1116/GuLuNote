@@ -185,7 +185,7 @@ def register(app):
             if key == "timezone":
                 try:
                     ZoneInfo(cmd.value)
-                except (ZoneInfoNotFoundError, TypeError):
+                except (ZoneInfoNotFoundError, TypeError, ValueError):
                     require(False, "INVALID_INPUT", "时区无效", 422)
                 tx.conn.execute(
                     update(libraries).where(libraries.c.id == tx.lid).values(timezone=cmd.value)

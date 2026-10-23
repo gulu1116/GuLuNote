@@ -35,3 +35,64 @@ def test_calendar(client):
     assert in_view(
         {"plan_kind": "day", "plan_start": date(2024, 2, 29)}, "month", date(2024, 2, 10)
     )
+
+
+def test_attachment_filename_filters_cursor_and_detach(client):
+    from test_review_regressions import upload
+
+    first = post(client, "/notes", title="第一篇").json()["data"]["id"]
+    second = post(client, "/notes", title="第二篇").json()["data"]["id"]
+    aid = upload(client, first)
+    upload(client, second)
+    # Filename is indexed, file contents are not.
+    assert {n["id"] for n in client.get("/api/v1/search?q=a.txt").json()["data"]["items"]} == {
+        first,
+        second,
+    }
+    assert not client.get("/api/v1/search?q=data").json()["data"]["items"]
+    page = client.get("/api/v1/search", params={"q": "a.txt", "limit": 1}).json()["data"]
+    assert page["has_more"] and page["next_cursor"]
+    assert (
+        post(client, f"/notes/{first}/assets/{aid}/detach", expected_revision="1").status_code
+        == 200
+    )
+    stale = client.get(
+        "/api/v1/search", params={"q": "a.txt", "limit": 1, "cursor": page["next_cursor"]}
+    )
+    assert stale.status_code == 409 and stale.json()["error"]["code"] == "SEARCH_CHANGED"
+    assert [n["id"] for n in client.get("/api/v1/search?q=a.txt").json()["data"]["items"]] == [
+        second
+    ]
+    assert not client.get(
+        "/api/v1/search", params={"updated_since": "9999-01-01T00:00:00Z"}
+    ).json()["data"]["items"]
+    assert client.get("/api/v1/search?sort=invalid").status_code == 422
+
+
+def test_invalid_timezone_is_validation_error(client):
+    from app.core.types import uid
+
+    for zone in ["../etc", "/etc/passwd", ""]:
+        response = client.put(
+            "/api/v1/settings/timezone",
+            json={
+                "operation_id": uid(),
+                "library_epoch": client.epoch,
+                "expected_revision": "0",
+                "value": zone,
+            },
+        )
+        assert response.status_code == 422
+
+
+def test_search_does_not_hide_database_failures(client, monkeypatch):
+    from sqlalchemy.exc import OperationalError
+    from app.modules.search import service
+
+    post(client, "/notes", title="测试异常")
+
+    def failed_path(*args):
+        raise OperationalError("synthetic", {}, Exception("unavailable"))
+
+    monkeypatch.setattr(service, "path", failed_path)
+    assert client.get("/api/v1/search?q=测试异常").status_code == 503

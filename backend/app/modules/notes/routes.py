@@ -161,7 +161,11 @@ def register(app):
     @app.post("/api/v1/notes/{id}/restore")
     def restore(id: str, cmd: Restore, request: Request):
         return write(
-            request, cmd, "POST /notes/" + id + "/restore", lambda tx: service.restore(tx, id, cmd)
+            request,
+            cmd,
+            "POST /notes/" + id + "/restore",
+            lambda tx: service.restore(tx, id, cmd),
+            lambda tx: service.get(tx.conn, tx.lid, id),
         )
 
     @app.post("/api/v1/notes/{id}/move")
@@ -171,6 +175,7 @@ def register(app):
             cmd,
             "POST /notes/" + id + "/move",
             lambda tx: service.metadata(tx, id, cmd, "move"),
+            lambda tx: service.get(tx.conn, tx.lid, id),
         )
 
     @app.put("/api/v1/notes/{id}/favorite")
@@ -180,6 +185,7 @@ def register(app):
             cmd,
             "PUT /notes/" + id + "/favorite",
             lambda tx: service.metadata(tx, id, cmd, "favorite"),
+            lambda tx: service.get(tx.conn, tx.lid, id),
         )
 
     @app.put("/api/v1/notes/{id}/pin")
@@ -189,6 +195,7 @@ def register(app):
             cmd,
             "PUT /notes/" + id + "/pin",
             lambda tx: service.metadata(tx, id, cmd, "pin"),
+            lambda tx: service.get(tx.conn, tx.lid, id),
         )
 
     @app.put("/api/v1/notes/{id}/tags")
@@ -198,6 +205,7 @@ def register(app):
             cmd,
             "PUT /notes/" + id + "/tags",
             lambda tx: service.metadata(tx, id, cmd, "tags"),
+            lambda tx: service.get(tx.conn, tx.lid, id),
         )
 
     @app.get("/api/v1/tags")

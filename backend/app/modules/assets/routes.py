@@ -8,7 +8,7 @@ from starlette.concurrency import run_in_threadpool
 from pydantic import Field
 from sqlalchemy import select, update, delete
 from app.core.types import Command, Empty, Expected, uid, iso
-from app.core.errors import require
+from app.core.errors import require, Problem
 from app.main import response, respond
 from app.infrastructure.uow import transact, internal
 from app.modules.notes import service as notes
@@ -205,6 +205,7 @@ def register(app):
                 )
             )
             tx.change("asset", aid, 1, "detached")
+            tx.head["search_revision"] += 1
             return {
                 "detached": True,
                 "history_retained": bool(
@@ -225,6 +226,8 @@ def register(app):
             ).scalars():
                 try:
                     rows.append(notes.public(notes.get(c, lid, nid), False))
-                except Exception:
-                    continue
+                except Problem as exc:
+                    if exc.status in {404, 410}:
+                        continue
+                    raise
         return response(request, {"items": rows})

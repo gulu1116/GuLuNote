@@ -59,6 +59,13 @@ def complete(db, tx, id):
     if u["state"] == "finalized":
         return {"asset_id": u["reserved_asset_id"], "state": "ready"}
     require(u["state"] == "received", "UPLOAD_NOT_READY", "上传尚未完整接收", 422)
+    if u["category"] == "attachment":
+        require(
+            u["received_bytes"] <= notes.setting(tx.conn, tx.lid, "attachment_max_bytes", 5242880),
+            "ATTACHMENT_TOO_LARGE",
+            "附件超过当前大小上限",
+            413,
+        )
     aid = u["reserved_asset_id"]
     dest = db.asset_root / u["final_key"]
     src = db.config.root / u["temp_key"]
@@ -109,6 +116,7 @@ def complete(db, tx, id):
         if u["category"] == "image":
             enqueue(tx, "thumbnail", {"asset_id": aid}, "thumbnail:" + aid)
         tx.change("asset", aid, 1)
+        tx.head["search_revision"] += 1
     return {"asset_id": aid, "state": "ready"}
 
 
