@@ -1,0 +1,59 @@
+from contextlib import contextmanager
+from pathlib import Path
+import fcntl
+import json
+import os
+import time
+from app.core.errors import Problem
+
+
+def atomic_json(path: Path, value):
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    temp = path.with_name(path.name + f'.{os.getpid()}.tmp')
+    with open(temp, 'w', encoding='utf-8') as f:
+        os.chmod(temp, 0o600)
+        json.dump(value, f, ensure_ascii=False, sort_keys=True)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(temp, path)
+    fd = os.open(path.parent, os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+class RuntimeGate:
+    def __init__(self, root):
+        self.root = root
+        self.intent = root / 'runtime/maintenance.json'
+        self.active = root / 'runtime/active.json'
+        self.generation = self.read_active().get('generation')
+
+    def read_active(self):
+        return json.loads(self.active.read_text()) if self.active.exists() else {}
+
+    def check(self):
+        if self.intent.exists():
+            raise Problem('MAINTENANCE', '系统维护中，修改会保留在浏览器，请稍后重试', 423, True)
+        if self.read_active().get('generation') != self.generation:
+            raise Problem('LIBRARY_EPOCH_CHANGED', '知识库已切换，请重新连接并检查本机草稿')
+
+    @contextmanager
+    def shared(self):
+        self.check()
+        with open(self.root / 'runtime/write.lock', 'a') as f:
+            deadline = time.monotonic() + 2
+            while True:
+                try:
+                    fcntl.flock(f, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= deadline:
+                        raise Problem('MAINTENANCE', '维护操作正在等待完成，请稍后重试', 423, True)
+                    time.sleep(.02)
+            try:
+                self.check()
+                yield
+            finally:
+                fcntl.flock(f, fcntl.LOCK_UN)

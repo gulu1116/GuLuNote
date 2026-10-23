@@ -1,0 +1,55 @@
+from sqlalchemy import (MetaData, Table, Column as C, String, Integer, Boolean, JSON,
+                        UniqueConstraint, Index)
+from sqlalchemy.dialects.mysql import CHAR, BIGINT, DATETIME, LONGTEXT
+
+metadata = MetaData()
+ID = CHAR(36, charset='ascii', collation='ascii_bin')
+COUNT = BIGINT(unsigned=True)
+TIME = DATETIME(fsp=6)
+TEXT = LONGTEXT(charset='utf8mb4', collation='utf8mb4_0900_bin')
+
+
+def table(name, *cols, **kw):
+    return Table(name, metadata, *cols, mysql_engine='InnoDB',
+                 mysql_charset='utf8mb4', mysql_collate='utf8mb4_0900_bin', **kw)
+
+
+libraries = table('libraries', C('id', ID, primary_key=True), C('epoch', ID, nullable=False),
+                  C('timezone', String(64), nullable=False), C('created_at', TIME, nullable=False))
+heads = table('library_heads', C('library_id', ID, primary_key=True),
+              C('last_change_seq', COUNT, nullable=False), C('tree_revision', COUNT, nullable=False),
+              C('search_revision', COUNT, nullable=False))
+settings = table('app_settings', C('library_id', ID, primary_key=True),
+                 C('key', String(128), primary_key=True), C('value_json', JSON, nullable=False),
+                 C('revision', COUNT, nullable=False))
+receipts = table('operation_receipts', C('library_id', ID, primary_key=True),
+                 C('epoch', ID, primary_key=True), C('operation_id', ID, primary_key=True),
+                 C('request_hash', CHAR(64), nullable=False), C('http_status', Integer, nullable=False),
+                 C('response_json', JSON, nullable=False))
+changes = table('changes', C('library_id', ID, primary_key=True), C('seq', COUNT, primary_key=True),
+                C('entity_type', String(32), nullable=False), C('entity_id', ID, nullable=False),
+                C('action', String(32), nullable=False), C('revision', COUNT, nullable=False),
+                C('created_at', TIME, nullable=False))
+tombstones = table('tombstones', C('library_id', ID, primary_key=True),
+                   C('epoch', ID, primary_key=True), C('entity_type', String(32), primary_key=True),
+                   C('entity_id', ID, primary_key=True), C('delete_seq', COUNT, nullable=False),
+                   C('deleted_at', TIME, nullable=False))
+cursors = table('client_note_cursors', C('library_id', ID, primary_key=True),
+                C('epoch', ID, primary_key=True), C('writer_id', ID, primary_key=True),
+                C('note_id', ID, primary_key=True), C('last_seq', COUNT, nullable=False))
+jobs = table('jobs', C('id', ID, primary_key=True), C('library_id', ID, nullable=False),
+             C('epoch', ID, nullable=False), C('type', String(64), nullable=False),
+             C('payload_version', Integer, nullable=False), C('payload_json', JSON, nullable=False),
+             C('dedupe_key', String(255), nullable=False), C('state', String(32), nullable=False),
+             C('phase', String(64), nullable=False), C('attempt', Integer, nullable=False),
+             C('max_attempts', Integer, nullable=False), C('run_after', TIME, nullable=False),
+             C('lease_token', ID), C('lease_until', TIME), C('heartbeat_at', TIME),
+             C('cancel_requested', Boolean, nullable=False), C('progress_current', COUNT, nullable=False),
+             C('progress_total', COUNT, nullable=False), C('last_error', String(128)),
+             C('result_json', JSON), C('created_at', TIME, nullable=False),
+             UniqueConstraint('library_id', 'epoch', 'dedupe_key'),
+             Index('ix_jobs_claim', 'state', 'run_after', 'id'))
+job_events = table('job_events', C('job_id', ID, primary_key=True),
+                   C('event_seq', COUNT, primary_key=True), C('phase', String(64), nullable=False),
+                   C('message_code', String(128), nullable=False), C('safe_details', JSON),
+                   C('created_at', TIME, nullable=False))

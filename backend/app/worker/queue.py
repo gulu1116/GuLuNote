@@ -1,0 +1,88 @@
+from datetime import timedelta
+from sqlalchemy import select, update, and_, or_
+from app.core.errors import Problem, require
+from app.core.types import uid, now
+from app.infrastructure.schema import jobs
+from app.infrastructure.uow import internal
+
+TERMINAL = {'succeeded', 'failed', 'cancelled', 'needs_confirmation'}
+
+
+def enqueue(tx, kind, payload, dedupe, max_attempts=3):
+    old = tx.conn.execute(select(jobs.c.id).where(jobs.c.library_id == tx.lid,
+          jobs.c.epoch == tx.epoch, jobs.c.dedupe_key == dedupe)).scalar()
+    if old:
+        return old
+    jid = uid()
+    tx.conn.execute(jobs.insert().values(id=jid, library_id=tx.lid, epoch=tx.epoch,
+        type=kind, payload_version=1, payload_json=payload, dedupe_key=dedupe, state='pending',
+        phase='queued', attempt=0, max_attempts=max_attempts, run_after=now(), cancel_requested=False,
+        progress_current=0, progress_total=1, created_at=now()))
+    return jid
+
+
+def claim(db):
+    with db.gate.shared():
+        with db.engine.begin() as c:
+            lib = db.identity(c)
+            # Expired AI requests are not silently re-dispatched.
+            expired = c.execute(select(jobs).where(jobs.c.epoch == lib['epoch'], jobs.c.state == 'running',
+                              jobs.c.lease_until < now()).with_for_update(skip_locked=True)).mappings().all()
+            for j in expired:
+                state = 'needs_confirmation' if j['type'].startswith('ai_') else (
+                    'failed' if j['attempt'] >= j['max_attempts'] else 'retry_wait')
+                c.execute(update(jobs).where(jobs.c.id == j['id']).values(state=state, lease_token=None,
+                          last_error='LEASE_EXPIRED', run_after=now()))
+            j = c.execute(select(jobs).where(jobs.c.epoch == lib['epoch'],
+                 jobs.c.state.in_(['pending', 'retry_wait']), jobs.c.run_after <= now(),
+                 jobs.c.cancel_requested == False).order_by(jobs.c.run_after, jobs.c.id)
+                 .limit(1).with_for_update(skip_locked=True)).mappings().first()
+            if j:
+                j = dict(j)
+                j.update(state='running', attempt=j['attempt'] + 1, lease_token=uid(),
+                         lease_until=now() + timedelta(seconds=60), heartbeat_at=now())
+                c.execute(update(jobs).where(jobs.c.id == j['id']).values(**{k: j[k] for k in
+                          ['state', 'attempt', 'lease_token', 'lease_until', 'heartbeat_at']}))
+    return j
+
+
+def renew(db, job):
+    with db.gate.shared():
+        with db.engine.begin() as c:
+            changed = c.execute(update(jobs).where(jobs.c.id == job['id'], jobs.c.epoch == job['epoch'],
+                jobs.c.state == 'running', jobs.c.lease_token == job['lease_token'], jobs.c.lease_until > now(),
+                jobs.c.cancel_requested == False).values(heartbeat_at=now(), lease_until=now() + timedelta(seconds=60))).rowcount
+    return bool(changed)
+
+
+def fenced(tx, job):
+    j = tx.conn.execute(select(jobs).where(jobs.c.id == job['id']).with_for_update()).mappings().one()
+    require(j['state'] == 'running' and j['lease_token'] == job['lease_token'] and
+            j['lease_until'] > now() and not j['cancel_requested'] and j['epoch'] == tx.epoch,
+            'LEASE_LOST', '任务已取消或被接管，旧执行结果不可发布')
+    return j
+
+
+def publish(db, job, action):
+    def command(tx):
+        fenced(tx, job)
+        result = action(tx) or {}
+        tx.conn.execute(update(jobs).where(jobs.c.id == job['id']).values(state='succeeded',
+                        phase='completed', result_json=result, progress_current=1, lease_token=None))
+        return result
+    return internal(db, job['epoch'], command)
+
+
+def fail(db, job, code):
+    def command(tx):
+        j = fenced(tx, job)
+        state = 'failed' if j['attempt'] >= j['max_attempts'] else 'retry_wait'
+        if j['type'].startswith('ai_'):
+            state = 'needs_confirmation'
+        tx.conn.execute(update(jobs).where(jobs.c.id == job['id']).values(state=state,
+            phase='error', last_error=code, lease_token=None,
+            run_after=now() + timedelta(seconds=2 if j['attempt'] == 1 else 10)))
+    try:
+        internal(db, job['epoch'], command)
+    except Problem:
+        pass

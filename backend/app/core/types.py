@@ -1,0 +1,71 @@
+from datetime import datetime, timezone
+from hashlib import sha256
+from typing import Annotated
+from uuid import UUID, uuid4
+import json
+import unicodedata
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+Counter = Annotated[str, Field(pattern=r'^(0|[1-9][0-9]{0,19})$')]
+
+
+def uid():
+    return str(uuid4())
+
+
+def now():
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def iso(value):
+    return value.isoformat(timespec='microseconds') + 'Z' if value else None
+
+
+def canonical(value):
+    return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(',', ':'))
+
+
+def digest(value):
+    return sha256(canonical(value).encode()).hexdigest()
+
+
+def content_hash(title, markdown):
+    result = b'\x01'
+    for s in [title, markdown]:
+        b = s.encode('utf-8')
+        result += len(b).to_bytes(8, 'big') + b
+    return sha256(result).hexdigest()
+
+
+def name_parts(value, limit=255):
+    name = unicodedata.normalize('NFC', value.strip())
+    if not name or len(name) > limit or '\x00' in name:
+        from .errors import Problem
+        raise Problem('INVALID_INPUT', '名称为空、过长或含无效字符', 422)
+    key = name.casefold()
+    return name, key, sha256(key.encode()).hexdigest()
+
+
+class Input(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+
+class Command(Input):
+    operation_id: str
+    library_epoch: str
+
+    @field_validator('operation_id', 'library_epoch')
+    @classmethod
+    def uuid_string(cls, value):
+        parsed = UUID(value)
+        if str(parsed) != value or parsed.version != 4:
+            raise ValueError('必须使用小写标准 UUIDv4')
+        return value
+
+
+class Expected(Command):
+    expected_revision: Counter
+
+
+class Empty(Command):
+    pass

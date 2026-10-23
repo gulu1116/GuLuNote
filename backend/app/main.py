@@ -1,0 +1,186 @@
+import hashlib
+import hmac
+import logging
+import secrets
+import time
+from contextlib import asynccontextmanager
+from logging.handlers import RotatingFileHandler
+from urllib.parse import urlparse
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from sqlalchemy import select, text, update
+from sqlalchemy.exc import SQLAlchemyError
+from app.core.config import Config
+from app.core.errors import Problem, require
+from app.core.types import Empty, uid, now, iso
+from app.infrastructure.db import Database
+from app.infrastructure.schema import jobs, heads
+from app.infrastructure.uow import Ack, transact
+from app.worker.queue import TERMINAL
+
+
+def response(request, data, epoch=None, status=200, replayed=False):
+    return JSONResponse({'data': data, 'meta': {'request_id': request.state.request_id,
+                         **({'library_epoch': epoch} if epoch else {})}}, status_code=status,
+                         headers={'X-Operation-Replayed': 'true' if replayed else 'false', 'Cache-Control': 'no-store'})
+
+
+def respond(request, ack: Ack):
+    return response(request, ack.data, ack.epoch, ack.status, ack.replayed)
+
+
+def create_app(config=None, management=False):
+    config = config or Config.load()
+    db = Database(config)
+    secret_file = config.root / 'secrets/session.key'
+    try:
+        with open(secret_file, 'xb') as f:
+            import os
+            os.chmod(secret_file, 0o600)
+            f.write(secrets.token_bytes(32))
+    except FileExistsError:
+        pass
+    secret = secret_file.read_bytes()
+    app = FastAPI(title='GuLuNote', version='0.1.0')
+    app.state.db = db
+    app.state.management = management
+    logger = logging.getLogger('gulunote')
+    if not logger.handlers:
+        handler = RotatingFileHandler(config.root / 'logs/app.log', maxBytes=10*1024*1024, backupCount=5)
+        logger.addHandler(handler)
+        logger.setLevel(logging.INFO)
+
+    @app.middleware('http')
+    async def boundary(request, call_next):
+        request.state.request_id = uid()
+        started = time.monotonic()
+        try:
+            host = urlparse('http://' + request.headers.get('host', '')).hostname
+            require(host in config.hosts, 'INVALID_HOST', '访问地址不在允许列表中', 403)
+            origin = request.headers.get('origin')
+            require(not origin or origin in config.origins, 'INVALID_ORIGIN', '请求来源不受信任', 403)
+            if request.method in {'POST', 'PUT', 'PATCH', 'DELETE'}:
+                require(request.headers.get('sec-fetch-site') not in {'cross-site'}, 'INVALID_ORIGIN', '不允许跨站提交', 403)
+                token = request.headers.get('x-csrf-token', '')
+                cookie = request.cookies.get('gulunote_session', '')
+                require(token and hmac.compare_digest(token, cookie), 'CSRF_FAILED', '会话已过期，请重新连接', 403)
+                try:
+                    raw, signature = token.rsplit('.', 1)
+                    valid = hmac.compare_digest(signature, hmac.new(secret, raw.encode(), hashlib.sha256).hexdigest())
+                    valid = valid and 0 <= time.time() - int(raw.split(':', 1)[0]) < 86400
+                except (ValueError, IndexError):
+                    valid = False
+                require(valid, 'CSRF_FAILED', '会话已过期，请重新连接', 403)
+                binary = request.url.path.endswith('/body')
+                expected = 'application/octet-stream' if binary else 'application/json'
+                require(request.headers.get('content-type', '').split(';')[0] == expected,
+                        'INVALID_CONTENT_TYPE', '请求格式不正确', 415)
+            result = await call_next(request)
+        except Problem as e:
+            result = JSONResponse({'error': e.body(), 'meta': {'request_id': request.state.request_id}}, status_code=e.status)
+        logger.info('{"request_id":"%s","method":"%s","status":%d,"duration_ms":%.1f}',
+                    request.state.request_id, request.method, result.status_code, (time.monotonic()-started)*1000)
+        result.headers['X-Request-ID'] = request.state.request_id
+        result.headers['X-Content-Type-Options'] = 'nosniff'
+        return result
+
+    @app.exception_handler(Problem)
+    async def problem_handler(request, exc):
+        return JSONResponse({'error': exc.body(), 'meta': {'request_id': request.state.request_id}}, status_code=exc.status)
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_handler(request, exc):
+        fields = ['.'.join(map(str, e['loc'])) for e in exc.errors()]
+        return JSONResponse({'error': {'code': 'INVALID_INPUT', 'message': '输入字段不符合要求',
+            'retryable': False, 'details': {'fields': fields}}, 'meta': {'request_id': request.state.request_id}}, status_code=422)
+
+    @app.exception_handler(SQLAlchemyError)
+    async def database_handler(request, exc):
+        return JSONResponse({'error': {'code': 'SERVICE_UNAVAILABLE', 'message': '数据库暂不可用，请保留草稿后重试',
+             'retryable': True, 'details': {}}, 'meta': {'request_id': request.state.request_id}}, status_code=503)
+
+    @app.get('/api/v1/health/live')
+    def live(request: Request):
+        return response(request, {'live': True})
+
+    @app.get('/api/v1/health/ready')
+    def ready(request: Request):
+        db.gate.check()
+        with db.engine.connect() as c:
+            schema = c.execute(text('SELECT version_num FROM alembic_version')).scalar_one()
+            lib = db.identity(c)
+        return response(request, {'ready': True, 'schema_version': schema}, lib['epoch'])
+
+    @app.get('/api/v1/bootstrap')
+    def bootstrap(request: Request):
+        with db.engine.connect() as c:
+            lib = db.identity(c)
+            schema = c.execute(text('SELECT version_num FROM alembic_version')).scalar_one()
+            head = c.execute(select(heads).where(heads.c.library_id == lib['id'])).mappings().one()
+            sections = []
+            if 'sections' in __import__('app.infrastructure.schema', fromlist=['metadata']).metadata.tables:
+                from app.infrastructure.schema import metadata
+                sections = [dict(r) for r in c.execute(select(metadata.tables['sections']).where(
+                    metadata.tables['sections'].c.library_id == lib['id'])).mappings()]
+        raw = f'{int(time.time())}:{secrets.token_hex(16)}'
+        token = raw + '.' + hmac.new(secret, raw.encode(), hashlib.sha256).hexdigest()
+        out = response(request, {'library_id': lib['id'], 'library_epoch': lib['epoch'],
+            'schema_version': schema, 'api_version': '1', 'timezone': lib['timezone'],
+            'sections_ready': bool(sections), 'sections': sections, 'tree_revision': str(head['tree_revision']),
+            'capabilities': {'notes': bool(sections), 'assets': hasattr(app.state, 'assets_ready'),
+                             'ai': hasattr(app.state, 'ai_ready'), 'management': management},
+            'maintenance': {'active': db.gate.intent.exists()}, 'csrf_token': token}, lib['epoch'])
+        out.set_cookie('gulunote_session', token, httponly=True, samesite='strict', secure=request.url.scheme == 'https')
+        return out
+
+    @app.get('/api/v1/runtime/status')
+    def runtime_status(request: Request):
+        with db.engine.connect() as c:
+            latest = c.execute(select(jobs.c.heartbeat_at).order_by(jobs.c.heartbeat_at.desc()).limit(1)).scalar()
+        return response(request, {'api': 'running', 'worker_last_heartbeat': iso(latest),
+                                  'maintenance': db.gate.intent.exists()})
+
+    @app.get('/api/v1/jobs/{job_id}')
+    def get_job(job_id: str, request: Request):
+        with db.engine.connect() as c:
+            lib = db.identity(c)
+            j = c.execute(select(jobs).where(jobs.c.id == job_id, jobs.c.library_id == lib['id'],
+                           jobs.c.epoch == lib['epoch'])).mappings().first()
+            require(j, 'NOT_FOUND', '任务不存在', 404)
+            result = {k: j[k] for k in ['id', 'state', 'phase', 'attempt', 'last_error', 'result_json']}
+            result.update(current=str(j['progress_current']), total=str(j['progress_total']),
+                          can_cancel=j['type'] != 'delete' and j['state'] not in TERMINAL)
+        return response(request, result, lib['epoch'])
+
+    @app.post('/api/v1/jobs/{job_id}/cancel')
+    def cancel_job(job_id: str, command: Empty, request: Request):
+        def execute(tx):
+            j = tx.conn.execute(select(jobs).where(jobs.c.id == job_id, jobs.c.library_id == tx.lid)).mappings().first()
+            require(j, 'NOT_FOUND', '任务不存在', 404)
+            require(j['type'] != 'delete', 'CANCEL_NOT_ALLOWED', '已确认的删除只能继续清理，不能撤销')
+            if j['state'] not in TERMINAL:
+                tx.conn.execute(update(jobs).where(jobs.c.id == job_id).values(state='cancelled', cancel_requested=True))
+            return {'job_id': job_id, 'state': 'cancelled' if j['state'] not in TERMINAL else j['state']}
+        return respond(request, transact(db, command, 'POST /jobs/' + job_id + '/cancel', execute))
+
+    # Explicit module registration; imports do not create databases or make external calls.
+    import importlib.util
+    for name in ['catalog', 'notes', 'assets', 'search', 'tasks', 'sync', 'ai', 'transfer']:
+        module = f'app.modules.{name}.routes'
+        try:
+            spec = importlib.util.find_spec(module)
+        except ModuleNotFoundError:
+            continue
+        if spec:
+            importlib.import_module(module).register(app)
+    return app
+
+
+# Factories are used by uvicorn so importing schemas for migration needs no live DB.
+def api():
+    return create_app()
+
+
+def admin():
+    return create_app(management=True)
