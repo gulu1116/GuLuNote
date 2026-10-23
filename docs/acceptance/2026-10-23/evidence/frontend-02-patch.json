@@ -1,0 +1,14 @@
+{
+  "baseline": "task-start frontend; apply frontend-01 then frontend-02, overlay Git-tracked front files",
+  "files_verified": 96,
+  "sha256": "c4bb4fe0c9fca006ee0273755fccf4310c793dc0f3241578004e3ff1c2ea2958",
+  "git_tracked_overlay": [
+    "design-spec/source-assets.json",
+    "public/assets/backgrounds/cloud.jpg",
+    "public/assets/backgrounds/forest.jpg",
+    "public/assets/backgrounds/lake.jpg",
+    "public/assets/backgrounds/wild.jpg",
+    "scripts/generate-sw.mjs"
+  ],
+  "result": "exact byte equality"
+}

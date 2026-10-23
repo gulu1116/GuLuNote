@@ -1,2 +1,3 @@
 # A blank context line in a unified diff contains a meaningful space marker.
 frontend-patches/*.patch -whitespace
+docs/acceptance/**/*.patch -whitespace

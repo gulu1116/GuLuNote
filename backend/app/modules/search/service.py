@@ -94,7 +94,17 @@ def scope_query(c, lid, scope):
     return q
 
 
-def search(c, lid, query, scope, tag_ids=None, favorite=None, sort="relevance", updated_since=None):
+def search(
+    c,
+    lid,
+    query,
+    scope,
+    tag_ids=None,
+    favorite=None,
+    sort="relevance",
+    updated_since=None,
+    created_since=None,
+):
     try:
         words = [norm(w) for w in shlex.split(query)]
     except ValueError:
@@ -102,6 +112,8 @@ def search(c, lid, query, scope, tag_ids=None, favorite=None, sort="relevance", 
     q = scope_query(c, lid, scope)
     if updated_since is not None:
         q = q.where(nt.c.updated_at >= updated_since)
+    if created_since is not None:
+        q = q.where(nt.c.created_at >= created_since)
     if favorite is not None:
         q = q.where(nt.c.is_favorite == favorite)
     for tid in tag_ids or []:

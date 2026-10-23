@@ -3,6 +3,23 @@ from test_notes import post
 from app.modules.tasks.service import in_view
 
 
+def test_creation_time_filter_uses_creation_not_last_edit(client, db):
+    from datetime import datetime
+    from sqlalchemy import update
+    from app.modules.notes.schema import notes
+
+    old = post(client, "/notes", title="时间过滤旧笔记").json()["data"]["id"]
+    new = post(client, "/notes", title="时间过滤新笔记").json()["data"]["id"]
+    with db.engine.begin() as connection:
+        connection.execute(
+            update(notes).where(notes.c.id == old).values(created_at=datetime(2020, 1, 1))
+        )
+    result = client.get(
+        "/api/v1/search", params={"q": "时间过滤", "created_since": "2025-01-01T08:00:00+08:00"}
+    ).json()["data"]["items"]
+    assert [row["note_id"] for row in result] == [new]
+
+
 def test_symbols_and_scope(client):
     c = client
     a = post(c, "/notes", title="C++ run_id 上传失败", markdown="HTTP 500 100% !").json()["data"][

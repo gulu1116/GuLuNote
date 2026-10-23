@@ -104,7 +104,17 @@ def create(tx, cmd, kind):
     )
     for i, n in enumerate(candidates):
         blocks = parse(n["markdown"])[2]
-        excerpt = "".join(b["raw_excerpt"] for b in blocks)[:6000] or n["markdown"][:6000]
+        selected = blocks[0] if blocks else None
+        if kind == "question" and blocks:
+            selected = max(blocks, key=lambda b: sum(w in norm(b["raw_excerpt"]) for w in terms))
+        raw = selected["raw_excerpt"] if selected else n["markdown"]
+        if kind == "analysis":
+            raw = n["markdown"]
+        start = 0
+        if kind == "question" and len(raw) > 6000:
+            positions = [raw.casefold().find(w) for w in terms if w in raw.casefold()]
+            start = max(0, min(positions) - 500) if positions else 0
+        excerpt = raw[start : start + 6000]
         tx.conn.execute(
             citations.insert().values(
                 request_id=rid,
@@ -115,7 +125,7 @@ def create(tx, cmd, kind):
                 title=n["title"],
                 path_json=[f["name"] for f in path(tx.conn, tx.lid, n["folder_id"])],
                 excerpt=excerpt,
-                anchor=blocks[0]["anchor"] if blocks else "",
+                anchor=selected["anchor"] if selected else "",
                 state="active",
             )
         )

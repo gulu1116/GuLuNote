@@ -1,4 +1,5 @@
 from datetime import date, datetime
+import re
 from typing import Literal, Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from fastapi import Request
@@ -177,7 +178,9 @@ def register(app):
             if key == "video_extensions":
                 require(
                     isinstance(cmd.value, list)
-                    and all(isinstance(s, str) and s.startswith(".") for s in cmd.value),
+                    and all(
+                        isinstance(s, str) and re.fullmatch(r"\.[A-Za-z0-9]+", s) for s in cmd.value
+                    ),
                     "INVALID_INPUT",
                     "扩展名列表无效",
                     422,

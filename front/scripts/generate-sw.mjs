@@ -27,7 +27,7 @@ for (const asset of paths
 const hash = version.digest("hex").slice(0, 12);
 const source = `const CACHE='gulunote-shell-${hash}';const FILES=${JSON.stringify(paths)};
 self.addEventListener('install',event=>event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(FILES))));
-self.addEventListener('activate',event=>event.waitUntil(self.clients.claim()));
+self.addEventListener('activate',event=>event.waitUntil((async()=>{for(const key of await caches.keys())if(key.startsWith('gulunote-shell-')&&key!==CACHE)await caches.delete(key);await self.clients.claim()})()));
 self.addEventListener('fetch',event=>{const req=event.request,url=new URL(req.url);if(req.method!=='GET'||url.origin!==self.location.origin||url.pathname.startsWith('/api/'))return;if(req.mode==='navigate'){event.respondWith(fetch(req).catch(()=>caches.open(CACHE).then(cache=>cache.match('/index.html'))));return;}if(url.pathname.startsWith('/assets/'))event.respondWith(caches.open(CACHE).then(async cache=>{const saved=await cache.match(req);if(saved)return saved;const response=await fetch(req);if(response.ok)await cache.put(req,response.clone());return response;}));});`;
 await writeFile(path.join(root, "sw.js"), source);
 console.log(`Offline shell: ${paths.length} local resources, build ${hash}`);

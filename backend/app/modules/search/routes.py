@@ -23,6 +23,7 @@ def register(app):
         favorite: bool | None = None,
         sort: Literal["relevance", "updated_desc"] = "relevance",
         updated_since: datetime | None = None,
+        created_since: datetime | None = None,
         cursor: str | None = None,
         limit: int = 30,
     ):
@@ -36,17 +37,37 @@ def register(app):
         since = updated_since
         if since and since.tzinfo is not None:
             since = since.astimezone(timezone.utc).replace(tzinfo=None)
+        created = created_since
+        if created and created.tzinfo is not None:
+            created = created.astimezone(timezone.utc).replace(tzinfo=None)
         with db.engine.connect() as c:
             lid = db.identity(c)["id"]
             rev = c.scalar(select(heads.c.search_revision).where(heads.c.library_id == lid))
             rows = service.search(
-                c, lid, q, scope, tag_ids.split(",") if tag_ids else [], favorite, sort, since
+                c,
+                lid,
+                q,
+                scope,
+                tag_ids.split(",") if tag_ids else [],
+                favorite,
+                sort,
+                since,
+                created,
             )
         result = page(
             rows,
             cursor,
             limit,
-            [q, scope, tag_ids, favorite, sort, since.isoformat() if since else None, str(rev)],
+            [
+                q,
+                scope,
+                tag_ids,
+                favorite,
+                sort,
+                since.isoformat() if since else None,
+                created.isoformat() if created else None,
+                str(rev),
+            ],
             (db.config.root / "secrets/session.key").read_bytes(),
         )
         result["search_revision"] = str(rev)

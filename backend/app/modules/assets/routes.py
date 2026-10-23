@@ -28,6 +28,12 @@ def register(app):
     db = app.state.db
     app.state.assets_ready = True
 
+    @app.get("/api/v1/storage/usage")
+    def storage_usage(request: Request):
+        from .storage import usage
+
+        return response(request, usage(db))
+
     @app.post("/api/v1/uploads")
     def create(cmd: New, request: Request):
         return respond(

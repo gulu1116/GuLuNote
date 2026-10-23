@@ -4,6 +4,29 @@ from app.worker.main import run_once
 from test_notes import post
 
 
+@pytest.mark.parametrize("separator", ["\n\n", ""])
+def test_question_evidence_contains_late_matching_paragraph(client, db, separator):
+    nid = post(
+        client,
+        "/notes",
+        title="长资料",
+        markdown="背景资料。" * 2000 + separator + "关键结论：上传失败后需要人工核对。",
+    ).json()["data"]["id"]
+    pid = post(client, "/providers", display_name="摘录测试", kind="mock").json()["data"]["id"]
+    request = post(
+        client,
+        "/ai/questions",
+        provider_id=pid,
+        question="关键结论",
+        scope={"kind": "selected_notes", "note_ids": [nid]},
+    ).json()["data"]
+    assert run_once(db)
+    result = client.get("/api/v1/ai/requests/" + request["request_id"]).json()["data"]
+    assert result["state"] == "completed"
+    assert "关键结论：上传失败后需要人工核对。" in result["evidence"][0]["excerpt"]
+    assert len(result["evidence"][0]["excerpt"]) <= 6000
+
+
 def test_ai_followup_uses_validated_history_and_generic_cancel_is_terminal(client, db, monkeypatch):
     from app.modules.ai import service
 

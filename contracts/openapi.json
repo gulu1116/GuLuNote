@@ -1128,6 +1128,22 @@
         }
       }
     },
+    "/api/v1/storage/usage": {
+      "get": {
+        "summary": "Storage Usage",
+        "operationId": "storage_usage_api_v1_storage_usage_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/uploads": {
       "post": {
         "summary": "Create",
@@ -1609,9 +1625,47 @@
             "in": "query",
             "required": false,
             "schema": {
+              "enum": [
+                "relevance",
+                "updated_desc"
+              ],
               "type": "string",
               "default": "relevance",
               "title": "Sort"
+            }
+          },
+          {
+            "name": "updated_since",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Updated Since"
+            }
+          },
+          {
+            "name": "created_since",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Created Since"
             }
           },
           {

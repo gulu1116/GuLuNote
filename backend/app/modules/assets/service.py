@@ -2,6 +2,7 @@ from app.worker.registry import handlers
 import hashlib
 import os
 import fcntl
+from pathlib import Path
 from sqlalchemy import select, update, delete
 from app.core.errors import require
 from app.core.types import uid, now
@@ -26,9 +27,34 @@ def get_upload(tx, id):
     return dict(u)
 
 
+def video_allowed(tx, name, mime):
+    extension = Path(name).suffix.lower()
+    if mime.lower().startswith("video/") or extension in {
+        ".mp4",
+        ".webm",
+        ".mkv",
+        ".avi",
+        ".mov",
+        ".m4v",
+        ".wmv",
+        ".flv",
+        ".mpeg",
+        ".mpg",
+        ".3gp",
+    }:
+        allowed = notes.setting(tx.conn, tx.lid, "video_extensions", [".mp4", ".webm"])
+        require(
+            not allowed or extension in {s.lower() for s in allowed},
+            "VIDEO_FORMAT_DISABLED",
+            "此视频格式未启用，可在文件与存储设置中调整",
+            422,
+        )
+
+
 def create(tx, cmd):
     notes.get(tx.conn, tx.lid, cmd.note_id)
     if cmd.category == "attachment":
+        video_allowed(tx, cmd.file_name, cmd.declared_mime)
         require(
             cmd.expected_bytes <= notes.setting(tx.conn, tx.lid, "attachment_max_bytes", 5242880),
             "ATTACHMENT_TOO_LARGE",
@@ -60,6 +86,7 @@ def complete(db, tx, id):
         return {"asset_id": u["reserved_asset_id"], "state": "ready"}
     require(u["state"] == "received", "UPLOAD_NOT_READY", "上传尚未完整接收", 422)
     if u["category"] == "attachment":
+        video_allowed(tx, u["original_name"], u["declared_mime"])
         require(
             u["received_bytes"] <= notes.setting(tx.conn, tx.lid, "attachment_max_bytes", 5242880),
             "ATTACHMENT_TOO_LARGE",
