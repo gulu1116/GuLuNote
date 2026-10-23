@@ -314,6 +314,17 @@ try:
             assert api.get(f"/api/v1/assets/{source_asset}/download").status_code == 410
             assert api.get(f"/api/v1/assets/{copied_asset}/download").content == image_bytes
             results["clipboard_image_copy_survives_source_deletion"] = "passed"
+            page.get_by_role("tab", name="预览", exact=True).click()
+            page.get_by_role("button", name="查看图片：复制图", exact=True).click()
+            page.get_by_label("图片缩放", exact=True).fill("200")
+            expect(page.get_by_role("dialog")).to_contain_text("缩放：200%")
+            assert (
+                page.get_by_role("dialog").locator("img").evaluate("image => image.style.width")
+                == "2px"
+            )
+            page.get_by_role("button", name="关闭图片预览", exact=True).click()
+            assert current(target_note)["markdown"] == copied_body
+            results["image_preview_zoom_preserves_original"] = "passed"
 
             # Rendering switches must affect only presentation, including safe HTML.
             sample = "# 显示验收\n\n正文[^1]\n\n[^1]: 脚注说明\n\n<div><strong>安全排版</strong><script>window.acceptanceUnsafe=true</script></div>\n\n$x^2$\n"
@@ -341,6 +352,20 @@ try:
             assert current(reading_note)["markdown"] == sample
             assert current(reading_note)["revision"] == "1"
             results["markdown_options_safe_html_rich_roundtrip"] = "passed"
+            editable = post(
+                "/notes",
+                title="富文本实际编辑",
+                markdown="简单段落\n\n```python\nprint('保持代码')\n```\n",
+            )["id"]
+            page.goto(origin + "/notes/" + editable)
+            page.get_by_role("tab", name="富文本", exact=True).click()
+            page.get_by_role("textbox", name="富文本内容块", exact=True).fill("真实修改后的段落")
+            page.get_by_role("tab", name="分栏", exact=True).click()
+            expect(page.locator(".cm-content")).to_contain_text("真实修改后的段落")
+            expect(page.locator(".reading-block .hljs-built_in")).to_have_text("print")
+            wait_body(editable, "真实修改后的段落\n\n```python\nprint('保持代码')\n```\n")
+            assert "```python\nprint('保持代码')\n```" in current(editable)["markdown"]
+            results["rich_edit_split_preview_and_code_highlight"] = "passed"
 
             page.goto(origin + "/search?q=验收附件.txt")
             expect(page.locator(".result-row").first).to_be_visible(timeout=15000)

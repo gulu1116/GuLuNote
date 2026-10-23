@@ -1,0 +1,124 @@
+"""End-to-end API journeys assert stable identities and persisted business state."""
+
+from app.core.types import uid
+from app.worker.main import run_once
+from test_notes import post
+
+
+def put(client, path, **fields):
+    result = client.put(
+        "/api/v1" + path, json={"operation_id": uid(), "library_epoch": client.epoch, **fields}
+    )
+    assert result.status_code == 200, result.text
+    return result.json()["data"]
+
+
+def test_move_rename_tags_and_backlinks_preserve_note_identity(client, db):
+    roots = {
+        r["code"]: r["root_folder_id"]
+        for r in client.get("/api/v1/sections").json()["data"]["items"]
+    }
+    folder = post(client, "/folders", parent_id=roots["work"], name="项目").json()["data"]["id"]
+    note = post(client, "/notes", title="资料", folder_id=folder).json()["data"]["id"]
+    source = post(client, "/notes", markdown=f"[资料](note:{note})").json()["data"]["id"]
+    tag = post(client, "/tags", name="回归").json()["data"]["id"]
+
+    def current():
+        return client.get(f"/api/v1/notes/{note}").json()["data"]
+
+    for action, value in [("favorite", True), ("pin", True), ("tags", [tag, tag])]:
+        fields = {"tag_ids": value} if action == "tags" else {"value": value}
+        put(client, f"/notes/{note}/{action}", expected_revision=current()["revision"], **fields)
+    assert current()["tags"] == ["回归"]
+    put(client, f"/folders/{folder}/name", expected_revision="1", name="改名项目")
+    tree = client.get("/api/v1/bootstrap").json()["data"]["tree_revision"]
+    assert (
+        post(
+            client,
+            f"/folders/{folder}/move",
+            expected_revision="2",
+            expected_tree_revision=tree,
+            target_parent_id=roots["study"],
+        ).status_code
+        == 200
+    )
+    path = client.get(f"/api/v1/folders/{folder}/path").json()["data"]["items"]
+    assert path[-1]["name"] == "改名项目" and path[0]["id"] == roots["study"]
+    assert current()["is_favorite"] and current()["is_pinned"] and current()["folder_id"] == folder
+    assert [
+        n["id"] for n in client.get(f"/api/v1/notes/{note}/backlinks").json()["data"]["items"]
+    ] == [source]
+    assert post(client, f"/tags/{tag}/delete", expected_revision="1").status_code == 200
+    assert current()["tags"] == []
+    assert (
+        post(
+            client,
+            f"/notes/{note}/move",
+            expected_revision=current()["revision"],
+            target_folder_id=roots["inbox"],
+        ).status_code
+        == 200
+    )
+    assert current()["id"] == note and not current()["is_favorite"]
+    preview = post(client, "/deletion-previews", target_type="note", target_id=source).json()[
+        "data"
+    ]
+    assert post(client, "/deletions", preview_token=preview["preview_token"]).status_code == 200
+    assert run_once(db)
+    assert client.get(f"/api/v1/notes/{note}/backlinks").json()["data"]["items"] == []
+
+
+def test_task_rescheduling_completion_undo_and_deletion(client):
+    note = post(client, "/notes", title="关联资料").json()["data"]["id"]
+    task = post(
+        client,
+        "/tasks",
+        title="长期事项",
+        description="检索词",
+        due_date="2026-12-31",
+        note_ids=[note],
+    ).json()["data"]["id"]
+    put(
+        client,
+        f"/tasks/{task}",
+        expected_revision="1",
+        title="本周事项",
+        description="检索词",
+        plan_kind="week",
+        plan_start="2026-10-19",
+        due_date="2026-12-31",
+        note_ids=[note],
+    )
+    found = client.get(
+        "/api/v1/tasks", params={"view": "week", "anchor_date": "2026-10-23", "q": "检索词"}
+    ).json()["data"]["items"]
+    assert len(found) == 1 and found[0]["id"] == task and found[0]["due_date"] == "2026-12-31"
+    assert (
+        client.get("/api/v1/tasks", params={"view": "day", "anchor_date": "2026-10-23"}).json()[
+            "data"
+        ]["items"]
+        == []
+    )
+    put(
+        client,
+        f"/tasks/{task}",
+        expected_revision="2",
+        title="具体一天",
+        plan_kind="day",
+        plan_start="2026-10-23",
+        due_date="2026-12-31",
+        note_ids=[note],
+    )
+    scheduled = client.get(
+        "/api/v1/tasks", params={"view": "day", "anchor_date": "2026-10-23"}
+    ).json()["data"]["items"]
+    assert [item["id"] for item in scheduled] == [task] and scheduled[0]["due_date"] == "2026-12-31"
+    put(client, f"/tasks/{task}/completion", expected_revision="3", completed=True)
+    assert client.get("/api/v1/tasks", params={"completed": False}).json()["data"]["items"] == []
+    put(client, f"/tasks/{task}/completion", expected_revision="4", completed=False)
+    assert (
+        len(client.get("/api/v1/tasks", params={"completed": False}).json()["data"]["items"]) == 1
+    )
+    assert post(client, f"/tasks/{task}/delete", expected_revision="5").status_code == 200
+    assert client.get("/api/v1/tasks").json()["data"]["items"] == []
+    assert client.get(f"/api/v1/notes/{note}").status_code == 200

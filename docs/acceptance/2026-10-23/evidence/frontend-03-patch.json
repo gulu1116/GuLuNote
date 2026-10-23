@@ -1,0 +1,10 @@
+{
+  "apply_order": [
+    "frontend-01-draft-safety.patch",
+    "frontend-02-acceptance-fixes.patch",
+    "frontend-03-reading-details.patch"
+  ],
+  "files_verified": 97,
+  "sha256": "50f1d989c4d3883135aa4fe26ed0c87d4991c0d33e2e219e02f7e500b1bb5280",
+  "result": "exact byte equality"
+}

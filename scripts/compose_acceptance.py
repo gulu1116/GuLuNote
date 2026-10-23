@@ -116,6 +116,17 @@ request(
 )
 aid = post(f"/uploads/{upload}/complete")["asset_id"]
 assert request(f"/api/v1/assets/{aid}/download") == image
+body += f"\n\n![导出原图](asset:{aid})\n"
+post(
+    f"/notes/{nid}/content",
+    method="PUT",
+    title="Compose 持久化与 PDF 验收",
+    markdown=body,
+    writer_id=str(uuid4()),
+    client_seq="1",
+    base_revision=get(f"/notes/{nid}")["revision"],
+    save_kind="auto",
+)
 assert get("/storage/usage")["attachment_bytes"] >= len(image)
 export = post("/exports", kind="note_pdf", target_ids=[nid], include_assets=True)
 for _ in range(240):
