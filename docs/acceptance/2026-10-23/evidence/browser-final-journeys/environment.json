@@ -1,0 +1,5 @@
+{
+  "schema": "gulunote_test_final_67d5e399c72b",
+  "data_root": "/review/final-acceptance/test/gulunote_test_final_67d5e399c72b",
+  "script": "scripts/system_acceptance.py"
+}

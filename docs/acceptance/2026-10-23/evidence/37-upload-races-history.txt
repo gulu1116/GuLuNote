@@ -1,0 +1,91 @@
+..F                                                                      [100%]
+=================================== FAILURES ===================================
+______ test_history_pruning_keeps_latest_checkpoints_and_referenced_image ______
+
+client = <starlette.testclient.TestClient object at 0x7f537d83ee70>
+db = <app.infrastructure.db.Database object at 0x7f537d8d69c0>
+
+    def test_history_pruning_keeps_latest_checkpoints_and_referenced_image(client, db):
+        note, upload_id = upload(client)
+        assert body(client, upload_id).status_code == 200
+        asset_id = post(client, f"/uploads/{upload_id}/complete").json()["data"]["asset_id"]
+        writer = uid()
+        for i in range(20):
+            assert (
+                client.put(
+                    f"/api/v1/notes/{note}/content",
+                    json={
+                        "operation_id": uid(),
+                        "library_epoch": client.epoch,
+                        "writer_id": writer,
+                        "client_seq": str(i + 1),
+                        "base_revision": str(i + 1),
+                        "save_kind": "manual",
+                        "title": "保留历史",
+                        "markdown": f"版本{i:02}\n![图片](asset:{asset_id})",
+                    },
+                ).status_code
+                == 200
+            )
+        assert (
+            client.put(
+                "/api/v1/settings/version_limit",
+                json={
+                    "operation_id": uid(),
+                    "library_epoch": client.epoch,
+                    "expected_revision": "0",
+                    "value": 5,
+                },
+            ).status_code
+            == 200
+        )
+        for _ in range(30):
+            if not run_once(db):
+                break
+        versions = client.get(f"/api/v1/notes/{note}/versions").json()["data"]["items"]
+        assert len(versions) == 5
+>       assert {v["markdown"].splitlines()[0] for v in versions} == {
+                ^^^^^^^^^^^^^
+            f"版本{i:02}" for i in range(15, 20)
+        }
+E       KeyError: 'markdown'
+
+tests/test_acceptance_assets.py:128: KeyError
+------------------------------ Captured log setup ------------------------------
+INFO     gulunote:main.py:118 {"request_id":"30cf9f52-1a61-45cc-82a6-366f65592674","method":"GET","status":200,"duration_ms":4.4}
+------------------------------ Captured log call -------------------------------
+INFO     gulunote:main.py:118 {"request_id":"255cab50-b914-450e-80c2-8e5409a288d3","method":"POST","status":200,"duration_ms":14.2}
+INFO     gulunote:main.py:118 {"request_id":"718603f0-ff1b-47d2-b2f2-ca42870db69b","method":"POST","status":200,"duration_ms":11.7}
+INFO     gulunote:main.py:118 {"request_id":"d09a258c-ea52-4abd-866e-26684a7fcd14","method":"PUT","status":200,"duration_ms":21.8}
+INFO     gulunote:main.py:118 {"request_id":"ac3dce75-bc8c-40c0-b278-3e0afbb5fc72","method":"POST","status":200,"duration_ms":12.1}
+INFO     gulunote:main.py:118 {"request_id":"1b737804-39d5-4e6a-a612-6fa19d2a43a0","method":"PUT","status":200,"duration_ms":15.9}
+INFO     gulunote:main.py:118 {"request_id":"b1de1908-969f-4ddb-a717-bf0f43a9912e","method":"PUT","status":200,"duration_ms":14.1}
+INFO     gulunote:main.py:118 {"request_id":"8b8cb992-f637-459c-b61b-92fa69a664fd","method":"PUT","status":200,"duration_ms":12.2}
+INFO     gulunote:main.py:118 {"request_id":"86a28cb5-0e98-40de-a9d7-598c54604f35","method":"PUT","status":200,"duration_ms":12.0}
+INFO     gulunote:main.py:118 {"request_id":"152430c2-311f-42ea-aace-c668b73c5e96","method":"PUT","status":200,"duration_ms":12.9}
+INFO     gulunote:main.py:118 {"request_id":"540664ea-dd6e-428d-88bc-8c3108bc0de9","method":"PUT","status":200,"duration_ms":14.0}
+INFO     gulunote:main.py:118 {"request_id":"fc193fc4-4d49-46e7-a22e-4944e26c90ac","method":"PUT","status":200,"duration_ms":13.2}
+INFO     gulunote:main.py:118 {"request_id":"a92f46c6-1b4d-4837-970e-4e24261d4e92","method":"PUT","status":200,"duration_ms":13.2}
+INFO     gulunote:main.py:118 {"request_id":"8cd72a1f-d86c-4bc7-8c7b-f94b59b31158","method":"PUT","status":200,"duration_ms":13.8}
+INFO     gulunote:main.py:118 {"request_id":"c842ed3e-f0eb-4e1b-b91d-e48296076e84","method":"PUT","status":200,"duration_ms":12.4}
+INFO     gulunote:main.py:118 {"request_id":"3c0db3ae-2388-4caf-9160-74c311bcf71f","method":"PUT","status":200,"duration_ms":12.1}
+INFO     gulunote:main.py:118 {"request_id":"21d04f9f-aba0-4005-90a2-bd993f22824a","method":"PUT","status":200,"duration_ms":12.1}
+INFO     gulunote:main.py:118 {"request_id":"aae628c3-3c87-4628-aa6f-305f3b23d889","method":"PUT","status":200,"duration_ms":13.1}
+INFO     gulunote:main.py:118 {"request_id":"ce00b2d7-66a0-43c3-91ac-1862401f6d3b","method":"PUT","status":200,"duration_ms":12.9}
+INFO     gulunote:main.py:118 {"request_id":"92b37aa6-f699-4a40-8797-069e7b2e7878","method":"PUT","status":200,"duration_ms":13.2}
+INFO     gulunote:main.py:118 {"request_id":"00cb394e-3016-4760-b262-502f442ca9d0","method":"PUT","status":200,"duration_ms":15.3}
+INFO     gulunote:main.py:118 {"request_id":"f44900ca-b0bd-4f08-8e6b-015c7ced1d0a","method":"PUT","status":200,"duration_ms":12.9}
+INFO     gulunote:main.py:118 {"request_id":"db796c41-46a3-466d-9d6d-b205c3016766","method":"PUT","status":200,"duration_ms":13.0}
+INFO     gulunote:main.py:118 {"request_id":"66fcd878-1e82-4e1f-a019-649a74307329","method":"PUT","status":200,"duration_ms":12.9}
+INFO     gulunote:main.py:118 {"request_id":"79a95493-771e-4636-8590-330e280dde0f","method":"PUT","status":200,"duration_ms":13.0}
+INFO     gulunote:main.py:118 {"request_id":"921f1362-37e4-4a1b-9e74-965d5867d914","method":"PUT","status":200,"duration_ms":9.7}
+INFO     gulunote:main.py:118 {"request_id":"65027c54-3880-45cf-a26a-86e3bfefb152","method":"GET","status":200,"duration_ms":2.0}
+=============================== warnings summary ===============================
+../usr/local/lib/python3.12/site-packages/fastapi/testclient.py:1
+  /usr/local/lib/python3.12/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED tests/test_acceptance_assets.py::test_history_pruning_keeps_latest_checkpoints_and_referenced_image
+1 failed, 2 passed, 1 warning in 0.95s

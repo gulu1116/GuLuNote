@@ -1,0 +1,268 @@
+ Image gulunote-final-acceptance-migrate Building 
+ Image gulunote-final-acceptance-app Building 
+#1 [internal] load local bake definitions
+#1 reading from stdin 995B done
+#1 DONE 0.0s
+
+#2 [migrate internal] load build definition from Dockerfile
+#2 transferring dockerfile: 1.07kB done
+#2 DONE 0.0s
+
+#3 [app internal] load metadata for docker.io/library/node:22-bookworm-slim
+#3 DONE 0.1s
+
+#4 [app internal] load metadata for docker.io/library/python:3.12.8-slim
+#4 DONE 0.1s
+
+#5 [app stage-1  1/11] FROM docker.io/library/python:3.12.8-slim@sha256:2199a62885a12290dc9c5be3ca0681d367576ab7bf037da120e564723292a2f0
+#5 resolve docker.io/library/python:3.12.8-slim@sha256:2199a62885a12290dc9c5be3ca0681d367576ab7bf037da120e564723292a2f0 0.1s done
+#5 DONE 0.1s
+
+#6 [app frontend 1/6] FROM docker.io/library/node:22-bookworm-slim@sha256:de170b39439eb0e5a3444ad7d60b015614a381e10fecae2e30ec9e735122f38d
+#6 resolve docker.io/library/node:22-bookworm-slim@sha256:de170b39439eb0e5a3444ad7d60b015614a381e10fecae2e30ec9e735122f38d 0.1s done
+#6 DONE 0.1s
+
+#7 [app internal] load build context
+#7 transferring context: 291.14kB done
+#7 DONE 0.0s
+
+#8 [migrate frontend 2/6] WORKDIR /build/front
+#8 CACHED
+
+#9 [migrate stage-1  2/11] WORKDIR /app
+#9 CACHED
+
+#10 [migrate stage-1  3/11] COPY requirements.lock pyproject.toml ./
+#10 CACHED
+
+#11 [migrate stage-1  4/11] RUN pip install --no-cache-dir -r requirements.lock
+#11 CACHED
+
+#12 [migrate stage-1  5/11] RUN python -m playwright install --with-deps --only-shell chromium
+#12 CACHED
+
+#13 [migrate stage-1  6/11] COPY backend backend
+#13 CACHED
+
+#14 [app stage-1  7/11] COPY alembic.ini ./
+#14 CACHED
+
+#15 [app frontend 3/6] COPY front/package.json front/package-lock.json ./
+#15 DONE 0.1s
+
+#16 [app stage-1  8/11] COPY scripts scripts
+#16 DONE 0.1s
+
+#17 [migrate frontend 4/6] RUN npm ci --no-audit --no-fund
+#17 62.41 
+#17 62.41 added 407 packages in 1m
+#17 62.41 npm notice
+#17 62.41 npm notice New major version of npm available! 10.9.9 -> 12.2.1
+#17 62.41 npm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.1
+#17 62.41 npm notice To update run: npm install -g npm@12.2.1
+#17 62.41 npm notice
+#17 DONE 62.5s
+
+#18 [migrate frontend 5/6] COPY front/ ./
+#18 DONE 0.2s
+
+#19 [migrate frontend 6/6] RUN test -f src/data/server.ts && npm run build
+#19 0.202 
+#19 0.202 > gulunote-front@1.0.0 build
+#19 0.202 > tsc -b && vite build && node scripts/generate-sw.mjs
+#19 0.202 
+#19 2.069 vite v7.3.7 building client environment for production...
+#19 2.100 transforming...
+#19 7.270 ✓ 2759 modules transformed.
+#19 7.646 rendering chunks...
+#19 7.927 computing gzip size...
+#19 7.970 dist/index.html                                           0.71 kB │ gzip:   0.49 kB
+#19 7.970 dist/assets/KaTeX_Size3-Regular-CTq5MqoE.woff             4.42 kB
+#19 7.970 dist/assets/KaTeX_Size4-Regular-Dl5lxZxV.woff2            4.93 kB
+#19 7.970 dist/assets/KaTeX_Size2-Regular-Dy4dx90m.woff2            5.21 kB
+#19 7.970 dist/assets/KaTeX_Size1-Regular-mCD8mA8B.woff2            5.47 kB
+#19 7.970 dist/assets/KaTeX_Size4-Regular-BF-4gkZK.woff             5.98 kB
+#19 7.970 dist/assets/KaTeX_Size2-Regular-oD1tc_U0.woff             6.19 kB
+#19 7.970 dist/assets/KaTeX_Size1-Regular-C195tn64.woff             6.50 kB
+#19 7.970 dist/assets/KaTeX_Caligraphic-Regular-Di6jR-x-.woff2      6.91 kB
+#19 7.970 dist/assets/KaTeX_Caligraphic-Bold-Dq_IR9rO.woff2         6.91 kB
+#19 7.970 dist/assets/KaTeX_Size3-Regular-DgpXs0kz.ttf              7.59 kB
+#19 7.970 dist/assets/KaTeX_Caligraphic-Regular-CTRA-rTL.woff       7.66 kB
+#19 7.970 dist/assets/KaTeX_Caligraphic-Bold-BEiXGLvX.woff          7.72 kB
+#19 7.970 dist/assets/KaTeX_Script-Regular-D3wIWfF6.woff2           9.64 kB
+#19 7.970 dist/assets/KaTeX_SansSerif-Regular-DDBCnlJ7.woff2       10.34 kB
+#19 7.970 dist/assets/KaTeX_Size4-Regular-DWFBv043.ttf             10.36 kB
+#19 7.970 dist/assets/KaTeX_Script-Regular-D5yQViql.woff           10.59 kB
+#19 7.970 dist/assets/KaTeX_Fraktur-Regular-CTYiF6lA.woff2         11.32 kB
+#19 7.970 dist/assets/KaTeX_Fraktur-Bold-CL6g_b3V.woff2            11.35 kB
+#19 7.970 dist/assets/KaTeX_Size2-Regular-B7gKUWhC.ttf             11.51 kB
+#19 7.970 dist/assets/KaTeX_SansSerif-Italic-C3H0VqGB.woff2        12.03 kB
+#19 7.970 dist/assets/KaTeX_SansSerif-Bold-D1sUS0GD.woff2          12.22 kB
+#19 7.970 dist/assets/KaTeX_Size1-Regular-Dbsnue_I.ttf             12.23 kB
+#19 7.970 dist/assets/KaTeX_SansSerif-Regular-CS6fqUqJ.woff        12.32 kB
+#19 7.970 dist/assets/KaTeX_Caligraphic-Regular-wX97UBjC.ttf       12.34 kB
+#19 7.970 dist/assets/KaTeX_Caligraphic-Bold-ATXxdsX0.ttf          12.37 kB
+#19 7.970 dist/assets/KaTeX_Fraktur-Regular-Dxdc4cR9.woff          13.21 kB
+#19 7.970 dist/assets/KaTeX_Fraktur-Bold-BsDP51OF.woff             13.30 kB
+#19 7.970 dist/assets/KaTeX_Typewriter-Regular-CO6r4hn1.woff2      13.57 kB
+#19 7.970 dist/assets/KaTeX_SansSerif-Italic-DN2j7dab.woff         14.11 kB
+#19 7.970 dist/assets/KaTeX_SansSerif-Bold-DbIhKOiC.woff           14.41 kB
+#19 7.970 dist/assets/KaTeX_Typewriter-Regular-C0xS9mPB.woff       16.03 kB
+#19 7.970 dist/assets/KaTeX_Math-BoldItalic-CZnvNsCZ.woff2         16.40 kB
+#19 7.970 dist/assets/KaTeX_Math-Italic-t53AETM-.woff2             16.44 kB
+#19 7.970 dist/assets/KaTeX_Script-Regular-C5JkGWo-.ttf            16.65 kB
+#19 7.970 dist/assets/KaTeX_Main-BoldItalic-DxDJ3AOS.woff2         16.78 kB
+#19 7.970 dist/assets/KaTeX_Main-Italic-NWA7e6Wa.woff2             16.99 kB
+#19 7.970 dist/assets/KaTeX_Math-BoldItalic-iY-2wyZ7.woff          18.67 kB
+#19 7.970 dist/assets/KaTeX_Math-Italic-DA0__PXp.woff              18.75 kB
+#19 7.970 dist/assets/KaTeX_Main-BoldItalic-SpSLRI95.woff          19.41 kB
+#19 7.970 dist/assets/KaTeX_SansSerif-Regular-BNo7hRIc.ttf         19.44 kB
+#19 7.970 dist/assets/KaTeX_Fraktur-Regular-CB_wures.ttf           19.57 kB
+#19 7.970 dist/assets/KaTeX_Fraktur-Bold-BdnERNNW.ttf              19.58 kB
+#19 7.970 dist/assets/KaTeX_Main-Italic-BMLOBm91.woff              19.68 kB
+#19 7.970 dist/assets/KaTeX_SansSerif-Italic-YYjJ1zSn.ttf          22.36 kB
+#19 7.970 dist/assets/KaTeX_SansSerif-Bold-CFMepnvq.ttf            24.50 kB
+#19 7.970 dist/assets/KaTeX_Main-Bold-Cx986IdX.woff2               25.32 kB
+#19 7.970 dist/assets/KaTeX_Main-Regular-B22Nviop.woff2            26.27 kB
+#19 7.970 dist/assets/KaTeX_Typewriter-Regular-D3Ib7_Hf.ttf        27.56 kB
+#19 7.970 dist/assets/KaTeX_AMS-Regular-BQhdFMY1.woff2             28.08 kB
+#19 7.970 dist/assets/KaTeX_Main-Bold-Jm3AIy58.woff                29.91 kB
+#19 7.970 dist/assets/KaTeX_Main-Regular-Dr94JaBh.woff             30.77 kB
+#19 7.970 dist/assets/KaTeX_Math-BoldItalic-B3XSjfu4.ttf           31.20 kB
+#19 7.970 dist/assets/KaTeX_Math-Italic-flOr_0UB.ttf               31.31 kB
+#19 7.970 dist/assets/KaTeX_Main-BoldItalic-DzxPMmG6.ttf           32.97 kB
+#19 7.970 dist/assets/KaTeX_AMS-Regular-DMm9YOAa.woff              33.52 kB
+#19 7.970 dist/assets/KaTeX_Main-Italic-3WenGoN9.ttf               33.58 kB
+#19 7.970 dist/assets/KaTeX_Main-Bold-waoOVXN0.ttf                 51.34 kB
+#19 7.970 dist/assets/KaTeX_Main-Regular-ypZvNtVU.ttf              53.58 kB
+#19 7.970 dist/assets/KaTeX_AMS-Regular-DRggAlZN.ttf               63.63 kB
+#19 7.970 dist/assets/index--fgPZB5a.css                           71.23 kB │ gzip:  17.64 kB
+#19 7.970 dist/assets/channel-HdsROXOY.js                           0.12 kB │ gzip:   0.13 kB
+#19 7.970 dist/assets/init-Gi6I4Gst.js                              0.15 kB │ gzip:   0.13 kB
+#19 7.970 dist/assets/chunk-2Q5K7J3B-y6CQxFzt.js                    0.19 kB │ gzip:   0.16 kB
+#19 7.970 dist/assets/chunk-JWPE2WC7-apCBI0ad.js                    0.23 kB │ gzip:   0.17 kB
+#19 7.970 dist/assets/chunk-XXDRQBXY-RDpzE4lQ.js                    0.23 kB │ gzip:   0.21 kB
+#19 7.970 dist/assets/chunk-5VM5RSS4-BoJ6Iy_g.js                    0.37 kB │ gzip:   0.27 kB
+#19 7.970 dist/assets/stateDiagram-v2-MP3YSRHH-CobE2bm6.js          0.43 kB │ gzip:   0.30 kB
+#19 7.970 dist/assets/classDiagram-ZZMXUADV-ClzKDS4M.js             0.47 kB │ gzip:   0.32 kB
+#19 7.970 dist/assets/classDiagram-v2-VYDZK3BY-ClzKDS4M.js          0.47 kB │ gzip:   0.32 kB
+#19 7.970 dist/assets/chunk-POPQ4Y6H-CKDbub52.js                    0.51 kB │ gzip:   0.36 kB
+#19 7.970 dist/assets/swimlanesDiagram-VR7AAH4N-B7AWmu9Q.js         0.55 kB │ gzip:   0.37 kB
+#19 7.970 dist/assets/infoDiagram-27XIBGKW-DEIuJlUK.js              0.59 kB │ gzip:   0.40 kB
+#19 7.970 dist/assets/sizeCapture-INFHLROL-BU0wGO-j.js              0.94 kB │ gzip:   0.53 kB
+#19 7.970 dist/assets/ordinal-Cboi1Yqb.js                           1.19 kB │ gzip:   0.57 kB
+#19 7.970 dist/assets/railroadDiagram-O6MQD6OU-rvULUQCR.js          1.61 kB │ gzip:   0.76 kB
+#19 7.970 dist/assets/abnfDiagram-VCTEODGH-B_xwiQ0S.js              1.81 kB │ gzip:   0.89 kB
+#19 7.970 dist/assets/chunk-F27PBJKO-D8VD3ht1.js                    1.88 kB │ gzip:   0.83 kB
+#19 7.970 dist/assets/pegDiagram-XKGWAZYB-BMmezdIp.js               1.96 kB │ gzip:   0.92 kB
+#19 7.970 dist/assets/ebnfDiagram-PWID7BFC-Co5J77FC.js              2.01 kB │ gzip:   0.88 kB
+#19 7.970 dist/assets/arc-D5OXXPba.js                               3.44 kB │ gzip:   1.48 kB
+#19 7.970 dist/assets/diagram-Z3DM3KII-BY7ICHmJ.js                  4.21 kB │ gzip:   1.83 kB
+#19 7.970 dist/assets/defaultLocale-DX6XiGOO.js                     4.69 kB │ gzip:   2.18 kB
+#19 7.970 dist/assets/linear-CK2CEOAK.js                            5.66 kB │ gzip:   2.31 kB
+#19 7.970 dist/assets/diagram-UQ7AKVKN-DpQwj5mO.js                  6.08 kB │ gzip:   2.62 kB
+#19 7.970 dist/assets/pieDiagram-E7YTZNPT-1gvwh8ww.js               6.29 kB │ gzip:   2.62 kB
+#19 7.970 dist/assets/diagram-S7CK7UJ4-BrPBnl6M.js                  8.22 kB │ gzip:   3.67 kB
+#19 7.970 dist/assets/cynefinDiagram-5FMLGOSQ-BlXY1RrI.js          10.10 kB │ gzip:   3.63 kB
+#19 7.970 dist/assets/stateDiagram-D77RDMKH-D0Nlgmzj.js            10.36 kB │ gzip:   3.62 kB
+#19 7.970 dist/assets/dagre-GXQ25YYZ-BbMjcF1-.js                   10.68 kB │ gzip:   4.03 kB
+#19 7.970 dist/assets/diagram-VSXAHHWV-CDCbNN1C.js                 10.72 kB │ gzip:   4.13 kB
+#19 7.970 dist/assets/chunk-SVP7TREG-DPXDkFY0.js                   15.74 kB │ gzip:   4.41 kB
+#19 7.970 dist/assets/diagram-VX7I27RA-B6HlF2xU.js                 15.96 kB │ gzip:   5.69 kB
+#19 7.970 dist/assets/ishikawaDiagram-5VMMS53U-C6oz9q60.js         17.47 kB │ gzip:   6.64 kB
+#19 7.970 dist/assets/kanban-definition-UXKFOSKX-x6gBK8ht.js       20.29 kB │ gzip:   7.20 kB
+#19 7.970 dist/assets/sankeyDiagram-P5KCCOFB-D0i_3xRO.js           23.20 kB │ gzip:   8.56 kB
+#19 7.970 dist/assets/mindmap-definition-YA3MSWOX-Cz_CUbvl.js      23.45 kB │ gzip:   7.93 kB
+#19 7.970 dist/assets/journeyDiagram-3NMN7TZE-CfkG0eP4.js          23.57 kB │ gzip:   8.35 kB
+#19 7.970 dist/assets/wardleyDiagram-VM6X3IG4-BvX9p3aL.js          25.50 kB │ gzip:   6.79 kB
+#19 7.970 dist/assets/gitGraphDiagram-WWUBYQGX-CoK756HP.js         29.42 kB │ gzip:   8.70 kB
+#19 7.970 dist/assets/erDiagram-RLTQ6QDP-D1oJd1PD.js               30.79 kB │ gzip:  10.59 kB
+#19 7.970 dist/assets/timeline-definition-24CTP7MA-BZykaiu2.js     30.83 kB │ gzip:  10.15 kB
+#19 7.970 dist/assets/requirementDiagram-BXWQKSXE-Tow_-7GF.js      31.00 kB │ gzip:   9.73 kB
+#19 7.970 dist/assets/quadrantDiagram-AXDQQJYC-HwGOtKVS.js         34.01 kB │ gzip:   9.98 kB
+#19 7.970 dist/assets/layout-CwQPToLe.js                           35.44 kB │ gzip:  12.75 kB
+#19 7.970 dist/assets/chunk-IMKFNOWR-BQHnzRjM.js                   38.08 kB │ gzip:  12.51 kB
+#19 7.970 dist/assets/blockDiagram-I7D4REHJ-Bhq4jxB8.js            41.76 kB │ gzip:  13.58 kB
+#19 7.970 dist/assets/vennDiagram-4TSXK5OY-C16vwHvL.js             41.96 kB │ gzip:  15.70 kB
+#19 7.970 dist/assets/xychartDiagram-S5SC5T6Z-BoM9Qrq7.js          44.51 kB │ gzip:  12.61 kB
+#19 7.970 dist/assets/chunk-TICWLB2K-BkL5xgLm.js                   49.18 kB │ gzip:  15.74 kB
+#19 7.970 dist/assets/flowDiagram-HODETNUW-BzOlCG8w.js             61.85 kB │ gzip:  19.87 kB
+#19 7.970 dist/assets/c4Diagram-7LVT6UL2-CkjSJtN8.js               65.47 kB │ gzip:  18.79 kB
+#19 7.970 dist/assets/ganttDiagram-EL5Y4UJY-DKX-vw9Y.js            69.70 kB │ gzip:  23.56 kB
+#19 7.970 dist/assets/cose-bilkent-JH36ORCC-BAGkk8dS.js            81.70 kB │ gzip:  22.47 kB
+#19 7.970 dist/assets/swimlanes-42K2YHIH-cln7nCUM.js              115.79 kB │ gzip:  42.51 kB
+#19 7.970 dist/assets/sequenceDiagram-WJ2MYXX4-DecUyaEs.js        116.96 kB │ gzip:  31.14 kB
+#19 7.970 dist/assets/architectureDiagram-5GKGNRK7-Drnls_Q0.js    151.83 kB │ gzip:  43.14 kB
+#19 7.970 dist/assets/RichEditor-swNBp-5l.js                      405.18 kB │ gzip: 129.01 kB
+#19 7.970 dist/assets/cytoscape.esm-BDkkwuE4.js                   443.17 kB │ gzip: 141.98 kB
+#19 7.970 dist/assets/mermaid.core-BS2ayeVE.js                    684.15 kB │ gzip: 169.56 kB
+#19 7.970 dist/assets/cynefin-OW5HDTMX-C1qxTeyk.js                687.91 kB │ gzip: 154.14 kB
+#19 7.970 dist/assets/index-ClT-mx63.js                         1,653.20 kB │ gzip: 535.88 kB
+#19 7.970 
+#19 7.970 (!) Some chunks are larger than 1600 kB after minification. Consider:
+#19 7.970 - Using dynamic import() to code-split the application
+#19 7.970 - Use build.rollupOptions.output.manualChunks to improve chunking: https://rollupjs.org/configuration-options/#output-manualchunks
+#19 7.970 - Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+#19 7.971 ✓ built in 5.89s
+#19 8.187 Offline shell: 110 local resources, build 81cbacbbd4fe
+#19 DONE 8.3s
+
+#20 [app stage-1  9/11] COPY --from=frontend /build/front/dist front/dist
+#20 DONE 0.2s
+
+#21 [migrate stage-1 10/11] RUN pip install --no-deps .
+#21 0.375 Processing /app
+#21 0.377   Installing build dependencies: started
+#21 2.526   Installing build dependencies: finished with status 'done'
+#21 2.526   Getting requirements to build wheel: started
+#21 2.633   Getting requirements to build wheel: finished with status 'done'
+#21 2.634   Preparing metadata (pyproject.toml): started
+#21 2.729   Preparing metadata (pyproject.toml): finished with status 'done'
+#21 2.730 Building wheels for collected packages: gulunote-system
+#21 2.731   Building wheel for gulunote-system (pyproject.toml): started
+#21 2.858   Building wheel for gulunote-system (pyproject.toml): finished with status 'done'
+#21 2.859   Created wheel for gulunote-system: filename=gulunote_system-0.1.0-py3-none-any.whl size=92351 sha256=289c5800bef5703dd0c2dd9ec3f544025b1bd302cf1fba304d54355335203f73
+#21 2.859   Stored in directory: /tmp/pip-ephem-wheel-cache-ohbuqllj/wheels/54/1b/b7/aa63e25c8f14f4f2ae7b04e6097bdecb770e455c5c1ee0a600
+#21 2.860 Successfully built gulunote-system
+#21 2.860 Installing collected packages: gulunote-system
+#21 2.916 Successfully installed gulunote-system-0.1.0
+#21 2.916 WARNING: Running pip as the 'root' user can result in broken permissions and conflicting behaviour with the system package manager, possibly rendering your system unusable.It is recommended to use a virtual environment instead: https://pip.pypa.io/warnings/venv. Use the --root-user-action option if you know what you are doing and want to suppress this warning.
+#21 3.263 
+#21 3.263 [notice] A new release of pip is available: 24.3.1 -> 26.2.2
+#21 3.263 [notice] To update, run: pip install --upgrade pip
+#21 DONE 3.3s
+
+#22 [migrate stage-1 11/11] RUN useradd --uid 1000 --create-home gulunote && mkdir /data && chown gulunote:gulunote /data
+#22 DONE 0.4s
+
+#23 [app] exporting to image
+#23 exporting layers
+#23 exporting layers 1.9s done
+#23 exporting manifest sha256:f5d452e7becd47ea9766157d77a3bd46ef4f658aaa17ac5ee1ffe337adec9bd7 0.1s done
+#23 exporting config sha256:8e0cd47a7535a6117c96a34b07d98f1d01c4b59b461c453c31ace0bf49842aad
+#23 exporting config sha256:8e0cd47a7535a6117c96a34b07d98f1d01c4b59b461c453c31ace0bf49842aad 0.1s done
+#23 exporting attestation manifest sha256:c7d7f4b93724190e25215de6c8911591afeb00e62632ea5574d561297463a9d7
+#23 exporting attestation manifest sha256:c7d7f4b93724190e25215de6c8911591afeb00e62632ea5574d561297463a9d7 0.1s done
+#23 exporting manifest list sha256:ec33497a144e7efb371b3c41fe34d806372741f150e5fbfac4a0a1341293883f 0.1s done
+#23 naming to docker.io/library/gulunote-final-acceptance-app:latest 0.0s done
+#23 unpacking to docker.io/library/gulunote-final-acceptance-app:latest
+#23 unpacking to docker.io/library/gulunote-final-acceptance-app:latest 0.5s done
+#23 DONE 2.8s
+
+#24 [migrate] exporting to image
+#24 exporting layers 2.0s done
+#24 exporting manifest sha256:674a47108c745a14477884908d61cd960523531368b19b704dcbf804ace05943 0.0s done
+#24 exporting config sha256:f4e5f0c88db6015c722068e07e2831cff09f90ba2730cd4aa9886e1bad6464dd 0.1s done
+#24 exporting attestation manifest sha256:944afee7749072ad993b27f9ad082ad6dde7765e5538466a360797c7d0e3c0bf 0.1s done
+#24 exporting manifest list sha256:b09713ecd3b4bbcef85a06194d1a88ef9f35dcede9d3b30736f81cac98d5aac2 0.1s done
+#24 naming to docker.io/library/gulunote-final-acceptance-migrate:latest 0.0s done
+#24 unpacking to docker.io/library/gulunote-final-acceptance-migrate:latest 0.5s done
+#24 DONE 2.8s
+
+#25 [migrate] resolving provenance for metadata file
+#25 DONE 0.0s
+
+#26 [app] resolving provenance for metadata file
+#26 DONE 0.0s
+ Image gulunote-final-acceptance-migrate Built 
+ Image gulunote-final-acceptance-app Built 

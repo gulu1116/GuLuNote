@@ -1,0 +1,11 @@
+{
+  "markdown_links": "passed",
+  "checked_documents": [
+    "issues.md",
+    "report.md",
+    "reproduce.md",
+    "requirements.md"
+  ],
+  "credential_check": "evidence/credential-check.json",
+  "front_hashes": "frontend-sha256.json"
+}

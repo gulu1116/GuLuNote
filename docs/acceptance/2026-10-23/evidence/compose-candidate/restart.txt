@@ -1,0 +1,2 @@
+ Container gulunote-final-acceptance-app-1 Restarting 
+ Container gulunote-final-acceptance-app-1 Started 

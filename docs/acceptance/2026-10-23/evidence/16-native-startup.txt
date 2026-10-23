@@ -1,0 +1,21 @@
+迁移和幂等初始化完成
+服务已停止；数据已保留
+服务已停止；数据已保留
+{
+  "fresh_schema_migration": "passed",
+  "native_start_stop_restart": "passed",
+  "duplicate_instance_rejected": "passed",
+  "data_and_epoch_preserved": "passed",
+  "origin_validation": "passed",
+  "doctor": {
+    "python": "3.12.8",
+    "mysql": "8.4.6",
+    "migration": "6f8bae938482",
+    "ngram_token_size": 2,
+    "data_exists": true,
+    "frontend_built": true,
+    "maintenance": false
+  },
+  "clean_os_dependency_install": "not_verified",
+  "compose_runtime": "not_verified"
+}

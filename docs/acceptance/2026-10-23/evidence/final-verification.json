@@ -1,0 +1,136 @@
+{
+  "created_utc": "2026-10-23T10:05:57.392558+00:00",
+  "code_commit": "816b96a60752bba35005f0d8accdfd9d099a7d0e",
+  "post_code_merge_commands": [
+    {
+      "time": "2026-10-23T09:56:52.737787+00:00",
+      "label": "46-main-backend",
+      "command": [
+        "pytest",
+        "-q",
+        "-o",
+        "cache_dir=/review/final-acceptance/pytest-cache"
+      ],
+      "exit_code": 0,
+      "seconds": 28.16
+    },
+    {
+      "time": "2026-10-23T09:57:23.972589+00:00",
+      "label": "49-main-scale-restore",
+      "command": [
+        "python",
+        "/review/final-acceptance/isolated.py",
+        "main-scale",
+        "scripts/browser_scale_restore.py"
+      ],
+      "exit_code": 0,
+      "seconds": 59.39
+    },
+    {
+      "time": "2026-10-23T09:57:27.428482+00:00",
+      "label": "48-main-browser",
+      "command": [
+        "python",
+        "/review/final-acceptance/isolated.py",
+        "main-browser",
+        "scripts/system_acceptance.py"
+      ],
+      "exit_code": 0,
+      "seconds": 62.84
+    },
+    {
+      "time": "2026-10-23T10:02:05.458620+00:00",
+      "label": "52-main-lint",
+      "command": [
+        "python",
+        "-m",
+        "ruff",
+        "check",
+        "--no-cache",
+        "backend",
+        "tests",
+        "scripts"
+      ],
+      "exit_code": 0,
+      "seconds": 0.02
+    }
+  ],
+  "other_executed_commands": [
+    {
+      "command": "docker exec gulunote-review-node sh -c \"npm run typecheck && npm test\"",
+      "exit_code": 0,
+      "log": "47-main-frontend.txt",
+      "phase": "after code merge",
+      "result": "64 tests passed; typecheck passed"
+    },
+    {
+      "command": "npm run typecheck && npm test && npm run build (gulunote-review-node, /app/front)",
+      "exit_code": 0,
+      "log": "40-reading-final.txt",
+      "phase": "final candidate before merge",
+      "result": "64 tests, typecheck and production build passed"
+    },
+    {
+      "command": "docker compose --env-file <protected test env> -p gulunote-final-acceptance -f deploy/compose.yaml -f <test override> build",
+      "exit_code": 0,
+      "log": "50-main-compose-build.txt",
+      "phase": "after code merge"
+    },
+    {
+      "command": "docker compose --env-file <protected test env> -p gulunote-final-acceptance -f deploy/compose.yaml -f <test override> up -d",
+      "exit_code": 0,
+      "log": "50b-main-compose-start.txt",
+      "phase": "after code merge"
+    },
+    {
+      "command": "python3 scripts/compose_acceptance.py --env-file <protected test env> --override <test override> --evidence docs/acceptance/2026-10-23/evidence/main-compose",
+      "exit_code": 0,
+      "log": "51-main-compose-runtime.txt",
+      "phase": "after code merge",
+      "result_file": "main-compose/result.json"
+    }
+  ],
+  "frontend_files_hashed": 97,
+  "frontend_mismatches": [],
+  "preexisting_tracked_changes_preserved": 60,
+  "backend_test_count": 82,
+  "frontend_test_count": 64,
+  "environment": {
+    "python": "3.12.8",
+    "node_major": 22,
+    "mysql": "8.4.6",
+    "chromium": "131.0.6778.33",
+    "database": "dedicated test schemas; Compose has a separate synthetic real-mode database"
+  },
+  "main_browser_result": "main-browser/system-acceptance.json",
+  "main_scale_restore_result": "main-scale/result.json",
+  "known_nonfatal_warnings": [
+    "Starlette/httpx test adapter deprecation",
+    "Vite main chunk above configured 1600 kB warning size"
+  ],
+  "simulated": [
+    "AI providers and model responses",
+    "unit-test IndexedDB/fetch",
+    "injected storage/restore failures and elapsed time",
+    "browser offline switch and mobile viewport/CSS zoom"
+  ],
+  "not_verified": [
+    "real AI services and accounts",
+    "physical Android/iOS devices",
+    "second Ubuntu host and clean native host installation",
+    "all physical power-loss stages",
+    "all historical browser schema upgrades",
+    "public internet/multitenant security and remote CI"
+  ],
+  "not_implemented": [
+    "official Codex account bridge",
+    "web full backup/restore flow"
+  ],
+  "conclusion": "Local core workflows passed within the documented scope; full v1.0 unconditional acceptance remains open.",
+  "cleanup": {
+    "dedicated_compose_services": "stopped after successful post-merge tests",
+    "volumes_and_synthetic_data": "retained",
+    "log": "53-compose-cleanup.txt",
+    "other_projects": "not modified"
+  }
+}

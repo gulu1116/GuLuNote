@@ -1,0 +1,3 @@
+# Preserve whitespace in captured command output instead of rewriting evidence.
+*.txt -whitespace
+*.log -whitespace

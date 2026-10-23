@@ -1,0 +1,22 @@
+{
+  "notes": 1000,
+  "characters_per_note": 5000,
+  "environment": "local headless Chromium, real HTTP API and MySQL; no network throttle",
+  "cold_home_load_ms": 907.58,
+  "search_including_250ms_debounce": {
+    "samples": 30,
+    "p50_ms": 359.0,
+    "p95_ms": 361.7,
+    "max_ms": 374.85
+  },
+  "open_cached_note": {
+    "samples": 30,
+    "p50_ms": 33.83,
+    "p95_ms": 42.44,
+    "max_ms": 57.15
+  },
+  "css_zoom_200_simulation": "passed; browser menu zoom and phone keyboard not verified",
+  "real_backup_restore_with_old_open_editor": "passed",
+  "old_draft_exportable_and_restored_note_unchanged": "passed",
+  "browser": "131.0.6778.33"
+}

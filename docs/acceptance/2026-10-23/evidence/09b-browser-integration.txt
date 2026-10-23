@@ -1,0 +1,15 @@
+迁移和幂等初始化完成
+{
+  "create_autosave_manual_history": "passed",
+  "cross_device_incremental_refresh": "passed",
+  "offline_new_tab_draft_recovery": "passed",
+  "late_save_response_preserves_new_input": "passed",
+  "browser_attachment_export": "passed",
+  "browser_pdf_export": "passed",
+  "provider_connection_test_ui": "passed",
+  "portable_import_preview_commit_ui": "passed",
+  "routes_mobile_viewport_no_console_errors": "passed",
+  "real_phone": "not_verified",
+  "browser": "131.0.6778.33",
+  "lan_https_enable_disable_management_boundary": "passed"
+}

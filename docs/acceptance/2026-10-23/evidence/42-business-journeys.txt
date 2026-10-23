@@ -1,0 +1,51 @@
+.F                                                                       [100%]
+=================================== FAILURES ===================================
+_____________ test_task_rescheduling_completion_undo_and_deletion ______________
+
+client = <starlette.testclient.TestClient object at 0x7ab4c820f230>
+
+    def test_task_rescheduling_completion_undo_and_deletion(client):
+        note = post(client, "/notes", title="关联资料").json()["data"]["id"]
+        task = post(
+            client,
+            "/tasks",
+            title="长期事项",
+            description="检索词",
+            due_date="2026-12-31",
+            note_ids=[note],
+        ).json()["data"]["id"]
+        put(
+            client,
+            f"/tasks/{task}",
+            expected_revision="1",
+            title="本周事项",
+            description="检索词",
+            plan_kind="week",
+            plan_start="2026-10-19",
+            due_date="2026-12-31",
+            note_ids=[note],
+        )
+        found = client.get(
+            "/api/v1/tasks", params={"view": "day", "anchor_date": "2026-10-23", "q": "检索词"}
+        ).json()["data"]["items"]
+>       assert len(found) == 1 and found[0]["id"] == task and found[0]["due_date"] == "2026-12-31"
+E       assert (0 == 1)
+E        +  where 0 = len([])
+
+tests/test_acceptance_journeys.py:95: AssertionError
+------------------------------ Captured log setup ------------------------------
+INFO     gulunote:main.py:118 {"request_id":"095ffb80-63c8-4bd2-96cc-5bc3fa78fd51","method":"GET","status":200,"duration_ms":3.0}
+------------------------------ Captured log call -------------------------------
+INFO     gulunote:main.py:118 {"request_id":"7c0976cd-407d-406b-9d4f-baa7bb6405bf","method":"POST","status":200,"duration_ms":10.7}
+INFO     gulunote:main.py:118 {"request_id":"45f300c1-6f62-4c21-9205-f57e47e8df44","method":"POST","status":200,"duration_ms":9.1}
+INFO     gulunote:main.py:118 {"request_id":"7c3018f0-bc05-4cf9-b0c9-572156228625","method":"PUT","status":200,"duration_ms":9.1}
+INFO     gulunote:main.py:118 {"request_id":"c8b35c36-b7d3-40eb-9053-0d38632aa59d","method":"GET","status":200,"duration_ms":1.8}
+=============================== warnings summary ===============================
+../usr/local/lib/python3.12/site-packages/fastapi/testclient.py:1
+  /usr/local/lib/python3.12/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED tests/test_acceptance_journeys.py::test_task_rescheduling_completion_undo_and_deletion
+1 failed, 1 passed, 1 warning in 0.52s

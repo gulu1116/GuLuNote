@@ -1,0 +1,13 @@
+迁移和幂等初始化完成
+Traceback (most recent call last):
+  File "/app/scripts/system_acceptance.py", line 367, in <module>
+    wait_body(editable, saved)
+  File "/app/scripts/system_acceptance.py", line 96, in wait_body
+    raise AssertionError(f"Server body mismatch: {current(nid)['markdown']!r}")
+AssertionError: Server body mismatch: "真实修改后的段落\n\n```python\nprint('保持代码')\n```\n"
+Traceback (most recent call last):
+  File "/review/final-acceptance/isolated.py", line 21, in <module>
+    subprocess.run([sys.executable,script],env=env,check=True)
+  File "/usr/local/lib/python3.12/subprocess.py", line 571, in run
+    raise CalledProcessError(retcode, process.args,
+subprocess.CalledProcessError: Command '['/usr/local/bin/python', 'scripts/system_acceptance.py']' returned non-zero exit status 1.

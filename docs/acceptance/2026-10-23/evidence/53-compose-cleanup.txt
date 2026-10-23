@@ -1,0 +1,6 @@
+ Container gulunote-final-acceptance-app-1 Stopping 
+ Container gulunote-final-acceptance-app-1 Stopped 
+ Container gulunote-final-acceptance-migrate-1 Stopping 
+ Container gulunote-final-acceptance-migrate-1 Stopped 
+ Container gulunote-final-acceptance-mysql-1 Stopping 
+ Container gulunote-final-acceptance-mysql-1 Stopped 

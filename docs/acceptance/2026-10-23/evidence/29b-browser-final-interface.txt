@@ -1,0 +1,33 @@
+迁移和幂等初始化完成
+Traceback (most recent call last):
+  File "/app/scripts/system_acceptance.py", line 377, in <module>
+    page.get_by_label("问答范围", exact=True).select_option("selected")
+  File "/usr/local/lib/python3.12/site-packages/playwright/sync_api/_generated.py", line 17400, in select_option
+    self._sync(
+  File "/usr/local/lib/python3.12/site-packages/playwright/_impl/_sync_base.py", line 115, in _sync
+    return task.result()
+           ^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/playwright/_impl/_locator.py", line 566, in select_option
+    return await self._frame.select_option(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/playwright/_impl/_frame.py", line 678, in select_option
+    return await self._channel.send("selectOption", params)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/playwright/_impl/_connection.py", line 61, in send
+    return await self._connection.wrap_api_call(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/playwright/_impl/_connection.py", line 528, in wrap_api_call
+    raise rewrite_error(error, f"{parsed_st['apiName']}: {error}") from None
+playwright._impl._errors.Error: Locator.select_option: Error: strict mode violation: get_by_label("问答范围", exact=True) resolved to 2 elements:
+    1) <dialog open="" class="detail-dialog" aria-labelledby="«r0»">…</dialog> aka get_by_role("dialog", name="问答范围")
+    2) <select aria-label="问答范围" class="form-input">…</select> aka get_by_role("dialog", name="问答范围").get_by_label("问答范围", exact=True)
+
+Call log:
+  - waiting for get_by_label("问答范围", exact=True)
+
+Traceback (most recent call last):
+  File "/review/final-acceptance/isolated.py", line 21, in <module>
+    subprocess.run([sys.executable,script],env=env,check=True)
+  File "/usr/local/lib/python3.12/subprocess.py", line 571, in run
+    raise CalledProcessError(retcode, process.args,
+subprocess.CalledProcessError: Command '['/usr/local/bin/python', 'scripts/system_acceptance.py']' returned non-zero exit status 1.
