@@ -1,0 +1,10 @@
+{
+  "real_official_binary": "codex-cli 0.163.0",
+  "real_application_to_sidecar_status": "passed",
+  "real_official_device_login_start": "passed",
+  "real_official_device_login_cancel": "passed",
+  "logout_and_deleted_provider_cleanup": "passed",
+  "account_authorization": "not_completed",
+  "model_call": "not_performed",
+  "credentials_or_device_codes_in_evidence": false
+}

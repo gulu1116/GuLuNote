@@ -1,0 +1,55 @@
+{
+  "date": "2026-10-26",
+  "tested_main_commit": "d22779045a9da51ca21c95ad661022dd719bef93",
+  "backend": {
+    "command": "env GULUNOTE_CODEX_TEST_BINARY=/usr/local/bin/gulunote-codex-probe pytest -q",
+    "passed": 107,
+    "skipped": 0,
+    "evidence": "28-main-backend.txt"
+  },
+  "frontend": {
+    "command": "npm run typecheck && npm test && npm run build",
+    "passed": 64,
+    "build": "passed; final source unchanged after 14-frontend-final.txt",
+    "main_recheck": "30-main-frontend.txt"
+  },
+  "agent_browser": {
+    "command": "python scripts/agent_acceptance.py",
+    "main_recheck": "29-main-browser.txt",
+    "services": "real local browser, API, worker, MySQL",
+    "model_and_account_consent": "simulated"
+  },
+  "system_browser": {
+    "command": "python scripts/system_acceptance.py",
+    "evidence": "09-system-browser.txt",
+    "result": "passed; model mocked"
+  },
+  "compose": {
+    "command": "python3 scripts/compose_acceptance.py --project gulunote-agent-acceptance --env-file <private env> --override <dedicated ports> --evidence <evidence/main-compose>",
+    "evidence": "main-compose/result.json",
+    "result": "passed"
+  },
+  "official_device_start_cancel": {
+    "command": "python3 docs/acceptance/2026-10-26-ai-agent/evidence/harness/official-device-check.py",
+    "evidence": "official-device.json",
+    "result": "passed; authorization not approved; no real model call"
+  },
+  "native_companion": {
+    "command": "GULUNOTE_DATA_ROOT=<isolated temp data> bash scripts/start_codex.sh",
+    "evidence": "32-main-native-companion.txt",
+    "result": "started; isolated status check passed"
+  },
+  "lint": "passed",
+  "openapi": "regenerated",
+  "frontend_patch": "99 files match",
+  "unverified": [
+    "complete real ChatGPT account consent",
+    "real model/API provider answers and quality",
+    "real account quotas/token expiry/refresh",
+    "physical phone",
+    "second host restore",
+    "clean Ubuntu installation",
+    "long duration multi-account workload",
+    "production deployment"
+  ]
+}

@@ -1,0 +1,5 @@
+{
+  "schema": "gulunote_test_final_ff21ed789eb5",
+  "data_root": "/review/agent-20261026/test/gulunote_test_final_ff21ed789eb5",
+  "script": "scripts/agent_acceptance.py"
+}

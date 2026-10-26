@@ -1,0 +1,209 @@
+ Image gulunote-agent-acceptance-codex Building 
+ Image gulunote-agent-acceptance-migrate Building 
+ Image gulunote-agent-acceptance-app Building 
+#1 [internal] load local bake definitions
+#1 reading from stdin 1.46kB done
+#1 DONE 0.0s
+
+#2 [migrate internal] load build definition from Dockerfile
+#2 transferring dockerfile: 1.07kB done
+#2 DONE 0.0s
+
+#3 [codex internal] load build definition from Codex.Dockerfile
+#3 transferring dockerfile: 672B done
+#3 DONE 0.0s
+
+#4 [codex internal] load metadata for docker.io/library/python:3.12.8-slim
+#4 DONE 0.3s
+
+#5 [codex internal] load metadata for docker.io/library/node:22-bookworm-slim
+#5 DONE 0.3s
+
+#6 [codex internal] load .dockerignore
+#6 transferring context: 2B done
+#6 DONE 0.0s
+
+#7 [codex stage-1  1/11] FROM docker.io/library/python:3.12.8-slim@sha256:2199a62885a12290dc9c5be3ca0681d367576ab7bf037da120e564723292a2f0
+#7 resolve docker.io/library/python:3.12.8-slim@sha256:2199a62885a12290dc9c5be3ca0681d367576ab7bf037da120e564723292a2f0 0.1s done
+#7 DONE 0.1s
+
+#8 [codex frontend 1/6] FROM docker.io/library/node:22-bookworm-slim@sha256:de170b39439eb0e5a3444ad7d60b015614a381e10fecae2e30ec9e735122f38d
+#8 resolve docker.io/library/node:22-bookworm-slim@sha256:de170b39439eb0e5a3444ad7d60b015614a381e10fecae2e30ec9e735122f38d 0.1s done
+#8 DONE 0.1s
+
+#9 [app internal] load build context
+#9 transferring context: 30.60kB done
+#9 DONE 0.0s
+
+#10 [codex internal] load build context
+#10 transferring context: 269B done
+#10 DONE 0.0s
+
+#11 [migrate stage-1  3/11] COPY requirements.lock pyproject.toml ./
+#11 CACHED
+
+#12 [migrate stage-1  2/11] WORKDIR /app
+#12 CACHED
+
+#13 [migrate stage-1  4/11] RUN pip install --no-cache-dir -r requirements.lock
+#13 CACHED
+
+#14 [migrate stage-1  5/11] RUN python -m playwright install --with-deps --only-shell chromium
+#14 CACHED
+
+#15 [app frontend 3/6] COPY front/package.json front/package-lock.json ./
+#15 CACHED
+
+#16 [app frontend 2/6] WORKDIR /build/front
+#16 CACHED
+
+#17 [app frontend 5/6] COPY front/ ./
+#17 CACHED
+
+#18 [app frontend 4/6] RUN npm ci --no-audit --no-fund
+#18 CACHED
+
+#19 [codex stage-1 2/5] COPY --from=codex /out/codex /usr/local/bin/codex
+#19 CACHED
+
+#20 [codex stage-1 4/5] RUN useradd --uid 1000 --create-home gulunote     && mkdir /auth /work /run/codex     && chown gulunote:gulunote /auth /work /run/codex
+#20 CACHED
+
+#21 [codex stage-1 3/5] COPY backend/app/codex_bridge /bridge/app/codex_bridge
+#21 CACHED
+
+#22 [codex codex 2/2] RUN npm install --prefix /opt/codex --no-audit --no-fund @openai/codex@0.163.0     && mkdir /out     && find /opt/codex/node_modules -type f -name codex -perm /111 -exec cp {} /out/codex ;     && test -x /out/codex
+#22 CACHED
+
+#23 [migrate frontend 6/6] RUN test -f src/data/server.ts && npm run build
+#23 CACHED
+
+#24 [codex stage-1 5/5] WORKDIR /work
+#24 CACHED
+
+#25 [codex] exporting to image
+#25 exporting layers done
+#25 exporting manifest sha256:faa98612e5bbeb89a8437a78be1d2117d2ea97f30d51a2a847bcb2ddb570e0db done
+#25 exporting config sha256:8fe7fc96fc21b1ee7709b76bd0d424b190f5817222f8e42cc6627082b3593749 0.0s done
+#25 exporting attestation manifest sha256:aaed05fd91dc0315778f3f484ca4c3883e79b695f8e65dcacfbe6d9079212305
+#25 ...
+
+#26 [migrate stage-1  6/11] COPY backend backend
+#26 DONE 0.1s
+
+#25 [codex] exporting to image
+#25 exporting attestation manifest sha256:aaed05fd91dc0315778f3f484ca4c3883e79b695f8e65dcacfbe6d9079212305 0.0s done
+#25 exporting manifest list sha256:433f7f0b4c4a9ffcf27a3eb34391125858cde144bade841e947133c39c3bbdc6 0.0s done
+#25 naming to docker.io/library/gulunote-agent-acceptance-codex:latest done
+#25 unpacking to docker.io/library/gulunote-agent-acceptance-codex:latest 0.0s done
+#25 DONE 0.2s
+
+#27 [migrate stage-1  7/11] COPY alembic.ini ./
+#27 DONE 0.1s
+
+#28 [app stage-1  8/11] COPY scripts scripts
+#28 DONE 0.2s
+
+#29 [codex] resolving provenance for metadata file
+#29 DONE 0.0s
+
+#30 [app stage-1  9/11] COPY --from=frontend /build/front/dist front/dist
+#30 DONE 0.3s
+
+#31 [migrate stage-1 10/11] RUN pip install --no-deps .
+#31 0.429 Processing /app
+#31 0.430   Installing build dependencies: started
+#31 21.05   Installing build dependencies: finished with status 'done'
+#31 21.05   Getting requirements to build wheel: started
+#31 21.16   Getting requirements to build wheel: finished with status 'done'
+#31 21.16   Preparing metadata (pyproject.toml): started
+#31 21.25   Preparing metadata (pyproject.toml): finished with status 'done'
+#31 21.25 Building wheels for collected packages: gulunote-system
+#31 21.25   Building wheel for gulunote-system (pyproject.toml): started
+#31 21.38   Building wheel for gulunote-system (pyproject.toml): finished with status 'done'
+#31 21.38   Created wheel for gulunote-system: filename=gulunote_system-0.1.0-py3-none-any.whl size=105977 sha256=e25001fae4b2d9d5f4512fef64cae0322871d02a730e8c2e79f1355a1d6d179e
+#31 21.38   Stored in directory: /tmp/pip-ephem-wheel-cache-p1fn2dvi/wheels/54/1b/b7/aa63e25c8f14f4f2ae7b04e6097bdecb770e455c5c1ee0a600
+#31 21.38 Successfully built gulunote-system
+#31 21.38 Installing collected packages: gulunote-system
+#31 21.45 Successfully installed gulunote-system-0.1.0
+#31 21.45 WARNING: Running pip as the 'root' user can result in broken permissions and conflicting behaviour with the system package manager, possibly rendering your system unusable.It is recommended to use a virtual environment instead: https://pip.pypa.io/warnings/venv. Use the --root-user-action option if you know what you are doing and want to suppress this warning.
+#31 22.83 
+#31 22.83 [notice] A new release of pip is available: 24.3.1 -> 26.2.2
+#31 22.83 [notice] To update, run: pip install --upgrade pip
+#31 DONE 22.9s
+
+#32 [migrate stage-1 11/11] RUN useradd --uid 1000 --create-home gulunote && mkdir /data && chown gulunote:gulunote /data
+#32 DONE 0.3s
+
+#33 [migrate] exporting to image
+#33 exporting layers
+#33 exporting layers 2.0s done
+#33 exporting manifest sha256:b7cc07415978a5e7c2ecd832a5fd918990a4c6c3334cec273398895aa5379009 0.0s done
+#33 exporting config sha256:0187425ed6cf6c0fb8398f676521452b0fc9225fe950e504777cdd8f180f2d0b 0.0s done
+#33 exporting attestation manifest sha256:e26187df60b53e2169d83300b6416087fa60de99e8edeba60ae262f231be736b
+#33 exporting attestation manifest sha256:e26187df60b53e2169d83300b6416087fa60de99e8edeba60ae262f231be736b 0.1s done
+#33 exporting manifest list sha256:63f04903d28ed7548544da00ca99924fe1bdcc50cf7329096101235780dfd5fb
+#33 exporting manifest list sha256:63f04903d28ed7548544da00ca99924fe1bdcc50cf7329096101235780dfd5fb 0.1s done
+#33 naming to docker.io/library/gulunote-agent-acceptance-migrate:latest 0.0s done
+#33 unpacking to docker.io/library/gulunote-agent-acceptance-migrate:latest
+#33 unpacking to docker.io/library/gulunote-agent-acceptance-migrate:latest 0.7s done
+#33 DONE 3.0s
+
+#34 [app] exporting to image
+#34 exporting layers 2.0s done
+#34 exporting manifest sha256:65b1a4fb45a5781f5ec241a08f55516dfd6a2324f4eb4b82ca19c27fcacb1e06 0.0s done
+#34 exporting config sha256:692123a66f804ffc36f78e699a79ded9ddf7964825e78d0f591d8e6a2e276fc4 0.0s done
+#34 exporting attestation manifest sha256:d205cafbebaec6c41c706e3c558a5e47f61e5d63ed28008d50ee72eef3f25216 0.1s done
+#34 exporting manifest list sha256:77fe71747b2c10cd4e744e47589bb75be7cf5f91b8b5399634584ca96b563555 0.1s done
+#34 naming to docker.io/library/gulunote-agent-acceptance-app:latest 0.0s done
+#34 unpacking to docker.io/library/gulunote-agent-acceptance-app:latest 0.7s done
+#34 DONE 3.0s
+
+#35 [app] resolving provenance for metadata file
+#35 DONE 0.1s
+
+#36 [migrate] resolving provenance for metadata file
+#36 DONE 0.0s
+ Image gulunote-agent-acceptance-codex Built 
+ Image gulunote-agent-acceptance-migrate Built 
+ Image gulunote-agent-acceptance-app Built 
+ Volume gulunote-agent-acceptance_codex-auth Creating 
+ Volume gulunote-agent-acceptance_codex-auth Creating 
+ Volume gulunote-agent-acceptance_codex-ipc Creating 
+ Volume gulunote-agent-acceptance_codex-ipc Creating 
+ Network gulunote-agent-acceptance_default Creating 
+ Network gulunote-agent-acceptance_default Creating 
+ Network gulunote-agent-acceptance_codex-egress Creating 
+ Network gulunote-agent-acceptance_codex-egress Creating 
+ Volume gulunote-agent-acceptance_mysql-data Creating 
+ Volume gulunote-agent-acceptance_mysql-data Creating 
+ Volume gulunote-agent-acceptance_codex-auth Created 
+ Volume gulunote-agent-acceptance_codex-auth Created 
+ Volume gulunote-agent-acceptance_codex-ipc Created 
+ Volume gulunote-agent-acceptance_codex-ipc Created 
+ Volume gulunote-agent-acceptance_mysql-data Created 
+ Volume gulunote-agent-acceptance_mysql-data Created 
+ Network gulunote-agent-acceptance_codex-egress Created 
+ Network gulunote-agent-acceptance_codex-egress Created 
+ Container gulunote-agent-acceptance-codex-1 Creating 
+ Network gulunote-agent-acceptance_default Created 
+ Network gulunote-agent-acceptance_default Created 
+ Container gulunote-agent-acceptance-mysql-1 Creating 
+ Container gulunote-agent-acceptance-mysql-1 Created 
+ Container gulunote-agent-acceptance-migrate-1 Creating 
+ Container gulunote-agent-acceptance-codex-1 Created 
+ Container gulunote-agent-acceptance-migrate-1 Created 
+ Container gulunote-agent-acceptance-app-1 Creating 
+ Container gulunote-agent-acceptance-app-1 Created 
+ Container gulunote-agent-acceptance-mysql-1 Starting 
+ Container gulunote-agent-acceptance-codex-1 Starting 
+ Container gulunote-agent-acceptance-mysql-1 Started 
+ Container gulunote-agent-acceptance-mysql-1 Waiting 
+ Container gulunote-agent-acceptance-codex-1 Started 
+ Container gulunote-agent-acceptance-mysql-1 Healthy 
+ Container gulunote-agent-acceptance-migrate-1 Starting 
+ Container gulunote-agent-acceptance-migrate-1 Started 
+ Container gulunote-agent-acceptance-migrate-1 Waiting 
+ Container gulunote-agent-acceptance-migrate-1 Exited 
+ Container gulunote-agent-acceptance-app-1 Starting 
+ Container gulunote-agent-acceptance-app-1 Started 

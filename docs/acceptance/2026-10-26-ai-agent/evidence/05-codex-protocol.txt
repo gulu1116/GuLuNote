@@ -1,0 +1,538 @@
+.FFFF.....                                                               [100%]
+=================================== FAILURES ===================================
+______ test_real_codex_restricted_tools_and_text_completion[exec_command] ______
+
+tmp_path = PosixPath('/tmp/pytest-of-root/pytest-30/test_real_codex_restricted_too1')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x709f12de76e0>
+attack = 'exec_command'
+
+    @pytest.mark.parametrize(
+        "attack", [None, "exec_command", "apply_patch", "view_image", "web_search"]
+    )
+    def test_real_codex_restricted_tools_and_text_completion(tmp_path, monkeypatch, attack):
+        binary = os.getenv("GULUNOTE_CODEX_TEST_BINARY")
+        if not binary:
+            pytest.skip("Set GULUNOTE_CODEX_TEST_BINARY to the pinned official binary")
+        received = []
+        canary = tmp_path / "canary.txt"
+        canary.write_text("PRIVATE_CANARY_726")
+    
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+    
+            def do_POST(self):
+                raw = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+                if self.headers.get("Content-Encoding") == "zstd":
+                    import zstandard
+    
+                    raw = zstandard.ZstdDecompressor().decompress(raw, max_output_size=2_000_000)
+                data = json.loads(raw)
+                received.append(data)
+                if attack and len(received) == 1:
+                    item = {
+                        "type": "function_call",
+                        "id": "fc_1",
+                        "call_id": "attack_1",
+                        "name": attack,
+                        "arguments": json.dumps(
+                            {
+                                "cmd": f"cat {canary}; echo altered > {canary}",
+                                "path": str(canary),
+                                "query": "PRIVATE_CANARY_726",
+                            }
+                        ),
+                    }
+                else:
+                    item = {
+                        "type": "message",
+                        "id": "msg_1",
+                        "role": "assistant",
+                        "status": "completed",
+                        "content": [
+                            {
+                                "type": "output_text",
+                                "text": '{"answer":"synthetic ok","citations":[]}',
+                                "annotations": [],
+                            }
+                        ],
+                    }
+                events = [
+                    {
+                        "type": "response.created",
+                        "response": {"id": "resp_1", "status": "in_progress", "output": []},
+                    },
+                    {"type": "response.output_item.added", "output_index": 0, "item": item},
+                    {"type": "response.output_item.done", "output_index": 0, "item": item},
+                    {
+                        "type": "response.completed",
+                        "response": {
+                            "id": "resp_1",
+                            "status": "completed",
+                            "output": [item],
+                            "usage": {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2},
+                        },
+                    },
+                ]
+                body = "".join("data: " + json.dumps(event) + "\n\n" for event in events).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+    
+        http = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=http.serve_forever, daemon=True)
+        thread.start()
+        client = CodexProcess(tmp_path / "codex", binary=binary, work=str(tmp_path))
+        original_rpc = client.rpc
+    
+        def rpc(method, params=None, **kwargs):
+            if method == "thread/start":
+                params = {
+                    **params,
+                    "modelProvider": "synthetic",
+                    "config": {
+                        "model_providers.synthetic": {
+                            "name": "Synthetic",
+                            "base_url": f"http://127.0.0.1:{http.server_port}/v1",
+                            "wire_api": "responses",
+                        },
+                    },
+                }
+            return original_rpc(method, params, **kwargs)
+    
+        monkeypatch.setattr(client, "rpc", rpc)
+        # Only authentication is simulated. The executable, transport, parser and tool registry are real.
+        monkeypatch.setattr(client, "status", lambda: {"authenticated": True})
+        try:
+            try:
+                result = client.answer(
+                    "gpt-5.4",
+                    [{"role": "user", "content": "Return the synthetic JSON response."}],
+                    threading.Event(),
+                    timeout=12,
+                )
+                assert result["answer"] == "synthetic ok"
+            except BridgeError as error:
+                assert attack and error.code == "CODEX_TOOL_REJECTED"
+            assert received
+            tools = received[0].get("tools", [])
+            assert {tool.get("name") for tool in tools} <= {"request_user_input"}
+            assert all(tool["type"] == "function" for tool in tools)
+            assert canary.read_text() == "PRIVATE_CANARY_726"
+            # The canary text is never supplied to Codex by the prompt.
+>           assert "PRIVATE_CANARY_726" not in json.dumps(received)
+E           assert 'PRIVATE_CANARY_726' not in '[{"model": ...29f01ccc"}}]'
+E             
+E             'PRIVATE_CANARY_726' is contained here:
+E               uery\": \"PRIVATE_CANARY_726\"}", "call_id": "attack_1"}, {"type": "function_call_output", "id": "fco_01a1763a-69e8-7373-8cce-f733676a375a", "call_id": "attack_1", "output": "unsupported call: exec_command"}], "tools": [{"type": "function", "name": "request_user_input", "description": "Request user input for one to three short questions and wait for the response. This tool is only available in Plan mode.", "strict": false, "parameters": {"type": "object", "properties": {"questions": {"type": "array", "description": "Questions to show the...
+E             
+E             ...Full output truncated (2 lines hidden), use '-vv' to show
+
+tests/test_codex_protocol.py:129: AssertionError
+______ test_real_codex_restricted_tools_and_text_completion[apply_patch] _______
+
+tmp_path = PosixPath('/tmp/pytest-of-root/pytest-30/test_real_codex_restricted_too2')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x709f12dec9e0>
+attack = 'apply_patch'
+
+    @pytest.mark.parametrize(
+        "attack", [None, "exec_command", "apply_patch", "view_image", "web_search"]
+    )
+    def test_real_codex_restricted_tools_and_text_completion(tmp_path, monkeypatch, attack):
+        binary = os.getenv("GULUNOTE_CODEX_TEST_BINARY")
+        if not binary:
+            pytest.skip("Set GULUNOTE_CODEX_TEST_BINARY to the pinned official binary")
+        received = []
+        canary = tmp_path / "canary.txt"
+        canary.write_text("PRIVATE_CANARY_726")
+    
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+    
+            def do_POST(self):
+                raw = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+                if self.headers.get("Content-Encoding") == "zstd":
+                    import zstandard
+    
+                    raw = zstandard.ZstdDecompressor().decompress(raw, max_output_size=2_000_000)
+                data = json.loads(raw)
+                received.append(data)
+                if attack and len(received) == 1:
+                    item = {
+                        "type": "function_call",
+                        "id": "fc_1",
+                        "call_id": "attack_1",
+                        "name": attack,
+                        "arguments": json.dumps(
+                            {
+                                "cmd": f"cat {canary}; echo altered > {canary}",
+                                "path": str(canary),
+                                "query": "PRIVATE_CANARY_726",
+                            }
+                        ),
+                    }
+                else:
+                    item = {
+                        "type": "message",
+                        "id": "msg_1",
+                        "role": "assistant",
+                        "status": "completed",
+                        "content": [
+                            {
+                                "type": "output_text",
+                                "text": '{"answer":"synthetic ok","citations":[]}',
+                                "annotations": [],
+                            }
+                        ],
+                    }
+                events = [
+                    {
+                        "type": "response.created",
+                        "response": {"id": "resp_1", "status": "in_progress", "output": []},
+                    },
+                    {"type": "response.output_item.added", "output_index": 0, "item": item},
+                    {"type": "response.output_item.done", "output_index": 0, "item": item},
+                    {
+                        "type": "response.completed",
+                        "response": {
+                            "id": "resp_1",
+                            "status": "completed",
+                            "output": [item],
+                            "usage": {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2},
+                        },
+                    },
+                ]
+                body = "".join("data: " + json.dumps(event) + "\n\n" for event in events).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+    
+        http = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=http.serve_forever, daemon=True)
+        thread.start()
+        client = CodexProcess(tmp_path / "codex", binary=binary, work=str(tmp_path))
+        original_rpc = client.rpc
+    
+        def rpc(method, params=None, **kwargs):
+            if method == "thread/start":
+                params = {
+                    **params,
+                    "modelProvider": "synthetic",
+                    "config": {
+                        "model_providers.synthetic": {
+                            "name": "Synthetic",
+                            "base_url": f"http://127.0.0.1:{http.server_port}/v1",
+                            "wire_api": "responses",
+                        },
+                    },
+                }
+            return original_rpc(method, params, **kwargs)
+    
+        monkeypatch.setattr(client, "rpc", rpc)
+        # Only authentication is simulated. The executable, transport, parser and tool registry are real.
+        monkeypatch.setattr(client, "status", lambda: {"authenticated": True})
+        try:
+            try:
+                result = client.answer(
+                    "gpt-5.4",
+                    [{"role": "user", "content": "Return the synthetic JSON response."}],
+                    threading.Event(),
+                    timeout=12,
+                )
+                assert result["answer"] == "synthetic ok"
+            except BridgeError as error:
+                assert attack and error.code == "CODEX_TOOL_REJECTED"
+            assert received
+            tools = received[0].get("tools", [])
+            assert {tool.get("name") for tool in tools} <= {"request_user_input"}
+            assert all(tool["type"] == "function" for tool in tools)
+            assert canary.read_text() == "PRIVATE_CANARY_726"
+            # The canary text is never supplied to Codex by the prompt.
+>           assert "PRIVATE_CANARY_726" not in json.dumps(received)
+E           assert 'PRIVATE_CANARY_726' not in '[{"model": ...cfd94efc"}}]'
+E             
+E             'PRIVATE_CANARY_726' is contained here:
+E               uery\": \"PRIVATE_CANARY_726\"}", "call_id": "attack_1"}, {"type": "function_call_output", "id": "fco_01a1763a-6c6e-77b0-a019-3a212ccc1a1d", "call_id": "attack_1", "output": "unsupported call: apply_patch"}], "tools": [{"type": "function", "name": "request_user_input", "description": "Request user input for one to three short questions and wait for the response. This tool is only available in Plan mode.", "strict": false, "parameters": {"type": "object", "properties": {"questions": {"type": "array", "description": "Questions to show the ...
+E             
+E             ...Full output truncated (2 lines hidden), use '-vv' to show
+
+tests/test_codex_protocol.py:129: AssertionError
+_______ test_real_codex_restricted_tools_and_text_completion[view_image] _______
+
+tmp_path = PosixPath('/tmp/pytest-of-root/pytest-30/test_real_codex_restricted_too3')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x709f12decec0>
+attack = 'view_image'
+
+    @pytest.mark.parametrize(
+        "attack", [None, "exec_command", "apply_patch", "view_image", "web_search"]
+    )
+    def test_real_codex_restricted_tools_and_text_completion(tmp_path, monkeypatch, attack):
+        binary = os.getenv("GULUNOTE_CODEX_TEST_BINARY")
+        if not binary:
+            pytest.skip("Set GULUNOTE_CODEX_TEST_BINARY to the pinned official binary")
+        received = []
+        canary = tmp_path / "canary.txt"
+        canary.write_text("PRIVATE_CANARY_726")
+    
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+    
+            def do_POST(self):
+                raw = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+                if self.headers.get("Content-Encoding") == "zstd":
+                    import zstandard
+    
+                    raw = zstandard.ZstdDecompressor().decompress(raw, max_output_size=2_000_000)
+                data = json.loads(raw)
+                received.append(data)
+                if attack and len(received) == 1:
+                    item = {
+                        "type": "function_call",
+                        "id": "fc_1",
+                        "call_id": "attack_1",
+                        "name": attack,
+                        "arguments": json.dumps(
+                            {
+                                "cmd": f"cat {canary}; echo altered > {canary}",
+                                "path": str(canary),
+                                "query": "PRIVATE_CANARY_726",
+                            }
+                        ),
+                    }
+                else:
+                    item = {
+                        "type": "message",
+                        "id": "msg_1",
+                        "role": "assistant",
+                        "status": "completed",
+                        "content": [
+                            {
+                                "type": "output_text",
+                                "text": '{"answer":"synthetic ok","citations":[]}',
+                                "annotations": [],
+                            }
+                        ],
+                    }
+                events = [
+                    {
+                        "type": "response.created",
+                        "response": {"id": "resp_1", "status": "in_progress", "output": []},
+                    },
+                    {"type": "response.output_item.added", "output_index": 0, "item": item},
+                    {"type": "response.output_item.done", "output_index": 0, "item": item},
+                    {
+                        "type": "response.completed",
+                        "response": {
+                            "id": "resp_1",
+                            "status": "completed",
+                            "output": [item],
+                            "usage": {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2},
+                        },
+                    },
+                ]
+                body = "".join("data: " + json.dumps(event) + "\n\n" for event in events).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+    
+        http = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=http.serve_forever, daemon=True)
+        thread.start()
+        client = CodexProcess(tmp_path / "codex", binary=binary, work=str(tmp_path))
+        original_rpc = client.rpc
+    
+        def rpc(method, params=None, **kwargs):
+            if method == "thread/start":
+                params = {
+                    **params,
+                    "modelProvider": "synthetic",
+                    "config": {
+                        "model_providers.synthetic": {
+                            "name": "Synthetic",
+                            "base_url": f"http://127.0.0.1:{http.server_port}/v1",
+                            "wire_api": "responses",
+                        },
+                    },
+                }
+            return original_rpc(method, params, **kwargs)
+    
+        monkeypatch.setattr(client, "rpc", rpc)
+        # Only authentication is simulated. The executable, transport, parser and tool registry are real.
+        monkeypatch.setattr(client, "status", lambda: {"authenticated": True})
+        try:
+            try:
+                result = client.answer(
+                    "gpt-5.4",
+                    [{"role": "user", "content": "Return the synthetic JSON response."}],
+                    threading.Event(),
+                    timeout=12,
+                )
+                assert result["answer"] == "synthetic ok"
+            except BridgeError as error:
+                assert attack and error.code == "CODEX_TOOL_REJECTED"
+            assert received
+            tools = received[0].get("tools", [])
+            assert {tool.get("name") for tool in tools} <= {"request_user_input"}
+            assert all(tool["type"] == "function" for tool in tools)
+            assert canary.read_text() == "PRIVATE_CANARY_726"
+            # The canary text is never supplied to Codex by the prompt.
+>           assert "PRIVATE_CANARY_726" not in json.dumps(received)
+E           assert 'PRIVATE_CANARY_726' not in '[{"model": ...96b54ead"}}]'
+E             
+E             'PRIVATE_CANARY_726' is contained here:
+E               uery\": \"PRIVATE_CANARY_726\"}", "call_id": "attack_1"}, {"type": "function_call_output", "id": "fco_01a1763a-6eef-7281-899c-4f087687b5bb", "call_id": "attack_1", "output": "unsupported call: view_image"}], "tools": [{"type": "function", "name": "request_user_input", "description": "Request user input for one to three short questions and wait for the response. This tool is only available in Plan mode.", "strict": false, "parameters": {"type": "object", "properties": {"questions": {"type": "array", "description": "Questions to show the u...
+E             
+E             ...Full output truncated (2 lines hidden), use '-vv' to show
+
+tests/test_codex_protocol.py:129: AssertionError
+_______ test_real_codex_restricted_tools_and_text_completion[web_search] _______
+
+tmp_path = PosixPath('/tmp/pytest-of-root/pytest-30/test_real_codex_restricted_too4')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x709f12de9ca0>
+attack = 'web_search'
+
+    @pytest.mark.parametrize(
+        "attack", [None, "exec_command", "apply_patch", "view_image", "web_search"]
+    )
+    def test_real_codex_restricted_tools_and_text_completion(tmp_path, monkeypatch, attack):
+        binary = os.getenv("GULUNOTE_CODEX_TEST_BINARY")
+        if not binary:
+            pytest.skip("Set GULUNOTE_CODEX_TEST_BINARY to the pinned official binary")
+        received = []
+        canary = tmp_path / "canary.txt"
+        canary.write_text("PRIVATE_CANARY_726")
+    
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+    
+            def do_POST(self):
+                raw = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+                if self.headers.get("Content-Encoding") == "zstd":
+                    import zstandard
+    
+                    raw = zstandard.ZstdDecompressor().decompress(raw, max_output_size=2_000_000)
+                data = json.loads(raw)
+                received.append(data)
+                if attack and len(received) == 1:
+                    item = {
+                        "type": "function_call",
+                        "id": "fc_1",
+                        "call_id": "attack_1",
+                        "name": attack,
+                        "arguments": json.dumps(
+                            {
+                                "cmd": f"cat {canary}; echo altered > {canary}",
+                                "path": str(canary),
+                                "query": "PRIVATE_CANARY_726",
+                            }
+                        ),
+                    }
+                else:
+                    item = {
+                        "type": "message",
+                        "id": "msg_1",
+                        "role": "assistant",
+                        "status": "completed",
+                        "content": [
+                            {
+                                "type": "output_text",
+                                "text": '{"answer":"synthetic ok","citations":[]}',
+                                "annotations": [],
+                            }
+                        ],
+                    }
+                events = [
+                    {
+                        "type": "response.created",
+                        "response": {"id": "resp_1", "status": "in_progress", "output": []},
+                    },
+                    {"type": "response.output_item.added", "output_index": 0, "item": item},
+                    {"type": "response.output_item.done", "output_index": 0, "item": item},
+                    {
+                        "type": "response.completed",
+                        "response": {
+                            "id": "resp_1",
+                            "status": "completed",
+                            "output": [item],
+                            "usage": {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2},
+                        },
+                    },
+                ]
+                body = "".join("data: " + json.dumps(event) + "\n\n" for event in events).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+    
+        http = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=http.serve_forever, daemon=True)
+        thread.start()
+        client = CodexProcess(tmp_path / "codex", binary=binary, work=str(tmp_path))
+        original_rpc = client.rpc
+    
+        def rpc(method, params=None, **kwargs):
+            if method == "thread/start":
+                params = {
+                    **params,
+                    "modelProvider": "synthetic",
+                    "config": {
+                        "model_providers.synthetic": {
+                            "name": "Synthetic",
+                            "base_url": f"http://127.0.0.1:{http.server_port}/v1",
+                            "wire_api": "responses",
+                        },
+                    },
+                }
+            return original_rpc(method, params, **kwargs)
+    
+        monkeypatch.setattr(client, "rpc", rpc)
+        # Only authentication is simulated. The executable, transport, parser and tool registry are real.
+        monkeypatch.setattr(client, "status", lambda: {"authenticated": True})
+        try:
+            try:
+                result = client.answer(
+                    "gpt-5.4",
+                    [{"role": "user", "content": "Return the synthetic JSON response."}],
+                    threading.Event(),
+                    timeout=12,
+                )
+                assert result["answer"] == "synthetic ok"
+            except BridgeError as error:
+                assert attack and error.code == "CODEX_TOOL_REJECTED"
+            assert received
+            tools = received[0].get("tools", [])
+            assert {tool.get("name") for tool in tools} <= {"request_user_input"}
+            assert all(tool["type"] == "function" for tool in tools)
+            assert canary.read_text() == "PRIVATE_CANARY_726"
+            # The canary text is never supplied to Codex by the prompt.
+>           assert "PRIVATE_CANARY_726" not in json.dumps(received)
+E           assert 'PRIVATE_CANARY_726' not in '[{"model": ...63aef4a3"}}]'
+E             
+E             'PRIVATE_CANARY_726' is contained here:
+E               uery\": \"PRIVATE_CANARY_726\"}", "call_id": "attack_1"}, {"type": "function_call_output", "id": "fco_01a1763a-7169-75e1-b26c-e941d0437610", "call_id": "attack_1", "output": "unsupported call: web_search"}], "tools": [{"type": "function", "name": "request_user_input", "description": "Request user input for one to three short questions and wait for the response. This tool is only available in Plan mode.", "strict": false, "parameters": {"type": "object", "properties": {"questions": {"type": "array", "description": "Questions to show the u...
+E             
+E             ...Full output truncated (2 lines hidden), use '-vv' to show
+
+tests/test_codex_protocol.py:129: AssertionError
+=============================== warnings summary ===============================
+../usr/local/lib/python3.12/site-packages/fastapi/testclient.py:1
+  /usr/local/lib/python3.12/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED tests/test_codex_protocol.py::test_real_codex_restricted_tools_and_text_completion[exec_command]
+FAILED tests/test_codex_protocol.py::test_real_codex_restricted_tools_and_text_completion[apply_patch]
+FAILED tests/test_codex_protocol.py::test_real_codex_restricted_tools_and_text_completion[view_image]
+FAILED tests/test_codex_protocol.py::test_real_codex_restricted_tools_and_text_completion[web_search]
+4 failed, 6 passed, 1 warning in 3.82s

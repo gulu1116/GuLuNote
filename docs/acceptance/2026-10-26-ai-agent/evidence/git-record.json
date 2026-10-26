@@ -1,0 +1,24 @@
+{
+  "baseline": "3f00ef82fc82ec394fb41cdc80773b1ada054a7f",
+  "feature": "feat/codex-agent-20261026",
+  "main": "main",
+  "merge": "fast-forward",
+  "tested_runtime_commit": "d22779045a9da51ca21c95ad661022dd719bef93",
+  "code_commits": [
+    {
+      "commit": "4b460183e31d7d7b04985347c3e8abc3542147fe",
+      "message": "feat(codex): add isolated official account bridge and pinned runtime"
+    },
+    {
+      "commit": "659aead87e8037bf180282779357b61ade293e29",
+      "message": "feat(ai): implement scoped knowledge agent and Codex authorization lifecycle"
+    },
+    {
+      "commit": "d22779045a9da51ca21c95ad661022dd719bef93",
+      "message": "feat(frontend): expose Codex sign-in and knowledge agent controls"
+    }
+  ],
+  "report_commit": "docs(acceptance): record Codex and knowledge agent verification",
+  "remote_publish": false,
+  "production_deploy": false
+}

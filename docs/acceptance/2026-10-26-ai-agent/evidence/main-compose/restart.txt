@@ -1,0 +1,2 @@
+ Container gulunote-agent-acceptance-app-1 Restarting 
+ Container gulunote-agent-acceptance-app-1 Started 

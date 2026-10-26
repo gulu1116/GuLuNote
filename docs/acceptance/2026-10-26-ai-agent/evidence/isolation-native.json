@@ -1,0 +1,46 @@
+{
+  "native_helper_start": "passed",
+  "unix_socket_status": "passed",
+  "socket_mode": "0o600",
+  "account_authorization": "not_completed",
+  "containers": {
+    "gulunote-agent-acceptance-codex-1": {
+      "image": "sha256:0011a92faba8a097814c4e9cf5e25a2a1721cfc517e7275f7065d66718f4505e",
+      "user": "gulunote",
+      "read_only": true,
+      "cap_drop": [
+        "ALL"
+      ],
+      "security_options": [
+        "no-new-privileges:true"
+      ],
+      "mount_destinations": [
+        "/auth",
+        "/run/codex"
+      ],
+      "networks": [
+        "gulunote-agent-acceptance_codex-egress"
+      ],
+      "published_ports": {}
+    },
+    "gulunote-codex-native-codex-1": {
+      "image": "sha256:29c9c1206bbed97b78ce202bfcba31b690d06a9a731f4a5839ed4200a3c76ac7",
+      "user": "1000:1000",
+      "read_only": true,
+      "cap_drop": [
+        "ALL"
+      ],
+      "security_options": [
+        "no-new-privileges:true"
+      ],
+      "mount_destinations": [
+        "/auth",
+        "/run/codex"
+      ],
+      "networks": [
+        "gulunote-codex-native_default"
+      ],
+      "published_ports": {}
+    }
+  }
+}

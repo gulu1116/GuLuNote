@@ -1,0 +1,11 @@
+{
+  "gulunote-agent-acceptance-app-1": {
+    "files": 74,
+    "source_matches_main": true
+  },
+  "gulunote-agent-acceptance-codex-1": {
+    "files": 3,
+    "source_matches_main": true
+  },
+  "commit": "d22779045a9da51ca21c95ad661022dd719bef93"
+}
