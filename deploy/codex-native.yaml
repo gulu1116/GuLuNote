@@ -1,0 +1,16 @@
+# Optional Codex companion for a native backend; no database or project mounts.
+services:
+  codex:
+    build: {context: .., dockerfile: deploy/Codex.Dockerfile}
+    init: true
+    restart: unless-stopped
+    user: "${GULUNOTE_RUN_UID:-1000}:${GULUNOTE_RUN_GID:-1000}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: ["/tmp:size=64m,mode=1777"]
+    volumes:
+      - "${GULUNOTE_CODEX_AUTH:?Set dedicated auth directory}:/auth"
+      - "${GULUNOTE_CODEX_IPC:?Set dedicated socket directory}:/run/codex"
+    pids_limit: 128
+    mem_limit: 512m

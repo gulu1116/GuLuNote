@@ -40,15 +40,34 @@ services:
       GULUNOTE_BIND: 0.0.0.0
       GULUNOTE_TLS_CERT: ${GULUNOTE_TLS_CERT:-}
       GULUNOTE_TLS_KEY: ${GULUNOTE_TLS_KEY:-}
-    volumes: ["${GULUNOTE_DATA_ROOT:-../data}:/data"]
+      GULUNOTE_CODEX_SOCKET: /run/codex/bridge.sock
+    volumes: ["${GULUNOTE_DATA_ROOT:-../data}:/data", "codex-ipc:/run/codex"]
     ports: ["127.0.0.1:8000:8000", "8443:8443"]
     command: ["python", "-m", "app.supervisor.main"]
-    depends_on: {migrate: {condition: service_completed_successfully}}
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      codex: {condition: service_started}
     stop_grace_period: 30s
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/ready', timeout=3)"]
       interval: 15s
       timeout: 5s
       retries: 3
+  codex:
+    build: {context: .., dockerfile: deploy/Codex.Dockerfile}
+    init: true
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: ["/tmp:size=64m,mode=1777"]
+    volumes: ["codex-auth:/auth", "codex-ipc:/run/codex"]
+    networks: [codex-egress]
+    pids_limit: 128
+    mem_limit: 512m
 volumes:
   mysql-data:
+  codex-auth:
+  codex-ipc:
+networks:
+  codex-egress:
