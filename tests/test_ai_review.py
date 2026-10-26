@@ -97,6 +97,8 @@ def test_provider_edit_test_delete_and_job_listing(client, db):
     ]
     run_once(db)
     assert client.get("/api/v1/jobs/" + job["job_id"]).json()["data"]["state"] == "succeeded"
+    tested = client.get("/api/v1/providers").json()["data"]["items"][0]
+    assert tested["verified"] is True and tested["last_test_status"] == "succeeded"
     assert client.get("/api/v1/jobs").json()["data"]["items"][0]["id"] == job["job_id"]
     assert post(client, f"/providers/{p['id']}/delete", expected_revision="1").status_code == 409
     assert (

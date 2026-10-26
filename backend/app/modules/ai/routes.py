@@ -21,8 +21,8 @@ from .provider import validate_endpoint
 class Provider(Command):
     display_name: str = Field(max_length=128)
     kind: Literal["mock", "openai_compatible_chat_completions", "codex"]
-    endpoint: str = ""
-    model: str = ""
+    endpoint: str = Field(default="", max_length=1024)
+    model: str = Field(default="", max_length=255)
     parameters: dict = {}
 
 
@@ -33,6 +33,25 @@ class Credential(Expected):
 
 class EditProvider(Provider):
     expected_revision: Counter
+
+
+def validate_provider(cmd, mode):
+    if cmd.kind == "openai_compatible_chat_completions":
+        validate_endpoint(cmd.endpoint, mode)
+    if cmd.kind == "codex":
+        require(not cmd.endpoint, "INVALID_INPUT", "Codex 官方账号不使用自定义 API 地址", 422)
+    allowed = {"scenario"} if cmd.kind == "mock" else {"temperature", "max_tokens", "agent_mode"}
+    if cmd.kind == "codex":
+        allowed = {"agent_mode"}
+    require(set(cmd.parameters) <= allowed, "INVALID_INPUT", "模型参数未登记", 422)
+    for key, value in cmd.parameters.items():
+        valid = {
+            "agent_mode": isinstance(value, bool),
+            "temperature": type(value) in {int, float} and 0 <= value <= 2,
+            "max_tokens": type(value) is int and 1 <= value <= 32768,
+            "scenario": isinstance(value, str),
+        }[key]
+        require(valid, "INVALID_INPUT", "模型参数格式或范围不正确", 422)
 
 
 class Question(Command):
@@ -60,35 +79,45 @@ class Apply(Command):
 
 
 def register(app):
+    from . import auth_routes
+
+    auth_routes.register(app)
     db = app.state.db
     app.state.ai_ready = True
 
     @app.get("/api/v1/providers")
     def listing(request: Request):
         with db.engine.connect() as c:
+            library = db.identity(c)
             rows = [
                 dict(r)
                 for r in c.execute(
-                    select(providers).where(providers.c.library_id == db.identity(c)["id"])
+                    select(providers).where(providers.c.library_id == library["id"])
                 ).mappings()
             ]
             for r in rows:
+                test = c.execute(
+                    select(jobs.c.state)
+                    .where(
+                        jobs.c.library_id == r["library_id"],
+                        jobs.c.epoch == library["epoch"],
+                        jobs.c.type == "provider_test",
+                        jobs.c.payload_json["provider_id"].as_string() == r["id"],
+                        jobs.c.payload_json["revision"].as_integer() == r["revision"],
+                    )
+                    .order_by(jobs.c.created_at.desc(), jobs.c.id.desc())
+                    .limit(1)
+                ).scalar()
                 r["revision"] = str(r["revision"])
                 r["key_configured"] = bool(r.pop("secret_ref"))
-                r["verified"] = False
+                r["verified"] = test == "succeeded"
+                r["last_test_status"] = test
         return response(request, {"items": rows})
 
     @app.post("/api/v1/providers")
     def create(cmd: Provider, request: Request):
         require(app.state.management, "LOCAL_ONLY", "请在本机管理模型配置", 403)
-        if cmd.kind == "openai_compatible_chat_completions":
-            validate_endpoint(cmd.endpoint, db.config.mode)
-        require(
-            set(cmd.parameters) <= {"temperature", "max_tokens", "scenario"},
-            "INVALID_INPUT",
-            "模型参数未登记",
-            422,
-        )
+        validate_provider(cmd, db.config.mode)
 
         def action(tx):
             id = uid()
@@ -115,6 +144,12 @@ def register(app):
         def action(tx):
             p = service.provider(tx, id)
             require(
+                p["kind"] == "openai_compatible_chat_completions",
+                "INVALID_INPUT",
+                "此配置不使用 API 密钥",
+                422,
+            )
+            require(
                 p["revision"] == int(cmd.expected_revision), "REVISION_CONFLICT", "模型配置已变化"
             )
             ref = uid() if cmd.action == "set" else None
@@ -140,17 +175,11 @@ def register(app):
     @app.put("/api/v1/providers/{id}")
     def edit_provider(id: str, cmd: EditProvider, request: Request):
         require(app.state.management, "LOCAL_ONLY", "请在本机管理模型配置", 403)
-        if cmd.kind == "openai_compatible_chat_completions":
-            validate_endpoint(cmd.endpoint, db.config.mode)
-        require(
-            set(cmd.parameters) <= {"temperature", "max_tokens", "scenario"},
-            "INVALID_INPUT",
-            "模型参数未登记",
-            422,
-        )
+        validate_provider(cmd, db.config.mode)
 
         def action(tx):
             p = service.provider(tx, id)
+            require(p["kind"] == cmd.kind, "INVALID_INPUT", "切换接入方式请新建配置", 422)
             require(
                 p["revision"] == int(cmd.expected_revision), "REVISION_CONFLICT", "模型配置已变化"
             )
@@ -197,6 +226,15 @@ def register(app):
                 .where(jobs.c.id.in_(active))
                 .values(state="cancelled", cancel_requested=True)
             )
+            if p["kind"] == "codex":
+                from app.worker.queue import enqueue
+
+                enqueue(
+                    tx,
+                    "codex_auth_cleanup",
+                    {"provider_id": id, "revision": p["revision"] + 1},
+                    "codex_logout:" + cmd.operation_id,
+                )
             tx.conn.execute(delete(providers).where(providers.c.id == id))
             return {"id": id}
 
@@ -213,7 +251,6 @@ def register(app):
             require(
                 p["revision"] == int(cmd.expected_revision), "REVISION_CONFLICT", "模型配置已变化"
             )
-            require(p["kind"] != "codex", "CODEX_ISOLATION_UNVERIFIED", "Codex隔离尚未验证", 422)
             jid = enqueue(
                 tx,
                 "provider_test",

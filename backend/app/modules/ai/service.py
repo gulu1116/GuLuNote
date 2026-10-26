@@ -28,7 +28,8 @@ def provider(tx, id):
 
 def create(tx, cmd, kind):
     p = provider(tx, cmd.provider_id)
-    require(p["kind"] != "codex", "CODEX_ISOLATION_UNVERIFIED", "Codex隔离尚未验证", 422)
+    agent_mode = p["parameters_json"].get("agent_mode", False)
+    require(p["kind"] == "mock" or bool(p["model"].strip()), "INVALID_INPUT", "请先选择模型", 422)
     scope = (
         cmd.scope if kind == "question" else {"kind": "selected_notes", "note_ids": [cmd.note_id]}
     )
@@ -83,6 +84,10 @@ def create(tx, cmd, kind):
                 candidates.append(n)
                 existing.add(n["id"])
         candidates = candidates[:8]
+    if agent_mode and kind == "question":
+        # Agent retrieval is driven by its bounded data tools, not only by literal
+        # overlap between the initial question and note text.
+        candidates = []
     jid = enqueue(tx, "ai_" + kind, {"request_id": rid}, "ai:" + cmd.operation_id, max_attempts=1)
     tx.conn.execute(
         requests.insert().values(
@@ -231,7 +236,8 @@ def run(db, job):
         return r, p, ev, history, folder_context
 
     r, p, ev, history, folder_context = internal(db, job["epoch"], prepare)
-    if not ev and r["kind"] == "question":
+    agent_mode = p["parameters_json"].get("agent_mode", False)
+    if not ev and r["kind"] == "question" and not agent_mode:
         result = {
             "answer": "本次检索未找到足够依据，请补充关键词或调整范围。",
             "citations": [],
@@ -270,7 +276,40 @@ def run(db, job):
             },
         ]
         try:
-            result = invoke(p, secret, messages, r["kind"])
+            from . import agent, codex
+
+            tools = agent.KnowledgeTools(db, job, verify)
+
+            def generate(current_messages, step=0):
+                tools.check()
+                if p["kind"] != "codex":
+                    from .provider import dispatch_guard
+
+                    token = dispatch_guard.set(tools.check)
+                    try:
+                        return invoke(p, secret, current_messages, r["kind"])
+                    finally:
+                        dispatch_guard.reset(token)
+                from uuid import UUID, uuid5
+
+                def valid():
+                    try:
+                        tools.check()
+                        return True
+                    except Problem:
+                        return False
+
+                return codex.invoke(
+                    db.config,
+                    r["library_id"],
+                    r["epoch"],
+                    p,
+                    str(uuid5(UUID(rid), str(step))),
+                    current_messages,
+                    valid,
+                )
+
+            result = agent.run(messages, generate, tools) if agent_mode else generate(messages)
         except Problem as exc:
             error_code = exc.code
 
@@ -288,7 +327,7 @@ def run(db, job):
         current = dict(
             tx.conn.execute(select(requests).where(requests.c.id == rid)).mappings().one()
         )
-        verify(tx, current)
+        _, current_evidence = verify(tx, current)
         if r["kind"] == "question":
             require(
                 isinstance(result.get("answer"), str)
@@ -300,7 +339,7 @@ def run(db, job):
                 422,
             )
             require(
-                set(result["citations"]) <= {e["evidence_id"] for e in ev},
+                set(result["citations"]) <= {e["evidence_id"] for e in current_evidence},
                 "INVALID_CITATION",
                 "模型引用了不存在的来源",
                 422,
@@ -408,12 +447,24 @@ def test_provider(db, job):
 
     p = internal(db, job["epoch"], prepare)
     secret = (db.config.root / "secrets" / p["secret_ref"]).read_text() if p["secret_ref"] else ""
-    result = invoke(
-        p,
-        secret,
-        [{"role": "user", "content": '连接测试，请只返回JSON：{"answer":"ok","citations":[]}'}],
-        "question",
-    )
+    messages = [
+        {"role": "user", "content": '连接测试，请只返回JSON：{"answer":"ok","citations":[]}'}
+    ]
+    if p["kind"] == "codex":
+        from . import codex
+
+        def valid():
+            try:
+                internal(db, job["epoch"], prepare)
+                return True
+            except Problem:
+                return False
+
+        result = codex.invoke(
+            db.config, p["library_id"], job["epoch"], p, job["id"], messages, valid
+        )
+    else:
+        result = invoke(p, secret, messages, "question")
     require(isinstance(result.get("answer"), str), "PROVIDER_FORMAT", "模型测试返回格式不符", 422)
 
     def finish(tx):
@@ -425,3 +476,22 @@ def test_provider(db, job):
 
 
 handlers["provider_test"] = test_provider
+
+
+def cleanup_codex_auth(db, job):
+    from . import codex
+
+    internal(db, job["epoch"], lambda tx: fenced(tx, job))
+    codex.call(
+        db.config,
+        job["library_id"],
+        job["payload_json"]["provider_id"],
+        "logout",
+        library_epoch=job["epoch"],
+        revision=job["payload_json"]["revision"],
+        operation_id=job["id"],
+    )
+    publish(db, job, lambda tx: {"authorization_cleared": True})
+
+
+handlers["codex_auth_cleanup"] = cleanup_codex_auth

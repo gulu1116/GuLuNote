@@ -1,10 +1,13 @@
 """Explicit protocols; no tool execution and no fallback to mock in real mode."""
 
 import json
+from contextvars import ContextVar
 import time
 from urllib.parse import urlparse
 import httpx
 from app.core.errors import Problem, require
+
+dispatch_guard = ContextVar("ai_dispatch_guard", default=None)
 
 
 def validate_endpoint(endpoint, mode):
@@ -32,8 +35,7 @@ def validate_endpoint(endpoint, mode):
 
 
 def invoke(provider, secret, messages, kind, transport=None):
-    if provider["kind"] == "codex":
-        raise Problem("CODEX_ISOLATION_UNVERIFIED", "Codex隔离尚未验证，不能发送笔记", 422)
+    require(provider["kind"] != "codex", "CODEX_UNAVAILABLE", "Codex 请求必须使用独立授权服务", 503)
     if provider["kind"] == "mock":
         scenario = provider["parameters_json"].get("scenario", "success")
         if scenario != "success":
@@ -52,6 +54,9 @@ def invoke(provider, secret, messages, kind, transport=None):
         timeout=60, follow_redirects=False, trust_env=False, transport=transport
     ) as client:
         for attempt in range(3):
+            guard = dispatch_guard.get()
+            if guard:
+                guard()
             try:
                 r = client.post(
                     provider["endpoint"].rstrip("/") + "/chat/completions",

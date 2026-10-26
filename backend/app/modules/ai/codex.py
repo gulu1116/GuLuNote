@@ -1,0 +1,80 @@
+"""Application-facing client for the isolated Codex sidecar."""
+
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
+import os
+from pathlib import Path
+
+import httpx
+from app.core.errors import Problem
+
+MESSAGES = {
+    "REVISION_CONFLICT": "授权操作已经过期，请刷新后重试",
+    "CODEX_UNAVAILABLE": "Codex 授权服务未启动，请检查本机 Codex 服务",
+    "CODEX_TIMEOUT": "Codex 请求超时，请检查账号状态后重试",
+    "CODEX_REQUEST_FAILED": "Codex 未完成请求，请检查授权状态、设备授权设置和网络",
+    "CODEX_LOGIN_PENDING": "已有授权等待完成，请完成或取消后重试",
+    "CODEX_BUSY": "Codex 正在处理另一项请求，请稍后重试",
+    "CODEX_ALREADY_DISPATCHED": "这项请求已经发送，请查看原请求结果",
+    "CODEX_TOOL_REJECTED": "Codex 尝试使用未允许的能力，本次请求已停止",
+    "PROVIDER_AUTH_REQUIRED": "请先在本机设置中完成 Codex 官方账号授权",
+    "PROVIDER_ERROR": "Codex 调用未成功，请检查账号和模型权限",
+    "PROVIDER_RATE_LIMIT": "Codex 额度不足或请求过于频繁，请稍后重试",
+    "PROVIDER_FORMAT": "Codex 返回格式不符合要求，请重试",
+    "AI_CANCELLED": "请求已取消或输入条件已变化",
+}
+
+
+def call(config, library_id, provider_id, action, **values):
+    socket = os.getenv("GULUNOTE_CODEX_SOCKET", str(config.root / "runtime/codex/bridge.sock"))
+    if not Path(socket).is_socket():
+        raise Problem("CODEX_UNAVAILABLE", MESSAGES["CODEX_UNAVAILABLE"], 503)
+    try:
+        with httpx.Client(
+            transport=httpx.HTTPTransport(uds=socket), timeout=210, trust_env=False
+        ) as http:
+            result = http.post(
+                "http://codex/call",
+                json={
+                    "library_id": library_id,
+                    "provider_id": provider_id,
+                    "action": action,
+                    **values,
+                },
+            )
+            payload = result.json()
+    except (httpx.HTTPError, ValueError):
+        raise Problem("CODEX_UNAVAILABLE", MESSAGES["CODEX_UNAVAILABLE"], 503) from None
+    if result.status_code != 200:
+        code = payload.get("error", "CODEX_REQUEST_FAILED")
+        raise Problem(code, MESSAGES.get(code, "Codex 请求未完成，请检查授权服务"), 422)
+    return payload["data"]
+
+
+def invoke(config, library_id, epoch, provider, request_id, messages, still_valid):
+    # Separate HTTP requests allow cancellation while the turn waits on the model.
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        future = executor.submit(
+            call,
+            config,
+            library_id,
+            provider["id"],
+            "invoke",
+            request_id=request_id,
+            model=provider["model"],
+            messages=messages,
+            library_epoch=epoch,
+        )
+        while True:
+            try:
+                return future.result(timeout=0.3)
+            except FutureTimeout:
+                if not still_valid():
+                    call(
+                        config,
+                        library_id,
+                        provider["id"],
+                        "cancel",
+                        request_id=request_id,
+                        library_epoch=epoch,
+                    )
+                    raise Problem("AI_CANCELLED", MESSAGES["AI_CANCELLED"], 409)
