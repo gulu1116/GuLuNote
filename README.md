@@ -59,7 +59,7 @@ MySQL须自行启动并持久运行。首次运行由迁移脚本创建四分区
 ./scripts/stop.sh --mode compose
 ```
 
-Compose含MySQL、一次性迁移、supervisor应用容器；本机8000端口只绑定127.0.0.1。8443映射只在LAN listener启用后提供业务连接。普通停止保留卷，切勿用 `down -v` 作为修复手段。同一数据目录不得同时运行原生和Compose。应用和迁移容器默认使用UID/GID 1000；数据目录需允许该身份读写。其他UID的宿主机请显式设置Compose的 `user` 或调整测试目录归属，不要对整个项目放宽权限。
+Compose含MySQL、一次性迁移、supervisor应用容器和独立的 Codex 授权服务；本机8000端口只绑定127.0.0.1。8443映射只在LAN listener启用后提供业务连接。普通停止保留卷，切勿用 `down -v` 作为修复手段。同一数据目录不得同时运行原生和Compose。应用和迁移容器默认使用UID/GID 1000；数据目录需允许该身份读写。其他UID的宿主机请显式设置Compose的 `user` 或调整测试目录归属，不要对整个项目放宽权限。使用 Codex 时应用与授权服务必须使用相同 UID，以访问私有通信套接字。
 
 ## LAN与HTTPS
 
@@ -71,7 +71,9 @@ LAN入口不提供密钥配置管理接口。当前应用面向可信个人局�
 
 原交付的 [操作说明](docs/archive/2026-10-23_01-development-history/docs/operations.md) 已归档，内容反映当时版本；当前运行方式以本 README 为准。完整恢复需停服务。日常应用账号保持当前库权限，可用 `GULUNOTE_RESTORE_DB_URL` 指定同一MySQL服务上的专用恢复账号；该账号须能CREATE DATABASE及向原应用账号授予新库权限。恢复会先核验新库，再切换活动指针；中断后由supervisor按journal核验或回退。代码不会执行备份中的SQL。
 
-AI默认无配置，不会在打开/保存时自动调用。可配置Chat Completions兼容HTTPS服务；只经Mock/模拟HTTP验收。Codex尚未完成官方授权与工具隔离，实现明确拒绝调用，不能配置成已可用。
+AI默认无配置，不会在打开/保存时自动调用。已实现 Chat Completions 兼容 API 和 Codex 官方账号两种接入，可启用笔记知识库 Agent，在所选范围内分步搜索、读取并回答；目录与标签建议仍需手动确认。Codex 使用独立的官方设备授权，不读取日常 Codex 账号文件。
+
+Compose 会启动 Codex 配套服务；原生运行需另执行 `bash scripts/start_codex.sh`（需要 Docker）。配置步骤和边界见 [AI 接入说明](docs/acceptance/2026-10-26-ai-agent/setup.md)，本轮测试和交付结论见 [2026-10-26 验收报告](docs/acceptance/2026-10-26-ai-agent/report.md)。官方设备授权的发起、取消和真实 Codex 程序隔离已验证；完成账号授权、真实模型问答及额度场景尚未验证，不能用模拟结果代替。
 
 ## 测试与继续维护
 

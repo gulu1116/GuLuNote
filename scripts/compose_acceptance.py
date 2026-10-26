@@ -14,6 +14,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--env-file", required=True)
 parser.add_argument("--override", required=True)
 parser.add_argument("--evidence", required=True)
+parser.add_argument("--project", default="gulunote-final-acceptance")
 args = parser.parse_args()
 origin = "http://127.0.0.1:18011"
 compose = [
@@ -22,7 +23,7 @@ compose = [
     "--env-file",
     args.env_file,
     "-p",
-    "gulunote-final-acceptance",
+    args.project,
     "-f",
     "deploy/compose.yaml",
     "-f",
