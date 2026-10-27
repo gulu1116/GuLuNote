@@ -1,104 +1,437 @@
-# GuLuNote 开发候选版
+# GuLuNote
 
-本项目已完成深度审查与修复，覆盖真实前后端、离线草稿、后台任务、附件、导入导出和恢复。最新 AI 接入实现及验证边界见 [2026-10-26 验收报告](docs/acceptance/2026-10-26-ai-agent/report.md)，原有业务的完整需求核对见 [2026-10-23 验收报告](docs/acceptance/2026-10-23/report.md)。P0～P8 报告保留历史状态，不能代替当前验收，也不能据局部通过宣称全部初版需求完成。
+GuLuNote 是一个自己部署、用浏览器访问的个人笔记系统。可以写 Markdown、管理目录和标签、保存图片与附件、搜索资料、安排待办，也可以配置 AI 来整理和查询笔记。
 
-## 目录与前端
+笔记和附件保存在你自己的电脑或服务器上。AI 是可选功能，不配置也能正常记笔记。
 
-- `backend/`：FastAPI业务、worker/supervisor及Alembic迁移。
-- `tests/`、`scripts/`：回归、性能/浏览器验收和启动脚本。
-- `contracts/openapi.json`：当前接口；可在运行服务的 `/docs` 查看。
-- `front/`：当前前端源码、依赖、素材及构建产物，已包含接入修复和高清背景。
-- [docs/archive/](docs/archive/README.md)：按日期与序号保存需求设计、阶段报告、已修复问题和验收证据；后续开发过程文档也统一归档到这里。
-- `docs/archive/history.bundle`：原交付的Git历史快照。
+当前版本适合个人本机试用。核心流程已验证；网页完整备份恢复、真实 AI 全流程和真手机验收仍有待补齐，具体见文末的[当前限制](#当前限制)。
 
-当前 `front/` 已包含修复，可直接安装依赖并构建。原交付补丁保存在 `docs/archive/frontend-patches/`，日常运行无需重新应用：
+## 系统怎样运行
 
-```bash
-cd front
-npm ci
-npm run typecheck
-npm test
-npm run build
-cd ..
+```mermaid
+flowchart TD
+    Browser[浏览器：编辑、搜索、查看笔记] --> App[Python 后端：处理请求和保存内容]
+    App --> DB[MySQL：笔记、目录、标签、待办和历史]
+    App --> Files[数据目录：附件、日志和备份文件]
+    Worker[后台进程：缩略图、导出和 AI 任务] --> DB
+    Worker --> Files
+    Worker -. 用户主动发起 .-> API[可选：外部 AI API]
+    Worker -. 用户主动发起 .-> Codex[可选：独立的 Codex 授权服务]
 ```
 
-使用Node 22与npm；当前依赖以 `front/package-lock.json` 和 `requirements.lock` 为准，审查环境见本轮验收记录。默认真实API，原演示只用于显式 `VITE_DATA_MODE=demo` 测试。旧演示IndexedDB不删除，但尚无把其中用户数据迁入后端的自动向导；先通过旧界面导出。新缓存数据库为 `gulunote-server-v1` v2。
+| 部分 | 作用 | 使用的技术 |
+| --- | --- | --- |
+| 前端 | 你在浏览器中看到的页面 | React、TypeScript、Vite |
+| 后端 | 接收操作，检查并保存数据 | Python 3.12、FastAPI |
+| 数据库 | 保存笔记正文和各类记录 | MySQL 8.4.6 |
+| 后台进程 | 处理耗时操作，不挡住正常编辑 | 随后端一起启动 |
+| Codex 授权服务 | 管理本应用的官方账号授权，供 AI 问答使用 | 独立 Docker 容器 |
 
-## 原生安装与运行（Linux）
+有两种运行方式，选一种即可：
 
-准备Python 3.12、Node/npm、MySQL 8.4.6和Chromium运行依赖。MySQL启用 `ngram_token_size=2`、`innodb_ft_enable_stopword=OFF`。为应用建立独立utf8mb4数据库和仅该库读写/迁移权限的账号；不要使用业务生产库或提交凭据。
+- **Docker Compose**：把应用、数据库和 Codex 配套服务一起启动。第一次使用建议走这条路线，电脑上不必另外安装 Python、Node.js 和 MySQL。
+- **手动安装**：自己准备 Python、Node.js 和 MySQL，再用项目脚本启动。适合已经有这些环境的开发者。
+
+## 开始前先检查
+
+以下命令都在项目根目录执行。当前电脑的项目位置是：
+
+```bash
+cd /home/gulu/study/GuLuNote
+```
+
+项目放在其他位置时，改成自己的路径。
+
+还需要完整的 `front/` 目录，至少应能看到下面这些文件：
+
+```bash
+ls front/package.json front/package-lock.json front/src/data/server.ts
+```
+
+**当前工作区已经包含完整前端，可以直接运行。** 按现有交付方式，Git 中主要保存前端差异补丁，单独克隆 Git 仓库不包含完整前端。换电脑交付时，请同时带上完整 `front/`，或按[前端装配说明](docs/acceptance/2026-10-26-ai-agent/setup.md#前端差异交付)准备源码。已经应用修复的前端不要重复打补丁。
+
+## 用 Docker Compose 启动
+
+### 1. 检查 Docker
+
+先安装并启动 Docker Engine 和 Docker Compose 插件，然后确认下面三个命令可用：
+
+```bash
+docker --version
+docker compose version
+docker info
+```
+
+首次构建需要联网下载镜像、依赖和 PDF 导出所用的浏览器。平时启停不需要重新安装这些内容。
+
+### 2. 准备配置和数据目录
+
+首次创建 `.env`，然后用文本编辑器打开它：
+
+```bash
+if [ ! -f .env ]; then
+  cp deploy/compose.env.example .env
+fi
+chmod 600 .env
+nano .env
+```
+
+没有 `nano` 时，也可以使用自己习惯的编辑器。已有 `.env` 请先核对内容，保留原有密码和数据位置。
+
+主要填写这三项：
+
+```dotenv
+MYSQL_PASSWORD=填写数据库应用密码
+MYSQL_ROOT_PASSWORD=填写另一个数据库管理密码
+GULUNOTE_DATA_ROOT=/home/gulu/.local/share/gulunote
+```
+
+数据路径改成你电脑上的**绝对路径**。两个密码使用不同的随机值，可以执行下面的命令两次，各复制一个结果：
+
+```bash
+openssl rand -hex 24
+```
+
+建议直接使用生成的字母和数字，避免密码中的特殊符号影响配置读取。其余配置先保留模板默认值。`.env` 中有密码，不要提交或发给别人。
+
+把配置加载到当前终端，并创建数据目录：
+
+```bash
+set -a
+source .env
+set +a
+mkdir -p "$GULUNOTE_DATA_ROOT"
+chmod 700 "$GULUNOTE_DATA_ROOT"
+```
+
+应用容器默认以 UID/GID `1000:1000` 运行。新建目录需要允许该身份读写；如果启动时出现权限错误，参见[常见问题](#常见问题)。
+
+### 3. 构建并启动
+
+```bash
+bash scripts/bootstrap.sh --mode compose
+bash scripts/start.sh --mode compose
+bash scripts/doctor.sh --mode compose
+```
+
+第一次构建可能需要几分钟。状态列表中，数据库和应用应正常运行；`migrate` 是一次性数据库初始化任务，显示 `Exited (0)` 属于正常情况。
+
+再检查应用是否准备好：
+
+```bash
+curl -fsS http://127.0.0.1:8000/api/v1/health/ready
+```
+
+看到返回内容中有 `"ready":true` 后，在浏览器打开：
+
+**http://127.0.0.1:8000**
+
+### 4. 日常启停和查看日志
+
+```bash
+# 启动
+bash scripts/start.sh --mode compose
+
+# 查看容器状态
+bash scripts/doctor.sh --mode compose
+
+# 查看最近的应用日志，按 Ctrl+C 退出日志查看
+docker compose --env-file .env -f deploy/compose.yaml logs --tail=100 -f app
+
+# 停止整套服务，保留数据
+bash scripts/stop.sh --mode compose
+```
+
+数据库保存在 Docker 的 `mysql-data` 卷中，附件等文件保存在 `.env` 指定的数据目录。Codex 授权另有专用卷。**只复制数据目录不能代替完整备份**，完整备份命令见后文。不要用 `docker compose down -v` 作为日常停止命令，它会删除数据库等持久卷。
+
+已有数据库后，修改 `.env` 中的密码不会自动修改 MySQL 内部密码。日常重启请保留原密码。
+
+## 手动安装并启动
+
+如果已经使用 Docker Compose，可以跳过这一节。同一个数据目录不要同时用于两种运行方式。
+
+### 1. 准备依赖
+
+需要 Linux、Python **3.12**、对应的 `venv` 支持、Node.js **22**、npm 和 MySQL **8.4.6**。先确认环境：
+
+```bash
+python3.12 --version
+node --version
+npm --version
+mysql --version
+```
+
+在 MySQL 的服务器配置文件中加入以下内容，然后重启 MySQL 使其生效。配置文件位置随安装方式不同而不同：
+
+```ini
+[mysqld]
+ngram_token_size=2
+innodb_ft_enable_stopword=OFF
+```
+
+使用数据库管理员账号进入 MySQL：
+
+```bash
+mysql -u root -p
+```
+
+按提示输入管理员密码。如果本机 MySQL 使用系统账号认证，也可以用 `sudo mysql` 进入。然后执行下面的 SQL，把 `CHANGE_ME` 换成自己的随机密码：
 
 ```sql
-CREATE DATABASE gulunote CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
-CREATE USER 'gulunote'@'localhost' IDENTIFIED BY 'REPLACE_WITH_YOUR_PASSWORD';
+CREATE DATABASE gulunote CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin;
+CREATE USER 'gulunote'@'localhost' IDENTIFIED BY 'CHANGE_ME';
 GRANT ALL PRIVILEGES ON gulunote.* TO 'gulunote'@'localhost';
+exit;
 ```
 
-复制 `deploy/native.env.example` 为 `.env` 并填写URL。URL中密码的特殊字符需百分号编码；`.env`由shell读取，复杂值用单引号包裹。`GULUNOTE_DATA_ROOT`推荐绝对路径，保护该目录权限，备份密钥另行保管。首次联网准备：
+`exit;` 会返回终端。这里创建的是新库和新账号，已有数据库时不要重复执行，更不要删除原库来解决启动问题。
+
+### 2. 配置项目
 
 ```bash
-./scripts/bootstrap.sh --mode native
-# 若Linux缺浏览器系统库，按Playwright提示安装系统依赖：
+if [ ! -f .env ]; then
+  cp deploy/native.env.example .env
+fi
+chmod 600 .env
+nano .env
+```
+
+主要检查以下内容：
+
+```dotenv
+GULUNOTE_DB_URL='mysql+pymysql://gulunote:CHANGE_ME@127.0.0.1:3306/gulunote?charset=utf8mb4'
+GULUNOTE_DATA_ROOT=/home/gulu/.local/share/gulunote
+GULUNOTE_MODE=real
+GULUNOTE_HOSTS=127.0.0.1,localhost
+GULUNOTE_ORIGINS=http://127.0.0.1:8000,http://localhost:8000
+GULUNOTE_FRONT_DIST=./front/dist
+```
+
+数据库密码必须与刚才创建的账号一致。推荐使用 `openssl rand -hex 24` 生成的密码；如果连接地址中的密码有 `@`、`:`、`/` 等特殊字符，需要先做 URL 编码。数据目录填写自己的绝对路径。
+
+### 3. 安装项目并运行
+
+```bash
+bash scripts/bootstrap.sh --mode native
+
+# 为 PDF 导出安装浏览器需要的系统库；可能需要管理员权限
 .venv/bin/python -m playwright install-deps chromium
-./scripts/doctor.sh
-./scripts/start.sh --mode native
+
+bash scripts/doctor.sh --mode native
+bash scripts/start.sh --mode native
 ```
 
-打开 `http://127.0.0.1:8000`。另一终端执行 `./scripts/stop.sh --mode native`。日常启动不会重新下载安装依赖；停止不会删除数据。启动器持有实例锁，启动本机API和worker。可用 `GULUNOTE_PYTHON` 指定已安装依赖的解释器。自定义端口时同时更新 `GULUNOTE_ORIGINS` 与 `GULUNOTE_RENDER_ORIGIN`。
+安装脚本会创建 `.venv`、安装依赖、构建前端、下载浏览器并初始化数据库。启动后当前终端会持续显示运行信息，浏览器打开 **http://127.0.0.1:8000**。
 
-MySQL须自行启动并持久运行。首次运行由迁移脚本创建四分区及基础设置；不要用 `metadata.create_all` 代替迁移。升级前停止服务、备份，再执行 `.venv/bin/python scripts/migrate.py`；当前尚未完成所有历史版本升级矩阵。
-
-## Compose安装与运行
-
-复制 `deploy/compose.env.example` 为根目录 `.env`，填写独立密码和绝对 `GULUNOTE_DATA_ROOT`。构建会在Node容器中编译已应用补丁的前端，再安装Python依赖和PDF渲染所需的Chromium headless shell，无需预先生成 `front/dist`。数据库密码通过独立环境变量组装URL，避免特殊字符破坏连接字符串。
+在另一个终端进入项目目录，可以检查或停止服务：
 
 ```bash
-./scripts/bootstrap.sh --mode compose
-./scripts/start.sh --mode compose
-./scripts/doctor.sh --mode compose
-./scripts/stop.sh --mode compose
+bash scripts/doctor.sh --mode native
+bash scripts/stop.sh --mode native
 ```
 
-Compose含MySQL、一次性迁移、supervisor应用容器和独立的 Codex 授权服务；本机8000端口只绑定127.0.0.1。8443映射只在LAN listener启用后提供业务连接。普通停止保留卷，切勿用 `down -v` 作为修复手段。同一数据目录不得同时运行原生和Compose。应用和迁移容器默认使用UID/GID 1000；数据目录需允许该身份读写。其他UID的宿主机请显式设置Compose的 `user` 或调整测试目录归属，不要对整个项目放宽权限。使用 Codex 时应用与授权服务必须使用相同 UID，以访问私有通信套接字。
+以后运行只需 `bash scripts/start.sh --mode native`。MySQL 需要保持运行。原生方式如需 Codex，还要启动后文说明的配套容器。
 
-## LAN与HTTPS
+## 打开后怎样使用
 
-原生和Compose均使用独立TLS监听进程。设置服务器证书/私钥路径 `GULUNOTE_TLS_CERT`、`GULUNOTE_TLS_KEY`，把实际LAN IP/主机名加入 `GULUNOTE_HOSTS` 和 `https://地址:8443` 加入 `GULUNOTE_ORIGINS`，重启本机服务后由本机管理接口 `POST /api/v1/runtime/lan` 启停。证书SAN须包含该地址且手机必须信任。Compose证书可放在受保护data目录并用容器内 `/data/...` 路径。
+1. 点击“新建笔记”，写标题和正文。停止输入约 3 秒后自动保存。
+2. 需要留下可恢复的版本时，点击手动保存。自动保存不会每次都增加历史版本。
+3. 在工作、学习、生活目录中整理笔记；从全局入口新建而未选择目录的笔记进入“待整理”。
+4. 使用搜索查找正文、标题或附件文件名。附件内文目前不参与搜索。
+5. 在“计划与待办”中记录事项、安排日期、标记完成，也可以关联笔记。
+6. 在笔记内查看历史、管理附件，或导出 Markdown、附件包和 PDF。普通 Markdown 和应用导出包可以导入。
 
-LAN入口不提供密钥配置管理接口。当前应用面向可信个人局域网，无多用户账户认证，请勿公开到互联网。真手机HTTPS、软键盘和关闭活动SSE连接尚未验收。
+离线时，可以继续编辑已经缓存的笔记，服务恢复后再同步；新建笔记和上传附件需要连接后端。多处同时编辑同一篇笔记时，以服务端后收到的有效提交为准，不会自动合并文字。
 
-## 数据、AI与恢复
+## 配置 AI（可选）
 
-原交付的 [操作说明](docs/archive/2026-10-23_01-development-history/docs/operations.md) 已归档，内容反映当时版本；当前运行方式以本 README 为准。完整恢复需停服务。日常应用账号保持当前库权限，可用 `GULUNOTE_RESTORE_DB_URL` 指定同一MySQL服务上的专用恢复账号；该账号须能CREATE DATABASE及向原应用账号授予新库权限。恢复会先核验新库，再切换活动指针；中断后由supervisor按journal核验或回退。代码不会执行备份中的SQL。
+在电脑本机打开 **设置 → AI 服务**。API 密钥和官方账号授权都在本机入口管理。
 
-AI默认无配置，不会在打开/保存时自动调用。已实现 Chat Completions 兼容 API 和 Codex 官方账号两种接入，可启用笔记知识库 Agent，在所选范围内分步搜索、读取并回答；目录与标签建议仍需手动确认。Codex 使用独立的官方设备授权，不读取日常 Codex 账号文件。
+### 使用 API
 
-Compose 会启动 Codex 配套服务；原生运行需另执行 `bash scripts/start_codex.sh`（需要 Docker）。配置步骤和边界见 [AI 接入说明](docs/acceptance/2026-10-26-ai-agent/setup.md)，本轮测试和交付结论见 [2026-10-26 验收报告](docs/acceptance/2026-10-26-ai-agent/report.md)。官方设备授权的发起、取消和真实 Codex 程序隔离已验证；完成账号授权、真实模型问答及额度场景尚未验证，不能用模拟结果代替。
+1. 选择“兼容 Chat Completions 的 API”。
+2. 填服务名称、HTTPS API 地址、模型名称和 API Key。地址通常填到 `/v1`，不要再包含 `/chat/completions`；以供应商说明为准。
+3. 需要模型分步搜索和读取笔记时，勾选“笔记知识库 Agent”。
+4. 保存后点击“测试连接”，成功后到“AI 助手”选择该配置和笔记范围，再提问。
 
-## 测试与继续维护
+模型需要能按要求返回 JSON。应用只会在你主动提问或发起分析时发送相关资料；“测试连接”只发送测试文字。
 
-后端测试会清理指定测试库！仅使用独立 `gulunote_test...` schema、路径包含独立 `test` 段的data根和 `GULUNOTE_MODE=test`。先运行迁移，再执行：
+### 使用 Codex 官方账号
+
+Compose 方式已经包含配套授权服务。手动安装方式先执行：
 
 ```bash
-PYTHONPATH=backend .venv/bin/pytest -q
-.venv/bin/ruff check backend scripts tests
-PYTHONPATH=backend .venv/bin/python scripts/contracts.py
-# 独立临时schema中运行；账号须有CREATE DATABASE权限
-PYTHONPATH=backend .venv/bin/python scripts/acceptance_environment.py scripts/native_acceptance.py
-PYTHONPATH=backend .venv/bin/python scripts/acceptance_environment.py scripts/browser_acceptance.py
-PYTHONPATH=backend .venv/bin/python scripts/acceptance_environment.py scripts/performance.py
+bash scripts/start_codex.sh
 ```
 
-验收脚本只用合成资料。数据库和证据会保留供检查；运行前确认环境变量，不要用正式库测试。浏览器验收需要已构建front、Chromium和可用8000端口。性能脚本每项30次，API计时不代表浏览器端到端。
+这个脚本需要 Docker 和 Compose，会读取同一个项目 `.env`。然后在“AI 服务”中：
 
-从原交付bundle恢复Git：`git clone docs/archive/history.bundle GuLuNote-history`。原交付版本索引见 [DELIVERY.json](docs/archive/DELIVERY.json)，阶段提交见 [P8 提交记录](docs/stages/P8/commits.json)。不得将候选版的局部通过改写为整个初版验收通过。
+1. 新建配置，接入方式选择“Codex 官方账号”，保存。
+2. 点击“使用官方账号授权”，打开官方页面并输入设备码。若页面要求启用设备授权，按官方提示完成设置。
+3. 授权完成后点击“查看可用模型”，再点“编辑”填写所选模型。
+4. 单独点击“测试连接”，随后到“AI 助手”中使用。
 
-本轮完整浏览器回归（仅独立测试库）：
+退出时点击“退出本应用的 Codex 账号”。原生方式停止主应用不会停止配套容器；需要停止时执行 `docker stop gulunote-codex-native-codex-1`，再次运行启动脚本即可恢复。
+
+Agent 只在你选定的笔记范围内查资料。目录和标签建议需要你确认，不会自动改写正文。每次最多 8 轮、8 篇来源；大问题可以拆开提问。更多说明见 [AI 接入说明](docs/acceptance/2026-10-26-ai-agent/setup.md)。
+
+## 完整备份和恢复
+
+网页里的完整备份、恢复入口尚未开放，目前使用下面的命令。备份前先等待网页保存完成，把尚未同步的草稿同步好。完整备份包含数据库记录和正式附件，**不包含浏览器未同步草稿、API 密钥或 Codex 授权**。恢复后需要重新配置密钥和授权。
+
+### Docker Compose：创建备份
+
+保持数据库运行，只停止应用，再运行一次备份命令：
 
 ```bash
-PYTHONPATH=backend .venv/bin/python scripts/acceptance_environment.py scripts/system_acceptance.py
+docker compose --env-file .env -f deploy/compose.yaml stop app
+
+docker compose --env-file .env -f deploy/compose.yaml run --rm --no-deps app \
+  python -m app.supervisor.backup backup \
+  "/data/backups/gulunote-$(date +%Y%m%d-%H%M%S).zip"
+
+docker compose --env-file .env -f deploy/compose.yaml up -d app
 ```
 
-旧缓存与原交付的补丁生成工具已归档，位置及文件校验值见 [工作区附属资料归档](docs/archive/2026-10-23_02-workspace-extras/README.md)。测试代码、测试样本和验收脚本保留原位，以上验证命令继续使用。
+命令成功后会打印备份路径。容器中的 `/data/backups/` 对应宿主机的 `$GULUNOTE_DATA_ROOT/backups/`。建议另外保存一份到其他磁盘。
 
-归档中的 `DELIVERY.json` 与 `history.bundle` 保留原交付快照；修复后的代码以当前 Git 提交为准，验证范围见归档的审查记录。归档按 `YYYY-MM-DD_序号-主题/` 命名，文件原路径、大小和 SHA-256 记录在批次 `INDEX.json` 中。
+### Docker Compose：从备份恢复
+
+**恢复会替换当前知识库。先另做一份当前备份，再确认要恢复的文件。** 以下命令中的文件名改成自己的备份文件名，文件应放在数据目录的 `backups/` 下。
+
+恢复需要创建新数据库并给应用账号授权，因此在这一次命令中使用 `.env` 的数据库管理密码。以下连接写法适用于前面建议的字母数字密码；含特殊字符的密码需要 URL 编码。
+
+```bash
+set -a
+source .env
+set +a
+export GULUNOTE_RESTORE_DB_URL="mysql+pymysql://root:${MYSQL_ROOT_PASSWORD}@mysql/gulunote?charset=utf8mb4"
+
+docker compose --env-file .env -f deploy/compose.yaml stop app
+
+docker compose --env-file .env -f deploy/compose.yaml run --rm --no-deps \
+  -e GULUNOTE_RESTORE_DB_URL app \
+  python -m app.supervisor.backup restore \
+  /data/backups/gulunote-20261027-120000.zip --replace-existing
+```
+
+看到恢复成功的输出后，再清除临时管理连接并启动应用：
+
+```bash
+unset GULUNOTE_RESTORE_DB_URL
+docker compose --env-file .env -f deploy/compose.yaml up -d app
+```
+
+如果恢复失败，保留输出、原数据和 `runtime/` 内的记录，不要直接删除维护标记或数据库。当前只支持恢复数据库结构版本一致的备份。
+
+### 手动安装：创建备份或恢复
+
+先停止应用，再加载 `.env`：
+
+```bash
+bash scripts/stop.sh --mode native
+set -a
+source .env
+set +a
+export PYTHONPATH="$PWD/backend"
+
+.venv/bin/python -m app.supervisor.backup backup \
+  "$GULUNOTE_DATA_ROOT/backups/gulunote-$(date +%Y%m%d-%H%M%S).zip"
+```
+
+恢复需要同一 MySQL 服务上的管理账号，它必须能创建数据库，并向原应用账号授予新库权限。下面的账号、密码和文件名替换成自己的值：
+
+```bash
+export GULUNOTE_RESTORE_DB_URL='mysql+pymysql://恢复账号:密码@127.0.0.1:3306/gulunote?charset=utf8mb4'
+
+.venv/bin/python -m app.supervisor.backup restore \
+  "$GULUNOTE_DATA_ROOT/backups/gulunote-20261027-120000.zip" --replace-existing
+
+unset GULUNOTE_RESTORE_DB_URL
+```
+
+备份或恢复成功后，执行 `bash scripts/start.sh --mode native` 重新启动。
+
+## 用手机或另一台电脑访问（可选）
+
+先把本机运行起来，再配置局域网访问：
+
+1. 准备手机信任的 HTTPS 证书和私钥，证书覆盖实际访问的 IP 或域名。
+2. 在 `.env` 中填写证书路径、允许访问的地址和网页来源。下面以本机 IP `192.168.1.20` 为例：
+
+```dotenv
+GULUNOTE_HOSTS=127.0.0.1,localhost,192.168.1.20
+GULUNOTE_ORIGINS=http://127.0.0.1:8000,http://localhost:8000,https://192.168.1.20:8443
+GULUNOTE_TLS_CERT=/data/tls/server.crt
+GULUNOTE_TLS_KEY=/data/tls/server.key
+```
+
+Compose 中把证书文件放在宿主机数据目录的 `tls/` 下，上面填写的是容器内路径。手动安装时，改成证书在本机的绝对路径，应用运行用户需要能读取这些文件。
+
+3. 停止并重新启动应用，使配置生效。
+4. 在电脑本机的 **设置 → 连接与访问** 中点击“启用局域网访问”。
+5. 手机与电脑连接同一网络，打开 **https://192.168.1.20:8443**。电脑防火墙如有限制，需要允许该端口。
+
+关闭时，在同一设置页面点击“关闭局域网访问”。本机入口仍可使用。应用没有多用户登录系统，只适合个人本机和可信局域网，请勿直接开放到公网。真手机的证书信任、软键盘和离线体验尚未完成实机验收。
+
+## 更新项目
+
+更新前，先按上文保存完整备份。拿到新的后端和前端源码后，重新构建并启动。
+
+Docker Compose：
+
+```bash
+bash scripts/stop.sh --mode compose
+bash scripts/bootstrap.sh --mode compose
+bash scripts/start.sh --mode compose
+```
+
+手动安装：
+
+```bash
+bash scripts/stop.sh --mode native
+bash scripts/bootstrap.sh --mode native
+bash scripts/start.sh --mode native
+```
+
+保持 `.env` 和数据目录不变，不要删除数据库卷。升级后建议新建一篇笔记、搜索它，再检查已有附件和 PDF 导出。完整历史版本的升级组合尚未全部验证，重要资料升级前应保留可恢复副本。
+
+## 常见问题
+
+| 现象 | 先检查什么 |
+| --- | --- |
+| 无法打开网页 | 检查服务是否运行，访问 `http://127.0.0.1:8000`，再执行对应方式的 `doctor.sh`。Compose 可查看 `logs --tail=100 app mysql migrate`。 |
+| Docker 提示无权限或连接不上 | 先确保当前用户能成功执行 `docker info`，并确认 Docker 服务已经启动。 |
+| 数据目录提示 `Permission denied` | Compose 默认用户是 UID/GID 1000，检查数据目录归属；应用与 Codex 服务需使用相同 UID。仅对确认属于本项目的新数据目录，可以用 `sudo chown 1000:1000 /你的数据目录` 修正，不要递归修改整个项目或其他数据。 |
+| 数据库连接失败 | 核对数据库是否运行、账号密码和地址；已有 Compose 数据库不要只改 `.env` 密码。 |
+| PDF 导出失败 | Compose 查看应用日志；手动安装检查 Playwright 浏览器和系统依赖是否安装。 |
+| AI 无法使用 | 先在本机设置中单独测试连接；Codex 还需检查授权服务、账号授权和模型选择。 |
+| 提示已有运行实例 | 同一数据目录只能启动一个实例。先正常停止旧实例，不要删除锁文件来绕过检查。 |
+| 提示维护尚未完成 | 保留数据与 `runtime/` 记录，检查上一次备份恢复的输出，不要直接删除维护标记。 |
+
+应用日志保存在数据目录的 `logs/` 下。后端接口文档位于 **http://127.0.0.1:8000/docs**。
+
+## 目录说明
+
+```text
+GuLuNote/
+├── front/           浏览器页面、素材和前端构建
+├── backend/         后端、后台任务和数据库迁移
+├── deploy/          Docker 配置和 .env 模板
+├── scripts/         安装、启动、停止和验收脚本
+├── tests/           测试代码与样本
+├── contracts/       接口定义
+└── docs/            需求、设计、验收报告和历史归档
+```
+
+运行数据放在 `.env` 指定的位置，不能放进 `front/src` 或临时构建目录。`docs/archive/` 中的资料是开发历史，运行系统不需要读取这些文档。
+
+## 当前限制
+
+- 核心笔记流程已完成本机验证，最近完整回归为后端 107 项、前端 64 项通过。当前仍按个人本机试用版交付。
+- 网页完整备份恢复入口尚未实现，使用本 README 的命令行流程。
+- API 和 Codex Agent 已实现，官方设备授权发起、取消已真实验证；个人账号完整授权、真实模型回答质量、额度和令牌过期场景仍待实测。
+- 真手机、第二台主机恢复、干净 Ubuntu 安装和长期运行尚未完成全面验收。
+- 普通 Markdown 和应用导出包可用；复杂导入的部分链接处理、旧演示数据自动迁移仍不完善。需要迁移旧浏览器演示数据时，先从原界面导出，再导入当前系统。
+
+详细记录：[整体功能验收](docs/acceptance/2026-10-23/report.md)、[AI 接入验收](docs/acceptance/2026-10-26-ai-agent/report.md)、[测试复核命令](docs/acceptance/2026-10-26-ai-agent/reproduce.md)。归档中的报告反映当时状态，当前使用方法以本 README 为准。
