@@ -1,0 +1,3548 @@
+{
+  "kind": "live-read-only",
+  "blocked_writes": [],
+  "pages": [
+    {
+      "name": "live-home-1024x640",
+      "path": "/home",
+      "viewport": [
+        1024,
+        640
+      ],
+      "document": [
+        1024,
+        808
+      ],
+      "elements": {
+        ".shell": [
+          {
+            "x": 0,
+            "y": 28,
+            "width": 1024,
+            "height": 780,
+            "bottom": 808,
+            "display": "grid",
+            "scrollHeight": 780,
+            "clientHeight": 780
+          }
+        ],
+        ".sidebar": [
+          {
+            "x": 18,
+            "y": 46,
+            "width": 185,
+            "height": 660,
+            "bottom": 706,
+            "display": "flex",
+            "scrollHeight": 684,
+            "clientHeight": 658
+          }
+        ],
+        ".content-panel": [],
+        ".hero": [
+          {
+            "x": 225,
+            "y": 118,
+            "width": 777,
+            "height": 270,
+            "bottom": 388,
+            "display": "block",
+            "scrollHeight": 268,
+            "clientHeight": 268
+          }
+        ],
+        ".home-grid": [
+          {
+            "x": 225,
+            "y": 412,
+            "width": 777,
+            "height": 322,
+            "bottom": 734,
+            "display": "grid",
+            "scrollHeight": 322,
+            "clientHeight": 322
+          }
+        ],
+        ".library-layout": [],
+        ".folder-tree": [],
+        ".library-content": [],
+        ".planner-grid": [],
+        ".filter-row": [],
+        ".scope-bar": [],
+        ".question-input": [],
+        ".detail-dialog": [],
+        ".detail-body": [],
+        ".dialog-foot": [],
+        ".writing-grid": [],
+        ".source-block": [],
+        ".reading-block": []
+      },
+      "active": {
+        "tag": "BODY",
+        "label": null
+      },
+      "overflow": [],
+      "screenshot": "live-home-1024x640.png"
+    },
+    {
+      "name": "live-library-1024x640",
+      "path": "/sections/work/folders/root",
+      "viewport": [
+        1024,
+        640
+      ],
+      "document": [
+        1024,
+        932
+      ],
+      "elements": {
+        ".shell": [
+          {
+            "x": 0,
+            "y": 28,
+            "width": 1024,
+            "height": 904,
+            "bottom": 932,
+            "display": "grid",
+            "scrollHeight": 904,
+            "clientHeight": 904
+          }
+        ],
+        ".sidebar": [
+          {
+            "x": 18,
+            "y": 46,
+            "width": 185,
+            "height": 660,
+            "bottom": 706,
+            "display": "flex",
+            "scrollHeight": 684,
+            "clientHeight": 658
+          }
+        ],
+        ".content-panel": [
+          {
+            "x": 225,
+            "y": 118,
+            "width": 777,
+            "height": 740,
+            "bottom": 858,
+            "display": "block",
+            "scrollHeight": 738,
+            "clientHeight": 738
+          }
+        ],
+        ".hero": [],
+        ".home-grid": [],
+        ".library-layout": [
+          {
+            "x": 250,
+            "y": 276,
+            "width": 727,
+            "height": 216,
+            "bottom": 492,
+            "display": "grid",
+            "scrollHeight": 216,
+            "clientHeight": 216
+          }
+        ],
+        ".folder-tree": [
+          {
+            "x": 250,
+            "y": 276,
+            "width": 160,
+            "height": 216,
+            "bottom": 492,
+            "display": "block",
+            "scrollHeight": 216,
+            "clientHeight": 216
+          }
+        ],
+        ".library-content": [
+          {
+            "x": 438,
+            "y": 276,
+            "width": 539,
+            "height": 216,
+            "bottom": 492,
+            "display": "block",
+            "scrollHeight": 216,
+            "clientHeight": 216
+          }
+        ],
+        ".planner-grid": [],
+        ".filter-row": [],
+        ".scope-bar": [],
+        ".question-input": [],
+        ".detail-dialog": [],
+        ".detail-body": [],
+        ".dialog-foot": [],
+        ".writing-grid": [],
+        ".source-block": [],
+        ".reading-block": []
+      },
+      "active": {
+        "tag": "BODY",
+        "label": null
+      },
+      "overflow": []
+    },
+    {
+      "name": "live-planner-1024x640",
+      "path": "/planner?view=day",
+      "viewport": [
+        1024,
+        640
+      ],
+      "document": [
+        1024,
+        932
+      ],
+      "elements": {
+        ".shell": [
+          {
+            "x": 0,
+            "y": 28,
+            "width": 1024,
+            "height": 904,
+            "bottom": 932,
+            "display": "grid",
+            "scrollHeight": 904,
+            "clientHeight": 904
+          }
+        ],
+        ".sidebar": [
+          {
+            "x": 18,
+            "y": 46,
+            "width": 185,
+            "height": 660,
+            "bottom": 706,
+            "display": "flex",
+            "scrollHeight": 684,
+            "clientHeight": 658
+          }
+        ],
+        ".content-panel": [
+          {
+            "x": 225,
+            "y": 118,
+            "width": 777,
+            "height": 740,
+            "bottom": 858,
+            "display": "block",
+            "scrollHeight": 738,
+            "clientHeight": 738
+          }
+        ],
+        ".hero": [],
+        ".home-grid": [],
+        ".library-layout": [],
+        ".folder-tree": [],
+        ".library-content": [],
+        ".planner-grid": [
+          {
+            "x": 250,
+            "y": 417,
+            "width": 727,
+            "height": 412,
+            "bottom": 830,
+            "display": "grid",
+            "scrollHeight": 412,
+            "clientHeight": 412
+          }
+        ],
+        ".filter-row": [
+          {
+            "x": 250,
+            "y": 276,
+            "width": 727,
+            "height": 121,
+            "bottom": 397,
+            "display": "flex",
+            "scrollHeight": 121,
+            "clientHeight": 121
+          }
+        ],
+        ".scope-bar": [],
+        ".question-input": [],
+        ".detail-dialog": [],
+        ".detail-body": [],
+        ".dialog-foot": [],
+        ".writing-grid": [],
+        ".source-block": [],
+        ".reading-block": []
+      },
+      "active": {
+        "tag": "BODY",
+        "label": null
+      },
+      "overflow": [],
+      "screenshot": "live-planner-1024x640.png"
+    },
+    {
+      "name": "live-assistant-1024x640",
+      "path": "/assistant",
+      "viewport": [
+        1024,
+        640
+      ],
+      "document": [
+        1024,
+        932
+      ],
+      "elements": {
+        ".shell": [
+          {
+            "x": 0,
+            "y": 28,
+            "width": 1024,
+            "height": 904,
+            "bottom": 932,
+            "display": "grid",
+            "scrollHeight": 904,
+            "clientHeight": 904
+          }
+        ],
+        ".sidebar": [
+          {
+            "x": 18,
+            "y": 46,
+            "width": 185,
+            "height": 660,
+            "bottom": 706,
+            "display": "flex",
+            "scrollHeight": 684,
+            "clientHeight": 658
+          }
+        ],
+        ".content-panel": [
+          {
+            "x": 225,
+            "y": 118,
+            "width": 777,
+            "height": 740,
+            "bottom": 858,
+            "display": "block",
+            "scrollHeight": 738,
+            "clientHeight": 738
+          }
+        ],
+        ".hero": [],
+        ".home-grid": [],
+        ".library-layout": [],
+        ".folder-tree": [],
+        ".library-content": [],
+        ".planner-grid": [],
+        ".filter-row": [],
+        ".scope-bar": [
+          {
+            "x": 250,
+            "y": 276,
+            "width": 727,
+            "height": 49,
+            "bottom": 325,
+            "display": "flex",
+            "scrollHeight": 49,
+            "clientHeight": 49
+          }
+        ],
+        ".question-input": [
+          {
+            "x": 274,
+            "y": 459,
+            "width": 679,
+            "height": 174,
+            "bottom": 634,
+            "display": "block",
+            "scrollHeight": 172,
+            "clientHeight": 172
+          }
+        ],
+        ".detail-dialog": [],
+        ".detail-body": [],
+        ".dialog-foot": [],
+        ".writing-grid": [],
+        ".source-block": [],
+        ".reading-block": []
+      },
+      "active": {
+        "tag": "BODY",
+        "label": null
+      },
+      "overflow": []
+    },
+    {
+      "name": "live-settings-1024x640",
+      "path": "/settings",
+      "viewport": [
+        1024,
+        640
+      ],
+      "document": [
+        1024,
+        932
+      ],
+      "elements": {
+        ".shell": [
+          {
+            "x": 0,
+            "y": 28,
+            "width": 1024,
+            "height": 904,
+            "bottom": 932,
+            "display": "grid",
+            "scrollHeight": 904,
+            "clientHeight": 904
+          }
+        ],
+        ".sidebar": [
+          {
+            "x": 18,
+            "y": 46,
+            "width": 185,
+            "height": 660,
+            "bottom": 706,
+            "display": "flex",
+            "scrollHeight": 684,
+            "clientHeight": 658
+          }
+        ],
+        ".content-panel": [
+          {
+            "x": 225,
+            "y": 118,
+            "width": 777,
+            "height": 740,
+            "bottom": 858,
+            "display": "block",
+            "scrollHeight": 738,
+            "clientHeight": 738
+          }
+        ],
+        ".hero": [],
+        ".home-grid": [],
+        ".library-layout": [],
+        ".folder-tree": [],
+        ".library-content": [],
+        ".planner-grid": [],
+        ".filter-row": [],
+        ".scope-bar": [],
+        ".question-input": [],
+        ".detail-dialog": [],
+        ".detail-body": [],
+        ".dialog-foot": [],
+        ".writing-grid": [],
+        ".source-block": [],
+        ".reading-block": []
+      },
+      "active": {
+        "tag": "BODY",
+        "label": null
+      },
+      "overflow": []
+    },
+    {
+      "name": "live-home-1280x720",
+      "path": "/home",
+      "viewport": [
+        1280,
+        720
+      ],
+      "document": [
+        1280,
+        832
+      ],
+      "elements": {
+        ".shell": [
+          {
+            "x": 0,
+            "y": 28,
+            "width": 1280,
+            "height": 804,
+            "bottom": 832,
+            "display": "grid",
+            "scrollHeight": 804,
+            "clientHeight": 804
+          }
+        ],
+        ".sidebar": [
+          {
+            "x": 24,
+            "y": 52,
+            "width": 220,
+            "height": 672,
+            "bottom": 724,
+            "display": "flex",
+            "scrollHeight": 688,
+            "clientHeight": 670
+          }
+        ],
+        ".content-panel": [],
+        ".hero": [
+          {
+            "x": 276,
+            "y": 124,
+            "width": 976,
+            "height": 270,
+            "bottom": 394,
+            "display": "block",
+            "scrollHeight": 268,
+            "clientHeight": 268
+          }
+        ],
+        ".home-grid": [
+          {
+            "x": 276,
+            "y": 418,
+            "width": 976,
+            "height": 334,
+            "bottom": 752,
+            "display": "grid",
+            "scrollHeight": 334,
+            "clientHeight": 334
+          }
+        ],
+        ".library-layout": [],
+        ".folder-tree": [],
+        ".library-content": [],
+        ".planner-grid": [],
+        ".filter-row": [],
+        ".scope-bar": [],
+        ".question-input": [],
+        ".detail-dialog": [],
+        ".detail-body": [],
+        ".dialog-foot": [],
+        ".writing-grid": [],
+        ".source-block": [],
+        ".reading-block": []
+      },
+      "active": {
+        "tag": "BODY",
+        "label": null
+      },
+      "overflow": []
+    },
+    {
+      "name": "live-library-1280x720",
+      "path": "/sections/work/folders/root",
+      "viewport": [
+        1280,
+        720
+      ],
+      "document": [
+        1280,
+        944
+      ],
+      "elements": {
+        ".shell": [
+          {
+            "x": 0,
+            "y": 28,
+            "width": 1280,
+            "height": 916,
+            "bottom": 944,
+            "display": "grid",
+            "scrollHeight": 916,
+            "clientHeight": 916
+          }
+        ],
+        ".sidebar": [
+          {
+            "x": 24,
+            "y": 52,
+            "width": 220,
+            "height": 672,
+            "bottom": 724,
+            "display": "flex",
+            "scrollHeight": 688,
+            "clientHeight": 670
+          }
+        ],
+        ".content-panel": [
+          {
+            "x": 276,
+            "y": 124,
+            "width": 976,
+            "height": 740,
+            "bottom": 864,
+            "display": "block",
+            "scrollHeight": 738,
+            "clientHeight": 738
+          }
+        ],
+        ".hero": [],
+        ".home-grid": [],
+        ".library-layout": [
+          {
+            "x": 307,
+            "y": 288,
+            "width": 914,
+            "height": 216,
+            "bottom": 504,
+            "display": "grid",
+            "scrollHeight": 216,
+            "clientHeight": 216
+          }
+        ],
+        ".folder-tree": [
+          {
+            "x": 307,
+            "y": 288,
+            "width": 210,
+            "height": 216,
+            "bottom": 504,
+            "display": "block",
+            "scrollHeight": 216,
+            "clientHeight": 216
+          }
+        ],
+        ".library-content": [
+          {
+            "x": 545,
+            "y": 288,
+            "width": 676,
+            "height": 216,
+            "bottom": 504,
+            "display": "block",
+            "scrollHeight": 216,
+            "clientHeight": 216
+          }
+        ],
+        ".planner-grid": [],
+        ".filter-row": [],
+        ".scope-bar": [],
+        ".question-input": [],
+        ".detail-dialog": [],
+        ".detail-body": [],
+        ".dialog-foot": [],
+        ".writing-grid": [],
+        ".source-block": [],
+        ".reading-block": []
+      },
+      "active": {
+        "tag": "BODY",
+        "label": null
+      },
+      "overflow": []
+    },
+    {
+      "name": "live-planner-1280x720",
+      "path": "/planner?view=day",
+      "viewport": [
+        1280,
+        720
+      ],
+      "document": [
+        1280,
+        944
+      ],
+      "elements": {
+        ".shell": [
+          {
+            "x": 0,
+            "y": 28,
+            "width": 1280,
+            "height": 916,
+            "bottom": 944,
+            "display": "grid",
+            "scrollHeight": 916,
+            "clientHeight": 916
+          }
+        ],
+        ".sidebar": [
+          {
+            "x": 24,
+            "y": 52,
+            "width": 220,
+            "height": 672,
+            "bottom": 724,
+            "display": "flex",
+            "scrollHeight": 688,
+            "clientHeight": 670
+          }
+        ],
+        ".content-panel": [
+          {
+            "x": 276,
+            "y": 124,
+            "width": 976,
+            "height": 740,
+            "bottom": 864,
+            "display": "block",
+            "scrollHeight": 738,
+            "clientHeight": 738
+          }
+        ],
+        ".hero": [],
+        ".home-grid": [],
+        ".library-layout": [],
+        ".folder-tree": [],
+        ".library-content": [],
+        ".planner-grid": [
+          {
+            "x": 307,
+            "y": 429,
+            "width": 914,
+            "height": 240,
+            "bottom": 669,
+            "display": "grid",
+            "scrollHeight": 240,
+            "clientHeight": 240
+          }
+        ],
+        ".filter-row": [
+          {
+            "x": 307,
+            "y": 288,
+            "width": 914,
+            "height": 121,
+            "bottom": 409,
+            "display": "flex",
+            "scrollHeight": 121,
+            "clientHeight": 121
+          }
+        ],
+        ".scope-bar": [],
+        ".question-input": [],
+        ".detail-dialog": [],
+        ".detail-body": [],
+        ".dialog-foot": [],
+        ".writing-grid": [],
+        ".source-block": [],
+        ".reading-block": []
+      },
+      "active": {
+        "tag": "BODY",
+        "label": null
+      },
+      "overflow": []
+    },
+    {
+      "name": "live-assistant-1280x720",
+      "path": "/assistant",
+      "viewport": [
+        1280,
+        720
+      ],
+      "document": [
+        1280,
+        944
+      ],
+      "elements": {
+        ".shell": [
+          {
+            "x": 0,
+            "y": 28,
+            "width": 1280,
+            "height": 916,
+            "bottom": 944,
+            "display": "grid",
+            "scrollHeight": 916,
+            "clientHeight": 916
+          }
+        ],
+        ".sidebar": [
+          {
+            "x": 24,
+            "y": 52,
+            "width": 220,
+            "height": 672,
+            "bottom": 724,
+            "display": "flex",
+            "scrollHeight": 688,
+            "clientHeight": 670
+          }
+        ],
+        ".content-panel": [
+          {
+            "x": 276,
+            "y": 124,
+            "width": 976,
+            "height": 740,
+            "bottom": 864,
+            "display": "block",
+            "scrollHeight": 738,
+            "clientHeight": 738
+          }
+        ],
+        ".hero": [],
+        ".home-grid": [],
+        ".library-layout": [],
+        ".folder-tree": [],
+        ".library-content": [],
+        ".planner-grid": [],
+        ".filter-row": [],
+        ".scope-bar": [
+          {
+            "x": 307,
+            "y": 288,
+            "width": 914,
+            "height": 49,
+            "bottom": 337,
+            "display": "flex",
+            "scrollHeight": 49,
+            "clientHeight": 49
+          }
+        ],
+        ".question-input": [
+          {
+            "x": 331,
+            "y": 471,
+            "width": 538,
+            "height": 174,
+            "bottom": 646,
+            "display": "block",
+            "scrollHeight": 172,
+            "clientHeight": 172
+          }
+        ],
+        ".detail-dialog": [],
+        ".detail-body": [],
+        ".dialog-foot": [],
+        ".writing-grid": [],
+        ".source-block": [],
+        ".reading-block": []
+      },
+      "active": {
+        "tag": "BODY",
+        "label": null
+      },
+      "overflow": []
+    },
+    {
+      "name": "live-settings-1280x720",
+      "path": "/settings",
+      "viewport": [
+        1280,
+        720
+      ],
+      "document": [
+        1280,
+        950
+      ],
+      "elements": {
+        ".shell": [
+          {
+            "x": 0,
+            "y": 28,
+            "width": 1280,
+            "height": 922,
+            "bottom": 950,
+            "display": "grid",
+            "scrollHeight": 922,
+            "clientHeight": 922
+          }
+        ],
+        ".sidebar": [
+          {
+            "x": 24,
+            "y": 52,
+            "width": 220,
+            "height": 672,
+            "bottom": 724,
+            "display": "flex",
+            "scrollHeight": 688,
+            "clientHeight": 670
+          }
+        ],
+        ".content-panel": [
+          {
+            "x": 276,
+            "y": 124,
+            "width": 976,
+            "height": 746,
+            "bottom": 870,
+            "display": "block",
+            "scrollHeight": 744,
+            "clientHeight": 744
+          }
+        ],
+        ".hero": [],
+        ".home-grid": [],
+        ".library-layout": [],
+        ".folder-tree": [],
+        ".library-content": [],
+        ".planner-grid": [],
+        ".filter-row": [],
+        ".scope-bar": [],
+        ".question-input": [],
+        ".detail-dialog": [],
+        ".detail-body": [],
+        ".dialog-foot": [],
+        ".writing-grid": [],
+        ".source-block": [],
+        ".reading-block": []
+      },
+      "active": {
+        "tag": "BODY",
+        "label": null
+      },
+      "overflow": []
+    },
+    {
+      "name": "live-home-1366x768",
+      "path": "/home",
+      "viewport": [
+        1366,
+        768
+      ],
+      "document": [
+        1366,
+        832
+      ],
+      "elements": {
+        ".shell": [
+          {
+            "x": 0,
+            "y": 28,
+            "width": 1366,
+            "height": 804,
+            "bottom": 832,
+            "display": "grid",
+            "scrollHeight": 804,
+            "clientHeight": 804
+          }
+        ],
+        ".sidebar": [
+          {
+            "x": 24,
+            "y": 52,
+            "width": 220,
+            "height": 720,
+            "bottom": 772,
+            "display": "flex",
+            "scrollHeight": 718,
+            "clientHeight": 718
+          }
+        ],
+        ".content-panel": [],
+        ".hero": [
+          {
+            "x": 276,
+            "y": 124,
+            "width": 1062,
+            "height": 270,
+            "bottom": 394,
+            "display": "block",
+            "scrollHeight": 268,
+            "clientHeight": 268
+          }
+        ],
+        ".home-grid": [
+          {
+            "x": 276,
+            "y": 418,
+            "width": 1062,
+            "height": 334,
+            "bottom": 752,
+            "display": "grid",
+            "scrollHeight": 334,
+            "clientHeight": 334
+          }
+        ],
+        ".library-layout": [],
+        ".folder-tree": [],
+        ".library-content": [],
+        ".planner-grid": [],
+        ".filter-row": [],
+        ".scope-bar": [],
+        ".question-input": [],
+        ".detail-dialog": [],
+        ".detail-body": [],
+        ".dialog-foot": [],
+        ".writing-grid": [],
+        ".source-block": [],
+        ".reading-block": []
+      },
+      "active": {
+        "tag": "BODY",
+        "label": null
+      },
+      "overflow": [],
+      "screenshot": "live-home-1366x768.png"
+    },
+    {
+      "name": "live-library-1366x768",
+      "path": "/sections/work/folders/root",
+      "viewport": [
+        1366,
+        768
+      ],
+      "document": [
+        1366,
+        944
+      ],
+      "elements": {
+        ".shell": [
+          {
+            "x": 0,
+            "y": 28,
+            "width": 1366,
+            "height": 916,
+            "bottom": 944,
+            "display": "grid",
+            "scrollHeight": 916,
+            "clientHeight": 916
+          }
+        ],
+        ".sidebar": [
+          {
+            "x": 24,
+            "y": 52,
+            "width": 220,
+            "height": 720,
+            "bottom": 772,
+            "display": "flex",
+            "scrollHeight": 718,
+            "clientHeight": 718
+          }
+        ],
+        ".content-panel": [
+          {
+            "x": 276,
+            "y": 124,
+            "width": 1062,
+            "height": 740,
+            "bottom": 864,
+            "display": "block",
+            "scrollHeight": 738,
+            "clientHeight": 738
+          }
+        ],
+        ".hero": [],
+        ".home-grid": [],
+        ".library-layout": [
+          {
+            "x": 307,
+            "y": 288,
+            "width": 1000,
+            "height": 216,
+            "bottom": 504,
+            "display": "grid",
+            "scrollHeight": 216,
+            "clientHeight": 216
+          }
+        ],
+        ".folder-tree": [
+          {
+            "x": 307,
+            "y": 288,
+            "width": 210,
+            "height": 216,
+            "bottom": 504,
+            "display": "block",
+            "scrollHeight": 216,
+            "clientHeight": 216
+          }
+        ],
+        ".library-content": [
+          {
+            "x": 545,
+            "y": 288,
+            "width": 762,
+            "height": 216,
+            "bottom": 504,
+            "display": "block",
+            "scrollHeight": 216,
+            "clientHeight": 216
+          }
+        ],
+        ".planner-grid": [],
+        ".filter-row": [],
+        ".scope-bar": [],
+        ".question-input": [],
+        ".detail-dialog": [],
+        ".detail-body": [],
+        ".dialog-foot": [],
+        ".writing-grid": [],
+        ".source-block": [],
+        ".reading-block": []
+      },
+      "active": {
+        "tag": "BODY",
+        "label": null
+      },
+      "overflow": [],
+      "screenshot": "live-library-1366x768.png"
+    },
+    {
+      "name": "live-planner-1366x768",
+      "path": "/planner?view=day",
+      "viewport": [
+        1366,
+        768
+      ],
+      "document": [
+        1366,
+        944
+      ],
+      "elements": {
+        ".shell": [
+          {
+            "x": 0,
+            "y": 28,
+            "width": 1366,
+            "height": 916,
+            "bottom": 944,
+            "display": "grid",
+            "scrollHeight": 916,
+            "clientHeight": 916
+          }
+        ],
+        ".sidebar": [
+          {
+            "x": 24,
+            "y": 52,
+            "width": 220,
+            "height": 720,
+            "bottom": 772,
+            "display": "flex",
+            "scrollHeight": 718,
+            "clientHeight": 718
+          }
+        ],
+        ".content-panel": [
+          {
+            "x": 276,
+            "y": 124,
+            "width": 1062,
+            "height": 740,
+            "bottom": 864,
+            "display": "block",
+            "scrollHeight": 738,
+            "clientHeight": 738
+          }
+        ],
+        ".hero": [],
+        ".home-grid": [],
+        ".library-layout": [],
+        ".folder-tree": [],
+        ".library-content": [],
+        ".planner-grid": [
+          {
+            "x": 307,
+            "y": 429,
+            "width": 1000,
+            "height": 240,
+            "bottom": 669,
+            "display": "grid",
+            "scrollHeight": 240,
+            "clientHeight": 240
+          }
+        ],
+        ".filter-row": [
+          {
+            "x": 307,
+            "y": 288,
+            "width": 1000,
+            "height": 121,
+            "bottom": 409,
+            "display": "flex",
+            "scrollHeight": 121,
+            "clientHeight": 121
+          }
+        ],
+        ".scope-bar": [],
+        ".question-input": [],
+        ".detail-dialog": [],
+        ".detail-body": [],
+        ".dialog-foot": [],
+        ".writing-grid": [],
+        ".source-block": [],
+        ".reading-block": []
+      },
+      "active": {
+        "tag": "BODY",
+        "label": null
+      },
+      "overflow": [],
+      "screenshot": "live-planner-1366x768.png"
+    },
+    {
+      "name": "live-assistant-1366x768",
+      "path": "/assistant",
+      "viewport": [
+        1366,
+        768
+      ],
+      "document": [
+        1366,
+        944
+      ],
+      "elements": {
+        ".shell": [
+          {
+            "x": 0,
+            "y": 28,
+            "width": 1366,
+            "height": 916,
+            "bottom": 944,
+            "display": "grid",
+            "scrollHeight": 916,
+            "clientHeight": 916
+          }
+        ],
+        ".sidebar": [
+          {
+            "x": 24,
+            "y": 52,
+            "width": 220,
+            "height": 720,
+            "bottom": 772,
+            "display": "flex",
+            "scrollHeight": 718,
+            "clientHeight": 718
+          }
+        ],
+        ".content-panel": [
+          {
+            "x": 276,
+            "y": 124,
+            "width": 1062,
+            "height": 740,
+            "bottom": 864,
+            "display": "block",
+            "scrollHeight": 738,
+            "clientHeight": 738
+          }
+        ],
+        ".hero": [],
+        ".home-grid": [],
+        ".library-layout": [],
+        ".folder-tree": [],
+        ".library-content": [],
+        ".planner-grid": [],
+        ".filter-row": [],
+        ".scope-bar": [
+          {
+            "x": 307,
+            "y": 288,
+            "width": 1000,
+            "height": 49,
+            "bottom": 337,
+            "display": "flex",
+            "scrollHeight": 49,
+            "clientHeight": 49
+          }
+        ],
+        ".question-input": [
+          {
+            "x": 331,
+            "y": 471,
+            "width": 624,
+            "height": 174,
+            "bottom": 646,
+            "display": "block",
+            "scrollHeight": 172,
+            "clientHeight": 172
+          }
+        ],
+        ".detail-dialog": [],
+        ".detail-body": [],
+        ".dialog-foot": [],
+        ".writing-grid": [],
+        ".source-block": [],
+        ".reading-block": []
+      },
+      "active": {
+        "tag": "BODY",
+        "label": null
+      },
+      "overflow": [],
+      "screenshot": "live-assistant-1366x768.png"
+    },
+    {
+      "name": "live-settings-1366x768",
+      "path": "/settings",
+      "viewport": [
+        1366,
+        768
+      ],
+      "document": [
+        1366,
+        950
+      ],
+      "elements": {
+        ".shell": [
+          {
+            "x": 0,
+            "y": 28,
+            "width": 1366,
+            "height": 922,
+            "bottom": 950,
+            "display": "grid",
+            "scrollHeight": 922,
+            "clientHeight": 922
+          }
+        ],
+        ".sidebar": [
+          {
+            "x": 24,
+            "y": 52,
+            "width": 220,
+            "height": 720,
+            "bottom": 772,
+            "display": "flex",
+            "scrollHeight": 718,
+            "clientHeight": 718
+          }
+        ],
+        ".content-panel": [
+          {
+            "x": 276,
+            "y": 124,
+            "width": 1062,
+            "height": 746,
+            "bottom": 870,
+            "display": "block",
+            "scrollHeight": 744,
+            "clientHeight": 744
+          }
+        ],
+        ".hero": [],
+        ".home-grid": [],
+        ".library-layout": [],
+        ".folder-tree": [],
+        ".library-content": [],
+        ".planner-grid": [],
+        ".filter-row": [],
+        ".scope-bar": [],
+        ".question-input": [],
+        ".detail-dialog": [],
+        ".detail-body": [],
+        ".dialog-foot": [],
+        ".writing-grid": [],
+        ".source-block": [],
+        ".reading-block": []
+      },
+      "active": {
+        "tag": "BODY",
+        "label": null
+      },
+      "overflow": [],
+      "screenshot": "live-settings-1366x768.png"
+    },
+    {
+      "name": "live-home-1440x900",
+      "path": "/home",
+      "viewport": [
+        1440,
+        900
+      ],
+      "document": [
+        1440,
+        928
+      ],
+      "elements": {
+        ".shell": [
+          {
+            "x": 0,
+            "y": 28,
+            "width": 1440,
+            "height": 900,
+            "bottom": 928,
+            "display": "grid",
+            "scrollHeight": 900,
+            "clientHeight": 900
+          }
+        ],
+        ".sidebar": [
+          {
+            "x": 24,
+            "y": 52,
+            "width": 220,
+            "height": 852,
+            "bottom": 904,
+            "display": "flex",
+            "scrollHeight": 850,
+            "clientHeight": 850
+          }
+        ],
+        ".content-panel": [],
+        ".hero": [
+          {
+            "x": 276,
+            "y": 124,
+            "width": 1136,
+            "height": 270,
+            "bottom": 394,
+            "display": "block",
+            "scrollHeight": 268,
+            "clientHeight": 268
+          }
+        ],
+        ".home-grid": [
+          {
+            "x": 276,
+            "y": 418,
+            "width": 1136,
+            "height": 334,
+            "bottom": 752,
+            "display": "grid",
+            "scrollHeight": 334,
+            "clientHeight": 334
+          }
+        ],
+        ".library-layout": [],
+        ".folder-tree": [],
+        ".library-content": [],
+        ".planner-grid": [],
+        ".filter-row": [],
+        ".scope-bar": [],
+        ".question-input": [],
+        ".detail-dialog": [],
+        ".detail-body": [],
+        ".dialog-foot": [],
+        ".writing-grid": [],
+        ".source-block": [],
+        ".reading-block": []
+      },
+      "active": {
+        "tag": "BODY",
+        "label": null
+      },
+      "overflow": []
+    },
+    {
+      "name": "live-library-1440x900",
+      "path": "/sections/work/folders/root",
+      "viewport": [
+        1440,
+        900
+      ],
+      "document": [
+        1440,
+        944
+      ],
+      "elements": {
+        ".shell": [
+          {
+            "x": 0,
+            "y": 28,
+            "width": 1440,
+            "height": 916,
+            "bottom": 944,
+            "display": "grid",
+            "scrollHeight": 916,
+            "clientHeight": 916
+          }
+        ],
+        ".sidebar": [
+          {
+            "x": 24,
+            "y": 52,
+            "width": 220,
+            "height": 852,
+            "bottom": 904,
+            "display": "flex",
+            "scrollHeight": 850,
+            "clientHeight": 850
+          }
+        ],
+        ".content-panel": [
+          {
+            "x": 276,
+            "y": 124,
+            "width": 1136,
+            "height": 740,
+            "bottom": 864,
+            "display": "block",
+            "scrollHeight": 738,
+            "clientHeight": 738
+          }
+        ],
+        ".hero": [],
+        ".home-grid": [],
+        ".library-layout": [
+          {
+            "x": 307,
+            "y": 288,
+            "width": 1074,
+            "height": 216,
+            "bottom": 504,
+            "display": "grid",
+            "scrollHeight": 216,
+            "clientHeight": 216
+          }
+        ],
+        ".folder-tree": [
+          {
+            "x": 307,
+            "y": 288,
+            "width": 210,
+            "height": 216,
+            "bottom": 504,
+            "display": "block",
+            "scrollHeight": 216,
+            "clientHeight": 216
+          }
+        ],
+        ".library-content": [
+          {
+            "x": 545,
+            "y": 288,
+            "width": 836,
+            "height": 216,
+            "bottom": 504,
+            "display": "block",
+            "scrollHeight": 216,
+            "clientHeight": 216
+          }
+        ],
+        ".planner-grid": [],
+        ".filter-row": [],
+        ".scope-bar": [],
+        ".question-input": [],
+        ".detail-dialog": [],
+        ".detail-body": [],
+        ".dialog-foot": [],
+        ".writing-grid": [],
+        ".source-block": [],
+        ".reading-block": []
+      },
+      "active": {
+        "tag": "BODY",
+        "label": null
+      },
+      "overflow": []
+    },
+    {
+      "name": "live-planner-1440x900",
+      "path": "/planner?view=day",
+      "viewport": [
+        1440,
+        900
+      ],
+      "document": [
+        1440,
+        944
+      ],
+      "elements": {
+        ".shell": [
+          {
+            "x": 0,
+            "y": 28,
+            "width": 1440,
+            "height": 916,
+            "bottom": 944,
+            "display": "grid",
+            "scrollHeight": 916,
+            "clientHeight": 916
+          }
+        ],
+        ".sidebar": [
+          {
+            "x": 24,
+            "y": 52,
+            "width": 220,
+            "height": 852,
+            "bottom": 904,
+            "display": "flex",
+            "scrollHeight": 850,
+            "clientHeight": 850
+          }
+        ],
+        ".content-panel": [
+          {
+            "x": 276,
+            "y": 124,
+            "width": 1136,
+            "height": 740,
+            "bottom": 864,
+            "display": "block",
+            "scrollHeight": 738,
+            "clientHeight": 738
+          }
+        ],
+        ".hero": [],
+        ".home-grid": [],
+        ".library-layout": [],
+        ".folder-tree": [],
+        ".library-content": [],
+        ".planner-grid": [
+          {
+            "x": 307,
+            "y": 429,
+            "width": 1074,
+            "height": 240,
+            "bottom": 669,
+            "display": "grid",
+            "scrollHeight": 240,
+            "clientHeight": 240
+          }
+        ],
+        ".filter-row": [
+          {
+            "x": 307,
+            "y": 288,
+            "width": 1074,
+            "height": 121,
+            "bottom": 409,
+            "display": "flex",
+            "scrollHeight": 121,
+            "clientHeight": 121
+          }
+        ],
+        ".scope-bar": [],
+        ".question-input": [],
+        ".detail-dialog": [],
+        ".detail-body": [],
+        ".dialog-foot": [],
+        ".writing-grid": [],
+        ".source-block": [],
+        ".reading-block": []
+      },
+      "active": {
+        "tag": "BODY",
+        "label": null
+      },
+      "overflow": []
+    },
+    {
+      "name": "live-assistant-1440x900",
+      "path": "/assistant",
+      "viewport": [
+        1440,
+        900
+      ],
+      "document": [
+        1440,
+        944
+      ],
+      "elements": {
+        ".shell": [
+          {
+            "x": 0,
+            "y": 28,
+            "width": 1440,
+            "height": 916,
+            "bottom": 944,
+            "display": "grid",
+            "scrollHeight": 916,
+            "clientHeight": 916
+          }
+        ],
+        ".sidebar": [
+          {
+            "x": 24,
+            "y": 52,
+            "width": 220,
+            "height": 852,
+            "bottom": 904,
+            "display": "flex",
+            "scrollHeight": 850,
+            "clientHeight": 850
+          }
+        ],
+        ".content-panel": [
+          {
+            "x": 276,
+            "y": 124,
+            "width": 1136,
+            "height": 740,
+            "bottom": 864,
+            "display": "block",
+            "scrollHeight": 738,
+            "clientHeight": 738
+          }
+        ],
+        ".hero": [],
+        ".home-grid": [],
+        ".library-layout": [],
+        ".folder-tree": [],
+        ".library-content": [],
+        ".planner-grid": [],
+        ".filter-row": [],
+        ".scope-bar": [
+          {
+            "x": 307,
+            "y": 288,
+            "width": 1074,
+            "height": 49,
+            "bottom": 337,
+            "display": "flex",
+            "scrollHeight": 49,
+            "clientHeight": 49
+          }
+        ],
+        ".question-input": [
+          {
+            "x": 331,
+            "y": 471,
+            "width": 698,
+            "height": 174,
+            "bottom": 646,
+            "display": "block",
+            "scrollHeight": 172,
+            "clientHeight": 172
+          }
+        ],
+        ".detail-dialog": [],
+        ".detail-body": [],
+        ".dialog-foot": [],
+        ".writing-grid": [],
+        ".source-block": [],
+        ".reading-block": []
+      },
+      "active": {
+        "tag": "BODY",
+        "label": null
+      },
+      "overflow": []
+    },
+    {
+      "name": "live-settings-1440x900",
+      "path": "/settings",
+      "viewport": [
+        1440,
+        900
+      ],
+      "document": [
+        1440,
+        950
+      ],
+      "elements": {
+        ".shell": [
+          {
+            "x": 0,
+            "y": 28,
+            "width": 1440,
+            "height": 922,
+            "bottom": 950,
+            "display": "grid",
+            "scrollHeight": 922,
+            "clientHeight": 922
+          }
+        ],
+        ".sidebar": [
+          {
+            "x": 24,
+            "y": 52,
+            "width": 220,
+            "height": 852,
+            "bottom": 904,
+            "display": "flex",
+            "scrollHeight": 850,
+            "clientHeight": 850
+          }
+        ],
+        ".content-panel": [
+          {
+            "x": 276,
+            "y": 124,
+            "width": 1136,
+            "height": 746,
+            "bottom": 870,
+            "display": "block",
+            "scrollHeight": 744,
+            "clientHeight": 744
+          }
+        ],
+        ".hero": [],
+        ".home-grid": [],
+        ".library-layout": [],
+        ".folder-tree": [],
+        ".library-content": [],
+        ".planner-grid": [],
+        ".filter-row": [],
+        ".scope-bar": [],
+        ".question-input": [],
+        ".detail-dialog": [],
+        ".detail-body": [],
+        ".dialog-foot": [],
+        ".writing-grid": [],
+        ".source-block": [],
+        ".reading-block": []
+      },
+      "active": {
+        "tag": "BODY",
+        "label": null
+      },
+      "overflow": []
+    },
+    {
+      "name": "live-home-1920x1080",
+      "path": "/home",
+      "viewport": [
+        1920,
+        1080
+      ],
+      "document": [
+        1920,
+        1108
+      ],
+      "elements": {
+        ".shell": [
+          {
+            "x": 130,
+            "y": 28,
+            "width": 1660,
+            "height": 1080,
+            "bottom": 1108,
+            "display": "grid",
+            "scrollHeight": 1080,
+            "clientHeight": 1080
+          }
+        ],
+        ".sidebar": [
+          {
+            "x": 154,
+            "y": 52,
+            "width": 220,
+            "height": 1032,
+            "bottom": 1084,
+            "display": "flex",
+            "scrollHeight": 1030,
+            "clientHeight": 1030
+          }
+        ],
+        ".content-panel": [],
+        ".hero": [
+          {
+            "x": 406,
+            "y": 124,
+            "width": 1356,
+            "height": 270,
+            "bottom": 394,
+            "display": "block",
+            "scrollHeight": 268,
+            "clientHeight": 268
+          }
+        ],
+        ".home-grid": [
+          {
+            "x": 406,
+            "y": 418,
+            "width": 1356,
+            "height": 334,
+            "bottom": 752,
+            "display": "grid",
+            "scrollHeight": 334,
+            "clientHeight": 334
+          }
+        ],
+        ".library-layout": [],
+        ".folder-tree": [],
+        ".library-content": [],
+        ".planner-grid": [],
+        ".filter-row": [],
+        ".scope-bar": [],
+        ".question-input": [],
+        ".detail-dialog": [],
+        ".detail-body": [],
+        ".dialog-foot": [],
+        ".writing-grid": [],
+        ".source-block": [],
+        ".reading-block": []
+      },
+      "active": {
+        "tag": "BODY",
+        "label": null
+      },
+      "overflow": [],
+      "screenshot": "live-home-1920x1080.png"
+    },
+    {
+      "name": "live-library-1920x1080",
+      "path": "/sections/work/folders/root",
+      "viewport": [
+        1920,
+        1080
+      ],
+      "document": [
+        1920,
+        1108
+      ],
+      "elements": {
+        ".shell": [
+          {
+            "x": 130,
+            "y": 28,
+            "width": 1660,
+            "height": 1080,
+            "bottom": 1108,
+            "display": "grid",
+            "scrollHeight": 1080,
+            "clientHeight": 1080
+          }
+        ],
+        ".sidebar": [
+          {
+            "x": 154,
+            "y": 52,
+            "width": 220,
+            "height": 1032,
+            "bottom": 1084,
+            "display": "flex",
+            "scrollHeight": 1030,
+            "clientHeight": 1030
+          }
+        ],
+        ".content-panel": [
+          {
+            "x": 406,
+            "y": 124,
+            "width": 1356,
+            "height": 740,
+            "bottom": 864,
+            "display": "block",
+            "scrollHeight": 738,
+            "clientHeight": 738
+          }
+        ],
+        ".hero": [],
+        ".home-grid": [],
+        ".library-layout": [
+          {
+            "x": 437,
+            "y": 288,
+            "width": 1294,
+            "height": 216,
+            "bottom": 504,
+            "display": "grid",
+            "scrollHeight": 216,
+            "clientHeight": 216
+          }
+        ],
+        ".folder-tree": [
+          {
+            "x": 437,
+            "y": 288,
+            "width": 210,
+            "height": 216,
+            "bottom": 504,
+            "display": "block",
+            "scrollHeight": 216,
+            "clientHeight": 216
+          }
+        ],
+        ".library-content": [
+          {
+            "x": 675,
+            "y": 288,
+            "width": 1056,
+            "height": 216,
+            "bottom": 504,
+            "display": "block",
+            "scrollHeight": 216,
+            "clientHeight": 216
+          }
+        ],
+        ".planner-grid": [],
+        ".filter-row": [],
+        ".scope-bar": [],
+        ".question-input": [],
+        ".detail-dialog": [],
+        ".detail-body": [],
+        ".dialog-foot": [],
+        ".writing-grid": [],
+        ".source-block": [],
+        ".reading-block": []
+      },
+      "active": {
+        "tag": "BODY",
+        "label": null
+      },
+      "overflow": []
+    },
+    {
+      "name": "live-planner-1920x1080",
+      "path": "/planner?view=day",
+      "viewport": [
+        1920,
+        1080
+      ],
+      "document": [
+        1920,
+        1108
+      ],
+      "elements": {
+        ".shell": [
+          {
+            "x": 130,
+            "y": 28,
+            "width": 1660,
+            "height": 1080,
+            "bottom": 1108,
+            "display": "grid",
+            "scrollHeight": 1080,
+            "clientHeight": 1080
+          }
+        ],
+        ".sidebar": [
+          {
+            "x": 154,
+            "y": 52,
+            "width": 220,
+            "height": 1032,
+            "bottom": 1084,
+            "display": "flex",
+            "scrollHeight": 1030,
+            "clientHeight": 1030
+          }
+        ],
+        ".content-panel": [
+          {
+            "x": 406,
+            "y": 124,
+            "width": 1356,
+            "height": 740,
+            "bottom": 864,
+            "display": "block",
+            "scrollHeight": 738,
+            "clientHeight": 738
+          }
+        ],
+        ".hero": [],
+        ".home-grid": [],
+        ".library-layout": [],
+        ".folder-tree": [],
+        ".library-content": [],
+        ".planner-grid": [
+          {
+            "x": 437,
+            "y": 429,
+            "width": 1294,
+            "height": 240,
+            "bottom": 669,
+            "display": "grid",
+            "scrollHeight": 240,
+            "clientHeight": 240
+          }
+        ],
+        ".filter-row": [
+          {
+            "x": 437,
+            "y": 288,
+            "width": 1294,
+            "height": 121,
+            "bottom": 409,
+            "display": "flex",
+            "scrollHeight": 121,
+            "clientHeight": 121
+          }
+        ],
+        ".scope-bar": [],
+        ".question-input": [],
+        ".detail-dialog": [],
+        ".detail-body": [],
+        ".dialog-foot": [],
+        ".writing-grid": [],
+        ".source-block": [],
+        ".reading-block": []
+      },
+      "active": {
+        "tag": "BODY",
+        "label": null
+      },
+      "overflow": [],
+      "screenshot": "live-planner-1920x1080.png"
+    },
+    {
+      "name": "live-assistant-1920x1080",
+      "path": "/assistant",
+      "viewport": [
+        1920,
+        1080
+      ],
+      "document": [
+        1920,
+        1108
+      ],
+      "elements": {
+        ".shell": [
+          {
+            "x": 130,
+            "y": 28,
+            "width": 1660,
+            "height": 1080,
+            "bottom": 1108,
+            "display": "grid",
+            "scrollHeight": 1080,
+            "clientHeight": 1080
+          }
+        ],
+        ".sidebar": [
+          {
+            "x": 154,
+            "y": 52,
+            "width": 220,
+            "height": 1032,
+            "bottom": 1084,
+            "display": "flex",
+            "scrollHeight": 1030,
+            "clientHeight": 1030
+          }
+        ],
+        ".content-panel": [
+          {
+            "x": 406,
+            "y": 124,
+            "width": 1356,
+            "height": 740,
+            "bottom": 864,
+            "display": "block",
+            "scrollHeight": 738,
+            "clientHeight": 738
+          }
+        ],
+        ".hero": [],
+        ".home-grid": [],
+        ".library-layout": [],
+        ".folder-tree": [],
+        ".library-content": [],
+        ".planner-grid": [],
+        ".filter-row": [],
+        ".scope-bar": [
+          {
+            "x": 437,
+            "y": 288,
+            "width": 1294,
+            "height": 49,
+            "bottom": 337,
+            "display": "flex",
+            "scrollHeight": 49,
+            "clientHeight": 49
+          }
+        ],
+        ".question-input": [
+          {
+            "x": 461,
+            "y": 471,
+            "width": 918,
+            "height": 174,
+            "bottom": 646,
+            "display": "block",
+            "scrollHeight": 172,
+            "clientHeight": 172
+          }
+        ],
+        ".detail-dialog": [],
+        ".detail-body": [],
+        ".dialog-foot": [],
+        ".writing-grid": [],
+        ".source-block": [],
+        ".reading-block": []
+      },
+      "active": {
+        "tag": "BODY",
+        "label": null
+      },
+      "overflow": []
+    },
+    {
+      "name": "live-settings-1920x1080",
+      "path": "/settings",
+      "viewport": [
+        1920,
+        1080
+      ],
+      "document": [
+        1920,
+        1108
+      ],
+      "elements": {
+        ".shell": [
+          {
+            "x": 130,
+            "y": 28,
+            "width": 1660,
+            "height": 1080,
+            "bottom": 1108,
+            "display": "grid",
+            "scrollHeight": 1080,
+            "clientHeight": 1080
+          }
+        ],
+        ".sidebar": [
+          {
+            "x": 154,
+            "y": 52,
+            "width": 220,
+            "height": 1032,
+            "bottom": 1084,
+            "display": "flex",
+            "scrollHeight": 1030,
+            "clientHeight": 1030
+          }
+        ],
+        ".content-panel": [
+          {
+            "x": 406,
+            "y": 124,
+            "width": 1356,
+            "height": 746,
+            "bottom": 870,
+            "display": "block",
+            "scrollHeight": 744,
+            "clientHeight": 744
+          }
+        ],
+        ".hero": [],
+        ".home-grid": [],
+        ".library-layout": [],
+        ".folder-tree": [],
+        ".library-content": [],
+        ".planner-grid": [],
+        ".filter-row": [],
+        ".scope-bar": [],
+        ".question-input": [],
+        ".detail-dialog": [],
+        ".detail-body": [],
+        ".dialog-foot": [],
+        ".writing-grid": [],
+        ".source-block": [],
+        ".reading-block": []
+      },
+      "active": {
+        "tag": "BODY",
+        "label": null
+      },
+      "overflow": []
+    },
+    {
+      "name": "live-home-2560x1440",
+      "path": "/home",
+      "viewport": [
+        2560,
+        1440
+      ],
+      "document": [
+        2560,
+        1468
+      ],
+      "elements": {
+        ".shell": [
+          {
+            "x": 450,
+            "y": 28,
+            "width": 1660,
+            "height": 1440,
+            "bottom": 1468,
+            "display": "grid",
+            "scrollHeight": 1440,
+            "clientHeight": 1440
+          }
+        ],
+        ".sidebar": [
+          {
+            "x": 474,
+            "y": 52,
+            "width": 220,
+            "height": 1392,
+            "bottom": 1444,
+            "display": "flex",
+            "scrollHeight": 1390,
+            "clientHeight": 1390
+          }
+        ],
+        ".content-panel": [],
+        ".hero": [
+          {
+            "x": 726,
+            "y": 124,
+            "width": 1356,
+            "height": 270,
+            "bottom": 394,
+            "display": "block",
+            "scrollHeight": 268,
+            "clientHeight": 268
+          }
+        ],
+        ".home-grid": [
+          {
+            "x": 726,
+            "y": 418,
+            "width": 1356,
+            "height": 334,
+            "bottom": 752,
+            "display": "grid",
+            "scrollHeight": 334,
+            "clientHeight": 334
+          }
+        ],
+        ".library-layout": [],
+        ".folder-tree": [],
+        ".library-content": [],
+        ".planner-grid": [],
+        ".filter-row": [],
+        ".scope-bar": [],
+        ".question-input": [],
+        ".detail-dialog": [],
+        ".detail-body": [],
+        ".dialog-foot": [],
+        ".writing-grid": [],
+        ".source-block": [],
+        ".reading-block": []
+      },
+      "active": {
+        "tag": "BODY",
+        "label": null
+      },
+      "overflow": [],
+      "screenshot": "live-home-2560x1440.png"
+    },
+    {
+      "name": "live-library-2560x1440",
+      "path": "/sections/work/folders/root",
+      "viewport": [
+        2560,
+        1440
+      ],
+      "document": [
+        2560,
+        1468
+      ],
+      "elements": {
+        ".shell": [
+          {
+            "x": 450,
+            "y": 28,
+            "width": 1660,
+            "height": 1440,
+            "bottom": 1468,
+            "display": "grid",
+            "scrollHeight": 1440,
+            "clientHeight": 1440
+          }
+        ],
+        ".sidebar": [
+          {
+            "x": 474,
+            "y": 52,
+            "width": 220,
+            "height": 1392,
+            "bottom": 1444,
+            "display": "flex",
+            "scrollHeight": 1390,
+            "clientHeight": 1390
+          }
+        ],
+        ".content-panel": [
+          {
+            "x": 726,
+            "y": 124,
+            "width": 1356,
+            "height": 740,
+            "bottom": 864,
+            "display": "block",
+            "scrollHeight": 738,
+            "clientHeight": 738
+          }
+        ],
+        ".hero": [],
+        ".home-grid": [],
+        ".library-layout": [
+          {
+            "x": 757,
+            "y": 288,
+            "width": 1294,
+            "height": 216,
+            "bottom": 504,
+            "display": "grid",
+            "scrollHeight": 216,
+            "clientHeight": 216
+          }
+        ],
+        ".folder-tree": [
+          {
+            "x": 757,
+            "y": 288,
+            "width": 210,
+            "height": 216,
+            "bottom": 504,
+            "display": "block",
+            "scrollHeight": 216,
+            "clientHeight": 216
+          }
+        ],
+        ".library-content": [
+          {
+            "x": 995,
+            "y": 288,
+            "width": 1056,
+            "height": 216,
+            "bottom": 504,
+            "display": "block",
+            "scrollHeight": 216,
+            "clientHeight": 216
+          }
+        ],
+        ".planner-grid": [],
+        ".filter-row": [],
+        ".scope-bar": [],
+        ".question-input": [],
+        ".detail-dialog": [],
+        ".detail-body": [],
+        ".dialog-foot": [],
+        ".writing-grid": [],
+        ".source-block": [],
+        ".reading-block": []
+      },
+      "active": {
+        "tag": "BODY",
+        "label": null
+      },
+      "overflow": []
+    },
+    {
+      "name": "live-planner-2560x1440",
+      "path": "/planner?view=day",
+      "viewport": [
+        2560,
+        1440
+      ],
+      "document": [
+        2560,
+        1468
+      ],
+      "elements": {
+        ".shell": [
+          {
+            "x": 450,
+            "y": 28,
+            "width": 1660,
+            "height": 1440,
+            "bottom": 1468,
+            "display": "grid",
+            "scrollHeight": 1440,
+            "clientHeight": 1440
+          }
+        ],
+        ".sidebar": [
+          {
+            "x": 474,
+            "y": 52,
+            "width": 220,
+            "height": 1392,
+            "bottom": 1444,
+            "display": "flex",
+            "scrollHeight": 1390,
+            "clientHeight": 1390
+          }
+        ],
+        ".content-panel": [
+          {
+            "x": 726,
+            "y": 124,
+            "width": 1356,
+            "height": 740,
+            "bottom": 864,
+            "display": "block",
+            "scrollHeight": 738,
+            "clientHeight": 738
+          }
+        ],
+        ".hero": [],
+        ".home-grid": [],
+        ".library-layout": [],
+        ".folder-tree": [],
+        ".library-content": [],
+        ".planner-grid": [
+          {
+            "x": 757,
+            "y": 429,
+            "width": 1294,
+            "height": 240,
+            "bottom": 669,
+            "display": "grid",
+            "scrollHeight": 240,
+            "clientHeight": 240
+          }
+        ],
+        ".filter-row": [
+          {
+            "x": 757,
+            "y": 288,
+            "width": 1294,
+            "height": 121,
+            "bottom": 409,
+            "display": "flex",
+            "scrollHeight": 121,
+            "clientHeight": 121
+          }
+        ],
+        ".scope-bar": [],
+        ".question-input": [],
+        ".detail-dialog": [],
+        ".detail-body": [],
+        ".dialog-foot": [],
+        ".writing-grid": [],
+        ".source-block": [],
+        ".reading-block": []
+      },
+      "active": {
+        "tag": "BODY",
+        "label": null
+      },
+      "overflow": [],
+      "screenshot": "live-planner-2560x1440.png"
+    },
+    {
+      "name": "live-assistant-2560x1440",
+      "path": "/assistant",
+      "viewport": [
+        2560,
+        1440
+      ],
+      "document": [
+        2560,
+        1468
+      ],
+      "elements": {
+        ".shell": [
+          {
+            "x": 450,
+            "y": 28,
+            "width": 1660,
+            "height": 1440,
+            "bottom": 1468,
+            "display": "grid",
+            "scrollHeight": 1440,
+            "clientHeight": 1440
+          }
+        ],
+        ".sidebar": [
+          {
+            "x": 474,
+            "y": 52,
+            "width": 220,
+            "height": 1392,
+            "bottom": 1444,
+            "display": "flex",
+            "scrollHeight": 1390,
+            "clientHeight": 1390
+          }
+        ],
+        ".content-panel": [
+          {
+            "x": 726,
+            "y": 124,
+            "width": 1356,
+            "height": 740,
+            "bottom": 864,
+            "display": "block",
+            "scrollHeight": 738,
+            "clientHeight": 738
+          }
+        ],
+        ".hero": [],
+        ".home-grid": [],
+        ".library-layout": [],
+        ".folder-tree": [],
+        ".library-content": [],
+        ".planner-grid": [],
+        ".filter-row": [],
+        ".scope-bar": [
+          {
+            "x": 757,
+            "y": 288,
+            "width": 1294,
+            "height": 49,
+            "bottom": 337,
+            "display": "flex",
+            "scrollHeight": 49,
+            "clientHeight": 49
+          }
+        ],
+        ".question-input": [
+          {
+            "x": 781,
+            "y": 471,
+            "width": 918,
+            "height": 174,
+            "bottom": 646,
+            "display": "block",
+            "scrollHeight": 172,
+            "clientHeight": 172
+          }
+        ],
+        ".detail-dialog": [],
+        ".detail-body": [],
+        ".dialog-foot": [],
+        ".writing-grid": [],
+        ".source-block": [],
+        ".reading-block": []
+      },
+      "active": {
+        "tag": "BODY",
+        "label": null
+      },
+      "overflow": []
+    },
+    {
+      "name": "live-settings-2560x1440",
+      "path": "/settings",
+      "viewport": [
+        2560,
+        1440
+      ],
+      "document": [
+        2560,
+        1468
+      ],
+      "elements": {
+        ".shell": [
+          {
+            "x": 450,
+            "y": 28,
+            "width": 1660,
+            "height": 1440,
+            "bottom": 1468,
+            "display": "grid",
+            "scrollHeight": 1440,
+            "clientHeight": 1440
+          }
+        ],
+        ".sidebar": [
+          {
+            "x": 474,
+            "y": 52,
+            "width": 220,
+            "height": 1392,
+            "bottom": 1444,
+            "display": "flex",
+            "scrollHeight": 1390,
+            "clientHeight": 1390
+          }
+        ],
+        ".content-panel": [
+          {
+            "x": 726,
+            "y": 124,
+            "width": 1356,
+            "height": 746,
+            "bottom": 870,
+            "display": "block",
+            "scrollHeight": 744,
+            "clientHeight": 744
+          }
+        ],
+        ".hero": [],
+        ".home-grid": [],
+        ".library-layout": [],
+        ".folder-tree": [],
+        ".library-content": [],
+        ".planner-grid": [],
+        ".filter-row": [],
+        ".scope-bar": [],
+        ".question-input": [],
+        ".detail-dialog": [],
+        ".detail-body": [],
+        ".dialog-foot": [],
+        ".writing-grid": [],
+        ".source-block": [],
+        ".reading-block": []
+      },
+      "active": {
+        "tag": "BODY",
+        "label": null
+      },
+      "overflow": []
+    },
+    {
+      "name": "live-new-folder-1366x768",
+      "path": "/sections/work/folders/root",
+      "viewport": [
+        1366,
+        768
+      ],
+      "document": [
+        1366,
+        944
+      ],
+      "elements": {
+        ".shell": [
+          {
+            "x": 0,
+            "y": 28,
+            "width": 1366,
+            "height": 916,
+            "bottom": 944,
+            "display": "grid",
+            "scrollHeight": 916,
+            "clientHeight": 916
+          }
+        ],
+        ".sidebar": [
+          {
+            "x": 24,
+            "y": 52,
+            "width": 220,
+            "height": 720,
+            "bottom": 772,
+            "display": "flex",
+            "scrollHeight": 718,
+            "clientHeight": 718
+          }
+        ],
+        ".content-panel": [
+          {
+            "x": 276,
+            "y": 124,
+            "width": 1062,
+            "height": 740,
+            "bottom": 864,
+            "display": "block",
+            "scrollHeight": 738,
+            "clientHeight": 738
+          }
+        ],
+        ".hero": [],
+        ".home-grid": [],
+        ".library-layout": [
+          {
+            "x": 307,
+            "y": 288,
+            "width": 1000,
+            "height": 216,
+            "bottom": 504,
+            "display": "grid",
+            "scrollHeight": 216,
+            "clientHeight": 216
+          }
+        ],
+        ".folder-tree": [
+          {
+            "x": 307,
+            "y": 288,
+            "width": 210,
+            "height": 216,
+            "bottom": 504,
+            "display": "block",
+            "scrollHeight": 216,
+            "clientHeight": 216
+          }
+        ],
+        ".library-content": [
+          {
+            "x": 545,
+            "y": 288,
+            "width": 762,
+            "height": 216,
+            "bottom": 504,
+            "display": "block",
+            "scrollHeight": 216,
+            "clientHeight": 216
+          }
+        ],
+        ".planner-grid": [],
+        ".filter-row": [],
+        ".scope-bar": [],
+        ".question-input": [],
+        ".detail-dialog": [
+          {
+            "x": 358,
+            "y": 136,
+            "width": 650,
+            "height": 495,
+            "bottom": 632,
+            "display": "block",
+            "scrollHeight": 493,
+            "clientHeight": 493
+          }
+        ],
+        ".detail-body": [
+          {
+            "x": 359,
+            "y": 224,
+            "width": 648,
+            "height": 327,
+            "bottom": 551,
+            "display": "block",
+            "scrollHeight": 327,
+            "clientHeight": 327
+          }
+        ],
+        ".dialog-foot": [
+          {
+            "x": 359,
+            "y": 551,
+            "width": 648,
+            "height": 79,
+            "bottom": 631,
+            "display": "flex",
+            "scrollHeight": 78,
+            "clientHeight": 78
+          }
+        ],
+        ".writing-grid": [],
+        ".source-block": [],
+        ".reading-block": []
+      },
+      "active": {
+        "tag": "BUTTON",
+        "label": "关闭新建目录"
+      },
+      "overflow": [
+        {
+          "tag": "BUTTON",
+          "class": "visually-hidden",
+          "label": null,
+          "x": -9641,
+          "y": 527,
+          "width": 16,
+          "height": 6,
+          "bottom": 533,
+          "display": "block",
+          "scrollHeight": 108,
+          "clientHeight": 2
+        }
+      ],
+      "screenshot": "live-new-folder-1366x768.png"
+    },
+    {
+      "name": "live-new-task-1366x768",
+      "path": "/planner?view=day",
+      "viewport": [
+        1366,
+        768
+      ],
+      "document": [
+        1366,
+        944
+      ],
+      "elements": {
+        ".shell": [
+          {
+            "x": 0,
+            "y": 28,
+            "width": 1366,
+            "height": 916,
+            "bottom": 944,
+            "display": "grid",
+            "scrollHeight": 916,
+            "clientHeight": 916
+          }
+        ],
+        ".sidebar": [
+          {
+            "x": 24,
+            "y": 52,
+            "width": 220,
+            "height": 720,
+            "bottom": 772,
+            "display": "flex",
+            "scrollHeight": 718,
+            "clientHeight": 718
+          }
+        ],
+        ".content-panel": [
+          {
+            "x": 276,
+            "y": 124,
+            "width": 1062,
+            "height": 740,
+            "bottom": 864,
+            "display": "block",
+            "scrollHeight": 738,
+            "clientHeight": 738
+          }
+        ],
+        ".hero": [],
+        ".home-grid": [],
+        ".library-layout": [],
+        ".folder-tree": [],
+        ".library-content": [],
+        ".planner-grid": [
+          {
+            "x": 307,
+            "y": 429,
+            "width": 1000,
+            "height": 240,
+            "bottom": 669,
+            "display": "grid",
+            "scrollHeight": 240,
+            "clientHeight": 240
+          }
+        ],
+        ".filter-row": [
+          {
+            "x": 307,
+            "y": 288,
+            "width": 1000,
+            "height": 121,
+            "bottom": 409,
+            "display": "flex",
+            "scrollHeight": 121,
+            "clientHeight": 121
+          }
+        ],
+        ".scope-bar": [],
+        ".question-input": [],
+        ".detail-dialog": [
+          {
+            "x": 358,
+            "y": 50,
+            "width": 650,
+            "height": 668,
+            "bottom": 718,
+            "display": "block",
+            "scrollHeight": 666,
+            "clientHeight": 666
+          }
+        ],
+        ".detail-body": [
+          {
+            "x": 359,
+            "y": 138,
+            "width": 648,
+            "height": 499,
+            "bottom": 637,
+            "display": "block",
+            "scrollHeight": 563,
+            "clientHeight": 499
+          }
+        ],
+        ".dialog-foot": [
+          {
+            "x": 359,
+            "y": 637,
+            "width": 648,
+            "height": 79,
+            "bottom": 717,
+            "display": "flex",
+            "scrollHeight": 78,
+            "clientHeight": 78
+          }
+        ],
+        ".writing-grid": [],
+        ".source-block": [],
+        ".reading-block": []
+      },
+      "active": {
+        "tag": "BUTTON",
+        "label": "关闭添加或编辑事项"
+      },
+      "overflow": [],
+      "screenshot": "live-new-task-1366x768.png"
+    },
+    {
+      "name": "live-planner-selected-future-date",
+      "path": "/planner?view=day",
+      "viewport": [
+        1366,
+        768
+      ],
+      "document": [
+        1366,
+        944
+      ],
+      "elements": {
+        ".shell": [
+          {
+            "x": 0,
+            "y": 28,
+            "width": 1366,
+            "height": 916,
+            "bottom": 944,
+            "display": "grid",
+            "scrollHeight": 916,
+            "clientHeight": 916
+          }
+        ],
+        ".sidebar": [
+          {
+            "x": 24,
+            "y": 52,
+            "width": 220,
+            "height": 720,
+            "bottom": 772,
+            "display": "flex",
+            "scrollHeight": 718,
+            "clientHeight": 718
+          }
+        ],
+        ".content-panel": [
+          {
+            "x": 276,
+            "y": 124,
+            "width": 1062,
+            "height": 740,
+            "bottom": 864,
+            "display": "block",
+            "scrollHeight": 738,
+            "clientHeight": 738
+          }
+        ],
+        ".hero": [],
+        ".home-grid": [],
+        ".library-layout": [],
+        ".folder-tree": [],
+        ".library-content": [],
+        ".planner-grid": [
+          {
+            "x": 307,
+            "y": 429,
+            "width": 1000,
+            "height": 240,
+            "bottom": 669,
+            "display": "grid",
+            "scrollHeight": 240,
+            "clientHeight": 240
+          }
+        ],
+        ".filter-row": [
+          {
+            "x": 307,
+            "y": 288,
+            "width": 1000,
+            "height": 121,
+            "bottom": 409,
+            "display": "flex",
+            "scrollHeight": 121,
+            "clientHeight": 121
+          }
+        ],
+        ".scope-bar": [],
+        ".question-input": [],
+        ".detail-dialog": [],
+        ".detail-body": [],
+        ".dialog-foot": [],
+        ".writing-grid": [],
+        ".source-block": [],
+        ".reading-block": []
+      },
+      "active": {
+        "tag": "INPUT",
+        "label": "查看计划日期"
+      },
+      "overflow": [],
+      "screenshot": "live-planner-selected-future-date.png"
+    },
+    {
+      "name": "live-ai-api-1366x768",
+      "path": "/settings/ai",
+      "viewport": [
+        1366,
+        768
+      ],
+      "document": [
+        1366,
+        950
+      ],
+      "elements": {
+        ".shell": [
+          {
+            "x": 0,
+            "y": 28,
+            "width": 1366,
+            "height": 922,
+            "bottom": 950,
+            "display": "grid",
+            "scrollHeight": 922,
+            "clientHeight": 922
+          }
+        ],
+        ".sidebar": [
+          {
+            "x": 24,
+            "y": 52,
+            "width": 220,
+            "height": 720,
+            "bottom": 772,
+            "display": "flex",
+            "scrollHeight": 718,
+            "clientHeight": 718
+          }
+        ],
+        ".content-panel": [
+          {
+            "x": 276,
+            "y": 124,
+            "width": 1062,
+            "height": 746,
+            "bottom": 870,
+            "display": "block",
+            "scrollHeight": 744,
+            "clientHeight": 744
+          }
+        ],
+        ".hero": [],
+        ".home-grid": [],
+        ".library-layout": [],
+        ".folder-tree": [],
+        ".library-content": [],
+        ".planner-grid": [],
+        ".filter-row": [],
+        ".scope-bar": [],
+        ".question-input": [],
+        ".detail-dialog": [
+          {
+            "x": 358,
+            "y": 50,
+            "width": 650,
+            "height": 668,
+            "bottom": 718,
+            "display": "block",
+            "scrollHeight": 666,
+            "clientHeight": 666
+          }
+        ],
+        ".detail-body": [
+          {
+            "x": 359,
+            "y": 138,
+            "width": 648,
+            "height": 499,
+            "bottom": 637,
+            "display": "block",
+            "scrollHeight": 712,
+            "clientHeight": 499
+          }
+        ],
+        ".dialog-foot": [
+          {
+            "x": 359,
+            "y": 637,
+            "width": 648,
+            "height": 79,
+            "bottom": 717,
+            "display": "flex",
+            "scrollHeight": 78,
+            "clientHeight": 78
+          }
+        ],
+        ".writing-grid": [],
+        ".source-block": [],
+        ".reading-block": []
+      },
+      "active": {
+        "tag": "BUTTON",
+        "label": "关闭AI 服务"
+      },
+      "overflow": [],
+      "screenshot": "live-ai-api-1366x768.png"
+    },
+    {
+      "name": "live-ai-codex-1366x768",
+      "path": "/settings/ai",
+      "viewport": [
+        1366,
+        768
+      ],
+      "document": [
+        1366,
+        950
+      ],
+      "elements": {
+        ".shell": [
+          {
+            "x": 0,
+            "y": 28,
+            "width": 1366,
+            "height": 922,
+            "bottom": 950,
+            "display": "grid",
+            "scrollHeight": 922,
+            "clientHeight": 922
+          }
+        ],
+        ".sidebar": [
+          {
+            "x": 24,
+            "y": 52,
+            "width": 220,
+            "height": 720,
+            "bottom": 772,
+            "display": "flex",
+            "scrollHeight": 718,
+            "clientHeight": 718
+          }
+        ],
+        ".content-panel": [
+          {
+            "x": 276,
+            "y": 124,
+            "width": 1062,
+            "height": 746,
+            "bottom": 870,
+            "display": "block",
+            "scrollHeight": 744,
+            "clientHeight": 744
+          }
+        ],
+        ".hero": [],
+        ".home-grid": [],
+        ".library-layout": [],
+        ".folder-tree": [],
+        ".library-content": [],
+        ".planner-grid": [],
+        ".filter-row": [],
+        ".scope-bar": [],
+        ".question-input": [],
+        ".detail-dialog": [
+          {
+            "x": 358,
+            "y": 50,
+            "width": 650,
+            "height": 668,
+            "bottom": 718,
+            "display": "block",
+            "scrollHeight": 666,
+            "clientHeight": 666
+          }
+        ],
+        ".detail-body": [
+          {
+            "x": 359,
+            "y": 138,
+            "width": 648,
+            "height": 499,
+            "bottom": 637,
+            "display": "block",
+            "scrollHeight": 571,
+            "clientHeight": 499
+          }
+        ],
+        ".dialog-foot": [
+          {
+            "x": 359,
+            "y": 637,
+            "width": 648,
+            "height": 79,
+            "bottom": 717,
+            "display": "flex",
+            "scrollHeight": 78,
+            "clientHeight": 78
+          }
+        ],
+        ".writing-grid": [],
+        ".source-block": [],
+        ".reading-block": []
+      },
+      "active": {
+        "tag": "BUTTON",
+        "label": "关闭AI 服务"
+      },
+      "overflow": [],
+      "screenshot": "live-ai-codex-1366x768.png"
+    },
+    {
+      "name": "live-appearance-1366x768",
+      "path": "/settings/appearance",
+      "viewport": [
+        1366,
+        768
+      ],
+      "document": [
+        1366,
+        950
+      ],
+      "elements": {
+        ".shell": [
+          {
+            "x": 0,
+            "y": 28,
+            "width": 1366,
+            "height": 922,
+            "bottom": 950,
+            "display": "grid",
+            "scrollHeight": 922,
+            "clientHeight": 922
+          }
+        ],
+        ".sidebar": [
+          {
+            "x": 24,
+            "y": 52,
+            "width": 220,
+            "height": 720,
+            "bottom": 772,
+            "display": "flex",
+            "scrollHeight": 718,
+            "clientHeight": 718
+          }
+        ],
+        ".content-panel": [
+          {
+            "x": 276,
+            "y": 124,
+            "width": 1062,
+            "height": 746,
+            "bottom": 870,
+            "display": "block",
+            "scrollHeight": 744,
+            "clientHeight": 744
+          }
+        ],
+        ".hero": [],
+        ".home-grid": [],
+        ".library-layout": [],
+        ".folder-tree": [],
+        ".library-content": [],
+        ".planner-grid": [],
+        ".filter-row": [],
+        ".scope-bar": [],
+        ".question-input": [],
+        ".detail-dialog": [],
+        ".detail-body": [],
+        ".dialog-foot": [
+          {
+            "x": 219,
+            "y": 664,
+            "width": 928,
+            "height": 79,
+            "bottom": 743,
+            "display": "flex",
+            "scrollHeight": 78,
+            "clientHeight": 78
+          }
+        ],
+        ".writing-grid": [],
+        ".source-block": [],
+        ".reading-block": []
+      },
+      "active": {
+        "tag": "BUTTON",
+        "label": "关闭外观与题字"
+      },
+      "overflow": [],
+      "screenshot": "live-appearance-1366x768.png"
+    },
+    {
+      "name": "live-backup-1366x768",
+      "path": "/settings/data",
+      "viewport": [
+        1366,
+        768
+      ],
+      "document": [
+        1366,
+        950
+      ],
+      "elements": {
+        ".shell": [
+          {
+            "x": 0,
+            "y": 28,
+            "width": 1366,
+            "height": 922,
+            "bottom": 950,
+            "display": "grid",
+            "scrollHeight": 922,
+            "clientHeight": 922
+          }
+        ],
+        ".sidebar": [
+          {
+            "x": 24,
+            "y": 52,
+            "width": 220,
+            "height": 720,
+            "bottom": 772,
+            "display": "flex",
+            "scrollHeight": 718,
+            "clientHeight": 718
+          }
+        ],
+        ".content-panel": [
+          {
+            "x": 276,
+            "y": 124,
+            "width": 1062,
+            "height": 746,
+            "bottom": 870,
+            "display": "block",
+            "scrollHeight": 744,
+            "clientHeight": 744
+          }
+        ],
+        ".hero": [],
+        ".home-grid": [],
+        ".library-layout": [],
+        ".folder-tree": [],
+        ".library-content": [],
+        ".planner-grid": [],
+        ".filter-row": [],
+        ".scope-bar": [],
+        ".question-input": [],
+        ".detail-dialog": [
+          {
+            "x": 358,
+            "y": 50,
+            "width": 650,
+            "height": 668,
+            "bottom": 718,
+            "display": "block",
+            "scrollHeight": 666,
+            "clientHeight": 666
+          }
+        ],
+        ".detail-body": [
+          {
+            "x": 359,
+            "y": 138,
+            "width": 648,
+            "height": 499,
+            "bottom": 637,
+            "display": "block",
+            "scrollHeight": 1046,
+            "clientHeight": 499
+          }
+        ],
+        ".dialog-foot": [
+          {
+            "x": 359,
+            "y": 637,
+            "width": 648,
+            "height": 79,
+            "bottom": 717,
+            "display": "flex",
+            "scrollHeight": 78,
+            "clientHeight": 78
+          }
+        ],
+        ".writing-grid": [],
+        ".source-block": [],
+        ".reading-block": []
+      },
+      "active": {
+        "tag": "BUTTON",
+        "label": "关闭导入、导出与备份"
+      },
+      "overflow": [],
+      "screenshot": "live-backup-1366x768.png"
+    },
+    {
+      "name": "live-ai-scope-1366x768",
+      "path": "/assistant",
+      "viewport": [
+        1366,
+        768
+      ],
+      "document": [
+        1366,
+        944
+      ],
+      "elements": {
+        ".shell": [
+          {
+            "x": 0,
+            "y": 28,
+            "width": 1366,
+            "height": 916,
+            "bottom": 944,
+            "display": "grid",
+            "scrollHeight": 916,
+            "clientHeight": 916
+          }
+        ],
+        ".sidebar": [
+          {
+            "x": 24,
+            "y": 52,
+            "width": 220,
+            "height": 720,
+            "bottom": 772,
+            "display": "flex",
+            "scrollHeight": 718,
+            "clientHeight": 718
+          }
+        ],
+        ".content-panel": [
+          {
+            "x": 276,
+            "y": 124,
+            "width": 1062,
+            "height": 740,
+            "bottom": 864,
+            "display": "block",
+            "scrollHeight": 738,
+            "clientHeight": 738
+          }
+        ],
+        ".hero": [],
+        ".home-grid": [],
+        ".library-layout": [],
+        ".folder-tree": [],
+        ".library-content": [],
+        ".planner-grid": [],
+        ".filter-row": [],
+        ".scope-bar": [
+          {
+            "x": 307,
+            "y": 288,
+            "width": 1000,
+            "height": 49,
+            "bottom": 337,
+            "display": "flex",
+            "scrollHeight": 49,
+            "clientHeight": 49
+          }
+        ],
+        ".question-input": [
+          {
+            "x": 331,
+            "y": 471,
+            "width": 624,
+            "height": 174,
+            "bottom": 646,
+            "display": "block",
+            "scrollHeight": 172,
+            "clientHeight": 172
+          }
+        ],
+        ".detail-dialog": [
+          {
+            "x": 358,
+            "y": 196,
+            "width": 650,
+            "height": 377,
+            "bottom": 572,
+            "display": "block",
+            "scrollHeight": 375,
+            "clientHeight": 375
+          }
+        ],
+        ".detail-body": [
+          {
+            "x": 359,
+            "y": 284,
+            "width": 648,
+            "height": 208,
+            "bottom": 492,
+            "display": "block",
+            "scrollHeight": 208,
+            "clientHeight": 208
+          }
+        ],
+        ".dialog-foot": [
+          {
+            "x": 359,
+            "y": 492,
+            "width": 648,
+            "height": 79,
+            "bottom": 571,
+            "display": "flex",
+            "scrollHeight": 78,
+            "clientHeight": 78
+          }
+        ],
+        ".writing-grid": [],
+        ".source-block": [],
+        ".reading-block": []
+      },
+      "active": {
+        "tag": "BUTTON",
+        "label": "关闭问答范围"
+      },
+      "overflow": [],
+      "screenshot": "live-ai-scope-1366x768.png"
+    }
+  ],
+  "checks": {
+    "folder_initial_focus": "关闭新建目录",
+    "folder_draft_after_escape": "",
+    "task_initial_focus": "关闭添加或编辑事项",
+    "planner_different_date_heading": "今天的安排",
+    "send_enabled_without_provider": true
+  },
+  "counts": {
+    "notes": 0,
+    "tasks": 0,
+    "providers": 0
+  },
+  "page_errors": []
+}

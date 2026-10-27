@@ -1,0 +1,446 @@
+{
+  "kind": "simulated-browser-responses",
+  "date": "2026-10-27",
+  "pages": [
+    {
+      "name": "sim-library-tree",
+      "path": "/sections/work/folders/root",
+      "viewport": [
+        1366,
+        768
+      ],
+      "document": [
+        1366,
+        944
+      ],
+      "elements": [],
+      "active": null
+    },
+    {
+      "name": "sim-parent-folder",
+      "path": "/sections/work/folders/f1",
+      "viewport": [
+        1366,
+        768
+      ],
+      "document": [
+        1366,
+        944
+      ],
+      "elements": [],
+      "active": null
+    },
+    {
+      "name": "sim-editor-1366x768",
+      "path": "/notes/n1",
+      "viewport": [
+        1366,
+        768
+      ],
+      "document": [
+        1366,
+        1064
+      ],
+      "elements": [
+        {
+          "class": "writing-grid",
+          "display": "grid",
+          "rect": {
+            "x": 307,
+            "y": 352.46875,
+            "width": 1000,
+            "height": 520,
+            "top": 352.46875,
+            "right": 1307,
+            "bottom": 872.46875,
+            "left": 307
+          },
+          "scrollHeight": 520,
+          "clientHeight": 520
+        },
+        {
+          "class": "source-block source-editor",
+          "display": "block",
+          "rect": {
+            "x": 307,
+            "y": 352.46875,
+            "width": 1000,
+            "height": 520,
+            "top": 352.46875,
+            "right": 1307,
+            "bottom": 872.46875,
+            "left": 307
+          },
+          "scrollHeight": 520,
+          "clientHeight": 520
+        },
+        {
+          "class": "reading-block",
+          "display": "none",
+          "rect": {
+            "x": 0,
+            "y": 0,
+            "width": 0,
+            "height": 0,
+            "top": 0,
+            "right": 0,
+            "bottom": 0,
+            "left": 0
+          },
+          "scrollHeight": 0,
+          "clientHeight": 0
+        }
+      ],
+      "active": null
+    },
+    {
+      "name": "sim-editor-split-wide",
+      "path": "/notes/n1",
+      "viewport": [
+        1366,
+        768
+      ],
+      "document": [
+        1366,
+        1064
+      ],
+      "elements": [
+        {
+          "class": "writing-grid",
+          "display": "grid",
+          "rect": {
+            "x": 307,
+            "y": 352.46875,
+            "width": 1000,
+            "height": 520,
+            "top": 352.46875,
+            "right": 1307,
+            "bottom": 872.46875,
+            "left": 307
+          },
+          "scrollHeight": 520,
+          "clientHeight": 520
+        },
+        {
+          "class": "source-block source-editor",
+          "display": "block",
+          "rect": {
+            "x": 307,
+            "y": 352.46875,
+            "width": 490,
+            "height": 520,
+            "top": 352.46875,
+            "right": 797,
+            "bottom": 872.46875,
+            "left": 307
+          },
+          "scrollHeight": 520,
+          "clientHeight": 520
+        },
+        {
+          "class": "reading-block",
+          "display": "block",
+          "rect": {
+            "x": 817,
+            "y": 352.46875,
+            "width": 490,
+            "height": 520,
+            "top": 352.46875,
+            "right": 1307,
+            "bottom": 872.46875,
+            "left": 817
+          },
+          "scrollHeight": 520,
+          "clientHeight": 520
+        }
+      ],
+      "active": null
+    },
+    {
+      "name": "sim-editor-split-after-resize",
+      "path": "/notes/n1",
+      "viewport": [
+        1024,
+        640
+      ],
+      "document": [
+        1024,
+        1040
+      ],
+      "elements": [
+        {
+          "class": "writing-grid",
+          "display": "grid",
+          "rect": {
+            "x": 250,
+            "y": 340.46875,
+            "width": 727,
+            "height": 520,
+            "top": 340.46875,
+            "right": 977,
+            "bottom": 860.46875,
+            "left": 250
+          },
+          "scrollHeight": 520,
+          "clientHeight": 520
+        },
+        {
+          "class": "source-block source-editor",
+          "display": "none",
+          "rect": {
+            "x": 0,
+            "y": 0,
+            "width": 0,
+            "height": 0,
+            "top": 0,
+            "right": 0,
+            "bottom": 0,
+            "left": 0
+          },
+          "scrollHeight": 0,
+          "clientHeight": 0
+        },
+        {
+          "class": "reading-block",
+          "display": "block",
+          "rect": {
+            "x": 250,
+            "y": 340.46875,
+            "width": 727,
+            "height": 520,
+            "top": 340.46875,
+            "right": 977,
+            "bottom": 860.46875,
+            "left": 250
+          },
+          "scrollHeight": 520,
+          "clientHeight": 520
+        }
+      ],
+      "active": null
+    },
+    {
+      "name": "sim-planner-today",
+      "path": "/planner?view=day",
+      "viewport": [
+        1366,
+        768
+      ],
+      "document": [
+        1366,
+        944
+      ],
+      "elements": [],
+      "active": null
+    },
+    {
+      "name": "sim-planner-search",
+      "path": "/planner?view=day",
+      "viewport": [
+        1366,
+        768
+      ],
+      "document": [
+        1366,
+        944
+      ],
+      "elements": [],
+      "active": "搜索事项"
+    },
+    {
+      "name": "sim-planner-long",
+      "path": "/planner?view=long",
+      "viewport": [
+        1366,
+        768
+      ],
+      "document": [
+        1366,
+        944
+      ],
+      "elements": [],
+      "active": "搜索事项"
+    },
+    {
+      "name": "sim-search-match-missing-from-snippet",
+      "path": "/search?q=%E4%B8%8B%E4%B8%80%E6%AD%A5",
+      "viewport": [
+        1366,
+        768
+      ],
+      "document": [
+        1366,
+        944
+      ],
+      "elements": [],
+      "active": null
+    },
+    {
+      "name": "sim-search-filters-after-back",
+      "path": "/search?q=%E4%B8%8B%E4%B8%80%E6%AD%A5",
+      "viewport": [
+        1366,
+        768
+      ],
+      "document": [
+        1366,
+        944
+      ],
+      "elements": [],
+      "active": null
+    },
+    {
+      "name": "sim-ai-configured-services",
+      "path": "/settings/ai",
+      "viewport": [
+        1366,
+        768
+      ],
+      "document": [
+        1366,
+        950
+      ],
+      "elements": [
+        {
+          "class": "detail-dialog",
+          "display": "block",
+          "rect": {
+            "x": 358,
+            "y": 50.203125,
+            "width": 650,
+            "height": 667.578125,
+            "top": 50.203125,
+            "right": 1008,
+            "bottom": 717.78125,
+            "left": 358
+          },
+          "scrollHeight": 666,
+          "clientHeight": 666
+        },
+        {
+          "class": "detail-body",
+          "display": "block",
+          "rect": {
+            "x": 359,
+            "y": 138.203125,
+            "width": 648,
+            "height": 499.1875,
+            "top": 138.203125,
+            "right": 1007,
+            "bottom": 637.390625,
+            "left": 359
+          },
+          "scrollHeight": 1094,
+          "clientHeight": 499
+        }
+      ],
+      "active": "关闭AI 服务"
+    },
+    {
+      "name": "sim-ai-first-answer",
+      "path": "/assistant",
+      "viewport": [
+        1366,
+        768
+      ],
+      "document": [
+        1366,
+        944
+      ],
+      "elements": [],
+      "active": null
+    },
+    {
+      "name": "sim-ai-old-answer-with-new-question",
+      "path": "/assistant",
+      "viewport": [
+        1366,
+        768
+      ],
+      "document": [
+        1366,
+        990
+      ],
+      "elements": [],
+      "active": null
+    },
+    {
+      "name": "sim-ai-after-leaving-and-returning",
+      "path": "/assistant",
+      "viewport": [
+        1366,
+        768
+      ],
+      "document": [
+        1366,
+        944
+      ],
+      "elements": [],
+      "active": null
+    },
+    {
+      "name": "sim-ai-study-folder-shown-as-work",
+      "path": "/assistant",
+      "viewport": [
+        1366,
+        768
+      ],
+      "document": [
+        1366,
+        944
+      ],
+      "elements": [],
+      "active": null
+    }
+  ],
+  "checks": {
+    "parent_folder_list_empty": "还没有笔记",
+    "folder_tree_expand_controls": 0,
+    "editor_folder_tree_count": 0,
+    "split_after_resize": {
+      "selected": [
+        "分栏"
+      ],
+      "mode": "split",
+      "sourceDisplay": "none",
+      "previewDisplay": "block"
+    },
+    "split_clicked_narrow": "read",
+    "home_view_all_destination": "/sections/work/folders/root",
+    "today_main_items": [
+      "今天要做的事"
+    ],
+    "today_side_items": [
+      "本周目标，今天到期",
+      "未安排但已到期"
+    ],
+    "search_main_count": 0,
+    "search_side_items": [
+      "本周目标，今天到期",
+      "未安排但已到期"
+    ],
+    "long_main_items": [
+      "未安排但已到期"
+    ],
+    "long_side_items": [
+      "本周目标，今天到期",
+      "未安排但已到期"
+    ],
+    "task_enter_keeps_dialog_open": true,
+    "search_snippet": "这些是合成资料，不是用户笔记。",
+    "search_url_with_filters": "/search?q=%E4%B8%8B%E4%B8%80%E6%AD%A5",
+    "search_scope_after_back": "all",
+    "search_sort_after_back": "relevance",
+    "ai_question_after_second_failure": "第二问：明天要做什么？",
+    "ai_old_answer_still_visible": true,
+    "answer_remains_after_provider_change": true,
+    "answer_visible_after_page_return": false,
+    "question_after_page_return": "",
+    "study_folder_shown_scope": "范围：工作 / 研究资料"
+  },
+  "blocked_writes": [],
+  "unhandled_gets": [],
+  "mocked_ai_calls": 2,
+  "real_ai_calls": 0,
+  "page_errors": []
+}

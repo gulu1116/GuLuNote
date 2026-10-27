@@ -1,0 +1,10 @@
+{
+  "baseline_head": "b5cb970e8f27c89113711aace471687b48f487d6",
+  "original_tracked_changes": 60,
+  "preexisting_tracked_contents_changed": [],
+  "preexisting_tracked_status_preserved": true,
+  "application_code_modified": false,
+  "test_code_modified": false,
+  "runtime_configuration_modified": false,
+  "scope": "docs/reviews/2026-10-27-usability/"
+}
