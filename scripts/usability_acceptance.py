@@ -24,6 +24,12 @@ out.mkdir(parents=True, exist_ok=True)
 phase = os.getenv("GULUNOTE_USABILITY_PHASE", "layout")
 origin = "http://127.0.0.1:8028"
 env = {**os.environ, "GULUNOTE_PORT": "8028", "GULUNOTE_ORIGINS": origin}
+bridge = None
+if phase == "codex":
+    from usability_codex_fixture import start, Account
+
+    bridge, socket = start(cfg.root)
+    env["GULUNOTE_CODEX_SOCKET"] = str(socket)
 results = {}
 log = (out / "server.log").open("w")
 server = subprocess.Popen(
@@ -298,11 +304,146 @@ try:
                     "quick_add_complete_separate_group_search_date_navigation_overdue_no_rescheduling"
                 ] = "passed"
                 page.screenshot(path=str(out / "planner.png"))
+            if phase == "ai":
+                from usability_ai_fixture import SyntheticModel
+
+                model = SyntheticModel()
+                visit("/assistant")
+                page.get_by_label("问题", exact=True).fill("未连接时不能发送")
+                expect(page.get_by_role("button", name="发送问题", exact=True)).to_be_disabled()
+                page.get_by_role("button", name="添加 API 服务", exact=True).click()
+                expect(page.get_by_label("HTTPS API 地址", exact=True)).to_be_visible()
+                assert page.get_by_role("dialog").count() == 0
+                page.get_by_label("服务名称", exact=True).fill("验收服务")
+                page.get_by_label("HTTPS API 地址", exact=True).fill(
+                    model.url + "/chat/completions"
+                )
+                page.get_by_label("API Key", exact=True).fill("synthetic-acceptance-only")
+                page.get_by_role("button", name="保存服务配置", exact=True).click()
+                card = page.locator(".provider-card").filter(
+                    has=page.get_by_role("heading", name="验收服务", exact=True)
+                )
+                expect(card).to_be_visible()
+                provider = api.get("/api/v1/providers").json()["data"]["items"][0]
+                assert provider["endpoint"] == model.url
+                card.get_by_role("button", name="读取模型列表", exact=True).click()
+                page.get_by_label("选择模型 验收服务", exact=True).select_option("synthetic-agent")
+                expect(card.get_by_role("button", name="测试连接", exact=True)).to_be_enabled()
+                card.get_by_role("button", name="测试连接", exact=True).click()
+                expect(card).to_contain_text("连接：测试通过", timeout=20000)
+                card.get_by_role("button", name="测试知识库能力", exact=True).click()
+                expect(card).to_contain_text("知识库能力：测试通过", timeout=25000)
+                card.get_by_role("button", name="开始提问", exact=True).click()
+                page.get_by_label("问题", exact=True).fill("第一问：验收笔记写了什么？")
+                page.get_by_role("button", name="发送问题", exact=True).click()
+                expect(page.get_by_role("heading", name="资料回答", exact=True)).to_be_visible(
+                    timeout=25000
+                )
+                assert page.locator(".conversation-entry").count() == 1
+                page.get_by_role("button", name="E1 · 验收笔记", exact=True).click()
+                expect(page.get_by_role("dialog")).to_contain_text("第一段")
+                page.get_by_role("button", name="关闭来源段落", exact=True).click()
+                model.fail_next = True
+                page.get_by_label("问题", exact=True).fill("第二问：应该失败")
+                page.get_by_role("button", name="发送问题", exact=True).click()
+                expect(page.locator(".conversation-entry")).to_have_count(2, timeout=20000)
+                expect(
+                    page.locator(".conversation-entry").nth(1).get_by_role("alert")
+                ).to_be_visible(timeout=20000)
+                assert (
+                    page.locator(".conversation-entry").nth(1).locator(".answer-body").count() == 0
+                )
+                expect(page.locator(".conversation-entry").first).to_contain_text("第一问")
+                page.get_by_role("button", name="设置与数据", exact=True).click()
+                page.get_by_role("button", name="AI 助手", exact=True).click()
+                expect(page.locator(".conversation-entry")).to_have_count(2)
+                page.reload()
+                expect(page.get_by_role("heading", name="资料回答", exact=True)).to_be_visible()
+                study = next(s["root_folder_id"] for s in boot["sections"] if s["code"] == "study")
+                folder = post("/folders", parent_id=study, name="研究资料")
+                page.reload()
+                expect(page.get_by_role("heading", name="资料回答", exact=True)).to_be_visible()
+                page.get_by_role("button", name="调整范围", exact=True).click()
+                page.locator('select[aria-label="问答范围"]').select_option(folder["id"])
+                page.get_by_role("button", name="确认范围", exact=True).click()
+                expect(page.locator(".scope-bar .tag")).to_have_text("范围：学习 / 研究资料")
+                expect(page.locator(".conversation-entry").first).to_contain_text("全知识库")
+                results["api_setup_models_connection_and_synthetic_knowledge_probe"] = "passed"
+                results["multi_turn_failure_pairing_history_reload_citation_and_scope_metadata"] = (
+                    "passed"
+                )
+                page.screenshot(path=str(out / "ai-history.png"))
+                visit("/notes/" + note["id"])
+                page.get_by_role("button", name="AI 分析", exact=True).click()
+                page.get_by_role("button", name="确认分析", exact=True).click()
+                expect(page.get_by_text("已有分析结果", exact=True)).to_be_visible(timeout=25000)
+                calls = model.calls
+                page.get_by_role("button", name="关闭分析当前笔记", exact=True).click()
+                page.get_by_role("button", name="AI 分析", exact=True).click()
+                expect(page.get_by_text("已有分析结果", exact=True)).to_be_visible()
+                assert model.calls == calls
+                page.get_by_role("button", name="关闭分析当前笔记", exact=True).click()
+                page.reload()
+                expect(page.locator(".cm-content")).to_be_visible()
+                page.get_by_role("button", name="AI 分析", exact=True).click()
+                expect(page.get_by_text("已有分析结果", exact=True)).to_be_visible()
+                assert model.calls == calls
+                results["analysis_reopen_and_reload_without_repeated_model_call"] = "passed"
+                model.close()
+            if phase == "codex":
+                context.route(
+                    "https://auth.openai.com/**",
+                    lambda route: route.fulfill(
+                        status=200,
+                        content_type="text/html",
+                        body="<p>Simulated official consent page</p>",
+                    ),
+                )
+                visit("/settings/ai")
+                page.get_by_role("button", name="登录 Codex 账号", exact=True).click()
+                card = page.locator(".provider-card").filter(
+                    has=page.get_by_role("heading", name="Codex 账号", exact=True)
+                )
+                expect(card).to_be_visible()
+                with page.expect_popup() as popup:
+                    card.get_by_role("button", name="登录官方账号", exact=True).click()
+                popup.value.wait_for_url("https://auth.openai.com/**")
+                card.get_by_role("button", name="取消登录", exact=True).click()
+                expect(card.get_by_role("button", name="登录官方账号", exact=True)).to_be_visible()
+                Account.auto_auth = True
+                with page.expect_popup() as popup:
+                    card.get_by_role("button", name="登录官方账号", exact=True).click()
+                popup.value.wait_for_url("https://auth.openai.com/**")
+                expect(card.get_by_label("账号模型", exact=True)).to_have_value(
+                    "synthetic-codex", timeout=20000
+                )
+                card.get_by_role("button", name="测试连接", exact=True).click()
+                expect(card).to_contain_text("连接：测试通过", timeout=20000)
+                card.get_by_role("button", name="测试知识库能力", exact=True).click()
+                expect(card).to_contain_text("知识库能力：测试通过", timeout=25000)
+                card.get_by_role("button", name="开始提问", exact=True).click()
+                page.get_by_label("问题", exact=True).fill("验收内容")
+                page.get_by_role("button", name="发送问题", exact=True).click()
+                expect(page.get_by_text("Codex 合成回答", exact=True)).to_be_visible(timeout=20000)
+                visit("/settings/ai")
+                page.once("dialog", lambda d: d.accept())
+                page.get_by_role("button", name="退出账号", exact=True).click()
+                expect(page.get_by_role("button", name="登录官方账号", exact=True)).to_be_visible()
+                providers = api.get("/api/v1/providers").json()["data"]["items"]
+                assert not providers[0]["verified"] and not providers[0]["agent_verified"]
+                results[
+                    "codex_browser_ui_cancel_simulated_consent_auto_model_tests_question_logout"
+                ] = "passed with simulated consent/model"
+                page.screenshot(path=str(out / "codex.png"))
             assert not errors, errors
             browser.close()
     (out / "results.json").write_text(json.dumps(results, ensure_ascii=False, indent=2))
     print(json.dumps(results, ensure_ascii=False))
 finally:
+    if bridge:
+        bridge.shutdown()
+        bridge.server_close()
+        bridge.manager.close()
     server.terminate()
     try:
         server.wait(timeout=20)

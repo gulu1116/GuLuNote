@@ -854,12 +854,17 @@ export async function selectedProvider() {
   if (!id) throw Error("请先在当前页面选择服务商；未配置时到设置添加。");
   return id;
 }
-export async function waitAI(id: string, signal?: AbortSignal) {
+export async function waitAI(
+  id: string,
+  signal?: AbortSignal,
+  onProgress?: (r: any) => void,
+) {
   try {
     const deadline = Date.now() + 300000;
     while (Date.now() < deadline) {
       if (signal?.aborted) throw new DOMException("已取消", "AbortError");
       const r = await api("/ai/requests/" + id, { signal });
+      onProgress?.(r);
       if (r.state === "completed") return r;
       if (!["queued", "generating"].includes(r.state))
         throw Error(aiErrorMessage(r.error || r.result_json?.error || r.state));
@@ -876,6 +881,7 @@ export async function askServer(
   question: string,
   scope: string | string[],
   signal: AbortSignal,
+  onProgress?: (r: any) => void,
 ) {
   const section = boot.sections.find((r: any) => r.code === scope);
   const selected = Array.isArray(scope)
@@ -898,6 +904,13 @@ export async function askServer(
     provider.revision,
     selected,
   ]);
+  if (!conversation) {
+    try {
+      conversation =
+        JSON.parse(sessionStorage.getItem("gulunote.conversation") || "null") ||
+        undefined;
+    } catch {}
+  }
   if (conversation?.key !== key) conversation = undefined;
   const r = await write("/ai/questions", {
     question,
@@ -906,7 +919,13 @@ export async function askServer(
     ...(conversation ? { session_id: conversation.id } : {}),
   });
   conversation = { key, id: r.session_id };
-  const result = await waitAI(r.request_id, signal);
+  try {
+    sessionStorage.setItem(
+      "gulunote.conversation",
+      JSON.stringify(conversation),
+    );
+  } catch {}
+  const result = await waitAI(r.request_id, signal, onProgress);
   return {
     text: result.result_json.answer,
     mock: result.result_json.mock,
@@ -926,6 +945,9 @@ export async function askServer(
 let conversation: { key: string; id: string } | undefined;
 export const resetConversation = () => {
   conversation = undefined;
+  try {
+    sessionStorage.removeItem("gulunote.conversation");
+  } catch {}
 };
 export async function exportServer(id: string, pdf = false) {
   const r = await write("/exports", {

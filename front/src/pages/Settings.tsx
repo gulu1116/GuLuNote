@@ -10,12 +10,14 @@ import { useNavigate, useParams } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { type LibraryData, type Preferences, uid } from "../data/types";
 import { demoMode, restoreDemo } from "../data/repository";
-import { PageHead, Modal, ErrorMessage } from "../components/Primitives";
-import { AppearanceDialog } from "../components/AppearanceDialog";
+import { PageHead, ErrorMessage } from "../components/Primitives";
+import { ReadingSettings } from "../components/ReadingSettings";
+import { ResizeHandle, usePanelWidth } from "../components/ResizeHandle";
+import { useUnsavedChanges } from "../hooks/unsaved";
 import { backupBrowser, inspectBackup } from "../lib/backup";
 import { exportNote } from "../lib/export";
 const cards = [
-  ["appearance", "外观与阅读", "玻璃、图片、透明度、附属字样与点击题词"],
+  ["appearance", "阅读与显示", "明暗、字号与阅读宽度"],
   ["editor", "编辑与保存", "默认源码编辑、阅读字号与手动版本保留"],
   ["ai", "AI 服务", "服务商、模型、调用范围与连接状态"],
   ["storage", "文件与存储", "图片、普通附件及当前空间占用"],
@@ -25,31 +27,41 @@ const cards = [
 export function Settings() {
   const navigate = useNavigate();
   const { tab } = useParams();
+  const current = cards.some((c) => c[0] === tab) ? tab! : "editor";
+  const [width, setWidth] = usePanelWidth("settings", 180, 140, 300);
   return (
-    <section className="content-panel glass">
-      <PageHead
-        kicker="MAKE IT YOURS"
-        title="设置与数据"
-        description="让外观适合你，也让每一次保存都有清楚的去处。"
-      />
-      <div className="settings-cards">
-        {cards.map(([id, t, d]) => (
-          <button
-            className="settings-card"
-            key={id}
-            onClick={() => navigate("/settings/" + id)}
-          >
-            <h2>{t}</h2>
-            <p>{d}</p>
-            <span>打开 →</span>
-          </button>
-        ))}
+    <section className="content-panel">
+      <PageHead kicker="" title="设置与数据" />
+      <div
+        className="settings-layout"
+        style={{ gridTemplateColumns: `${width}px 6px minmax(0,1fr)` }}
+      >
+        <nav className="settings-nav" aria-label="设置分类">
+          {cards.map(([id, title]) => (
+            <button
+              key={id}
+              className={`nav ${current === id ? "active" : ""}`}
+              aria-current={current === id ? "page" : undefined}
+              onClick={() => navigate("/settings/" + id)}
+            >
+              {title}
+            </button>
+          ))}
+        </nav>
+        <ResizeHandle
+          label="调整设置导航宽度"
+          value={width}
+          onChange={setWidth}
+          min={140}
+          max={300}
+          reset={180}
+        />
+        {current === "appearance" ? (
+          <ReadingSettings />
+        ) : (
+          <SettingsPanel key={current} tab={current} onClose={() => {}} />
+        )}
       </div>
-      {tab === "appearance" ? (
-        <AppearanceDialog onClose={() => navigate("/settings")} />
-      ) : (
-        tab && <SettingsPanel tab={tab} onClose={() => navigate("/settings")} />
-      )}
     </section>
   );
 }
@@ -74,6 +86,11 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
     total_estimated_bytes: number;
   } | null>(null);
   const [usageError, setUsageError] = useState("");
+  useUnsavedChanges(
+    JSON.stringify(prefs) !== JSON.stringify(data!.preferences) ||
+      imports.length > 0 ||
+      !!restore,
+  );
   const [videoInput, setVideoInput] = useState(
     (prefs.videoExtensions || [".mp4", ".webm"]).join(", "),
   );
@@ -106,7 +123,8 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
     }
   };
   return (
-    <Modal title={title} onClose={onClose}>
+    <div className="settings-content">
+      <h2>{title}</h2>
       <ErrorMessage message={error} />
       {tab === "editor" && (
         <>
@@ -473,7 +491,7 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
           {busy && <p role="status">正在处理，请稍候…</p>}
         </>
       )}
-    </Modal>
+    </div>
   );
 }
 export function Activity() {

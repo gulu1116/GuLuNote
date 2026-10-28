@@ -1,0 +1,47 @@
+export type Provider = {
+  id: string;
+  revision: string;
+  display_name: string;
+  kind: string;
+  endpoint: string;
+  model: string;
+  key_configured: boolean;
+  verified: boolean;
+  agent_verified?: boolean;
+  last_test_status?: string;
+  agent_test_status?: string;
+  parameters_json: Record<string, unknown>;
+};
+export function providerReady(p?: Provider) {
+  return (
+    !!p &&
+    (p.kind === "mock" ||
+      (!!p.model &&
+        p.verified &&
+        (!p.parameters_json.agent_mode || p.agent_verified === true)))
+  );
+}
+export function providerStatus(p: Provider) {
+  if (p.kind === "mock") return "模拟服务";
+  if (!p.model) return "待选择模型";
+  if (p.kind !== "codex" && !p.key_configured) return "待填写密钥";
+  if (!p.verified)
+    return p.last_test_status === "failed" ? "连接测试失败" : "待测试连接";
+  if (p.parameters_json.agent_mode && !p.agent_verified)
+    return p.agent_test_status === "failed"
+      ? "知识库能力测试失败"
+      : "待测试知识库能力";
+  return "可提问";
+}
+export function aiPhase(phase?: string) {
+  const labels: Record<string, string> = {
+    queued: "正在排队",
+    pending: "正在排队",
+    running: "正在处理",
+    generating: "正在生成回答",
+    agent_search_notes: "正在检索笔记",
+    agent_read_note: "正在读取资料",
+    preparing: "正在准备资料",
+  };
+  return labels[phase || ""] || "正在等待模型返回";
+}

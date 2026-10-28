@@ -321,8 +321,9 @@ export async function askLibrary(
   scope: string | string[],
   data: LibraryData,
   signal: AbortSignal,
+  onProgress?: (r: any) => void,
 ): Promise<Answer> {
-  if (!demoMode) return askServer(question, scope, signal);
+  if (!demoMode) return askServer(question, scope, signal, onProgress);
   await new Promise<void>((resolve, reject) => {
     const t = setTimeout(resolve, 500);
     signal.addEventListener(
