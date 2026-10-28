@@ -150,7 +150,7 @@ export function Attachments({
     setBusy(false);
   };
   return (
-    <Modal title="附件" onClose={onClose}>
+    <Modal side title="附件" onClose={onClose}>
       <ErrorMessage message={error} />
       <label className="secondary file-button">
         {busy ? "正在保存文件…" : "选择图片或附件"}
@@ -227,7 +227,7 @@ export function History({
     [busy, setBusy] = useState(false);
   const v = versions.find((v) => v.id === selected);
   return (
-    <Modal title="手动历史" onClose={onClose}>
+    <Modal side title="手动历史" onClose={onClose}>
       <ErrorMessage message={error} />
       {versions.map((v) => (
         <button

@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { today } from "../data/types";
 import { taskPeriod } from "../lib/domain";
-import { HomeHero } from "../components/HomeHero";
+
 import { NoteList } from "../components/NoteList";
 import { Icon } from "../components/Primitives";
 export function Home() {
@@ -24,7 +24,12 @@ export function Home() {
     .slice(0, 5);
   return (
     <>
-      <HomeHero />
+      <div className="page-head">
+        <div>
+          <h1>工作台</h1>
+          <p>最近编辑的笔记和今天的安排</p>
+        </div>
+      </div>
       <div className="home-grid">
         <section className="notes-panel glass">
           <div className="panel-head">
@@ -74,7 +79,7 @@ export function Home() {
             </div>
             <button
               className="text-button"
-              onClick={() => navigate("/sections/work/folders/root")}
+              onClick={() => navigate("/library")}
             >
               查看全部 →
             </button>
@@ -194,7 +199,11 @@ export function Home() {
                     {d.notes.filter((n) => n.section === "inbox").length} 篇
                   </small>
                 </div>
-                <p className="pending-copy">有几篇笔记，等一个合适的位置。</p>
+                <p className="pending-copy">
+                  {d.notes.some((n) => n.section === "inbox")
+                    ? "这些笔记还未归类。"
+                    : "暂时没有待整理笔记。"}
+                </p>
                 <button
                   className="task-footer"
                   onClick={() => navigate("/inbox")}

@@ -7,13 +7,13 @@ import {
 } from "react";
 import type { Appearance } from "../data/types";
 export const defaults: Appearance = {
-  glassEnabled: true,
+  glassEnabled: false,
   backgroundId: "wild",
   transparency: 28,
   colorMode: "light",
   titleAssetId: "fengyue-final",
   subtitleVisible: true,
-  clickPhraseEnabled: true,
+  clickPhraseEnabled: false,
   reduceMotion: false,
   nextPhraseIndex: 0,
 };
@@ -93,8 +93,8 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
   }, []);
   useEffect(() => {
     document.body.classList.toggle("dark", dark);
-    document.body.classList.toggle("paper", !prefs.glassEnabled);
-    document.body.classList.toggle("reduce-motion", prefs.reduceMotion);
+    document.body.classList.add("paper");
+    document.body.classList.toggle("reduce-motion", true);
     document.body.style.setProperty(
       "--alpha",
       String(1 - prefs.transparency / 100),

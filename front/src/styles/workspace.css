@@ -1,0 +1,375 @@
+/* 日常工作区：内容随窗口变化，导航与工具面板可调整。 */
+@media screen {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    background: #faf9f6;
+  }
+  body.dark {
+    background: #182721;
+  }
+  #scene,
+  #veil {
+    display: none;
+  }
+  .shell {
+    height: 100dvh;
+    min-height: 0;
+    max-width: none;
+    margin: 0;
+    padding: 0;
+    gap: 0;
+  }
+  .sidebar {
+    position: relative;
+    top: 0;
+    height: 100%;
+    min-height: 0;
+    overflow: auto;
+    padding: 22px 12px 12px;
+    border: 0;
+    border-right: 1px solid var(--line);
+  }
+  .sidebar .brand {
+    margin-bottom: 20px;
+  }
+  .sidebar .nav-title {
+    margin-top: 18px;
+  }
+  .sidebar .nav {
+    padding: 9px 12px;
+    min-height: 40px;
+  }
+  .nav-collapsed .sidebar {
+    visibility: hidden;
+    overflow: hidden;
+    padding: 0;
+  }
+  .nav-collapsed > .resize-handle {
+    visibility: hidden;
+  }
+  .sidebar-foot {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    align-items: center;
+  }
+  .sidebar-foot .demo-caption {
+    width: 100%;
+  }
+  .workspace {
+    height: 100%;
+    overflow: auto;
+    padding: 0 24px 20px;
+    min-width: 0;
+  }
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 8;
+    background: rgb(var(--paper));
+    border-bottom: 1px solid var(--line);
+    margin-bottom: 0;
+    min-height: 64px;
+  }
+  .glass,
+  .paper .glass {
+    border-radius: 0;
+    box-shadow: none;
+    border: 0;
+    background: rgb(var(--paper));
+  }
+  .glass::before,
+  .glass::after {
+    display: none;
+  }
+  .content-panel {
+    padding: 22px 0;
+    min-height: 0;
+  }
+  .workspace > .footer {
+    display: none;
+  }
+  .page-head {
+    margin: 0 0 22px;
+    padding-top: 12px;
+    gap: 16px;
+  }
+  .page-head h1 {
+    font:
+      600 25px/1.4 Ui,
+      system-ui,
+      sans-serif;
+    margin: 0 0 8px;
+  }
+  .page-kicker {
+    display: none;
+  }
+  .home-grid {
+    margin-top: 0;
+    gap: 24px;
+  }
+  .notes-panel,
+  .task-card {
+    padding: 12px 0;
+  }
+  .task-card {
+    border: 1px solid var(--line);
+    border-radius: 8px;
+  }
+  .task-card .card-title,
+  .task-card .pending-copy,
+  .task-card .pending-row {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+  .task-inner {
+    margin: 0 12px;
+  }
+  button:not([class]),
+  button[class=""] {
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: rgb(var(--paper));
+    padding: 7px 12px;
+    margin: 3px;
+  }
+  .sync-status {
+    position: fixed;
+    bottom: 12px;
+    left: 12px;
+    max-width: min(620px, calc(100vw - 24px));
+    padding: 12px;
+    background: rgb(var(--paper));
+    border: 1px solid var(--line);
+    z-index: 30;
+    border-radius: 6px;
+  }
+  .resize-handle {
+    align-self: stretch;
+    position: relative;
+    width: 6px;
+    min-height: 32px;
+    cursor: col-resize;
+    touch-action: none;
+    z-index: 5;
+    background: transparent;
+  }
+  .resize-handle:hover,
+  .resize-handle:focus-visible {
+    background: var(--accent);
+    outline: none;
+  }
+  .resizing,
+  .resizing * {
+    cursor: col-resize !important;
+    user-select: none !important;
+  }
+  .writing-grid {
+    min-height: 260px;
+  }
+  .source-editor .cm-editor {
+    min-height: min(520px, calc(100dvh - 300px)) !important;
+  }
+  .writing-grid[data-mode="split"] {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .writing-grid[data-mode="split"] .source-block {
+    display: block;
+  }
+  .reading-block {
+    padding-top: 0;
+  }
+  .savebar {
+    margin-top: 18px;
+    border-top: 1px solid var(--line);
+    padding-top: 10px;
+  }
+  .panel-dialog[open] {
+    position: fixed;
+    top: 0;
+    right: 0;
+    margin: 0 0 0 auto;
+    height: 100dvh;
+    max-height: 100dvh;
+    max-width: calc(100vw - 16px);
+    border-radius: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .panel-dialog > .resize-handle {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+  }
+  .panel-dialog .detail-body {
+    flex: 1;
+    min-height: 0;
+    max-height: none;
+  }
+  .dialog-head,
+  .dialog-foot {
+    flex-shrink: 0;
+  }
+  .detail-dialog {
+    border-radius: 8px;
+  }
+  .quiet-card,
+  .evidence-card,
+  .settings-card {
+    border-radius: 6px;
+    box-shadow: none;
+  }
+  .inline-create {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
+  .inline-create .form-input {
+    margin: 6px 0;
+  }
+  .folder-layout {
+    display: grid;
+    grid-template-columns: var(--folder-width, 210px) 6px minmax(0, 1fr);
+    min-width: 0;
+    gap: 0;
+  }
+  .folder-layout > .folder-tree {
+    min-width: 0;
+    padding: 8px;
+    overflow: auto;
+  }
+  .folder-layout > .library-content {
+    padding-left: 18px;
+  }
+  .folder-tree-line .tree-toggle {
+    border: 0;
+    background: none;
+    padding: 5px;
+    width: 26px;
+    flex-shrink: 0;
+  }
+  .folder-tree .tree-row {
+    flex: 1;
+    min-width: 0;
+  }
+  .folder-tree-line .tree-more {
+    margin: 0;
+  }
+  .folder-menu {
+    margin: 0 0 10px 12px;
+    border: 1px solid var(--line);
+    padding: 4px;
+  }
+  .folder-menu button {
+    display: block;
+    width: 100%;
+    text-align: left;
+    border: 0;
+  }
+  .child-folders {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 16px;
+  }
+  .tag-editor {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 10px 0;
+  }
+  .tag-editor .form-input {
+    width: 160px;
+    margin: 0;
+  }
+  .tag-editor button {
+    border: 1px solid var(--line);
+    padding: 5px 8px;
+    background: var(--soft);
+    border-radius: 4px;
+  }
+  .note-path button {
+    border: 0;
+    background: none;
+    color: var(--sub);
+    padding: 0;
+    text-decoration: underline;
+  }
+  .empty {
+    padding: 30px 16px;
+  }
+  @media (max-width: 1100px) {
+    .home-grid {
+      grid-template-columns: minmax(0, 1fr) 270px;
+    }
+  }
+  @media (max-width: 900px) {
+    .home-grid {
+      grid-template-columns: 1fr;
+    }
+    .side-stack {
+      grid-template-columns: 1fr 1fr;
+      display: grid;
+    }
+  }
+  @media (max-width: 767px) {
+    .shell {
+      display: block;
+    }
+    .shell > .sidebar,
+    .shell > .resize-handle {
+      display: none;
+    }
+    .workspace {
+      padding: 0 14px 90px;
+    }
+    .mobile-head {
+      min-height: 56px;
+      height: auto;
+    }
+    .mobile-head .brand {
+      margin: 0;
+    }
+    .topbar {
+      display: none;
+    }
+    .page-head h1 {
+      font-size: 22px;
+    }
+    .side-stack {
+      display: block;
+    }
+    .content-panel {
+      padding-top: 12px;
+    }
+    .folder-layout {
+      display: block !important;
+    }
+    .folder-layout > .resize-handle {
+      display: none;
+    }
+    .folder-layout > .library-content {
+      padding-left: 0;
+    }
+    .folder-layout .folder-tree {
+      display: none;
+    }
+    .folder-layout .folder-tree.expanded {
+      display: block;
+    }
+    .writing-grid[data-mode="split"] {
+      grid-template-columns: 1fr;
+    }
+    .sync-status {
+      bottom: 76px;
+    }
+    .savebar {
+      bottom: 0;
+    }
+  }
+}

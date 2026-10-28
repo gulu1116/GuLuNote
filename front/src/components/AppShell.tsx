@@ -1,21 +1,22 @@
-import { resolveCreated } from '../data/repository';
+import { resolveCreated } from "../data/repository";
 import { useEffect, useState, type ReactNode } from "react";
 import { useLocation, useNavigate, Outlet } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { useAppearance } from "../hooks/appearance";
 import { sectionNames, type Section, uid } from "../data/types";
 import { Icon, ErrorMessage, Modal } from "./Primitives";
-import { AppearanceDialog } from "./AppearanceDialog";
+import { ResizeHandle, usePanelWidth } from "./ResizeHandle";
 export function AppShell() {
   const { data, loading, error, reload, run, mode } = useLibrary();
   const { prefs, setPrefs, dark, storageError } = useAppearance();
   const navigate = useNavigate(),
     location = useLocation();
-  const [appearance, setAppearance] = useState(false),
+  const [collapsed, setCollapsed] = useState(false),
     [menu, setMenu] = useState(false),
     [creating, setCreating] = useState(false),
     [query, setQuery] = useState("");
   const path = location.pathname;
+  const [navWidth, setNavWidth] = usePanelWidth("navigation", 228, 180, 360);
   const label =
     path === "/home"
       ? "工作台"
@@ -54,11 +55,17 @@ export function AppShell() {
     if (creating) return;
     setCreating(true);
     const bits = path.split("/");
-    const section = (bits[1] === "sections" ? bits[2] : "inbox") as Section;
+    const currentNote =
+      bits[1] === "notes"
+        ? data?.notes.find((n) => n.id === bits[2])
+        : undefined;
+    const section = (currentNote?.section ||
+      (bits[1] === "sections" ? bits[2] : "inbox")) as Section;
     const folderId =
-      bits[3] === "folders" && bits[4] !== "root" && bits[4] !== "favorites"
+      currentNote?.folderId ||
+      (bits[3] === "folders" && bits[4] !== "root" && bits[4] !== "favorites"
         ? bits[4]
-        : null;
+        : null);
     const id = uid();
     try {
       await run({
@@ -126,8 +133,15 @@ export function AppShell() {
       <a className="skip-link" href="#main-content">
         跳到主要内容
       </a>
-      <div className="shell">
-        <aside className="sidebar glass">
+      <div
+        className={`shell ${collapsed ? "nav-collapsed" : ""}`}
+        style={{
+          gridTemplateColumns: collapsed
+            ? "0px 0px minmax(0,1fr)"
+            : `${navWidth}px 6px minmax(0,1fr)`,
+        }}
+      >
+        <aside className="sidebar glass" aria-label="主导航">
           <button className="brand" onClick={() => navigate("/home")}>
             <Icon name="book" />
             GuLuNote
@@ -157,9 +171,11 @@ export function AppShell() {
             path === "/planner",
           )}
           {nav("AI 助手", "spark", "/assistant", path === "/assistant")}
+          {nav("全部笔记", "book", "/library", path === "/library")}
           <div className="nav-title">我的知识库</div>
           {sections()}
           <div className="nav-tail">
+            {nav("后台任务", "calendar", "/activity", path === "/activity")}
             {nav(
               "设置与数据",
               "settings",
@@ -186,6 +202,14 @@ export function AppShell() {
                   : error
                     ? "本地服务不可达"
                     : "本地服务已连接"}
+              <button
+                className="text-button"
+                onClick={() =>
+                  window.dispatchEvent(new Event("gulunote:recovery"))
+                }
+              >
+                同步与草稿
+              </button>
               <div className="demo-caption">
                 {mode === "demo"
                   ? "演示数据 · 可编辑与保存"
@@ -194,6 +218,14 @@ export function AppShell() {
             </div>
           </div>
         </aside>
+        <ResizeHandle
+          label="调整导航宽度"
+          value={navWidth}
+          onChange={setNavWidth}
+          min={180}
+          max={360}
+          reset={228}
+        />
         <main className="workspace" id="main-content">
           <div className="mobile-head">
             <button
@@ -215,21 +247,30 @@ export function AppShell() {
               </button>{" "}
               <button
                 className="icon-btn"
-                aria-label="外观设置"
-                onClick={() => setAppearance(true)}
+                aria-label="打开设置"
+                onClick={() => navigate("/settings")}
               >
                 <Icon name="settings" />
               </button>
             </div>
           </div>
           <div className="topbar">
-            <span className="breadcrumb">{label}</span>
+            <div className="action-row">
+              <button
+                className="icon-btn"
+                aria-label={collapsed ? "展开导航" : "收起导航"}
+                onClick={() => setCollapsed(!collapsed)}
+              >
+                <Icon name="menu" />
+              </button>
+              <span className="breadcrumb">{label}</span>
+            </div>
             <div className="top-actions">
               {newButton}
               <button
                 className="icon-btn"
-                aria-label="外观设置"
-                onClick={() => setAppearance(true)}
+                aria-label="打开设置"
+                onClick={() => navigate("/settings")}
               >
                 <Icon name="settings" />
               </button>
@@ -291,7 +332,7 @@ export function AppShell() {
           </button>
         ))}
       </nav>
-      {appearance && <AppearanceDialog onClose={() => setAppearance(false)} />}{" "}
+
       {menu && (
         <Modal title="我的知识库" onClose={() => setMenu(false)}>
           <div onClick={() => setMenu(false)}>

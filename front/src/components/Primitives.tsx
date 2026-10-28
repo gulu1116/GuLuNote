@@ -5,6 +5,7 @@ import {
   type ReactNode,
   type FormEvent,
 } from "react";
+import { ResizeHandle, usePanelWidth } from "./ResizeHandle";
 import icons from "../lib/icons.json";
 const paths: Record<string, string> = {
   book: "M4 4h6l2 2 2-2h6v15h-6l-2 2-2-2H4z M12 6v15",
@@ -138,21 +139,39 @@ export function Modal({
   onClose,
   footer,
   wide = false,
+  side = false,
+  confirmDiscard = false,
 }: {
   title: string;
   children: ReactNode;
   onClose: () => void;
   footer?: ReactNode;
   wide?: boolean;
+  side?: boolean;
+  confirmDiscard?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
+  const [width, setWidth] = usePanelWidth(`panel.${title}`, 480, 320, 960);
+  const dirty = useRef(false);
+  const close = () => {
+    if (
+      !confirmDiscard ||
+      !dirty.current ||
+      window.confirm("放弃尚未保存的更改？")
+    )
+      onClose();
+  };
   const closeRef = useRef(onClose);
-  closeRef.current = onClose;
+  closeRef.current = close;
   useEffect(() => {
     const d = ref.current!;
     const active = document.activeElement as HTMLElement | null;
     d.showModal();
+    const input = d.querySelector<HTMLElement>(
+      "[data-autofocus], input:not([type=hidden]):not(:disabled), textarea:not(:disabled)",
+    );
+    input?.focus();
     const cancel = (e: Event) => {
       e.preventDefault();
       closeRef.current();
@@ -186,16 +205,37 @@ export function Modal({
   return (
     <dialog
       ref={ref}
-      className={wide ? "appearance-dialog" : "detail-dialog"}
+      className={
+        wide
+          ? "appearance-dialog"
+          : `detail-dialog ${side ? "panel-dialog" : ""}`
+      }
+      style={side ? { width } : undefined}
+      onInputCapture={() => {
+        dirty.current = true;
+      }}
+      onChangeCapture={() => {
+        dirty.current = true;
+      }}
       aria-labelledby={id}
     >
+      {side && (
+        <ResizeHandle
+          label={`调整${title}面板宽度`}
+          value={width}
+          onChange={setWidth}
+          min={320}
+          max={960}
+          reverse
+          reset={480}
+        />
+      )}
       <div className="dialog-head">
         <h2 id={id}>{title}</h2>
         <button
           className="icon-btn"
-          onClick={onClose}
+          onClick={() => closeRef.current()}
           aria-label={`关闭${title}`}
-          autoFocus
         >
           <Icon name="close" />
         </button>
@@ -205,7 +245,7 @@ export function Modal({
         {footer || (
           <>
             <span />
-            <button className="secondary" onClick={onClose}>
+            <button className="secondary" onClick={() => closeRef.current()}>
               关闭
             </button>
           </>

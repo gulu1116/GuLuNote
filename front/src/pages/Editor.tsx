@@ -250,7 +250,7 @@ function NoteEditor({ note }: { note: Note }) {
         !!vv && window.innerHeight - vv.height > 150,
       );
       setCompact(
-        (document.querySelector(".writing-grid")?.clientWidth || 1000) < 860,
+        (document.querySelector(".writing-grid")?.clientWidth || 1000) < 720,
       );
     };
     vv?.addEventListener("resize", resize);
@@ -300,10 +300,24 @@ function NoteEditor({ note }: { note: Note }) {
     }
     if (uploadController.current === request) setUploadProgress("");
   };
+  useEffect(() => {
+    const grid = document.querySelector(".writing-grid");
+    if (!grid) return;
+    const observer = new ResizeObserver((entries) => {
+      const narrow = entries[0].contentRect.width < 720;
+      setCompact(narrow);
+      if (narrow && mode === "split") {
+        setMode("source");
+        notify("窗口较窄，已切换为编辑");
+      }
+    });
+    observer.observe(grid);
+    return () => observer.disconnect();
+  }, [mode]);
   const changeMode = (m: typeof mode) => {
     if (m === "split" && compact) {
-      setMode("read");
-      notify("当前宽度不足以并排显示，已切换为单区预览");
+      setMode("source");
+      notify("窗口较窄，已切换为编辑；放大后可再次打开分栏");
       return;
     }
     if (m === "rich") setRichKey((k) => k + 1);
@@ -354,8 +368,9 @@ function NoteEditor({ note }: { note: Note }) {
             className="primary"
             disabled={busy || composing}
             onClick={() => void save(true)}
+            title="当前内容会自动保存；点击另留一个可恢复的版本"
           >
-            {busy ? "正在保存" : "手动保存"}
+            {busy ? "正在保存" : "保存版本"}
           </button>
         }
       />

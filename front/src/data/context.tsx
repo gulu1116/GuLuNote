@@ -70,6 +70,12 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       mutations.current--;
     }
   }, []);
+  const [recovery, setRecovery] = useState(false);
+  useEffect(() => {
+    const show = () => setRecovery(true);
+    window.addEventListener("gulunote:recovery", show);
+    return () => window.removeEventListener("gulunote:recovery", show);
+  }, []);
   const [pendingCount, setPendingCount] = useState(0);
   const [syncMessage, setSyncMessage] = useState("");
   const [drafts, setDrafts] = useState<Awaited<
@@ -120,10 +126,17 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
         mode: demoMode ? "demo" : "api",
       }}
     >
-      {!demoMode && (
+      {!demoMode && (recovery || pendingCount > 0 || syncMessage) && (
         <div className="sync-status" role="status">
           {pendingCount > 0 && <>待同步或已隔离 {pendingCount} 项 </>}
-          {syncMessage}
+          {syncMessage || (pendingCount ? "等待同步" : "内容已同步")}
+          <button
+            className="text-button"
+            onClick={() => setRecovery(false)}
+            aria-label="收起同步与草稿"
+          >
+            收起
+          </button>
           <button
             onClick={() =>
               void synchronize()
