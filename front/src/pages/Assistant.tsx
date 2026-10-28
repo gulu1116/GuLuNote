@@ -73,6 +73,8 @@ export function Assistant() {
     [selected, setSelected] = useState<string[]>([]),
     [scopeOpen, setScopeOpen] = useState(false),
     [query, setQuery] = useState("");
+  const [draftScope, setDraftScope] = useState("all");
+  const [draftSelected, setDraftSelected] = useState<string[]>([]);
   const [provider, setProvider] = useState<Provider>(),
     [entries, setEntries] = useState<Entry[]>([]),
     [error, setError] = useState(""),
@@ -215,7 +217,12 @@ export function Assistant() {
         <button
           className="text-button"
           disabled={!!busy}
-          onClick={() => setScopeOpen(true)}
+          onClick={() => {
+            setDraftScope(scope);
+            setDraftSelected(selected);
+            setQuery("");
+            setScopeOpen(true);
+          }}
         >
           调整范围
         </button>
@@ -274,6 +281,9 @@ export function Assistant() {
               </div>
             )}
             {item.error && <ErrorMessage message={item.error} />}
+            {item.status === "cancelled" && !item.error && (
+              <p role="status">已停止，本次未得到完整回答。</p>
+            )}
             {item.status === "sources_deleted" && (
               <p role="alert">相关资料已删除，这条回答已失效。</p>
             )}
@@ -350,11 +360,8 @@ export function Assistant() {
           <select
             className="form-input"
             aria-label="问答范围"
-            value={scope}
-            onChange={(e) => {
-              setScope(e.target.value);
-              resetConversation();
-            }}
+            value={draftScope}
+            onChange={(e) => setDraftScope(e.target.value)}
           >
             <option value="all">全知识库</option>
             <option value="selected">指定多篇笔记</option>
@@ -384,21 +391,20 @@ export function Assistant() {
               ))}
             </optgroup>
           </select>
-          {scope === "selected" && (
+          {draftScope === "selected" && (
             <fieldset className="scope-notes">
-              <legend>已选 {selected.length} 篇笔记</legend>
+              <legend>已选 {draftSelected.length} 篇笔记</legend>
               {matching.map((n) => (
                 <label className="checkline" key={n.id}>
                   <input
                     type="checkbox"
-                    checked={selected.includes(n.id)}
+                    checked={draftSelected.includes(n.id)}
                     onChange={(e) => {
-                      setSelected(
+                      setDraftSelected(
                         e.target.checked
-                          ? [...selected, n.id]
-                          : selected.filter((id) => id !== n.id),
+                          ? [...draftSelected, n.id]
+                          : draftSelected.filter((id) => id !== n.id),
                       );
-                      resetConversation();
                     }}
                   />
                   {n.title}
@@ -409,7 +415,16 @@ export function Assistant() {
               ))}
             </fieldset>
           )}
-          <button className="primary" onClick={() => setScopeOpen(false)}>
+          <button
+            className="primary"
+            disabled={draftScope === "selected" && !draftSelected.length}
+            onClick={() => {
+              setScope(draftScope);
+              setSelected(draftSelected);
+              resetConversation();
+              setScopeOpen(false);
+            }}
+          >
             确认范围
           </button>
         </Modal>

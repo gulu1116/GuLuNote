@@ -116,7 +116,7 @@ try:
             page.get_by_label("笔记标题").fill("系统闭环验收")
             page.locator(".cm-content").fill("第一版正文")
             wait_body(nid, "第一版正文")
-            page.get_by_role("button", name="手动保存", exact=True).click()
+            page.get_by_role("button", name="保存版本", exact=True).click()
             expect(page.get_by_role("status").filter(has_text="留下手动版本")).to_be_visible(
                 timeout=15000
             )
@@ -178,7 +178,7 @@ try:
             page.locator(".cm-content").fill(
                 current_body + "\n\n```mermaid\ngraph TD\nA[输入] --> B[验证]\n```\n"
             )
-            page.get_by_role("button", name="手动保存", exact=True).click()
+            page.get_by_role("button", name="保存版本", exact=True).click()
             expect(page.get_by_role("status").filter(has_text="留下手动版本")).to_be_visible(
                 timeout=20000
             )
@@ -213,9 +213,7 @@ try:
             post("/providers", display_name="本机模拟服务", kind="mock")
             page.goto(origin + "/settings/ai")
             page.get_by_role("button", name="测试连接", exact=True).click()
-            expect(page.get_by_text("连接测试成功（仅发送测试文字）", exact=True)).to_be_visible(
-                timeout=15000
-            )
+            expect(page.get_by_text("连接测试通过。", exact=True)).to_be_visible(timeout=15000)
             results["provider_connection_test_ui"] = "passed"
             page.goto(origin + "/settings/data")
             page.get_by_label("选择便携笔记包").set_input_files(target)
@@ -338,7 +336,7 @@ try:
             page.get_by_label("预览顶部显示自动目录", exact=True).check()
             page.get_by_label("显示安全的 HTML 排版", exact=True).check()
             page.get_by_role("button", name="保存设置", exact=True).click()
-            expect(page.get_by_role("dialog")).to_have_count(0)
+            expect(page.get_by_role("status").filter(has_text="设置已保存")).to_be_visible()
             page.goto(origin + "/notes/" + reading_note)
             page.get_by_role("tab", name="预览", exact=True).click()
             expect(page.locator(".reading-block strong")).to_have_text("安全排版")
@@ -375,7 +373,7 @@ try:
             expect(page.get_by_label("服务端存储占用")).to_contain_text("数据库估算")
             page.get_by_label("允许的视频扩展名", exact=False).fill(".mp4, .webm, .mov")
             page.get_by_role("button", name="保存设置", exact=True).click()
-            expect(page.get_by_role("dialog")).to_have_count(0)
+            expect(page.get_by_role("status").filter(has_text="附件设置已保存")).to_be_visible()
             assert api.get("/api/v1/settings").json()["data"]["video_extensions"]["value"] == [
                 ".mp4",
                 ".webm",
@@ -384,7 +382,7 @@ try:
             page.goto(origin + "/settings/editor")
             page.get_by_label("知识库时区", exact=True).fill("America/Los_Angeles")
             page.get_by_role("button", name="保存设置", exact=True).click()
-            expect(page.get_by_role("dialog")).to_have_count(0)
+            expect(page.get_by_role("status").filter(has_text="设置已保存")).to_be_visible()
             page.goto(origin + "/planner")
             expected_date = page.evaluate(
                 "new Date().toLocaleDateString('sv-SE', {timeZone:'America/Los_Angeles'})"
@@ -400,8 +398,8 @@ try:
             page.get_by_label("服务商与模型", exact=True).select_option(index=1)
             page.get_by_role("button", name="调整范围", exact=True).click()
             page.get_by_role("combobox", name="问答范围", exact=True).select_option("selected")
-            page.get_by_label("范围验证0", exact=True).check()
-            page.get_by_label("范围验证1", exact=True).check()
+            page.get_by_role("checkbox", name=re.compile("^范围验证0")).check()
+            page.get_by_role("checkbox", name=re.compile("^范围验证1")).check()
             page.get_by_role("button", name="确认范围", exact=True).click()
             page.get_by_label("问题", exact=True).fill("范围验证")
             with page.expect_request("**/api/v1/ai/questions") as question_request:
@@ -410,7 +408,7 @@ try:
                 "kind": "selected_notes",
                 "note_ids": sorted(scope_notes[:2]),
             }
-            expect(page.get_by_text("Mock 演示结果 · 未调用外部模型", exact=True)).to_be_visible(
+            expect(page.get_by_text("模拟结果 · 未调用外部模型", exact=True)).to_be_visible(
                 timeout=15000
             )
             results["selected_notes_question_scope_mock_answer"] = "passed"

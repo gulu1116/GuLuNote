@@ -8,7 +8,11 @@ import { FolderTree } from "../components/FolderTree";
 import { FolderSelect } from "../components/FolderPicker";
 export { FolderSelect } from "../components/FolderPicker";
 import { TagEditor } from "../components/TagEditor";
-import { ResizeHandle, usePanelWidth } from "../components/ResizeHandle";
+import {
+  ResizeHandle,
+  usePanelWidth,
+  useAvailableWidth,
+} from "../components/ResizeHandle";
 import { PageHead, Icon, Modal, ErrorMessage } from "../components/Primitives";
 import { NoteList } from "../components/NoteList";
 export function NoteActions({
@@ -172,7 +176,13 @@ export function Library() {
     [note, setNote] = useState<Note | null>(null),
     [showTree, setShowTree] = useState(false),
     [limit, setLimit] = useState(30);
-  const [width, setWidth] = usePanelWidth("folders", 210, 150, 440);
+  const availableWidth = useAvailableWidth(".workspace");
+  const [width, setWidth] = usePanelWidth(
+    "folders",
+    210,
+    150,
+    Math.max(150, Math.min(440, availableWidth - 360)),
+  );
   const current = d.folders.find((f) => f.id === folderId);
   const rows = d.notes
     .filter(

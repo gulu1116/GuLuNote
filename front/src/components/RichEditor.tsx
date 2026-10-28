@@ -99,8 +99,8 @@ function Block({
           editor.state.doc.cut(0, editor.state.selection.to).toJSON() as Node,
         ).length;
         selection.current?.(
-          Math.min(raw.length, from),
-          Math.min(raw.length, to),
+          Math.min(serialize(editor.getJSON() as Node).length, from),
+          Math.min(serialize(editor.getJSON() as Node).length, to),
         );
       },
       onUpdate: ({ editor }) =>

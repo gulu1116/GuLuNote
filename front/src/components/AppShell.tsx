@@ -5,7 +5,7 @@ import { useLibrary } from "../data/context";
 import { useAppearance } from "../hooks/appearance";
 import { sectionNames, type Section, uid } from "../data/types";
 import { Icon, ErrorMessage, Modal } from "./Primitives";
-import { ResizeHandle, usePanelWidth } from "./ResizeHandle";
+import { ResizeHandle, usePanelWidth, useAvailableWidth } from "./ResizeHandle";
 export function AppShell() {
   const { data, loading, error, reload, run, mode } = useLibrary();
   const { prefs, setPrefs, dark, storageError } = useAppearance();
@@ -16,7 +16,13 @@ export function AppShell() {
     [creating, setCreating] = useState(false),
     [query, setQuery] = useState("");
   const path = location.pathname;
-  const [navWidth, setNavWidth] = usePanelWidth("navigation", 228, 180, 360);
+  const viewport = useAvailableWidth("body");
+  const [navWidth, setNavWidth] = usePanelWidth(
+    "navigation",
+    228,
+    180,
+    Math.max(180, Math.min(360, viewport - 520)),
+  );
   const label =
     path === "/home"
       ? "工作台"

@@ -365,13 +365,28 @@ try:
                 expect(page.get_by_role("heading", name="资料回答", exact=True)).to_be_visible()
                 page.get_by_role("button", name="调整范围", exact=True).click()
                 page.locator('select[aria-label="问答范围"]').select_option(folder["id"])
+                page.get_by_role("button", name="关闭问答范围", exact=True).click()
+                expect(page.locator(".scope-bar .tag")).to_have_text("范围：全知识库")
+                page.get_by_role("button", name="调整范围", exact=True).click()
+                page.locator('select[aria-label="问答范围"]').select_option(folder["id"])
                 page.get_by_role("button", name="确认范围", exact=True).click()
                 expect(page.locator(".scope-bar .tag")).to_have_text("范围：学习 / 研究资料")
                 expect(page.locator(".conversation-entry").first).to_contain_text("全知识库")
+                model.slow_next = True
+                page.get_by_label("问题", exact=True).fill("第三问：停止生成")
+                page.get_by_role("button", name="发送问题", exact=True).click()
+                page.get_by_role("button", name="停止回答", exact=True).click()
+                expect(page.locator(".conversation-entry")).to_have_count(3)
+                expect(page.locator(".conversation-entry").last).to_contain_text("已停止")
+                page.reload()
+                expect(page.locator(".conversation-entry")).to_have_count(3)
+                expect(page.locator(".conversation-entry").last).to_contain_text("已停止")
+                expect(page.locator(".conversation-entry").first).to_contain_text("第一问")
                 results["api_setup_models_connection_and_synthetic_knowledge_probe"] = "passed"
                 results["multi_turn_failure_pairing_history_reload_citation_and_scope_metadata"] = (
                     "passed"
                 )
+                results["scope_cancel_and_stopped_question_survive_reload"] = "passed"
                 page.screenshot(path=str(out / "ai-history.png"))
                 visit("/notes/" + note["id"])
                 page.get_by_role("button", name="AI 分析", exact=True).click()
@@ -400,14 +415,13 @@ try:
                     ),
                 )
                 visit("/settings/ai")
-                page.get_by_role("button", name="登录 Codex 账号", exact=True).click()
+                with page.expect_popup() as popup:
+                    page.get_by_role("button", name="登录 Codex 账号", exact=True).click()
+                popup.value.wait_for_url("https://auth.openai.com/**")
                 card = page.locator(".provider-card").filter(
                     has=page.get_by_role("heading", name="Codex 账号", exact=True)
                 )
                 expect(card).to_be_visible()
-                with page.expect_popup() as popup:
-                    card.get_by_role("button", name="登录官方账号", exact=True).click()
-                popup.value.wait_for_url("https://auth.openai.com/**")
                 card.get_by_role("button", name="取消登录", exact=True).click()
                 expect(card.get_by_role("button", name="登录官方账号", exact=True)).to_be_visible()
                 Account.auto_auth = True
@@ -435,6 +449,84 @@ try:
                     "codex_browser_ui_cancel_simulated_consent_auto_model_tests_question_logout"
                 ] = "passed with simulated consent/model"
                 page.screenshot(path=str(out / "codex.png"))
+            if phase == "common":
+                visit("/settings/appearance")
+                assert page.get_by_role("dialog").count() == 0
+                assert page.get_by_label("玻璃透明度").count() == 0
+                page.get_by_label("明暗模式", exact=True).select_option("dark")
+                page.wait_for_function(
+                    "document.body.classList.contains('dark') && document.body.classList.contains('paper')"
+                )
+                page.get_by_label("明暗模式", exact=True).select_option("light")
+                page.get_by_label("阅读字号", exact=True).fill("19")
+                page.once("dialog", lambda d: d.dismiss())
+                page.get_by_role("button", name="AI 服务", exact=True).click()
+                assert "/settings/appearance" in page.url
+                page.get_by_role("button", name="保存阅读设置", exact=True).click()
+                expect(page.get_by_role("status").filter(has_text="阅读设置已保存")).to_be_visible()
+                page.get_by_role("button", name="导入、导出与备份", exact=True).click()
+                expect(page.locator(".backup-guide")).to_contain_text("stop app")
+                assert page.get_by_role("heading", name="恢复浏览器备份", exact=True).count() == 0
+                visit("/notes/" + note["id"])
+                page.get_by_role("tab", name="分栏", exact=True).click()
+                handle = page.get_by_role("separator", name="调整编辑与预览宽度", exact=True)
+                handle.scroll_into_view_if_needed()
+                box = handle.bounding_box()
+                before = page.locator(".reading-block").bounding_box()["width"]
+                page.mouse.move(box["x"] + 3, box["y"] + 50)
+                page.mouse.down()
+                page.mouse.move(box["x"] - 67, box["y"] + 50, steps=10)
+                page.mouse.up()
+                assert page.locator(".reading-block").bounding_box()["width"] > before + 40
+                reference = post("/notes", title="富文本引用目标", markdown="参考资料")
+                page.reload()
+                expect(page.locator(".cm-content")).to_be_visible()
+                page.get_by_role("tab", name="富文本", exact=True).click()
+                block = page.get_by_role("textbox", name="富文本内容块", exact=True).first
+                block.fill("abcdef")
+                block.evaluate(
+                    """el=>{const text=el.querySelector('p').firstChild;const range=document.createRange();range.setStart(text,5);range.collapse(true);const selection=getSelection();selection.removeAllRanges();selection.addRange(range);document.dispatchEvent(new Event('selectionchange'));}"""
+                )
+                page.evaluate(
+                    "new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))"
+                )
+                assert page.evaluate("getSelection().anchorOffset") == 5
+                page.get_by_role("button", name="内部引用", exact=True).click()
+                page.locator("dialog select").select_option(reference["id"])
+                page.get_by_role("button", name="插入引用", exact=True).click()
+                expected = "abcde[富文本引用目标](note:" + reference["id"] + ")f"
+                for _ in range(90):
+                    body = api.get("/api/v1/notes/" + note["id"]).json()["data"]["markdown"]
+                    if body.startswith(expected):
+                        break
+                    time.sleep(0.1)
+                assert body.startswith(expected), body
+                post("/providers", display_name="任务入口测试", kind="mock")
+                provider = api.get("/api/v1/providers").json()["data"]["items"][0]
+                post(
+                    "/providers/" + provider["id"] + "/test", expected_revision=provider["revision"]
+                )
+                page.get_by_role("button", name="后台任务", exact=True).click()
+                expect(
+                    page.get_by_role("heading", name="连接测试：任务入口测试", exact=True)
+                ).to_be_visible(timeout=15000)
+                expect(page.locator(".file-row").filter(has_text="任务入口测试")).to_contain_text(
+                    "已完成", timeout=20000
+                )
+                visit("/planner")
+                expect(page.get_by_label("查看计划日期", exact=True)).to_be_visible()
+                for width in [320, 390, 768, 1024, 1366, 2560]:
+                    page.set_viewport_size({"width": width, "height": 800})
+                    page.goto(origin + "/settings/ai")
+                    expect(page.get_by_role("heading", name="AI 服务", exact=True)).to_be_visible()
+                    assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"), width
+                results[
+                    "reading_settings_unsaved_guard_backup_guide_and_no_inapplicable_restore"
+                ] = "passed"
+                results["split_handle_and_rich_insert_use_current_selection"] = "passed"
+                results["jobs_load_and_update_automatically_with_friendly_labels"] = "passed"
+                results["mobile_and_desktop_settings_widths"] = "passed"
+                page.screenshot(path=str(out / "settings.png"))
             assert not errors, errors
             browser.close()
     (out / "results.json").write_text(json.dumps(results, ensure_ascii=False, indent=2))

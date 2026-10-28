@@ -38,6 +38,15 @@ export function FolderTree({
   const [deleting, setDeleting] = useState<Folder | null>(null),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
+  useEffect(() => {
+    const ancestors = new Set<string>();
+    let folder = data!.folders.find((f) => f.id === currentId);
+    while (folder?.parentId && !ancestors.has(folder.parentId)) {
+      ancestors.add(folder.parentId);
+      folder = data!.folders.find((f) => f.id === folder!.parentId);
+    }
+    setClosed((old) => old.filter((id) => !ancestors.has(id)));
+  }, [currentId, section]);
   const open = (id: string) =>
     onOpen
       ? onOpen(id)

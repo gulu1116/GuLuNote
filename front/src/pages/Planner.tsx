@@ -207,8 +207,8 @@ export function Planner() {
     overdue: "逾期",
     all: "全部",
   };
-  const view =
-    (params.get("view") || "day") in views ? params.get("view")! : "day";
+  const requestedView = params.get("view") || "day";
+  const view = requestedView in views ? requestedView : "day";
   const now = today(data!.preferences.timezone),
     date = params.get("date") || now;
   const [query, setQuery] = useState(""),

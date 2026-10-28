@@ -11,8 +11,15 @@ import { useLibrary } from "../data/context";
 import { type LibraryData, type Preferences, uid } from "../data/types";
 import { demoMode, restoreDemo } from "../data/repository";
 import { PageHead, ErrorMessage } from "../components/Primitives";
+import { BackupGuide } from "../components/BackupGuide";
+import { aiErrorMessage } from "../lib/ai-errors";
+import { aiPhase } from "../lib/providers";
 import { ReadingSettings } from "../components/ReadingSettings";
-import { ResizeHandle, usePanelWidth } from "../components/ResizeHandle";
+import {
+  ResizeHandle,
+  usePanelWidth,
+  useAvailableWidth,
+} from "../components/ResizeHandle";
 import { useUnsavedChanges } from "../hooks/unsaved";
 import { backupBrowser, inspectBackup } from "../lib/backup";
 import { exportNote } from "../lib/export";
@@ -28,7 +35,13 @@ export function Settings() {
   const navigate = useNavigate();
   const { tab } = useParams();
   const current = cards.some((c) => c[0] === tab) ? tab! : "editor";
-  const [width, setWidth] = usePanelWidth("settings", 180, 140, 300);
+  const availableWidth = useAvailableWidth(".workspace");
+  const [width, setWidth] = usePanelWidth(
+    "settings",
+    180,
+    140,
+    Math.max(140, Math.min(300, availableWidth - 400)),
+  );
   return (
     <section className="content-panel">
       <PageHead kicker="" title="设置与数据" />
@@ -427,67 +440,77 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
               PDF 在笔记的“导出 PDF”中通过浏览器打印保存，不包含应用装饰。
             </p>
           </div>
-          <div className="file-row">
-            <h3>{demoMode ? "浏览器数据备份" : "完整知识库备份"}</h3>
-            <p className="inline-note">
-              {demoMode
-                ? "包含此浏览器的笔记、目录、任务、附件与手动版本。此包不是 MySQL 服务端备份。"
-                : "当前请按运行说明停止服务后备份；网页备份入口尚未开放。"}
-            </p>
-            <button
-              className="secondary"
-              disabled={busy || !demoMode}
-              onClick={() =>
-                void action(async () => {
-                  await backupBrowser(data!);
-                })
-              }
-            >
-              {demoMode ? "创建备份" : "请使用运行说明中的备份流程"}
-            </button>
-          </div>
-          <div className="file-row">
-            <h3>恢复浏览器备份</h3>
-            <label className="secondary file-button">
-              选择备份并预检
-              <input
-                type="file"
-                accept=".zip"
-                disabled={!demoMode || busy}
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f)
-                    void action(async () => setRestore(await inspectBackup(f)));
-                }}
-              />
-            </label>
-            {restore && (
-              <div className="danger-zone">
-                <p>
-                  预检通过：{restore.notes.length} 篇笔记、
-                  {restore.tasks.length} 个事项、{restore.assets.length}{" "}
-                  个附件。恢复将覆盖当前浏览器演示库。
-                </p>
-                <button className="secondary" onClick={() => setRestore(null)}>
-                  取消
-                </button>{" "}
-                <button
-                  className="danger-button"
-                  disabled={busy}
-                  onClick={() =>
-                    void action(async () => {
-                      replace(await restoreDemo(restore));
-                      setRestore(null);
-                      notify("浏览器数据已恢复");
-                      onClose();
-                    })
-                  }
-                >
-                  确认覆盖恢复
-                </button>
-              </div>
-            )}
-          </div>
+          {!demoMode && <BackupGuide />}
+          {demoMode && (
+            <div className="file-row">
+              <h3>浏览器演示数据备份</h3>
+              <p className="inline-note">
+                {demoMode
+                  ? "包含此浏览器的笔记、目录、任务、附件与手动版本。此包不是 MySQL 服务端备份。"
+                  : "当前请按运行说明停止服务后备份；网页备份入口尚未开放。"}
+              </p>
+              <button
+                className="secondary"
+                disabled={busy || !demoMode}
+                onClick={() =>
+                  void action(async () => {
+                    await backupBrowser(data!);
+                  })
+                }
+              >
+                {demoMode ? "创建备份" : "请使用运行说明中的备份流程"}
+              </button>
+            </div>
+          )}
+          {demoMode && (
+            <div className="file-row">
+              <h3>恢复浏览器备份</h3>
+              <label className="secondary file-button">
+                选择备份并预检
+                <input
+                  type="file"
+                  accept=".zip"
+                  disabled={!demoMode || busy}
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f)
+                      void action(async () =>
+                        setRestore(await inspectBackup(f)),
+                      );
+                  }}
+                />
+              </label>
+              {restore && (
+                <div className="danger-zone">
+                  <p>
+                    预检通过：{restore.notes.length} 篇笔记、
+                    {restore.tasks.length} 个事项、{restore.assets.length}{" "}
+                    个附件。恢复将覆盖当前浏览器演示库。
+                  </p>
+                  <button
+                    className="secondary"
+                    onClick={() => setRestore(null)}
+                  >
+                    取消
+                  </button>{" "}
+                  <button
+                    className="danger-button"
+                    disabled={busy}
+                    onClick={() =>
+                      void action(async () => {
+                        replace(await restoreDemo(restore));
+                        setRestore(null);
+                        notify("浏览器数据已恢复");
+                        onClose();
+                      })
+                    }
+                  >
+                    确认覆盖恢复
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
           {busy && <p role="status">正在处理，请稍候…</p>}
         </>
       )}
@@ -496,55 +519,119 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
 }
 export function Activity() {
   const { mode } = useLibrary();
-  const [jobs, setJobs] = useState<
-      {
-        id: string;
-        state: string;
-        phase: string;
-        result_json?: { transfer_id?: string };
-      }[]
-    >([]),
-    [error, setError] = useState("");
+  const [jobs, setJobs] = useState<any[]>([]),
+    [error, setError] = useState(""),
+    [loading, setLoading] = useState(true);
+  const load = async () => {
+    try {
+      const r = await api("/jobs?limit=100");
+      setJobs(r.items);
+      setError("");
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  };
+  useEffect(() => {
+    if (mode === "demo") {
+      setLoading(false);
+      return;
+    }
+    let active = true;
+    const update = async () => {
+      if (active) await load();
+    };
+    void update();
+    const timer = setInterval(update, 2000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [mode]);
+  const states: Record<string, string> = {
+    pending: "等待处理",
+    running: "正在处理",
+    retry_wait: "稍后重试",
+    succeeded: "已完成",
+    failed: "处理失败",
+    cancelled: "已停止",
+    needs_confirmation: "需要你确认后重试",
+  };
+  const names: Record<string, string> = {
+    provider_test: "AI 服务测试",
+    ai_question: "知识库问答",
+    ai_analysis: "笔记分析",
+    export: "导出笔记",
+    import: "导入笔记",
+    asset_process: "处理附件",
+    asset_delete: "清理附件",
+    codex_auth_cleanup: "清理官方账号授权",
+  };
   return (
-    <section className="content-panel glass">
+    <section className="content-panel">
       <PageHead
-        kicker="BACKGROUND ACTIVITY"
+        kicker=""
         title="后台任务"
-        description="只有真实完成的任务才会显示成功。"
+        description="自动更新任务进度。停止不会删除已保存的笔记。"
       />
-      {mode === "demo" ? (
-        <p>
-          当前没有后台任务。浏览器中的导入、导出与备份在各自操作界面显示结果。
-        </p>
-      ) : (
-        <>
-          <button
-            className="secondary"
-            onClick={() =>
-              api<{ items: typeof jobs }>("/jobs")
-                .then((r) => setJobs(r.items))
-                .catch((e) => setError(e.message))
-            }
-          >
-            刷新任务
-          </button>
-          <ErrorMessage message={error} />
-          {jobs.map((j) => (
-            <div className="file-row" key={j.id}>
-              {j.phase}
-              <small>{j.state}</small>
-              {j.state === "succeeded" && j.result_json?.transfer_id && (
-                <a
-                  href={`/api/v1/transfers/${j.result_json.transfer_id}/download`}
-                  download
-                >
-                  下载导出文件
-                </a>
-              )}
-            </div>
-          ))}
-        </>
-      )}
+      <button className="secondary" onClick={() => void load()}>
+        刷新任务
+      </button>
+      <ErrorMessage message={error} retry={() => void load()} />
+      {loading && <p role="status">正在读取任务…</p>}
+      {!loading && !jobs.length && <p>暂无后台任务。</p>}
+      {jobs.map((j) => (
+        <article className="file-row" key={j.id}>
+          <h3>{j.summary || names[j.type] || "后台处理"}</h3>
+          <p>
+            {states[j.state] || "状态暂不可用"}
+            {j.state === "running" ? ` · ${aiPhase(j.phase)}` : ""} ·{" "}
+            {new Date(j.created_at).toLocaleString("zh-CN")}
+          </p>
+          {j.last_error && (
+            <ErrorMessage message={aiErrorMessage(j.last_error)} />
+          )}
+          <div className="action-row">
+            {["pending", "running", "retry_wait"].includes(j.state) && (
+              <button
+                className="secondary"
+                onClick={() =>
+                  void import("../data/server")
+                    .then((s) => s.write(`/jobs/${j.id}/cancel`))
+                    .then(load)
+                    .catch((e) => setError(e.message))
+                }
+              >
+                停止任务
+              </button>
+            )}
+            {j.state === "succeeded" && j.result_json?.transfer_id && (
+              <a
+                className="secondary"
+                href={`/api/v1/transfers/${j.result_json.transfer_id}/download`}
+                download
+              >
+                下载导出文件
+              </a>
+            )}
+            {["failed", "cancelled", "needs_confirmation"].includes(
+              j.state,
+            ) && (
+              <p>
+                已保存的数据仍保留。
+                {j.type === "provider_test" ? (
+                  <a href="/settings/ai">检查 AI 配置并重新测试</a>
+                ) : j.type === "ai_question" ? (
+                  <a href="/assistant">回到问答记录重试</a>
+                ) : (
+                  <a href="/library">回到笔记并重新发起操作</a>
+                )}
+              </p>
+            )}
+          </div>
+        </article>
+      ))}
     </section>
   );
 }

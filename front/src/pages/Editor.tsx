@@ -23,7 +23,11 @@ import {
   References,
 } from "../components/EditorPanels";
 import { FolderTree } from "../components/FolderTree";
-import { ResizeHandle, usePanelWidth } from "../components/ResizeHandle";
+import {
+  ResizeHandle,
+  usePanelWidth,
+  useAvailableWidth,
+} from "../components/ResizeHandle";
 import { NoteActions } from "./Library";
 const RichEditor = lazy(() =>
   import("../components/RichEditor").then((m) => ({ default: m.RichEditor })),
@@ -31,7 +35,13 @@ const RichEditor = lazy(() =>
 export function Editor() {
   const { id } = useParams();
   const [treeOpen, setTreeOpen] = useState(true);
-  const [width, setWidth] = usePanelWidth("editor.folders", 200, 150, 360);
+  const availableWidth = useAvailableWidth(".workspace");
+  const [width, setWidth] = usePanelWidth(
+    "editor.folders",
+    200,
+    150,
+    Math.max(150, Math.min(360, availableWidth - 480)),
+  );
   const { data } = useLibrary();
   const note = data!.notes.find((n) => n.id === id);
   return note ? (
@@ -87,10 +97,21 @@ function NoteEditor({ note }: { note: Note }) {
     [busy, setBusy] = useState(false),
     [richKey, setRichKey] = useState(0),
     [compact, setCompact] = useState(false);
+  const [writingWidth, setWritingWidth] = useState(900);
+  const [previewWidth, setPreviewWidth] = usePanelWidth(
+    "editor.preview",
+    380,
+    240,
+    Math.max(240, writingWidth - 280),
+  );
   const [recoveredDraft, setRecoveredDraft] = useState<{
     title: string;
     body: string;
   } | null>(null);
+  const selectionLocked = useRef(false);
+  useEffect(() => {
+    selectionLocked.current = !!panel;
+  }, [panel]);
   const sourceInsert = useRef<((text: string) => void) | null>(null);
   const richSelection = useRef<{ from: number; to: number }>({
     from: 0,
@@ -355,6 +376,7 @@ function NoteEditor({ note }: { note: Note }) {
     const grid = document.querySelector(".writing-grid");
     if (!grid) return;
     const observer = new ResizeObserver((entries) => {
+      setWritingWidth(entries[0].contentRect.width);
       const narrow = entries[0].contentRect.width < 720;
       setCompact(narrow);
       if (narrow && mode === "split") {
@@ -393,7 +415,13 @@ function NoteEditor({ note }: { note: Note }) {
       return next.uploadedAssetId;
     });
   return (
-    <article className="content-panel editor-detail glass">
+    <article
+      className="content-panel editor-detail glass"
+      onPointerDownCapture={(e) => {
+        if ((e.target as Element).closest("[data-note-panel]"))
+          selectionLocked.current = true;
+      }}
+    >
       <PageHead
         kicker="WRITE & THINK"
         title={
@@ -450,7 +478,11 @@ function NoteEditor({ note }: { note: Note }) {
           ))}
         </div>
         <div className="action-row">
-          <button className="secondary" onClick={() => setPanel("attachments")}>
+          <button
+            className="secondary"
+            data-note-panel
+            onClick={() => setPanel("attachments")}
+          >
             附件 {data!.assets.filter((a) => a.noteId === note.id).length}
           </button>
           <button className="secondary" onClick={() => setPanel("history")}>
@@ -519,6 +551,11 @@ function NoteEditor({ note }: { note: Note }) {
         data-mode={mode}
         style={
           {
+            gridTemplateColumns:
+              mode === "split"
+                ? `minmax(0,1fr) 6px ${previewWidth}px`
+                : undefined,
+            columnGap: mode === "split" ? 0 : undefined,
             "--reading-size": `${data!.preferences.fontSize}px`,
             "--reading-width": `${data!.preferences.readingWidth}px`,
           } as React.CSSProperties
@@ -530,7 +567,8 @@ function NoteEditor({ note }: { note: Note }) {
               key={richKey}
               initial={body}
               onSelection={(from, to) => {
-                richSelection.current = { from, to };
+                if (!selectionLocked.current)
+                  richSelection.current = { from, to };
               }}
               onChange={(body) => edit({ ...current.current, body })}
             />
@@ -550,6 +588,17 @@ function NoteEditor({ note }: { note: Note }) {
               }}
               onError={setError}
             />
+            {mode === "split" && (
+              <ResizeHandle
+                label="调整编辑与预览宽度"
+                value={previewWidth}
+                onChange={setPreviewWidth}
+                min={240}
+                max={Math.max(240, writingWidth - 280)}
+                reverse
+                reset={380}
+              />
+            )}
             <div className="reading-block">
               <MarkdownView body={body} />
             </div>
@@ -561,6 +610,7 @@ function NoteEditor({ note }: { note: Note }) {
         <div className="action-row">
           <button
             className="text-button"
+            data-note-panel
             onClick={() => setPanel("references")}
           >
             内部引用

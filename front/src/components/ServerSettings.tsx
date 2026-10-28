@@ -134,19 +134,34 @@ export function ProviderSettings() {
         <button
           className="primary"
           disabled={busy || !local}
-          onClick={() =>
+          onClick={() => {
+            const popup = window.open("about:blank", "_blank");
+            if (popup) popup.opener = null;
             void act(async () => {
-              const p = await write("/providers", {
-                display_name: "Codex 账号",
-                kind: "codex",
-                model: "",
-                endpoint: "",
-                parameters: { agent_mode: true },
-              });
-              setMessage("账号配置已准备好，请在下方登录官方账号。");
-              localStorage.setItem("gulunote.provider", p.id);
-            })
-          }
+              try {
+                const p = await write("/providers", {
+                  display_name: "Codex 账号",
+                  kind: "codex",
+                  model: "",
+                  endpoint: "",
+                  parameters: { agent_mode: true },
+                });
+                localStorage.setItem("gulunote.provider", p.id);
+                const login = await write(
+                  `/providers/${p.id}/codex/login`,
+                  { expected_revision: p.revision, method: "browser" },
+                  "POST",
+                  AbortSignal.timeout(60000),
+                );
+                if (popup && login.authUrl) popup.location.href = login.authUrl;
+                else popup?.close();
+                setMessage("请在官方页面完成登录，下方状态会自动更新。");
+              } catch (e) {
+                popup?.close();
+                throw e;
+              }
+            });
+          }}
         >
           登录 Codex 账号
         </button>
@@ -197,6 +212,8 @@ export function ProviderSettings() {
               onChange={load}
               onModelSelect={(m) => saveModel(p, m)}
             />
+          ) : p.kind === "mock" ? (
+            <p className="inline-note">模拟配置，不调用外部模型。</p>
           ) : (
             <APIModel
               provider={p}
@@ -207,7 +224,7 @@ export function ProviderSettings() {
           <div className="action-row">
             <button
               className="secondary"
-              disabled={busy || !local || !p.model}
+              disabled={busy || !local || (!p.model && p.kind !== "mock")}
               onClick={() => void test(p)}
             >
               测试连接
@@ -223,7 +240,7 @@ export function ProviderSettings() {
             )}
             <button
               className="text-button"
-              disabled={busy || !local}
+              disabled={busy || !local || p.kind === "mock"}
               onClick={() => edit(p)}
             >
               编辑配置

@@ -15,13 +15,16 @@ const paths = (await walk(root))
   .filter(
     (f) => /\.(js|css|woff2|jpg|png|svg|html)$/.test(f) && !f.endsWith("sw.js"),
   )
-  .map((f) => "/" + path.relative(root, f).split(path.sep).join("/"));
+  .map((f) => "/" + path.relative(root, f).split(path.sep).join("/"))
+  .filter(
+    (p) =>
+      !/^\/assets\/(backgrounds|calligraphy|decor)\//.test(p) &&
+      !p.endsWith("/brush.woff2"),
+  );
 const version = createHash("sha256").update(
   await readFile(path.join(root, "index.html")),
 );
-for (const asset of paths
-  .filter((p) => p.startsWith("/assets/backgrounds/"))
-  .sort()) {
+for (const asset of [...paths].sort()) {
   version.update(await readFile(path.join(root, asset.slice(1))));
 }
 const hash = version.digest("hex").slice(0, 12);

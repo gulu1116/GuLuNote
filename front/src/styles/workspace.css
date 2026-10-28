@@ -472,6 +472,9 @@
     overflow: auto;
     padding: 12px 8px 0 0;
     border-right: 1px solid var(--line);
+    position: sticky;
+    top: 78px;
+    max-height: calc(100dvh - 124px);
   }
   .tree-hidden > .editor-folders,
   .tree-hidden > .resize-handle {

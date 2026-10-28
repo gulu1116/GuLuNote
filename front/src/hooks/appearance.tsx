@@ -95,24 +95,8 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
     document.body.classList.toggle("dark", dark);
     document.body.classList.add("paper");
     document.body.classList.toggle("reduce-motion", true);
-    document.body.style.setProperty(
-      "--alpha",
-      String(1 - prefs.transparency / 100),
-    );
-    const scene = document.getElementById("scene")!;
-    scene.style.backgroundImage = `url('/assets/backgrounds/${prefs.backgroundId}.jpg')`;
-    scene.style.backgroundPosition = scenes[prefs.backgroundId].position;
-    const image = new Image();
-    image.onload = () => scene.classList.remove("asset-failed");
-    image.onerror = () => scene.classList.add("asset-failed");
-    image.src = `/assets/backgrounds/${prefs.backgroundId}.jpg`;
-  }, [prefs, dark]);
-  useEffect(() => {
-    const image = new Image();
-    image.onload = () => document.body.classList.remove("title-asset-failed");
-    image.onerror = () => document.body.classList.add("title-asset-failed");
-    image.src = "/assets/calligraphy/fengyue-title.png";
-  }, []);
+    document.body.style.setProperty("--alpha", "1");
+  }, [dark]);
   return (
     <Context.Provider value={{ prefs, setPrefs, dark, storageError }}>
       {children}

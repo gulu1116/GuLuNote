@@ -174,3 +174,22 @@ def test_local_callback_relay_only_forwards_callback_paths():
         for server in [relay, target]:
             server.shutdown()
             server.server_close()
+
+
+def test_section_scope_history_has_real_section_label_and_jobs_have_friendly_summary(client, db):
+    p = post(client, "/providers", display_name="范围服务", kind="mock").json()["data"]
+    section = next(
+        s for s in client.get("/api/v1/sections").json()["data"]["items"] if s["code"] == "study"
+    )
+    response = post(
+        client,
+        "/ai/questions",
+        question="资料",
+        provider_id=p["id"],
+        scope={"kind": "section", "section_id": section["id"]},
+    )
+    assert response.status_code == 202
+    history = client.get("/api/v1/ai/history").json()["data"]["items"]
+    assert history[0]["scope_label"] == "学习"
+    jobs = client.get("/api/v1/jobs").json()["data"]["items"]
+    assert jobs[0]["summary"] == "问答：资料" and "payload_json" not in jobs[0]

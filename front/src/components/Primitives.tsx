@@ -5,7 +5,7 @@ import {
   type ReactNode,
   type FormEvent,
 } from "react";
-import { ResizeHandle, usePanelWidth } from "./ResizeHandle";
+import { ResizeHandle, usePanelWidth, useAvailableWidth } from "./ResizeHandle";
 import icons from "../lib/icons.json";
 const paths: Record<string, string> = {
   book: "M4 4h6l2 2 2-2h6v15h-6l-2 2-2-2H4z M12 6v15",
@@ -152,7 +152,13 @@ export function Modal({
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
-  const [width, setWidth] = usePanelWidth(`panel.${title}`, 480, 320, 960);
+  const viewport = useAvailableWidth("body");
+  const [width, setWidth] = usePanelWidth(
+    `panel.${title}`,
+    480,
+    Math.min(320, viewport - 16),
+    Math.min(960, viewport - 16),
+  );
   const dirty = useRef(false);
   const close = () => {
     if (

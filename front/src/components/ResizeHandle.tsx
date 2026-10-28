@@ -106,3 +106,20 @@ export function ResizeHandle({
     />
   );
 }
+
+export function useAvailableWidth(
+  selector: string,
+  initial = window.innerWidth,
+) {
+  const [width, setWidth] = useState(initial);
+  useEffect(() => {
+    const element = document.querySelector(selector);
+    if (!element) return;
+    const observer = new ResizeObserver((entries) =>
+      setWidth(entries[0].contentRect.width),
+    );
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [selector]);
+  return width;
+}

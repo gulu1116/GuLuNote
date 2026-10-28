@@ -323,6 +323,7 @@ def create_app(config=None, management=False):
                         jobs.c.last_error,
                         jobs.c.result_json,
                         jobs.c.created_at,
+                        jobs.c.payload_json,
                     )
                     .where(jobs.c.library_id == lib["id"], jobs.c.epoch == lib["epoch"])
                     .order_by(jobs.c.created_at.desc(), jobs.c.id)
@@ -330,6 +331,27 @@ def create_app(config=None, management=False):
             ]
             for r in rows:
                 r["created_at"] = iso(r["created_at"])
+                payload = r.pop("payload_json")
+                if r["type"] in {"ai_question", "ai_analysis"}:
+                    from app.modules.ai.schema import requests as ai_requests
+
+                    title = c.scalar(
+                        select(ai_requests.c.question).where(ai_requests.c.job_id == r["id"])
+                    )
+                    r["summary"] = ("问答：" if r["type"] == "ai_question" else "笔记分析：") + (
+                        title or "已失效的资料"
+                    )[:100]
+                elif r["type"] == "provider_test":
+                    from app.modules.ai.schema import providers
+
+                    title = c.scalar(
+                        select(providers.c.display_name).where(
+                            providers.c.id == payload.get("provider_id")
+                        )
+                    )
+                    r["summary"] = (
+                        "知识库能力测试：" if payload.get("agent_test") else "连接测试："
+                    ) + (title or "已删除的服务")
         return response(request, page(rows, cursor, limit, "jobs", secret), lib["epoch"])
 
     @app.post("/api/v1/jobs/{job_id}/cancel")

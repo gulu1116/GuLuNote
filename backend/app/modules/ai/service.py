@@ -92,10 +92,12 @@ def create(tx, cmd, kind):
     if scope["kind"] == "folder":
         scope_label = " / ".join(f["name"] for f in path(tx.conn, tx.lid, scope["folder_id"]))
     elif scope["kind"] == "section":
-        from app.modules.catalog.schema import sections
+        from app.modules.catalog.schema import sections, folders
 
         scope_label = tx.conn.scalar(
-            select(sections.c.name).where(sections.c.id == scope["section_id"])
+            select(folders.c.name)
+            .join(sections, sections.c.root_folder_id == folders.c.id)
+            .where(sections.c.id == scope["section_id"])
         )
     elif scope["kind"] == "selected_notes":
         scope_label = f"已选 {len(scope['note_ids'])} 篇笔记"
