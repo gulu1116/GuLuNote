@@ -1,71 +1,16 @@
-import { resolveCreated } from '../data/repository';
+import { resolveCreated } from "../data/repository";
 import { useState } from "react";
 import { useNavigate, useParams, useLocation } from "react-router-dom";
 import { useLibrary } from "../data/context";
-import {
-  type Folder,
-  type Note,
-  type Section,
-  sectionNames,
-  uid,
-} from "../data/types";
-import { descendants, folderPath } from "../lib/domain";
-import {
-  PageHead,
-  Icon,
-  Modal,
-  ErrorMessage,
-  Form,
-} from "../components/Primitives";
+import { type Note, type Section, sectionNames, uid } from "../data/types";
+import { folderPath } from "../lib/domain";
+import { FolderTree } from "../components/FolderTree";
+import { FolderSelect } from "../components/FolderPicker";
+export { FolderSelect } from "../components/FolderPicker";
+import { TagEditor } from "../components/TagEditor";
+import { ResizeHandle, usePanelWidth } from "../components/ResizeHandle";
+import { PageHead, Icon, Modal, ErrorMessage } from "../components/Primitives";
 import { NoteList } from "../components/NoteList";
-export function FolderSelect({
-  section,
-  folderId,
-  onChange,
-  exclude,
-}: {
-  section: Section;
-  folderId: string | null;
-  onChange: (s: Section, f: string | null) => void;
-  exclude?: Set<string>;
-}) {
-  const { data } = useLibrary();
-  return (
-    <>
-      <label>
-        分区
-        <select
-          className="form-input"
-          value={section}
-          onChange={(e) => onChange(e.target.value as Section, null)}
-        >
-          {Object.entries(sectionNames).map(([id, name]) => (
-            <option key={id} value={id}>
-              {name}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        目录
-        <select
-          className="form-input"
-          value={folderId || ""}
-          onChange={(e) => onChange(section, e.target.value || null)}
-        >
-          <option value="">分区根目录</option>
-          {data!.folders
-            .filter((f) => f.section === section && !exclude?.has(f.id))
-            .map((f) => (
-              <option key={f.id} value={f.id}>
-                {folderPath(data!.folders, f.id, section)}
-              </option>
-            ))}
-        </select>
-      </label>
-    </>
-  );
-}
 export function NoteActions({
   note,
   onClose,
@@ -73,11 +18,11 @@ export function NoteActions({
   note: Note;
   onClose: () => void;
 }) {
-  const { run, notify } = useLibrary();
+  const { data, run, notify } = useLibrary();
   const navigate = useNavigate();
   const [s, setS] = useState(note.section),
     [f, setF] = useState(note.folderId),
-    [tags, setTags] = useState(note.tags.join("，")),
+    [tags, setTags] = useState(note.tags),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
     [deleting, setDeleting] = useState(false);
@@ -94,6 +39,8 @@ export function NoteActions({
   }
   return (
     <Modal
+      side
+      confirmDiscard
       title="笔记操作"
       onClose={onClose}
       footer={
@@ -116,10 +63,7 @@ export function NoteActions({
                   patch: {
                     section: s,
                     folderId: f,
-                    tags: tags
-                      .split(/[,，]/)
-                      .map((x) => x.trim())
-                      .filter(Boolean),
+                    tags,
                   },
                 }),
               )
@@ -200,131 +144,12 @@ export function NoteActions({
           {s === "inbox" && note.favorite && (
             <p className="inline-note">移到待整理后会取消收藏。</p>
           )}
-          <label>
-            标签（用逗号分隔）
-            <input
-              className="form-input"
-              value={tags}
-              onChange={(e) => setTags(e.target.value)}
-            />
-          </label>
-        </>
-      )}
-    </Modal>
-  );
-}
-function FolderDialog({
-  folder,
-  onClose,
-  isNew,
-}: {
-  folder: Folder;
-  isNew: boolean;
-  onClose: () => void;
-}) {
-  const { data, run } = useLibrary();
-  const navigate = useNavigate();
-  const [draft, setDraft] = useState(folder),
-    [error, setError] = useState(""),
-    [deleting, setDeleting] = useState(false),
-    [busy, setBusy] = useState(false);
-  const ids = descendants(data!.folders, folder.id),
-    notes = data!.notes.filter((n) => n.folderId && ids.has(n.folderId));
-  const save = async () => {
-    setBusy(true);
-    try {
-      await run({
-        type: "folder.save",
-        folder: { ...draft, name: draft.name.trim() },
-      });
-      navigate(`/sections/${draft.section}/folders/${resolveCreated(draft.id)}`);
-      onClose();
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <Modal
-      title={isNew ? "新建目录" : "管理目录"}
-      onClose={onClose}
-      footer={
-        <>
-          <button
-            className="text-button danger"
-            disabled={isNew || busy}
-            onClick={() => setDeleting(true)}
-          >
-            删除目录
-          </button>
-          <button
-            className="primary"
-            disabled={busy}
-            onClick={() => void save()}
-          >
-            保存目录
-          </button>
-        </>
-      }
-    >
-      <ErrorMessage message={error} />
-      {deleting ? (
-        <>
-          <p>
-            将删除 {ids.size} 个目录、{notes.length} 篇笔记和{" "}
-            {
-              data!.assets.filter((a) => notes.some((n) => n.id === a.noteId))
-                .length
-            }{" "}
-            个附件，以及相关手动历史。删除后不可直接找回。
-          </p>
-          <button className="secondary" onClick={() => setDeleting(false)}>
-            取消
-          </button>{" "}
-          <button
-            className="danger-button"
-            disabled={busy}
-            onClick={async () => {
-              setBusy(true);
-              try {
-                await run({ type: "folder.delete", id: folder.id });
-                navigate(`/sections/${folder.section}/folders/root`);
-                onClose();
-              } catch (e) {
-                setError((e as Error).message);
-              } finally {
-                setBusy(false);
-              }
-            }}
-          >
-            确认删除
-          </button>
-        </>
-      ) : (
-        <Form onSubmit={() => void save()}>
-          <label>
-            目录名称
-            <input
-              autoComplete="off"
-              className="form-input"
-              value={draft.name}
-              onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-              required
-            />
-          </label>
-          <FolderSelect
-            section={draft.section}
-            folderId={draft.parentId}
-            exclude={ids}
-            onChange={(section, parentId) =>
-              setDraft({ ...draft, section, parentId })
-            }
+          <TagEditor
+            value={tags}
+            onChange={setTags}
+            suggestions={[...new Set(data!.notes.flatMap((n) => n.tags))]}
           />
-          <button type="submit" className="visually-hidden" tabIndex={-1}>
-            保存目录
-          </button>
-        </Form>
+        </>
       )}
     </Modal>
   );
@@ -334,29 +159,29 @@ export function Library() {
   const { section: raw, folderId: folderRaw } = useParams();
   const location = useLocation(),
     navigate = useNavigate();
+  const all = location.pathname === "/library";
   const section: Section =
     location.pathname === "/inbox"
       ? "inbox"
       : raw && raw in sectionNames
         ? (raw as Section)
         : "work";
-  const folderId = folderRaw || "root";
-  const d = data!;
+  const folderId = folderRaw || "root",
+    d = data!;
   const [sort, setSort] = useState("time"),
     [note, setNote] = useState<Note | null>(null),
-    [folder, setFolder] = useState<{ value: Folder; isNew: boolean } | null>(
-      null,
-    ),
     [showTree, setShowTree] = useState(false),
     [limit, setLimit] = useState(30);
+  const [width, setWidth] = usePanelWidth("folders", 210, 150, 440);
   const current = d.folders.find((f) => f.id === folderId);
   const rows = d.notes
     .filter(
       (n) =>
-        n.section === section &&
-        (folderId === "favorites"
-          ? n.favorite
-          : folderId === "root" || n.folderId === folderId),
+        all ||
+        (n.section === section &&
+          (folderId === "favorites"
+            ? n.favorite
+            : folderId === "root" || n.folderId === folderId)),
     )
     .sort(
       (a, b) =>
@@ -365,31 +190,12 @@ export function Library() {
           ? b.updatedAt.localeCompare(a.updatedAt)
           : a.title.localeCompare(b.title, "zh")),
     );
-  const tree = (parentId: string | null, depth = 0): React.ReactNode =>
-    d.folders
-      .filter((f) => f.section === section && f.parentId === parentId)
-      .map((f) => (
-        <div key={f.id}>
-          <div className="folder-tree-line">
-            <button
-              className={`tree-row ${f.id === folderId ? "active" : ""}`}
-              style={{ paddingLeft: 10 + Math.min(depth, 5) * 12 }}
-              onClick={() => navigate(`/sections/${section}/folders/${f.id}`)}
-              title={folderPath(d.folders, f.id, section)}
-            >
-              › {f.name}
-            </button>
-            <button
-              className="tree-more"
-              aria-label={`管理目录${f.name}`}
-              onClick={() => setFolder({ value: f, isNew: false })}
-            >
-              ···
-            </button>
-          </div>
-          {tree(f.id, depth + 1)}
-        </div>
-      ));
+  const children =
+    all || folderId === "favorites"
+      ? []
+      : d.folders.filter(
+          (f) => f.section === section && f.parentId === (current?.id || null),
+        );
   const create = async () => {
     const id = uid();
     try {
@@ -399,7 +205,7 @@ export function Library() {
           id,
           title: "未命名笔记",
           body: "",
-          section,
+          section: all ? "inbox" : section,
           folderId: current?.id || null,
           tags: [],
           favorite: false,
@@ -410,18 +216,16 @@ export function Library() {
         },
       });
       navigate("/notes/" + resolveCreated(id));
-    } catch {}
+    } catch {
+      /* 全局保留错误。 */
+    }
   };
   return (
-    <section className="content-panel glass">
+    <section className="content-panel">
       <PageHead
-        kicker="YOUR LIBRARY"
-        title={sectionNames[section]}
-        description={
-          section === "inbox"
-            ? "这里先放下，还不必立刻决定。"
-            : "把资料放进清楚的目录，也给新的想法留一点空间。"
-        }
+        kicker=""
+        title={all ? "全部笔记" : current?.name || sectionNames[section]}
+        description={`${rows.length} 篇笔记`}
         action={
           <button className="primary" onClick={() => void create()}>
             <Icon name="plus" />
@@ -429,58 +233,46 @@ export function Library() {
           </button>
         }
       />
-      <button
-        className="secondary mobile-folder-toggle"
-        onClick={() => setShowTree(!showTree)}
+      {!all && (
+        <button
+          className="secondary mobile-folder-toggle"
+          onClick={() => setShowTree(!showTree)}
+        >
+          选择目录
+        </button>
+      )}
+      <div
+        className={all ? "" : "folder-layout"}
+        style={
+          all
+            ? undefined
+            : { gridTemplateColumns: `${width}px 6px minmax(0,1fr)` }
+        }
       >
-        选择目录
-      </button>
-      <div className="library-layout">
-        <aside className={`folder-tree ${showTree ? "expanded" : ""}`}>
-          <strong>{sectionNames[section]}</strong>
-          <button
-            className={`tree-row ${folderId === "root" ? "active" : ""}`}
-            onClick={() =>
-              navigate(
-                section === "inbox"
-                  ? "/inbox"
-                  : `/sections/${section}/folders/root`,
-              )
-            }
-          >
-            全部笔记
-          </button>
-          {tree(null)}
-          {section !== "inbox" && (
-            <button
-              className={`tree-row ${folderId === "favorites" ? "active" : ""}`}
-              onClick={() => navigate(`/sections/${section}/folders/favorites`)}
-            >
-              ☆ 本分区收藏
-            </button>
-          )}
-          <button
-            className="text-button"
-            onClick={() =>
-              setFolder({
-                value: {
-                  id: uid(),
-                  name: "",
-                  section,
-                  parentId: current?.id || null,
-                },
-                isNew: true,
-              })
-            }
-          >
-            + 新建目录
-          </button>
-        </aside>
+        {!all && (
+          <>
+            <aside className={`folder-tree ${showTree ? "expanded" : ""}`}>
+              <FolderTree
+                key={section}
+                section={section}
+                currentId={folderId}
+              />
+            </aside>
+            <ResizeHandle
+              label="调整目录宽度"
+              value={width}
+              onChange={setWidth}
+              min={150}
+              max={440}
+              reset={210}
+            />
+          </>
+        )}
         <div className="library-content">
           <div className="list-toolbar">
-            <span title={folderPath(d.folders, current?.id || null, section)}>
-              {folderId === "favorites"
-                ? `${sectionNames[section]} / 本分区收藏`
+            <span>
+              {all
+                ? "所有分区"
                 : folderPath(d.folders, current?.id || null, section)}
             </span>
             <select
@@ -493,8 +285,28 @@ export function Library() {
               <option value="title">标题 A–Z</option>
             </select>
           </div>
+          <div className="child-folders">
+            {children.map((f) => (
+              <button
+                className="secondary"
+                key={f.id}
+                onClick={() => navigate(`/sections/${section}/folders/${f.id}`)}
+              >
+                <Icon name="folder" />
+                {f.name}
+              </button>
+            ))}
+          </div>
           <div className="note-list">
-            <NoteList notes={rows.slice(0, limit)} onMore={setNote} />
+            <NoteList
+              notes={rows.slice(0, limit)}
+              onMore={setNote}
+              empty={
+                children.length
+                  ? "本层没有笔记，可打开上方的子文件夹。"
+                  : "还没有笔记。可直接新建或从设置中导入。"
+              }
+            />
           </div>
           {rows.length > limit && (
             <button
@@ -504,22 +316,9 @@ export function Library() {
               加载更多
             </button>
           )}
-          {section === "inbox" && (
-            <p className="inline-note">
-              整理方式：手动选择目录，或主动发起 AI 分析后确认建议。
-            </p>
-          )}
         </div>
       </div>
-      {note && <NoteActions note={note} onClose={() => setNote(null)} />}{" "}
-      {folder && (
-        <FolderDialog
-          key={folder.value.id}
-          folder={folder.value}
-          isNew={folder.isNew}
-          onClose={() => setFolder(null)}
-        />
-      )}
+      {note && <NoteActions note={note} onClose={() => setNote(null)} />}
     </section>
   );
 }

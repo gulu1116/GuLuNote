@@ -90,6 +90,98 @@ try:
                 expect(page.locator('.source-block')).to_be_visible()
                 results["split_resize_keeps_editing_and_truthful_mode"] = "passed"
                 page.screenshot(path=str(out/"compact-editor.png"))
+            if phase == "organize":
+                visit('/sections/work/folders/root')
+                page.get_by_role('button',name='+ 新建文件夹',exact=True).click()
+                expect(page.get_by_label('新文件夹名称',exact=True)).to_be_focused()
+                assert page.get_by_role('dialog').count()==0
+                page.get_by_label('新文件夹名称',exact=True).fill('项目资料')
+                page.get_by_label('新文件夹名称',exact=True).press('Enter')
+                page.wait_for_url('**/folders/*')
+                expect(page.get_by_role('heading',name='项目资料',exact=True)).to_be_visible()
+                parent=page.url.rsplit('/',1)[-1]
+                page.get_by_role('button',name='+ 新建文件夹',exact=True).click()
+                page.get_by_label('新文件夹名称',exact=True).fill('子目录')
+                page.get_by_label('新文件夹名称',exact=True).press('Enter')
+                expect(page.get_by_role('heading',name='子目录',exact=True)).to_be_visible()
+                child=page.url.rsplit('/',1)[-1]
+                actual=api.get('/api/v1/folders/'+parent+'/children').json()['data']['items']
+                assert any(f['id']==child and f['name']=='子目录' for f in actual)
+                page.get_by_role('button',name='折叠项目资料',exact=True).click()
+                expect(page.locator('.folder-tree-line').get_by_role('button',name='子目录',exact=True)).not_to_be_visible()
+                page.get_by_role('button',name='展开项目资料',exact=True).click()
+                page.get_by_role('button',name='文件夹操作子目录',exact=True).click()
+                page.get_by_role('button',name='重命名',exact=True).click()
+                page.get_by_label('重命名文件夹',exact=True).fill('修改后的子目录')
+                page.get_by_label('重命名文件夹',exact=True).press('Enter')
+                expect(page.get_by_role('heading',name='修改后的子目录',exact=True)).to_be_visible()
+                page.get_by_role('button',name='新建笔记',exact=True).last.click()
+                expect(page.locator('.cm-content')).to_be_visible()
+                nid=page.url.rsplit('/',1)[-1]
+                page.get_by_role('button',name='新建笔记',exact=True).first.click()
+                page.wait_for_url(lambda u:u.rsplit('/',1)[-1]!=nid)
+                expect(page.locator('.cm-content')).to_be_visible()
+                created=api.get('/api/v1/notes/'+page.url.rsplit('/',1)[-1]).json()['data']
+                assert created['folder_id']==child
+                assert page.locator('.editor-folders').is_visible()
+                page.get_by_role('button',name='工作 / 项目资料 / 修改后的子目录',exact=True).click()
+                expect(page.get_by_role('heading',name='修改后的子目录',exact=True)).to_be_visible()
+                visit('/sections/work/folders/'+parent)
+                expect(page.locator('.child-folders').get_by_role('button',name='修改后的子目录')).to_be_visible()
+                page.get_by_role('button',name='文件夹操作修改后的子目录',exact=True).click()
+                page.get_by_role('button',name='移动到…',exact=True).click()
+                page.get_by_role('button',name='分区根目录',exact=True).click()
+                page.get_by_role('button',name='移动到此处',exact=True).click()
+                expect(page.get_by_role('dialog')).not_to_be_visible()
+                root=next(s['root_folder_id'] for s in boot['sections'] if s['code']=='work')
+                assert any(f['id']==child for f in api.get('/api/v1/folders/'+root+'/children').json()['data']['items'])
+                results['inline_folder_creation_rename_collapse_move_children_and_note_context']='passed'
+                visit('/notes/'+note['id'])
+                reference=post('/notes',title='引用目标',markdown='参考原文')
+                page.reload();expect(page.locator('.cm-content')).to_be_visible()
+                original='第一段\n\n第二段\n\n第三段'
+                for position in [0,2,len(original)]:
+                    page.locator('.cm-content').fill(original)
+                    page.locator('.cm-content').press('Control+Home')
+                    for _ in range(position): page.locator('.cm-content').press('ArrowRight')
+                    page.get_by_role('button',name='内部引用',exact=True).click()
+                    page.locator('dialog select').select_option(reference['id'])
+                    page.get_by_role('button',name='插入引用',exact=True).click()
+                    token='[引用目标](note:'+reference['id']+')'
+                    expected_body=original[:position]+token+original[position:]
+                    page.wait_for_function("body=>[...document.querySelectorAll('.cm-content .cm-line')].map(e=>e.textContent).join('\\n')===body",arg=expected_body)
+                    for _ in range(80):
+                        saved=api.get('/api/v1/notes/'+note['id']).json()['data']['markdown']
+                        if saved==expected_body:break
+                        time.sleep(0.1)
+                    assert saved==expected_body
+                results['source_insert_at_start_middle_end']='passed'
+                page.get_by_role('button',name='笔记更多操作',exact=True).click()
+                page.get_by_label('添加标签',exact=True).fill('验收标签')
+                page.get_by_label('添加标签',exact=True).press('Enter')
+                expect(page.get_by_role('button',name='移除标签验收标签',exact=True)).to_be_visible()
+                page.get_by_role('button',name='保存更改',exact=True).click()
+                expect(page.get_by_role('dialog')).not_to_be_visible()
+                assert '验收标签' in api.get('/api/v1/notes/'+note['id']).json()['data']['tags']
+                results['tag_chips_persist_to_server']='passed'
+                page.get_by_role('button',name='内部引用',exact=True).click()
+                handle=page.get_by_role('separator',name='调整内部引用与反向引用面板宽度',exact=True)
+                before=page.get_by_role('dialog').bounding_box()['width'];box=handle.bounding_box()
+                page.mouse.move(box['x']+3,box['y']+120);page.mouse.down();page.mouse.move(box['x']-77,box['y']+120,steps=10);page.mouse.up()
+                assert page.get_by_role('dialog').bounding_box()['width']>before+50
+                page.get_by_role('button',name='关闭内部引用与反向引用',exact=True).click()
+                results['editor_side_panel_drag_resize']='passed'
+                visit('/search?q=第二段')
+                page.get_by_label('搜索范围',exact=True).select_option('inbox')
+                page.get_by_label('排序',exact=True).select_option('time')
+                expect(page.locator('.result-row').first).to_be_visible()
+                expect(page.locator('.result-row').first.locator('p')).to_contain_text('第二段')
+                page.locator('.result-row').first.click();expect(page.locator('.cm-content')).to_be_visible()
+                page.go_back()
+                expect(page.get_by_label('搜索范围',exact=True)).to_have_value('inbox')
+                expect(page.get_by_label('排序',exact=True)).to_have_value('time')
+                results['search_filters_back_and_actual_matching_snippet']='passed'
+                page.screenshot(path=str(out/'search-return.png'))
             assert not errors, errors
             browser.close()
     (out / "results.json").write_text(json.dumps(results,ensure_ascii=False,indent=2))

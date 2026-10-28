@@ -303,7 +303,7 @@ export function References({
   const navigate = useNavigate();
   const [id, setId] = useState("");
   return (
-    <Modal title="内部引用与反向引用" onClose={onClose}>
+    <Modal side title="内部引用与反向引用" onClose={onClose}>
       <label>
         引用笔记
         <select

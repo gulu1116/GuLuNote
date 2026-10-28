@@ -1,0 +1,77 @@
+import { useState } from "react";
+import { useLibrary } from "../data/context";
+import { sectionNames, type Section } from "../data/types";
+import { folderPath } from "../lib/domain";
+
+export function FolderSelect({
+  section,
+  folderId,
+  onChange,
+  exclude,
+}: {
+  section: Section;
+  folderId: string | null;
+  onChange: (s: Section, f: string | null) => void;
+  exclude?: Set<string>;
+}) {
+  const { data } = useLibrary();
+  const [query, setQuery] = useState("");
+  return (
+    <div className="folder-picker">
+      <label>
+        分区
+        <select
+          className="form-input"
+          value={section}
+          onChange={(e) => {
+            setQuery("");
+            onChange(e.target.value as Section, null);
+          }}
+        >
+          {Object.entries(sectionNames).map(([id, name]) => (
+            <option key={id} value={id}>
+              {name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <input
+        className="form-input"
+        aria-label="查找目标文件夹"
+        placeholder="查找目标文件夹"
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+      />
+      <div className="folder-options" role="group" aria-label="目标目录">
+        <button
+          type="button"
+          className={`tree-row ${!folderId ? "active" : ""}`}
+          aria-pressed={!folderId}
+          onClick={() => onChange(section, null)}
+        >
+          分区根目录
+        </button>
+        {data!.folders
+          .filter(
+            (f) =>
+              f.section === section &&
+              !exclude?.has(f.id) &&
+              folderPath(data!.folders, f.id, section)
+                .toLowerCase()
+                .includes(query.toLowerCase()),
+          )
+          .map((f) => (
+            <button
+              type="button"
+              key={f.id}
+              className={`tree-row ${folderId === f.id ? "active" : ""}`}
+              aria-pressed={folderId === f.id}
+              onClick={() => onChange(section, f.id)}
+            >
+              {folderPath(data!.folders, f.id, section)}
+            </button>
+          ))}
+      </div>
+    </div>
+  );
+}

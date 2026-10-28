@@ -1,7 +1,7 @@
 import { exportServer, uploadServer } from "../data/server";
 import { copyPastedAssets } from "../lib/asset-copy";
 import { useEffect, useRef, useState, lazy, Suspense } from "react";
-import { useParams, useSearchParams } from "react-router-dom";
+import { useParams, useSearchParams, useNavigate } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import {
   putDraft,
@@ -22,16 +22,49 @@ import {
   Analysis,
   References,
 } from "../components/EditorPanels";
+import { FolderTree } from "../components/FolderTree";
+import { ResizeHandle, usePanelWidth } from "../components/ResizeHandle";
 import { NoteActions } from "./Library";
 const RichEditor = lazy(() =>
   import("../components/RichEditor").then((m) => ({ default: m.RichEditor })),
 );
 export function Editor() {
   const { id } = useParams();
+  const [treeOpen, setTreeOpen] = useState(true);
+  const [width, setWidth] = usePanelWidth("editor.folders", 200, 150, 360);
   const { data } = useLibrary();
   const note = data!.notes.find((n) => n.id === id);
   return note ? (
-    <NoteEditor key={`${note.libraryEpoch || "demo"}:${id}`} note={note} />
+    <>
+      <button className="text-button" onClick={() => setTreeOpen(!treeOpen)}>
+        {treeOpen ? "收起目录" : "展开目录"}
+      </button>
+      <div
+        className={`editor-layout ${treeOpen ? "" : "tree-hidden"}`}
+        style={{
+          gridTemplateColumns: treeOpen
+            ? `${width}px 6px minmax(0,1fr)`
+            : "0px 0px minmax(0,1fr)",
+        }}
+      >
+        <aside className="editor-folders">
+          <FolderTree
+            key={note.section}
+            section={note.section}
+            currentId={note.folderId || "root"}
+          />
+        </aside>
+        <ResizeHandle
+          label="调整编辑页目录宽度"
+          value={width}
+          onChange={setWidth}
+          min={150}
+          max={360}
+          reset={200}
+        />
+        <NoteEditor key={`${note.libraryEpoch || "demo"}:${id}`} note={note} />
+      </div>
+    </>
   ) : (
     <section className="content-panel glass">
       <Empty>这篇笔记不存在或已经被删除。</Empty>
@@ -40,6 +73,7 @@ export function Editor() {
 }
 function NoteEditor({ note }: { note: Note }) {
   const { data, run, notify, replace } = useLibrary();
+  const navigate = useNavigate();
   const [params] = useSearchParams();
   const [title, setTitle] = useState(note.title),
     [body, setBody] = useState(note.body),
@@ -57,6 +91,11 @@ function NoteEditor({ note }: { note: Note }) {
     title: string;
     body: string;
   } | null>(null);
+  const sourceInsert = useRef<((text: string) => void) | null>(null);
+  const richSelection = useRef<{ from: number; to: number }>({
+    from: 0,
+    to: 0,
+  });
   const uploadController = useRef<AbortController | undefined>(undefined);
   const [uploadProgress, setUploadProgress] = useState("");
   useEffect(() => () => uploadController.current?.abort(), []);
@@ -265,8 +304,20 @@ function NoteEditor({ note }: { note: Note }) {
       document.body.classList.remove("keyboard-open");
     };
   }, []);
-  const insert = (text: string) =>
-    edit({ ...current.current, body: current.current.body + "\n\n" + text });
+  const insert = (text: string) => {
+    if (mode !== "rich" && sourceInsert.current) {
+      sourceInsert.current(text);
+      setMode("source");
+    } else {
+      const { from, to } = richSelection.current;
+      const body = current.current.body;
+      edit({
+        ...current.current,
+        body: body.slice(0, from) + text + body.slice(to),
+      });
+      setRichKey((k) => k + 1);
+    }
+  };
   const files = async (files: File[]) => {
     uploadController.current?.abort();
     const request = new AbortController();
@@ -359,7 +410,17 @@ function NoteEditor({ note }: { note: Note }) {
         }
         description={
           <>
-            {folderPath(data!.folders, note.folderId, note.section)}
+            <span className="note-path">
+              <button
+                onClick={() =>
+                  navigate(
+                    `/sections/${note.section}/folders/${note.folderId || "root"}`,
+                  )
+                }
+              >
+                {folderPath(data!.folders, note.folderId, note.section)}
+              </button>
+            </span>
             {note.tags.length > 0 && ` · ${note.tags.join("、")}`}
           </>
         }
@@ -468,6 +529,9 @@ function NoteEditor({ note }: { note: Note }) {
             <RichEditor
               key={richKey}
               initial={body}
+              onSelection={(from, to) => {
+                richSelection.current = { from, to };
+              }}
               onChange={(body) => edit({ ...current.current, body })}
             />
           </Suspense>
@@ -481,6 +545,9 @@ function NoteEditor({ note }: { note: Note }) {
               highlight={params.get("highlight") || undefined}
               onFiles={(f) => void files(f)}
               onPaste={paste}
+              onReady={(fn) => {
+                sourceInsert.current = fn;
+              }}
               onError={setError}
             />
             <div className="reading-block">

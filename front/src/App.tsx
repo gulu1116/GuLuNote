@@ -1,4 +1,4 @@
-import {PrintTransfer} from './pages/PrintTransfer';
+import { PrintTransfer } from "./pages/PrintTransfer";
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { LibraryProvider } from "./data/context";
@@ -40,10 +40,11 @@ export default function App() {
         <LibraryProvider>
           <BrowserRouter>
             <Routes>
-              <Route path="print/transfer/:id" element={<PrintTransfer/>}/>
+              <Route path="print/transfer/:id" element={<PrintTransfer />} />
               <Route element={<AppShell />}>
                 <Route index element={<Navigate to="/home" replace />} />
                 <Route path="home" element={<Home />} />
+                <Route path="library" element={<Library />} />
                 <Route
                   path="sections/:section/folders/:folderId"
                   element={<Library />}

@@ -303,6 +303,31 @@
   .empty {
     padding: 30px 16px;
   }
+  .editor-layout {
+    display: grid;
+    gap: 0;
+    min-width: 0;
+  }
+  .editor-layout > article {
+    min-width: 0;
+    padding-left: 18px;
+  }
+  .editor-folders {
+    min-width: 0;
+    overflow: auto;
+    padding: 12px 8px 0 0;
+    border-right: 1px solid var(--line);
+  }
+  .tree-hidden > .editor-folders,
+  .tree-hidden > .resize-handle {
+    visibility: hidden;
+  }
+  .folder-options {
+    max-height: 280px;
+    overflow: auto;
+    border: 1px solid var(--line);
+    border-radius: 5px;
+  }
   @media (max-width: 1100px) {
     .home-grid {
       grid-template-columns: minmax(0, 1fr) 270px;
@@ -318,6 +343,16 @@
     }
   }
   @media (max-width: 767px) {
+    .editor-layout {
+      display: block !important;
+    }
+    .editor-layout > .editor-folders,
+    .editor-layout > .resize-handle {
+      display: none;
+    }
+    .editor-layout > article {
+      padding-left: 0;
+    }
     .shell {
       display: block;
     }

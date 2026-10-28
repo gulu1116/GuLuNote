@@ -47,9 +47,11 @@ export function splitBlocks(value: string) {
 function Block({
   raw,
   onChange,
+  onSelection,
 }: {
   raw: string;
   onChange: (s: string) => void;
+  onSelection?: (from: number, to: number) => void;
 }) {
   const header = raw.match(/^(#{1,3}) (.*)$/);
   const initial = {
@@ -62,6 +64,8 @@ function Block({
       },
     ],
   };
+  const selection = useRef(onSelection);
+  selection.current = onSelection;
   const latest = useRef(onChange);
   latest.current = onChange;
   const editor = useEditor(
@@ -86,6 +90,18 @@ function Block({
           role: "textbox",
           "aria-multiline": "true",
         },
+      },
+      onSelectionUpdate: ({ editor }) => {
+        const from = serialize(
+          editor.state.doc.cut(0, editor.state.selection.from).toJSON() as Node,
+        ).length;
+        const to = serialize(
+          editor.state.doc.cut(0, editor.state.selection.to).toJSON() as Node,
+        ).length;
+        selection.current?.(
+          Math.min(raw.length, from),
+          Math.min(raw.length, to),
+        );
       },
       onUpdate: ({ editor }) =>
         latest.current(serialize(editor.getJSON() as Node)),
@@ -116,9 +132,11 @@ function Block({
 export function RichEditor({
   initial,
   onChange,
+  onSelection,
 }: {
   initial: string;
   onChange: (s: string) => void;
+  onSelection?: (from: number, to: number) => void;
 }) {
   const blocks = useMemo(() => splitBlocks(initial), []);
   const values = useRef(blocks.map((b) => b.raw));
@@ -134,6 +152,10 @@ export function RichEditor({
           <Block
             key={i}
             raw={b.raw}
+            onSelection={(from, to) => {
+              const offset = values.current.slice(0, i).join("").length;
+              onSelection?.(offset + from, offset + to);
+            }}
             onChange={(value) => {
               values.current[i] = value;
               onChange(values.current.join(""));
@@ -145,6 +167,13 @@ export function RichEditor({
             <textarea
               aria-label="复杂块源码"
               defaultValue={b.raw}
+              onSelect={(e) => {
+                const offset = values.current.slice(0, i).join("").length;
+                onSelection?.(
+                  offset + e.currentTarget.selectionStart,
+                  offset + e.currentTarget.selectionEnd,
+                );
+              }}
               onChange={(e) => {
                 values.current[i] = e.target.value;
                 onChange(values.current.join(""));
@@ -153,7 +182,9 @@ export function RichEditor({
           </div>
         ),
       )}
-      {!blocks.length && <Block raw=" " onChange={onChange} />}
+      {!blocks.length && (
+        <Block raw=" " onChange={onChange} onSelection={onSelection} />
+      )}
     </div>
   );
 }

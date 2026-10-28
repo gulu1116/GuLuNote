@@ -22,6 +22,7 @@ export function SourceEditor({
   onFiles,
   onPaste,
   onError,
+  onReady,
 }: {
   value: string;
   onChange: (s: string) => void;
@@ -31,6 +32,7 @@ export function SourceEditor({
   onFiles: (files: File[]) => void;
   onPaste?: (text: string) => Promise<string>;
   onError?: (message: string) => void;
+  onReady?: (insert: ((text: string) => void) | null) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null),
     view = useRef<EditorView | null>(null);
@@ -152,6 +154,15 @@ export function SourceEditor({
       }),
     });
     view.current = editor;
+    onReady?.((text) => {
+      const { from, to } = editor.state.selection.main;
+      editor.dispatch({
+        changes: { from, to, insert: text },
+        selection: { anchor: from + text.length },
+        scrollIntoView: true,
+      });
+      editor.focus();
+    });
     if (highlight) {
       const i = value.toLowerCase().indexOf(highlight.toLowerCase());
       if (i >= 0)
@@ -161,6 +172,7 @@ export function SourceEditor({
         });
     }
     return () => {
+      onReady?.(null);
       editor.destroy();
       view.current = null;
     };

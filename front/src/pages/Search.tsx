@@ -7,7 +7,6 @@ import { sectionNames } from "../data/types";
 import {
   searchNotes,
   folderPath,
-  excerpt,
   relativeTime,
   descendants,
 } from "../lib/domain";
@@ -31,12 +30,6 @@ export function Search() {
     [params, setParams] = useSearchParams();
   const q = params.get("q") || "";
   const [input, setInput] = useState(q),
-    [scope, setScope] = useState(params.get("scope") || "all"),
-    [tag, setTag] = useState(""),
-    [favorite, setFavorite] = useState(false),
-    [sort, setSort] = useState("relevance"),
-    [days, setDays] = useState("all"),
-    [createdDays, setCreatedDays] = useState("all"),
     [limit, setLimit] = useState(30),
     [composing, setComposing] = useState(false),
     [recent, setRecent] = useState<string[]>(() => {
@@ -46,10 +39,44 @@ export function Search() {
         return [];
       }
     });
+  const scope = params.get("scope") || "all",
+    tag = params.get("tag") || "",
+    favorite = params.get("favorite") === "1",
+    sort = params.get("sort") || "relevance",
+    days = params.get("days") || "all",
+    createdDays = params.get("createdDays") || "all";
+  const filter = (key: string, value: string) =>
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.set(key, value);
+        return next;
+      },
+      { replace: true },
+    );
+  const setScope = (v: string) => filter("scope", v),
+    setTag = (v: string) => filter("tag", v),
+    setFavorite = (v: boolean) => filter("favorite", v ? "1" : "0"),
+    setSort = (v: string) => filter("sort", v),
+    setDays = (v: string) => filter("days", v),
+    setCreatedDays = (v: string) => filter("createdDays", v);
+  const setQuery = (value: string) => filter("q", value);
+  const scrollKey = "gulunote.search.scroll." + params.toString();
+  useEffect(() => {
+    const area = document.querySelector<HTMLElement>(".workspace");
+    try {
+      if (area) area.scrollTop = Number(sessionStorage.getItem(scrollKey) || 0);
+    } catch {}
+    return () => {
+      try {
+        if (area) sessionStorage.setItem(scrollKey, String(area.scrollTop));
+      } catch {}
+    };
+  }, [scrollKey]);
   useEffect(() => setInput(q), [q]);
   useEffect(() => {
     if (composing || input === q) return;
-    const t = setTimeout(() => setParams({ q: input }), 250);
+    const t = setTimeout(() => setQuery(input), 250);
     return () => clearTimeout(t);
   }, [input, q, composing, setParams]);
   const saveRecent = (text: string) => {
@@ -133,7 +160,7 @@ export function Search() {
         className="search-form"
         onSubmit={(e) => {
           e.preventDefault();
-          setParams({ q: input });
+          setQuery(input);
           saveRecent(input);
         }}
       >
@@ -219,7 +246,7 @@ export function Search() {
         <div className="recent-searches">
           <span>最近搜索</span>
           {recent.map((t) => (
-            <button className="tag" key={t} onClick={() => setParams({ q: t })}>
+            <button className="tag" key={t} onClick={() => setQuery(t)}>
               {t}
             </button>
           ))}
@@ -246,7 +273,10 @@ export function Search() {
       </p>
       <div className="search-results">
         {results.slice(0, limit).map((n) => {
-          const text = excerpt(n.body);
+          const text = n.body
+            .replace(/[#>*`]/g, "")
+            .replace(/\s+/g, " ")
+            .trim();
           const idx = text.toLowerCase().indexOf(q.toLowerCase());
           const snippet =
             (idx > 40 ? "…" : "") +
