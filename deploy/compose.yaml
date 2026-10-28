@@ -9,7 +9,9 @@ services:
       MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD}
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD}
     command: ["--ngram-token-size=2", "--innodb-ft-enable-stopword=OFF"]
-    volumes: ["mysql-data:/var/lib/mysql"]
+    volumes:
+      - "mysql-data:/var/lib/mysql"
+      - "./mysql-init.sql:/docker-entrypoint-initdb.d/20-gulunote.sql:ro"
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1"]
       interval: 5s

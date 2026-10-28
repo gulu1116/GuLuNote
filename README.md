@@ -48,7 +48,7 @@ cd /home/gulu/study/GuLuNote
 ls front/package.json front/package-lock.json front/src/data/server.ts
 ```
 
-**当前工作区已经包含完整前端，可以直接运行。** 按现有交付方式，Git 中主要保存前端差异补丁，单独克隆 Git 仓库不包含完整前端。换电脑交付时，请同时带上完整 `front/`，或按[前端装配说明](docs/acceptance/2026-10-26-ai-agent/setup.md#前端差异交付)准备源码。已经应用修复的前端不要重复打补丁。
+前端源码和运行配置现已纳入 Git，完整克隆后可以按下面的步骤构建。`docs/` 用于本机需求、设计与验收记录，不随 Git 跟踪；运行系统不依赖该目录。
 
 ## 用 Docker Compose 启动
 
@@ -181,10 +181,11 @@ mysql -u root -p
 CREATE DATABASE gulunote CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin;
 CREATE USER 'gulunote'@'localhost' IDENTIFIED BY 'CHANGE_ME';
 GRANT ALL PRIVILEGES ON gulunote.* TO 'gulunote'@'localhost';
+GRANT ALL PRIVILEGES ON `gulunote\_restore\_%`.* TO 'gulunote'@'localhost';
 exit;
 ```
 
-`exit;` 会返回终端。这里创建的是新库和新账号，已有数据库时不要重复执行，更不要删除原库来解决启动问题。
+`exit;` 会返回终端。第二条授权只用于创建本应用的恢复数据库。这里创建的是新库和新账号，已有数据库时不要重复执行，更不要删除原库来解决启动问题。
 
 ### 2. 配置项目
 
@@ -235,11 +236,13 @@ bash scripts/stop.sh --mode native
 ## 打开后怎样使用
 
 1. 点击“新建笔记”，写标题和正文。停止输入约 3 秒后自动保存。
-2. 需要留下可恢复的版本时，点击手动保存。自动保存不会每次都增加历史版本。
-3. 在工作、学习、生活目录中整理笔记；从全局入口新建而未选择目录的笔记进入“待整理”。
+2. 需要留下可恢复的版本时，点击“保存版本”。自动保存不会每次都增加历史版本。
+3. 在分区中点击“新建文件夹”，输入名称后回车；文件夹菜单可重命名和移动。从全局入口新建而未选择目录的笔记进入“待整理”。
 4. 使用搜索查找正文、标题或附件文件名。附件内文目前不参与搜索。
-5. 在“计划与待办”中记录事项、安排日期、标记完成，也可以关联笔记。
+5. 在“计划与待办”中输入任务标题，回车添加；日期、逾期、未安排和已完成可分别查看，详情中可改期或关联笔记。
 6. 在笔记内查看历史、管理附件，或导出 Markdown、附件包和 PDF。普通 Markdown 和应用导出包可以导入。
+
+导航、目录、编辑分栏和侧面板的边缘均可拖动调宽；双击边缘可恢复宽度，也可聚焦边缘后用方向键调整。
 
 离线时，可以继续编辑已经缓存的笔记，服务恢复后再同步；新建笔记和上传附件需要连接后端。多处同时编辑同一篇笔记时，以服务端后收到的有效提交为准，不会自动合并文字。
 
@@ -249,10 +252,10 @@ bash scripts/stop.sh --mode native
 
 ### 使用 API
 
-1. 选择“兼容 Chat Completions 的 API”。
-2. 填服务名称、HTTPS API 地址、模型名称和 API Key。地址通常填到 `/v1`，不要再包含 `/chat/completions`；以供应商说明为准。
-3. 需要模型分步搜索和读取笔记时，勾选“笔记知识库 Agent”。
-4. 保存后点击“测试连接”，成功后到“AI 助手”选择该配置和笔记范围，再提问。
+1. 点击“添加 API 服务”，填写服务名称、HTTPS API 基础地址和 API Key。通常填写到 `/v1`，完整的 `/chat/completions` 地址也会自动整理。
+2. 模型可以直接填写，也可保存后点击“读取模型列表”选择。接口需要兼容 Chat Completions。
+3. 保存后点击“测试连接”。如开启分步检索，再点击“测试知识库能力”；此测试只发送固定合成资料，不读取你的笔记。
+4. 测试通过后点击“开始提问”，选择笔记范围再发送问题。
 
 模型需要能按要求返回 JSON。应用只会在你主动提问或发起分析时发送相关资料；“测试连接”只发送测试文字。
 
@@ -266,18 +269,32 @@ bash scripts/start_codex.sh
 
 这个脚本需要 Docker 和 Compose，会读取同一个项目 `.env`。然后在“AI 服务”中：
 
-1. 新建配置，接入方式选择“Codex 官方账号”，保存。
-2. 点击“使用官方账号授权”，打开官方页面并输入设备码。若页面要求启用设备授权，按官方提示完成设置。
-3. 授权完成后点击“查看可用模型”，再点“编辑”填写所选模型。
-4. 单独点击“测试连接”，随后到“AI 助手”中使用。
+1. 点击“登录 Codex 账号”。在新打开的官方页面完成登录，GuLuNote 会自动更新状态。
+2. 浏览器回调使用本机 `127.0.0.1:1455`，Compose 只把该端口绑定到本机。如果该端口被其他程序占用，先完成其他登录，或选择“使用设备码登录”。远程浏览器也可使用设备码。
+3. 登录完成后会读取模型并默认选择一个；可在模型列表中改选。
+4. 点击“测试连接”和“测试知识库能力”，通过后点击“开始提问”。
 
-退出时点击“退出本应用的 Codex 账号”。原生方式停止主应用不会停止配套容器；需要停止时执行 `docker stop gulunote-codex-native-codex-1`，再次运行启动脚本即可恢复。
+账号密码和验证码由官方页面处理。设备码方式如提示未启用，按官方提示在账号安全设置中开启。退出时点击“退出账号”。原生方式停止主应用不会停止配套容器；需要停止时执行 `docker stop gulunote-codex-native-codex-1`，再次运行启动脚本即可恢复。
 
-Agent 只在你选定的笔记范围内查资料。目录和标签建议需要你确认，不会自动改写正文。每次最多 8 轮、8 篇来源；大问题可以拆开提问。更多说明见 [AI 接入说明](docs/acceptance/2026-10-26-ai-agent/setup.md)。
+问答记录保存在本机服务。每条回答保留生成时的服务、范围和引用；切换页面或刷新后可以重新查看，失败或停止不会覆盖之前的答案。
+
+Agent 只在你选定的笔记范围内查资料。目录和标签建议需要你确认，不会自动改写正文。每次最多 8 轮、8 篇来源；大问题可以拆开提问。笔记的 AI 分析面板会优先显示上次结果；重新分析由你主动发起。
 
 ## 完整备份和恢复
 
-网页里的完整备份、恢复入口尚未开放，目前使用下面的命令。备份前先等待网页保存完成，把尚未同步的草稿同步好。完整备份包含数据库记录和正式附件，**不包含浏览器未同步草稿、API 密钥或 Codex 授权**。恢复后需要重新配置密钥和授权。
+“设置 → 导入、导出与备份”中提供了完整备份和恢复的本机操作步骤及可复制命令，目前通过命令行执行。备份前先等待网页保存完成，把尚未同步的草稿同步好。完整备份包含数据库记录和正式附件，**不包含浏览器未同步草稿、API 密钥或 Codex 授权**。恢复后需要重新配置密钥和授权。
+
+### 已有 Compose 安装的一次性升级
+
+新安装会自动配置恢复所需权限。旧数据库首次升级到此版本时，在项目目录执行一次：
+
+```bash
+docker compose --env-file .env -f deploy/compose.yaml up -d --wait mysql
+docker compose --env-file .env -f deploy/compose.yaml exec -T mysql \
+  sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot' < deploy/mysql-init.sql
+```
+
+这只授权本应用创建 `gulunote_restore_` 开头的恢复数据库，不会删除现有数据。
 
 ### Docker Compose：创建备份
 
@@ -299,26 +316,19 @@ docker compose --env-file .env -f deploy/compose.yaml up -d app
 
 **恢复会替换当前知识库。先另做一份当前备份，再确认要恢复的文件。** 以下命令中的文件名改成自己的备份文件名，文件应放在数据目录的 `backups/` 下。
 
-恢复需要创建新数据库并给应用账号授权，因此在这一次命令中使用 `.env` 的数据库管理密码。以下连接写法适用于前面建议的字母数字密码；含特殊字符的密码需要 URL 编码。
+恢复会先建立独立的恢复库，再切换到校验通过的数据。完成前面的一次性授权后，直接使用应用账号执行即可。
 
 ```bash
-set -a
-source .env
-set +a
-export GULUNOTE_RESTORE_DB_URL="mysql+pymysql://root:${MYSQL_ROOT_PASSWORD}@mysql/gulunote?charset=utf8mb4"
-
 docker compose --env-file .env -f deploy/compose.yaml stop app
 
-docker compose --env-file .env -f deploy/compose.yaml run --rm --no-deps \
-  -e GULUNOTE_RESTORE_DB_URL app \
+docker compose --env-file .env -f deploy/compose.yaml run --rm --no-deps app \
   python -m app.supervisor.backup restore \
   /data/backups/gulunote-20261027-120000.zip --replace-existing
 ```
 
-看到恢复成功的输出后，再清除临时管理连接并启动应用：
+看到恢复成功的输出后，再启动应用：
 
 ```bash
-unset GULUNOTE_RESTORE_DB_URL
 docker compose --env-file .env -f deploy/compose.yaml up -d app
 ```
 
@@ -428,9 +438,9 @@ GuLuNote/
 
 ## 当前限制
 
-- 核心笔记流程已完成本机验证，最近完整回归为后端 107 项、前端 64 项通过。当前仍按个人本机试用版交付。
+- 核心笔记流程已完成本机验证，回归包含笔记、目录、搜索、待办、AI 和备份恢复；真实外部模型仍需使用自己的账号验收。当前仍按个人本机试用版交付。
 - 网页完整备份恢复入口尚未实现，使用本 README 的命令行流程。
-- API 和 Codex Agent 已实现，官方设备授权发起、取消已真实验证；个人账号完整授权、真实模型回答质量、额度和令牌过期场景仍待实测。
+- API 和 Codex Agent 已实现，官方浏览器登录发起与取消、设备授权发起与取消已真实验证；个人账号完整授权、真实模型回答质量、额度和令牌过期场景仍待实测。
 - 真手机、第二台主机恢复、干净 Ubuntu 安装和长期运行尚未完成全面验收。
 - 普通 Markdown 和应用导出包可用；复杂导入的部分链接处理、旧演示数据自动迁移仍不完善。需要迁移旧浏览器演示数据时，先从原界面导出，再导入当前系统。
 
