@@ -1,9 +1,0 @@
-Traceback (most recent call last):
-  File "/app/scripts/system_acceptance.py", line 199, in <module>
-    post("/providers", display_name="本机模拟服务", kind="mock")
-  File "/app/scripts/system_acceptance.py", line 85, in post
-    r.raise_for_status()
-  File "/usr/local/lib/python3.12/site-packages/httpx/_models.py", line 829, in raise_for_status
-    raise HTTPStatusError(message, request=request, response=self)
-httpx.HTTPStatusError: Client error '409 Conflict' for url 'http://127.0.0.1:8000/api/v1/providers'
-For more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/409

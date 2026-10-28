@@ -1,0 +1,209 @@
+import "fake-indexeddb/auto";
+import { describe, it, expect } from "vitest";
+import { seed } from "../src/data/seed";
+import {
+  applyCommand,
+  execute,
+  loadLibrary,
+  putDraft,
+  getDraft,
+  restoreDemo,
+} from "../src/data/repository";
+import {
+  validateFolder,
+  descendants,
+  taskInView,
+  searchNotes,
+  folderPath,
+} from "../src/lib/domain";
+import { normalizeAppearance } from "../src/hooks/appearance";
+import { splitBlocks } from "../src/components/RichEditor";
+describe("目录和笔记不变量", () => {
+  it("拒绝把目录移进自身的后代", () => {
+    const d = seed();
+    expect(() =>
+      validateFolder(d.folders, { ...d.folders[0], parentId: "f-ui" }),
+    ).toThrow("自身");
+  });
+  it("拒绝同层重名，允许不同父目录下同名", () => {
+    const d = seed();
+    expect(() =>
+      validateFolder(d.folders, {
+        id: "x",
+        name: "GuLuNote",
+        section: "work",
+        parentId: null,
+      }),
+    ).toThrow("同名");
+    expect(() =>
+      validateFolder(d.folders, {
+        id: "x",
+        name: "GuLuNote",
+        section: "work",
+        parentId: "f-work",
+      }),
+    ).not.toThrow();
+  });
+  it("跨分区移动目录保留身份并连带移动子树与笔记", () => {
+    const d = seed();
+    const n = applyCommand(d, {
+      type: "folder.save",
+      folder: { ...d.folders[0], section: "study" },
+    });
+    expect(n.notes.find((n) => n.id === "note-2")?.section).toBe("study");
+    expect(n.folders.find((f) => f.id === "f-ui")?.section).toBe("study");
+    expect(d.folders[0].section).toBe("work");
+  });
+  it("移入待整理取消收藏，元数据不改正文时间", () => {
+    const d = seed();
+    d.notes[0].favorite = true;
+    const n = applyCommand(d, {
+      type: "note.meta",
+      id: "note-1",
+      patch: { section: "inbox", folderId: null },
+    });
+    expect(n.notes[0].favorite).toBe(false);
+    expect(n.notes[0].updatedAt).toBe(d.notes[0].updatedAt);
+  });
+  it("自动保存无快照，手动保存去重并保持历史限额", () => {
+    let d = seed();
+    d.preferences.historyLimit = 2;
+    d = applyCommand(d, {
+      type: "note.content",
+      id: "note-1",
+      title: "A",
+      body: "a",
+      manual: false,
+    });
+    expect(d.versions).toHaveLength(0);
+    for (const body of ["a", "a", "b", "c"])
+      d = applyCommand(d, {
+        type: "note.content",
+        id: "note-1",
+        title: "A",
+        body,
+        manual: true,
+      });
+    expect(d.versions.map((v) => v.body)).toEqual(["c", "b"]);
+  });
+  it("历史恢复只覆盖标题正文，不改变标签目录", () => {
+    let d = seed();
+    d = applyCommand(d, {
+      type: "note.content",
+      id: "note-1",
+      title: "版本",
+      body: "原文",
+      manual: true,
+    });
+    d = applyCommand(d, {
+      type: "note.meta",
+      id: "note-1",
+      patch: { tags: ["新标签"] },
+    });
+    d = applyCommand(d, {
+      type: "note.content",
+      id: "note-1",
+      title: "新标题",
+      body: "更改",
+      manual: false,
+    });
+    d = applyCommand(d, {
+      type: "history.restore",
+      id: "note-1",
+      versionId: d.versions[0].id,
+    });
+    expect(d.notes[0].body).toBe("原文");
+    expect(d.notes[0].tags).toEqual(["新标签"]);
+    expect(d.notes[0].folderId).toBe("f-knowledge");
+    expect(d.versions).toHaveLength(1);
+  });
+  it("笔记删除后拒绝旧草稿提交，不复活笔记", () => {
+    const d = applyCommand(seed(), { type: "note.delete", id: "note-1" });
+    expect(() =>
+      applyCommand(d, {
+        type: "note.content",
+        id: "note-1",
+        title: "旧",
+        body: "旧",
+        manual: false,
+      }),
+    ).toThrow("已删除");
+  });
+  it("删除目录连带子树，完整路径可计算", () => {
+    const d = seed();
+    expect([...descendants(d.folders, "f-work")]).toEqual(["f-work", "f-ui"]);
+    expect(folderPath(d.folders, "f-ui", "work")).toBe(
+      "工作 / GuLuNote / 界面与交互",
+    );
+    const n = applyCommand(d, { type: "folder.delete", id: "f-work" });
+    expect(n.folders.find((f) => f.id === "f-ui")).toBeUndefined();
+    expect(n.notes.find((n) => n.id === "note-2")).toBeUndefined();
+  });
+});
+describe("检索、计划与原文保护", () => {
+  it("中文短词、下划线、C++ 与 WBC 精确词可检索", () => {
+    const notes = seed().notes;
+    notes[0].body = "保存 C++ run_id WBC";
+    for (const q of ["保存", "C++", "run_id", "WBC"])
+      expect(searchNotes(notes, q).map((n) => n.id)).toContain("note-1");
+    expect(searchNotes(notes, "C++ missing")).toHaveLength(0);
+  });
+  it("今天只包含日事项，不把年度与未定日期塞入今天", () => {
+    const d = seed();
+    expect(taskInView(d.tasks[3], "day", d.tasks[0].date)).toBe(false);
+    expect(taskInView(d.tasks[2], "day")).toBe(false);
+    expect(taskInView(d.tasks[0], "day", d.tasks[0].date)).toBe(true);
+    expect(taskInView(d.tasks[2], "long")).toBe(true);
+  });
+  it("外观非法值回默认，题词序号保持范围", () => {
+    const p = normalizeAppearance({
+      transparency: 80,
+      nextPhraseIndex: -1,
+      backgroundId: "bad" as never,
+    });
+    expect(p.transparency).toBe(28);
+    expect(p.nextPhraseIndex).toBe(0);
+    expect(p.backgroundId).toBe("wild");
+  });
+  it("切富文本未编辑时能逐字拼回复杂 Markdown", () => {
+    for (const raw of [
+      "# 标题\n\n正文\n\n```js\nlet a = 1;\n\n//保留\n```\n\n$$E=mc^2$$",
+      "---\nname: abc\n---\n\n[^x]: 脚注\n\n|A|B|\n|-|-|\n|a|b|",
+      "\n\n未知 <div>HTML</div>\n",
+    ])
+      expect(
+        splitBlocks(raw)
+          .map((b) => b.raw)
+          .join(""),
+      ).toBe(raw);
+  });
+});
+describe("浏览器持久化", () => {
+  it("实际执行后重新读取仍保留笔记，恢复备份清除旧草稿", async () => {
+    const d = await loadLibrary();
+    await execute({
+      type: "note.content",
+      id: d.notes[0].id,
+      title: "保存验证",
+      body: "持久正文",
+      manual: true,
+    });
+    const reloaded = await loadLibrary();
+    expect(reloaded.notes[0].body).toBe("持久正文");
+    expect(reloaded.versions[0].body).toBe("持久正文");
+    await putDraft("note-1", "旧草稿", "旧");
+    await restoreDemo(seed());
+    expect(await getDraft("note-1")).toBeUndefined();
+  });
+});
+
+it("跨月与跨年的周计划按实际周期重叠显示", () => {
+  const task = {
+    ...seed().tasks[0],
+    period: "week" as const,
+    date: "2025-12-29",
+  };
+  expect(taskInView(task, "month", "2026-01-01")).toBe(true);
+  expect(taskInView(task, "year", "2026-01-01")).toBe(true);
+  expect(taskInView(task, "day", "2026-01-01")).toBe(false);
+});

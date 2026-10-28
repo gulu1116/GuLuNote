@@ -1,56 +1,0 @@
-
-> gulunote-front@1.0.0 typecheck
-> tsc -b
-
-
-> gulunote-front@1.0.0 test
-> VITE_DATA_MODE=demo vitest run
-
-
-[1m[30m[46m RUN [49m[39m[22m [36mv5.0.5 [39m[90m/app/front[39m
-
- [32m✓[39m tests/raw-baseline.test.ts [2m([22m[2m30 tests[22m[2m)[22m[32m 7[2mms[22m[39m
- [32m✓[39m tests/server.test.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 88[2mms[22m[39m
- [31m❯[39m tests/asset-copy.test.ts [2m([22m[2m2 tests[22m[2m | [22m[31m1 failed[39m[2m)[22m[32m 14[2mms[22m[39m
-[31m   [31m×[31m copies real image and reference destinations once while preserving literal code[39m[32m 12[2mms[22m[39m
-   [32m✓[39m does not insert a foreign reference when copying fails[32m 2[2mms[22m[39m
- [32m✓[39m tests/domain.test.ts [2m([22m[2m14 tests[22m[2m)[22m[32m 15[2mms[22m[39m
- [32m✓[39m tests/markdown.test.tsx [2m([22m[2m4 tests[22m[2m)[22m[32m 30[2mms[22m[39m
-
-[31m⎯⎯⎯⎯⎯⎯⎯[39m[1m[41m Failed Tests 1 [49m[22m[31m⎯⎯⎯⎯⎯⎯⎯[39m
-
-[41m[1m FAIL [22m[49m tests/asset-copy.test.ts[2m > [22mcopies real image and reference destinations once while preserving literal code
-[31m[1mAssertionError[22m: expected '![图片](asset:22222222-2222-4222-8222-2…' to contain '[a]: asset:22222222-2222-4222-8222-22…'[39m
-
-[32m- Expected[39m
-[31m+ Received[39m
-
-[32m- [7m[a]: [27masset:22222222-2222-4222-8222-222222222222[7m "标题"[27m[39m
-[31m+ [7m![图片]([27masset:22222222-2222-4222-8222-222222222222[7m)[27m[39m
-[31m+ [39m
-[31m+ [附件][a][39m
-[31m+ [a]: asset:11111111-1111-4111-8111-111111111111 "标题"[39m
-[31m+ [39m
-[31m+ `![示例](asset:11111111-1111-4111-8111-111111111111)`[39m
-[31m+ [39m
-[31m+ ```md[39m
-[31m+ ![示例](asset:11111111-1111-4111-8111-111111111111)[39m
-[31m+ ```[39m
-[31m+[39m
-
-[36m [2m❯[22m tests/asset-copy.test.ts:[2m11:18[22m[39m
-    [90m  9|[39m   expect(copy).toHaveBeenCalledTimes(1);
-    [90m 10|[39m   expect(result).toContain(`![图片](asset:${next})\r\n`);
-    [90m 11|[39m   expect(result).toContain(`[a]: asset:${next} "标题"`);
-    [90m   |[39m                  [31m^[39m
-    [90m 12|[39m   expect(result.match(new RegExp(old, "g"))).toHaveLength(2);
-    [90m 13|[39m });
-
-[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯[22m[39m
-
-
-[2m Test Files [22m [1m[31m1 failed[39m[22m[2m | [22m[1m[32m4 passed[39m[22m[90m (5)[39m
-[2m      Tests [22m [1m[31m1 failed[39m[22m[2m | [22m[1m[32m58 passed[39m[22m[90m (59)[39m
-[2m   Start at [22m 08:55:00
-[2m   Duration [22m 225ms[2m (import 44%, transform 28%, tests 25%, worker 2%)[22m
-

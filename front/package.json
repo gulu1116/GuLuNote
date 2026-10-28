@@ -1,0 +1,56 @@
+{
+  "name": "gulunote-front",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0 --port 4173",
+    "build": "tsc -b && vite build && node scripts/generate-sw.mjs",
+    "preview": "vite preview --host 0.0.0.0 --port 4173",
+    "typecheck": "tsc -b",
+    "test": "VITE_DATA_MODE=demo vitest run",
+    "verify:assets": "python3 scripts/verify_assets.py",
+    "format": "prettier --write src tests scripts/*.mjs"
+  },
+  "dependencies": {
+    "@codemirror/commands": "6.8.1",
+    "@codemirror/lang-markdown": "6.3.4",
+    "@codemirror/language": "6.11.3",
+    "@codemirror/state": "6.5.2",
+    "@codemirror/view": "6.38.2",
+    "@tiptap/core": "3.32.0",
+    "@tiptap/pm": "3.32.0",
+    "@tiptap/react": "3.32.0",
+    "@tiptap/starter-kit": "3.32.0",
+    "fflate": "0.8.3",
+    "idb": "8.0.3",
+    "katex": "0.18.2",
+    "mermaid": "11.17.2",
+    "react": "19.1.1",
+    "react-dom": "19.1.1",
+    "react-markdown": "10.1.0",
+    "react-router-dom": "7.18.4",
+    "rehype-highlight": "7.0.2",
+    "rehype-katex": "7.0.1",
+    "rehype-raw": "7.0.0",
+    "rehype-sanitize": "6.0.0",
+    "remark-gfm": "4.0.1",
+    "remark-math": "6.0.0",
+    "remark-parse": "11.0.0",
+    "unified": "11.0.5"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.30",
+    "@types/react": "19.1.12",
+    "@types/react-dom": "19.1.9",
+    "@vitejs/plugin-react": "5.0.2",
+    "fake-indexeddb": "6.2.2",
+    "prettier": "3.6.2",
+    "typescript": "5.9.2",
+    "vite": "7.3.7",
+    "vitest": "5.0.5"
+  },
+  "overrides": {
+    "katex": "$katex"
+  }
+}

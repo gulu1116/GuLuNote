@@ -1,0 +1,59 @@
+import { useNavigate } from "react-router-dom";
+import { type Note } from "../data/types";
+import { useLibrary } from "../data/context";
+import { excerpt, folderPath, relativeTime } from "../lib/domain";
+import { Icon, Empty } from "./Primitives";
+export function NoteList({
+  notes,
+  empty = "还没有笔记",
+  onMore,
+}: {
+  notes: Note[];
+  empty?: string;
+  onMore?: (note: Note) => void;
+}) {
+  const { data } = useLibrary();
+  const navigate = useNavigate();
+  return (
+    <>
+      {notes.length ? (
+        notes.map((n) => (
+          <div className="note-row-wrap" key={n.id}>
+            <button
+              className="note-row"
+              onClick={() => navigate(`/notes/${n.id}`)}
+            >
+              <span className="row-title" title={n.title}>
+                {n.title}
+                {n.pinned && <Icon name="pin" />}
+              </span>
+              <p>{excerpt(n.body)}</p>
+              <span className="note-meta">
+                <span title={folderPath(data!.folders, n.folderId, n.section)}>
+                  {folderPath(data!.folders, n.folderId, n.section)}
+                </span>
+                {n.tags.slice(0, 2).map((t) => (
+                  <span className="tag" key={t}>
+                    {t}
+                  </span>
+                ))}
+                <time dateTime={n.updatedAt}>{relativeTime(n.updatedAt)}</time>
+              </span>
+            </button>
+            {onMore && (
+              <button
+                className="note-more"
+                aria-label={`${n.title}的更多操作`}
+                onClick={() => onMore(n)}
+              >
+                ···
+              </button>
+            )}
+          </div>
+        ))
+      ) : (
+        <Empty>{empty}</Empty>
+      )}
+    </>
+  );
+}

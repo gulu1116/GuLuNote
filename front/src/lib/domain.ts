@@ -1,0 +1,131 @@
+import {
+  type Folder,
+  type Note,
+  type Task,
+  type Section,
+  sectionNames,
+  today,
+} from "../data/types";
+export function descendants(folders: Folder[], id: string): Set<string> {
+  const out = new Set([id]);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const f of folders)
+      if (f.parentId && out.has(f.parentId) && !out.has(f.id)) {
+        out.add(f.id);
+        changed = true;
+      }
+  }
+  return out;
+}
+export function folderPath(
+  folders: Folder[],
+  id: string | null,
+  section: Section,
+) {
+  const names: string[] = [];
+  const seen = new Set<string>();
+  let f = folders.find((x) => x.id === id);
+  while (f && !seen.has(f.id)) {
+    names.unshift(f.name);
+    seen.add(f.id);
+    f = folders.find((x) => x.id === f!.parentId);
+  }
+  return [sectionNames[section], ...names].join(" / ");
+}
+export function validateFolder(folders: Folder[], folder: Folder) {
+  if (!folder.name.trim()) throw Error("请输入目录名称");
+  if (folder.parentId) {
+    const parent = folders.find((f) => f.id === folder.parentId);
+    if (!parent) throw Error("目标目录不存在");
+    if (parent.section !== folder.section) throw Error("目标目录与分区不一致");
+    if (descendants(folders, folder.id).has(folder.parentId))
+      throw Error("不能将目录移入自身或它的下级目录");
+  }
+  if (
+    folders.some(
+      (f) =>
+        f.id !== folder.id &&
+        f.parentId === folder.parentId &&
+        f.section === folder.section &&
+        f.name === folder.name.trim(),
+    )
+  )
+    throw Error("此位置已有同名目录，请使用其他名称");
+}
+export const excerpt = (body: string) =>
+  body
+    .replace(/^#[^\n]*\n+/, "")
+    .split(/\n\s*\n/)[0]
+    .replace(/[#>*`\[\]]/g, "")
+    .replace(/\n+/g, "")
+    .trim();
+export function relativeTime(value: string) {
+  const d = (Date.now() - new Date(value).getTime()) / 3600000;
+  if (d < 0.017) return "刚刚";
+  if (d < 1) return `${Math.floor(d * 60)} 分钟前`;
+  if (d < 24) return `${Math.floor(d)} 小时前`;
+  if (d < 48) return "昨天";
+  return new Date(value).toLocaleDateString("zh-CN", {
+    month: "long",
+    day: "numeric",
+  });
+}
+export function searchNotes(notes: Note[], q: string) {
+  const words = q.toLocaleLowerCase().trim().split(/\s+/).filter(Boolean);
+  return notes
+    .map((n) => ({
+      note: n,
+      score: words.reduce(
+        (s, w) =>
+          s +
+          (n.title.toLocaleLowerCase().includes(w) ? 5 : 0) +
+          (n.body.toLocaleLowerCase().includes(w) ? 1 : 0),
+        0,
+      ),
+    }))
+    .filter(
+      (x) =>
+        words.length === 0 ||
+        words.every((w) =>
+          (x.note.title + "\n" + x.note.body).toLocaleLowerCase().includes(w),
+        ),
+    )
+    .sort((a, b) => b.score - a.score)
+    .map((x) => x.note);
+}
+export function taskInView(t: Task, view: string, base = today()) {
+  if (view === "all") return true;
+  if (view === "long") return t.period === "none";
+  if (!t.date) return false;
+  if (view === "day") return t.period === "day" && t.date === base;
+  const rank: Record<string, number> = { day: 0, week: 1, month: 2, year: 3 };
+  if (!(view in rank) || !(t.period in rank) || rank[t.period] > rank[view])
+    return false;
+  const interval = (kind: string, date: string) => {
+    const start = new Date(normalizePlanDate(kind, date) + "T12:00:00");
+    const end = new Date(start);
+    if (kind === "month") end.setMonth(end.getMonth() + 1);
+    else if (kind === "year") end.setFullYear(end.getFullYear() + 1);
+    else end.setDate(end.getDate() + (kind === "week" ? 7 : 1));
+    return [start.getTime(), end.getTime()];
+  };
+  const [a, b] = interval(view, base),
+    [x, y] = interval(t.period, t.date);
+  return x < b && a < y;
+}
+export function normalizePlanDate(kind: string, value: string) {
+  if (!["day", "week", "month", "year"].includes(kind) || !value) return "";
+  const date = new Date(value + "T12:00:00");
+  if (kind === "week") date.setDate(date.getDate() - ((date.getDay() + 6) % 7));
+  if (kind === "month" || kind === "year") date.setDate(1);
+  if (kind === "year") date.setMonth(0);
+  return date.toLocaleDateString("sv-SE");
+}
+export const taskPeriod = (t: Task) =>
+  t.period === "none"
+    ? "未定日期"
+    : { day: "日计划", week: "周计划", month: "月计划", year: "年度计划" }[
+        t.period
+      ];

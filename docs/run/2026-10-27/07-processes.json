@@ -1,5 +1,0 @@
-{
-  "supervisor": true,
-  "api": true,
-  "worker": true
-}

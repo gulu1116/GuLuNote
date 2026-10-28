@@ -1,0 +1,181 @@
+import { useEffect, useRef } from "react";
+import { EditorView, keymap, placeholder } from "@codemirror/view";
+import { Annotation, EditorState, Transaction } from "@codemirror/state";
+import { markdown } from "@codemirror/lang-markdown";
+import {
+  defaultKeymap,
+  history,
+  historyKeymap,
+  indentWithTab,
+} from "@codemirror/commands";
+import {
+  syntaxHighlighting,
+  defaultHighlightStyle,
+} from "@codemirror/language";
+const externalUpdate = Annotation.define<boolean>();
+export function SourceEditor({
+  value,
+  onChange,
+  onComposition,
+  onSave,
+  highlight,
+  onFiles,
+  onPaste,
+  onError,
+}: {
+  value: string;
+  onChange: (s: string) => void;
+  onComposition: (b: boolean) => void;
+  onSave: () => void;
+  highlight?: string;
+  onFiles: (files: File[]) => void;
+  onPaste?: (text: string) => Promise<string>;
+  onError?: (message: string) => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null),
+    view = useRef<EditorView | null>(null);
+  const latest = useRef({
+    onChange,
+    onComposition,
+    onSave,
+    onFiles,
+    onPaste,
+    onError,
+  });
+  latest.current = {
+    onChange,
+    onComposition,
+    onSave,
+    onFiles,
+    onPaste,
+    onError,
+  };
+  useEffect(() => {
+    const editor = new EditorView({
+      parent: ref.current!,
+      state: EditorState.create({
+        doc: value,
+        extensions: [
+          markdown(),
+          history(),
+          syntaxHighlighting(defaultHighlightStyle),
+          keymap.of([
+            {
+              key: "Mod-s",
+              run: () => {
+                latest.current.onSave();
+                return true;
+              },
+            },
+            ...defaultKeymap,
+            ...historyKeymap,
+            indentWithTab,
+          ]),
+          EditorView.lineWrapping,
+          placeholder("把新的想法写在这里…"),
+          EditorView.contentAttributes.of({
+            "aria-label": "笔记 Markdown 内容",
+            spellcheck: "false",
+          }),
+          EditorView.updateListener.of((update) => {
+            if (
+              update.docChanged &&
+              !update.transactions.some((t) => t.annotation(externalUpdate))
+            )
+              latest.current.onChange(update.state.doc.toString());
+          }),
+          EditorView.domEventHandlers({
+            compositionstart: () => {
+              latest.current.onComposition(true);
+            },
+            compositionend: () => {
+              latest.current.onComposition(false);
+            },
+            paste: (e) => {
+              const files = Array.from(e.clipboardData?.files || []);
+              if (files.length) {
+                latest.current.onFiles(files);
+                return true;
+              }
+              const text = e.clipboardData?.getData("text/plain") || "";
+              if (text.includes("asset:") && latest.current.onPaste) {
+                const original = editor.state.doc;
+                const { from, to } = editor.state.selection.main;
+                void latest.current
+                  .onPaste(text)
+                  .then((content) => {
+                    if (!editor.dom.isConnected) return;
+                    if (editor.state.doc !== original)
+                      throw Error(
+                        "复制资源期间正文已改变，请重新粘贴；现有内容已保留。",
+                      );
+                    editor.dispatch({
+                      changes: { from, to, insert: content },
+                      selection: { anchor: from + content.length },
+                      scrollIntoView: true,
+                    });
+                  })
+                  .catch((e) => latest.current.onError?.(e.message));
+                return true;
+              }
+              return false;
+            },
+            drop: (e) => {
+              const files = Array.from(e.dataTransfer?.files || []);
+              if (files.length) {
+                latest.current.onFiles(files);
+                return true;
+              }
+              return false;
+            },
+          }),
+          EditorView.theme({
+            "&": {
+              fontSize: "15px",
+              minHeight: "520px",
+              background: "transparent",
+            },
+            ".cm-content": {
+              fontFamily: "ui-monospace, monospace, Ui",
+              lineHeight: "1.9",
+              padding: "18px 0",
+              caretColor: "var(--ink)",
+            },
+            ".cm-line": { padding: "0" },
+            "&.cm-focused": { outline: "none" },
+            ".cm-selectionBackground, &.cm-focused .cm-selectionBackground": {
+              background: "#48695b30",
+            },
+            ".cm-cursor": { borderLeftColor: "var(--ink)" },
+          }),
+        ],
+      }),
+    });
+    view.current = editor;
+    if (highlight) {
+      const i = value.toLowerCase().indexOf(highlight.toLowerCase());
+      if (i >= 0)
+        editor.dispatch({
+          selection: { anchor: i, head: i + highlight.length },
+          effects: EditorView.scrollIntoView(i, { y: "center" }),
+        });
+    }
+    return () => {
+      editor.destroy();
+      view.current = null;
+    };
+  }, []);
+  useEffect(() => {
+    const editor = view.current;
+    if (editor && editor.state.doc.toString() !== value && !editor.composing) {
+      editor.dispatch({
+        changes: { from: 0, to: editor.state.doc.length, insert: value },
+        annotations: [
+          externalUpdate.of(true),
+          Transaction.addToHistory.of(false),
+        ],
+      });
+    }
+  }, [value]);
+  return <div className="source-block source-editor" ref={ref} />;
+}

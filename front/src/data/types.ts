@@ -1,0 +1,120 @@
+export type Section = "work" | "study" | "life" | "inbox";
+export const sectionNames: Record<Section, string> = {
+  work: "工作",
+  study: "学习",
+  life: "生活",
+  inbox: "待整理",
+};
+export type Folder = {
+  id: string;
+  name: string;
+  section: Section;
+  parentId: string | null;
+};
+export type Note = {
+  id: string;
+  libraryEpoch?: string;
+  title: string;
+  body: string;
+  section: Section;
+  folderId: string | null;
+  tags: string[];
+  pinned: boolean;
+  favorite: boolean;
+  updatedAt: string;
+  createdAt: string;
+  revision: string | number;
+  summary?: string;
+};
+export type Task = {
+  id: string;
+  title: string;
+  description: string;
+  period: "day" | "week" | "month" | "year" | "none";
+  date: string;
+  due: string;
+  noteId: string;
+  done: boolean;
+};
+export type Version = {
+  id: string;
+  noteId: string;
+  title: string;
+  body: string;
+  createdAt: string;
+};
+export type Asset = {
+  id: string;
+  noteId: string;
+  name: string;
+  type: string;
+  size: number;
+  blob?: Blob;
+  url?: string;
+  createdAt: string;
+};
+export type Preferences = {
+  fontSize: number;
+  readingWidth: number;
+  historyLimit: number;
+  attachmentLimit: number;
+  footnotes: boolean;
+  html: boolean;
+  toc?: boolean;
+  timezone?: string;
+  videoExtensions?: string[];
+};
+export type LibraryData = {
+  notes: Note[];
+  folders: Folder[];
+  tasks: Task[];
+  versions: Version[];
+  assets: Asset[];
+  preferences: Preferences;
+};
+export type Appearance = {
+  glassEnabled: boolean;
+  backgroundId: "wild" | "forest" | "cloud" | "lake";
+  transparency: number;
+  colorMode: "light" | "dark" | "system";
+  titleAssetId: "fengyue-final";
+  subtitleVisible: boolean;
+  clickPhraseEnabled: boolean;
+  reduceMotion: boolean;
+  nextPhraseIndex: number;
+};
+export type Evidence = {
+  id: string;
+  noteId: string;
+  title: string;
+  path: string;
+  quote: string;
+  revision: string | number;
+};
+export type Answer = {
+  text: string;
+  evidence: Evidence[];
+  mock: boolean;
+  agentSteps?: number;
+};
+export const uid = () => {
+  if (crypto.randomUUID) return crypto.randomUUID();
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 15) | 64;
+  bytes[8] = (bytes[8] & 63) | 128;
+  const h = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+};
+export const today = (timezone = "Asia/Shanghai", at = new Date()) =>
+  at.toLocaleDateString("sv-SE", { timeZone: timezone });
+export const defaultPreferences: Preferences = {
+  fontSize: 16,
+  readingWidth: 760,
+  historyLimit: 20,
+  attachmentLimit: 5,
+  footnotes: false,
+  html: false,
+  toc: false,
+  timezone: "Asia/Shanghai",
+  videoExtensions: [".mp4", ".webm"],
+};

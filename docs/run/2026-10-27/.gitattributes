@@ -1,2 +1,0 @@
-# Retain the original spacing in Docker command output.
-*.log -whitespace

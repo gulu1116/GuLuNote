@@ -1,3 +1,0 @@
-# Preserve original command output, including terminal spacing and ANSI sequences.
-*.txt -whitespace
-*.log -whitespace

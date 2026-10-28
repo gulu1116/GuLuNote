@@ -1,0 +1,5 @@
+node_modules
+dist
+public
+design-spec
+src/styles/design.css

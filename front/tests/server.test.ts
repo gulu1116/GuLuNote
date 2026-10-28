@@ -1,0 +1,274 @@
+import { beforeEach, expect, it, vi } from "vitest";
+import { IDBFactory } from "fake-indexeddb";
+import "fake-indexeddb/auto";
+
+let server: typeof import("../src/data/server");
+let offline: boolean;
+let epoch: string;
+let changed: boolean;
+let calls: Array<{ path: string; body: any }>;
+let note: {
+  id: string;
+  title: string;
+  markdown: string;
+  folder_id: string;
+  revision: string;
+  created_at: string;
+  updated_at: string;
+  is_pinned: boolean;
+  is_favorite: boolean;
+};
+let csrfFailure: boolean;
+function storage() {
+  const values = new Map<string, string>();
+  return {
+    getItem: (key: string) => values.get(key) || null,
+    setItem: (key: string, value: string) => values.set(key, value),
+    removeItem: (key: string) => values.delete(key),
+  };
+}
+beforeEach(async () => {
+  vi.resetModules();
+  vi.stubGlobal("indexedDB", new IDBFactory());
+  vi.stubGlobal("localStorage", storage());
+  vi.stubGlobal("sessionStorage", storage());
+  offline = false;
+  csrfFailure = false;
+  epoch = "epoch-a";
+  changed = true;
+  calls = [];
+  note = {
+    id: "note-a",
+    title: "原文",
+    markdown: "服务端正文",
+    folder_id: "root-a",
+    revision: "1",
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+    is_pinned: false,
+    is_favorite: false,
+  };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string, options: RequestInit = {}) => {
+      if (offline) throw new TypeError("offline");
+      const url = new URL(input, "http://localhost");
+      const path = url.pathname.replace("/api/v1", "");
+      const body = options.body ? JSON.parse(String(options.body)) : undefined;
+      calls.push({ path, body });
+      if (path.endsWith("/content") && csrfFailure) {
+        csrfFailure = false;
+        return Response.json(
+          { error: { code: "CSRF_FAILED" } },
+          { status: 403 },
+        );
+      }
+      let data: unknown;
+      if (path === "/bootstrap")
+        data = {
+          library_epoch: epoch,
+          csrf_token: "token",
+          tree_revision: "1",
+          sections: [
+            { id: "section-a", code: "inbox", root_folder_id: "root-a" },
+          ],
+          capabilities: { management: true },
+        };
+      else if (
+        path.endsWith("/children") ||
+        path === "/tasks" ||
+        path === "/tags"
+      )
+        data = { items: [] };
+      else if (path === "/notes") data = { items: [note], next_cursor: null };
+      else if (path === "/sync/note-bundles")
+        data = { notes: [note], versions: [], assets: [] };
+      else if (path === "/settings")
+        data = {
+          version_limit: { value: 20, revision: "0" },
+          attachment_max_bytes: { value: 5242880, revision: "0" },
+        };
+      else if (path === "/sync/entities")
+        data = {
+          items: [{ id: note.id, state: "active", revision: note.revision }],
+        };
+      else if (path === "/sync/changes") {
+        data = {
+          items: changed ? [{ entity_type: "note", entity_id: note.id }] : [],
+          next_cursor: "cursor",
+          window_token: "window",
+          has_more: false,
+        };
+        changed = false;
+      } else if (path.endsWith("/content")) {
+        note = {
+          ...note,
+          title: body.title,
+          markdown: body.markdown,
+          revision: String(Number(note.revision) + 1),
+        };
+        changed = true;
+        data = { revision: note.revision };
+      } else if (path.startsWith("/settings/") && options.method === "PUT")
+        data = { revision: "1" };
+      else throw Error("Unexpected request: " + path);
+      return Response.json({ data });
+    }),
+  );
+  server = await import("../src/data/server");
+  await server.loadServer();
+});
+
+it("retains offline outbox and refreshes state after background synchronization", async () => {
+  await server.draftPut(note.id, "草稿标题", "离线正文");
+  offline = true;
+  await expect(
+    server.executeServer({
+      type: "note.content",
+      id: note.id,
+      title: "草稿标题",
+      body: "离线正文",
+      manual: false,
+    }),
+  ).rejects.toThrow();
+  expect(await server.pending()).toBe(1);
+  offline = false;
+  const result = await server.synchronize();
+  expect(result.pending).toBe(0);
+  expect(result.data?.notes[0].body).toBe("离线正文");
+  expect(await server.draftGet(note.id)).toBeUndefined();
+});
+
+it("isolates old epoch writes without blocking current saves", async () => {
+  offline = true;
+  await expect(
+    server.executeServer({
+      type: "note.content",
+      id: note.id,
+      title: "旧库草稿",
+      body: "旧库正文",
+      manual: false,
+    }),
+  ).rejects.toThrow();
+  offline = false;
+  epoch = "epoch-b";
+  await server.loadServer();
+  await server.executeServer({
+    type: "note.content",
+    id: note.id,
+    title: "新库",
+    body: "新库正文",
+    manual: false,
+  });
+  expect(note.markdown).toBe("新库正文");
+  const exported = await server.exportLocalDrafts();
+  expect(exported.outbox).toHaveLength(1);
+  expect(exported.outbox[0].blocked_reason).toContain("隔离");
+  expect(
+    calls
+      .filter((c) => c.path.endsWith("/content"))
+      .every((c) => c.body.library_epoch === "epoch-b"),
+  ).toBe(true);
+});
+
+it("discovers another writer draft with its identity and requires explicit recovery", async () => {
+  await server.draftPut(note.id, "遗留草稿", "新标签页仍可取出");
+  vi.resetModules();
+  sessionStorage.removeItem("gulunote-writer");
+  server = await import("../src/data/server");
+  await server.connect();
+  const draft = await server.draftGet(note.id);
+  expect(draft.recovered).toBe(true);
+  expect(draft.body).toBe("新标签页仍可取出");
+  expect((await server.listDrafts())[0]).toMatchObject({
+    epoch: "epoch-a",
+    noteId: note.id,
+    title: "遗留草稿",
+  });
+});
+
+it("refreshes an expired CSRF session while preserving the immutable operation", async () => {
+  csrfFailure = true;
+  await server.executeServer({
+    type: "note.content",
+    id: note.id,
+    title: "标题",
+    body: "正文",
+    manual: true,
+  });
+  const attempts = calls.filter((c) => c.path.endsWith("/content"));
+  expect(attempts).toHaveLength(2);
+  expect(attempts[0].body).toEqual(attempts[1].body);
+  expect(await server.pending()).toBe(0);
+});
+
+it("does not reload complete bundles when the synchronization cursor is unchanged", async () => {
+  await server.synchronize();
+  calls = [];
+  expect((await server.synchronize()).data?.notes[0].id).toBe(note.id);
+  expect(calls.some((c) => c.path === "/sync/note-bundles")).toBe(false);
+});
+
+it("persists browser reading settings through a server refresh", async () => {
+  const data = await server.loadServer();
+  await server.executeServer({
+    type: "preferences",
+    preferences: { ...data.preferences, fontSize: 19, readingWidth: 820 },
+  });
+  expect((await server.loadServer()).preferences).toMatchObject({
+    fontSize: 19,
+    readingWidth: 820,
+  });
+});
+
+it("rejects a success response without the API envelope", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => Response.json({ unexpected: true })),
+  );
+  await expect(server.api("/broken")).rejects.toThrow("无效响应");
+});
+
+it("keeps a live editor's old epoch after a background reconnect and restore", async () => {
+  const opened = (await server.loadServer()).notes[0];
+  epoch = "epoch-b";
+  await server.synchronize();
+  await server.draftPut(
+    note.id,
+    "恢复前草稿",
+    "不能写入新库",
+    opened.libraryEpoch,
+  );
+  calls = [];
+  await expect(
+    server.executeServer({
+      type: "note.content",
+      id: note.id,
+      libraryEpoch: opened.libraryEpoch,
+      title: "恢复前草稿",
+      body: "不能写入新库",
+      manual: true,
+    }),
+  ).rejects.toThrow("隔离");
+  expect(note.markdown).toBe("服务端正文");
+  expect(calls.some((c) => c.path.endsWith("/content"))).toBe(false);
+  expect((await server.listDrafts())[0]).toMatchObject({
+    epoch: "epoch-a",
+    body: "不能写入新库",
+  });
+  expect(await server.draftGet(note.id, "epoch-b")).toBeUndefined();
+});
+
+it("assigns separate writers even when a duplicated tab inherits sessionStorage", async () => {
+  sessionStorage.setItem("gulunote-writer", "copied-writer");
+  await server.draftPut(note.id, "第一页", "第一份未提交草稿");
+  vi.resetModules();
+  const second = await import("../src/data/server");
+  await second.loadServer();
+  await second.draftPut(note.id, "第二页", "第二份未提交草稿");
+  const drafts = await second.listDrafts();
+  expect(drafts).toHaveLength(2);
+  expect(new Set(drafts.map((d) => d.key)).size).toBe(2);
+  expect((await server.draftGet(note.id)).body).toBe("第一份未提交草稿");
+  expect((await second.draftGet(note.id)).body).toBe("第二份未提交草稿");
+});

@@ -1,7 +1,0 @@
-{
-  "socket_connection": "passed",
-  "socket_mode": "0o600",
-  "official_binary_version": "0.163.0",
-  "service_ready": true,
-  "login_started_by_this_check": false
-}

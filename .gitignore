@@ -1,16 +1,22 @@
-data/
-.env
-.env.*
-!.env.example
-.venv/
-__pycache__/
-*.pyc
-.pytest_cache/
-.ruff_cache/
+# 本机需求、设计、历史资料和验收证据
+/docs/
+
+# 本机配置、数据库、账号和密钥
+/.env
+/.env.*
+!/.env.example
+/data/
+/.venv/
+
+# 安装依赖与构建、测试缓存
 node_modules/
 dist/
-*.egg-info/
-.coverage
-front/
-*.bundle
 build/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.coverage
+*.tsbuildinfo
+*.bundle

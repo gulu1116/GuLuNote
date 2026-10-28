@@ -1,0 +1,583 @@
+import { exportServer, uploadServer } from "../data/server";
+import { copyPastedAssets } from "../lib/asset-copy";
+import { useEffect, useRef, useState, lazy, Suspense } from "react";
+import { useParams, useSearchParams } from "react-router-dom";
+import { useLibrary } from "../data/context";
+import {
+  putDraft,
+  getDraft,
+  clearDraft,
+  demoMode,
+  uploadAsset,
+} from "../data/repository";
+import { type Note } from "../data/types";
+import { folderPath } from "../lib/domain";
+import { exportNote, downloadBlob, safeName } from "../lib/export";
+import { PageHead, ErrorMessage, Empty } from "../components/Primitives";
+import { SourceEditor } from "../components/SourceEditor";
+import { MarkdownView } from "../components/MarkdownView";
+import {
+  Attachments,
+  History,
+  Analysis,
+  References,
+} from "../components/EditorPanels";
+import { NoteActions } from "./Library";
+const RichEditor = lazy(() =>
+  import("../components/RichEditor").then((m) => ({ default: m.RichEditor })),
+);
+export function Editor() {
+  const { id } = useParams();
+  const { data } = useLibrary();
+  const note = data!.notes.find((n) => n.id === id);
+  return note ? (
+    <NoteEditor key={`${note.libraryEpoch || "demo"}:${id}`} note={note} />
+  ) : (
+    <section className="content-panel glass">
+      <Empty>这篇笔记不存在或已经被删除。</Empty>
+    </section>
+  );
+}
+function NoteEditor({ note }: { note: Note }) {
+  const { data, run, notify, replace } = useLibrary();
+  const [params] = useSearchParams();
+  const [title, setTitle] = useState(note.title),
+    [body, setBody] = useState(note.body),
+    [mode, setMode] = useState<"source" | "read" | "split" | "rich">("source"),
+    [panel, setPanel] = useState(""),
+    [status, setStatus] = useState(
+      demoMode ? "已保存在此浏览器 · 演示数据" : "已保存到本地服务",
+    ),
+    [error, setError] = useState(""),
+    [composing, setComposing] = useState(false),
+    [busy, setBusy] = useState(false),
+    [richKey, setRichKey] = useState(0),
+    [compact, setCompact] = useState(false);
+  const [recoveredDraft, setRecoveredDraft] = useState<{
+    title: string;
+    body: string;
+  } | null>(null);
+  const uploadController = useRef<AbortController | undefined>(undefined);
+  const [uploadProgress, setUploadProgress] = useState("");
+  useEffect(() => () => uploadController.current?.abort(), []);
+  const dirty = useRef(false),
+    seq = useRef(0),
+    timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined),
+    draftTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined),
+    queue = useRef<Promise<unknown>>(Promise.resolve()),
+    mounted = useRef(true),
+    current = useRef({ title, body });
+  current.current = { title, body };
+  const saveRef = useRef<(manual: boolean) => Promise<void>>(null!);
+  const save = async (manual: boolean) => {
+    clearTimeout(timer.current);
+    clearTimeout(draftTimer.current);
+    if (composing) return;
+    if (!manual && !dirty.current) return;
+    const payload = { ...current.current };
+    const version = seq.current;
+    setBusy(true);
+    setStatus("正在保存");
+    const operation = queue.current
+      .catch(() => {})
+      .then(async () => {
+        await run({
+          type: "note.content",
+          id: note.id,
+          libraryEpoch: note.libraryEpoch,
+          ...payload,
+          manual,
+        });
+        if (seq.current === version) {
+          dirty.current = false;
+          await clearDraft(note.id, note.libraryEpoch);
+          if (mounted.current) {
+            setStatus(
+              demoMode
+                ? manual
+                  ? "已保存在此浏览器，并留下手动版本"
+                  : "已保存在此浏览器"
+                : manual
+                  ? "已保存，并留下手动版本"
+                  : "已保存到本地服务",
+            );
+            setError("");
+          }
+        }
+      });
+    queue.current = operation;
+    try {
+      await operation;
+    } catch (e) {
+      try {
+        await putDraft(
+          note.id,
+          current.current.title,
+          current.current.body,
+          note.libraryEpoch,
+        );
+        if (mounted.current) setStatus("已保存在此浏览器，等待连接恢复");
+      } catch {
+        if (mounted.current) setStatus("当前更改尚未持久保存");
+      }
+      if (mounted.current) setError((e as Error).message);
+    } finally {
+      if (mounted.current) setBusy(false);
+    }
+  };
+  saveRef.current = save;
+  useEffect(() => {
+    mounted.current = true;
+    let active = true;
+    getDraft(note.id, note.libraryEpoch)
+      .then((draft) => {
+        if (
+          active &&
+          draft &&
+          !dirty.current &&
+          (draft.body !== note.body || draft.title !== note.title)
+        ) {
+          if ("recovered" in draft && draft.recovered) {
+            setRecoveredDraft(draft);
+            return;
+          }
+          setTitle(draft.title);
+          setBody(draft.body);
+          current.current = { title: draft.title, body: draft.body };
+          dirty.current = true;
+          setStatus("已恢复此浏览器中的草稿");
+          timer.current = setTimeout(() => void saveRef.current(false), 3000);
+        }
+      })
+      .catch(() => setError("无法读取浏览器草稿，请检查浏览器存储权限"));
+    return () => {
+      active = false;
+      mounted.current = false;
+      clearTimeout(timer.current);
+      clearTimeout(draftTimer.current);
+      if (dirty.current)
+        void putDraft(
+          note.id,
+          current.current.title,
+          current.current.body,
+          note.libraryEpoch,
+        ).catch(() => {});
+    };
+  }, [note.id]);
+  useEffect(() => {
+    if (dirty.current) {
+      if (
+        current.current.title === note.title &&
+        current.current.body === note.body
+      ) {
+        dirty.current = false;
+        setStatus(demoMode ? "已保存在此浏览器" : "已保存到本地服务");
+        setError("");
+      }
+      return;
+    }
+    if (
+      current.current.title !== note.title ||
+      current.current.body !== note.body
+    ) {
+      setTitle(note.title);
+      setBody(note.body);
+      current.current = { title: note.title, body: note.body };
+      setRichKey((k) => k + 1);
+      setStatus("已接收服务端更新");
+    }
+  }, [note.revision, note.title, note.body]);
+  const edit = (next: { title: string; body: string }) => {
+    current.current = next;
+    setTitle(next.title);
+    setBody(next.body);
+    dirty.current = true;
+    seq.current++;
+    setStatus("有未保存更改");
+    clearTimeout(draftTimer.current);
+    {
+      const v = seq.current;
+      void putDraft(note.id, next.title, next.body, note.libraryEpoch)
+        .then(() => {
+          if (mounted.current && dirty.current && v === seq.current)
+            setStatus("已保存在此浏览器");
+        })
+        .catch(() => {
+          if (mounted.current) {
+            setStatus("当前更改尚未持久保存");
+            setError("浏览器存储不可用，请复制或下载草稿。");
+          }
+        });
+    }
+    clearTimeout(timer.current);
+    if (!composing)
+      timer.current = setTimeout(() => void saveRef.current(false), 3000);
+  };
+  useEffect(() => {
+    if (composing) clearTimeout(timer.current);
+    else if (dirty.current) {
+      clearTimeout(timer.current);
+      timer.current = setTimeout(() => void saveRef.current(false), 3000);
+    }
+  }, [composing]);
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (
+        !e.defaultPrevented &&
+        (e.metaKey || e.ctrlKey) &&
+        e.key.toLowerCase() === "s"
+      ) {
+        e.preventDefault();
+        void saveRef.current(true);
+      }
+    };
+    const leave = (e: BeforeUnloadEvent) => {
+      if (dirty.current) {
+        e.preventDefault();
+        e.returnValue = "";
+      }
+    };
+    const online = () => {
+      if (dirty.current) void saveRef.current(false);
+    };
+    window.addEventListener("keydown", key);
+    window.addEventListener("beforeunload", leave);
+    window.addEventListener("online", online);
+    const vv = window.visualViewport;
+    const resize = () => {
+      document.body.classList.toggle(
+        "keyboard-open",
+        !!vv && window.innerHeight - vv.height > 150,
+      );
+      setCompact(
+        (document.querySelector(".writing-grid")?.clientWidth || 1000) < 860,
+      );
+    };
+    vv?.addEventListener("resize", resize);
+    window.addEventListener("resize", resize);
+    resize();
+    return () => {
+      window.removeEventListener("keydown", key);
+      window.removeEventListener("beforeunload", leave);
+      window.removeEventListener("online", online);
+      vv?.removeEventListener("resize", resize);
+      window.removeEventListener("resize", resize);
+      document.body.classList.remove("keyboard-open");
+    };
+  }, []);
+  const insert = (text: string) =>
+    edit({ ...current.current, body: current.current.body + "\n\n" + text });
+  const files = async (files: File[]) => {
+    uploadController.current?.abort();
+    const request = new AbortController();
+    uploadController.current = request;
+    for (const file of files) {
+      setStatus(`正在保存 ${file.name}`);
+      try {
+        setUploadProgress(`${file.name}：准备上传`);
+        const next = await uploadAsset(
+          note.id,
+          file,
+          {
+            signal: request.signal,
+            onProgress: (sent, total) =>
+              setUploadProgress(
+                `${file.name}：${Math.round((sent / Math.max(1, total)) * 100)}%`,
+              ),
+          },
+          note.libraryEpoch,
+        );
+        replace(next);
+        const a = next.assets.find((a) => a.id === next.uploadedAssetId);
+        if (!a) throw Error("服务未返回新附件，请刷新后检查");
+        if (a.type.startsWith("image/"))
+          insert(`![${a.name.replace(/[[\]]/g, "")}](asset:${a.id})`);
+        setStatus("文件已保存");
+      } catch (e) {
+        setError(`${file.name}：${(e as Error).message}`);
+        if (request.signal.aborted) break;
+      }
+    }
+    if (uploadController.current === request) setUploadProgress("");
+  };
+  const changeMode = (m: typeof mode) => {
+    if (m === "split" && compact) {
+      setMode("read");
+      notify("当前宽度不足以并排显示，已切换为单区预览");
+      return;
+    }
+    if (m === "rich") setRichKey((k) => k + 1);
+    setMode(m);
+  };
+  const paste = async (text: string) =>
+    copyPastedAssets(text, async (id) => {
+      const asset = data!.assets.find((a) => a.id === id);
+      if (!asset) throw Error("资源尚未加载或已删除，请刷新后重新粘贴。");
+      if (asset.noteId === note.id) return id;
+      let blob = asset.blob;
+      if (!blob) {
+        const response = await fetch(`/api/v1/assets/${id}/download`);
+        if (!response.ok) throw Error("源资源不可读取，未插入失效引用。");
+        blob = await response.blob();
+      }
+      const file = new File([blob], asset.name, { type: asset.type });
+      const next = demoMode
+        ? await uploadAsset(note.id, file)
+        : await uploadServer(note.id, file, note.libraryEpoch);
+      replace(next);
+      return next.uploadedAssetId;
+    });
+  return (
+    <article className="content-panel editor-detail glass">
+      <PageHead
+        kicker="WRITE & THINK"
+        title={
+          <input
+            className="title-input"
+            aria-label="笔记标题"
+            value={title}
+            onCompositionStart={() => setComposing(true)}
+            onCompositionEnd={() => setComposing(false)}
+            onChange={(e) =>
+              edit({ ...current.current, title: e.target.value })
+            }
+          />
+        }
+        description={
+          <>
+            {folderPath(data!.folders, note.folderId, note.section)}
+            {note.tags.length > 0 && ` · ${note.tags.join("、")}`}
+          </>
+        }
+        action={
+          <button
+            className="primary"
+            disabled={busy || composing}
+            onClick={() => void save(true)}
+          >
+            {busy ? "正在保存" : "手动保存"}
+          </button>
+        }
+      />
+      <div className="editor-toolbar">
+        <div className="segmented" role="tablist" aria-label="编辑模式">
+          {(["source", "read", "split", "rich"] as const).map((m, i) => (
+            <button
+              key={m}
+              role="tab"
+              aria-selected={mode === m}
+              className={mode === m ? "selected" : ""}
+              onClick={() => changeMode(m)}
+            >
+              {["编辑", "预览", "分栏", "富文本"][i]}
+            </button>
+          ))}
+        </div>
+        <div className="action-row">
+          <button className="secondary" onClick={() => setPanel("attachments")}>
+            附件 {data!.assets.filter((a) => a.noteId === note.id).length}
+          </button>
+          <button className="secondary" onClick={() => setPanel("history")}>
+            手动历史
+          </button>
+          <button
+            className="secondary"
+            disabled={busy || composing}
+            onClick={() =>
+              void save(false)
+                .then(() => {
+                  if (dirty.current) throw Error("请先保存正文，再进行分析");
+                  setPanel("analysis");
+                })
+                .catch((e) => setError(e.message))
+            }
+          >
+            AI 分析
+          </button>
+          <button
+            className="secondary"
+            aria-label="笔记更多操作"
+            onClick={() => setPanel("meta")}
+          >
+            ···
+          </button>
+        </div>
+      </div>
+      <ErrorMessage message={error} />
+      {uploadProgress && (
+        <p role="status">
+          {uploadProgress}{" "}
+          <button onClick={() => uploadController.current?.abort()}>
+            取消上传
+          </button>
+        </p>
+      )}
+      {recoveredDraft && (
+        <div className="inline-note">
+          发现其他标签页留下的草稿。
+          <button
+            onClick={() => {
+              edit(recoveredDraft);
+              setRecoveredDraft(null);
+            }}
+          >
+            恢复此草稿
+          </button>
+          <button
+            onClick={() => {
+              downloadBlob(
+                new Blob([recoveredDraft.body], { type: "text/markdown" }),
+                safeName(recoveredDraft.title) + "-草稿.md",
+              );
+            }}
+          >
+            下载草稿
+          </button>
+          <button onClick={() => setRecoveredDraft(null)}>暂不恢复</button>
+        </div>
+      )}
+      <div
+        className="writing-grid"
+        onCompositionStart={() => setComposing(true)}
+        onCompositionEnd={() => setComposing(false)}
+        data-mode={mode}
+        style={
+          {
+            "--reading-size": `${data!.preferences.fontSize}px`,
+            "--reading-width": `${data!.preferences.readingWidth}px`,
+          } as React.CSSProperties
+        }
+      >
+        {mode === "rich" ? (
+          <Suspense fallback={<p>正在加载富文本编辑器…</p>}>
+            <RichEditor
+              key={richKey}
+              initial={body}
+              onChange={(body) => edit({ ...current.current, body })}
+            />
+          </Suspense>
+        ) : (
+          <>
+            <SourceEditor
+              value={body}
+              onChange={(body) => edit({ ...current.current, body })}
+              onComposition={setComposing}
+              onSave={() => void save(true)}
+              highlight={params.get("highlight") || undefined}
+              onFiles={(f) => void files(f)}
+              onPaste={paste}
+              onError={setError}
+            />
+            <div className="reading-block">
+              <MarkdownView body={body} />
+            </div>
+          </>
+        )}
+      </div>
+      <div className="savebar">
+        <span role="status">{status}</span>
+        <div className="action-row">
+          <button
+            className="text-button"
+            onClick={() => setPanel("references")}
+          >
+            内部引用
+          </button>
+          <button
+            className="text-button"
+            onClick={() =>
+              void (
+                demoMode
+                  ? exportNote({ ...note, title, body }, data!)
+                  : save(false).then(() => {
+                      if (dirty.current)
+                        throw Error("保存尚未成功，请联网后重试导出");
+                      return exportServer(note.id);
+                    })
+              ).catch((e) => setError(e.message))
+            }
+          >
+            导出 Markdown
+          </button>
+          <button
+            className="text-button"
+            onClick={() => {
+              if (!demoMode) {
+                void save(false)
+                  .then(() => {
+                    if (dirty.current)
+                      throw Error("保存尚未成功，请联网后重试导出");
+                    return exportServer(note.id, true);
+                  })
+                  .catch((e) => setError(e.message));
+                return;
+              }
+              setMode("read");
+              setTimeout(() => window.print(), 300);
+            }}
+          >
+            导出 PDF
+          </button>
+          {error && (
+            <button
+              className="text-button"
+              onClick={() =>
+                downloadBlob(
+                  new Blob([body], { type: "text/markdown" }),
+                  safeName(title) + "-草稿.md",
+                )
+              }
+            >
+              下载草稿
+            </button>
+          )}
+        </div>
+      </div>
+      {panel === "attachments" && (
+        <Attachments
+          note={{ ...note, body }}
+          onClose={() => setPanel("")}
+          onInsert={insert}
+        />
+      )}{" "}
+      {panel === "history" && (
+        <History
+          note={note}
+          onClose={() => setPanel("")}
+          onRestore={async (id) => {
+            clearTimeout(timer.current);
+            clearTimeout(draftTimer.current);
+            await queue.current.catch(() => {});
+            const v = data!.versions.find((v) => v.id === id)!;
+            await run({ type: "history.restore", id: note.id, versionId: id });
+            seq.current++;
+            dirty.current = false;
+            setTitle(v.title);
+            setBody(v.body);
+            current.current = { title: v.title, body: v.body };
+            await clearDraft(note.id, note.libraryEpoch);
+            setStatus(demoMode ? "已在此浏览器恢复所选版本" : "已恢复所选版本");
+            setRichKey((k) => k + 1);
+            setMode("source");
+          }}
+        />
+      )}
+      {panel === "analysis" && (
+        <Analysis
+          note={{ ...note, title, body }}
+          onClose={() => setPanel("")}
+        />
+      )}{" "}
+      {panel === "references" && (
+        <References
+          note={note}
+          onClose={() => setPanel("")}
+          onInsert={insert}
+        />
+      )}{" "}
+      {panel === "meta" && (
+        <NoteActions note={note} onClose={() => setPanel("")} />
+      )}
+    </article>
+  );
+}

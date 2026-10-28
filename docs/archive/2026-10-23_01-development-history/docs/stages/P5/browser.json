@@ -1,9 +1,0 @@
-{
-  "pdf_real_render": "passed",
-  "desktop_real_save": "passed",
-  "offline_reload_reconnect": "passed",
-  "mobile_viewport": "passed",
-  "real_phone": "not_verified",
-  "browser": "131.0.6778.33",
-  "console_errors": []
-}

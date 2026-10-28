@@ -1,0 +1,76 @@
+import { beforeEach, expect, it, vi } from "vitest";
+import { renderToStaticMarkup } from "react-dom/server";
+import { MemoryRouter } from "react-router-dom";
+import { MarkdownView } from "../src/components/MarkdownView";
+
+const preferences = vi.hoisted(() => ({
+  footnotes: false,
+  toc: false,
+  html: false,
+}));
+vi.mock("../src/data/context", () => ({
+  useLibrary: () => ({
+    data: { preferences, notes: [], assets: [] },
+    notify: () => {},
+  }),
+}));
+const render = (body: string) =>
+  renderToStaticMarkup(
+    <MemoryRouter>
+      <MarkdownView body={body} />
+    </MemoryRouter>,
+  );
+
+it("highlights declared code languages while preserving literal HTML and unknown languages", () => {
+  const code = render(
+    '```python\nif True:\n    print("<script>literal</script>")\n```',
+  );
+  expect(code).toContain('class="hljs-keyword"');
+  expect(code).toContain('class="hljs-string"');
+  expect(code).not.toContain("<script>");
+  expect(render("```unknown-language\n原文\n```")).toContain("原文");
+});
+beforeEach(() =>
+  Object.assign(preferences, { footnotes: false, toc: false, html: false }),
+);
+
+it("preserves raw footnotes when disabled and renders navigable references when enabled", () => {
+  const body = "正文[^1]\n\n[^1]: 脚注说明\n";
+  expect(render(body)).toContain("正文[^1]");
+  expect(render(body)).not.toContain("data-footnotes");
+  preferences.footnotes = true;
+  const html = render(body);
+  expect(html).toContain("data-footnotes");
+  const targets = [...html.matchAll(/href="#([^"]+)"/g)].map((m) => m[1]);
+  expect(targets.length).toBeGreaterThan(0);
+  for (const id of targets) expect(html).toContain(`id="${id}"`);
+});
+
+it("enables a table of contents without mistaking code samples for headings", () => {
+  preferences.toc = true;
+  const html = render("# 真实标题\n\n```md\n# 代码样例\n```\n");
+  expect(html).toContain('href="#user-content-heading-1"');
+  expect(html).toContain('id="user-content-heading-1"');
+  expect(html).not.toContain('href="#user-content-heading-2"');
+});
+
+it("keeps HTML disabled by default and only renders safe formatting after opt-in", () => {
+  const body =
+    '<div><strong>安全排版</strong><script>window.bad=1</script><iframe src="https://evil.invalid"></iframe><img src="x" onerror="window.bad=2"><a href="javascript:alert(1)">危险链接</a></div>';
+  expect(render(body)).not.toContain("<strong>");
+  preferences.html = true;
+  const html = render(body);
+  expect(html).toContain("<strong>安全排版</strong>");
+  for (const unsafe of [
+    "<script",
+    "<iframe",
+    "onerror",
+    "javascript:",
+    "window.bad",
+  ])
+    expect(html).not.toContain(unsafe);
+});
+
+it("preserves math rendering after HTML sanitization", () => {
+  expect(render("行内 $x^2$\n\n$$\nx^2+y^2\n$$")).toContain('class="katex"');
+});

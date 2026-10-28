@@ -1,0 +1,75 @@
+import {PrintTransfer} from './pages/PrintTransfer';
+import { Component, type ErrorInfo, type ReactNode } from "react";
+import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { LibraryProvider } from "./data/context";
+import { AppearanceProvider } from "./hooks/appearance";
+import { AppShell } from "./components/AppShell";
+import { Home } from "./pages/Home";
+import { Library } from "./pages/Library";
+import { Editor } from "./pages/Editor";
+import { Search } from "./pages/Search";
+import { Planner } from "./pages/Planner";
+import { Assistant } from "./pages/Assistant";
+import { Settings, Activity } from "./pages/Settings";
+class Boundary extends Component<{ children: ReactNode }, { error: boolean }> {
+  state = { error: false };
+  static getDerivedStateFromError() {
+    return { error: true };
+  }
+  componentDidCatch(error: Error, _info: ErrorInfo) {
+    console.error("GuLuNote page failed:", error.message);
+  }
+  render() {
+    return this.state.error ? (
+      <main className="fatal-error">
+        <h1>页面暂时遇到了问题</h1>
+        <p>已经持久保存的笔记仍保留在当前存储中。请刷新页面重试。</p>
+        <button className="primary" onClick={() => location.reload()}>
+          重新加载
+        </button>
+      </main>
+    ) : (
+      this.props.children
+    );
+  }
+}
+export default function App() {
+  return (
+    <Boundary>
+      <AppearanceProvider>
+        <LibraryProvider>
+          <BrowserRouter>
+            <Routes>
+              <Route path="print/transfer/:id" element={<PrintTransfer/>}/>
+              <Route element={<AppShell />}>
+                <Route index element={<Navigate to="/home" replace />} />
+                <Route path="home" element={<Home />} />
+                <Route
+                  path="sections/:section/folders/:folderId"
+                  element={<Library />}
+                />
+                <Route path="inbox" element={<Library />} />
+                <Route path="notes/:id" element={<Editor />} />
+                <Route path="search" element={<Search />} />
+                <Route path="planner" element={<Planner />} />
+                <Route path="assistant" element={<Assistant />} />
+                <Route path="settings" element={<Settings />} />
+                <Route path="settings/:tab" element={<Settings />} />
+                <Route path="activity" element={<Activity />} />
+                <Route
+                  path="*"
+                  element={
+                    <section className="content-panel glass">
+                      <h1>这个页面不存在</h1>
+                      <a href="/home">返回工作台</a>
+                    </section>
+                  }
+                />
+              </Route>
+            </Routes>
+          </BrowserRouter>
+        </LibraryProvider>
+      </AppearanceProvider>
+    </Boundary>
+  );
+}

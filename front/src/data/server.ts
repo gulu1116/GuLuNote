@@ -1,0 +1,957 @@
+import { openDB } from "idb";
+import { aiErrorMessage } from "../lib/ai-errors";
+import {
+  defaultPreferences,
+  type LibraryData,
+  type Note,
+  type Folder,
+  type Section,
+  uid,
+} from "./types";
+import type { Command } from "./repository";
+const local = openDB("gulunote-server-v1", 2, {
+  upgrade(db) {
+    if (!db.objectStoreNames.contains("state")) db.createObjectStore("state");
+    if (!db.objectStoreNames.contains("outbox"))
+      db.createObjectStore("outbox", { keyPath: "operation_id" });
+    if (!db.objectStoreNames.contains("counters"))
+      db.createObjectStore("counters");
+    if (!db.objectStoreNames.contains("drafts")) db.createObjectStore("drafts");
+  },
+});
+let taskHeads = new Map<string, any>();
+let settings: any = {};
+let boot: any;
+let state: LibraryData;
+let tags: any[] = [];
+let folderHeads = new Map<string, any>();
+let refreshing: Promise<LibraryData> | undefined;
+let syncNotice = "";
+let online = true;
+export const getSyncNotice = () => syncNotice;
+const aliases = new Map<string, string>();
+export const resolveCreated = (id: string) => aliases.get(id) || id;
+// Browsers clone sessionStorage when duplicating a tab. Each document needs its
+// own writer identity; older drafts remain available through explicit recovery.
+const writer = uid();
+export async function api<T = any>(
+  path: string,
+  options: RequestInit = {},
+  retrySession = true,
+): Promise<T> {
+  const res = await fetch("/api/v1" + path, {
+    ...options,
+    signal: options.signal || AbortSignal.timeout(15000),
+    headers: {
+      "Content-Type": "application/json",
+      ...(boot ? { "X-CSRF-Token": boot.csrf_token } : {}),
+      ...options.headers,
+    },
+  });
+  const body = await res
+    .json()
+    .catch(() => ({ error: { message: "服务返回了无法解析的响应" } }));
+  if (
+    !res.ok &&
+    body.error?.code === "CSRF_FAILED" &&
+    retrySession &&
+    path !== "/bootstrap"
+  ) {
+    await connect();
+    return api<T>(path, options, false);
+  }
+  if (!res.ok)
+    throw Object.assign(new Error(body.error?.message || "请求失败"), {
+      code: body.error?.code,
+      status: res.status,
+    });
+  if (!Object.prototype.hasOwnProperty.call(body, "data"))
+    throw Error("服务返回了无效响应，请重试");
+  return body.data;
+}
+export async function connect() {
+  boot = await api("/bootstrap");
+  if (!online) syncNotice = "";
+  online = true;
+  await (await local).put("state", boot, "bootstrap");
+  return boot;
+}
+export async function write(
+  path: string,
+  data: object = {},
+  method = "POST",
+  signal?: AbortSignal,
+) {
+  if (!boot) await connect();
+  return api(path, {
+    method,
+    signal,
+    body: JSON.stringify({
+      operation_id: uid(),
+      library_epoch: boot.library_epoch,
+      ...data,
+    }),
+  });
+}
+async function all(path: string) {
+  let rows: any[] = [];
+  let cursor = "";
+  do {
+    const r = await api(
+      path +
+        (path.includes("?") ? "&" : "?") +
+        "limit=100" +
+        (cursor ? "&cursor=" + encodeURIComponent(cursor) : ""),
+    );
+    rows.push(...r.items);
+    cursor = r.next_cursor || "";
+  } while (cursor);
+  return rows;
+}
+export function loadServer(): Promise<LibraryData> {
+  if (!refreshing)
+    refreshing = fetchServer().finally(() => {
+      refreshing = undefined;
+    });
+  return refreshing;
+}
+async function fetchServer(): Promise<LibraryData> {
+  try {
+    await connect();
+  } catch (e) {
+    const db = await local;
+    const cached = await db.get("state", "cache");
+    if (!cached) throw e;
+    boot = {
+      ...(await db.get("state", "bootstrap")),
+      library_epoch: cached.epoch,
+    };
+    state = cached.data;
+    online = false;
+    syncNotice = "当前使用浏览器缓存，修改将在连接恢复后同步";
+    return state;
+  }
+  const roots = boot.sections;
+  const epoch = boot.library_epoch;
+  const nextFolders = new Map();
+  const fs: Folder[] = [];
+  async function walk(parent: string, section: Section, root: string) {
+    for (const f of await all(`/folders/${parent}/children`)) {
+      nextFolders.set(f.id, f);
+      fs.push({
+        id: f.id,
+        name: f.name,
+        section,
+        parentId: f.parent_id === root ? null : f.parent_id,
+      });
+      await walk(f.id, section, root);
+    }
+  }
+  for (const r of roots) await walk(r.root_folder_id, r.code, r.root_folder_id);
+  const nextTags = (await api("/tags")).items;
+  const ns: Note[] = [];
+  const vs: any[] = [];
+  const assets: any[] = [];
+  const headers = await all("/notes");
+  for (let offset = 0; offset < headers.length; offset += 50) {
+    const batch = await api(
+      "/sync/note-bundles?note_ids=" +
+        headers
+          .slice(offset, offset + 50)
+          .map((h) => h.id)
+          .join(","),
+    );
+    appendBundle(batch, roots, ns, vs, assets, nextFolders, epoch);
+  }
+  const nextTasks = new Map();
+  const tasks = (await all("/tasks")).map((t: any) => {
+    nextTasks.set(t.id, t);
+    return {
+      id: t.id,
+      title: t.title,
+      description: t.description,
+      period: t.plan_kind,
+      date: t.plan_start || "",
+      due: t.due_date || "",
+      noteId: t.note_ids[0] || "",
+      done: !!t.completed_at,
+    };
+  });
+  const nextSettings = await api("/settings");
+  const nextState = {
+    notes: ns,
+    folders: fs,
+    tasks,
+    assets,
+    versions: vs,
+    preferences: {
+      ...defaultPreferences,
+      ...((await (await local).get("state", "preferences")) || {}),
+      historyLimit: nextSettings.version_limit.value,
+      attachmentLimit: nextSettings.attachment_max_bytes.value / 1048576,
+      timezone: nextSettings.timezone?.value || "Asia/Shanghai",
+      videoExtensions: nextSettings.video_extensions?.value || [
+        ".mp4",
+        ".webm",
+      ],
+    },
+  };
+  if ((await connect()).library_epoch !== epoch)
+    throw Error("知识库已切换，请重新加载");
+  await (await local).put("state", { epoch, data: nextState }, "cache");
+  folderHeads = nextFolders;
+  taskHeads = nextTasks;
+  tags = nextTags;
+  settings = nextSettings;
+  state = nextState;
+  return state;
+}
+function appendBundle(
+  batch: any,
+  roots: any[],
+  ns: Note[],
+  vs: LibraryData["versions"],
+  assets: LibraryData["assets"],
+  folderMap: Map<string, any> = folderHeads,
+  epoch: string = boot.library_epoch,
+) {
+  for (const a of batch.assets)
+    assets.push({
+      id: a.id,
+      noteId: a.owner_note_id,
+      name: a.original_name,
+      type: a.mime,
+      size: a.bytes,
+      createdAt: a.created_at,
+      url: `/api/v1/assets/${a.id}/download`,
+    });
+  for (const v of batch.versions)
+    vs.push({
+      id: v.id,
+      noteId: v.note_id,
+      title: v.title,
+      body: v.markdown,
+      createdAt: v.created_at,
+    });
+  for (const n of batch.notes) {
+    const f = folderMap.get(n.folder_id);
+    const root = roots.find((r: any) => r.root_folder_id === n.folder_id);
+    const section =
+      root?.code ||
+      roots.find((r: any) => r.id === f?.section_id)?.code ||
+      state?.folders.find((f) => f.id === n.folder_id)?.section;
+    ns.push({
+      id: n.id,
+      libraryEpoch: epoch,
+      title: n.title,
+      body: n.markdown,
+      section,
+      folderId: root ? null : n.folder_id,
+      tags: n.tags || [],
+      pinned: n.is_pinned,
+      favorite: n.is_favorite,
+      revision: n.revision,
+      createdAt: n.created_at,
+      updatedAt: n.updated_at,
+    });
+  }
+}
+async function refreshNotes(ids: string[]) {
+  if (!state) return loadServer();
+  const unique = [...new Set(ids)];
+  const notes: Note[] = [],
+    versions: LibraryData["versions"] = [],
+    assets: LibraryData["assets"] = [];
+  for (let offset = 0; offset < unique.length; offset += 50) {
+    const batch = await api(
+      "/sync/note-bundles?note_ids=" +
+        unique.slice(offset, offset + 50).join(","),
+    );
+    appendBundle(batch, boot.sections, notes, versions, assets);
+  }
+  const selected = new Set(unique);
+  state = {
+    ...state,
+    notes: [...state.notes.filter((n) => !selected.has(n.id)), ...notes],
+    versions: [
+      ...state.versions.filter((v) => !selected.has(v.noteId)),
+      ...versions,
+    ],
+    assets: [...state.assets.filter((a) => !selected.has(a.noteId)), ...assets],
+  };
+  await (
+    await local
+  ).put("state", { epoch: boot.library_epoch, data: state }, "cache");
+  return state;
+}
+const root = (section: string) =>
+  boot.sections.find((r: any) => r.code === section).root_folder_id;
+let commands: Promise<unknown> = Promise.resolve();
+export function executeServer(c: Command): Promise<LibraryData> {
+  const operation = commands.catch(() => {}).then(() => applyServer(c));
+  commands = operation;
+  return operation;
+}
+async function applyServer(c: Command) {
+  if (refreshing) await refreshing;
+  if (!boot) await connect();
+  const id = "id" in c ? c.id : "";
+  let n = state.notes.find((n) => n.id === id);
+  switch (c.type) {
+    case "note.create": {
+      const r = await write("/notes", {
+        title: c.note.title,
+        markdown: c.note.body,
+        folder_id: c.note.folderId || root(c.note.section),
+      });
+      aliases.set(c.note.id, r.id);
+      break;
+    }
+    case "note.content": {
+      if (!n) throw Error("笔记不可用，草稿已保留");
+      const database = await local;
+      const tx = database.transaction(["outbox", "counters"], "readwrite");
+      const epoch = c.libraryEpoch || n.libraryEpoch || boot.library_epoch;
+      const key = epoch + ":" + writer + ":" + id;
+      const seq =
+        BigInt((await tx.objectStore("counters").get(key)) || "0") + 1n;
+      const op = {
+        operation_id: uid(),
+        library_epoch: epoch,
+        writer_id: writer,
+        client_seq: String(seq),
+        base_revision: String(n.revision),
+        save_kind: c.manual ? "manual" : "auto",
+        title: c.title,
+        markdown: c.body,
+      };
+      await tx.objectStore("counters").put(String(seq), key);
+      await tx
+        .objectStore("outbox")
+        .put({ ...op, note_id: id, created_at: Date.now() });
+      await tx.done;
+      await flush();
+      const remaining = await database.get("outbox", op.operation_id);
+      if (remaining)
+        throw Error(remaining.blocked_reason || "修改已保存在浏览器，等待同步");
+      break;
+    }
+    case "note.meta": {
+      const patch = c.patch;
+      for (const [field, value] of Object.entries(patch)) {
+        n = await api("/notes/" + id);
+        const expected_revision = String(n!.revision);
+        if (field === "section") continue;
+        if (field === "folderId")
+          await write(`/notes/${id}/move`, {
+            expected_revision,
+            target_folder_id:
+              value ||
+              root(
+                patch.section || state.notes.find((n) => n.id === id)!.section,
+              ),
+          });
+        if (field === "favorite" || field === "pinned")
+          await write(
+            `/notes/${id}/${field === "pinned" ? "pin" : field}`,
+            { expected_revision, value },
+            "PUT",
+          );
+        if (field === "tags") {
+          const ids = [];
+          for (const name of value as string[]) {
+            let t = tags.find((t) => t.name === name);
+            if (!t) {
+              t = { ...(await write("/tags", { name })), name };
+              tags.push(t);
+            }
+            ids.push(t.id);
+          }
+          await write(
+            `/notes/${id}/tags`,
+            { expected_revision, tag_ids: ids },
+            "PUT",
+          );
+        }
+      }
+      break;
+    }
+    case "folder.save": {
+      const f = c.folder;
+      const old = folderHeads.get(f.id);
+      const parent = f.parentId || root(f.section);
+      if (!old) {
+        const r = await write("/folders", { parent_id: parent, name: f.name });
+        aliases.set(f.id, r.id);
+      } else {
+        let rev = old.revision;
+        if (old.name !== f.name) {
+          const r = await write(
+            `/folders/${f.id}/name`,
+            { name: f.name, expected_revision: rev },
+            "PUT",
+          );
+          rev = r.revision;
+        }
+        if (old.parent_id !== parent) {
+          await connect();
+          await write(`/folders/${f.id}/move`, {
+            expected_revision: rev,
+            expected_tree_revision: boot.tree_revision,
+            target_parent_id: parent,
+          });
+        }
+      }
+      break;
+    }
+    case "note.delete":
+    case "folder.delete": {
+      const p = await write("/deletion-previews", {
+        target_type: c.type === "note.delete" ? "note" : "folder",
+        target_id: id,
+      });
+      if (!confirm(`将永久删除 ${p.folders} 个目录、${p.notes} 篇笔记。继续？`))
+        throw Error("已取消删除");
+      await write("/deletions", { preview_token: p.preview_token });
+      break;
+    }
+    case "history.restore": {
+      await flush();
+      if (
+        (await (await local).getAll("outbox")).some((op) => op.note_id === id)
+      )
+        throw Error("这篇笔记仍有待同步内容，请先取出或完成同步后再恢复历史");
+      const current = await api("/notes/" + id);
+      await write(`/notes/${id}/restore`, {
+        version_id: c.versionId,
+        current_revision: current.revision,
+      });
+      break;
+    }
+    case "asset.delete": {
+      const a = state.assets.find((a) => a.id === id)!;
+      const n = await api("/notes/" + a.noteId);
+      await write(`/notes/${a.noteId}/assets/${id}/detach`, {
+        expected_revision: n.revision,
+      });
+      break;
+    }
+    case "task.save": {
+      const t = c.task;
+      const old = taskHeads.get(t.id);
+      const fields = {
+        title: t.title,
+        description: t.description,
+        plan_kind: t.period,
+        plan_start: t.date || null,
+        due_date: t.due || null,
+        note_ids: t.noteId ? [t.noteId] : [],
+      };
+      const r = await write(
+        old ? `/tasks/${t.id}` : "/tasks",
+        old ? { ...fields, expected_revision: old.revision } : fields,
+        old ? "PUT" : "POST",
+      );
+      if (t.done !== !!old?.completed_at)
+        await write(
+          `/tasks/${r.id}/completion`,
+          { expected_revision: r.revision, completed: t.done },
+          "PUT",
+        );
+      break;
+    }
+    case "task.delete":
+      await write(`/tasks/${id}/delete`, {
+        expected_revision: taskHeads.get(id).revision,
+      });
+      break;
+    case "preferences":
+      for (const [key, value] of Object.entries({
+        version_limit: c.preferences.historyLimit,
+        attachment_max_bytes: c.preferences.attachmentLimit * 1048576,
+        timezone: c.preferences.timezone || "Asia/Shanghai",
+        video_extensions: c.preferences.videoExtensions || [".mp4", ".webm"],
+      })) {
+        if (JSON.stringify(settings[key]?.value) === JSON.stringify(value))
+          continue;
+        await write(
+          "/settings/" + key,
+          { expected_revision: settings[key]?.revision || "0", value },
+          "PUT",
+        );
+      }
+      await (
+        await local
+      ).put(
+        "state",
+        {
+          fontSize: c.preferences.fontSize,
+          readingWidth: c.preferences.readingWidth,
+          footnotes: c.preferences.footnotes,
+          html: c.preferences.html,
+          toc: c.preferences.toc || false,
+        },
+        "preferences",
+      );
+      break;
+    default:
+      throw Error("此功能尚未接入真实服务");
+  }
+  return c.type === "note.content" ? refreshNotes([c.id]) : loadServer();
+}
+let sending: Promise<number> | undefined;
+export function flush() {
+  if (sending) return sending;
+  sending = (async () => {
+    const db = await local;
+    if (!(await db.count("outbox"))) return 0;
+    await connect();
+    let sent = 0;
+    const token = uid();
+    const tx = db.transaction("state", "readwrite");
+    const lease = await tx.store.get("sender");
+    if (lease && lease.until > Date.now()) {
+      await tx.done;
+      throw Error("另一页面正在同步，请稍后重试");
+    }
+    await tx.store.put({ token, until: Date.now() + 30000 }, "sender");
+    await tx.done;
+    try {
+      const ops = (await db.getAll("outbox")).sort(
+        (a, b) =>
+          a.created_at - b.created_at ||
+          Number(BigInt(a.client_seq) - BigInt(b.client_seq)),
+      );
+      for (const stored of ops) {
+        if (stored.blocked_reason) continue;
+        if (stored.library_epoch !== boot.library_epoch) {
+          await db.put("outbox", {
+            ...stored,
+            blocked_reason: "知识库已恢复，旧草稿已隔离，请取出核对",
+          });
+          continue;
+        }
+        const identity = await api("/sync/entities?note_ids=" + stored.note_id);
+        if (identity.items[0].state !== "active") {
+          await db.put("outbox", {
+            ...stored,
+            blocked_reason: "笔记已删除，旧草稿已隔离，请取出核对",
+          });
+          continue;
+        }
+        const { note_id, created_at, blocked_reason, ...op } = stored;
+        let result;
+        try {
+          result = await api(`/notes/${note_id}/content`, {
+            method: "PUT",
+            body: JSON.stringify(op),
+          });
+        } catch (e) {
+          const error = e as Error & { status?: number };
+          if ([404, 409, 410, 422].includes(error.status || 0)) {
+            await db.put("outbox", {
+              ...stored,
+              blocked_reason: error.message,
+            });
+            continue;
+          }
+          throw e;
+        }
+        if (result.overwrote_newer_revision)
+          syncNotice =
+            "此保存覆盖了较新的服务端版本，请核对正文；其他页面也将收到更新。";
+        const ack = db.transaction(["state", "outbox", "drafts"], "readwrite");
+        const current = await ack.objectStore("state").get("sender");
+        if (current?.token !== token) {
+          await ack.done;
+          throw Error("同步已由其他页面接管");
+        }
+        await ack.objectStore("outbox").delete(op.operation_id);
+        const draftKey = op.library_epoch + ":" + op.writer_id + ":" + note_id;
+        const draft = await ack.objectStore("drafts").get(draftKey);
+        if (draft?.title === op.title && draft?.body === op.markdown)
+          await ack.objectStore("drafts").delete(draftKey);
+        await ack
+          .objectStore("state")
+          .put({ token, until: Date.now() + 30000 }, "sender");
+        await ack.done;
+        sent++;
+      }
+    } finally {
+      const release = db.transaction("state", "readwrite");
+      if ((await release.store.get("sender"))?.token === token)
+        await release.store.delete("sender");
+      await release.done;
+    }
+    return sent;
+  })().finally(() => {
+    sending = undefined;
+  });
+  return sending;
+}
+export async function pending() {
+  return (await local).count("outbox");
+}
+export async function draftPut(
+  id: string,
+  title: string,
+  body: string,
+  epoch?: string,
+) {
+  if (!boot) boot = await (await local).get("state", "bootstrap");
+  if (!boot) throw Error("无法确定知识库身份");
+  await (
+    await local
+  ).put(
+    "drafts",
+    { title, body, updatedAt: Date.now() },
+    (epoch || boot.library_epoch) + ":" + writer + ":" + id,
+  );
+}
+export async function draftGet(id: string, epoch?: string) {
+  if (!boot) boot = await (await local).get("state", "bootstrap");
+  if (!boot) return undefined;
+  epoch ||= boot.library_epoch;
+  const db = await local;
+  const own = await db.get("drafts", epoch + ":" + writer + ":" + id);
+  if (own) return own;
+  const tx = db.transaction("drafts");
+  const keys = await tx.store.getAllKeys();
+  const values = await tx.store.getAll();
+  const recovered = values
+    .filter(
+      (_, i) =>
+        String(keys[i]).startsWith(epoch + ":") &&
+        String(keys[i]).endsWith(":" + id),
+    )
+    .filter(
+      (d) =>
+        !state?.notes.find((n) => n.id === id) ||
+        d.updatedAt >
+          Date.parse(state.notes.find((n) => n.id === id)!.updatedAt),
+    )
+    .sort((a, b) => b.updatedAt - a.updatedAt)[0];
+  return recovered ? { ...recovered, recovered: true } : undefined;
+}
+export async function draftClear(id: string, epoch?: string) {
+  if (boot)
+    await (
+      await local
+    ).delete("drafts", (epoch || boot.library_epoch) + ":" + writer + ":" + id);
+}
+export async function exportLocalDrafts() {
+  const db = await local;
+  return {
+    drafts: await listDrafts(),
+    outbox: await db.getAll("outbox"),
+  };
+}
+export async function listDrafts(): Promise<
+  Array<{
+    key: string;
+    title: string;
+    body: string;
+    updatedAt: number;
+    epoch: string;
+    noteId: string;
+  }>
+> {
+  const db = await local;
+  const tx = db.transaction("drafts");
+  const keys = await tx.store.getAllKeys();
+  const values = await tx.store.getAll();
+  return values
+    .map((d, i) => ({
+      ...d,
+      key: String(keys[i]),
+      epoch: String(keys[i]).split(":")[0],
+      noteId: String(keys[i]).split(":").at(-1)!,
+    }))
+    .sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+let synchronizing:
+  | Promise<{ data?: LibraryData; pending: number; message: string }>
+  | undefined;
+export function synchronize() {
+  if (synchronizing) return synchronizing;
+  synchronizing = (async () => {
+    await connect();
+    const epoch = boot.library_epoch;
+    const db = await local;
+    const saved = await db.get("state", "sync_cursor");
+    let cursor = saved?.epoch === boot.library_epoch ? saved.cursor : "";
+    let window = "";
+    let changed = !saved || saved.epoch !== boot.library_epoch;
+    let full = changed;
+    const affected = new Set<string>();
+    for (;;) {
+      const p = new URLSearchParams({ limit: "100" });
+      if (cursor) p.set("cursor", cursor);
+      if (window) p.set("window_token", window);
+      const page = await api("/sync/changes?" + p);
+      changed ||= page.items.length > 0;
+      for (const change of page.items) {
+        if (change.entity_type === "note") affected.add(change.entity_id);
+        else full = true;
+      }
+      cursor = page.next_cursor;
+      window = page.window_token;
+      if (!page.has_more) break;
+    }
+    for (const op of await db.getAll("outbox"))
+      if (op.library_epoch === epoch) affected.add(op.note_id);
+    const sent = await flush();
+    const data =
+      changed || sent
+        ? full
+          ? await loadServer()
+          : await refreshNotes([...affected])
+        : undefined;
+    if (!online || epoch !== boot.library_epoch)
+      throw Error("连接或知识库已改变，稍后重新同步");
+    await db.put("state", { epoch, cursor }, "sync_cursor");
+    const count = await pending();
+    return {
+      data: data || state,
+      pending: count,
+      message: count ? "存在待同步或已隔离的内容，请检查本机草稿" : syncNotice,
+    };
+  })().finally(() => {
+    synchronizing = undefined;
+  });
+  return synchronizing;
+}
+
+export type UploadOptions = {
+  signal?: AbortSignal;
+  onProgress?: (sent: number, total: number) => void;
+};
+function uploadBody(
+  id: string,
+  file: File,
+  epoch: string,
+  options: UploadOptions,
+) {
+  return new Promise<void>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    const abort = () => xhr.abort();
+    const finish = (error?: Error) => {
+      options.signal?.removeEventListener("abort", abort);
+      error ? reject(error) : resolve();
+    };
+    if (options.signal?.aborted)
+      return reject(new DOMException("上传已取消", "AbortError"));
+    xhr.open("PUT", `/api/v1/uploads/${id}/body`);
+    xhr.timeout = 300000;
+    xhr.setRequestHeader("Content-Type", "application/octet-stream");
+    xhr.setRequestHeader("X-Library-Epoch", epoch);
+    xhr.setRequestHeader("X-CSRF-Token", boot.csrf_token);
+    xhr.upload.onprogress = (event) =>
+      options.onProgress?.(event.loaded, file.size);
+    xhr.onerror = () => finish(Error("上传中断，请检查连接后重试"));
+    xhr.ontimeout = () => finish(Error("上传超时，请重试"));
+    xhr.onabort = () => finish(new DOMException("上传已取消", "AbortError"));
+    xhr.onload = () => {
+      try {
+        const body = JSON.parse(xhr.responseText);
+        if (xhr.status < 200 || xhr.status >= 300 || !body.data)
+          throw Error(body.error?.message || "上传失败");
+        finish();
+      } catch (error) {
+        finish(error instanceof Error ? error : Error("上传响应无效"));
+      }
+    };
+    options.signal?.addEventListener("abort", abort, { once: true });
+    xhr.send(file);
+  });
+}
+export async function uploadServer(
+  noteId: string,
+  file: File,
+  epoch?: string,
+  options: UploadOptions = {},
+) {
+  if (!boot) await connect();
+  if (options.signal?.aborted)
+    throw new DOMException("上传已取消", "AbortError");
+  const libraryEpoch = epoch || boot.library_epoch;
+  const u = await write("/uploads", {
+    library_epoch: libraryEpoch,
+    note_id: noteId,
+    category: file.type.startsWith("image/") ? "image" : "attachment",
+    file_name: file.name,
+    declared_mime: file.type || "application/octet-stream",
+    expected_bytes: file.size,
+  });
+  let completed;
+  try {
+    await uploadBody(u.upload_id, file, libraryEpoch, options);
+    if (options.signal?.aborted)
+      throw new DOMException("上传已取消", "AbortError");
+    completed = await write(`/uploads/${u.upload_id}/complete`, {
+      library_epoch: libraryEpoch,
+    });
+  } catch (error) {
+    await write(`/uploads/${u.upload_id}/cancel`, {
+      library_epoch: libraryEpoch,
+    }).catch(() => {});
+    throw error;
+  }
+  return {
+    ...(await loadServer()),
+    uploadedAssetId: completed.asset_id as string,
+  };
+}
+
+export async function searchServer(
+  q: string,
+  scope: string,
+  tag: string,
+  favorite: boolean,
+  sort: string,
+  signal: AbortSignal,
+  days = "all",
+  createdDays = "all",
+) {
+  const params = new URLSearchParams({
+    q,
+    limit: "100",
+    sort: sort === "time" ? "updated_desc" : "relevance",
+  });
+  if (scope !== "all") {
+    const section = boot.sections.find((r: any) => r.code === scope);
+    params.set("scope_kind", section ? "section" : "folder");
+    params.set(section ? "section_id" : "folder_id", section?.id || scope);
+  }
+  if (tag) {
+    const t = tags.find((t) => t.name === tag);
+    if (t) params.set("tag_ids", t.id);
+  }
+  if (favorite) params.set("favorite", "true");
+  if (days !== "all")
+    params.set(
+      "updated_since",
+      new Date(Date.now() - Number(days) * 86400000).toISOString(),
+    );
+  if (createdDays !== "all")
+    params.set(
+      "created_since",
+      new Date(Date.now() - Number(createdDays) * 86400000).toISOString(),
+    );
+  const rows: any[] = [];
+  let cursor = "";
+  do {
+    if (cursor) params.set("cursor", cursor);
+    const r = await api("/search?" + params, { signal });
+    rows.push(...r.items);
+    cursor = r.next_cursor || "";
+  } while (cursor);
+  return rows.map((r) => r.note_id);
+}
+export async function selectedProvider() {
+  const id = localStorage.getItem("gulunote.provider");
+  if (!id) throw Error("请先在当前页面选择服务商；未配置时到设置添加。");
+  return id;
+}
+export async function waitAI(id: string, signal?: AbortSignal) {
+  try {
+    const deadline = Date.now() + 300000;
+    while (Date.now() < deadline) {
+      if (signal?.aborted) throw new DOMException("已取消", "AbortError");
+      const r = await api("/ai/requests/" + id, { signal });
+      if (r.state === "completed") return r;
+      if (!["queued", "generating"].includes(r.state))
+        throw Error(aiErrorMessage(r.error || r.result_json?.error || r.state));
+      await new Promise((r) => setTimeout(r, 700));
+    }
+    throw Error("等待模型结果超时，可稍后在后台任务查看");
+  } catch (e) {
+    if (signal?.aborted)
+      await write("/ai/requests/" + id + "/cancel").catch(() => {});
+    throw e;
+  }
+}
+export async function askServer(
+  question: string,
+  scope: string | string[],
+  signal: AbortSignal,
+) {
+  const section = boot.sections.find((r: any) => r.code === scope);
+  const selected = Array.isArray(scope)
+    ? { kind: "selected_notes", note_ids: [...new Set(scope)].sort() }
+    : scope === "all"
+      ? { kind: "all" }
+      : section
+        ? { kind: "section", section_id: section.id }
+        : state.notes.some((n) => n.id === scope)
+          ? { kind: "selected_notes", note_ids: [scope] }
+          : { kind: "folder", folder_id: scope };
+  const providerId = await selectedProvider();
+  const provider = (await api("/providers")).items.find(
+    (p: any) => p.id === providerId,
+  );
+  if (!provider) throw Error("所选服务商已删除，请重新选择");
+  const key = JSON.stringify([
+    boot.library_epoch,
+    providerId,
+    provider.revision,
+    selected,
+  ]);
+  if (conversation?.key !== key) conversation = undefined;
+  const r = await write("/ai/questions", {
+    question,
+    scope: selected,
+    provider_id: providerId,
+    ...(conversation ? { session_id: conversation.id } : {}),
+  });
+  conversation = { key, id: r.session_id };
+  const result = await waitAI(r.request_id, signal);
+  return {
+    text: result.result_json.answer,
+    mock: result.result_json.mock,
+    agentSteps: result.result_json.agent_steps?.length,
+    evidence: result.evidence
+      .filter((e: any) => result.result_json.citations.includes(e.evidence_id))
+      .map((e: any) => ({
+        id: e.evidence_id,
+        noteId: e.note_id,
+        title: e.title,
+        path: e.path_json.join(" / "),
+        quote: e.excerpt,
+        revision: e.source_revision,
+      })),
+  };
+}
+let conversation: { key: string; id: string } | undefined;
+export const resetConversation = () => {
+  conversation = undefined;
+};
+export async function exportServer(id: string, pdf = false) {
+  const r = await write("/exports", {
+    kind: pdf ? "note_pdf" : "note_markdown",
+    target_ids: [id],
+    include_assets: true,
+  });
+  const url = await waitExport(r);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = pdf ? "GuLuNote-export.pdf" : "GuLuNote-export.zip";
+  document.body.append(link);
+  link.click();
+  link.remove();
+  return url;
+}
+async function waitExport(r: { job_id: string; transfer_id: string }) {
+  const deadline = Date.now() + 120000;
+  while (Date.now() < deadline) {
+    const j = await api("/jobs/" + r.job_id);
+    if (j.state === "succeeded") {
+      return "/api/v1/transfers/" + r.transfer_id + "/download";
+    }
+    if (["failed", "cancelled", "needs_confirmation"].includes(j.state))
+      throw Error(j.last_error || "导出失败");
+    await new Promise((r) => setTimeout(r, 700));
+  }
+  throw Error("导出仍在后台处理，请在后台任务完成后下载");
+}

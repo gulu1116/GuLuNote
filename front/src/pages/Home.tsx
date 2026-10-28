@@ -1,0 +1,211 @@
+import { useState, useRef } from "react";
+import { useNavigate } from "react-router-dom";
+import { useLibrary } from "../data/context";
+import { today } from "../data/types";
+import { taskPeriod } from "../lib/domain";
+import { HomeHero } from "../components/HomeHero";
+import { NoteList } from "../components/NoteList";
+import { Icon } from "../components/Primitives";
+export function Home() {
+  const { data, run } = useLibrary();
+  const navigate = useNavigate();
+  const [tab, setTab] = useState<"recent" | "pinned">("recent");
+  const tabs = useRef<HTMLDivElement>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const d = data!;
+  const pending = d.tasks.filter((t) => !t.done),
+    daily = d.tasks.filter(
+      (t) => t.period === "day" && t.date === today(d.preferences.timezone),
+    ),
+    long = pending.filter((t) => t.period !== "day");
+  const notes = [...d.notes]
+    .filter((n) => tab === "recent" || n.pinned)
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    .slice(0, 5);
+  return (
+    <>
+      <HomeHero />
+      <div className="home-grid">
+        <section className="notes-panel glass">
+          <div className="panel-head">
+            <div
+              className="tabs"
+              role="tablist"
+              aria-label="首页笔记视图"
+              ref={tabs}
+              onKeyDown={(e) => {
+                if (
+                  ["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)
+                ) {
+                  e.preventDefault();
+                  const buttons =
+                    tabs.current!.querySelectorAll<HTMLButtonElement>(
+                      "[role=tab]",
+                    );
+                  const i =
+                    e.key === "Home"
+                      ? 0
+                      : e.key === "End"
+                        ? 1
+                        : document.activeElement === buttons[0]
+                          ? 1
+                          : 0;
+                  buttons[i].focus();
+                }
+              }}
+            >
+              {(["recent", "pinned"] as const).map((t, i) => (
+                <button
+                  className="tab"
+                  key={t}
+                  id={`tab-${t}`}
+                  role="tab"
+                  aria-selected={tab === t}
+                  aria-controls="notes-body"
+                  tabIndex={tab === t ? 0 : -1}
+                  onClick={() => setTab(t)}
+                >
+                  {i ? "置顶" : "最近写下"}
+                  {i === 1 && (
+                    <small>{d.notes.filter((n) => n.pinned).length}</small>
+                  )}
+                </button>
+              ))}
+            </div>
+            <button
+              className="text-button"
+              onClick={() => navigate("/sections/work/folders/root")}
+            >
+              查看全部 →
+            </button>
+          </div>
+          <div
+            id="notes-body"
+            className="note-list"
+            role="tabpanel"
+            tabIndex={0}
+            aria-labelledby={`tab-${tab}`}
+          >
+            <NoteList
+              notes={notes}
+              empty={
+                tab === "pinned"
+                  ? "还没有置顶笔记"
+                  : "还没有笔记。先写一篇，再慢慢归类。"
+              }
+            />
+          </div>
+        </section>
+        <div className="side-stack">
+          <section className="task-card glass">
+            <div className="card-title">
+              <h2>今日小事</h2>
+              <small>
+                {new Date().toLocaleDateString("zh-CN", {
+                  month: "long",
+                  day: "numeric",
+                })}
+              </small>
+            </div>
+            <div className="task-inner">
+              {daily.length ? (
+                daily.slice(0, 3).map((t) => (
+                  <div
+                    className={`task-item ${t.done ? "done" : ""}`}
+                    key={t.id}
+                  >
+                    <button
+                      className="check"
+                      disabled={busy === t.id}
+                      aria-label={`${t.done ? "撤销完成" : "完成"}：${t.title}`}
+                      aria-pressed={t.done}
+                      onClick={async () => {
+                        setBusy(t.id);
+                        try {
+                          await run({
+                            type: "task.save",
+                            task: { ...t, done: !t.done },
+                          });
+                        } catch {
+                        } finally {
+                          setBusy(null);
+                        }
+                      }}
+                    >
+                      {t.done && <Icon name="check" />}
+                    </button>
+                    <div className="task-body">
+                      <p>{t.title}</p>
+                      <small>
+                        今天{t.description && ` · ${t.description}`}
+                      </small>
+                    </div>
+                  </div>
+                ))
+              ) : (
+                <p className="pending-copy" style={{ paddingTop: 12 }}>
+                  今天还没有安排。
+                </p>
+              )}
+            </div>
+            <button
+              className="task-footer"
+              onClick={() => navigate("/planner?view=day")}
+            >
+              查看今天 <Icon name="arrow" />
+            </button>
+          </section>
+          <section className="task-card glass">
+            {pending.length > 0 ? (
+              <>
+                <div className="card-title">
+                  <h2>待办事项</h2>
+                  <small>{long.length || pending.length} 件</small>
+                </div>
+                <p className="pending-copy">
+                  {long.length ? (
+                    <>
+                      有些事还没有定下日子，
+                      <br />
+                      可以慢慢安排。
+                    </>
+                  ) : (
+                    "还有未完成事项，可以进入全部查看。"
+                  )}
+                </p>
+                {long.slice(0, 2).map((t) => (
+                  <div className="pending-row" key={t.id}>
+                    {t.title}
+                    <small>{taskPeriod(t)}</small>
+                  </div>
+                ))}
+                <button
+                  className="task-footer"
+                  onClick={() => navigate("/planner?view=all")}
+                >
+                  查看待办 <Icon name="arrow" />
+                </button>
+              </>
+            ) : (
+              <>
+                <div className="card-title">
+                  <h2>待整理</h2>
+                  <small>
+                    {d.notes.filter((n) => n.section === "inbox").length} 篇
+                  </small>
+                </div>
+                <p className="pending-copy">有几篇笔记，等一个合适的位置。</p>
+                <button
+                  className="task-footer"
+                  onClick={() => navigate("/inbox")}
+                >
+                  进入待整理 <Icon name="arrow" />
+                </button>
+              </>
+            )}
+          </section>
+        </div>
+      </div>
+    </>
+  );
+}

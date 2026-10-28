@@ -1,1 +1,0 @@
-PASS: 35 final-design assets match their original SHA-256 hashes.

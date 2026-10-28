@@ -1,4 +1,0 @@
-NAME               IMAGE            COMMAND                  SERVICE   CREATED         STATUS                   PORTS
-gulunote-app-1     gulunote-app     "python -m app.super…"   app       5 minutes ago   Up 5 minutes (healthy)   127.0.0.1:8000->8000/tcp, 0.0.0.0:8443->8443/tcp, [::]:8443->8443/tcp
-gulunote-codex-1   gulunote-codex   "python -m app.codex…"   codex     5 minutes ago   Up 5 minutes             
-gulunote-mysql-1   mysql:8.4.6      "docker-entrypoint.s…"   mysql     5 minutes ago   Up 5 minutes (healthy)   3306/tcp, 33060/tcp
