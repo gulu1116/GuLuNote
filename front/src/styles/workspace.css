@@ -1,5 +1,60 @@
 /* 日常工作区：内容随窗口变化，导航与工具面板可调整。 */
 @media screen {
+  .task-search {
+    width: min(300px, 100%);
+    margin: 0 0 0 auto;
+  }
+  .plan-date-nav {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    flex-wrap: wrap;
+    margin: 16px 0;
+  }
+  .plan-date-nav h2 {
+    font:
+      600 20px Ui,
+      sans-serif;
+    margin: 0;
+  }
+  .quick-task {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 0;
+  }
+  .quick-task .form-input {
+    flex: 1;
+    margin: 0;
+    min-width: 100px;
+  }
+  .task-main {
+    flex: 1;
+    min-width: 0;
+  }
+  .task-title {
+    text-align: left;
+    font-size: 15px;
+    color: var(--ink);
+  }
+  .task-group h3 {
+    font:
+      600 14px Ui,
+      sans-serif;
+    padding-top: 18px;
+    color: var(--sub);
+  }
+  .planner-item {
+    padding: 14px 0;
+  }
+  .overdue-label {
+    color: #a63f32;
+    font-weight: 600;
+  }
+  .completed-tasks {
+    opacity: 0.75;
+    border-top: 1px solid var(--line);
+  }
   html,
   body,
   #root {

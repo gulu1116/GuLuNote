@@ -9,6 +9,8 @@ import subprocess
 import sys
 import time
 from uuid import uuid4
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import httpx
 from playwright.sync_api import sync_playwright, expect
@@ -182,6 +184,41 @@ try:
                 expect(page.get_by_label('排序',exact=True)).to_have_value('time')
                 results['search_filters_back_and_actual_matching_snippet']='passed'
                 page.screenshot(path=str(out/'search-return.png'))
+            if phase == 'planner':
+                today=datetime.now(ZoneInfo('Asia/Shanghai')).date()
+                yesterday=(today-timedelta(days=1)).isoformat()
+                monday=(today-timedelta(days=today.weekday())).isoformat()
+                old=post('/tasks',title='昨天未完成',plan_kind='day',plan_start=yesterday,due_date=yesterday)
+                post('/tasks',title='周目标今天到期',plan_kind='week',plan_start=monday,due_date=today.isoformat())
+                post('/tasks',title='尚未安排',plan_kind='none')
+                visit('/planner?view=day')
+                expect(page.get_by_role('button',name='昨天未完成',exact=True)).to_be_visible()
+                expect(page.get_by_role('button',name='周目标今天到期',exact=True)).to_be_visible()
+                page.get_by_label('新任务标题',exact=True).fill('快速记录')
+                page.get_by_label('新任务标题',exact=True).press('Enter')
+                expect(page.get_by_role('button',name='快速记录',exact=True)).to_be_visible()
+                assert page.get_by_role('dialog').count()==0
+                page.get_by_role('button',name='完成快速记录',exact=True).click()
+                expect(page.get_by_role('button',name='快速记录',exact=True)).not_to_be_visible()
+                page.get_by_role('button',name='展开已完成 1 项',exact=True).click()
+                expect(page.locator('.completed-tasks').get_by_role('button',name='快速记录',exact=True)).to_be_visible()
+                page.get_by_label('搜索事项',exact=True).fill('不存在的词')
+                expect(page.locator('.planner-item')).to_have_count(0)
+                page.get_by_label('搜索事项',exact=True).fill('')
+                page.get_by_role('button',name='未安排',exact=True).click()
+                expect(page.get_by_role('button',name='尚未安排',exact=True)).to_be_visible()
+                expect(page.get_by_role('button',name='周目标今天到期',exact=True)).not_to_be_visible()
+                page.get_by_role('button',name='日',exact=True).click()
+                future=(today+timedelta(days=5)).isoformat()
+                page.get_by_label('查看计划日期',exact=True).fill(future)
+                expect(page.locator('.plan-date-nav h2')).to_have_text(future)
+                page.get_by_role('button',name='回到今天',exact=True).click()
+                expect(page.locator('.plan-date-nav h2')).to_contain_text('今天')
+                actual=api.get('/api/v1/tasks').json()['data']['items']
+                previous=next(t for t in actual if t['id']==old['id'])
+                assert previous['plan_start']==yesterday and previous['due_date']==yesterday
+                results['quick_add_complete_separate_group_search_date_navigation_overdue_no_rescheduling']='passed'
+                page.screenshot(path=str(out/'planner.png'))
             assert not errors, errors
             browser.close()
     (out / "results.json").write_text(json.dumps(results,ensure_ascii=False,indent=2))

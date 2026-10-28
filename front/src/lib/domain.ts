@@ -95,11 +95,22 @@ export function searchNotes(notes: Note[], q: string) {
     .sort((a, b) => b.score - a.score)
     .map((x) => x.note);
 }
-export function taskInView(t: Task, view: string, base = today()) {
+export function taskInView(
+  t: Task,
+  view: string,
+  base = today(),
+  current = today(),
+) {
   if (view === "all") return true;
+  if (view === "overdue") return taskOverdue(t, base);
   if (view === "long") return t.period === "none";
   if (!t.date) return false;
-  if (view === "day") return t.period === "day" && t.date === base;
+  if (view === "day")
+    return (
+      (t.period === "day" && t.date === base) ||
+      t.due === base ||
+      (base === current && taskOverdue(t, base))
+    );
   const rank: Record<string, number> = { day: 0, week: 1, month: 2, year: 3 };
   if (!(view in rank) || !(t.period in rank) || rank[t.period] > rank[view])
     return false;
@@ -129,3 +140,29 @@ export const taskPeriod = (t: Task) =>
     : { day: "日计划", week: "周计划", month: "月计划", year: "年度计划" }[
         t.period
       ];
+
+export function taskOverdue(t: Task, base = today()) {
+  return (
+    !t.done &&
+    !!(
+      (t.due && t.due < base) ||
+      (t.period === "day" && t.date && t.date < base)
+    )
+  );
+}
+export function shiftPlanDate(kind: string, value: string, delta: number) {
+  const d = new Date(normalizePlanDate(kind, value) + "T12:00:00");
+  if (kind === "month") d.setMonth(d.getMonth() + delta);
+  else if (kind === "year") d.setFullYear(d.getFullYear() + delta);
+  else d.setDate(d.getDate() + (kind === "week" ? 7 : 1) * delta);
+  return d.toLocaleDateString("sv-SE");
+}
+export function planLabel(kind: string, value: string) {
+  if (!value || kind === "none") return "未安排";
+  const start = normalizePlanDate(kind, value);
+  if (kind === "day") return start;
+  if (kind === "month") return start.slice(0, 7).replace("-", "年") + "月";
+  if (kind === "year") return start.slice(0, 4) + "年";
+  const end = shiftPlanDate("day", start, 6);
+  return start + " 至 " + end;
+}

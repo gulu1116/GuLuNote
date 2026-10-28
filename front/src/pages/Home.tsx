@@ -2,7 +2,7 @@ import { useState, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { today } from "../data/types";
-import { taskPeriod } from "../lib/domain";
+import { taskPeriod, taskInView } from "../lib/domain";
 
 import { NoteList } from "../components/NoteList";
 import { Icon } from "../components/Primitives";
@@ -15,9 +15,16 @@ export function Home() {
   const d = data!;
   const pending = d.tasks.filter((t) => !t.done),
     daily = d.tasks.filter(
-      (t) => t.period === "day" && t.date === today(d.preferences.timezone),
+      (t) =>
+        !t.done &&
+        taskInView(
+          t,
+          "day",
+          today(d.preferences.timezone),
+          today(d.preferences.timezone),
+        ),
     ),
-    long = pending.filter((t) => t.period !== "day");
+    long = pending.filter((t) => t.period === "none");
   const notes = [...d.notes]
     .filter((n) => tab === "recent" || n.pinned)
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))

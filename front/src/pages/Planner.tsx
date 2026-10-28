@@ -2,7 +2,14 @@ import { useState } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { type Task, today, uid } from "../data/types";
-import { taskInView, taskPeriod, normalizePlanDate } from "../lib/domain";
+import {
+  taskInView,
+  taskPeriod,
+  normalizePlanDate,
+  taskOverdue,
+  planLabel,
+  shiftPlanDate,
+} from "../lib/domain";
 import {
   Icon,
   Modal,
@@ -18,7 +25,9 @@ function TaskDialog({ task, onClose }: { task: Task; onClose: () => void }) {
     [deleting, setDeleting] = useState(false);
   return (
     <Modal
-      title="添加或编辑事项"
+      side
+      confirmDiscard
+      title="任务详情"
       onClose={onClose}
       footer={
         <>
@@ -31,7 +40,7 @@ function TaskDialog({ task, onClose }: { task: Task; onClose: () => void }) {
           </button>
           <button
             className="primary"
-            disabled={busy}
+            disabled={busy || !draft.title.trim()}
             onClick={async () => {
               setBusy(true);
               try {
@@ -117,11 +126,11 @@ function TaskDialog({ task, onClose }: { task: Task; onClose: () => void }) {
                 }
               >
                 {[
-                  ["none", "未定日期"],
-                  ["day", "日计划"],
-                  ["week", "周计划"],
-                  ["month", "月计划"],
-                  ["year", "年度计划"],
+                  ["none", "尚未安排"],
+                  ["day", "某一天"],
+                  ["week", "某一周的目标"],
+                  ["month", "某个月的目标"],
+                  ["year", "某一年的目标"],
                 ].map(([k, t]) => (
                   <option value={k} key={k}>
                     {t}
@@ -141,7 +150,7 @@ function TaskDialog({ task, onClose }: { task: Task; onClose: () => void }) {
           </div>
           {draft.period !== "none" && (
             <label>
-              计划日期
+              {draft.period === "day" ? "安排日期" : "选择目标所属的时间"}
               <input
                 className="form-input"
                 type="date"
@@ -177,7 +186,8 @@ function TaskDialog({ task, onClose }: { task: Task; onClose: () => void }) {
             </select>
           </label>
           <p className="inline-note">
-            计划日期与截止日期分别保存。不要求选择工作、学习或生活分区。
+            安排：{planLabel(draft.period, draft.date)}
+            。截止日期表示最晚完成时间，改期不会自动修改截止日期。
           </p>
         </>
       )}
@@ -186,166 +196,260 @@ function TaskDialog({ task, onClose }: { task: Task; onClose: () => void }) {
 }
 export function Planner() {
   const { data, run } = useLibrary();
-  const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
   const views: Record<string, string> = {
-    day: "今天",
-    week: "本周",
-    month: "本月",
-    year: "今年",
-    long: "长期",
+    day: "日",
+    week: "周",
+    month: "月",
+    year: "年",
+    long: "未安排",
+    overdue: "逾期",
     all: "全部",
   };
-  const view = params.get("view") || "day";
-  const [query, setQuery] = useState("");
-  const [date, setDate] = useState(() => today(data!.preferences.timezone)),
+  const view =
+    (params.get("view") || "day") in views ? params.get("view")! : "day";
+  const now = today(data!.preferences.timezone),
+    date = params.get("date") || now;
+  const [query, setQuery] = useState(""),
     [editing, setEditing] = useState<Task | null>(null),
     [showDone, setShowDone] = useState(false),
-    [busy, setBusy] = useState<string | null>(null);
-  const tasks = data!.tasks.filter(
-    (t) =>
-      taskInView(t, view, date) &&
-      `${t.title} ${t.description}`
-        .toLocaleLowerCase()
-        .includes(query.trim().toLocaleLowerCase()),
-  );
-  const add = () =>
-    setEditing({
+    [busy, setBusy] = useState("");
+  const [title, setTitle] = useState(""),
+    [quickDate, setQuickDate] = useState<string | null>(null),
+    [error, setError] = useState("");
+  const changeView = (next: string) => {
+    setParams({ view: next, date });
+    setQuickDate(null);
+  };
+  const timeView = ["day", "week", "month", "year"].includes(view);
+  const period = (timeView ? view : "none") as Task["period"];
+  const dateLabel = timeView ? planLabel(view, date) : views[view];
+  const rows = data!.tasks
+    .filter(
+      (t) =>
+        taskInView(t, view, date, now) &&
+        `${t.title} ${t.description}`
+          .toLocaleLowerCase()
+          .includes(query.trim().toLocaleLowerCase()),
+    )
+    .sort(
+      (a, b) =>
+        (a.due || a.date || "9999").localeCompare(b.due || b.date || "9999") ||
+        a.title.localeCompare(b.title),
+    );
+  const todo = rows.filter((t) => !t.done),
+    done = rows.filter((t) => t.done);
+  const save = async (task: Task) => {
+    setBusy(task.id);
+    setError("");
+    try {
+      await run({ type: "task.save", task });
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy("");
+    }
+  };
+  const add = async () => {
+    if (!title.trim() || busy) return;
+    const planned = quickDate === null ? (timeView ? date : "") : quickDate;
+    const task: Task = {
       id: uid(),
-      title: "",
+      title: title.trim(),
       description: "",
-      period: ["day", "week", "month", "year"].includes(view)
-        ? (view as Task["period"])
-        : "none",
-      date: normalizePlanDate(view, date),
+      period: planned ? (timeView ? period : "day") : "none",
+      date: normalizePlanDate(
+        planned ? (timeView ? period : "day") : "none",
+        planned,
+      ),
       due: "",
-      done: false,
       noteId: "",
-    });
-  return (
-    <section className="content-panel glass">
-      <PageHead
-        kicker="A LITTLE EACH DAY"
-        title="把想做的事，慢慢安排"
-        description="今日安排与长期事项各有位置。"
-        action={
-          <button className="primary" onClick={add}>
-            <Icon name="plus" />
-            添加事项
+      done: false,
+    };
+    setBusy(task.id);
+    setError("");
+    try {
+      await run({ type: "task.save", task });
+      setTitle("");
+      setQuickDate(null);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy("");
+    }
+  };
+  const row = (t: Task) => (
+    <div className={`planner-item ${t.done ? "done" : ""}`} key={t.id}>
+      <button
+        className="check"
+        aria-label={`${t.done ? "撤销完成" : "完成"}${t.title}`}
+        aria-pressed={t.done}
+        disabled={busy === t.id}
+        onClick={() => void save({ ...t, done: !t.done })}
+      >
+        {t.done && <Icon name="check" />}
+      </button>
+      <div className="task-main">
+        <button
+          className="text-button task-title"
+          onClick={() => setEditing(t)}
+        >
+          {t.title}
+        </button>
+        <p>
+          {planLabel(t.period, t.date)}
+          {t.due && ` · 截止 ${t.due}`}{" "}
+          {taskOverdue(t, now) && <span className="overdue-label">已逾期</span>}
+          {!t.done && t.due === now && (
+            <span className="overdue-label">今天到期</span>
+          )}
+        </p>
+        {t.noteId && (
+          <button
+            className="text-button"
+            onClick={() => navigate("/notes/" + t.noteId)}
+          >
+            关联笔记
           </button>
-        }
+        )}
+      </div>
+      <button
+        className="text-button"
+        aria-label={`编辑${t.title}`}
+        onClick={() => setEditing(t)}
+      >
+        详情 / 改期
+      </button>
+    </div>
+  );
+  const grouped = new Map<string, Task[]>();
+  for (const t of todo) {
+    const key = taskOverdue(t, now)
+      ? "逾期"
+      : t.period === "none"
+        ? "未安排"
+        : planLabel(t.period, t.date);
+    grouped.set(key, [...(grouped.get(key) || []), t]);
+  }
+  return (
+    <section className="content-panel planner-page">
+      <PageHead
+        kicker=""
+        title="计划与待办"
+        description="记下要做的事，再逐步安排。"
       />
       <div className="filter-row">
+        {Object.entries(views).map(([key, label]) => (
+          <button
+            key={key}
+            className={`secondary ${view === key ? "chosen" : ""}`}
+            aria-pressed={view === key}
+            onClick={() => changeView(key)}
+          >
+            {label}
+          </button>
+        ))}
         <input
-          className="form-input"
+          className="form-input task-search"
           aria-label="搜索事项"
-          placeholder="搜索事项标题或说明"
+          placeholder="搜索事项"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
-        {Object.entries(views).map(([k, t]) => (
+      </div>
+      {timeView && (
+        <div className="plan-date-nav">
           <button
-            key={k}
-            className={`secondary ${view === k ? "chosen" : ""}`}
-            aria-pressed={view === k}
-            onClick={() => setParams({ view: k })}
+            className="secondary"
+            aria-label="上一个时间范围"
+            onClick={() =>
+              setParams({ view, date: shiftPlanDate(view, date, -1) })
+            }
           >
-            {t}
+            ‹
           </button>
-        ))}
-        {!["all", "long"].includes(view) && (
+          <h2>
+            {dateLabel}
+            {view === "day" && date === now ? " · 今天" : ""}
+          </h2>
+          <button
+            className="secondary"
+            aria-label="下一个时间范围"
+            onClick={() =>
+              setParams({ view, date: shiftPlanDate(view, date, 1) })
+            }
+          >
+            ›
+          </button>
           <input
-            className="secondary date-filter"
             aria-label="查看计划日期"
             type="date"
+            className="secondary"
             value={date}
-            onChange={(e) =>
-              setDate(e.target.value || today(data!.preferences.timezone))
-            }
+            onChange={(e) => {
+              if (e.target.value) setParams({ view, date: e.target.value });
+            }}
           />
-        )}
-      </div>
-      <div className="planner-grid">
-        <div>
-          <h2 className="section-heading">{views[view] || "全部"}的安排</h2>
-          {tasks
-            .filter((t) => showDone || !t.done)
-            .map((t) => (
-              <div
-                className={`planner-item ${t.done ? "done" : ""}`}
-                key={t.id}
-              >
-                <button
-                  className="check"
-                  aria-label={`${t.done ? "撤销完成" : "完成"}${t.title}`}
-                  aria-pressed={t.done}
-                  disabled={busy === t.id}
-                  onClick={async () => {
-                    setBusy(t.id);
-                    try {
-                      await run({
-                        type: "task.save",
-                        task: { ...t, done: !t.done },
-                      });
-                    } catch {
-                    } finally {
-                      setBusy(null);
-                    }
-                  }}
-                >
-                  {t.done && <Icon name="check" />}
-                </button>
-                <div>
-                  <strong>{t.title}</strong>
-                  <p>
-                    {taskPeriod(t)}
-                    {t.date && ` · ${t.date}`}
-                    {t.due && ` · 截止 ${t.due}`}
-                  </p>
-                  {t.noteId &&
-                    (data!.notes.some((n) => n.id === t.noteId) ? (
-                      <button
-                        className="text-button"
-                        onClick={() => navigate("/notes/" + t.noteId)}
-                      >
-                        查看关联笔记
-                      </button>
-                    ) : (
-                      <small>关联笔记已删除</small>
-                    ))}
-                </div>
-                <button className="text-button" onClick={() => setEditing(t)}>
-                  编辑
-                </button>
-              </div>
-            ))}
-          {!tasks.some((t) => showDone || !t.done) && (
-            <Empty>这个时间范围还没有安排。</Empty>
-          )}
           <button
             className="text-button"
-            onClick={() => setShowDone(!showDone)}
+            onClick={() => setParams({ view, date: now })}
           >
-            {showDone ? "收起" : "展开"}已完成{" "}
-            {tasks.filter((t) => t.done).length} 项
+            回到今天
           </button>
         </div>
-        <aside className="quiet-card">
-          <h2>长期待办</h2>
-          {data!.tasks
-            .filter((t) => !t.done && t.period !== "day")
-            .map((t) => (
-              <div key={t.id}>
-                <p>{t.title}</p>
-                <small>{taskPeriod(t)}</small>
-                <hr />
-              </div>
-            ))}
-          <p className="inline-note">
-            长期计划不会自动塞进今天。计划日期与截止日期分别设置。
-          </p>
-        </aside>
-      </div>
+      )}
+      <form
+        className="quick-task"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void add();
+        }}
+      >
+        <input
+          autoComplete="off"
+          className="form-input"
+          aria-label="新任务标题"
+          placeholder="添加任务，输入后回车"
+          value={title}
+          required
+          onChange={(e) => setTitle(e.target.value)}
+        />
+        <input
+          className="secondary"
+          aria-label="新任务安排日期"
+          type="date"
+          value={quickDate === null ? (timeView ? date : "") : quickDate}
+          onChange={(e) => setQuickDate(e.target.value)}
+        />
+        <button className="primary" disabled={!title.trim() || !!busy}>
+          添加
+        </button>
+      </form>
+      <p className="inline-note">
+        {timeView ? `添加到：${dateLabel}` : "未选日期的事项进入“未安排”。"}
+        。截止日期、说明和关联笔记可在任务详情中补充。
+      </p>
+      <ErrorMessage message={error} />
+      {[...grouped].map(([label, tasks]) => (
+        <section className="task-group" key={label}>
+          <h3>{label}</h3>
+          {tasks.map(row)}
+        </section>
+      ))}
+      {!todo.length && <Empty>没有符合当前条件的未完成事项。</Empty>}
+      <button
+        className="text-button"
+        aria-expanded={showDone}
+        onClick={() => setShowDone(!showDone)}
+      >
+        {showDone ? "收起" : "展开"}已完成 {done.length} 项
+      </button>
+      {showDone && (
+        <section className="completed-tasks" aria-label="已完成事项">
+          {done.map(row)}
+        </section>
+      )}
       {editing && (
         <TaskDialog task={editing} onClose={() => setEditing(null)} />
       )}
