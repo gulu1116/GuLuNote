@@ -88,7 +88,27 @@ def create(tx, cmd, kind):
         # Agent retrieval is driven by its bounded data tools, not only by literal
         # overlap between the initial question and note text.
         candidates = []
-    jid = enqueue(tx, "ai_" + kind, {"request_id": rid}, "ai:" + cmd.operation_id, max_attempts=1)
+    scope_label = "全知识库"
+    if scope["kind"] == "folder":
+        scope_label = " / ".join(f["name"] for f in path(tx.conn, tx.lid, scope["folder_id"]))
+    elif scope["kind"] == "section":
+        from app.modules.catalog.schema import sections
+
+        scope_label = tx.conn.scalar(
+            select(sections.c.name).where(sections.c.id == scope["section_id"])
+        )
+    elif scope["kind"] == "selected_notes":
+        scope_label = f"已选 {len(scope['note_ids'])} 篇笔记"
+    payload = {
+        "request_id": rid,
+        "scope_label": scope_label,
+        "provider_snapshot": {
+            "display_name": p["display_name"],
+            "model": p["model"],
+            "agent_mode": agent_mode,
+        },
+    }
+    jid = enqueue(tx, "ai_" + kind, payload, "ai:" + cmd.operation_id, max_attempts=1)
     tx.conn.execute(
         requests.insert().values(
             id=rid,
@@ -447,25 +467,51 @@ def test_provider(db, job):
 
     p = internal(db, job["epoch"], prepare)
     secret = (db.config.root / "secrets" / p["secret_ref"]).read_text() if p["secret_ref"] else ""
-    messages = [
-        {"role": "user", "content": '连接测试，请只返回JSON：{"answer":"ok","citations":[]}'}
-    ]
-    if p["kind"] == "codex":
-        from . import codex
 
-        def valid():
-            try:
-                internal(db, job["epoch"], prepare)
-                return True
-            except Problem:
-                return False
+    def check():
+        internal(db, job["epoch"], prepare)
 
-        result = codex.invoke(
-            db.config, p["library_id"], job["epoch"], p, job["id"], messages, valid
-        )
+    def valid():
+        try:
+            check()
+            return True
+        except Problem:
+            return False
+
+    def generate(messages, step=0):
+        check()
+        if p["kind"] == "codex":
+            from uuid import UUID, uuid5
+            from . import codex
+
+            return codex.invoke(
+                db.config,
+                p["library_id"],
+                job["epoch"],
+                p,
+                str(uuid5(UUID(job["id"]), str(step))),
+                messages,
+                valid,
+            )
+        from .provider import dispatch_guard
+
+        token = dispatch_guard.set(check)
+        try:
+            return invoke(p, secret, messages, "question")
+        finally:
+            dispatch_guard.reset(token)
+
+    if job["payload_json"].get("agent_test"):
+        from .probe import run as probe
+
+        probe(generate, check)
     else:
-        result = invoke(p, secret, messages, "question")
-    require(isinstance(result.get("answer"), str), "PROVIDER_FORMAT", "模型测试返回格式不符", 422)
+        result = generate(
+            [{"role": "user", "content": '连接测试，请只返回JSON：{"answer":"ok","citations":[]}'}]
+        )
+        require(
+            isinstance(result.get("answer"), str), "PROVIDER_FORMAT", "模型测试返回格式不符", 422
+        )
 
     def finish(tx):
         current = provider(tx, p["id"])

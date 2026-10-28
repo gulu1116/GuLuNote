@@ -1,6 +1,9 @@
 # Optional Codex companion for a native backend; no database or project mounts.
 services:
   codex:
+    environment:
+      GULUNOTE_CODEX_AUTH_RELAY: "1"
+    ports: ["127.0.0.1:1455:1456"]
     build: {context: .., dockerfile: deploy/Codex.Dockerfile}
     init: true
     restart: unless-stopped

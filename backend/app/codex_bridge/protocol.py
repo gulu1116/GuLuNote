@@ -7,6 +7,7 @@ import queue
 import subprocess
 import threading
 import time
+from urllib.parse import urlparse, parse_qs
 
 VERSION = "0.163.0"
 DISABLED_FEATURES = (
@@ -197,6 +198,8 @@ class CodexProcess:
                 file.flush()
                 os.fsync(file.fileno())
             temporary.replace(path)
+            if action == "browser_login":
+                return self.start_browser_login(operation_id)
             if action == "login":
                 return self.start_login(operation_id)
             if action == "cancel_login":
@@ -204,16 +207,39 @@ class CodexProcess:
             return self.logout()
 
     def start_login(self, operation_id):
+        return self._start_login(operation_id, "chatgptDeviceCode")
+
+    def start_browser_login(self, operation_id):
+        return self._start_login(operation_id, "chatgpt")
+
+    def _start_login(self, operation_id, method):
         with self.login_lock:
             if self.login and self.login["operation_id"] == operation_id:
                 return dict(self.login)
             if self.login and self.login["state"] == "pending":
                 raise BridgeError("CODEX_LOGIN_PENDING")
-            result = self.rpc("account/login/start", {"type": "chatgptDeviceCode"}, timeout=45)
-            if result.get("type") != "chatgptDeviceCode":
+            result = self.rpc("account/login/start", {"type": method}, timeout=45)
+            if result.get("type") != method:
                 raise BridgeError("CODEX_PROTOCOL_ERROR")
-            if result.get("verificationUrl") != "https://auth.openai.com/codex/device":
-                raise BridgeError("CODEX_PROTOCOL_ERROR")
+            if method == "chatgptDeviceCode":
+                if result.get("verificationUrl") != "https://auth.openai.com/codex/device":
+                    raise BridgeError("CODEX_PROTOCOL_ERROR")
+            else:
+                url = urlparse(result.get("authUrl", ""))
+                redirect = parse_qs(url.query).get("redirect_uri", [""])[0]
+                if (
+                    url.scheme != "https"
+                    or url.hostname not in {"auth.openai.com", "chatgpt.com"}
+                    or url.username
+                    or url.password
+                    or url.port not in {None, 443}
+                    or redirect
+                    not in {
+                        "http://localhost:1455/auth/callback",
+                        "http://127.0.0.1:1455/auth/callback",
+                    }
+                ):
+                    raise BridgeError("CODEX_PROTOCOL_ERROR")
             self.login = {**result, "state": "pending", "operation_id": operation_id}
             return dict(self.login)
 

@@ -1,6 +1,7 @@
 """Local-only official sign-in controls. Login secrets never enter operation receipts."""
 
 from fastapi import Request
+from typing import Literal
 from sqlalchemy import select, update
 from app.core.errors import require
 from app.core.types import Expected
@@ -9,6 +10,10 @@ from app.infrastructure.uow import transact
 from app.main import response
 from . import codex, service
 from .schema import providers, requests
+
+
+class Login(Expected):
+    method: Literal["device", "browser"] = "device"
 
 
 def register(app):
@@ -98,8 +103,8 @@ def register(app):
         )
 
     @app.post("/api/v1/providers/{id}/codex/login")
-    def login(id: str, cmd: Expected, request: Request):
-        return control(id, cmd, request, "login")
+    def login(id: str, cmd: Login, request: Request):
+        return control(id, cmd, request, "browser_login" if cmd.method == "browser" else "login")
 
     @app.post("/api/v1/providers/{id}/codex/cancel-login")
     def cancel(id: str, cmd: Expected, request: Request):

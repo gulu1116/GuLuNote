@@ -2,6 +2,7 @@
 
 Run via acceptance_environment.py. External models are never called here.
 """
+
 import json
 import os
 from pathlib import Path
@@ -25,7 +26,9 @@ origin = "http://127.0.0.1:8028"
 env = {**os.environ, "GULUNOTE_PORT": "8028", "GULUNOTE_ORIGINS": origin}
 results = {}
 log = (out / "server.log").open("w")
-server = subprocess.Popen([sys.executable, "-m", "app.supervisor.main"], env=env, stdout=log, stderr=log)
+server = subprocess.Popen(
+    [sys.executable, "-m", "app.supervisor.main"], env=env, stdout=log, stderr=log
+)
 try:
     with httpx.Client(base_url=origin, trust_env=False) as api:
         for _ in range(150):
@@ -40,15 +43,23 @@ try:
         api.headers["X-CSRF-Token"] = boot["csrf_token"]
 
         def post(path, **fields):
-            response = api.post("/api/v1" + path, json={
-                "operation_id": str(uuid4()), "library_epoch": boot["library_epoch"], **fields})
+            response = api.post(
+                "/api/v1" + path,
+                json={
+                    "operation_id": str(uuid4()),
+                    "library_epoch": boot["library_epoch"],
+                    **fields,
+                },
+            )
             assert response.is_success, response.text
             return response.json()["data"]
 
         note = post("/notes", title="验收笔记", markdown="第一段\n\n第二段\n\n第三段")
         with sync_playwright() as p:
             browser = p.chromium.launch(headless=True, args=["--no-sandbox"])
-            context = browser.new_context(viewport={"width": 1366, "height": 768}, service_workers="block")
+            context = browser.new_context(
+                viewport={"width": 1366, "height": 768}, service_workers="block"
+            )
             page = context.new_page()
             errors = []
             page.on("pageerror", lambda e: errors.append(str(e)))
@@ -59,7 +70,13 @@ try:
                 page.evaluate("document.fonts.ready")
 
             if phase == "layout":
-                for width, height in [(1024, 640), (1280, 720), (1366, 768), (1920, 1080), (2560, 1440)]:
+                for width, height in [
+                    (1024, 640),
+                    (1280, 720),
+                    (1366, 768),
+                    (1920, 1080),
+                    (2560, 1440),
+                ]:
                     page.set_viewport_size({"width": width, "height": height})
                     visit("/home")
                     dims = page.evaluate("""() => ({w:innerWidth,h:innerHeight,sw:document.documentElement.scrollWidth,
@@ -68,165 +85,228 @@ try:
                     assert dims["shell"] == width
                     assert page.locator(".hero").count() == 0
                     results[f"desktop_{width}x{height}"] = dims
-                page.set_viewport_size({"width":1366,"height":768})
+                page.set_viewport_size({"width": 1366, "height": 768})
                 handle = page.get_by_role("separator", name="调整导航宽度", exact=True)
                 before = page.locator(".sidebar").bounding_box()["width"]
                 box = handle.bounding_box()
-                page.mouse.move(box["x"]+3, box["y"]+80)
-                page.mouse.down(); page.mouse.move(box["x"]+83, box["y"]+80, steps=10); page.mouse.up()
+                page.mouse.move(box["x"] + 3, box["y"] + 80)
+                page.mouse.down()
+                page.mouse.move(box["x"] + 83, box["y"] + 80, steps=10)
+                page.mouse.up()
                 after = page.locator(".sidebar").bounding_box()["width"]
                 assert after > before + 60
-                page.reload(); expect(page.locator(".sidebar-foot")).to_contain_text("本地服务已连接")
+                page.reload()
+                expect(page.locator(".sidebar-foot")).to_contain_text("本地服务已连接")
                 assert abs(page.locator(".sidebar").bounding_box()["width"] - after) < 2
-                handle.focus(); page.keyboard.press("Home")
+                handle.focus()
+                page.keyboard.press("Home")
                 assert page.locator(".sidebar").bounding_box()["width"] == 180
                 page.get_by_role("button", name="收起导航", exact=True).click()
                 expect(page.get_by_role("button", name="展开导航", exact=True)).to_be_visible()
                 page.get_by_role("button", name="展开导航", exact=True).click()
                 results["navigation_mouse_keyboard_persistence_collapse"] = "passed"
-                visit("/notes/"+note["id"])
-                page.get_by_role("tab",name="分栏",exact=True).click()
-                expect(page.locator('.writing-grid')).to_have_attribute('data-mode','split')
-                page.set_viewport_size({"width":850,"height":640})
-                expect(page.get_by_role("tab",name="编辑",exact=True)).to_have_attribute("aria-selected","true")
-                expect(page.locator('.source-block')).to_be_visible()
+                visit("/notes/" + note["id"])
+                page.get_by_role("tab", name="分栏", exact=True).click()
+                expect(page.locator(".writing-grid")).to_have_attribute("data-mode", "split")
+                page.set_viewport_size({"width": 850, "height": 640})
+                expect(page.get_by_role("tab", name="编辑", exact=True)).to_have_attribute(
+                    "aria-selected", "true"
+                )
+                expect(page.locator(".source-block")).to_be_visible()
                 results["split_resize_keeps_editing_and_truthful_mode"] = "passed"
-                page.screenshot(path=str(out/"compact-editor.png"))
+                page.screenshot(path=str(out / "compact-editor.png"))
             if phase == "organize":
-                visit('/sections/work/folders/root')
-                page.get_by_role('button',name='+ 新建文件夹',exact=True).click()
-                expect(page.get_by_label('新文件夹名称',exact=True)).to_be_focused()
-                assert page.get_by_role('dialog').count()==0
-                page.get_by_label('新文件夹名称',exact=True).fill('项目资料')
-                page.get_by_label('新文件夹名称',exact=True).press('Enter')
-                page.wait_for_url('**/folders/*')
-                expect(page.get_by_role('heading',name='项目资料',exact=True)).to_be_visible()
-                parent=page.url.rsplit('/',1)[-1]
-                page.get_by_role('button',name='+ 新建文件夹',exact=True).click()
-                page.get_by_label('新文件夹名称',exact=True).fill('子目录')
-                page.get_by_label('新文件夹名称',exact=True).press('Enter')
-                expect(page.get_by_role('heading',name='子目录',exact=True)).to_be_visible()
-                child=page.url.rsplit('/',1)[-1]
-                actual=api.get('/api/v1/folders/'+parent+'/children').json()['data']['items']
-                assert any(f['id']==child and f['name']=='子目录' for f in actual)
-                page.get_by_role('button',name='折叠项目资料',exact=True).click()
-                expect(page.locator('.folder-tree-line').get_by_role('button',name='子目录',exact=True)).not_to_be_visible()
-                page.get_by_role('button',name='展开项目资料',exact=True).click()
-                page.get_by_role('button',name='文件夹操作子目录',exact=True).click()
-                page.get_by_role('button',name='重命名',exact=True).click()
-                page.get_by_label('重命名文件夹',exact=True).fill('修改后的子目录')
-                page.get_by_label('重命名文件夹',exact=True).press('Enter')
-                expect(page.get_by_role('heading',name='修改后的子目录',exact=True)).to_be_visible()
-                page.get_by_role('button',name='新建笔记',exact=True).last.click()
-                expect(page.locator('.cm-content')).to_be_visible()
-                nid=page.url.rsplit('/',1)[-1]
-                page.get_by_role('button',name='新建笔记',exact=True).first.click()
-                page.wait_for_url(lambda u:u.rsplit('/',1)[-1]!=nid)
-                expect(page.locator('.cm-content')).to_be_visible()
-                created=api.get('/api/v1/notes/'+page.url.rsplit('/',1)[-1]).json()['data']
-                assert created['folder_id']==child
-                assert page.locator('.editor-folders').is_visible()
-                page.get_by_role('button',name='工作 / 项目资料 / 修改后的子目录',exact=True).click()
-                expect(page.get_by_role('heading',name='修改后的子目录',exact=True)).to_be_visible()
-                visit('/sections/work/folders/'+parent)
-                expect(page.locator('.child-folders').get_by_role('button',name='修改后的子目录')).to_be_visible()
-                page.get_by_role('button',name='文件夹操作修改后的子目录',exact=True).click()
-                page.get_by_role('button',name='移动到…',exact=True).click()
-                page.get_by_role('button',name='分区根目录',exact=True).click()
-                page.get_by_role('button',name='移动到此处',exact=True).click()
-                expect(page.get_by_role('dialog')).not_to_be_visible()
-                root=next(s['root_folder_id'] for s in boot['sections'] if s['code']=='work')
-                assert any(f['id']==child for f in api.get('/api/v1/folders/'+root+'/children').json()['data']['items'])
-                results['inline_folder_creation_rename_collapse_move_children_and_note_context']='passed'
-                visit('/notes/'+note['id'])
-                reference=post('/notes',title='引用目标',markdown='参考原文')
-                page.reload();expect(page.locator('.cm-content')).to_be_visible()
-                original='第一段\n\n第二段\n\n第三段'
-                for position in [0,2,len(original)]:
-                    page.locator('.cm-content').fill(original)
-                    page.locator('.cm-content').press('Control+Home')
-                    for _ in range(position): page.locator('.cm-content').press('ArrowRight')
-                    page.get_by_role('button',name='内部引用',exact=True).click()
-                    page.locator('dialog select').select_option(reference['id'])
-                    page.get_by_role('button',name='插入引用',exact=True).click()
-                    token='[引用目标](note:'+reference['id']+')'
-                    expected_body=original[:position]+token+original[position:]
-                    page.wait_for_function("body=>[...document.querySelectorAll('.cm-content .cm-line')].map(e=>e.textContent).join('\\n')===body",arg=expected_body)
+                visit("/sections/work/folders/root")
+                page.get_by_role("button", name="+ 新建文件夹", exact=True).click()
+                expect(page.get_by_label("新文件夹名称", exact=True)).to_be_focused()
+                assert page.get_by_role("dialog").count() == 0
+                page.get_by_label("新文件夹名称", exact=True).fill("项目资料")
+                page.get_by_label("新文件夹名称", exact=True).press("Enter")
+                page.wait_for_url("**/folders/*")
+                expect(page.get_by_role("heading", name="项目资料", exact=True)).to_be_visible()
+                parent = page.url.rsplit("/", 1)[-1]
+                page.get_by_role("button", name="+ 新建文件夹", exact=True).click()
+                page.get_by_label("新文件夹名称", exact=True).fill("子目录")
+                page.get_by_label("新文件夹名称", exact=True).press("Enter")
+                expect(page.get_by_role("heading", name="子目录", exact=True)).to_be_visible()
+                child = page.url.rsplit("/", 1)[-1]
+                actual = api.get("/api/v1/folders/" + parent + "/children").json()["data"]["items"]
+                assert any(f["id"] == child and f["name"] == "子目录" for f in actual)
+                page.get_by_role("button", name="折叠项目资料", exact=True).click()
+                expect(
+                    page.locator(".folder-tree-line").get_by_role(
+                        "button", name="子目录", exact=True
+                    )
+                ).not_to_be_visible()
+                page.get_by_role("button", name="展开项目资料", exact=True).click()
+                page.get_by_role("button", name="文件夹操作子目录", exact=True).click()
+                page.get_by_role("button", name="重命名", exact=True).click()
+                page.get_by_label("重命名文件夹", exact=True).fill("修改后的子目录")
+                page.get_by_label("重命名文件夹", exact=True).press("Enter")
+                expect(
+                    page.get_by_role("heading", name="修改后的子目录", exact=True)
+                ).to_be_visible()
+                page.get_by_role("button", name="新建笔记", exact=True).last.click()
+                expect(page.locator(".cm-content")).to_be_visible()
+                nid = page.url.rsplit("/", 1)[-1]
+                page.get_by_role("button", name="新建笔记", exact=True).first.click()
+                page.wait_for_url(lambda u: u.rsplit("/", 1)[-1] != nid)
+                expect(page.locator(".cm-content")).to_be_visible()
+                created = api.get("/api/v1/notes/" + page.url.rsplit("/", 1)[-1]).json()["data"]
+                assert created["folder_id"] == child
+                assert page.locator(".editor-folders").is_visible()
+                page.get_by_role(
+                    "button", name="工作 / 项目资料 / 修改后的子目录", exact=True
+                ).click()
+                expect(
+                    page.get_by_role("heading", name="修改后的子目录", exact=True)
+                ).to_be_visible()
+                visit("/sections/work/folders/" + parent)
+                expect(
+                    page.locator(".child-folders").get_by_role("button", name="修改后的子目录")
+                ).to_be_visible()
+                page.get_by_role("button", name="文件夹操作修改后的子目录", exact=True).click()
+                page.get_by_role("button", name="移动到…", exact=True).click()
+                page.get_by_role("button", name="分区根目录", exact=True).click()
+                page.get_by_role("button", name="移动到此处", exact=True).click()
+                expect(page.get_by_role("dialog")).not_to_be_visible()
+                root = next(s["root_folder_id"] for s in boot["sections"] if s["code"] == "work")
+                assert any(
+                    f["id"] == child
+                    for f in api.get("/api/v1/folders/" + root + "/children").json()["data"][
+                        "items"
+                    ]
+                )
+                results["inline_folder_creation_rename_collapse_move_children_and_note_context"] = (
+                    "passed"
+                )
+                visit("/notes/" + note["id"])
+                reference = post("/notes", title="引用目标", markdown="参考原文")
+                page.reload()
+                expect(page.locator(".cm-content")).to_be_visible()
+                original = "第一段\n\n第二段\n\n第三段"
+                for position in [0, 2, len(original)]:
+                    page.locator(".cm-content").fill(original)
+                    page.locator(".cm-content").press("Control+Home")
+                    for _ in range(position):
+                        page.locator(".cm-content").press("ArrowRight")
+                    page.get_by_role("button", name="内部引用", exact=True).click()
+                    page.locator("dialog select").select_option(reference["id"])
+                    page.get_by_role("button", name="插入引用", exact=True).click()
+                    token = "[引用目标](note:" + reference["id"] + ")"
+                    expected_body = original[:position] + token + original[position:]
+                    page.wait_for_function(
+                        "body=>[...document.querySelectorAll('.cm-content .cm-line')].map(e=>e.textContent).join('\\n')===body",
+                        arg=expected_body,
+                    )
                     for _ in range(80):
-                        saved=api.get('/api/v1/notes/'+note['id']).json()['data']['markdown']
-                        if saved==expected_body:break
+                        saved = api.get("/api/v1/notes/" + note["id"]).json()["data"]["markdown"]
+                        if saved == expected_body:
+                            break
                         time.sleep(0.1)
-                    assert saved==expected_body
-                results['source_insert_at_start_middle_end']='passed'
-                page.get_by_role('button',name='笔记更多操作',exact=True).click()
-                page.get_by_label('添加标签',exact=True).fill('验收标签')
-                page.get_by_label('添加标签',exact=True).press('Enter')
-                expect(page.get_by_role('button',name='移除标签验收标签',exact=True)).to_be_visible()
-                page.get_by_role('button',name='保存更改',exact=True).click()
-                expect(page.get_by_role('dialog')).not_to_be_visible()
-                assert '验收标签' in api.get('/api/v1/notes/'+note['id']).json()['data']['tags']
-                results['tag_chips_persist_to_server']='passed'
-                page.get_by_role('button',name='内部引用',exact=True).click()
-                handle=page.get_by_role('separator',name='调整内部引用与反向引用面板宽度',exact=True)
-                before=page.get_by_role('dialog').bounding_box()['width'];box=handle.bounding_box()
-                page.mouse.move(box['x']+3,box['y']+120);page.mouse.down();page.mouse.move(box['x']-77,box['y']+120,steps=10);page.mouse.up()
-                assert page.get_by_role('dialog').bounding_box()['width']>before+50
-                page.get_by_role('button',name='关闭内部引用与反向引用',exact=True).click()
-                results['editor_side_panel_drag_resize']='passed'
-                visit('/search?q=第二段')
-                page.get_by_label('搜索范围',exact=True).select_option('inbox')
-                page.get_by_label('排序',exact=True).select_option('time')
-                expect(page.locator('.result-row').first).to_be_visible()
-                expect(page.locator('.result-row').first.locator('p')).to_contain_text('第二段')
-                page.locator('.result-row').first.click();expect(page.locator('.cm-content')).to_be_visible()
+                    assert saved == expected_body
+                results["source_insert_at_start_middle_end"] = "passed"
+                page.get_by_role("button", name="笔记更多操作", exact=True).click()
+                page.get_by_label("添加标签", exact=True).fill("验收标签")
+                page.get_by_label("添加标签", exact=True).press("Enter")
+                expect(
+                    page.get_by_role("button", name="移除标签验收标签", exact=True)
+                ).to_be_visible()
+                page.get_by_role("button", name="保存更改", exact=True).click()
+                expect(page.get_by_role("dialog")).not_to_be_visible()
+                assert "验收标签" in api.get("/api/v1/notes/" + note["id"]).json()["data"]["tags"]
+                results["tag_chips_persist_to_server"] = "passed"
+                page.get_by_role("button", name="内部引用", exact=True).click()
+                handle = page.get_by_role(
+                    "separator", name="调整内部引用与反向引用面板宽度", exact=True
+                )
+                before = page.get_by_role("dialog").bounding_box()["width"]
+                box = handle.bounding_box()
+                page.mouse.move(box["x"] + 3, box["y"] + 120)
+                page.mouse.down()
+                page.mouse.move(box["x"] - 77, box["y"] + 120, steps=10)
+                page.mouse.up()
+                assert page.get_by_role("dialog").bounding_box()["width"] > before + 50
+                page.get_by_role("button", name="关闭内部引用与反向引用", exact=True).click()
+                results["editor_side_panel_drag_resize"] = "passed"
+                visit("/search?q=第二段")
+                page.get_by_label("搜索范围", exact=True).select_option("inbox")
+                page.get_by_label("排序", exact=True).select_option("time")
+                expect(page.locator(".result-row").first).to_be_visible()
+                expect(page.locator(".result-row").first.locator("p")).to_contain_text("第二段")
+                page.locator(".result-row").first.click()
+                expect(page.locator(".cm-content")).to_be_visible()
                 page.go_back()
-                expect(page.get_by_label('搜索范围',exact=True)).to_have_value('inbox')
-                expect(page.get_by_label('排序',exact=True)).to_have_value('time')
-                results['search_filters_back_and_actual_matching_snippet']='passed'
-                page.screenshot(path=str(out/'search-return.png'))
-            if phase == 'planner':
-                today=datetime.now(ZoneInfo('Asia/Shanghai')).date()
-                yesterday=(today-timedelta(days=1)).isoformat()
-                monday=(today-timedelta(days=today.weekday())).isoformat()
-                old=post('/tasks',title='昨天未完成',plan_kind='day',plan_start=yesterday,due_date=yesterday)
-                post('/tasks',title='周目标今天到期',plan_kind='week',plan_start=monday,due_date=today.isoformat())
-                post('/tasks',title='尚未安排',plan_kind='none')
-                visit('/planner?view=day')
-                expect(page.get_by_role('button',name='昨天未完成',exact=True)).to_be_visible()
-                expect(page.get_by_role('button',name='周目标今天到期',exact=True)).to_be_visible()
-                page.get_by_label('新任务标题',exact=True).fill('快速记录')
-                page.get_by_label('新任务标题',exact=True).press('Enter')
-                expect(page.get_by_role('button',name='快速记录',exact=True)).to_be_visible()
-                assert page.get_by_role('dialog').count()==0
-                page.get_by_role('button',name='完成快速记录',exact=True).click()
-                expect(page.get_by_role('button',name='快速记录',exact=True)).not_to_be_visible()
-                page.get_by_role('button',name='展开已完成 1 项',exact=True).click()
-                expect(page.locator('.completed-tasks').get_by_role('button',name='快速记录',exact=True)).to_be_visible()
-                page.get_by_label('搜索事项',exact=True).fill('不存在的词')
-                expect(page.locator('.planner-item')).to_have_count(0)
-                page.get_by_label('搜索事项',exact=True).fill('')
-                page.get_by_role('button',name='未安排',exact=True).click()
-                expect(page.get_by_role('button',name='尚未安排',exact=True)).to_be_visible()
-                expect(page.get_by_role('button',name='周目标今天到期',exact=True)).not_to_be_visible()
-                page.get_by_role('button',name='日',exact=True).click()
-                future=(today+timedelta(days=5)).isoformat()
-                page.get_by_label('查看计划日期',exact=True).fill(future)
-                expect(page.locator('.plan-date-nav h2')).to_have_text(future)
-                page.get_by_role('button',name='回到今天',exact=True).click()
-                expect(page.locator('.plan-date-nav h2')).to_contain_text('今天')
-                actual=api.get('/api/v1/tasks').json()['data']['items']
-                previous=next(t for t in actual if t['id']==old['id'])
-                assert previous['plan_start']==yesterday and previous['due_date']==yesterday
-                results['quick_add_complete_separate_group_search_date_navigation_overdue_no_rescheduling']='passed'
-                page.screenshot(path=str(out/'planner.png'))
+                expect(page.get_by_label("搜索范围", exact=True)).to_have_value("inbox")
+                expect(page.get_by_label("排序", exact=True)).to_have_value("time")
+                results["search_filters_back_and_actual_matching_snippet"] = "passed"
+                page.screenshot(path=str(out / "search-return.png"))
+            if phase == "planner":
+                today = datetime.now(ZoneInfo("Asia/Shanghai")).date()
+                yesterday = (today - timedelta(days=1)).isoformat()
+                monday = (today - timedelta(days=today.weekday())).isoformat()
+                old = post(
+                    "/tasks",
+                    title="昨天未完成",
+                    plan_kind="day",
+                    plan_start=yesterday,
+                    due_date=yesterday,
+                )
+                post(
+                    "/tasks",
+                    title="周目标今天到期",
+                    plan_kind="week",
+                    plan_start=monday,
+                    due_date=today.isoformat(),
+                )
+                post("/tasks", title="尚未安排", plan_kind="none")
+                visit("/planner?view=day")
+                expect(page.get_by_role("button", name="昨天未完成", exact=True)).to_be_visible()
+                expect(
+                    page.get_by_role("button", name="周目标今天到期", exact=True)
+                ).to_be_visible()
+                page.get_by_label("新任务标题", exact=True).fill("快速记录")
+                page.get_by_label("新任务标题", exact=True).press("Enter")
+                expect(page.get_by_role("button", name="快速记录", exact=True)).to_be_visible()
+                assert page.get_by_role("dialog").count() == 0
+                page.get_by_role("button", name="完成快速记录", exact=True).click()
+                expect(page.get_by_role("button", name="快速记录", exact=True)).not_to_be_visible()
+                page.get_by_role("button", name="展开已完成 1 项", exact=True).click()
+                expect(
+                    page.locator(".completed-tasks").get_by_role(
+                        "button", name="快速记录", exact=True
+                    )
+                ).to_be_visible()
+                page.get_by_label("搜索事项", exact=True).fill("不存在的词")
+                expect(page.locator(".planner-item")).to_have_count(0)
+                page.get_by_label("搜索事项", exact=True).fill("")
+                page.get_by_role("button", name="未安排", exact=True).click()
+                expect(page.get_by_role("button", name="尚未安排", exact=True)).to_be_visible()
+                expect(
+                    page.get_by_role("button", name="周目标今天到期", exact=True)
+                ).not_to_be_visible()
+                page.get_by_role("button", name="日", exact=True).click()
+                future = (today + timedelta(days=5)).isoformat()
+                page.get_by_label("查看计划日期", exact=True).fill(future)
+                expect(page.locator(".plan-date-nav h2")).to_have_text(future)
+                page.get_by_role("button", name="回到今天", exact=True).click()
+                expect(page.locator(".plan-date-nav h2")).to_contain_text("今天")
+                actual = api.get("/api/v1/tasks").json()["data"]["items"]
+                previous = next(t for t in actual if t["id"] == old["id"])
+                assert previous["plan_start"] == yesterday and previous["due_date"] == yesterday
+                results[
+                    "quick_add_complete_separate_group_search_date_navigation_overdue_no_rescheduling"
+                ] = "passed"
+                page.screenshot(path=str(out / "planner.png"))
             assert not errors, errors
             browser.close()
-    (out / "results.json").write_text(json.dumps(results,ensure_ascii=False,indent=2))
-    print(json.dumps(results,ensure_ascii=False))
+    (out / "results.json").write_text(json.dumps(results, ensure_ascii=False, indent=2))
+    print(json.dumps(results, ensure_ascii=False))
 finally:
     server.terminate()
     try:
         server.wait(timeout=20)
     except subprocess.TimeoutExpired:
-        server.kill(); server.wait()
+        server.kill()
+        server.wait()
     log.close()

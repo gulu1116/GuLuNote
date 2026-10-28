@@ -77,7 +77,7 @@ class Manager:
     def dispatch(self, client, identity, action, data):
         if action == "status":
             return client.status()
-        if action in {"login", "cancel_login", "logout"}:
+        if action in {"login", "browser_login", "cancel_login", "logout"}:
             try:
                 revision = int(data["revision"])
                 if revision < 1:
@@ -85,7 +85,16 @@ class Manager:
                 operation_id = str(UUID(data["operation_id"]))
             except (KeyError, ValueError, TypeError, AttributeError):
                 raise BridgeError("INVALID_INPUT") from None
-            result = client.control(action, revision, operation_id)
+            if action == "browser_login":
+                with self.lock:
+                    if any(
+                        c is not client and c.login and c.login["state"] == "pending"
+                        for c in self.clients.values()
+                    ):
+                        raise BridgeError("CODEX_LOGIN_PENDING")
+                    result = client.control(action, revision, operation_id)
+            else:
+                result = client.control(action, revision, operation_id)
             if action == "logout":
                 with self.lock:
                     for (key, _), event in self.running.items():
@@ -183,6 +192,12 @@ def main():
     os.umask(0o077)
     path = Path("/run/codex/bridge.sock")
     path.unlink(missing_ok=True)
+    if os.getenv("GULUNOTE_CODEX_AUTH_RELAY") == "1":
+        from .auth_relay import server as callback_server
+
+        relay = callback_server()
+        threading.Thread(target=relay.serve_forever, daemon=True).start()
+        atexit.register(relay.server_close)
     manager = Manager("/auth")
     atexit.register(manager.close)
     with UnixServer(str(path), Handler) as server:

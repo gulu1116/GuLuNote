@@ -89,3 +89,41 @@ def invoke(provider, secret, messages, kind, transport=None):
                 return result
             except (ValueError, KeyError, IndexError, TypeError):
                 raise Problem("PROVIDER_FORMAT", "模型返回格式不符合要求", 422)
+
+
+def normalize_endpoint(endpoint):
+    value = endpoint.strip().rstrip("/")
+    suffix = "/chat/completions"
+    return value[: -len(suffix)] if value.endswith(suffix) else value
+
+
+def list_models(provider, secret, transport=None):
+    with httpx.Client(
+        timeout=15, follow_redirects=False, trust_env=False, transport=transport
+    ) as client:
+        try:
+            response = client.get(
+                provider["endpoint"].rstrip("/") + "/models",
+                headers={"Authorization": "Bearer " + secret},
+            )
+            require(
+                response.status_code == 200,
+                "PROVIDER_ERROR",
+                "无法读取模型列表，可手动填写模型名称",
+                422,
+            )
+            data = response.json()["data"]
+            require(isinstance(data, list), "PROVIDER_FORMAT", "模型列表格式不正确", 422)
+            return {
+                "items": [
+                    {"model": row["id"]}
+                    for row in data[:1000]
+                    if isinstance(row, dict)
+                    and isinstance(row.get("id"), str)
+                    and 0 < len(row["id"]) <= 255
+                ]
+            }
+        except (httpx.HTTPError, ValueError, KeyError):
+            raise Problem(
+                "PROVIDER_UNAVAILABLE", "无法读取模型列表，可手动填写模型名称", 422
+            ) from None

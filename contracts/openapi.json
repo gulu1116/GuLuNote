@@ -2377,7 +2377,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Expected"
+                "$ref": "#/components/schemas/Login"
               }
             }
           }
@@ -2709,11 +2709,48 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Expected"
+                "$ref": "#/components/schemas/ProviderTest"
               }
             }
           }
         },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/providers/{id}/models": {
+      "get": {
+        "summary": "Provider Models",
+        "operationId": "provider_models_api_v1_providers__id__models_get",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Id"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -2786,6 +2823,59 @@
           },
           "required": true
         },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ai/history": {
+      "get": {
+        "summary": "History",
+        "operationId": "history_api_v1_ai_history_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/notes/{note_id}/analysis": {
+      "get": {
+        "summary": "Latest Analysis",
+        "operationId": "latest_analysis_api_v1_notes__note_id__analysis_get",
+        "parameters": [
+          {
+            "name": "note_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Note Id"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -3911,6 +4001,40 @@
         ],
         "title": "LAN"
       },
+      "Login": {
+        "properties": {
+          "operation_id": {
+            "type": "string",
+            "title": "Operation Id"
+          },
+          "library_epoch": {
+            "type": "string",
+            "title": "Library Epoch"
+          },
+          "expected_revision": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,19})$",
+            "title": "Expected Revision"
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "device",
+              "browser"
+            ],
+            "title": "Method",
+            "default": "device"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "operation_id",
+          "library_epoch",
+          "expected_revision"
+        ],
+        "title": "Login"
+      },
       "NewFolder": {
         "properties": {
           "operation_id": {
@@ -4024,6 +4148,36 @@
           "kind"
         ],
         "title": "Provider"
+      },
+      "ProviderTest": {
+        "properties": {
+          "operation_id": {
+            "type": "string",
+            "title": "Operation Id"
+          },
+          "library_epoch": {
+            "type": "string",
+            "title": "Library Epoch"
+          },
+          "expected_revision": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,19})$",
+            "title": "Expected Revision"
+          },
+          "agent_test": {
+            "type": "boolean",
+            "title": "Agent Test",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "operation_id",
+          "library_epoch",
+          "expected_revision"
+        ],
+        "title": "ProviderTest"
       },
       "Question": {
         "properties": {

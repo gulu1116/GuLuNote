@@ -15,7 +15,7 @@ from app.modules.notes import service as notes
 from app.modules.notes.routes import Move, Tags
 from .schema import providers, requests, citations, analyses
 from . import service
-from .provider import validate_endpoint
+from .provider import validate_endpoint, normalize_endpoint
 
 
 class Provider(Command):
@@ -36,7 +36,11 @@ class EditProvider(Provider):
 
 
 def validate_provider(cmd, mode):
+    cmd.display_name = cmd.display_name.strip()
+    cmd.model = cmd.model.strip()
+    require(bool(cmd.display_name), "INVALID_INPUT", "请输入服务名称", 422)
     if cmd.kind == "openai_compatible_chat_completions":
+        cmd.endpoint = normalize_endpoint(cmd.endpoint)
         validate_endpoint(cmd.endpoint, mode)
     if cmd.kind == "codex":
         require(not cmd.endpoint, "INVALID_INPUT", "Codex 官方账号不使用自定义 API 地址", 422)
@@ -52,6 +56,10 @@ def validate_provider(cmd, mode):
             "scenario": isinstance(value, str),
         }[key]
         require(valid, "INVALID_INPUT", "模型参数格式或范围不正确", 422)
+
+
+class ProviderTest(Expected):
+    agent_test: bool = False
 
 
 class Question(Command):
@@ -96,22 +104,32 @@ def register(app):
                 ).mappings()
             ]
             for r in rows:
-                test = c.execute(
-                    select(jobs.c.state)
-                    .where(
-                        jobs.c.library_id == r["library_id"],
-                        jobs.c.epoch == library["epoch"],
-                        jobs.c.type == "provider_test",
-                        jobs.c.payload_json["provider_id"].as_string() == r["id"],
-                        jobs.c.payload_json["revision"].as_integer() == r["revision"],
-                    )
-                    .order_by(jobs.c.created_at.desc(), jobs.c.id.desc())
-                    .limit(1)
-                ).scalar()
+                tests = list(
+                    c.execute(
+                        select(jobs.c.state, jobs.c.payload_json)
+                        .where(
+                            jobs.c.library_id == r["library_id"],
+                            jobs.c.epoch == library["epoch"],
+                            jobs.c.type == "provider_test",
+                            jobs.c.payload_json["provider_id"].as_string() == r["id"],
+                            jobs.c.payload_json["revision"].as_integer() == r["revision"],
+                        )
+                        .order_by(jobs.c.created_at.desc(), jobs.c.id.desc())
+                        .limit(50)
+                    ).mappings()
+                )
+                basic = next(
+                    (t["state"] for t in tests if not t["payload_json"].get("agent_test")), None
+                )
+                agent_state = next(
+                    (t["state"] for t in tests if t["payload_json"].get("agent_test")), None
+                )
                 r["revision"] = str(r["revision"])
                 r["key_configured"] = bool(r.pop("secret_ref"))
-                r["verified"] = test == "succeeded"
-                r["last_test_status"] = test
+                r["verified"] = basic == "succeeded"
+                r["last_test_status"] = basic
+                r["agent_verified"] = agent_state == "succeeded"
+                r["agent_test_status"] = agent_state
         return response(request, {"items": rows})
 
     @app.post("/api/v1/providers")
@@ -241,7 +259,7 @@ def register(app):
         return respond(request, transact(db, cmd, "POST /providers/" + id + "/delete", action))
 
     @app.post("/api/v1/providers/{id}/test")
-    def test_provider(id: str, cmd: Expected, request: Request):
+    def test_provider(id: str, cmd: ProviderTest, request: Request):
         require(app.state.management, "LOCAL_ONLY", "请在本机测试模型配置", 403)
 
         def action(tx):
@@ -254,13 +272,43 @@ def register(app):
             jid = enqueue(
                 tx,
                 "provider_test",
-                {"provider_id": id, "revision": p["revision"]},
+                {"provider_id": id, "revision": p["revision"], "agent_test": cmd.agent_test},
                 "provider_test:" + cmd.operation_id,
                 max_attempts=1,
             )
             return {"job_id": jid}
 
         return respond(request, transact(db, cmd, "POST /providers/" + id + "/test", action))
+
+    @app.get("/api/v1/providers/{id}/models")
+    def provider_models(id: str, request: Request):
+        require(app.state.management, "LOCAL_ONLY", "请在本机读取模型列表", 403)
+        with db.engine.connect() as conn:
+            library = db.identity(conn)
+            p = (
+                conn.execute(
+                    select(providers).where(
+                        providers.c.id == id, providers.c.library_id == library["id"]
+                    )
+                )
+                .mappings()
+                .first()
+            )
+            require(p, "NOT_FOUND", "服务配置不存在", 404)
+            p = dict(p)
+        if p["kind"] == "codex":
+            from . import codex
+
+            result = codex.call(
+                db.config, library["id"], id, "models", library_epoch=library["epoch"]
+            )
+        else:
+            from .provider import list_models
+
+            require(p["secret_ref"], "PROVIDER_AUTH_REQUIRED", "请先保存 API Key", 422)
+            secret = (db.config.root / "secrets" / p["secret_ref"]).read_text()
+            result = list_models(p, secret)
+        return response(request, result)
 
     @app.post("/api/v1/ai/questions")
     def question(cmd: Question, request: Request):
@@ -297,12 +345,39 @@ def register(app):
                 .first()
             )
             require(r, "NOT_FOUND", "请求不存在", 404)
-            data = {k: r[k] for k in ["id", "session_id", "state", "result_json", "kind", "job_id"]}
+            data = {
+                k: r[k]
+                for k in [
+                    "id",
+                    "session_id",
+                    "state",
+                    "result_json",
+                    "kind",
+                    "job_id",
+                    "question",
+                    "scope_json",
+                    "created_at",
+                    "provider_id",
+                    "provider_revision",
+                ]
+            }
+            data["created_at"] = r["created_at"].isoformat()
+            data["provider_revision"] = str(r["provider_revision"])
             job = (
-                c.execute(select(jobs.c.state, jobs.c.last_error).where(jobs.c.id == r["job_id"]))
+                c.execute(
+                    select(
+                        jobs.c.state, jobs.c.last_error, jobs.c.phase, jobs.c.payload_json
+                    ).where(jobs.c.id == r["job_id"])
+                )
                 .mappings()
                 .first()
             )
+            if job:
+                data["phase"] = job["phase"]
+                data["provider_snapshot"] = job["payload_json"].get("provider_snapshot")
+                data["scope_label"] = job["payload_json"].get("scope_label", "之前选择的资料范围")
+                if job["last_error"]:
+                    data["error"] = job["last_error"]
             if (
                 r["state"] in {"queued", "generating"}
                 and job
@@ -325,6 +400,43 @@ def register(app):
                     "tree_revision": str(a["tree_revision"]),
                 }
         return data
+
+    @app.get("/api/v1/ai/history")
+    def history(request: Request):
+        with db.engine.connect() as conn:
+            lib = db.identity(conn)
+            ids = list(
+                conn.execute(
+                    select(requests.c.id)
+                    .where(
+                        requests.c.library_id == lib["id"],
+                        requests.c.epoch == lib["epoch"],
+                        requests.c.kind == "question",
+                    )
+                    .order_by(requests.c.created_at.desc(), requests.c.id.desc())
+                    .limit(50)
+                ).scalars()
+            )
+        return response(request, {"items": [snapshot(id) for id in reversed(ids)]})
+
+    @app.get("/api/v1/notes/{note_id}/analysis")
+    def latest_analysis(note_id: str, request: Request):
+        with db.engine.connect() as conn:
+            lib = db.identity(conn)
+            notes.get(conn, lib["id"], note_id)
+            id = conn.execute(
+                select(analyses.c.id)
+                .join(requests, requests.c.id == analyses.c.id)
+                .where(
+                    analyses.c.note_id == note_id,
+                    requests.c.library_id == lib["id"],
+                    requests.c.epoch == lib["epoch"],
+                    requests.c.state == "completed",
+                )
+                .order_by(requests.c.created_at.desc(), requests.c.id.desc())
+                .limit(1)
+            ).scalar()
+        return response(request, snapshot(id) if id else None)
 
     @app.get("/api/v1/ai/requests/{id}")
     @app.get("/api/v1/ai/analyses/{id}")
