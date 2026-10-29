@@ -12,7 +12,7 @@ from app.modules.catalog.service import path
 from app.worker.queue import enqueue, publish, fenced
 from app.infrastructure.schema import jobs
 from .analysis_context import directory_context, analyze_parts
-from .schema import providers, requests, citations, analyses, events
+from .schema import providers, requests, citations, analyses, events, operations, batches
 from .provider import invoke
 
 
@@ -492,6 +492,19 @@ def run(db, job):
 
 
 def invalidate(tx, id):
+    tx.conn.execute(delete(operations).where(operations.c.note_id == id))
+    for batch in tx.conn.execute(select(batches).where(batches.c.library_id == tx.lid)).mappings():
+        if any(item["note_id"] == id for item in batch["items_json"]):
+            tx.conn.execute(
+                update(batches)
+                .where(batches.c.id == batch["id"])
+                .values(
+                    items_json=[
+                        {**item, "title": "已删除笔记"} if item["note_id"] == id else item
+                        for item in batch["items_json"]
+                    ]
+                )
+            )
     ids = list(
         tx.conn.execute(select(citations.c.request_id).where(citations.c.note_id == id)).scalars()
     )

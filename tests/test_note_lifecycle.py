@@ -114,6 +114,9 @@ def test_legacy_backup_restores_into_migrated_schema(client, db, tmp_path):
         for row in tables[table]:
             for field in fields:
                 row.pop(field)
+    for name in ["ai_organization_batches", "ai_organization_operations"]:
+        tables.pop(name, None)
+        manifest["counts"].pop(name, None)
     manifest["schema_revision"] = "6f8bae938482"
     files["database.json"] = json.dumps(tables).encode()
     pack(target, files, manifest)

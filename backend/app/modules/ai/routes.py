@@ -12,7 +12,6 @@ from app.main import response, respond
 from app.infrastructure.uow import transact
 from app.infrastructure.schema import jobs
 from app.modules.notes import service as notes
-from app.modules.notes.routes import Move, Tags
 from .schema import providers, requests, citations, analyses
 from . import service
 from .provider import validate_endpoint, normalize_endpoint
@@ -546,145 +545,13 @@ def register(app):
 
     @app.post("/api/v1/ai/analyses/{id}/apply")
     def apply(id: str, cmd: Apply, request: Request):
+        from .organization import apply_analysis
+
         def action(tx):
-            a = tx.conn.execute(select(analyses).where(analyses.c.id == id)).mappings().first()
-            require(a and a["state"] == "completed", "STALE_ANALYSIS", "分析不可应用")
-            n = notes.get(tx.conn, tx.lid, a["note_id"])
-            require(
-                n["revision"] == int(cmd.source_revision) == a["source_revision"]
-                and n["content_hash"] == cmd.content_hash == a["content_hash"]
-                and int(cmd.tree_revision) == a["tree_revision"],
-                "STALE_ANALYSIS",
-                "笔记或目录已变化，请重新分析",
-            )
-            require(
-                cmd.folder_id or cmd.new_folder_proposal or cmd.tag_ids or cmd.tag_names,
-                "NO_CHANGES",
-                "请先选择要应用的目录或标签",
-                422,
-            )
-            from app.modules.catalog.service import path
-
-            target_id = cmd.folder_id or (cmd.new_folder_proposal or {}).get("parent_id")
-            snapshots = {
-                f["folder_id"]: f for f in (a["result_json"] or {}).get("folder_context", [])
-            }
-            if target_id and target_id in snapshots:
-                require(
-                    [f["name"] for f in path(tx.conn, tx.lid, target_id)]
-                    == snapshots[target_id]["path"],
-                    "STALE_ANALYSIS",
-                    "目标目录已变化，请重新确认位置",
-                )
-            source_folder = (a["result_json"] or {}).get("source_folder_id")
-            require(
-                not source_folder or source_folder == n["folder_id"],
-                "STALE_ANALYSIS",
-                "笔记位置已变化，请重新分析",
-            )
-            rev = n["revision"]
-            tag_ids = list(cmd.tag_ids)
-            if cmd.tag_names:
-                from app.modules.catalog.schema import tags
-                from app.core.types import name_parts
-
-                for name in cmd.tag_names:
-                    display, key, h = name_parts(name, 128)
-                    tid = tx.conn.scalar(
-                        select(tags.c.id).where(
-                            tags.c.library_id == tx.lid, tags.c.name_key_hash == h
-                        )
-                    )
-                    if not tid:
-                        tid = uid()
-                        tx.conn.execute(
-                            tags.insert().values(
-                                id=tid,
-                                library_id=tx.lid,
-                                name=display,
-                                name_key=key,
-                                name_key_hash=h,
-                                revision=1,
-                            )
-                        )
-                        tx.change("tag", tid, 1)
-                    tag_ids.append(tid)
-            target = cmd.folder_id
-            if cmd.new_folder_proposal:
-                from app.modules.catalog import service as catalog
-                from app.modules.catalog.schema import folders
-                from app.core.types import name_parts
-
-                proposal = cmd.new_folder_proposal
-                require(
-                    not target
-                    and any(
-                        proposal.get("parent_id") == p.get("parent_id")
-                        and proposal.get("segments") == p.get("segments")
-                        for p in a["result_json"].get("new_folder_proposals", [])
-                    ),
-                    "INVALID_INPUT",
-                    "请确认有效的新建目录建议",
-                    422,
-                )
-                target = catalog.folder(tx.conn, tx.lid, proposal["parent_id"])["id"]
-                for segment in proposal["segments"]:
-                    display, key, h = name_parts(segment)
-                    existing = tx.conn.scalar(
-                        select(folders.c.id).where(
-                            folders.c.library_id == tx.lid,
-                            folders.c.parent_id == target,
-                            folders.c.name_key_hash == h,
-                            folders.c.state == "active",
-                        )
-                    )
-                    target = existing or catalog.create(tx, target, display)["id"]
-            from app.modules.catalog.schema import note_tags
-
-            existing_tags = list(
-                tx.conn.execute(
-                    select(note_tags.c.tag_id).where(note_tags.c.note_id == n["id"])
-                ).scalars()
-            )
-            require(
-                (target and target != n["folder_id"]) or set(tag_ids) - set(existing_tags),
-                "NO_CHANGES",
-                "所选目录和标签已经应用，无需重复操作",
-                422,
-            )
-            if target and target != n["folder_id"]:
-                r = notes.metadata(
-                    tx,
-                    n["id"],
-                    Move(
-                        operation_id=cmd.operation_id,
-                        library_epoch=tx.epoch,
-                        expected_revision=str(rev),
-                        target_folder_id=target,
-                    ),
-                    "move",
-                )
-                rev = int(r["revision"])
-            if tag_ids:
-                from app.modules.catalog.schema import note_tags
-
-                existing = list(
-                    tx.conn.execute(
-                        select(note_tags.c.tag_id).where(note_tags.c.note_id == n["id"])
-                    ).scalars()
-                )
-                notes.metadata(
-                    tx,
-                    n["id"],
-                    Tags(
-                        operation_id=cmd.operation_id,
-                        library_epoch=tx.epoch,
-                        expected_revision=str(rev),
-                        tag_ids=existing + tag_ids,
-                    ),
-                    "tags",
-                )
-            tx.conn.execute(update(analyses).where(analyses.c.id == id).values(state="applied"))
-            return {"applied": True}
+            return apply_analysis(tx, id, cmd)
 
         return respond(request, transact(db, cmd, "POST /ai/analyses/" + id + "/apply", action))
+
+    from .organization_routes import register as register_organization
+
+    register_organization(app, snapshot)

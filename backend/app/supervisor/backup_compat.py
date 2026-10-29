@@ -2,7 +2,7 @@
 
 from app.core.errors import require
 
-REVISIONS = ["6f8bae938482", "0010_lifecycle"]
+REVISIONS = ["6f8bae938482", "0010_lifecycle", "0011_organization"]
 
 
 def upgrade_snapshot(tables, manifest, target):
@@ -44,6 +44,10 @@ def upgrade_snapshot(tables, manifest, target):
                     422,
                 )
                 row.update({name: None for name in fields})
+    if REVISIONS.index(source) < REVISIONS.index("0011_organization") <= REVISIONS.index(target):
+        for name in ["ai_organization_batches", "ai_organization_operations"]:
+            require(name not in tables, "INVALID_BACKUP", "旧备份包含新版本表", 422)
+            tables[name] = []
     return tables, {
         **manifest,
         "schema_revision": target,

@@ -1,4 +1,4 @@
-from app.infrastructure.schema import C, CHAR, COUNT, ID, JSON, String, TEXT, TIME, table
+from app.infrastructure.schema import C, CHAR, COUNT, ID, JSON, String, TEXT, TIME, Index, table
 
 providers = table(
     "provider_configs",
@@ -59,4 +59,27 @@ events = table(
     C("event_id", COUNT, primary_key=True),
     C("event_type", String(32), nullable=False),
     C("payload_json", JSON, nullable=False),
+)
+
+batches = table(
+    "ai_organization_batches",
+    C("id", ID, primary_key=True),
+    C("library_id", ID, nullable=False),
+    C("epoch", ID, nullable=False),
+    C("provider_id", ID, nullable=False),
+    C("items_json", JSON, nullable=False),
+    C("created_at", TIME, nullable=False),
+    Index("ix_ai_batches_library", "library_id", "epoch", "created_at"),
+)
+operations = table(
+    "ai_organization_operations",
+    C("id", ID, primary_key=True),
+    C("library_id", ID, nullable=False),
+    C("epoch", ID, nullable=False),
+    C("note_id", ID, nullable=False),
+    C("request_id", ID, nullable=False),
+    C("state", String(24), nullable=False),
+    C("payload_json", JSON, nullable=False),
+    C("created_at", TIME, nullable=False),
+    Index("ix_ai_operations_note", "library_id", "note_id", "created_at"),
 )

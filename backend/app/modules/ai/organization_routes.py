@@ -1,0 +1,154 @@
+"""Batch creation and reversible organization endpoints."""
+
+from typing import Literal
+from pydantic import Field
+from fastapi import Request
+from sqlalchemy import select
+from app.core.types import Command, Empty, uid, now, iso
+from app.core.errors import require
+from app.infrastructure.uow import transact
+from app.main import response, respond
+from app.modules.notes import service as notes
+from .schema import batches, operations
+from . import service, organization
+
+
+class Batch(Command):
+    note_ids: list[str] = Field(min_length=1, max_length=20)
+    provider_id: str
+    mode: Literal["basic", "agent"] = "basic"
+
+
+def register(app, snapshot):
+    db = app.state.db
+
+    @app.post("/api/v1/ai/organization/batches")
+    def create(cmd: Batch, request: Request):
+        from .routes import Analysis
+
+        def action(tx):
+            require(
+                len(set(cmd.note_ids)) == len(cmd.note_ids), "INVALID_INPUT", "笔记不可重复", 422
+            )
+            bid, items = uid(), []
+            for id in cmd.note_ids:
+                note = notes.get(tx.conn, tx.lid, id)
+                result = service.create(
+                    tx,
+                    Analysis(
+                        operation_id=uid(),
+                        library_epoch=tx.epoch,
+                        note_id=id,
+                        source_revision=str(note["revision"]),
+                        provider_id=cmd.provider_id,
+                        mode=cmd.mode,
+                    ),
+                    "analysis",
+                )
+                items.append(
+                    {"note_id": id, "title": note["title"], "request_id": result["request_id"]}
+                )
+            tx.conn.execute(
+                batches.insert().values(
+                    id=bid,
+                    library_id=tx.lid,
+                    epoch=tx.epoch,
+                    provider_id=cmd.provider_id,
+                    items_json=items,
+                    created_at=now(),
+                )
+            )
+            return {"id": bid}
+
+        return respond(
+            request, transact(db, cmd, "POST /ai/organization/batches", action, status=202)
+        )
+
+    @app.get("/api/v1/ai/organization/batches")
+    def history(request: Request):
+        with db.engine.connect() as conn:
+            lib = db.identity(conn)
+            items = [
+                dict(row)
+                for row in conn.execute(
+                    select(batches)
+                    .where(batches.c.library_id == lib["id"], batches.c.epoch == lib["epoch"])
+                    .order_by(batches.c.created_at.desc())
+                    .limit(50)
+                ).mappings()
+            ]
+        return response(
+            request,
+            {
+                "items": [
+                    {
+                        "id": row["id"],
+                        "count": len(row["items_json"]),
+                        "created_at": iso(row["created_at"]),
+                    }
+                    for row in items
+                ]
+            },
+        )
+
+    @app.get("/api/v1/ai/organization/batches/{id}")
+    def get(id: str, request: Request):
+        with db.engine.connect() as conn:
+            lib = db.identity(conn)
+            batch = (
+                conn.execute(
+                    select(batches).where(
+                        batches.c.id == id,
+                        batches.c.library_id == lib["id"],
+                        batches.c.epoch == lib["epoch"],
+                    )
+                )
+                .mappings()
+                .first()
+            )
+        require(batch, "NOT_FOUND", "整理批次不存在或知识库已恢复", 404)
+        items = []
+        for item in batch["items_json"]:
+            result = snapshot(item["request_id"])
+            result.pop("evidence", None)
+            items.append({**item, "result": result})
+        return response(request, {"id": id, "items": items, "created_at": iso(batch["created_at"])})
+
+    @app.get("/api/v1/ai/organization/operations")
+    def changes(request: Request, note_id: str | None = None):
+        with db.engine.connect() as conn:
+            lib = db.identity(conn)
+            query = select(operations).where(operations.c.library_id == lib["id"])
+            if note_id:
+                query = query.where(operations.c.note_id == note_id)
+            rows = [
+                dict(row)
+                for row in conn.execute(
+                    query.order_by(operations.c.created_at.desc()).limit(100)
+                ).mappings()
+            ]
+        return response(
+            request,
+            {
+                "items": [
+                    {
+                        **row,
+                        "created_at": iso(row["created_at"]),
+                        "can_undo": row["epoch"] == lib["epoch"] and row["state"] == "applied",
+                    }
+                    for row in rows
+                ]
+            },
+        )
+
+    @app.post("/api/v1/ai/organization/operations/{id}/undo")
+    def undo(id: str, cmd: Empty, request: Request):
+        return respond(
+            request,
+            transact(
+                db,
+                cmd,
+                "POST /ai/organization/operations/" + id + "/undo",
+                lambda tx: organization.undo(tx, id, cmd),
+            ),
+        )
