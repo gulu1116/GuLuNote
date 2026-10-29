@@ -3,11 +3,12 @@
 import json
 from sqlalchemy import select, update
 from app.core.errors import require, Problem
+from app.core.types import iso
 from app.infrastructure.uow import internal
 from app.infrastructure.schema import jobs
 from app.modules.catalog.service import path
 from app.modules.search.service import scope_query
-from . import retrieval
+from . import retrieval, sources
 from app.worker.queue import fenced
 from .schema import requests, citations
 
@@ -69,7 +70,7 @@ class KnowledgeTools:
             rid = self.job["payload_json"]["request_id"]
             r = tx.conn.execute(select(requests).where(requests.c.id == rid)).mappings().one()
             _, existing = self.verify(tx, r)
-            scoped = scope_query(tx.conn, tx.lid, r["scope_json"])
+            scoped = scope_query(tx.conn, tx.lid, sources.note_scope(r["scope_json"]))
             if action_name == "read_note":
                 from app.modules.notes.schema import notes
 
@@ -90,20 +91,29 @@ class KnowledgeTools:
                     return retrieval.rank(n, words)
 
                 selected = sorted((n for n in candidates if rank(n)), key=lambda n: -rank(n))[:5]
-            known = {e["note_id"]: e for e in existing}
+            known = {e["note_id"]: e for e in existing if e.get("source_kind", "note") == "note"}
+            next_eid = max((int(e["evidence_id"][1:]) for e in existing), default=0)
+            source_count = len(existing)
             items = []
             for note in selected:
-                if note["id"] not in known and len(known) >= MAX_SOURCES:
+                if note["id"] not in known and source_count >= MAX_SOURCES:
                     continue
                 limit = 6000 if action_name == "read_note" else 500
                 excerpt = retrieval.excerpt(note["markdown"], words, limit)
                 prior = known.get(note["id"])
-                evidence_id = prior["evidence_id"] if prior else "E" + str(len(known) + 1)
+                evidence_id = prior["evidence_id"] if prior else "E" + str(next_eid + 1)
+                if not prior:
+                    next_eid += 1
+                    source_count += 1
                 # Keep the longer already-exposed excerpt when a later search only returns a snippet.
                 stored = prior["excerpt"] if prior else ""
                 if excerpt not in stored:
                     stored = (stored + "\n…\n" + excerpt) if stored else excerpt
                 row = {
+                    "metadata_json": {
+                        "created_at": iso(note["created_at"]),
+                        "updated_at": iso(note["updated_at"]),
+                    },
                     "source_revision": note["revision"],
                     "content_hash": note["content_hash"],
                     "title": note["title"],
@@ -134,6 +144,7 @@ class KnowledgeTools:
                         "title": note["title"],
                         "path": row["path_json"],
                         "excerpt": excerpt,
+                        "metadata": row["metadata_json"],
                         "truncated": len(note["markdown"]) > len(excerpt),
                     }
                 )

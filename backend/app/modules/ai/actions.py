@@ -9,7 +9,7 @@ from app.modules.notes import service as notes
 from app.modules.notes.routes import New as NewNote
 from app.modules.tasks.routes import New as NewTask
 from app.modules.tasks import service as tasks
-from app.modules.search.service import scope_query
+from . import sources
 from .schema import requests, citations, artifacts
 
 
@@ -67,25 +67,16 @@ def request_sources(tx, id):
     evidence = list(
         tx.conn.execute(select(citations).where(citations.c.request_id == id)).mappings()
     )
+    if r["kind"] == "question":
+        referenced = set(r["result_json"].get("citations", []))
+        evidence = [e for e in evidence if e["evidence_id"] in referenced]
     require(
         evidence and not r["result_json"].get("no_evidence"),
         "NO_EVIDENCE",
         "没有可保存的资料依据",
         422,
     )
-    allowed = {
-        n["id"] for n in tx.conn.execute(scope_query(tx.conn, tx.lid, r["scope_json"])).mappings()
-    }
-    for e in evidence:
-        n = notes.get(tx.conn, tx.lid, e["note_id"])
-        require(
-            e["state"] == "active"
-            and n["id"] in allowed
-            and n["content_hash"] == e["content_hash"],
-            "SOURCES_CHANGED",
-            "原始资料已变化，请重新核对",
-            422,
-        )
+    sources.validate(tx, r, evidence)
     return r, evidence
 
 
@@ -96,8 +87,16 @@ def action_key(kind, index, result, evidence):
         return digest(
             [
                 kind,
-                sorted((e["note_id"], e["content_hash"]) for e in evidence),
+                sorted(
+                    (
+                        e.get("source_kind", "note"),
+                        e.get("source_id") or e["note_id"] or "",
+                        e["content_hash"],
+                    )
+                    for e in evidence
+                ),
                 items[index]["quote"].strip(),
+                "".join(items[index]["title"].casefold().split()),
             ]
         )
     return digest([kind, index])
@@ -125,7 +124,7 @@ def create(tx, id, cmd):
             "already_created": True,
             "item_index": cmd.item_index,
         }
-    source_ids = sorted({e["note_id"] for e in evidence})
+    source_ids = sorted({e["note_id"] for e in evidence if e["note_id"]})
     if cmd.kind == "task":
         items = r["result_json"].get("action_items", [])
         require(0 <= cmd.item_index < len(items), "INVALID_INPUT", "请选择有效的行动项", 422)
@@ -153,7 +152,15 @@ def create(tx, id, cmd):
         sources = []
         for e in evidence:
             label = re.sub(r"[\[\]\\\n\r]", " ", e["title"])
-            entry = f"- [{label}](note:{e['note_id']})（来源版本 {e['source_revision']}）"
+            kind = e.get("source_kind", "note")
+            target = (
+                f"/planner?task={e['source_id']}"
+                if kind == "task"
+                else f"/api/v1/assets/{e['source_id']}/pdf#page={e['anchor']}"
+                if kind == "pdf"
+                else f"note:{e['note_id']}"
+            )
+            entry = f"- [{label}]({target})（来源版本 {e['source_revision']}）"
             if entry not in sources:
                 sources.append(entry)
         body = (

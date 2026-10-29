@@ -1,0 +1,424 @@
+"""Regression coverage uses real PDF extraction and deterministic model replies."""
+
+from io import BytesIO
+from datetime import timedelta
+from sqlalchemy import select, update
+from pypdf import PdfWriter
+from pypdf.generic import DictionaryObject, NameObject, DecodedStreamObject
+from app.core.types import uid, now
+from app.modules.ai import service
+from app.modules.ai.schema import documents, providers
+from app.modules.notes.schema import notes
+from app.worker.main import run_once
+from test_notes import post
+
+
+def pdf_bytes(texts, encrypted=False):
+    writer = PdfWriter()
+    for text in texts:
+        page = writer.add_blank_page(width=612, height=792)
+        if text:
+            font = DictionaryObject(
+                {
+                    NameObject("/Type"): NameObject("/Font"),
+                    NameObject("/Subtype"): NameObject("/Type1"),
+                    NameObject("/BaseFont"): NameObject("/Helvetica"),
+                }
+            )
+            page[NameObject("/Resources")] = DictionaryObject(
+                {
+                    NameObject("/Font"): DictionaryObject(
+                        {NameObject("/F1"): writer._add_object(font)}
+                    )
+                }
+            )
+            stream = DecodedStreamObject()
+            escaped = text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+            stream.set_data(f"BT /F1 12 Tf 50 700 Td ({escaped}) Tj ET".encode("ascii"))
+            page[NameObject("/Contents")] = writer._add_object(stream)
+    if encrypted:
+        writer.encrypt("synthetic-only")
+    out = BytesIO()
+    writer.write(out)
+    return out.getvalue()
+
+
+def upload(client, note_id, body, name="manual.pdf"):
+    u = post(
+        client,
+        "/uploads",
+        note_id=note_id,
+        category="attachment",
+        file_name=name,
+        declared_mime="application/pdf",
+        expected_bytes=len(body),
+    ).json()["data"]["upload_id"]
+    r = client.put(
+        f"/api/v1/uploads/{u}/body",
+        content=body,
+        headers={"x-library-epoch": client.epoch, "content-type": "application/octet-stream"},
+    )
+    assert r.status_code == 200
+    return post(client, f"/uploads/{u}/complete").json()["data"]["asset_id"]
+
+
+def drain(db):
+    for _ in range(30):
+        if not run_once(db):
+            return
+    raise AssertionError("jobs did not converge")
+
+
+def setup_pdf(client, db):
+    note = post(
+        client, "/notes", title="PDF database notes", markdown="MySQL note body remains separate."
+    ).json()["data"]
+    aid = upload(
+        client,
+        note["id"],
+        pdf_bytes(
+            ["First page: connection pool limits.", "Second page: timeout requires checking logs."]
+        ),
+    )
+    queued = post(client, f"/assets/{aid}/ai-text").json()["data"]
+    duplicate = post(client, f"/assets/{aid}/ai-text").json()["data"]
+    assert queued["job_id"] == duplicate["job_id"]
+    drain(db)
+    state = client.get("/api/v1/ai/documents?asset_ids=" + aid).json()["data"]["items"][0]
+    assert state["state"] == "ready" and state["coverage"]["processed_pages"] == 2
+    p = post(client, "/providers", display_name="模拟", kind="mock").json()["data"]
+    note = client.get("/api/v1/notes/" + note["id"]).json()["data"]
+    return note, aid, p
+
+
+def test_real_pdf_extraction_page_citations_and_saved_sources(client, db, monkeypatch):
+    note, aid, p = setup_pdf(client, db)
+    monkeypatch.setattr(
+        service,
+        "invoke",
+        lambda *args: {"answer": "Check the PDF timeout guidance [E2]", "citations": ["E2"]},
+    )
+    r = post(
+        client,
+        "/ai/questions",
+        question="timeout checking logs",
+        provider_id=p["id"],
+        scope={"kind": "selected_notes", "note_ids": [note["id"]], "pdf_asset_ids": [aid]},
+    ).json()["data"]
+    drain(db)
+    result = client.get("/api/v1/ai/requests/" + r["request_id"]).json()["data"]
+    assert result["state"] == "completed"
+    pages = [e for e in result["evidence"] if e["source_kind"] == "pdf"]
+    assert pages[0]["anchor"] == "2" and "checking logs" in pages[0]["excerpt"]
+    assert result["context_summary"]["pdf"][0]["selected_pages"] == [2, 1]
+    saved = post(
+        client, f"/ai/requests/{r['request_id']}/actions", kind="note", title="PDF summary"
+    ).json()["data"]
+    body = client.get("/api/v1/notes/" + saved["id"]).json()["data"]["markdown"]
+    assert f"/assets/{aid}/pdf#page=2" in body
+    preview = client.get(f"/api/v1/assets/{aid}/pdf")
+    assert preview.status_code == 200 and preview.headers["content-type"] == "application/pdf"
+    assert client.get("/api/v1/notes/" + note["id"]).json()["data"]["markdown"] == note["markdown"]
+
+
+def test_pdf_failure_states_and_partial_coverage(client, db):
+    note = post(client, "/notes").json()["data"]
+    for body, code in [
+        (pdf_bytes([""]), "PDF_NO_TEXT"),
+        (pdf_bytes(["secret"], True), "PDF_ENCRYPTED"),
+        (b"%PDF-invalid", "PDF_INVALID"),
+    ]:
+        aid = upload(client, note["id"], body)
+        post(client, f"/assets/{aid}/ai-text")
+        drain(db)
+        state = client.get("/api/v1/ai/documents?asset_ids=" + aid).json()["data"]["items"][0]
+        assert state["state"] == "failed" and state["error"] == code
+    aid = upload(client, note["id"], pdf_bytes(["first", "", "third"]))
+    post(client, f"/assets/{aid}/ai-text")
+    drain(db)
+    state = client.get("/api/v1/ai/documents?asset_ids=" + aid).json()["data"]["items"][0]
+    assert (
+        state["state"] == "ready"
+        and state["coverage"]["partial"]
+        and state["coverage"]["empty_pages"] == [2]
+    )
+
+
+def test_pdf_scope_and_detach_invalidate_results_and_cache(client, db):
+    note, aid, p = setup_pdf(client, db)
+    outside = post(client, "/notes", title="outside").json()["data"]
+    denied = post(
+        client,
+        "/ai/questions",
+        question="timeout",
+        provider_id=p["id"],
+        scope={"kind": "selected_notes", "note_ids": [outside["id"]], "pdf_asset_ids": [aid]},
+    )
+    assert denied.status_code == 422 and denied.json()["error"]["code"] == "AGENT_SCOPE_VIOLATION"
+    r = post(
+        client,
+        "/ai/questions",
+        question="timeout",
+        provider_id=p["id"],
+        scope={"kind": "all", "pdf_asset_ids": [aid]},
+    ).json()["data"]
+    drain(db)
+    detached = post(
+        client, f"/notes/{note['id']}/assets/{aid}/detach", expected_revision=note["revision"]
+    )
+    assert detached.status_code == 200
+    result = client.get("/api/v1/ai/requests/" + r["request_id"]).json()["data"]
+    assert result["state"] == "sources_deleted" and result["result_json"] is None
+    assert all(not e["excerpt"] for e in result["evidence"] if e["source_kind"] == "pdf")
+    with db.engine.connect() as conn:
+        assert not conn.scalar(select(documents.c.asset_id).where(documents.c.asset_id == aid))
+
+
+def test_weekly_reads_recent_notes_and_confirmed_task_scope(client, db, monkeypatch):
+    old = post(client, "/notes", title="old", markdown="older history").json()["data"]
+    fresh = post(client, "/notes", title="new", markdown="Current decision: retain logs.").json()[
+        "data"
+    ]
+    with db.engine.begin() as conn:
+        conn.execute(
+            update(notes)
+            .where(notes.c.id == old["id"])
+            .values(updated_at=now() - timedelta(days=10))
+        )
+    for i in range(6):
+        post(client, "/tasks", title=f"Follow up {i}", note_ids=[fresh["id"]])
+    p = post(client, "/providers", display_name="模拟", kind="mock").json()["data"]
+    seen = []
+
+    def invoke(p, secret, messages, kind):
+        import json
+
+        seen.append(json.loads(messages[-1]["content"]))
+        return {"answer": "Recent decision and pending action [E1] [E2]", "citations": ["E1", "E2"]}
+
+    monkeypatch.setattr(service, "invoke", invoke)
+    r = post(
+        client,
+        "/ai/questions",
+        question="weekly review",
+        workflow="weekly",
+        provider_id=p["id"],
+        scope={"kind": "all", "include_tasks": True},
+    ).json()["data"]
+    drain(db)
+    result = client.get("/api/v1/ai/requests/" + r["request_id"]).json()["data"]
+    assert result["state"] == "completed"
+    assert (
+        result["context_summary"]["tasks_available"] == 6
+        and result["context_summary"]["tasks_read"] == 4
+    )
+    assert {e["note_id"] for e in result["evidence"] if e["source_kind"] == "note"} == {fresh["id"]}
+    assert any(e["source_kind"] == "task" for e in result["evidence"])
+    assert any("未完成" in e["excerpt"] for e in seen[0]["evidence"])
+    saved = post(
+        client, f"/ai/requests/{r['request_id']}/actions", kind="note", title="weekly recap"
+    )
+    assert saved.status_code == 200
+    body = client.get("/api/v1/notes/" + saved.json()["data"]["id"]).json()["data"]["markdown"]
+    assert "/planner?task=" in body and "note:None" not in body
+
+
+def test_task_version_changes_block_use_and_delete_invalidates(client, db):
+    task = post(client, "/tasks", title="Review logs").json()["data"]
+    p = post(client, "/providers", display_name="模拟", kind="mock").json()["data"]
+    r = post(
+        client,
+        "/ai/questions",
+        question="review logs",
+        provider_id=p["id"],
+        scope={"kind": "all", "include_tasks": True},
+    ).json()["data"]
+    drain(db)
+    changed = client.put(
+        "/api/v1/tasks/" + task["id"] + "/completion",
+        json={
+            "operation_id": uid(),
+            "library_epoch": client.epoch,
+            "expected_revision": "1",
+            "completed": True,
+        },
+    )
+    assert changed.status_code == 200
+    assert (
+        post(
+            client, f"/ai/requests/{r['request_id']}/actions", kind="note", title="outdated"
+        ).status_code
+        == 409
+    )
+    post(client, f"/tasks/{task['id']}/delete", expected_revision="2")
+    result = client.get("/api/v1/ai/requests/" + r["request_id"]).json()["data"]
+    assert (
+        result["state"] == "sources_deleted"
+        and result["result_json"] is None
+        and not result["evidence"][0]["excerpt"]
+    )
+
+
+def test_related_explains_duplicates_and_respects_archive(client):
+    first = post(
+        client,
+        "/notes",
+        title="MySQL connection pool",
+        markdown="Connection pool timeout: check logs before increasing limits.",
+    ).json()["data"]
+    first = client.get("/api/v1/notes/" + first["id"]).json()["data"]
+    duplicate = post(client, "/notes", title="Duplicate", markdown=first["markdown"]).json()["data"]
+    other = post(
+        client,
+        "/notes",
+        title="MySQL connection pool logs",
+        markdown="The pool log shows timeout during reads.",
+    ).json()["data"]
+    post(client, "/notes", title="cooking", markdown="An unrelated recipe.")
+    rows = client.get("/api/v1/notes/" + first["id"] + "/related").json()["data"]["items"]
+    assert (
+        rows[0]["id"] == duplicate["id"]
+        and rows[0]["duplicate"]
+        and rows[0]["reason"].startswith("正文相同")
+    )
+    assert any(r["id"] == other["id"] and "共同词语" in r["reason"] for r in rows)
+    client.put(
+        "/api/v1/notes/" + duplicate["id"] + "/archive",
+        json={
+            "operation_id": uid(),
+            "library_epoch": client.epoch,
+            "expected_revision": "1",
+            "value": True,
+        },
+    )
+    assert duplicate["id"] not in [
+        r["id"]
+        for r in client.get("/api/v1/notes/" + first["id"] + "/related").json()["data"]["items"]
+    ]
+    assert duplicate["id"] in [
+        r["id"]
+        for r in client.get(
+            "/api/v1/notes/" + first["id"] + "/related?include_archived=true"
+        ).json()["data"]["items"]
+    ]
+
+
+def test_agent_adds_note_evidence_without_overwriting_pdf_pages(client, db, monkeypatch):
+    note, aid, p = setup_pdf(client, db)
+    with db.engine.begin() as conn:
+        conn.execute(
+            update(providers)
+            .where(providers.c.id == p["id"])
+            .values(parameters_json={"agent_mode": True})
+        )
+    answers = iter(
+        [
+            {"action": "search_notes", "query": "MySQL"},
+            {"action": "read_note", "note_id": note["id"], "query": "MySQL"},
+            {
+                "action": "final",
+                "result": {
+                    "answer": "PDF and note are distinct [E1] [E3]",
+                    "citations": ["E1", "E3"],
+                },
+            },
+        ]
+    )
+    monkeypatch.setattr(service, "invoke", lambda *args: next(answers))
+    r = post(
+        client,
+        "/ai/questions",
+        question="MySQL timeout",
+        provider_id=p["id"],
+        scope={"kind": "selected_notes", "note_ids": [note["id"]], "pdf_asset_ids": [aid]},
+    ).json()["data"]
+    drain(db)
+    result = client.get("/api/v1/ai/requests/" + r["request_id"]).json()["data"]
+    assert result["state"] == "completed"
+    assert [(e["evidence_id"], e["source_kind"]) for e in result["evidence"]] == [
+        ("E1", "pdf"),
+        ("E2", "pdf"),
+        ("E3", "note"),
+    ]
+
+
+def test_selected_notes_are_read_for_general_summary_and_keep_record_dates(client, db, monkeypatch):
+    first = post(client, "/notes", title="第一份", markdown="只保留当前方案，不扩大范围。").json()[
+        "data"
+    ]
+    second = post(
+        client, "/notes", title="第二份", markdown="此前方案已经放弃，原因尚待核对。"
+    ).json()["data"]
+    p = post(client, "/providers", display_name="模拟", kind="mock").json()["data"]
+    seen = []
+
+    def invoke(provider, secret, messages, kind):
+        import json
+
+        seen.extend(json.loads(messages[-1]["content"])["evidence"])
+        return {"answer": "两份资料的方案不同 [E1] [E2]", "citations": ["E1", "E2"]}
+
+    monkeypatch.setattr(service, "invoke", invoke)
+    r = post(
+        client,
+        "/ai/questions",
+        question="总结这些资料",
+        provider_id=p["id"],
+        scope={"kind": "selected_notes", "note_ids": [first["id"], second["id"]]},
+    ).json()["data"]
+    drain(db)
+    assert len(seen) == 2 and all(
+        e["metadata_json"]["created_at"] and e["metadata_json"]["updated_at"] for e in seen
+    )
+    result = client.get("/api/v1/ai/requests/" + r["request_id"]).json()["data"]
+    assert result["state"] == "completed"
+
+
+def test_distinct_actions_from_same_sentence_are_not_collapsed(client, db, monkeypatch):
+    quote = "需要核对日志，并整理排查结果。"
+    note = post(client, "/notes", title="行动", markdown=quote).json()["data"]
+    p = post(client, "/providers", display_name="模拟", kind="mock").json()["data"]
+    monkeypatch.setattr(
+        service,
+        "invoke",
+        lambda *args: {
+            "summary": "两项行动",
+            "keywords": [],
+            "tag_suggestions": [],
+            "folder_candidates": [],
+            "action_items": [
+                {"title": "核对日志", "quote": quote},
+                {"title": "整理排查结果", "quote": quote},
+            ],
+        },
+    )
+    r = post(
+        client, "/ai/analyses", note_id=note["id"], source_revision="1", provider_id=p["id"]
+    ).json()["data"]
+    drain(db)
+    one = post(client, f"/ai/requests/{r['request_id']}/actions", kind="task", item_index=0).json()[
+        "data"
+    ]
+    two = post(client, f"/ai/requests/{r['request_id']}/actions", kind="task", item_index=1).json()[
+        "data"
+    ]
+    assert one["id"] != two["id"]
+    assert len(client.get("/api/v1/tasks").json()["data"]["items"]) == 2
+
+
+def test_uncited_answer_cannot_be_saved_as_sourced_note(client, db, monkeypatch):
+    note = post(client, "/notes", title="资料", markdown="真实资料").json()["data"]
+    p = post(client, "/providers", display_name="模拟", kind="mock").json()["data"]
+    monkeypatch.setattr(
+        service, "invoke", lambda *args: {"answer": "没有可引用结论", "citations": []}
+    )
+    r = post(
+        client,
+        "/ai/questions",
+        question="总结",
+        provider_id=p["id"],
+        scope={"kind": "selected_notes", "note_ids": [note["id"]]},
+    ).json()["data"]
+    drain(db)
+    response = post(client, f"/ai/requests/{r['request_id']}/actions", kind="note", title="无来源")
+    assert response.status_code == 422 and response.json()["error"]["code"] == "NO_EVIDENCE"

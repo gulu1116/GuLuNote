@@ -120,9 +120,13 @@ def test_legacy_backup_restores_into_migrated_schema(client, db, tmp_path):
         "ai_automation_rules",
         "ai_created_artifacts",
         "ai_session_metadata",
+        "ai_asset_documents",
     ]:
         tables.pop(name, None)
         manifest["counts"].pop(name, None)
+    for row in tables.get("ai_citations", []):
+        for key in ["source_kind", "source_id", "metadata_json"]:
+            row.pop(key, None)
     manifest["schema_revision"] = "6f8bae938482"
     files["database.json"] = json.dumps(tables).encode()
     pack(target, files, manifest)

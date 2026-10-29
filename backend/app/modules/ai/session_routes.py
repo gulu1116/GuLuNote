@@ -8,6 +8,7 @@ from app.core.errors import require
 from app.main import response, respond
 from app.infrastructure.uow import transact
 from .schema import requests, sessions
+from app.infrastructure.schema import jobs
 
 
 class Rename(Command):
@@ -23,7 +24,8 @@ def register(app):
             lib = db.identity(conn)
             rows = list(
                 conn.execute(
-                    select(requests)
+                    select(requests, jobs.c.payload_json)
+                    .join(jobs, jobs.c.id == requests.c.job_id)
                     .where(
                         requests.c.library_id == lib["id"],
                         requests.c.epoch == lib["epoch"],
@@ -49,6 +51,7 @@ def register(app):
                     "id": sid,
                     "title": names.get(sid, r["question"][:128]),
                     "scope": r["scope_json"],
+                    "workflow": r["payload_json"].get("workflow", "general"),
                     "provider_id": r["provider_id"],
                     "provider_revision": str(r["provider_revision"]),
                     "updated_at": iso(r["created_at"]),

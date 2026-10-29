@@ -164,3 +164,11 @@ def register(app, snapshot):
     from .session_routes import register as register_sessions
 
     register_sessions(app)
+
+    from .documents import register as register_documents
+
+    register_documents(app)
+
+    from .discovery import register as register_discovery
+
+    register_discovery(app)

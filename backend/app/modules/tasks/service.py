@@ -8,6 +8,8 @@ from app.modules.notes.schema import notes as nt
 from app.worker.queue import publish
 from .schema import tasks, task_links
 
+delete_hooks = []
+
 
 def period(kind, start):
     try:

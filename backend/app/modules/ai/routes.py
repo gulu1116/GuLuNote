@@ -66,6 +66,7 @@ class Question(Command):
     scope: dict = Field(default_factory=lambda: {"kind": "all"})
     provider_id: str
     session_id: str | None = None
+    workflow: Literal["general", "compare", "decisions", "weekly"] = "general"
 
 
 class Analysis(Command):
@@ -381,6 +382,7 @@ def register(app):
                 data["phase"] = job["phase"]
                 data["progress_current"] = int(job["progress_current"])
                 data["progress_total"] = int(job["progress_total"])
+                data["context_summary"] = job["payload_json"].get("context_summary")
                 data["provider_snapshot"] = job["payload_json"].get("provider_snapshot")
                 data["scope_label"] = job["payload_json"].get("scope_label", "之前选择的资料范围")
                 if job["last_error"]:

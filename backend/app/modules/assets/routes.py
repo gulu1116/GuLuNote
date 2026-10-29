@@ -205,6 +205,9 @@ def register(app):
                 "ASSET_IN_USE",
                 "请先从正文移除引用",
             )
+            from app.modules.ai.documents import cleanup_asset
+
+            cleanup_asset(tx, aid)
             tx.conn.execute(
                 delete(refs).where(
                     refs.c.asset_id == aid, refs.c.ref_kind.in_(["explicit", "pending_insert"])

@@ -251,6 +251,9 @@ def remove(db, job):
         )
         (db.asset_root / a["storage_key"]).unlink(missing_ok=True)
         (db.config.root / "thumbnails" / f"{aid}.png").unlink(missing_ok=True)
+        from app.modules.ai.documents import cleanup_asset
+
+        cleanup_asset(tx, aid)
         tx.conn.execute(update(assets).where(assets.c.id == aid).values(state="deleted"))
         return {"deleted": True}
 

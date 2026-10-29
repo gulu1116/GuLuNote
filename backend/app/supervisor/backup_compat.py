@@ -2,7 +2,14 @@
 
 from app.core.errors import require
 
-REVISIONS = ["6f8bae938482", "0010_lifecycle", "0011_organization", "0012_workflows"]
+REVISIONS = [
+    "6f8bae938482",
+    "0010_lifecycle",
+    "0011_organization",
+    "0012_workflows",
+    "0013_sources",
+    "0014_evidence",
+]
 
 
 def upgrade_snapshot(tables, manifest, target):
@@ -58,6 +65,21 @@ def upgrade_snapshot(tables, manifest, target):
         for note in tables["notes"]:
             require("manual_folder" not in note, "INVALID_BACKUP", "旧备份字段不一致", 422)
             note["manual_folder"] = note["folder_id"] != inbox
+    if REVISIONS.index(source) < REVISIONS.index("0013_sources") <= REVISIONS.index(target):
+        require("ai_asset_documents" not in tables, "INVALID_BACKUP", "旧备份包含新版本表", 422)
+        tables["ai_asset_documents"] = []
+        for row in tables["ai_citations"]:
+            require(
+                not {"source_kind", "source_id"} & set(row),
+                "INVALID_BACKUP",
+                "旧备份来源字段不一致",
+                422,
+            )
+            row.update(source_kind="note", source_id=None)
+    if REVISIONS.index(source) < REVISIONS.index("0014_evidence") <= REVISIONS.index(target):
+        for row in tables["ai_citations"]:
+            require("metadata_json" not in row, "INVALID_BACKUP", "旧备份元信息字段不一致", 422)
+            row["metadata_json"] = None
     return tables, {
         **manifest,
         "schema_revision": target,

@@ -120,6 +120,8 @@ def register(app):
         if remove:
             tx.conn.execute(delete(task_links).where(task_links.c.task_id == id))
             tx.conn.execute(delete(tasks).where(tasks.c.id == id))
+            for hook in service.delete_hooks:
+                hook(tx, id)
         else:
             tx.conn.execute(
                 update(tasks)

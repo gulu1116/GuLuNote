@@ -47,7 +47,10 @@ citations = table(
     "ai_citations",
     C("request_id", ID, primary_key=True),
     C("evidence_id", String(16), primary_key=True),
-    C("note_id", ID, nullable=False),
+    C("note_id", ID),
+    C("source_kind", String(16), nullable=False, server_default="note"),
+    C("source_id", ID),
+    C("metadata_json", JSON),
     C("source_revision", COUNT, nullable=False),
     C("content_hash", CHAR(64), nullable=False),
     C("title", String(512), nullable=False),
@@ -133,4 +136,15 @@ sessions = table(
     C("epoch", ID, nullable=False),
     C("title", String(128), nullable=False),
     C("updated_at", TIME, nullable=False),
+)
+
+documents = table(
+    "ai_asset_documents",
+    C("asset_id", ID, primary_key=True),
+    C("library_id", ID, nullable=False),
+    C("sha256", CHAR(64), nullable=False),
+    C("state", String(24), nullable=False),
+    C("job_id", ID, nullable=False),
+    C("pages_json", JSON, nullable=False),
+    C("coverage_json", JSON, nullable=False),
 )

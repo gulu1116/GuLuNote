@@ -1,10 +1,11 @@
 from app.worker.registry import handlers
 import json
 from sqlalchemy import select, update, delete
-from app.core.types import uid, now, digest
+from app.core.types import uid, now, digest, iso
 from app.core.errors import require, Problem
 from app.infrastructure.uow import internal
 from app.modules.notes import service as notes
+from app.modules.tasks import service as task_service
 from app.modules.search.service import scope_query
 from app.modules.catalog.service import path
 from app.worker.queue import enqueue, publish, fenced
@@ -12,7 +13,7 @@ from app.infrastructure.schema import jobs
 from .analysis_context import directory_context, analyze_parts, MAX_PARTS
 from .schema import providers, requests, citations, analyses, events, operations, batches, sessions
 from .provider import invoke
-from . import automation, actions, retrieval
+from . import automation, actions, retrieval, sources, documents
 
 
 def provider(tx, id):
@@ -40,8 +41,22 @@ def create(tx, cmd, kind):
         if kind == "question"
         else {"kind": "selected_notes", "note_ids": [cmd.note_id]}
     )
-    candidates = list(tx.conn.execute(scope_query(tx.conn, tx.lid, scope)).mappings())
+    candidates = list(
+        tx.conn.execute(scope_query(tx.conn, tx.lid, sources.note_scope(scope))).mappings()
+    )
     scoped = {n["id"]: n for n in candidates}
+    extra_evidence, document_coverage = (
+        documents.evidence(tx, scope, scoped, cmd.question) if kind == "question" else ([], [])
+    )
+    task_evidence, task_count = (
+        sources.task_evidence(tx, scope, scoped) if kind == "question" else ([], 0)
+    )
+    extra_evidence += task_evidence
+    if kind == "question":
+        if not scope.get("include_tasks"):
+            scope.pop("include_tasks", None)
+        if not scope.get("pdf_asset_ids"):
+            scope.pop("pdf_asset_ids", None)
     if kind == "analysis":
         n = notes.get(tx.conn, tx.lid, cmd.note_id)
         require(n["revision"] == int(cmd.source_revision), "STALE_ANALYSIS", "笔记已变化")
@@ -75,12 +90,45 @@ def create(tx, cmd, kind):
     question = cmd.question if kind == "question" else "分析摘要、关键词、目录及标签候选"
     terms = retrieval.terms(question)
     if kind == "question":
+        if cmd.workflow == "weekly":
+            from datetime import timedelta, timezone
+            from zoneinfo import ZoneInfo
+
+            local = (
+                now()
+                .replace(tzinfo=timezone.utc)
+                .astimezone(
+                    ZoneInfo(notes.setting(tx.conn, tx.lid, "timezone", tx.library["timezone"]))
+                )
+            )
+            start = (
+                (local - timedelta(days=local.weekday()))
+                .replace(hour=0, minute=0, second=0, microsecond=0)
+                .astimezone(timezone.utc)
+                .replace(tzinfo=None)
+            )
+            candidates = [n for n in candidates if n["updated_at"] >= start]
         candidates = sorted(
-            (n for n in candidates if retrieval.rank(n, terms)),
-            key=lambda n: (-retrieval.rank(n, terms), n["id"]),
-        )[:8]
+            (
+                n
+                for n in candidates
+                if cmd.workflow != "general"
+                or scope["kind"] == "selected_notes"
+                or retrieval.rank(n, terms)
+            ),
+            key=lambda n: (-retrieval.rank(n, terms), -n["updated_at"].timestamp(), n["id"]),
+        )[: max(0, 8 - len(extra_evidence))]
     rid = uid()
-    scope_hash = digest([scope, tx.epoch, p["id"], p["revision"], p["model"]])
+    scope_hash = digest(
+        [
+            scope,
+            tx.epoch,
+            p["id"],
+            p["revision"],
+            p["model"],
+            *([cmd.workflow] if kind == "question" and cmd.workflow != "general" else []),
+        ]
+    )
     sid = cmd.session_id if kind == "question" and cmd.session_id else uid()
     if kind == "question" and cmd.session_id:
         prior = (
@@ -104,11 +152,11 @@ def create(tx, cmd, kind):
                 citations.c.request_id == prior["id"], citations.c.state == "active"
             )
         ).mappings():
-            n = scoped.get(e["note_id"])
+            n = scoped.get(e["note_id"]) if e["source_kind"] == "note" else None
             if n and n["id"] not in existing and n["content_hash"] == e["content_hash"]:
                 candidates.append(n)
                 existing.add(n["id"])
-        candidates = candidates[:8]
+        candidates = candidates[: max(0, 8 - len(extra_evidence))]
     if agent_mode and kind == "question":
         # Agent retrieval is driven by its bounded data tools, not only by literal
         # overlap between the initial question and note text.
@@ -135,6 +183,13 @@ def create(tx, cmd, kind):
             )
         )
     payload = {
+        "context_summary": {
+            "pdf": document_coverage,
+            "tasks_read": len(task_evidence),
+            "tasks_available": task_count,
+            "notes_read": len(candidates),
+        },
+        "workflow": cmd.workflow if kind == "question" else "analysis",
         "request_id": rid,
         "scope_label": scope_label,
         "analysis_mode": cmd.mode if kind == "analysis" else None,
@@ -175,10 +230,19 @@ def create(tx, cmd, kind):
                 content_hash=n["content_hash"],
                 title=n["title"],
                 path_json=[f["name"] for f in path(tx.conn, tx.lid, n["folder_id"])],
+                metadata_json={
+                    "created_at": iso(n["created_at"]),
+                    "updated_at": iso(n["updated_at"]),
+                    "partial": kind == "question" and len(excerpt) < len(n["markdown"]),
+                },
                 excerpt=excerpt,
                 anchor="",
                 state="active",
             )
+        )
+    for i, evidence in enumerate(extra_evidence, len(candidates) + 1):
+        tx.conn.execute(
+            citations.insert().values(request_id=rid, evidence_id="E" + str(i), **evidence)
         )
     if kind == "analysis":
         tx.conn.execute(
@@ -204,22 +268,13 @@ def verify(tx, r):
     automation.validate_job(tx, payload)
     p = provider(tx, r["provider_id"])
     require(p["revision"] == r["provider_revision"], "PROVIDER_CHANGED", "模型配置已变化")
-    allowed = {
-        n["id"] for n in tx.conn.execute(scope_query(tx.conn, tx.lid, r["scope_json"])).mappings()
-    }
     evidence = [
         dict(e)
         for e in tx.conn.execute(
             select(citations).where(citations.c.request_id == r["id"])
         ).mappings()
     ]
-    for e in evidence:
-        n = notes.get(tx.conn, tx.lid, e["note_id"])
-        require(
-            e["note_id"] in allowed and n["content_hash"] == e["content_hash"],
-            "SOURCES_CHANGED",
-            "来源内容或范围已变化",
-        )
+    sources.validate(tx, r, evidence)
     return p, evidence
 
 
@@ -292,7 +347,7 @@ def run(db, job):
                 "还可提供action_items数组（每项title、quote原文句子、due_date可空）。原文没有明确日期则留空，不推测相对日期。"
                 "目录候选及新建目录父级只能使用提供的folders中的ID；最多提供100个目录，可能不是完整目录树。不得改写正文。"
                 if r["kind"] == "analysis"
-                else "answer字符串、citations引用ID字符串数组；只允许引用提供的E编号。"
+                else "answer字符串、citations引用ID字符串数组；只允许引用提供的E编号。比较时列出各方原句、时间和适用条件，只提示可能冲突；新记录不一定更正确。决策回顾区分原文事件时间与记录修改时间，不推测因果。周回顾只总结实际提供的资料和待办，不声称涵盖未读资料。"
             )
         )
         messages = [
@@ -302,10 +357,22 @@ def run(db, job):
                 "role": "user",
                 "content": json.dumps(
                     {
+                        "context_summary": job["payload_json"].get("context_summary", {}),
                         "question": r["question"],
                         **({"folders": folder_context} if folder_context else {}),
                         "evidence": [
-                            {k: e[k] for k in ["evidence_id", "title", "path_json", "excerpt"]}
+                            {
+                                k: e[k]
+                                for k in [
+                                    "evidence_id",
+                                    "title",
+                                    "path_json",
+                                    "excerpt",
+                                    "source_kind",
+                                    "anchor",
+                                    "metadata_json",
+                                ]
+                            }
                             for e in ev
                         ],
                     },
@@ -521,6 +588,8 @@ def invalidate(tx, id):
 
 
 notes.delete_hooks.append(invalidate)
+
+task_service.delete_hooks.append(lambda tx, id: sources.invalidate(tx, "task", id))
 
 handlers.update(ai_question=run, ai_analysis=run)
 

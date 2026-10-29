@@ -6,6 +6,7 @@ from sqlalchemy import select
 from app.core.errors import require
 from app.modules.catalog.schema import folders
 from app.modules.notes.document_parser import parse
+from app.modules.notes.schema import notes
 
 PART_SIZE = 12000
 MAX_PARTS = 24
@@ -29,10 +30,21 @@ def directory_context(tx, note):
             fid = rows[fid]["parent_id"]
         return list(reversed(result))
 
+    examples = {}
+    for fid, title in tx.conn.execute(
+        select(notes.c.folder_id, notes.c.title)
+        .where(notes.c.library_id == tx.lid, notes.c.state == "active")
+        .order_by(notes.c.updated_at.desc())
+    ):
+        if len(examples.setdefault(fid, [])) < 3:
+            examples[fid].append(title)
     text = (note["title"] + " " + note["markdown"]).casefold()
 
     def rank(f):
-        terms = re.findall(r"[a-z0-9+#]+|[\u4e00-\u9fff]{2,}", f["name"].casefold())
+        terms = re.findall(
+            r"[a-z0-9+#]+|[\u4e00-\u9fff]{2,}",
+            " ".join(names(f["id"]) + examples.get(f["id"], [])).casefold(),
+        )
         score = sum(8 for t in terms if t in text)
         score += sum(1 for t in terms for i in range(len(t) - 1) if t[i : i + 2] in text)
         return (f["id"] == note["folder_id"], f["is_root"], score)
