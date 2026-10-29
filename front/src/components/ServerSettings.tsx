@@ -32,6 +32,7 @@ export function ProviderSettings() {
     [job, setJob] = useState("");
   const [params] = useSearchParams();
   const navigate = useNavigate();
+  const returnTo = params.get("returnTo");
   useUnsavedChanges(showForm && !!(form.endpoint || form.key || form.model));
   const load = async () => {
     const [r, b] = await Promise.all([
@@ -123,6 +124,11 @@ export function ProviderSettings() {
     });
   return (
     <div className="provider-settings">
+      {returnTo?.startsWith("/notes/") && (
+        <button className="secondary" onClick={() => navigate(returnTo)}>
+          返回当前笔记
+        </button>
+      )}
       <ErrorMessage message={error} retry={() => void load()} />
       {!local && <p>请通过电脑本机入口配置 AI 服务。</p>}
       <div className="ai-steps">

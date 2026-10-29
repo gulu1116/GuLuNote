@@ -604,6 +604,11 @@ export function Activity() {
             <ErrorMessage message={aiErrorMessage(j.last_error)} />
           )}
           <div className="action-row">
+            {j.result_url && (
+              <a className="secondary" href={j.result_url}>
+                查看分析结果
+              </a>
+            )}
             {["pending", "running", "retry_wait"].includes(j.state) && (
               <button
                 className="secondary"

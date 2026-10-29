@@ -338,6 +338,11 @@ def create_app(config=None, management=False):
                     title = c.scalar(
                         select(ai_requests.c.question).where(ai_requests.c.job_id == r["id"])
                     )
+                    scope = c.scalar(
+                        select(ai_requests.c.scope_json).where(ai_requests.c.job_id == r["id"])
+                    )
+                    if r["type"] == "ai_analysis" and scope and scope.get("note_ids"):
+                        r["result_url"] = "/notes/" + scope["note_ids"][0] + "?analysis=1"
                     r["summary"] = ("问答：" if r["type"] == "ai_question" else "笔记分析：") + (
                         title or "已失效的资料"
                     )[:100]

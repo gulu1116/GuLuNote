@@ -10,6 +10,8 @@ from app.modules.notes.document_parser import parse
 from app.modules.search.service import scope_query, norm
 from app.modules.catalog.service import path
 from app.worker.queue import enqueue, publish, fenced
+from app.infrastructure.schema import jobs
+from .analysis_context import directory_context, analyze_parts
 from .schema import providers, requests, citations, analyses, events
 from .provider import invoke
 
@@ -28,7 +30,11 @@ def provider(tx, id):
 
 def create(tx, cmd, kind):
     p = provider(tx, cmd.provider_id)
-    agent_mode = p["parameters_json"].get("agent_mode", False)
+    agent_mode = (
+        (cmd.mode == "agent")
+        if kind == "analysis"
+        else p["parameters_json"].get("agent_mode", False)
+    )
     require(p["kind"] == "mock" or bool(p["model"].strip()), "INVALID_INPUT", "请先选择模型", 422)
     scope = (
         cmd.scope if kind == "question" else {"kind": "selected_notes", "note_ids": [cmd.note_id]}
@@ -38,6 +44,33 @@ def create(tx, cmd, kind):
     if kind == "analysis":
         n = notes.get(tx.conn, tx.lid, cmd.note_id)
         require(n["revision"] == int(cmd.source_revision), "STALE_ANALYSIS", "笔记已变化")
+        existing = (
+            tx.conn.execute(
+                select(requests)
+                .join(analyses, analyses.c.id == requests.c.id)
+                .join(jobs, jobs.c.id == requests.c.job_id)
+                .where(
+                    requests.c.library_id == tx.lid,
+                    requests.c.epoch == tx.epoch,
+                    requests.c.provider_id == p["id"],
+                    requests.c.provider_revision == p["revision"],
+                    analyses.c.note_id == n["id"],
+                    analyses.c.source_revision == n["revision"],
+                    jobs.c.state.in_(["pending", "running", "retry_wait"]),
+                    jobs.c.payload_json["analysis_mode"].as_string() == cmd.mode,
+                )
+            )
+            .mappings()
+            .first()
+        )
+        if existing:
+            return {
+                "request_id": existing["id"],
+                "session_id": existing["session_id"],
+                "state": existing["state"],
+                "job_id": existing["job_id"],
+                "reused": True,
+            }
     question = cmd.question if kind == "question" else "分析摘要、关键词、目录及标签候选"
     terms = [norm(w) for w in re.findall(r"[\w+#]+", question)]
     if kind == "question":
@@ -104,6 +137,8 @@ def create(tx, cmd, kind):
     payload = {
         "request_id": rid,
         "scope_label": scope_label,
+        "analysis_mode": cmd.mode if kind == "analysis" else None,
+        "source_folder_id": n["folder_id"] if kind == "analysis" else None,
         "provider_snapshot": {
             "display_name": p["display_name"],
             "model": p["model"],
@@ -141,7 +176,7 @@ def create(tx, cmd, kind):
         if kind == "question" and len(raw) > 6000:
             positions = [raw.casefold().find(w) for w in terms if w in raw.casefold()]
             start = max(0, min(positions) - 500) if positions else 0
-        excerpt = raw[start : start + 6000]
+        excerpt = raw if kind == "analysis" else raw[start : start + 6000]
         tx.conn.execute(
             citations.insert().values(
                 request_id=rid,
@@ -206,23 +241,8 @@ def run(db, job):
         p, ev = verify(tx, r)
         folder_context = []
         if r["kind"] == "analysis":
-            a = tx.conn.execute(select(analyses).where(analyses.c.id == rid)).mappings().one()
-            require(
-                a["tree_revision"] == tx.head["tree_revision"],
-                "STALE_ANALYSIS",
-                "目录已变化，请重新分析",
-            )
-            from app.modules.catalog.schema import folders
-
-            folder_context = [
-                {"folder_id": f["id"], "name": f["name"], "parent_id": f["parent_id"]}
-                for f in tx.conn.execute(
-                    select(folders)
-                    .where(folders.c.library_id == tx.lid, folders.c.state == "active")
-                    .order_by(folders.c.id)
-                    .limit(100)
-                ).mappings()
-            ]
+            n = notes.get(tx.conn, tx.lid, r["scope_json"]["note_ids"][0])
+            folder_context = directory_context(tx, n)
         tx.conn.execute(
             update(requests)
             .where(requests.c.id == rid)
@@ -258,7 +278,11 @@ def run(db, job):
         return r, p, ev, history, folder_context
 
     r, p, ev, history, folder_context = internal(db, job["epoch"], prepare)
-    agent_mode = p["parameters_json"].get("agent_mode", False)
+    agent_mode = (
+        (job["payload_json"].get("analysis_mode") == "agent")
+        if r["kind"] == "analysis"
+        else p["parameters_json"].get("agent_mode", False)
+    )
     if not ev and r["kind"] == "question" and not agent_mode:
         result = {
             "answer": "本次检索未找到足够依据，请补充关键词或调整范围。",
@@ -331,7 +355,37 @@ def run(db, job):
                     valid,
                 )
 
-            result = agent.run(messages, generate, tools) if agent_mode else generate(messages)
+            if r["kind"] == "analysis":
+
+                def progress(current, total):
+                    def update_progress(tx):
+                        fenced(tx, job)
+                        tx.conn.execute(
+                            update(jobs)
+                            .where(jobs.c.id == job["id"])
+                            .values(
+                                phase="analysis_summarizing"
+                                if current == total
+                                else "analysis_reading",
+                                progress_current=current,
+                                progress_total=total,
+                            )
+                        )
+
+                    internal(db, job["epoch"], update_progress)
+
+                # Analysis receives the full document in bounded parts. Agent reads may
+                # add context but must not replace the guaranteed coverage pass.
+                def analyze(messages, step=0):
+                    if agent_mode:
+                        return agent.run(messages, lambda m, i=0: generate(m, step * 16 + i), tools)
+                    return generate(messages, step)
+
+                result = analyze_parts(messages, analyze, progress)
+                result["folder_context"] = folder_context
+                result["source_folder_id"] = job["payload_json"].get("source_folder_id")
+            else:
+                result = agent.run(messages, generate, tools) if agent_mode else generate(messages)
         except Problem as exc:
             error_code = exc.code
 

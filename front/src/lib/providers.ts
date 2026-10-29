@@ -12,22 +12,26 @@ export type Provider = {
   agent_test_status?: string;
   parameters_json: Record<string, unknown>;
 };
-export function providerReady(p?: Provider) {
+export function providerReady(
+  p?: Provider,
+  needsAgent = !!p?.parameters_json.agent_mode,
+) {
   return (
     !!p &&
     (p.kind === "mock" ||
-      (!!p.model &&
-        p.verified &&
-        (!p.parameters_json.agent_mode || p.agent_verified === true)))
+      (!!p.model && p.verified && (!needsAgent || p.agent_verified === true)))
   );
 }
-export function providerStatus(p: Provider) {
+export function providerStatus(
+  p: Provider,
+  needsAgent = !!p.parameters_json.agent_mode,
+) {
   if (p.kind === "mock") return "模拟服务";
   if (!p.model) return "待选择模型";
   if (p.kind !== "codex" && !p.key_configured) return "待填写密钥";
   if (!p.verified)
     return p.last_test_status === "failed" ? "连接测试失败" : "待测试连接";
-  if (p.parameters_json.agent_mode && !p.agent_verified)
+  if (needsAgent && !p.agent_verified)
     return p.agent_test_status === "failed"
       ? "知识库能力测试失败"
       : "待测试知识库能力";
@@ -41,6 +45,8 @@ export function aiPhase(phase?: string) {
     generating: "正在生成回答",
     agent_search_notes: "正在检索笔记",
     agent_read_note: "正在读取资料",
+    analysis_reading: "正在分段读取笔记",
+    analysis_summarizing: "正在汇总各段分析",
     preparing: "正在准备资料",
   };
   return labels[phase || ""] || "正在等待模型返回";

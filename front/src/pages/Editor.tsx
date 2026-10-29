@@ -435,6 +435,10 @@ function NoteEditor({ note }: { note: Note }) {
       replace(next);
       return next.uploadedAssetId;
     });
+  useEffect(() => {
+    if (new URLSearchParams(location.search).get("analysis") === "1")
+      setPanel("analysis");
+  }, []);
   const analyze = () =>
     void save(false)
       .then(() => {

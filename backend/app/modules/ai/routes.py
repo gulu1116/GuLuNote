@@ -70,6 +70,7 @@ class Question(Command):
 
 
 class Analysis(Command):
+    mode: Literal["basic", "agent"] = "basic"
     note_id: str
     source_revision: Counter
     provider_id: str
@@ -366,7 +367,12 @@ def register(app):
             job = (
                 c.execute(
                     select(
-                        jobs.c.state, jobs.c.last_error, jobs.c.phase, jobs.c.payload_json
+                        jobs.c.state,
+                        jobs.c.last_error,
+                        jobs.c.phase,
+                        jobs.c.payload_json,
+                        jobs.c.progress_current,
+                        jobs.c.progress_total,
                     ).where(jobs.c.id == r["job_id"])
                 )
                 .mappings()
@@ -374,6 +380,8 @@ def register(app):
             )
             if job:
                 data["phase"] = job["phase"]
+                data["progress_current"] = int(job["progress_current"])
+                data["progress_total"] = int(job["progress_total"])
                 data["provider_snapshot"] = job["payload_json"].get("provider_snapshot")
                 data["scope_label"] = job["payload_json"].get("scope_label", "之前选择的资料范围")
                 if job["last_error"]:
@@ -418,6 +426,47 @@ def register(app):
                 ).scalars()
             )
         return response(request, {"items": [snapshot(id) for id in reversed(ids)]})
+
+    @app.get("/api/v1/notes/{note_id}/ai-state")
+    def note_ai_state(note_id: str, request: Request):
+        with db.engine.connect() as conn:
+            lib = db.identity(conn)
+            notes.get(conn, lib["id"], note_id)
+            query = (
+                select(requests.c.id)
+                .join(analyses, analyses.c.id == requests.c.id)
+                .where(
+                    analyses.c.note_id == note_id,
+                    requests.c.library_id == lib["id"],
+                    requests.c.epoch == lib["epoch"],
+                )
+                .order_by(requests.c.created_at.desc(), requests.c.id.desc())
+                .limit(1)
+            )
+            current_id = conn.scalar(query)
+            success_id = conn.scalar(query.where(requests.c.state == "completed"))
+            active_id = conn.scalar(
+                query.join(jobs, jobs.c.id == requests.c.job_id).where(
+                    requests.c.state.in_(["queued", "generating"]),
+                    jobs.c.state.in_(["pending", "running", "retry_wait"]),
+                )
+            )
+
+        def view(id):
+            if not id:
+                return None
+            data = snapshot(id)
+            data.pop("evidence", None)
+            return data
+
+        return response(
+            request,
+            {
+                "current": view(current_id),
+                "active": view(active_id),
+                "latest_success": view(success_id),
+            },
+        )
 
     @app.get("/api/v1/notes/{note_id}/analysis")
     def latest_analysis(note_id: str, request: Request):
@@ -504,9 +553,34 @@ def register(app):
             require(
                 n["revision"] == int(cmd.source_revision) == a["source_revision"]
                 and n["content_hash"] == cmd.content_hash == a["content_hash"]
-                and tx.head["tree_revision"] == int(cmd.tree_revision) == a["tree_revision"],
+                and int(cmd.tree_revision) == a["tree_revision"],
                 "STALE_ANALYSIS",
                 "笔记或目录已变化，请重新分析",
+            )
+            require(
+                cmd.folder_id or cmd.new_folder_proposal or cmd.tag_ids or cmd.tag_names,
+                "NO_CHANGES",
+                "请先选择要应用的目录或标签",
+                422,
+            )
+            from app.modules.catalog.service import path
+
+            target_id = cmd.folder_id or (cmd.new_folder_proposal or {}).get("parent_id")
+            snapshots = {
+                f["folder_id"]: f for f in (a["result_json"] or {}).get("folder_context", [])
+            }
+            if target_id and target_id in snapshots:
+                require(
+                    [f["name"] for f in path(tx.conn, tx.lid, target_id)]
+                    == snapshots[target_id]["path"],
+                    "STALE_ANALYSIS",
+                    "目标目录已变化，请重新确认位置",
+                )
+            source_folder = (a["result_json"] or {}).get("source_folder_id")
+            require(
+                not source_folder or source_folder == n["folder_id"],
+                "STALE_ANALYSIS",
+                "笔记位置已变化，请重新分析",
             )
             rev = n["revision"]
             tag_ids = list(cmd.tag_ids)
@@ -565,7 +639,20 @@ def register(app):
                         )
                     )
                     target = existing or catalog.create(tx, target, display)["id"]
-            if target:
+            from app.modules.catalog.schema import note_tags
+
+            existing_tags = list(
+                tx.conn.execute(
+                    select(note_tags.c.tag_id).where(note_tags.c.note_id == n["id"])
+                ).scalars()
+            )
+            require(
+                (target and target != n["folder_id"]) or set(tag_ids) - set(existing_tags),
+                "NO_CHANGES",
+                "所选目录和标签已经应用，无需重复操作",
+                422,
+            )
+            if target and target != n["folder_id"]:
                 r = notes.metadata(
                     tx,
                     n["id"],
