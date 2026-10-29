@@ -7,7 +7,7 @@ import {
   taskPeriod,
   normalizePlanDate,
   taskOverdue,
-  planLabel,
+  displayPlanLabel,
   shiftPlanDate,
 } from "../lib/domain";
 import {
@@ -186,7 +186,7 @@ function TaskDialog({ task, onClose }: { task: Task; onClose: () => void }) {
             </select>
           </label>
           <p className="inline-note">
-            安排：{planLabel(draft.period, draft.date)}
+            安排：{displayPlanLabel(draft.period, draft.date)}
             。截止日期表示最晚完成时间，改期不会自动修改截止日期。
           </p>
         </>
@@ -199,32 +199,47 @@ export function Planner() {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const views: Record<string, string> = {
-    day: "日",
-    week: "周",
-    month: "月",
-    year: "年",
+    day: "今天",
+    week: "本周",
+    month: "本月",
+    year: "今年",
     long: "未安排",
     overdue: "逾期",
     all: "全部",
   };
   const requestedView = params.get("view") || "day";
   const view = requestedView in views ? requestedView : "day";
-  const now = today(data!.preferences.timezone),
-    date = params.get("date") || now;
+  const now = today(data!.preferences.timezone);
+  const requestedDate = params.get("date") || now;
+  const date =
+    /^\d{4}-\d{2}-\d{2}$/.test(requestedDate) &&
+    normalizePlanDate("day", requestedDate) === requestedDate
+      ? requestedDate
+      : now;
   const [query, setQuery] = useState(""),
     [editing, setEditing] = useState<Task | null>(null),
     [showDone, setShowDone] = useState(false),
     [busy, setBusy] = useState("");
   const [title, setTitle] = useState(""),
     [quickDate, setQuickDate] = useState<string | null>(null),
+    [showQuickDate, setShowQuickDate] = useState(false),
     [error, setError] = useState("");
   const changeView = (next: string) => {
     setParams({ view: next, date });
     setQuickDate(null);
+    setShowQuickDate(false);
   };
   const timeView = ["day", "week", "month", "year"].includes(view);
   const period = (timeView ? view : "none") as Task["period"];
-  const dateLabel = timeView ? planLabel(view, date) : views[view];
+  const dateLabel = timeView ? displayPlanLabel(view, date) : views[view];
+  const plannedDate = quickDate === null ? (timeView ? date : "") : quickDate;
+  const plannedPeriod = plannedDate
+    ? quickDate === null && timeView
+      ? period
+      : "day"
+    : "none";
+  const tomorrow = shiftPlanDate("day", now, 1);
+  const overdueCount = data!.tasks.filter((t) => taskOverdue(t, now)).length;
   const rows = data!.tasks
     .filter(
       (t) =>
@@ -253,16 +268,12 @@ export function Planner() {
   };
   const add = async () => {
     if (!title.trim() || busy) return;
-    const planned = quickDate === null ? (timeView ? date : "") : quickDate;
     const task: Task = {
       id: uid(),
       title: title.trim(),
       description: "",
-      period: planned ? (timeView ? period : "day") : "none",
-      date: normalizePlanDate(
-        planned ? (timeView ? period : "day") : "none",
-        planned,
-      ),
+      period: plannedPeriod,
+      date: normalizePlanDate(plannedPeriod, plannedDate),
       due: "",
       noteId: "",
       done: false,
@@ -273,6 +284,7 @@ export function Planner() {
       await run({ type: "task.save", task });
       setTitle("");
       setQuickDate(null);
+      setShowQuickDate(false);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -298,8 +310,8 @@ export function Planner() {
           {t.title}
         </button>
         <p>
-          {planLabel(t.period, t.date)}
-          {t.due && ` · 截止 ${t.due}`}{" "}
+          {displayPlanLabel(t.period, t.date)}
+          {t.due && ` · 截止 ${displayPlanLabel("day", t.due)}`}{" "}
           {taskOverdue(t, now) && <span className="overdue-label">已逾期</span>}
           {!t.done && t.due === now && (
             <span className="overdue-label">今天到期</span>
@@ -315,7 +327,7 @@ export function Planner() {
         )}
       </div>
       <button
-        className="text-button"
+        className="secondary task-details-button"
         aria-label={`编辑${t.title}`}
         onClick={() => setEditing(t)}
       >
@@ -329,7 +341,7 @@ export function Planner() {
       ? "逾期"
       : t.period === "none"
         ? "未安排"
-        : planLabel(t.period, t.date);
+        : displayPlanLabel(t.period, t.date);
     grouped.set(key, [...(grouped.get(key) || []), t]);
   }
   return (
@@ -361,26 +373,26 @@ export function Planner() {
       {timeView && (
         <div className="plan-date-nav">
           <button
-            className="secondary"
+            className="icon-btn plan-nav-button"
             aria-label="上一个时间范围"
             onClick={() =>
               setParams({ view, date: shiftPlanDate(view, date, -1) })
             }
           >
-            ‹
+            <Icon name="chevron-left" />
           </button>
           <h2>
             {dateLabel}
             {view === "day" && date === now ? " · 今天" : ""}
           </h2>
           <button
-            className="secondary"
+            className="icon-btn plan-nav-button"
             aria-label="下一个时间范围"
             onClick={() =>
               setParams({ view, date: shiftPlanDate(view, date, 1) })
             }
           >
-            ›
+            <Icon name="chevron-right" />
           </button>
           <input
             aria-label="查看计划日期"
@@ -399,6 +411,14 @@ export function Planner() {
           </button>
         </div>
       )}
+      {overdueCount > 0 && view !== "overdue" && (
+        <p className="overdue-notice" role="status">
+          有 {overdueCount} 项已逾期，可打开任务详情重新安排。
+          <button className="text-button" onClick={() => changeView("overdue")}>
+            查看逾期事项
+          </button>
+        </p>
+      )}
       <form
         className="quick-task"
         onSubmit={(e) => {
@@ -415,19 +435,57 @@ export function Planner() {
           required
           onChange={(e) => setTitle(e.target.value)}
         />
-        <input
+        <select
           className="secondary"
-          aria-label="新任务安排日期"
-          type="date"
-          value={quickDate === null ? (timeView ? date : "") : quickDate}
-          onChange={(e) => setQuickDate(e.target.value)}
-        />
+          aria-label="新任务日期快捷选项"
+          value={
+            showQuickDate
+              ? "custom"
+              : quickDate === null
+                ? "current"
+                : quickDate === now
+                  ? "today"
+                  : quickDate === tomorrow
+                    ? "tomorrow"
+                    : "none"
+          }
+          onChange={(e) => {
+            const value = e.target.value;
+            setShowQuickDate(value === "custom");
+            setQuickDate(
+              value === "current"
+                ? null
+                : value === "today"
+                  ? now
+                  : value === "tomorrow"
+                    ? tomorrow
+                    : value === "custom"
+                      ? plannedDate || now
+                      : "",
+            );
+          }}
+        >
+          <option value="current">{timeView ? "当前安排" : "未安排"}</option>
+          <option value="today">今天</option>
+          <option value="tomorrow">明天</option>
+          <option value="none">不安排日期</option>
+          <option value="custom">选择日期…</option>
+        </select>
+        {showQuickDate && (
+          <input
+            type="date"
+            className="secondary"
+            aria-label="新任务安排日期"
+            value={plannedDate}
+            onChange={(e) => setQuickDate(e.target.value)}
+          />
+        )}
         <button className="primary" disabled={!title.trim() || !!busy}>
           添加
         </button>
       </form>
       <p className="inline-note">
-        {timeView ? `添加到：${dateLabel}` : "未选日期的事项进入“未安排”。"}
+        添加到：{displayPlanLabel(plannedPeriod, plannedDate)}
         。截止日期、说明和关联笔记可在任务详情中补充。
       </p>
       <ErrorMessage message={error} />

@@ -160,9 +160,31 @@ export function shiftPlanDate(kind: string, value: string, delta: number) {
 export function planLabel(kind: string, value: string) {
   if (!value || kind === "none") return "未安排";
   const start = normalizePlanDate(kind, value);
+  if (Number.isNaN(new Date(`${start}T12:00:00`).getTime())) return "日期无效";
   if (kind === "day") return start;
   if (kind === "month") return start.slice(0, 7).replace("-", "年") + "月";
   if (kind === "year") return start.slice(0, 4) + "年";
   const end = shiftPlanDate("day", start, 6);
   return start + " 至 " + end;
+}
+
+/** 面向用户的日期文案，避免把数据库的 ISO 日期直接显示在中文界面。 */
+export function displayPlanLabel(kind: string, value: string) {
+  if (!value || kind === "none") return "未安排";
+  const start = normalizePlanDate(kind, value);
+  if (Number.isNaN(new Date(`${start}T12:00:00`).getTime())) return "日期无效";
+  const format = (date: string, withYear = true) =>
+    new Intl.DateTimeFormat("zh-CN", {
+      ...(withYear ? { year: "numeric" as const } : {}),
+      month: "long",
+      day: "numeric",
+    }).format(new Date(`${date}T12:00:00`));
+  if (kind === "day") return format(start);
+  if (kind === "month") {
+    const date = new Date(`${start}T12:00:00`);
+    return `${date.getFullYear()}年${date.getMonth() + 1}月`;
+  }
+  if (kind === "year") return `${start.slice(0, 4)}年`;
+  const end = shiftPlanDate("day", start, 6);
+  return `${format(start)} 至 ${format(end)}`;
 }
