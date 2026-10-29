@@ -7,7 +7,11 @@ export function NoteList({
   notes,
   empty = "还没有笔记",
   onMore,
+  selected,
+  onSelect,
 }: {
+  selected?: string[];
+  onSelect?: (id: string, range: boolean) => void;
   notes: Note[];
   empty?: string;
   onMore?: (note: Note) => void;
@@ -18,7 +22,20 @@ export function NoteList({
     <>
       {notes.length ? (
         notes.map((n) => (
-          <div className="note-row-wrap" key={n.id}>
+          <div
+            className={`note-row-wrap ${selected?.includes(n.id) ? "note-selected" : ""}`}
+            key={n.id}
+          >
+            {onSelect && (
+              <input
+                className="note-select"
+                type="checkbox"
+                aria-label={`选择笔记${n.title}`}
+                checked={selected?.includes(n.id) || false}
+                onChange={() => {}}
+                onClick={(e) => onSelect(n.id, e.shiftKey)}
+              />
+            )}
             <button
               className="note-row"
               draggable

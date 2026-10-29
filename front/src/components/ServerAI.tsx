@@ -11,8 +11,9 @@ import {
 } from "../lib/providers";
 import { useNavigate } from "react-router-dom";
 import { useRef } from "react";
-import { folderPath } from "../lib/domain";
-import { useNoteAnalysis } from "../lib/analysis";
+import { AnalysisOptions } from "./AnalysisOptions";
+import { OrganizationHistory } from "./OrganizationHistory";
+import { useNoteAnalysis, applyAnalysis } from "../lib/analysis";
 import { aiErrorMessage } from "../lib/ai-errors";
 export function ProviderChoice({
   onSelect,
@@ -100,7 +101,7 @@ export function ServerAnalysis({
   const [folder, setFolder] = useState("");
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [clock, setClock] = useState(Date.now());
-  const { data, reload, notify } = useLibrary();
+  const { reload, notify } = useLibrary();
   const navigate = useNavigate();
   const busy = submitting || !!active;
   const ready = providerReady(provider, mode === "agent");
@@ -119,9 +120,6 @@ export function ServerAnalysis({
     const timer = setInterval(() => setClock(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [active?.id]);
-  const parentPath = (id: string) =>
-    output?.folder_context?.find((f) => f.folder_id === id)?.path.join(" / ") ||
-    folderPath(data!.folders, id, note.section);
   const start = async () => {
     if (!provider || busy) return;
     setSubmitting(true);
@@ -150,20 +148,7 @@ export function ServerAnalysis({
     setSubmitting(true);
     setError("");
     try {
-      await write(`/ai/analyses/${result.id}/apply`, {
-        source_revision: result.analysis.source_revision,
-        tree_revision: result.analysis.tree_revision,
-        content_hash: result.analysis.content_hash,
-        tag_names: changedTags,
-        ...(folder.startsWith("new:")
-          ? {
-              new_folder_proposal:
-                output.new_folder_proposals![Number(folder.slice(4))],
-            }
-          : folder
-            ? { folder_id: folder }
-            : {}),
-      });
+      await applyAnalysis(result, folder, changedTags);
       await reload();
       await refresh();
       setFolder("");
@@ -288,54 +273,16 @@ export function ServerAnalysis({
               <p role="alert">正文或笔记位置已更新，重新分析后再应用建议。</p>
             )
           )}
-          <h3>摘要</h3>
-          <p>{output.summary}</p>
-          <p className="inline-note">
-            关键词：{output.keywords.join("、") || "无"}
-          </p>
-          <h3>建议位置</h3>
-          <select
-            className="form-input"
-            aria-label="目录建议（确认后才移动）"
-            disabled={applied || busy || stale}
-            value={folder}
-            onChange={(e) => setFolder(e.target.value)}
-          >
-            <option value="">保持当前目录</option>
-            {output.folder_candidates.map((f) => (
-              <option key={f.folder_id} value={f.folder_id}>
-                {parentPath(f.folder_id)} · {f.reason}
-              </option>
-            ))}
-            {(output.new_folder_proposals || []).map((p, i) => (
-              <option key={i} value={`new:${i}`}>
-                新建 {parentPath(p.parent_id)} / {p.segments.join(" / ")} ·{" "}
-                {p.reason}
-              </option>
-            ))}
-          </select>
-          <h3>标签建议</h3>
-          {!output.tag_suggestions.length && (
-            <p className="inline-note">没有标签建议。</p>
-          )}
-          {output.tag_suggestions.map((tag) => (
-            <label className="checkline" key={tag}>
-              <input
-                type="checkbox"
-                disabled={applied || busy || stale || note.tags.includes(tag)}
-                checked={note.tags.includes(tag) || selectedTags.includes(tag)}
-                onChange={(e) =>
-                  setSelectedTags(
-                    e.target.checked
-                      ? [...selectedTags, tag]
-                      : selectedTags.filter((t) => t !== tag),
-                  )
-                }
-              />
-              {tag}
-              {note.tags.includes(tag) && "（已有）"}
-            </label>
-          ))}
+          <AnalysisOptions
+            result={result}
+            note={note}
+            value={{ folder, tags: selectedTags }}
+            disabled={busy || applied || stale}
+            onChange={(value) => {
+              setFolder(value.folder);
+              setSelectedTags(value.tags);
+            }}
+          />
           <button
             className="primary"
             disabled={busy || applied || stale || !hasChanges}
@@ -348,6 +295,7 @@ export function ServerAnalysis({
           </button>
         </div>
       )}
+      <OrganizationHistory noteId={note.id} />
     </Modal>
   );
 }

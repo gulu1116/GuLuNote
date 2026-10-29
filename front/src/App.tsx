@@ -5,6 +5,7 @@ import { LibraryProvider } from "./data/context";
 import { AppearanceProvider } from "./hooks/appearance";
 import { AppShell } from "./components/AppShell";
 import { Home } from "./pages/Home";
+import { Organize } from "./pages/Organize";
 import { Trash } from "./pages/Trash";
 import { Library } from "./pages/Library";
 import { Editor } from "./pages/Editor";
@@ -48,6 +49,7 @@ export default function App() {
                 <Route path="library" element={<Library />} />
                 <Route path="archive" element={<Library />} />
                 <Route path="trash" element={<Trash />} />
+                <Route path="organize" element={<Organize />} />
                 <Route
                   path="sections/:section/folders/:folderId"
                   element={<Library />}

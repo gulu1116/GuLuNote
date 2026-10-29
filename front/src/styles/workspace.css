@@ -1003,3 +1003,13 @@
     }
   }
 }
+
+/* Organization controls share the existing list and panel layout. */
+.note-row-wrap:has(.note-select) { padding-left: 30px; position: relative; }
+.note-select { position: absolute; left: 6px; top: 24px; width: 16px; height: 16px; }
+.note-selected { background: var(--active, #e7eee9); border-radius: 6px; }
+.organization-item { border-bottom: 1px solid var(--line, #dce1dc); padding: 16px 0; }
+.organization-item summary { cursor: pointer; margin-bottom: 10px; }
+.organization-item h3, .analysis-result h3 { font: 600 15px/1.5 Ui, system-ui, sans-serif; margin: 20px 0 8px; }
+.organization-history { margin-top: 24px; }
+.organization-history .file-row { gap: 12px; flex-wrap: wrap; }

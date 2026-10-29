@@ -1,5 +1,5 @@
 import { resolveCreated } from "../data/repository";
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useNavigate, useParams, useLocation } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { type Note, type Section, sectionNames, uid } from "../data/types";
@@ -204,6 +204,8 @@ export function Library() {
     150,
     Math.max(150, Math.min(440, availableWidth - 360)),
   );
+  const [selected, setSelected] = useState<string[]>([]);
+  const [anchor, setAnchor] = useState<string>();
   const current = d.folders.find((f) => f.id === folderId);
   const rows = d.notes
     .filter((n) =>
@@ -224,6 +226,14 @@ export function Library() {
           ? b.updatedAt.localeCompare(a.updatedAt)
           : a.title.localeCompare(b.title, "zh")),
     );
+  useEffect(() => {
+    setSelected([]);
+    setAnchor(undefined);
+  }, [folderId, section, archivedOnly, showArchived]);
+  const visibleIds = rows.map((n) => n.id).join(",");
+  useEffect(() => {
+    setSelected((old) => old.filter((id) => rows.some((n) => n.id === id)));
+  }, [visibleIds]);
   const children =
     all || folderId === "favorites"
       ? []
@@ -310,6 +320,28 @@ export function Library() {
         )}
         <div className="library-content">
           <div className="list-toolbar">
+            <button
+              className="secondary"
+              onClick={() => setSelected(rows.slice(0, 20).map((n) => n.id))}
+            >
+              选择前 20 篇
+            </button>
+            {selected.length > 0 && (
+              <>
+                <span>已选 {selected.length} 篇</span>
+                <button
+                  className="primary"
+                  onClick={() =>
+                    navigate(`/organize?notes=${selected.join(",")}`)
+                  }
+                >
+                  整理选中笔记
+                </button>
+                <button className="text-button" onClick={() => setSelected([])}>
+                  取消选择
+                </button>
+              </>
+            )}
             {!archivedOnly && (
               <label className="checkline">
                 <input
@@ -353,6 +385,24 @@ export function Library() {
           )}
           <div className="note-list">
             <NoteList
+              selected={selected}
+              onSelect={(id, range) => {
+                let ids = [id];
+                if (range && anchor) {
+                  const start = rows.findIndex((n) => n.id === anchor),
+                    end = rows.findIndex((n) => n.id === id);
+                  if (start >= 0 && end >= 0)
+                    ids = rows
+                      .slice(Math.min(start, end), Math.max(start, end) + 1)
+                      .map((n) => n.id);
+                }
+                setSelected((old) =>
+                  old.includes(id) && !range
+                    ? old.filter((n) => n !== id)
+                    : [...new Set([...old, ...ids])].slice(0, 20),
+                );
+                setAnchor(id);
+              }}
               notes={rows.slice(0, limit)}
               onMore={setNote}
               empty={

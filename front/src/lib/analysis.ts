@@ -1,5 +1,6 @@
+import { uid } from "../data/types";
 import { useCallback, useEffect, useState } from "react";
-import { api } from "../data/server";
+import { api, write } from "../data/server";
 
 export type FolderProposal = {
   parent_id: string;
@@ -84,4 +85,46 @@ export function useNoteAnalysis(noteId: string) {
     };
   }, [noteId]);
   return { ...state, result: state.latest_success, refresh, loadError: error };
+}
+
+export async function applyAnalysis(
+  result: AnalysisResult,
+  folder: string,
+  tags: string[],
+) {
+  const output = result.result_json;
+  if (!output) throw Error("分析结果不可用");
+  const payload = {
+    source_revision: result.analysis.source_revision,
+    tree_revision: result.analysis.tree_revision,
+    content_hash: result.analysis.content_hash,
+    tag_names: tags,
+    ...(folder.startsWith("new:")
+      ? {
+          new_folder_proposal:
+            output.new_folder_proposals![Number(folder.slice(4))],
+        }
+      : folder
+        ? { folder_id: folder }
+        : {}),
+  };
+  const key = `gulunote.apply.${result.id}.${JSON.stringify(payload)}`;
+  const operation = sessionStorage.getItem(key) || uid();
+  sessionStorage.setItem(key, operation);
+  try {
+    const response = await write(`/ai/analyses/${result.id}/apply`, {
+      ...payload,
+      operation_id: operation,
+    });
+    sessionStorage.removeItem(key);
+    window.dispatchEvent(new Event("gulunote:organization"));
+    return response;
+  } catch (e) {
+    if (
+      (e as { status?: number }).status &&
+      (e as { status: number }).status < 500
+    )
+      sessionStorage.removeItem(key);
+    throw e;
+  }
 }
