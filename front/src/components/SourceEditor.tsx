@@ -134,7 +134,7 @@ export function SourceEditor({
           EditorView.theme({
             "&": {
               fontSize: "15px",
-              minHeight: "520px",
+              minHeight: "180px",
               background: "transparent",
             },
             ".cm-content": {

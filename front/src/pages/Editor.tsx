@@ -13,7 +13,13 @@ import {
 import { type Note } from "../data/types";
 import { folderPath } from "../lib/domain";
 import { exportNote, downloadBlob, safeName } from "../lib/export";
-import { PageHead, ErrorMessage, Empty } from "../components/Primitives";
+import {
+  PageHead,
+  ErrorMessage,
+  Empty,
+  Icon,
+  AnchoredMenu,
+} from "../components/Primitives";
 import { SourceEditor } from "../components/SourceEditor";
 import { MarkdownView } from "../components/MarkdownView";
 import {
@@ -34,23 +40,35 @@ const RichEditor = lazy(() =>
 );
 export function Editor() {
   const { id } = useParams();
-  const [treeOpen, setTreeOpen] = useState(true);
+  const [treeOpen, setTreeOpen] = useState(
+    () => !window.matchMedia("(max-width: 1100px)").matches,
+  );
+  useEffect(() => {
+    const media = window.matchMedia("(max-width: 1100px)");
+    const update = () => setTreeOpen(!media.matches);
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
   const availableWidth = useAvailableWidth(".workspace");
   const [width, setWidth] = usePanelWidth(
     "editor.folders",
     200,
     150,
-    Math.max(150, Math.min(360, availableWidth - 480)),
+    Math.max(150, Math.min(360, availableWidth - 544)),
   );
   const { data } = useLibrary();
   const note = data!.notes.find((n) => n.id === id);
   return note ? (
     <>
-      <button className="text-button" onClick={() => setTreeOpen(!treeOpen)}>
+      <button
+        className="text-button editor-tree-toggle"
+        onClick={() => setTreeOpen(!treeOpen)}
+        aria-expanded={treeOpen}
+      >
         {treeOpen ? "收起目录" : "展开目录"}
       </button>
       <div
-        className={`editor-layout ${treeOpen ? "" : "tree-hidden"}`}
+        className={`editor-layout ${treeOpen ? "" : "tree-hidden"} ${availableWidth < 720 ? "compact-tree" : ""}`}
         style={{
           gridTemplateColumns: treeOpen
             ? `${width}px 6px minmax(0,1fr)`
@@ -62,6 +80,7 @@ export function Editor() {
             key={note.section}
             section={note.section}
             currentId={note.folderId || "root"}
+            currentNoteId={note.id}
           />
         </aside>
         <ResizeHandle
@@ -97,6 +116,8 @@ function NoteEditor({ note }: { note: Note }) {
     [busy, setBusy] = useState(false),
     [richKey, setRichKey] = useState(0),
     [compact, setCompact] = useState(false);
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const toolsButton = useRef<HTMLButtonElement>(null);
   const [writingWidth, setWritingWidth] = useState(900);
   const [previewWidth, setPreviewWidth] = usePanelWidth(
     "editor.preview",
@@ -414,6 +435,13 @@ function NoteEditor({ note }: { note: Note }) {
       replace(next);
       return next.uploadedAssetId;
     });
+  const analyze = () =>
+    void save(false)
+      .then(() => {
+        if (dirty.current) throw Error("请先保存正文，再进行分析");
+        setPanel("analysis");
+      })
+      .catch((e) => setError(e.message));
   return (
     <article
       className="content-panel editor-detail glass"
@@ -478,39 +506,68 @@ function NoteEditor({ note }: { note: Note }) {
           ))}
         </div>
         <div className="action-row">
+          {writingWidth >= 840 && (
+            <>
+              <button
+                className="secondary"
+                data-note-panel
+                onClick={() => setPanel("attachments")}
+              >
+                附件 {data!.assets.filter((a) => a.noteId === note.id).length}
+              </button>
+              <button className="secondary" onClick={() => setPanel("history")}>
+                手动历史
+              </button>
+              <button
+                className="secondary"
+                disabled={busy || composing}
+                onClick={analyze}
+              >
+                AI 分析
+              </button>
+            </>
+          )}
           <button
-            className="secondary"
+            ref={toolsButton}
+            className="icon-btn"
+            aria-label="笔记更多操作"
+            title="笔记工具与更多操作"
+            aria-haspopup="menu"
+            aria-expanded={toolsOpen}
+            onClick={() => setToolsOpen(!toolsOpen)}
+          >
+            <Icon name="more" />
+          </button>
+        </div>
+      </div>
+      {toolsOpen && toolsButton.current && (
+        <AnchoredMenu
+          anchor={toolsButton.current}
+          label="笔记工具"
+          onClose={() => setToolsOpen(false)}
+        >
+          <button
+            role="menuitem"
             data-note-panel
             onClick={() => setPanel("attachments")}
           >
             附件 {data!.assets.filter((a) => a.noteId === note.id).length}
           </button>
-          <button className="secondary" onClick={() => setPanel("history")}>
+          <button role="menuitem" onClick={() => setPanel("history")}>
             手动历史
           </button>
           <button
-            className="secondary"
+            role="menuitem"
             disabled={busy || composing}
-            onClick={() =>
-              void save(false)
-                .then(() => {
-                  if (dirty.current) throw Error("请先保存正文，再进行分析");
-                  setPanel("analysis");
-                })
-                .catch((e) => setError(e.message))
-            }
+            onClick={analyze}
           >
             AI 分析
           </button>
-          <button
-            className="secondary"
-            aria-label="笔记更多操作"
-            onClick={() => setPanel("meta")}
-          >
-            ···
+          <button role="menuitem" onClick={() => setPanel("meta")}>
+            移动、标签与删除
           </button>
-        </div>
-      </div>
+        </AnchoredMenu>
+      )}
       <ErrorMessage message={error} />
       {uploadProgress && (
         <p role="status">

@@ -21,6 +21,14 @@ export function NoteList({
           <div className="note-row-wrap" key={n.id}>
             <button
               className="note-row"
+              draggable
+              onDragStart={(e) => {
+                e.dataTransfer.setData(
+                  "application/x-gulunote-tree",
+                  JSON.stringify({ kind: "note", id: n.id }),
+                );
+                e.dataTransfer.effectAllowed = "move";
+              }}
               onClick={() => navigate(`/notes/${n.id}`)}
             >
               <span className="row-title" title={n.title}>
@@ -46,7 +54,7 @@ export function NoteList({
                 aria-label={`${n.title}的更多操作`}
                 onClick={() => onMore(n)}
               >
-                ···
+                <Icon name="more" />
               </button>
             )}
           </div>

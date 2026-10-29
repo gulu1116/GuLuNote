@@ -295,18 +295,22 @@ export function Library() {
               <option value="title">标题 A–Z</option>
             </select>
           </div>
-          <div className="child-folders">
-            {children.map((f) => (
-              <button
-                className="secondary"
-                key={f.id}
-                onClick={() => navigate(`/sections/${section}/folders/${f.id}`)}
-              >
-                <Icon name="folder" />
-                {f.name}
-              </button>
-            ))}
-          </div>
+          {!rows.length && (
+            <div className="child-folders">
+              {children.map((f) => (
+                <button
+                  className="secondary"
+                  key={f.id}
+                  onClick={() =>
+                    navigate(`/sections/${section}/folders/${f.id}`)
+                  }
+                >
+                  <Icon name="folder" />
+                  {f.name}
+                </button>
+              ))}
+            </div>
+          )}
           <div className="note-list">
             <NoteList
               notes={rows.slice(0, limit)}
