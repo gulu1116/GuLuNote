@@ -1,3 +1,6 @@
+import { useState } from "react";
+import { NoteMenu, RenameNote } from "./NoteMenu";
+import { NoteActions } from "./NoteActions";
 import { useNavigate } from "react-router-dom";
 import { type Note } from "../data/types";
 import { useLibrary } from "../data/context";
@@ -6,7 +9,7 @@ import { Icon, Empty } from "./Primitives";
 export function NoteList({
   notes,
   empty = "还没有笔记",
-  onMore,
+  showActions = false,
   selected,
   onSelect,
 }: {
@@ -14,9 +17,14 @@ export function NoteList({
   onSelect?: (id: string, range: boolean) => void;
   notes: Note[];
   empty?: string;
-  onMore?: (note: Note) => void;
+  showActions?: boolean;
 }) {
   const { data } = useLibrary();
+  const [menu, setMenu] = useState<{ note: Note; anchor: HTMLElement } | null>(
+    null,
+  );
+  const [renaming, setRenaming] = useState<Note | null>(null);
+  const [detail, setDetail] = useState<Note | null>(null);
   const navigate = useNavigate();
   return (
     <>
@@ -47,6 +55,16 @@ export function NoteList({
                 e.dataTransfer.effectAllowed = "move";
               }}
               onClick={() => navigate(`/notes/${n.id}`)}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                setMenu({ note: n, anchor: e.currentTarget });
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "F2") {
+                  e.preventDefault();
+                  setRenaming(n);
+                }
+              }}
             >
               <span className="row-title" title={n.title}>
                 {n.title}
@@ -66,11 +84,11 @@ export function NoteList({
                 <time dateTime={n.updatedAt}>{relativeTime(n.updatedAt)}</time>
               </span>
             </button>
-            {onMore && (
+            {showActions && (
               <button
                 className="note-more"
                 aria-label={`${n.title}的更多操作`}
-                onClick={() => onMore(n)}
+                onClick={(e) => setMenu({ note: n, anchor: e.currentTarget })}
               >
                 <Icon name="more" />
               </button>
@@ -80,6 +98,19 @@ export function NoteList({
       ) : (
         <Empty>{empty}</Empty>
       )}
+      {menu && (
+        <NoteMenu
+          note={menu.note}
+          anchor={menu.anchor}
+          onClose={() => setMenu(null)}
+          onRename={setRenaming}
+          onDetails={setDetail}
+        />
+      )}
+      {renaming && (
+        <RenameNote note={renaming} onClose={() => setRenaming(null)} />
+      )}
+      {detail && <NoteActions note={detail} onClose={() => setDetail(null)} />}
     </>
   );
 }

@@ -1,0 +1,207 @@
+import { useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { type Note } from "../data/types";
+import { useLibrary } from "../data/context";
+import { AnchoredMenu, ErrorMessage, Modal } from "./Primitives";
+
+export function NoteMenu({
+  note,
+  anchor,
+  onClose,
+  onRename,
+  onDetails,
+}: {
+  note: Note;
+  anchor: HTMLElement;
+  onClose: () => void;
+  onRename: (note: Note) => void;
+  onDetails: (note: Note) => void;
+}) {
+  const { data, run, notify } = useLibrary();
+  const current = data!.notes.find((n) => n.id === note.id) || note;
+  const navigate = useNavigate();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const act = async (action: () => Promise<unknown>) => {
+    setBusy(true);
+    setError("");
+    try {
+      await action();
+      onClose();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <AnchoredMenu
+      anchor={anchor}
+      label={`${current.title}操作`}
+      onClose={onClose}
+      closeOnSelect={false}
+    >
+      <ErrorMessage message={error} />
+      <button
+        role="menuitem"
+        onClick={() => {
+          navigate(`/notes/${note.id}`);
+          onClose();
+        }}
+      >
+        打开笔记
+      </button>
+      <button
+        role="menuitem"
+        disabled={busy}
+        onClick={() => {
+          onRename(current);
+          onClose();
+        }}
+      >
+        重命名
+      </button>
+      <button
+        role="menuitem"
+        disabled={busy}
+        onClick={() => {
+          onDetails(current);
+          onClose();
+        }}
+      >
+        移动与标签…
+      </button>
+      <button
+        role="menuitem"
+        disabled={busy}
+        onClick={() =>
+          void act(() =>
+            run({
+              type: "note.meta",
+              id: note.id,
+              patch: { pinned: !current.pinned },
+            }),
+          )
+        }
+      >
+        {current.pinned ? "取消置顶" : "置顶笔记"}
+      </button>
+      {current.section !== "inbox" && (
+        <button
+          role="menuitem"
+          disabled={busy}
+          onClick={() =>
+            void act(() =>
+              run({
+                type: "note.meta",
+                id: note.id,
+                patch: { favorite: !current.favorite },
+              }),
+            )
+          }
+        >
+          {current.favorite ? "取消收藏" : "收藏笔记"}
+        </button>
+      )}
+      <button
+        role="menuitem"
+        disabled={busy}
+        onClick={() =>
+          void act(() =>
+            run({
+              type: "note.meta",
+              id: note.id,
+              patch: {
+                archivedAt: current.archivedAt
+                  ? null
+                  : new Date().toISOString(),
+              },
+            }),
+          )
+        }
+      >
+        {current.archivedAt ? "取消归档" : "归档笔记"}
+      </button>
+      <button
+        role="menuitem"
+        onClick={() =>
+          void act(async () => {
+            if (!navigator.clipboard)
+              throw Error("当前浏览器无法复制，请打开笔记后从地址栏复制链接");
+            await navigator.clipboard.writeText(
+              `${location.origin}/notes/${note.id}`,
+            );
+            notify("笔记链接已复制");
+          })
+        }
+      >
+        复制笔记链接
+      </button>
+      <button
+        role="menuitem"
+        className="danger"
+        disabled={busy}
+        onClick={() =>
+          void act(async () => {
+            await run({ type: "note.delete", id: note.id });
+            notify("笔记已移入回收站，可恢复");
+            if (location.pathname === `/notes/${note.id}`)
+              navigate(
+                current.section === "inbox"
+                  ? "/inbox"
+                  : `/sections/${current.section}/folders/${current.folderId || "root"}`,
+              );
+          })
+        }
+      >
+        移入回收站
+      </button>
+    </AnchoredMenu>
+  );
+}
+
+export function RenameNote({
+  note,
+  onClose,
+}: {
+  note: Note;
+  onClose: () => void;
+}) {
+  const { run } = useLibrary();
+  const [title, setTitle] = useState(note.title),
+    [error, setError] = useState(""),
+    [busy, setBusy] = useState(false);
+  return (
+    <Modal title="重命名笔记" onClose={onClose}>
+      <form
+        onSubmit={async (e) => {
+          e.preventDefault();
+          setBusy(true);
+          setError("");
+          try {
+            await run({ type: "note.rename", id: note.id, title });
+            onClose();
+          } catch (e) {
+            setError((e as Error).message);
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        <input
+          className="form-input"
+          aria-label="笔记名称"
+          autoFocus
+          maxLength={512}
+          required
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+        />
+        <ErrorMessage message={error} />
+        <button className="primary" disabled={busy || !title.trim()}>
+          保存名称
+        </button>
+      </form>
+    </Modal>
+  );
+}

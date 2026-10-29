@@ -1,3 +1,4 @@
+import { savePendingEditor, savePendingEditors } from "./pending-editor";
 import { synchronize, pending, exportLocalDrafts, listDrafts } from "./server";
 import { Modal } from "../components/Primitives";
 import { downloadBlob, safeName } from "../lib/export";
@@ -55,6 +56,14 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
     }
   }, [toast]);
   const run = useCallback(async (c: Command) => {
+    if (
+      c.type === "note.meta" ||
+      c.type === "note.delete" ||
+      c.type === "note.rename"
+    )
+      await savePendingEditor(c.id);
+    if (c.type === "folder.delete" || c.type === "note.create")
+      await savePendingEditors();
     const version = ++generation.current;
     mutations.current++;
     try {

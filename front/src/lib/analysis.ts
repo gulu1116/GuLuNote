@@ -1,3 +1,4 @@
+import { savePendingEditor } from "../data/pending-editor";
 import { uid } from "../data/types";
 import { useCallback, useEffect, useState } from "react";
 import { api, write } from "../data/server";
@@ -21,6 +22,7 @@ export type AnalysisResult = {
     agent_mode: boolean;
   };
   analysis: {
+    note_id: string;
     source_revision: string;
     tree_revision: string;
     content_hash: string;
@@ -93,6 +95,7 @@ export async function applyAnalysis(
   tags: string[],
 ) {
   const output = result.result_json;
+  await savePendingEditor(result.analysis.note_id);
   if (!output) throw Error("分析结果不可用");
   const payload = {
     source_revision: result.analysis.source_revision,

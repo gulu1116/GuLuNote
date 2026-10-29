@@ -1,3 +1,4 @@
+import { registerPendingEditor } from "../data/pending-editor";
 import { exportServer, uploadServer } from "../data/server";
 import { copyPastedAssets } from "../lib/asset-copy";
 import { useEffect, useRef, useState, lazy, Suspense } from "react";
@@ -34,7 +35,7 @@ import {
   usePanelWidth,
   useAvailableWidth,
 } from "../components/ResizeHandle";
-import { NoteActions } from "./Library";
+import { NoteActions } from "../components/NoteActions";
 const RichEditor = lazy(() =>
   import("../components/RichEditor").then((m) => ({ default: m.RichEditor })),
 );
@@ -56,6 +57,17 @@ export function Editor() {
     150,
     Math.max(150, Math.min(360, availableWidth - 544)),
   );
+  const assistantActive = useRef(false);
+  const treeBeforeAssistant = useRef(treeOpen);
+  const assistantChanged = (open: boolean) => {
+    if (open && !assistantActive.current) {
+      treeBeforeAssistant.current = treeOpen;
+      if (availableWidth < 1400) setTreeOpen(false);
+    }
+    if (!open && assistantActive.current)
+      setTreeOpen(treeBeforeAssistant.current && window.innerWidth > 1100);
+    assistantActive.current = open;
+  };
   const { data } = useLibrary();
   const note = data!.notes.find((n) => n.id === id);
   return note ? (
@@ -91,7 +103,11 @@ export function Editor() {
           max={360}
           reset={200}
         />
-        <NoteEditor key={`${note.libraryEpoch || "demo"}:${id}`} note={note} />
+        <NoteEditor
+          key={`${note.libraryEpoch || "demo"}:${id}`}
+          note={note}
+          onAssistantChange={assistantChanged}
+        />
       </div>
     </>
   ) : (
@@ -100,7 +116,13 @@ export function Editor() {
     </section>
   );
 }
-function NoteEditor({ note }: { note: Note }) {
+function NoteEditor({
+  note,
+  onAssistantChange,
+}: {
+  note: Note;
+  onAssistantChange: (open: boolean) => void;
+}) {
   const { data, run, notify, replace } = useLibrary();
   const navigate = useNavigate();
   const [params] = useSearchParams();
@@ -397,6 +419,7 @@ function NoteEditor({ note }: { note: Note }) {
     const grid = document.querySelector(".writing-grid");
     if (!grid) return;
     const observer = new ResizeObserver((entries) => {
+      if (entries[0].contentRect.width === 0) return;
       setWritingWidth(entries[0].contentRect.width);
       const narrow = entries[0].contentRect.width < 720;
       setCompact(narrow);
@@ -446,313 +469,378 @@ function NoteEditor({ note }: { note: Note }) {
         setPanel("analysis");
       })
       .catch((e) => setError(e.message));
+  const editorRegion = useAvailableWidth(".note-editor-with-assistant");
+  const [assistantWidth, setAssistantWidth] = usePanelWidth(
+    "note.assistant",
+    380,
+    320,
+    Math.min(560, Math.max(320, editorRegion - 568)),
+  );
+  const assistantOpen = panel === "analysis";
+  const assistantPage = assistantOpen && editorRegion < 900;
+  const assistantCallback = useRef(onAssistantChange);
+  assistantCallback.current = onAssistantChange;
+  useEffect(() => {
+    assistantCallback.current(assistantOpen);
+  }, [assistantOpen]);
+  useEffect(
+    () =>
+      registerPendingEditor(note.id, async () => {
+        await saveRef.current(false);
+        if (dirty.current) throw Error("请先完成输入并保存正文，再进行此操作");
+      }),
+    [note.id],
+  );
   return (
-    <article
-      className="content-panel editor-detail glass"
-      onPointerDownCapture={(e) => {
-        if ((e.target as Element).closest("[data-note-panel]"))
-          selectionLocked.current = true;
+    <div
+      className={`note-editor-with-assistant ${assistantOpen ? "assistant-open" : ""} ${assistantPage ? "inspector-page" : ""}`}
+      style={{
+        gridTemplateColumns:
+          assistantOpen && !assistantPage
+            ? `minmax(0,1fr) 6px ${assistantWidth}px`
+            : "minmax(0,1fr)",
       }}
     >
-      <PageHead
-        kicker="WRITE & THINK"
-        title={
-          <input
-            className="title-input"
-            aria-label="笔记标题"
-            value={title}
-            onCompositionStart={() => setComposing(true)}
-            onCompositionEnd={() => setComposing(false)}
-            onChange={(e) =>
-              edit({ ...current.current, title: e.target.value })
-            }
-          />
-        }
-        description={
-          <>
-            <span className="note-path">
-              <button
-                onClick={() =>
-                  navigate(
-                    `/sections/${note.section}/folders/${note.folderId || "root"}`,
-                  )
-                }
-              >
-                {folderPath(data!.folders, note.folderId, note.section)}
-              </button>
-            </span>
-            {note.tags.length > 0 && ` · ${note.tags.join("、")}`}
-          </>
-        }
-        action={
-          <button
-            className="primary"
-            disabled={busy || composing}
-            onClick={() => void save(true)}
-            title="当前内容会自动保存；点击另留一个可恢复的版本"
-          >
-            {busy ? "正在保存" : "保存版本"}
-          </button>
-        }
-      />
-      <div className="editor-toolbar">
-        <div className="segmented" role="tablist" aria-label="编辑模式">
-          {(["source", "read", "split", "rich"] as const).map((m, i) => (
-            <button
-              key={m}
-              role="tab"
-              aria-selected={mode === m}
-              className={mode === m ? "selected" : ""}
-              onClick={() => changeMode(m)}
-            >
-              {["编辑", "预览", "分栏", "富文本"][i]}
-            </button>
-          ))}
-        </div>
-        <div className="action-row">
-          {writingWidth >= 840 && (
-            <>
-              <button
-                className="secondary"
-                data-note-panel
-                onClick={() => setPanel("attachments")}
-              >
-                附件 {data!.assets.filter((a) => a.noteId === note.id).length}
-              </button>
-              <button className="secondary" onClick={() => setPanel("history")}>
-                手动历史
-              </button>
-              <button
-                className="secondary"
-                disabled={busy || composing}
-                onClick={analyze}
-              >
-                AI 分析
-              </button>
-            </>
-          )}
-          <button
-            ref={toolsButton}
-            className="icon-btn"
-            aria-label="笔记更多操作"
-            title="笔记工具与更多操作"
-            aria-haspopup="menu"
-            aria-expanded={toolsOpen}
-            onClick={() => setToolsOpen(!toolsOpen)}
-          >
-            <Icon name="more" />
-          </button>
-        </div>
-      </div>
-      {toolsOpen && toolsButton.current && (
-        <AnchoredMenu
-          anchor={toolsButton.current}
-          label="笔记工具"
-          onClose={() => setToolsOpen(false)}
-        >
-          <button
-            role="menuitem"
-            data-note-panel
-            onClick={() => setPanel("attachments")}
-          >
-            附件 {data!.assets.filter((a) => a.noteId === note.id).length}
-          </button>
-          <button role="menuitem" onClick={() => setPanel("history")}>
-            手动历史
-          </button>
-          <button
-            role="menuitem"
-            disabled={busy || composing}
-            onClick={analyze}
-          >
-            AI 分析
-          </button>
-          <button role="menuitem" onClick={() => setPanel("meta")}>
-            移动、标签与删除
-          </button>
-        </AnchoredMenu>
-      )}
-      <ErrorMessage message={error} />
-      {uploadProgress && (
-        <p role="status">
-          {uploadProgress}{" "}
-          <button onClick={() => uploadController.current?.abort()}>
-            取消上传
-          </button>
-        </p>
-      )}
-      {recoveredDraft && (
-        <div className="inline-note">
-          发现其他标签页留下的草稿。
-          <button
-            onClick={() => {
-              edit(recoveredDraft);
-              setRecoveredDraft(null);
-            }}
-          >
-            恢复此草稿
-          </button>
-          <button
-            onClick={() => {
-              downloadBlob(
-                new Blob([recoveredDraft.body], { type: "text/markdown" }),
-                safeName(recoveredDraft.title) + "-草稿.md",
-              );
-            }}
-          >
-            下载草稿
-          </button>
-          <button onClick={() => setRecoveredDraft(null)}>暂不恢复</button>
-        </div>
-      )}
-      <div
-        className="writing-grid"
-        onCompositionStart={() => setComposing(true)}
-        onCompositionEnd={() => setComposing(false)}
-        data-mode={mode}
-        style={
-          {
-            gridTemplateColumns:
-              mode === "split"
-                ? `minmax(0,1fr) 6px ${previewWidth}px`
-                : undefined,
-            columnGap: mode === "split" ? 0 : undefined,
-            "--reading-size": `${data!.preferences.fontSize}px`,
-            "--reading-width": `${data!.preferences.readingWidth}px`,
-          } as React.CSSProperties
-        }
+      <article
+        className="content-panel editor-detail glass"
+        onPointerDownCapture={(e) => {
+          if ((e.target as Element).closest("[data-note-panel]"))
+            selectionLocked.current = true;
+        }}
       >
-        {mode === "rich" ? (
-          <Suspense fallback={<p>正在加载富文本编辑器…</p>}>
-            <RichEditor
-              key={richKey}
-              initial={body}
-              onSelection={(from, to) => {
-                if (!selectionLocked.current)
-                  richSelection.current = { from, to };
-              }}
-              onChange={(body) => edit({ ...current.current, body })}
-            />
-          </Suspense>
-        ) : (
-          <>
-            <SourceEditor
-              value={body}
-              onChange={(body) => edit({ ...current.current, body })}
-              onComposition={setComposing}
-              onSave={() => void save(true)}
-              highlight={params.get("highlight") || undefined}
-              onFiles={(f) => void files(f)}
-              onPaste={paste}
-              onReady={(fn) => {
-                sourceInsert.current = fn;
-              }}
-              onError={setError}
-            />
-            {mode === "split" && (
-              <ResizeHandle
-                label="调整编辑与预览宽度"
-                value={previewWidth}
-                onChange={setPreviewWidth}
-                min={240}
-                max={Math.max(240, writingWidth - 280)}
-                reverse
-                reset={380}
-              />
-            )}
-            <div className="reading-block">
-              <MarkdownView body={body} />
-            </div>
-          </>
-        )}
-      </div>
-      <div className="savebar">
-        <span role="status">{status}</span>
-        <div className="action-row">
-          <button
-            className="text-button"
-            data-note-panel
-            onClick={() => setPanel("references")}
-          >
-            内部引用
-          </button>
-          <button
-            className="text-button"
-            onClick={() =>
-              void (
-                demoMode
-                  ? exportNote({ ...note, title, body }, data!)
-                  : save(false).then(() => {
-                      if (dirty.current)
-                        throw Error("保存尚未成功，请联网后重试导出");
-                      return exportServer(note.id);
-                    })
-              ).catch((e) => setError(e.message))
-            }
-          >
-            导出 Markdown
-          </button>
-          <button
-            className="text-button"
-            onClick={() => {
-              if (!demoMode) {
-                void save(false)
-                  .then(() => {
-                    if (dirty.current)
-                      throw Error("保存尚未成功，请联网后重试导出");
-                    return exportServer(note.id, true);
-                  })
-                  .catch((e) => setError(e.message));
-                return;
+        <PageHead
+          kicker="WRITE & THINK"
+          title={
+            <input
+              className="title-input"
+              aria-label="笔记标题"
+              value={title}
+              onCompositionStart={() => setComposing(true)}
+              onCompositionEnd={() => setComposing(false)}
+              onChange={(e) =>
+                edit({ ...current.current, title: e.target.value })
               }
-              setMode("read");
-              setTimeout(() => window.print(), 300);
-            }}
-          >
-            导出 PDF
-          </button>
-          {error && (
+            />
+          }
+          description={
+            <>
+              <span className="note-path">
+                <button
+                  onClick={() =>
+                    navigate(
+                      `/sections/${note.section}/folders/${note.folderId || "root"}`,
+                    )
+                  }
+                >
+                  {folderPath(data!.folders, note.folderId, note.section)}
+                </button>
+              </span>
+              {note.tags.length > 0 && ` · ${note.tags.join("、")}`}
+            </>
+          }
+          action={
             <button
-              className="text-button"
-              onClick={() =>
+              className="primary"
+              disabled={busy || composing}
+              onClick={() => void save(true)}
+              title="当前内容会自动保存；点击另留一个可恢复的版本"
+            >
+              {busy ? "正在保存" : "保存版本"}
+            </button>
+          }
+        />
+        <div className="editor-toolbar">
+          <div className="segmented" role="tablist" aria-label="编辑模式">
+            {(["source", "read", "split", "rich"] as const).map((m, i) => (
+              <button
+                key={m}
+                role="tab"
+                aria-selected={mode === m}
+                className={mode === m ? "selected" : ""}
+                onClick={() => changeMode(m)}
+              >
+                {["编辑", "预览", "分栏", "富文本"][i]}
+              </button>
+            ))}
+          </div>
+          <div className="action-row">
+            {writingWidth >= 840 && (
+              <>
+                <button
+                  className="secondary"
+                  data-note-panel
+                  onClick={() => setPanel("attachments")}
+                >
+                  附件 {data!.assets.filter((a) => a.noteId === note.id).length}
+                </button>
+                <button
+                  className="secondary"
+                  onClick={() => setPanel("history")}
+                >
+                  手动历史
+                </button>
+                <button
+                  className="secondary"
+                  disabled={busy || composing}
+                  onClick={analyze}
+                >
+                  AI 分析
+                </button>
+              </>
+            )}
+            <button
+              ref={toolsButton}
+              className="icon-btn"
+              aria-label="笔记更多操作"
+              title="笔记工具与更多操作"
+              aria-haspopup="menu"
+              aria-expanded={toolsOpen}
+              onClick={() => setToolsOpen(!toolsOpen)}
+            >
+              <Icon name="more" />
+            </button>
+          </div>
+        </div>
+        {toolsOpen && toolsButton.current && (
+          <AnchoredMenu
+            anchor={toolsButton.current}
+            label="笔记工具"
+            onClose={() => setToolsOpen(false)}
+          >
+            <button
+              role="menuitem"
+              data-note-panel
+              onClick={() => setPanel("attachments")}
+            >
+              附件 {data!.assets.filter((a) => a.noteId === note.id).length}
+            </button>
+            <button role="menuitem" onClick={() => setPanel("history")}>
+              手动历史
+            </button>
+            <button
+              role="menuitem"
+              disabled={busy || composing}
+              onClick={analyze}
+            >
+              AI 分析
+            </button>
+            <button role="menuitem" onClick={() => setPanel("meta")}>
+              移动、标签与删除
+            </button>
+          </AnchoredMenu>
+        )}
+        {note.archivedAt && (
+          <p className="inline-note">这篇笔记已归档，仍可阅读和编辑。</p>
+        )}
+        <ErrorMessage message={error} />
+        {uploadProgress && (
+          <p role="status">
+            {uploadProgress}{" "}
+            <button onClick={() => uploadController.current?.abort()}>
+              取消上传
+            </button>
+          </p>
+        )}
+        {recoveredDraft && (
+          <div className="inline-note">
+            发现其他标签页留下的草稿。
+            <button
+              onClick={() => {
+                edit(recoveredDraft);
+                setRecoveredDraft(null);
+              }}
+            >
+              恢复此草稿
+            </button>
+            <button
+              onClick={() => {
                 downloadBlob(
-                  new Blob([body], { type: "text/markdown" }),
-                  safeName(title) + "-草稿.md",
-                )
-              }
+                  new Blob([recoveredDraft.body], { type: "text/markdown" }),
+                  safeName(recoveredDraft.title) + "-草稿.md",
+                );
+              }}
             >
               下载草稿
             </button>
+            <button onClick={() => setRecoveredDraft(null)}>暂不恢复</button>
+          </div>
+        )}
+        <div
+          className="writing-grid"
+          onCompositionStart={() => setComposing(true)}
+          onCompositionEnd={() => setComposing(false)}
+          data-mode={mode}
+          style={
+            {
+              gridTemplateColumns:
+                mode === "split"
+                  ? `minmax(0,1fr) 6px ${previewWidth}px`
+                  : undefined,
+              columnGap: mode === "split" ? 0 : undefined,
+              "--reading-size": `${data!.preferences.fontSize}px`,
+              "--reading-width": `${data!.preferences.readingWidth}px`,
+            } as React.CSSProperties
+          }
+        >
+          {mode === "rich" ? (
+            <Suspense fallback={<p>正在加载富文本编辑器…</p>}>
+              <RichEditor
+                key={richKey}
+                initial={body}
+                onSelection={(from, to) => {
+                  if (!selectionLocked.current)
+                    richSelection.current = { from, to };
+                }}
+                onChange={(body) => edit({ ...current.current, body })}
+              />
+            </Suspense>
+          ) : (
+            <>
+              <SourceEditor
+                value={body}
+                onChange={(body) => edit({ ...current.current, body })}
+                onComposition={setComposing}
+                onSave={() => void save(true)}
+                highlight={params.get("highlight") || undefined}
+                onFiles={(f) => void files(f)}
+                onPaste={paste}
+                onReady={(fn) => {
+                  sourceInsert.current = fn;
+                }}
+                onError={setError}
+              />
+              {mode === "split" && (
+                <ResizeHandle
+                  label="调整编辑与预览宽度"
+                  value={previewWidth}
+                  onChange={setPreviewWidth}
+                  min={240}
+                  max={Math.max(240, writingWidth - 280)}
+                  reverse
+                  reset={380}
+                />
+              )}
+              <div className="reading-block">
+                <MarkdownView body={body} />
+              </div>
+            </>
           )}
         </div>
-      </div>
-      {panel === "attachments" && (
-        <Attachments
-          note={{ ...note, body }}
-          onClose={() => setPanel("")}
-          onInsert={insert}
-        />
-      )}{" "}
-      {panel === "history" && (
-        <History
-          note={note}
-          onClose={() => setPanel("")}
-          onRestore={async (id) => {
-            clearTimeout(timer.current);
-            clearTimeout(draftTimer.current);
-            await queue.current.catch(() => {});
-            const v = data!.versions.find((v) => v.id === id)!;
-            await run({ type: "history.restore", id: note.id, versionId: id });
-            seq.current++;
-            dirty.current = false;
-            setTitle(v.title);
-            setBody(v.body);
-            current.current = { title: v.title, body: v.body };
-            await clearDraft(note.id, note.libraryEpoch);
-            setStatus(demoMode ? "已在此浏览器恢复所选版本" : "已恢复所选版本");
-            setRichKey((k) => k + 1);
-            setMode("source");
-          }}
+        <div className="savebar">
+          <span role="status">{status}</span>
+          <div className="action-row">
+            <button
+              className="text-button"
+              data-note-panel
+              onClick={() => setPanel("references")}
+            >
+              内部引用
+            </button>
+            <button
+              className="text-button"
+              onClick={() =>
+                void (
+                  demoMode
+                    ? exportNote({ ...note, title, body }, data!)
+                    : save(false).then(() => {
+                        if (dirty.current)
+                          throw Error("保存尚未成功，请联网后重试导出");
+                        return exportServer(note.id);
+                      })
+                ).catch((e) => setError(e.message))
+              }
+            >
+              导出 Markdown
+            </button>
+            <button
+              className="text-button"
+              onClick={() => {
+                if (!demoMode) {
+                  void save(false)
+                    .then(() => {
+                      if (dirty.current)
+                        throw Error("保存尚未成功，请联网后重试导出");
+                      return exportServer(note.id, true);
+                    })
+                    .catch((e) => setError(e.message));
+                  return;
+                }
+                setMode("read");
+                setTimeout(() => window.print(), 300);
+              }}
+            >
+              导出 PDF
+            </button>
+            {error && (
+              <button
+                className="text-button"
+                onClick={() =>
+                  downloadBlob(
+                    new Blob([body], { type: "text/markdown" }),
+                    safeName(title) + "-草稿.md",
+                  )
+                }
+              >
+                下载草稿
+              </button>
+            )}
+          </div>
+        </div>
+        {panel === "attachments" && (
+          <Attachments
+            note={{ ...note, body }}
+            onClose={() => setPanel("")}
+            onInsert={insert}
+          />
+        )}{" "}
+        {panel === "history" && (
+          <History
+            note={note}
+            onClose={() => setPanel("")}
+            onRestore={async (id) => {
+              clearTimeout(timer.current);
+              clearTimeout(draftTimer.current);
+              await queue.current.catch(() => {});
+              const v = data!.versions.find((v) => v.id === id)!;
+              await run({
+                type: "history.restore",
+                id: note.id,
+                versionId: id,
+              });
+              seq.current++;
+              dirty.current = false;
+              setTitle(v.title);
+              setBody(v.body);
+              current.current = { title: v.title, body: v.body };
+              await clearDraft(note.id, note.libraryEpoch);
+              setStatus(
+                demoMode ? "已在此浏览器恢复所选版本" : "已恢复所选版本",
+              );
+              setRichKey((k) => k + 1);
+              setMode("source");
+            }}
+          />
+        )}
+        {panel === "references" && (
+          <References
+            note={note}
+            onClose={() => setPanel("")}
+            onInsert={insert}
+          />
+        )}{" "}
+        {panel === "meta" && (
+          <NoteActions note={note} onClose={() => setPanel("")} />
+        )}
+      </article>
+      {assistantOpen && !assistantPage && (
+        <ResizeHandle
+          label="调整笔记助手宽度"
+          value={assistantWidth}
+          onChange={setAssistantWidth}
+          min={320}
+          max={Math.min(560, Math.max(320, editorRegion - 568))}
+          reverse
+          reset={380}
         />
       )}
       {panel === "analysis" && (
@@ -761,16 +849,6 @@ function NoteEditor({ note }: { note: Note }) {
           onClose={() => setPanel("")}
         />
       )}{" "}
-      {panel === "references" && (
-        <References
-          note={note}
-          onClose={() => setPanel("")}
-          onInsert={insert}
-        />
-      )}{" "}
-      {panel === "meta" && (
-        <NoteActions note={note} onClose={() => setPanel("")} />
-      )}
-    </article>
+    </div>
   );
 }

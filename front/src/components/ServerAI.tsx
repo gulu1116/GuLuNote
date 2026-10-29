@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, write } from "../data/server";
-import { Modal, ErrorMessage } from "./Primitives";
+import { Inspector } from "./Inspector";
+import { ErrorMessage } from "./Primitives";
 import { type Note, uid } from "../data/types";
 import { useLibrary } from "../data/context";
 import {
@@ -161,7 +162,7 @@ export function ServerAnalysis({
     }
   };
   return (
-    <Modal side title="分析当前笔记" onClose={onClose}>
+    <Inspector title="分析当前笔记" onClose={onClose}>
       <p>分析已保存的标题和正文，摘要独立保存。</p>
       <ProviderChoice onSelect={setProvider} needsAgent={mode === "agent"} />
       <label>
@@ -296,6 +297,6 @@ export function ServerAnalysis({
         </div>
       )}
       <OrganizationHistory noteId={note.id} />
-    </Modal>
+    </Inspector>
   );
 }

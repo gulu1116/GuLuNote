@@ -67,7 +67,9 @@ export function AnchoredMenu({
   label,
   onClose,
   children,
+  closeOnSelect = true,
 }: {
+  closeOnSelect?: boolean;
   anchor: HTMLElement;
   label: string;
   onClose: () => void;
@@ -119,7 +121,11 @@ export function AnchoredMenu({
       aria-label={label}
       style={position}
       onClick={(e) => {
-        if ((e.target as Element).closest("button:not(:disabled)")) onClose();
+        if (
+          closeOnSelect &&
+          (e.target as Element).closest("button:not(:disabled)")
+        )
+          onClose();
       }}
       onKeyDown={(e) => {
         if (e.key === "Escape" || e.key === "Tab") {

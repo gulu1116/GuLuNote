@@ -339,6 +339,15 @@ async function applyServer(c: Command) {
         throw Error(remaining.blocked_reason || "修改已保存在浏览器，等待同步");
       break;
     }
+    case "note.rename": {
+      const current = await api(`/notes/${id}`);
+      await write(
+        `/notes/${id}/title`,
+        { expected_revision: current.revision, title: c.title },
+        "PUT",
+      );
+      break;
+    }
     case "note.meta": {
       const patch = c.patch;
       for (const [field, value] of Object.entries(patch)) {

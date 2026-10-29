@@ -28,21 +28,23 @@ export function AppShell() {
       ? "工作台"
       : path.startsWith("/sections") || path === "/inbox"
         ? "我的知识库"
-        : path === "/archive"
-          ? "已归档"
-          : path === "/trash"
-            ? "回收站"
-            : path.startsWith("/notes")
-              ? "笔记"
-              : path.startsWith("/search")
-                ? "搜索"
-                : path.startsWith("/planner")
-                  ? "计划与待办"
-                  : path.startsWith("/assistant")
-                    ? "AI 助手"
-                    : path.startsWith("/activity")
-                      ? "后台任务"
-                      : "设置与数据";
+        : path === "/organize"
+          ? "整理笔记"
+          : path === "/archive"
+            ? "已归档"
+            : path === "/trash"
+              ? "回收站"
+              : path.startsWith("/notes")
+                ? "笔记"
+                : path.startsWith("/search")
+                  ? "搜索"
+                  : path.startsWith("/planner")
+                    ? "计划与待办"
+                    : path.startsWith("/assistant")
+                      ? "AI 助手"
+                      : path.startsWith("/activity")
+                        ? "后台任务"
+                        : "设置与数据";
   useEffect(() => {
     setMenu(false);
     window.scrollTo(0, 0);
@@ -125,7 +127,7 @@ export function AppShell() {
         s,
         s === "inbox" ? "/inbox" : `/sections/${s}/folders/root`,
         s === "inbox" ? path === "/inbox" : path.includes(`/sections/${s}`),
-        data?.notes.filter((n) => n.section === s).length,
+        data?.notes.filter((n) => n.section === s && !n.archivedAt).length,
       ),
     );
   const newButton = (

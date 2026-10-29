@@ -37,6 +37,10 @@ class Move(Expected):
     target_folder_id: str
 
 
+class Rename(Expected):
+    title: str = Field(min_length=1, max_length=512)
+
+
 class Flag(Expected):
     value: bool
 
@@ -107,6 +111,32 @@ def register(app):
                 (db.config.root / "secrets/session.key").read_bytes(),
             ),
         )
+
+    @app.put("/api/v1/notes/{id}/title")
+    def rename(id: str, cmd: Rename, request: Request):
+        def action(tx):
+            n = service.get(tx.conn, tx.lid, id)
+            require(
+                n["revision"] == int(cmd.expected_revision),
+                "REVISION_CONFLICT",
+                "笔记已变化，请重试",
+            )
+            from app.core.types import content_hash, now
+
+            n.update(
+                title=cmd.title.strip() or "未命名笔记",
+                revision=n["revision"] + 1,
+                updated_at=now(),
+            )
+            n["content_hash"] = content_hash(n["title"], n["markdown"])
+            tx.conn.execute(update(notes).where(notes.c.id == id).values(**n))
+            for hook in service.save_hooks:
+                hook(tx, n)
+            tx.head["search_revision"] += 1
+            tx.change("note", id, n["revision"])
+            return {"id": id, "revision": str(n["revision"])}
+
+        return write(request, cmd, "PUT /notes/" + id + "/title", action)
 
     @app.put("/api/v1/notes/{id}/archive")
     def archive(id: str, cmd: Flag, request: Request):

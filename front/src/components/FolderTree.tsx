@@ -1,8 +1,16 @@
+import { NoteMenu } from "./NoteMenu";
+import { NoteActions } from "./NoteActions";
 import { useEffect, useRef, useState, type DragEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { resolveCreated } from "../data/repository";
-import { type Folder, type Section, sectionNames, uid } from "../data/types";
+import {
+  type Folder,
+  type Note,
+  type Section,
+  sectionNames,
+  uid,
+} from "../data/types";
 import { descendants, folderPath } from "../lib/domain";
 import { AnchoredMenu, ErrorMessage, Icon, Modal } from "./Primitives";
 import { FolderSelect } from "./FolderPicker";
@@ -45,6 +53,44 @@ export function FolderTree({
     [busy, setBusy] = useState(false);
   const treeRef = useRef<HTMLDivElement>(null);
   const menuAnchor = useRef<HTMLElement | null>(null);
+  const [noteMenu, setNoteMenu] = useState<{
+    note: Note;
+    anchor: HTMLElement;
+  } | null>(null);
+  const [detailNote, setDetailNote] = useState<Note | null>(null);
+  const [renaming, setRenaming] = useState<Note | null>(null);
+  const [noteName, setNoteName] = useState("");
+  const rename = (note: Note) => {
+    setRenaming(note);
+    setNoteName(note.title);
+  };
+  const createNote = async (parentId: string | null) => {
+    const id = uid(),
+      at = new Date().toISOString();
+    setMenu(null);
+    setError("");
+    try {
+      await run({
+        type: "note.create",
+        note: {
+          id,
+          title: "未命名笔记",
+          body: "",
+          section,
+          folderId: parentId,
+          tags: [],
+          pinned: false,
+          favorite: false,
+          revision: 1,
+          createdAt: at,
+          updatedAt: at,
+        },
+      });
+      navigate(`/notes/${resolveCreated(id)}`);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
   const [query, setQuery] = useState("");
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const currentNote = currentNoteId
@@ -262,41 +308,95 @@ export function FolderTree({
               .includes(search)),
       )
       .sort((a, b) => a.title.localeCompare(b.title, "zh"))
-      .map((n) => (
-        <button
-          key={n.id}
-          className={`tree-row tree-note-row ${currentNoteId === n.id ? "active" : ""}`}
-          data-note-id={n.id}
-          style={{ paddingLeft: 26 + depth * 10 }}
-          draggable={!busy}
-          onDragStart={(e) => dragStart(e, "note", n.id)}
-          onDragEnd={() => setDropTarget(null)}
-          role="treeitem"
-          aria-level={depth + 1}
-          aria-selected={currentNoteId === n.id}
-          title={`${folderPath(data!.folders, n.folderId, section)} / ${n.title}`}
-          onClick={() => navigate(`/notes/${n.id}`)}
-          onKeyDown={(e) => {
-            if (e.key === "ArrowDown") {
+      .map((n) =>
+        renaming?.id === n.id ? (
+          <form
+            className="inline-create"
+            key={n.id}
+            onSubmit={async (e) => {
               e.preventDefault();
-              moveTreeFocus(e.currentTarget, 1);
-            } else if (e.key === "ArrowUp") {
+              setError("");
+              try {
+                await run({ type: "note.rename", id: n.id, title: noteName });
+                setRenaming(null);
+                requestAnimationFrame(() =>
+                  treeRef.current
+                    ?.querySelector<HTMLButtonElement>(
+                      `[data-note-id="${n.id}"]`,
+                    )
+                    ?.focus(),
+                );
+              } catch (e) {
+                setError((e as Error).message);
+              }
+            }}
+          >
+            <input
+              className="form-input"
+              autoFocus
+              aria-label="重命名笔记"
+              value={noteName}
+              required
+              maxLength={512}
+              onChange={(e) => setNoteName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  setRenaming(null);
+                  requestAnimationFrame(() =>
+                    treeRef.current
+                      ?.querySelector<HTMLButtonElement>(
+                        `[data-note-id="${n.id}"]`,
+                      )
+                      ?.focus(),
+                  );
+                }
+              }}
+            />
+          </form>
+        ) : (
+          <button
+            key={n.id}
+            className={`tree-row tree-note-row ${currentNoteId === n.id ? "active" : ""}`}
+            data-note-id={n.id}
+            style={{ paddingLeft: 26 + depth * 10 }}
+            draggable={!busy}
+            onDragStart={(e) => dragStart(e, "note", n.id)}
+            onDragEnd={() => setDropTarget(null)}
+            role="treeitem"
+            aria-level={depth + 1}
+            aria-selected={currentNoteId === n.id}
+            title={`${folderPath(data!.folders, n.folderId, section)} / ${n.title}`}
+            onClick={() => navigate(`/notes/${n.id}`)}
+            onContextMenu={(e) => {
               e.preventDefault();
-              moveTreeFocus(e.currentTarget, -1);
-            } else if (e.key === "ArrowLeft" && n.folderId) {
-              e.preventDefault();
-              treeRef.current
-                ?.querySelector<HTMLButtonElement>(
-                  `[data-folder-id="${n.folderId}"]`,
-                )
-                ?.focus();
-            }
-          }}
-        >
-          <Icon name="book" />
-          <span className="tree-label">{n.title}</span>
-        </button>
-      ));
+              setNoteMenu({ note: n, anchor: e.currentTarget });
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "F2") {
+                e.preventDefault();
+                rename(n);
+              } else if (e.key === "ArrowDown") {
+                e.preventDefault();
+                moveTreeFocus(e.currentTarget, 1);
+              } else if (e.key === "ArrowUp") {
+                e.preventDefault();
+                moveTreeFocus(e.currentTarget, -1);
+              } else if (e.key === "ArrowLeft" && n.folderId) {
+                e.preventDefault();
+                treeRef.current
+                  ?.querySelector<HTMLButtonElement>(
+                    `[data-folder-id="${n.folderId}"]`,
+                  )
+                  ?.focus();
+              }
+            }}
+          >
+            <Icon name="book" />
+            <span className="tree-label">{n.title}</span>
+          </button>
+        ),
+      );
   const tree = (parent: string | null, depth = 0): React.ReactNode =>
     data!.folders
       .filter(
@@ -412,6 +512,9 @@ export function FolderTree({
                 label={`${f.name}操作`}
                 onClose={() => setMenu(null)}
               >
+                <button role="menuitem" onClick={() => void createNote(f.id)}>
+                  新建笔记
+                </button>
                 <button role="menuitem" onClick={() => begin(f.id)}>
                   新建子文件夹
                 </button>
@@ -578,6 +681,18 @@ export function FolderTree({
         </button>
       )}
       <ErrorMessage message={error} />
+      {noteMenu && (
+        <NoteMenu
+          note={noteMenu.note}
+          anchor={noteMenu.anchor}
+          onClose={() => setNoteMenu(null)}
+          onRename={rename}
+          onDetails={setDetailNote}
+        />
+      )}
+      {detailNote && (
+        <NoteActions note={detailNote} onClose={() => setDetailNote(null)} />
+      )}
       {moving && (
         <Modal
           title="移动文件夹"

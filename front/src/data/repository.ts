@@ -54,6 +54,7 @@ export type Command =
         >
       >;
     }
+  | { type: "note.rename"; id: string; title: string }
   | { type: "note.delete"; id: string }
   | { type: "folder.save"; folder: Folder }
   | { type: "folder.delete"; id: string }
@@ -140,6 +141,12 @@ export function applyCommand(data: LibraryData, c: Command): LibraryData {
       }
       break;
     }
+    case "note.rename":
+      if (!n) throw Error("笔记不存在");
+      n.title = c.title.trim() || "未命名笔记";
+      n.revision = String(BigInt(n.revision) + 1n);
+      n.updatedAt = new Date().toISOString();
+      break;
     case "note.meta":
       if (!n) throw Error("笔记不存在");
       Object.assign(n, c.patch);
@@ -231,6 +238,8 @@ function apiCommand(c: Command): [string, string, unknown] {
           operation_id: uid(),
         },
       ];
+    case "note.rename":
+      return [`/notes/${c.id}/title`, "PUT", { title: c.title }];
     case "note.meta":
       return [`/notes/${c.id}`, "PATCH", c.patch];
     case "note.delete":

@@ -1,3 +1,4 @@
+import { Inspector } from "./Inspector";
 import { ServerAnalysis } from "./ServerAI";
 import { useState, useRef, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
@@ -361,7 +362,7 @@ function DemoAnalysis({ note, onClose }: { note: Note; onClose: () => void }) {
   const stale =
     data!.notes.find((n) => n.id === note.id)?.revision !== revision;
   return (
-    <Modal title="AI 分析与整理" onClose={onClose}>
+    <Inspector title="分析当前笔记" onClose={onClose}>
       <span className="tag">分析前确认</span>
       <p>范围：当前笔记的标题和正文</p>
       <p>结果：摘要、关键词、目录及标签建议。不会改写正文。</p>
@@ -436,7 +437,7 @@ function DemoAnalysis({ note, onClose }: { note: Note; onClose: () => void }) {
           </button>
         </>
       )}
-    </Modal>
+    </Inspector>
   );
 }
 
