@@ -1,4 +1,10 @@
 const messages: Record<string, string> = {
+  PDF_INVALID:
+    "PDF 无法读取，请检查文件是否完整（支持 20 MB 内的文本型 PDF）。",
+  PDF_ENCRYPTED: "这份 PDF 已加密，请先在本机解密后重新上传。",
+  PDF_NO_TEXT: "未提取到文字，可能是扫描件。本版暂不支持图片文字识别。",
+  PDF_LIMIT: "PDF 读取达到时间或资源上限，请拆分文件后重试。",
+  PDF_NOT_READY: "请先在附件区域读取 PDF 文字，再勾选提问。",
   RULE_PAUSED: "规则已暂停或修改，旧任务已停止",
   RULE_CHANGED: "规则目标或用户位置已变化，请重新核对",
   NOTE_DELETED: "资料已移入回收站或已删除",

@@ -3,7 +3,13 @@ import { useNavigate } from "react-router-dom";
 import { ProviderChoice } from "../components/ServerAI";
 import { api, resetConversation } from "../data/server";
 import { useLibrary } from "../data/context";
-import { type Answer, type Evidence, sectionNames, uid } from "../data/types";
+import {
+  type Answer,
+  type Evidence,
+  type QuestionOptions,
+  sectionNames,
+  uid,
+} from "../data/types";
 import { askLibrary, demoMode } from "../data/repository";
 import { folderPath, notesInScope } from "../lib/domain";
 import { ScopePicker } from "../components/ScopePicker";
@@ -15,6 +21,7 @@ import {
   aiPhase,
 } from "../lib/providers";
 import { PageHead, Modal, ErrorMessage } from "../components/Primitives";
+import { PdfSources } from "../components/PdfSources";
 import { AnalysisActions } from "../components/AnalysisActions";
 import { Conversations, type Conversation } from "../components/Conversations";
 import { MarkdownView } from "../components/MarkdownView";
@@ -49,6 +56,7 @@ function entry(r: any): Entry {
     answer:
       r.state === "completed" && result?.answer
         ? {
+            context: r.context_summary,
             requestId: r.id,
             sessionId: r.session_id,
             text: result.answer,
@@ -60,7 +68,12 @@ function entry(r: any): Entry {
               )
               .map((e: any) => ({
                 id: e.evidence_id,
-                noteId: e.note_id,
+                noteId: e.note_id || "",
+                sourceKind: e.source_kind,
+                metadata: e.metadata_json || undefined,
+                assetId: e.source_kind === "pdf" ? e.source_id : undefined,
+                taskId: e.source_kind === "task" ? e.source_id : undefined,
+                page: e.source_kind === "pdf" ? Number(e.anchor) : undefined,
                 title: e.title,
                 path: e.path_json.join(" / "),
                 quote: e.excerpt,
@@ -70,7 +83,19 @@ function entry(r: any): Entry {
         : undefined,
   };
 }
+const workflowPrompts = {
+  general: "",
+  compare:
+    "请对比这些资料的结论、原句、记录时间和适用条件。列出相同点与可能冲突，区分事实和推测，不自行决定哪篇正确，每项保留来源。",
+  decisions:
+    "请梳理这些资料中的决策变化：时间、选择、原因、依据和未解决问题。区分事件日期与笔记修改时间，没有依据的因果留作待确认，每项保留来源。",
+  weekly:
+    "请回顾本周资料中的新知识、反复出现的问题、未解决问题、未完成行动与值得重读的资料。只概括实际读取的资料和待办，保留来源，说明覆盖不足之处。",
+};
 type SavedView = {
+  workflow?: QuestionOptions["workflow"];
+  pdfIds?: string[];
+  includeTasks?: boolean;
   id: string;
   scope: string;
   selected: string[];
@@ -79,6 +104,17 @@ type SavedView = {
   providerRevision?: string;
 };
 function savedView(): SavedView | null {
+  const params = new URLSearchParams(location.search);
+  const workflow = params.get("workflow") as QuestionOptions["workflow"];
+  if (params.has("notes") || (workflow && workflow in workflowPrompts))
+    return {
+      id: "",
+      scope: params.has("notes") ? "selected" : "all",
+      selected: (params.get("notes") || "").split(",").filter(Boolean),
+      archived: false,
+      workflow: workflow && workflow in workflowPrompts ? workflow : "general",
+      includeTasks: workflow === "weekly",
+    };
   try {
     return JSON.parse(
       sessionStorage.getItem("gulunote.assistant.view") || "null",
@@ -91,8 +127,22 @@ export function Assistant() {
   const { data } = useLibrary();
   const navigate = useNavigate();
   const [initial] = useState(savedView);
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    if (params.has("notes") || params.has("workflow"))
+      navigate("/assistant", { replace: true });
+  }, [navigate]);
   const [sessionId, setSessionId] = useState(initial?.id || "");
-  const [question, setQuestion] = useState(""),
+  const [workflow, setWorkflow] = useState<QuestionOptions["workflow"]>(
+    initial?.workflow || "general",
+  );
+  const [pdfIds, setPdfIds] = useState<string[]>(initial?.pdfIds || []);
+  const [includeTasks, setIncludeTasks] = useState(
+    initial?.includeTasks || false,
+  );
+  const [question, setQuestion] = useState(
+      initial?.workflow ? workflowPrompts[initial.workflow] : "",
+    ),
     [scope, setScope] = useState(initial?.scope || "all"),
     [selected, setSelected] = useState<string[]>(initial?.selected || []),
     [scopeOpen, setScopeOpen] = useState(false);
@@ -155,6 +205,9 @@ export function Assistant() {
         archived: includeArchived,
         providerId: provider?.id,
         providerRevision: provider?.revision,
+        workflow,
+        pdfIds,
+        includeTasks,
       }),
     );
   }, [
@@ -164,6 +217,9 @@ export function Assistant() {
     includeArchived,
     provider?.id,
     provider?.revision,
+    workflow,
+    pdfIds.join(","),
+    includeTasks,
   ]);
   const newTopic = () => {
     resetConversation();
@@ -197,6 +253,9 @@ export function Assistant() {
       setSelected(c.scope.note_ids || []);
       setIncludeArchived(!!c.scope.include_archived);
       setSessionId(c.id);
+      setWorkflow(c.workflow || "general");
+      setPdfIds(c.scope.pdf_asset_ids || []);
+      setIncludeTasks(!!c.scope.include_tasks);
       setError("");
       if (!p || String(p.revision) !== c.provider_revision)
         setError(
@@ -262,6 +321,7 @@ export function Assistant() {
         },
         includeArchived,
         sessionId || undefined,
+        { workflow, pdfIds, includeTasks },
       );
       if (answer.sessionId) setSessionId(answer.sessionId);
       setEntries((items) =>
@@ -294,6 +354,16 @@ export function Assistant() {
     scope === "selected" ? selected : scope,
     includeArchived,
   );
+  const allowedAssets = data!.assets.filter((a) =>
+    availableNotes.some((n) => n.id === a.noteId),
+  );
+  const assetKey = allowedAssets.map((a) => a.id).join(",");
+  useEffect(() => {
+    setPdfIds((old) => {
+      const next = old.filter((id) => allowedAssets.some((a) => a.id === id));
+      return next.length === old.length ? old : next;
+    });
+  }, [assetKey]);
   return (
     <section className="content-panel assistant-page">
       <PageHead
@@ -327,6 +397,37 @@ export function Assistant() {
             添加 API 服务
           </button>
         </div>
+      )}
+      <div className="action-row" aria-label="资料使用方式">
+        {(
+          [
+            ["general", "自由提问"],
+            ["compare", "比较资料"],
+            ["decisions", "梳理决策"],
+            ["weekly", "回顾本周"],
+          ] as const
+        ).map(([key, label]) => (
+          <button
+            key={key}
+            className="secondary"
+            disabled={!!busy}
+            aria-pressed={workflow === key}
+            onClick={() => {
+              newTopic();
+              setWorkflow(key);
+              setQuestion(workflowPrompts[key]);
+              if (key === "weekly") setIncludeTasks(true);
+            }}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {workflow !== "general" && (
+        <p className="inline-note">
+          这只是问题草稿；请先核对范围，再发送。每次最多读取 8
+          份来源；本周按设置的时区从周一起算，仅选取本周修改的笔记和范围内待办。模型会列出实际引用，不会改动原资料。
+        </p>
       )}
       <div className="scope-bar">
         <span className="tag">范围：{scopeName}</span>
@@ -370,10 +471,37 @@ export function Assistant() {
         />
         问答包含已归档笔记
       </label>
+      {!demoMode && (
+        <>
+          <label className="checkline">
+            <input
+              type="checkbox"
+              checked={includeTasks}
+              disabled={!!busy}
+              onChange={(e) => {
+                newTopic();
+                setIncludeTasks(e.target.checked);
+              }}
+            />
+            包含所选范围的待办（最多 4
+            项，优先未完成；全库范围含未关联笔记的待办）
+          </label>
+          <PdfSources
+            assets={allowedAssets}
+            selected={pdfIds}
+            disabled={!!busy}
+            onChange={(ids) => {
+              newTopic();
+              setPdfIds(ids);
+            }}
+          />
+        </>
+      )}
       <details className="scope-preview">
         <summary>本次可查阅 {availableNotes.length} 篇笔记</summary>
         <p className="inline-note">
-          模型会按问题检索和读取下面范围内的资料，回答会列出实际引用的来源。不会自动修改笔记、目录或标签。
+          模型会按问题检索下面范围的资料，每次最多 8 份来源（含 PDF
+          页和待办），回答列出实际引用。不会自动修改笔记、目录或标签。
         </p>
         <ul>
           {availableNotes.map((n) => (
@@ -426,6 +554,24 @@ export function Assistant() {
                       text={item.answer.text}
                     />
                   )}
+                {item.answer.context && (
+                  <div className="inline-note">
+                    {!!item.answer.context.tasks_available && (
+                      <p>
+                        本次提供待办 {item.answer.context.tasks_read} /{" "}
+                        {item.answer.context.tasks_available}{" "}
+                        项。其余待办未包含在本次回答中。
+                      </p>
+                    )}
+                    {item.answer.context.pdf.map((d) => (
+                      <p key={d.asset_id}>
+                        {d.name}：本机处理 {d.processed_pages} / {d.total_pages}{" "}
+                        页；本次仅提供第 {d.selected_pages.join("、")} 页片段
+                        {d.partial ? "；部分文件内容尚未识别" : ""}。
+                      </p>
+                    ))}
+                  </div>
+                )}
                 {item.answer.agentSteps !== undefined && (
                   <p className="inline-note">
                     已完成 {item.answer.agentSteps} 次资料查阅
@@ -545,8 +691,31 @@ export function Assistant() {
         <Modal side title="来源段落" onClose={() => setEvidence(null)}>
           <h3>{evidence.title}</h3>
           <small>{evidence.path}</small>
+          <p className="inline-note">
+            来源版本 {evidence.revision}
+            {evidence.metadata?.updated_at
+              ? ` · 笔记修改时间 ${new Date(evidence.metadata.updated_at).toLocaleString("zh-CN")}`
+              : ""}
+            {evidence.metadata?.partial ? " · 本次只读取相关片段" : ""}
+          </p>
           <blockquote>{evidence.quote}</blockquote>
-          {!data!.notes.some((n) => n.id === evidence.noteId) ? (
+          {evidence.sourceKind === "pdf" ? (
+            <a
+              className="primary"
+              href={`/api/v1/assets/${evidence.assetId}/pdf#page=${evidence.page}`}
+              target="_blank"
+              rel="noreferrer"
+            >
+              打开 PDF 第 {evidence.page} 页
+            </a>
+          ) : evidence.sourceKind === "task" ? (
+            <button
+              className="primary"
+              onClick={() => navigate(`/planner?task=${evidence.taskId}`)}
+            >
+              打开来源待办
+            </button>
+          ) : !data!.notes.some((n) => n.id === evidence.noteId) ? (
             <p>来源已删除。</p>
           ) : (
             <>

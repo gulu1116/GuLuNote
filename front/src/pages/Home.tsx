@@ -79,7 +79,9 @@ export function Home() {
                 >
                   {i ? "置顶" : "最近写下"}
                   {i === 1 && (
-                    <small>{d.notes.filter((n) => n.pinned).length}</small>
+                    <small>
+                      {d.notes.filter((n) => n.pinned && !n.archivedAt).length}
+                    </small>
                   )}
                 </button>
               ))}

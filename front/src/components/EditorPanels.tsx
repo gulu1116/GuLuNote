@@ -441,6 +441,10 @@ function DemoAnalysis({ note, onClose }: { note: Note; onClose: () => void }) {
   );
 }
 
-export function Analysis(props: { note: Note; onClose: () => void }) {
+export function Analysis(props: {
+  note: Note;
+  onClose: () => void;
+  onInsert?: (text: string) => void;
+}) {
   return demoMode ? <DemoAnalysis {...props} /> : <ServerAnalysis {...props} />;
 }

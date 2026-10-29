@@ -337,6 +337,7 @@ export async function askLibrary(
   onProgress?: (r: any) => void,
   includeArchived = false,
   sessionId?: string,
+  options: import("./types").QuestionOptions = {},
 ): Promise<Answer> {
   if (!demoMode)
     return askServer(
@@ -346,6 +347,7 @@ export async function askLibrary(
       onProgress,
       includeArchived,
       sessionId,
+      options,
     );
   await new Promise<void>((resolve, reject) => {
     const t = setTimeout(resolve, 500);

@@ -573,6 +573,7 @@ export function Activity() {
     provider_test: "AI 服务测试",
     ai_question: "知识库问答",
     ai_analysis: "笔记分析",
+    pdf_extract: "读取 PDF 文字",
     ai_auto_prepare: "自动整理准备",
     ai_auto_apply: "自动应用规则",
     delete: "永久清理资料",

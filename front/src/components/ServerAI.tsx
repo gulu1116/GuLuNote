@@ -15,6 +15,7 @@ import { useRef } from "react";
 import { AnalysisOptions } from "./AnalysisOptions";
 import { OrganizationHistory } from "./OrganizationHistory";
 import { useNoteAnalysis, applyAnalysis } from "../lib/analysis";
+import { RelatedNotes } from "./RelatedNotes";
 import { AnalysisActions } from "./AnalysisActions";
 import { aiErrorMessage } from "../lib/ai-errors";
 export function ProviderChoice({
@@ -89,7 +90,9 @@ export function ProviderChoice({
 export function ServerAnalysis({
   note,
   onClose,
+  onInsert,
 }: {
+  onInsert?: (text: string) => void;
   note: Note;
   onClose: () => void;
 }) {
@@ -306,6 +309,7 @@ export function ServerAnalysis({
           noteId={note.id}
         />
       )}
+      <RelatedNotes note={note} onInsert={onInsert} />
       <OrganizationHistory noteId={note.id} />
     </Inspector>
   );

@@ -84,7 +84,30 @@ export type Appearance = {
   reduceMotion: boolean;
   nextPhraseIndex: number;
 };
+export type AIContext = {
+  notes_read: number;
+  tasks_read: number;
+  tasks_available: number;
+  pdf: {
+    asset_id: string;
+    name: string;
+    total_pages: number;
+    processed_pages: number;
+    partial: boolean;
+    selected_pages: number[];
+  }[];
+};
+export type QuestionOptions = {
+  workflow?: "general" | "compare" | "decisions" | "weekly";
+  includeTasks?: boolean;
+  pdfIds?: string[];
+};
 export type Evidence = {
+  metadata?: { created_at?: string; updated_at?: string; partial?: boolean };
+  sourceKind?: "note" | "pdf" | "task";
+  assetId?: string;
+  taskId?: string;
+  page?: number;
   id: string;
   noteId: string;
   title: string;
@@ -95,6 +118,7 @@ export type Evidence = {
 export type Answer = {
   requestId?: string;
   sessionId?: string;
+  context?: AIContext;
   text: string;
   evidence: Evidence[];
   mock: boolean;

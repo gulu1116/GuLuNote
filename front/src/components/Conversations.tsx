@@ -3,6 +3,7 @@ import { api, write } from "../data/server";
 import { ErrorMessage } from "./Primitives";
 
 export type Conversation = {
+  workflow?: import("../data/types").QuestionOptions["workflow"];
   id: string;
   title: string;
   scope: {
@@ -11,6 +12,8 @@ export type Conversation = {
     section_id?: string;
     note_ids?: string[];
     include_archived?: boolean;
+    include_tasks?: boolean;
+    pdf_asset_ids?: string[];
   };
   provider_id: string;
   provider_revision: string;

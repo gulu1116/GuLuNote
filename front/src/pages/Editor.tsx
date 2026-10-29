@@ -845,6 +845,7 @@ function NoteEditor({
       )}
       {panel === "analysis" && (
         <Analysis
+          onInsert={insert}
           note={{ ...note, title, body }}
           onClose={() => setPanel("")}
         />

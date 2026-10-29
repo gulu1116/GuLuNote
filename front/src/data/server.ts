@@ -902,6 +902,7 @@ export async function askServer(
   onProgress?: (r: any) => void,
   includeArchived = false,
   sessionId?: string,
+  options: import("./types").QuestionOptions = {},
 ) {
   const section = boot.sections.find((r: any) => r.code === scope);
   const selected = Array.isArray(scope)
@@ -913,7 +914,12 @@ export async function askServer(
         : state.notes.some((n) => n.id === scope)
           ? { kind: "selected_notes", note_ids: [scope] }
           : { kind: "folder", folder_id: scope };
-  const scopeValue = { ...selected, include_archived: includeArchived };
+  const scopeValue = {
+    ...selected,
+    include_archived: includeArchived,
+    ...(options.includeTasks ? { include_tasks: true } : {}),
+    ...(options.pdfIds?.length ? { pdf_asset_ids: options.pdfIds } : {}),
+  };
   const providerId = await selectedProvider();
   const provider = (await api("/providers")).items.find(
     (p: any) => p.id === providerId,
@@ -924,6 +930,7 @@ export async function askServer(
     providerId,
     provider.revision,
     scopeValue,
+    options.workflow || "general",
   ]);
   if (!conversation) {
     try {
@@ -935,6 +942,7 @@ export async function askServer(
   if (conversation?.key !== key) conversation = undefined;
   const r = await write("/ai/questions", {
     question,
+    workflow: options.workflow || "general",
     scope: scopeValue,
     provider_id: providerId,
     ...(sessionId
@@ -952,6 +960,7 @@ export async function askServer(
   } catch {}
   const result = await waitAI(r.request_id, signal, onProgress);
   return {
+    context: result.context_summary,
     requestId: result.id,
     sessionId: result.session_id,
     text: result.result_json.answer,
@@ -961,7 +970,12 @@ export async function askServer(
       .filter((e: any) => result.result_json.citations.includes(e.evidence_id))
       .map((e: any) => ({
         id: e.evidence_id,
-        noteId: e.note_id,
+        noteId: e.note_id || "",
+        sourceKind: e.source_kind,
+        metadata: e.metadata_json || undefined,
+        assetId: e.source_kind === "pdf" ? e.source_id : undefined,
+        taskId: e.source_kind === "task" ? e.source_id : undefined,
+        page: e.source_kind === "pdf" ? Number(e.anchor) : undefined,
         title: e.title,
         path: e.path_json.join(" / "),
         quote: e.excerpt,
