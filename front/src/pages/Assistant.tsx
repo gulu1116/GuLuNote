@@ -5,7 +5,8 @@ import { api, resetConversation } from "../data/server";
 import { useLibrary } from "../data/context";
 import { type Answer, type Evidence, sectionNames, uid } from "../data/types";
 import { askLibrary, demoMode } from "../data/repository";
-import { folderPath } from "../lib/domain";
+import { folderPath, notesInScope } from "../lib/domain";
+import { ScopePicker } from "../components/ScopePicker";
 import { aiErrorMessage } from "../lib/ai-errors";
 import {
   type Provider,
@@ -71,8 +72,7 @@ export function Assistant() {
   const [question, setQuestion] = useState(""),
     [scope, setScope] = useState("all"),
     [selected, setSelected] = useState<string[]>([]),
-    [scopeOpen, setScopeOpen] = useState(false),
-    [query, setQuery] = useState("");
+    [scopeOpen, setScopeOpen] = useState(false);
   const [draftScope, setDraftScope] = useState("all");
   const [draftSelected, setDraftSelected] = useState<string[]>([]);
   const [provider, setProvider] = useState<Provider>(),
@@ -83,6 +83,11 @@ export function Assistant() {
     [evidence, setEvidence] = useState<Evidence | null>(null);
   const controller = useRef<AbortController | null>(null);
   const notesKey = data!.notes.map((n) => n.id).join(",");
+  useEffect(() => {
+    setSelected((old) =>
+      old.filter((id) => data!.notes.some((n) => n.id === id)),
+    );
+  }, [notesKey]);
   const waiting = entries.some((e) =>
     ["queued", "generating"].includes(e.status),
   );
@@ -181,10 +186,10 @@ export function Assistant() {
       setBusy("");
     }
   };
-  const matching = data!.notes.filter((n) =>
-    `${n.title} ${folderPath(data!.folders, n.folderId, n.section)}`
-      .toLowerCase()
-      .includes(query.toLowerCase()),
+  const availableNotes = notesInScope(
+    data!.notes,
+    data!.folders,
+    scope === "selected" ? selected : scope,
   );
   return (
     <section className="content-panel assistant-page">
@@ -220,7 +225,6 @@ export function Assistant() {
           onClick={() => {
             setDraftScope(scope);
             setDraftSelected(selected);
-            setQuery("");
             setScopeOpen(true);
           }}
         >
@@ -237,6 +241,20 @@ export function Assistant() {
           新话题
         </button>
       </div>
+      <details className="scope-preview">
+        <summary>本次可查阅 {availableNotes.length} 篇笔记</summary>
+        <p className="inline-note">
+          模型会按问题检索和读取下面范围内的资料，回答会列出实际引用的来源。不会自动修改笔记、目录或标签。
+        </p>
+        <ul>
+          {availableNotes.map((n) => (
+            <li key={n.id}>
+              {n.title}{" "}
+              <small>{folderPath(data!.folders, n.folderId, n.section)}</small>
+            </li>
+          ))}
+        </ul>
+      </details>
       <ErrorMessage message={error} />
       <div className="conversation" aria-label="问答记录">
         {entries.map((item) => (
@@ -346,75 +364,30 @@ export function Assistant() {
             发送问题
           </button>
         )}
+        {!demoMode && !ready && (
+          <p className="ai-input-hint" role="status">
+            {provider
+              ? `当前状态：${providerStatus(provider)}。请先完成设置中的模型和能力测试。`
+              : "请先连接 AI 服务并选择模型。"}
+            <button
+              type="button"
+              className="text-button"
+              onClick={() => navigate("/settings/ai")}
+            >
+              去设置
+            </button>
+          </p>
+        )}
       </form>
       {scopeOpen && (
         <Modal title="问答范围" onClose={() => setScopeOpen(false)}>
           <p>新问题使用所选范围，已有回答保留原范围标识。</p>
-          <input
-            className="form-input"
-            aria-label="查找问答资料"
-            placeholder="按名称或完整路径查找"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-          <select
-            className="form-input"
-            aria-label="问答范围"
+          <ScopePicker
             value={draftScope}
-            onChange={(e) => setDraftScope(e.target.value)}
-          >
-            <option value="all">全知识库</option>
-            <option value="selected">指定多篇笔记</option>
-            {Object.entries(sectionNames).map(([id, name]) => (
-              <option value={id} key={id}>
-                {name}
-              </option>
-            ))}
-            <optgroup label="目录">
-              {data!.folders
-                .filter((f) =>
-                  folderPath(data!.folders, f.id, f.section)
-                    .toLowerCase()
-                    .includes(query.toLowerCase()),
-                )
-                .map((f) => (
-                  <option key={f.id} value={f.id}>
-                    {folderPath(data!.folders, f.id, f.section)}
-                  </option>
-                ))}
-            </optgroup>
-            <optgroup label="单篇笔记">
-              {matching.map((n) => (
-                <option key={n.id} value={n.id}>
-                  {folderPath(data!.folders, n.folderId, n.section)} / {n.title}
-                </option>
-              ))}
-            </optgroup>
-          </select>
-          {draftScope === "selected" && (
-            <fieldset className="scope-notes">
-              <legend>已选 {draftSelected.length} 篇笔记</legend>
-              {matching.map((n) => (
-                <label className="checkline" key={n.id}>
-                  <input
-                    type="checkbox"
-                    checked={draftSelected.includes(n.id)}
-                    onChange={(e) => {
-                      setDraftSelected(
-                        e.target.checked
-                          ? [...draftSelected, n.id]
-                          : draftSelected.filter((id) => id !== n.id),
-                      );
-                    }}
-                  />
-                  {n.title}
-                  <small>
-                    {folderPath(data!.folders, n.folderId, n.section)}
-                  </small>
-                </label>
-              ))}
-            </fieldset>
-          )}
+            selected={draftSelected}
+            onChange={setDraftScope}
+            onSelect={setDraftSelected}
+          />
           <button
             className="primary"
             disabled={draftScope === "selected" && !draftSelected.length}

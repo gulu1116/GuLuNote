@@ -205,6 +205,21 @@ export function ProviderSettings() {
             {p.agent_verified ? "测试通过" : "尚未通过"} ·{" "}
             {p.parameters_json.agent_mode ? "分步检索" : "直接问答"}
           </p>
+          <p className="ai-next-step">
+            {providerReady(p)
+              ? p.kind === "mock"
+                ? "模拟服务可用，可演示问答流程"
+                : "可以开始提问"
+              : !p.model
+                ? "下一步：选择模型"
+                : p.kind !== "codex" && !p.key_configured
+                  ? "下一步：编辑配置，填写 API Key"
+                  : !p.verified
+                    ? "下一步：先测试连接"
+                    : p.parameters_json.agent_mode && !p.agent_verified
+                      ? "下一步：测试知识库能力"
+                      : "可以开始提问"}
+          </p>
           {p.kind === "codex" ? (
             <CodexAccount
               provider={p}
@@ -392,7 +407,8 @@ export function ProviderSettings() {
               checked={form.agent}
               onChange={(e) => setForm({ ...form, agent: e.target.checked })}
             />
-            允许分步搜索和读取所选范围内的笔记；目录和标签仍需确认
+            允许 Agent 在每次提问时搜索并读取所选范围内的笔记
+            <small>只提供资料和引用，不会自动改目录、标签或正文。</small>
           </label>
           <div className="action-row">
             <button className="primary" disabled={busy || !local}>

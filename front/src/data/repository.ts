@@ -24,6 +24,7 @@ import {
   validateFolder,
   folderPath,
   searchNotes,
+  notesInScope,
 } from "../lib/domain";
 export const demoMode = import.meta.env.VITE_DATA_MODE === "demo";
 const base = import.meta.env.VITE_API_BASE || "/api/v1";
@@ -335,14 +336,7 @@ export async function askLibrary(
       { once: true },
     );
   });
-  const candidates = data.notes.filter(
-    (n) =>
-      (Array.isArray(scope) && scope.includes(n.id)) ||
-      scope === "all" ||
-      scope === n.section ||
-      scope === n.id ||
-      n.folderId === scope,
-  );
+  const candidates = notesInScope(data.notes, data.folders, scope);
   const found = searchNotes(candidates, question).slice(0, 3);
   return {
     mock: true,

@@ -19,6 +19,23 @@ export function descendants(folders: Folder[], id: string): Set<string> {
   }
   return out;
 }
+export function notesInScope(
+  notes: Note[],
+  folders: Folder[],
+  scope: string | string[],
+) {
+  const ids = Array.isArray(scope)
+    ? new Set(scope)
+    : descendants(folders, scope);
+  return notes.filter((n) =>
+    Array.isArray(scope)
+      ? ids.has(n.id)
+      : scope === "all" ||
+        scope === n.section ||
+        scope === n.id ||
+        (!!n.folderId && ids.has(n.folderId)),
+  );
+}
 export function folderPath(
   folders: Folder[],
   id: string | null,
