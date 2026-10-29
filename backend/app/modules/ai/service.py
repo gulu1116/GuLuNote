@@ -1,19 +1,18 @@
 from app.worker.registry import handlers
 import json
-import re
 from sqlalchemy import select, update, delete
 from app.core.types import uid, now, digest
 from app.core.errors import require, Problem
 from app.infrastructure.uow import internal
 from app.modules.notes import service as notes
-from app.modules.notes.document_parser import parse
-from app.modules.search.service import scope_query, norm
+from app.modules.search.service import scope_query
 from app.modules.catalog.service import path
 from app.worker.queue import enqueue, publish, fenced
 from app.infrastructure.schema import jobs
-from .analysis_context import directory_context, analyze_parts
-from .schema import providers, requests, citations, analyses, events, operations, batches
+from .analysis_context import directory_context, analyze_parts, MAX_PARTS
+from .schema import providers, requests, citations, analyses, events, operations, batches, sessions
 from .provider import invoke
+from . import automation, actions, retrieval
 
 
 def provider(tx, id):
@@ -74,21 +73,12 @@ def create(tx, cmd, kind):
                 "reused": True,
             }
     question = cmd.question if kind == "question" else "分析摘要、关键词、目录及标签候选"
-    terms = [norm(w) for w in re.findall(r"[\w+#]+", question)]
+    terms = retrieval.terms(question)
     if kind == "question":
-        grams = [
-            w[i : i + 2]
-            for w in terms
-            if any("\u4e00" <= ch <= "\u9fff" for ch in w)
-            for i in range(len(w) - 1)
-        ]
-        terms += grams
-        candidates.sort(
-            key=lambda n: -sum(w in norm(n["title"] + " " + n["markdown"]) for w in terms)
-        )
-        candidates = [
-            n for n in candidates if any(w in norm(n["title"] + " " + n["markdown"]) for w in terms)
-        ][:8]
+        candidates = sorted(
+            (n for n in candidates if retrieval.rank(n, terms)),
+            key=lambda n: (-retrieval.rank(n, terms), n["id"]),
+        )[:8]
     rid = uid()
     scope_hash = digest([scope, tx.epoch, p["id"], p["revision"], p["model"]])
     sid = cmd.session_id if kind == "question" and cmd.session_id else uid()
@@ -136,6 +126,14 @@ def create(tx, cmd, kind):
         )
     elif scope["kind"] == "selected_notes":
         scope_label = f"已选 {len(scope['note_ids'])} 篇笔记"
+    if scope.get("include_archived"):
+        scope_label += "（含已归档）"
+    if kind == "question" and not tx.conn.scalar(select(sessions.c.id).where(sessions.c.id == sid)):
+        tx.conn.execute(
+            sessions.insert().values(
+                id=sid, library_id=tx.lid, epoch=tx.epoch, title=question[:128], updated_at=now()
+            )
+        )
     payload = {
         "request_id": rid,
         "scope_label": scope_label,
@@ -167,18 +165,7 @@ def create(tx, cmd, kind):
         )
     )
     for i, n in enumerate(candidates):
-        blocks = parse(n["markdown"])[2]
-        selected = blocks[0] if blocks else None
-        if kind == "question" and blocks:
-            selected = max(blocks, key=lambda b: sum(w in norm(b["raw_excerpt"]) for w in terms))
-        raw = selected["raw_excerpt"] if selected else n["markdown"]
-        if kind == "analysis":
-            raw = n["markdown"]
-        start = 0
-        if kind == "question" and len(raw) > 6000:
-            positions = [raw.casefold().find(w) for w in terms if w in raw.casefold()]
-            start = max(0, min(positions) - 500) if positions else 0
-        excerpt = raw if kind == "analysis" else raw[start : start + 6000]
+        excerpt = n["markdown"] if kind == "analysis" else retrieval.excerpt(n["markdown"], terms)
         tx.conn.execute(
             citations.insert().values(
                 request_id=rid,
@@ -189,7 +176,7 @@ def create(tx, cmd, kind):
                 title=n["title"],
                 path_json=[f["name"] for f in path(tx.conn, tx.lid, n["folder_id"])],
                 excerpt=excerpt,
-                anchor=selected["anchor"] if selected else "",
+                anchor="",
                 state="active",
             )
         )
@@ -213,6 +200,8 @@ def verify(tx, r):
         "SOURCES_CHANGED",
         "请求已取消或来源被删除",
     )
+    payload = tx.conn.scalar(select(jobs.c.payload_json).where(jobs.c.id == r["job_id"])) or {}
+    automation.validate_job(tx, payload)
     p = provider(tx, r["provider_id"])
     require(p["revision"] == r["provider_revision"], "PROVIDER_CHANGED", "模型配置已变化")
     allowed = {
@@ -300,6 +289,7 @@ def run(db, job):
             + (
                 "summary字符串、keywords字符串数组、folder_candidates数组（每项folder_id、reason）、"
                 "new_folder_proposals数组（每项parent_id、segments字符串数组、reason）、tag_suggestions字符串数组。"
+                "还可提供action_items数组（每项title、quote原文句子、due_date可空）。原文没有明确日期则留空，不推测相对日期。"
                 "目录候选及新建目录父级只能使用提供的folders中的ID；最多提供100个目录，可能不是完整目录树。不得改写正文。"
                 if r["kind"] == "analysis"
                 else "answer字符串、citations引用ID字符串数组；只允许引用提供的E编号。"
@@ -383,7 +373,12 @@ def run(db, job):
                         return agent.run(messages, lambda m, i=0: generate(m, step * 16 + i), tools)
                     return generate(messages, step)
 
-                result = analyze_parts(messages, analyze, progress)
+                result = analyze_parts(
+                    messages,
+                    analyze,
+                    progress,
+                    max_parts=4 if job["payload_json"].get("rule_id") else MAX_PARTS,
+                )
                 result["folder_context"] = folder_context
                 result["source_folder_id"] = job["payload_json"].get("source_folder_id")
             else:
@@ -446,6 +441,7 @@ def run(db, job):
                 "分析格式不符合要求",
                 422,
             )
+            actions.validate_items(result, current_evidence)
             proposals = result.get("new_folder_proposals", [])
             require(
                 isinstance(proposals, list)
@@ -486,6 +482,8 @@ def run(db, job):
                 request_id=rid, event_id=1, event_type="completed", payload_json=result
             )
         )
+        if r["kind"] == "analysis":
+            automation.after_analysis(tx, job, result)
         return {"request_id": rid}
 
     publish(db, job, finish)

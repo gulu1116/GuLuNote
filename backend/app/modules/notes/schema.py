@@ -27,6 +27,7 @@ notes = table(
     C("archived_at", TIME),
     C("trashed_at", TIME),
     C("trash_group_id", ID),
+    C("manual_folder", Boolean, nullable=False, server_default="0"),
     C("created_at", TIME, nullable=False),
     C("updated_at", TIME, nullable=False),
     Index("ix_notes_folder", "library_id", "folder_id", "state", "updated_at", "id"),

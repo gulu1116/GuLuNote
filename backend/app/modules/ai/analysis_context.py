@@ -52,11 +52,11 @@ def directory_context(tx, note):
     ]
 
 
-def split_document(text):
+def split_document(text, max_parts=MAX_PARTS):
     """Prefer parsed block boundaries, retaining every character including whitespace."""
     boundaries = sorted({b["source_end"] for b in parse(text)[2]})
     parts, start = [], 0
-    while start < len(text) and len(parts) < MAX_PARTS:
+    while start < len(text) and len(parts) < max_parts:
         limit = min(start + PART_SIZE, len(text))
         ends = [end for end in boundaries if start + PART_SIZE // 2 <= end <= limit]
         end = max(ends) if ends else limit
@@ -65,10 +65,10 @@ def split_document(text):
     return parts or [""], start
 
 
-def analyze_parts(messages, generate, progress):
+def analyze_parts(messages, generate, progress, max_parts=MAX_PARTS):
     payload = json.loads(messages[-1]["content"])
     evidence = payload["evidence"][0]
-    parts, covered = split_document(evidence["excerpt"])
+    parts, covered = split_document(evidence["excerpt"], max_parts)
     outputs = []
     for index, part in enumerate(parts):
         progress(index, len(parts))

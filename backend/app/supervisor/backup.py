@@ -484,9 +484,10 @@ def restore(db, source, confirm):
             c.execute(
                 update(uploads).where(uploads.c.state != "finalized").values(state="cancelled")
             )
-            from app.modules.ai.schema import providers, requests
+            from app.modules.ai.schema import providers, requests, rules
 
             c.execute(update(providers).values(secret_ref=None))
+            c.execute(update(rules).values(enabled=False, revision=rules.c.revision + 1))
             c.execute(
                 update(requests)
                 .where(requests.c.state.in_(["queued", "generating"]))

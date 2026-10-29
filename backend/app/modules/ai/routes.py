@@ -409,7 +409,7 @@ def register(app):
         return data
 
     @app.get("/api/v1/ai/history")
-    def history(request: Request):
+    def history(request: Request, session_id: str | None = None):
         with db.engine.connect() as conn:
             lib = db.identity(conn)
             ids = list(
@@ -419,6 +419,7 @@ def register(app):
                         requests.c.library_id == lib["id"],
                         requests.c.epoch == lib["epoch"],
                         requests.c.kind == "question",
+                        *([requests.c.session_id == session_id] if session_id else []),
                     )
                     .order_by(requests.c.created_at.desc(), requests.c.id.desc())
                     .limit(50)

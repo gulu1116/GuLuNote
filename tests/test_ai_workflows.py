@@ -1,0 +1,241 @@
+from datetime import timedelta
+from sqlalchemy import select, update
+from app.core.types import uid, now
+from app.infrastructure.schema import jobs
+from app.modules.ai.schema import rules
+from app.modules.ai import service
+from app.worker.main import run_once
+from test_notes import post
+
+
+def rule_setup(client, mode="suggest", limit=20):
+    roots = {
+        s["code"]: s["root_folder_id"]
+        for s in client.get("/api/v1/sections").json()["data"]["items"]
+    }
+    provider = post(client, "/providers", display_name="模拟", kind="mock").json()["data"]
+    values = dict(
+        name="数据库整理",
+        source_folder_id=roots["inbox"],
+        provider_id=provider["id"],
+        mode=mode,
+        keywords=["MySQL"],
+        enabled=True,
+        daily_limit=limit,
+        **(
+            {"target_folder_id": roots["work"], "tag_names": ["数据库"]}
+            if mode == "organize"
+            else {}
+        ),
+    )
+    rule = post(client, "/ai/organization/rules", **values).json()["data"]
+    return rule, values, roots
+
+
+def release(db):
+    with db.engine.begin() as conn:
+        conn.execute(
+            update(jobs)
+            .where(jobs.c.type == "ai_auto_prepare", jobs.c.state == "pending")
+            .values(run_after=now() - timedelta(seconds=1))
+        )
+
+
+def drain(db):
+    for _ in range(20):
+        if not run_once(db):
+            return
+    raise AssertionError("automatic processing did not converge")
+
+
+def test_automatic_rule_debounces_and_user_move_is_protected(client, db):
+    rule, values, roots = rule_setup(client, "organize")
+    note = post(client, "/notes", title="MySQL 排查", markdown="正文保持").json()["data"]
+    with db.engine.connect() as conn:
+        job = conn.execute(select(jobs).where(jobs.c.type == "ai_auto_prepare")).mappings().one()
+        assert (job["run_after"] - job["created_at"]).total_seconds() >= 14
+    release(db)
+    drain(db)
+    actual = client.get("/api/v1/notes/" + note["id"]).json()["data"]
+    assert (
+        actual["folder_id"] == roots["work"]
+        and actual["tags"] == ["数据库"]
+        and not actual["manual_folder"]
+    )
+    assert actual["markdown"] == "正文保持"
+    op = client.get("/api/v1/ai/organization/operations").json()["data"]["items"][0]
+    assert op["payload_json"]["automatic"]
+    post(
+        client,
+        f"/notes/{note['id']}/move",
+        expected_revision=actual["revision"],
+        target_folder_id=roots["inbox"],
+    )
+    again = post(client, f"/ai/organization/rules/{rule['id']}/run").json()["data"]
+    assert again["queued"] == 0
+
+
+def test_pause_cancels_pending_work_and_daily_limit_is_per_rule(client, db):
+    rule, values, roots = rule_setup(client, limit=1)
+    post(client, "/notes", title="MySQL 一", markdown="资料")
+    post(client, "/notes", title="MySQL 二", markdown="资料")
+    release(db)
+    drain(db)
+    with db.engine.connect() as conn:
+        sent = list(conn.execute(select(jobs).where(jobs.c.type == "ai_analysis")).mappings())
+        assert len(sent) == 1
+    post(client, "/notes", title="MySQL 三", markdown="资料")
+    paused = post(
+        client,
+        "/ai/organization/rules",
+        id=rule["id"],
+        expected_revision="1",
+        **{**values, "enabled": False},
+    )
+    assert paused.status_code == 200
+    with db.engine.connect() as conn:
+        assert conn.scalar(select(rules.c.enabled).where(rules.c.id == rule["id"])) is False
+        assert not conn.scalar(
+            select(jobs.c.id)
+            .where(jobs.c.type == "ai_auto_prepare", jobs.c.state == "pending")
+            .limit(1)
+        )
+
+
+def test_actions_are_source_checked_and_not_duplicated(client, db, monkeypatch):
+    note = post(client, "/notes", title="会议", markdown="需要核对日志，截止 2026-11-01。").json()[
+        "data"
+    ]
+    provider = post(client, "/providers", display_name="模拟", kind="mock").json()["data"]
+    monkeypatch.setattr(
+        service,
+        "invoke",
+        lambda *args: {
+            "summary": "核对日志",
+            "keywords": [],
+            "tag_suggestions": [],
+            "folder_candidates": [],
+            "action_items": [
+                {
+                    "title": "核对日志",
+                    "quote": "需要核对日志，截止 2026-11-01。",
+                    "due_date": "2026-11-01",
+                }
+            ],
+        },
+    )
+    rid = post(
+        client, "/ai/analyses", note_id=note["id"], source_revision="1", provider_id=provider["id"]
+    ).json()["data"]["request_id"]
+    assert run_once(db)
+    action = post(client, f"/ai/requests/{rid}/actions", kind="task", due_date="2026-11-01").json()[
+        "data"
+    ]
+    repeat = post(client, f"/ai/requests/{rid}/actions", kind="task", due_date="2026-11-01").json()[
+        "data"
+    ]
+    assert action["id"] == repeat["id"] and repeat["already_created"]
+    another = post(
+        client, "/ai/analyses", note_id=note["id"], source_revision="1", provider_id=provider["id"]
+    ).json()["data"]["request_id"]
+    assert run_once(db)
+    same_action = post(client, f"/ai/requests/{another}/actions", kind="task").json()["data"]
+    assert same_action["id"] == action["id"] and same_action["already_created"]
+    tasks = client.get("/api/v1/tasks").json()["data"]["items"]
+    assert (
+        len(tasks) == 1
+        and tasks[0]["note_ids"] == [note["id"]]
+        and tasks[0]["due_date"] == "2026-11-01"
+    )
+    saved = post(client, f"/ai/requests/{rid}/actions", kind="note", title="行动总结").json()[
+        "data"
+    ]
+    body = client.get("/api/v1/notes/" + saved["id"]).json()["data"]["markdown"]
+    assert "AI 整理" in body and f"note:{note['id']}" in body
+    assert (
+        client.get("/api/v1/notes/" + note["id"]).json()["data"]["markdown"]
+        == "需要核对日志，截止 2026-11-01。"
+    )
+
+
+def test_sessions_remember_titles_and_history_is_scoped(client, db):
+    post(client, "/notes", title="MySQL", markdown="日志资料")
+    provider = post(client, "/providers", display_name="模拟", kind="mock").json()["data"]
+    first = post(client, "/ai/questions", question="MySQL", provider_id=provider["id"]).json()[
+        "data"
+    ]
+    assert run_once(db)
+    second = post(client, "/ai/questions", question="日志", provider_id=provider["id"]).json()[
+        "data"
+    ]
+    assert run_once(db)
+    rows = client.get("/api/v1/ai/sessions").json()["data"]["items"]
+    assert len(rows) == 2
+    response = client.put(
+        "/api/v1/ai/sessions/" + first["session_id"] + "/title",
+        json={"operation_id": uid(), "library_epoch": client.epoch, "title": "数据库问答"},
+    )
+    assert response.status_code == 200
+    assert (
+        client.get("/api/v1/ai/sessions?q=数据库").json()["data"]["items"][0]["id"]
+        == first["session_id"]
+    )
+    history = client.get("/api/v1/ai/history?session_id=" + second["session_id"]).json()["data"][
+        "items"
+    ]
+    assert len(history) == 1 and history[0]["question"] == "日志"
+
+
+def test_lexical_retrieval_explains_synonyms_and_multiple_parts():
+    from app.modules.ai.retrieval import terms, rank, excerpt
+
+    text = (
+        "开头"
+        + "无关内容" * 1500
+        + "\nTimeout from connection pool.\n"
+        + "其他内容" * 1600
+        + "\n数据库排查：必须检查日志，不是连接数问题。"
+    )
+    words = terms("数据库连接池超时怎么排查")
+    assert rank({"title": "排查", "markdown": text}, words) > 0
+    result = excerpt(text, words)
+    assert (
+        len(result) <= 6000
+        and "Timeout from connection pool." in result
+        and "不是连接数问题" in result
+    )
+    assert "[…]" in result
+
+
+def test_action_dates_and_forged_quotes_are_rejected():
+    import pytest
+    from app.core.errors import Problem
+    from app.modules.ai.actions import validate_items
+
+    result = {
+        "action_items": [{"title": "核对", "quote": "明天核对日志", "due_date": "2026-11-01"}]
+    }
+    validate_items(result, [{"excerpt": "明天核对日志"}])
+    assert result["action_items"][0]["due_date"] is None
+    with pytest.raises(Problem):
+        validate_items(
+            {"action_items": [{"title": "伪造", "quote": "不存在的依据"}]},
+            [{"excerpt": "明天核对日志"}],
+        )
+
+
+def test_restore_pauses_automation_even_when_backed_up_enabled(client, db, tmp_path):
+    from app.supervisor.backup import backup, restore
+    from app.infrastructure.db import Database
+
+    rule_setup(client)
+    path = tmp_path / "rules.zip"
+    backup(db, path)
+    restore(db, path, True)
+    restored = Database(db.config)
+    try:
+        with restored.engine.connect() as conn:
+            rule = conn.execute(select(rules)).mappings().one()
+            assert not rule["enabled"] and rule["revision"] == 2
+    finally:
+        restored.engine.dispose()

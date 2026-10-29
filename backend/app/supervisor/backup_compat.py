@@ -2,7 +2,7 @@
 
 from app.core.errors import require
 
-REVISIONS = ["6f8bae938482", "0010_lifecycle", "0011_organization"]
+REVISIONS = ["6f8bae938482", "0010_lifecycle", "0011_organization", "0012_workflows"]
 
 
 def upgrade_snapshot(tables, manifest, target):
@@ -48,6 +48,16 @@ def upgrade_snapshot(tables, manifest, target):
         for name in ["ai_organization_batches", "ai_organization_operations"]:
             require(name not in tables, "INVALID_BACKUP", "旧备份包含新版本表", 422)
             tables[name] = []
+    if REVISIONS.index(source) < REVISIONS.index("0012_workflows") <= REVISIONS.index(target):
+        for name in ["ai_automation_rules", "ai_created_artifacts", "ai_session_metadata"]:
+            require(name not in tables, "INVALID_BACKUP", "旧备份包含新版本表", 422)
+            tables[name] = []
+        inbox = next(
+            (r["root_folder_id"] for r in tables.get("sections", []) if r["code"] == "inbox"), None
+        )
+        for note in tables["notes"]:
+            require("manual_folder" not in note, "INVALID_BACKUP", "旧备份字段不一致", 422)
+            note["manual_folder"] = note["folder_id"] != inbox
     return tables, {
         **manifest,
         "schema_revision": target,

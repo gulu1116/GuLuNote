@@ -108,13 +108,19 @@ def test_legacy_backup_restores_into_migrated_schema(client, db, tmp_path):
     manifest = json.loads(files.pop("manifest.json"))
     tables = json.loads(files["database.json"])
     for table, fields in [
-        ("notes", ["archived_at", "trashed_at", "trash_group_id"]),
+        ("notes", ["archived_at", "trashed_at", "trash_group_id", "manual_folder"]),
         ("folders", ["trashed_at", "trash_group_id"]),
     ]:
         for row in tables[table]:
             for field in fields:
                 row.pop(field)
-    for name in ["ai_organization_batches", "ai_organization_operations"]:
+    for name in [
+        "ai_organization_batches",
+        "ai_organization_operations",
+        "ai_automation_rules",
+        "ai_created_artifacts",
+        "ai_session_metadata",
+    ]:
         tables.pop(name, None)
         manifest["counts"].pop(name, None)
     manifest["schema_revision"] = "6f8bae938482"

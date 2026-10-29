@@ -1,14 +1,13 @@
 """Bounded knowledge agent. The model selects data tools, never executable code."""
 
 import json
-import re
 from sqlalchemy import select, update
 from app.core.errors import require, Problem
 from app.infrastructure.uow import internal
 from app.infrastructure.schema import jobs
 from app.modules.catalog.service import path
-from app.modules.search.service import norm, scope_query
-from app.modules.notes.document_parser import parse
+from app.modules.search.service import scope_query
+from . import retrieval
 from app.worker.queue import fenced
 from .schema import requests, citations
 
@@ -25,14 +24,7 @@ INSTRUCTIONS = """你是笔记知识库 agent，可以分步查阅本次允许�
 目录与标签只建议，不执行修改。"""
 
 
-def terms(text):
-    values = [norm(v) for v in re.findall(r"[\w+#]+", text)]
-    return values + [
-        v[i : i + 2]
-        for v in values
-        if any("\u4e00" <= c <= "\u9fff" for c in v)
-        for i in range(len(v) - 1)
-    ]
+terms = retrieval.terms
 
 
 class KnowledgeTools:
@@ -95,7 +87,7 @@ class KnowledgeTools:
                 candidates = list(tx.conn.execute(scoped).mappings())
 
                 def rank(n):
-                    return sum(w in norm(n["title"] + " " + n["markdown"]) for w in words)
+                    return retrieval.rank(n, words)
 
                 selected = sorted((n for n in candidates if rank(n)), key=lambda n: -rank(n))[:5]
             known = {e["note_id"]: e for e in existing}
@@ -103,19 +95,8 @@ class KnowledgeTools:
             for note in selected:
                 if note["id"] not in known and len(known) >= MAX_SOURCES:
                     continue
-                blocks = parse(note["markdown"])[2]
-                block = (
-                    max(blocks, key=lambda b: sum(w in norm(b["raw_excerpt"]) for w in words))
-                    if blocks
-                    else None
-                )
-                raw = block["raw_excerpt"] if block else note["markdown"]
                 limit = 6000 if action_name == "read_note" else 500
-                position = min(
-                    (raw.casefold().find(w) for w in words if w in raw.casefold()), default=0
-                )
-                start = max(0, position - 200) if len(raw) > limit else 0
-                excerpt = raw[start : start + limit]
+                excerpt = retrieval.excerpt(note["markdown"], words, limit)
                 prior = known.get(note["id"])
                 evidence_id = prior["evidence_id"] if prior else "E" + str(len(known) + 1)
                 # Keep the longer already-exposed excerpt when a later search only returns a snippet.
@@ -128,7 +109,7 @@ class KnowledgeTools:
                     "title": note["title"],
                     "path_json": [f["name"] for f in path(tx.conn, tx.lid, note["folder_id"])],
                     "excerpt": stored,
-                    "anchor": block["anchor"] if block else "",
+                    "anchor": "",
                     "state": "active",
                 }
                 if prior:

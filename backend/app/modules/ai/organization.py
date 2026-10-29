@@ -113,7 +113,7 @@ def _target(tx, a, cmd):
     return target, created_folders
 
 
-def apply_analysis(tx, id, cmd):
+def apply_analysis(tx, id, cmd, automatic=False):
     a, n = _applicable(tx, id, cmd)
     tag_ids = _tag_ids(tx, cmd)
     target, created_folders = _target(tx, a, cmd)
@@ -145,6 +145,7 @@ def apply_analysis(tx, id, cmd):
                 target_folder_id=target,
             ),
             "move",
+            manual=not automatic,
         )
         rev = int(r["revision"])
     if tag_ids:
@@ -179,6 +180,7 @@ def apply_analysis(tx, id, cmd):
             created_at=now(),
             payload_json={
                 "title": n["title"],
+                "automatic": automatic,
                 "before": before,
                 "after": {
                     "folder_id": after["folder_id"],

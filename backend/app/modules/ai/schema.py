@@ -1,4 +1,17 @@
-from app.infrastructure.schema import C, CHAR, COUNT, ID, JSON, String, TEXT, TIME, Index, table
+from app.infrastructure.schema import (
+    C,
+    CHAR,
+    COUNT,
+    ID,
+    JSON,
+    String,
+    TEXT,
+    TIME,
+    Index,
+    Boolean,
+    UniqueConstraint,
+    table,
+)
 
 providers = table(
     "provider_configs",
@@ -82,4 +95,42 @@ operations = table(
     C("payload_json", JSON, nullable=False),
     C("created_at", TIME, nullable=False),
     Index("ix_ai_operations_note", "library_id", "note_id", "created_at"),
+)
+
+rules = table(
+    "ai_automation_rules",
+    C("id", ID, primary_key=True),
+    C("library_id", ID, nullable=False),
+    C("name", String(128), nullable=False),
+    C("source_folder_id", ID, nullable=False),
+    C("provider_id", ID, nullable=False),
+    C("mode", String(24), nullable=False),
+    C("target_folder_id", ID),
+    C("keywords_json", JSON, nullable=False),
+    C("tag_names_json", JSON, nullable=False),
+    C("enabled", Boolean, nullable=False),
+    C("revision", COUNT, nullable=False),
+    C("daily_limit", COUNT, nullable=False),
+    C("created_at", TIME, nullable=False),
+)
+artifacts = table(
+    "ai_created_artifacts",
+    C("id", ID, primary_key=True),
+    C("library_id", ID, nullable=False),
+    C("epoch", ID, nullable=False),
+    C("request_id", ID, nullable=False),
+    C("action_key", String(64), nullable=False),
+    C("entity_kind", String(16), nullable=False),
+    C("entity_id", ID, nullable=False),
+    C("source_note_ids", JSON, nullable=False),
+    C("created_at", TIME, nullable=False),
+    UniqueConstraint("library_id", "epoch", "request_id", "action_key"),
+)
+sessions = table(
+    "ai_session_metadata",
+    C("id", ID, primary_key=True),
+    C("library_id", ID, nullable=False),
+    C("epoch", ID, nullable=False),
+    C("title", String(128), nullable=False),
+    C("updated_at", TIME, nullable=False),
 )

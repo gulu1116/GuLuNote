@@ -54,11 +54,12 @@ def setting(c, lid, key, default):
 
 
 def create(tx, cmd, id=None):
-    fid = cmd.folder_id or tx.conn.scalar(
+    inbox_root = tx.conn.scalar(
         select(sections.c.root_folder_id).where(
             sections.c.library_id == tx.lid, sections.c.code == "inbox"
         )
     )
+    fid = cmd.folder_id or inbox_root
     folder(tx.conn, tx.lid, fid)
     id = id or uid()
     title = cmd.title if cmd.title.strip() else "未命名笔记"
@@ -72,6 +73,7 @@ def create(tx, cmd, id=None):
         revision=1,
         is_favorite=False,
         is_pinned=False,
+        manual_folder=fid != inbox_root,
         state="active",
         created_at=now(),
         updated_at=now(),
@@ -212,13 +214,15 @@ def restore(tx, id, cmd):
     return {"id": id, "revision": str(n["revision"])}
 
 
-def metadata(tx, id, cmd, kind):
+def metadata(tx, id, cmd, kind, manual=True):
     n = get(tx.conn, tx.lid, id)
     require(n["revision"] == int(cmd.expected_revision), "REVISION_CONFLICT", "笔记已变化，请刷新")
     vals = {}
     if kind == "move":
         f = folder(tx.conn, tx.lid, cmd.target_folder_id)
         vals["folder_id"] = f["id"]
+        if f["id"] != n["folder_id"]:
+            vals["manual_folder"] = manual
         if (
             tx.conn.scalar(select(sections.c.code).where(sections.c.id == f["section_id"]))
             == "inbox"

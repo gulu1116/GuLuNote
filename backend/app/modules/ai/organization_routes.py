@@ -152,3 +152,15 @@ def register(app, snapshot):
                 lambda tx: organization.undo(tx, id, cmd),
             ),
         )
+
+    from .automation_routes import register as register_automation
+
+    register_automation(app)
+
+    from .action_routes import register as register_actions
+
+    register_actions(app)
+
+    from .session_routes import register as register_sessions
+
+    register_sessions(app)
