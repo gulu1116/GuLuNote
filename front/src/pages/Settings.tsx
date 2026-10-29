@@ -573,6 +573,7 @@ export function Activity() {
     provider_test: "AI 服务测试",
     ai_question: "知识库问答",
     ai_analysis: "笔记分析",
+    delete: "永久清理资料",
     export: "导出笔记",
     import: "导入笔记",
     asset_process: "处理附件",

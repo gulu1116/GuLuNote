@@ -25,6 +25,7 @@ export type Note = {
   createdAt: string;
   revision: string | number;
   summary?: string;
+  archivedAt?: string | null;
 };
 export type Task = {
   id: string;

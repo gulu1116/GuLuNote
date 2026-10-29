@@ -221,6 +221,13 @@ def restore(db, source, confirm):
         tables = json.loads(files["database.json"])
     except (KeyError, ValueError):
         require(False, "INVALID_BACKUP", "数据库快照缺失或无效", 422)
+    from .backup_compat import upgrade_snapshot
+
+    with db.engine.connect() as conn:
+        target_revision = conn.exec_driver_sql(
+            "SELECT version_num FROM alembic_version"
+        ).scalar_one()
+    tables, m = upgrade_snapshot(tables, m, target_revision)
     require(
         isinstance(tables, dict) and set(tables) == set(metadata.tables),
         "INVALID_BACKUP",

@@ -118,6 +118,7 @@ export function Assistant() {
     const timer = setInterval(() => setElapsed((v) => v + 1), 1000);
     return () => clearInterval(timer);
   }, [busy]);
+  const [includeArchived, setIncludeArchived] = useState(false);
   const folder = data!.folders.find((f) => f.id === scope);
   const scopeName =
     scope === "selected"
@@ -161,6 +162,7 @@ export function Assistant() {
           setEntries((items) =>
             items.map((e) => (e.id === id ? { ...e, phase: r.phase } : e)),
           ),
+        includeArchived,
       );
       setEntries((items) =>
         items.map((e) =>
@@ -190,6 +192,7 @@ export function Assistant() {
     data!.notes,
     data!.folders,
     scope === "selected" ? selected : scope,
+    includeArchived,
   );
   return (
     <section className="content-panel assistant-page">
@@ -241,6 +244,18 @@ export function Assistant() {
           新话题
         </button>
       </div>
+      <label className="checkline">
+        <input
+          type="checkbox"
+          checked={includeArchived}
+          disabled={!!busy}
+          onChange={(e) => {
+            setIncludeArchived(e.target.checked);
+            resetConversation();
+          }}
+        />
+        问答包含已归档笔记
+      </label>
       <details className="scope-preview">
         <summary>本次可查阅 {availableNotes.length} 篇笔记</summary>
         <p className="inline-note">
@@ -383,6 +398,7 @@ export function Assistant() {
         <Modal title="问答范围" onClose={() => setScopeOpen(false)}>
           <p>新问题使用所选范围，已有回答保留原范围标识。</p>
           <ScopePicker
+            includeArchived={includeArchived}
             value={draftScope}
             selected={draftSelected}
             onChange={setDraftScope}

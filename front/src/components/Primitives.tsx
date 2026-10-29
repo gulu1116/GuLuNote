@@ -13,6 +13,8 @@ import icons from "../lib/icons.json";
 const paths: Record<string, string> = {
   book: "M4 4h6l2 2 2-2h6v15h-6l-2 2-2-2H4z M12 6v15",
   home: "M3 11l9-8 9 8 M5 10v10h14V10 M10 20v-6h4v6",
+  trash: "M4 6h16 M9 6V3h6v3 M6 6l1 15h10l1-15 M10 10v7 M14 10v7",
+  archive: "M3 4h18v5H3z M5 9v11h14V9 M9 13h6",
   folder: "M3 6h7l2 3h9v11H3z",
   settings:
     "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8 M9 3h6l1 3 3 1 2 5-2 5-3 1-1 3H9l-1-3-3-1-2-5 2-5 3-1z",

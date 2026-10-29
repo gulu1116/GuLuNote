@@ -5,6 +5,7 @@ import { LibraryProvider } from "./data/context";
 import { AppearanceProvider } from "./hooks/appearance";
 import { AppShell } from "./components/AppShell";
 import { Home } from "./pages/Home";
+import { Trash } from "./pages/Trash";
 import { Library } from "./pages/Library";
 import { Editor } from "./pages/Editor";
 import { Search } from "./pages/Search";
@@ -45,6 +46,8 @@ export default function App() {
                 <Route index element={<Navigate to="/home" replace />} />
                 <Route path="home" element={<Home />} />
                 <Route path="library" element={<Library />} />
+                <Route path="archive" element={<Library />} />
+                <Route path="trash" element={<Trash />} />
                 <Route
                   path="sections/:section/folders/:folderId"
                   element={<Library />}

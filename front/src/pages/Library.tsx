@@ -82,7 +82,7 @@ export function NoteActions({
       <ErrorMessage message={error} />
       {deleting ? (
         <div className="danger-zone">
-          <p>删除“{note.title}”及其附件和手动历史？删除后不可直接找回。</p>
+          <p>删除“{note.title}”及其附件和手动历史？可从回收站恢复。</p>
           <button className="secondary" onClick={() => setDeleting(false)}>
             取消
           </button>{" "}
@@ -92,7 +92,7 @@ export function NoteActions({
             onClick={() =>
               void perform(async () => {
                 await run({ type: "note.delete", id: note.id });
-                notify("笔记已删除");
+                notify("笔记已移入回收站");
                 navigate("/home");
               })
             }
@@ -103,6 +103,25 @@ export function NoteActions({
       ) : (
         <>
           <div className="action-row">
+            <button
+              className="secondary"
+              disabled={busy}
+              onClick={() =>
+                void perform(() =>
+                  run({
+                    type: "note.meta",
+                    id: note.id,
+                    patch: {
+                      archivedAt: note.archivedAt
+                        ? null
+                        : new Date().toISOString(),
+                    },
+                  }),
+                )
+              }
+            >
+              {note.archivedAt ? "取消归档" : "归档笔记"}
+            </button>
             <button
               className="secondary"
               disabled={busy}
@@ -163,7 +182,9 @@ export function Library() {
   const { section: raw, folderId: folderRaw } = useParams();
   const location = useLocation(),
     navigate = useNavigate();
-  const all = location.pathname === "/library";
+  const archivedOnly = location.pathname === "/archive";
+  const all = location.pathname === "/library" || archivedOnly;
+  const [showArchived, setShowArchived] = useState(false);
   const section: Section =
     location.pathname === "/inbox"
       ? "inbox"
@@ -185,6 +206,9 @@ export function Library() {
   );
   const current = d.folders.find((f) => f.id === folderId);
   const rows = d.notes
+    .filter((n) =>
+      archivedOnly ? !!n.archivedAt : showArchived || !n.archivedAt,
+    )
     .filter(
       (n) =>
         all ||
@@ -234,7 +258,13 @@ export function Library() {
     <section className="content-panel">
       <PageHead
         kicker=""
-        title={all ? "全部笔记" : current?.name || sectionNames[section]}
+        title={
+          archivedOnly
+            ? "已归档"
+            : all
+              ? "全部笔记"
+              : current?.name || sectionNames[section]
+        }
         description={`${rows.length} 篇笔记`}
         action={
           <button className="primary" onClick={() => void create()}>
@@ -280,6 +310,16 @@ export function Library() {
         )}
         <div className="library-content">
           <div className="list-toolbar">
+            {!archivedOnly && (
+              <label className="checkline">
+                <input
+                  type="checkbox"
+                  checked={showArchived}
+                  onChange={(e) => setShowArchived(e.target.checked)}
+                />
+                显示已归档
+              </label>
+            )}
             <span>
               {all
                 ? "所有分区"

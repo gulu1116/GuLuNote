@@ -1,0 +1,127 @@
+from sqlalchemy import select
+from app.core.types import uid
+from app.modules.notes.schema import notes
+from app.modules.assets.schema import assets
+from app.supervisor.backup_compat import upgrade_snapshot
+from app.worker.main import run_once
+from test_notes import post
+
+
+def test_archive_visibility_search_and_question_scope(client, db):
+    note = post(client, "/notes", title="MySQL", markdown="连接池资料").json()["data"]
+    assert (
+        client.put(
+            f"/api/v1/notes/{note['id']}/archive",
+            json={
+                "operation_id": uid(),
+                "library_epoch": client.epoch,
+                "expected_revision": "1",
+                "value": True,
+            },
+        ).status_code
+        == 200
+    )
+    assert client.get("/api/v1/notes").json()["data"]["items"] == []
+    assert client.get("/api/v1/notes?include_archived=true").json()["data"]["items"][0][
+        "archived_at"
+    ]
+    assert client.get("/api/v1/search?q=连接池").json()["data"]["items"]
+    p = post(client, "/providers", display_name="模拟", kind="mock").json()["data"]
+    request = post(client, "/ai/questions", question="连接池", provider_id=p["id"]).json()["data"]
+    assert run_once(db)
+    result = client.get(f"/api/v1/ai/requests/{request['request_id']}").json()["data"]
+    assert result["result_json"]["no_evidence"] and not result["evidence"]
+    request = post(
+        client,
+        "/ai/questions",
+        question="连接池",
+        provider_id=p["id"],
+        scope={"kind": "all", "include_archived": True},
+    ).json()["data"]
+    assert run_once(db)
+    assert client.get(f"/api/v1/ai/requests/{request['request_id']}").json()["data"]["evidence"]
+
+
+def test_trash_preserves_content_and_restores_whole_folder(client, db):
+    root = client.get("/api/v1/sections").json()["data"]["items"][0]["root_folder_id"]
+    folder = post(client, "/folders", parent_id=root, name="项目资料").json()["data"]
+    note = post(client, "/notes", folder_id=folder["id"], title="原文", markdown="必须保留").json()[
+        "data"
+    ]
+    assert post(client, f"/folders/{folder['id']}/trash", expected_revision="1").status_code == 200
+    assert client.get(f"/api/v1/notes/{note['id']}").status_code == 410
+    with db.engine.connect() as conn:
+        assert conn.scalar(select(notes.c.markdown).where(notes.c.id == note["id"])) == "必须保留"
+    trash = client.get("/api/v1/trash").json()["data"]["items"]
+    assert len(trash) == 1 and trash[0]["kind"] == "folder"
+    assert (
+        post(
+            client, f"/trash/folder/{folder['id']}/restore", expected_revision=trash[0]["revision"]
+        ).status_code
+        == 200
+    )
+    actual = client.get(f"/api/v1/notes/{note['id']}").json()["data"]
+    assert actual["folder_id"] == folder["id"] and actual["markdown"] == "必须保留"
+    assert not client.get("/api/v1/trash").json()["data"]["items"]
+
+
+def test_trash_purge_requires_fresh_preview(client, db):
+    note = post(client, "/notes", title="删除测试", markdown="原文").json()["data"]
+    post(client, f"/notes/{note['id']}/trash", expected_revision="1")
+    preview = post(client, "/trash/previews", target_type="note", target_id=note["id"]).json()[
+        "data"
+    ]
+    item = client.get("/api/v1/trash").json()["data"]["items"][0]
+    post(client, f"/trash/note/{note['id']}/restore", expected_revision=item["revision"])
+    assert post(client, "/deletions", preview_token=preview["preview_token"]).status_code == 404
+    current = client.get(f"/api/v1/notes/{note['id']}").json()["data"]
+    post(client, f"/notes/{note['id']}/trash", expected_revision=current["revision"])
+    preview = post(client, "/trash/previews", target_type="note", target_id=note["id"]).json()[
+        "data"
+    ]
+    assert post(client, "/deletions", preview_token=preview["preview_token"]).status_code == 200
+    assert run_once(db)
+    with db.engine.connect() as conn:
+        assert not conn.scalar(select(notes.c.id).where(notes.c.id == note["id"]))
+        assert not conn.scalar(select(assets.c.id).where(assets.c.owner_note_id == note["id"]))
+
+
+def test_old_backup_upgrade_only_adds_known_nullable_fields():
+    tables = {"notes": [{"id": "example"}], "folders": [{"id": "folder"}]}
+    manifest = {"schema_revision": "6f8bae938482", "counts": {"notes": 1, "folders": 1}}
+    upgraded, meta = upgrade_snapshot(tables, manifest, "0010_lifecycle")
+    assert upgraded["notes"][0]["archived_at"] is None
+    assert upgraded["folders"][0]["trash_group_id"] is None
+    assert meta["migrated_from"] == "6f8bae938482"
+
+
+def test_legacy_backup_restores_into_migrated_schema(client, db, tmp_path):
+    import json
+    from app.supervisor import backup
+    from app.modules.transfer.archive import unpack, pack
+    from app.infrastructure.db import Database
+
+    note = post(client, "/notes", title="旧备份资料", markdown="保留原文").json()["data"]
+    target = tmp_path / "legacy.zip"
+    backup.backup(db, target)
+    files = unpack(target)
+    manifest = json.loads(files.pop("manifest.json"))
+    tables = json.loads(files["database.json"])
+    for table, fields in [
+        ("notes", ["archived_at", "trashed_at", "trash_group_id"]),
+        ("folders", ["trashed_at", "trash_group_id"]),
+    ]:
+        for row in tables[table]:
+            for field in fields:
+                row.pop(field)
+    manifest["schema_revision"] = "6f8bae938482"
+    files["database.json"] = json.dumps(tables).encode()
+    pack(target, files, manifest)
+    backup.restore(db, target, True)
+    restored = Database(db.config)
+    try:
+        with restored.engine.connect() as conn:
+            actual = conn.execute(select(notes).where(notes.c.id == note["id"])).mappings().one()
+            assert actual["markdown"] == "保留原文" and actual["archived_at"] is None
+    finally:
+        restored.engine.dispose()

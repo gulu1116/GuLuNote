@@ -37,7 +37,9 @@ def create(tx, cmd, kind):
     )
     require(p["kind"] == "mock" or bool(p["model"].strip()), "INVALID_INPUT", "请先选择模型", 422)
     scope = (
-        cmd.scope if kind == "question" else {"kind": "selected_notes", "note_ids": [cmd.note_id]}
+        {**cmd.scope, "include_archived": cmd.scope.get("include_archived", False)}
+        if kind == "question"
+        else {"kind": "selected_notes", "note_ids": [cmd.note_id]}
     )
     candidates = list(tx.conn.execute(scope_query(tx.conn, tx.lid, scope)).mappings())
     scoped = {n["id"]: n for n in candidates}

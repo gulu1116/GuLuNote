@@ -247,6 +247,7 @@ def create_app(config=None, management=False):
                 "tree_revision": str(head["tree_revision"]),
                 "capabilities": {
                     "notes": bool(sections),
+                    "lifecycle": True,
                     "assets": hasattr(app.state, "assets_ready"),
                     "ai": hasattr(app.state, "ai_ready"),
                     "management": management,

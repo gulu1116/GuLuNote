@@ -59,7 +59,12 @@ def scope_query(c, lid, scope):
         "folder": {"kind", "folder_id"},
         "selected_notes": {"kind", "note_ids"},
     }[kind]
-    require(set(scope) == allowed, "INVALID_INPUT", "检索范围字段不匹配", 422)
+    require(
+        set(scope) - {"include_archived"} == allowed, "INVALID_INPUT", "检索范围字段不匹配", 422
+    )
+    require(type(scope.get("include_archived", True)) is bool, "INVALID_INPUT", "归档筛选无效", 422)
+    if not scope.get("include_archived", True):
+        q = q.where(nt.c.archived_at.is_(None))
     if kind in {"folder", "section"}:
         require(isinstance(scope.get(kind + "_id"), str), "INVALID_INPUT", "范围身份无效", 422)
     if kind == "folder":

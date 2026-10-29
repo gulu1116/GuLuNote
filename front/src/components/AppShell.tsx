@@ -28,17 +28,21 @@ export function AppShell() {
       ? "工作台"
       : path.startsWith("/sections") || path === "/inbox"
         ? "我的知识库"
-        : path.startsWith("/notes")
-          ? "笔记"
-          : path.startsWith("/search")
-            ? "搜索"
-            : path.startsWith("/planner")
-              ? "计划与待办"
-              : path.startsWith("/assistant")
-                ? "AI 助手"
-                : path.startsWith("/activity")
-                  ? "后台任务"
-                  : "设置与数据";
+        : path === "/archive"
+          ? "已归档"
+          : path === "/trash"
+            ? "回收站"
+            : path.startsWith("/notes")
+              ? "笔记"
+              : path.startsWith("/search")
+                ? "搜索"
+                : path.startsWith("/planner")
+                  ? "计划与待办"
+                  : path.startsWith("/assistant")
+                    ? "AI 助手"
+                    : path.startsWith("/activity")
+                      ? "后台任务"
+                      : "设置与数据";
   useEffect(() => {
     setMenu(false);
     window.scrollTo(0, 0);
@@ -181,6 +185,8 @@ export function AppShell() {
           <div className="nav-title">我的知识库</div>
           {sections()}
           <div className="nav-tail">
+            {nav("已归档", "archive", "/archive", path === "/archive")}
+            {nav("回收站", "trash", "/trash", path === "/trash")}
             {nav("后台任务", "calendar", "/activity", path === "/activity")}
             {nav(
               "设置与数据",
@@ -344,6 +350,8 @@ export function AppShell() {
           <div onClick={() => setMenu(false)}>
             {sections()}
             {nav("设置与数据", "settings", "/settings", false)}
+            {nav("已归档", "archive", "/archive", path === "/archive")}
+            {nav("回收站", "trash", "/trash", path === "/trash")}
             {nav("后台任务", "calendar", "/activity", false)}
           </div>
         </Modal>

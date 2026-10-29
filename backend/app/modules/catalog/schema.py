@@ -7,6 +7,7 @@ from app.infrastructure.schema import (
     Integer,
     String,
     TEXT,
+    TIME,
     UniqueConstraint,
     table,
 )
@@ -30,6 +31,8 @@ folders = table(
     C("name_key_hash", CHAR(64), nullable=False),
     C("is_root", Boolean, nullable=False),
     C("state", String(16), nullable=False),
+    C("trashed_at", TIME),
+    C("trash_group_id", ID),
     C("revision", COUNT, nullable=False),
     UniqueConstraint("library_id", "parent_id", "name_key_hash"),
 )

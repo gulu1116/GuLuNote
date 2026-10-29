@@ -112,6 +112,7 @@ export function FolderTree({
       ...data!.notes
         .filter(
           (n) =>
+            !n.archivedAt &&
             n.section === section &&
             `${folderPath(data!.folders, n.folderId, section)} / ${n.title}`
               .toLocaleLowerCase()
@@ -663,7 +664,7 @@ export function FolderTree({
               data!.assets.filter((a) => notes.some((n) => n.id === a.noteId))
                 .length
             }{" "}
-            个附件和相关历史。没有回收站。
+            个附件和相关历史移入回收站，可恢复。
           </p>
           <ErrorMessage message={error} />
         </Modal>

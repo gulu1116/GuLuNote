@@ -1,0 +1,52 @@
+"""Explicit upgrades of verified backup data; never execute code from a package."""
+
+from app.core.errors import require
+
+REVISIONS = ["6f8bae938482", "0010_lifecycle"]
+
+
+def upgrade_snapshot(tables, manifest, target):
+    source = manifest.get("schema_revision")
+    if source == target:
+        return tables, manifest
+    require(
+        source in REVISIONS
+        and target in REVISIONS
+        and REVISIONS.index(source) < REVISIONS.index(target),
+        "SCHEMA_MISMATCH",
+        "此备份版本不能直接升级恢复",
+        422,
+    )
+    counts = manifest.get("counts")
+    require(
+        isinstance(tables, dict)
+        and isinstance(counts, dict)
+        and set(counts) == set(tables)
+        and all(
+            isinstance(rows, list) and type(counts[name]) is int and counts[name] == len(rows)
+            for name, rows in tables.items()
+        ),
+        "INVALID_BACKUP",
+        "旧备份数量不一致",
+        422,
+    )
+    if source == "6f8bae938482":
+        for table, fields in [
+            ("notes", ["archived_at", "trashed_at", "trash_group_id"]),
+            ("folders", ["trashed_at", "trash_group_id"]),
+        ]:
+            require(table in tables, "INVALID_BACKUP", "旧备份缺少必要表", 422)
+            for row in tables[table]:
+                require(
+                    isinstance(row, dict) and not set(fields) & set(row),
+                    "INVALID_BACKUP",
+                    "旧备份包含不匹配字段",
+                    422,
+                )
+                row.update({name: None for name in fields})
+    return tables, {
+        **manifest,
+        "schema_revision": target,
+        "migrated_from": source,
+        "counts": {name: len(rows) for name, rows in tables.items()},
+    }

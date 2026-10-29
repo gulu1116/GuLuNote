@@ -8,8 +8,9 @@ from app.main import response, respond
 from app.infrastructure.uow import transact
 from app.infrastructure.schema import heads
 from app.modules.catalog.schema import tags, note_tags
-from . import service
+from . import service, lifecycle
 from .schema import notes, versions
+from app.modules.catalog.schema import folders
 
 
 class New(Command):
@@ -69,7 +70,12 @@ def register(app):
 
     @app.get("/api/v1/notes")
     def listing(
-        request: Request, folder_id: str | None = None, cursor: str | None = None, limit: int = 30
+        request: Request,
+        folder_id: str | None = None,
+        cursor: str | None = None,
+        limit: int = 30,
+        include_archived: bool = False,
+        archived_only: bool = False,
     ):
         from app.infrastructure.pagination import page
 
@@ -78,6 +84,10 @@ def register(app):
             q = select(*[col for col in notes.c if col.name != "markdown"]).where(
                 notes.c.library_id == lid, notes.c.state == "active"
             )
+            if archived_only:
+                q = q.where(notes.c.archived_at.is_not(None))
+            elif not include_archived:
+                q = q.where(notes.c.archived_at.is_(None))
             if folder_id:
                 q = q.where(notes.c.folder_id == folder_id)
             rows = [
@@ -93,8 +103,80 @@ def register(app):
                 rows,
                 cursor,
                 limit,
-                [folder_id, str(revision)],
+                [folder_id, str(revision), include_archived, archived_only],
                 (db.config.root / "secrets/session.key").read_bytes(),
+            ),
+        )
+
+    @app.put("/api/v1/notes/{id}/archive")
+    def archive(id: str, cmd: Flag, request: Request):
+        return write(
+            request, cmd, "PUT /notes/" + id + "/archive", lambda tx: lifecycle.archive(tx, id, cmd)
+        )
+
+    @app.post("/api/v1/notes/{id}/trash")
+    def trash_note(id: str, cmd: Expected, request: Request):
+        return write(
+            request,
+            cmd,
+            "POST /notes/" + id + "/trash",
+            lambda tx: lifecycle.trash(tx, id, "note", cmd),
+        )
+
+    @app.post("/api/v1/folders/{id}/trash")
+    def trash_folder(id: str, cmd: Expected, request: Request):
+        return write(
+            request,
+            cmd,
+            "POST /folders/" + id + "/trash",
+            lambda tx: lifecycle.trash(tx, id, "folder", cmd),
+        )
+
+    @app.get("/api/v1/trash")
+    def trash_listing(request: Request):
+        with db.engine.connect() as conn:
+            lid = db.identity(conn)["id"]
+            items = []
+            for table, kind in [(notes, "note"), (folders, "folder")]:
+                for item in conn.execute(
+                    select(table).where(
+                        table.c.library_id == lid,
+                        table.c.state == "trashed",
+                        table.c.trash_group_id == table.c.id,
+                    )
+                ).mappings():
+                    items.append(
+                        {
+                            "id": item["id"],
+                            "kind": kind,
+                            "title": item.get("title", item.get("name")),
+                            "revision": str(item["revision"]),
+                            "trashed_at": service.iso(item["trashed_at"]),
+                        }
+                    )
+        return response(
+            request, {"items": sorted(items, key=lambda r: r["trashed_at"], reverse=True)}
+        )
+
+    @app.post("/api/v1/trash/{kind}/{id}/restore")
+    def restore_trash(kind: Literal["note", "folder"], id: str, cmd: Expected, request: Request):
+        return write(
+            request,
+            cmd,
+            "POST /trash/" + kind + "/" + id + "/restore",
+            lambda tx: lifecycle.restore(tx, id, kind, cmd),
+        )
+
+    @app.post("/api/v1/trash/previews")
+    def purge_preview(cmd: Preview, request: Request):
+        from types import SimpleNamespace
+
+        return write(
+            request,
+            cmd,
+            "POST /trash/previews",
+            lambda tx: service.preview(
+                tx, SimpleNamespace(target_type="trash_" + cmd.target_type, target_id=cmd.target_id)
             ),
         )
 

@@ -152,7 +152,9 @@ async function fetchServer(): Promise<LibraryData> {
   const ns: Note[] = [];
   const vs: any[] = [];
   const assets: any[] = [];
-  const headers = await all("/notes");
+  const headers = await all(
+    boot.capabilities.lifecycle ? "/notes?include_archived=true" : "/notes",
+  );
   for (let offset = 0; offset < headers.length; offset += 50) {
     const batch = await api(
       "/sync/note-bundles?note_ids=" +
@@ -245,6 +247,7 @@ function appendBundle(
       libraryEpoch: epoch,
       title: n.title,
       body: n.markdown,
+      archivedAt: n.archived_at,
       section,
       folderId: root ? null : n.folder_id,
       tags: n.tags || [],
@@ -342,6 +345,12 @@ async function applyServer(c: Command) {
         n = await api("/notes/" + id);
         const expected_revision = String(n!.revision);
         if (field === "section") continue;
+        if (field === "archivedAt")
+          await write(
+            `/notes/${id}/archive`,
+            { expected_revision, value: !!value },
+            "PUT",
+          );
         if (field === "folderId")
           await write(`/notes/${id}/move`, {
             expected_revision,
@@ -406,13 +415,13 @@ async function applyServer(c: Command) {
     }
     case "note.delete":
     case "folder.delete": {
-      const p = await write("/deletion-previews", {
-        target_type: c.type === "note.delete" ? "note" : "folder",
-        target_id: id,
+      const kind = c.type === "note.delete" ? "notes" : "folders";
+      const current =
+        kind === "notes" ? await api(`/notes/${id}`) : folderHeads.get(id);
+      if (!current) throw Error("对象已变化，请刷新后重试");
+      await write(`/${kind}/${id}/trash`, {
+        expected_revision: String(current.revision),
       });
-      if (!confirm(`将永久删除 ${p.folders} 个目录、${p.notes} 篇笔记。继续？`))
-        throw Error("已取消删除");
-      await write("/deletions", { preview_token: p.preview_token });
       break;
     }
     case "history.restore": {
@@ -882,6 +891,7 @@ export async function askServer(
   scope: string | string[],
   signal: AbortSignal,
   onProgress?: (r: any) => void,
+  includeArchived = false,
 ) {
   const section = boot.sections.find((r: any) => r.code === scope);
   const selected = Array.isArray(scope)
@@ -893,6 +903,7 @@ export async function askServer(
         : state.notes.some((n) => n.id === scope)
           ? { kind: "selected_notes", note_ids: [scope] }
           : { kind: "folder", folder_id: scope };
+  const scopeValue = { ...selected, include_archived: includeArchived };
   const providerId = await selectedProvider();
   const provider = (await api("/providers")).items.find(
     (p: any) => p.id === providerId,
@@ -902,7 +913,7 @@ export async function askServer(
     boot.library_epoch,
     providerId,
     provider.revision,
-    selected,
+    scopeValue,
   ]);
   if (!conversation) {
     try {
@@ -914,7 +925,7 @@ export async function askServer(
   if (conversation?.key !== key) conversation = undefined;
   const r = await write("/ai/questions", {
     question,
-    scope: selected,
+    scope: scopeValue,
     provider_id: providerId,
     ...(conversation ? { session_id: conversation.id } : {}),
   });

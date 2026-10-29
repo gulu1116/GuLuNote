@@ -62,7 +62,7 @@ def folder(c, lid, id):
         .join(closure, closure.c.ancestor_id == folders.c.id)
         .where(closure.c.descendant_id == id, folders.c.state != "active")
     )
-    require(not blocked, "NOTE_DELETED", "目录正在删除，内容不可读写", 410)
+    require(not blocked, "NOTE_DELETED", "目录在回收站或正在删除，请先恢复目录", 410)
     return dict(f)
 
 

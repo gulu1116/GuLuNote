@@ -26,7 +26,7 @@ export function Home() {
     ),
     long = pending.filter((t) => t.period === "none");
   const notes = [...d.notes]
-    .filter((n) => tab === "recent" || n.pinned)
+    .filter((n) => !n.archivedAt && (tab === "recent" || n.pinned))
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
     .slice(0, 5);
   return (

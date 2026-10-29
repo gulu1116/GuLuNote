@@ -37,6 +37,7 @@ export function NoteList({
               </span>
               <p>{excerpt(n.body)}</p>
               <span className="note-meta">
+                {n.archivedAt && <span className="tag">已归档</span>}
                 <span title={folderPath(data!.folders, n.folderId, n.section)}>
                   {folderPath(data!.folders, n.folderId, n.section)}
                 </span>

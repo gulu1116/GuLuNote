@@ -39,7 +39,7 @@ def get(c, lid, id):
 def public(n, body=True):
     d = dict(n)
     d["revision"] = str(d["revision"])
-    for k in ["created_at", "updated_at"]:
+    for k in ["created_at", "updated_at", "archived_at", "trashed_at"]:
         d[k] = iso(d[k])
     if not body:
         d.pop("markdown", None)
@@ -259,8 +259,21 @@ def metadata(tx, id, cmd, kind):
 
 def dependencies(tx, kind, id):
     fs = []
+    trashed = kind.startswith("trash_")
+    kind = kind.removeprefix("trash_")
     if kind == "folder":
-        f = folder(tx.conn, tx.lid, id)
+        f = (
+            tx.conn.execute(
+                select(folders).where(folders.c.id == id, folders.c.library_id == tx.lid)
+            )
+            .mappings()
+            .first()
+            if trashed
+            else folder(tx.conn, tx.lid, id)
+        )
+        require(
+            f and (not trashed or f["state"] == "trashed"), "NOT_FOUND", "回收站对象不存在", 404
+        )
         require(not f["is_root"], "ROOT_PROTECTED", "系统根不可删除")
         fs = list(
             tx.conn.execute(
@@ -273,7 +286,16 @@ def dependencies(tx, kind, id):
             ).all()
         )
     else:
-        n = get(tx.conn, tx.lid, id)
+        n = (
+            tx.conn.execute(select(notes).where(notes.c.id == id, notes.c.library_id == tx.lid))
+            .mappings()
+            .first()
+            if trashed
+            else get(tx.conn, tx.lid, id)
+        )
+        require(
+            n and (not trashed or n["state"] == "trashed"), "NOT_FOUND", "回收站对象不存在", 404
+        )
         ns = [(id, n["revision"])]
     ids = [n[0] for n in ns]
     vs = list(tx.conn.execute(select(versions.c.id).where(versions.c.note_id.in_(ids))).scalars())

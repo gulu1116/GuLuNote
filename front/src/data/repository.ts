@@ -48,7 +48,10 @@ export type Command =
       type: "note.meta";
       id: string;
       patch: Partial<
-        Pick<Note, "section" | "folderId" | "tags" | "pinned" | "favorite">
+        Pick<
+          Note,
+          "section" | "folderId" | "tags" | "pinned" | "favorite" | "archivedAt"
+        >
       >;
     }
   | { type: "note.delete"; id: string }
@@ -323,8 +326,10 @@ export async function askLibrary(
   data: LibraryData,
   signal: AbortSignal,
   onProgress?: (r: any) => void,
+  includeArchived = false,
 ): Promise<Answer> {
-  if (!demoMode) return askServer(question, scope, signal, onProgress);
+  if (!demoMode)
+    return askServer(question, scope, signal, onProgress, includeArchived);
   await new Promise<void>((resolve, reject) => {
     const t = setTimeout(resolve, 500);
     signal.addEventListener(
@@ -336,7 +341,12 @@ export async function askLibrary(
       { once: true },
     );
   });
-  const candidates = notesInScope(data.notes, data.folders, scope);
+  const candidates = notesInScope(
+    data.notes,
+    data.folders,
+    scope,
+    includeArchived,
+  );
   const found = searchNotes(candidates, question).slice(0, 3);
   return {
     mock: true,

@@ -9,7 +9,9 @@ export function ScopePicker({
   selected,
   onChange,
   onSelect,
+  includeArchived = false,
 }: {
+  includeArchived?: boolean;
   value: string;
   selected: string[];
   onChange: (value: string) => void;
@@ -18,7 +20,8 @@ export function ScopePicker({
   const { data } = useLibrary();
   const [query, setQuery] = useState("");
   const search = query.trim().toLocaleLowerCase();
-  const matches = data!.notes.filter((n) =>
+  const notes = data!.notes.filter((n) => includeArchived || !n.archivedAt);
+  const matches = notes.filter((n) =>
     `${n.title} ${folderPath(data!.folders, n.folderId, n.section)}`
       .toLocaleLowerCase()
       .includes(search),
@@ -48,7 +51,7 @@ export function ScopePicker({
       addAncestors(f.id, visibleFolders);
   }
   const noteRows = (section: Section, parent: string | null) =>
-    data!.notes
+    notes
       .filter(
         (n) =>
           n.section === section && n.folderId === parent && noteIds.has(n.id),
@@ -135,6 +138,7 @@ export function ScopePicker({
     data!.notes,
     data!.folders,
     value === "selected" ? selected : value,
+    includeArchived,
   ).length;
   return (
     <>
