@@ -142,7 +142,17 @@ def create(tx, cmd, kind):
             .first()
         )
         require(
-            prior and prior["scope_hash"] == scope_hash,
+            prior
+            and prior["kind"] == "question"
+            and prior["epoch"] == tx.epoch
+            and prior["provider_id"] == p["id"]
+            and prior["provider_revision"] == p["revision"]
+            and sources.canonical_scope(prior["scope_json"]) == sources.canonical_scope(scope)
+            and (
+                tx.conn.scalar(select(jobs.c.payload_json).where(jobs.c.id == prior["job_id"]))
+                or {}
+            ).get("workflow", "general")
+            == cmd.workflow,
             "SCOPE_CHANGED",
             "范围或模型已改变，请开启新会话",
         )
@@ -301,7 +311,9 @@ def run(db, job):
                     select(requests)
                     .where(
                         requests.c.session_id == r["session_id"],
-                        requests.c.scope_hash == r["scope_hash"],
+                        requests.c.provider_id == r["provider_id"],
+                        requests.c.provider_revision == r["provider_revision"],
+                        requests.c.kind == "question",
                         requests.c.epoch == tx.epoch,
                         requests.c.state == "completed",
                         requests.c.id != rid,
@@ -311,8 +323,12 @@ def run(db, job):
                 ).mappings()
             )
             for old in reversed(prior):
+                if sources.canonical_scope(old["scope_json"]) != sources.canonical_scope(
+                    r["scope_json"]
+                ):
+                    continue
                 try:
-                    verify(tx, old)
+                    verify(tx, {**old, "scope_json": r["scope_json"]})
                 except Problem:
                     continue
                 history.extend(

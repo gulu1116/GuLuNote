@@ -33,7 +33,8 @@ ALIASES = [
 
 
 def norm(text):
-    return unicodedata.normalize("NFKC", text).casefold()
+    value = unicodedata.normalize("NFKC", text).casefold()
+    return re.sub(r"(?<=[\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])", "", value)
 
 
 def terms(text):

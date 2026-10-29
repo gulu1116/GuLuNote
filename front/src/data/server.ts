@@ -93,6 +93,26 @@ export async function write(
     }),
   });
 }
+// Keep the same operation after an uncertain response; a retry recovers its receipt.
+export async function writeRecoverable(
+  path: string,
+  data: object,
+  context: string,
+) {
+  if (!boot) await connect();
+  const key = `gulunote.request.${JSON.stringify([boot.library_epoch, path, context, data])}`;
+  const operation = sessionStorage.getItem(key) || uid();
+  sessionStorage.setItem(key, operation);
+  try {
+    const result = await write(path, { ...data, operation_id: operation });
+    sessionStorage.removeItem(key);
+    return result;
+  } catch (e) {
+    const status = (e as { status?: number }).status;
+    if (status && status < 500) sessionStorage.removeItem(key);
+    throw e;
+  }
+}
 async function all(path: string) {
   let rows: any[] = [];
   let cursor = "";
@@ -940,17 +960,21 @@ export async function askServer(
     } catch {}
   }
   if (conversation?.key !== key) conversation = undefined;
-  const r = await write("/ai/questions", {
-    question,
-    workflow: options.workflow || "general",
-    scope: scopeValue,
-    provider_id: providerId,
-    ...(sessionId
-      ? { session_id: sessionId }
-      : conversation
-        ? { session_id: conversation.id }
-        : {}),
-  });
+  const r = await writeRecoverable(
+    "/ai/questions",
+    {
+      question,
+      workflow: options.workflow || "general",
+      scope: scopeValue,
+      provider_id: providerId,
+      ...(sessionId
+        ? { session_id: sessionId }
+        : conversation
+          ? { session_id: conversation.id }
+          : {}),
+    },
+    key,
+  );
   conversation = { key, id: r.session_id };
   try {
     sessionStorage.setItem(

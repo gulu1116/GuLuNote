@@ -129,7 +129,7 @@ export function ServerAnalysis({
     if (!provider || busy) return;
     setSubmitting(true);
     setError("");
-    const key = `gulunote.analysis.${note.id}.${note.revision}.${provider.id}.${mode}`;
+    const key = `gulunote.analysis.${note.id}.${note.revision}.${provider.id}.${provider.revision}.${mode}`;
     const operation = sessionStorage.getItem(key) || uid();
     sessionStorage.setItem(key, operation);
     try {

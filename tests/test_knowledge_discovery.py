@@ -422,3 +422,57 @@ def test_uncited_answer_cannot_be_saved_as_sourced_note(client, db, monkeypatch)
     drain(db)
     response = post(client, f"/ai/requests/{r['request_id']}/actions", kind="note", title="无来源")
     assert response.status_code == 422 and response.json()["error"]["code"] == "NO_EVIDENCE"
+
+
+def test_pdf_glyph_spacing_does_not_hide_chinese_search_terms():
+    from app.modules.ai.retrieval import score, terms
+
+    assert score("需要核对慢查询日 志 。", terms("日志")) > 0
+    assert score("数据库备\n份与恢复", terms("备份")) > 0
+    assert score("timeout logs", terms("连接池")) == 0
+
+
+def test_legacy_conversation_can_resume_without_widening_current_scope(client, db, monkeypatch):
+    from app.modules.ai.schema import requests
+
+    note = post(client, "/notes", title="历史资料", markdown="用户已经保存的正文").json()["data"]
+    p = post(client, "/providers", display_name="模拟", kind="mock").json()["data"]
+    scope = {"kind": "selected_notes", "note_ids": [note["id"]]}
+    first = post(client, "/ai/questions", question="总结", provider_id=p["id"], scope=scope).json()[
+        "data"
+    ]
+    drain(db)
+    with db.engine.begin() as conn:
+        conn.execute(
+            update(requests)
+            .where(requests.c.id == first["request_id"])
+            .values(scope_json=scope, scope_hash="a" * 64)
+        )
+    seen = []
+
+    def invoke(p, secret, messages, kind):
+        seen.extend(messages)
+        return {"answer": "继续回答 [E1]", "citations": ["E1"]}
+
+    monkeypatch.setattr(service, "invoke", invoke)
+    second = post(
+        client,
+        "/ai/questions",
+        question="继续",
+        provider_id=p["id"],
+        session_id=first["session_id"],
+        scope=scope,
+    )
+    assert second.status_code == 202
+    drain(db)
+    assert any(m["role"] == "assistant" and "模拟回答" in m["content"] for m in seen)
+    # A different data scope still needs an explicit new topic.
+    denied = post(
+        client,
+        "/ai/questions",
+        question="扩大范围",
+        provider_id=p["id"],
+        session_id=first["session_id"],
+        scope={"kind": "all"},
+    )
+    assert denied.status_code == 409 and denied.json()["error"]["code"] == "SCOPE_CHANGED"

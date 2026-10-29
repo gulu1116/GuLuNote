@@ -86,7 +86,7 @@ export function Organize() {
     setBusy(true);
     setError("");
     try {
-      const key = `gulunote.batch.${provider.id}.${noteIds.join(",")}`;
+      const key = `gulunote.batch.${provider.id}.${provider.revision}.${noteIds.join(",")}`;
       const operation = sessionStorage.getItem(key) || uid();
       sessionStorage.setItem(key, operation);
       const result = await write("/ai/organization/batches", {

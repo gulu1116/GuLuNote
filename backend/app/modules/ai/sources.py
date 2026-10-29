@@ -14,6 +14,19 @@ def note_scope(scope):
     return {k: v for k, v in scope.items() if k not in EXTRA_FIELDS}
 
 
+def canonical_scope(scope):
+    value = dict(scope)
+    value["include_archived"] = value.get("include_archived", False)
+    if not value.get("include_tasks"):
+        value.pop("include_tasks", None)
+    if not value.get("pdf_asset_ids"):
+        value.pop("pdf_asset_ids", None)
+    for key in ["note_ids", "pdf_asset_ids"]:
+        if isinstance(value.get(key), list):
+            value[key] = sorted(value[key])
+    return value
+
+
 def task_query(tx, scope, allowed):
     query = select(tasks).where(tasks.c.library_id == tx.lid)
     if scope["kind"] != "all":
