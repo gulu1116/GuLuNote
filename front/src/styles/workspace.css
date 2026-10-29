@@ -1,5 +1,10 @@
 /* 日常工作区：内容随窗口变化，导航与工具面板可调整。 */
 @media screen {
+  :root {
+    --text-control: 13px;
+    --text-body: 14px;
+    --text-muted: 12px;
+  }
   .settings-layout {
     display: grid;
     gap: 0;
@@ -14,7 +19,33 @@
   .settings-content {
     min-width: 0;
     padding: 0 0 0 24px;
-    max-width: 980px;
+    max-width: 1400px;
+    width: 100%;
+  }
+  .settings-fields {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+    align-items: start;
+    gap: 16px 32px;
+    margin: 18px 0;
+  }
+  .settings-fields fieldset {
+    margin: 0;
+    padding: 16px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    min-width: 0;
+  }
+  .settings-fields legend {
+    font-weight: 600;
+    padding: 0 6px;
+  }
+  .settings-fields label {
+    display: block;
+    margin-bottom: 10px;
+  }
+  .settings-fields input[type="checkbox"] {
+    margin: 0 8px 0 0;
   }
   .settings-content h2 {
     font:
@@ -171,6 +202,7 @@
     display: none;
   }
   .shell {
+    display: grid;
     height: 100dvh;
     min-height: 0;
     max-width: none;
@@ -179,6 +211,8 @@
     gap: 0;
   }
   .sidebar {
+    display: flex;
+    flex-direction: column;
     position: relative;
     top: 0;
     height: 100%;
@@ -222,6 +256,10 @@
     min-width: 0;
   }
   .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
     position: sticky;
     top: 0;
     z-index: 8;
@@ -244,6 +282,45 @@
   .content-panel {
     padding: 22px 0;
     min-height: 0;
+  }
+  .text-button {
+    font-size: var(--text-control);
+  }
+  .workspace .action-row button,
+  .workspace .filter-row button,
+  .assistant-page .scope-bar .text-button,
+  .rich-tools button {
+    font-size: var(--text-control);
+  }
+  .task-main .task-title {
+    font-size: 15px;
+  }
+  .note-row p {
+    font-size: 13px;
+  }
+  .note-meta {
+    font-size: 12px;
+  }
+  .note-more .svg-icon,
+  .note-more > svg {
+    width: 18px;
+    height: 18px;
+  }
+  .sidebar .nav-title {
+    font-size: 12px;
+    letter-spacing: 1px;
+  }
+  .sidebar .nav,
+  .sidebar .nav-tail .nav,
+  .settings-nav .nav {
+    font-size: var(--text-body);
+  }
+  .sidebar-foot {
+    font-size: 12px;
+  }
+  .sidebar .nav small,
+  .sidebar .demo-caption {
+    font-size: var(--text-muted);
   }
   .workspace > .footer {
     display: none;
@@ -324,10 +401,10 @@
     user-select: none !important;
   }
   .writing-grid {
-    min-height: 260px;
+    min-height: 180px;
   }
   .source-editor .cm-editor {
-    min-height: min(520px, calc(100dvh - 300px)) !important;
+    min-height: 180px !important;
   }
   .writing-grid[data-mode="split"] {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -339,9 +416,279 @@
     padding-top: 0;
   }
   .savebar {
+    display: flex;
+    justify-content: space-between;
+    gap: 15px;
+    flex-wrap: wrap;
+    color: var(--muted);
+    padding-bottom: 14px;
+    background: rgb(var(--paper));
     margin-top: 18px;
     border-top: 1px solid var(--line);
     padding-top: 10px;
+    font-size: var(--text-muted);
+    position: static;
+  }
+  .savebar .text-button {
+    font-size: 13px;
+  }
+  .editor-tree-toggle {
+    margin: 0 0 8px;
+    font-size: 13px;
+  }
+  .mobile-head {
+    justify-content: space-between;
+    align-items: center;
+    min-height: 64px;
+  }
+  .editor-detail .page-head {
+    display: flex;
+    align-items: flex-start;
+  }
+  .editor-detail .page-head > .primary {
+    margin-top: 0;
+    flex-shrink: 0;
+  }
+  .editor-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 16px;
+  }
+  .editor-toolbar .segmented {
+    min-width: 0;
+    width: auto;
+    flex: 1 1 auto;
+    max-width: 320px;
+  }
+  .editor-toolbar .segmented button {
+    white-space: nowrap;
+    min-width: 0;
+    padding: 8px;
+    font-size: var(--text-control);
+  }
+  .editor-toolbar > .action-row {
+    margin: 0;
+    gap: 6px;
+  }
+  .editor-toolbar .icon-btn {
+    width: 36px;
+    height: 36px;
+  }
+  .context-menu {
+    position: fixed;
+    z-index: 150;
+    min-width: 180px;
+    max-width: calc(100vw - 16px);
+    max-height: calc(100dvh - 16px);
+    overflow: auto;
+    padding: 4px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: rgb(var(--paper));
+    box-shadow: 0 4px 14px #0002;
+  }
+  .context-menu button {
+    display: block;
+    width: 100%;
+    text-align: left;
+    padding: 9px 12px;
+    margin: 0;
+    border: 0;
+    background: transparent;
+    border-radius: 4px;
+    font-size: var(--text-control);
+  }
+  .context-menu button:hover,
+  .context-menu button:focus-visible {
+    background: var(--soft);
+  }
+  .plan-nav-button {
+    padding: 9px;
+  }
+  .plan-nav-button .svg-icon,
+  .plan-nav-button > svg {
+    width: 18px;
+    height: 18px;
+  }
+  .task-details-button {
+    flex-shrink: 0;
+  }
+  .ai-input-hint {
+    margin: 4px 0 0;
+    text-align: left;
+  }
+  .ai-input-hint .text-button {
+    margin-left: 6px;
+    font-size: 13px;
+  }
+  .ai-next-step {
+    margin: 4px 0 10px;
+    color: var(--accent);
+    font-size: 13px;
+  }
+  .checkline small {
+    display: block;
+    margin: 4px 0 0 24px;
+    color: var(--sub);
+    font-size: 12px;
+  }
+  .folder-tree-inner > .tree-row,
+  .folder-tree-inner .tree-row {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+  .tree-toolbar {
+    display: flex;
+    align-items: center;
+    min-height: 32px;
+    gap: 2px;
+  }
+  .tree-toolbar strong {
+    flex: 1;
+    white-space: nowrap;
+  }
+  .tree-tool {
+    display: inline-grid;
+    place-items: center;
+    padding: 4px;
+    width: 28px;
+    height: 30px;
+    border: 0;
+    background: transparent;
+    border-radius: 4px;
+  }
+  .tree-tool:hover {
+    background: var(--soft);
+  }
+  .tree-tool svg,
+  .tree-tool .svg-icon {
+    width: 16px;
+    height: 16px;
+  }
+  .tree-search {
+    font-size: var(--text-control);
+    margin: 8px 0;
+    padding: 7px;
+  }
+  .tree-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .tree-toggle[aria-expanded="true"] > svg {
+    transform: rotate(90deg);
+  }
+  .drop-target {
+    background: var(--soft);
+    outline: 1px solid var(--accent);
+    outline-offset: -1px;
+  }
+  .folder-tree-inner .tree-row {
+    padding-top: 7px;
+    padding-bottom: 7px;
+  }
+  .scope-tree {
+    max-height: 360px;
+    overflow: auto;
+    margin: 12px 0;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 8px;
+  }
+  .scope-tree summary {
+    cursor: pointer;
+  }
+  .scope-children {
+    margin-left: 18px;
+  }
+  .scope-option {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 8px;
+    max-width: calc(100% - 20px);
+    text-align: left;
+    border: 0;
+    background: transparent;
+    border-radius: 4px;
+  }
+  .scope-option[aria-pressed="true"],
+  .scope-modes [aria-pressed="true"] {
+    background: var(--soft);
+  }
+  .scope-option small,
+  .scope-note small {
+    display: block;
+    color: var(--sub);
+    font-size: var(--text-muted);
+    overflow-wrap: anywhere;
+  }
+  .scope-note {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 7px 8px;
+  }
+  .scope-preview {
+    margin: 12px 0;
+  }
+  .scope-preview ul {
+    max-height: 180px;
+    overflow: auto;
+  }
+  .scope-preview summary {
+    cursor: pointer;
+    color: var(--sub);
+  }
+  .overdue-notice {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding: 10px 12px;
+    border-left: 3px solid #a63f32;
+    background: var(--soft);
+  }
+  .quick-task {
+    flex-wrap: wrap;
+  }
+  .quick-task > select {
+    max-width: 140px;
+  }
+  .folder-tree-inner .tree-note-row {
+    padding-left: 34px;
+    font-size: 13px;
+  }
+  .folder-tree-inner .tree-note-row .svg-icon {
+    width: 16px;
+    height: 16px;
+  }
+  .folder-tree-line .tree-row {
+    gap: 7px;
+  }
+  .folder-tree-line .tree-more {
+    display: inline-grid;
+    place-items: center;
+    width: 32px;
+    min-width: 32px;
+    height: 32px;
+    padding: 6px;
+    border-radius: 6px;
+    color: var(--sub);
+  }
+  .folder-tree-line .tree-more:hover,
+  .folder-tree-line .tree-more:focus-visible {
+    background: var(--soft);
+  }
+  .folder-tree-line .tree-toggle {
+    display: inline-grid;
+    place-items: center;
+  }
+  .folder-tree-inner .tree-row.active {
+    font-weight: 600;
   }
   .panel-dialog[open] {
     position: fixed;
@@ -480,6 +827,26 @@
   .tree-hidden > .resize-handle {
     visibility: hidden;
   }
+  .editor-layout.compact-tree {
+    display: block !important;
+  }
+  .editor-layout.compact-tree > .editor-folders {
+    position: relative;
+    top: auto;
+    max-height: 220px;
+    padding: 8px 0 12px;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .editor-layout.compact-tree.tree-hidden > .editor-folders {
+    display: none;
+  }
+  .editor-layout.compact-tree > .resize-handle {
+    display: none;
+  }
+  .editor-layout.compact-tree > article {
+    padding-left: 0;
+  }
   .folder-options {
     max-height: 280px;
     overflow: auto;
@@ -498,6 +865,49 @@
     .side-stack {
       grid-template-columns: 1fr 1fr;
       display: grid;
+    }
+  }
+  @media (min-width: 768px) and (max-width: 1100px) {
+    .shell {
+      grid-template-columns: minmax(0, 1fr) !important;
+    }
+    .shell > .sidebar,
+    .shell > .resize-handle {
+      display: none;
+    }
+    .mobile-head {
+      display: flex;
+    }
+    .topbar {
+      display: none;
+    }
+    .workspace {
+      padding: 0 20px 20px;
+    }
+    .editor-layout {
+      display: block !important;
+    }
+    .editor-layout > .editor-folders {
+      position: relative;
+      top: auto;
+      width: 100%;
+      max-height: 220px;
+      padding: 8px 0 12px;
+      border-right: 0;
+      border-bottom: 1px solid var(--line);
+    }
+    .editor-layout.tree-hidden > .editor-folders {
+      display: none;
+    }
+    .editor-layout > .resize-handle {
+      display: none;
+    }
+    .editor-layout > article {
+      padding-left: 0;
+    }
+    .folder-tree-inner {
+      max-height: 190px;
+      overflow: auto;
     }
   }
   @media (max-width: 767px) {
@@ -525,6 +935,15 @@
     .editor-layout > .editor-folders,
     .editor-layout > .resize-handle {
       display: none;
+    }
+    .editor-layout:not(.tree-hidden) > .editor-folders {
+      display: block;
+      position: relative;
+      top: auto;
+      max-height: 220px;
+      padding: 8px 0 12px;
+      border-right: 0;
+      border-bottom: 1px solid var(--line);
     }
     .editor-layout > article {
       padding-left: 0;

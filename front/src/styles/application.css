@@ -1,4 +1,4 @@
-/* 交互补充。原始最终 CSS 在 design.css，主题几何、材质与字稿规则保留。 */
+/* 编辑器、Markdown 与可访问性样式；工作区布局统一在 workspace.css。 */
 @font-face {
   font-family: UiFull;
   font-weight: 100 900;
@@ -342,21 +342,6 @@ select:focus-visible {
   font: inherit;
   padding: 0;
 }
-.savebar {
-  display: flex;
-  justify-content: space-between;
-  gap: 15px;
-  flex-wrap: wrap;
-  position: sticky;
-  bottom: 0;
-  background: rgb(var(--paper));
-  z-index: 3;
-  margin-top: 30px;
-  padding-bottom: 14px;
-}
-.savebar .text-button {
-  font-size: 11px;
-}
 .rich-editor {
   font-size: 16px;
   line-height: 1.9;
@@ -485,14 +470,8 @@ select:focus-visible {
   .reading-block {
     padding: 18px 0;
   }
-  .savebar {
-    bottom: 72px;
-  }
   .keyboard-open .bottom-nav {
     display: none;
-  }
-  .keyboard-open .savebar {
-    bottom: env(safe-area-inset-bottom, 0px);
   }
   .mobile-head .brand {
     font-size: 23px;
@@ -511,9 +490,6 @@ select:focus-visible {
   }
   .bottom-nav {
     padding-bottom: env(safe-area-inset-bottom, 0px);
-  }
-  .settings-body {
-    max-height: 65vh;
   }
   .dialog-foot {
     padding: 16px;
@@ -542,9 +518,6 @@ select:focus-visible {
   .source-editor .cm-editor {
     font-size: 14px;
   }
-  .scene-choice img {
-    height: 60px;
-  }
   .scope-bar {
     padding: 12px;
   }
@@ -556,9 +529,6 @@ select:focus-visible {
   }
   .detail-dialog .dialog-foot {
     flex-wrap: wrap;
-  }
-  .hero .sr:focus {
-    top: auto;
   }
 }
 @media (max-width: 359px) {
@@ -572,26 +542,8 @@ select:focus-visible {
   .source-editor .cm-editor {
     font-size: 13px;
   }
-  .content-panel {
-    padding: 20px 14px;
-  }
-  .hero .eyebrow {
-    letter-spacing: 0.8px;
-  }
 }
 @media (forced-colors: active) {
-  #scene,
-  #veil,
-  .title-art,
-  .hero-art,
-  .hero-seal,
-  .phrase-slot {
-    display: none !important;
-  }
-  .title-fallback {
-    display: block !important;
-    color: CanvasText;
-  }
   .glass {
     background: Canvas !important;
     border: 1px solid CanvasText !important;
@@ -601,10 +553,6 @@ select:focus-visible {
   .tab[aria-selected="true"] {
     border: 2px solid Highlight;
   }
-  .hero h1 {
-    display: flex;
-    align-items: center;
-  }
   .primary {
     background: ButtonFace !important;
     color: ButtonText !important;
@@ -612,8 +560,6 @@ select:focus-visible {
   }
 }
 @media print {
-  #scene,
-  #veil,
   .sidebar,
   .topbar,
   .mobile-head,

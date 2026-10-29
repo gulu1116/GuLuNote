@@ -17,7 +17,8 @@ export const defaults: Appearance = {
   reduceMotion: false,
   nextPhraseIndex: 0,
 };
-export const scenes = {
+// 仅兼容历史备份的字段；装饰组件已归档，不参与当前界面。
+const scenes = {
   wild: { name: "山野", position: "50% 48%" },
   forest: { name: "林间", position: "50% 22%" },
   cloud: { name: "暮云", position: "50% 56%" },
@@ -50,6 +51,8 @@ export function normalizeAppearance(x: Partial<Appearance>): Appearance {
         ? x.nextPhraseIndex!
         : 0,
     titleAssetId: "fengyue-final",
+    glassEnabled: false,
+    clickPhraseEnabled: false,
   } as Appearance;
 }
 function load() {

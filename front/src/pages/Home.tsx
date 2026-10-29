@@ -88,7 +88,7 @@ export function Home() {
               className="text-button"
               onClick={() => navigate("/library")}
             >
-              查看全部 →
+              查看全部 <Icon name="arrow" />
             </button>
           </div>
           <div

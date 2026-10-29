@@ -143,83 +143,94 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
         <>
           <p>默认模式：Markdown 源码</p>
           <p>停止输入 3 秒保存当前内容。主动手动保存才创建历史版本。</p>
-          <label>
-            知识库时区
-            <input
-              className="form-input"
-              value={prefs.timezone || "Asia/Shanghai"}
-              onChange={(e) => setPrefs({ ...prefs, timezone: e.target.value })}
-              placeholder="Asia/Shanghai"
-            />
-          </label>
-          <p className="inline-note">
-            用于“今天”等计划日期，例如 Asia/Shanghai、America/Los_Angeles 或
-            UTC。
-          </p>
-          {(
-            [
-              ["footnotes", "显示脚注"],
-              ["toc", "预览顶部显示自动目录"],
-              ["html", "显示安全的 HTML 排版"],
-            ] as const
-          ).map(([key, label]) => (
-            <label key={key}>
-              <input
-                type="checkbox"
-                checked={!!prefs[key]}
-                onChange={(e) =>
-                  setPrefs({ ...prefs, [key]: e.target.checked })
-                }
-              />
-              {label}
-            </label>
-          ))}
-          <p className="inline-note">
-            这些开关只影响显示，原文始终保留。HTML 会过滤脚本、事件和嵌入页面。
-          </p>
-          <label>
-            阅读字号：{prefs.fontSize}px
-            <input
-              className="form-input"
-              type="range"
-              min="15"
-              max="20"
-              value={prefs.fontSize}
-              onChange={(e) =>
-                setPrefs({ ...prefs, fontSize: +e.target.value })
-              }
-            />
-          </label>
-          <label>
-            阅读宽度
-            <select
-              className="form-input"
-              value={prefs.readingWidth}
-              onChange={(e) =>
-                setPrefs({ ...prefs, readingWidth: +e.target.value })
-              }
-            >
-              {[680, 760, 820].map((n) => (
-                <option key={n}>{n}</option>
+          <div className="settings-fields">
+            <fieldset>
+              <legend>时间与预览</legend>
+              <label>
+                知识库时区
+                <input
+                  className="form-input"
+                  value={prefs.timezone || "Asia/Shanghai"}
+                  onChange={(e) =>
+                    setPrefs({ ...prefs, timezone: e.target.value })
+                  }
+                  placeholder="Asia/Shanghai"
+                />
+              </label>
+              <p className="inline-note">
+                用于“今天”等计划日期，例如 Asia/Shanghai、America/Los_Angeles 或
+                UTC。
+              </p>
+              {(
+                [
+                  ["footnotes", "显示脚注"],
+                  ["toc", "预览顶部显示自动目录"],
+                  ["html", "显示安全的 HTML 排版"],
+                ] as const
+              ).map(([key, label]) => (
+                <label key={key}>
+                  <input
+                    type="checkbox"
+                    checked={!!prefs[key]}
+                    onChange={(e) =>
+                      setPrefs({ ...prefs, [key]: e.target.checked })
+                    }
+                  />
+                  {label}
+                </label>
               ))}
-            </select>
-          </label>
-          <label>
-            保留手动版本数量
-            <input
-              className="form-input"
-              type="number"
-              min="1"
-              max="200"
-              value={prefs.historyLimit}
-              onChange={(e) =>
-                setPrefs({
-                  ...prefs,
-                  historyLimit: Math.max(1, Math.min(200, +e.target.value)),
-                })
-              }
-            />
-          </label>
+              <p className="inline-note">
+                这些开关只影响显示，原文始终保留。HTML
+                会过滤脚本、事件和嵌入页面。
+              </p>
+            </fieldset>
+            <fieldset>
+              <legend>阅读与历史</legend>
+              <label>
+                阅读字号：{prefs.fontSize}px
+                <input
+                  className="form-input"
+                  type="range"
+                  min="15"
+                  max="24"
+                  value={prefs.fontSize}
+                  onChange={(e) =>
+                    setPrefs({ ...prefs, fontSize: +e.target.value })
+                  }
+                />
+              </label>
+              <label>
+                阅读宽度
+                <select
+                  className="form-input"
+                  value={prefs.readingWidth}
+                  onChange={(e) =>
+                    setPrefs({ ...prefs, readingWidth: +e.target.value })
+                  }
+                >
+                  {[680, 760, 820].map((n) => (
+                    <option key={n}>{n}</option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                保留手动版本数量
+                <input
+                  className="form-input"
+                  type="number"
+                  min="1"
+                  max="200"
+                  value={prefs.historyLimit}
+                  onChange={(e) =>
+                    setPrefs({
+                      ...prefs,
+                      historyLimit: Math.max(1, Math.min(200, +e.target.value)),
+                    })
+                  }
+                />
+              </label>
+            </fieldset>
+          </div>
           <button
             className="primary"
             disabled={busy}

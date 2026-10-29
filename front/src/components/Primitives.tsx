@@ -1,10 +1,13 @@
 import {
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
+  useState,
   type ReactNode,
   type FormEvent,
 } from "react";
+import { createPortal } from "react-dom";
 import { ResizeHandle, usePanelWidth, useAvailableWidth } from "./ResizeHandle";
 import icons from "../lib/icons.json";
 const paths: Record<string, string> = {
@@ -16,12 +19,32 @@ const paths: Record<string, string> = {
   search: "M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14 M15 15l6 6",
   plus: "M12 5v14 M5 12h14",
   arrow: "M4 12h15 M14 7l5 5-5 5",
+  "chevron-left": "M14 5l-7 7 7 7",
+  "chevron-right": "M10 5l7 7-7 7",
+  expand: "M7 9l5-5 5 5 M7 15l5 5 5-5",
+  collapse: "M7 4l5 5 5-5 M7 20l5-5 5 5",
+  locate: "M12 3v4 M12 17v4 M3 12h4 M17 12h4 M8 8h8v8H8z",
   pin: "M9 3h6 M10 3v6l-4 5h12l-4-5V3 M12 14v7",
   close: "M6 6l12 12 M18 6L6 18",
   check: "M5 12l4 4L19 6",
   menu: "M4 6h16 M4 12h16 M4 18h16",
 };
 export function Icon({ name }: { name: string }) {
+  if (name === "more")
+    return (
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        {[5, 12, 19].map((x) => (
+          <circle
+            key={x}
+            cx={x}
+            cy="12"
+            r="1.5"
+            fill="currentColor"
+            stroke="none"
+          />
+        ))}
+      </svg>
+    );
   const source = (icons as Record<string, string>)[name];
   if (source)
     return (
@@ -37,48 +60,96 @@ export function Icon({ name }: { name: string }) {
     </svg>
   );
 }
-export function MountainMoon() {
-  return (
-    <svg
-      className="mountain-moon"
-      viewBox="0 0 340 230"
-      fill="none"
-      aria-hidden="true"
+export function AnchoredMenu({
+  anchor,
+  label,
+  onClose,
+  children,
+}: {
+  anchor: HTMLElement;
+  label: string;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  const [position, setPosition] = useState({ left: 0, top: 0 });
+  useLayoutEffect(() => {
+    const menu = ref.current!;
+    const rect = anchor.getBoundingClientRect();
+    setPosition({
+      left: Math.max(
+        8,
+        Math.min(rect.left, window.innerWidth - menu.offsetWidth - 8),
+      ),
+      top: Math.max(
+        8,
+        Math.min(rect.bottom + 4, window.innerHeight - menu.offsetHeight - 8),
+      ),
+    });
+    menu.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
+    const outside = (event: PointerEvent) => {
+      if (
+        !menu.contains(event.target as Node) &&
+        !anchor.contains(event.target as Node)
+      )
+        closeRef.current();
+    };
+    const moved = (event: Event) => {
+      if (!menu.contains(event.target as Node)) closeRef.current();
+    };
+    document.addEventListener("pointerdown", outside);
+    window.addEventListener("resize", moved);
+    document.addEventListener("scroll", moved, true);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      window.removeEventListener("resize", moved);
+      document.removeEventListener("scroll", moved, true);
+      if (menu.contains(document.activeElement)) anchor.focus();
+    };
+  }, [anchor]);
+  return createPortal(
+    <div
+      ref={ref}
+      className="context-menu"
+      role="menu"
+      aria-label={label}
+      style={position}
+      onClick={(e) => {
+        if ((e.target as Element).closest("button:not(:disabled)")) onClose();
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Escape" || e.key === "Tab") {
+          if (e.key === "Escape") e.preventDefault();
+          anchor.focus();
+          onClose();
+        } else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) {
+          e.preventDefault();
+          const buttons = Array.from(
+            ref.current!.querySelectorAll<HTMLButtonElement>(
+              "button:not(:disabled)",
+            ),
+          );
+          const index = buttons.indexOf(
+            document.activeElement as HTMLButtonElement,
+          );
+          const next =
+            e.key === "Home"
+              ? 0
+              : e.key === "End"
+                ? buttons.length - 1
+                : (index + (e.key === "ArrowDown" ? 1 : -1) + buttons.length) %
+                  buttons.length;
+          buttons[next]?.focus();
+        }
+      }}
     >
-      <circle cx="212" cy="70" r="35" fill="currentColor" opacity=".06" />
-      <path
-        d="M15 175 Q70 83 132 157 Q196 75 263 160 Q308 119 340 161 L340 210 L15 210Z"
-        fill="currentColor"
-        opacity=".035"
-      />
-      <path
-        d="M0 187 C68 188 77 122 127 137 S196 211 244 156 S293 138 340 166"
-        stroke="currentColor"
-        strokeWidth="1"
-        opacity=".26"
-      />
-      <path
-        d="M30 200 C84 194 95 162 151 176 S232 187 277 171 S311 178 340 178"
-        stroke="currentColor"
-        opacity=".18"
-      />
-      <path
-        d="M87 194 Q112 201 143 197 M166 202 Q203 207 249 198"
-        stroke="currentColor"
-        opacity=".2"
-      />
-      <path d="M180 75q6-6 12 0q7-5 14 0" stroke="currentColor" opacity=".4" />
-    </svg>
+      {children}
+    </div>,
+    document.body,
   );
 }
-export const Calligraphy = () => (
-  <>
-    <span className="title-fallback" aria-hidden="true">
-      风月不言说
-    </span>
-    <span className="title-art" aria-hidden="true" />
-  </>
-);
 export function PageHead({
   kicker,
   title,
