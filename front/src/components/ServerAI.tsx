@@ -15,6 +15,7 @@ import { useRef } from "react";
 import { AnalysisOptions } from "./AnalysisOptions";
 import { OrganizationHistory } from "./OrganizationHistory";
 import { useNoteAnalysis, applyAnalysis } from "../lib/analysis";
+import { AnalysisActions } from "./AnalysisActions";
 import { aiErrorMessage } from "../lib/ai-errors";
 export function ProviderChoice({
   onSelect,
@@ -295,6 +296,15 @@ export function ServerAnalysis({
               : ""}
           </button>
         </div>
+      )}
+      {output && result && (
+        <AnalysisActions
+          key={result.id}
+          requestId={result.id}
+          text={output.summary}
+          items={output.action_items}
+          noteId={note.id}
+        />
       )}
       <OrganizationHistory noteId={note.id} />
     </Inspector>

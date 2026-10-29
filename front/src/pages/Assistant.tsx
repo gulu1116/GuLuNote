@@ -15,6 +15,8 @@ import {
   aiPhase,
 } from "../lib/providers";
 import { PageHead, Modal, ErrorMessage } from "../components/Primitives";
+import { AnalysisActions } from "../components/AnalysisActions";
+import { Conversations, type Conversation } from "../components/Conversations";
 import { MarkdownView } from "../components/MarkdownView";
 
 type Entry = {
@@ -47,6 +49,8 @@ function entry(r: any): Entry {
     answer:
       r.state === "completed" && result?.answer
         ? {
+            requestId: r.id,
+            sessionId: r.session_id,
             text: result.answer,
             mock: !!result.mock,
             agentSteps: result.agent_steps?.length,
@@ -66,12 +70,31 @@ function entry(r: any): Entry {
         : undefined,
   };
 }
+type SavedView = {
+  id: string;
+  scope: string;
+  selected: string[];
+  archived: boolean;
+  providerId?: string;
+  providerRevision?: string;
+};
+function savedView(): SavedView | null {
+  try {
+    return JSON.parse(
+      sessionStorage.getItem("gulunote.assistant.view") || "null",
+    );
+  } catch {
+    return null;
+  }
+}
 export function Assistant() {
   const { data } = useLibrary();
   const navigate = useNavigate();
+  const [initial] = useState(savedView);
+  const [sessionId, setSessionId] = useState(initial?.id || "");
   const [question, setQuestion] = useState(""),
-    [scope, setScope] = useState("all"),
-    [selected, setSelected] = useState<string[]>([]),
+    [scope, setScope] = useState(initial?.scope || "all"),
+    [selected, setSelected] = useState<string[]>(initial?.selected || []),
     [scopeOpen, setScopeOpen] = useState(false);
   const [draftScope, setDraftScope] = useState("all");
   const [draftSelected, setDraftSelected] = useState<string[]>([]);
@@ -81,6 +104,7 @@ export function Assistant() {
     [busy, setBusy] = useState(""),
     [elapsed, setElapsed] = useState(0),
     [evidence, setEvidence] = useState<Evidence | null>(null);
+  const resumingProvider = useRef("");
   const controller = useRef<AbortController | null>(null);
   const notesKey = data!.notes.map((n) => n.id).join(",");
   useEffect(() => {
@@ -92,10 +116,10 @@ export function Assistant() {
     ["queued", "generating"].includes(e.status),
   );
   useEffect(() => {
-    if (demoMode || busy) return;
+    if (demoMode || busy || !sessionId) return;
     let active = true;
     const load = () =>
-      api("/ai/history")
+      api("/ai/history?session_id=" + encodeURIComponent(sessionId))
         .then((r) => {
           if (active) setEntries(r.items.map(entry));
         })
@@ -110,7 +134,7 @@ export function Assistant() {
       clearInterval(timer);
       window.removeEventListener("focus", load);
     };
-  }, [busy, notesKey, waiting]);
+  }, [busy, notesKey, waiting, sessionId]);
   useEffect(() => () => controller.current?.abort(), []);
   useEffect(() => {
     if (!busy) return;
@@ -118,7 +142,79 @@ export function Assistant() {
     const timer = setInterval(() => setElapsed((v) => v + 1), 1000);
     return () => clearInterval(timer);
   }, [busy]);
-  const [includeArchived, setIncludeArchived] = useState(false);
+  const [includeArchived, setIncludeArchived] = useState(
+    initial?.archived || false,
+  );
+  useEffect(() => {
+    sessionStorage.setItem(
+      "gulunote.assistant.view",
+      JSON.stringify({
+        id: sessionId,
+        scope,
+        selected,
+        archived: includeArchived,
+        providerId: provider?.id,
+        providerRevision: provider?.revision,
+      }),
+    );
+  }, [
+    sessionId,
+    scope,
+    selected.join(","),
+    includeArchived,
+    provider?.id,
+    provider?.revision,
+  ]);
+  const newTopic = () => {
+    resetConversation();
+    setSessionId("");
+    setEntries([]);
+    setError("");
+  };
+  const selectConversation = async (c: Conversation) => {
+    try {
+      const sections = (await api("/sections")).items;
+      const nextScope =
+        c.scope.kind === "selected_notes"
+          ? "selected"
+          : c.scope.kind === "folder"
+            ? c.scope.folder_id!
+            : c.scope.kind === "section"
+              ? sections.find((s: any) => s.id === c.scope.section_id)?.code ||
+                "all"
+              : "all";
+      const p = (await api("/providers")).items.find(
+        (p: Provider) => p.id === c.provider_id,
+      );
+      if (p) {
+        resumingProvider.current = p.id;
+        localStorage.setItem("gulunote.provider", p.id);
+        window.dispatchEvent(new Event("gulunote:providers"));
+      }
+      resetConversation();
+      setEntries([]);
+      setScope(nextScope);
+      setSelected(c.scope.note_ids || []);
+      setIncludeArchived(!!c.scope.include_archived);
+      setSessionId(c.id);
+      setError("");
+      if (!p || String(p.revision) !== c.provider_revision)
+        setError(
+          "这段对话的服务配置已变化，可以查看记录；请开始新话题后继续提问。",
+        );
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+  const chooseProvider = (p: Provider | undefined) => {
+    if (resumingProvider.current === p?.id) resumingProvider.current = "";
+    else if (
+      provider &&
+      (p?.id !== provider.id || p?.revision !== provider.revision)
+    )
+      newTopic();
+    setProvider(p);
+  };
   const folder = data!.folders.find((f) => f.id === scope);
   const scopeName =
     scope === "selected"
@@ -158,12 +254,16 @@ export function Assistant() {
         scope === "selected" ? selected : scope,
         data!,
         abort.signal,
-        (r) =>
+        (r) => {
+          if (r.session_id) setSessionId(r.session_id);
           setEntries((items) =>
             items.map((e) => (e.id === id ? { ...e, phase: r.phase } : e)),
-          ),
+          );
+        },
         includeArchived,
+        sessionId || undefined,
       );
+      if (answer.sessionId) setSessionId(answer.sessionId);
       setEntries((items) =>
         items.map((e) =>
           e.id === id ? { ...e, answer, status: "completed" } : e,
@@ -201,7 +301,15 @@ export function Assistant() {
         title="AI 助手"
         description="在指定的笔记范围内检索和回答，每条回答保留自己的来源。"
       />
-      {!demoMode && <ProviderChoice onSelect={setProvider} />}
+      {!demoMode && <ProviderChoice onSelect={chooseProvider} />}
+      {!demoMode && (
+        <Conversations
+          current={sessionId}
+          busy={!!busy}
+          version={entries.map((e) => e.status).join(",")}
+          onSelect={(c) => void selectConversation(c)}
+        />
+      )}
       {!ready && (
         <div className="ai-setup">
           <h2>{provider ? providerStatus(provider) : "先连接一个 AI 服务"}</h2>
@@ -237,7 +345,7 @@ export function Assistant() {
           className="text-button"
           disabled={!!busy}
           onClick={() => {
-            resetConversation();
+            newTopic();
             setQuestion("");
           }}
         >
@@ -250,8 +358,14 @@ export function Assistant() {
           checked={includeArchived}
           disabled={!!busy}
           onChange={(e) => {
+            newTopic();
             setIncludeArchived(e.target.checked);
-            resetConversation();
+            if (!e.target.checked)
+              setSelected((old) =>
+                old.filter(
+                  (id) => !data!.notes.find((n) => n.id === id)?.archivedAt,
+                ),
+              );
           }}
         />
         问答包含已归档笔记
@@ -303,6 +417,15 @@ export function Assistant() {
                     </button>
                   ))}
                 </div>
+                {!demoMode &&
+                  item.answer.requestId &&
+                  item.answer.evidence.length > 0 && (
+                    <AnalysisActions
+                      key={item.answer.requestId}
+                      requestId={item.answer.requestId}
+                      text={item.answer.text}
+                    />
+                  )}
                 {item.answer.agentSteps !== undefined && (
                   <p className="inline-note">
                     已完成 {item.answer.agentSteps} 次资料查阅
@@ -410,7 +533,7 @@ export function Assistant() {
             onClick={() => {
               setScope(draftScope);
               setSelected(draftSelected);
-              resetConversation();
+              newTopic();
               setScopeOpen(false);
             }}
           >

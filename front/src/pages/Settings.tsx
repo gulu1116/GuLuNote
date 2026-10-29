@@ -573,6 +573,8 @@ export function Activity() {
     provider_test: "AI 服务测试",
     ai_question: "知识库问答",
     ai_analysis: "笔记分析",
+    ai_auto_prepare: "自动整理准备",
+    ai_auto_apply: "自动应用规则",
     delete: "永久清理资料",
     export: "导出笔记",
     import: "导入笔记",
@@ -601,6 +603,11 @@ export function Activity() {
             {j.state === "running" ? ` · ${aiPhase(j.phase)}` : ""} ·{" "}
             {new Date(j.created_at).toLocaleString("zh-CN")}
           </p>
+          {j.result_json?.skipped && (
+            <p className="inline-note">
+              已跳过：{aiErrorMessage(j.result_json.skipped)}
+            </p>
+          )}
           {j.last_error && (
             <ErrorMessage message={aiErrorMessage(j.last_error)} />
           )}

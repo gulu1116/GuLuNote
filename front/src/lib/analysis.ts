@@ -41,6 +41,7 @@ export type AnalysisResult = {
       total_characters: number;
       parts: number;
     };
+    action_items?: import("../components/AnalysisActions").ActionItem[];
     mock?: boolean;
   } | null;
 };

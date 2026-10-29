@@ -93,6 +93,8 @@ export type Evidence = {
   revision: string | number;
 };
 export type Answer = {
+  requestId?: string;
+  sessionId?: string;
   text: string;
   evidence: Evidence[];
   mock: boolean;

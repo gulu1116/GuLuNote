@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { type Task, today, uid } from "../data/types";
@@ -220,6 +220,10 @@ export function Planner() {
     [editing, setEditing] = useState<Task | null>(null),
     [showDone, setShowDone] = useState(false),
     [busy, setBusy] = useState("");
+  const taskId = params.get("task");
+  useEffect(() => {
+    if (taskId) setEditing(data!.tasks.find((t) => t.id === taskId) || null);
+  }, [taskId, data]);
   const [title, setTitle] = useState(""),
     [quickDate, setQuickDate] = useState<string | null>(null),
     [showQuickDate, setShowQuickDate] = useState(false),
@@ -509,7 +513,17 @@ export function Planner() {
         </section>
       )}
       {editing && (
-        <TaskDialog task={editing} onClose={() => setEditing(null)} />
+        <TaskDialog
+          task={editing}
+          onClose={() => {
+            setEditing(null);
+            if (taskId) {
+              const next = new URLSearchParams(params);
+              next.delete("task");
+              setParams(next, { replace: true });
+            }
+          }}
+        />
       )}
     </section>
   );

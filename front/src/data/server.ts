@@ -901,6 +901,7 @@ export async function askServer(
   signal: AbortSignal,
   onProgress?: (r: any) => void,
   includeArchived = false,
+  sessionId?: string,
 ) {
   const section = boot.sections.find((r: any) => r.code === scope);
   const selected = Array.isArray(scope)
@@ -936,7 +937,11 @@ export async function askServer(
     question,
     scope: scopeValue,
     provider_id: providerId,
-    ...(conversation ? { session_id: conversation.id } : {}),
+    ...(sessionId
+      ? { session_id: sessionId }
+      : conversation
+        ? { session_id: conversation.id }
+        : {}),
   });
   conversation = { key, id: r.session_id };
   try {
@@ -947,6 +952,8 @@ export async function askServer(
   } catch {}
   const result = await waitAI(r.request_id, signal, onProgress);
   return {
+    requestId: result.id,
+    sessionId: result.session_id,
     text: result.result_json.answer,
     mock: result.result_json.mock,
     agentSteps: result.result_json.agent_steps?.length,

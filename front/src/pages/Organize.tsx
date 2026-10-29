@@ -1,3 +1,4 @@
+import { AutoRules } from "../components/AutoRules";
 import { uid } from "../data/types";
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -281,6 +282,7 @@ export function Organize() {
           {message && <p role="status">{message}</p>}
         </>
       )}
+      <AutoRules />
       <OrganizationHistory />
       {!!previous.length && (
         <section>

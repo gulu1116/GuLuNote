@@ -1,4 +1,9 @@
 const messages: Record<string, string> = {
+  RULE_PAUSED: "规则已暂停或修改，旧任务已停止",
+  RULE_CHANGED: "规则目标或用户位置已变化，请重新核对",
+  NOTE_DELETED: "资料已移入回收站或已删除",
+  NO_EVIDENCE: "没有可使用的资料依据",
+  sources_deleted: "原始资料已删除，本次结果已失效",
   cancelled: "任务已停止",
   needs_confirmation: "任务中断，需要确认后重新发起",
   failed: "处理失败，请检查服务配置后重试",
