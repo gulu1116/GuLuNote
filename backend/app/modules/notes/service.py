@@ -312,7 +312,13 @@ def dependencies(tx, kind, id):
             tuple(r)
             for r in tx.conn.execute(select(a.c.id, a.c.state).where(a.c.owner_note_id.in_(ids)))
         ]
-    return fs, ids, digest([tx.head["tree_revision"], sorted(ns), sorted(vs), sorted(extra)])
+    return (
+        fs,
+        ids,
+        digest(
+            [tx.head["tree_revision"], sorted(tuple(row) for row in ns), sorted(vs), sorted(extra)]
+        ),
+    )
 
 
 def preview(tx, cmd):

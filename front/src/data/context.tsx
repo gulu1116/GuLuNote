@@ -68,6 +68,8 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
     mutations.current++;
     try {
       const result = await execute(c);
+      if (c.type === "note.meta" && c.patch.archivedAt)
+        setToast("已归档；若有关联待办，可继续在计划中处理。");
       if (version === generation.current) {
         setData(result);
         setError("");

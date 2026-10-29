@@ -38,6 +38,7 @@ class Setting(Expected):
 
 DEFAULTS = {
     "version_limit": 20,
+    "trash_retention_days": 0,
     "attachment_max_bytes": 5242880,
     "timezone": "Asia/Shanghai",
     "video_extensions": [".mp4", ".webm"],
@@ -175,6 +176,13 @@ def register(app):
                     type(cmd.value) is int and cmd.value >= 1,
                     "INVALID_INPUT",
                     "设置值必须为正整数",
+                    422,
+                )
+            if key == "trash_retention_days":
+                require(
+                    type(cmd.value) is int and cmd.value in {0, 30, 90, 365},
+                    "INVALID_INPUT",
+                    "保留期限请选择关闭、30、90 或 365 天",
                     422,
                 )
             if key == "video_extensions":

@@ -31,6 +31,9 @@ def collect(db, at=None):
     next_assets, next_uploads = {}, {}
 
     def action(tx):
+        from app.modules.notes.retention import expire
+
+        expire(tx, at)
         # Reconcile terminal export jobs, including lease expiry after a process crash.
         for tid, state in tx.conn.execute(
             select(transfers.c.id, jobs.c.state)

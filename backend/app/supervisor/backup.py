@@ -25,6 +25,7 @@ from app.infrastructure.schema import (
     changes,
     tombstones,
     heads,
+    settings,
 )
 from app.infrastructure.runtime_gate import atomic_json, durable_write
 from app.modules.transfer.archive import pack, unpack, verify, sha
@@ -488,6 +489,11 @@ def restore(db, source, confirm):
 
             c.execute(update(providers).values(secret_ref=None))
             c.execute(update(rules).values(enabled=False, revision=rules.c.revision + 1))
+            c.execute(
+                update(settings)
+                .where(settings.c.key == "trash_retention_days")
+                .values(value_json=0, revision=settings.c.revision + 1)
+            )
             c.execute(
                 update(requests)
                 .where(requests.c.state.in_(["queued", "generating"]))

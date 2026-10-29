@@ -19,13 +19,26 @@ type Preview = {
 
 export function Trash() {
   const { reload, notify } = useLibrary();
+  const [retention, setRetention] = useState({ value: 0, revision: "0" });
+  const [days, setDays] = useState(0),
+    [confirmRetention, setConfirmRetention] = useState(false);
   const [items, setItems] = useState<Item[]>([]);
   const [error, setError] = useState("");
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState<Preview | null>(null);
   const load = async () => {
-    setItems((await api<{ items: Item[] }>("/trash")).items);
+    const [trash, settings] = await Promise.all([
+      api<{ items: Item[] }>("/trash"),
+      api("/settings"),
+    ]);
+    setItems(trash.items);
+    const setting = settings.trash_retention_days || {
+      value: 0,
+      revision: "0",
+    };
+    setRetention(setting);
+    setDays(setting.value);
     setLoaded(true);
   };
   useEffect(() => {
@@ -44,6 +57,20 @@ export function Trash() {
       setBusy(false);
     }
   };
+  const saveRetention = () =>
+    act(async () => {
+      await write(
+        "/settings/trash_retention_days",
+        { value: days, expected_revision: retention.revision },
+        "PUT",
+      );
+      setConfirmRetention(false);
+      notify(
+        days
+          ? `已启用 ${days} 天自动清理，可随时关闭`
+          : "已关闭自动清理，回收站资料持续保留",
+      );
+    });
   return (
     <section className="content-panel">
       <PageHead
@@ -55,6 +82,58 @@ export function Trash() {
         message={error}
         retry={() => void load().catch((e) => setError(e.message))}
       />
+      {loaded && (
+        <div className="action-row">
+          <label>
+            回收站保留期限
+            <select
+              className="form-input"
+              aria-label="回收站保留期限"
+              value={days}
+              disabled={busy}
+              onChange={(e) => setDays(Number(e.target.value))}
+            >
+              <option value={0}>一直保留，由我手动清理</option>
+              <option value={30}>30 天</option>
+              <option value={90}>90 天</option>
+              <option value={365}>365 天</option>
+            </select>
+          </label>
+          <button
+            className="secondary"
+            disabled={busy || days === retention.value}
+            onClick={() =>
+              days ? setConfirmRetention(true) : void saveRetention()
+            }
+          >
+            保存保留期限
+          </button>
+        </div>
+      )}
+      {retention.value > 0 && (
+        <p className="inline-note">
+          已启用自动清理：超过 {retention.value}{" "}
+          天的回收资料会永久删除。含有较新回收内容的文件夹会继续保留。
+        </p>
+      )}
+      {confirmRetention && (
+        <Modal
+          title="启用回收站自动清理"
+          onClose={() => setConfirmRetention(false)}
+        >
+          <p>
+            启用后，移入回收站超过 {days}{" "}
+            天的资料会自动永久删除，包含现有的过期笔记、历史和附件。永久删除无法恢复；含有较新回收内容的文件夹会保留。关闭后不再发起清理，已开始的永久删除会完成。
+          </p>
+          <button
+            className="danger-button"
+            disabled={busy}
+            onClick={() => void saveRetention()}
+          >
+            确认启用自动清理
+          </button>
+        </Modal>
+      )}
       {!loaded && <p role="status">正在读取回收站…</p>}
       {loaded && !items.length && <p>回收站为空。</p>}
       {items.map((item) => (
