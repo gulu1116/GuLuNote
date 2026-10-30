@@ -32,7 +32,7 @@ def test_analysis_recovery_and_deduplication(client, db):
 def test_empty_apply_preserves_result_and_unrelated_tree_edit_is_allowed(client, db):
     note, fields = setup_analysis(client)
     request = post(client, "/ai/analyses", **fields).json()["data"]
-    root = client.get("/api/v1/sections").json()["data"]["items"][0]["root_folder_id"]
+    root = next(r["root_folder_id"] for r in client.get("/api/v1/sections").json()["data"]["items"] if r["code"] == "work")
     post(client, "/folders", parent_id=root, name="无关目录")
     assert run_once(db)
     result = client.get(f"/api/v1/ai/requests/{request['request_id']}").json()["data"]
@@ -86,7 +86,7 @@ def test_directory_candidates_are_ranked_across_large_tree(client, db):
     from app.modules.notes.service import get
 
     note, fields = setup_analysis(client, "MySQL 连接池排查")
-    root = client.get("/api/v1/sections").json()["data"]["items"][0]["root_folder_id"]
+    root = next(r["root_folder_id"] for r in client.get("/api/v1/sections").json()["data"]["items"] if r["code"] == "work")
 
     def prepare(tx):
         for i in range(105):

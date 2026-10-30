@@ -30,6 +30,9 @@ def _applicable(tx, id, cmd):
     from app.modules.catalog.service import path
 
     target_id = cmd.folder_id or (cmd.new_folder_proposal or {}).get("parent_id")
+    if target_id and cmd.manual_selection:
+        require(cmd.target_path == [f["name"] for f in path(tx.conn, tx.lid, target_id)],
+                "STALE_ANALYSIS", "所选路径已变化，请重新选择")
     snapshots = {f["folder_id"]: f for f in (a["result_json"] or {}).get("folder_context", [])}
     if target_id and target_id in snapshots:
         require(
@@ -75,6 +78,9 @@ def _tag_ids(tx, cmd):
 
 
 def _target(tx, a, cmd):
+    from .classification import destination
+    if cmd.folder_id or cmd.new_folder_proposal:
+        destination(tx, cmd.folder_id or cmd.new_folder_proposal.get("parent_id"))
     created_folders = []
     target = cmd.folder_id
     if cmd.new_folder_proposal:
@@ -85,16 +91,19 @@ def _target(tx, a, cmd):
         proposal = cmd.new_folder_proposal
         require(
             not target
-            and any(
+            and (cmd.manual_selection or any(
                 proposal.get("parent_id") == p.get("parent_id")
                 and proposal.get("segments") == p.get("segments")
                 for p in a["result_json"].get("new_folder_proposals", [])
-            ),
+            )),
             "INVALID_INPUT",
             "请确认有效的新建目录建议",
             422,
         )
         target = catalog.folder(tx.conn, tx.lid, proposal["parent_id"])["id"]
+        require(isinstance(proposal.get("segments"), list) and 1 <= len(proposal["segments"]) <= 3
+                and all(isinstance(s, str) and 0 < len(s) <= 255 for s in proposal["segments"]),
+                "INVALID_INPUT", "每次最多新建三级目录，请核对名称", 422)
         for segment in proposal["segments"]:
             display, key, h = name_parts(segment)
             existing = tx.conn.scalar(

@@ -1,0 +1,151 @@
+from sqlalchemy import select
+from app.core.types import uid
+from app.modules.ai import service
+from app.modules.ai.schema import organization_drafts, classification_preferences
+from app.modules.catalog.schema import folders
+from app.worker.main import run_once
+from test_notes import post
+
+
+def analysis(client, db, monkeypatch):
+    roots = {
+        r["code"]: r["root_folder_id"]
+        for r in client.get("/api/v1/sections").json()["data"]["items"]
+    }
+    n = post(
+        client, "/notes", title="连接池", markdown="学习数据库连接池，不能直接扩大连接数。"
+    ).json()["data"]
+    p = post(client, "/providers", display_name="模拟", kind="mock").json()["data"]
+    monkeypatch.setattr(
+        service,
+        "invoke",
+        lambda *args: {
+            "summary": "模拟摘要",
+            "keywords": ["数据库"],
+            "folder_candidates": [
+                {"folder_id": roots["study"], "reason": "根目录不能作为模型的具体推荐"}
+            ],
+            "new_folder_proposals": [
+                {
+                    "parent_id": roots["study"],
+                    "segments": ["数据库", "连接池"],
+                    "reason": "学习资料",
+                }
+            ],
+            "tag_suggestions": [],
+        },
+    )
+    rid = post(
+        client, "/ai/analyses", note_id=n["id"], source_revision="1", provider_id=p["id"]
+    ).json()["data"]["request_id"]
+    assert run_once(db)
+    result = client.get("/api/v1/ai/requests/" + rid).json()["data"]
+    assert result["state"] == "completed"
+    return roots, n, result
+
+
+def test_confirm_classification_creates_path_once_and_is_reversible(client, db, monkeypatch):
+    roots, n, r = analysis(client, db, monkeypatch)
+    assert not r["result_json"]["folder_candidates"]
+    assert all(f["path"][0] != "待整理" for f in r["result_json"]["folder_context"])
+    payload = {k: r["analysis"][k] for k in ["source_revision", "tree_revision", "content_hash"]}
+    denied = post(client, f"/ai/analyses/{r['id']}/apply", folder_id=roots["inbox"], **payload)
+    assert denied.status_code == 422
+    applied = post(
+        client,
+        f"/ai/analyses/{r['id']}/apply",
+        new_folder_proposal=r["result_json"]["new_folder_proposals"][0],
+        **payload,
+    ).json()["data"]
+    current = client.get("/api/v1/notes/" + n["id"]).json()["data"]
+    assert current["folder_id"] != roots["inbox"] and not current["archived_at"]
+    assert current["markdown"] == "学习数据库连接池，不能直接扩大连接数。"
+    post(client, f"/ai/organization/operations/{applied['operation_id']}/undo")
+    assert client.get("/api/v1/notes/" + n["id"]).json()["data"]["folder_id"] == roots["inbox"]
+
+
+def test_manual_path_requires_current_snapshot_and_max_three_new_levels(client, db, monkeypatch):
+    roots, n, r = analysis(client, db, monkeypatch)
+    payload = {k: r["analysis"][k] for k in ["source_revision", "tree_revision", "content_hash"]}
+    endpoint = f"/ai/analyses/{r['id']}/apply"
+    assert (
+        post(
+            client,
+            endpoint,
+            manual_selection=True,
+            target_path=["错误"],
+            folder_id=roots["work"],
+            **payload,
+        ).status_code
+        == 409
+    )
+    assert (
+        post(
+            client,
+            endpoint,
+            manual_selection=True,
+            target_path=["工作"],
+            new_folder_proposal={"parent_id": roots["work"], "segments": ["a", "b", "c", "d"]},
+            **payload,
+        ).status_code
+        == 422
+    )
+    assert (
+        post(
+            client,
+            endpoint,
+            manual_selection=True,
+            target_path=["工作"],
+            new_folder_proposal={"parent_id": roots["work"], "segments": ["排查"]},
+            **payload,
+        ).status_code
+        == 200
+    )
+    with db.engine.connect() as c:
+        assert not list(c.execute(select(folders).where(folders.c.name == "a")))
+
+
+def test_drafts_survive_reload_and_reject_concurrent_overwrite(client, db, monkeypatch):
+    roots, n, r = analysis(client, db, monkeypatch)
+    endpoint = f"/ai/analyses/{r['id']}/selection"
+    selection = {"folder": "new:0", "tags": ["数据库"]}
+    assert (
+        client.put(
+            "/api/v1" + endpoint,
+            json={
+                "operation_id": uid(),
+                "library_epoch": client.epoch,
+                "expected_revision": "0",
+                "selection": selection,
+            },
+        ).status_code
+        == 200
+    )
+    data = client.get("/api/v1" + endpoint).json()["data"]
+    assert data["revision"] == "1" and data["selection"] == selection
+    response = client.put(
+        "/api/v1" + endpoint,
+        json={
+            "operation_id": uid(),
+            "library_epoch": client.epoch,
+            "expected_revision": "0",
+            "selection": {"folder": "", "tags": []},
+        },
+    )
+    assert response.status_code == 409
+    assert client.get("/api/v1" + endpoint).json()["data"]["selection"] == selection
+
+
+def test_preferences_are_explicit_and_removable(client, db):
+    root = next(
+        r["root_folder_id"]
+        for r in client.get("/api/v1/sections").json()["data"]["items"]
+        if r["code"] == "work"
+    )
+    target = post(client, "/folders", parent_id=root, name="数据库").json()["data"]
+    p = post(
+        client, "/ai/classification/preferences", keyword="连接池", folder_id=target["id"]
+    ).json()["data"]
+    assert client.get("/api/v1/ai/classification/preferences").json()["data"]["items"][0]["enabled"]
+    post(client, f"/ai/classification/preferences/{p['id']}/delete")
+    assert not client.get("/api/v1/ai/classification/preferences").json()["data"]["items"]

@@ -79,6 +79,8 @@ class Analysis(Command):
 
 
 class Apply(Command):
+    manual_selection: bool = False
+    target_path: list[str] | None = None
     source_revision: Counter
     tree_revision: Counter
     content_hash: str
@@ -89,10 +91,11 @@ class Apply(Command):
 
 
 def register(app):
-    from . import auth_routes, connections
+    from . import auth_routes, connections, classification
 
     auth_routes.register(app)
     connections.register(app)
+    classification.register(app)
     db = app.state.db
     app.state.ai_ready = True
 

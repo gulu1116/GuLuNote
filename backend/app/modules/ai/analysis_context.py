@@ -4,7 +4,7 @@ import json
 import re
 from sqlalchemy import select
 from app.core.errors import require
-from app.modules.catalog.schema import folders
+from app.modules.catalog.schema import folders, sections
 from app.modules.notes.document_parser import parse
 from app.modules.notes.schema import notes
 
@@ -16,7 +16,8 @@ def directory_context(tx, note):
     rows = {
         f["id"]: dict(f)
         for f in tx.conn.execute(
-            select(folders).where(folders.c.library_id == tx.lid, folders.c.state == "active")
+            select(folders).join(sections, sections.c.id == folders.c.section_id).where(
+                folders.c.library_id == tx.lid, folders.c.state == "active", sections.c.code != "inbox")
         ).mappings()
     }
 
@@ -39,6 +40,10 @@ def directory_context(tx, note):
         if len(examples.setdefault(fid, [])) < 3:
             examples[fid].append(title)
     text = (note["title"] + " " + note["markdown"]).casefold()
+    from .schema import classification_preferences
+    preferred = {p["folder_id"] for p in tx.conn.execute(select(classification_preferences).where(
+        classification_preferences.c.library_id == tx.lid, classification_preferences.c.enabled.is_(True)
+    )).mappings() if p["keyword"].casefold() in text}
 
     def rank(f):
         terms = re.findall(
@@ -47,7 +52,7 @@ def directory_context(tx, note):
         )
         score = sum(8 for t in terms if t in text)
         score += sum(1 for t in terms for i in range(len(t) - 1) if t[i : i + 2] in text)
-        return (f["id"] == note["folder_id"], f["is_root"], score)
+        return (f["id"] in preferred, f["id"] == note["folder_id"], f["is_root"], score)
 
     chosen = sorted(rows.values(), key=lambda f: (*[-int(v) for v in rank(f)], names(f["id"])))[
         :100
@@ -58,6 +63,7 @@ def directory_context(tx, note):
             "name": f["name"],
             "parent_id": f["parent_id"],
             "path": names(f["id"]),
+            "preferred": f["id"] in preferred,
         }
         for f in chosen
         if names(f["id"])

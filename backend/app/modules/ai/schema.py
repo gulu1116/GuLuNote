@@ -138,6 +138,30 @@ sessions = table(
     C("updated_at", TIME, nullable=False),
 )
 
+organization_drafts = table(
+    "ai_organization_drafts",
+    C("id", ID, primary_key=True),
+    C("library_id", ID, nullable=False),
+    C("epoch", ID, nullable=False),
+    C("selection_json", JSON, nullable=False),
+    C("revision", COUNT, nullable=False),
+)
+classification_preferences = table(
+    "ai_classification_preferences",
+    C("id", ID, primary_key=True),
+    C("library_id", ID, nullable=False),
+    C("keyword", String(128), nullable=False),
+    C("folder_id", ID, nullable=False),
+    C("enabled", Boolean, nullable=False),
+)
+legacy_archives = table(
+    "note_legacy_archives",
+    C("id", ID, primary_key=True),
+    C("library_id", ID, nullable=False),
+    C("folder_id", ID, nullable=False),
+    C("archived_at", TIME, nullable=False),
+)
+
 documents = table(
     "ai_asset_documents",
     C("asset_id", ID, primary_key=True),

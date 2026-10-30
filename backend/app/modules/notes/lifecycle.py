@@ -10,6 +10,7 @@ from . import service
 
 
 def archive(tx, id, cmd):
+    require(not cmd.value, "UPGRADE_REQUIRED", "归档已改为归类到目录，请刷新页面后使用 AI 归类", 409)
     note = service.get(tx.conn, tx.lid, id)
     require(
         note["revision"] == int(cmd.expected_revision), "REVISION_CONFLICT", "笔记已变化，请刷新"

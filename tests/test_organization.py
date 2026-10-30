@@ -93,7 +93,7 @@ def test_undo_preserves_later_content_and_other_added_tags(client, db, monkeypat
 def test_undo_refuses_to_overwrite_later_move(client, db, monkeypatch):
     note, target, applied = prepare(client, db, monkeypatch)
     current = client.get("/api/v1/notes/" + note["id"]).json()["data"]
-    root = client.get("/api/v1/sections").json()["data"]["items"][0]["root_folder_id"]
+    root = next(r["root_folder_id"] for r in client.get("/api/v1/sections").json()["data"]["items"] if r["code"] == "work")
     other = post(client, "/folders", parent_id=root, name="用户之后的位置").json()["data"]
     post(
         client,
@@ -129,7 +129,7 @@ def test_undo_removes_only_untouched_empty_proposed_directories(client, db, monk
 
     note = post(client, "/notes", title="资料", markdown="正文").json()["data"]
     provider = post(client, "/providers", display_name="模拟", kind="mock").json()["data"]
-    root = client.get("/api/v1/sections").json()["data"]["items"][0]["root_folder_id"]
+    root = next(r["root_folder_id"] for r in client.get("/api/v1/sections").json()["data"]["items"] if r["code"] == "work")
     proposal = {"parent_id": root, "segments": ["自动建议目录", "子目录"], "reason": "分类建议"}
     monkeypatch.setattr(
         service,

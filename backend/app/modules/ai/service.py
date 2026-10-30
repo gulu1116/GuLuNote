@@ -147,6 +147,7 @@ def create(tx, cmd, kind):
             and prior["epoch"] == tx.epoch
             and prior["provider_id"] == p["id"]
             and prior["provider_revision"] == p["revision"]
+            and (tx.conn.scalar(select(jobs.c.payload_json).where(jobs.c.id == prior["job_id"])) or {}).get("scope_policy", 1) == 2
             and (tx.conn.scalar(select(jobs.c.payload_json).where(jobs.c.id == prior["job_id"])) or {})
                 .get("provider_snapshot", {}).get("agent_mode", False) == agent_mode
             and sources.canonical_scope(prior["scope_json"]) == sources.canonical_scope(scope)
@@ -202,6 +203,7 @@ def create(tx, cmd, kind):
             "notes_read": len(candidates),
         },
         "workflow": cmd.workflow if kind == "question" else "analysis",
+        "scope_policy": 2,
         "request_id": rid,
         "scope_label": scope_label,
         "analysis_mode": cmd.mode if kind == "analysis" else None,
@@ -363,7 +365,7 @@ def run(db, job):
                 "summary字符串、keywords字符串数组、folder_candidates数组（每项folder_id、reason）、"
                 "new_folder_proposals数组（每项parent_id、segments字符串数组、reason）、tag_suggestions字符串数组。"
                 "还可提供action_items数组（每项title、quote原文句子、due_date可空）。原文没有明确日期则留空，不推测相对日期。"
-                "目录候选及新建目录父级只能使用提供的folders中的ID；最多提供100个目录，可能不是完整目录树。不得改写正文。"
+                "目录只允许工作、学习、生活下的具体文件夹，不能推荐分区根目录作为最终位置；优先已有目录和标记preferred的用户偏好。没有合适目录时给出最多三级的新建路径。至多三个备选，理由引用原文，不强行分类。目录及父级只能使用提供的folders中的ID；最多100个目录，可能不是完整树。不得改写正文。"
                 if r["kind"] == "analysis"
                 else "answer字符串、citations引用ID字符串数组；只允许引用提供的E编号。比较时列出各方原句、时间和适用条件，只提示可能冲突；新记录不一定更正确。决策回顾区分原文事件时间与记录修改时间，不推测因果。周回顾只总结实际提供的资料和待办，不声称涵盖未读资料。"
             )
@@ -551,6 +553,8 @@ def run(db, job):
                 "模型建议了未提供的目录",
                 422,
             )
+            from .classification import validate_output
+            validate_output(result, folder_context)
             tx.conn.execute(
                 update(analyses)
                 .where(analyses.c.id == rid)
