@@ -1,3 +1,4 @@
+import { routeLabel } from "../lib/routes";
 import { resolveCreated } from "../data/repository";
 import { useEffect, useState, type ReactNode } from "react";
 import { useLocation, useNavigate, Outlet } from "react-router-dom";
@@ -23,30 +24,7 @@ export function AppShell() {
     180,
     Math.max(180, Math.min(360, viewport - 520)),
   );
-  const label =
-    path === "/home"
-      ? "工作台"
-      : path === "/library"
-        ? "全部笔记"
-        : path.startsWith("/sections") || path === "/inbox"
-          ? "我的知识库"
-          : path === "/organize"
-            ? "整理笔记"
-            : path === "/archive"
-              ? "旧归档资料"
-              : path === "/trash"
-                ? "回收站"
-                : path.startsWith("/notes")
-                  ? "笔记"
-                  : path.startsWith("/search")
-                    ? "搜索"
-                    : path.startsWith("/planner")
-                      ? "计划与待办"
-                      : path.startsWith("/assistant")
-                        ? "AI 助手"
-                        : path.startsWith("/activity")
-                          ? "后台任务"
-                          : "设置与数据";
+  const label = routeLabel(path);
   useEffect(() => {
     setMenu(false);
     window.scrollTo(0, 0);
@@ -186,6 +164,7 @@ export function AppShell() {
           )}
           {nav("AI 助手", "spark", "/assistant", path === "/assistant")}
           {nav("全部笔记", "book", "/library", path === "/library")}
+          {nav("知识与回顾", "study", "/knowledge", path === "/knowledge")}
           <div className="nav-title">我的知识库</div>
           {sections()}
           <div className="nav-tail">

@@ -134,6 +134,23 @@ export function Library() {
         description={`${rows.length} 篇笔记`}
         action={
           <div className="action-row">
+            {!all && section !== "inbox" && (
+              <button
+                className="secondary"
+                onClick={() =>
+                  void api("/sections")
+                    .then((r) => {
+                      const root = r.items.find(
+                        (s: any) => s.code === section,
+                      )?.root_folder_id;
+                      navigate("/knowledge?project=" + (current?.id || root));
+                    })
+                    .catch((e) => notify(e.message))
+                }
+              >
+                接续这个目录
+              </button>
+            )}
             <button className="primary" onClick={() => void create()}>
               <Icon name="plus" />
               新建笔记

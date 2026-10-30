@@ -1,0 +1,75 @@
+import { useEffect, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { api } from "../data/server";
+import { type Provider, providerReady, providerStatus } from "../lib/providers";
+import { ErrorMessage } from "./Primitives";
+export function ProviderChoice({
+  onSelect,
+  needsAgent,
+}: {
+  needsAgent?: boolean;
+  onSelect?: (p: Provider | undefined) => void;
+}) {
+  const [items, setItems] = useState<Provider[]>([]),
+    [value, setValue] = useState(
+      () => localStorage.getItem("gulunote.provider") || "",
+    ),
+    [error, setError] = useState("");
+  const latest = useRef(onSelect);
+  latest.current = onSelect;
+  const navigate = useNavigate();
+  const load = async () => {
+    try {
+      const r = await api<{ items: Provider[] }>("/providers");
+      setItems(r.items);
+      setError("");
+      const saved = localStorage.getItem("gulunote.provider");
+      const chosen =
+        r.items.find((p) => p.id === saved) ||
+        r.items.find((p) => providerReady(p, needsAgent)) ||
+        r.items[0];
+      if (chosen) {
+        setValue(chosen.id);
+        localStorage.setItem("gulunote.provider", chosen.id);
+      } else {
+        setValue("");
+        localStorage.removeItem("gulunote.provider");
+      }
+      latest.current?.(chosen);
+    } catch (e) {
+      setError((e as Error).message);
+      latest.current?.(undefined);
+    }
+  };
+  useEffect(() => {
+    void load();
+    window.addEventListener("gulunote:providers", load);
+    return () => window.removeEventListener("gulunote:providers", load);
+  }, [needsAgent]);
+  return (
+    <div className="provider-choice">
+      <ErrorMessage message={error} retry={() => void load()} />
+      <select
+        className="secondary"
+        aria-label="服务商与模型"
+        value={value}
+        onChange={(e) => {
+          setValue(e.target.value);
+          localStorage.setItem("gulunote.provider", e.target.value);
+          latest.current?.(items.find((p) => p.id === e.target.value));
+        }}
+      >
+        <option value="">选择 AI 服务</option>
+        {items.map((p) => (
+          <option value={p.id} key={p.id}>
+            {p.display_name} · {p.model || "未选模型"} ·{" "}
+            {providerStatus(p, needsAgent)}
+          </option>
+        ))}
+      </select>
+      <button className="text-button" onClick={() => navigate("/settings/ai")}>
+        {items.length ? "管理 AI 服务" : "连接 AI"}
+      </button>
+    </div>
+  );
+}

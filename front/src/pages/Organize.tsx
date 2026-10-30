@@ -12,7 +12,7 @@ import {
   type AnalysisSelection,
 } from "../components/AnalysisOptions";
 import { OrganizationHistory } from "../components/OrganizationHistory";
-import { ProviderChoice } from "../components/ServerAI";
+import { ProviderChoice } from "../components/ProviderChoice";
 import { PageHead, ErrorMessage } from "../components/Primitives";
 
 type Item = {

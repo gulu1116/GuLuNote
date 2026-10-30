@@ -1,0 +1,118 @@
+/* Shared presentation for confirmed knowledge workflows. */
+.knowledge-page > .action-row {
+  margin: 0 0 20px;
+}
+.knowledge-page [aria-pressed="true"],
+.inspector-tabs [aria-selected="true"] {
+  background: var(--soft);
+  font-weight: 600;
+}
+.knowledge-card {
+  border-bottom: 1px solid var(--line);
+  padding: 20px 0;
+}
+.knowledge-card h3 {
+  margin: 0 0 8px;
+  font-size: 18px;
+}
+.knowledge-card h4 {
+  font-size: 15px;
+  margin: 18px 0 8px;
+}
+.knowledge-card textarea {
+  min-height: 90px;
+}
+.knowledge-page textarea {
+  width: 100%;
+  min-height: 80px;
+}
+.knowledge-card .reading-block {
+  font-size: 16px;
+  max-width: 900px;
+}
+.workflow-runner {
+  margin: 16px 0;
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+}
+.workflow-runner .provider-choice select {
+  max-width: 100%;
+}
+.source-watch {
+  margin: 10px 0;
+}
+.source-watch > summary,
+.knowledge-card > details > summary {
+  padding: 8px 0;
+  cursor: pointer;
+}
+.source-watch article {
+  padding: 12px;
+  border: 1px solid var(--line);
+  margin: 10px 0;
+  overflow-wrap: anywhere;
+}
+.source-watch blockquote {
+  margin: 10px 0;
+  padding: 8px 12px;
+  border-left: 3px solid var(--accent);
+  white-space: pre-wrap;
+  max-height: 220px;
+  overflow: auto;
+}
+.summary-watch {
+  border: 1px solid var(--line);
+  padding: 10px 14px;
+  margin: 10px 0 16px;
+}
+.summary-watch > p {
+  margin: 0;
+}
+.classification-preview {
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+.classification-preview strong {
+  font-size: 16px;
+}
+.inspector-tabs {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 0 0 16px;
+}
+.note-inspector select,
+.note-inspector input,
+.note-inspector textarea {
+  max-width: 100%;
+}
+.note-inspector fieldset {
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--line);
+}
+.note-inspector .form-input {
+  width: 100%;
+}
+.rewrite-draft {
+  min-height: 180px;
+  resize: vertical;
+}
+.knowledge-page pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 767px) {
+  .knowledge-card .action-row {
+    gap: 8px;
+  }
+  .knowledge-page button,
+  .inspector-tabs button {
+    min-height: 44px;
+  }
+  .knowledge-page .settings-fields {
+    gap: 12px;
+  }
+}

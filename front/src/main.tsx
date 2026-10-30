@@ -3,6 +3,7 @@ import App from "./App";
 import "./styles/design.css";
 import "./styles/application.css";
 import "./styles/workspace.css";
+import "./styles/knowledge.css";
 createRoot(document.getElementById("root")!).render(<App />);
 if (import.meta.env.PROD && "serviceWorker" in navigator)
   window.addEventListener("load", () => {

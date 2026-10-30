@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ConnectionHint } from "../components/ConnectionHint";
-import { ProviderChoice } from "../components/ServerAI";
-import { api, resetConversation } from "../data/server";
+import { ProviderChoice } from "../components/ProviderChoice";
+import { api, write, resetConversation } from "../data/server";
 import { useLibrary } from "../data/context";
 import {
   type Answer,
@@ -96,6 +96,7 @@ const workflowPrompts = {
 type SavedView = {
   question?: string;
   mode?: "basic" | "agent";
+  collectionId?: string;
   workflow?: QuestionOptions["workflow"];
   pdfIds?: string[];
   includeTasks?: boolean;
@@ -109,11 +110,17 @@ type SavedView = {
 function savedView(): SavedView | null {
   const params = new URLSearchParams(location.search);
   const workflow = params.get("workflow") as QuestionOptions["workflow"];
-  if (params.has("notes") || (workflow && workflow in workflowPrompts))
+  if (
+    params.has("notes") ||
+    params.has("collection") ||
+    (workflow && workflow in workflowPrompts)
+  )
     return {
       id: "",
-      scope: params.has("notes") ? "selected" : "all",
+      scope:
+        params.has("notes") || params.has("collection") ? "selected" : "all",
       selected: (params.get("notes") || "").split(",").filter(Boolean),
+      collectionId: params.get("collection") || undefined,
       archived: false,
       workflow: workflow && workflow in workflowPrompts ? workflow : "general",
       includeTasks: workflow === "weekly",
@@ -132,7 +139,11 @@ export function Assistant() {
   const [initial] = useState(savedView);
   useEffect(() => {
     const params = new URLSearchParams(location.search);
-    if (params.has("notes") || params.has("workflow"))
+    if (
+      params.has("notes") ||
+      params.has("workflow") ||
+      params.has("collection")
+    )
       navigate("/assistant", { replace: true });
   }, [navigate]);
   const [sessionId, setSessionId] = useState(initial?.id || "");
@@ -232,6 +243,28 @@ export function Assistant() {
     pdfIds.join(","),
     includeTasks,
   ]);
+  useEffect(() => {
+    if (!initial?.collectionId) return;
+    let active = true;
+    api("/ai/collections")
+      .then((r) => {
+        const c = r.items.find((c: any) => c.id === initial.collectionId);
+        if (!c) throw Error("合集已删除");
+        return write("/ai/collections/preview", { filters: c.filters_json });
+      })
+      .then((r) => {
+        if (active) {
+          setSelected(r.note_ids);
+          setScope("selected");
+        }
+      })
+      .catch((e) => {
+        if (active) setError(e.message);
+      });
+    return () => {
+      active = false;
+    };
+  }, [initial?.collectionId]);
   const newTopic = () => {
     resetConversation();
     setSessionId("");
@@ -265,6 +298,7 @@ export function Assistant() {
       setIncludeArchived(!!c.scope.include_archived);
       setSessionId(c.id);
       setWorkflow(c.workflow || "general");
+      setRequestMode(c.mode || "basic");
       setPdfIds(c.scope.pdf_asset_ids || []);
       setIncludeTasks(!!c.scope.include_tasks);
       setError("");

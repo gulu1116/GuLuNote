@@ -3,6 +3,7 @@ import { api, write } from "../data/server";
 import { ErrorMessage } from "./Primitives";
 
 export type Conversation = {
+  mode?: "basic" | "agent";
   workflow?: import("../data/types").QuestionOptions["workflow"];
   id: string;
   title: string;
