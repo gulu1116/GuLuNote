@@ -60,6 +60,26 @@ export function SmartCollections({ onCardSaved }: { onCardSaved: () => void }) {
         .filter(([, v]) => v !== undefined)
         .sort(([a], [b]) => a.localeCompare(b)),
     );
+  const describe = (f: SmartFilters = {}) => {
+    const parts: string[] = [];
+    if (f.section)
+      parts.push(`分区：${sectionNames[f.section as Section] || f.section}`);
+    if (f.folder_id) {
+      const folder = data!.folders.find((row) => row.id === f.folder_id);
+      parts.push(
+        folder
+          ? `目录：${folderPath(data!.folders, folder.id, folder.section)}`
+          : "所选目录当前不可用",
+      );
+    }
+    if (f.tag) parts.push(`标签：${f.tag}`);
+    if (f.days) parts.push(`最近 ${f.days} 天修改`);
+    if (f.pending_task !== undefined)
+      parts.push(
+        f.pending_task ? "有关联的未完成待办" : "没有关联的未完成待办",
+      );
+    return parts.join("；") || "所有有效笔记（没有添加筛选条件）";
+  };
   const savedMatches =
     !!id &&
     stable(items.find((c) => c.id === id)?.filters_json || {}) ===
@@ -133,7 +153,7 @@ export function SmartCollections({ onCardSaved }: { onCardSaved: () => void }) {
                   。请修改描述或手动设置条件。
                 </p>
               )}
-              <pre>{JSON.stringify(job.result_json?.filters, null, 2)}</pre>
+              <p>{describe(job.result_json?.filters as SmartFilters)}</p>
               <button
                 className="secondary"
                 disabled={!!job.result_json?.unsupported}

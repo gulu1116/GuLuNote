@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { api } from "../data/server";
 import { type Provider, providerReady, providerStatus } from "../lib/providers";
 import { ErrorMessage } from "./Primitives";
@@ -18,6 +18,7 @@ export function ProviderChoice({
   const latest = useRef(onSelect);
   latest.current = onSelect;
   const navigate = useNavigate();
+  const location = useLocation();
   const load = async () => {
     try {
       const r = await api<{ items: Provider[] }>("/providers");
@@ -67,7 +68,14 @@ export function ProviderChoice({
           </option>
         ))}
       </select>
-      <button className="text-button" onClick={() => navigate("/settings/ai")}>
+      <button
+        className="text-button"
+        onClick={() =>
+          navigate(
+            `/settings/ai?returnTo=${encodeURIComponent(location.pathname + location.search)}`,
+          )
+        }
+      >
         {items.length ? "管理 AI 服务" : "连接 AI"}
       </button>
     </div>

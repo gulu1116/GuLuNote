@@ -125,11 +125,11 @@ export function ProviderSettings() {
   return (
     <div className="provider-settings">
       {returnTo &&
-        ["/notes/", "/assistant", "/organize"].some((path) =>
+        ["/notes/", "/assistant", "/organize", "/knowledge"].some((path) =>
           returnTo.startsWith(path),
         ) && (
           <button className="secondary" onClick={() => navigate(returnTo)}>
-            返回当前笔记
+            {returnTo.startsWith("/notes/") ? "返回当前笔记" : "返回原来的操作"}
           </button>
         )}
       <ErrorMessage message={error} retry={() => void load()} />
