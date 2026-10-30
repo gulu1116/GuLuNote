@@ -98,6 +98,7 @@ export type AIContext = {
   }[];
 };
 export type QuestionOptions = {
+  mode?: "basic" | "agent";
   workflow?: "general" | "compare" | "decisions" | "weekly";
   includeTasks?: boolean;
   pdfIds?: string[];

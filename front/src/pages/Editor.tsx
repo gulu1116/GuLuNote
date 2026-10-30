@@ -545,7 +545,7 @@ function NoteEditor({
               onClick={() => void save(true)}
               title="当前内容会自动保存；点击另留一个可恢复的版本"
             >
-              {busy ? "正在保存" : "保存版本"}
+              {busy ? "正在保存" : "创建历史版本"}
             </button>
           }
         />
@@ -559,7 +559,7 @@ function NoteEditor({
                 className={mode === m ? "selected" : ""}
                 onClick={() => changeMode(m)}
               >
-                {["编辑", "预览", "分栏", "富文本"][i]}
+                {["Markdown", "预览", "分栏", "富文本"][i]}
               </button>
             ))}
           </div>
@@ -577,7 +577,7 @@ function NoteEditor({
                   className="secondary"
                   onClick={() => setPanel("history")}
                 >
-                  手动历史
+                  版本历史
                 </button>
                 <button
                   className="secondary"
@@ -615,7 +615,7 @@ function NoteEditor({
               附件 {data!.assets.filter((a) => a.noteId === note.id).length}
             </button>
             <button role="menuitem" onClick={() => setPanel("history")}>
-              手动历史
+              版本历史
             </button>
             <button
               role="menuitem"

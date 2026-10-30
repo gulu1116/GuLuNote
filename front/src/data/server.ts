@@ -951,6 +951,7 @@ export async function askServer(
     provider.revision,
     scopeValue,
     options.workflow || "general",
+    options.mode || "basic",
   ]);
   if (!conversation) {
     try {
@@ -965,6 +966,7 @@ export async function askServer(
     {
       question,
       workflow: options.workflow || "general",
+      mode: options.mode || "basic",
       scope: scopeValue,
       provider_id: providerId,
       ...(sessionId

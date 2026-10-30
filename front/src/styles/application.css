@@ -669,3 +669,35 @@ body.dark .code-container .hljs-literal {
   color: var(--muted);
   font-style: italic;
 }
+
+/* Note typography is scoped, independent of decorative page headings. */
+.reading-block,
+.tiptap {
+  font-family: Ui, UiFull, system-ui, sans-serif;
+  line-height: 1.7;
+}
+.reading-block :is(h1, h2, h3, h4, h5, h6),
+.tiptap :is(h1, h2, h3, h4, h5, h6) {
+  font-family: inherit;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: 0;
+  display: block;
+  margin: 1.1em 0 0.5em;
+}
+.reading-block h1,
+.tiptap h1 {
+  font-size: 1.75em;
+}
+.reading-block h2,
+.tiptap h2 {
+  font-size: 1.375em;
+}
+.reading-block h3,
+.tiptap h3 {
+  font-size: 1.125em;
+}
+.reading-block :is(h4, h5, h6),
+.tiptap :is(h4, h5, h6) {
+  font-size: 1em;
+}

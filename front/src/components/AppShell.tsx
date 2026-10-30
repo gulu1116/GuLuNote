@@ -8,7 +8,7 @@ import { Icon, ErrorMessage, Modal } from "./Primitives";
 import { ResizeHandle, usePanelWidth, useAvailableWidth } from "./ResizeHandle";
 export function AppShell() {
   const { data, loading, error, reload, run, mode } = useLibrary();
-  const { prefs, setPrefs, dark, storageError } = useAppearance();
+  const { prefs, setPrefs, storageError } = useAppearance();
   const navigate = useNavigate(),
     location = useLocation();
   const [collapsed, setCollapsed] = useState(false),
@@ -26,25 +26,27 @@ export function AppShell() {
   const label =
     path === "/home"
       ? "工作台"
-      : path.startsWith("/sections") || path === "/inbox"
-        ? "我的知识库"
-        : path === "/organize"
-          ? "整理笔记"
-          : path === "/archive"
-            ? "已归档"
-            : path === "/trash"
-              ? "回收站"
-              : path.startsWith("/notes")
-                ? "笔记"
-                : path.startsWith("/search")
-                  ? "搜索"
-                  : path.startsWith("/planner")
-                    ? "计划与待办"
-                    : path.startsWith("/assistant")
-                      ? "AI 助手"
-                      : path.startsWith("/activity")
-                        ? "后台任务"
-                        : "设置与数据";
+      : path === "/library"
+        ? "全部笔记"
+        : path.startsWith("/sections") || path === "/inbox"
+          ? "我的知识库"
+          : path === "/organize"
+            ? "整理笔记"
+            : path === "/archive"
+              ? "已归档"
+              : path === "/trash"
+                ? "回收站"
+                : path.startsWith("/notes")
+                  ? "笔记"
+                  : path.startsWith("/search")
+                    ? "搜索"
+                    : path.startsWith("/planner")
+                      ? "计划与待办"
+                      : path.startsWith("/assistant")
+                        ? "AI 助手"
+                        : path.startsWith("/activity")
+                          ? "后台任务"
+                          : "设置与数据";
   useEffect(() => {
     setMenu(false);
     window.scrollTo(0, 0);
@@ -197,15 +199,23 @@ export function AppShell() {
               "/settings",
               path.startsWith("/settings"),
             )}
-            <button
-              className="nav"
-              onClick={() =>
-                setPrefs({ ...prefs, colorMode: dark ? "light" : "dark" })
-              }
-            >
+            <label className="theme-choice">
               <Icon name="half" />
-              <span>{dark ? "切换浅色" : "切换夜读"}</span>
-            </button>
+              <select
+                aria-label="外观模式"
+                value={prefs.colorMode}
+                onChange={(e) =>
+                  setPrefs({
+                    ...prefs,
+                    colorMode: e.target.value as typeof prefs.colorMode,
+                  })
+                }
+              >
+                <option value="system">跟随系统</option>
+                <option value="light">浅色</option>
+                <option value="dark">深色</option>
+              </select>
+            </label>
             <div className="sidebar-foot">
               <span
                 className={`status-dot ${mode === "demo" ? "demo-dot" : error ? "error-dot" : ""}`}

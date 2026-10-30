@@ -62,6 +62,7 @@ class ProviderTest(Expected):
 
 
 class Question(Command):
+    mode: Literal["basic", "agent"] | None = None
     question: str = Field(min_length=1, max_length=20000)
     scope: dict = Field(default_factory=lambda: {"kind": "all"})
     provider_id: str
@@ -88,9 +89,10 @@ class Apply(Command):
 
 
 def register(app):
-    from . import auth_routes
+    from . import auth_routes, connections
 
     auth_routes.register(app)
+    connections.register(app)
     db = app.state.db
     app.state.ai_ready = True
 

@@ -41,7 +41,8 @@ export function ProviderChoice({
       const saved = localStorage.getItem("gulunote.provider");
       const chosen =
         r.items.find((p) => p.id === saved) ||
-        r.items.find((p) => providerReady(p, needsAgent));
+        r.items.find((p) => providerReady(p, needsAgent)) ||
+        r.items[0];
       if (chosen) {
         setValue(chosen.id);
         localStorage.setItem("gulunote.provider", chosen.id);

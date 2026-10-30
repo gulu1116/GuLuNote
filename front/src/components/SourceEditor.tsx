@@ -133,20 +133,20 @@ export function SourceEditor({
           }),
           EditorView.theme({
             "&": {
-              fontSize: "15px",
+              fontSize: "var(--reading-size, 16px)",
               minHeight: "180px",
               background: "transparent",
             },
             ".cm-content": {
               fontFamily: "ui-monospace, monospace, Ui",
-              lineHeight: "1.9",
+              lineHeight: "1.7",
               padding: "18px 0",
               caretColor: "var(--ink)",
             },
             ".cm-line": { padding: "0" },
             "&.cm-focused": { outline: "none" },
             ".cm-selectionBackground, &.cm-focused .cm-selectionBackground": {
-              background: "#48695b30",
+              background: "var(--soft)",
             },
             ".cm-cursor": { borderLeftColor: "var(--ink)" },
           }),

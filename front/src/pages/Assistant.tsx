@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { ConnectionHint } from "../components/ConnectionHint";
 import { ProviderChoice } from "../components/ServerAI";
 import { api, resetConversation } from "../data/server";
 import { useLibrary } from "../data/context";
@@ -93,6 +94,8 @@ const workflowPrompts = {
     "请回顾本周资料中的新知识、反复出现的问题、未解决问题、未完成行动与值得重读的资料。只概括实际读取的资料和待办，保留来源，说明覆盖不足之处。",
 };
 type SavedView = {
+  question?: string;
+  mode?: "basic" | "agent";
   workflow?: QuestionOptions["workflow"];
   pdfIds?: string[];
   includeTasks?: boolean;
@@ -133,6 +136,9 @@ export function Assistant() {
       navigate("/assistant", { replace: true });
   }, [navigate]);
   const [sessionId, setSessionId] = useState(initial?.id || "");
+  const [requestMode, setRequestMode] = useState<"basic" | "agent">(
+    initial?.mode || "basic",
+  );
   const [workflow, setWorkflow] = useState<QuestionOptions["workflow"]>(
     initial?.workflow || "general",
   );
@@ -141,7 +147,8 @@ export function Assistant() {
     initial?.includeTasks || false,
   );
   const [question, setQuestion] = useState(
-      initial?.workflow ? workflowPrompts[initial.workflow] : "",
+      initial?.question ??
+        (initial?.workflow ? workflowPrompts[initial.workflow] : ""),
     ),
     [scope, setScope] = useState(initial?.scope || "all"),
     [selected, setSelected] = useState<string[]>(initial?.selected || []),
@@ -206,6 +213,8 @@ export function Assistant() {
         providerId: provider?.id,
         providerRevision: provider?.revision,
         workflow,
+        question,
+        mode: requestMode,
         pdfIds,
         includeTasks,
       }),
@@ -218,6 +227,8 @@ export function Assistant() {
     provider?.id,
     provider?.revision,
     workflow,
+    question,
+    requestMode,
     pdfIds.join(","),
     includeTasks,
   ]);
@@ -285,7 +296,7 @@ export function Assistant() {
           (folder
             ? folderPath(data!.folders, folder.id, folder.section)
             : "请选择范围");
-  const ready = demoMode || providerReady(provider);
+  const ready = demoMode || providerReady(provider, requestMode === "agent");
   const submit = async (retry?: string) => {
     const text = retry || question.trim();
     if (!text || busy || !ready || (scope === "selected" && !selected.length))
@@ -321,7 +332,7 @@ export function Assistant() {
         },
         includeArchived,
         sessionId || undefined,
-        { workflow, pdfIds, includeTasks },
+        { workflow, pdfIds, includeTasks, mode: requestMode },
       );
       if (answer.sessionId) setSessionId(answer.sessionId);
       setEntries((items) =>
@@ -371,7 +382,12 @@ export function Assistant() {
         title="AI 助手"
         description="在指定的笔记范围内检索和回答，每条回答保留自己的来源。"
       />
-      {!demoMode && <ProviderChoice onSelect={chooseProvider} />}
+      {!demoMode && (
+        <ProviderChoice
+          onSelect={chooseProvider}
+          needsAgent={requestMode === "agent"}
+        />
+      )}
       {!demoMode && (
         <Conversations
           current={sessionId}
@@ -380,55 +396,48 @@ export function Assistant() {
           onSelect={(c) => void selectConversation(c)}
         />
       )}
-      {!ready && (
-        <div className="ai-setup">
-          <h2>{provider ? providerStatus(provider) : "先连接一个 AI 服务"}</h2>
-          <p>
-            完成登录或 API
-            配置、选择模型和对应测试后，即可提问。其他笔记功能可以继续使用。
-          </p>
-          <button className="primary" onClick={() => navigate("/settings/ai")}>
-            登录 Codex 账号
-          </button>{" "}
-          <button
-            className="secondary"
-            onClick={() => navigate("/settings/ai?add=api")}
-          >
-            添加 API 服务
-          </button>
-        </div>
+      {!demoMode && (
+        <ConnectionHint provider={provider} agent={requestMode === "agent"} />
       )}
-      <div className="action-row" aria-label="资料使用方式">
-        {(
-          [
-            ["general", "自由提问"],
-            ["compare", "比较资料"],
-            ["decisions", "梳理决策"],
-            ["weekly", "回顾本周"],
-          ] as const
-        ).map(([key, label]) => (
-          <button
-            key={key}
+      <div className="assistant-options">
+        <label>
+          回答方式{" "}
+          <select
             className="secondary"
+            aria-label="回答方式"
+            value={requestMode}
             disabled={!!busy}
-            aria-pressed={workflow === key}
-            onClick={() => {
+            onChange={(e) => {
+              newTopic();
+              setRequestMode(e.target.value as "basic" | "agent");
+            }}
+          >
+            <option value="basic">基础问答</option>
+            <option value="agent">增强检索</option>
+          </select>
+        </label>
+        <label>
+          用途{" "}
+          <select
+            className="secondary"
+            aria-label="资料使用方式"
+            value={workflow}
+            disabled={!!busy}
+            onChange={(e) => {
+              const key = e.target.value as keyof typeof workflowPrompts;
               newTopic();
               setWorkflow(key);
               setQuestion(workflowPrompts[key]);
               if (key === "weekly") setIncludeTasks(true);
             }}
           >
-            {label}
-          </button>
-        ))}
+            <option value="general">自由提问</option>
+            <option value="compare">比较资料</option>
+            <option value="decisions">梳理决策</option>
+            <option value="weekly">回顾本周</option>
+          </select>
+        </label>
       </div>
-      {workflow !== "general" && (
-        <p className="inline-note">
-          这只是问题草稿；请先核对范围，再发送。每次最多读取 8
-          份来源；本周按设置的时区从周一起算，仅选取本周修改的笔记和范围内待办。模型会列出实际引用，不会改动原资料。
-        </p>
-      )}
       <div className="scope-bar">
         <span className="tag">范围：{scopeName}</span>
         <button
@@ -453,64 +462,51 @@ export function Assistant() {
           新话题
         </button>
       </div>
-      <label className="checkline">
-        <input
-          type="checkbox"
-          checked={includeArchived}
-          disabled={!!busy}
-          onChange={(e) => {
-            newTopic();
-            setIncludeArchived(e.target.checked);
-            if (!e.target.checked)
-              setSelected((old) =>
-                old.filter(
-                  (id) => !data!.notes.find((n) => n.id === id)?.archivedAt,
-                ),
-              );
-          }}
-        />
-        问答包含已归档笔记
-      </label>
-      {!demoMode && (
-        <>
-          <label className="checkline">
-            <input
-              type="checkbox"
-              checked={includeTasks}
+      <details className="assistant-sources">
+        <summary>附件与资料选项</summary>
+        {!demoMode && (
+          <>
+            <label className="checkline">
+              <input
+                type="checkbox"
+                checked={includeTasks}
+                disabled={!!busy}
+                onChange={(e) => {
+                  newTopic();
+                  setIncludeTasks(e.target.checked);
+                }}
+              />
+              包含所选范围的待办（最多 4
+              项，优先未完成；全库范围含未关联笔记的待办）
+            </label>
+            <PdfSources
+              assets={allowedAssets}
+              selected={pdfIds}
               disabled={!!busy}
-              onChange={(e) => {
+              onChange={(ids) => {
                 newTopic();
-                setIncludeTasks(e.target.checked);
+                setPdfIds(ids);
               }}
             />
-            包含所选范围的待办（最多 4
-            项，优先未完成；全库范围含未关联笔记的待办）
-          </label>
-          <PdfSources
-            assets={allowedAssets}
-            selected={pdfIds}
-            disabled={!!busy}
-            onChange={(ids) => {
-              newTopic();
-              setPdfIds(ids);
-            }}
-          />
-        </>
-      )}
-      <details className="scope-preview">
-        <summary>本次可查阅 {availableNotes.length} 篇笔记</summary>
-        <p className="inline-note">
-          模型会按问题检索下面范围的资料，每次最多 8 份来源（含 PDF
-          页和待办），回答列出实际引用。不会自动修改笔记、目录或标签。
-        </p>
-        <ul>
-          {availableNotes.map((n) => (
-            <li key={n.id}>
-              {n.title}{" "}
-              <small>{folderPath(data!.folders, n.folderId, n.section)}</small>
-            </li>
-          ))}
-        </ul>
+          </>
+        )}
+        <details className="scope-preview">
+          <summary>本次可查阅 {availableNotes.length} 篇笔记</summary>
+          <p className="inline-note">
+            模型会按问题检索下面范围的资料，每次最多 8 份来源（含 PDF
+            页和待办），回答列出实际引用。不会自动修改笔记、目录或标签。
+          </p>
+          <ul>
+            {availableNotes.map((n) => (
+              <li key={n.id}>
+                {n.title}{" "}
+                <small>
+                  {folderPath(data!.folders, n.folderId, n.section)}
+                </small>
+              </li>
+            ))}
+          </ul>
+        </details>
       </details>
       <ErrorMessage message={error} />
       <div className="conversation" aria-label="问答记录">
@@ -647,20 +643,6 @@ export function Assistant() {
           >
             发送问题
           </button>
-        )}
-        {!demoMode && !ready && (
-          <p className="ai-input-hint" role="status">
-            {provider
-              ? `当前状态：${providerStatus(provider)}。请先完成设置中的模型和能力测试。`
-              : "请先连接 AI 服务并选择模型。"}
-            <button
-              type="button"
-              className="text-button"
-              onClick={() => navigate("/settings/ai")}
-            >
-              去设置
-            </button>
-          </p>
         )}
       </form>
       {scopeOpen && (

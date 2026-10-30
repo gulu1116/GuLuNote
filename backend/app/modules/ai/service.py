@@ -33,7 +33,7 @@ def create(tx, cmd, kind):
     agent_mode = (
         (cmd.mode == "agent")
         if kind == "analysis"
-        else p["parameters_json"].get("agent_mode", False)
+        else (cmd.mode == "agent" if cmd.mode is not None else p["parameters_json"].get("agent_mode", False))
     )
     require(p["kind"] == "mock" or bool(p["model"].strip()), "INVALID_INPUT", "请先选择模型", 422)
     scope = (
@@ -147,6 +147,8 @@ def create(tx, cmd, kind):
             and prior["epoch"] == tx.epoch
             and prior["provider_id"] == p["id"]
             and prior["provider_revision"] == p["revision"]
+            and (tx.conn.scalar(select(jobs.c.payload_json).where(jobs.c.id == prior["job_id"])) or {})
+                .get("provider_snapshot", {}).get("agent_mode", False) == agent_mode
             and sources.canonical_scope(prior["scope_json"]) == sources.canonical_scope(scope)
             and (
                 tx.conn.scalar(select(jobs.c.payload_json).where(jobs.c.id == prior["job_id"]))
@@ -343,7 +345,7 @@ def run(db, job):
     agent_mode = (
         (job["payload_json"].get("analysis_mode") == "agent")
         if r["kind"] == "analysis"
-        else p["parameters_json"].get("agent_mode", False)
+        else job["payload_json"]["provider_snapshot"]["agent_mode"]
     )
     if not ev and r["kind"] == "question" and not agent_mode:
         result = {

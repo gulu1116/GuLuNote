@@ -10,7 +10,7 @@ export const defaults: Appearance = {
   glassEnabled: false,
   backgroundId: "wild",
   transparency: 28,
-  colorMode: "light",
+  colorMode: "system",
   titleAssetId: "fengyue-final",
   subtitleVisible: true,
   clickPhraseEnabled: false,
@@ -43,7 +43,7 @@ export function normalizeAppearance(x: Partial<Appearance>): Appearance {
         : 28,
     colorMode: ["light", "dark", "system"].includes(x.colorMode || "")
       ? x.colorMode!
-      : "light",
+      : "system",
     nextPhraseIndex:
       Number.isInteger(x.nextPhraseIndex) &&
       x.nextPhraseIndex! >= 0 &&
@@ -95,6 +95,11 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
     return () => mq.removeEventListener("change", fn);
   }, []);
   useEffect(() => {
+    document.documentElement.style.colorScheme = dark ? "dark" : "light";
+    document.documentElement.style.backgroundColor = dark
+      ? "#1e1e1e"
+      : "#f6f6f7";
+    document.documentElement.classList.toggle("dark", dark);
     document.body.classList.toggle("dark", dark);
     document.body.classList.add("paper");
     document.body.classList.toggle("reduce-motion", true);

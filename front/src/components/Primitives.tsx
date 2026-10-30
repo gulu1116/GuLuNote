@@ -9,8 +9,17 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { ResizeHandle, usePanelWidth, useAvailableWidth } from "./ResizeHandle";
-import icons from "../lib/icons.json";
+
 const paths: Record<string, string> = {
+  work: "M3 7h18v14H3z M8 7V3h8v4 M3 12h18 M10 12v3h4v-3",
+  study: "M3 4h7l2 2 2-2h7v16h-7l-2 2-2-2H3z M12 6v16",
+  life: "M3 11l9-8 9 8 M5 10v11h14V10 M10 21v-7h4v7",
+  inbox: "M5 4h14l3 12v5H2v-5z M2 16h6l2 3h4l2-3h6",
+  calendar: "M3 5h18v16H3z M7 3v4 M17 3v4 M3 10h18 M7 14h2 M13 14h2 M7 18h2",
+  spark: "M12 3l3 6 6 3-6 3-3 6-3-6-6-3 6-3z",
+  half: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18 M12 3v18",
+  history: "M3 3v6h6 M3 9a9 9 0 1 1 0 6 M12 7v5l3 2",
+
   book: "M4 4h6l2 2 2-2h6v15h-6l-2 2-2-2H4z M12 6v15",
   home: "M3 11l9-8 9 8 M5 10v10h14V10 M10 20v-6h4v6",
   trash: "M4 6h16 M9 6V3h6v3 M6 6l1 15h10l1-15 M10 10v7 M14 10v7",
@@ -46,15 +55,6 @@ export function Icon({ name }: { name: string }) {
           />
         ))}
       </svg>
-    );
-  const source = (icons as Record<string, string>)[name];
-  if (source)
-    return (
-      <span
-        className="svg-icon"
-        aria-hidden="true"
-        dangerouslySetInnerHTML={{ __html: source }}
-      />
     );
   return (
     <svg viewBox="0 0 24 24" aria-hidden="true">

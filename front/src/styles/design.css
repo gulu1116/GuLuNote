@@ -20,28 +20,30 @@ body {
   margin:0;
   font:14px/1.6 Ui,system-ui,sans-serif;
   color:var(--ink);
-  --ink:#263d38;
-  --sub:#586760;
-  --muted:#666e65;
-  --paper:255,254,250;
+  --ink:#242428;
+  --sub:#61616b;
+  --muted:#61616b;
+  --paper:255,255,255;
   --edge:255,255,255;
-  --accent:#48695b;
-  --soft:#e4ebe3;
-  --line:rgba(74,100,81,.15);
-  --alpha:.72;
-  background:#f5f2eb
+  --accent:#365f99;
+  --soft:#ededf0;
+  --line:#d9d9de;
+  --control-line:#85858f;
+  --alpha:1;
+  background:#f6f6f7
 }
 body.dark {
   color-scheme:dark;
-  --ink:#ecede3;
-  --sub:#c8d2c5;
-  --muted:#b6c4b9;
-  --paper:32,53,45;
-  --edge:212,230,218;
-  --accent:#a7c4aa;
-  --soft:#3d5549;
-  --line:rgba(200,220,210,.2);
-  background:#182721
+  --ink:#e8e8eb;
+  --sub:#b5b5be;
+  --muted:#b5b5be;
+  --paper:37,37,38;
+  --edge:255,255,255;
+  --accent:#9ac2ff;
+  --soft:#343438;
+  --line:#4b4b53;
+  --control-line:#85858f;
+  background:#1e1e1e
 }
 button,input,select {
   font:inherit
@@ -51,7 +53,7 @@ button {
   color:inherit
 }
 button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible {
-  outline:2px solid #2b6f68;
+  outline:2px solid var(--accent);
   outline-offset:4px
 }
 button:disabled {

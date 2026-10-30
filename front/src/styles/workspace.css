@@ -192,10 +192,10 @@
     height: 100%;
   }
   body {
-    background: #faf9f6;
+    background: #f6f6f7;
   }
   body.dark {
-    background: #182721;
+    background: #1e1e1e;
   }
   #scene,
   #veil {
@@ -1134,4 +1134,119 @@
 }
 .conversation-list button[aria-current="true"] {
   font-weight: 600;
+}
+
+/* Assistant keeps the question available while reading a long conversation. */
+.assistant-page {
+  height: calc(100dvh - 85px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 16px 0 0;
+}
+.assistant-page > * {
+  flex-shrink: 0;
+}
+.assistant-page .page-head {
+  margin: 0 0 8px;
+  padding: 0;
+}
+.assistant-page .page-head h1 {
+  font-size: 22px;
+  margin: 0;
+}
+.assistant-page .page-head p {
+  margin: 4px 0;
+}
+.assistant-page .provider-choice {
+  margin-bottom: 4px;
+}
+.assistant-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin: 4px 0;
+}
+.assistant-options select {
+  padding: 6px;
+}
+.assistant-page .scope-bar {
+  margin: 4px 0;
+  padding: 6px 0;
+}
+.assistant-sources,
+.assistant-page .conversation-picker {
+  max-height: 24vh;
+  overflow: auto;
+}
+.assistant-sources > summary {
+  cursor: pointer;
+  padding: 6px 0;
+}
+.assistant-page .conversation {
+  flex: 1;
+  min-height: 50px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 8px 0;
+}
+.assistant-page .question-input {
+  margin: 0;
+  padding: 10px 0;
+  background: rgb(var(--paper));
+  border-radius: 0;
+}
+.assistant-page .question-input textarea {
+  height: 72px;
+  min-height: 48px;
+  max-height: 140px;
+  resize: vertical;
+}
+.assistant-page .ai-setup {
+  padding: 12px;
+  margin: 6px 0;
+}
+.assistant-page .ai-setup h2 {
+  font-size: 16px;
+  margin: 0;
+}
+.assistant-page .ai-setup p {
+  margin: 6px 0;
+}
+.theme-choice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 12px;
+}
+.theme-choice select {
+  min-width: 0;
+  flex: 1;
+  padding: 6px;
+  color: var(--ink);
+  background: rgb(var(--paper));
+  border: 1px solid var(--control-line);
+  border-radius: 4px;
+}
+.form-input,
+.secondary,
+.icon-btn {
+  border-color: var(--control-line);
+}
+@media (max-width: 767px) {
+  .assistant-page {
+    height: calc(100dvh - 158px);
+    min-height: 480px;
+    padding: 8px 0 0;
+  }
+  .assistant-page .page-head p {
+    display: none;
+  }
+  .assistant-page .question-input textarea {
+    height: 56px;
+  }
+  .theme-choice select {
+    min-height: 44px;
+  }
 }

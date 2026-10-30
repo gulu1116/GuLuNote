@@ -24,13 +24,13 @@ MESSAGES = {
 }
 
 
-def call(config, library_id, provider_id, action, **values):
+def call(config, library_id, provider_id, action, _timeout=210, **values):
     socket = os.getenv("GULUNOTE_CODEX_SOCKET", str(config.root / "runtime/codex/bridge.sock"))
     if not Path(socket).is_socket():
         raise Problem("CODEX_UNAVAILABLE", MESSAGES["CODEX_UNAVAILABLE"], 503)
     try:
         with httpx.Client(
-            transport=httpx.HTTPTransport(uds=socket), timeout=210, trust_env=False
+            transport=httpx.HTTPTransport(uds=socket), timeout=_timeout, trust_env=False
         ) as http:
             result = http.post(
                 "http://codex/call",
