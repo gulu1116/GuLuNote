@@ -33,7 +33,7 @@ export function AppShell() {
           : path === "/organize"
             ? "整理笔记"
             : path === "/archive"
-              ? "已归档"
+              ? "旧归档资料"
               : path === "/trash"
                 ? "回收站"
                 : path.startsWith("/notes")
@@ -189,8 +189,7 @@ export function AppShell() {
           <div className="nav-title">我的知识库</div>
           {sections()}
           <div className="nav-tail">
-            {nav("整理记录", "spark", "/organize", path === "/organize")}
-            {nav("已归档", "archive", "/archive", path === "/archive")}
+            {nav("整理记录", "history", "/organize", path === "/organize")}
             {nav("回收站", "trash", "/trash", path === "/trash")}
             {nav("后台任务", "calendar", "/activity", path === "/activity")}
             {nav(
@@ -363,8 +362,7 @@ export function AppShell() {
           <div onClick={() => setMenu(false)}>
             {sections()}
             {nav("设置与数据", "settings", "/settings", false)}
-            {nav("整理记录", "spark", "/organize", path === "/organize")}
-            {nav("已归档", "archive", "/archive", path === "/archive")}
+            {nav("整理记录", "history", "/organize", path === "/organize")}
             {nav("回收站", "trash", "/trash", path === "/trash")}
             {nav("后台任务", "calendar", "/activity", false)}
           </div>

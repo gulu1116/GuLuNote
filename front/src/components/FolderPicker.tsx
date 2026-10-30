@@ -8,11 +8,13 @@ export function FolderSelect({
   folderId,
   onChange,
   exclude,
+  allowedSections,
 }: {
   section: Section;
   folderId: string | null;
   onChange: (s: Section, f: string | null) => void;
   exclude?: Set<string>;
+  allowedSections?: Section[];
 }) {
   const { data } = useLibrary();
   const [query, setQuery] = useState("");
@@ -22,17 +24,23 @@ export function FolderSelect({
         分区
         <select
           className="form-input"
+          aria-label="目标分区"
           value={section}
           onChange={(e) => {
             setQuery("");
             onChange(e.target.value as Section, null);
           }}
         >
-          {Object.entries(sectionNames).map(([id, name]) => (
-            <option key={id} value={id}>
-              {name}
-            </option>
-          ))}
+          {Object.entries(sectionNames)
+            .filter(
+              ([id]) =>
+                !allowedSections || allowedSections.includes(id as Section),
+            )
+            .map(([id, name]) => (
+              <option key={id} value={id}>
+                {name}
+              </option>
+            ))}
         </select>
       </label>
       <input

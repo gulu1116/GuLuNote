@@ -551,7 +551,7 @@ function NoteEditor({
         />
         <div className="editor-toolbar">
           <div className="segmented" role="tablist" aria-label="编辑模式">
-            {(["source", "read", "split", "rich"] as const).map((m, i) => (
+            {(["source", "read"] as const).map((m, i) => (
               <button
                 key={m}
                 role="tab"
@@ -563,6 +563,17 @@ function NoteEditor({
               </button>
             ))}
           </div>
+          <select
+            className="secondary"
+            aria-label="高级编辑方式"
+            value={mode}
+            onChange={(e) => changeMode(e.target.value as typeof mode)}
+          >
+            <option value="source">Markdown 编辑</option>
+            <option value="read">阅读预览</option>
+            <option value="split">分栏对照</option>
+            <option value="rich">富文本编辑</option>
+          </select>
           <div className="action-row">
             {writingWidth >= 840 && (
               <>
@@ -584,7 +595,7 @@ function NoteEditor({
                   disabled={busy || composing}
                   onClick={analyze}
                 >
-                  AI 分析
+                  AI 归类
                 </button>
               </>
             )}
@@ -622,7 +633,7 @@ function NoteEditor({
               disabled={busy || composing}
               onClick={analyze}
             >
-              AI 分析
+              AI 归类
             </button>
             <button role="menuitem" onClick={() => setPanel("meta")}>
               移动、标签与删除

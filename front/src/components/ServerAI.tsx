@@ -106,6 +106,7 @@ export function ServerAnalysis({
   const [mode, setMode] = useState<"basic" | "agent">("basic");
   const [folder, setFolder] = useState("");
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
+  const [tab, setTab] = useState("归类");
   const [clock, setClock] = useState(Date.now());
   const { reload, notify } = useLibrary();
   const navigate = useNavigate();
@@ -116,7 +117,8 @@ export function ServerAnalysis({
   const stale =
     !!result && result.analysis.source_revision !== String(note.revision);
   const changedTags = selectedTags.filter((t) => !note.tags.includes(t));
-  const hasChanges = !!folder || changedTags.length > 0;
+  const hasChanges =
+    (!!folder && folder !== note.folderId) || changedTags.length > 0;
   useEffect(() => {
     setFolder("");
     setSelectedTags([]);
@@ -167,141 +169,164 @@ export function ServerAnalysis({
     }
   };
   return (
-    <Inspector title="分析当前笔记" onClose={onClose}>
-      <p>分析已保存的标题和正文，摘要独立保存。</p>
-      <ProviderChoice onSelect={setProvider} needsAgent={mode === "agent"} />
-      <label>
-        分析方式
-        <select
-          className="form-input"
-          value={mode}
-          aria-label="分析方式"
-          disabled={busy}
-          onChange={(e) => setMode(e.target.value as "basic" | "agent")}
-        >
-          <option value="basic">基础分析：完整读取当前笔记</option>
-          <option value="agent">分步分析：读取并核查资料</option>
-        </select>
-      </label>
-      {!ready && (
-        <p className="ai-input-hint" role="status">
-          {provider
-            ? `${providerStatus(provider, mode === "agent")}。请完成对应设置后继续。`
-            : "请选择 AI 服务。"}
+    <Inspector title="笔记助手" onClose={onClose}>
+      <div className="inspector-tabs" role="tablist" aria-label="笔记助手用途">
+        {["归类", "相关", "行动"].map((t) => (
           <button
-            className="text-button"
-            onClick={() =>
-              navigate(
-                `/settings/ai?returnTo=${encodeURIComponent(`/notes/${note.id}?analysis=1`)}`,
-              )
-            }
-          >
-            完成 AI 设置
-          </button>
-        </p>
-      )}
-      <ErrorMessage
-        message={error || loadError}
-        retry={() => void refresh().catch((e) => setError(e.message))}
-      />
-      <button
-        className="primary"
-        disabled={busy || !ready}
-        onClick={() => void start()}
-      >
-        {submitting
-          ? "正在提交"
-          : active
-            ? "正在分析"
-            : output
-              ? "重新分析"
-              : "确认分析"}
-      </button>
-      {active && (
-        <div role="status" className="inline-note">
-          <p>
-            {aiPhase(active.phase)} · 已等待{" "}
-            {Math.max(
-              0,
-              Math.floor(
-                (clock - new Date(active.created_at).getTime()) / 1000,
-              ),
-            )}{" "}
-            秒
-          </p>
-          {!!active.progress_total && (
-            <p>
-              已读取 {active.progress_current || 0} / {active.progress_total} 段
-            </p>
-          )}
-          <p>关闭后可继续查看同一项任务。</p>
-          <button
+            key={t}
+            role="tab"
+            aria-selected={tab === t}
             className="secondary"
-            onClick={() =>
-              void write(`/ai/requests/${active.id}/cancel`)
-                .then(refresh)
-                .catch((e) => setError(e.message))
-            }
+            onClick={() => setTab(t)}
           >
-            停止分析
+            {t}
           </button>
-        </div>
-      )}
-      {current && !active && current.state !== "completed" && (
-        <p role="alert">
-          本次分析未完成：{aiErrorMessage(current.error || current.state)}
-          。已有结果保留。
-        </p>
-      )}
-      {output && result && (
-        <div className="analysis-result">
-          <p className="inline-note">
-            {output.mock ? "模拟结果" : "分析结果"} ·{" "}
-            {new Date(result.created_at).toLocaleString("zh-CN")}
-            <br />
-            {result.provider_snapshot?.display_name} ·{" "}
-            {result.provider_snapshot?.model} · 来源版本{" "}
-            {result.analysis.source_revision}
-          </p>
-          {output.coverage && (
-            <p className="inline-note">
-              {output.coverage.complete
-                ? "已完整读取"
-                : "部分分析：未读取完整正文"}{" "}
-              · {output.coverage.read_characters} /{" "}
-              {output.coverage.total_characters} 字符
+        ))}
+      </div>
+      {tab === "归类" && (
+        <>
+          <p>分析已保存的标题和正文，摘要独立保存。</p>
+          <ProviderChoice
+            onSelect={setProvider}
+            needsAgent={mode === "agent"}
+          />
+          <label>
+            分析方式
+            <select
+              className="form-input"
+              value={mode}
+              aria-label="分析方式"
+              disabled={busy}
+              onChange={(e) => setMode(e.target.value as "basic" | "agent")}
+            >
+              <option value="basic">基础分析：完整读取当前笔记</option>
+              <option value="agent">分步分析：读取并核查资料</option>
+            </select>
+          </label>
+          {!ready && (
+            <p className="ai-input-hint" role="status">
+              {provider
+                ? `${providerStatus(provider, mode === "agent")}。请完成对应设置后继续。`
+                : "请选择 AI 服务。"}
+              <button
+                className="text-button"
+                onClick={() =>
+                  navigate(
+                    `/settings/ai?returnTo=${encodeURIComponent(`/notes/${note.id}?analysis=1`)}`,
+                  )
+                }
+              >
+                完成 AI 设置
+              </button>
             </p>
           )}
-          {applied ? (
-            <p role="status">所选整理建议已应用。</p>
-          ) : (
-            stale && (
-              <p role="alert">正文或笔记位置已更新，重新分析后再应用建议。</p>
-            )
-          )}
-          <AnalysisOptions
-            result={result}
-            note={note}
-            value={{ folder, tags: selectedTags }}
-            disabled={busy || applied || stale}
-            onChange={(value) => {
-              setFolder(value.folder);
-              setSelectedTags(value.tags);
-            }}
+          <ErrorMessage
+            message={error || loadError}
+            retry={() => void refresh().catch((e) => setError(e.message))}
           />
           <button
             className="primary"
-            disabled={busy || applied || stale || !hasChanges}
-            onClick={() => void apply()}
+            disabled={busy || !ready}
+            onClick={() => void start()}
           >
-            确认应用所选目录与标签
-            {hasChanges
-              ? `（${Number(!!folder)} 个位置、${changedTags.length} 个标签）`
-              : ""}
+            {submitting
+              ? "正在提交"
+              : active
+                ? "正在分析"
+                : output
+                  ? "重新分析"
+                  : "确认分析"}
           </button>
-        </div>
+          {active && (
+            <div role="status" className="inline-note">
+              <p>
+                {aiPhase(active.phase)} · 已等待{" "}
+                {Math.max(
+                  0,
+                  Math.floor(
+                    (clock - new Date(active.created_at).getTime()) / 1000,
+                  ),
+                )}{" "}
+                秒
+              </p>
+              {!!active.progress_total && (
+                <p>
+                  已读取 {active.progress_current || 0} /{" "}
+                  {active.progress_total} 段
+                </p>
+              )}
+              <p>关闭后可继续查看同一项任务。</p>
+              <button
+                className="secondary"
+                onClick={() =>
+                  void write(`/ai/requests/${active.id}/cancel`)
+                    .then(refresh)
+                    .catch((e) => setError(e.message))
+                }
+              >
+                停止分析
+              </button>
+            </div>
+          )}
+          {current && !active && current.state !== "completed" && (
+            <p role="alert">
+              本次分析未完成：{aiErrorMessage(current.error || current.state)}
+              。已有结果保留。
+            </p>
+          )}
+          {output && result && (
+            <div className="analysis-result">
+              <p className="inline-note">
+                {output.mock ? "模拟结果" : "分析结果"} ·{" "}
+                {new Date(result.created_at).toLocaleString("zh-CN")}
+                <br />
+                {result.provider_snapshot?.display_name} ·{" "}
+                {result.provider_snapshot?.model} · 来源版本{" "}
+                {result.analysis.source_revision}
+              </p>
+              {output.coverage && (
+                <p className="inline-note">
+                  {output.coverage.complete
+                    ? "已完整读取"
+                    : "部分分析：未读取完整正文"}{" "}
+                  · {output.coverage.read_characters} /{" "}
+                  {output.coverage.total_characters} 字符
+                </p>
+              )}
+              {applied ? (
+                <p role="status">所选整理建议已应用。</p>
+              ) : (
+                stale && (
+                  <p role="alert">
+                    正文或笔记位置已更新，重新分析后再应用建议。
+                  </p>
+                )
+              )}
+              <AnalysisOptions
+                result={result}
+                note={note}
+                value={{ folder, tags: selectedTags }}
+                disabled={busy || applied || stale}
+                onChange={(value) => {
+                  setFolder(value.folder);
+                  setSelectedTags(value.tags);
+                }}
+              />
+              <button
+                className="primary"
+                disabled={busy || applied || stale || !hasChanges}
+                onClick={() => void apply()}
+              >
+                确认归类
+                {hasChanges
+                  ? `（${Number(!!folder)} 个位置、${changedTags.length} 个标签）`
+                  : ""}
+              </button>
+            </div>
+          )}
+        </>
       )}
-      {output && result && (
+      {tab === "行动" && output && result && (
         <AnalysisActions
           key={result.id}
           requestId={result.id}
@@ -310,8 +335,16 @@ export function ServerAnalysis({
           noteId={note.id}
         />
       )}
-      <RelatedNotes note={note} onInsert={onInsert} />
-      <OrganizationHistory noteId={note.id} />
+      {tab === "相关" && <RelatedNotes note={note} onInsert={onInsert} />}
+      {tab === "行动" && !output && (
+        <p>先在归类页分析笔记，再查看原句支持的行动建议。</p>
+      )}
+      {tab === "归类" && (
+        <details>
+          <summary>整理记录</summary>
+          <OrganizationHistory noteId={note.id} />
+        </details>
+      )}
     </Inspector>
   );
 }

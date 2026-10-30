@@ -1,9 +1,17 @@
+import { useState, useEffect } from "react";
 import { useLibrary } from "../data/context";
-import { type Note } from "../data/types";
+import { api } from "../data/server";
+import { type Note, type Section, sectionNames } from "../data/types";
 import { type AnalysisResult } from "../lib/analysis";
 import { folderPath } from "../lib/domain";
+import { FolderSelect } from "./FolderPicker";
+import { ErrorMessage } from "./Primitives";
+import {
+  useAnalysisSelection,
+  type AnalysisSelection,
+} from "../hooks/analysis-selection";
+export type { AnalysisSelection } from "../hooks/analysis-selection";
 
-export type AnalysisSelection = { folder: string; tags: string[] };
 export function AnalysisOptions({
   result,
   note,
@@ -14,42 +22,176 @@ export function AnalysisOptions({
   result: AnalysisResult;
   note: Note;
   value: AnalysisSelection;
-  onChange: (selection: AnalysisSelection) => void;
+  onChange: (v: AnalysisSelection) => void;
   disabled?: boolean;
 }) {
   const { data } = useLibrary();
+  const { change, saving, error } = useAnalysisSelection(result, onChange);
+  const [editing, setEditing] = useState(false),
+    [section, setSection] = useState<Section>(
+      note.section === "inbox" ? "work" : note.section,
+    );
+  const [folder, setFolder] = useState<string | null>(null),
+    [segments, setSegments] = useState("");
+  const [roots, setRoots] = useState<Record<string, string>>({});
+  useEffect(() => {
+    api("/sections")
+      .then((r) =>
+        setRoots(
+          Object.fromEntries(
+            r.items.map((s: any) => [s.code, s.root_folder_id]),
+          ),
+        ),
+      )
+      .catch(() => {});
+  }, []);
   const output = result.result_json;
   if (!output) return null;
   const path = (id: string) =>
     output.folder_context?.find((f) => f.folder_id === id)?.path.join(" / ") ||
     folderPath(data!.folders, id, note.section);
+  const proposal = value.folder.startsWith("new:")
+    ? output.new_folder_proposals?.[Number(value.folder.slice(4))]
+    : undefined;
+  let custom:
+    | {
+        folder_id?: string;
+        new_folder_proposal?: { parent_id: string; segments: string[] };
+        target_path: string[];
+      }
+    | undefined;
+  try {
+    if (value.folder.startsWith("custom:"))
+      custom = JSON.parse(value.folder.slice(7));
+  } catch {
+    /* Invalid saved choices remain unapplied. */
+  }
+  const target = custom
+    ? [
+        ...custom.target_path,
+        ...(custom.new_folder_proposal?.segments || []),
+      ].join(" / ")
+    : proposal
+      ? `${path(proposal.parent_id)} / ${proposal.segments.join(" / ")}`
+      : value.folder
+        ? path(value.folder)
+        : "暂不改变位置";
+  const reason =
+    proposal?.reason ||
+    output.folder_candidates.find((f) => f.folder_id === value.folder)?.reason;
   return (
     <>
-      <h3>摘要</h3>
-      <p>{output.summary}</p>
-      <p className="inline-note">
-        关键词：{output.keywords.join("、") || "无"}
-      </p>
-      <h3>建议位置</h3>
-      <select
-        className="form-input"
-        aria-label="目录建议（确认后才移动）"
-        value={value.folder}
-        disabled={disabled}
-        onChange={(e) => onChange({ ...value, folder: e.target.value })}
-      >
-        <option value="">保持当前目录</option>
-        {output.folder_candidates.map((f) => (
-          <option key={f.folder_id} value={f.folder_id}>
-            {path(f.folder_id)} · {f.reason}
-          </option>
-        ))}
-        {(output.new_folder_proposals || []).map((p, i) => (
-          <option key={i} value={`new:${i}`}>
-            新建 {path(p.parent_id)} / {p.segments.join(" / ")} · {p.reason}
-          </option>
-        ))}
-      </select>
+      <h3>建议归类位置</h3>
+      <div className="classification-preview">
+        <strong>{target}</strong>
+        {reason && <p>{reason}</p>}
+        {(proposal || custom?.new_folder_proposal) && (
+          <p className="inline-note">确认后创建缺少的目录；同名目录会复用。</p>
+        )}
+        {value.folder === note.folderId && <p>当前位置合适，无需重复移动。</p>}
+      </div>
+      <div className="action-row">
+        <button
+          className="secondary"
+          disabled={disabled}
+          onClick={() => setEditing(!editing)}
+        >
+          修改位置
+        </button>
+        <button
+          className="text-button"
+          disabled={disabled}
+          onClick={() => change({ ...value, folder: "" })}
+        >
+          暂不整理位置
+        </button>
+      </div>
+      {!!(
+        output.folder_candidates.length || output.new_folder_proposals?.length
+      ) && (
+        <select
+          className="form-input"
+          aria-label="目录建议（确认后才移动）"
+          value={value.folder.startsWith("custom:") ? "custom" : value.folder}
+          disabled={disabled}
+          onChange={(e) => change({ ...value, folder: e.target.value })}
+        >
+          <option value="">保持当前位置</option>
+          {custom && <option value="custom">自选：{target}</option>}
+          {output.folder_candidates.map((f) => (
+            <option key={f.folder_id} value={f.folder_id}>
+              {path(f.folder_id)} · {f.reason}
+            </option>
+          ))}
+          {output.new_folder_proposals?.map((p, i) => (
+            <option key={i} value={`new:${i}`}>
+              新建 {path(p.parent_id)} / {p.segments.join(" / ")} · {p.reason}
+            </option>
+          ))}
+        </select>
+      )}
+      {editing && (
+        <fieldset disabled={disabled}>
+          <legend>选择或新建目录</legend>
+          <FolderSelect
+            section={section}
+            folderId={folder}
+            allowedSections={["work", "study", "life"]}
+            onChange={(s, f) => {
+              setSection(s);
+              setFolder(f);
+            }}
+          />
+          <label>
+            在此新建（可选，最多三级，用 / 分隔）
+            <input
+              className="form-input"
+              aria-label="新目录路径"
+              value={segments}
+              onChange={(e) => setSegments(e.target.value)}
+              maxLength={765}
+            />
+          </label>
+          <button
+            className="secondary"
+            disabled={
+              !roots[section] ||
+              segments.split("/").filter((s) => s.trim()).length > 3
+            }
+            onClick={() => {
+              const parent = folder || roots[section],
+                names = (
+                  folder
+                    ? folderPath(data!.folders, folder, section)
+                    : sectionNames[section]
+                ).split(" / ");
+              const parts = segments
+                .split("/")
+                .map((s) => s.trim())
+                .filter(Boolean);
+              change({
+                ...value,
+                folder:
+                  "custom:" +
+                  JSON.stringify({
+                    ...(parts.length
+                      ? {
+                          new_folder_proposal: {
+                            parent_id: parent,
+                            segments: parts,
+                          },
+                        }
+                      : { folder_id: parent }),
+                    target_path: names,
+                  }),
+              });
+              setEditing(false);
+            }}
+          >
+            使用这个位置
+          </button>
+        </fieldset>
+      )}
       <h3>标签建议</h3>
       {!output.tag_suggestions.length && (
         <p className="inline-note">没有标签建议。</p>
@@ -61,7 +203,7 @@ export function AnalysisOptions({
             disabled={disabled || note.tags.includes(tag)}
             checked={note.tags.includes(tag) || value.tags.includes(tag)}
             onChange={(e) =>
-              onChange({
+              change({
                 ...value,
                 tags: e.target.checked
                   ? [...value.tags, tag]
@@ -73,6 +215,18 @@ export function AnalysisOptions({
           {note.tags.includes(tag) && "（已有）"}
         </label>
       ))}
+      <p className="inline-note" role="status">
+        {saving ? "正在保存选择…" : "选择会保存，可稍后继续。"}
+      </p>
+      <ErrorMessage message={error} />
+      <details>
+        <summary>摘要与依据</summary>
+        <p>{output.summary}</p>
+        <p className="inline-note">
+          关键词：{output.keywords.join("、") || "无"}
+          ；建议根据当前已读取的正文生成，确认前可对照原文。
+        </p>
+      </details>
     </>
   );
 }

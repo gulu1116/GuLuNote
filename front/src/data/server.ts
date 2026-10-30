@@ -81,11 +81,13 @@ export async function write(
   data: object = {},
   method = "POST",
   signal?: AbortSignal,
+  keepalive = false,
 ) {
   if (!boot) await connect();
   return api(path, {
     method,
     signal,
+    keepalive,
     body: JSON.stringify({
       operation_id: uid(),
       library_epoch: boot.library_epoch,

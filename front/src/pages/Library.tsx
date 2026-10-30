@@ -1,3 +1,4 @@
+import { api } from "../data/server";
 import { resolveCreated } from "../data/repository";
 import { useState, useEffect } from "react";
 import { useNavigate, useParams, useLocation } from "react-router-dom";
@@ -14,13 +15,19 @@ import {
 import { PageHead, Icon } from "../components/Primitives";
 import { NoteList } from "../components/NoteList";
 export function Library() {
-  const { data, run } = useLibrary();
+  const { data, run, notify } = useLibrary();
   const { section: raw, folderId: folderRaw } = useParams();
   const location = useLocation(),
     navigate = useNavigate();
   const archivedOnly = location.pathname === "/archive";
   const all = location.pathname === "/library" || archivedOnly;
-  const [showArchived, setShowArchived] = useState(false);
+  const [legacyIds, setLegacyIds] = useState<string[]>([]);
+  useEffect(() => {
+    if (archivedOnly)
+      void api("/ai/organization/legacy-archive")
+        .then((r) => setLegacyIds(r.note_ids))
+        .catch(() => notify("旧资料清单暂时无法读取，请到全部笔记查看"));
+  }, [archivedOnly]);
   const section: Section =
     location.pathname === "/inbox"
       ? "inbox"
@@ -43,9 +50,7 @@ export function Library() {
   const [anchor, setAnchor] = useState<string>();
   const current = d.folders.find((f) => f.id === folderId);
   const rows = d.notes
-    .filter((n) =>
-      archivedOnly ? !!n.archivedAt : showArchived || !n.archivedAt,
-    )
+    .filter((n) => (archivedOnly ? legacyIds.includes(n.id) : true))
     .filter(
       (n) =>
         all ||
@@ -64,7 +69,7 @@ export function Library() {
   useEffect(() => {
     setSelected([]);
     setAnchor(undefined);
-  }, [folderId, section, archivedOnly, showArchived]);
+  }, [folderId, section, archivedOnly]);
   const visibleIds = rows.map((n) => n.id).join(",");
   useEffect(() => {
     setSelected((old) => old.filter((id) => rows.some((n) => n.id === id)));
@@ -105,7 +110,7 @@ export function Library() {
         kicker=""
         title={
           archivedOnly
-            ? "已归档"
+            ? "旧归档资料"
             : all
               ? "全部笔记"
               : current?.name || sectionNames[section]
@@ -118,6 +123,11 @@ export function Library() {
           </button>
         }
       />
+      {archivedOnly && (
+        <p>
+          旧归档资料已恢复到原目录。可使用 AI 归类重新整理，正文与引用保留。
+        </p>
+      )}
       {!all && (
         <button
           className="secondary mobile-folder-toggle"
@@ -159,7 +169,7 @@ export function Library() {
               className="secondary"
               onClick={() => setSelected(rows.slice(0, 20).map((n) => n.id))}
             >
-              选择前 20 篇
+              选择本页（最多 20 篇）
             </button>
             {selected.length > 0 && (
               <>
@@ -176,16 +186,6 @@ export function Library() {
                   取消选择
                 </button>
               </>
-            )}
-            {!archivedOnly && (
-              <label className="checkline">
-                <input
-                  type="checkbox"
-                  checked={showArchived}
-                  onChange={(e) => setShowArchived(e.target.checked)}
-                />
-                显示已归档
-              </label>
             )}
             <span>
               {all
@@ -231,11 +231,15 @@ export function Library() {
                       .slice(Math.min(start, end), Math.max(start, end) + 1)
                       .map((n) => n.id);
                 }
-                setSelected((old) =>
-                  old.includes(id) && !range
+                setSelected((old) => {
+                  if (!old.includes(id) && new Set([...old, ...ids]).size > 20)
+                    notify(
+                      "每批最多选择 20 篇；请先处理当前选择，再继续下一批。",
+                    );
+                  return old.includes(id) && !range
                     ? old.filter((n) => n !== id)
-                    : [...new Set([...old, ...ids])].slice(0, 20),
-                );
+                    : [...new Set([...old, ...ids])].slice(0, 20);
+                });
                 setAnchor(id);
               }}
               notes={rows.slice(0, limit)}

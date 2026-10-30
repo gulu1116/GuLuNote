@@ -103,14 +103,16 @@ export async function applyAnalysis(
     tree_revision: result.analysis.tree_revision,
     content_hash: result.analysis.content_hash,
     tag_names: tags,
-    ...(folder.startsWith("new:")
-      ? {
-          new_folder_proposal:
-            output.new_folder_proposals![Number(folder.slice(4))],
-        }
-      : folder
-        ? { folder_id: folder }
-        : {}),
+    ...(folder.startsWith("custom:")
+      ? { ...JSON.parse(folder.slice(7)), manual_selection: true }
+      : folder.startsWith("new:")
+        ? {
+            new_folder_proposal:
+              output.new_folder_proposals![Number(folder.slice(4))],
+          }
+        : folder
+          ? { folder_id: folder }
+          : {}),
   };
   const key = `gulunote.apply.${result.id}.${JSON.stringify(payload)}`;
   const operation = sessionStorage.getItem(key) || uid();

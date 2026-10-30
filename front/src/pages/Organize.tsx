@@ -1,4 +1,4 @@
-import { AutoRules } from "../components/AutoRules";
+import { Link } from "react-router-dom";
 import { uid } from "../data/types";
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -149,12 +149,14 @@ export function Organize() {
         title="整理笔记"
         description="先查看建议，再选择位置和标签。应用后的每次变化都有记录，可以撤销。"
       />
-      <ProviderChoice onSelect={setProvider} needsAgent={false} />
+      {(!!ids.length || !!batchId) && (
+        <ProviderChoice onSelect={setProvider} needsAgent={false} />
+      )}
       <ErrorMessage
         message={error}
         retry={() => void load().catch((e) => setError(e.message))}
       />
-      {!batchId && (
+      {!batchId && !!ids.length && (
         <>
           <p>已选 {ids.length} 篇笔记，每批最多 20 篇。</p>
           {ids.map((id) => (
@@ -282,7 +284,12 @@ export function Organize() {
           {message && <p role="status">{message}</p>}
         </>
       )}
-      <AutoRules />
+      {!batchId && !ids.length && (
+        <p>
+          在待整理或其他笔记列表中选择笔记，即可生成归类建议。
+          <Link to="/inbox">打开待整理</Link>
+        </p>
+      )}
       <OrganizationHistory />
       {!!previous.length && (
         <section>

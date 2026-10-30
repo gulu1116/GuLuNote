@@ -54,20 +54,12 @@ export function RelatedNotes({
     }
   };
   return (
-    <details className="related-notes">
+    <details className="related-notes" open>
       <summary>相关资料与重复检查</summary>
       <p className="inline-note">
         依据已保存内容按词语匹配，最多 8
         条。共同词语只是一条线索，不能证明结论相同或互相冲突。
       </p>
-      <label className="checkline">
-        <input
-          type="checkbox"
-          checked={archived}
-          onChange={(e) => setArchived(e.target.checked)}
-        />
-        包含已归档资料
-      </label>
       <ErrorMessage message={error} />
       {!items.length && <p>暂未找到有足够共同词语的资料。</p>}
       {items

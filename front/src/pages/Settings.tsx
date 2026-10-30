@@ -1,3 +1,5 @@
+import { AutoRules } from "../components/AutoRules";
+import { ClassificationPreferences } from "../components/ClassificationPreferences";
 import { api, exportServer } from "../data/server";
 import {
   ProviderSettings,
@@ -354,7 +356,15 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
         </>
       )}
       {tab === "ai" &&
-        (demoMode ? <p>Mock 模式 · 未调用真实模型</p> : <ProviderSettings />)}
+        (demoMode ? (
+          <p>Mock 模式 · 未调用真实模型</p>
+        ) : (
+          <>
+            <ProviderSettings />
+            <ClassificationPreferences />
+            <AutoRules />
+          </>
+        ))}
       {tab === "data" && (
         <>
           {!demoMode && <ArchiveImport />}

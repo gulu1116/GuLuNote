@@ -105,22 +105,12 @@ export function NoteMenu({
       )}
       <button
         role="menuitem"
-        disabled={busy}
-        onClick={() =>
-          void act(() =>
-            run({
-              type: "note.meta",
-              id: note.id,
-              patch: {
-                archivedAt: current.archivedAt
-                  ? null
-                  : new Date().toISOString(),
-              },
-            }),
-          )
-        }
+        onClick={() => {
+          navigate(`/notes/${note.id}?analysis=1`);
+          onClose();
+        }}
       >
-        {current.archivedAt ? "取消归档" : "归档笔记"}
+        AI 归类
       </button>
       <button
         role="menuitem"
