@@ -19,6 +19,8 @@ class LAN(Command):
 
 
 def register(app):
+    from .catalog import register as register_catalog
+    register_catalog(app)
     db = app.state.db
     secret = (db.config.root / "secrets/session.key").read_bytes()
 

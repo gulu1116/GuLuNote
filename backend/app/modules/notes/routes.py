@@ -1,7 +1,7 @@
 from typing import Literal
 from pydantic import Field
 from fastapi import Request
-from sqlalchemy import select, delete, update
+from sqlalchemy import select, delete, update, func
 from app.core.types import Command, Expected, Counter, name_parts, uid
 from app.core.errors import require
 from app.main import response, respond
@@ -81,11 +81,14 @@ def register(app):
         include_archived: bool = False,
         archived_only: bool = False,
     ):
-        from app.infrastructure.pagination import page
+        from app.infrastructure.pagination import query_page
 
         with db.engine.connect() as c:
             lid = db.identity(c)["id"]
-            q = select(*[col for col in notes.c if col.name != "markdown"]).where(
+            q = select(
+                *[col for col in notes.c if col.name != "markdown"],
+                func.substring(notes.c.markdown, 1, 320).label("excerpt"),
+            ).where(
                 notes.c.library_id == lid, notes.c.state == "active"
             )
             if archived_only:
@@ -94,23 +97,22 @@ def register(app):
                 q = q.where(notes.c.archived_at.is_(None))
             if folder_id:
                 q = q.where(notes.c.folder_id == folder_id)
-            rows = [
-                service.public(r, False)
-                for r in c.execute(
-                    q.order_by(notes.c.is_pinned.desc(), notes.c.updated_at.desc(), notes.c.id)
-                ).mappings()
-            ]
             revision = c.scalar(select(heads.c.search_revision).where(heads.c.library_id == lid))
-        return response(
-            request,
-            page(
-                rows,
-                cursor,
-                limit,
-                [folder_id, str(revision), include_archived, archived_only],
+            result = query_page(
+                c, q.order_by(notes.c.is_pinned.desc(), notes.c.updated_at.desc(), notes.c.id),
+                cursor, limit, [folder_id, str(revision), include_archived, archived_only],
                 (db.config.root / "secrets/session.key").read_bytes(),
-            ),
-        )
+            )
+            rows = [service.public(r, False) for r in result["items"]]
+            names = {}
+            for nid, name in c.execute(
+                select(note_tags.c.note_id, tags.c.name).join(tags, tags.c.id == note_tags.c.tag_id)
+                .where(note_tags.c.library_id == lid, note_tags.c.note_id.in_([r["id"] for r in rows]))
+            ):
+                names.setdefault(nid, []).append(name)
+            for row in rows:
+                row["tags"] = names.get(row["id"], [])
+        return response(request, {**result, "items": rows})
 
     @app.put("/api/v1/notes/{id}/title")
     def rename(id: str, cmd: Rename, request: Request):

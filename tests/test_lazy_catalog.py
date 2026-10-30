@@ -1,0 +1,61 @@
+from test_notes import post
+from app.core.types import uid
+
+
+def test_catalog_and_headers_are_lightweight_and_backlinks_are_authoritative(client):
+    first = post(client, "/notes", title="目标", markdown="重要正文" * 1000).json()["data"]
+    second = post(client, "/notes", title="引用", markdown=f"[资料](note:{first['id']})").json()[
+        "data"
+    ]
+    post(client, "/notes", title="代码不应构成引用", markdown=f"`[资料](note:{first['id']})`")
+    data = client.get("/api/v1/notes").json()["data"]["items"]
+    assert all("markdown" not in n and len(n["excerpt"]) <= 320 for n in data)
+    catalog = client.get("/api/v1/sync/catalog").json()["data"]
+    assert set(catalog) == {"folders", "tags", "assets"}
+    assert "重要正文" not in str(catalog)
+    assert [
+        n["id"]
+        for n in client.get("/api/v1/notes/" + first["id"] + "/backlinks").json()["data"]["items"]
+    ] == [second["id"]]
+    assert client.get("/api/v1/bootstrap").json()["data"]["capabilities"]["lazy_notes"]
+    assert (
+        client.get("/api/v1/sync/note-bundles?note_ids=" + first["id"]).json()["data"]["notes"][0][
+            "markdown"
+        ]
+        == "重要正文" * 1000
+    )
+
+
+def test_header_pagination_is_complete_and_rejects_changed_results(client):
+    ids = {
+        post(client, "/notes", title=f"第{i}篇", markdown="分页正文").json()["data"]["id"]
+        for i in range(23)
+    }
+    first = client.get("/api/v1/notes?limit=10").json()["data"]
+    seen = [n["id"] for n in first["items"]]
+    cursor = first["next_cursor"]
+    while cursor:
+        r = client.get("/api/v1/notes", params={"limit": 10, "cursor": cursor}).json()["data"]
+        seen += [n["id"] for n in r["items"]]
+        cursor = r["next_cursor"]
+    assert len(seen) == 23 and set(seen) == ids
+    assert (
+        client.get("/api/v1/notes", params={"cursor": first["next_cursor"] + "x"}).status_code
+        == 422
+    )
+    changed = client.put(
+        "/api/v1/notes/" + seen[0] + "/title",
+        json={
+            "operation_id": uid(),
+            "library_epoch": client.epoch,
+            "expected_revision": "1",
+            "title": "新标题",
+        },
+    )
+    assert changed.status_code == 200
+    assert (
+        client.get("/api/v1/notes", params={"limit": 10, "cursor": first["next_cursor"]}).json()[
+            "error"
+        ]["code"]
+        == "SEARCH_CHANGED"
+    )

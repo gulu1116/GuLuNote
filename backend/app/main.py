@@ -248,6 +248,7 @@ def create_app(config=None, management=False):
                 "capabilities": {
                     "notes": bool(sections),
                     "lifecycle": True,
+                    "lazy_notes": True,
                     "assets": hasattr(app.state, "assets_ready"),
                     "ai": hasattr(app.state, "ai_ready"),
                     "management": management,
