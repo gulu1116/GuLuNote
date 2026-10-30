@@ -90,7 +90,9 @@ export function Search() {
       localStorage.setItem("gulunote.searches", JSON.stringify(next));
     } catch {}
   };
-  const [serverIds, setServerIds] = useState<string[]>([]),
+  const [serverMatches, setServerMatches] = useState<
+      { id: string; excerpt: string }[]
+    >([]),
     [searchError, setSearchError] = useState("");
   const [searching, setSearching] = useState(!demoMode);
   useEffect(() => {
@@ -98,11 +100,11 @@ export function Search() {
     if (demoMode) return;
     const ctrl = new AbortController();
     setSearchError("");
-    setServerIds([]);
+    setServerMatches([]);
     setSearching(true);
     searchServer(q, scope, tag, favorite, sort, ctrl.signal, days, createdDays)
-      .then((ids) => {
-        if (!ctrl.signal.aborted) setServerIds(ids);
+      .then((matches) => {
+        if (!ctrl.signal.aborted) setServerMatches(matches);
       })
       .catch((e) => {
         if (!ctrl.signal.aborted) setSearchError(e.message);
@@ -139,9 +141,9 @@ export function Search() {
   );
   let results = demoMode
     ? searchNotes(scoped, q)
-    : serverIds.flatMap((id) => {
-        const n = scoped.find((n) => n.id === id);
-        return n ? [n] : [];
+    : serverMatches.flatMap((match) => {
+        const n = scoped.find((n) => n.id === match.id);
+        return n ? [{ ...n, excerpt: match.excerpt }] : [];
       });
   for (const n of demoMode ? scoped : [])
     if (assetIds.has(n.id) && !results.some((x) => x.id === n.id))
@@ -273,7 +275,7 @@ export function Search() {
       </p>
       <div className="search-results">
         {results.slice(0, limit).map((n) => {
-          const text = n.body
+          const text = (n.bodyLoaded === false ? n.excerpt || "" : n.body)
             .replace(/[#>*`]/g, "")
             .replace(/\s+/g, " ")
             .trim();

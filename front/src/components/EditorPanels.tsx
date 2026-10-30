@@ -1,3 +1,4 @@
+import { api } from "../data/server";
 import { Inspector } from "./Inspector";
 import { ServerAnalysis } from "./ServerAI";
 import { useState, useRef, useEffect } from "react";
@@ -303,6 +304,23 @@ export function References({
   const { data } = useLibrary();
   const navigate = useNavigate();
   const [id, setId] = useState("");
+  const [backlinks, setBacklinks] = useState<string[]>([]),
+    [referenceError, setReferenceError] = useState("");
+  useEffect(() => {
+    let active = true;
+    setReferenceError("");
+    if (!demoMode)
+      void api("/notes/" + note.id + "/backlinks")
+        .then((r) => {
+          if (active) setBacklinks(r.items.map((n: { id: string }) => n.id));
+        })
+        .catch((e) => {
+          if (active) setReferenceError(e.message);
+        });
+    return () => {
+      active = false;
+    };
+  }, [note.id, note.revision]);
   return (
     <Modal side title="内部引用与反向引用" onClose={onClose}>
       <label>
@@ -335,8 +353,13 @@ export function References({
       </button>
       <hr />
       <h3>引用这篇笔记</h3>
+      <ErrorMessage message={referenceError} />
       {data!.notes
-        .filter((n) => referencedNotes(n.body).has(note.id))
+        .filter((n) =>
+          demoMode
+            ? referencedNotes(n.body).has(note.id)
+            : backlinks.includes(n.id),
+        )
         .map((n) => (
           <button
             key={n.id}

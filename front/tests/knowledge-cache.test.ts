@@ -1,0 +1,119 @@
+import "fake-indexeddb/auto";
+import { beforeEach, expect, test } from "vitest";
+import {
+  local,
+  migrateCache,
+  cachedBody,
+  cacheMatches,
+} from "../src/data/note-cache";
+import { sanitizeCards } from "../src/lib/knowledge-cache";
+import type { LibraryData, Note } from "../src/data/types";
+import { defaultPreferences } from "../src/data/types";
+import type { KnowledgeCard, KnowledgeSource } from "../src/lib/knowledge";
+const note = {
+  id: "n1",
+  body: "完整正文 PRIVATE_TEXT",
+  revision: 2,
+  contentHash: "hash",
+  libraryEpoch: "e1",
+} as Note;
+beforeEach(async () => {
+  const db = await local;
+  for (const name of ["state", "bodies", "outbox", "drafts"])
+    await db.clear(name);
+});
+test("old full cache becomes headers plus individual bodies without losing drafts or pending writes", async () => {
+  const db = await local;
+  const data = {
+    notes: [note],
+    versions: [
+      {
+        id: "v",
+        noteId: "n1",
+        body: "原版本",
+        title: "旧标题",
+        createdAt: "2026-10-30T00:00:00Z",
+      },
+    ],
+    assets: [],
+    tasks: [],
+    folders: [],
+    preferences: defaultPreferences,
+  } as LibraryData;
+  await db.put("state", { epoch: "e1", data }, "cache");
+  await db.put("drafts", { body: "未同步的草稿" }, "e1:n1");
+  await db.put("outbox", { operation_id: "pending", markdown: "离线修改" });
+  const cache = await migrateCache();
+  expect(cache.data.notes[0].body).toBe("");
+  expect(cache.data.notes[0].bodyLoaded).toBe(false);
+  expect(cache.data.versions).toEqual([]);
+  expect((await cachedBody("e1", "n1"))?.note.body).toBe(note.body);
+  expect((await cachedBody("e1", "n1"))?.versions[0].body).toBe("原版本");
+  expect(await cachedBody("e2", "n1")).toBeUndefined();
+  expect((await db.get("drafts", "e1:n1")).body).toBe("未同步的草稿");
+  expect((await db.get("outbox", "pending")).markdown).toBe("离线修改");
+  expect(
+    cacheMatches({ ...note, revision: 3 }, { revision: "2", hash: "hash" }),
+  ).toBe(true);
+  expect(
+    cacheMatches(
+      { ...note, revision: 3, contentHash: "changed" },
+      { revision: "2", hash: "hash" },
+    ),
+  ).toBe(false);
+});
+test("unavailable notes, tasks and PDFs redact generated answers and older project versions while keeping personal notes", () => {
+  const source = {
+    id: "n1",
+    note_id: "n1",
+    kind: "note",
+    status: "current",
+    excerpt: "PRIVATE_TEXT",
+    current_excerpt: "PRIVATE_TEXT",
+    title: "来源",
+  } as KnowledgeSource;
+  const base = {
+    id: "c",
+    kind: "study",
+    title: "PRIVATE_TEXT?",
+    body: "PRIVATE_TEXT",
+    sources: [source],
+    payload: {
+      question: "PRIVATE_TEXT?",
+      answer: "PRIVATE_TEXT",
+      user_notes: "独立备注",
+    },
+    history: [],
+  } as unknown as KnowledgeCard;
+  const visible = { notes: [] as Note[], tasks: [], assets: [] };
+  const clean = sanitizeCards([base], visible)[0];
+  expect(JSON.stringify(clean)).not.toContain("PRIVATE_TEXT");
+  expect(clean.payload.user_notes).toBe("独立备注");
+  expect(clean.state).toBe("missing");
+  const version = {
+    ...base,
+    kind: "project",
+    title: "项目",
+    body: "当前有效总结",
+    payload: { user_notes: "独立备注" },
+    sources: [],
+    history: [
+      {
+        revision: "1",
+        updated_at: "2026-10-30",
+        body: "PRIVATE_TEXT",
+        sources: [source],
+      },
+    ],
+  } as KnowledgeCard;
+  expect(JSON.stringify(sanitizeCards([version], visible))).not.toContain(
+    "PRIVATE_TEXT",
+  );
+  for (const kind of ["task", "pdf"] as const) {
+    const card = {
+      ...base,
+      sources: [{ ...source, kind, id: "missing", note_id: "" }],
+    };
+    expect(sanitizeCards([card], visible)[0].body).toBe("");
+  }
+});

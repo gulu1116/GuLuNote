@@ -1,4 +1,9 @@
-import { api } from "../data/server";
+import {
+  api,
+  pinOfflineFolder,
+  unpinOfflineFolder,
+  offlinePins,
+} from "../data/server";
 import { resolveCreated } from "../data/repository";
 import { useState, useEffect } from "react";
 import { useNavigate, useParams, useLocation } from "react-router-dom";
@@ -15,7 +20,7 @@ import {
 import { PageHead, Icon } from "../components/Primitives";
 import { NoteList } from "../components/NoteList";
 export function Library() {
-  const { data, run, notify } = useLibrary();
+  const { data, run, notify, replace } = useLibrary();
   const { section: raw, folderId: folderRaw } = useParams();
   const location = useLocation(),
     navigate = useNavigate();
@@ -48,7 +53,18 @@ export function Library() {
   );
   const [selected, setSelected] = useState<string[]>([]);
   const [anchor, setAnchor] = useState<string>();
+  const [cacheBusy, setCacheBusy] = useState(false),
+    [pinnedOffline, setPinnedOffline] = useState(false);
   const current = d.folders.find((f) => f.id === folderId);
+  useEffect(() => {
+    void offlinePins().then((p) =>
+      setPinnedOffline(
+        p.some(
+          (p) => p.section === section && p.folderId === (current?.id || null),
+        ),
+      ),
+    );
+  }, [section, current?.id]);
   const rows = d.notes
     .filter((n) => (archivedOnly ? legacyIds.includes(n.id) : true))
     .filter(
@@ -117,10 +133,12 @@ export function Library() {
         }
         description={`${rows.length} 篇笔记`}
         action={
-          <button className="primary" onClick={() => void create()}>
-            <Icon name="plus" />
-            新建笔记
-          </button>
+          <div className="action-row">
+            <button className="primary" onClick={() => void create()}>
+              <Icon name="plus" />
+              新建笔记
+            </button>
+          </div>
         }
       />
       {archivedOnly && (
@@ -165,6 +183,39 @@ export function Library() {
         )}
         <div className="library-content">
           <div className="list-toolbar">
+            {" "}
+            {!all && folderId !== "favorites" && (
+              <button
+                className="secondary"
+                disabled={cacheBusy}
+                onClick={() => {
+                  setCacheBusy(true);
+                  void (
+                    pinnedOffline
+                      ? unpinOfflineFolder(section, current?.id || null).then(
+                          () => setPinnedOffline(false),
+                        )
+                      : pinOfflineFolder(section, current?.id || null).then(
+                          (d) => {
+                            replace(d);
+                            setPinnedOffline(true);
+                            notify(
+                              "该目录已固定离线缓存，之后的内容变化会在联网时更新缓存",
+                            );
+                          },
+                        )
+                  )
+                    .catch((e) => notify(e.message))
+                    .finally(() => setCacheBusy(false));
+                }}
+              >
+                {cacheBusy
+                  ? "正在缓存正文…"
+                  : pinnedOffline
+                    ? "取消离线固定"
+                    : "固定离线缓存"}
+              </button>
+            )}
             <button
               className="secondary"
               onClick={() => setSelected(rows.slice(0, 20).map((n) => n.id))}

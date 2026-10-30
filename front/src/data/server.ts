@@ -1,4 +1,16 @@
-import { openDB } from "idb";
+import { sanitizeKnowledgeCache } from "../lib/knowledge-cache";
+import {
+  local,
+  migrateCache,
+  rememberBodies,
+  cacheHeaders,
+  cachedBody,
+  cacheMatches,
+  pruneCachedBodies,
+  type BodyIndex,
+  type OfflinePin,
+} from "./note-cache";
+import { descendants } from "../lib/domain";
 import { aiErrorMessage } from "../lib/ai-errors";
 import {
   defaultPreferences,
@@ -9,16 +21,7 @@ import {
   uid,
 } from "./types";
 import type { Command } from "./repository";
-const local = openDB("gulunote-server-v1", 2, {
-  upgrade(db) {
-    if (!db.objectStoreNames.contains("state")) db.createObjectStore("state");
-    if (!db.objectStoreNames.contains("outbox"))
-      db.createObjectStore("outbox", { keyPath: "operation_id" });
-    if (!db.objectStoreNames.contains("counters"))
-      db.createObjectStore("counters");
-    if (!db.objectStoreNames.contains("drafts")) db.createObjectStore("drafts");
-  },
-});
+const hydrated = new Set<string>();
 let taskHeads = new Map<string, any>();
 let settings: any = {};
 let boot: any;
@@ -28,6 +31,7 @@ let folderHeads = new Map<string, any>();
 let refreshing: Promise<LibraryData> | undefined;
 let syncNotice = "";
 let online = true;
+export const getLibraryEpoch = () => boot?.library_epoch || "";
 export const getSyncNotice = () => syncNotice;
 const aliases = new Map<string, string>();
 export const resolveCreated = (id: string) => aliases.get(id) || id;
@@ -138,11 +142,11 @@ export function loadServer(): Promise<LibraryData> {
   return refreshing;
 }
 async function fetchServer(): Promise<LibraryData> {
+  const cached = await migrateCache();
   try {
     await connect();
   } catch (e) {
     const db = await local;
-    const cached = await db.get("state", "cache");
     if (!cached) throw e;
     boot = {
       ...(await db.get("state", "bootstrap")),
@@ -169,23 +173,131 @@ async function fetchServer(): Promise<LibraryData> {
       await walk(f.id, section, root);
     }
   }
-  for (const r of roots) await walk(r.root_folder_id, r.code, r.root_folder_id);
-  const nextTags = (await api("/tags")).items;
-  const ns: Note[] = [];
-  const vs: any[] = [];
-  const assets: any[] = [];
+  let nextTags: any[];
+  let catalog: any;
+  if (boot.capabilities.lazy_notes) {
+    catalog = await api("/sync/catalog");
+    for (const f of catalog.folders) {
+      nextFolders.set(f.id, f);
+      const r = roots.find((r: any) => r.id === f.section_id);
+      fs.push({
+        id: f.id,
+        name: f.name,
+        section: r.code,
+        parentId: f.parent_id === r.root_folder_id ? null : f.parent_id,
+      });
+    }
+    nextTags = catalog.tags;
+  } else {
+    for (const r of roots)
+      await walk(r.root_folder_id, r.code, r.root_folder_id);
+    nextTags = (await api("/tags")).items;
+  }
+  const ns: Note[] = [],
+    vs: LibraryData["versions"] = [],
+    assets: LibraryData["assets"] = [];
   const headers = await all(
     boot.capabilities.lifecycle ? "/notes?include_archived=true" : "/notes",
   );
-  for (let offset = 0; offset < headers.length; offset += 50) {
+  const headerMap = new Map<string, any>(headers.map((h: any) => [h.id, h]));
+  const previousMap = new Map(state?.notes.map((n) => [n.id, n]) || []);
+  const index: BodyIndex =
+    (await (await local).get("state", "body_index:" + epoch)) || {};
+  const pins: OfflinePin[] =
+    (await (await local).get("state", "offline_pins")) || [];
+  const pinned = new Set(
+    headers
+      .filter((h: any) =>
+        pins.some((p) => {
+          const r = roots.find((r: any) => r.code === p.section);
+          return p.folderId
+            ? descendants(fs, p.folderId).has(h.folder_id)
+            : h.folder_id === r?.root_folder_id ||
+                fs.some((f) => f.id === h.folder_id && f.section === p.section);
+        }),
+      )
+      .map((h: any) => h.id),
+  );
+  if (boot.capabilities.lazy_notes) {
+    appendBundle(
+      {
+        notes: headers.map((h: any) => ({ ...h, markdown: "" })),
+        versions: [],
+        assets: catalog.assets,
+      },
+      roots,
+      ns,
+      vs,
+      assets,
+      nextFolders,
+      epoch,
+    );
+    for (const n of ns) {
+      const h = headerMap.get(n.id);
+      n.excerpt = h.excerpt || "";
+      n.bodyLoaded = false;
+      n.contentHash = h.content_hash;
+      n.cached = cacheMatches(n, index[n.id]);
+      const candidate = previousMap.get(n.id);
+      const previous =
+        candidate &&
+        candidate.libraryEpoch === epoch &&
+        candidate.bodyLoaded !== false
+          ? candidate
+          : undefined;
+      if (previous && previous.contentHash === n.contentHash) {
+        n.body = previous.body;
+        n.bodyLoaded = true;
+        vs.push(...state.versions.filter((v) => v.noteId === n.id));
+      }
+    }
+  } else {
+    for (let offset = 0; offset < headers.length; offset += 50)
+      appendBundle(
+        await api(
+          "/sync/note-bundles?note_ids=" +
+            headers
+              .slice(offset, offset + 50)
+              .map((h: any) => h.id)
+              .join(","),
+        ),
+        roots,
+        ns,
+        vs,
+        assets,
+        nextFolders,
+        epoch,
+      );
+  }
+  const needed = boot.capabilities.lazy_notes
+    ? ns
+        .filter(
+          (n) =>
+            (pinned.has(n.id) && !n.cached) ||
+            (hydrated.has(n.id) && n.bodyLoaded === false),
+        )
+        .map((n) => n.id)
+    : [];
+  for (let offset = 0; offset < needed.length; offset += 8) {
     const batch = await api(
       "/sync/note-bundles?note_ids=" +
-        headers
-          .slice(offset, offset + 50)
-          .map((h) => h.id)
-          .join(","),
+        needed.slice(offset, offset + 8).join(","),
     );
-    appendBundle(batch, roots, ns, vs, assets, nextFolders, epoch);
+    const loaded: Note[] = [],
+      versions: LibraryData["versions"] = [],
+      aa: LibraryData["assets"] = [];
+    appendBundle(batch, roots, loaded, versions, aa, nextFolders, epoch);
+    await rememberBodies({ notes: loaded, versions, assets: aa }, epoch);
+    for (const n of loaded) {
+      const at = ns.findIndex((h) => h.id === n.id);
+      if (at >= 0) {
+        ns[at].cached = true;
+        if (hydrated.has(n.id)) {
+          ns[at] = n;
+          vs.push(...versions.filter((v) => v.noteId === n.id));
+        }
+      }
+    }
   }
   const nextTasks = new Map();
   const tasks = (await all("/tasks")).map((t: any) => {
@@ -222,12 +334,14 @@ async function fetchServer(): Promise<LibraryData> {
   };
   if ((await connect()).library_epoch !== epoch)
     throw Error("知识库已切换，请重新加载");
-  await (await local).put("state", { epoch, data: nextState }, "cache");
+  await pruneCachedBodies(epoch, new Set(ns.map((n) => n.id)));
+  await cacheHeaders(nextState, epoch);
   folderHeads = nextFolders;
   taskHeads = nextTasks;
   tags = nextTags;
   settings = nextSettings;
   state = nextState;
+  sanitizeKnowledgeCache(state, epoch);
   return state;
 }
 function appendBundle(
@@ -269,6 +383,10 @@ function appendBundle(
       libraryEpoch: epoch,
       title: n.title,
       body: n.markdown,
+      bodyLoaded: true,
+      cached: true,
+      contentHash: n.content_hash,
+      excerpt: n.excerpt,
       archivedAt: n.archived_at,
       section,
       folderId: root ? null : n.folder_id,
@@ -283,6 +401,7 @@ function appendBundle(
 }
 async function refreshNotes(ids: string[]) {
   if (!state) return loadServer();
+  const epoch = boot.library_epoch;
   const unique = [...new Set(ids)];
   const notes: Note[] = [],
     versions: LibraryData["versions"] = [],
@@ -292,8 +411,18 @@ async function refreshNotes(ids: string[]) {
       "/sync/note-bundles?note_ids=" +
         unique.slice(offset, offset + 50).join(","),
     );
-    appendBundle(batch, boot.sections, notes, versions, assets);
+    appendBundle(
+      batch,
+      boot.sections,
+      notes,
+      versions,
+      assets,
+      folderHeads,
+      epoch,
+    );
   }
+  if ((await connect()).library_epoch !== epoch)
+    throw Error("知识库已切换，请重新加载；没有应用旧正文。");
   const selected = new Set(unique);
   state = {
     ...state,
@@ -304,10 +433,94 @@ async function refreshNotes(ids: string[]) {
     ],
     assets: [...state.assets.filter((a) => !selected.has(a.noteId)), ...assets],
   };
-  await (
-    await local
-  ).put("state", { epoch: boot.library_epoch, data: state }, "cache");
+  try {
+    await rememberBodies({ notes, versions, assets }, epoch);
+    await cacheHeaders(state, epoch);
+  } catch {
+    syncNotice =
+      "正文已从服务读取，但浏览器缓存写入失败；请先不要离线，检查可用存储空间。";
+    state = {
+      ...state,
+      notes: state.notes.map((n) =>
+        selected.has(n.id) ? { ...n, cached: false } : n,
+      ),
+    };
+  }
   return state;
+}
+export async function ensureServerNote(id: string): Promise<LibraryData> {
+  if (refreshing) await refreshing;
+  const note = state?.notes.find((n) => n.id === id);
+  if (!note) throw Error("这篇笔记不存在或已删除");
+  hydrated.delete(id);
+  hydrated.add(id);
+  while (hydrated.size > 12) {
+    const evicted = hydrated.values().next().value!;
+    hydrated.delete(evicted);
+    state = {
+      ...state,
+      notes: state.notes.map((n) =>
+        n.id === evicted ? { ...n, body: "", bodyLoaded: false } : n,
+      ),
+      versions: state.versions.filter((v) => v.noteId !== evicted),
+    };
+  }
+  if (note.bodyLoaded !== false) return state;
+  try {
+    const result = await refreshNotes([id]);
+    if (!result.notes.some((n) => n.id === id && n.bodyLoaded !== false))
+      throw Error("正文当前无法读取，请刷新目录核对");
+    return result;
+  } catch (e) {
+    const saved = await cachedBody(note.libraryEpoch || boot.library_epoch, id);
+    if (
+      !saved ||
+      !cacheMatches(note, {
+        revision: String(saved.note.revision),
+        hash: saved.note.contentHash,
+      })
+    )
+      throw Error("当前版本的正文尚未缓存，请联网后打开；没有写入空白内容。");
+    state = {
+      ...state,
+      notes: state.notes.map((n) =>
+        n.id === id
+          ? { ...n, body: saved.note.body, bodyLoaded: true, cached: true }
+          : n,
+      ),
+      versions: [
+        ...state.versions.filter((v) => v.noteId !== id),
+        ...saved.versions,
+      ],
+    };
+    return state;
+  }
+}
+export async function offlinePins(): Promise<OfflinePin[]> {
+  return (await local).get("state", "offline_pins").then((p) => p || []);
+}
+export async function pinOfflineFolder(
+  section: string,
+  folderId: string | null,
+) {
+  const db = await local;
+  const pins: OfflinePin[] = (await db.get("state", "offline_pins")) || [];
+  if (!pins.some((p) => p.section === section && p.folderId === folderId))
+    pins.push({ section, folderId });
+  await db.put("state", pins, "offline_pins");
+  return loadServer();
+}
+export async function unpinOfflineFolder(
+  section: string,
+  folderId: string | null,
+) {
+  const db = await local;
+  const pins: OfflinePin[] = (await db.get("state", "offline_pins")) || [];
+  await db.put(
+    "state",
+    pins.filter((p) => p.section !== section || p.folderId !== folderId),
+    "offline_pins",
+  );
 }
 const root = (section: string) =>
   boot.sections.find((r: any) => r.code === section).root_folder_id;
@@ -746,7 +959,9 @@ export function synchronize() {
       changed || sent
         ? full
           ? await loadServer()
-          : await refreshNotes([...affected])
+          : boot.capabilities.lazy_notes
+            ? await loadServer()
+            : await refreshNotes([...affected])
         : undefined;
     if (!online || epoch !== boot.library_epoch)
       throw Error("连接或知识库已改变，稍后重新同步");
@@ -887,7 +1102,13 @@ export async function searchServer(
     rows.push(...r.items);
     cursor = r.next_cursor || "";
   } while (cursor);
-  return rows.map((r) => r.note_id);
+  return rows.map((r) => ({
+    id: r.note_id as string,
+    excerpt: (r.snippets || [])
+      .flatMap((s: any) => s.segments || [])
+      .map((s: any) => s.text || "")
+      .join("\n") as string,
+  }));
 }
 export async function selectedProvider() {
   const id = localStorage.getItem("gulunote.provider");

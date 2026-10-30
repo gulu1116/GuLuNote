@@ -16,6 +16,10 @@ export type Note = {
   libraryEpoch?: string;
   title: string;
   body: string;
+  bodyLoaded?: boolean;
+  cached?: boolean;
+  contentHash?: string;
+  excerpt?: string;
   section: Section;
   folderId: string | null;
   tags: string[];

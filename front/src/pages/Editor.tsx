@@ -21,6 +21,7 @@ import {
   Icon,
   AnchoredMenu,
 } from "../components/Primitives";
+import { ensureServerNote } from "../data/server";
 import { SourceEditor } from "../components/SourceEditor";
 import { MarkdownView } from "../components/MarkdownView";
 import {
@@ -68,8 +69,48 @@ export function Editor() {
       setTreeOpen(treeBeforeAssistant.current && window.innerWidth > 1100);
     assistantActive.current = open;
   };
-  const { data } = useLibrary();
+  const { data, replace } = useLibrary();
+  const [loadError, setLoadError] = useState("");
   const note = data!.notes.find((n) => n.id === id);
+  useEffect(() => {
+    if (!demoMode && note?.bodyLoaded === false) {
+      let active = true;
+      setLoadError("");
+      void ensureServerNote(note.id)
+        .then((d) => {
+          if (active) {
+            replace(d);
+            setLoadError("");
+          }
+        })
+        .catch((e) => {
+          if (active) setLoadError(e.message);
+        });
+      return () => {
+        active = false;
+      };
+    }
+  }, [id, note?.bodyLoaded]);
+  if (note?.bodyLoaded === false)
+    return (
+      <section className="content-panel">
+        <p>{loadError || "正在读取正文…"}</p>
+        {loadError && (
+          <button
+            className="secondary"
+            onClick={() => {
+              setLoadError("");
+              void ensureServerNote(note.id)
+                .then(replace)
+                .catch((e) => setLoadError(e.message));
+            }}
+          >
+            联网后重试读取
+          </button>
+        )}
+      </section>
+    );
+
   return note ? (
     <>
       <button
@@ -575,6 +616,13 @@ function NoteEditor({
             <option value="rich">富文本编辑</option>
           </select>
           <div className="action-row">
+            <button
+              className="secondary"
+              disabled={busy || composing}
+              onClick={analyze}
+            >
+              AI 归类
+            </button>
             {writingWidth >= 840 && (
               <>
                 <button
@@ -589,13 +637,6 @@ function NoteEditor({
                   onClick={() => setPanel("history")}
                 >
                   版本历史
-                </button>
-                <button
-                  className="secondary"
-                  disabled={busy || composing}
-                  onClick={analyze}
-                >
-                  AI 归类
                 </button>
               </>
             )}

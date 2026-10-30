@@ -70,7 +70,9 @@ export function NoteList({
                 {n.title}
                 {n.pinned && <Icon name="pin" />}
               </span>
-              <p>{excerpt(n.body)}</p>
+              <p>
+                {excerpt(n.bodyLoaded === false ? n.excerpt || "" : n.body)}
+              </p>
               <span className="note-meta">
                 {n.archivedAt && <span className="tag">已归档</span>}
                 <span title={folderPath(data!.folders, n.folderId, n.section)}>
