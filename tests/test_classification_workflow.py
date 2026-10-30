@@ -147,5 +147,18 @@ def test_preferences_are_explicit_and_removable(client, db):
         client, "/ai/classification/preferences", keyword="连接池", folder_id=target["id"]
     ).json()["data"]
     assert client.get("/api/v1/ai/classification/preferences").json()["data"]["items"][0]["enabled"]
+    endpoint = f"/api/v1/ai/classification/preferences/{p['id']}"
+    payload = {
+        "operation_id": uid(),
+        "library_epoch": client.epoch,
+        "keyword": "超时",
+        "folder_id": target["id"],
+        "expected_revision": "1",
+    }
+    assert client.put(endpoint, json=payload).status_code == 200
+    payload["operation_id"] = uid()
+    assert client.put(endpoint, json=payload).status_code == 409
+    actual = client.get("/api/v1/ai/classification/preferences").json()["data"]["items"][0]
+    assert actual["keyword"] == "超时" and actual["updated_at"] and actual["revision"] == "2"
     post(client, f"/ai/classification/preferences/{p['id']}/delete")
     assert not client.get("/api/v1/ai/classification/preferences").json()["data"]["items"]

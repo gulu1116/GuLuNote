@@ -13,7 +13,7 @@ from app.infrastructure.schema import jobs
 from .analysis_context import directory_context, analyze_parts, MAX_PARTS
 from .schema import providers, requests, citations, analyses, events, operations, batches, sessions
 from .provider import invoke
-from . import automation, actions, retrieval, sources, documents
+from . import automation, actions, retrieval, sources, documents, workflow_generation
 
 
 def provider(tx, id):
@@ -31,20 +31,30 @@ def provider(tx, id):
 def create(tx, cmd, kind):
     p = provider(tx, cmd.provider_id)
     agent_mode = (
-        (cmd.mode == "agent")
-        if kind == "analysis"
-        else (cmd.mode == "agent" if cmd.mode is not None else p["parameters_json"].get("agent_mode", False))
+        cmd.mode == "agent" if cmd.mode is not None
+        else p["parameters_json"].get("agent_mode", False)
     )
+    if kind == "question" and cmd.workflow in workflow_generation.WORKFLOWS:
+        require(not agent_mode, "INVALID_INPUT", "这项生成使用基础方式，请选择基础问答", 422)
+        if cmd.workflow == "collection":
+            require(cmd.scope == {"kind": "all"} and not cmd.session_id, "INVALID_INPUT", "筛选解释不读取任何笔记，也不使用会话历史", 422)
     require(p["kind"] == "mock" or bool(p["model"].strip()), "INVALID_INPUT", "请先选择模型", 422)
     scope = (
         {**cmd.scope, "include_archived": cmd.scope.get("include_archived", False)}
         if kind == "question"
         else {"kind": "selected_notes", "note_ids": [cmd.note_id]}
     )
-    candidates = list(
-        tx.conn.execute(scope_query(tx.conn, tx.lid, sources.note_scope(scope))).mappings()
+    candidates = (
+        [] if kind == "question" and cmd.workflow == "collection"
+        else list(tx.conn.execute(scope_query(tx.conn, tx.lid, sources.note_scope(scope))).mappings())
     )
     scoped = {n["id"]: n for n in candidates}
+    selected_text = workflow_generation.selection(cmd, scoped) if kind == "question" else None
+    target = None
+    if kind == "question" and cmd.target_note_id:
+        target_note = notes.get(tx.conn, tx.lid, cmd.target_note_id)
+        require(str(target_note["revision"]) == cmd.target_revision, "REVISION_CONFLICT", "目标笔记已变化")
+        target = {"note_id": target_note["id"], "revision": cmd.target_revision}
     extra_evidence, document_coverage = (
         documents.evidence(tx, scope, scoped, cmd.question) if kind == "question" else ([], [])
     )
@@ -141,21 +151,18 @@ def create(tx, cmd, kind):
             .mappings()
             .first()
         )
+        prior_payload = tx.conn.scalar(select(jobs.c.payload_json).where(jobs.c.id == prior["job_id"])) if prior else {}
+        prior_payload = prior_payload or {}
         require(
             prior
             and prior["kind"] == "question"
             and prior["epoch"] == tx.epoch
             and prior["provider_id"] == p["id"]
             and prior["provider_revision"] == p["revision"]
-            and (tx.conn.scalar(select(jobs.c.payload_json).where(jobs.c.id == prior["job_id"])) or {}).get("scope_policy", 1) == 2
-            and (tx.conn.scalar(select(jobs.c.payload_json).where(jobs.c.id == prior["job_id"])) or {})
-                .get("provider_snapshot", {}).get("agent_mode", False) == agent_mode
+            and prior_payload.get("scope_policy", 1) == 2
+            and prior_payload.get("provider_snapshot", {}).get("agent_mode", False) == agent_mode
             and sources.canonical_scope(prior["scope_json"]) == sources.canonical_scope(scope)
-            and (
-                tx.conn.scalar(select(jobs.c.payload_json).where(jobs.c.id == prior["job_id"]))
-                or {}
-            ).get("workflow", "general")
-            == cmd.workflow,
+            and prior_payload.get("workflow", "general") == cmd.workflow,
             "SCOPE_CHANGED",
             "范围或模型已改变，请开启新会话",
         )
@@ -204,6 +211,8 @@ def create(tx, cmd, kind):
         },
         "workflow": cmd.workflow if kind == "question" else "analysis",
         "scope_policy": 2,
+        "selection": selected_text,
+        "target": target,
         "request_id": rid,
         "scope_label": scope_label,
         "analysis_mode": cmd.mode if kind == "analysis" else None,
@@ -234,7 +243,10 @@ def create(tx, cmd, kind):
         )
     )
     for i, n in enumerate(candidates):
-        excerpt = n["markdown"] if kind == "analysis" else retrieval.excerpt(n["markdown"], terms)
+        if selected_text:
+            excerpt = workflow_generation.excerpt(n, selected_text)
+        else:
+            excerpt = n["markdown"] if kind == "analysis" else retrieval.excerpt(n["markdown"], terms)
         tx.conn.execute(
             citations.insert().values(
                 request_id=rid,
@@ -349,7 +361,7 @@ def run(db, job):
         if r["kind"] == "analysis"
         else job["payload_json"]["provider_snapshot"]["agent_mode"]
     )
-    if not ev and r["kind"] == "question" and not agent_mode:
+    if not ev and r["kind"] == "question" and not agent_mode and job["payload_json"].get("workflow") != "collection":
         result = {
             "answer": "本次检索未找到足够依据，请补充关键词或调整范围。",
             "citations": [],
@@ -370,6 +382,7 @@ def run(db, job):
                 else "answer字符串、citations引用ID字符串数组；只允许引用提供的E编号。比较时列出各方原句、时间和适用条件，只提示可能冲突；新记录不一定更正确。决策回顾区分原文事件时间与记录修改时间，不推测因果。周回顾只总结实际提供的资料和待办，不声称涵盖未读资料。"
             )
         )
+        instructions += workflow_generation.INSTRUCTIONS.get(job["payload_json"].get("workflow"), "")
         messages = [
             {"role": "system", "content": instructions},
             *history,
@@ -560,6 +573,7 @@ def run(db, job):
                 .where(analyses.c.id == rid)
                 .values(result_json=result, state="completed")
             )
+        workflow_generation.validate(result, job["payload_json"].get("workflow"), current_evidence)
         result["mock"] = p["kind"] == "mock"
         tx.conn.execute(
             update(requests)
@@ -579,6 +593,8 @@ def run(db, job):
 
 
 def invalidate(tx, id):
+    from .knowledge_sources import forget
+    forget(tx, id)
     tx.conn.execute(delete(operations).where(operations.c.note_id == id))
     for batch in tx.conn.execute(select(batches).where(batches.c.library_id == tx.lid)).mappings():
         if any(item["note_id"] == id for item in batch["items_json"]):
@@ -595,6 +611,7 @@ def invalidate(tx, id):
     ids = list(
         tx.conn.execute(select(citations.c.request_id).where(citations.c.note_id == id)).scalars()
     )
+    sources.redact_jobs(tx, ids)
     tx.conn.execute(
         update(citations)
         .where(citations.c.note_id == id)

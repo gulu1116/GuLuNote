@@ -45,6 +45,8 @@ def register(app):
             }
         found = {}
         for r in rows:
+            if r["payload_json"].get("workflow", "general") not in {"general", "compare", "decisions", "weekly"}:
+                continue
             sid = r["session_id"]
             if sid not in found:
                 found[sid] = {
@@ -52,6 +54,7 @@ def register(app):
                     "title": names.get(sid, r["question"][:128]),
                     "scope": r["scope_json"],
                     "workflow": r["payload_json"].get("workflow", "general"),
+                    "mode": "agent" if r["payload_json"].get("provider_snapshot", {}).get("agent_mode") else "basic",
                     "provider_id": r["provider_id"],
                     "provider_revision": str(r["provider_revision"]),
                     "updated_at": iso(r["created_at"]),

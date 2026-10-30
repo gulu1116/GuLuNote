@@ -179,6 +179,9 @@ def create(tx, id, cmd):
                 markdown=body,
             ),
         )
+    if cmd.kind == "note":
+        from .knowledge_cards import watch_summary
+        watch_summary(tx, r, evidence, created["id"], cmd.title or "资料总结")
     tx.conn.execute(
         artifacts.insert().values(
             id=uid(),

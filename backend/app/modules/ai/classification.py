@@ -4,7 +4,7 @@ from fastapi import Request
 from pydantic import Field
 from sqlalchemy import select, update, delete
 from app.core.errors import require
-from app.core.types import Expected, Command, uid
+from app.core.types import Expected, Command, Counter, uid, now, iso
 from app.infrastructure.uow import transact
 from app.main import response, respond
 from app.modules.catalog import service as catalog
@@ -56,6 +56,11 @@ class Preference(Command):
 
 class PreferenceState(Command):
     enabled: bool
+    expected_revision: Counter | None = None
+
+
+class PreferenceEdit(Preference):
+    expected_revision: Counter
 
 
 def register(app):
@@ -144,6 +149,9 @@ def register(app):
                     select(preferences).where(preferences.c.library_id == lid)
                 ).mappings()
             ]
+        for row in rows:
+            row["revision"] = str(row["revision"])
+            row["updated_at"] = iso(row["updated_at"])
         return response(request, {"items": rows})
 
     @app.post("/api/v1/ai/classification/preferences")
@@ -155,12 +163,54 @@ def register(app):
             id = uid()
             tx.conn.execute(
                 preferences.insert().values(
-                    id=id, library_id=tx.lid, keyword=word, folder_id=cmd.folder_id, enabled=True
+                    id=id,
+                    library_id=tx.lid,
+                    keyword=word,
+                    folder_id=cmd.folder_id,
+                    enabled=True,
+                    revision=1,
+                    updated_at=now(),
                 )
             )
             return {"id": id}
 
         return respond(request, transact(db, cmd, "POST /ai/classification/preferences", action))
+
+    @app.put("/api/v1/ai/classification/preferences/{id}")
+    def edit(id: str, cmd: PreferenceEdit, request: Request):
+        def action(tx):
+            row = (
+                tx.conn.execute(
+                    select(preferences).where(
+                        preferences.c.id == id, preferences.c.library_id == tx.lid
+                    )
+                )
+                .mappings()
+                .first()
+            )
+            require(row, "NOT_FOUND", "分类偏好不存在", 404)
+            require(
+                row["revision"] == int(cmd.expected_revision),
+                "REVISION_CONFLICT",
+                "偏好已变化，请刷新后核对",
+            )
+            destination(tx, cmd.folder_id)
+            require(cmd.keyword.strip(), "INVALID_INPUT", "请输入分类关键词", 422)
+            tx.conn.execute(
+                update(preferences)
+                .where(preferences.c.id == id)
+                .values(
+                    keyword=cmd.keyword.strip(),
+                    folder_id=cmd.folder_id,
+                    revision=row["revision"] + 1,
+                    updated_at=now(),
+                )
+            )
+            return {"id": id}
+
+        return respond(
+            request, transact(db, cmd, f"PUT /ai/classification/preferences/{id}", action)
+        )
 
     @app.post("/api/v1/ai/classification/preferences/{id}/delete")
     def remove(id: str, cmd: Command, request: Request):
@@ -189,10 +239,17 @@ def register(app):
                 .first()
             )
             require(row, "NOT_FOUND", "分类偏好不存在", 404)
+            require(
+                cmd.expected_revision is None or row["revision"] == int(cmd.expected_revision),
+                "REVISION_CONFLICT",
+                "偏好已变化，请刷新后核对",
+            )
             if cmd.enabled:
                 destination(tx, row["folder_id"])
             tx.conn.execute(
-                update(preferences).where(preferences.c.id == id).values(enabled=cmd.enabled)
+                update(preferences)
+                .where(preferences.c.id == id)
+                .values(enabled=cmd.enabled, revision=row["revision"] + 1, updated_at=now())
             )
             return {"id": id}
 

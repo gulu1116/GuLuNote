@@ -125,8 +125,24 @@ def task_evidence(tx, scope, allowed):
     return evidence, len(rows)
 
 
+def redact_jobs(tx, ids):
+    from app.infrastructure.schema import jobs
+    from .schema import requests
+
+    for job in tx.conn.execute(select(jobs).where(jobs.c.id.in_(
+        select(requests.c.job_id).where(requests.c.id.in_(ids))
+    ))).mappings():
+        payload = dict(job["payload_json"])
+        payload.pop("selection", None)
+        payload.pop("context_summary", None)
+        tx.conn.execute(update(jobs).where(jobs.c.id == job["id"]).values(payload_json=payload))
+
+
 def invalidate(tx, kind, id):
     from .schema import citations, requests, events
+    from .knowledge_sources import forget
+
+    forget(tx, id, kind)
 
     ids = list(
         tx.conn.execute(
@@ -135,6 +151,7 @@ def invalidate(tx, kind, id):
             )
         ).scalars()
     )
+    redact_jobs(tx, ids)
     tx.conn.execute(
         update(requests)
         .where(requests.c.id.in_(ids))

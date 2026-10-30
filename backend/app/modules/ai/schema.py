@@ -153,6 +153,8 @@ classification_preferences = table(
     C("keyword", String(128), nullable=False),
     C("folder_id", ID, nullable=False),
     C("enabled", Boolean, nullable=False),
+    C("revision", COUNT, nullable=False, server_default="1"),
+    C("updated_at", TIME),
 )
 legacy_archives = table(
     "note_legacy_archives",
@@ -171,4 +173,34 @@ documents = table(
     C("job_id", ID, nullable=False),
     C("pages_json", JSON, nullable=False),
     C("coverage_json", JSON, nullable=False),
+)
+
+collections = table(
+    "knowledge_collections",
+    C("id", ID, primary_key=True),
+    C("library_id", ID, nullable=False),
+    C("name", String(128), nullable=False),
+    C("filters_json", JSON, nullable=False),
+    C("revision", COUNT, nullable=False),
+    C("updated_at", TIME, nullable=False),
+)
+knowledge_cards = table(
+    "knowledge_cards",
+    C("id", ID, primary_key=True),
+    C("library_id", ID, nullable=False),
+    C("epoch", ID, nullable=False),
+    C("kind", String(24), nullable=False),
+    C("title", String(512), nullable=False),
+    C("body", TEXT, nullable=False),
+    C("request_id", ID, nullable=False),
+    C("slot", String(64), nullable=False),
+    C("note_id", ID),
+    C("sources_json", JSON, nullable=False),
+    C("scope_json", JSON, nullable=False),
+    C("payload_json", JSON, nullable=False),
+    C("revision", COUNT, nullable=False),
+    C("created_at", TIME, nullable=False),
+    C("updated_at", TIME, nullable=False),
+    UniqueConstraint("library_id", "epoch", "request_id", "slot"),
+    Index("ix_knowledge_cards_library", "library_id", "kind", "updated_at"),
 )

@@ -1,0 +1,416 @@
+import json
+from app.core.types import uid
+from app.modules.ai import service
+from app.worker.main import run_once
+from test_notes import post
+
+
+def put(c, path, **fields):
+    return c.put("/api/v1" + path, json={"operation_id": uid(), "library_epoch": c.epoch, **fields})
+
+
+def setup(c):
+    n = post(c, "/notes", title="连接池", markdown="不能直接提高连接数。应先看日志。").json()[
+        "data"
+    ]
+    p = post(c, "/providers", display_name="模拟知识工作流", kind="mock").json()["data"]
+    return n, p
+
+
+def ask(c, db, p, n, workflow, **fields):
+    r = post(
+        c,
+        "/ai/questions",
+        question="测试知识工作流",
+        mode="basic",
+        provider_id=p["id"],
+        workflow=workflow,
+        scope=fields.pop("scope", {"kind": "selected_notes", "note_ids": [n["id"]]}),
+        **fields,
+    )
+    assert r.status_code == 202, r.text
+    id = r.json()["data"]["request_id"]
+    assert run_once(db)
+    return c.get("/api/v1/ai/requests/" + id).json()["data"]
+
+
+def edit(c, n, text):
+    current = c.get("/api/v1/notes/" + n["id"]).json()["data"]
+    r = put(
+        c,
+        f"/notes/{n['id']}/content",
+        writer_id=uid(),
+        client_seq="1",
+        base_revision=current["revision"],
+        save_kind="auto",
+        title=current["title"],
+        markdown=text,
+    )
+    assert r.status_code == 200, r.text
+
+
+def test_smart_collection_preview_is_whitelisted_and_never_moves_notes(client):
+    roots = {
+        r["code"]: r["root_folder_id"]
+        for r in client.get("/api/v1/sections").json()["data"]["items"]
+    }
+    work = post(client, "/notes", title="工作资料", folder_id=roots["work"]).json()["data"]
+    post(client, "/notes", title="生活资料", folder_id=roots["life"])
+    post(client, "/tasks", title="继续处理", note_ids=[work["id"]])
+    filters = {"section": "work", "days": 14, "pending_task": True}
+    preview = post(client, "/ai/collections/preview", filters=filters).json()["data"]
+    assert preview["note_ids"] == [work["id"]]
+    collection = post(client, "/ai/collections", name="近期工作", filters=filters).json()["data"]
+    assert (
+        post(client, "/ai/collections/preview", filters={"sql": "DROP TABLE notes"}).status_code
+        == 422
+    )
+    assert (
+        post(
+            client, "/ai/collections/" + collection["id"] + "/delete", expected_revision="1"
+        ).status_code
+        == 200
+    )
+    assert client.get("/api/v1/notes/" + work["id"]).json()["data"]["folder_id"] == roots["work"]
+    assert len(client.get("/api/v1/notes").json()["data"]["items"]) == 2
+
+
+def test_natural_filter_interpretation_does_not_send_note_bodies(client, db, monkeypatch):
+    n, p = setup(client)
+    seen = []
+
+    def invoke(*args):
+        seen.append(json.loads(args[2][-1]["content"]))
+        return {
+            "answer": "最近两周的工作资料",
+            "citations": [],
+            "filters": {"section": "work", "days": 14},
+        }
+
+    monkeypatch.setattr(service, "invoke", invoke)
+    r = ask(client, db, p, n, "collection", scope={"kind": "all"})
+    assert r["state"] == "completed" and r["result_json"]["filters"]["days"] == 14
+    assert not seen[0]["evidence"]
+
+
+def test_project_card_caches_real_sources_and_preserves_personal_notes(client, db, monkeypatch):
+    n, p = setup(client)
+    calls = []
+    monkeypatch.setattr(
+        service,
+        "invoke",
+        lambda *args: (
+            calls.append(1) or {"answer": "## 上次结论\n先看日志 [E1]", "citations": ["E1"]}
+        ),
+    )
+    post(client, "/tasks", title="实际待办", note_ids=[n["id"]])
+    r = ask(
+        client,
+        db,
+        p,
+        n,
+        "project",
+        scope={"kind": "selected_notes", "note_ids": [n["id"]], "include_tasks": True},
+    )
+    card = post(client, "/ai/cards", request_id=r["id"], kind="project", title="项目接续").json()[
+        "data"
+    ]["ids"][0]
+    assert client.get("/api/v1/ai/cards/" + card).json()["data"]["state"] == "current"
+    assert client.get("/api/v1/ai/cards/" + card).json()["data"]["tasks"][0]["title"] == "实际待办"
+    assert len(calls) == 1
+    assert (
+        put(
+            client, "/ai/cards/" + card, expected_revision="1", user_notes="人工备注保留"
+        ).status_code
+        == 200
+    )
+    assert (
+        put(
+            client, "/notes/" + n["id"] + "/title", expected_revision="1", title="改名不改内容"
+        ).status_code
+        == 200
+    )
+    current = client.get("/api/v1/ai/cards/" + card).json()["data"]
+    assert current["state"] == "current" and current["sources"][0]["metadata_changed"]
+    edit(client, n, "新的结论：应先看完整日志。")
+    assert client.get("/api/v1/ai/cards/" + card).json()["data"]["state"] == "changed"
+    r = ask(client, db, p, n, "project")
+    assert (
+        post(
+            client,
+            "/ai/cards",
+            request_id=r["id"],
+            kind="project",
+            title="项目接续",
+            card_id=card,
+            expected_revision="2",
+        ).status_code
+        == 200
+    )
+    assert (
+        client.get("/api/v1/ai/cards/" + card).json()["data"]["payload"]["user_notes"]
+        == "人工备注保留"
+    )
+    assert len(calls) == 2
+    current = client.get("/api/v1/ai/cards/" + card).json()["data"]
+    assert current["history"][0]["body"] == "## 上次结论\n先看日志 [E1]"
+    assert current["history"][0]["sources"][0]["status"] == "changed"
+
+
+def test_project_card_tracks_current_collection_membership(client, db, monkeypatch):
+    n, p = setup(client)
+    collection = post(client, "/ai/collections", name="全部资料", filters={}).json()["data"]
+    monkeypatch.setattr(
+        service, "invoke", lambda *a: {"answer": "先看日志 [E1]", "citations": ["E1"]}
+    )
+    r = ask(client, db, p, n, "project")
+    card = post(
+        client,
+        "/ai/cards",
+        request_id=r["id"],
+        kind="project",
+        scope_ref={"collection": collection["id"]},
+    ).json()["data"]["ids"][0]
+    assert client.get("/api/v1/ai/cards/" + card).json()["data"]["state"] == "current"
+    post(client, "/notes", title="新加入的资料")
+    current = client.get("/api/v1/ai/cards/" + card).json()["data"]
+    assert current["state"] == "changed" and current["scope_count"] == 2
+    post(client, "/ai/collections/" + collection["id"] + "/delete", expected_revision="1")
+    current = client.get("/api/v1/ai/cards/" + card).json()["data"]
+    assert current["scope_warning"] and current["state"] == "changed"
+
+
+def test_confirmed_knowledge_survives_real_backup_and_restore(client, db, monkeypatch, tmp_path):
+    from app.supervisor import backup
+    from app.infrastructure.db import Database
+    from app.modules.ai.schema import knowledge_cards, collections
+    from sqlalchemy import select
+
+    n, p = setup(client)
+    collection = post(client, "/ai/collections", name="保留合集", filters={"days": 14}).json()[
+        "data"
+    ]
+    monkeypatch.setattr(
+        service, "invoke", lambda *a: {"answer": "先看日志 [E1]", "citations": ["E1"]}
+    )
+    r = ask(client, db, p, n, "project")
+    id = post(client, "/ai/cards", request_id=r["id"], kind="project").json()["data"]["ids"][0]
+    assert (
+        put(
+            client, "/ai/cards/" + id, expected_revision="1", user_notes="备份后保留的备注"
+        ).status_code
+        == 200
+    )
+    target = tmp_path / "knowledge.zip"
+    backup.backup(db, target)
+    post(client, "/ai/cards/" + id + "/delete", expected_revision="2")
+    backup.restore(db, target, True)
+    restored = Database(db.config)
+    try:
+        with restored.engine.connect() as conn:
+            row = (
+                conn.execute(select(knowledge_cards).where(knowledge_cards.c.id == id))
+                .mappings()
+                .one()
+            )
+            assert (
+                row["body"] == "先看日志 [E1]"
+                and row["payload_json"]["user_notes"] == "备份后保留的备注"
+            )
+            assert row["sources_json"][0]["note_id"] == n["id"]
+            assert (
+                conn.scalar(select(collections.c.name).where(collections.c.id == collection["id"]))
+                == "保留合集"
+            )
+            assert restored.identity(conn)["epoch"] != client.epoch
+    finally:
+        restored.engine.dispose()
+
+
+def test_study_cards_require_real_quotes_deduplicate_and_block_changed_sources(
+    client, db, monkeypatch
+):
+    n, p = setup(client)
+
+    def output(quote):
+        return {
+            "answer": "自测建议",
+            "citations": ["E1"],
+            "cards": [
+                {
+                    "question": "排查前应做什么？",
+                    "answer": quote,
+                    "quote": quote,
+                    "evidence_id": "E1",
+                }
+            ],
+        }
+
+    monkeypatch.setattr(service, "invoke", lambda *args: output("编造的原文"))
+    failed = ask(client, db, p, n, "study")
+    assert failed["state"] in {"failed", "needs_confirmation"}
+    assert failed["result_json"] is None and failed["error"] == "PROVIDER_FORMAT"
+    monkeypatch.setattr(service, "invoke", lambda *args: output("应先看日志。"))
+    r = ask(client, db, p, n, "study")
+    assert r["state"] == "completed"
+    first = post(client, "/ai/cards", request_id=r["id"], kind="study").json()["data"]["ids"]
+    assert (
+        post(client, "/ai/cards", request_id=r["id"], kind="study").json()["data"]["ids"] == first
+    )
+    id = first[0]
+    assert (
+        put(client, "/ai/cards/" + id, expected_revision="1", review="remembered").status_code
+        == 200
+    )
+    assert put(client, "/ai/cards/" + id, expected_revision="2", paused=True).status_code == 200
+    assert put(client, "/ai/cards/" + id, expected_revision="3", review="again").status_code == 409
+    edit(client, n, "原结论已修改。")
+    assert client.get("/api/v1/ai/cards/" + id).json()["data"]["state"] == "changed"
+    current = client.get("/api/v1/notes/" + n["id"]).json()["data"]
+    post(client, f"/notes/{n['id']}/trash", expected_revision=current["revision"])
+    preview = post(client, "/trash/previews", target_type="note", target_id=n["id"]).json()["data"]
+    post(client, "/deletions", preview_token=preview["preview_token"])
+    assert run_once(db)
+    data = client.get("/api/v1/ai/cards/" + id)
+    assert data.json()["data"]["state"] == "missing" and "应先看日志" not in data.text
+
+
+def test_selection_edit_reads_only_selection_and_preserves_rest_with_undo(client, db, monkeypatch):
+    n, p = setup(client)
+    text = "未选择的 PRIVATE_UNSELECTED\n选段😀不能提高20个连接。\n未选择的末尾"
+    edit(client, n, text)
+    quote = "选段😀不能提高20个连接。"
+    start = text.index(quote)
+    seen = []
+
+    def invoke(*args):
+        seen.append(json.loads(args[2][-1]["content"]))
+        return {"answer": "整理选段", "citations": ["E1"], "replacement": "不能提高20个连接😀。"}
+
+    monkeypatch.setattr(service, "invoke", invoke)
+    r = ask(
+        client,
+        db,
+        p,
+        n,
+        "rewrite",
+        selection={
+            "start": start,
+            "end": start + len(quote),
+            "quote": quote,
+            "source_revision": "2",
+        },
+    )
+    assert r["state"] == "completed" and seen[0]["evidence"][0]["excerpt"] == quote
+    assert "PRIVATE_UNSELECTED" not in json.dumps(seen, ensure_ascii=False)
+    applied = post(
+        client, "/ai/selection/apply", request_id=r["id"], expected_revision="2", action="replace"
+    ).json()["data"]
+    actual = client.get("/api/v1/notes/" + n["id"]).json()["data"]
+    assert actual["markdown"] == text.replace(quote, "不能提高20个连接😀。")
+    assert post(
+        client, "/ai/selection/apply", request_id=r["id"], expected_revision="2", action="replace"
+    ).json()["data"]["already_applied"]
+    assert post(client, "/ai/selection/" + applied["id"] + "/undo").status_code == 200
+    assert client.get("/api/v1/notes/" + n["id"]).json()["data"]["markdown"] == text
+    assert len(client.get("/api/v1/notes/" + n["id"] + "/versions").json()["data"]["items"]) >= 2
+
+
+def test_selection_conflict_never_overwrites_later_edits(client, db, monkeypatch):
+    n, p = setup(client)
+    quote = "不能直接提高连接数。"
+    monkeypatch.setattr(
+        service,
+        "invoke",
+        lambda *args: {
+            "answer": "说明",
+            "citations": ["E1"],
+            "replacement": "不能直接提高连接数，应先看日志。",
+        },
+    )
+    r = ask(
+        client,
+        db,
+        p,
+        n,
+        "rewrite",
+        selection={"start": 0, "end": len(quote), "quote": quote, "source_revision": "1"},
+    )
+    edit(client, n, "用户后来写下的新内容。")
+    assert (
+        post(
+            client,
+            "/ai/selection/apply",
+            request_id=r["id"],
+            expected_revision="1",
+            action="replace",
+        ).status_code
+        == 409
+    )
+    assert (
+        client.get("/api/v1/notes/" + n["id"]).json()["data"]["markdown"]
+        == "用户后来写下的新内容。"
+    )
+
+
+def test_deleted_selection_is_not_exposed_by_request_recovery(client, db, monkeypatch):
+    n, p = setup(client)
+    quote = "不能直接提高连接数。"
+    monkeypatch.setattr(
+        service,
+        "invoke",
+        lambda *a: {"answer": "整理选段", "citations": ["E1"], "replacement": quote},
+    )
+    r = ask(
+        client,
+        db,
+        p,
+        n,
+        "rewrite",
+        selection={"start": 0, "end": len(quote), "quote": quote, "source_revision": "1"},
+    )
+    assert r["selection"]["quote"] == quote
+    post(client, f"/notes/{n['id']}/trash", expected_revision="1")
+    preview = post(client, "/trash/previews", target_type="note", target_id=n["id"]).json()["data"]
+    post(client, "/deletions", preview_token=preview["preview_token"])
+    assert run_once(db)
+    current = client.get("/api/v1/ai/requests/" + r["id"])
+    assert current.json()["data"]["state"] == "sources_deleted" and quote not in current.text
+    from sqlalchemy import select
+    from app.infrastructure.schema import jobs
+
+    with db.engine.connect() as conn:
+        payload = conn.scalar(select(jobs.c.payload_json).where(jobs.c.id == r["job_id"]))
+        assert "selection" not in payload
+
+
+def test_saved_answer_keeps_source_watch_and_requires_confirmation_to_refresh(
+    client, db, monkeypatch
+):
+    n, p = setup(client)
+    monkeypatch.setattr(
+        service, "invoke", lambda *args: {"answer": "需要先看日志。[E1]", "citations": ["E1"]}
+    )
+    r = ask(client, db, p, n, "general")
+    saved = post(
+        client, "/ai/requests/" + r["id"] + "/actions", kind="note", title="资料总结"
+    ).json()["data"]
+    watch = client.get("/api/v1/ai/cards?kind=summary&note_id=" + saved["id"]).json()["data"][
+        "items"
+    ][0]
+    edit(client, n, "更新后的资料说明。")
+    assert client.get("/api/v1/ai/cards/" + watch["id"]).json()["data"]["state"] == "changed"
+    old = client.get("/api/v1/notes/" + saved["id"]).json()["data"]
+    r = ask(
+        client, db, p, n, "project", target_note_id=saved["id"], target_revision=old["revision"]
+    )
+    assert (
+        post(
+            client,
+            "/ai/cards/" + watch["id"] + "/refresh-summary",
+            request_id=r["id"],
+            expected_revision=old["revision"],
+        ).status_code
+        == 200
+    )
+    assert client.get("/api/v1/ai/cards/" + watch["id"]).json()["data"]["state"] == "current"

@@ -10,6 +10,7 @@ REVISIONS = [
     "0013_sources",
     "0014_evidence",
     "0015_classification",
+    "0016_knowledge",
 ]
 
 
@@ -89,6 +90,12 @@ def upgrade_snapshot(tables, manifest, target):
             if note.get("archived_at"):
                 tables["note_legacy_archives"].append({k: note[k] for k in ["id", "library_id", "folder_id", "archived_at"]})
                 note["archived_at"] = None
+    if REVISIONS.index(source) < REVISIONS.index("0016_knowledge") <= REVISIONS.index(target):
+        for preference in tables.get("ai_classification_preferences", []):
+            preference.update(revision=1, updated_at=None)
+        for name in ["knowledge_collections", "knowledge_cards"]:
+            require(name not in tables, "INVALID_BACKUP", "旧备份包含新版本表", 422)
+            tables[name] = []
     return tables, {
         **manifest,
         "schema_revision": target,

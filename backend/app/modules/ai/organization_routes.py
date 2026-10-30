@@ -172,3 +172,9 @@ def register(app, snapshot):
     from .discovery import register as register_discovery
 
     register_discovery(app)
+
+    from .collections import register as register_collections
+    register_collections(app)
+
+    from .knowledge_routes import register as register_knowledge
+    register_knowledge(app)
