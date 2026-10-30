@@ -23,6 +23,7 @@ export function SourceEditor({
   onPaste,
   onError,
   onReady,
+  onSelectionChange,
 }: {
   value: string;
   onChange: (s: string) => void;
@@ -32,6 +33,14 @@ export function SourceEditor({
   onFiles: (files: File[]) => void;
   onPaste?: (text: string) => Promise<string>;
   onError?: (message: string) => void;
+  onSelectionChange?: (
+    selection: {
+      from: number;
+      to: number;
+      text: string;
+      prefix: string;
+    } | null,
+  ) => void;
   onReady?: (insert: ((text: string) => void) | null) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null),
@@ -43,6 +52,7 @@ export function SourceEditor({
     onFiles,
     onPaste,
     onError,
+    onSelectionChange,
   });
   latest.current = {
     onChange,
@@ -51,6 +61,7 @@ export function SourceEditor({
     onFiles,
     onPaste,
     onError,
+    onSelectionChange,
   };
   useEffect(() => {
     const editor = new EditorView({
@@ -80,6 +91,19 @@ export function SourceEditor({
             spellcheck: "false",
           }),
           EditorView.updateListener.of((update) => {
+            if (update.selectionSet || update.docChanged) {
+              const { from, to } = update.state.selection.main;
+              latest.current.onSelectionChange?.(
+                from === to
+                  ? null
+                  : {
+                      from,
+                      to,
+                      text: update.state.doc.sliceString(from, to),
+                      prefix: update.state.doc.sliceString(0, from),
+                    },
+              );
+            }
             if (
               update.docChanged &&
               !update.transactions.some((t) => t.annotation(externalUpdate))

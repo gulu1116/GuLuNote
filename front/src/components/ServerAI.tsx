@@ -10,84 +10,17 @@ import {
   providerStatus,
   aiPhase,
 } from "../lib/providers";
-import { useNavigate } from "react-router-dom";
-import { useRef } from "react";
+import { Link, useNavigate } from "react-router-dom";
 import { AnalysisOptions } from "./AnalysisOptions";
 import { OrganizationHistory } from "./OrganizationHistory";
 import { useNoteAnalysis, applyAnalysis } from "../lib/analysis";
 import { RelatedNotes } from "./RelatedNotes";
+import { StudyCards } from "./StudyCards";
+import { RememberClassification } from "./ClassificationPreferences";
 import { AnalysisActions } from "./AnalysisActions";
 import { aiErrorMessage } from "../lib/ai-errors";
-export function ProviderChoice({
-  onSelect,
-  needsAgent,
-}: {
-  needsAgent?: boolean;
-  onSelect?: (p: Provider | undefined) => void;
-}) {
-  const [items, setItems] = useState<Provider[]>([]),
-    [value, setValue] = useState(
-      () => localStorage.getItem("gulunote.provider") || "",
-    ),
-    [error, setError] = useState("");
-  const latest = useRef(onSelect);
-  latest.current = onSelect;
-  const navigate = useNavigate();
-  const load = async () => {
-    try {
-      const r = await api<{ items: Provider[] }>("/providers");
-      setItems(r.items);
-      setError("");
-      const saved = localStorage.getItem("gulunote.provider");
-      const chosen =
-        r.items.find((p) => p.id === saved) ||
-        r.items.find((p) => providerReady(p, needsAgent)) ||
-        r.items[0];
-      if (chosen) {
-        setValue(chosen.id);
-        localStorage.setItem("gulunote.provider", chosen.id);
-      } else {
-        setValue("");
-        localStorage.removeItem("gulunote.provider");
-      }
-      latest.current?.(chosen);
-    } catch (e) {
-      setError((e as Error).message);
-      latest.current?.(undefined);
-    }
-  };
-  useEffect(() => {
-    void load();
-    window.addEventListener("gulunote:providers", load);
-    return () => window.removeEventListener("gulunote:providers", load);
-  }, [needsAgent]);
-  return (
-    <div className="provider-choice">
-      <ErrorMessage message={error} retry={() => void load()} />
-      <select
-        className="secondary"
-        aria-label="服务商与模型"
-        value={value}
-        onChange={(e) => {
-          setValue(e.target.value);
-          localStorage.setItem("gulunote.provider", e.target.value);
-          latest.current?.(items.find((p) => p.id === e.target.value));
-        }}
-      >
-        <option value="">选择 AI 服务</option>
-        {items.map((p) => (
-          <option value={p.id} key={p.id}>
-            {p.display_name} · {p.model || "未选模型"} ·{" "}
-            {providerStatus(p, needsAgent)}
-          </option>
-        ))}
-      </select>
-      <button className="text-button" onClick={() => navigate("/settings/ai")}>
-        {items.length ? "管理 AI 服务" : "连接 AI"}
-      </button>
-    </div>
-  );
-}
+export { ProviderChoice } from "./ProviderChoice";
+import { ProviderChoice } from "./ProviderChoice";
 export function ServerAnalysis({
   note,
   onClose,
@@ -294,7 +227,18 @@ export function ServerAnalysis({
                 </p>
               )}
               {applied ? (
-                <p role="status">所选整理建议已应用。</p>
+                <>
+                  <p role="status">所选整理建议已应用。</p>
+                  <Link
+                    to={`/sections/${note.section}/folders/${note.folderId || "root"}`}
+                  >
+                    打开当前目录
+                  </Link>
+                  <RememberClassification
+                    noteId={note.id}
+                    keyword={output.keywords?.[0] || ""}
+                  />
+                </>
               ) : (
                 stale && (
                   <p role="alert">
@@ -336,6 +280,7 @@ export function ServerAnalysis({
         />
       )}
       {tab === "相关" && <RelatedNotes note={note} onInsert={onInsert} />}
+      {tab === "行动" && <StudyCards note={note} />}
       {tab === "行动" && !output && (
         <p>先在归类页分析笔记，再查看原句支持的行动建议。</p>
       )}

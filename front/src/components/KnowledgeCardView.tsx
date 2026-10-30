@@ -63,11 +63,13 @@ export function KnowledgeCardView({
       <h3>{card.title}</h3>
       <p className="inline-note">
         {new Date(card.updated_at).toLocaleString()} ·{" "}
-        {card.state === "changed"
-          ? "来源有变化，等待复核"
-          : card.state === "missing"
-            ? "来源不可用，旧内容已隐藏"
-            : "来源当前有效"}
+        {offline
+          ? "离线缓存，来源状态待联网复核"
+          : card.state === "changed"
+            ? "来源有变化，等待复核"
+            : card.state === "missing"
+              ? "来源不可用，旧内容已隐藏"
+              : "来源当前有效"}
       </p>
       {card.kind === "project" && (
         <>
@@ -204,6 +206,7 @@ export function KnowledgeCardView({
         <textarea
           className="form-input"
           aria-label={"个人备注：" + card.title}
+          disabled={offline || busy}
           value={notes}
           maxLength={10000}
           onChange={(e) => {

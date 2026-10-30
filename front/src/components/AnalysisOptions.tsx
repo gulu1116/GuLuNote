@@ -79,11 +79,64 @@ export function AnalysisOptions({
   const reason =
     proposal?.reason ||
     output.folder_candidates.find((f) => f.folder_id === value.folder)?.reason;
+  const proposedPath = custom?.new_folder_proposal || proposal;
+  const normalize = (name: string) =>
+    name.normalize("NFKC").trim().toLocaleLowerCase();
+  let parentId: string | null = proposedPath?.parent_id || null;
+  const parentFolder = data!.folders.find((f) => f.id === parentId);
+  const targetSection =
+    parentFolder?.section ||
+    Object.entries(roots).find(([, id]) => id === parentId)?.[0] ||
+    section;
+  if (!parentFolder) parentId = null;
+  let missingParent = false;
+  const pathParts = proposedPath?.segments.map((name) => {
+    const siblings = missingParent
+      ? []
+      : data!.folders.filter(
+          (f) => f.section === targetSection && f.parentId === parentId,
+        );
+    const existing = siblings.find(
+      (f) => normalize(f.name) === normalize(name),
+    );
+    const similar = existing
+      ? []
+      : siblings
+          .filter((f) => {
+            const a = normalize(f.name),
+              b = normalize(name);
+            return (
+              Math.min(a.length, b.length) >= 2 &&
+              (a.includes(b) || b.includes(a))
+            );
+          })
+          .slice(0, 3);
+    parentId = existing?.id || null;
+    missingParent ||= !existing;
+    return { name, existing: !!existing, similar };
+  });
   return (
     <>
       <h3>建议归类位置</h3>
       <div className="classification-preview">
         <strong>{target}</strong>
+        {!!pathParts?.length && (
+          <div className="classification-path-parts">
+            {pathParts.map((p, i) => (
+              <span key={i}>
+                {p.name} <small>（{p.existing ? "已有" : "将新建"}）</small>
+                {i < pathParts.length - 1 ? " / " : ""}
+              </span>
+            ))}
+          </div>
+        )}
+        {pathParts?.some((p) => p.similar.length) && (
+          <p role="status">
+            同级有相近目录：
+            {pathParts.flatMap((p) => p.similar.map((f) => f.name)).join("、")}
+            。请核对是否复用；不会自动合并。
+          </p>
+        )}
         {reason && <p>{reason}</p>}
         {(proposal || custom?.new_folder_proposal) && (
           <p className="inline-note">确认后创建缺少的目录；同名目录会复用。</p>

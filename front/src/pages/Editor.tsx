@@ -21,7 +21,12 @@ import {
   Icon,
   AnchoredMenu,
 } from "../components/Primitives";
+import {
+  SelectionRewrite,
+  type EditorSelection,
+} from "../components/SelectionRewrite";
 import { ensureServerNote } from "../data/server";
+import { SourceWatch } from "../components/SourceWatch";
 import { SourceEditor } from "../components/SourceEditor";
 import { MarkdownView } from "../components/MarkdownView";
 import {
@@ -167,6 +172,8 @@ function NoteEditor({
   const { data, run, notify, replace } = useLibrary();
   const navigate = useNavigate();
   const [params] = useSearchParams();
+  const [rewriteSelection, setRewriteSelection] =
+    useState<EditorSelection | null>(null);
   const [title, setTitle] = useState(note.title),
     [body, setBody] = useState(note.body),
     [mode, setMode] = useState<"source" | "read" | "split" | "rich">("source"),
@@ -517,7 +524,7 @@ function NoteEditor({
     320,
     Math.min(560, Math.max(320, editorRegion - 568)),
   );
-  const assistantOpen = panel === "analysis";
+  const assistantOpen = panel === "analysis" || panel === "rewrite";
   const assistantPage = assistantOpen && editorRegion < 900;
   const assistantCallback = useRef(onAssistantChange);
   assistantCallback.current = onAssistantChange;
@@ -590,6 +597,7 @@ function NoteEditor({
             </button>
           }
         />
+        {!demoMode && <SourceWatch note={note} />}
         <div className="editor-toolbar">
           <div className="segmented" role="tablist" aria-label="编辑模式">
             {(["source", "read"] as const).map((m, i) => (
@@ -623,6 +631,15 @@ function NoteEditor({
             >
               AI 归类
             </button>
+            {!demoMode && (
+              <button
+                className="secondary"
+                data-note-panel
+                onClick={() => setPanel("rewrite")}
+              >
+                整理选段
+              </button>
+            )}
             {writingWidth >= 840 && (
               <>
                 <button
@@ -749,6 +766,7 @@ function NoteEditor({
           ) : (
             <>
               <SourceEditor
+                onSelectionChange={setRewriteSelection}
                 value={body}
                 onChange={(body) => edit({ ...current.current, body })}
                 onComposition={setComposing}
@@ -893,6 +911,13 @@ function NoteEditor({
           max={Math.min(560, Math.max(320, editorRegion - 568))}
           reverse
           reset={380}
+        />
+      )}
+      {panel === "rewrite" && (
+        <SelectionRewrite
+          note={note}
+          selection={rewriteSelection}
+          onClose={() => setPanel("")}
         />
       )}
       {panel === "analysis" && (
