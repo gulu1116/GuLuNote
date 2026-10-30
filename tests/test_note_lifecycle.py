@@ -7,7 +7,7 @@ from app.worker.main import run_once
 from test_notes import post
 
 
-def test_archive_visibility_search_and_question_scope(client, db):
+def test_old_archive_client_is_rejected_and_note_remains_in_question_scope(client, db):
     note = post(client, "/notes", title="MySQL", markdown="连接池资料").json()["data"]
     assert (
         client.put(
@@ -19,18 +19,16 @@ def test_archive_visibility_search_and_question_scope(client, db):
                 "value": True,
             },
         ).status_code
-        == 200
+        == 409
     )
-    assert client.get("/api/v1/notes").json()["data"]["items"] == []
-    assert client.get("/api/v1/notes?include_archived=true").json()["data"]["items"][0][
-        "archived_at"
-    ]
+    listed = client.get("/api/v1/notes").json()["data"]["items"]
+    assert listed[0]["id"] == note["id"] and listed[0]["archived_at"] is None
     assert client.get("/api/v1/search?q=连接池").json()["data"]["items"]
     p = post(client, "/providers", display_name="模拟", kind="mock").json()["data"]
     request = post(client, "/ai/questions", question="连接池", provider_id=p["id"]).json()["data"]
     assert run_once(db)
     result = client.get(f"/api/v1/ai/requests/{request['request_id']}").json()["data"]
-    assert result["result_json"]["no_evidence"] and not result["evidence"]
+    assert result["evidence"][0]["note_id"] == note["id"] and not result["result_json"].get("no_evidence")
     request = post(
         client,
         "/ai/questions",
@@ -121,6 +119,11 @@ def test_legacy_backup_restores_into_migrated_schema(client, db, tmp_path):
         "ai_created_artifacts",
         "ai_session_metadata",
         "ai_asset_documents",
+        "ai_organization_drafts",
+        "ai_classification_preferences",
+        "note_legacy_archives",
+        "knowledge_collections",
+        "knowledge_cards",
     ]:
         tables.pop(name, None)
         manifest["counts"].pop(name, None)

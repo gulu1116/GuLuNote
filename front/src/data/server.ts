@@ -334,6 +334,7 @@ async function fetchServer(): Promise<LibraryData> {
   };
   if ((await connect()).library_epoch !== epoch)
     throw Error("知识库已切换，请重新加载");
+  if (!boot.capabilities.lazy_notes) await rememberBodies(nextState, epoch);
   await pruneCachedBodies(epoch, new Set(ns.map((n) => n.id)));
   await cacheHeaders(nextState, epoch);
   folderHeads = nextFolders;
@@ -503,12 +504,27 @@ export async function pinOfflineFolder(
   section: string,
   folderId: string | null,
 ) {
+  try {
+    await connect();
+  } catch {
+    throw Error("固定离线缓存需要先连接本机服务；已有缓存仍可阅读。");
+  }
   const db = await local;
   const pins: OfflinePin[] = (await db.get("state", "offline_pins")) || [];
-  if (!pins.some((p) => p.section === section && p.folderId === folderId))
-    pins.push({ section, folderId });
-  await db.put("state", pins, "offline_pins");
-  return loadServer();
+  const next = pins.some(
+    (p) => p.section === section && p.folderId === folderId,
+  )
+    ? pins
+    : [...pins, { section, folderId }];
+  await db.put("state", next, "offline_pins");
+  try {
+    const data = await loadServer();
+    if (!online) throw Error("缓存尚未完成，连接已中断。请联网后重试。");
+    return data;
+  } catch (e) {
+    await db.put("state", pins, "offline_pins");
+    throw e;
+  }
 }
 export async function unpinOfflineFolder(
   section: string,

@@ -102,6 +102,22 @@ def test_pause_cancels_pending_work_and_daily_limit_is_per_rule(client, db):
         )
 
 
+def test_automatic_rules_cannot_classify_back_into_inbox(client, db):
+    _, values, roots = rule_setup(client)
+    response = post(
+        client,
+        "/ai/organization/rules",
+        **{
+            **values,
+            "mode": "organize",
+            "source_folder_id": roots["work"],
+            "target_folder_id": roots["inbox"],
+        },
+    )
+    assert response.status_code == 422
+    assert len(client.get("/api/v1/ai/organization/rules").json()["data"]["items"]) == 1
+
+
 def test_actions_are_source_checked_and_not_duplicated(client, db, monkeypatch):
     note = post(client, "/notes", title="会议", markdown="需要核对日志，截止 2026-11-01。").json()[
         "data"

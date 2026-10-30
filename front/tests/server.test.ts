@@ -272,3 +272,16 @@ it("assigns separate writers even when a duplicated tab inherits sessionStorage"
   expect((await server.draftGet(note.id)).body).toBe("第一份未提交草稿");
   expect((await second.draftGet(note.id)).body).toBe("第二份未提交草稿");
 });
+
+it("旧服务的完整缓存仍可离线打开，断网时不能谎报已固定整个目录", async () => {
+  await server.loadServer();
+  offline = true;
+  await expect(server.pinOfflineFolder("inbox", null)).rejects.toThrow(
+    "需要先连接",
+  );
+  expect(await server.offlinePins()).toEqual([]);
+  await server.loadServer();
+  const result = await server.ensureServerNote("note-a");
+  expect(result.notes[0].body).toBe("服务端正文");
+  expect(result.notes[0].bodyLoaded).toBe(true);
+});

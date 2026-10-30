@@ -134,7 +134,7 @@ export function Library() {
         description={`${rows.length} 篇笔记`}
         action={
           <div className="action-row">
-            {!all && section !== "inbox" && (
+            {!all && section !== "inbox" && folderId !== "favorites" && (
               <button
                 className="secondary"
                 onClick={() =>

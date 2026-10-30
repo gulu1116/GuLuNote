@@ -259,7 +259,7 @@ def test_task_version_changes_block_use_and_delete_invalidates(client, db):
     )
 
 
-def test_related_explains_duplicates_and_respects_archive(client):
+def test_related_explains_duplicates_and_rejects_legacy_hidden_archive(client):
     first = post(
         client,
         "/notes",
@@ -282,7 +282,7 @@ def test_related_explains_duplicates_and_respects_archive(client):
         and rows[0]["reason"].startswith("正文相同")
     )
     assert any(r["id"] == other["id"] and "共同词语" in r["reason"] for r in rows)
-    client.put(
+    rejected = client.put(
         "/api/v1/notes/" + duplicate["id"] + "/archive",
         json={
             "operation_id": uid(),
@@ -291,7 +291,8 @@ def test_related_explains_duplicates_and_respects_archive(client):
             "value": True,
         },
     )
-    assert duplicate["id"] not in [
+    assert rejected.status_code == 409 and rejected.json()["error"]["code"] == "UPGRADE_REQUIRED"
+    assert duplicate["id"] in [
         r["id"]
         for r in client.get("/api/v1/notes/" + first["id"] + "/related").json()["data"]["items"]
     ]

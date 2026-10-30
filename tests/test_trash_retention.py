@@ -29,12 +29,12 @@ def drain(db):
     raise AssertionError("cleanup did not converge")
 
 
-def test_trash_expiry_requires_opt_in_and_preserves_active_archived_notes(client, db):
+def test_trash_expiry_requires_opt_in_and_preserves_notes_after_rejected_legacy_archive(client, db):
     old = post(client, "/notes", title="old trash").json()["data"]
     active = post(client, "/notes", title="active").json()["data"]
     archived = post(client, "/notes", title="archive").json()["data"]
     post(client, f"/notes/{old['id']}/trash", expected_revision="1")
-    client.put(
+    rejected = client.put(
         f"/api/v1/notes/{archived['id']}/archive",
         json={
             "operation_id": uid(),
@@ -43,6 +43,7 @@ def test_trash_expiry_requires_opt_in_and_preserves_active_archived_notes(client
             "value": True,
         },
     )
+    assert rejected.status_code == 409
     with db.engine.begin() as conn:
         conn.execute(
             update(notes)

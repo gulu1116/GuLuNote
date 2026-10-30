@@ -302,11 +302,21 @@ export function AutoRules() {
                   }
                 >
                   <option value="">选择已有目录</option>
-                  {folders.map((f) => (
-                    <option key={f.id} value={f.id}>
-                      {f.label}
-                    </option>
-                  ))}
+                  {folders
+                    .filter(
+                      (f) =>
+                        f.id !==
+                          roots.find((r) => r.code === "inbox")
+                            ?.root_folder_id &&
+                        !data!.folders.some(
+                          (row) => row.id === f.id && row.section === "inbox",
+                        ),
+                    )
+                    .map((f) => (
+                      <option key={f.id} value={f.id}>
+                        {f.label}
+                      </option>
+                    ))}
                 </select>
               </label>
               <label>

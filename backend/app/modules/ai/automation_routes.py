@@ -67,7 +67,8 @@ def register(app):
                     "自动移动需要明确的关键词和不同的目标目录",
                     422,
                 )
-                folder(tx.conn, tx.lid, cmd.target_folder_id)
+                from .classification import destination
+                destination(tx, cmd.target_folder_id)
             else:
                 require(
                     not cmd.target_folder_id, "INVALID_INPUT", "建议模式不设置自动移动目标", 422
