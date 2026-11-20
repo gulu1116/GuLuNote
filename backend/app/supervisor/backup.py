@@ -486,6 +486,19 @@ def restore(db, source, confirm):
             c.execute(
                 update(uploads).where(uploads.c.state != "finalized").values(state="cancelled")
             )
+            # Thumbnails are local caches, not portable backup contents. A
+            # completed source job cannot prove that this machine has its PNG.
+            from app.infrastructure.uow import Tx
+            from app.worker.queue import enqueue
+
+            library = c.execute(select(libraries)).mappings().one()
+            head = c.execute(select(heads).where(heads.c.library_id == library["id"])).mappings().one()
+            tx = Tx(c, library, head)
+            for aid in c.scalars(select(assets.c.id).where(
+                assets.c.state == "ready", assets.c.thumbnail_status.in_(["pending", "ready"]),
+            )).all():
+                c.execute(update(assets).where(assets.c.id == aid).values(thumbnail_status="pending"))
+                enqueue(tx, "thumbnail", {"asset_id": aid}, "thumbnail:" + aid)
             from app.modules.ai.schema import providers, requests, rules
 
             c.execute(update(providers).values(secret_ref=None))

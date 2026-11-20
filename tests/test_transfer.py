@@ -66,3 +66,40 @@ def test_rewrite_preserves_literal_code():
     source = "[图](asset:abc)\r\n`[图](asset:abc)`\r\n\r\n```md\r\n[图](asset:abc)\r\n```\r\n"
     result = rewrite(source, {"asset:abc": "../assets/file.png"})
     assert result == source.replace("[图](asset:abc)", "[图](../assets/file.png)", 1)
+
+
+def test_restore_rebuilds_thumbnail_cache_missing_on_a_new_machine(client, db, tmp_path):
+    import io
+    from PIL import Image
+    from app.modules.assets.schema import assets
+
+    nid = post(client, "/notes", title="跨系统图片恢复").json()["data"]["id"]
+    output = io.BytesIO()
+    Image.new("RGB", (80, 60), "#265b42").save(output, "PNG")
+    content = output.getvalue()
+    upload = post(client, "/uploads", note_id=nid, category="image", file_name="source.png",
+                  declared_mime="image/png", expected_bytes=len(content)).json()["data"]["upload_id"]
+    response = client.put(f"/api/v1/uploads/{upload}/body", content=content,
+                          headers={"content-type": "application/octet-stream", "x-library-epoch": client.epoch})
+    assert response.status_code == 200
+    aid = post(client, f"/uploads/{upload}/complete").json()["data"]["asset_id"]
+    assert run_once(db)
+    thumbnail = db.config.root / "thumbnails" / f"{aid}.png"
+    assert thumbnail.exists()
+    archive = tmp_path / "portable-backup.zip"
+    backup(db, archive)
+    thumbnail.unlink()  # A fresh Windows/Linux target has no source-side cache.
+    fresh = None
+    try:
+        restore(db, archive, True)
+        fresh = Database(db.config)
+        with fresh.engine.connect() as connection:
+            assert connection.scalar(select(assets.c.thumbnail_status).where(assets.c.id == aid)) == "pending"
+        assert run_once(fresh)
+        with fresh.engine.connect() as connection:
+            assert connection.scalar(select(assets.c.thumbnail_status).where(assets.c.id == aid)) == "ready"
+        assert thumbnail.read_bytes().startswith(b"\x89PNG")
+    finally:
+        if fresh:
+            fresh.engine.dispose()
+        db.gate.active.unlink(missing_ok=True)
