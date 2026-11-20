@@ -44,7 +44,7 @@ def limited_run(command, *, timeout, memory_bytes=512 * 1024**2, cpu_seconds=20,
     import win32api
     import win32job
 
-    job = win32job.CreateJobObject(None, None)
+    job = win32job.CreateJobObject(None, "")
     info = win32job.QueryInformationJobObject(job, win32job.JobObjectExtendedLimitInformation)
     info["BasicLimitInformation"].update(
         LimitFlags=win32job.JOB_OBJECT_LIMIT_PROCESS_MEMORY
@@ -78,3 +78,64 @@ def limited_run(command, *, timeout, memory_bytes=512 * 1024**2, cpu_seconds=20,
             process.kill()
             process.wait()
         win32api.CloseHandle(job)
+
+
+class ProcessTree:
+    """Close-on-owner-death Windows job; suspend children until they are owned."""
+
+    def __init__(self):
+        self.job = None
+        if os.name == "nt":
+            import win32job
+
+            self.job = win32job.CreateJobObject(None, "")
+            info = win32job.QueryInformationJobObject(self.job, win32job.JobObjectExtendedLimitInformation)
+            info["BasicLimitInformation"]["LimitFlags"] = win32job.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            win32job.SetInformationJobObject(self.job, win32job.JobObjectExtendedLimitInformation, info)
+
+    def popen(self, command, **kwargs):
+        if self.job is None:
+            return subprocess.Popen(command, **kwargs)
+        import ctypes
+        import win32job
+
+        flags = kwargs.pop("creationflags", 0)
+        process = subprocess.Popen(command, creationflags=flags | 0x4 | 0x08000000, **kwargs)
+        try:
+            win32job.AssignProcessToJobObject(self.job, int(process._handle))
+            resume = ctypes.WinDLL("ntdll").NtResumeProcess
+            resume.argtypes = [ctypes.c_void_p]
+            if resume(int(process._handle)) != 0:
+                raise OSError("Cannot resume owned child")
+            return process
+        except BaseException:
+            process.kill()
+            process.wait()
+            raise
+
+    def run(self, command, *, timeout=None, check=False, capture_output=False, input=None, **kwargs):
+        if capture_output:
+            kwargs.update(stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        if input is not None:
+            if "stdin" in kwargs:
+                raise ValueError("stdin and input cannot be used together")
+            kwargs["stdin"] = subprocess.PIPE
+        with self.popen(command, **kwargs) as process:
+            try:
+                stdout, stderr = process.communicate(input=input, timeout=timeout)
+            except BaseException:
+                process.kill()
+                process.wait()
+                raise
+            result = subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+            if check:
+                result.check_returncode()
+            return result
+
+    def close(self):
+        """Release the owner handle after graceful shutdown, killing leftovers."""
+        if self.job is not None:
+            import win32api
+
+            win32api.CloseHandle(self.job)
+            self.job = None

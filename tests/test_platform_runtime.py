@@ -10,7 +10,7 @@ import pytest
 
 from app.platform import locks
 from app.platform.files import durable_write
-from app.platform.processes import runtime_command
+from app.platform.processes import ProcessTree, runtime_command
 
 
 def test_shared_locks_exclude_writer_and_release_after_exit(tmp_path):
@@ -49,3 +49,14 @@ def test_frozen_commands_use_console_entry_and_allowlisted_role(monkeypatch):
     assert command[1:] == ["_run", "pdf-extract", "资料.pdf"]
     with pytest.raises(ValueError):
         runtime_command("arbitrary.module")
+
+
+def test_owned_process_receives_stdin_without_command_line_secrets():
+    tree = ProcessTree()
+    try:
+        value = "private stdin 中文".encode("utf-8")
+        result = tree.run([sys.executable, "-c", "import sys; sys.stdout.buffer.write(sys.stdin.buffer.read())"],
+                          input=value, capture_output=True, check=True, timeout=10)
+        assert result.stdout == value
+    finally:
+        tree.close()

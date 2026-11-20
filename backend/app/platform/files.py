@@ -16,8 +16,11 @@ def restrict_private_path(path):
     import win32con
     import win32security
 
-    with win32security.OpenProcessToken(win32api.GetCurrentProcess(), win32con.TOKEN_QUERY) as token:
+    token = win32security.OpenProcessToken(win32api.GetCurrentProcess(), win32con.TOKEN_QUERY)
+    try:
         sid = win32security.GetTokenInformation(token, win32security.TokenUser)[0]
+    finally:
+        win32api.CloseHandle(token)
     system = win32security.CreateWellKnownSid(win32security.WinLocalSystemSid)
     acl = win32security.ACL()
     flags = 3 if path.is_dir() else 0  # Inherit to files and directories.
