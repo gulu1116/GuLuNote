@@ -148,8 +148,9 @@ class Manager:
             client.close()
 
 
-class UnixServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
-    daemon_threads = True
+if os.name != "nt":
+    class UnixServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+        daemon_threads = True
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -186,9 +187,17 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    version = subprocess.check_output(["/usr/local/bin/codex", "--version"], text=True).strip()
+    binary = os.getenv("GULUNOTE_CODEX_BINARY", "/usr/local/bin/codex")
+    version = subprocess.check_output([binary, "--version"], text=True).strip()
     if version != "codex-cli " + VERSION:
         raise RuntimeError("Unsupported Codex binary version")
+    if os.name == "nt":
+        from .transport import serve_pipe
+
+        manager = Manager(os.environ["GULUNOTE_CODEX_AUTH"])
+        atexit.register(manager.close)
+        serve_pipe(os.environ["GULUNOTE_CODEX_PIPE"], manager)
+        return
     os.umask(0o077)
     path = Path("/run/codex/bridge.sock")
     path.unlink(missing_ok=True)

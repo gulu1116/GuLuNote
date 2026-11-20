@@ -1,6 +1,6 @@
 """Exercise the real Compose migration entry point after offline failures."""
 
-import fcntl
+from app.platform import locks
 import os
 import subprocess
 import sys
@@ -74,7 +74,7 @@ def test_migration_recovers_interrupted_restore(client, db, tmp_path, monkeypatc
 
 def test_migration_refuses_to_run_while_application_owns_directory(db):
     with open(db.config.root / "runtime/instance.lock", "a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        locks.flock(lock, locks.LOCK_EX | locks.LOCK_NB)
         result = migrate(db)
         assert result.returncode != 0
         assert "请先停止应用" in result.stderr

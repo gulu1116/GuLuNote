@@ -120,7 +120,21 @@ def test_concurrent_session_key_initialization(tmp_path):
         keys = list(pool.map(lambda _: session_secret(tmp_path), range(20)))
     assert len(set(keys)) == 1 and len(keys[0]) == 32
     key = tmp_path / "secrets/session.key"
-    assert key.stat().st_mode & 0o777 == 0o600
+    if __import__("os").name == "nt":
+        import win32api
+        import win32con
+        import win32security as security
+
+        token = security.OpenProcessToken(win32api.GetCurrentProcess(), win32con.TOKEN_QUERY)
+        try:
+            current = security.ConvertSidToStringSid(security.GetTokenInformation(token, security.TokenUser)[0])
+        finally:
+            win32api.CloseHandle(token)
+        descriptor = security.GetNamedSecurityInfo(str(key), security.SE_FILE_OBJECT, security.DACL_SECURITY_INFORMATION)
+        acl = descriptor.GetSecurityDescriptorDacl()
+        assert {security.ConvertSidToStringSid(acl.GetAce(i)[2]) for i in range(acl.GetAceCount())} == {current, "S-1-5-18"}
+    else:
+        assert key.stat().st_mode & 0o777 == 0o600
     key.write_bytes(b"broken")
     with pytest.raises(ValueError, match="密钥文件损坏"):
         session_secret(tmp_path)

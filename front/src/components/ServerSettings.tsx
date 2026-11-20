@@ -5,6 +5,7 @@ import { useLibrary } from "../data/context";
 import { ErrorMessage } from "./Primitives";
 import { CodexAccount } from "./CodexAccount";
 import { aiErrorMessage } from "../lib/ai-errors";
+import { DesktopTools } from "./DesktopTools";
 import {
   type Provider,
   providerStatus,
@@ -555,6 +556,7 @@ export function RuntimeAccess() {
   return (
     <>
       <p>局域网监听：{status?.state || "正在检查"}</p>
+      {local && <DesktopTools connection />}
       {status?.urls?.map((u) => (
         <p key={u}>
           <a href={u}>{u}</a>

@@ -185,7 +185,7 @@ def register(app):
                 fd = os.open(
                     db.config.root / "secrets" / ref, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600
                 )
-                with os.fdopen(fd, "w") as f:
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
                     f.write(cmd.secret)
                     f.flush()
                     os.fsync(f.fileno())
@@ -315,7 +315,7 @@ def register(app):
             from .provider import list_models
 
             require(p["secret_ref"], "PROVIDER_AUTH_REQUIRED", "请先保存 API Key", 422)
-            secret = (db.config.root / "secrets" / p["secret_ref"]).read_text()
+            secret = (db.config.root / "secrets" / p["secret_ref"]).read_text(encoding="utf-8")
             result = list_models(p, secret)
         return response(request, result)
 

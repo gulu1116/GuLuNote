@@ -3,6 +3,7 @@ import hmac
 import logging
 import secrets
 import time
+import os
 from logging.handlers import RotatingFileHandler
 from urllib.parse import urlparse
 from fastapi import FastAPI, Request
@@ -252,6 +253,7 @@ def create_app(config=None, management=False):
                     "assets": hasattr(app.state, "assets_ready"),
                     "ai": hasattr(app.state, "ai_ready"),
                     "management": management,
+                    "desktop_management": management and bool(os.getenv("GULUNOTE_DESKTOP_ROOT")),
                 },
                 "maintenance": {"active": db.gate.intent.exists()},
                 "csrf_token": token,

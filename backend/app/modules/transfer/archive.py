@@ -77,7 +77,7 @@ def pack(path, files, manifest):
         for name, data in files.items():
             z.writestr(name, data)
         z.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
-    with open(tmp, "rb") as f:
+    with open(tmp, "rb+") as f:
         os.fsync(f.fileno())
     durable_replace(tmp, path)
 

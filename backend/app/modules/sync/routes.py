@@ -12,10 +12,16 @@ from app.infrastructure.uow import transact
 from app.main import response, respond
 from app.modules.notes.service import get
 from typing import Literal
+import os
+from pathlib import Path
 
 
 class LAN(Command):
     action: Literal["enable", "disable"]
+
+
+class DesktopAction(Command):
+    action: Literal["open_backup", "open_restore", "open_connection", "open_diagnostics"]
 
 
 def register(app):
@@ -23,6 +29,16 @@ def register(app):
     register_catalog(app)
     db = app.state.db
     secret = (db.config.root / "secrets/session.key").read_bytes()
+
+    if app.state.management and os.getenv("GULUNOTE_DESKTOP_ROOT"):
+        @app.post("/api/v1/runtime/desktop-action")
+        def desktop_action(cmd: DesktopAction, request: Request):
+            def action(tx):
+                root = Path(os.environ["GULUNOTE_DESKTOP_ROOT"]) / "runtime"
+                atomic_json(root / ("request-" + str(cmd.operation_id) + ".json"), {"action": cmd.action, "reply": False})
+                return {"state": "requested"}
+
+            return respond(request, transact(db, cmd, "POST /runtime/desktop-action", action))
 
     def encode(d):
         raw = base64.urlsafe_b64encode(canonical(d).encode()).decode()
@@ -178,7 +194,7 @@ def register(app):
     @app.get("/api/v1/runtime/access")
     def access(request: Request):
         p = db.config.root / "runtime/lan-status.json"
-        return response(request, json.loads(p.read_text()) if p.exists() else {"state": "disabled"})
+        return response(request, json.loads(p.read_text(encoding="utf-8")) if p.exists() else {"state": "disabled"})
 
     @app.post("/api/v1/runtime/lan")
     def lan(cmd: LAN, request: Request):

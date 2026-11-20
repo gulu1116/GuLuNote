@@ -67,11 +67,12 @@ def main():
     (cfg.root / "runtime/api-stop.json").unlink(missing_ok=True)
     children.append(
         subprocess.Popen(
-            runtime_command("api-admin")
+            runtime_command("api-admin"),
+            creationflags=0x08000000 if os.name == "nt" else 0,
         )
     )
     (cfg.root / "runtime/worker-stop.json").unlink(missing_ok=True)
-    children.append(subprocess.Popen(runtime_command("worker")))
+    children.append(subprocess.Popen(runtime_command("worker"), creationflags=0x08000000 if os.name == "nt" else 0))
     print("GuLuNote API: http://127.0.0.1:" + os.getenv("GULUNOTE_PORT", "8000"), flush=True)
     lan = None
     command = cfg.root / "runtime/lan-command.json"
@@ -87,7 +88,7 @@ def main():
             shutdown.unlink()
             stop()
         if command.exists():
-            cmd = json.loads(command.read_text())
+            cmd = json.loads(command.read_text(encoding="utf-8"))
             command.unlink()
             if cmd["action"] == "disable":
                 if lan:
@@ -106,7 +107,8 @@ def main():
                 else:
                     port = os.getenv("GULUNOTE_LAN_PORT", "8443")
                     lan = subprocess.Popen(
-                        runtime_command("api-lan")
+                        runtime_command("api-lan"),
+                        creationflags=0x08000000 if os.name == "nt" else 0,
                     )
                     children.append(lan)
                     lan_started = time.monotonic()
@@ -114,7 +116,7 @@ def main():
                         status,
                         {"state": "starting", "port": port},
                     )
-        if lan and json.loads(status.read_text()).get("state") == "starting":
+        if lan and json.loads(status.read_text(encoding="utf-8")).get("state") == "starting":
             import http.client
             import ssl
 

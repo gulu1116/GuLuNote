@@ -1,4 +1,5 @@
 from app.worker.registry import handlers
+from app.platform.files import durable_replace
 import re
 import posixpath
 import os
@@ -175,12 +176,7 @@ def export(db, job):
     def finish(tx):
         for n in t["payload_json"]["notes"]:
             notes.get(tx.conn, tx.lid, n["id"])
-        os.replace(out, db.config.root / "exports" / key)
-        fd = os.open(out.parent, os.O_DIRECTORY)
-        try:
-            os.fsync(fd)
-        finally:
-            os.close(fd)
+        durable_replace(out, db.config.root / "exports" / key)
         tx.conn.execute(
             update(transfers).where(transfers.c.id == tid).values(state="succeeded", result_key=key)
         )
@@ -209,7 +205,10 @@ def render_pdf(tid, out):
         422,
     )
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True, args=["--no-sandbox"] if os.name != "nt" else [])
+        browser = p.chromium.launch(
+            headless=True,
+            **({"channel": "chromium"} if os.name == "nt" else {"args": ["--no-sandbox"]}),
+        )
         page = browser.new_page()
         page.route(
             "**/*",
@@ -234,8 +233,8 @@ def render_pdf(tid, out):
                 print_background=True,
                 margin={"top": "15mm", "bottom": "15mm", "left": "12mm", "right": "12mm"},
             )
-            with open(out.with_suffix(".tmp"), "rb") as f:
+            with open(out.with_suffix(".tmp"), "rb+") as f:
                 os.fsync(f.fileno())
-            out.with_suffix(".tmp").replace(out)
+            durable_replace(out.with_suffix(".tmp"), out)
         finally:
             browser.close()

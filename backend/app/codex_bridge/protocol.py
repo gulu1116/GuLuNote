@@ -46,7 +46,9 @@ class BridgeError(Exception):
 
 
 class CodexProcess:
-    def __init__(self, directory, binary="/usr/local/bin/codex", work="/work"):
+    def __init__(self, directory, binary=None, work=None):
+        binary = binary or os.getenv("GULUNOTE_CODEX_BINARY", "/usr/local/bin/codex")
+        work = work or os.getenv("GULUNOTE_CODEX_WORK", "/work")
         self.directory = Path(directory)
         self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         os.chmod(self.directory, 0o700)
@@ -65,21 +67,25 @@ class CodexProcess:
             + "\n".join(f"{key}=false" for key in DISABLED_FEATURES)
         )
         config_path = self.directory / "config.toml"
-        config_path.write_text(config + "\n")
+        config_path.write_text(config + "\n", encoding="utf-8")
         os.chmod(config_path, 0o600)
         # A dedicated Codex home is intentional; never inherit the operator's credentials/config.
         env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "CODEX_HOME": str(self.directory)}
-        self.proc = subprocess.Popen(
-            [binary, "app-server", "--strict-config"],
-            cwd=work,
-            env=env,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            text=True,
-            encoding="utf-8",
-            bufsize=1,
-        )
+        if os.name == "nt":
+            from app.desktop.sandbox import SandboxedProcess
+
+            temporary = self.directory / "tmp"
+            temporary.mkdir(exist_ok=True)
+            env = {key: os.environ[key] for key in ("SystemRoot", "WINDIR", "SystemDrive", "USERPROFILE", "LOCALAPPDATA") if key in os.environ}
+            env.update(PATH=str(Path(binary).parent), CODEX_HOME=str(self.directory),
+                       TEMP=str(temporary), TMP=str(temporary))
+            self.proc = SandboxedProcess([binary, "app-server", "--strict-config"], directory=self.directory, work=work, env=env)
+        else:
+            self.proc = subprocess.Popen(
+                [binary, "app-server", "--strict-config"], cwd=work, env=env,
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                text=True, encoding="utf-8", bufsize=1,
+            )
         threading.Thread(target=self._read, daemon=True).start()
         try:
             self.rpc("initialize", {"clientInfo": {"name": "gulunote", "version": "1"}})
@@ -184,7 +190,7 @@ class CodexProcess:
         # across process eviction/restart so a delayed login cannot undo a logout.
         with self.login_lock:
             path = self.directory / "control.json"
-            current = json.loads(path.read_text()) if path.exists() else None
+            current = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
             command = {"revision": revision, "action": action, "operation_id": operation_id}
             if current and (
                 revision < current["revision"]

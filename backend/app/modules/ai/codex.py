@@ -25,6 +25,19 @@ MESSAGES = {
 
 
 def call(config, library_id, provider_id, action, _timeout=210, **values):
+    if os.name == "nt":
+        from app.codex_bridge.transport import pipe_call
+
+        try:
+            payload = pipe_call(os.environ["GULUNOTE_CODEX_PIPE"], {
+                "library_id": library_id, "provider_id": provider_id, "action": action, **values,
+            }, _timeout)
+        except (OSError, ValueError, KeyError, TimeoutError):
+            raise Problem("CODEX_UNAVAILABLE", MESSAGES["CODEX_UNAVAILABLE"], 503) from None
+        if "error" in payload:
+            code = payload["error"]
+            raise Problem(code, MESSAGES.get(code, "Codex 请求未完成，请检查授权服务"), 422)
+        return payload["data"]
     socket = os.getenv("GULUNOTE_CODEX_SOCKET", str(config.root / "runtime/codex/bridge.sock"))
     if not Path(socket).is_socket():
         raise Problem("CODEX_UNAVAILABLE", MESSAGES["CODEX_UNAVAILABLE"], 503)

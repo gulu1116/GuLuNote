@@ -2,6 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
+from pathlib import Path
 from sqlalchemy import select
 from app.core.types import uid
 from app.modules.assets.schema import uploads, assets
@@ -68,15 +69,16 @@ def test_retry_after_file_rename_reuses_reserved_asset(client, db, monkeypatch):
     assert body(client, upload_id).status_code == 200
     with db.engine.connect() as c:
         asset_id = c.scalar(select(uploads.c.reserved_asset_id).where(uploads.c.id == upload_id))
-    original = service.os.replace
+    original = service.durable_replace
 
     def interrupted(source, destination):
         original(source, destination)
-        if str(destination).endswith(f"{asset_id}/original"):
+        destination = Path(destination)
+        if destination.name == "original" and destination.parent.name == asset_id:
             raise OSError("synthetic failure after durable file rename")
 
     with monkeypatch.context() as patch:
-        patch.setattr(service.os, "replace", interrupted)
+        patch.setattr(service, "durable_replace", interrupted)
         assert post(client, f"/uploads/{upload_id}/complete").status_code == 503
     with db.engine.connect() as c:
         assert c.scalar(select(assets.c.id).where(assets.c.id == asset_id)) is None

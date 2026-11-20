@@ -60,3 +60,59 @@ def test_owned_process_receives_stdin_without_command_line_secrets():
         assert result.stdout == value
     finally:
         tree.close()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows Setup presence object")
+def test_setup_presence_survives_one_owner_exiting_and_disappears_after_last():
+    import pywintypes
+    import win32api
+    import win32con
+    import win32event
+    from app.platform.presence import NAME, installed_runtime
+
+    def exists():
+        try:
+            handle = win32event.OpenMutex(win32con.SYNCHRONIZE, False, NAME)
+        except pywintypes.error as exc:
+            assert exc.winerror == 2
+            return False
+        win32api.CloseHandle(handle)
+        return True
+
+    assert not exists()
+    with installed_runtime():
+        with installed_runtime():
+            assert exists()
+        assert exists()
+    assert not exists()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows ANSI vendor directory aliases")
+def test_ascii_junction_preserves_original_data_and_refuses_wrong_target(tmp_path, monkeypatch):
+    from uuid import uuid4
+    import win32api
+    import _winapi
+    from app.platform.legacy_paths import directory
+
+    source = tmp_path / "中文目录"
+    source.mkdir()
+    (source / "private.txt").write_text("original data", encoding="utf-8")
+    monkeypatch.setattr(win32api, "GetShortPathName", lambda value: value)
+    identity = str(uuid4())
+    alias = directory(source, identity)
+    parent = alias.parent
+    try:
+        assert str(alias).isascii() and alias.resolve() == source.resolve()
+        assert (alias / "private.txt").read_text() == "original data"
+        alias.rmdir()
+        assert (source / "private.txt").exists()
+        other = tmp_path / "other"
+        other.mkdir()
+        _winapi.CreateJunction(str(other), str(alias))
+        with pytest.raises(RuntimeError):
+            directory(source, identity)
+        assert other.exists() and (source / "private.txt").exists()
+    finally:
+        if alias.is_junction():
+            alias.rmdir()
+        parent.rmdir()

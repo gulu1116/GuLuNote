@@ -13,7 +13,7 @@ import { useLibrary } from "../data/context";
 import { type LibraryData, type Preferences, uid } from "../data/types";
 import { demoMode, restoreDemo } from "../data/repository";
 import { PageHead, ErrorMessage } from "../components/Primitives";
-import { BackupGuide } from "../components/BackupGuide";
+import { DesktopTools } from "../components/DesktopTools";
 import { aiErrorMessage } from "../lib/ai-errors";
 import { aiPhase } from "../lib/providers";
 import { ReadingSettings } from "../components/ReadingSettings";
@@ -461,7 +461,7 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
               PDF 在笔记的“导出 PDF”中通过浏览器打印保存，不包含应用装饰。
             </p>
           </div>
-          {!demoMode && <BackupGuide />}
+          {!demoMode && <DesktopTools />}
           {demoMode && (
             <div className="file-row">
               <h3>浏览器演示数据备份</h3>

@@ -20,7 +20,7 @@ def collect(db, at=None):
     at = time.time() if at is None else at
     journal = db.config.root / "runtime/cleanup-observations.json"
     try:
-        observed = json.loads(journal.read_text())
+        observed = json.loads(journal.read_text(encoding="utf-8"))
     except (FileNotFoundError, ValueError):
         observed = {}
     with db.engine.connect() as c:
