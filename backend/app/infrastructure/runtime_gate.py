@@ -1,36 +1,10 @@
 from contextlib import contextmanager
 from pathlib import Path
-import fcntl
+from app.platform import locks
 import json
-import os
 import time
 from app.core.errors import Problem
-from uuid import uuid4
-
-
-def durable_write(path: Path, content: bytes):
-    created = []
-    parent = path.parent
-    while not parent.exists():
-        created.append(parent)
-        parent = parent.parent
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temp = path.with_name(path.name + "." + uuid4().hex + ".tmp")
-    try:
-        with open(temp, "xb") as f:
-            os.chmod(temp, 0o600)
-            f.write(content)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(temp, path)
-        for directory in dict.fromkeys([path.parent, *[p.parent for p in created]]):
-            fd = os.open(directory, os.O_DIRECTORY)
-            try:
-                os.fsync(fd)
-            finally:
-                os.close(fd)
-    finally:
-        temp.unlink(missing_ok=True)
+from app.platform.files import durable_write
 
 
 def atomic_json(path: Path, value):
@@ -44,7 +18,7 @@ def session_secret(root: Path):
     path = root / "secrets/session.key"
     # Readers must not observe an empty key while another API process starts.
     with open(root / "runtime/session-key.lock", "a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        locks.flock(lock, locks.LOCK_EX)
         if not path.exists():
             durable_write(path, secrets.token_bytes(32))
         secret = path.read_bytes()
@@ -61,7 +35,7 @@ class RuntimeGate:
         self.generation = self.read_active().get("generation")
 
     def read_active(self):
-        return json.loads(self.active.read_text()) if self.active.exists() else {}
+        return json.loads(self.active.read_text(encoding="utf-8")) if self.active.exists() else {}
 
     def check(self):
         if self.intent.exists():
@@ -76,7 +50,7 @@ class RuntimeGate:
             deadline = time.monotonic() + 2
             while True:
                 try:
-                    fcntl.flock(f, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                    locks.flock(f, locks.LOCK_SH | locks.LOCK_NB)
                     break
                 except BlockingIOError:
                     if time.monotonic() >= deadline:
@@ -86,4 +60,4 @@ class RuntimeGate:
                 self.check()
                 yield
             finally:
-                fcntl.flock(f, fcntl.LOCK_UN)
+                locks.flock(f, locks.LOCK_UN)

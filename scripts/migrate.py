@@ -4,7 +4,7 @@ from app.core.config import Config
 from app.infrastructure.db import Database
 import importlib.util
 import importlib
-import fcntl
+from app.platform import locks
 from app.supervisor.backup import recover_maintenance
 
 cfg = Config.load()
@@ -13,7 +13,7 @@ cfg.prepare()
 # here too, while holding the same instance lock, before any initializer writes.
 with open(cfg.root / "runtime/instance.lock", "a") as lock:
     try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        locks.flock(lock, locks.LOCK_EX | locks.LOCK_NB)
     except BlockingIOError:
         raise SystemExit("请先停止应用，再执行迁移")
     recover_maintenance(cfg)

@@ -2,7 +2,7 @@
 
 import hashlib
 import json
-import resource
+from app.platform.processes import posix_limits
 import sys
 from pathlib import Path
 
@@ -50,9 +50,7 @@ def extract(path):
 
 
 if __name__ == "__main__":
-    resource.setrlimit(resource.RLIMIT_AS, (512 * 1024 * 1024,) * 2)
-    resource.setrlimit(resource.RLIMIT_CPU, (20, 20))
-    resource.setrlimit(resource.RLIMIT_NOFILE, (64, 64))
+    posix_limits(cpu_seconds=20)
     try:
         result = extract(sys.argv[1])
     except MemoryError:

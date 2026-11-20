@@ -1,14 +1,12 @@
 """Resource-limited image decoding in a disposable process."""
 
-import resource
+from app.platform.processes import posix_limits
 import sys
 import warnings
 
 
 def main():
-    resource.setrlimit(resource.RLIMIT_AS, (512 * 1024**2, 512 * 1024**2))
-    resource.setrlimit(resource.RLIMIT_CPU, (10, 10))
-    resource.setrlimit(resource.RLIMIT_NOFILE, (64, 64))
+    posix_limits(cpu_seconds=10)
     from PIL import Image
 
     Image.MAX_IMAGE_PIXELS = 40_000_000

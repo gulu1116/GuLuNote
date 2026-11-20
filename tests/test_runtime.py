@@ -94,15 +94,16 @@ def test_runtime_json_writers_do_not_share_temporary_files(tmp_path, monkeypatch
     import json
     import threading
     from app.infrastructure import runtime_gate
+    from app.platform import files
 
     barrier = threading.Barrier(2)
-    original = runtime_gate.os.replace
+    original = files.durable_replace
 
     def simultaneous(source, destination):
         barrier.wait(timeout=5)
         return original(source, destination)
 
-    monkeypatch.setattr(runtime_gate.os, "replace", simultaneous)
+    monkeypatch.setattr(files, "durable_replace", simultaneous)
     path = tmp_path / "status.json"
     with ThreadPoolExecutor(2) as pool:
         list(pool.map(lambda n: runtime_gate.atomic_json(path, {"writer": n}), [1, 2]))

@@ -1,14 +1,14 @@
 """Local process owner. Stop never deletes user data."""
 
-import fcntl
+from app.platform import locks
 import os
 import signal
 import subprocess
-import sys
 import time
 import json
 from app.infrastructure.runtime_gate import atomic_json
 from app.core.config import Config
+from app.platform.processes import runtime_command
 
 
 def main():
@@ -16,7 +16,7 @@ def main():
     cfg.prepare()
     lock = open(cfg.root / "runtime/instance.lock", "a")
     try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        locks.flock(lock, locks.LOCK_EX | locks.LOCK_NB)
     except BlockingIOError:
         raise SystemExit("此数据目录已有运行实例")
     from app.supervisor.backup import recover_maintenance
@@ -36,8 +36,23 @@ def main():
     shutdown.unlink(missing_ok=True)
 
     def stop(*args, code=0):
+        if os.name == "nt":
+            atomic_json(cfg.root / "runtime/worker-stop.json", {"action": "stop"})
+            atomic_json(cfg.root / "runtime/api-stop.json", {"action": "stop"})
+            worker = children[1] if len(children) > 1 else None
+            if worker:
+                try:
+                    worker.wait(timeout=25)
+                except subprocess.TimeoutExpired:
+                    pass
         for p in children:
-            p.terminate()
+            if os.name == "nt":
+                try:
+                    p.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    p.terminate()
+            else:
+                p.terminate()
         for p in children:
             try:
                 p.wait(timeout=10)
@@ -49,23 +64,14 @@ def main():
 
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
+    (cfg.root / "runtime/api-stop.json").unlink(missing_ok=True)
     children.append(
         subprocess.Popen(
-            [
-                sys.executable,
-                "-m",
-                "uvicorn",
-                "app.main:admin",
-                "--factory",
-                "--no-access-log",
-                "--host",
-                os.getenv("GULUNOTE_BIND", "127.0.0.1"),
-                "--port",
-                os.getenv("GULUNOTE_PORT", "8000"),
-            ]
+            runtime_command("api-admin")
         )
     )
-    children.append(subprocess.Popen([sys.executable, "-m", "app.worker.main"]))
+    (cfg.root / "runtime/worker-stop.json").unlink(missing_ok=True)
+    children.append(subprocess.Popen(runtime_command("worker")))
     print("GuLuNote API: http://127.0.0.1:" + os.getenv("GULUNOTE_PORT", "8000"), flush=True)
     lan = None
     command = cfg.root / "runtime/lan-command.json"
@@ -100,22 +106,7 @@ def main():
                 else:
                     port = os.getenv("GULUNOTE_LAN_PORT", "8443")
                     lan = subprocess.Popen(
-                        [
-                            sys.executable,
-                            "-m",
-                            "uvicorn",
-                            "app.main:api",
-                            "--factory",
-                            "--no-access-log",
-                            "--host",
-                            "0.0.0.0",
-                            "--port",
-                            port,
-                            "--ssl-certfile",
-                            cert,
-                            "--ssl-keyfile",
-                            key,
-                        ]
+                        runtime_command("api-lan")
                     )
                     children.append(lan)
                     lan_started = time.monotonic()

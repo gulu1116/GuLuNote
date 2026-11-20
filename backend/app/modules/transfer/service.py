@@ -1,5 +1,6 @@
 from app.worker.registry import handlers
 import re
+import posixpath
 import os
 from urllib.parse import quote
 from pathlib import PurePosixPath
@@ -100,7 +101,10 @@ def export(db, job):
             ]
 
     def safe(s):
-        return re.sub(r'[\x00-\x1f/\\:*?"<>|]', "_", s)[:100] or "未命名"
+        value = re.sub(r'[\x00-\x1f/\\:*?"<>|]', "_", s)[:100].rstrip(" .") or "未命名"
+        if re.fullmatch(r"(?i)(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])(\..*)?", value):
+            value = "_" + value
+        return value
 
     mapping = {
         n["id"]: "notes/"
@@ -128,14 +132,14 @@ def export(db, job):
         replacements = {}
         for aid, target in assetmap.items():
             replacement = (
-                quote(os.path.relpath(target, str(PurePosixPath(output).parent)), safe="/")
+                quote(posixpath.relpath(target, str(PurePosixPath(output).parent)), safe="/")
                 if target in files
                 else "#asset-not-included"
             )
             replacements["asset:" + aid] = replacement
         for nid, target in mapping.items():
             replacements["note:" + nid] = quote(
-                os.path.relpath(target, str(PurePosixPath(output).parent)), safe="/"
+                posixpath.relpath(target, str(PurePosixPath(output).parent)), safe="/"
             )
         body = rewrite(body, replacements)
         files[output] = body.encode()
@@ -205,7 +209,7 @@ def render_pdf(tid, out):
         422,
     )
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True, args=["--no-sandbox"])
+        browser = p.chromium.launch(headless=True, args=["--no-sandbox"] if os.name != "nt" else [])
         page = browser.new_page()
         page.route(
             "**/*",

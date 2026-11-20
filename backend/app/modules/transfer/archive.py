@@ -1,5 +1,7 @@
 """Strict archive boundary shared by import and restore."""
 
+from app.platform.files import durable_replace
+
 import hashlib
 import json
 import stat
@@ -77,12 +79,7 @@ def pack(path, files, manifest):
         z.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
     with open(tmp, "rb") as f:
         os.fsync(f.fileno())
-    tmp.replace(path)
-    fd = os.open(path.parent, os.O_DIRECTORY)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
+    durable_replace(tmp, path)
 
 
 def verify(files, format):

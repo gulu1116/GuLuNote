@@ -1,8 +1,9 @@
 """Explicit local extraction and page-level evidence. Original attachments stay immutable."""
 
+from app.platform.processes import runtime_command, limited_run
+
 import json
 import subprocess
-import sys
 from sqlalchemy import select, update, delete
 from fastapi import Request
 from fastapi.responses import FileResponse
@@ -66,13 +67,8 @@ def run(db, job):
 
     a = internal(db, job["epoch"], prepare)
     try:
-        proc = subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "app.modules.ai.pdf_extract",
-                str(db.asset_root / a["storage_key"]),
-            ],
+        proc = limited_run(
+            runtime_command("pdf-extract", str(db.asset_root / a["storage_key"])),
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             timeout=30,

@@ -1,15 +1,16 @@
 """Offline maintenance backup/restore. SQL in an uploaded package is never executed."""
 
+from app.platform.processes import runtime_command
+
 from contextlib import contextmanager
 from datetime import datetime, date
 from pathlib import Path
 from uuid import UUID
 import argparse
-import fcntl
+from app.platform import locks
 import json
 import os
 import subprocess
-import sys
 from sqlalchemy import select, create_engine, update, delete
 from sqlalchemy.engine import make_url
 from app.core.config import Config
@@ -43,13 +44,13 @@ def maintenance(db, operation, recovery=None):
     root = db.config.root
     with open(root / "runtime/instance.lock", "a") as instance:
         try:
-            fcntl.flock(instance, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            locks.flock(instance, locks.LOCK_EX | locks.LOCK_NB)
         except BlockingIOError:
             raise SystemExit("请先停止应用；备份/恢复需离线维护，不能与运行实例并行")
         require(not db.gate.intent.exists(), "MAINTENANCE", "上次维护尚未处理，请检查journal", 423)
         atomic_json(db.gate.intent, {"operation": operation, **(recovery or {})})
         with open(root / "runtime/write.lock", "a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+            locks.flock(lock, locks.LOCK_EX)
             try:
                 yield
             except BaseException:
@@ -67,7 +68,7 @@ def recover_maintenance(config):
     intent = config.root / "runtime/maintenance.json"
     if not intent.exists():
         return
-    intent_data = json.loads(intent.read_text())
+    intent_data = json.loads(intent.read_text(encoding="utf-8"))
     operation = intent_data.get("operation")
     if operation == "backup":
         atomic_json(config.root / "runtime/backup-journal.json", {"phase": "interrupted"})
@@ -75,7 +76,7 @@ def recover_maintenance(config):
         return
     require(operation == "restore", "MAINTENANCE", "未知维护状态，请检查journal", 423)
     journal = config.root / "runtime/restore-journal.json"
-    record = json.loads(journal.read_text()) if journal.exists() else {}
+    record = json.loads(journal.read_text(encoding="utf-8")) if journal.exists() else {}
     if "old" in intent_data:
         if record.get("new", {}).get("generation") != intent_data.get("generation"):
             record = {"phase": "interrupted", "old": intent_data["old"]}
@@ -324,7 +325,7 @@ def restore(db, source, confirm):
             "GULUNOTE_DATA_ROOT": str(temp_root),
         }
         subprocess.run(
-            [sys.executable, "-m", "alembic", "upgrade", "head"],
+            runtime_command("alembic", "upgrade", "head"),
             env=env,
             check=True,
             capture_output=True,

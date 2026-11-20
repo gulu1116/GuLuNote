@@ -53,9 +53,15 @@ def load_handlers():
 def main():
     db = Database(Config.load())
     load_handlers()
+    from app.infrastructure.runtime_gate import atomic_json
+    import os
+
+    status = db.config.root / "runtime/worker-status.json"
+    stop = db.config.root / "runtime/worker-stop.json"
     last_cleanup = 0
-    while True:
+    while not stop.exists():
         try:
+            atomic_json(status, {"pid": os.getpid(), "heartbeat": time.time(), "handlers": sorted(handlers)})
             if time.monotonic() - last_cleanup >= 60:
                 from .maintenance import collect
 
@@ -69,6 +75,8 @@ def main():
             worked = False
         if not worked:
             time.sleep(1)
+    status.unlink(missing_ok=True)
+    db.engine.dispose()
 
 
 if __name__ == "__main__":

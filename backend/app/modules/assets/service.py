@@ -1,7 +1,9 @@
+from app.platform.processes import runtime_command, limited_run
+from app.platform.files import durable_replace
 from app.worker.registry import handlers
 import hashlib
 import os
-import fcntl
+from app.platform import locks
 from pathlib import Path
 from sqlalchemy import select, update, delete
 from app.core.errors import require
@@ -99,7 +101,7 @@ def complete(db, tx, id):
     dest.parent.mkdir(parents=True, exist_ok=True)
     with open(db.config.root / "runtime" / ("asset-" + aid + ".lock"), "a") as lock:
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            locks.flock(lock, locks.LOCK_EX | locks.LOCK_NB)
         except BlockingIOError:
             require(False, "ASSET_BUSY", "附件正在处理中，请重试", 409)
         # Stable ID and final key were committed when the upload was created.
@@ -112,10 +114,7 @@ def complete(db, tx, id):
             )
         else:
             require(src.exists(), "UPLOAD_NOT_READY", "暂存文件缺失，请重新上传", 422)
-            os.replace(src, dest)
-            fd = os.open(dest.parent, os.O_DIRECTORY)
-            os.fsync(fd)
-            os.close(fd)
+            durable_replace(src, dest)
         tx.conn.execute(
             assets.insert().values(
                 id=aid,
@@ -195,7 +194,6 @@ def deleted(tx, id):
 
 def thumbnail(db, job):
     import subprocess
-    import sys
 
     aid = job["payload_json"]["asset_id"]
     with db.engine.connect() as c:
@@ -203,14 +201,8 @@ def thumbnail(db, job):
     tmp = db.config.root / "staging" / f"{aid}-{job['lease_token']}.png"
     status = "ready"
     try:
-        result = subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "app.modules.assets.thumbnail",
-                str(db.asset_root / a["storage_key"]),
-                str(tmp),
-            ],
+        result = limited_run(
+            runtime_command("thumbnail", str(db.asset_root / a["storage_key"]), str(tmp)),
             timeout=15,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
