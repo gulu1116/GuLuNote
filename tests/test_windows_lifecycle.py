@@ -69,3 +69,26 @@ def test_desktop_status_does_not_report_running_after_owner_crash(tmp_path):
     status.write_text(json.dumps({"state": "running", "pid": 12345}), encoding="utf-8")
     assert state(config)["state"] == "stopped"
     assert state(config)["unclean_shutdown"] is True
+
+
+def test_bridge_environment_retains_os_roots_without_database_credentials(tmp_path):
+    from types import SimpleNamespace
+    from app.desktop.lifecycle import Lifecycle
+
+    (tmp_path / "logs").mkdir()
+    environments = []
+    lifecycle = Lifecycle.__new__(Lifecycle)
+    lifecycle.config = SimpleNamespace(root=tmp_path)
+    lifecycle.logs = []
+    lifecycle.env = {"SYSTEMROOT": r"C:\Windows", "SystemDrive": "C:",
+                     "WINDIR": r"C:\Windows", "USERPROFILE": r"C:\Users\Example",
+                     "GULUNOTE_CODEX_AUTH": "own-auth", "GULUNOTE_DB_URL": "synthetic-secret",
+                     "UNRELATED_SECRET": "must-not-inherit"}
+    lifecycle.processes = SimpleNamespace(popen=lambda *a, **kw: environments.append(kw["env"]))
+    try:
+        lifecycle.spawn("codex-bridge")
+        assert environments == [{k: v for k, v in lifecycle.env.items()
+                                 if k not in {"GULUNOTE_DB_URL", "UNRELATED_SECRET"}}]
+    finally:
+        for log in lifecycle.logs:
+            log.close()

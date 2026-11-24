@@ -34,11 +34,15 @@ class DesktopConfig:
                 raise ValueError("知识库必须保存在本机固定磁盘")
             if win32api.GetVolumeInformation(self.root.anchor)[4] != "NTFS":
                 raise ValueError("当前安装版要求使用 NTFS 磁盘保存知识库")
+        self.path = self.root / "config/runtime.json"
+        initializing = not self.path.exists()
         self.root.mkdir(parents=True, exist_ok=True)
-        restrict_private_path(self.root)
+        if initializing:
+            # Later status checks and duplicate launches must retain the exact,
+            # non-inherited metadata grants of already-running AppContainers.
+            restrict_private_path(self.root)
         for name in ("config", "secrets", "runtime", "logs", "mysql", "library", "codex"):
             (self.root / name).mkdir(exist_ok=True)
-        self.path = self.root / "config/runtime.json"
         if self.path.exists():
             self.values = json.loads(self.path.read_text(encoding="utf-8"))
             if self.values.get("config_version") != 1:

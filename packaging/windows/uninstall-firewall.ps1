@@ -8,7 +8,7 @@ foreach ($Rule in Get-NetFirewallRule -PolicyStore PersistentStore) {
     $Program=[Environment]::ExpandEnvironmentVariables($Filter.Program)
     if (-not [IO.Path]::IsPathRooted($Program)) {continue}
     $Program=[IO.Path]::GetFullPath($Program)
-    if ($Program.StartsWith($Prefix,[StringComparison]::OrdinalIgnoreCase) -and $PSCmdlet.ShouldProcess($Rule.DisplayName,'Remove GuLuNote LAN firewall rule')) {
+    if ($Program.StartsWith($Prefix,[StringComparison]::OrdinalIgnoreCase) -and $PSCmdlet.ShouldProcess($Rule.DisplayName,'Remove GuLuNote firewall rule')) {
         $Rule | Remove-NetFirewallRule -Confirm:$false
     }
 }

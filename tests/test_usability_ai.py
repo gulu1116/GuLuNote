@@ -1,3 +1,4 @@
+import os
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -103,10 +104,17 @@ def test_api_full_endpoint_normalization_and_model_listing():
     assert seen[0].url.path == "/v1/models"
 
 
-def test_browser_login_uses_managed_flow_and_rejects_untrusted_urls(tmp_path):
+def test_browser_login_uses_managed_flow_and_rejects_untrusted_urls(tmp_path, monkeypatch):
     process = CodexProcess.__new__(CodexProcess)
     process.login_lock = threading.RLock()
     process.login = None
+    if os.name == "nt":
+        from types import SimpleNamespace
+        from app.desktop import isolation_host
+
+        process.proc = SimpleNamespace(pid=os.getpid())
+        monkeypatch.setattr(isolation_host, "callback_owner", lambda: None)
+        monkeypatch.setattr(isolation_host, "callback_ready", lambda pid: pid == process.proc.pid)
     expected = "https://auth.openai.com/oauth/authorize?redirect_uri=" + quote(
         "http://localhost:1455/auth/callback", safe=""
     )

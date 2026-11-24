@@ -29,6 +29,8 @@ UninstallDisplayIcon={app}\GuLuNote.exe
 SetupLogging=yes
 AppMutex=Global\GuLuNote-Runtime-1E3927AF-4406-4216-A746-191C984A8122
 DisableProgramGroupPage=yes
+DisableDirPage=yes
+UsePreviousAppDir=no
 
 [Tasks]
 Name: desktopicon; Description: "Create a desktop shortcut"; Flags: checkedonce
@@ -38,6 +40,8 @@ Source: "{#WorkRoot}\bootstrap\GuLuNote.exe"; DestDir: "{app}"; Flags: ignorever
 Source: "{#WorkRoot}\bootstrap\GuLuNote.Cli.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#WorkRoot}\installed.json"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#WorkRoot}\uninstall-firewall.ps1"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#WorkRoot}\install-isolation-host.ps1"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#WorkRoot}\uninstall-isolation-host.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#WorkRoot}\frozen\GuLuNoteApp\*"; DestDir: "{app}\versions\{#AppVersion}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#VCRedist}"; DestDir: "{tmp}"; DestName: "GuLuNote-vc-runtime.exe"; Flags: deleteafterinstall
 
@@ -50,7 +54,11 @@ Name: "{autodesktop}\GuLuNote"; Filename: "{app}\GuLuNote.exe"; Tasks: desktopic
 Filename: "{app}\GuLuNote.exe"; Description: "Start GuLuNote"; Flags: postinstall nowait skipifsilent runasoriginaluser; Check: CanLaunch
 
 [UninstallRun]
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""{app}\uninstall-isolation-host.ps1"" -AppRoot ""{app}"" -Version ""{#AppVersion}"""; Flags: runhidden waituntilterminated; RunOnceId: "GuLuNoteIsolationHostCleanup"
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""{app}\uninstall-firewall.ps1"" -AppRoot ""{app}"""; Flags: runhidden waituntilterminated; RunOnceId: "GuLuNoteFirewallCleanup"
+
+[UninstallDelete]
+Type: filesandordirs; Name: "{app}\isolation-host"
 
 [Code]
 var
@@ -64,6 +72,14 @@ end;
 function CanLaunch(): Boolean;
 begin
   Result := not RuntimeNeedsRestart;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  Result := '';
+  if CompareText(RemoveBackslashUnlessRoot(ExpandConstant('{app}')),
+    RemoveBackslashUnlessRoot(ExpandConstant('{autopf}\GuLuNote'))) <> 0 then
+    Result := 'GuLuNote must be installed in the protected Program Files directory. Remove the /DIR override and run Setup again.';
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -85,5 +101,11 @@ begin
       RaiseException('Could not prepare isolated Codex program access.');
     if Code <> 0 then
       RaiseException('Could not prepare isolated Codex program access: ' + IntToStr(Code));
+    if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+      '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\install-isolation-host.ps1') + '" -AppRoot "' + ExpandConstant('{app}') + '" -Version "{#AppVersion}"',
+      '', SW_HIDE, ewWaitUntilTerminated, Code) then
+      RaiseException('Could not configure the isolated AI runtime.');
+    if Code <> 0 then
+      RaiseException('Could not configure the isolated AI runtime: ' + IntToStr(Code));
   end;
 end;

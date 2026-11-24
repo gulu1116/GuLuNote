@@ -12,6 +12,7 @@ MODULES = {
     "pdf-extract": "app.modules.ai.pdf_extract",
     "backup": "app.supervisor.backup",
     "codex-bridge": "app.codex_bridge.server",
+    "isolation-host": "app.desktop.isolation_host",
 }
 
 

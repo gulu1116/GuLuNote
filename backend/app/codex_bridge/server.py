@@ -12,6 +12,7 @@ import time
 from uuid import UUID
 
 from .protocol import BridgeError, CodexProcess, VERSION
+from .limits import MAX_BRIDGE_BYTES
 
 
 class Manager:
@@ -50,6 +51,12 @@ class Manager:
             return client
 
     def call(self, data):
+        if not isinstance(data, dict):
+            raise BridgeError("INVALID_INPUT")
+        if data.get("action") == "health":
+            if set(data) != {"action"}:
+                raise BridgeError("INVALID_INPUT")
+            return {"ready": True, "version": VERSION}
         try:
             identity = tuple(
                 str(UUID(data[k])) for k in ("library_id", "library_epoch", "provider_id")
@@ -160,7 +167,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         try:
             length = int(self.headers.get("Content-Length", "0"))
-            if self.path != "/call" or not 0 < length <= 256_000:
+            if self.path != "/call" or not 0 < length <= MAX_BRIDGE_BYTES:
                 raise BridgeError("INVALID_INPUT")
             self.connection.settimeout(10)
             data = json.loads(self.rfile.read(length))

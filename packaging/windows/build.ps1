@@ -59,7 +59,7 @@ $env:PYTHONPATH = "$RepoRoot\backend"
 Invoke-Checked $Python @('-m','PyInstaller','--noconfirm','--onefile','--windowed','--name','GuLuNote','--specpath',"$Work\bootstrap-spec",'--workpath',"$Work\bootstrap-gui",'--distpath',"$Work\bootstrap","$PSScriptRoot\bootstrap.py")
 Invoke-Checked $Python @('-m','PyInstaller','--noconfirm','--onefile','--console','--name','GuLuNote.Cli','--specpath',"$Work\bootstrap-spec",'--workpath',"$Work\bootstrap-cli",'--distpath',"$Work\bootstrap","$PSScriptRoot\bootstrap.py")
 @{version=$Version} | ConvertTo-Json | Set-Content -Encoding UTF8 "$Work\installed.json"
-Copy-Item "$PSScriptRoot\uninstall-firewall.ps1" "$Work\uninstall-firewall.ps1"
+foreach ($Script in @('uninstall-firewall.ps1','install-isolation-host.ps1','uninstall-isolation-host.ps1')) {Copy-Item "$PSScriptRoot\$Script" "$Work\$Script"}
 Invoke-Checked $Python @("$PSScriptRoot\tests\frozen_smoke.py","$Work\frozen\GuLuNoteApp\GuLuNote.Cli.exe","$Work\smoke")
 if ($SigningProfile) {
     if (-not (Test-Path -LiteralPath $SigningProfile)) { throw 'Signing profile must be a local PowerShell signing script' }

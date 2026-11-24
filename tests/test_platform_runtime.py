@@ -63,12 +63,19 @@ def test_owned_process_receives_stdin_without_command_line_secrets():
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows Setup presence object")
-def test_setup_presence_survives_one_owner_exiting_and_disappears_after_last():
+def test_setup_presence_survives_one_owner_exiting_and_disappears_after_last(monkeypatch):
     import pywintypes
     import win32api
     import win32con
     import win32event
-    from app.platform.presence import NAME, installed_runtime
+    from uuid import uuid4
+    from app.platform import presence
+    from app.platform.presence import installed_runtime
+
+    # An installed application may legitimately be running during unit tests.
+    # Verify handle lifetime on a dedicated name, then test Setup separately.
+    NAME = r"Global\GuLuNote-Test-" + uuid4().hex
+    monkeypatch.setattr(presence, "NAME", NAME)
 
     def exists():
         try:

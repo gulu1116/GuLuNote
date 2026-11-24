@@ -79,8 +79,8 @@ class Lifecycle:
         self.logs.append(log)
         environment = self.env
         if role == "codex-bridge":
-            allowed = {"SystemRoot", "WINDIR", "SystemDrive", "USERPROFILE", "PATH", "TEMP", "TMP", "LOCALAPPDATA", "PYTHONPATH", "PYTHONUTF8", "PYTHONIOENCODING"}
-            environment = {key: value for key, value in self.env.items() if key in allowed or key.startswith("GULUNOTE_CODEX_")}
+            allowed = {"SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "USERPROFILE", "PATH", "TEMP", "TMP", "LOCALAPPDATA", "PYTHONPATH", "PYTHONUTF8", "PYTHONIOENCODING"}
+            environment = {key: value for key, value in self.env.items() if key.upper() in allowed or key.upper().startswith("GULUNOTE_CODEX_")}
         return self.processes.popen(runtime_command(role), env=environment, stdout=log, stderr=log,
                                 creationflags=0x08000000 if os.name == "nt" else 0)
 
@@ -101,6 +101,27 @@ class Lifecycle:
         if not browsers:
             raise RuntimeError("未找到浏览器，请修复安装")
         subprocess.Popen([str(browsers[0]), f"--user-data-dir={self.config.root / 'browser-profile'}", self.config.url])
+
+    def check_bridge(self):
+        if os.name != "nt":
+            return
+        from app.codex_bridge.transport import pipe_call
+        from app.codex_bridge.protocol import VERSION
+        from app.desktop.isolation_host import host_ready
+
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            if self.bridge.poll() is not None:
+                break
+            try:
+                value = pipe_call(self.config.pipe, {"action": "health"}, 2)["data"]
+                if (value.get("ready") and value.get("version") == VERSION
+                        and host_ready(self.env["GULUNOTE_CODEX_BINARY"])):
+                    return
+            except (OSError, ValueError, KeyError, TimeoutError):
+                pass
+            time.sleep(0.2)
+        raise RuntimeError("AI 授权服务未就绪，请使用本版安装包修复安装")
 
     def start_services(self):
         self.supervisor = self.spawn("supervisor")
@@ -196,6 +217,7 @@ class Lifecycle:
                 self.child_command("migrate")
                 self.status("starting", phase="services")
                 self.bridge = self.spawn("codex-bridge")
+                self.check_bridge()
                 self.start_services()
                 from app.desktop.upgrade import confirm
 

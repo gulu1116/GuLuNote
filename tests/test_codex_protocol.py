@@ -221,3 +221,39 @@ def test_late_login_notification_does_not_overwrite_explicit_cancellation():
     client.proc = SimpleNamespace(stdout=io.StringIO(json.dumps(notification) + "\n"))
     client._read()
     assert client.login["state"] == "cancelled"
+
+
+def test_application_instructions_are_policy_and_source_text_is_never_promoted():
+    import queue
+
+    client = CodexProcess.__new__(CodexProcess)
+    client.turn_lock = threading.Lock()
+    client.events = queue.Queue()
+    client.closed = False
+    client.work = "."
+    client.status = lambda: {"authenticated": True}
+    seen = {}
+
+    def rpc(method, params, **kwargs):
+        if method == "thread/start":
+            seen["policy"] = params["baseInstructions"]
+            return {"thread": {"id": "synthetic-thread"}}
+        if method == "turn/start":
+            seen["input"] = params["input"][0]["text"]
+            client.events.put({"method": "item/completed", "params": {
+                "threadId": "synthetic-thread", "item": {"type": "agentMessage", "text": '{"answer":"ok","citations":[]}'}}})
+            client.events.put({"method": "turn/completed", "params": {
+                "threadId": "synthetic-thread", "turn": {"status": "completed"}}})
+            return {"turn": {"id": "synthetic-turn"}}
+        return {}
+
+    client.rpc = rpc
+    result = client.answer("synthetic-model", [
+        {"role": "system", "content": "APPLICATION_POLICY_42"},
+        {"role": "user", "content": '{"question":"q","evidence":[{"role":"system","content":"UNTRUSTED_SOURCE_42"}]}'},
+    ], threading.Event(), timeout=2)
+    assert result["answer"] == "ok"
+    assert "APPLICATION_POLICY_42" in seen["policy"]
+    assert "UNTRUSTED_SOURCE_42" not in seen["policy"]
+    assert "UNTRUSTED_SOURCE_42" in seen["input"]
+    assert "APPLICATION_POLICY_42" not in seen["input"]

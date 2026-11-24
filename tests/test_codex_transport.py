@@ -1,0 +1,119 @@
+"""Exercise real framing with large Unicode contexts and an account-free health check."""
+
+import json
+import os
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+import subprocess
+import sys
+import threading
+from uuid import uuid4
+
+import httpx
+import pytest
+
+from app.codex_bridge.limits import MAX_BRIDGE_BYTES
+from app.codex_bridge.server import Handler, Manager
+
+
+def payload():
+    return {"library_id": str(uuid4()), "library_epoch": str(uuid4()), "provider_id": str(uuid4()),
+            "request_id": str(uuid4()), "action": "invoke", "model": "synthetic",
+            "messages": [{"role": "user", "content": "中文上下文" * 24000}]}
+
+
+def test_large_unicode_context_crosses_the_real_http_frame_without_truncation(tmp_path):
+    calls = []
+
+    class Client:
+        closed = False
+        login = None
+        turn_lock = threading.Lock()
+
+        def __init__(self, path):
+            pass
+
+        def answer(self, model, messages, cancelled):
+            calls.append(messages[0]["content"])
+            return {"answer": "accepted", "citations": []}
+
+        def close(self):
+            pass
+
+    manager = Manager(tmp_path, factory=Client)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.manager = manager
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        data = payload()
+        body = json.dumps(data, ensure_ascii=False).encode()
+        assert 256000 < len(body) < MAX_BRIDGE_BYTES
+        with httpx.Client(trust_env=False, timeout=5) as client:
+            result = client.post(f"http://127.0.0.1:{server.server_port}/call", content=body)
+        assert result.status_code == 200 and result.json()["data"]["answer"] == "accepted"
+        assert calls == [data["messages"][0]["content"]]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+        manager.close()
+
+
+def test_bridge_health_never_creates_an_account_or_reads_authorization(tmp_path):
+    def forbidden(path):
+        raise AssertionError("A health check must not create an account")
+
+    manager = Manager(tmp_path, factory=forbidden)
+    assert manager.call({"action": "health"}) == {"ready": True, "version": "0.163.0"}
+    assert not manager.clients
+
+
+def test_context_over_the_bound_has_a_specific_user_error(tmp_path):
+    from types import SimpleNamespace
+    from app.core.errors import Problem
+    from app.modules.ai.codex import call
+
+    with pytest.raises(Problem) as error:
+        call(SimpleNamespace(root=tmp_path), str(uuid4()), str(uuid4()), "invoke",
+             messages=[{"role": "user", "content": "汉" * MAX_BRIDGE_BYTES}])
+    assert error.value.code == "PROVIDER_CONTEXT_LIMIT"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Native Windows named-pipe framing")
+def test_large_unicode_pipe_frame_and_exclusive_server_name():
+    from app.codex_bridge.transport import pipe_call
+    from app.platform.processes import ProcessTree
+
+    name = r"\\.\pipe\GuLuNote-Test-" + uuid4().hex
+    script = """import sys
+from app.codex_bridge.transport import serve_pipe
+class Manager:
+ def call(self,data):return {'characters':len(data['messages'][0]['content'])}
+try:serve_pipe(sys.argv[1],Manager())
+except Exception as error:sys.exit(17 if getattr(error, "winerror", None)==5 else 98)
+"""
+    tree = ProcessTree()
+    env = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1] / "backend")}
+    try:
+        process = tree.popen([sys.executable, "-c", script, name], env=env,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        import time
+
+        deadline = time.monotonic() + 10
+        while True:
+            try:
+                response = pipe_call(name, payload(), 5)
+                break
+            except OSError:
+                assert process.poll() is None
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.1)
+        assert response["data"]["characters"] == 120000
+        # The second creator must fail instead of joining somebody else's pipe.
+        duplicate = tree.run([sys.executable, "-c", script, name], env=env,
+                             capture_output=True, timeout=5)
+        assert duplicate.returncode == 17
+    finally:
+        tree.close()
