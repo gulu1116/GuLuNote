@@ -712,7 +712,7 @@ function NoteEditor({
         )}
         {recoveredDraft && (
           <div className="inline-note">
-            发现其他标签页留下的草稿。
+            发现此浏览器先前留下的草稿，请核对后恢复。
             <button
               onClick={() => {
                 edit(recoveredDraft);

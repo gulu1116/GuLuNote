@@ -164,7 +164,9 @@ def main():
     def tick():
         value = state(config)
         labels = {"starting": "正在启动", "running": "已运行", "maintenance": "维护中", "stopping": "正在停止", "stopped": "已停止", "failed": "启动失败"}
-        status.set(f"{labels.get(value['state'], value['state'])}  {value.get('phase', '')}\n{config.url}")
+        phases = {"checking installation": "正在检查程序文件", "database": "正在准备本机知识库", "services": "正在启动笔记和后台任务"}
+        phase = phases.get(value.get("phase"), "")
+        status.set(f"{labels.get(value['state'], value['state'])}  {phase}\n{config.url}")
         while not actions.empty():
             action = actions.get_nowait()
             if isinstance(action, tuple):

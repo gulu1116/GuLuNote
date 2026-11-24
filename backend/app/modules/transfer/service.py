@@ -1,3 +1,4 @@
+from app import __version__
 from app.worker.registry import handlers
 from app.platform.files import durable_replace
 import re
@@ -167,7 +168,7 @@ def export(db, job):
             files,
             {
                 "format": "gulunote-export",
-                "app_version": "0.1.0",
+                "app_version": __version__,
                 "schema_revision": schema,
                 "notes": objects,
             },

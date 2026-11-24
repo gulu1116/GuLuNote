@@ -1,4 +1,5 @@
 """Offline maintenance backup/restore. SQL in an uploaded package is never executed."""
+from app import __version__
 
 from app.platform.processes import runtime_command
 
@@ -204,7 +205,7 @@ def backup(db, target):
             {
                 "format": "gulunote-backup",
                 "schema_revision": schema,
-                "app_version": "0.1.0",
+                "app_version": __version__,
                 "created_at": iso(now()),
                 "counts": counts,
                 "restore_encoding": "typed-json-v1",

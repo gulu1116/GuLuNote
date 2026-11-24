@@ -1,3 +1,4 @@
+from app import __version__
 import hashlib
 import hmac
 import logging
@@ -46,7 +47,7 @@ def create_app(config=None, management=False):
     config = config or Config.load()
     db = Database(config)
     secret = session_secret(config.root)
-    app = FastAPI(title="GuLuNote", version="0.1.0")
+    app = FastAPI(title="GuLuNote", version=__version__)
     app.state.db = db
     app.state.management = management
     logger = logging.getLogger("gulunote")
