@@ -7,6 +7,7 @@ param(
     [string]$SigningProfile
 )
 . "$PSScriptRoot\common.ps1"
+Set-Location -LiteralPath $RepoRoot
 if ($env:OS -ne 'Windows_NT' -or -not [Environment]::Is64BitOperatingSystem) { throw 'Windows x64 build environment required' }
 if ($Version -notmatch '^\d+\.\d+\.\d+(-[A-Za-z0-9.-]+)?$') { throw 'Invalid version' }
 $Source = Get-SourceInfo
