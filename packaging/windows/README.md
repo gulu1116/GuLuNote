@@ -2,13 +2,15 @@
 
 本目录是 Windows 原生部署工程。完整设计见 [安装包方案](GuLuNote_Windows安装包方案.md)，实际进度见 [实施与验证记录](实施与验证记录.md)。设计中的要求不等于已经验收通过。
 
-当前版本为 `0.1.0-candidate.3`，约 529 MiB，未签名，属于内部使用测试候选。干净 Windows 11 Pro 的离线安装和基础流程已有实测；固定 Codex 0.163.0 在 AppContainer 中初始化失败，相关方案修订仍待确认及验证。当前候选不能标记为“功能完整、开箱即用”，Codex 接入暂不具备可用交付条件。
+当前版本为 `0.2.0`，约 529 MiB，未签名，用于 Windows 11 Pro 24H2 x64 使用测试。旧版 Codex AppContainer 初始化阻断已按授权方案修复，真实账号 AI 和完整工作流已有实测。具体结果、尚未具备的测试条件及安装包哈希见 [实施与验证记录](实施与验证记录.md)。
 
 ## 安装和使用
 
-1. 使用 Windows 11 x64，双击 `GuLuNote-<version>-windows-x64-setup.exe`。
+1. 使用本地 NTFS 数据目录的 Windows 11 x64，双击 `GuLuNote-<version>-windows-x64-setup.exe`。
 2. 安装完成后，通过桌面或开始菜单中的 GuLuNote 启动。服务就绪后自动打开本机网页。
 3. 本机控制窗口/托盘提供备份、恢复、连接配置、诊断和退出；关闭浏览器不会停止后台服务。
+
+程序固定安装到系统 Program Files 下的 GuLuNote 目录；安装需要管理员授权，日常使用支持普通用户。安装器同时配置仅服务本应用 AI 隔离的 SYSTEM 启动任务，卸载会清理。
 
 无需手工安装 Python、Node.js、MySQL、Docker 或 WSL，无需编辑 `.env`。基础笔记、附件、检索和 PDF 在本机运行；AI 需要用户在设置中完成自己的账号授权或 API 配置。
 
@@ -45,7 +47,7 @@ python3 packaging/windows/export-source.py --commit HEAD --output build/windows-
 .\packaging\windows\release.ps1 -CandidatePath <candidate-directory> -AcceptanceReport <report.json>
 ```
 
-自动验收脚本覆盖安装与启动冒烟，其报告明确保留完整矩阵中的未验证项。真实账号、手机、故障恢复及跨平台迁移需要实际证据补齐。`release.ps1` 要求 21 项验收全部通过，并核对同一安装包、源码及依赖清单；不能把一个包的结果用于另一份重建产物。
+自动验收脚本覆盖安装与启动冒烟，其报告明确保留完整矩阵中的未验证项。真实 AI 可用 `tests/live_ai.py` 验证，浏览器流程可用 `tests/browser_smoke.py` 验证，两者只操作独立测试知识库。手机、完整故障恢复及其他未具备条件仍需实际证据补齐。`release.ps1` 要求 21 项验收全部通过，并核对同一安装包、源码及依赖清单；不能把一个包的结果用于另一份重建产物。
 
 交付使用测试的候选包应附实际验证记录。用户本次另要求将最终 `.exe` 复制一份到 `/home/gulu/study/`。
 
