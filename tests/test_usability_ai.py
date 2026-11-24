@@ -66,6 +66,10 @@ def test_probe_requires_search_read_and_citation_without_reading_user_notes():
 
     assert probe(generate, lambda: None)["agent"]
     assert len(calls) == 3 and "GULU-42" not in json.dumps(calls[0])
+    assert "尚未搜索" in calls[0][0]["content"]
+    assert "搜索已完成" in calls[1][0]["content"]
+    assert "搜索和读取均已完成" in calls[2][0]["content"]
+    assert all("GULU-42" not in m["content"] for call in calls for m in call if m["role"] == "system")
     with pytest.raises(Exception):
         probe(
             lambda *_: {"action": "final", "result": {"answer": "ok", "citations": []}},

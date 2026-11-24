@@ -39,15 +39,26 @@ class ProbeTools:
 
 def run(generate, check):
     tools = ProbeTools(check)
+
+    def guided(history, step):
+        if not tools.searched:
+            phase = "当前阶段：尚未搜索。现在只请求search_notes，不要提前回答。"
+        elif not tools.read:
+            phase = "当前阶段：搜索已完成。现在使用搜索结果中的note_id请求read_note，不要再次搜索。"
+        else:
+            phase = "当前阶段：搜索和读取均已完成。现在根据已读资料返回answer和citations，不再请求工具。"
+        current = [{**history[0], "content": history[0]["content"] + "\n" + phase}, *history[1:]]
+        return generate(current, step)
+
     result = agent.run(
         [
             {"role": "system", "content": "这是分三步执行的只读工具能力测试。初始没有提供资料，必须先请求search_notes，再用返回的note_id请求read_note，最后回答实际读到的校验值。前两步只返回工具动作JSON；第三步返回answer和citations。不能猜测，也不能用自然语言解释代替工具请求。"},
             {
                 "role": "user",
-                "content": '第一步只返回 {"action":"search_notes","query":"测试资料"}。收到搜索结果后，第二步返回read_note动作并使用结果中的note_id；读取成功后，第三步告诉我资料中的完整校验值并引用来源。',
+                "content": "请按当前阶段搜索测试资料、读取搜到的笔记，最后告诉我实际读到的完整校验值并引用来源。",
             },
         ],
-        generate,
+        guided,
         tools,
     )
     require(
