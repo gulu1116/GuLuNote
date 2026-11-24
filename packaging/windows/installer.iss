@@ -63,6 +63,7 @@ Type: filesandordirs; Name: "{app}\isolation-host"
 [Code]
 var
   RuntimeNeedsRestart: Boolean;
+  IsolationSetupFailed: Boolean;
 
 function NeedRestart(): Boolean;
 begin
@@ -71,7 +72,23 @@ end;
 
 function CanLaunch(): Boolean;
 begin
-  Result := not RuntimeNeedsRestart;
+  Result := not RuntimeNeedsRestart and not IsolationSetupFailed;
+end;
+
+function GetCustomSetupExitCode(): Integer;
+begin
+  if IsolationSetupFailed then
+    Result := 1
+  else
+    Result := 0;
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if (CurPageID = wpFinished) and IsolationSetupFailed then begin
+    WizardForm.FinishedHeadingLabel.Caption := 'GuLuNote setup needs repair';
+    WizardForm.FinishedLabel.Caption := 'The isolated AI runtime was not configured. Run this installer again to repair the installation before starting GuLuNote.';
+  end;
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
@@ -93,8 +110,20 @@ begin
     if (Code <> 0) and (Code <> 1638) and (Code <> 3010) then
       RaiseException('Microsoft C++ runtime installation failed: ' + IntToStr(Code));
     RuntimeNeedsRestart := Code = 3010;
+    if DirExists(ExpandConstant('{app}')) then begin
+      // A same-version repair must release the installed Python/DLL files
+      // before extraction, even though the ordinary application is stopped.
+      ExtractTemporaryFile('install-isolation-host.ps1');
+      if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+        '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + ExpandConstant('{tmp}\install-isolation-host.ps1') + '" -AppRoot "' + ExpandConstant('{app}') + '" -Version "{#AppVersion}" -StopOnly',
+        '', SW_HIDE, ewWaitUntilTerminated, Code) then
+        RaiseException('Could not stop the previous isolated AI runtime.');
+      if Code <> 0 then
+        RaiseException('Could not stop the previous isolated AI runtime: ' + IntToStr(Code));
+    end;
   end;
   if CurStep = ssPostInstall then begin
+    IsolationSetupFailed := True;
     if not Exec(ExpandConstant('{sys}\icacls.exe'),
       '"' + ExpandConstant('{app}\versions\{#AppVersion}\_internal\codex') + '" /grant "*S-1-15-2-1:(OI)(CI)(RX)" /T /Q',
       '', SW_HIDE, ewWaitUntilTerminated, Code) then
@@ -107,5 +136,6 @@ begin
       RaiseException('Could not configure the isolated AI runtime.');
     if Code <> 0 then
       RaiseException('Could not configure the isolated AI runtime: ' + IntToStr(Code));
+    IsolationSetupFailed := False;
   end;
 end;
