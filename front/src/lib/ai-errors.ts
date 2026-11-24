@@ -22,6 +22,9 @@ const messages: Record<string, string> = {
   CODEX_UNAVAILABLE: "Codex 授权服务未启动，请检查本机 Codex 服务。",
   CODEX_REQUEST_FAILED:
     "Codex 请求未完成，请检查官方授权、设备授权设置和网络。",
+  CODEX_ISOLATION_NOT_READY: "Windows AI 隔离组件未就绪，请使用本版安装包修复安装。",
+  CODEX_CALLBACK_BUSY: "登录回调端口 1455 被其他程序占用，请关闭对应登录窗口后重试，或使用设备码登录。",
+  CODEX_CALLBACK_UNAVAILABLE: "Windows 登录回调不可用，请修复安装，或使用设备码登录。",
   CODEX_TIMEOUT: "Codex 请求超时，请检查账号状态后重试。",
   CODEX_BUSY: "Codex 正在处理另一项请求，请稍后重试。",
   CODEX_ALREADY_DISPATCHED: "这项请求已经发送，请查看原请求的结果。",
@@ -29,6 +32,7 @@ const messages: Record<string, string> = {
   PROVIDER_AUTH_REQUIRED: "请先在本机设置中配置 API 密钥或完成官方账号授权。",
   PROVIDER_ERROR: "模型调用失败，请检查账号、额度和模型权限。",
   PROVIDER_RATE_LIMIT: "模型额度不足或请求过于频繁，请稍后重试。",
+  PROVIDER_CONTEXT_LIMIT: "本次模型上下文过大，请缩小资料范围或开启新会话。",
   PROVIDER_FORMAT: "模型返回格式不符合要求，请重试。",
   AGENT_SCOPE_VIOLATION: "Agent 请求了范围外的笔记，已停止本次操作。",
   AGENT_TOOL_REJECTED: "Agent 请求了未允许的工具或参数，已停止本次操作。",

@@ -27,12 +27,14 @@ export function CodexAccount({
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
     [models, setModels] = useState<string[]>([]),
+    [modelsLoaded, setModelsLoaded] = useState(false),
     [refresh, setRefresh] = useState(0);
   const loadModels = async () => {
     const r = await api<{ items: { model: string; isDefault?: boolean }[] }>(
       `/providers/${provider.id}/codex/models`,
     );
     setModels(r.items.map((m) => m.model));
+    setModelsLoaded(true);
     if (!provider.model && r.items.length && onModelSelect)
       await onModelSelect(
         (r.items.find((m) => m.isDefault) || r.items[0]).model,
@@ -66,6 +68,10 @@ export function CodexAccount({
   useEffect(() => {
     if (status?.authenticated)
       void latest.current().catch((e) => setError(e.message));
+    else {
+      setModels([]);
+      setModelsLoaded(false);
+    }
   }, [status?.authenticated]);
   const control = async (action: string, method?: "browser" | "device") => {
     const popup =
@@ -197,6 +203,11 @@ export function CodexAccount({
               )}
             </select>
           </label>
+          {modelsLoaded && provider.model && !models.includes(provider.model) && (
+            <p className="inline-note" role="status">
+              当前配置的模型未出现在账号模型列表中。请选择列表中的可用模型，再测试连接和知识库能力。
+            </p>
+          )}
           <div className="action-row">
             <button
               className="secondary"
