@@ -1,11 +1,11 @@
 """Explicit protocols; no tool execution and no fallback to mock in real mode."""
 
-import json
 from contextvars import ContextVar
 import time
 from urllib.parse import urlparse
 import httpx
 from app.core.errors import Problem, require
+from app.core.json_output import object_json
 
 dispatch_guard = ContextVar("ai_dispatch_guard", default=None)
 
@@ -34,6 +34,25 @@ def validate_endpoint(endpoint, mode):
     )
 
 
+MAX_RESPONSE_BYTES = 2_000_000
+
+
+def _request_json(client, method, url, **values):
+    with client.stream(method, url, **values) as response:
+        if response.status_code != 200:
+            return response.status_code, response.headers, None
+        content = bytearray()
+        for chunk in response.iter_bytes(chunk_size=65536):
+            require(len(content) + len(chunk) <= MAX_RESPONSE_BYTES,
+                    "PROVIDER_FORMAT", "模型服务返回内容过大，请缩小请求后重试", 422)
+            content.extend(chunk)
+        try:
+            value = object_json(content)
+        except (ValueError, RecursionError):
+            raise Problem("PROVIDER_FORMAT", "模型服务返回格式不符合要求", 422) from None
+        return response.status_code, response.headers, value
+
+
 def invoke(provider, secret, messages, kind, transport=None):
     require(provider["kind"] != "codex", "CODEX_UNAVAILABLE", "Codex 请求必须使用独立授权服务", 503)
     if provider["kind"] == "mock":
@@ -58,36 +77,36 @@ def invoke(provider, secret, messages, kind, transport=None):
             if guard:
                 guard()
             try:
-                r = client.post(
+                status, headers, payload = _request_json(client, "POST",
                     provider["endpoint"].rstrip("/") + "/chat/completions",
                     headers={"Authorization": "Bearer " + secret},
                     json={"model": provider["model"], "messages": messages, **allowed},
                 )
-            except (httpx.TimeoutException, httpx.NetworkError):
+            except httpx.HTTPError:
                 if attempt < 2:
                     time.sleep(2 if attempt == 0 else 10)
                     continue
                 raise Problem("PROVIDER_UNAVAILABLE", "模型服务连接失败", 503)
-            if r.status_code == 429 or r.status_code >= 500:
+            if status == 429 or status >= 500:
                 if attempt < 2:
                     try:
-                        delay = min(60, max(0, float(r.headers.get("retry-after", "2"))))
+                        delay = min(60, max(0, float(headers.get("retry-after", "2"))))
                     except ValueError:
                         delay = 2
                     time.sleep(delay)
                     continue
             require(
-                r.status_code == 200,
-                "PROVIDER_AUTH_REQUIRED" if r.status_code in {401, 403} else "PROVIDER_ERROR",
+                status == 200,
+                "PROVIDER_AUTH_REQUIRED" if status in {401, 403} else "PROVIDER_ERROR",
                 "模型服务调用失败，请检查配置",
                 422,
             )
             try:
-                text = r.json()["choices"][0]["message"]["content"]
-                result = json.loads(text)
+                text = payload["choices"][0]["message"]["content"]
+                result = object_json(text)
                 require(isinstance(result, dict), "PROVIDER_FORMAT", "模型未返回对象", 422)
                 return result
-            except (ValueError, KeyError, IndexError, TypeError):
+            except (ValueError, KeyError, IndexError, TypeError, RecursionError):
                 raise Problem("PROVIDER_FORMAT", "模型返回格式不符合要求", 422)
 
 
@@ -102,17 +121,17 @@ def list_models(provider, secret, transport=None):
         timeout=15, follow_redirects=False, trust_env=False, transport=transport
     ) as client:
         try:
-            response = client.get(
+            status, _, payload = _request_json(client, "GET",
                 provider["endpoint"].rstrip("/") + "/models",
                 headers={"Authorization": "Bearer " + secret},
             )
             require(
-                response.status_code == 200,
+                status == 200,
                 "PROVIDER_ERROR",
                 "无法读取模型列表，可手动填写模型名称",
                 422,
             )
-            data = response.json()["data"]
+            data = payload["data"]
             require(isinstance(data, list), "PROVIDER_FORMAT", "模型列表格式不正确", 422)
             return {
                 "items": [
@@ -123,7 +142,7 @@ def list_models(provider, secret, transport=None):
                     and 0 < len(row["id"]) <= 255
                 ]
             }
-        except (httpx.HTTPError, ValueError, KeyError):
+        except (httpx.HTTPError, ValueError, KeyError, TypeError):
             raise Problem(
                 "PROVIDER_UNAVAILABLE", "无法读取模型列表，可手动填写模型名称", 422
             ) from None

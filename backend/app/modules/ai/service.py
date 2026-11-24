@@ -501,9 +501,12 @@ def run(db, job):
             tx.conn.execute(select(requests).where(requests.c.id == rid)).mappings().one()
         )
         _, current_evidence = verify(tx, current)
+        # Missing-evidence is a server decision, never a provider-supplied bypass.
+        result.pop("no_evidence", None)
         if r["kind"] == "question":
             require(
                 isinstance(result.get("answer"), str)
+                and bool(result["answer"].strip())
                 and len(result["answer"]) <= 40000
                 and isinstance(result.get("citations"), list)
                 and all(isinstance(e, str) for e in result["citations"]),
@@ -517,9 +520,16 @@ def run(db, job):
                 "模型引用了不存在的来源",
                 422,
             )
+            if not result["citations"] and job["payload_json"].get("workflow") != "collection":
+                # A model's unsupported conclusion must not be presented as an
+                # evidence-based answer or exposed to downstream write actions.
+                result.clear()
+                result.update(answer="本次资料未提供足够依据，请补充资料或调整范围。",
+                              citations=[], no_evidence=True)
         else:
             require(
                 isinstance(result.get("summary"), str)
+                and bool(result["summary"].strip())
                 and len(result["summary"]) <= 20000
                 and all(
                     isinstance(result.get(k), list)
@@ -573,7 +583,8 @@ def run(db, job):
                 .where(analyses.c.id == rid)
                 .values(result_json=result, state="completed")
             )
-        workflow_generation.validate(result, job["payload_json"].get("workflow"), current_evidence)
+        if not result.get("no_evidence"):
+            workflow_generation.validate(result, job["payload_json"].get("workflow"), current_evidence)
         result["mock"] = p["kind"] == "mock"
         tx.conn.execute(
             update(requests)
@@ -687,7 +698,7 @@ def test_provider(db, job):
             [{"role": "user", "content": '连接测试，请只返回JSON：{"answer":"ok","citations":[]}'}]
         )
         require(
-            isinstance(result.get("answer"), str), "PROVIDER_FORMAT", "模型测试返回格式不符", 422
+            isinstance(result.get("answer"), str) and bool(result["answer"].strip()), "PROVIDER_FORMAT", "模型测试返回格式不符", 422
         )
 
     def finish(tx):

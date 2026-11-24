@@ -43,7 +43,8 @@ def ask(client, pid, note):
     ).json()["data"]
 
 
-def test_agent_real_database_and_simulated_http_search_read_answer(client, db, monkeypatch):
+@pytest.mark.parametrize("wrapped", [True, False])
+def test_agent_real_database_and_simulated_http_search_read_answer(client, db, monkeypatch, wrapped):
     pid, note, _ = setup_agent(client)
     seen = []
     replies = [
@@ -51,6 +52,9 @@ def test_agent_real_database_and_simulated_http_search_read_answer(client, db, m
         {"action": "read_note", "note_id": note, "query": "校验"},
         {"action": "final", "result": {"answer": "先校验校验和，再重试。", "citations": ["E1"]}},
     ]
+
+    if not wrapped:
+        replies[-1] = replies[-1]["result"]
 
     def handle(request):
         seen.append(json.loads(request.content))
@@ -151,12 +155,15 @@ def test_agent_source_deletion_during_followup_clears_evidence(client, db, monke
     assert len(calls) == 2
 
 
-def test_agent_keeps_new_sources_in_final_citation_whitelist(client, db, monkeypatch):
+@pytest.mark.parametrize("wrapped", [True, False])
+def test_agent_keeps_new_sources_in_final_citation_whitelist(client, db, monkeypatch, wrapped):
     pid, note, _ = setup_agent(client)
     replies = [
         {"action": "read_note", "note_id": note},
         {"action": "final", "result": {"answer": "有据回答", "citations": ["E999"]}},
     ]
+    if not wrapped:
+        replies[-1] = replies[-1]["result"]
     monkeypatch.setattr(service, "invoke", lambda *args: replies.pop(0))
     request = ask(client, pid, note)
     run_once(db)
@@ -201,3 +208,28 @@ def test_cancelling_during_retry_prevents_another_external_dispatch(client, db, 
     assert len(calls) == 1
     result = client.get("/api/v1/ai/requests/" + request["request_id"]).json()["data"]
     assert result["state"] == "cancelled" and result["result_json"] is None
+
+
+@pytest.mark.parametrize("shape", ["direct", "explicit_exec", "explicit_null", "blank_summary"])
+def test_agent_analysis_direct_final_keeps_source_and_tool_validation(client, db, monkeypatch, shape):
+    provider = post(client, "/providers", display_name="合成分析", kind="mock").json()["data"]
+    note = post(client, "/notes", title="受测分析", markdown="校验失败禁止覆盖原库。").json()["data"]
+    value = {"summary": "校验失败禁止覆盖原库。", "keywords": ["校验"],
+             "folder_candidates": [], "tag_suggestions": []}
+    if shape.startswith("explicit"):
+        value["action"] = "exec" if shape == "explicit_exec" else None
+    elif shape == "blank_summary":
+        value["summary"] = "   "
+    monkeypatch.setattr(service, "invoke", lambda *args: value.copy())
+    ack = post(client, "/ai/analyses", note_id=note["id"], source_revision=note["revision"],
+               provider_id=provider["id"], mode="agent").json()["data"]
+    assert run_once(db)
+    result = client.get("/api/v1/ai/requests/" + ack["request_id"]).json()["data"]
+    if shape == "direct":
+        assert result["state"] == "completed"
+        assert result["result_json"]["summary"] == value["summary"]
+        assert result["result_json"]["agent"] and result["result_json"]["coverage"]["complete"]
+    else:
+        assert result["state"] in {"failed", "needs_confirmation"}
+        assert (result.get("error") or (result["result_json"] or {}).get("error")) in {"AGENT_TOOL_REJECTED", "PROVIDER_FORMAT"}
+    assert client.get("/api/v1/notes/" + note["id"]).json()["data"]["markdown"] == "校验失败禁止覆盖原库。"

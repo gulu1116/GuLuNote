@@ -3,7 +3,7 @@
 from datetime import timedelta
 from typing import Literal
 from fastapi import Request
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 from sqlalchemy import select, update, delete, exists
 from app.core.types import Command, Expected, Counter, uid, now, iso
 from app.core.errors import require
@@ -21,8 +21,8 @@ class Filters(BaseModel):
     section: Literal["work", "study", "life", "inbox"] | None = None
     folder_id: str | None = None
     tag: str | None = Field(default=None, max_length=128)
-    days: int | None = Field(default=None, ge=1, le=3650)
-    pending_task: bool | None = None
+    days: StrictInt | None = Field(default=None, ge=1, le=3650)
+    pending_task: StrictBool | None = None
 
 
 def query(conn, lid, filters):

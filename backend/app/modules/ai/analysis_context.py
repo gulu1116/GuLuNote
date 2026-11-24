@@ -101,7 +101,7 @@ def analyze_parts(messages, generate, progress, max_parts=MAX_PARTS):
             index,
         )
         require(
-            isinstance(result, dict) and isinstance(result.get("summary"), str),
+            isinstance(result, dict) and isinstance(result.get("summary"), str) and bool(result["summary"].strip()),
             "PROVIDER_FORMAT",
             "模型未返回有效摘要",
             422,
