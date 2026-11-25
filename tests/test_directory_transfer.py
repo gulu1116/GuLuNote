@@ -1,0 +1,51 @@
+import base64
+from app.modules.transfer.archive import unpack, verify
+from app.worker.main import run_once
+from test_notes import post
+
+
+def test_folder_roundtrip_is_relative_and_ignores_trash(client, db, tmp_path):
+    c = client
+    root = c.get("/api/v1/sections").json()["data"]["items"][0]["root_folder_id"]
+    a = post(c, "/folders", parent_id=root, name="source").json()["data"]["id"]
+    b = post(c, "/folders", parent_id=a, name="child").json()["data"]["id"]
+    target = post(c, "/folders", parent_id=root, name="destination").json()["data"]["id"]
+    keep = post(c, "/notes", folder_id=a, title="top", markdown="top body").json()["data"]["id"]
+    child = post(c, "/notes", folder_id=b, title="child", markdown="child body").json()["data"]["id"]
+    trashed = post(c, "/notes", folder_id=a, title="trashed").json()["data"]["id"]
+    assert post(c, f"/notes/{trashed}/trash", expected_revision="1").status_code == 200
+    e = post(c, "/exports", kind="folder_zip", target_ids=[a]).json()["data"]
+    for _ in range(10):
+        run_once(db)
+        if c.get(f"/api/v1/jobs/{e['job_id']}").json()["data"]["state"] == "succeeded":
+            break
+    blob = c.get(f"/api/v1/transfers/{e['transfer_id']}/download")
+    assert blob.status_code == 200
+    file = tmp_path / "folder.zip"
+    file.write_bytes(blob.content)
+    manifest = verify(unpack(file), "gulunote-export")
+    rows = {n["source_id"]: n for n in manifest["notes"]}
+    assert set(rows) == {keep, child}
+    assert rows[keep]["folder"] == []
+    assert rows[child]["folder"] == ["child"]
+    preview = post(c, "/imports/prepare", target_folder_id=target, archive_base64=base64.b64encode(blob.content).decode()).json()["data"]
+    imported = post(c, f"/imports/{preview['transfer_id']}/commit", preview_token=preview["preview_token"]).json()["data"]
+    actual = [c.get(f"/api/v1/notes/{nid}").json()["data"] for nid in imported["imported"]]
+    assert next(n for n in actual if n["title"] == "top")["folder_id"] == target
+    assert sorted(n["markdown"] for n in actual) == ["child body", "top body"]
+
+
+def test_markdown_import_is_targeted_recoverable_and_skip_safe(client):
+    c = client
+    root = c.get("/api/v1/sections").json()["data"]["items"][0]["root_folder_id"]
+    folder = post(c, "/folders", parent_id=root, name="destination").json()["data"]["id"]
+    args = {"title": "same", "markdown": "原文", "target_folder_id": folder, "operation_id": "05307953-d169-46d1-a024-50aed94f93a7"}
+    first = post(c, "/imports/markdown", **args)
+    assert first.status_code == 200
+    retry = post(c, "/imports/markdown", **args)
+    assert retry.headers["x-operation-replayed"] == "true"
+    assert retry.json()["data"]["id"] == first.json()["data"]["id"]
+    skip = post(c, "/imports/markdown", title="same", markdown="new", target_folder_id=folder, conflict_policy="skip")
+    assert skip.json()["data"]["skipped"] is True
+    original = c.get("/api/v1/notes/" + first.json()["data"]["id"]).json()["data"]
+    assert original["folder_id"] == folder and original["markdown"] == "原文"

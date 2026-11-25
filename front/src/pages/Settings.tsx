@@ -1,16 +1,12 @@
 import { AutoRules } from "../components/AutoRules";
 import { ClassificationPreferences } from "../components/ClassificationPreferences";
-import { api, exportServer } from "../data/server";
-import {
-  ProviderSettings,
-  RuntimeAccess,
-  ArchiveImport,
-} from "../components/ServerSettings";
+import { api } from "../data/server";
+import { ProviderSettings, RuntimeAccess } from "../components/ServerSettings";
 import { resolveCreated } from "../data/repository";
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useLibrary } from "../data/context";
-import { type LibraryData, type Preferences, uid } from "../data/types";
+import { type LibraryData, type Preferences } from "../data/types";
 import { demoMode, restoreDemo } from "../data/repository";
 import { PageHead, ErrorMessage } from "../components/Primitives";
 import { DesktopTools } from "../components/DesktopTools";
@@ -24,13 +20,12 @@ import {
 } from "../components/ResizeHandle";
 import { useUnsavedChanges } from "../hooks/unsaved";
 import { backupBrowser, inspectBackup } from "../lib/backup";
-import { exportNote } from "../lib/export";
 const cards = [
   ["appearance", "阅读与显示", "明暗、字号与阅读宽度"],
   ["editor", "编辑与保存", "默认源码编辑、阅读字号与手动版本保留"],
   ["ai", "AI 服务", "服务商、模型、调用范围与连接状态"],
   ["storage", "文件与存储", "图片、普通附件及当前空间占用"],
-  ["data", "导入、导出与备份", "Markdown、目录压缩包、完整备份与恢复"],
+  ["data", "备份与恢复", "完整备份、恢复与数据维护"],
   ["connection", "连接与访问", "本机服务、局域网地址及当前状态"],
 ];
 export function Settings() {
@@ -92,8 +87,7 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
   const [prefs, setPrefs] = useState<Preferences>(data!.preferences),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
-    [restore, setRestore] = useState<LibraryData | null>(null),
-    [imports, setImports] = useState<{ name: string; body: string }[]>([]);
+    [restore, setRestore] = useState<LibraryData | null>(null);
   const [usage, setUsage] = useState<{
     attachment_bytes: number;
     other_file_bytes: number;
@@ -102,9 +96,7 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
   } | null>(null);
   const [usageError, setUsageError] = useState("");
   useUnsavedChanges(
-    JSON.stringify(prefs) !== JSON.stringify(data!.preferences) ||
-      imports.length > 0 ||
-      !!restore,
+    JSON.stringify(prefs) !== JSON.stringify(data!.preferences) || !!restore,
   );
   const [videoInput, setVideoInput] = useState(
     (prefs.videoExtensions || [".mp4", ".webm"]).join(", "),
@@ -367,100 +359,6 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
         ))}
       {tab === "data" && (
         <>
-          {!demoMode && <ArchiveImport />}
-          <div className="file-row">
-            <h3>导入 Markdown</h3>
-            <p className="inline-note">
-              先检查文件。全局导入进入待整理，同名内容以新笔记保留。
-            </p>
-            <label className="secondary file-button">
-              选择 Markdown
-              <input
-                type="file"
-                accept=".md,.markdown,text/markdown,text/plain"
-                multiple
-                onChange={(e) => {
-                  const files = Array.from(e.target.files || []);
-                  void action(async () =>
-                    setImports(
-                      await Promise.all(
-                        files.map(async (f) => ({
-                          name: f.name.replace(/\.(md|markdown)$/i, ""),
-                          body: await f.text(),
-                        })),
-                      ),
-                    ),
-                  );
-                }}
-              />
-            </label>
-            {imports.map((f, i) => (
-              <p key={i}>
-                {f.name} · {f.body.length} 字符
-              </p>
-            ))}
-            {imports.length > 0 && (
-              <button
-                className="primary"
-                disabled={busy}
-                onClick={() =>
-                  void action(async () => {
-                    for (const f of imports) {
-                      let title = f.name;
-                      if (data!.notes.some((n) => n.title === title))
-                        title += "（导入）";
-                      await run({
-                        type: "note.create",
-                        note: {
-                          id: uid(),
-                          title,
-                          body: f.body,
-                          folderId: null,
-                          section: "inbox",
-                          tags: [],
-                          pinned: false,
-                          favorite: false,
-                          revision: 1,
-                          createdAt: new Date().toISOString(),
-                          updatedAt: new Date().toISOString(),
-                        },
-                      });
-                    }
-                    setImports([]);
-                    notify("Markdown 已导入待整理");
-                  })
-                }
-              >
-                确认导入 {imports.length} 篇
-              </button>
-            )}
-          </div>
-          <div className="file-row">
-            <h3>导出笔记</h3>
-            <select
-              className="form-input"
-              aria-label="选择导出笔记"
-              defaultValue=""
-              onChange={(e) => {
-                const n = data!.notes.find((n) => n.id === e.target.value);
-                if (n)
-                  void action(() =>
-                    demoMode ? exportNote(n, data!) : exportServer(n.id),
-                  );
-                e.target.value = "";
-              }}
-            >
-              <option value="">选择一篇笔记导出 Markdown / 附件包</option>
-              {data!.notes.map((n) => (
-                <option key={n.id} value={n.id}>
-                  {n.title}
-                </option>
-              ))}
-            </select>
-            <p className="inline-note">
-              PDF 在笔记的“导出 PDF”中通过浏览器打印保存，不包含应用装饰。
-            </p>
-          </div>
           {!demoMode && <DesktopTools />}
           {demoMode && (
             <div className="file-row">

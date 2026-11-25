@@ -12,7 +12,7 @@ from app.core.errors import require
 from app.modules.notes import service as notes
 from app.modules.notes.schema import notes as nt
 from app.modules.catalog.schema import closure
-from app.modules.catalog.service import path
+from app.modules.catalog.service import path, folder
 from app.modules.assets.schema import assets, refs
 from app.worker.queue import enqueue, publish
 from .schema import transfers
@@ -22,13 +22,18 @@ from .links import rewrite
 
 def create_export(tx, cmd):
     ids = set(cmd.target_ids)
+    base_depth = 0
     if cmd.kind == "folder_zip":
+        for fid in ids:
+            folder(tx.conn, tx.lid, fid)
+        if len(ids) == 1:
+            base_depth = len(path(tx.conn, tx.lid, next(iter(ids))))
         fids = select(closure.c.descendant_id).where(
             closure.c.library_id == tx.lid, closure.c.ancestor_id.in_(ids)
         )
         ids = set(
             tx.conn.execute(
-                select(nt.c.id).where(nt.c.folder_id.in_(fids), nt.c.library_id == tx.lid)
+                select(nt.c.id).where(nt.c.folder_id.in_(fids), nt.c.library_id == tx.lid, nt.c.state == "active")
             ).scalars()
         )
     require(ids, "INVALID_INPUT", "没有可导出的笔记", 422)
@@ -36,7 +41,7 @@ def create_export(tx, cmd):
     for id in sorted(ids):
         n = notes.get(tx.conn, tx.lid, id)
         snapshots.append(
-            {**notes.public(n), "path": [f["name"] for f in path(tx.conn, tx.lid, n["folder_id"])]}
+            {**notes.public(n), "path": [f["name"] for f in path(tx.conn, tx.lid, n["folder_id"])][base_depth:] if cmd.kind == "folder_zip" else []}
         )
     tid = uid()
     aa = [
@@ -109,13 +114,7 @@ def export(db, job):
         return value
 
     mapping = {
-        n["id"]: "notes/"
-        + "/".join(safe(p) for p in n["path"])
-        + "/"
-        + safe(n["title"])
-        + "__"
-        + n["id"][:8]
-        + ".md"
+        n["id"]: posixpath.join("notes", *(safe(p) for p in n["path"]), safe(n["title"]) + "__" + n["id"][:8] + ".md")
         for n in t["payload_json"]["notes"]
     }
     files = {}

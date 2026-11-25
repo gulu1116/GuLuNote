@@ -1264,6 +1264,23 @@ export const resetConversation = () => {
     sessionStorage.removeItem("gulunote.conversation");
   } catch {}
 };
+export async function exportFolderServer(id: string) {
+  const r = await write("/exports", {
+    kind: "folder_zip",
+    target_ids: [id],
+    include_assets: true,
+  });
+  return downloadExport(await waitExport(r), "GuLuNote-folder.zip");
+}
+function downloadExport(url: string, name: string) {
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  return url;
+}
 export async function exportServer(id: string, pdf = false) {
   const r = await write("/exports", {
     kind: pdf ? "note_pdf" : "note_markdown",
@@ -1271,13 +1288,10 @@ export async function exportServer(id: string, pdf = false) {
     include_assets: true,
   });
   const url = await waitExport(r);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = pdf ? "GuLuNote-export.pdf" : "GuLuNote-export.zip";
-  document.body.append(link);
-  link.click();
-  link.remove();
-  return url;
+  return downloadExport(
+    url,
+    pdf ? "GuLuNote-export.pdf" : "GuLuNote-export.zip",
+  );
 }
 async function waitExport(r: { job_id: string; transfer_id: string }) {
   const deadline = Date.now() + 120000;

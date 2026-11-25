@@ -693,14 +693,14 @@ function NoteEditor({
             )}
             <button
               ref={toolsButton}
-              className="icon-btn"
+              className="secondary"
               aria-label="笔记更多操作"
               title="笔记工具与更多操作"
               aria-haspopup="menu"
               aria-expanded={toolsOpen}
               onClick={() => setToolsOpen(!toolsOpen)}
             >
-              <Icon name="more" />
+              导出与更多 <Icon name="more" />
             </button>
           </div>
         </div>
@@ -726,6 +726,41 @@ function NoteEditor({
               onClick={analyze}
             >
               AI 归类
+            </button>
+            <button
+              role="menuitem"
+              onClick={() =>
+                void (
+                  demoMode
+                    ? exportNote({ ...note, title, body }, data!)
+                    : save(false).then(() => {
+                        if (dirty.current)
+                          throw Error("保存尚未成功，请联网后重试导出");
+                        return exportServer(note.id);
+                      })
+                ).catch((e) => setError(e.message))
+              }
+            >
+              导出 Markdown
+            </button>
+            <button
+              role="menuitem"
+              onClick={() => {
+                if (!demoMode) {
+                  void save(false)
+                    .then(() => {
+                      if (dirty.current)
+                        throw Error("保存尚未成功，请联网后重试导出");
+                      return exportServer(note.id, true);
+                    })
+                    .catch((e) => setError(e.message));
+                  return;
+                }
+                setMode("read");
+                setTimeout(() => window.print(), 300);
+              }}
+            >
+              导出 PDF
             </button>
             <button role="menuitem" onClick={() => setPanel("meta")}>
               移动、标签与删除
@@ -856,41 +891,6 @@ function NoteEditor({
               onClick={() => setPanel("references")}
             >
               内部引用
-            </button>
-            <button
-              className="text-button"
-              onClick={() =>
-                void (
-                  demoMode
-                    ? exportNote({ ...note, title, body }, data!)
-                    : save(false).then(() => {
-                        if (dirty.current)
-                          throw Error("保存尚未成功，请联网后重试导出");
-                        return exportServer(note.id);
-                      })
-                ).catch((e) => setError(e.message))
-              }
-            >
-              导出 Markdown
-            </button>
-            <button
-              className="text-button"
-              onClick={() => {
-                if (!demoMode) {
-                  void save(false)
-                    .then(() => {
-                      if (dirty.current)
-                        throw Error("保存尚未成功，请联网后重试导出");
-                      return exportServer(note.id, true);
-                    })
-                    .catch((e) => setError(e.message));
-                  return;
-                }
-                setMode("read");
-                setTimeout(() => window.print(), 300);
-              }}
-            >
-              导出 PDF
             </button>
             {error && (
               <button

@@ -1,3 +1,4 @@
+import { DirectoryTransfer } from "../components/DirectoryTransfer";
 import {
   api,
   pinOfflineFolder,
@@ -51,6 +52,7 @@ export function Library() {
     150,
     Math.max(150, Math.min(440, availableWidth - 360)),
   );
+  const [transfer, setTransfer] = useState<"import" | "export" | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
   const [anchor, setAnchor] = useState<string>();
   const [cacheBusy, setCacheBusy] = useState(false),
@@ -134,6 +136,22 @@ export function Library() {
         description={`${rows.length} 篇笔记`}
         action={
           <div className="action-row">
+            {!all && folderId !== "favorites" && (
+              <>
+                <button
+                  className="secondary"
+                  onClick={() => setTransfer("import")}
+                >
+                  导入笔记
+                </button>
+                <button
+                  className="secondary"
+                  onClick={() => setTransfer("export")}
+                >
+                  导出目录
+                </button>
+              </>
+            )}
             {!all && section !== "inbox" && folderId !== "favorites" && (
               <button
                 className="secondary"
@@ -158,6 +176,15 @@ export function Library() {
           </div>
         }
       />
+      {transfer && (
+        <DirectoryTransfer
+          key={`${section}:${folderId}:${transfer}`}
+          section={section}
+          folderId={current?.id || null}
+          mode={transfer}
+          onClose={() => setTransfer(null)}
+        />
+      )}
       {archivedOnly && (
         <p>
           旧归档资料已恢复到原目录。可使用 AI 归类重新整理，正文与引用保留。

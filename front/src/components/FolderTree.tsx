@@ -1,3 +1,4 @@
+import { DirectoryTransfer } from "./DirectoryTransfer";
 import { NoteMenu } from "./NoteMenu";
 import { NoteActions } from "./NoteActions";
 import { useEffect, useRef, useState, type DragEvent } from "react";
@@ -40,6 +41,10 @@ export function FolderTree({
       return [];
     }
   });
+  const [transfer, setTransfer] = useState<{
+    id: string;
+    mode: "import" | "export";
+  } | null>(null);
   const [edit, setEdit] = useState<Folder | null>(null),
     [isNew, setNew] = useState(false),
     [menu, setMenu] = useState<string | null>(null);
@@ -515,6 +520,24 @@ export function FolderTree({
                 <button role="menuitem" onClick={() => void createNote(f.id)}>
                   新建笔记
                 </button>
+                <button
+                  role="menuitem"
+                  onClick={() => {
+                    setTransfer({ id: f.id, mode: "import" });
+                    setMenu(null);
+                  }}
+                >
+                  导入笔记到此目录
+                </button>
+                <button
+                  role="menuitem"
+                  onClick={() => {
+                    setTransfer({ id: f.id, mode: "export" });
+                    setMenu(null);
+                  }}
+                >
+                  导出此目录及子目录
+                </button>
                 <button role="menuitem" onClick={() => begin(f.id)}>
                   新建子文件夹
                 </button>
@@ -567,6 +590,14 @@ export function FolderTree({
   const notes = data!.notes.filter((n) => n.folderId && ids.has(n.folderId));
   return (
     <div ref={treeRef} className="folder-tree-inner">
+      {transfer && (
+        <DirectoryTransfer
+          section={section}
+          folderId={transfer.id}
+          mode={transfer.mode}
+          onClose={() => setTransfer(null)}
+        />
+      )}
       <div className="tree-toolbar">
         <strong>{sectionNames[section]}</strong>
         <button

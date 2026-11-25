@@ -799,3 +799,27 @@ body.dark .code-container .hljs-literal {
   flex-wrap: wrap;
   width: 100%;
 }
+
+.transfer-target {
+  overflow-wrap: anywhere;
+  padding: 12px;
+  background: var(--soft);
+  border-radius: 8px;
+}
+.transfer-preview {
+  max-height: 300px;
+  overflow: auto;
+  padding: 0;
+  list-style: none;
+}
+.transfer-preview li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid var(--line);
+  padding: 8px;
+}
+.transfer-preview small {
+  white-space: nowrap;
+  color: var(--sub);
+}

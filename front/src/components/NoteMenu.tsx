@@ -1,3 +1,7 @@
+import { exportServer } from "../data/server";
+import { savePendingEditor } from "../data/pending-editor";
+import { demoMode } from "../data/repository";
+import { exportNote } from "../lib/export";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { type Note } from "../data/types";
@@ -101,6 +105,33 @@ export function NoteMenu({
           }
         >
           {current.favorite ? "取消收藏" : "收藏笔记"}
+        </button>
+      )}
+      <button
+        role="menuitem"
+        disabled={busy}
+        onClick={() =>
+          void act(async () => {
+            await savePendingEditor(note.id);
+            if (demoMode) await exportNote(current, data!);
+            else await exportServer(note.id);
+          })
+        }
+      >
+        导出 Markdown / 附件包
+      </button>
+      {!demoMode && (
+        <button
+          role="menuitem"
+          disabled={busy}
+          onClick={() =>
+            void act(async () => {
+              await savePendingEditor(note.id);
+              await exportServer(note.id, true);
+            })
+          }
+        >
+          导出 PDF
         </button>
       )}
       <button
