@@ -1,3 +1,4 @@
+import { copyText } from "../lib/clipboard";
 import { demoMode } from "../data/repository";
 import { useNavigate } from "react-router-dom";
 import type { Answer, Evidence } from "../data/types";
@@ -105,9 +106,9 @@ export function ConversationMessages({
                 <button
                   className="text-button"
                   onClick={() =>
-                    navigator.clipboard
-                      .writeText(item.answer!.text)
-                      .catch(() => setError("复制失败，请选中文字复制。"))
+                    copyText(item.answer!.text).catch(() =>
+                      setError("复制失败，请选中文字复制。"),
+                    )
                   }
                 >
                   复制回答

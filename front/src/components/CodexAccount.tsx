@@ -1,3 +1,4 @@
+import { copyText } from "../lib/clipboard";
 import { useEffect, useRef, useState } from "react";
 import { api, write } from "../data/server";
 import { ErrorMessage } from "./Primitives";
@@ -140,9 +141,9 @@ export function CodexAccount({
               <button
                 className="secondary"
                 onClick={() =>
-                  navigator.clipboard
-                    .writeText(status.login!.userCode || "")
-                    .catch(() => setError("复制失败，请手动复制设备码"))
+                  copyText(status.login!.userCode || "").catch(() =>
+                    setError("复制失败，请手动复制设备码"),
+                  )
                 }
               >
                 复制设备码

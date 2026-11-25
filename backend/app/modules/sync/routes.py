@@ -193,8 +193,8 @@ def register(app):
 
     @app.get("/api/v1/runtime/access")
     def access(request: Request):
-        p = db.config.root / "runtime/lan-status.json"
-        return response(request, json.loads(p.read_text(encoding="utf-8")) if p.exists() else {"state": "disabled"})
+        from app.platform.lan import access_status
+        return response(request, access_status(db.config.root))
 
     @app.post("/api/v1/runtime/lan")
     def lan(cmd: LAN, request: Request):

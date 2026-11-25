@@ -32,10 +32,15 @@ def main():
         recovery_db.engine.dispose()
     (cfg.root / "runtime/supervisor.pid").write_text(str(os.getpid()))
     children = []
+    from app.supervisor.lan import LANListeners
+    lan = LANListeners(cfg.root)
+    (cfg.root / "runtime/lan-command.json").unlink(missing_ok=True)
     shutdown = cfg.root / "runtime/stop-request.json"
     shutdown.unlink(missing_ok=True)
 
     def stop(*args, code=0):
+        lan.stop()
+        lan.write("disabled")
         if os.name == "nt":
             atomic_json(cfg.root / "runtime/worker-stop.json", {"action": "stop"})
             atomic_json(cfg.root / "runtime/api-stop.json", {"action": "stop"})
@@ -74,71 +79,20 @@ def main():
     (cfg.root / "runtime/worker-stop.json").unlink(missing_ok=True)
     children.append(subprocess.Popen(runtime_command("worker"), creationflags=0x08000000 if os.name == "nt" else 0))
     print("GuLuNote API: http://127.0.0.1:" + os.getenv("GULUNOTE_PORT", "8000"), flush=True)
-    lan = None
     command = cfg.root / "runtime/lan-command.json"
-    status = cfg.root / "runtime/lan-status.json"
-    atomic_json(status, {"state": "disabled"})
-    lan_started = 0
     while all(p.poll() is None for p in children[:2]):
-        if lan and lan.poll() is not None:
-            children.remove(lan)
-            lan = None
-            atomic_json(status, {"state": "failed", "error": "局域网监听进程已退出，可重新启用"})
         if shutdown.exists():
             shutdown.unlink()
             stop()
         if command.exists():
-            cmd = json.loads(command.read_text(encoding="utf-8"))
-            command.unlink()
-            if cmd["action"] == "disable":
-                if lan:
-                    lan.kill()
-                    lan.wait()
-                    children.remove(lan)
-                    lan = None
-                atomic_json(status, {"state": "disabled", "operation_id": cmd["operation_id"]})
-            elif not lan:
-                cert = os.getenv("GULUNOTE_TLS_CERT")
-                key = os.getenv("GULUNOTE_TLS_KEY")
-                if not cert or not key:
-                    atomic_json(
-                        status, {"state": "failed", "error": "请先配置受手机信任的证书与私钥"}
-                    )
-                else:
-                    port = os.getenv("GULUNOTE_LAN_PORT", "8443")
-                    lan = subprocess.Popen(
-                        runtime_command("api-lan"),
-                        creationflags=0x08000000 if os.name == "nt" else 0,
-                    )
-                    children.append(lan)
-                    lan_started = time.monotonic()
-                    atomic_json(
-                        status,
-                        {"state": "starting", "port": port},
-                    )
-        if lan and json.loads(status.read_text(encoding="utf-8")).get("state") == "starting":
-            import http.client
-            import ssl
-
-            probe = http.client.HTTPSConnection(
-                "127.0.0.1", int(port), timeout=0.5, context=ssl._create_unverified_context()
-            )
             try:
-                probe.request("GET", "/api/v1/health/ready")
-                if probe.getresponse().status == 200:
-                    atomic_json(
-                        status,
-                        {
-                            "state": "running",
-                            "port": port,
-                            "urls": [o for o in cfg.origins if o.startswith("https://")],
-                        },
-                    )
-            except OSError:
-                if time.monotonic() - lan_started > 15:
-                    lan.kill()
-            finally:
-                probe.close()
+                cmd = json.loads(command.read_text(encoding="utf-8"))
+                command.unlink()
+                lan.command(cmd)
+            except (OSError, ValueError, KeyError):
+                lan.stop()
+                lan.write("failed", error="局域网开关请求未完成，请重试")
+        lan.tick()
         time.sleep(0.5)
     stop(code=1)
 

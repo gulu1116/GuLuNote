@@ -340,7 +340,7 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
             本机服务：
             {demoMode ? "未接入" : connectionError ? "不可达" : "已连接"}
           </p>
-          <p>当前页面地址：{location.origin}</p>
+          <p>当前设备连接地址：{location.origin}</p>
           {!demoMode && <RuntimeAccess />}
           <button className="secondary" onClick={() => void reload()}>
             重新检查

@@ -50,12 +50,12 @@ def main(argv=None):
         import time
 
         config = uvicorn.Config(
-            "app.main:admin" if role == "api-admin" else "app.main:api",
+            "app.main:admin" if role == "api-admin" else "app.main:lan",
             factory=True, access_log=False,
-            host=os.getenv("GULUNOTE_BIND", "127.0.0.1") if role == "api-admin" else "0.0.0.0",
-            port=int(os.getenv("GULUNOTE_PORT", "8000") if role == "api-admin" else os.getenv("GULUNOTE_LAN_PORT", "8443")),
-            ssl_certfile=os.getenv("GULUNOTE_TLS_CERT") if role == "api-lan" else None,
-            ssl_keyfile=os.getenv("GULUNOTE_TLS_KEY") if role == "api-lan" else None,
+            host=os.getenv("GULUNOTE_BIND", "127.0.0.1") if role == "api-admin" else os.environ["GULUNOTE_LAN_BIND"],
+            port=int(os.getenv("GULUNOTE_PORT", "8000") if role == "api-admin" else os.getenv("GULUNOTE_LAN_PORT", os.getenv("GULUNOTE_PORT", "8000"))),
+            proxy_headers=False,
+
         )
         server = uvicorn.Server(config)
         stop = Path(os.environ["GULUNOTE_DATA_ROOT"]) / "runtime/api-stop.json"

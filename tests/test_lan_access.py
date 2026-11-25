@@ -1,0 +1,35 @@
+from fastapi.testclient import TestClient
+from app.main import create_app
+from app.platform.lan import private_address, addresses, access_status
+from test_notes import post
+
+
+def test_lan_is_same_origin_and_never_management(db, monkeypatch):
+    monkeypatch.setenv("GULUNOTE_LAN_ADDRESSES", "10.42.0.2,127.0.0.1,8.8.8.8")
+    monkeypatch.setenv("GULUNOTE_LAN_PUBLIC_PORT", "8000")
+    with TestClient(create_app(db.config, lan=True), base_url="http://10.42.0.2:8000") as c:
+        boot = c.get("/api/v1/bootstrap").json()["data"]
+        assert boot["capabilities"]["management"] is False
+        c.epoch = boot["library_epoch"]
+        c.headers["x-csrf-token"] = boot["csrf_token"]
+        c.headers["Origin"] = "http://10.42.0.2:8000"
+        assert post(c, "/notes", title="LAN", markdown="plain HTTP works").status_code == 200
+        assert post(c, "/runtime/lan", action="disable").status_code == 403
+        assert post(c, "/providers", display_name="forbidden", kind="mock", endpoint="", model="mock").status_code == 403
+        assert c.get("/api/v1/bootstrap", headers={"Host":"127.0.0.1:8000", "Origin":"http://127.0.0.1:8000", "X-Forwarded-For":"127.0.0.1", "X-Forwarded-Host":"localhost"}).status_code == 403
+        assert c.get("/api/v1/bootstrap", headers={"Host":"evil.example"}).status_code == 403
+        assert post(c, "/notes", title="CSRF").status_code == 200
+        c.headers["Origin"] = "http://10.42.0.3:8000"
+        assert post(c, "/notes", title="wrong origin").status_code == 403
+        c.headers["Origin"] = "http://10.42.0.2:8000"
+        c.headers["sec-fetch-site"] = "cross-site"
+        assert post(c, "/notes", title="cross site").status_code == 403
+    assert addresses() == ["10.42.0.2"]
+    assert access_status(db.config.root)["urls"] == ["http://10.42.0.2:8000"]
+
+
+def test_only_local_network_addresses_are_lan_targets():
+    for host in ("10.1.2.3", "192.168.1.20", "172.16.1.2", "169.254.1.2"):
+        assert private_address(host)
+    for host in ("127.0.0.1", "localhost", "example.com", "8.8.8.8", "0.0.0.0", "100.64.0.1", None):
+        assert not private_address(host)

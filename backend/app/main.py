@@ -43,7 +43,7 @@ def respond(request, ack: Ack):
     return response(request, ack.data, ack.epoch, ack.status, ack.replayed)
 
 
-def create_app(config=None, management=False):
+def create_app(config=None, management=False, lan=False):
     config = config or Config.load()
     db = Database(config)
     secret = session_secret(config.root)
@@ -67,11 +67,12 @@ def create_app(config=None, management=False):
                 host = urlparse("http://" + request.headers.get("host", "")).hostname
             except ValueError:
                 host = None
-            require(host in config.hosts, "INVALID_HOST", "访问地址不在允许列表中", 403)
+            from app.platform.lan import private_address
+            allowed_host = private_address(host) if lan else host in config.hosts
+            require(allowed_host, "INVALID_HOST", "访问地址不在允许列表中", 403)
             origin = request.headers.get("origin")
-            require(
-                not origin or origin in config.origins, "INVALID_ORIGIN", "请求来源不受信任", 403
-            )
+            allowed_origin = origin == "http://" + request.headers.get("host", "") if lan else origin in config.origins
+            require(not origin or allowed_origin, "INVALID_ORIGIN", "请求来源不受信任", 403)
             if request.url.path.startswith("/api/v1/") and request.url.path not in {
                 "/api/v1/bootstrap",
                 "/api/v1/health/live",
@@ -434,3 +435,7 @@ def api():
 
 def admin():
     return create_app(management=True)
+
+
+def lan():
+    return create_app(lan=True)

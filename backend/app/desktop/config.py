@@ -50,7 +50,7 @@ class DesktopConfig:
         else:
             self.values = dict(
                 config_version=1, installation_id=str(uuid4()),
-                http_port=available_port(18080), mysql_port=available_port(13306),
+                http_port=available_port(8000), mysql_port=available_port(13306),
                 mysql_schema="gulunote", lan_enabled=False,
             )
             self.save()
@@ -114,6 +114,4 @@ class DesktopConfig:
         )
         for field in ("GULUNOTE_TLS_CERT", "GULUNOTE_TLS_KEY", "GULUNOTE_LAN_PORT"):
             env.pop(field, None)
-        if values.get("tls_cert"):
-            env.update(GULUNOTE_TLS_CERT=values["tls_cert"], GULUNOTE_TLS_KEY=values["tls_key"], GULUNOTE_LAN_PORT=str(values.get("lan_port", 8443)))
         return env

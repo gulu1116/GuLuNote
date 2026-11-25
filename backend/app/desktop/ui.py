@@ -69,24 +69,8 @@ def main():
         background(lambda: request(config, "restore", path=path), preview_ready)
 
     def connection():
-        from app.desktop.lan import configure, firewall
-
-        host = simpledialog.askstring("局域网访问", "输入这台电脑的局域网 IP 或域名：", parent=root)
-        if not host:
-            return
-        use_cert = messagebox.askyesno("HTTPS 证书", "是否导入已有证书？选择“否”将生成本机证书，手机首次使用需手工信任。")
-        cert = filedialog.askopenfilename(title="选择 PEM 证书") if use_cert else None
-        key = filedialog.askopenfilename(title="选择 PEM 私钥") if cert else None
-        if use_cert and not (cert and key):
-            return
-
-        def setup():
-            info = configure(config, host.strip(), cert, key)
-            firewall(config, True)
-            request(config, "reload_connection")
-            return info
-
-        background(setup, lambda result: messagebox.showinfo("连接配置已保存", f"{result['url']}\n公开证书：{result['certificate']}\nSHA-256：{result['fingerprint']}\n\n请在网页设置中启用局域网访问，并在手机上核对指纹、信任证书。"))
+        import webbrowser
+        webbrowser.open(config.url + "/settings/connection")
 
     def diagnostics():
         current = state(config)

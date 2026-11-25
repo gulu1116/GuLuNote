@@ -1,3 +1,4 @@
+import { copyText } from "../lib/clipboard";
 import { useState } from "react";
 export function BackupGuide() {
   const [copied, setCopied] = useState("");
@@ -10,7 +11,7 @@ export function BackupGuide() {
   const restore = `${prefix} stop app\n${prefix} run --rm --no-deps app python -m app.supervisor.backup restore /data/backups/替换成你的备份文件名.zip --replace-existing\n${prefix} up -d app`;
   const copy = async (text: string) => {
     try {
-      await navigator.clipboard.writeText(text);
+      await copyText(text);
       setCopied("命令已复制。请在项目目录逐条执行，上一条成功后再执行下一条。");
     } catch {
       setCopied("请手动选择并复制下面的命令。");

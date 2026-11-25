@@ -1,3 +1,4 @@
+import { copyText } from "../lib/clipboard";
 import { useState } from "react";
 import { type Note } from "../data/types";
 import { useLibrary } from "../data/context";

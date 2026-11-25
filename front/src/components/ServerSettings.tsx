@@ -5,7 +5,7 @@ import { useLibrary } from "../data/context";
 import { ErrorMessage, Modal } from "./Primitives";
 import { CodexAccount } from "./CodexAccount";
 import { aiErrorMessage } from "../lib/ai-errors";
-import { DesktopTools } from "./DesktopTools";
+import { copyText } from "../lib/clipboard";
 import {
   type Provider,
   providerStatus,
@@ -659,18 +659,36 @@ export function RuntimeAccess() {
   }, []);
   return (
     <>
-      <p>局域网监听：{status?.state || "正在检查"}</p>
-      {local && <DesktopTools connection />}
+      <p role="status">
+        局域网访问：
+        {{
+          running: "已开启",
+          starting: "正在开启",
+          disabled: "已关闭",
+          failed: "开启失败",
+        }[status?.state || ""] || "正在检查"}
+      </p>
       {status?.urls?.map((u) => (
         <p key={u}>
-          <a href={u}>{u}</a>
+          <a href={u}>{u}</a>{" "}
+          <button
+            className="text-button"
+            onClick={() => void copyText(u).catch((e) => setError(e.message))}
+          >
+            复制地址
+          </button>
         </p>
       ))}
       <ErrorMessage message={error || status?.error || ""} />
-      <p>启用前需配置证书、允许的地址和来源；手机须信任该证书。</p>
+      <p>
+        开启后，同一局域网的设备直接打开上方地址即可使用，无需证书。仅在可信网络中开启，网络内设备可读取和编辑笔记；账号配置与备份仍只能在本机操作。
+      </p>
+      {status && !status.urls?.length && (
+        <p>暂未检测到可用的局域网地址，请连接 Wi-Fi 或有线网络后重试。</p>
+      )}
       <button
         className="secondary"
-        disabled={!local || busy}
+        disabled={!local || busy || status?.state === "starting"}
         onClick={() => {
           setBusy(true);
           setError("");

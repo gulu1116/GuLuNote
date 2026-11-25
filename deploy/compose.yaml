@@ -26,10 +26,10 @@ services:
       GULUNOTE_DB_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD}
       GULUNOTE_DATA_ROOT: /data
       GULUNOTE_FRONT_DIST: /app/front/dist
-      GULUNOTE_RENDER_ORIGIN: http://127.0.0.1:8000
+      GULUNOTE_RENDER_ORIGIN: http://127.0.0.1:8001
       GULUNOTE_HOSTS: ${GULUNOTE_HOSTS:-localhost,127.0.0.1}
       # Keep the internal renderer origin when the published host port is customized.
-      GULUNOTE_ORIGINS: ${GULUNOTE_ORIGINS:-http://localhost:8000},http://127.0.0.1:8000
+      GULUNOTE_ORIGINS: ${GULUNOTE_ORIGINS:-http://localhost:8000},http://127.0.0.1:8000,http://127.0.0.1:8001
     volumes: ["${GULUNOTE_DATA_ROOT:-../data}:/data"]
     command: ["python", "scripts/migrate.py"]
     depends_on: {mysql: {condition: service_healthy}}
@@ -40,18 +40,21 @@ services:
     environment:
       <<: *env
       GULUNOTE_BIND: 0.0.0.0
-      GULUNOTE_TLS_CERT: ${GULUNOTE_TLS_CERT:-}
-      GULUNOTE_TLS_KEY: ${GULUNOTE_TLS_KEY:-}
+      GULUNOTE_PORT: "8001"
+      GULUNOTE_LAN_PORT: "8000"
+      GULUNOTE_LAN_PUBLIC_PORT: "8000"
+      GULUNOTE_LAN_BIND: 0.0.0.0
+      GULUNOTE_LAN_ADDRESSES: ${GULUNOTE_LAN_ADDRESSES:-}
       GULUNOTE_CODEX_SOCKET: /run/codex/bridge.sock
     volumes: ["${GULUNOTE_DATA_ROOT:-../data}:/data", "codex-ipc:/run/codex"]
-    ports: ["127.0.0.1:8000:8000", "8443:8443"]
+    ports: ["127.0.0.1:8000:8001"]
     command: ["python", "-m", "app.supervisor.main"]
     depends_on:
       migrate: {condition: service_completed_successfully}
       codex: {condition: service_started}
     stop_grace_period: 30s
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/ready', timeout=3)"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/api/v1/health/ready', timeout=3)"]
       interval: 15s
       timeout: 5s
       retries: 3

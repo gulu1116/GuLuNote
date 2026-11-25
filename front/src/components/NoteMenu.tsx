@@ -1,3 +1,4 @@
+import { copyText } from "../lib/clipboard";
 import { exportServer } from "../data/server";
 import { savePendingEditor } from "../data/pending-editor";
 import { demoMode } from "../data/repository";
@@ -147,11 +148,7 @@ export function NoteMenu({
         role="menuitem"
         onClick={() =>
           void act(async () => {
-            if (!navigator.clipboard)
-              throw Error("当前浏览器无法复制，请打开笔记后从地址栏复制链接");
-            await navigator.clipboard.writeText(
-              `${location.origin}/notes/${note.id}`,
-            );
+            await copyText(`${location.origin}/notes/${note.id}`);
             notify("笔记链接已复制");
           })
         }

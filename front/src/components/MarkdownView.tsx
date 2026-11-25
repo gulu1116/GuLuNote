@@ -1,3 +1,4 @@
+import { copyText } from "../lib/clipboard";
 import { useEffect, useRef, useState } from "react";
 import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -192,8 +193,7 @@ export function MarkdownView({ body }: { body: string }) {
                       "code",
                     )?.textContent;
                   if (code)
-                    navigator.clipboard
-                      .writeText(code)
+                    copyText(code)
                       .then(() => notify("代码已复制"))
                       .catch(() => notify("无法访问剪贴板，请选择代码后复制"));
                 }}

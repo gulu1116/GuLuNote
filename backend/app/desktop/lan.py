@@ -71,7 +71,7 @@ def firewall(config, enable):
         program = config.bundle.parent / "GuLuNote.Cli.exe"
         if not program.is_file():
             raise RuntimeError("安装程序缺失，请先修复安装")
-        params = ["advfirewall", "firewall", "add", "rule", f"name={name}", "dir=in", "action=allow", "protocol=TCP", "localport=8443", "profile=private", "remoteip=LocalSubnet", f"program={program}"]
+        params = ["advfirewall", "firewall", "add", "rule", f"name={name}", "dir=in", "action=allow", "protocol=TCP", f"localport={config.values['http_port']}", "profile=private", "remoteip=LocalSubnet", f"program={program}"]
     else:
         params = ["advfirewall", "firewall", "delete", "rule", f"name={name}"]
     result = shell.ShellExecuteEx(fMask=shellcon.SEE_MASK_NOCLOSEPROCESS, lpVerb="runas", lpFile="netsh.exe", lpParameters=subprocess.list2cmdline(params), nShow=win32con.SW_HIDE)
