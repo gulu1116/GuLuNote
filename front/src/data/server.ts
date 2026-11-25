@@ -1179,11 +1179,16 @@ export async function askServer(
     ...(options.includeTasks ? { include_tasks: true } : {}),
     ...(options.pdfIds?.length ? { pdf_asset_ids: options.pdfIds } : {}),
   };
-  const providerId = await selectedProvider();
+  const providerId = options.providerId || (await selectedProvider());
   const provider = (await api("/providers")).items.find(
     (p: any) => p.id === providerId,
   );
   if (!provider) throw Error("所选服务商已删除，请重新选择");
+  if (
+    options.providerRevision &&
+    String(provider.revision) !== options.providerRevision
+  )
+    throw Error("当前账号配置已变化，请刷新并开始新对话。");
   const key = JSON.stringify([
     boot.library_epoch,
     providerId,

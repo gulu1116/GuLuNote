@@ -285,3 +285,56 @@ it("旧服务的完整缓存仍可离线打开，断网时不能谎报已固定�
   expect(result.notes[0].body).toBe("服务端正文");
   expect(result.notes[0].bodyLoaded).toBe(true);
 });
+
+it("sends with the visible account even if another tab changes the global selection", async () => {
+  const baseFetch = globalThis.fetch;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, options?: RequestInit) => {
+      if (url.endsWith("/providers"))
+        return Response.json({
+          data: { items: [{ id: "visible", revision: "3" }] },
+        });
+      if (url.endsWith("/ai/questions")) {
+        const body = JSON.parse(String(options?.body));
+        expect(body.provider_id).toBe("visible");
+        return Response.json({
+          data: { request_id: "request", session_id: "session" },
+        });
+      }
+      if (url.endsWith("/ai/requests/request"))
+        return Response.json({
+          data: {
+            id: "request",
+            session_id: "session",
+            state: "completed",
+            evidence: [],
+            result_json: { answer: "独立账号回答", citations: [] },
+          },
+        });
+      return baseFetch(url, options);
+    }),
+  );
+  localStorage.setItem("gulunote.provider", "other-tab-account");
+  const answer = await server.askServer(
+    "问题",
+    "all",
+    new AbortController().signal,
+    undefined,
+    false,
+    undefined,
+    { providerId: "visible", providerRevision: "3" },
+  );
+  expect(answer.text).toBe("独立账号回答");
+  await expect(
+    server.askServer(
+      "问题",
+      "all",
+      new AbortController().signal,
+      undefined,
+      false,
+      undefined,
+      { providerId: "visible", providerRevision: "2" },
+    ),
+  ).rejects.toThrow("配置已变化");
+});

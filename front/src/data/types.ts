@@ -102,6 +102,8 @@ export type AIContext = {
   }[];
 };
 export type QuestionOptions = {
+  providerId?: string;
+  providerRevision?: string;
   mode?: "basic" | "agent";
   workflow?: "general" | "compare" | "decisions" | "weekly";
   includeTasks?: boolean;

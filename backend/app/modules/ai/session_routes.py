@@ -1,8 +1,8 @@
 """Named conversations retain their original scope and provider identity."""
 
 from pydantic import Field
-from fastapi import Request
-from sqlalchemy import select, update
+from fastapi import Request, Query
+from sqlalchemy import select, update, func
 from app.core.types import Command, now, iso
 from app.core.errors import require
 from app.main import response, respond
@@ -19,50 +19,78 @@ def register(app):
     db = app.state.db
 
     @app.get("/api/v1/ai/sessions")
-    def listing(request: Request, q: str = ""):
+    def listing(
+        request: Request,
+        q: str = "",
+        workflow: str = "",
+        provider_id: str = "",
+        offset: int = Query(0, ge=0),
+        limit: int = Query(50, ge=1, le=100),
+    ):
         with db.engine.connect() as conn:
             lib = db.identity(conn)
-            rows = list(
-                conn.execute(
-                    select(requests, jobs.c.payload_json)
-                    .join(jobs, jobs.c.id == requests.c.job_id)
-                    .where(
-                        requests.c.library_id == lib["id"],
-                        requests.c.epoch == lib["epoch"],
-                        requests.c.kind == "question",
+            # Rank and count over every matching conversation before pagination;
+            # a long recent conversation must not hide older conversations.
+            purpose = func.coalesce(jobs.c.payload_json["workflow"].as_string(), "general")
+            ranked = (
+                select(
+                    requests,
+                    jobs.c.payload_json,
+                    func.row_number()
+                    .over(
+                        partition_by=requests.c.session_id,
+                        order_by=(requests.c.created_at.desc(), requests.c.id.desc()),
                     )
-                    .order_by(requests.c.created_at.desc(), requests.c.id.desc())
-                    .limit(1000)
-                ).mappings()
+                    .label("position"),
+                    func.count().over(partition_by=requests.c.session_id).label("turn_count"),
+                )
+                .join(jobs, jobs.c.id == requests.c.job_id)
+                .where(
+                    requests.c.library_id == lib["id"],
+                    requests.c.epoch == lib["epoch"],
+                    requests.c.kind == "question",
+                    purpose.in_(["general", "compare", "decisions", "weekly"]),
+                    *([purpose == workflow] if workflow else []),
+                    *([requests.c.provider_id == provider_id] if provider_id else []),
+                )
+                .subquery()
             )
-            names = {
-                r["id"]: r["title"]
-                for r in conn.execute(
-                    select(sessions).where(
-                        sessions.c.library_id == lib["id"], sessions.c.epoch == lib["epoch"]
-                    )
-                ).mappings()
-            }
-        found = {}
-        for r in rows:
-            if r["payload_json"].get("workflow", "general") not in {"general", "compare", "decisions", "weekly"}:
-                continue
-            sid = r["session_id"]
-            if sid not in found:
-                found[sid] = {
-                    "id": sid,
-                    "title": names.get(sid, r["question"][:128]),
+            title = func.coalesce(sessions.c.title, ranked.c.question)
+            query = (
+                select(ranked, title.label("session_title"))
+                .outerjoin(
+                    sessions,
+                    (sessions.c.id == ranked.c.session_id)
+                    & (sessions.c.library_id == lib["id"])
+                    & (sessions.c.epoch == lib["epoch"]),
+                )
+                .where(ranked.c.position == 1, title.contains(q.strip(), autoescape=True))
+                .order_by(ranked.c.created_at.desc(), ranked.c.id.desc())
+                .offset(offset)
+                .limit(limit + 1)
+            )
+            rows = list(conn.execute(query).mappings())
+        items = []
+        for r in rows[:limit]:
+            snapshot = r["payload_json"].get("provider_snapshot", {})
+            items.append(
+                {
+                    "id": r["session_id"],
+                    "title": r["session_title"][:128],
                     "scope": r["scope_json"],
                     "workflow": r["payload_json"].get("workflow", "general"),
-                    "mode": "agent" if r["payload_json"].get("provider_snapshot", {}).get("agent_mode") else "basic",
+                    "mode": "agent" if snapshot.get("agent_mode") else "basic",
                     "provider_id": r["provider_id"],
                     "provider_revision": str(r["provider_revision"]),
+                    "provider_name": snapshot.get("display_name", "之前的服务"),
+                    "model": snapshot.get("model", ""),
                     "updated_at": iso(r["created_at"]),
-                    "count": 0,
+                    "count": r["turn_count"],
                 }
-            found[sid]["count"] += 1
-        items = [r for r in found.values() if q.casefold() in r["title"].casefold()][:50]
-        return response(request, {"items": items, "history_limit": 1000})
+            )
+        return response(
+            request, {"items": items, "next_offset": offset + limit if len(rows) > limit else None}
+        )
 
     @app.put("/api/v1/ai/sessions/{id}/title")
     def rename(id: str, cmd: Rename, request: Request):

@@ -2,7 +2,7 @@ import json
 import os
 import time
 from typing import Literal
-from fastapi import Request
+from fastapi import Request, Query
 from fastapi.responses import StreamingResponse
 from pydantic import Field
 from sqlalchemy import select, update, delete
@@ -422,23 +422,47 @@ def register(app):
         return data
 
     @app.get("/api/v1/ai/history")
-    def history(request: Request, session_id: str | None = None):
+    def history(
+        request: Request,
+        session_id: str | None = None,
+        before_id: str | None = None,
+        limit: int = Query(50, ge=1, le=100),
+    ):
         with db.engine.connect() as conn:
             lib = db.identity(conn)
+            filters = [
+                requests.c.library_id == lib["id"],
+                requests.c.epoch == lib["epoch"],
+                requests.c.kind == "question",
+            ]
+            if session_id:
+                filters.append(requests.c.session_id == session_id)
+            if before_id:
+                before = (
+                    conn.execute(select(requests).where(*filters, requests.c.id == before_id))
+                    .mappings()
+                    .first()
+                )
+                require(before, "NOT_FOUND", "历史记录已变化，请刷新对话", 404)
+                filters.append(
+                    (requests.c.created_at < before["created_at"])
+                    | ((requests.c.created_at == before["created_at"]) & (requests.c.id < before_id))
+                )
             ids = list(
                 conn.execute(
                     select(requests.c.id)
-                    .where(
-                        requests.c.library_id == lib["id"],
-                        requests.c.epoch == lib["epoch"],
-                        requests.c.kind == "question",
-                        *([requests.c.session_id == session_id] if session_id else []),
-                    )
+                    .where(*filters)
                     .order_by(requests.c.created_at.desc(), requests.c.id.desc())
-                    .limit(50)
+                    .limit(limit + 1)
                 ).scalars()
             )
-        return response(request, {"items": [snapshot(id) for id in reversed(ids)]})
+        return response(
+            request,
+            {
+                "items": [snapshot(id) for id in reversed(ids[:limit])],
+                "next_before": ids[limit - 1] if len(ids) > limit else None,
+            },
+        )
 
     @app.get("/api/v1/notes/{note_id}/ai-state")
     def note_ai_state(note_id: str, request: Request):
