@@ -148,3 +148,39 @@ def test_generated_collection_filters_do_not_coerce_ambiguous_types(client, db, 
     result, request = ask(client, db, workflow="collection", with_note=False)
     assert result["state"] != "completed"
     assert client.get("/api/v1/jobs/" + request["job_id"]).json()["data"]["last_error"] == "PROVIDER_FORMAT"
+
+
+def test_analysis_rechecks_each_part_and_repairs_format_once():
+    from app.modules.ai.analysis_context import analyze_parts
+    valid = {"summary": "保留原文限制。", "keywords": [], "folder_candidates": [], "tag_suggestions": []}
+    messages = [{"role": "system", "content": "返回分析 JSON"}, {"role": "user", "content": json.dumps({"evidence": [{"excerpt": "校验失败禁止覆盖。"}]})}]
+    calls = []
+    def generate(history, step):
+        calls.append((history, step))
+        return {"summary": "不完整的分析"} if len(calls) == 1 else valid.copy()
+    result = analyze_parts(messages, generate, lambda *args: None)
+    assert result["format_retries"] == 1 and result["summary"] == valid["summary"]
+    assert [step for _, step in calls] == [0, 1]
+    assert "未通过校验" in calls[1][0][0]["content"]
+    assert "未通过校验" not in messages[0]["content"]
+
+
+def test_analysis_repair_does_not_accept_fabricated_quotes_or_repeat_auth_calls():
+    from app.modules.ai.analysis_context import analyze_parts
+    from app.core.errors import Problem
+    messages = [{"role": "system", "content": "分析"}, {"role": "user", "content": json.dumps({"evidence": [{"excerpt": "校验失败禁止覆盖。"}]})}]
+    calls = []
+    def invented(history, step):
+        calls.append(step)
+        return {"summary": "摘要", "keywords": [], "folder_candidates": [], "tag_suggestions": [],
+                "action_items": [{"title": "不可执行", "quote": "不存在的依据"}]}
+    with pytest.raises(Problem, match="真实原文"):
+        analyze_parts(messages, invented, lambda *args: None)
+    assert calls == [0, 1]
+    def unavailable(history, step):
+        calls.append(step)
+        raise Problem("PROVIDER_AUTH_REQUIRED", "请登录")
+    calls.clear()
+    with pytest.raises(Problem, match="请登录"):
+        analyze_parts(messages, unavailable, lambda *args: None)
+    assert calls == [0]

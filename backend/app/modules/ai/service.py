@@ -13,7 +13,7 @@ from app.infrastructure.schema import jobs
 from .analysis_context import directory_context, analyze_parts, MAX_PARTS
 from .schema import providers, requests, citations, analyses, events, operations, batches, sessions
 from .provider import invoke
-from . import automation, actions, retrieval, sources, documents, workflow_generation
+from . import automation, retrieval, sources, documents, workflow_generation
 
 
 def provider(tx, id):
@@ -527,55 +527,8 @@ def run(db, job):
                 result.update(answer="本次资料未提供足够依据，请补充资料或调整范围。",
                               citations=[], no_evidence=True)
         else:
-            require(
-                isinstance(result.get("summary"), str)
-                and bool(result["summary"].strip())
-                and len(result["summary"]) <= 20000
-                and all(
-                    isinstance(result.get(k), list)
-                    for k in ["keywords", "folder_candidates", "tag_suggestions"]
-                )
-                and all(
-                    len(result[k]) <= 30
-                    and all(isinstance(v, str) and len(v) <= 128 for v in result[k])
-                    for k in ["keywords", "tag_suggestions"]
-                )
-                and len(result["folder_candidates"]) <= 20
-                and all(
-                    isinstance(f, dict)
-                    and isinstance(f.get("folder_id"), str)
-                    and isinstance(f.get("reason", ""), str)
-                    for f in result["folder_candidates"]
-                ),
-                "PROVIDER_FORMAT",
-                "分析格式不符合要求",
-                422,
-            )
-            actions.validate_items(result, current_evidence)
-            proposals = result.get("new_folder_proposals", [])
-            require(
-                isinstance(proposals, list)
-                and len(proposals) <= 20
-                and all(
-                    isinstance(p, dict)
-                    and isinstance(p.get("parent_id"), str)
-                    and isinstance(p.get("segments"), list)
-                    and 0 < len(p["segments"]) <= 20
-                    and all(isinstance(s, str) and 0 < len(s) <= 255 for s in p["segments"])
-                    for p in proposals
-                ),
-                "PROVIDER_FORMAT",
-                "新建目录建议格式不符",
-                422,
-            )
-            allowed_folders = {f["folder_id"] for f in folder_context}
-            require(
-                all(f["folder_id"] in allowed_folders for f in result["folder_candidates"])
-                and all(p["parent_id"] in allowed_folders for p in proposals),
-                "PROVIDER_FORMAT",
-                "模型建议了未提供的目录",
-                422,
-            )
+            from .analysis_context import validate_analysis
+            validate_analysis(result, current_evidence, folder_context)
             from .classification import validate_output
             validate_output(result, folder_context)
             tx.conn.execute(

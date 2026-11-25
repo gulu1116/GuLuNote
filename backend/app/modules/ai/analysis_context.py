@@ -3,7 +3,7 @@
 import json
 import re
 from sqlalchemy import select
-from app.core.errors import require
+from app.core.errors import require, Problem
 from app.modules.catalog.schema import folders, sections
 from app.modules.notes.document_parser import parse
 from app.modules.notes.schema import notes
@@ -16,8 +16,13 @@ def directory_context(tx, note):
     rows = {
         f["id"]: dict(f)
         for f in tx.conn.execute(
-            select(folders).join(sections, sections.c.id == folders.c.section_id).where(
-                folders.c.library_id == tx.lid, folders.c.state == "active", sections.c.code != "inbox")
+            select(folders)
+            .join(sections, sections.c.id == folders.c.section_id)
+            .where(
+                folders.c.library_id == tx.lid,
+                folders.c.state == "active",
+                sections.c.code != "inbox",
+            )
         ).mappings()
     }
 
@@ -41,9 +46,17 @@ def directory_context(tx, note):
             examples[fid].append(title)
     text = (note["title"] + " " + note["markdown"]).casefold()
     from .schema import classification_preferences
-    preferred = {p["folder_id"] for p in tx.conn.execute(select(classification_preferences).where(
-        classification_preferences.c.library_id == tx.lid, classification_preferences.c.enabled.is_(True)
-    )).mappings() if p["keyword"].casefold() in text}
+
+    preferred = {
+        p["folder_id"]
+        for p in tx.conn.execute(
+            select(classification_preferences).where(
+                classification_preferences.c.library_id == tx.lid,
+                classification_preferences.c.enabled.is_(True),
+            )
+        ).mappings()
+        if p["keyword"].casefold() in text
+    }
 
     def rank(f):
         terms = re.findall(
@@ -83,11 +96,93 @@ def split_document(text, max_parts=MAX_PARTS):
     return parts or [""], start
 
 
+def validate_analysis(result, evidence, folders):
+    """The same strict contract is checked before aggregation and before publication."""
+    from . import actions
+
+    require(isinstance(result, dict), "PROVIDER_FORMAT", "分析必须是 JSON 对象", 422)
+    require(
+        isinstance(result.get("summary"), str)
+        and bool(result["summary"].strip())
+        and len(result["summary"]) <= 20000
+        and all(
+            isinstance(result.get(k), list)
+            for k in ["keywords", "folder_candidates", "tag_suggestions"]
+        )
+        and all(
+            len(result[k]) <= 30 and all(isinstance(v, str) and len(v) <= 128 for v in result[k])
+            for k in ["keywords", "tag_suggestions"]
+        )
+        and len(result["folder_candidates"]) <= 20
+        and all(
+            isinstance(f, dict)
+            and isinstance(f.get("folder_id"), str)
+            and isinstance(f.get("reason", ""), str)
+            for f in result["folder_candidates"]
+        ),
+        "PROVIDER_FORMAT",
+        "分析格式不符合要求",
+        422,
+    )
+    actions.validate_items(result, evidence)
+    proposals = result.get("new_folder_proposals", [])
+    require(
+        isinstance(proposals, list)
+        and len(proposals) <= 20
+        and all(
+            isinstance(p, dict)
+            and isinstance(p.get("parent_id"), str)
+            and isinstance(p.get("segments"), list)
+            and 0 < len(p["segments"]) <= 20
+            and all(isinstance(s, str) and 0 < len(s) <= 255 for s in p["segments"])
+            for p in proposals
+        ),
+        "PROVIDER_FORMAT",
+        "新建目录建议格式不符",
+        422,
+    )
+    allowed_folders = {f["folder_id"] for f in folders}
+    require(
+        all(f["folder_id"] in allowed_folders for f in result["folder_candidates"])
+        and all(p["parent_id"] in allowed_folders for p in proposals),
+        "PROVIDER_FORMAT",
+        "模型建议了未提供的目录",
+        422,
+    )
+
+
 def analyze_parts(messages, generate, progress, max_parts=MAX_PARTS):
     payload = json.loads(messages[-1]["content"])
     evidence = payload["evidence"][0]
     parts, covered = split_document(evidence["excerpt"], max_parts)
     outputs = []
+    retries = 0
+
+    def checked(current_messages, step, current_evidence):
+        nonlocal retries
+        for attempt in range(2):
+            try:
+                # Distinct dispatch identities preserve at-most-once calls per attempt.
+                result = generate(current_messages, step * 2 + attempt)
+                validate_analysis(result, current_evidence, payload.get("folders", []))
+                return result
+            except Problem as exc:
+                if exc.code != "PROVIDER_FORMAT" or attempt:
+                    raise
+                retries += 1
+                correction = (
+                    "\n上一次返回未通过校验：" + exc.message + "。请重新返回完整 JSON 对象。"
+                    "必须包含 summary 非空字符串、keywords 字符串数组、folder_candidates 数组、"
+                    "tag_suggestions 字符串数组；没有建议时数组为空，不能用 null。"
+                    "目录 ID 只能使用提供的 folders，不能自行拼造。action_items 的 quote 必须逐字复制原文，"
+                    "没有明确行动则用空数组。不要把多段汇总拼成原文引用；保留最后一段的结论和限制。"
+                )
+                current_messages = [
+                    {**current_messages[0], "content": current_messages[0]["content"] + correction},
+                    *current_messages[1:],
+                ]
+        raise AssertionError("unreachable")
+
     for index, part in enumerate(parts):
         progress(index, len(parts))
         data = {
@@ -96,20 +191,15 @@ def analyze_parts(messages, generate, progress, max_parts=MAX_PARTS):
             "parts": len(parts),
             "evidence": [{**evidence, "excerpt": part}],
         }
-        result = generate(
+        result = checked(
             [*messages[:-1], {"role": "user", "content": json.dumps(data, ensure_ascii=False)}],
             index,
-        )
-        require(
-            isinstance(result, dict) and isinstance(result.get("summary"), str) and bool(result["summary"].strip()),
-            "PROVIDER_FORMAT",
-            "模型未返回有效摘要",
-            422,
+            data["evidence"],
         )
         outputs.append(result)
     if len(outputs) > 1:
         progress(len(parts), len(parts))
-        result = generate(
+        result = checked(
             [
                 messages[0],
                 {
@@ -125,12 +215,14 @@ def analyze_parts(messages, generate, progress, max_parts=MAX_PARTS):
                 },
             ],
             len(parts),
+            payload["evidence"],
         )
     else:
         result = outputs[0]
     require(isinstance(result, dict), "PROVIDER_FORMAT", "分析格式不符合要求", 422)
     return {
         **result,
+        "format_retries": retries,
         "coverage": {
             "read_characters": covered,
             "total_characters": len(evidence["excerpt"]),
