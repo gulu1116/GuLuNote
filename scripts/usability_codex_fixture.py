@@ -70,7 +70,7 @@ class Account(CodexProcess):
             "action": "final",
             "result": {
                 "answer": "校验值 GULU-42"
-                if "完成知识库工具测试" in messages[0]["content"]
+                if "只读工具能力测试" in messages[0]["content"]
                 else "Codex 合成回答",
                 "citations": ["E1"],
             },

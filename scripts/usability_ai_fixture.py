@@ -47,7 +47,7 @@ class SyntheticModel:
                     found = json.loads(tool_messages[0]["content"].split("：", 1)[1])["items"][0]
                     result = {"action": "read_note", "note_id": found["note_id"], "query": "校验"}
                 else:
-                    if "完成知识库工具测试" in messages[0]["content"]:
+                    if "只读工具能力测试" in messages[0]["content"]:
                         answer = {"answer": "校验值 GULU-42", "citations": ["E1"]}
                     elif "summary字符串" in messages[0]["content"]:
                         answer = {

@@ -3,7 +3,7 @@
 import argparse
 from contextlib import contextmanager
 import json
-import re
+import sys
 import traceback
 from pathlib import Path
 import time
@@ -34,7 +34,7 @@ def run(origin, output, provider=None):
             print(json.dumps(value, ensure_ascii=False), flush=True)
 
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(channel="chromium", headless=True)
+        browser = playwright.chromium.launch(channel="chromium" if sys.platform == "win32" else None, headless=True)
         context = browser.new_context(viewport={"width": 1440, "height": 1000}, locale="zh-CN")
         page = context.new_page()
         page.set_default_timeout(20000)
@@ -111,14 +111,16 @@ def run(origin, output, provider=None):
             page.get_by_label("新任务标题", exact=True).fill(task)
             page.get_by_label("新任务标题", exact=True).press("Enter")
             page.get_by_role("button", name="完成" + task, exact=True).click()
-            page.get_by_role("button", name=re.compile("^展开已完成 ")).click()
+            page.get_by_label("显示已完成", exact=True).check()
             page.get_by_role("button", name="撤销完成" + task, exact=True).wait_for()
             page.get_by_role("button", name="编辑" + task, exact=True).click()
             page.get_by_role("button", name="保存事项", exact=True).click()
         if provider:
             with case("real_ai_question_and_clickable_source"):
                 page.goto(origin + "/assistant")
+                page.get_by_role("button", name="资料与问答设置", exact=True).click()
                 page.get_by_label("回答方式", exact=True).select_option("basic")
+                page.get_by_role("button", name="完成设置", exact=True).click()
                 choice = page.get_by_label("服务商与模型", exact=True)
                 page.locator(f"select[aria-label='服务商与模型'] option[value='{provider}']").wait_for(state="attached")
                 choice.select_option(provider)

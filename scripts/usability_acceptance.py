@@ -112,10 +112,10 @@ try:
                 page.get_by_role("button", name="展开导航", exact=True).click()
                 results["navigation_mouse_keyboard_persistence_collapse"] = "passed"
                 visit("/notes/" + note["id"])
-                page.get_by_role("tab", name="分栏", exact=True).click()
+                page.get_by_label("高级编辑方式", exact=True).select_option("split")
                 expect(page.locator(".writing-grid")).to_have_attribute("data-mode", "split")
-                page.set_viewport_size({"width": 850, "height": 640})
-                expect(page.get_by_role("tab", name="编辑", exact=True)).to_have_attribute(
+                page.set_viewport_size({"width": 640, "height": 640})
+                expect(page.get_by_role("tab", name="Markdown", exact=True)).to_have_attribute(
                     "aria-selected", "true"
                 )
                 expect(page.locator(".source-block")).to_be_visible()
@@ -123,7 +123,7 @@ try:
                 page.screenshot(path=str(out / "compact-editor.png"))
             if phase == "organize":
                 visit("/sections/work/folders/root")
-                page.get_by_role("button", name="+ 新建文件夹", exact=True).click()
+                page.get_by_role("button", name="新建文件夹", exact=True).click()
                 expect(page.get_by_label("新文件夹名称", exact=True)).to_be_focused()
                 assert page.get_by_role("dialog").count() == 0
                 page.get_by_label("新文件夹名称", exact=True).fill("项目资料")
@@ -131,7 +131,7 @@ try:
                 page.wait_for_url("**/folders/*")
                 expect(page.get_by_role("heading", name="项目资料", exact=True)).to_be_visible()
                 parent = page.url.rsplit("/", 1)[-1]
-                page.get_by_role("button", name="+ 新建文件夹", exact=True).click()
+                page.get_by_role("button", name="新建文件夹", exact=True).click()
                 page.get_by_label("新文件夹名称", exact=True).fill("子目录")
                 page.get_by_label("新文件夹名称", exact=True).press("Enter")
                 expect(page.get_by_role("heading", name="子目录", exact=True)).to_be_visible()
@@ -146,7 +146,7 @@ try:
                 ).not_to_be_visible()
                 page.get_by_role("button", name="展开项目资料", exact=True).click()
                 page.get_by_role("button", name="文件夹操作子目录", exact=True).click()
-                page.get_by_role("button", name="重命名", exact=True).click()
+                page.get_by_role("menuitem", name="重命名", exact=True).click()
                 page.get_by_label("重命名文件夹", exact=True).fill("修改后的子目录")
                 page.get_by_label("重命名文件夹", exact=True).press("Enter")
                 expect(
@@ -160,7 +160,8 @@ try:
                 expect(page.locator(".cm-content")).to_be_visible()
                 created = api.get("/api/v1/notes/" + page.url.rsplit("/", 1)[-1]).json()["data"]
                 assert created["folder_id"] == child
-                assert page.locator(".editor-folders").is_visible()
+                page.reload()
+                expect(page.locator(".editor-folders")).to_be_visible()
                 page.get_by_role(
                     "button", name="工作 / 项目资料 / 修改后的子目录", exact=True
                 ).click()
@@ -172,7 +173,7 @@ try:
                     page.locator(".child-folders").get_by_role("button", name="修改后的子目录")
                 ).to_be_visible()
                 page.get_by_role("button", name="文件夹操作修改后的子目录", exact=True).click()
-                page.get_by_role("button", name="移动到…", exact=True).click()
+                page.get_by_role("menuitem", name="移动到…", exact=True).click()
                 page.get_by_role("button", name="分区根目录", exact=True).click()
                 page.get_by_role("button", name="移动到此处", exact=True).click()
                 expect(page.get_by_role("dialog")).not_to_be_visible()
@@ -213,6 +214,7 @@ try:
                     assert saved == expected_body
                 results["source_insert_at_start_middle_end"] = "passed"
                 page.get_by_role("button", name="笔记更多操作", exact=True).click()
+                page.get_by_role("menuitem", name="移动、标签与删除", exact=True).click()
                 page.get_by_label("添加标签", exact=True).fill("验收标签")
                 page.get_by_label("添加标签", exact=True).press("Enter")
                 expect(
@@ -277,7 +279,7 @@ try:
                 assert page.get_by_role("dialog").count() == 0
                 page.get_by_role("button", name="完成快速记录", exact=True).click()
                 expect(page.get_by_role("button", name="快速记录", exact=True)).not_to_be_visible()
-                page.get_by_role("button", name="展开已完成 1 项", exact=True).click()
+                page.get_by_label("显示已完成", exact=True).check()
                 expect(
                     page.locator(".completed-tasks").get_by_role(
                         "button", name="快速记录", exact=True
@@ -286,15 +288,16 @@ try:
                 page.get_by_label("搜索事项", exact=True).fill("不存在的词")
                 expect(page.locator(".planner-item")).to_have_count(0)
                 page.get_by_label("搜索事项", exact=True).fill("")
-                page.get_by_role("button", name="未安排", exact=True).click()
+                page.locator(".planner-nav button").filter(has=page.get_by_text("未安排", exact=True)).click()
                 expect(page.get_by_role("button", name="尚未安排", exact=True)).to_be_visible()
                 expect(
                     page.get_by_role("button", name="周目标今天到期", exact=True)
                 ).not_to_be_visible()
-                page.get_by_role("button", name="日", exact=True).click()
+                page.locator(".planner-nav button").filter(has=page.get_by_text("今天", exact=True)).click()
                 future = (today + timedelta(days=5)).isoformat()
                 page.get_by_label("查看计划日期", exact=True).fill(future)
-                expect(page.locator(".plan-date-nav h2")).to_have_text(future)
+                expect(page.get_by_label("查看计划日期", exact=True)).to_have_value(future)
+                expect(page.locator(".plan-date-nav h2")).to_contain_text(str(int(future[-2:])) + "日")
                 page.get_by_role("button", name="回到今天", exact=True).click()
                 expect(page.locator(".plan-date-nav h2")).to_contain_text("今天")
                 actual = api.get("/api/v1/tasks").json()["data"]["items"]
@@ -334,6 +337,9 @@ try:
                 card.get_by_role("button", name="测试知识库能力", exact=True).click()
                 expect(card).to_contain_text("知识库能力：测试通过", timeout=25000)
                 card.get_by_role("button", name="开始提问", exact=True).click()
+                page.get_by_role("button", name="资料与问答设置", exact=True).click()
+                page.get_by_label("回答方式", exact=True).select_option("agent")
+                page.get_by_role("button", name="完成设置", exact=True).click()
                 page.get_by_label("问题", exact=True).fill("第一问：验收笔记写了什么？")
                 page.get_by_role("button", name="发送问题", exact=True).click()
                 expect(page.get_by_role("heading", name="资料回答", exact=True)).to_be_visible(
@@ -361,26 +367,37 @@ try:
                 expect(page.get_by_role("heading", name="资料回答", exact=True)).to_be_visible()
                 study = next(s["root_folder_id"] for s in boot["sections"] if s["code"] == "study")
                 folder = post("/folders", parent_id=study, name="研究资料")
+                post("/notes", title="验收研究资料", markdown="可检索的验收资料。", folder_id=folder["id"])
                 page.reload()
                 expect(page.get_by_role("heading", name="资料回答", exact=True)).to_be_visible()
+                page.get_by_role("button", name="资料与问答设置", exact=True).click()
                 page.get_by_role("button", name="调整范围", exact=True).click()
-                page.locator('select[aria-label="问答范围"]').select_option(folder["id"])
+                page.get_by_role("dialog").get_by_role("button", name="研究资料", exact=True).click()
                 page.get_by_role("button", name="关闭问答范围", exact=True).click()
-                expect(page.locator(".scope-bar .tag")).to_have_text("范围：全知识库")
+                expect(page.locator(".assistant-scope")).to_contain_text("全知识库")
+                page.get_by_role("button", name="资料与问答设置", exact=True).click()
                 page.get_by_role("button", name="调整范围", exact=True).click()
-                page.locator('select[aria-label="问答范围"]').select_option(folder["id"])
+                page.get_by_role("dialog").get_by_role("button", name="研究资料", exact=True).click()
                 page.get_by_role("button", name="确认范围", exact=True).click()
-                expect(page.locator(".scope-bar .tag")).to_have_text("范围：学习 / 研究资料")
-                expect(page.locator(".conversation-entry").first).to_contain_text("全知识库")
+                expect(page.locator(".assistant-scope")).to_contain_text("学习 / 研究资料")
+                expect(page.locator(".conversation-entry")).to_have_count(0)
                 model.slow_next = True
+                before_cancel = model.calls
                 page.get_by_label("问题", exact=True).fill("第三问：停止生成")
                 page.get_by_role("button", name="发送问题", exact=True).click()
+                for _ in range(100):
+                    if model.calls > before_cancel:
+                        break
+                    time.sleep(.05)
+                assert model.calls > before_cancel
                 page.get_by_role("button", name="停止回答", exact=True).click()
-                expect(page.locator(".conversation-entry")).to_have_count(3)
+                expect(page.locator(".conversation-entry")).to_have_count(1)
                 expect(page.locator(".conversation-entry").last).to_contain_text("已停止")
                 page.reload()
-                expect(page.locator(".conversation-entry")).to_have_count(3)
+                expect(page.locator(".conversation-entry")).to_have_count(1)
                 expect(page.locator(".conversation-entry").last).to_contain_text("已停止")
+                page.get_by_role("button", name="第一问：验收笔记写了什么？ 自由提问 · 2 轮", exact=True).click()
+                expect(page.locator(".conversation-entry")).to_have_count(2)
                 expect(page.locator(".conversation-entry").first).to_contain_text("第一问")
                 results["api_setup_models_connection_and_synthetic_knowledge_probe"] = "passed"
                 results["multi_turn_failure_pairing_history_reload_citation_and_scope_metadata"] = (
@@ -389,18 +406,22 @@ try:
                 results["scope_cancel_and_stopped_question_survive_reload"] = "passed"
                 page.screenshot(path=str(out / "ai-history.png"))
                 visit("/notes/" + note["id"])
-                page.get_by_role("button", name="AI 分析", exact=True).click()
+                page.get_by_role("button", name="AI 归类", exact=True).click()
+                page.get_by_label("分析方式", exact=True).select_option("agent")
                 page.get_by_role("button", name="确认分析", exact=True).click()
+                page.locator("summary").filter(has_text="摘要与依据").click()
                 expect(page.get_by_text("已有分析结果", exact=True)).to_be_visible(timeout=25000)
                 calls = model.calls
-                page.get_by_role("button", name="关闭分析当前笔记", exact=True).click()
-                page.get_by_role("button", name="AI 分析", exact=True).click()
+                page.get_by_role("button", name="关闭笔记助手", exact=True).click()
+                page.get_by_role("button", name="AI 归类", exact=True).click()
+                page.locator("summary").filter(has_text="摘要与依据").click()
                 expect(page.get_by_text("已有分析结果", exact=True)).to_be_visible()
                 assert model.calls == calls
-                page.get_by_role("button", name="关闭分析当前笔记", exact=True).click()
+                page.get_by_role("button", name="关闭笔记助手", exact=True).click()
                 page.reload()
                 expect(page.locator(".cm-content")).to_be_visible()
-                page.get_by_role("button", name="AI 分析", exact=True).click()
+                page.get_by_role("button", name="AI 归类", exact=True).click()
+                page.locator("summary").filter(has_text="摘要与依据").click()
                 expect(page.get_by_text("已有分析结果", exact=True)).to_be_visible()
                 assert model.calls == calls
                 results["analysis_reopen_and_reload_without_repeated_model_call"] = "passed"
@@ -419,7 +440,7 @@ try:
                     page.get_by_role("button", name="登录 Codex 账号", exact=True).click()
                 popup.value.wait_for_url("https://auth.openai.com/**")
                 card = page.locator(".provider-card").filter(
-                    has=page.get_by_role("heading", name="Codex 账号", exact=True)
+                    has=page.get_by_role("heading", name="Codex 账号 1", exact=True)
                 )
                 expect(card).to_be_visible()
                 card.get_by_role("button", name="取消登录", exact=True).click()
@@ -436,9 +457,12 @@ try:
                 card.get_by_role("button", name="测试知识库能力", exact=True).click()
                 expect(card).to_contain_text("知识库能力：测试通过", timeout=25000)
                 card.get_by_role("button", name="开始提问", exact=True).click()
+                page.get_by_role("button", name="资料与问答设置", exact=True).click()
+                page.get_by_label("回答方式", exact=True).select_option("agent")
+                page.get_by_role("button", name="完成设置", exact=True).click()
                 page.get_by_label("问题", exact=True).fill("验收内容")
                 page.get_by_role("button", name="发送问题", exact=True).click()
-                expect(page.get_by_text("Codex 合成回答", exact=True)).to_be_visible(timeout=20000)
+                expect(page.locator(".answer-body p").filter(has_text="Codex 合成回答")).to_be_visible(timeout=20000)
                 visit("/settings/ai")
                 page.once("dialog", lambda d: d.accept())
                 page.get_by_role("button", name="退出账号", exact=True).click()
@@ -468,7 +492,7 @@ try:
                 expect(page.locator(".backup-guide")).to_contain_text("stop app")
                 assert page.get_by_role("heading", name="恢复浏览器备份", exact=True).count() == 0
                 visit("/notes/" + note["id"])
-                page.get_by_role("tab", name="分栏", exact=True).click()
+                page.get_by_label("高级编辑方式", exact=True).select_option("split")
                 handle = page.get_by_role("separator", name="调整编辑与预览宽度", exact=True)
                 handle.scroll_into_view_if_needed()
                 box = handle.bounding_box()
@@ -481,7 +505,7 @@ try:
                 reference = post("/notes", title="富文本引用目标", markdown="参考资料")
                 page.reload()
                 expect(page.locator(".cm-content")).to_be_visible()
-                page.get_by_role("tab", name="富文本", exact=True).click()
+                page.get_by_label("高级编辑方式", exact=True).select_option("rich")
                 block = page.get_by_role("textbox", name="富文本内容块", exact=True).first
                 block.fill("abcdef")
                 block.evaluate(
