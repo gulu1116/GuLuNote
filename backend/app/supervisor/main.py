@@ -33,6 +33,7 @@ def main():
     (cfg.root / "runtime/supervisor.pid").write_text(str(os.getpid()))
     children = []
     from app.supervisor.lan import LANListeners
+
     lan = LANListeners(cfg.root)
     (cfg.root / "runtime/lan-command.json").unlink(missing_ok=True)
     shutdown = cfg.root / "runtime/stop-request.json"
@@ -77,7 +78,11 @@ def main():
         )
     )
     (cfg.root / "runtime/worker-stop.json").unlink(missing_ok=True)
-    children.append(subprocess.Popen(runtime_command("worker"), creationflags=0x08000000 if os.name == "nt" else 0))
+    children.append(
+        subprocess.Popen(
+            runtime_command("worker"), creationflags=0x08000000 if os.name == "nt" else 0
+        )
+    )
     print("GuLuNote API: http://127.0.0.1:" + os.getenv("GULUNOTE_PORT", "8000"), flush=True)
     command = cfg.root / "runtime/lan-command.json"
     while all(p.poll() is None for p in children[:2]):

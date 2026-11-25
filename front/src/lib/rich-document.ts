@@ -91,3 +91,10 @@ export function richDocument(source: string) {
       JSON.stringify(doc) === original ? source : serializeRichDocument(doc),
   };
 }
+
+export function richInsertion(source: string): JSONContent[] {
+  const nodes = parseRichDocument(source).content || [];
+  return nodes.length === 1 && nodes[0].type === "paragraph"
+    ? nodes[0].content || []
+    : nodes;
+}

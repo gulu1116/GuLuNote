@@ -2,5 +2,5 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/common.sh "$@"
-if [[ $MODE == compose ]]; then exec docker compose --env-file .env -f deploy/compose.yaml up -d; fi
+if [[ $MODE == compose ]]; then exec python3 deploy/run.py up -d; fi
 exec "$GULUNOTE_PYTHON" -m app.supervisor.main

@@ -47,6 +47,7 @@ def run(origin, providers, output):
         for index, provider in enumerate(providers):
             configured = next(v for v in api.get("/providers").json()["data"]["items"] if v["id"] == provider)
             page.goto(origin + "/settings/ai")
+            page.locator(".provider-list button").filter(has_text=configured["display_name"]).click()
             card = page.locator(".provider-card").filter(has=page.get_by_role("heading", name=configured["display_name"], exact=True))
             expect(card).to_be_visible()
             setup = card.get_by_role("button", name="检查并开始提问", exact=True)

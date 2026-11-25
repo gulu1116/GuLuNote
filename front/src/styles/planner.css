@@ -74,7 +74,7 @@
 }
 .week-grid {
   display: grid;
-  grid-template-columns: repeat(7, minmax(160px, 1fr));
+  grid-template-columns: repeat(7, minmax(140px, 1fr));
   border: 1px solid var(--line);
   border-radius: 8px;
   overflow: hidden;
@@ -268,4 +268,25 @@
 }
 .week-day .planner-item[draggable="true"] {
   cursor: grab;
+}
+
+.planner-workspace.week-layout {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+.week-layout .planner-nav {
+  flex-direction: row;
+  flex-wrap: wrap;
+  position: static;
+}
+.week-layout .planner-nav button {
+  width: auto;
+  gap: 12px;
+}
+.week-scroll::-webkit-scrollbar {
+  height: 8px;
+}
+.week-scroll::-webkit-scrollbar-thumb {
+  background: var(--line);
+  border-radius: 8px;
 }

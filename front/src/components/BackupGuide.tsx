@@ -6,7 +6,7 @@ export function BackupGuide() {
     "gulunote-" +
     new Date().toISOString().slice(0, 19).replace(/[-:T]/g, "") +
     ".zip";
-  const prefix = "docker compose --env-file .env -f deploy/compose.yaml";
+  const prefix = "python3 deploy/run.py";
   const backup = `${prefix} stop app\n${prefix} run --rm --no-deps app python -m app.supervisor.backup backup /data/backups/${filename}\n${prefix} up -d app`;
   const restore = `${prefix} stop app\n${prefix} run --rm --no-deps app python -m app.supervisor.backup restore /data/backups/替换成你的备份文件名.zip --replace-existing\n${prefix} up -d app`;
   const copy = async (text: string) => {

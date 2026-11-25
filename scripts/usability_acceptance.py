@@ -112,7 +112,7 @@ try:
                 page.get_by_role("button", name="展开导航", exact=True).click()
                 results["navigation_mouse_keyboard_persistence_collapse"] = "passed"
                 visit("/notes/" + note["id"])
-                page.get_by_label("高级编辑方式", exact=True).select_option("split")
+                page.get_by_role("tab", name="分栏", exact=True).click()
                 expect(page.locator(".writing-grid")).to_have_attribute("data-mode", "split")
                 page.set_viewport_size({"width": 640, "height": 640})
                 expect(page.get_by_role("tab", name="Markdown", exact=True)).to_have_attribute(
@@ -316,7 +316,7 @@ try:
                 expect(page.get_by_role("button", name="发送问题", exact=True)).to_be_disabled()
                 page.get_by_role("button", name="添加 API 服务", exact=True).click()
                 expect(page.get_by_label("HTTPS API 地址", exact=True)).to_be_visible()
-                assert page.get_by_role("dialog").count() == 0
+                assert page.get_by_role("dialog").count() == 1
                 page.get_by_label("服务名称", exact=True).fill("验收服务")
                 page.get_by_label("HTTPS API 地址", exact=True).fill(
                     model.url + "/chat/completions"
@@ -331,6 +331,7 @@ try:
                 assert provider["endpoint"] == model.url
                 card.get_by_role("button", name="读取模型列表", exact=True).click()
                 page.get_by_label("选择模型 验收服务", exact=True).select_option("synthetic-agent")
+                card.locator("summary").filter(has_text="配置与诊断").click()
                 expect(card.get_by_role("button", name="测试连接", exact=True)).to_be_enabled()
                 card.get_by_role("button", name="测试连接", exact=True).click()
                 expect(card).to_contain_text("连接：测试通过", timeout=20000)
@@ -436,6 +437,7 @@ try:
                     ),
                 )
                 visit("/settings/ai")
+                page.get_by_role("button",name="添加服务",exact=True).click()
                 with page.expect_popup() as popup:
                     page.get_by_role("button", name="登录 Codex 账号", exact=True).click()
                 popup.value.wait_for_url("https://auth.openai.com/**")
@@ -452,6 +454,7 @@ try:
                 expect(card.get_by_label("账号模型", exact=True)).to_have_value(
                     "synthetic-codex", timeout=20000
                 )
+                card.locator("summary").filter(has_text="配置与诊断").click()
                 card.get_by_role("button", name="测试连接", exact=True).click()
                 expect(card).to_contain_text("连接：测试通过", timeout=20000)
                 card.get_by_role("button", name="测试知识库能力", exact=True).click()
@@ -465,6 +468,7 @@ try:
                 expect(page.locator(".answer-body p").filter(has_text="Codex 合成回答")).to_be_visible(timeout=20000)
                 visit("/settings/ai")
                 page.once("dialog", lambda d: d.accept())
+                page.locator("summary").filter(has_text="账号操作").click()
                 page.get_by_role("button", name="退出账号", exact=True).click()
                 expect(page.get_by_role("button", name="登录官方账号", exact=True)).to_be_visible()
                 providers = api.get("/api/v1/providers").json()["data"]["items"]
@@ -488,11 +492,11 @@ try:
                 assert "/settings/appearance" in page.url
                 page.get_by_role("button", name="保存阅读设置", exact=True).click()
                 expect(page.get_by_role("status").filter(has_text="阅读设置已保存")).to_be_visible()
-                page.get_by_role("button", name="导入、导出与备份", exact=True).click()
+                page.get_by_role("button", name="备份与恢复", exact=True).click()
                 expect(page.locator(".backup-guide")).to_contain_text("stop app")
                 assert page.get_by_role("heading", name="恢复浏览器备份", exact=True).count() == 0
                 visit("/notes/" + note["id"])
-                page.get_by_label("高级编辑方式", exact=True).select_option("split")
+                page.get_by_role("tab", name="分栏", exact=True).click()
                 handle = page.get_by_role("separator", name="调整编辑与预览宽度", exact=True)
                 handle.scroll_into_view_if_needed()
                 box = handle.bounding_box()
@@ -505,8 +509,8 @@ try:
                 reference = post("/notes", title="富文本引用目标", markdown="参考资料")
                 page.reload()
                 expect(page.locator(".cm-content")).to_be_visible()
-                page.get_by_label("高级编辑方式", exact=True).select_option("rich")
-                block = page.get_by_role("textbox", name="富文本内容块", exact=True).first
+                page.get_by_role("tab", name="富文本", exact=True).click()
+                block = page.get_by_role("textbox", name="富文本正文", exact=True).first
                 block.fill("abcdef")
                 block.evaluate(
                     """el=>{const text=el.querySelector('p').firstChild;const range=document.createRange();range.setStart(text,5);range.collapse(true);const selection=getSelection();selection.removeAllRanges();selection.addRange(range);document.dispatchEvent(new Event('selectionchange'));}"""

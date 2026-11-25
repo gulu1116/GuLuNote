@@ -9,7 +9,7 @@ import {
 import {
   richExtensions,
   RawMarkdown,
-  parseRichDocument,
+  richInsertion,
   richDocument,
   serializeRichDocument,
 } from "../lib/rich-document";
@@ -118,12 +118,7 @@ export function RichEditor({
                 bookmark.resolve(view.state.doc),
               );
               view.dispatch(tr);
-              const json = parseRichDocument(next);
-              editor
-                ?.chain()
-                .focus()
-                .insertContent(json.content || [])
-                .run();
+              editor?.chain().focus().insertContent(richInsertion(next)).run();
             })
             .catch((e) => callbacks.current.onError(e.message));
           return true;
@@ -181,11 +176,7 @@ export function RichEditor({
     onReady(
       editor
         ? (text) => {
-            editor
-              .chain()
-              .focus()
-              .insertContent(parseRichDocument(text).content || [])
-              .run();
+            editor.chain().focus().insertContent(richInsertion(text)).run();
           }
         : null,
     );

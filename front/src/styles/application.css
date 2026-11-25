@@ -831,7 +831,7 @@ body.dark .code-container .hljs-literal {
   gap: 16px;
   margin-bottom: 20px;
 }
-.provider-heading h2 {
+.provider-heading h3 {
   margin: 0;
 }
 .provider-workspace {
@@ -897,5 +897,17 @@ body.dark .code-container .hljs-literal {
   .provider-list button {
     min-width: 150px;
     flex: 1;
+  }
+}
+
+.provider-list {
+  max-height: 65vh;
+  overflow-y: auto;
+  align-self: start;
+  padding: 2px;
+}
+@media (max-width: 900px) {
+  .provider-list {
+    max-height: none;
   }
 }

@@ -1,4 +1,5 @@
 """Own separate LAN listeners; disabling closes every public business process."""
+
 import http.client
 import os
 import subprocess
@@ -46,8 +47,13 @@ class LANListeners:
         try:
             for bind in self.binds:
                 env = {**os.environ, "GULUNOTE_LAN_BIND": bind, "GULUNOTE_LAN_PORT": str(self.port)}
-                self.processes.append(subprocess.Popen(runtime_command("api-lan"), env=env,
-                    creationflags=0x08000000 if os.name == "nt" else 0))
+                self.processes.append(
+                    subprocess.Popen(
+                        runtime_command("api-lan"),
+                        env=env,
+                        creationflags=0x08000000 if os.name == "nt" else 0,
+                    )
+                )
             self.started = time.monotonic()
             self.write("starting", operation_id=cmd["operation_id"])
         except OSError:
@@ -62,9 +68,15 @@ class LANListeners:
             return
         ready = True
         for bind in self.binds:
-            probe = http.client.HTTPConnection("127.0.0.1" if bind == "0.0.0.0" else bind, self.port, timeout=.3)
+            probe = http.client.HTTPConnection(
+                "127.0.0.1" if bind == "0.0.0.0" else bind, self.port, timeout=0.3
+            )
             try:
-                probe.request("GET", "/api/v1/health/ready", headers={"Host": f"{addresses()[0]}:{public_port()}"})
+                probe.request(
+                    "GET",
+                    "/api/v1/health/ready",
+                    headers={"Host": f"{addresses()[0]}:{public_port()}"},
+                )
                 ready = ready and probe.getresponse().status == 200
             except (OSError, http.client.HTTPException, IndexError):
                 ready = False

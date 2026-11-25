@@ -225,6 +225,7 @@ export function DirectoryTransfer({
                       }),
                     );
                     setFiles(decoded);
+                    setStarted(false);
                   } catch (e) {
                     setError((e as Error).message);
                   } finally {

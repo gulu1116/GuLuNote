@@ -15,9 +15,25 @@ def test_lan_is_same_origin_and_never_management(db, monkeypatch):
         c.headers["Origin"] = "http://10.42.0.2:8000"
         assert post(c, "/notes", title="LAN", markdown="plain HTTP works").status_code == 200
         assert post(c, "/runtime/lan", action="disable").status_code == 403
-        assert post(c, "/providers", display_name="forbidden", kind="mock", endpoint="", model="mock").status_code == 403
-        assert c.get("/api/v1/bootstrap", headers={"Host":"127.0.0.1:8000", "Origin":"http://127.0.0.1:8000", "X-Forwarded-For":"127.0.0.1", "X-Forwarded-Host":"localhost"}).status_code == 403
-        assert c.get("/api/v1/bootstrap", headers={"Host":"evil.example"}).status_code == 403
+        assert (
+            post(
+                c, "/providers", display_name="forbidden", kind="mock", endpoint="", model="mock"
+            ).status_code
+            == 403
+        )
+        assert (
+            c.get(
+                "/api/v1/bootstrap",
+                headers={
+                    "Host": "127.0.0.1:8000",
+                    "Origin": "http://127.0.0.1:8000",
+                    "X-Forwarded-For": "127.0.0.1",
+                    "X-Forwarded-Host": "localhost",
+                },
+            ).status_code
+            == 403
+        )
+        assert c.get("/api/v1/bootstrap", headers={"Host": "evil.example"}).status_code == 403
         assert post(c, "/notes", title="CSRF").status_code == 200
         c.headers["Origin"] = "http://10.42.0.3:8000"
         assert post(c, "/notes", title="wrong origin").status_code == 403

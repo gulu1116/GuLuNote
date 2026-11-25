@@ -634,7 +634,7 @@ function NoteEditor({
         {!demoMode && <SourceWatch note={note} />}
         <div className="editor-toolbar">
           <div className="segmented" role="tablist" aria-label="编辑模式">
-            {(["rich", "source", "read"] as const).map((m, i) => (
+            {(["rich", "source", "read", "split"] as const).map((m, i) => (
               <button
                 key={m}
                 role="tab"
@@ -642,21 +642,10 @@ function NoteEditor({
                 className={mode === m ? "selected" : ""}
                 onClick={() => changeMode(m)}
               >
-                {["富文本", "Markdown", "预览"][i]}
+                {["富文本", "Markdown", "预览", "分栏"][i]}
               </button>
             ))}
           </div>
-          <select
-            className="secondary"
-            aria-label="高级编辑方式"
-            value={mode}
-            onChange={(e) => changeMode(e.target.value as typeof mode)}
-          >
-            <option value="source">Markdown 编辑</option>
-            <option value="read">阅读预览</option>
-            <option value="split">分栏对照</option>
-            <option value="rich">富文本编辑</option>
-          </select>
           <div className="action-row">
             <button
               className="secondary"

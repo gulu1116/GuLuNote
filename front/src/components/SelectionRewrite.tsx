@@ -84,9 +84,9 @@ function RewritePreview({ job, note }: { job: WorkflowJob; note: Note }) {
         <button
           className="secondary"
           onClick={() =>
-            void navigator.clipboard
-              ?.writeText(draft)
-              .catch(() => setError("复制失败，请手动选择建议稿复制"))
+            void copyText(draft).catch(() =>
+              setError("复制失败，请手动选择建议稿复制"),
+            )
           }
         >
           复制建议稿

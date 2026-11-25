@@ -68,10 +68,15 @@ def create_app(config=None, management=False, lan=False):
             except ValueError:
                 host = None
             from app.platform.lan import private_address
+
             allowed_host = private_address(host) if lan else host in config.hosts
             require(allowed_host, "INVALID_HOST", "访问地址不在允许列表中", 403)
             origin = request.headers.get("origin")
-            allowed_origin = origin == "http://" + request.headers.get("host", "") if lan else origin in config.origins
+            allowed_origin = (
+                origin == "http://" + request.headers.get("host", "")
+                if lan
+                else origin in config.origins
+            )
             require(not origin or allowed_origin, "INVALID_ORIGIN", "请求来源不受信任", 403)
             if request.url.path.startswith("/api/v1/") and request.url.path not in {
                 "/api/v1/bootstrap",

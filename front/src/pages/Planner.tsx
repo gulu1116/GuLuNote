@@ -241,7 +241,9 @@ export function Planner() {
         title="计划与待办"
         description="记下要做的事，再逐步安排。"
       />
-      <div className="planner-workspace">
+      <div
+        className={`planner-workspace ${view === "week" && calendar ? "week-layout" : ""}`}
+      >
         <nav className="planner-nav" aria-label="待办清单">
           {Object.entries(views).map(([key, label]) => (
             <button

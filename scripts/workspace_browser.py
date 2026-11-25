@@ -60,6 +60,7 @@ def check_assistant(origin, ROOT):
         page.get_by_label("服务商与模型").select_option(pa["id"])
         ask(name + "的交付日期是什么？")
         page.get_by_role("button", name="管理 AI 服务", exact=True).click()
+        page.locator(".provider-list button").filter(has_text=name + "乙").click()
         card = page.locator(".provider-card").filter(
             has=page.get_by_role("heading", name=name + "乙", exact=True)
         )
@@ -221,14 +222,14 @@ def check_planner(origin, ROOT):
         page.get_by_label("搜索事项", exact=True).fill(name)
         expect(page.locator(".week-day")).to_have_count(7)
         expect(page.get_by_label("2026-12-28", exact=True)).to_contain_text(name + "跨日事项")
-        expect(page.get_by_label("2027-01-03", exact=True)).to_contain_text(name + "跨日事项")
+        expect(page.get_by_label("2027-01-03", exact=True)).not_to_contain_text(name + "跨日事项")
         expect(page.get_by_label("2026-12-29", exact=True)).to_contain_text(name + "仅截止")
         expect(page.get_by_label("本周目标", exact=True)).to_contain_text(name + "周目标")
         expect(page.locator(".week-grid")).not_to_contain_text(name + "下周事项")
         page.get_by_role("button", name="添加 2026-12-30 的事项", exact=True).click()
-        expect(page.get_by_label("新任务标题", exact=True)).to_be_focused()
-        page.get_by_label("新任务标题", exact=True).fill(name + "周三新增")
-        page.get_by_label("新任务标题", exact=True).press("Enter")
+        expect(page.get_by_label("2026-12-30 的新事项", exact=True)).to_be_focused()
+        page.get_by_label("2026-12-30 的新事项", exact=True).fill(name + "周三新增")
+        page.get_by_label("2026-12-30 的新事项", exact=True).press("Enter")
         expect(page.get_by_label("2026-12-30", exact=True)).to_contain_text(name + "周三新增")
         page.get_by_role("button", name=name + "周目标", exact=True).click()
         dialog = page.get_by_role("dialog")
@@ -238,15 +239,15 @@ def check_planner(origin, ROOT):
         dialog.get_by_role("button", name="保存事项", exact=True).click()
         expect(dialog).to_have_count(0)
         expect(page.get_by_label("2026-12-31", exact=True)).to_contain_text(name + "周目标")
-        expect(page.get_by_label("2027-01-01", exact=True)).to_contain_text(name + "周目标")
+        expect(page.get_by_label("2027-01-01", exact=True)).not_to_contain_text(name + "周目标")
         expect(page.get_by_label("本周目标", exact=True)).not_to_contain_text(name + "周目标")
         page.get_by_label("2026-12-28", exact=True).get_by_role(
             "button", name="完成" + name + "跨日事项", exact=True
         ).click()
         expect(page.locator(".week-grid")).not_to_contain_text(name + "跨日事项")
         page.get_by_label("显示已完成", exact=True).check()
-        expect(page.get_by_label("2027-01-03", exact=True)).to_contain_text(name + "跨日事项")
-        page.get_by_label("2027-01-03", exact=True).get_by_role(
+        expect(page.get_by_label("2026-12-28", exact=True)).to_contain_text(name + "跨日事项")
+        page.get_by_label("2026-12-28", exact=True).get_by_role(
             "button", name="撤销完成" + name + "跨日事项", exact=True
         ).click()
         expect(

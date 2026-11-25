@@ -7,7 +7,7 @@ if [[ ! -f front/src/data/server.ts ]]; then
   exit 1
 fi
 if [[ $MODE == compose ]]; then
-  docker compose --env-file .env -f deploy/compose.yaml build
+  python3 deploy/run.py build
   exit
 fi
 python3.12 -m venv .venv

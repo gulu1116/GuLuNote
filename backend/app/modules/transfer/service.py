@@ -33,7 +33,9 @@ def create_export(tx, cmd):
         )
         ids = set(
             tx.conn.execute(
-                select(nt.c.id).where(nt.c.folder_id.in_(fids), nt.c.library_id == tx.lid, nt.c.state == "active")
+                select(nt.c.id).where(
+                    nt.c.folder_id.in_(fids), nt.c.library_id == tx.lid, nt.c.state == "active"
+                )
             ).scalars()
         )
     require(ids, "INVALID_INPUT", "没有可导出的笔记", 422)
@@ -41,7 +43,12 @@ def create_export(tx, cmd):
     for id in sorted(ids):
         n = notes.get(tx.conn, tx.lid, id)
         snapshots.append(
-            {**notes.public(n), "path": [f["name"] for f in path(tx.conn, tx.lid, n["folder_id"])][base_depth:] if cmd.kind == "folder_zip" else []}
+            {
+                **notes.public(n),
+                "path": [f["name"] for f in path(tx.conn, tx.lid, n["folder_id"])][base_depth:]
+                if cmd.kind == "folder_zip"
+                else [],
+            }
         )
     tid = uid()
     aa = [
@@ -114,7 +121,9 @@ def export(db, job):
         return value
 
     mapping = {
-        n["id"]: posixpath.join("notes", *(safe(p) for p in n["path"]), safe(n["title"]) + "__" + n["id"][:8] + ".md")
+        n["id"]: posixpath.join(
+            "notes", *(safe(p) for p in n["path"]), safe(n["title"]) + "__" + n["id"][:8] + ".md"
+        )
         for n in t["payload_json"]["notes"]
     }
     files = {}

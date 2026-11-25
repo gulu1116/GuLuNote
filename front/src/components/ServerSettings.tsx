@@ -152,7 +152,7 @@ export function ProviderSettings() {
       {!local && <p>请通过电脑本机入口配置 AI 服务。</p>}
       <div className="provider-heading">
         <div>
-          <h2>AI 服务</h2>
+          <h3>我的服务</h3>
           <p className="inline-note">选择服务查看状态和模型，再开始提问。</p>
         </div>
         <button
@@ -317,15 +317,26 @@ export function ProviderSettings() {
                   onSave={(m) => act(() => saveModel(p, m))}
                 />
               )}
-              {!providerReady(p) && p.model && (
+              {p.kind !== "codex" && p.kind !== "mock" && !p.key_configured && (
                 <button
                   className="primary"
                   disabled={busy || !local}
-                  onClick={() => void setup(p)}
+                  onClick={() => edit(p)}
                 >
-                  检查并开始提问
+                  填写 API Key
                 </button>
               )}
+              {!providerReady(p) &&
+                p.model &&
+                (p.kind === "codex" || p.key_configured) && (
+                  <button
+                    className="primary"
+                    disabled={busy || !local}
+                    onClick={() => void setup(p)}
+                  >
+                    检查并开始提问
+                  </button>
+                )}
               {providerReady(p) && (
                 <button
                   className="primary"
