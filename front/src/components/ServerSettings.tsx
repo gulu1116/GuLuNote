@@ -88,40 +88,50 @@ export function ProviderSettings() {
     );
     await load();
   };
-  const test = async (p: Provider, agent_test = false) =>
-    act(async () => {
-      setMessage(
-        agent_test
-          ? "正在测试知识库能力：搜索、读取和引用固定测试资料。"
-          : "正在测试连接，只发送固定测试文字。",
-      );
-      const r = await write(`/providers/${p.id}/test`, {
-        expected_revision: p.revision,
-        agent_test,
-      });
-      setJob(r.job_id);
-      const deadline = Date.now() + 300000;
-      while (Date.now() < deadline) {
-        const j = await api(`/jobs/${r.job_id}`);
-        if (j.state === "succeeded") {
-          setMessage(
-            agent_test
-              ? "知识库能力测试通过：搜索、读取与引用均已完成。"
-              : "连接测试通过。",
-          );
-          localStorage.setItem("gulunote.provider", p.id);
-          return;
-        }
-        if (["failed", "cancelled", "needs_confirmation"].includes(j.state))
-          throw Error(aiErrorMessage(j.last_error || j.state));
+  const runTest = async (p: Provider, agent_test = false) => {
+    setMessage(
+      agent_test
+        ? "正在测试知识库能力：搜索、读取和引用固定测试资料。"
+        : "正在测试连接，只发送固定测试文字。",
+    );
+    const r = await write(`/providers/${p.id}/test`, {
+      expected_revision: p.revision,
+      agent_test,
+    });
+    setJob(r.job_id);
+    const deadline = Date.now() + 300000;
+    while (Date.now() < deadline) {
+      const j = await api(`/jobs/${r.job_id}`);
+      if (j.state === "succeeded") {
         setMessage(
-          (agent_test ? "知识库能力测试" : "连接测试") +
-            "：" +
-            aiPhase(j.phase),
+          agent_test
+            ? "知识库能力测试通过：搜索、读取与引用均已完成。"
+            : "连接测试通过。",
         );
-        await new Promise((resolve) => setTimeout(resolve, 700));
+        localStorage.setItem("gulunote.provider", p.id);
+        return;
       }
-      throw Error("测试仍在后台运行，可到后台任务查看。");
+      if (["failed", "cancelled", "needs_confirmation"].includes(j.state))
+        throw Error(aiErrorMessage(j.last_error || j.state));
+      setMessage(
+        (agent_test ? "知识库能力测试" : "连接测试") + "：" + aiPhase(j.phase),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 700));
+    }
+    throw Error("测试仍在后台运行，可到后台任务查看。");
+  };
+  const test = (p: Provider, agent = false) => act(() => runTest(p, agent));
+  const openAssistant = (p: Provider) => {
+    localStorage.setItem("gulunote.provider", p.id);
+    // An explicit start from account settings always starts that account's topic.
+    navigate(`/assistant?account=${encodeURIComponent(p.id)}`);
+  };
+  const setup = (p: Provider) =>
+    act(async () => {
+      if (!p.verified) await runTest(p);
+      if (p.parameters_json.agent_mode && !p.agent_verified)
+        await runTest(p, true);
+      openAssistant(p);
     });
   return (
     <div className="provider-settings">
@@ -150,7 +160,7 @@ export function ProviderSettings() {
             void act(async () => {
               try {
                 const p = await write("/providers", {
-                  display_name: "Codex 账号",
+                  display_name: `Codex 账号 ${items.filter((p) => p.kind === "codex").length + 1}`,
                   kind: "codex",
                   model: "",
                   endpoint: "",
@@ -234,6 +244,7 @@ export function ProviderSettings() {
             <CodexAccount
               provider={p}
               local={local}
+              disabled={busy}
               onChange={load}
               onModelSelect={(m) => saveModel(p, m)}
             />
@@ -245,6 +256,15 @@ export function ProviderSettings() {
               disabled={busy || !local}
               onSave={(m) => act(() => saveModel(p, m))}
             />
+          )}
+          {!providerReady(p) && p.model && (
+            <button
+              className="primary"
+              disabled={busy || !local}
+              onClick={() => void setup(p)}
+            >
+              检查并开始提问
+            </button>
           )}
           <div className="action-row">
             <button
@@ -273,10 +293,8 @@ export function ProviderSettings() {
             {providerReady(p) && (
               <button
                 className="primary"
-                onClick={() => {
-                  localStorage.setItem("gulunote.provider", p.id);
-                  navigate("/assistant");
-                }}
+                disabled={busy}
+                onClick={() => openAssistant(p)}
               >
                 开始提问
               </button>

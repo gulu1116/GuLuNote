@@ -6,8 +6,12 @@ import { ErrorMessage } from "./Primitives";
 export function ProviderChoice({
   onSelect,
   needsAgent,
+  selectedId,
+  disabled = false,
 }: {
   needsAgent?: boolean;
+  selectedId?: string;
+  disabled?: boolean;
   onSelect?: (p: Provider | undefined) => void;
 }) {
   const [items, setItems] = useState<Provider[]>([]),
@@ -15,16 +19,22 @@ export function ProviderChoice({
       () => localStorage.getItem("gulunote.provider") || "",
     ),
     [error, setError] = useState("");
+  const frozen = useRef(disabled);
+  frozen.current = disabled;
   const latest = useRef(onSelect);
   latest.current = onSelect;
   const navigate = useNavigate();
   const location = useLocation();
+  const generation = useRef(0);
   const load = async () => {
+    if (frozen.current && selectedId) return;
+    const run = ++generation.current;
     try {
       const r = await api<{ items: Provider[] }>("/providers");
+      if (run !== generation.current || (frozen.current && selectedId)) return;
       setItems(r.items);
       setError("");
-      const saved = localStorage.getItem("gulunote.provider");
+      const saved = selectedId ?? localStorage.getItem("gulunote.provider");
       const chosen =
         r.items.find((p) => p.id === saved) ||
         r.items.find((p) => providerReady(p, needsAgent)) ||
@@ -38,6 +48,7 @@ export function ProviderChoice({
       }
       latest.current?.(chosen);
     } catch (e) {
+      if (run !== generation.current || (frozen.current && selectedId)) return;
       setError((e as Error).message);
       latest.current?.(undefined);
     }
@@ -45,15 +56,21 @@ export function ProviderChoice({
   useEffect(() => {
     void load();
     window.addEventListener("gulunote:providers", load);
-    return () => window.removeEventListener("gulunote:providers", load);
-  }, [needsAgent]);
+    window.addEventListener("focus", load);
+    return () => {
+      generation.current++;
+      window.removeEventListener("gulunote:providers", load);
+      window.removeEventListener("focus", load);
+    };
+  }, [needsAgent, selectedId]);
   return (
     <div className="provider-choice">
       <ErrorMessage message={error} retry={() => void load()} />
       <select
         className="secondary"
         aria-label="服务商与模型"
-        value={value}
+        disabled={disabled}
+        value={selectedId ?? value}
         onChange={(e) => {
           setValue(e.target.value);
           localStorage.setItem("gulunote.provider", e.target.value);
@@ -70,6 +87,7 @@ export function ProviderChoice({
       </select>
       <button
         className="text-button"
+        disabled={disabled}
         onClick={() =>
           navigate(
             `/settings/ai?returnTo=${encodeURIComponent(location.pathname + location.search)}`,

@@ -15,11 +15,13 @@ type Status = {
 export function CodexAccount({
   provider,
   local,
+  disabled = false,
   onChange,
   onModelSelect,
 }: {
   provider: { id: string; revision: string; model?: string };
   local: boolean;
+  disabled?: boolean;
   onChange: () => Promise<void>;
   onModelSelect?: (model: string) => Promise<void>;
 }) {
@@ -148,7 +150,7 @@ export function CodexAccount({
           )}
           <button
             className="secondary"
-            disabled={busy}
+            disabled={busy || disabled}
             onClick={() => void control("cancel-login")}
           >
             取消登录
@@ -162,14 +164,14 @@ export function CodexAccount({
         <div className="action-row">
           <button
             className="primary"
-            disabled={!local || busy}
+            disabled={!local || busy || disabled}
             onClick={() => void control("login", "browser")}
           >
             {busy ? "正在打开登录…" : "登录官方账号"}
           </button>
           <button
             className="secondary"
-            disabled={!local || busy}
+            disabled={!local || busy || disabled}
             onClick={() => void control("login", "device")}
           >
             使用设备码登录
@@ -183,7 +185,7 @@ export function CodexAccount({
             <select
               className="form-input"
               aria-label="账号模型"
-              disabled={busy}
+              disabled={busy || disabled}
               value={provider.model || ""}
               onChange={(e) => {
                 setBusy(true);
@@ -203,14 +205,17 @@ export function CodexAccount({
               )}
             </select>
           </label>
-          {modelsLoaded && provider.model && !models.includes(provider.model) && (
-            <p className="inline-note" role="status">
-              当前配置的模型未出现在账号模型列表中。请选择列表中的可用模型，再测试连接和知识库能力。
-            </p>
-          )}
+          {modelsLoaded &&
+            provider.model &&
+            !models.includes(provider.model) && (
+              <p className="inline-note" role="status">
+                当前配置的模型未出现在账号模型列表中。请选择列表中的可用模型，再测试连接和知识库能力。
+              </p>
+            )}
           <div className="action-row">
             <button
               className="secondary"
+              disabled={busy || disabled}
               onClick={() =>
                 void loadModels().catch((e) => setError(e.message))
               }
@@ -219,7 +224,7 @@ export function CodexAccount({
             </button>
             <button
               className="text-button danger"
-              disabled={busy}
+              disabled={busy || disabled}
               onClick={() => {
                 if (confirm("退出 GuLuNote 中的官方账号？"))
                   void control("logout");

@@ -1213,6 +1213,7 @@ export async function askServer(
       mode: options.mode || "basic",
       scope: scopeValue,
       provider_id: providerId,
+      expected_provider_revision: String(provider.revision),
       ...(sessionId
         ? { session_id: sessionId }
         : conversation

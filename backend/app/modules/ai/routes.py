@@ -66,6 +66,7 @@ class Question(Command):
     question: str = Field(min_length=1, max_length=20000)
     scope: dict = Field(default_factory=lambda: {"kind": "all"})
     provider_id: str
+    expected_provider_revision: Counter | None = None
     session_id: str | None = None
     selection: dict | None = None
     target_note_id: str | None = None

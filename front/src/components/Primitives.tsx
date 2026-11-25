@@ -38,6 +38,7 @@ const paths: Record<string, string> = {
   pin: "M9 3h6 M10 3v6l-4 5h12l-4-5V3 M12 14v7",
   close: "M6 6l12 12 M18 6L6 18",
   check: "M5 12l4 4L19 6",
+  edit: "M15 4l5 5 M4 20l5-1L21 7l-5-5L4 14z",
   menu: "M4 6h16 M4 12h16 M4 18h16",
 };
 export function Icon({ name }: { name: string }) {

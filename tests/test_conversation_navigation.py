@@ -108,3 +108,27 @@ def test_history_pagination_and_provider_scope_fences(client, db):
         ).status_code
         == 404
     )
+
+
+def test_question_submission_fences_the_visible_configuration(client):
+    p = post(client, "/providers", display_name="模型版本", kind="mock").json()["data"]
+    response = post(
+        client,
+        "/ai/questions",
+        question="不可静默更换配置",
+        provider_id=p["id"],
+        expected_provider_revision="2",
+    )
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "REVISION_CONFLICT"
+    assert not client.get("/api/v1/ai/sessions").json()["data"]["items"]
+    assert (
+        post(
+            client,
+            "/ai/questions",
+            question="正确配置",
+            provider_id=p["id"],
+            expected_provider_revision="1",
+        ).status_code
+        == 202
+    )

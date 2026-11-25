@@ -30,6 +30,9 @@ def provider(tx, id):
 
 def create(tx, cmd, kind):
     p = provider(tx, cmd.provider_id)
+    if kind == "question" and cmd.expected_provider_revision is not None:
+        require(p["revision"] == int(cmd.expected_provider_revision), "REVISION_CONFLICT",
+                "当前账号配置已变化，请刷新并开始新对话")
     agent_mode = (
         cmd.mode == "agent" if cmd.mode is not None
         else p["parameters_json"].get("agent_mode", False)

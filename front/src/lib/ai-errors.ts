@@ -1,4 +1,9 @@
 const messages: Record<string, string> = {
+  "Failed to fetch": "连接中断，请确认本地服务正在运行后重试。问题已保留。",
+  "Load failed": "连接中断，请确认本地服务正在运行后重试。问题已保留。",
+  "NetworkError when attempting to fetch resource.":
+    "连接中断，请确认本地服务正在运行后重试。问题已保留。",
+  PROVIDER_UNAVAILABLE: "模型服务暂时不可用，请稍后重试。",
   PDF_INVALID:
     "PDF 无法读取，请检查文件是否完整（支持 20 MB 内的文本型 PDF）。",
   PDF_ENCRYPTED: "这份 PDF 已加密，请先在本机解密后重新上传。",
@@ -22,9 +27,12 @@ const messages: Record<string, string> = {
   CODEX_UNAVAILABLE: "Codex 授权服务未启动，请检查本机 Codex 服务。",
   CODEX_REQUEST_FAILED:
     "Codex 请求未完成，请检查官方授权、设备授权设置和网络。",
-  CODEX_ISOLATION_NOT_READY: "Windows AI 隔离组件未就绪，请使用本版安装包修复安装。",
-  CODEX_CALLBACK_BUSY: "登录回调端口 1455 被其他程序占用，请关闭对应登录窗口后重试，或使用设备码登录。",
-  CODEX_CALLBACK_UNAVAILABLE: "Windows 登录回调不可用，请修复安装，或使用设备码登录。",
+  CODEX_ISOLATION_NOT_READY:
+    "Windows AI 隔离组件未就绪，请使用本版安装包修复安装。",
+  CODEX_CALLBACK_BUSY:
+    "登录回调端口 1455 被其他程序占用，请关闭对应登录窗口后重试，或使用设备码登录。",
+  CODEX_CALLBACK_UNAVAILABLE:
+    "Windows 登录回调不可用，请修复安装，或使用设备码登录。",
   CODEX_TIMEOUT: "Codex 请求超时，请检查账号状态后重试。",
   CODEX_BUSY: "Codex 正在处理另一项请求，请稍后重试。",
   CODEX_ALREADY_DISPATCHED: "这项请求已经发送，请查看原请求的结果。",

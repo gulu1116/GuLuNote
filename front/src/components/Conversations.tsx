@@ -1,6 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, write } from "../data/server";
-import { ErrorMessage } from "./Primitives";
+import { conversationGroup, conversationPurposes } from "../lib/conversations";
+import { useLibrary } from "../data/context";
+import { type Provider } from "../lib/providers";
+import { ErrorMessage, Icon, Modal } from "./Primitives";
 
 export type Conversation = {
   mode?: "basic" | "agent";
@@ -16,6 +19,8 @@ export type Conversation = {
     include_tasks?: boolean;
     pdf_asset_ids?: string[];
   };
+  provider_name?: string;
+  model?: string;
   provider_id: string;
   provider_revision: string;
   updated_at: string;
@@ -26,109 +31,249 @@ export function Conversations({
   busy,
   version,
   onSelect,
+  onNew,
+  onRename,
 }: {
   current: string;
   busy: boolean;
   version: string;
   onSelect: (c: Conversation) => void;
+  onNew: () => void;
+  onRename: (id: string, title: string) => void;
 }) {
-  const [items, setItems] = useState<Conversation[]>([]),
-    [query, setQuery] = useState("");
-  const [editing, setEditing] = useState(""),
-    [title, setTitle] = useState(""),
-    [error, setError] = useState("");
-  const load = () => api("/ai/sessions").then((r) => setItems(r.items));
+  const { data } = useLibrary();
+  const [items, setItems] = useState<Conversation[]>([]);
+  const [providers, setProviders] = useState<Provider[]>([]);
+  const [query, setQuery] = useState("");
+  const [purpose, setPurpose] = useState("");
+  const [account, setAccount] = useState("");
+  const [editing, setEditing] = useState<Conversation | null>(null);
+  const [title, setTitle] = useState("");
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [next, setNext] = useState<number | null>(null);
+  const [refresh, setRefresh] = useState(0);
+  const generation = useRef(0);
+  const load = async (offset = 0, run = generation.current) => {
+    setLoading(true);
+    try {
+      const params = new URLSearchParams({
+        q: query.trim(),
+        workflow: purpose,
+        provider_id: account,
+        offset: String(offset),
+      });
+      const r = await api<{
+        items: Conversation[];
+        next_offset: number | null;
+      }>("/ai/sessions?" + params);
+      if (run !== generation.current) return;
+      setItems((old) =>
+        offset
+          ? [...old, ...r.items.filter((c) => !old.some((o) => o.id === c.id))]
+          : r.items,
+      );
+      const selected = r.items.find((c) => c.id === current);
+      if (selected) onRename(selected.id, selected.title);
+      setNext(r.next_offset);
+      setError("");
+    } catch (e) {
+      if (run === generation.current) setError((e as Error).message);
+    } finally {
+      if (run === generation.current) setLoading(false);
+    }
+  };
   useEffect(() => {
-    void load().catch((e) => setError(e.message));
-  }, [version, current]);
+    const run = ++generation.current;
+    const timer = setTimeout(() => void load(0, run), 180);
+    return () => {
+      clearTimeout(timer);
+      generation.current++;
+    };
+  }, [query, purpose, account, version, current, refresh]);
+  useEffect(() => {
+    let active = true;
+    void api<{ items: Provider[] }>("/providers")
+      .then((r) => {
+        if (active) setProviders(r.items);
+      })
+      .catch(() => {});
+    const focus = () => setRefresh((v) => v + 1);
+    window.addEventListener("focus", focus);
+    return () => {
+      active = false;
+      window.removeEventListener("focus", focus);
+    };
+  }, []);
+  const groups = new Map<string, Conversation[]>();
+  for (const c of items) {
+    const key = conversationGroup(
+      c.updated_at,
+      data!.preferences.timezone || "Asia/Shanghai",
+    );
+    groups.set(key, [...(groups.get(key) || []), c]);
+  }
   return (
-    <details className="conversation-picker">
-      <summary>
-        最近对话
-        {current
-          ? ` · ${items.find((c) => c.id === current)?.title || "当前话题"}`
-          : " · 新话题"}
-      </summary>
-      <input
-        className="form-input"
-        aria-label="查找对话"
-        placeholder="按话题名称查找"
-        value={query}
-        onChange={(e) => setQuery(e.target.value)}
-      />
-      <ErrorMessage message={error} />
-      {!items.length && (
-        <p className="inline-note">发出第一个问题后，对话会保存在这里。</p>
-      )}
-      <ul className="conversation-list">
-        {items
-          .filter((c) =>
-            c.title.toLocaleLowerCase().includes(query.toLocaleLowerCase()),
-          )
-          .map((c) => (
-            <li key={c.id}>
-              <button
-                className="text-button"
-                disabled={busy}
-                aria-current={current === c.id ? "true" : undefined}
-                onClick={() => onSelect(c)}
+    <div className="conversation-sidebar">
+      <button
+        className="primary new-conversation"
+        disabled={busy}
+        onClick={onNew}
+      >
+        <Icon name="plus" />
+        新对话
+      </button>
+      <label className="conversation-search">
+        <Icon name="search" />
+        <input
+          aria-label="查找对话"
+          placeholder="搜索对话名称"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+      </label>
+      <div className="conversation-filters">
+        <select
+          aria-label="对话用途筛选"
+          value={purpose}
+          onChange={(e) => setPurpose(e.target.value)}
+        >
+          <option value="">所有用途</option>
+          {Object.entries(conversationPurposes).map(([key, label]) => (
+            <option value={key} key={key}>
+              {label}
+            </option>
+          ))}
+        </select>
+        <select
+          aria-label="对话账号筛选"
+          value={account}
+          onChange={(e) => setAccount(e.target.value)}
+        >
+          <option value="">所有账号</option>
+          {providers.map((p) => (
+            <option value={p.id} key={p.id}>
+              {p.display_name} · {p.model}
+            </option>
+          ))}
+        </select>
+      </div>
+      <ErrorMessage message={error} retry={() => setRefresh((v) => v + 1)} />
+      <nav
+        className="conversation-list"
+        aria-label="历史对话"
+        aria-busy={loading}
+      >
+        {[...groups].map(([label, rows]) => (
+          <section className="conversation-group" key={label}>
+            <h3>{label}</h3>
+            {rows.map((c) => (
+              <div
+                className={`conversation-link ${current === c.id ? "selected" : ""}`}
+                key={c.id}
               >
-                {c.title}
-              </button>
-              <small>
-                {c.count} 条 ·{" "}
-                {new Date(c.updated_at).toLocaleDateString("zh-CN")}
-              </small>
-              {editing === c.id ? (
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    void write(`/ai/sessions/${c.id}/title`, { title }, "PUT")
-                      .then(() => {
-                        setEditing("");
-                        return load();
-                      })
-                      .catch((e) => setError(e.message));
-                  }}
-                >
-                  <input
-                    className="form-input"
-                    autoFocus
-                    aria-label="对话名称"
-                    maxLength={128}
-                    value={title}
-                    onChange={(e) => setTitle(e.target.value)}
-                  />
-                  <button className="secondary" disabled={!title.trim()}>
-                    保存名称
-                  </button>
-                  <button
-                    type="button"
-                    className="text-button"
-                    onClick={() => setEditing("")}
-                  >
-                    取消
-                  </button>
-                </form>
-              ) : (
                 <button
-                  className="text-button"
+                  className="conversation-open"
+                  disabled={busy}
+                  aria-current={current === c.id ? "page" : undefined}
+                  onClick={() => onSelect(c)}
+                  title={c.title}
+                >
+                  <span>{c.title}</span>
+                  <small>
+                    {conversationPurposes[c.workflow || "general"]} · {c.count}{" "}
+                    轮
+                  </small>
+                </button>
+                <button
+                  className="icon-btn"
+                  aria-label={`重命名对话：${c.title}`}
                   disabled={busy}
                   onClick={() => {
-                    setEditing(c.id);
+                    setEditing(c);
                     setTitle(c.title);
                   }}
                 >
-                  重命名对话
+                  <Icon name="edit" />
                 </button>
-              )}
-            </li>
-          ))}
-      </ul>
-      <p className="inline-note">
-        显示最近记录中的 50
-        个话题。返回历史对话时，会恢复当时的资料范围；服务配置变化后请开始新话题。
-      </p>
-    </details>
+              </div>
+            ))}
+          </section>
+        ))}
+        {!items.length && (
+          <p className="inline-note">
+            {loading
+              ? "正在读取对话…"
+              : query || purpose || account
+                ? "没有符合条件的对话。"
+                : "发出第一个问题后，对话会保存在这里。"}
+          </p>
+        )}
+        {next !== null && (
+          <button
+            className="secondary"
+            disabled={loading}
+            onClick={() => void load(next)}
+          >
+            {loading ? "正在读取…" : "加载更多对话"}
+          </button>
+        )}
+      </nav>
+      <small className="conversation-caption">
+        对话保留原来的账号与资料范围
+      </small>
+      {editing && (
+        <Modal
+          title="重命名对话"
+          onClose={() => {
+            if (!saving) setEditing(null);
+          }}
+        >
+          <ErrorMessage message={error} />
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!title.trim() || saving) return;
+              setSaving(true);
+              void write(
+                `/ai/sessions/${editing.id}/title`,
+                { title: title.trim() },
+                "PUT",
+              )
+                .then(() => {
+                  onRename(editing.id, title.trim());
+                  setEditing(null);
+                  setRefresh((v) => v + 1);
+                })
+                .catch((e) => setError(e.message))
+                .finally(() => setSaving(false));
+            }}
+          >
+            <input
+              autoFocus
+              className="form-input"
+              aria-label="对话名称"
+              maxLength={128}
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+            />
+            <div className="action-row">
+              <button className="primary" disabled={saving || !title.trim()}>
+                保存名称
+              </button>
+              <button
+                type="button"
+                className="secondary"
+                disabled={saving}
+                onClick={() => setEditing(null)}
+              >
+                取消
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+    </div>
   );
 }
