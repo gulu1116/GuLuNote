@@ -167,7 +167,7 @@ def main():
         while not errors.empty():
             show()
             messagebox.showerror("GuLuNote", errors.get_nowait())
-        if value["state"] == "stopped" and not lifecycle.running:
+        if value["state"] == "stopped" and not service_thread.is_alive():
             if tray:
                 tray.stop()
             root.destroy()

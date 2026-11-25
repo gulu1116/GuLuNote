@@ -92,3 +92,46 @@ def test_bridge_environment_retains_os_roots_without_database_credentials(tmp_pa
     finally:
         for log in lifecycle.logs:
             log.close()
+
+
+@pytest.mark.skipif(__import__("os").name != "nt", reason="Native Windows Tk event loop")
+def test_window_waits_for_slow_startup_before_reading_stopped_state(tmp_path, monkeypatch):
+    import sys
+    import threading
+    from types import SimpleNamespace
+    from app.desktop import ui
+
+    finished = threading.Event()
+    release = threading.Event()
+    original_tk = ui.tk.Tk
+
+    def create_window():
+        root = original_tk()
+        root.withdraw()
+        # Let the normal 500 ms status poll run while startup is still busy.
+        root.after(1100, release.set)
+        root.after(4000, root.destroy)
+        return root
+
+    class SlowStartup:
+        running = False
+
+        def __init__(self, config, notify):
+            pass
+
+        def run(self):
+            release.wait(5)
+            finished.set()
+
+    monkeypatch.setattr(ui.tk, "Tk", create_window)
+    monkeypatch.setattr(ui, "DesktopConfig", lambda: SimpleNamespace(
+        root=tmp_path, bundle=tmp_path, url="http://127.0.0.1:8000"))
+    monkeypatch.setattr(ui, "Lifecycle", SlowStartup)
+    monkeypatch.setattr(ui, "state", lambda config: {"state": "stopped"})
+    monkeypatch.setitem(sys.modules, "pystray", None)
+    try:
+        ui.main()
+        assert finished.is_set(), "Window closed while its startup thread was still working"
+    finally:
+        release.set()
+        assert finished.wait(5)
