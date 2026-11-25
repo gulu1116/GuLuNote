@@ -59,29 +59,54 @@ def configure(config, host, cert=None, key=None):
 
 
 def firewall(config, enable):
-    """Elevate only a fixed per-installation firewall command; refusal is visible."""
+    """One OS authorization for this program/port/local subnet; reuse a valid grant."""
     if os.name != "nt":
         raise RuntimeError("Windows firewall helper requires Windows")
     import win32con
     import win32event
-    from win32com.shell import shell, shellcon
-
-    name = "GuLuNote-" + config.values["installation_id"]
-    if enable:
-        program = config.bundle.parent / "GuLuNote.Cli.exe"
-        if not program.is_file():
-            raise RuntimeError("安装程序缺失，请先修复安装")
-        params = ["advfirewall", "firewall", "add", "rule", f"name={name}", "dir=in", "action=allow", "protocol=TCP", f"localport={config.values['http_port']}", "profile=private", "remoteip=LocalSubnet", f"program={program}"]
-    else:
-        params = ["advfirewall", "firewall", "delete", "rule", f"name={name}"]
-    result = shell.ShellExecuteEx(fMask=shellcon.SEE_MASK_NOCLOSEPROCESS, lpVerb="runas", lpFile="netsh.exe", lpParameters=subprocess.list2cmdline(params), nShow=win32con.SW_HIDE)
-    handle = result["hProcess"]
     import win32process
     import win32api
+    from win32com.shell import shell, shellcon
+    from win32com.client import Dispatch
+    from app.platform.processes import runtime_command
 
+    name = "GuLuNote-" + config.values["installation_id"]
+    program = str(Path(runtime_command("api-lan")[0]).resolve())
+    if not Path(program).is_file():
+        raise RuntimeError("应用程序缺失，请先修复安装")
+    port = str(config.values["http_port"])
+    existing = None
     try:
-        win32event.WaitForSingleObject(handle, 60_000)
+        existing = Dispatch("HNetCfg.FwPolicy2").Rules.Item(name)
+    except Exception:
+        pass
+    if not enable and existing is None:
+        return
+    if enable and existing is not None:
+        if (existing.Enabled and existing.Direction == 1 and existing.Action == 1
+                and existing.Protocol == 6 and str(existing.LocalPorts) == port
+                and str(existing.RemoteAddresses).lower() == "localsubnet"
+                and existing.Profiles == 0x7FFFFFFF
+                and str(existing.ApplicationName).lower() == program.lower()):
+            return
+    if enable:
+        # The user explicitly enables LAN sharing; never change the OS network profile.
+        fields = ["enable=yes", "dir=in", "action=allow", "protocol=TCP", f"localport={port}",
+                  "profile=any", "remoteip=LocalSubnet", f"program={program}"]
+        params = (["advfirewall", "firewall", "set", "rule", f"name={name}", "new", *fields]
+                  if existing is not None else
+                  ["advfirewall", "firewall", "add", "rule", f"name={name}", *fields])
+    else:
+        params = ["advfirewall", "firewall", "delete", "rule", f"name={name}"]
+    result = shell.ShellExecuteEx(fMask=shellcon.SEE_MASK_NOCLOSEPROCESS, lpVerb="runas",
+                                lpFile="netsh.exe", lpParameters=subprocess.list2cmdline(params),
+                                nShow=win32con.SW_HIDE)
+    handle = result["hProcess"]
+    try:
+        if win32event.WaitForSingleObject(handle, 60_000) == win32event.WAIT_TIMEOUT:
+            win32process.TerminateProcess(handle, 1)
+            raise RuntimeError("系统授权超时，请重新开启并在电脑本机确认")
         if win32process.GetExitCodeProcess(handle) != 0:
-            raise RuntimeError("未能更新本应用局域网规则，本机使用不受影响")
+            raise RuntimeError("系统未允许局域网访问，请检查本机授权或组织网络策略")
     finally:
         win32api.CloseHandle(handle)

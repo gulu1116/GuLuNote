@@ -49,3 +49,38 @@ def test_only_local_network_addresses_are_lan_targets():
         assert private_address(host)
     for host in ("127.0.0.1", "localhost", "example.com", "8.8.8.8", "0.0.0.0", "100.64.0.1", None):
         assert not private_address(host)
+
+
+def test_repeated_enable_keeps_active_connections(tmp_path):
+    from unittest.mock import Mock
+    from app.supervisor.lan import LANListeners
+    manager = LANListeners(tmp_path)
+    child = Mock()
+    child.poll.return_value = None
+    manager.processes = [child]
+    manager.state = "running"
+    manager.command({"action": "enable", "operation_id": "repeat"})
+    child.terminate.assert_not_called()
+    assert manager.state == "running"
+    manager.command({"action": "disable", "operation_id": "close"})
+    child.terminate.assert_called_once()
+    assert manager.state == "disabled"
+
+
+def test_windows_authorization_denied_never_opens_lan(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    import app.supervisor.lan as lan
+    import app.desktop.config as config
+    import app.desktop.lan as desktop
+    manager = lan.LANListeners(tmp_path)
+    monkeypatch.setattr(lan, "os", SimpleNamespace(name="nt", getenv=lambda *_: "desktop"))
+    monkeypatch.setattr(lan, "addresses", lambda: ["192.168.1.20"])
+    monkeypatch.setattr(config, "DesktopConfig", lambda: object())
+    monkeypatch.setattr(desktop, "firewall", Mock(side_effect=PermissionError("denied")))
+    spawn = Mock()
+    monkeypatch.setattr(lan.subprocess, "Popen", spawn)
+    manager.command({"action": "enable", "operation_id": "enable"})
+    spawn.assert_not_called()
+    assert manager.state == "failed"
+    assert "系统授权" in manager.status.read_text()

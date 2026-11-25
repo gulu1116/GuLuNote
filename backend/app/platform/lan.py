@@ -4,6 +4,7 @@ import ipaddress
 import json
 import os
 import socket
+import time
 from pathlib import Path
 
 
@@ -18,35 +19,54 @@ def private_address(value):
         return False
 
 
+def interfaces():
+    """Physical Linux links for host deployment; no container or VPN addresses."""
+    found = []
+    if os.name == "nt" or not Path("/sys/class/net").exists():
+        return found
+    import fcntl
+    import struct
+
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        for name in os.listdir("/sys/class/net"):
+            if name.startswith(("lo", "docker", "br-", "veth", "tun", "tap", "virbr", "wg", "tailscale")):
+                continue
+            try:
+                packed = struct.pack("256s", name.encode()[:15])
+                address = socket.inet_ntoa(fcntl.ioctl(probe.fileno(), 0x8915, packed)[20:24])
+                mask = socket.inet_ntoa(fcntl.ioctl(probe.fileno(), 0x891b, packed)[20:24])
+                if private_address(address):
+                    found.append({"address": address, "interface": name,
+                                  "network": str(ipaddress.ip_network(f"{address}/{mask}", strict=False))})
+            except OSError:
+                pass
+    return found
+
+
 def addresses():
     configured = os.getenv("GULUNOTE_LAN_ADDRESSES")
     if configured is not None:
         return sorted({a.strip() for a in configured.split(",") if private_address(a.strip())})
-    found = set()
     if os.name != "nt" and Path("/sys/class/net").exists():
-        import fcntl
-        import struct
+        return sorted({row["address"] for row in interfaces()})
+    try:
+        return sorted({row[4][0] for row in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)
+                       if private_address(row[4][0])})
+    except OSError:
+        return []
 
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
-            for name in os.listdir("/sys/class/net"):
-                # Virtual container / VPN addresses are not links other LAN devices use.
-                if name.startswith(("lo", "docker", "br-", "veth", "tun", "tap", "virbr")):
-                    continue
-                try:
-                    result = fcntl.ioctl(
-                        probe.fileno(), 0x8915, struct.pack("256s", name.encode()[:15])
-                    )
-                    found.add(socket.inet_ntoa(result[20:24]))
-                except OSError:
-                    pass
-    else:
-        try:
-            found.update(
-                row[4][0] for row in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)
-            )
-        except OSError:
-            pass
-    return sorted(a for a in found if private_address(a))
+
+def network_status():
+    path = os.getenv("GULUNOTE_LAN_NETWORK_STATUS")
+    if not path:
+        return None
+    try:
+        value = json.loads(Path(path).read_text(encoding="utf-8"))
+        if time.time() - value["checked_at"] < 15:
+            return {key: value.get(key, "") for key in ("state", "message")}
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return {"state": "waiting", "message": "正在准备局域网连接，请稍候；若持续等待，请重新启动部署服务。"}
 
 
 def public_port():
@@ -60,4 +80,6 @@ def access_status(root):
         status = {"state": "disabled"}
     status["urls"] = [f"http://{host}:{public_port()}" for host in addresses()]
     status["port"] = public_port()
+    if network := network_status():
+        status["network"] = network
     return status
