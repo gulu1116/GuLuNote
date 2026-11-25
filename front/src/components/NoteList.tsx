@@ -69,6 +69,11 @@ export function NoteList({
               <span className="row-title" title={n.title}>
                 {n.title}
                 {n.pinned && <Icon name="pin" />}
+                {n.favorite && (
+                  <span title="已收藏" aria-label="已收藏">
+                    ★
+                  </span>
+                )}
               </span>
               <p>
                 {excerpt(n.bodyLoaded === false ? n.excerpt || "" : n.body)}

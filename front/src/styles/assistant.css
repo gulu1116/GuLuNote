@@ -6,7 +6,7 @@
   height: calc(100dvh - 85px);
   min-height: 400px;
   display: grid;
-  grid-template-columns: 250px minmax(0, 1fr);
+  grid-template-columns: var(--history-width, 250px) 6px minmax(0, 1fr);
   overflow: hidden;
   background: rgb(var(--paper));
 }
@@ -307,6 +307,9 @@
   font-size: 16px;
 }
 @media (max-width: 1099px) {
+  .assistant-page > .resize-handle {
+    display: none;
+  }
   .assistant-page {
     grid-template-columns: minmax(0, 1fr);
   }

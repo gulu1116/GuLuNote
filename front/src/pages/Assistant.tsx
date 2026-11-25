@@ -1,3 +1,8 @@
+import {
+  ResizeHandle,
+  usePanelWidth,
+  useAvailableWidth,
+} from "../components/ResizeHandle";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ConnectionHint } from "../components/ConnectionHint";
@@ -81,6 +86,14 @@ function savedView(): SavedView | null {
   }
 }
 export function Assistant() {
+  const available = useAvailableWidth(".workspace");
+  const historyMax = Math.max(200, Math.min(480, available - 430));
+  const [historyWidth, setHistoryWidth] = usePanelWidth(
+    "assistant.history",
+    250,
+    200,
+    historyMax,
+  );
   const { data } = useLibrary();
   const navigate = useNavigate();
   const [initial] = useState(() => {
@@ -505,7 +518,8 @@ export function Assistant() {
   }, [assetKey]);
   return (
     <section
-      className={`content-panel assistant-page ${historyOpen ? "history-open" : "history-hidden"}`}
+      className={`content-panel assistant-page ${historyOpen && !demoMode ? "history-open" : "history-hidden"}`}
+      style={{ "--history-width": `${historyWidth}px` } as React.CSSProperties}
     >
       {!demoMode && historyOpen && (
         <aside className="assistant-history" aria-label="对话导航">
@@ -530,6 +544,16 @@ export function Assistant() {
             }}
           />
         </aside>
+      )}
+      {!demoMode && historyOpen && (
+        <ResizeHandle
+          label="调整对话列表宽度"
+          value={historyWidth}
+          onChange={setHistoryWidth}
+          min={200}
+          max={historyMax}
+          reset={250}
+        />
       )}
       <div className="assistant-main">
         <header className="assistant-head">

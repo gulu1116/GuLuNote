@@ -186,6 +186,7 @@ function NoteEditor({
     [busy, setBusy] = useState(false),
     [richKey, setRichKey] = useState(0),
     [compact, setCompact] = useState(false);
+  const [favoriteBusy, setFavoriteBusy] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
   const toolsButton = useRef<HTMLButtonElement>(null);
   const [writingWidth, setWritingWidth] = useState(900);
@@ -587,14 +588,44 @@ function NoteEditor({
             </>
           }
           action={
-            <button
-              className="primary"
-              disabled={busy || composing}
-              onClick={() => void save(true)}
-              title="当前内容会自动保存；点击另留一个可恢复的版本"
-            >
-              {busy ? "正在保存" : "创建历史版本"}
-            </button>
+            <div className="action-row">
+              {note.section !== "inbox" && (
+                <button
+                  className={`secondary ${note.favorite ? "chosen" : ""}`}
+                  aria-label={note.favorite ? "取消收藏" : "收藏笔记"}
+                  aria-pressed={note.favorite}
+                  disabled={favoriteBusy}
+                  onClick={async () => {
+                    setFavoriteBusy(true);
+                    setError("");
+                    try {
+                      await run({
+                        type: "note.meta",
+                        id: note.id,
+                        patch: { favorite: !note.favorite },
+                      });
+                      notify(
+                        note.favorite ? "已取消收藏" : "已加入本分区收藏夹",
+                      );
+                    } catch (e) {
+                      setError((e as Error).message);
+                    } finally {
+                      setFavoriteBusy(false);
+                    }
+                  }}
+                >
+                  {note.favorite ? "★ 已收藏" : "☆ 收藏"}
+                </button>
+              )}
+              <button
+                className="primary"
+                disabled={busy || composing}
+                onClick={() => void save(true)}
+                title="当前内容会自动保存；点击另留一个可恢复的版本"
+              >
+                {busy ? "正在保存" : "创建历史版本"}
+              </button>
+            </div>
           }
         />
         {!demoMode && <SourceWatch note={note} />}
