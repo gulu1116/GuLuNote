@@ -74,7 +74,7 @@
 }
 .week-grid {
   display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-template-columns: repeat(7, minmax(160px, 1fr));
   border: 1px solid var(--line);
   border-radius: 8px;
   overflow: hidden;
@@ -198,20 +198,6 @@
     gap: 12px;
   }
 }
-@media (max-width: 1099px) {
-  .week-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 1px;
-    background: var(--line);
-  }
-  .week-day {
-    border: 0;
-    background: rgb(var(--paper));
-  }
-  .week-day-tasks {
-    min-height: 70px;
-  }
-}
 @media (max-width: 600px) {
   .planner-toolbar .task-search {
     width: 100%;
@@ -219,6 +205,17 @@
   }
   .week-grid {
     grid-template-columns: 1fr;
+  }
+  .week-day {
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .week-day-tasks {
+    min-height: 30px;
+  }
+  .week-empty {
+    margin: 12px 0;
+    text-align: left;
   }
   .week-day > header {
     gap: 12px;
@@ -240,4 +237,35 @@
     height: 28px;
     min-width: 28px;
   }
+}
+
+.week-planner {
+  min-width: 0;
+}
+.week-scroll {
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  border-radius: 8px;
+}
+.week-count {
+  margin-left: auto;
+  color: var(--sub);
+}
+.week-day.drop-ready {
+  background: color-mix(in srgb, var(--accent) 18%, rgb(var(--paper)));
+}
+.week-quick-add input {
+  width: 100%;
+  min-width: 0;
+  padding: 8px;
+}
+.week-quick-add .action-row {
+  margin-top: 6px;
+}
+.week-quick-add button {
+  min-height: 32px;
+  padding: 4px 8px;
+}
+.week-day .planner-item[draggable="true"] {
+  cursor: grab;
 }

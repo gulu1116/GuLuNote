@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import {
   taskInView,
+  taskWeekDay,
   taskOverdue,
   planLabel,
   shiftPlanDate,
@@ -90,4 +91,21 @@ it("the week view includes different scheduled and due days, but not adjacent we
   expect(shiftPlanDate("day", "2023-02-28", 1)).toBe("2023-03-01");
   expect(shiftPlanDate("day", "2026-03-08", 1)).toBe("2026-03-09");
   expect(shiftPlanDate("day", "2026-02-30", 1)).toBe("");
+});
+
+it("week placement is unique and planned date wins over deadline", () => {
+  const t = {
+    ...task,
+    period: "day" as const,
+    date: "2026-10-27",
+    due: "2026-10-30",
+  };
+  expect(taskWeekDay(t, "2026-10-26")).toBe("2026-10-27");
+  expect(taskWeekDay({ ...t, date: "2026-10-20" }, "2026-10-26")).toBe(
+    "2026-10-30",
+  );
+  expect(taskWeekDay({ ...task, due: "" }, "2026-10-26")).toBeNull();
+  expect(
+    taskWeekDay({ ...t, date: "2026-12-31", due: "2027-01-02" }, "2026-12-30"),
+  ).toBe("2026-12-31");
 });

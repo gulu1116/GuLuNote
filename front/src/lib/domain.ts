@@ -212,3 +212,12 @@ export function displayPlanLabel(kind: string, value: string) {
   const end = shiftPlanDate("day", start, 6);
   return `${format(start)} 至 ${format(end)}`;
 }
+
+// A task has one position per week. Its deadline remains independent metadata.
+export function taskWeekDay(task: Task, date: string): string | null {
+  const start = normalizePlanDate("week", date),
+    end = shiftPlanDate("day", start, 6);
+  const inside = (day: string) => !!day && day >= start && day <= end;
+  if (task.period === "day" && inside(task.date)) return task.date;
+  return inside(task.due) ? task.due : null;
+}

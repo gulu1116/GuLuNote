@@ -103,6 +103,35 @@ export function Planner() {
       setBusy("");
     }
   };
+  const addDay = async (day: string, title: string) => {
+    if (!title.trim() || mutation.current) return false;
+    mutation.current = true;
+    setBusy("new-day");
+    setError("");
+    try {
+      await run({
+        type: "task.save",
+        task: {
+          id: uid(),
+          title: title.trim(),
+          description: "",
+          period: "day",
+          date: day,
+          due: "",
+          noteId: "",
+          done: false,
+        },
+      });
+      notify(`已添加到 ${day}`);
+      return true;
+    } catch (e) {
+      setError((e as Error).message);
+      return false;
+    } finally {
+      mutation.current = false;
+      setBusy("");
+    }
+  };
   const add = async () => {
     if (!title.trim() || mutation.current) return;
     mutation.current = true;
@@ -134,7 +163,15 @@ export function Planner() {
     }
   };
   const row = (t: Task, day?: string) => (
-    <div className={`planner-item ${t.done ? "done" : ""}`} key={t.id}>
+    <div
+      className={`planner-item ${t.done ? "done" : ""}`}
+      key={t.id}
+      draggable={view === "week" && calendar && !busy}
+      onDragStart={(e) => {
+        e.dataTransfer.setData("application/x-gulunote-task", t.id);
+        e.dataTransfer.effectAllowed = "move";
+      }}
+    >
       <button
         className="check"
         aria-label={`${t.done ? "撤销完成" : "完成"}${t.title}`}
@@ -153,12 +190,11 @@ export function Planner() {
         </button>
         <p>
           {day ? (
-            <>
-              {t.period === "day" && t.date === day ? "安排" : ""}
-              {t.due === day
-                ? `${t.period === "day" && t.date === day ? " · " : ""}截止`
-                : ""}
-            </>
+            t.due ? (
+              `截止 ${displayPlanLabel("day", t.due)}`
+            ) : (
+              ""
+            )
           ) : (
             <>
               {displayPlanLabel(t.period, t.date)}
@@ -227,7 +263,7 @@ export function Planner() {
         </nav>
         <div className="planner-content">
           <div className="planner-toolbar">
-            <h2>{views[view]}</h2>
+            <h2>{view === "week" ? "周计划" : views[view]}</h2>
             {view === "week" && (
               <div className="view-switch" aria-label="计划显示方式">
                 <button
@@ -423,12 +459,10 @@ export function Planner() {
               now={now}
               row={row}
               disabled={!!busy}
-              onAdd={(day) => {
-                setQuickDate(day);
-                setShowQuickDate(true);
-                quickInput.current?.focus();
-                quickInput.current?.scrollIntoView({ block: "nearest" });
-              }}
+              onAdd={addDay}
+              onMove={(task, day) =>
+                void save({ ...task, period: "day", date: day })
+              }
             />
           ) : (
             <>
