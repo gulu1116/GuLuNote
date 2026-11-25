@@ -1,189 +1,379 @@
-import { useMemo, useRef } from "react";
-import { useEditor, EditorContent } from "@tiptap/react";
-import StarterKit from "@tiptap/starter-kit";
-type Node = {
-  type: string;
-  text?: string;
-  attrs?: Record<string, unknown>;
-  marks?: { type: string }[];
-  content?: Node[];
-};
-function serialize(n: Node): string {
-  if (n.type === "text") {
-    let t = (n.text || "").replace(/([\\*_`\[\]])/g, "\\$1");
-    for (const m of n.marks || [])
-      t =
-        m.type === "bold"
-          ? `**${t}**`
-          : m.type === "italic"
-            ? `*${t}*`
-            : m.type === "strike"
-              ? `~~${t}~~`
-              : t;
-    return t;
-  }
-  const inner = (n.content || [])
-    .map(serialize)
-    .join(n.type === "doc" ? "\n\n" : "");
-  if (n.type === "heading")
-    return "#".repeat(Number(n.attrs?.level) || 2) + " " + inner;
-  if (n.type === "hardBreak") return "  \n";
-  return inner;
-}
-export function splitBlocks(value: string) {
-  const matches =
-    value.match(
-      /```[^\n]*\n[\s\S]*?(?:\n```(?:\n|$)|$)|~~~[^\n]*\n[\s\S]*?(?:\n~~~(?:\n|$)|$)|[^\n]+(?:\n(?!\n)[^\n]+)*|\n+/g,
-    ) || [];
-  return matches.map((raw) => ({
-    raw,
-    safe:
-      /^(#{1,3} )?[^\n]+$/.test(raw) &&
-      !/[`*_[\]<>$|~\\]/.test(raw) &&
-      !/^\s*([-+>]|\d+[.)])\s/.test(raw) &&
-      !/^(asset:|note:)/.test(raw),
-  }));
-}
-function Block({
-  raw,
-  onChange,
-  onSelection,
-}: {
-  raw: string;
-  onChange: (s: string) => void;
-  onSelection?: (from: number, to: number) => void;
-}) {
-  const header = raw.match(/^(#{1,3}) (.*)$/);
-  const initial = {
-    type: "doc",
-    content: [
-      {
-        type: header ? "heading" : "paragraph",
-        ...(header ? { attrs: { level: header[1].length } } : {}),
-        content: [{ type: "text", text: header ? header[2] : raw }],
-      },
-    ],
-  };
-  const selection = useRef(onSelection);
-  selection.current = onSelection;
-  const latest = useRef(onChange);
-  latest.current = onChange;
-  const editor = useEditor(
-    {
-      extensions: [
-        StarterKit.configure({
-          blockquote: false,
-          bulletList: false,
-          orderedList: false,
-          codeBlock: false,
-          code: false,
-          heading: { levels: [1, 2, 3] },
-          horizontalRule: false,
-          link: false,
-          undoRedo: false,
-        }),
-      ],
-      content: initial,
-      editorProps: {
-        attributes: {
-          "aria-label": "富文本内容块",
-          role: "textbox",
-          "aria-multiline": "true",
-        },
-      },
-      onSelectionUpdate: ({ editor }) => {
-        const from = serialize(
-          editor.state.doc.cut(0, editor.state.selection.from).toJSON() as Node,
-        ).length;
-        const to = serialize(
-          editor.state.doc.cut(0, editor.state.selection.to).toJSON() as Node,
-        ).length;
-        selection.current?.(
-          Math.min(serialize(editor.getJSON() as Node).length, from),
-          Math.min(serialize(editor.getJSON() as Node).length, to),
-        );
-      },
-      onUpdate: ({ editor }) =>
-        latest.current(serialize(editor.getJSON() as Node)),
-    },
-    [],
-  );
+import { useEffect, useRef, useState } from "react";
+import {
+  useEditor,
+  EditorContent,
+  ReactNodeViewRenderer,
+  NodeViewWrapper,
+  type NodeViewProps,
+} from "@tiptap/react";
+import {
+  richExtensions,
+  RawMarkdown,
+  parseRichDocument,
+  richDocument,
+  serializeRichDocument,
+} from "../lib/rich-document";
+import { MarkdownView } from "./MarkdownView";
+import { Modal, ErrorMessage } from "./Primitives";
+
+function RawBlock({ node, updateAttributes }: NodeViewProps) {
+  const [editing, setEditing] = useState(false);
+  const [source, setSource] = useState("");
   return (
-    <div className="rich-block">
-      <div className="rich-tools">
+    <NodeViewWrapper className="rich-preserved" contentEditable={false}>
+      <div className="rich-preserved-head">
+        <small>特殊内容</small>
         <button
           type="button"
-          className={editor?.isActive("bold") ? "chosen" : ""}
-          onClick={() => editor?.chain().focus().toggleBold().run()}
+          className="text-button"
+          onClick={() => {
+            setSource(node.attrs.source);
+            setEditing(true);
+          }}
         >
-          加粗
-        </button>
-        <button
-          type="button"
-          onClick={() => editor?.chain().focus().toggleItalic().run()}
-        >
-          斜体
+          编辑源码
         </button>
       </div>
-      <EditorContent editor={editor} />
-    </div>
+      <MarkdownView body={node.attrs.source} />
+      {editing && (
+        <Modal title="编辑特殊内容" onClose={() => setEditing(false)}>
+          <textarea
+            className="form-input rich-raw-input"
+            aria-label="特殊内容源码"
+            value={source}
+            onChange={(e) => setSource(e.target.value)}
+          />
+          <button
+            className="primary"
+            onClick={() => {
+              updateAttributes({ source });
+              setEditing(false);
+            }}
+          >
+            应用修改
+          </button>
+        </Modal>
+      )}
+    </NodeViewWrapper>
   );
 }
 export function RichEditor({
   initial,
   onChange,
   onSelection,
+  onReady,
+  onFiles,
+  onPaste,
+  onError,
 }: {
+  onReady: (insert: ((text: string) => void) | null) => void;
+  onFiles: (files: File[]) => void;
+  onPaste: (text: string) => Promise<string>;
+  onError: (message: string) => void;
   initial: string;
-  onChange: (s: string) => void;
+  onChange: (value: string) => void;
   onSelection?: (from: number, to: number) => void;
 }) {
-  const blocks = useMemo(() => splitBlocks(initial), []);
-  const values = useRef(blocks.map((b) => b.raw));
+  const callbacks = useRef({
+    onChange,
+    onSelection,
+    onFiles,
+    onPaste,
+    onError,
+  });
+  callbacks.current = { onChange, onSelection, onFiles, onPaste, onError };
+  const [document] = useState(() => richDocument(initial));
+  const value = useRef(initial);
+  const originalJSON = useRef("");
+  const [link, setLink] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const [, refresh] = useState(0);
+  const editor = useEditor(
+    {
+      extensions: [
+        ...richExtensions.filter((e) => e.name !== "rawMarkdown"),
+        RawMarkdown.extend({
+          addNodeView: () => ReactNodeViewRenderer(RawBlock),
+        }),
+      ],
+      content: document.content,
+      editorProps: {
+        handlePaste: (view, event) => {
+          const files = Array.from(event.clipboardData?.files || []);
+          if (files.length) {
+            callbacks.current.onFiles(files);
+            return true;
+          }
+          const text = event.clipboardData?.getData("text/plain") || "";
+          if (!text) return false;
+          const bookmark = view.state.selection.getBookmark();
+          const before = view.state.doc;
+          void callbacks.current
+            .onPaste(text)
+            .then((next) => {
+              if (view.isDestroyed) return;
+              if (view.state.doc !== before)
+                throw Error("粘贴期间正文已变化，请重新粘贴");
+              const tr = view.state.tr.setSelection(
+                bookmark.resolve(view.state.doc),
+              );
+              view.dispatch(tr);
+              const json = parseRichDocument(next);
+              editor
+                ?.chain()
+                .focus()
+                .insertContent(json.content || [])
+                .run();
+            })
+            .catch((e) => callbacks.current.onError(e.message));
+          return true;
+        },
+        attributes: {
+          "aria-label": "富文本正文",
+          role: "textbox",
+          "aria-multiline": "true",
+          spellcheck: "false",
+        },
+      },
+      onCreate: ({ editor }) => {
+        originalJSON.current = JSON.stringify(editor.getJSON());
+      },
+      onUpdate: ({ editor }) => {
+        value.current =
+          JSON.stringify(editor.getJSON()) === originalJSON.current
+            ? initial
+            : document.serialize(editor.getJSON());
+        callbacks.current.onChange(value.current);
+      },
+      onTransaction: () => refresh((n) => n + 1),
+      onSelectionUpdate: ({ editor }) => {
+        const { from, to, empty } = editor.state.selection;
+        if (empty) {
+          callbacks.current.onSelection?.(0, 0);
+          return;
+        }
+        // Temporary markers are serialized, never dispatched or saved.
+        const a = "\uE000",
+          b = "\uE001";
+        const tr = editor.state.tr.insertText(b, to).insertText(a, from);
+        const marked = serializeRichDocument(tr.doc.toJSON());
+        const clean = marked.replace(a, "").replace(b, "");
+        if (clean === value.current)
+          callbacks.current.onSelection?.(
+            marked.indexOf(a),
+            marked.indexOf(b) - 1,
+          );
+        else {
+          const text = editor.state.doc.textBetween(from, to, "\n");
+          const at = value.current.indexOf(text);
+          callbacks.current.onSelection?.(
+            at >= 0 && value.current.indexOf(text, at + 1) < 0 ? at : 0,
+            at >= 0 && value.current.indexOf(text, at + 1) < 0
+              ? at + text.length
+              : 0,
+          );
+        }
+      },
+    },
+    [],
+  );
+  useEffect(() => {
+    onReady(
+      editor
+        ? (text) => {
+            editor
+              .chain()
+              .focus()
+              .insertContent(parseRichDocument(text).content || [])
+              .run();
+          }
+        : null,
+    );
+    return () => onReady(null);
+  }, [editor, onReady]);
+  if (!editor) return null;
+  const button = (
+    label: string,
+    action: () => void,
+    active = false,
+    disabled = false,
+  ) => (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      aria-pressed={active}
+      className={active ? "chosen" : ""}
+      disabled={disabled}
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={action}
+    >
+      {label}
+    </button>
+  );
   return (
-    <div className="rich-editor">
-      <p className="inline-note">
-        简单段落与标题可直接编辑；复杂语法保留为源码块。未编辑的内容保持原样。
-      </p>
-      {blocks.map((b, i) =>
-        /^\n+$/.test(b.raw) ? (
-          <div key={i} style={{ height: 8 }} />
-        ) : b.safe ? (
-          <Block
-            key={i}
-            raw={b.raw}
-            onSelection={(from, to) => {
-              const offset = values.current.slice(0, i).join("").length;
-              onSelection?.(offset + from, offset + to);
-            }}
-            onChange={(value) => {
-              values.current[i] = value;
-              onChange(values.current.join(""));
-            }}
-          />
-        ) : (
-          <div className="source-card" key={i}>
-            <small>保留源码</small>
-            <textarea
-              aria-label="复杂块源码"
-              defaultValue={b.raw}
-              onSelect={(e) => {
-                const offset = values.current.slice(0, i).join("").length;
-                onSelection?.(
-                  offset + e.currentTarget.selectionStart,
-                  offset + e.currentTarget.selectionEnd,
-                );
-              }}
-              onChange={(e) => {
-                values.current[i] = e.target.value;
-                onChange(values.current.join(""));
-              }}
-            />
+    <div className="rich-editor continuous-editor">
+      <div className="rich-tools" role="toolbar" aria-label="富文本格式">
+        <select
+          aria-label="段落样式"
+          value={
+            editor.isActive("heading")
+              ? String(editor.getAttributes("heading").level)
+              : "0"
+          }
+          onChange={(e) =>
+            e.target.value === "0"
+              ? editor.chain().focus().setParagraph().run()
+              : editor
+                  .chain()
+                  .focus()
+                  .setHeading({ level: Number(e.target.value) as 1 | 2 | 3 })
+                  .run()
+          }
+        >
+          <option value="0">正文</option>
+          {[1, 2, 3, 4, 5, 6].map((n) => (
+            <option key={n} value={n}>
+              标题 {n}
+            </option>
+          ))}
+        </select>
+        {button(
+          "加粗",
+          () => editor.chain().focus().toggleBold().run(),
+          editor.isActive("bold"),
+        )}
+        {button(
+          "斜体",
+          () => editor.chain().focus().toggleItalic().run(),
+          editor.isActive("italic"),
+        )}
+        {button(
+          "删除线",
+          () => editor.chain().focus().toggleStrike().run(),
+          editor.isActive("strike"),
+        )}
+        {button(
+          "无序列表",
+          () => editor.chain().focus().toggleBulletList().run(),
+          editor.isActive("bulletList"),
+        )}
+        {button(
+          "有序列表",
+          () => editor.chain().focus().toggleOrderedList().run(),
+          editor.isActive("orderedList"),
+        )}
+        {button(
+          "任务列表",
+          () => editor.chain().focus().toggleTaskList().run(),
+          editor.isActive("taskList"),
+        )}
+        {button(
+          "引用",
+          () => editor.chain().focus().toggleBlockquote().run(),
+          editor.isActive("blockquote"),
+        )}
+        {button(
+          "行内代码",
+          () => editor.chain().focus().toggleCode().run(),
+          editor.isActive("code"),
+        )}
+        {button(
+          "代码块",
+          () => editor.chain().focus().toggleCodeBlock().run(),
+          editor.isActive("codeBlock"),
+        )}
+        {button(
+          "链接",
+          () => {
+            setError("");
+            setLink(editor.getAttributes("link").href || "");
+          },
+          editor.isActive("link"),
+        )}
+        {button(
+          "插入表格",
+          () =>
+            editor
+              .chain()
+              .focus()
+              .insertTable({ rows: 3, cols: 3, withHeaderRow: true })
+              .run(),
+          false,
+          editor.isActive("table"),
+        )}
+        {button(
+          "撤销",
+          () => editor.chain().focus().undo().run(),
+          false,
+          !editor.can().undo(),
+        )}
+        {button(
+          "重做",
+          () => editor.chain().focus().redo().run(),
+          false,
+          !editor.can().redo(),
+        )}
+        {editor.isActive("table") && (
+          <div className="rich-table-tools">
+            {button("增加行", () => editor.chain().focus().addRowAfter().run())}
+            {button("增加列", () =>
+              editor.chain().focus().addColumnAfter().run(),
+            )}
+            {button("删除行", () => editor.chain().focus().deleteRow().run())}
+            {button("删除列", () =>
+              editor.chain().focus().deleteColumn().run(),
+            )}
+            {button("删除表格", () =>
+              editor.chain().focus().deleteTable().run(),
+            )}
           </div>
-        ),
-      )}
-      {!blocks.length && (
-        <Block raw=" " onChange={onChange} onSelection={onSelection} />
+        )}
+      </div>
+      <EditorContent editor={editor} />
+      {link !== null && (
+        <Modal title="编辑链接" onClose={() => setLink(null)}>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const url = link.trim();
+              if (url && !/^(https?:\/\/|mailto:|note:|asset:|#)/i.test(url)) {
+                setError("请输入 http、https、邮件或笔记链接");
+                return;
+              }
+              if (url)
+                editor
+                  .chain()
+                  .focus()
+                  .extendMarkRange("link")
+                  .setLink({ href: url })
+                  .run();
+              else
+                editor
+                  .chain()
+                  .focus()
+                  .extendMarkRange("link")
+                  .unsetLink()
+                  .run();
+              setLink(null);
+            }}
+          >
+            <label>
+              链接地址
+              <input
+                className="form-input"
+                autoFocus
+                aria-label="链接地址"
+                value={link}
+                onChange={(e) => setLink(e.target.value)}
+                placeholder="https:// 或 note:…"
+              />
+            </label>
+            <p className="inline-note">留空后应用可移除链接。</p>
+            <ErrorMessage message={error} />
+            <button className="primary">应用链接</button>
+          </form>
+        </Modal>
       )}
     </div>
   );

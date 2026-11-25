@@ -701,3 +701,101 @@ body.dark .code-container .hljs-literal {
 .tiptap :is(h4, h5, h6) {
   font-size: 1em;
 }
+
+/* A single document surface, with formatting controls independent of paragraphs. */
+.continuous-editor {
+  min-width: 0;
+  width: 100%;
+}
+.continuous-editor .rich-tools {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  padding: 10px;
+  background: rgb(var(--paper));
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+  align-items: center;
+}
+.continuous-editor .rich-tools button,
+.continuous-editor .rich-tools select {
+  min-height: 32px;
+  font-size: 12px;
+}
+.continuous-editor .rich-tools button.chosen {
+  background: var(--accent);
+  color: white;
+}
+.continuous-editor .rich-tools button:disabled {
+  opacity: 0.4;
+}
+.continuous-editor .tiptap {
+  min-height: 440px;
+  padding: 24px clamp(12px, 4vw, 48px);
+  outline: none;
+  overflow-wrap: anywhere;
+}
+.continuous-editor .tiptap p {
+  margin: 0.65em 0;
+}
+.continuous-editor .tiptap blockquote {
+  border-left: 3px solid var(--accent);
+  padding-left: 16px;
+  margin-left: 0;
+}
+.continuous-editor .tiptap pre {
+  background: var(--soft);
+  padding: 16px;
+  border-radius: 8px;
+  overflow-x: auto;
+  white-space: pre-wrap;
+}
+.continuous-editor .tiptap table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+.continuous-editor .tiptap td,
+.continuous-editor .tiptap th {
+  border: 1px solid var(--line);
+  padding: 6px 10px;
+  position: relative;
+  min-width: 70px;
+  vertical-align: top;
+}
+.continuous-editor .tiptap .selectedCell {
+  background: var(--soft);
+}
+.continuous-editor .tiptap ul[data-type="taskList"] {
+  list-style: none;
+  padding-left: 0;
+}
+.continuous-editor .tiptap li[data-type="taskItem"] {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+}
+.continuous-editor .tiptap li[data-type="taskItem"] > div {
+  flex: 1;
+}
+.rich-preserved {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px 16px;
+  margin: 16px 0;
+}
+.rich-preserved-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.rich-raw-input {
+  min-height: 260px;
+  font-family: monospace;
+}
+.rich-table-tools {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  width: 100%;
+}

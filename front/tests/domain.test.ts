@@ -17,7 +17,7 @@ import {
   folderPath,
 } from "../src/lib/domain";
 import { normalizeAppearance } from "../src/hooks/appearance";
-import { splitBlocks } from "../src/components/RichEditor";
+import { richDocument } from "../src/lib/rich-document";
 describe("目录和笔记不变量", () => {
   it("拒绝把目录移进自身的后代", () => {
     const d = seed();
@@ -171,11 +171,7 @@ describe("检索、计划与原文保护", () => {
       "---\nname: abc\n---\n\n[^x]: 脚注\n\n|A|B|\n|-|-|\n|a|b|",
       "\n\n未知 <div>HTML</div>\n",
     ])
-      expect(
-        splitBlocks(raw)
-          .map((b) => b.raw)
-          .join(""),
-      ).toBe(raw);
+      expect(richDocument(raw).serialize(richDocument(raw).content)).toBe(raw);
   });
 });
 describe("浏览器持久化", () => {

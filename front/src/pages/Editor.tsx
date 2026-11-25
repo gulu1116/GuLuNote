@@ -205,6 +205,7 @@ function NoteEditor({
     selectionLocked.current = !!panel;
   }, [panel]);
   const sourceInsert = useRef<((text: string) => void) | null>(null);
+  const richInsert = useRef<((text: string) => void) | null>(null);
   const richSelection = useRef<{ from: number; to: number }>({
     from: 0,
     to: 0,
@@ -421,6 +422,8 @@ function NoteEditor({
     if (mode !== "rich" && sourceInsert.current) {
       sourceInsert.current(text);
       setMode("source");
+    } else if (mode === "rich" && richInsert.current) {
+      richInsert.current(text);
     } else {
       const { from, to } = richSelection.current;
       const body = current.current.body;
@@ -631,7 +634,7 @@ function NoteEditor({
         {!demoMode && <SourceWatch note={note} />}
         <div className="editor-toolbar">
           <div className="segmented" role="tablist" aria-label="编辑模式">
-            {(["source", "read"] as const).map((m, i) => (
+            {(["rich", "source", "read"] as const).map((m, i) => (
               <button
                 key={m}
                 role="tab"
@@ -639,7 +642,7 @@ function NoteEditor({
                 className={mode === m ? "selected" : ""}
                 onClick={() => changeMode(m)}
               >
-                {["Markdown", "预览", "分栏", "富文本"][i]}
+                {["富文本", "Markdown", "预览"][i]}
               </button>
             ))}
           </div>
@@ -787,9 +790,26 @@ function NoteEditor({
               <RichEditor
                 key={richKey}
                 initial={body}
+                onReady={(fn) => {
+                  richInsert.current = fn;
+                }}
+                onFiles={(f) => void files(f)}
+                onPaste={paste}
+                onError={setError}
                 onSelection={(from, to) => {
-                  if (!selectionLocked.current)
+                  if (!selectionLocked.current) {
                     richSelection.current = { from, to };
+                    setRewriteSelection(
+                      to > from
+                        ? {
+                            from,
+                            to,
+                            text: current.current.body.slice(from, to),
+                            prefix: current.current.body.slice(0, from),
+                          }
+                        : null,
+                    );
+                  }
                 }}
                 onChange={(body) => edit({ ...current.current, body })}
               />
