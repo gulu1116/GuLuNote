@@ -136,7 +136,7 @@ bash scripts/start.sh --mode compose
 bash scripts/doctor.sh --mode compose
 
 # 查看最近的应用日志，按 Ctrl+C 退出日志查看
-docker compose --env-file .env -f deploy/compose.yaml logs --tail=100 -f app
+python3 deploy/run.py logs --tail=100 -f app
 
 # 停止整套服务，保留数据
 bash scripts/stop.sh --mode compose
@@ -347,8 +347,8 @@ PDF 的文字提取可能带来空格或排版差异，重要结论请点击页�
 新安装会自动配置恢复所需权限。旧数据库首次升级到此版本时，在项目目录执行一次：
 
 ```bash
-docker compose --env-file .env -f deploy/compose.yaml up -d --wait mysql
-docker compose --env-file .env -f deploy/compose.yaml exec -T mysql \
+python3 deploy/run.py up -d --wait mysql
+python3 deploy/run.py exec -T mysql \
   sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot' < deploy/mysql-init.sql
 ```
 
@@ -359,13 +359,13 @@ docker compose --env-file .env -f deploy/compose.yaml exec -T mysql \
 保持数据库运行，只停止应用，再运行一次备份命令：
 
 ```bash
-docker compose --env-file .env -f deploy/compose.yaml stop app
+python3 deploy/run.py stop app
 
-docker compose --env-file .env -f deploy/compose.yaml run --rm --no-deps app \
+python3 deploy/run.py run --rm --no-deps app \
   python -m app.supervisor.backup backup \
   "/data/backups/gulunote-$(date +%Y%m%d-%H%M%S).zip"
 
-docker compose --env-file .env -f deploy/compose.yaml up -d app
+python3 deploy/run.py up -d app
 ```
 
 命令成功后会打印备份路径。容器中的 `/data/backups/` 对应宿主机的 `$GULUNOTE_DATA_ROOT/backups/`。建议另外保存一份到其他磁盘。
@@ -377,9 +377,9 @@ docker compose --env-file .env -f deploy/compose.yaml up -d app
 恢复会先建立独立的恢复库，再切换到校验通过的数据。完成前面的一次性授权后，直接使用应用账号执行即可。
 
 ```bash
-docker compose --env-file .env -f deploy/compose.yaml stop app
+python3 deploy/run.py stop app
 
-docker compose --env-file .env -f deploy/compose.yaml run --rm --no-deps app \
+python3 deploy/run.py run --rm --no-deps app \
   python -m app.supervisor.backup restore \
   /data/backups/gulunote-20261027-120000.zip --replace-existing
 ```
@@ -387,7 +387,7 @@ docker compose --env-file .env -f deploy/compose.yaml run --rm --no-deps app \
 看到恢复成功的输出后，再启动应用：
 
 ```bash
-docker compose --env-file .env -f deploy/compose.yaml up -d app
+python3 deploy/run.py up -d app
 ```
 
 如果恢复失败，保留输出、原数据和 `runtime/` 内的记录，不要直接删除维护标记或数据库。支持本版及本轮登记的旧版备份升级恢复；未登记的结构版本会拒绝导入，不能保证任意历史版本都兼容。
@@ -422,25 +422,16 @@ unset GULUNOTE_RESTORE_DB_URL
 
 ## 用手机或另一台电脑访问（可选）
 
-先把本机运行起来，再配置局域网访问：
+使用 `bash scripts/start.sh --mode compose` 启动时，会自动探测宿主机局域网 IPv4 地址并生成端口映射。无需准备证书或修改允许来源列表。原生启动同样自动探测本机地址。
 
-1. 准备手机信任的 HTTPS 证书和私钥，证书覆盖实际访问的 IP 或域名。
-2. 在 `.env` 中填写证书路径、允许访问的地址和网页来源。下面以本机 IP `192.168.1.20` 为例：
+1. 在电脑本机的 **设置与数据 → 连接与访问** 中点击“启用局域网访问”。
+2. 等待显示“已开启”，复制页面列出的地址，例如 **http://192.168.1.20:8000**。
+3. 手机或其他电脑连接同一局域网后，直接打开该地址。
+4. 点击“关闭局域网访问”会停止局域网业务进程，包括已有流式连接；本机 **http://127.0.0.1:8000** 仍可使用。重启默认关闭局域网访问。
 
-```dotenv
-GULUNOTE_HOSTS=127.0.0.1,localhost,192.168.1.20
-GULUNOTE_ORIGINS=http://127.0.0.1:8000,http://localhost:8000,https://192.168.1.20:8443
-GULUNOTE_TLS_CERT=/data/tls/server.crt
-GULUNOTE_TLS_KEY=/data/tls/server.key
-```
+开启后，该网络内的设备可读写笔记。账号配置、备份恢复和访问开关仍只允许本机操作。HTTP 适用于用户明确允许的可信局域网。Windows 使用安装配置的 HTTP 端口（新安装优先 8000，端口占用时以界面显示为准）；本轮原生 Windows 防火墙与真手机检查尚未执行。
 
-Compose 中把证书文件放在宿主机数据目录的 `tls/` 下，上面填写的是容器内路径。手动安装时，改成证书在本机的绝对路径，应用运行用户需要能读取这些文件。
-
-3. 停止并重新启动应用，使配置生效。
-4. 在电脑本机的 **设置 → 连接与访问** 中点击“启用局域网访问”。
-5. 手机与电脑连接同一网络，打开 **https://192.168.1.20:8443**。电脑防火墙如有限制，需要允许该端口。
-
-关闭时，在同一设置页面点击“关闭局域网访问”。本机入口仍可使用。应用没有多用户登录系统，只适合个人本机和可信局域网，请勿直接开放到公网。真手机的证书信任、软键盘和离线体验尚未完成实机验收。
+Compose 内部的管理端口为 8001，仅发布到宿主机回环地址；局域网业务端口为 8000，仅发布到自动探测的局域网地址。两者不按可伪造的 Host 或转发头判定管理权限。生成配置位于 `build/deploy/lan.generated.json`，不包含账号密钥。更换 Wi-Fi 或本机 IP 后，重新运行启动命令以刷新地址映射。系统已有防火墙规则仍由操作系统控制。
 
 ## 更新项目
 
@@ -505,3 +496,15 @@ GuLuNote/
 本轮记录：[系统迭代验收报告](docs/design/2026-10-30-workflow-review/迭代验收报告.md)。`docs/` 不随 Git 分发；源码中保留长期回归测试，运行不依赖报告。
 
 历史记录：[整体功能验收](docs/acceptance/2026-10-23/report.md)、[AI 接入验收](docs/acceptance/2026-10-26-ai-agent/report.md)、[测试复核命令](docs/acceptance/2026-10-26-ai-agent/reproduce.md)。归档中的报告反映当时状态，当前使用方法以本 README 为准。
+
+
+## 0.4.0 使用体验修复（2026-11-25）
+
+- 笔记标题旁直接收藏或取消收藏，列表显示收藏标记。
+- 富文本使用整篇连续编辑和统一工具栏，支持撤销、标题、列表、链接、代码与表格；特殊 Markdown 保留原文，引用在光标处插入。
+- 周视图每个事项只有一个位置，支持按天新增和拖动改期，截止日期独立保留；桌面七天横排、手机纵向日程。
+- AI 对话列表支持鼠标拖动、方向键调整和宽度记忆；服务管理采用列表、详情和独立添加窗口。
+- 目录页和子目录菜单提供批量导入、目录 ZIP 导出；笔记“导出与更多”提供 Markdown / 附件包、PDF。设置只保留整库备份恢复。
+- 局域网使用同一外部 HTTP 端口，无证书前置配置。启动脚本自动生成地址映射，网页开关控制独立业务进程。
+
+验证包含 235 项后端测试、81 项前端测试，六组既有浏览器回归、新增功能浏览器验收、两账号真实 AI 问答与引用、HTTP 局域网开关与既有流式连接关闭。当前 Ubuntu 环境跳过 5 项原生 Windows 检查；真实手机软键盘及原生 Windows 安装包本轮未验收。本记录描述实际覆盖范围，不承诺模型生成内容绝对正确。
