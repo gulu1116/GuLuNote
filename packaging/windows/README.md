@@ -1,66 +1,129 @@
 # GuLuNote Windows 安装与构建
 
-本目录是 Windows 原生部署工程。完整设计见 [安装包方案](GuLuNote_Windows安装包方案.md)，实际进度见 [实施与验证记录](实施与验证记录.md)。设计中的要求不等于已经验收通过。
+本目录将 GuLuNote 0.4.1 打包为单个 Windows 安装文件：
 
-当前版本为 `0.2.0`，约 529 MiB，未签名，用于 Windows 11 Pro 24H2 x64 使用测试。旧版 Codex AppContainer 初始化阻断已按授权方案修复，真实账号 AI 和完整工作流已有实测。具体结果、尚未具备的测试条件及安装包哈希见 [实施与验证记录](实施与验证记录.md)。
+**`GuLuNote-0.4.1-windows-x64-setup.exe`**
+
+安装器包含应用、Python 运行环境、MySQL、PDF 渲染组件及 Codex。安装后由桌面快捷方式启动服务并打开浏览器，终端电脑无需 Python、Node.js、Docker 或 WSL。
 
 ## 安装和使用
 
-1. 使用本地 NTFS 数据目录的 Windows 11 x64，双击 `GuLuNote-<version>-windows-x64-setup.exe`。
-2. 安装完成后，通过桌面或开始菜单中的 GuLuNote 启动。服务就绪后自动打开本机网页。
-3. 本机控制窗口/托盘提供备份、恢复、连接配置、诊断和退出；关闭浏览器不会停止后台服务。
+1. 在 Windows 11 x64 电脑上双击安装包，按提示确认安装。
+2. 从桌面或开始菜单启动 GuLuNote，等待首次初始化完成。
+3. 浏览器打开后即可创建笔记；需要 AI 时，在“设置与数据 → AI 服务”登录自己的账号或添加 API 服务。
 
-程序固定安装到系统 Program Files 下的 GuLuNote 目录；安装需要管理员授权，日常使用支持普通用户。安装器同时配置仅服务本应用 AI 隔离的 SYSTEM 启动任务，卸载会清理。
+程序位于 `C:\Program Files\GuLuNote`，数据位于 `%LOCALAPPDATA%\GuLuNote`，使用本地 NTFS 磁盘。安装需要一次管理员授权，日常使用支持普通用户及中文用户名。关闭浏览器后服务继续运行，在托盘菜单选择“退出”即可停止。
 
-无需手工安装 Python、Node.js、MySQL、Docker 或 WSL，无需编辑 `.env`。基础笔记、附件、检索和 PDF 在本机运行；AI 需要用户在设置中完成自己的账号授权或 API 配置。
+升级前退出 GuLuNote，再运行新安装包。卸载保留个人知识库，重装后继续使用。完整备份和恢复可从网页设置进入本机窗口，换机后重新连接 AI 账号。
 
-数据位于 `%LOCALAPPDATA%\GuLuNote`，支持标准用户和中文用户名。为兼容 MySQL 的 Windows 路径处理，必要时自动使用受当前用户 ACL 保护的 NTFS 短路径或目录联接，数据仍保留在原用户目录。卸载默认保留数据。不要直接移动 MySQL 数据文件；在应用中完成完整备份及恢复。完整备份不包含浏览器未同步草稿、API 密钥或 Codex 授权。
+局域网访问在“连接与访问”中开启。地址自动使用当前电脑的 IP 和 HTTP 端口；首次按 Windows 提示确认网络授权后，其他同一局域网设备直接打开该地址。关闭开关会停止对外访问，本机仍可使用。
 
-局域网默认关闭。在本机网页“设置与数据 → 连接与访问”开启后，会自动使用部署电脑的局域网 IP 和实际 HTTP 端口。首次开启需要确认 Windows 系统授权，规则仅适用于本程序、实际端口及 LocalSubnet；已有有效授权会复用。其他设备连接同一局域网，直接打开显示的 `http://IP:端口`，无需证书或私钥配置。关闭开关会停止对外监听，本机入口继续可用；账号和备份管理仍仅限本机。换机安装后自动生成新机器地址，不沿用旧机器 IP。
+本轮安装环境和实际结果见 [实施与验证记录](实施与验证记录.md)。安装包的签名状态、SHA-256 和对应源码提交一并记录。
 
-## 构建
+## 构建流程
 
-构建在隔离 Windows x64 环境中执行。依赖版本和下载校验值固定于 `dependencies.lock.json`；Python 业务依赖复用根目录 `requirements.lock`，新增 Windows 依赖与打包工具分别在本目录的两个 requirements 文件中。
+构建在 Windows x64 环境中执行，使用 PowerShell、PyInstaller 和 Inno Setup。下面的命令在项目根目录执行。
 
-可以使用已有 Git 检出，也可以在 Linux 主机导出指定提交，交给未安装 Git 的 Windows 构建机：
+### 1. 准备固定版本源码
+
+使用一个已提交的源码版本。Linux 主机也可导出 ZIP，交给 Windows 构建机解压：
 
 ```bash
 python3 packaging/windows/export-source.py --commit HEAD --output build/windows-source.zip
 ```
 
-解压后的 `source-manifest.json` 包含提交号和逐文件校验值。`--working-tree` 只适合内部开发候选，会明确标记 dirty，不能晋级正式版本。
+导出包中的 `source-manifest.json` 记录提交号及文件校验值，构建时会核对。
+
+### 2. 下载依赖并准备工具
+
+选一个缓存目录：
 
 ```powershell
-.\packaging\windows\fetch-deps.ps1 -CachePath C:\GuLuBuildCache
-.\packaging\windows\bootstrap-build.ps1 -CachePath C:\GuLuBuildCache
-.\packaging\windows\build.ps1 -Version 0.2.0 -CachePath C:\GuLuBuildCache -Offline
+$BuildCache = 'C:\GuLuBuildCache'
 ```
 
-首次缓存准备还需将前端 npm 的安装缓存放入 `<CachePath>\npm`。联网构建可省略 `-Offline`，由 npm 依照前端锁文件填充缓存。离线构建不允许缺项时退回联网下载。
-
-构建产物：`dist/windows/<version>/candidate/`。候选包含安装文件、签名状态、源提交、依赖和文件清单；未签名文件会如实标记。核心组件不在目标机首次启动时下载。
-
-## 验证和交付
+下载锁文件指定的数据库、浏览器、Codex 和工具安装文件：
 
 ```powershell
-.\packaging\windows\acceptance.ps1 -InstallerPath <setup.exe> -Profile CleanOffline -EvidencePath C:\GuLuAcceptance
-.\packaging\windows\release.ps1 -CandidatePath <candidate-directory> -AcceptanceReport <report.json>
+.\packaging\windows\fetch-deps.ps1 -CachePath $BuildCache
 ```
 
-自动验收脚本覆盖安装与启动冒烟，其报告明确保留完整矩阵中的未验证项。真实 AI 可用 `tests/live_ai.py` 验证，浏览器流程可用 `tests/browser_smoke.py` 验证，两者只操作独立测试知识库。手机、完整故障恢复及其他未具备条件仍需实际证据补齐。`release.ps1` 要求 21 项验收全部通过，并核对同一安装包、源码及依赖清单；不能把一个包的结果用于另一份重建产物。
+在缓存目录内准备 Python、Node.js 和 Inno Setup：
 
-交付使用测试的候选包应附实际验证记录。用户本次另要求将最终 `.exe` 复制一份到 `/home/gulu/study/`。
+```powershell
+.\packaging\windows\bootstrap-build.ps1 -CachePath $BuildCache
+```
 
-## 维护命令
+收集 Python 依赖，供后续构建使用：
+
+```powershell
+& "$BuildCache\tools\python\python.exe" -m pip download --dest "$BuildCache\wheelhouse" -r requirements.lock -r packaging/windows/requirements-windows.lock -r packaging/windows/requirements-build.lock
+```
+
+### 3. 生成安装包
+
+首次构建可联网安装前端依赖：
+
+```powershell
+.\packaging\windows\build.ps1 -Version 0.4.1 -CachePath $BuildCache
+```
+
+已有完整 Python 和 npm 缓存时，加上 `-Offline` 即可离线构建。每次构建使用独立输出目录；重做同一版本时，先清理该版本上次生成的构建目录。
+
+脚本依次完成源码与依赖校验、前端构建、运行组件收集、冻结程序测试和安装器编译。产物位于：
+
+```text
+dist/windows/0.4.1/candidate/
+├── GuLuNote-0.4.1-windows-x64-setup.exe
+├── candidate.json
+└── payload-manifest.json
+```
+
+`candidate.json` 记录安装包哈希、签名状态与源码提交；`payload-manifest.json` 记录随包组件和文件校验值。需要代码签名时，构建命令可增加 `-SigningProfile`。
+
+## 安装验证
+
+在独立 Windows 测试机上安装同一份安装包，检查首次启动、笔记、附件、PDF、AI、局域网、备份恢复及升级保留数据。基础安装与维护检查可运行：
+
+```powershell
+.\packaging\windows\acceptance.ps1 -InstallerPath 'D:\GuLuNote-0.4.1-windows-x64-setup.exe' -EvidencePath 'D:\GuLuAcceptance'
+```
+
+`tests/` 中还提供服务、浏览器、真实 AI 和安装生命周期检查。测试记录与安装包 SHA-256 对应保存。完整发布矩阵通过后，使用 `release.ps1` 汇总同一份安装文件与报告；日常使用的安装文件本身不需要这些测试工具。
+
+## 目录结构
+
+| 文件 | 作用 |
+| --- | --- |
+| `dependencies.lock.json` | 数据库、浏览器、Codex 和工具的版本及校验值 |
+| `requirements-*.lock` | Windows 运行依赖和打包工具 |
+| `export-source.py` | 导出指定提交供 Windows 构建 |
+| `fetch-deps.ps1`、`bootstrap-build.ps1` | 准备依赖缓存与构建环境 |
+| `build.ps1`、`gulunote.spec` | 构建前端并收集原生运行组件 |
+| `installer.iss` | 安装、升级、快捷方式和卸载 |
+| `acceptance.ps1`、`tests/` | 安装后功能检查 |
+| `release.ps1` | 核对安装包和完整验收记录 |
+
+运行逻辑位于 `backend/app/desktop/`，共用的平台适配位于 `backend/app/platform/`。安装方式沿用 [Windows 原生打包方案](GuLuNote_Windows安装包方案.md)，局域网采用当前版本的 HTTP 开关流程。
+
+## 命令行维护
+
+日常维护可通过本机窗口完成。需要脚本操作时，使用安装目录中的 `GuLuNote.Cli.exe`：
+
+| 操作 | 命令参数 |
+| --- | --- |
+| 查看状态 | `status --json` |
+| 检查运行环境 | `doctor --json` |
+| 导出诊断 | `doctor --output D:\备份\diagnostics.zip` |
+| 创建备份 | `backup --output D:\备份\gulunote.zip` |
+| 预检恢复文件 | `restore --input D:\备份\gulunote.zip` |
+| 确认恢复 | `restore --input D:\备份\gulunote.zip --replace-existing` |
+| 停止 | `stop` |
+
+例如查看当前状态：
 
 ```powershell
 & "$env:ProgramFiles\GuLuNote\GuLuNote.Cli.exe" status --json
-& "$env:ProgramFiles\GuLuNote\GuLuNote.Cli.exe" doctor --json
-& "$env:ProgramFiles\GuLuNote\GuLuNote.Cli.exe" doctor --output D:\备份\diagnostics.zip
-& "$env:ProgramFiles\GuLuNote\GuLuNote.Cli.exe" backup --output D:\备份\gulunote.zip
-& "$env:ProgramFiles\GuLuNote\GuLuNote.Cli.exe" restore --input D:\备份\gulunote.zip
-& "$env:ProgramFiles\GuLuNote\GuLuNote.Cli.exe" restore --input D:\备份\gulunote.zip --replace-existing
-& "$env:ProgramFiles\GuLuNote\GuLuNote.Cli.exe" stop
 ```
 
-恢复命令第一次不带确认参数时只预检。确认恢复前会生成当前知识库保护备份，维护期间自动停止业务服务并协调重启。遇到失败时保留 `%LOCALAPPDATA%\GuLuNote\runtime` 和日志，避免手工删除恢复标记。
+恢复前会自动创建当前知识库的保护备份，维护结束后重新启动服务。个人资料与程序文件分开保存，升级和卸载沿用这一结构。
