@@ -353,8 +353,11 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
         ) : (
           <>
             <ProviderSettings />
-            <ClassificationPreferences />
-            <AutoRules />
+            <details className="provider-more">
+              <summary>归类偏好与自动规则</summary>
+              <ClassificationPreferences />
+              <AutoRules />
+            </details>
           </>
         ))}
       {tab === "data" && (

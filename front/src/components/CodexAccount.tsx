@@ -108,7 +108,9 @@ export function CodexAccount({
           ? `已登录 ${status.account?.email || "官方账号"}`
           : status
             ? "尚未登录"
-            : "正在读取账号状态…"}
+            : local
+              ? "正在读取账号状态…"
+              : "请在本机查看账号登录状态"}
       </p>
       <ErrorMessage message={error} retry={() => setRefresh((v) => v + 1)} />
       {status?.login?.state === "pending" && (
@@ -212,27 +214,30 @@ export function CodexAccount({
                 当前配置的模型未出现在账号模型列表中。请选择列表中的可用模型，再测试连接和知识库能力。
               </p>
             )}
-          <div className="action-row">
-            <button
-              className="secondary"
-              disabled={busy || disabled}
-              onClick={() =>
-                void loadModels().catch((e) => setError(e.message))
-              }
-            >
-              刷新模型列表
-            </button>
-            <button
-              className="text-button danger"
-              disabled={busy || disabled}
-              onClick={() => {
-                if (confirm("退出 GuLuNote 中的官方账号？"))
-                  void control("logout");
-              }}
-            >
-              退出账号
-            </button>
-          </div>
+          <details className="account-more">
+            <summary>账号操作</summary>{" "}
+            <div className="action-row">
+              <button
+                className="secondary"
+                disabled={busy || disabled}
+                onClick={() =>
+                  void loadModels().catch((e) => setError(e.message))
+                }
+              >
+                刷新模型列表
+              </button>
+              <button
+                className="text-button danger"
+                disabled={busy || disabled}
+                onClick={() => {
+                  if (confirm("退出 GuLuNote 中的官方账号？"))
+                    void control("logout");
+                }}
+              >
+                退出账号
+              </button>
+            </div>
+          </details>
         </>
       )}
       <p className="inline-note">

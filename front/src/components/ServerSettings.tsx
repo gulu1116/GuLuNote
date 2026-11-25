@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { api, connect, write } from "../data/server";
 import { useLibrary } from "../data/context";
-import { ErrorMessage } from "./Primitives";
+import { ErrorMessage, Modal } from "./Primitives";
 import { CodexAccount } from "./CodexAccount";
 import { aiErrorMessage } from "../lib/ai-errors";
 import { DesktopTools } from "./DesktopTools";
@@ -31,6 +31,8 @@ export function ProviderSettings() {
     [error, setError] = useState(""),
     [message, setMessage] = useState(""),
     [job, setJob] = useState("");
+  const [selected, setSelected] = useState("");
+  const [adding, setAdding] = useState(false);
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const returnTo = params.get("returnTo");
@@ -41,6 +43,9 @@ export function ProviderSettings() {
       connect(),
     ]);
     setItems(r.items);
+    setSelected((old) =>
+      r.items.some((p) => p.id === old) ? old : r.items[0]?.id || "",
+    );
     setLocal(b.capabilities.management);
   };
   useEffect(() => {
@@ -145,57 +150,79 @@ export function ProviderSettings() {
         )}
       <ErrorMessage message={error} retry={() => void load()} />
       {!local && <p>请通过电脑本机入口配置 AI 服务。</p>}
-      <div className="ai-steps">
-        <span>1. 登录账号或保存 API 配置</span>
-        <span>2. 选择模型</span>
-        <span>3. 测试连接和知识库能力</span>
-      </div>
-      <div className="action-row">
+      <div className="provider-heading">
+        <div>
+          <h2>AI 服务</h2>
+          <p className="inline-note">选择服务查看状态和模型，再开始提问。</p>
+        </div>
         <button
           className="primary"
           disabled={busy || !local}
-          onClick={() => {
-            const popup = window.open("about:blank", "_blank");
-            if (popup) popup.opener = null;
-            void act(async () => {
-              try {
-                const p = await write("/providers", {
-                  display_name: `Codex 账号 ${items.filter((p) => p.kind === "codex").length + 1}`,
-                  kind: "codex",
-                  model: "",
-                  endpoint: "",
-                  parameters: { agent_mode: true },
-                });
-                localStorage.setItem("gulunote.provider", p.id);
-                const login = await write(
-                  `/providers/${p.id}/codex/login`,
-                  { expected_revision: p.revision, method: "browser" },
-                  "POST",
-                  AbortSignal.timeout(60000),
-                );
-                if (popup && login.authUrl) popup.location.href = login.authUrl;
-                else popup?.close();
-                setMessage("请在官方页面完成登录，下方状态会自动更新。");
-              } catch (e) {
-                popup?.close();
-                throw e;
-              }
-            });
-          }}
+          onClick={() => setAdding(true)}
         >
-          登录 Codex 账号
-        </button>
-        <button
-          className="secondary"
-          disabled={busy || !local}
-          onClick={() => {
-            setForm(empty);
-            setShowForm(true);
-          }}
-        >
-          添加 API 服务
+          添加服务
         </button>
       </div>
+      {adding && (
+        <Modal
+          title="添加 AI 服务"
+          onClose={() => {
+            if (!busy) setAdding(false);
+          }}
+        >
+          <p>选择一种接入方式，每个账号或 API 服务单独保存。</p>
+          <div className="action-row">
+            <button
+              className="primary"
+              disabled={busy || !local}
+              onClick={() => {
+                const popup = window.open("about:blank", "_blank");
+                if (popup) popup.opener = null;
+                void act(async () => {
+                  try {
+                    const p = await write("/providers", {
+                      display_name: `Codex 账号 ${items.filter((p) => p.kind === "codex").length + 1}`,
+                      kind: "codex",
+                      model: "",
+                      endpoint: "",
+                      parameters: { agent_mode: true },
+                    });
+                    localStorage.setItem("gulunote.provider", p.id);
+                    setSelected(p.id);
+                    setAdding(false);
+                    const login = await write(
+                      `/providers/${p.id}/codex/login`,
+                      { expected_revision: p.revision, method: "browser" },
+                      "POST",
+                      AbortSignal.timeout(60000),
+                    );
+                    if (popup && login.authUrl)
+                      popup.location.href = login.authUrl;
+                    else popup?.close();
+                    setMessage("请在官方页面完成登录，下方状态会自动更新。");
+                  } catch (e) {
+                    popup?.close();
+                    throw e;
+                  }
+                });
+              }}
+            >
+              登录 Codex 账号
+            </button>
+            <button
+              className="secondary"
+              disabled={busy || !local}
+              onClick={() => {
+                setForm(empty);
+                setAdding(false);
+                setShowForm(true);
+              }}
+            >
+              添加 API 服务
+            </button>
+          </div>
+        </Modal>
+      )}
       {message && <p role="status">{message}</p>}
       {job && (
         <div className="action-row">
@@ -214,251 +241,310 @@ export function ProviderSettings() {
           </button>
         </div>
       )}
-      {items.map((p) => (
-        <section className="provider-card file-row" key={p.id}>
-          <h3>{p.display_name}</h3>
-          <p>
-            {p.model || "待选择模型"} · {providerStatus(p)}
-          </p>
-          <p className="inline-note">
-            连接：{p.verified ? "测试通过" : "尚未通过"} · 知识库能力：
-            {p.agent_verified ? "测试通过" : "尚未通过"} ·{" "}
-            {p.parameters_json.agent_mode ? "分步检索" : "直接问答"}
-          </p>
-          <p className="ai-next-step">
-            {providerReady(p)
-              ? p.kind === "mock"
-                ? "模拟服务可用，可演示问答流程"
-                : "可以开始提问"
-              : !p.model
-                ? "下一步：选择模型"
-                : p.kind !== "codex" && !p.key_configured
-                  ? "下一步：编辑配置，填写 API Key"
-                  : !p.verified
-                    ? "下一步：先测试连接"
-                    : p.parameters_json.agent_mode && !p.agent_verified
-                      ? "下一步：测试知识库能力"
-                      : "可以开始提问"}
-          </p>
-          {p.kind === "codex" ? (
-            <CodexAccount
-              provider={p}
-              local={local}
+      {items.length === 0 && (
+        <p className="empty-state">
+          还没有 AI 服务，点击“添加服务”连接账号或 API。
+        </p>
+      )}
+      <div className="provider-workspace">
+        <nav className="provider-list" aria-label="AI 服务列表">
+          {items.map((p) => (
+            <button
+              key={p.id}
+              className={selected === p.id ? "selected" : ""}
+              aria-current={selected === p.id ? "true" : undefined}
               disabled={busy}
-              onChange={load}
-              onModelSelect={(m) => saveModel(p, m)}
-            />
-          ) : p.kind === "mock" ? (
-            <p className="inline-note">模拟配置，不调用外部模型。</p>
-          ) : (
-            <APIModel
-              provider={p}
-              disabled={busy || !local}
-              onSave={(m) => act(() => saveModel(p, m))}
-            />
-          )}
-          {!providerReady(p) && p.model && (
-            <button
-              className="primary"
-              disabled={busy || !local}
-              onClick={() => void setup(p)}
-            >
-              检查并开始提问
-            </button>
-          )}
-          <div className="action-row">
-            <button
-              className="secondary"
-              disabled={busy || !local || (!p.model && p.kind !== "mock")}
-              onClick={() => void test(p)}
-            >
-              测试连接
-            </button>
-            {!!p.parameters_json.agent_mode && (
-              <button
-                className="secondary"
-                disabled={busy || !local || !p.model || !p.verified}
-                onClick={() => void test(p, true)}
-              >
-                测试知识库能力
-              </button>
-            )}
-            <button
-              className="text-button"
-              disabled={busy || !local || p.kind === "mock"}
-              onClick={() => edit(p)}
-            >
-              编辑配置
-            </button>
-            {providerReady(p) && (
-              <button
-                className="primary"
-                disabled={busy}
-                onClick={() => openAssistant(p)}
-              >
-                开始提问
-              </button>
-            )}
-            <button
-              className="text-button danger"
-              disabled={busy || !local}
               onClick={() => {
-                if (confirm("删除此服务配置？相关请求会停止。"))
-                  void act(async () => {
-                    await write(`/providers/${p.id}/delete`, {
-                      expected_revision: p.revision,
-                    });
-                    if (localStorage.getItem("gulunote.provider") === p.id)
-                      localStorage.removeItem("gulunote.provider");
-                  });
+                setSelected(p.id);
+                setError("");
+                setMessage("");
               }}
             >
-              删除配置
+              <strong>{p.display_name}</strong>
+              <small>
+                {p.kind === "codex"
+                  ? "Codex 账号"
+                  : p.kind === "mock"
+                    ? "模拟服务"
+                    : "API 服务"}{" "}
+                · {providerStatus(p)}
+              </small>
             </button>
-          </div>
-          {p.key_configured && (
-            <button
-              className="text-button danger"
-              disabled={busy || !local}
-              onClick={() => {
-                if (confirm("清除本配置的 API Key？之后需要重新填写才能使用。"))
-                  void act(async () => {
-                    await write(`/providers/${p.id}/credentials`, {
-                      expected_revision: p.revision,
-                      action: "clear",
-                    });
-                  });
-              }}
-            >
-              清除密钥
-            </button>
-          )}
-        </section>
-      ))}
+          ))}
+        </nav>
+        {items
+          .filter((p) => p.id === selected)
+          .map((p) => (
+            <section className="provider-card file-row" key={p.id}>
+              <h3>{p.display_name}</h3>
+              <p>
+                {p.model || "待选择模型"} · {providerStatus(p)}
+              </p>
+              <p className="inline-note">
+                连接：{p.verified ? "测试通过" : "尚未通过"} · 知识库能力：
+                {p.agent_verified ? "测试通过" : "尚未通过"} ·{" "}
+                {p.parameters_json.agent_mode ? "分步检索" : "直接问答"}
+              </p>
+              <p className="ai-next-step">
+                {providerReady(p)
+                  ? p.kind === "mock"
+                    ? "模拟服务可用，可演示问答流程"
+                    : "可以开始提问"
+                  : !p.model
+                    ? "下一步：选择模型"
+                    : p.kind !== "codex" && !p.key_configured
+                      ? "下一步：编辑配置，填写 API Key"
+                      : !p.verified
+                        ? "下一步：先测试连接"
+                        : p.parameters_json.agent_mode && !p.agent_verified
+                          ? "下一步：测试知识库能力"
+                          : "可以开始提问"}
+              </p>
+              {p.kind === "codex" ? (
+                <CodexAccount
+                  provider={p}
+                  local={local}
+                  disabled={busy}
+                  onChange={load}
+                  onModelSelect={(m) => saveModel(p, m)}
+                />
+              ) : p.kind === "mock" ? (
+                <p className="inline-note">模拟配置，不调用外部模型。</p>
+              ) : (
+                <APIModel
+                  provider={p}
+                  disabled={busy || !local}
+                  onSave={(m) => act(() => saveModel(p, m))}
+                />
+              )}
+              {!providerReady(p) && p.model && (
+                <button
+                  className="primary"
+                  disabled={busy || !local}
+                  onClick={() => void setup(p)}
+                >
+                  检查并开始提问
+                </button>
+              )}
+              {providerReady(p) && (
+                <button
+                  className="primary"
+                  disabled={busy}
+                  onClick={() => openAssistant(p)}
+                >
+                  开始提问
+                </button>
+              )}
+              <details className="provider-more">
+                <summary>配置与诊断</summary>
+                <div className="action-row">
+                  <button
+                    className="secondary"
+                    disabled={busy || !local || (!p.model && p.kind !== "mock")}
+                    onClick={() => void test(p)}
+                  >
+                    测试连接
+                  </button>
+                  {!!p.parameters_json.agent_mode && (
+                    <button
+                      className="secondary"
+                      disabled={busy || !local || !p.model || !p.verified}
+                      onClick={() => void test(p, true)}
+                    >
+                      测试知识库能力
+                    </button>
+                  )}
+                  <button
+                    className="text-button"
+                    disabled={busy || !local || p.kind === "mock"}
+                    onClick={() => edit(p)}
+                  >
+                    编辑配置
+                  </button>
+                  <button
+                    className="text-button danger"
+                    disabled={busy || !local}
+                    onClick={() => {
+                      if (confirm("删除此服务配置？相关请求会停止。"))
+                        void act(async () => {
+                          await write(`/providers/${p.id}/delete`, {
+                            expected_revision: p.revision,
+                          });
+                          if (
+                            localStorage.getItem("gulunote.provider") === p.id
+                          )
+                            localStorage.removeItem("gulunote.provider");
+                        });
+                    }}
+                  >
+                    删除配置
+                  </button>
+                </div>
+                {p.key_configured && (
+                  <button
+                    className="text-button danger"
+                    disabled={busy || !local}
+                    onClick={() => {
+                      if (
+                        confirm(
+                          "清除本配置的 API Key？之后需要重新填写才能使用。",
+                        )
+                      )
+                        void act(async () => {
+                          await write(`/providers/${p.id}/credentials`, {
+                            expected_revision: p.revision,
+                            action: "clear",
+                          });
+                        });
+                    }}
+                  >
+                    清除密钥
+                  </button>
+                )}
+              </details>
+            </section>
+          ))}
+      </div>
       {showForm && (
-        <form
-          className="provider-form"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void act(async () => {
-              const old = items.find((p) => p.id === form.id);
-              const p = await write(
-                old ? `/providers/${old.id}` : "/providers",
-                {
-                  display_name: form.name.trim() || "API 服务",
-                  kind: form.kind,
-                  endpoint: form.kind === "codex" ? "" : form.endpoint.trim(),
-                  model: form.model.trim(),
-                  parameters: {
-                    ...old?.parameters_json,
-                    agent_mode: form.agent,
-                  },
-                  ...(old ? { expected_revision: old.revision } : {}),
-                },
-                old ? "PUT" : "POST",
-              );
-              setForm({ ...form, id: p.id });
-              if (form.key)
-                await write(`/providers/${p.id}/credentials`, {
-                  expected_revision: p.revision,
-                  action: "set",
-                  secret: form.key,
-                });
+        <Modal
+          title={form.id ? "编辑服务配置" : "添加 API 服务"}
+          onClose={() => {
+            if (
+              !busy &&
+              (!(form.endpoint || form.key || form.model) ||
+                confirm("放弃尚未保存的配置？"))
+            ) {
               setShowForm(false);
               setForm(empty);
-              localStorage.setItem("gulunote.provider", p.id);
-              setMessage("配置已保存，请在对应配置中选择模型并测试。");
-            });
+            }
           }}
         >
-          <h3>{form.id ? "编辑服务配置" : "添加 API 服务"}</h3>
-          <label>
-            服务名称
-            <input
-              className="form-input"
-              aria-label="服务名称"
-              value={form.name}
-              onChange={(e) => setForm({ ...form, name: e.target.value })}
-            />
-          </label>
-          {form.kind !== "codex" && (
-            <>
-              <label>
-                HTTPS API 基础地址
-                <input
-                  autoFocus
-                  className="form-input"
-                  aria-label="HTTPS API 地址"
-                  type="url"
-                  placeholder="例如 https://api.openai.com/v1"
-                  required
-                  value={form.endpoint}
-                  onChange={(e) =>
-                    setForm({ ...form, endpoint: e.target.value })
+          <ErrorMessage message={error} />
+          <form
+            className="provider-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void act(async () => {
+                const old = items.find((p) => p.id === form.id);
+                const p = await write(
+                  old ? `/providers/${old.id}` : "/providers",
+                  {
+                    display_name: form.name.trim() || "API 服务",
+                    kind: form.kind,
+                    endpoint: form.kind === "codex" ? "" : form.endpoint.trim(),
+                    model: form.model.trim(),
+                    parameters: {
+                      ...old?.parameters_json,
+                      agent_mode: form.agent,
+                    },
+                    ...(old ? { expected_revision: old.revision } : {}),
+                  },
+                  old ? "PUT" : "POST",
+                );
+                setForm({ ...form, id: p.id });
+                if (form.key)
+                  await write(`/providers/${p.id}/credentials`, {
+                    expected_revision: p.revision,
+                    action: "set",
+                    secret: form.key,
+                  });
+                setShowForm(false);
+                setForm(empty);
+                localStorage.setItem("gulunote.provider", p.id);
+                setSelected(p.id);
+                setMessage("配置已保存，请在对应配置中选择模型并测试。");
+              });
+            }}
+          >
+            <label>
+              服务名称
+              <input
+                className="form-input"
+                aria-label="服务名称"
+                value={form.name}
+                onChange={(e) => setForm({ ...form, name: e.target.value })}
+              />
+            </label>
+            {form.kind !== "codex" && (
+              <>
+                <label>
+                  HTTPS API 基础地址
+                  <input
+                    autoFocus
+                    className="form-input"
+                    aria-label="HTTPS API 地址"
+                    type="url"
+                    placeholder="例如 https://api.openai.com/v1"
+                    required
+                    value={form.endpoint}
+                    onChange={(e) =>
+                      setForm({ ...form, endpoint: e.target.value })
+                    }
+                  />
+                </label>
+                <p className="inline-note">
+                  使用兼容 Chat Completions 的接口。填写基础地址即可，粘贴完整的
+                  /chat/completions 地址也会自动整理。
+                </p>
+                <label>
+                  API Key
+                  <input
+                    className="form-input"
+                    aria-label="API Key"
+                    type="password"
+                    autoComplete="off"
+                    placeholder={
+                      form.id
+                        ? "留空保留已有密钥；更换地址需重填"
+                        : "填写服务商提供的密钥"
+                    }
+                    value={form.key}
+                    onChange={(e) => setForm({ ...form, key: e.target.value })}
+                  />
+                </label>
+              </>
+            )}
+            <label>
+              模型（可先留空，再从列表选择）
+              <input
+                className="form-input"
+                aria-label="模型"
+                value={form.model}
+                onChange={(e) => setForm({ ...form, model: e.target.value })}
+              />
+            </label>
+            <label className="checkline">
+              <input
+                type="checkbox"
+                checked={form.agent}
+                onChange={(e) => setForm({ ...form, agent: e.target.checked })}
+              />
+              允许 Agent 在每次提问时搜索并读取所选范围内的笔记
+              <small>只提供资料和引用，不会自动改目录、标签或正文。</small>
+            </label>
+            <div className="action-row">
+              <button className="primary" disabled={busy || !local}>
+                {busy ? "正在保存" : "保存服务配置"}
+              </button>
+              <button
+                type="button"
+                className="secondary"
+                disabled={busy}
+                onClick={() => {
+                  if (
+                    !(form.endpoint || form.key || form.model) ||
+                    confirm("放弃尚未保存的配置？")
+                  ) {
+                    setShowForm(false);
+                    setForm(empty);
                   }
-                />
-              </label>
-              <p className="inline-note">
-                使用兼容 Chat Completions 的接口。填写基础地址即可，粘贴完整的
-                /chat/completions 地址也会自动整理。
-              </p>
-              <label>
-                API Key
-                <input
-                  className="form-input"
-                  aria-label="API Key"
-                  type="password"
-                  autoComplete="off"
-                  placeholder={
-                    form.id
-                      ? "留空保留已有密钥；更换地址需重填"
-                      : "填写服务商提供的密钥"
-                  }
-                  value={form.key}
-                  onChange={(e) => setForm({ ...form, key: e.target.value })}
-                />
-              </label>
-            </>
-          )}
-          <label>
-            模型（可先留空，再从列表选择）
-            <input
-              className="form-input"
-              aria-label="模型"
-              value={form.model}
-              onChange={(e) => setForm({ ...form, model: e.target.value })}
-            />
-          </label>
-          <label className="checkline">
-            <input
-              type="checkbox"
-              checked={form.agent}
-              onChange={(e) => setForm({ ...form, agent: e.target.checked })}
-            />
-            允许 Agent 在每次提问时搜索并读取所选范围内的笔记
-            <small>只提供资料和引用，不会自动改目录、标签或正文。</small>
-          </label>
-          <div className="action-row">
-            <button className="primary" disabled={busy || !local}>
-              {busy ? "正在保存" : "保存服务配置"}
-            </button>
-            <button
-              type="button"
-              className="secondary"
-              onClick={() => {
-                if (
-                  !(form.endpoint || form.key || form.model) ||
-                  confirm("放弃尚未保存的配置？")
-                ) {
-                  setShowForm(false);
-                  setForm(empty);
-                }
-              }}
-            >
-              取消编辑
-            </button>
-          </div>
-        </form>
+                }}
+              >
+                取消编辑
+              </button>
+            </div>
+          </form>
+        </Modal>
       )}
       <p className="inline-note">
         测试只发送固定文字或合成资料；不会发送你的笔记。实际问答和分析由你主动发起。模型列表不代表已获得调用权限，需要通过测试确认。
