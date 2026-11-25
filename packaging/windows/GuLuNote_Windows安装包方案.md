@@ -1,6 +1,6 @@
 # GuLuNote Windows 原生安装包与打包脚本方案 V1
 
-> 方案状态：0.2.0 已按用户 2026-11-24 授权实施，形成 Windows 11 Pro 24H2 x64 使用测试包；最终冻结制品的真实 AI、离线、跨系统恢复及安装生命周期已验证，范围与尚缺条件见《实施与验证记录》
+> 方案状态：当前安装包为 0.4.1，构建方式沿用本方案。局域网已按后续需求改为 HTTP 开关和自动 IP 地址，无需配置证书；文中早期 HTTPS 设计保留供追溯。当前使用步骤见 [Windows 安装与构建](README.md)，本轮实测结果见 [实施与验证记录](实施与验证记录.md)。
 > 适用范围：GuLuNote 的 Windows 打包目录、构建脚本、原生运行适配、安装维护和功能验收
 > 核心结论：新增 `packaging/windows/` 打包目录，以 PowerShell 编排 Windows 构建，使用 PyInstaller onedir 收集应用及 Python 运行时，使用 Inno Setup 生成单个 `.exe` 离线安装包；随包交付独立 MySQL、PDF 渲染组件及 Windows Codex，自动完成初始化、迁移、启动与停止。复用现有 React 网页和 MySQL 数据模型，保留 Ubuntu 原生部署及 Compose 部署。Windows 适配和完整功能验收属于本需求交付内容，不能仅以生成 `.exe` 判断完成。
 
