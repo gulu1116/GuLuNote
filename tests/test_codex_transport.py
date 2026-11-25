@@ -117,3 +117,58 @@ except Exception as error:sys.exit(17 if getattr(error, "winerror", None)==5 els
         assert duplicate.returncode == 17
     finally:
         tree.close()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Native Windows pre-accept client disconnect")
+def test_pipe_survives_client_disconnect_before_accept(tmp_path):
+    import time
+    import win32con
+    import win32file
+    from app.codex_bridge.transport import pipe_call
+    from app.platform.processes import ProcessTree
+
+    name = r"\\.\pipe\GuLuNote-Abandoned-" + uuid4().hex
+    ready, resume = tmp_path / "ready", tmp_path / "resume"
+    script = """import sys,time
+from pathlib import Path
+import win32pipe
+from app.codex_bridge.transport import serve_pipe
+original=win32pipe.ConnectNamedPipe
+first=True
+def delayed(handle,overlapped):
+ global first
+ if first:
+  first=False
+  Path(sys.argv[2]).write_text('listening')
+  while not Path(sys.argv[3]).exists():time.sleep(.01)
+ return original(handle,overlapped)
+win32pipe.ConnectNamedPipe=delayed
+class Manager:
+ def call(self,data):return {'ready':True}
+serve_pipe(sys.argv[1],Manager())
+"""
+    tree = ProcessTree()
+    env = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1] / "backend")}
+    try:
+        process = tree.popen([sys.executable, "-c", script, name, str(ready), str(resume)],
+                             env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        deadline = time.monotonic() + 10
+        while not ready.exists():
+            assert process.poll() is None and time.monotonic() < deadline
+            time.sleep(.02)
+        handle = win32file.CreateFile(name, win32con.GENERIC_READ | win32con.GENERIC_WRITE,
+                                      0, None, win32con.OPEN_EXISTING, 0x110000, None)
+        win32file.CloseHandle(handle)
+        resume.write_text("client disconnected")
+        # The genuine ERROR_NO_DATA must leave a healthy, exclusively owned server.
+        deadline = time.monotonic() + 5
+        while True:
+            try:
+                assert pipe_call(name, {"action": "health"}, 2)["data"]["ready"]
+                break
+            except OSError:
+                assert process.poll() is None and time.monotonic() < deadline
+                time.sleep(.02)
+        assert pipe_call(name, {"action": "health"}, 2)["data"]["ready"]
+    finally:
+        tree.close()

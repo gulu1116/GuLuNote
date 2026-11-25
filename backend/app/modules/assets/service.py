@@ -200,18 +200,27 @@ def thumbnail(db, job):
         a = c.execute(select(assets).where(assets.c.id == aid)).mappings().one()
     tmp = db.config.root / "staging" / f"{aid}-{job['lease_token']}.png"
     status = "ready"
-    try:
-        result = limited_run(
-            runtime_command("thumbnail", str(db.asset_root / a["storage_key"]), str(tmp)),
-            timeout=15,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=False,
-        )
-        if result.returncode != 0:
+    # First launch on Windows can spend time loading/scanning the bundled
+    # interpreter. Retry a helper startup failure, not a rejected image (exit 2).
+    for attempt in range(2):
+        tmp.unlink(missing_ok=True)
+        try:
+            result = limited_run(
+                runtime_command("thumbnail", str(db.asset_root / a["storage_key"]), str(tmp)),
+                timeout=30 if os.name == "nt" else 15,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
+            if result.returncode == 0:
+                break
+            if result.returncode == 2:
+                status = "unsupported"
+                break
+        except (subprocess.TimeoutExpired, OSError):
+            pass
+        if attempt == 1:
             status = "unsupported"
-    except (subprocess.TimeoutExpired, OSError):
-        status = "unsupported"
 
     def action(tx):
         current = tx.conn.execute(select(assets).where(assets.c.id == aid)).mappings().one()

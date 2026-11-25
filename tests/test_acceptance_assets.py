@@ -134,3 +134,54 @@ def test_history_pruning_keeps_latest_checkpoints_and_referenced_image(client, d
         f"版本{i:02}" for i in range(15, 20)
     }
     assert client.get(f"/api/v1/assets/{asset_id}/download").content == b"picture"
+
+
+def test_thumbnail_recovers_from_cold_helper_timeout_without_losing_original(client, db, monkeypatch):
+    import io
+    import subprocess
+    from PIL import Image
+    from app.modules.assets import service
+
+    image = io.BytesIO()
+    Image.new("RGB", (1200, 800), "#265b42").save(image, "PNG")
+    content = image.getvalue()
+    note, upload_id = upload(client, len(content))
+    assert client.put(f"/api/v1/uploads/{upload_id}/body", content=content,
+                      headers={"content-type": "application/octet-stream", "x-library-epoch": client.epoch}).status_code == 200
+    asset = post(client, f"/uploads/{upload_id}/complete").json()["data"]["asset_id"]
+    original = service.limited_run
+    calls = []
+
+    def cold_start(command, **options):
+        calls.append(command)
+        if len(calls) == 1:
+            Path(command[-1]).write_bytes(b"interrupted output")
+            raise subprocess.TimeoutExpired(command, options["timeout"])
+        return original(command, **options)
+
+    monkeypatch.setattr(service, "limited_run", cold_start)
+    assert run_once(db)
+    response = client.get(f"/api/v1/assets/{asset}/thumbnail")
+    assert response.status_code == 200
+    with Image.open(io.BytesIO(response.content)) as thumbnail:
+        assert thumbnail.size == (1024, 683)
+    assert client.get(f"/api/v1/assets/{asset}/download").content == content
+    assert len(calls) == 2
+
+
+def test_invalid_image_is_not_retried_as_a_helper_startup_failure(client, db, monkeypatch):
+    from app.modules.assets import service
+
+    note, upload_id = upload(client)
+    assert body(client, upload_id).status_code == 200
+    post(client, f"/uploads/{upload_id}/complete")
+    original, calls = service.limited_run, []
+
+    def decode(command, **options):
+        calls.append(command)
+        return original(command, **options)
+
+    monkeypatch.setattr(service, "limited_run", decode)
+    assert run_once(db)
+    rows = client.get(f"/api/v1/notes/{note}/assets").json()["data"]["items"]
+    assert rows[0]["thumbnail_status"] == "unsupported" and len(calls) == 1

@@ -179,6 +179,15 @@ def serve_pipe(name, manager):
             try:
                 win32pipe.ConnectNamedPipe(handle, None)
             except pywintypes.error as exc:
+                if exc.winerror in {109, 232, 233}:
+                    # A client may close after CreateFile but before this accept.
+                    # Keep ownership of the name while replacing that instance.
+                    try:
+                        previous, handle = handle, listener()
+                        win32file.CloseHandle(previous)
+                    finally:
+                        slots.release()
+                    continue
                 if exc.winerror != 535:
                     slots.release()
                     raise
