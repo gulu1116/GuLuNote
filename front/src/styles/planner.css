@@ -1,0 +1,243 @@
+.planner-page {
+  max-width: none;
+}
+.planner-page .page-head {
+  margin-bottom: 20px;
+}
+.planner-workspace {
+  display: grid;
+  grid-template-columns: 160px minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+.planner-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  position: sticky;
+  top: 80px;
+}
+.planner-nav button {
+  display: flex;
+  justify-content: space-between;
+  width: 100%;
+  text-align: left;
+  padding: 10px 12px;
+  border-color: transparent;
+  background: transparent;
+}
+.planner-nav button.chosen {
+  background: var(--soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+.planner-nav small {
+  color: var(--sub);
+}
+.planner-content {
+  min-width: 0;
+}
+.planner-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.planner-toolbar h2 {
+  font-size: 20px;
+  margin: 0;
+}
+.view-switch {
+  display: flex;
+  gap: 4px;
+}
+.planner-toolbar .task-search {
+  width: min(240px, 100%);
+}
+.planner-page .plan-date-nav h2 {
+  font-size: 15px;
+}
+.planner-page .plan-date-nav {
+  gap: 8px;
+}
+.planner-summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  color: var(--sub);
+  gap: 10px;
+  margin: 14px 0;
+  font-size: 12px;
+}
+.planner-summary .checkline {
+  margin: 0;
+}
+.week-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.week-day {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 8px;
+  border-right: 1px solid var(--line);
+}
+.week-day:last-child {
+  border-right: 0;
+}
+.week-day > header {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  padding: 6px 0 10px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+}
+.week-day > header strong {
+  font-size: 16px;
+}
+.week-day.is-today {
+  background: color-mix(in srgb, var(--accent) 6%, rgb(var(--paper)));
+}
+.week-day.is-today > header {
+  color: var(--accent);
+}
+.week-day-tasks {
+  flex: 1;
+  min-height: 150px;
+}
+.week-empty {
+  text-align: center;
+  color: var(--sub);
+  font-size: 12px;
+  margin: 30px 0;
+}
+.week-day .planner-item {
+  background: rgb(var(--paper));
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 8px;
+  margin: 8px 0;
+  align-items: start;
+  gap: 6px;
+}
+.week-day .check {
+  width: 18px;
+  height: 18px;
+  min-width: 18px;
+  margin-top: 3px;
+}
+.week-day .task-title {
+  white-space: normal;
+  display: block;
+  width: 100%;
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  padding: 0;
+}
+.week-day .planner-item p {
+  font-size: 11px;
+  margin: 4px 0;
+}
+.week-day .task-details-button {
+  display: none;
+}
+.week-day .task-main > .text-button:not(.task-title) {
+  font-size: 11px;
+}
+.week-day > .text-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  min-height: 32px;
+}
+.week-day > .text-button svg {
+  width: 14px;
+}
+.week-goals {
+  margin-top: 20px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 14px;
+}
+.week-goals h3 {
+  margin: 0;
+  font-size: 14px;
+}
+.week-goals h3 small {
+  color: var(--sub);
+  font-weight: 400;
+  margin-left: 8px;
+}
+.planner-item.done .task-title {
+  text-decoration: line-through;
+  color: var(--sub);
+}
+.planner-page .quick-task {
+  flex-wrap: wrap;
+}
+@media (max-width: 1399px) {
+  .planner-workspace {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+  .planner-nav {
+    flex-direction: row;
+    flex-wrap: wrap;
+    position: static;
+  }
+  .planner-nav button {
+    width: auto;
+    gap: 12px;
+  }
+}
+@media (max-width: 1099px) {
+  .week-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1px;
+    background: var(--line);
+  }
+  .week-day {
+    border: 0;
+    background: rgb(var(--paper));
+  }
+  .week-day-tasks {
+    min-height: 70px;
+  }
+}
+@media (max-width: 600px) {
+  .planner-toolbar .task-search {
+    width: 100%;
+    margin: 0;
+  }
+  .week-grid {
+    grid-template-columns: 1fr;
+  }
+  .week-day > header {
+    gap: 12px;
+  }
+  .week-day .planner-item {
+    padding: 10px;
+  }
+  .week-day .task-title {
+    white-space: normal;
+    display: block;
+    width: 100%;
+    font-size: 14px;
+  }
+  .week-day > .text-button {
+    min-height: 44px;
+  }
+  .week-day .check {
+    width: 28px;
+    height: 28px;
+    min-width: 28px;
+  }
+}

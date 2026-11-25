@@ -32,6 +32,7 @@ export type Note = {
   archivedAt?: string | null;
 };
 export type Task = {
+  revision?: string;
   id: string;
   title: string;
   description: string;

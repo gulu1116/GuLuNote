@@ -305,6 +305,7 @@ async function fetchServer(): Promise<LibraryData> {
     return {
       id: t.id,
       title: t.title,
+      revision: String(t.revision),
       description: t.description,
       period: t.plan_kind,
       date: t.plan_start || "",
@@ -708,6 +709,8 @@ async function applyServer(c: Command) {
     case "task.save": {
       const t = c.task;
       const old = taskHeads.get(t.id);
+      if (t.revision && !old) throw Error("事项已删除，请刷新清单。");
+      const expected = t.revision || old?.revision;
       const fields = {
         title: t.title,
         description: t.description,
@@ -718,7 +721,7 @@ async function applyServer(c: Command) {
       };
       const r = await write(
         old ? `/tasks/${t.id}` : "/tasks",
-        old ? { ...fields, expected_revision: old.revision } : fields,
+        old ? { ...fields, expected_revision: expected } : fields,
         old ? "PUT" : "POST",
       );
       if (t.done !== !!old?.completed_at)
@@ -731,7 +734,7 @@ async function applyServer(c: Command) {
     }
     case "task.delete":
       await write(`/tasks/${id}/delete`, {
-        expected_revision: taskHeads.get(id).revision,
+        expected_revision: c.expectedRevision || taskHeads.get(id).revision,
       });
       break;
     case "preferences":

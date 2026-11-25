@@ -124,7 +124,6 @@ export function taskInView(
   if (view === "all") return true;
   if (view === "overdue") return taskOverdue(t, base);
   if (view === "long") return t.period === "none";
-  if (!t.date) return false;
   if (view === "day")
     return (
       (t.period === "day" && t.date === base) ||
@@ -132,27 +131,29 @@ export function taskInView(
       (base === current && taskOverdue(t, base))
     );
   const rank: Record<string, number> = { day: 0, week: 1, month: 2, year: 3 };
-  if (!(view in rank) || !(t.period in rank) || rank[t.period] > rank[view])
+  if (!(view in rank)) return false;
+  const start = normalizePlanDate(view, base);
+  const end = shiftPlanDate(view, base, 1);
+  if (t.due && t.due >= start && t.due < end) return true;
+  if (!t.date || !(t.period in rank) || rank[t.period] > rank[view])
     return false;
-  const interval = (kind: string, date: string) => {
-    const start = new Date(normalizePlanDate(kind, date) + "T12:00:00");
-    const end = new Date(start);
-    if (kind === "month") end.setMonth(end.getMonth() + 1);
-    else if (kind === "year") end.setFullYear(end.getFullYear() + 1);
-    else end.setDate(end.getDate() + (kind === "week" ? 7 : 1));
-    return [start.getTime(), end.getTime()];
-  };
-  const [a, b] = interval(view, base),
-    [x, y] = interval(t.period, t.date);
-  return x < b && a < y;
+  return t.date < end && start < shiftPlanDate(t.period, t.date, 1);
 }
 export function normalizePlanDate(kind: string, value: string) {
-  if (!["day", "week", "month", "year"].includes(kind) || !value) return "";
-  const date = new Date(value + "T12:00:00");
-  if (kind === "week") date.setDate(date.getDate() - ((date.getDay() + 6) % 7));
-  if (kind === "month" || kind === "year") date.setDate(1);
-  if (kind === "year") date.setMonth(0);
-  return date.toLocaleDateString("sv-SE");
+  if (
+    !["day", "week", "month", "year"].includes(kind) ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(value)
+  )
+    return "";
+  // Calendar dates are not instants. UTC arithmetic avoids DST/browser-zone shifts.
+  const date = new Date(value + "T12:00:00Z");
+  if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value)
+    return "";
+  if (kind === "week")
+    date.setUTCDate(date.getUTCDate() - ((date.getUTCDay() + 6) % 7));
+  if (kind === "month" || kind === "year") date.setUTCDate(1);
+  if (kind === "year") date.setUTCMonth(0);
+  return date.toISOString().slice(0, 10);
 }
 export const taskPeriod = (t: Task) =>
   t.period === "none"
@@ -171,11 +172,14 @@ export function taskOverdue(t: Task, base = today()) {
   );
 }
 export function shiftPlanDate(kind: string, value: string, delta: number) {
-  const d = new Date(normalizePlanDate(kind, value) + "T12:00:00");
-  if (kind === "month") d.setMonth(d.getMonth() + delta);
-  else if (kind === "year") d.setFullYear(d.getFullYear() + delta);
-  else d.setDate(d.getDate() + (kind === "week" ? 7 : 1) * delta);
-  return d.toLocaleDateString("sv-SE");
+  const normalized = normalizePlanDate(kind, value);
+  if (!normalized) return "";
+  const d = new Date(normalized + "T12:00:00Z");
+  if (kind === "month") d.setUTCMonth(d.getUTCMonth() + delta);
+  else if (kind === "year") d.setUTCFullYear(d.getUTCFullYear() + delta);
+  else d.setUTCDate(d.getUTCDate() + (kind === "week" ? 7 : 1) * delta);
+  const result = d.toISOString().slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(result) ? result : "";
 }
 export function planLabel(kind: string, value: string) {
   if (!value || kind === "none") return "未安排";

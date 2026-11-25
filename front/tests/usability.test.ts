@@ -64,3 +64,30 @@ it("连接通过仍不能冒充知识库能力已通过，配置改变后应重�
     providerReady({ ...provider, parameters_json: { agent_mode: false } }),
   ).toBe(true);
 });
+
+it("only a deadline still appears on its day, week, month and year", () => {
+  const due = { ...task, period: "none" as const, date: "", due: "2027-01-01" };
+  for (const view of ["day", "week", "month", "year"])
+    expect(taskInView(due, view, "2027-01-01", "2027-01-01")).toBe(true);
+  expect(taskInView(due, "week", "2027-01-04", "2027-01-04")).toBe(false);
+  expect(taskInView(due, "day", "2027-01-02", "2027-01-02")).toBe(true);
+  expect(
+    taskInView({ ...due, done: true }, "day", "2027-01-02", "2027-01-02"),
+  ).toBe(false);
+});
+it("the week view includes different scheduled and due days, but not adjacent weeks", () => {
+  const scheduled = {
+    ...task,
+    period: "day" as const,
+    date: "2026-12-28",
+    due: "2027-01-03",
+  };
+  expect(taskInView(scheduled, "day", "2026-12-28", "")).toBe(true);
+  expect(taskInView(scheduled, "day", "2027-01-03", "")).toBe(true);
+  expect(taskInView(scheduled, "day", "2026-12-29", "")).toBe(false);
+  expect(taskInView(scheduled, "week", "2027-01-04", "")).toBe(false);
+  expect(shiftPlanDate("day", "2024-02-28", 1)).toBe("2024-02-29");
+  expect(shiftPlanDate("day", "2023-02-28", 1)).toBe("2023-03-01");
+  expect(shiftPlanDate("day", "2026-03-08", 1)).toBe("2026-03-09");
+  expect(shiftPlanDate("day", "2026-02-30", 1)).toBe("");
+});

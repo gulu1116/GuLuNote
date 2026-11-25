@@ -59,7 +59,7 @@ export type Command =
   | { type: "folder.save"; folder: Folder }
   | { type: "folder.delete"; id: string }
   | { type: "task.save"; task: Task }
-  | { type: "task.delete"; id: string }
+  | { type: "task.delete"; id: string; expectedRevision?: string }
   | { type: "history.restore"; id: string; versionId: string }
   | { type: "preferences"; preferences: Preferences }
   | { type: "asset.delete"; id: string };

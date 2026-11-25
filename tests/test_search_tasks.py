@@ -113,3 +113,23 @@ def test_search_does_not_hide_database_failures(client, monkeypatch):
 
     monkeypatch.setattr(service, "path", failed_path)
     assert client.get("/api/v1/search?q=测试异常").status_code == 503
+
+
+def test_deadline_only_and_long_term_goals_are_visible_in_date_views(client):
+    due = post(client, "/tasks", title="仅截止日期", due_date="2027-01-01").json()["data"]
+    goal = post(
+        client,
+        "/tasks",
+        title="年度目标本周截止",
+        plan_kind="year",
+        plan_start="2026-01-01",
+        due_date="2027-01-02",
+    ).json()["data"]
+    for view in ("week", "month", "year"):
+        rows = client.get(f"/api/v1/tasks?view={view}&anchor_date=2027-01-01").json()["data"][
+            "items"
+        ]
+        assert {r["id"] for r in rows} == {due["id"], goal["id"]}
+    rows = client.get("/api/v1/tasks?view=day&anchor_date=2027-01-01").json()["data"]["items"]
+    assert [r["id"] for r in rows] == [due["id"]]
+    assert not client.get("/api/v1/tasks?view=week&anchor_date=2027-01-04").json()["data"]["items"]

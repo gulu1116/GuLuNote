@@ -5,6 +5,7 @@ import "./styles/application.css";
 import "./styles/workspace.css";
 import "./styles/knowledge.css";
 import "./styles/assistant.css";
+import "./styles/planner.css";
 createRoot(document.getElementById("root")!).render(<App />);
 if (import.meta.env.PROD && "serviceWorker" in navigator)
   window.addEventListener("load", () => {

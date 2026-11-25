@@ -44,12 +44,8 @@ def in_view(t, view, anchor):
         return True
     if view == "none":
         return t["plan_kind"] == "none"
-    if t["plan_kind"] == "none":
-        return False
     rank = {"day": 0, "week": 1, "month": 2, "year": 3}
     require(view in rank, "INVALID_INPUT", "时间视图无效", 422)
-    if rank[t["plan_kind"]] > rank[view]:
-        return False
     starts = {
         "day": anchor,
         "week": anchor - timedelta(days=anchor.weekday()),
@@ -57,6 +53,10 @@ def in_view(t, view, anchor):
         "year": anchor.replace(month=1, day=1),
     }
     a, b = period(view, starts[view])
+    if t.get("due_date") and a <= t["due_date"] < b:
+        return True
+    if t["plan_kind"] == "none" or rank[t["plan_kind"]] > rank[view]:
+        return False
     x, y = period(t["plan_kind"], t["plan_start"])
     return x < b and a < y
 
