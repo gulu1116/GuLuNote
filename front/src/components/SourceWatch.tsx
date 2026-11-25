@@ -55,16 +55,20 @@ export function SourceDetails({ sources }: { sources: KnowledgeSource[] }) {
   );
 }
 export function SourceWatch({ note }: { note: Note }) {
-  const { reload, notify } = useLibrary();
+  const { reload, notify, disconnected } = useLibrary();
   const [cards, setCards] = useState<KnowledgeCard[]>([]),
     [refreshing, setRefreshing] = useState(""),
     [saving, setSaving] = useState(false),
     [error, setError] = useState("");
   useEffect(() => {
+    if (disconnected) return;
     let active = true;
     api("/ai/cards?kind=summary&note_id=" + note.id)
       .then((r) => {
-        if (active) setCards(r.items);
+        if (active) {
+          setCards(r.items);
+          setError("");
+        }
       })
       .catch((e) => {
         if (active) setError(e.message);
@@ -72,7 +76,7 @@ export function SourceWatch({ note }: { note: Note }) {
     return () => {
       active = false;
     };
-  }, [note.id, note.revision]);
+  }, [note.id, note.revision, disconnected]);
   if (!cards.length) return error ? <ErrorMessage message={error} /> : null;
   const changed = cards.some((c) => c.state !== "current");
   return (

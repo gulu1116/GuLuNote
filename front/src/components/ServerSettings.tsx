@@ -647,6 +647,7 @@ export function RuntimeAccess() {
       state: string;
       urls?: string[];
       error?: string;
+      network?: { state: string; message?: string };
     }>(),
     [local, setLocal] = useState(false),
     [error, setError] = useState("");
@@ -655,6 +656,7 @@ export function RuntimeAccess() {
     const [s, b] = await Promise.all([api("/runtime/access"), connect()]);
     setStatus(s);
     setLocal(b.capabilities.management);
+    setError("");
   };
   useEffect(() => {
     let active = true;
@@ -674,7 +676,8 @@ export function RuntimeAccess() {
         局域网访问：
         {{
           running: "已开启",
-          starting: "正在开启",
+          starting: "正在准备连接",
+          authorizing: "等待电脑上的系统授权",
           disabled: "已关闭",
           failed: "开启失败",
         }[status?.state || ""] || "正在检查"}
@@ -690,7 +693,31 @@ export function RuntimeAccess() {
           </button>
         </p>
       ))}
-      <ErrorMessage message={error || status?.error || ""} />
+      <ErrorMessage
+        message={
+          error ||
+          status?.error ||
+          (status?.network?.state === "failed"
+            ? status.network.message || "系统网络准备失败"
+            : "")
+        }
+      />
+      {status?.state === "running" &&
+        status.network &&
+        status.network.state !== "ready" &&
+        status.network.state !== "failed" && (
+          <p role="status">
+            {status.network.message || "正在恢复系统网络连接，请稍候。"}
+          </p>
+        )}
+      {status?.state === "authorizing" && (
+        <p>请在部署电脑上确认系统授权；后续开启会复用有效的应用规则。</p>
+      )}
+      {status?.state === "running" && (
+        <p>
+          服务已启动。请使用另一台设备打开上方地址确认连接；网络隔离或组织策略仍可能限制访问。
+        </p>
+      )}
       <p>
         开启后，同一局域网的设备直接打开上方地址即可使用，无需证书。仅在可信网络中开启，网络内设备可读取和编辑笔记；账号配置与备份仍只能在本机操作。
       </p>
@@ -699,7 +726,12 @@ export function RuntimeAccess() {
       )}
       <button
         className="secondary"
-        disabled={!local || busy || status?.state === "starting"}
+        disabled={
+          !local ||
+          busy ||
+          status?.state === "starting" ||
+          status?.state === "authorizing"
+        }
         onClick={() => {
           setBusy(true);
           setError("");

@@ -1,3 +1,4 @@
+import { isNetworkError, requestError } from "../lib/network-errors";
 import { sanitizeKnowledgeCache } from "../lib/knowledge-cache";
 import {
   local,
@@ -43,6 +44,11 @@ export async function api<T = any>(
   options: RequestInit = {},
   retrySession = true,
 ): Promise<T> {
+  const fail = (cause: unknown): never => {
+    const error = requestError(cause, options.signal || undefined);
+    if (isNetworkError(error)) online = false;
+    throw error;
+  };
   const res = await fetch("/api/v1" + path, {
     ...options,
     signal: options.signal || AbortSignal.timeout(15000),
@@ -51,10 +57,12 @@ export async function api<T = any>(
       ...(boot ? { "X-CSRF-Token": boot.csrf_token } : {}),
       ...options.headers,
     },
+  }).catch(fail);
+  const body = await res.json().catch((cause) => {
+    if (cause?.name === "SyntaxError")
+      return { error: { message: "服务返回了无法解析的响应" } };
+    return fail(cause);
   });
-  const body = await res
-    .json()
-    .catch(() => ({ error: { message: "服务返回了无法解析的响应" } }));
   if (
     !res.ok &&
     body.error?.code === "CSRF_FAILED" &&
@@ -73,12 +81,19 @@ export async function api<T = any>(
     throw Error("服务返回了无效响应，请重试");
   return body.data;
 }
-export async function connect() {
-  boot = await api("/bootstrap");
-  if (!online) syncNotice = "";
-  online = true;
-  await (await local).put("state", boot, "bootstrap");
-  return boot;
+let connecting: Promise<any> | undefined;
+export function connect(): Promise<any> {
+  if (!connecting)
+    connecting = (async () => {
+      boot = await api("/bootstrap");
+      if (!online) syncNotice = "";
+      online = true;
+      await (await local).put("state", boot, "bootstrap");
+      return boot;
+    })().finally(() => {
+      connecting = undefined;
+    });
+  return connecting;
 }
 export async function write(
   path: string,
@@ -136,9 +151,19 @@ async function all(path: string) {
 }
 export function loadServer(): Promise<LibraryData> {
   if (!refreshing)
-    refreshing = fetchServer().finally(() => {
-      refreshing = undefined;
-    });
+    refreshing = fetchServer()
+      .catch(async (error) => {
+        // A connection can fail after bootstrap too. Only reuse this library's cache.
+        const cached = isNetworkError(error) ? await migrateCache() : undefined;
+        if (!cached || cached.epoch !== boot?.library_epoch) throw error;
+        state = cached.data;
+        online = false;
+        syncNotice = "当前使用浏览器缓存，修改将在连接恢复后同步";
+        return state;
+      })
+      .finally(() => {
+        refreshing = undefined;
+      });
   return refreshing;
 }
 async function fetchServer(): Promise<LibraryData> {
@@ -954,7 +979,7 @@ export function synchronize() {
     const saved = await db.get("state", "sync_cursor");
     let cursor = saved?.epoch === boot.library_epoch ? saved.cursor : "";
     let window = "";
-    let changed = !saved || saved.epoch !== boot.library_epoch;
+    let changed = !state || !saved || saved.epoch !== boot.library_epoch;
     let full = changed;
     const affected = new Set<string>();
     for (;;) {

@@ -8,7 +8,8 @@ import { sectionNames, type Section, uid } from "../data/types";
 import { Icon, ErrorMessage, Modal } from "./Primitives";
 import { ResizeHandle, usePanelWidth, useAvailableWidth } from "./ResizeHandle";
 export function AppShell() {
-  const { data, loading, error, reload, run, mode } = useLibrary();
+  const { data, loading, error, disconnected, reload, run, mode } =
+    useLibrary();
   const { prefs, setPrefs, storageError } = useAppearance();
   const navigate = useNavigate(),
     location = useLocation();
@@ -196,15 +197,15 @@ export function AppShell() {
             </label>
             <div className="sidebar-foot">
               <span
-                className={`status-dot ${mode === "demo" ? "demo-dot" : error ? "error-dot" : ""}`}
+                className={`status-dot ${mode === "demo" ? "demo-dot" : disconnected ? "error-dot" : ""}`}
               />
               {mode === "demo"
                 ? "浏览器演示 · 本机保存"
                 : loading
-                  ? "正在连接本地服务"
-                  : error
-                    ? "本地服务不可达"
-                    : "本地服务已连接"}
+                  ? "正在连接服务"
+                  : disconnected
+                    ? "连接已中断，正在重试"
+                    : "服务已连接"}
               <button
                 className="text-button"
                 onClick={() =>

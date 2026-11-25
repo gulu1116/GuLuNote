@@ -338,3 +338,104 @@ it("sends with the visible account even if another tab changes the global select
     ),
   ).rejects.toThrow("配置已变化");
 });
+
+it("reports network interruption without leaking the browser's raw fetch error", async () => {
+  offline = true;
+  await expect(server.api("/notes")).rejects.toMatchObject({
+    code: "NETWORK_UNAVAILABLE",
+    retryable: true,
+  });
+  await expect(server.api("/notes")).rejects.toThrow("暂时无法连接服务器");
+});
+
+it("distinguishes request timeout from deliberate cancellation", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockRejectedValue(new DOMException("deadline", "TimeoutError")),
+  );
+  await expect(server.api("/notes")).rejects.toMatchObject({
+    code: "REQUEST_TIMEOUT",
+  });
+  const cancel = new AbortController();
+  cancel.abort();
+  const aborted = new DOMException("cancelled", "AbortError");
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(aborted));
+  await expect(server.api("/notes", { signal: cancel.signal })).rejects.toBe(
+    aborted,
+  );
+});
+
+it("shares simultaneous session initialization", async () => {
+  calls = [];
+  await Promise.all([server.connect(), server.connect(), server.connect()]);
+  expect(calls.filter((c) => c.path === "/bootstrap")).toHaveLength(1);
+});
+
+it("recovers a newly loaded page even with a saved unchanged sync cursor", async () => {
+  await server.synchronize();
+  changed = false;
+  vi.resetModules();
+  server = await import("../src/data/server");
+  const recovered = await server.synchronize();
+  expect(recovered.data?.notes[0].id).toBe(note.id);
+  expect(recovered.pending).toBe(0);
+});
+
+it("keeps the compatible cache when a request fails after successful bootstrap", async () => {
+  const original = globalThis.fetch;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string, options?: RequestInit) => {
+      if (url.includes("/tasks"))
+        return Promise.reject(new TypeError("Failed to fetch"));
+      return original(url, options);
+    }),
+  );
+  const cached = await server.loadServer();
+  expect(cached.notes[0].id).toBe(note.id);
+  expect(server.getSyncNotice()).toContain("浏览器缓存");
+  vi.stubGlobal("fetch", original);
+  const recovered = await server.synchronize();
+  expect(recovered.data?.notes[0].id).toBe(note.id);
+  expect(recovered.message).toBe("");
+});
+
+it("does not reuse another epoch's cache after a partial reconnect failure", async () => {
+  epoch = "restored-library";
+  const original = globalThis.fetch;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string, options?: RequestInit) => {
+      if (url.includes("/tasks"))
+        return Promise.reject(new TypeError("Failed to fetch"));
+      return original(url, options);
+    }),
+  );
+  await expect(server.loadServer()).rejects.toMatchObject({
+    code: "NETWORK_UNAVAILABLE",
+  });
+});
+
+it("recognizes a transport failure while receiving a response body", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue({
+      ok: true,
+      json: () => Promise.reject(new TypeError("Failed to fetch")),
+    }),
+  );
+  await expect(server.api("/notes")).rejects.toMatchObject({
+    code: "NETWORK_UNAVAILABLE",
+  });
+});
+
+it("does not classify malformed JSON as a disconnected server", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue({
+      ok: true,
+      json: () => Promise.reject(new SyntaxError("invalid JSON")),
+    }),
+  );
+  await expect(server.api("/notes")).rejects.toThrow("服务返回了无效响应");
+});

@@ -1,3 +1,4 @@
+import { isNetworkError } from "../lib/network-errors";
 import { savePendingEditor, savePendingEditors } from "./pending-editor";
 import { synchronize, pending, exportLocalDrafts, listDrafts } from "./server";
 import { Modal } from "../components/Primitives";
@@ -17,6 +18,7 @@ type Context = {
   data: LibraryData | null;
   loading: boolean;
   error: string;
+  disconnected: boolean;
   reload: () => Promise<void>;
   run: (c: Command) => Promise<void>;
   replace: (d: LibraryData) => void;
@@ -27,7 +29,7 @@ const LibraryContext = createContext<Context>(null!);
 export function LibraryProvider({ children }: { children: ReactNode }) {
   const [data, setData] = useState<LibraryData | null>(null),
     [loading, setLoading] = useState(true),
-    [error, setError] = useState(""),
+    [problem, setProblem] = useState<Error | null>(null),
     [toast, setToast] = useState("");
   const generation = useRef(0);
   const mutations = useRef(0);
@@ -38,12 +40,12 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       const next = await loadLibrary();
       if (version === generation.current) {
         setData(next);
-        setError("");
+        setProblem(null);
       }
     } catch (e) {
-      setError((e as Error).message);
+      if (version === generation.current) setProblem(e as Error);
     } finally {
-      setLoading(false);
+      if (version === generation.current) setLoading(false);
     }
   }, []);
   useEffect(() => {
@@ -72,10 +74,10 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
         setToast("已归档；若有关联待办，可继续在计划中处理。");
       if (version === generation.current) {
         setData(result);
-        setError("");
+        setProblem(null);
       }
     } catch (e) {
-      setError((e as Error).message);
+      setProblem(e as Error);
       throw e;
     } finally {
       mutations.current--;
@@ -89,6 +91,23 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
   }, []);
   const [pendingCount, setPendingCount] = useState(0);
   const [syncMessage, setSyncMessage] = useState("");
+  const [syncError, setSyncError] = useState<Error | null>(null);
+  const [syncCollapsed, setSyncCollapsed] = useState(false);
+  const [syncBusy, setSyncBusy] = useState(false);
+  const acceptSync = useCallback(
+    (result: Awaited<ReturnType<typeof synchronize>>, version: number) => {
+      if (result.data && version === generation.current && !mutations.current) {
+        setData(result.data);
+        setProblem((old) => (isNetworkError(old) ? null : old));
+        setLoading(false);
+      }
+      setPendingCount(result.pending);
+      setSyncMessage(result.message);
+      setSyncError(null);
+      if (!result.message && !result.pending) setSyncCollapsed(false);
+    },
+    [],
+  );
   const [drafts, setDrafts] = useState<Awaited<
     ReturnType<typeof listDrafts>
   > | null>(null);
@@ -100,12 +119,10 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       try {
         const result = await synchronize();
         if (!active) return;
-        if (result.data && version === generation.current && !mutations.current)
-          setData(result.data);
-        setPendingCount(result.pending);
-        setSyncMessage(result.message);
+        acceptSync(result, version);
       } catch (e) {
         if (active) {
+          setSyncError(e as Error);
           setSyncMessage(
             (e as Error).message || "连接不可用，草稿保留在浏览器",
           );
@@ -123,13 +140,19 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       window.removeEventListener("online", sync);
       window.removeEventListener("focus", sync);
     };
-  }, []);
+  }, [acceptSync]);
+  const disconnected = isNetworkError(problem) || isNetworkError(syncError);
+  const error =
+    isNetworkError(problem) && data && syncMessage
+      ? ""
+      : problem?.message || "";
   return (
     <LibraryContext.Provider
       value={{
         data,
         loading,
         error,
+        disconnected,
         reload,
         run,
         replace: setData,
@@ -137,56 +160,68 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
         mode: demoMode ? "demo" : "api",
       }}
     >
-      {!demoMode && (recovery || pendingCount > 0 || syncMessage) && (
-        <div className="sync-status" role="status">
-          {pendingCount > 0 && <>待同步或已隔离 {pendingCount} 项 </>}
-          {syncMessage || (pendingCount ? "等待同步" : "内容已同步")}
-          <button
-            className="text-button"
-            onClick={() => setRecovery(false)}
-            aria-label="收起同步与草稿"
-          >
-            收起
-          </button>
-          <button
-            onClick={() =>
-              void synchronize()
-                .then((r) => {
-                  if (r.data) setData(r.data);
-                  setPendingCount(r.pending);
-                  setSyncMessage(r.message);
-                })
-                .catch((e) => setError(e.message))
-            }
-          >
-            重试同步
-          </button>
-          <button
-            onClick={() =>
-              void listDrafts()
-                .then(setDrafts)
-                .catch((e) => setError(e.message))
-            }
-          >
-            本机草稿
-          </button>
-          <button
-            onClick={() =>
-              void exportLocalDrafts().then((d) => {
-                const a = document.createElement("a");
-                a.href = URL.createObjectURL(
-                  new Blob([JSON.stringify(d)], { type: "application/json" }),
-                );
-                a.download = "GuLuNote-local-drafts.json";
-                a.click();
-                URL.revokeObjectURL(a.href);
-              })
-            }
-          >
-            取出本机草稿
-          </button>
-        </div>
-      )}
+      {!demoMode &&
+        (recovery ||
+          (data && !syncCollapsed && (pendingCount > 0 || syncMessage))) && (
+          <div className="sync-status" role="status">
+            {pendingCount > 0 && <>待同步或已隔离 {pendingCount} 项 </>}
+            {syncMessage || (pendingCount ? "等待同步" : "内容已同步")}
+            <button
+              className="text-button"
+              onClick={() => {
+                setRecovery(false);
+                setSyncCollapsed(true);
+              }}
+              aria-label="收起同步与草稿"
+            >
+              收起
+            </button>
+            <button
+              disabled={syncBusy}
+              onClick={() => {
+                const version = generation.current;
+                setSyncBusy(true);
+                void synchronize()
+                  .then((result) => acceptSync(result, version))
+                  .catch((e) => {
+                    setSyncError(e);
+                    setSyncMessage(e.message);
+                  })
+                  .finally(() => setSyncBusy(false));
+              }}
+            >
+              {syncBusy ? "正在同步…" : "重试同步"}
+            </button>
+            <button
+              onClick={() =>
+                void listDrafts()
+                  .then(setDrafts)
+                  .catch((e) => setProblem(e))
+              }
+            >
+              本机草稿
+            </button>
+            <button
+              onClick={() =>
+                void exportLocalDrafts()
+                  .then((d) => {
+                    const a = document.createElement("a");
+                    a.href = URL.createObjectURL(
+                      new Blob([JSON.stringify(d)], {
+                        type: "application/json",
+                      }),
+                    );
+                    a.download = "GuLuNote-local-drafts.json";
+                    a.click();
+                    URL.revokeObjectURL(a.href);
+                  })
+                  .catch((e) => setProblem(e))
+              }
+            >
+              取出本机草稿
+            </button>
+          </div>
+        )}
       {drafts && (
         <Modal title="本机草稿" onClose={() => setDrafts(null)}>
           <p>
