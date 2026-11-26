@@ -66,7 +66,7 @@ bash scripts/bootstrap.sh --mode compose
 bash scripts/start.sh --mode compose
 ```
 
-在部署电脑的浏览器打开 **http://127.0.0.1:8000/**。启动过程会自动初始化数据库、执行迁移，并准备后台服务。
+在部署电脑的浏览器打开 **http://127.0.0.1:8000/** 。启动过程会自动初始化数据库、执行迁移，并准备后台服务。
 
 需要查看启动状态时，执行 `bash scripts/doctor.sh --mode compose`。`app` 和 `mysql` 正常运行后即可使用；`migrate` 是一次性初始化任务，完成后显示 `Exited (0)`。
 
