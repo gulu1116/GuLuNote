@@ -4,7 +4,6 @@
 # 本机配置、数据库、账号和密钥
 /.env
 /.env.*
-!/.env.example
 /data/
 /.venv/
 
