@@ -82,6 +82,7 @@ def create(tx, cmd, id=None):
     for hook in save_hooks:
         hook(tx, n)
     tx.head["search_revision"] += 1
+    tx.event("note", id, "create", None, 1)
     tx.change("note", id, 1)
     return {"id": id, "revision": "1"}
 
@@ -117,9 +118,8 @@ def save(tx, id, cmd):
         "旧保存序号已停止，草稿仍可取出",
     )
     require(
-        int(cmd.base_revision) <= n["revision"], "BASE_REVISION_AHEAD", "基础版本高于服务端版本"
+        int(cmd.base_revision) == n["revision"], "REVISION_CONFLICT", "Export the draft and refresh"
     )
-    overwritten = int(cmd.base_revision) < n["revision"]
     n.update(
         title=cmd.title if cmd.title.strip() else "未命名笔记",
         markdown=cmd.markdown,
@@ -169,6 +169,8 @@ def save(tx, id, cmd):
         tx.conn.execute(update(cursors).where(key).values(last_seq=int(cmd.client_seq)))
     tx.head["search_revision"] += 1
     tx.change("note", id, n["revision"])
+    tx.event("note", id, "save", n["revision"] - 1, n["revision"],
+             delta={"content_hash": n["content_hash"]}, at=n["updated_at"])
     return dict(
         note_id=id,
         revision=str(n["revision"]),
@@ -176,7 +178,7 @@ def save(tx, id, cmd):
         saved_at=iso(n["updated_at"]),
         snapshot_created=bool(snapshot),
         snapshot_id=snapshot,
-        overwrote_newer_revision=overwritten,
+        overwrote_newer_revision=False,
     )
 
 

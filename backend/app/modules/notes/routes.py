@@ -6,9 +6,10 @@ from app.core.types import Command, Expected, Counter, name_parts, uid
 from app.core.errors import require
 from app.main import response, respond
 from app.infrastructure.uow import transact
+from app.infrastructure.edit import note_proof, check
 from app.infrastructure.schema import heads
 from app.modules.catalog.schema import tags, note_tags
-from . import service, lifecycle
+from . import service
 from .schema import notes, versions
 from app.modules.catalog.schema import folders
 
@@ -23,6 +24,7 @@ class Save(Command):
     writer_id: str
     client_seq: Counter
     base_revision: Counter
+    base_content_hash: str | None = None
     save_kind: Literal["auto", "manual"]
     title: str = Field(max_length=512)
     markdown: str
@@ -66,11 +68,18 @@ def register(app):
     db = app.state.db
 
     def write(request, cmd, route, action, guard=None):
-        return respond(request, transact(db, cmd, route, action, guard=guard))
+        return respond(request, transact(db, cmd, route, action, read_guard=guard))
+
+    def refresh(tx):
+        require(False, "REVISION_CONFLICT", "Keep your input and refresh before editing")
 
     @app.post("/api/v1/notes")
     def create(cmd: New, request: Request):
-        return write(request, cmd, "POST /notes", lambda tx: service.create(tx, cmd))
+        def action(tx):
+            result = service.create(tx, cmd)
+            row = service.public(service.get(tx.conn, tx.lid, result["id"]))
+            return {**result, **note_proof(db, tx.conn, tx.library, row)}
+        return write(request, cmd, "POST /notes", action)
 
     @app.get("/api/v1/notes")
     def listing(
@@ -116,34 +125,12 @@ def register(app):
 
     @app.put("/api/v1/notes/{id}/title")
     def rename(id: str, cmd: Rename, request: Request):
-        def action(tx):
-            n = service.get(tx.conn, tx.lid, id)
-            require(
-                n["revision"] == int(cmd.expected_revision),
-                "REVISION_CONFLICT",
-                "笔记已变化，请重试",
-            )
-            from app.core.types import content_hash, now
-
-            n.update(
-                title=cmd.title.strip() or "未命名笔记",
-                revision=n["revision"] + 1,
-                updated_at=now(),
-            )
-            n["content_hash"] = content_hash(n["title"], n["markdown"])
-            tx.conn.execute(update(notes).where(notes.c.id == id).values(**n))
-            for hook in service.save_hooks:
-                hook(tx, n)
-            tx.head["search_revision"] += 1
-            tx.change("note", id, n["revision"])
-            return {"id": id, "revision": str(n["revision"])}
-
-        return write(request, cmd, "PUT /notes/" + id + "/title", action)
+        return write(request, cmd, "PUT /notes/" + id + "/title", refresh)
 
     @app.put("/api/v1/notes/{id}/archive")
     def archive(id: str, cmd: Flag, request: Request):
         return write(
-            request, cmd, "PUT /notes/" + id + "/archive", lambda tx: lifecycle.archive(tx, id, cmd)
+            request, cmd, "PUT /notes/" + id + "/archive", refresh
         )
 
     @app.post("/api/v1/notes/{id}/trash")
@@ -152,7 +139,7 @@ def register(app):
             request,
             cmd,
             "POST /notes/" + id + "/trash",
-            lambda tx: lifecycle.trash(tx, id, "note", cmd),
+            refresh,
         )
 
     @app.post("/api/v1/folders/{id}/trash")
@@ -161,7 +148,7 @@ def register(app):
             request,
             cmd,
             "POST /folders/" + id + "/trash",
-            lambda tx: lifecycle.trash(tx, id, "folder", cmd),
+            refresh,
         )
 
     @app.get("/api/v1/trash")
@@ -196,7 +183,7 @@ def register(app):
             request,
             cmd,
             "POST /trash/" + kind + "/" + id + "/restore",
-            lambda tx: lifecycle.restore(tx, id, kind, cmd),
+            refresh,
         )
 
     @app.post("/api/v1/trash/previews")
@@ -214,8 +201,10 @@ def register(app):
 
     @app.get("/api/v1/notes/{id}")
     def get(id: str, request: Request):
-        with db.engine.connect() as c:
-            data = service.public(service.get(c, db.identity(c)["id"], id))
+        with db.engine.connect().execution_options(isolation_level="REPEATABLE READ") as c:
+            library = db.identity(c)
+            data = service.public(service.get(c, library["id"], id))
+            data.update(note_proof(db, c, library, data))
             data["tags"] = list(
                 c.execute(
                     select(tags.c.name)
@@ -227,11 +216,23 @@ def register(app):
 
     @app.put("/api/v1/notes/{id}/content")
     def save(id: str, cmd: Save, request: Request):
+        def action(tx):
+            def current():
+                row = service.public(service.get(tx.conn, tx.lid, id))
+                return note_proof(db, tx.conn, tx.library, row)
+
+            original = current()
+            check(cmd, original, cmd.base_revision)
+            require(cmd.base_content_hash == original["content_hash"], "REVISION_CONFLICT",
+                    "Export your input and compare the original content")
+            result = service.save(tx, id, cmd)
+            return {**result, **current()}
+
         return write(
             request,
             cmd,
             "PUT /notes/" + id + "/content",
-            lambda tx: service.save(tx, id, cmd),
+            action,
             lambda tx: service.get(tx.conn, tx.lid, id),
         )
 
@@ -278,7 +279,7 @@ def register(app):
             request,
             cmd,
             "POST /notes/" + id + "/restore",
-            lambda tx: service.restore(tx, id, cmd),
+            refresh,
             lambda tx: service.get(tx.conn, tx.lid, id),
         )
 
@@ -288,7 +289,7 @@ def register(app):
             request,
             cmd,
             "POST /notes/" + id + "/move",
-            lambda tx: service.metadata(tx, id, cmd, "move"),
+            refresh,
             lambda tx: service.get(tx.conn, tx.lid, id),
         )
 
@@ -318,7 +319,7 @@ def register(app):
             request,
             cmd,
             "PUT /notes/" + id + "/tags",
-            lambda tx: service.metadata(tx, id, cmd, "tags"),
+            refresh,
             lambda tx: service.get(tx.conn, tx.lid, id),
         )
 

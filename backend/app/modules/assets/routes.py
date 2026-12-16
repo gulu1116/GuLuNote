@@ -117,7 +117,7 @@ def register(app):
                 cmd,
                 "POST /uploads/" + id + "/complete",
                 lambda tx: service.complete(db, tx, id),
-                guard=lambda tx: service.get_upload(tx, id),
+                read_guard=lambda tx: service.get_upload(tx, id),
             ),
         )
 

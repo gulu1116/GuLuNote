@@ -128,16 +128,18 @@ def register(app):
     def bundles(request: Request, note_ids: str):
         """Bounded bulk fetch for the existing frontend's library data model."""
         from app.modules.notes.schema import notes, versions
+        from app.infrastructure.edit import note_proof
         from app.modules.notes.service import public
         from app.modules.assets.schema import assets, refs
-        from app.modules.catalog.schema import folders, tags, note_tags
+        from app.modules.catalog.schema import folders, tags, note_tags, closure
         from app.core.types import iso
 
         ids = sorted(set(note_ids.split(",")))
         require(1 <= len(ids) <= 50, "INVALID_INPUT", "每批最多50篇", 422)
         with db.engine.connect().execution_options(isolation_level="REPEATABLE READ") as c:
             with c.begin():
-                lid = db.identity(c)["id"]
+                library = db.identity(c)
+                lid = library["id"]
                 rows = [
                     public(r)
                     for r in c.execute(
@@ -148,6 +150,10 @@ def register(app):
                             notes.c.library_id == lid,
                             notes.c.state == "active",
                             folders.c.state == "active",
+                            notes.c.folder_id.not_in(select(closure.c.descendant_id).join(
+                                folders, folders.c.id == closure.c.ancestor_id
+                            ).where(folders.c.state != "active")),
+
                         )
                     ).mappings()
                 ]
@@ -161,6 +167,7 @@ def register(app):
                     names.setdefault(nid, []).append(name)
                 for n in rows:
                     n["tags"] = names.get(n["id"], [])
+                    n.update(note_proof(db, c, library, n))
                 vv = [
                     dict(v)
                     for v in c.execute(

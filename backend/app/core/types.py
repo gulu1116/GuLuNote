@@ -61,10 +61,15 @@ class Input(BaseModel):
 class Command(Input):
     operation_id: str
     library_epoch: str
+    library_id: str | None = None
+    authorization_version: Counter | None = None
+    edit_token: str | None = None
 
-    @field_validator("operation_id", "library_epoch")
+    @field_validator("operation_id", "library_epoch", "library_id")
     @classmethod
     def uuid_string(cls, value):
+        if value is None:
+            raise ValueError("UUID required")
         parsed = UUID(value)
         if str(parsed) != value or parsed.version != 4:
             raise ValueError("必须使用小写标准 UUIDv4")

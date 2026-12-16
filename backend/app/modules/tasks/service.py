@@ -1,8 +1,8 @@
 from app.worker.registry import handlers
 from datetime import date, timedelta
-from sqlalchemy import select, update, delete
+from sqlalchemy import select, update
 from app.core.types import uid, now, iso
-from app.core.errors import require, Problem
+from app.core.errors import require
 from app.modules.notes import service as notes
 from app.modules.notes.schema import notes as nt
 from app.worker.queue import publish
@@ -72,13 +72,6 @@ def public(t):
 
 
 def save(tx, cmd, id=None):
-    period(cmd.plan_kind, cmd.plan_start)
-    require(
-        bool(cmd.title.strip()) and (cmd.plan_kind != "none" or cmd.plan_start is None),
-        "INVALID_INPUT",
-        "事项标题或计划日期不正确",
-        422,
-    )
     old = None
     if id:
         old = (
@@ -88,6 +81,19 @@ def save(tx, cmd, id=None):
         )
         require(old, "NOT_FOUND", "事项不存在", 404)
         require(old["revision"] == int(cmd.expected_revision), "REVISION_CONFLICT", "事项已变化")
+        keep = {
+            key: old[key]
+            for key in ("description", "plan_kind", "plan_start", "due_date")
+            if key not in cmd.model_fields_set
+        }
+        cmd = cmd.model_copy(update=keep)
+    period(cmd.plan_kind, cmd.plan_start)
+    require(
+        bool(cmd.title.strip()) and (cmd.plan_kind != "none" or cmd.plan_start is None),
+        "INVALID_INPUT",
+        "事项标题或计划日期不正确",
+        422,
+    )
     id = id or uid()
     v = dict(
         title=cmd.title,
@@ -98,10 +104,6 @@ def save(tx, cmd, id=None):
         revision=old["revision"] + 1 if old else 1,
         updated_at=now(),
     )
-    if old:
-        tx.conn.execute(update(tasks).where(tasks.c.id == id).values(**v))
-    else:
-        tx.conn.execute(tasks.insert().values(id=id, library_id=tx.lid, created_at=now(), **v))
     old_links = (
         set(
             tx.conn.execute(
@@ -111,19 +113,32 @@ def save(tx, cmd, id=None):
         if old
         else set()
     )
-    broken = set()
-    for nid in cmd.note_ids:
-        try:
-            notes.get(tx.conn, tx.lid, nid)
-        except Problem as exc:
-            if nid not in old_links or exc.status not in {404, 410}:
-                raise
-            broken.add(nid)
-    tx.conn.execute(delete(task_links).where(task_links.c.task_id == id))
-    for nid in set(cmd.note_ids):
-        tx.conn.execute(
-            task_links.insert().values(task_id=id, note_id=nid, is_broken=nid in broken)
+    submitted = set(cmd.note_ids) if "note_ids" in cmd.model_fields_set else old_links
+    require(not old_links - submitted, "REVISION_CONFLICT", "Keep all links and refresh")
+    for nid in sorted(submitted - old_links):
+        notes.get(tx.conn, tx.lid, nid)
+    if old:
+        tx.conn.execute(update(tasks).where(tasks.c.id == id).values(**v))
+    else:
+        tx.conn.execute(tasks.insert().values(id=id, library_id=tx.lid, created_at=now(), **v))
+    for nid in sorted(submitted - old_links):
+        tx.conn.execute(task_links.insert().values(task_id=id, note_id=nid, is_broken=False))
+    if old:
+        tx.event(
+            "task",
+            id,
+            "edit",
+            old["revision"],
+            v["revision"],
+            delta={
+                "fields": sorted(
+                    k for k in v if k not in {"updated_at", "revision"} and v[k] != old[k]
+                ),
+                "added": sorted(submitted - old_links),
+            },
         )
+    else:
+        tx.event("task", id, "create", None, 1)
     tx.change("task", id, v["revision"])
     return {"id": id, "revision": str(v["revision"])}
 

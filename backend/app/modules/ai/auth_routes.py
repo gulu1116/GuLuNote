@@ -83,6 +83,8 @@ def register(app):
             return {"library_id": tx.lid, "revision": str(p["revision"] + 1)}
 
         ack = transact(db, cmd, f"POST /providers/{id}/codex/{action}", reserve)
+        if ack.replayed:
+            return response(request, ack.data, ack.epoch, replayed=True)
         library, p = lookup(id)
         require(
             str(p["revision"]) == ack.data["revision"] and library["epoch"] == ack.epoch,
@@ -104,6 +106,7 @@ def register(app):
 
     @app.post("/api/v1/providers/{id}/codex/login")
     def login(id: str, cmd: Login, request: Request):
+        require(request.headers.get("X-Confirm-Login") == id, "CONFIRM_REQUIRED", "Confirm login locally", 409)
         return control(id, cmd, request, "browser_login" if cmd.method == "browser" else "login")
 
     @app.post("/api/v1/providers/{id}/codex/cancel-login")

@@ -156,6 +156,14 @@ def backup(db, target):
                 rows = [
                     {k: encode(v) for k, v in r.items()} for r in c.execute(select(t)).mappings()
                 ]
+                if name in {"operation_receipts", "deletion_previews"}:
+                    rows = []
+                elif name == "jobs":
+                    for row in rows:
+                        row.update(lease_token=None, lease_until=None)
+                elif name == "uploads":
+                    for row in rows:
+                        row["receive_token"] = None
                 if name == "provider_configs":
                     for r in rows:
                         r["secret_ref"] = None
@@ -216,6 +224,7 @@ def backup(db, target):
 
 
 def restore(db, source, confirm):
+    require(False, "MAINTENANCE", "Use verified offline preview and cutover", 423)
     require(confirm, "CONFIRM_REQUIRED", "恢复需明确指定 --replace-existing", 422)
     models()
     files = unpack(source)
