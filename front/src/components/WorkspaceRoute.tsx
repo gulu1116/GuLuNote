@@ -1,8 +1,22 @@
-import { useState, useEffect, type ReactNode } from "react";
-import { Link, Navigate, useLocation, useParams } from "react-router-dom";
+import { useState, useEffect, useMemo, type ReactNode } from "react";
+import {
+  Link,
+  Navigate,
+  useLocation,
+  useNavigate,
+  useParams,
+} from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { local } from "../data/note-cache";
-import { api, getLibraryEpoch, libraryScope } from "../data/server";
+import { RecoverNote } from "../pages/Trash";
+import {
+  api,
+  getLibraryEpoch,
+  libraryScope,
+  recoveryGroup,
+  recoveryScope,
+  type RecoveryGroup,
+} from "../data/server";
 import { workspace, remember } from "../data/workspace";
 import { sectionNames, type LibraryData } from "../data/types";
 import { isNetworkError } from "../lib/network-errors";
@@ -59,8 +73,13 @@ async function checkNote(id: string, data: LibraryData, demo: boolean) {
     return;
   }
   try {
-    const item = await api("/notes/" + encodeURIComponent(id));
-    if (item.id !== id || item.library_epoch !== getLibraryEpoch())
+    const item = await api("/notes/" + encodeURIComponent(id), {
+      cache: "no-store",
+    });
+    if (
+      item.id !== id ||
+      item.library_id + "." + item.library_epoch !== libraryScope()
+    )
       throw Error("无法核实原文档");
   } catch (e) {
     if (!isNetworkError(e) || !note?.cached) throw e;
@@ -113,13 +132,16 @@ export function Startup() {
 
 export function Target({ children }: { children: ReactNode }) {
   const { id, folderId, section } = useParams();
-  const { pathname, search } = useLocation();
+  const { pathname, search, key: entry } = useLocation();
+  const navigate = useNavigate();
+  const scope = useMemo(recoveryScope, [id, entry]);
   const { mode, data, reload } = useLibrary();
   const [attempt, setAttempt] = useState(0);
   const [state, setState] = useState<{
     key: string;
     error?: string;
     redirect?: string;
+    group?: RecoveryGroup | null;
   }>();
   const params = new URLSearchParams(search);
   const chosen = pathname === "/knowledge" ? params.get("collection") : null;
@@ -135,8 +157,11 @@ export function Target({ children }: { children: ReactNode }) {
     let active = true;
     async function resolve() {
       if (id) {
+        if (scope !== recoveryScope()) throw Error();
         await checkNote(id, data!, mode === "demo");
+        if (scope !== recoveryScope()) throw Error();
         if (active && !data!.notes.some((n) => n.id === id)) await reload();
+        if (scope !== recoveryScope()) throw Error();
         if (active) {
           const prefs = workspace();
           try {
@@ -190,13 +215,22 @@ export function Target({ children }: { children: ReactNode }) {
       .then((redirect) => {
         if (active) setState({ key, redirect });
       })
-      .catch((e) => {
+      .catch(async (e) => {
+        if (!active) return;
+        // 缺失只触发定点核对。拒绝、永久失效和未知结果共用无详情提示。
+        const group =
+          id && mode === "api" && [404, 410].includes(e?.status)
+            ? await recoveryGroup(id, scope)
+            : null;
         if (active)
           setState({
+            group,
             key,
-            error: isNetworkError(e)
-              ? "连接中断，无法核对目标"
-              : e.message || "原目标暂不可用",
+            error: id
+              ? "暂时无法读取原笔记。"
+              : isNetworkError(e)
+                ? "连接中断，无法核对目标"
+                : e.message || "原目标暂不可用",
           });
       });
     return () => {
@@ -209,11 +243,27 @@ export function Target({ children }: { children: ReactNode }) {
     return (
       <section className="content-panel glass">
         <h1>原链接暂时无法打开</h1>
-        <p role="alert">{state.error}</p>
+        {id && state.group && scope === recoveryScope() ? (
+          <RecoverNote
+            key={key}
+            noteId={id}
+            scope={scope}
+            group={state.group}
+            recheck={() => setAttempt((v) => v + 1)}
+          />
+        ) : (
+          <p role="alert">{state.error}</p>
+        )}
         <div className="action-row">
-          <Link to="/home">返回工作台</Link>
+          {id && window.history.state?.idx > 0 ? (
+            <button className="secondary" onClick={() => navigate(-1)}>
+              返回上一页
+            </button>
+          ) : (
+            <Link to="/home">返回工作台</Link>
+          )}
           <Link to="/settings/features">修复启动页</Link>
-          {(id || folderId) && <Link to="/trash">在回收站查找</Link>}
+          {folderId && <Link to="/trash">在回收站查找</Link>}
           <button
             className="secondary"
             onClick={() => setAttempt((v) => v + 1)}

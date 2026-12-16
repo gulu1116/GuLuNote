@@ -116,6 +116,53 @@ export async function api<T = any>(
     throw Error("服务返回了无效响应，请重试");
   return body.data;
 }
+export const recoveryScope = () =>
+  JSON.stringify([
+    libraryScope(),
+    boot?.authorization_version,
+    boot?.capabilities?.management,
+  ]);
+export type RecoveryGroup = { kind: "note" | "folder"; id: string };
+
+// 只接受按原库、世代和笔记定点授权的组。旧服务忽略参数返回的列表没有此含义。
+export async function recoveryGroup(
+  noteId: string,
+  scope: string,
+): Promise<RecoveryGroup | null> {
+  if (
+    !boot?.library_id ||
+    !boot.library_epoch ||
+    recoveryScope() !== scope ||
+    !noteId
+  )
+    return null;
+  const query = new URLSearchParams({
+    note_id: noteId,
+    library_id: boot.library_id,
+    library_epoch: boot.library_epoch,
+  });
+  try {
+    const result = await api("/trash?" + query, { cache: "no-store" }, false);
+    const group = result?.group;
+    if (
+      scope !== recoveryScope() ||
+      !group ||
+      Object.keys(result).length !== 1 ||
+      Object.keys(group).length !== 2 ||
+      typeof group?.id !== "string" ||
+      !/^[a-zA-Z0-9_-]+$/.test(group.id) ||
+      !(
+        group.kind === "folder" ||
+        (group.kind === "note" && group.id === noteId)
+      )
+    )
+      return null;
+    return { id: group.id, kind: group.kind };
+  } catch {
+    return null;
+  }
+}
+
 let connecting: Promise<any> | undefined;
 export function connect(): Promise<any> {
   if (!connecting)

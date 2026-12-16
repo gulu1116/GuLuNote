@@ -1367,3 +1367,74 @@ it("does not reauthorize model requests after a stop and restart", async () => {
   expect(fetcher.mock.calls).toHaveLength(1);
   expect(fetcher).toHaveBeenCalledWith("/api/v1/bootstrap", expect.anything());
 });
+
+it("uses only a scoped, explicit recovery group, never a listing or a namesake", async () => {
+  await server.connect();
+  const scope = server.recoveryScope();
+  const folder = { kind: "folder", id: "group-1" };
+  const original = { kind: "note", id: note.id };
+  const fetchGroup = vi.fn(async (url: string) => {
+    const path = new URL(url, "http://localhost");
+    expect(path.pathname).toBe("/api/v1/trash");
+    expect(Object.fromEntries(path.searchParams)).toEqual({
+      library_id: "lib",
+      library_epoch: epoch,
+      note_id: note.id,
+    });
+    return Response.json({ data: { group: folder } });
+  });
+  vi.stubGlobal("fetch", fetchGroup);
+  expect(await server.recoveryGroup(note.id, "lib.previous")).toBeNull();
+  expect(fetchGroup).not.toHaveBeenCalled();
+  expect(await server.recoveryGroup(note.id, scope)).toEqual(folder);
+  fetchGroup.mockResolvedValueOnce(
+    Response.json({ data: { group: original } }),
+  );
+  expect(await server.recoveryGroup(note.id, scope)).toEqual(original);
+  for (const result of [
+    { items: [original] },
+    {},
+    { group: null },
+    { group: { kind: "note", id: "same-title" } },
+    { group: { kind: "folder", id: "../other" } },
+    { group: { kind: "unknown", id: note.id } },
+  ]) {
+    fetchGroup.mockResolvedValueOnce(Response.json({ data: result }));
+    expect(await server.recoveryGroup(note.id, scope)).toBeNull();
+  }
+  fetchGroup.mockRejectedValueOnce(new TypeError("offline"));
+  expect(await server.recoveryGroup(note.id, scope)).toBeNull();
+});
+
+it.each(["epoch", "permission"])(
+  "drops a delayed recovery answer after a change of %s",
+  async (change) => {
+    await server.connect();
+    const original = fetch;
+    let release!: (result: Response) => void;
+    vi.stubGlobal(
+      "fetch",
+      () =>
+        new Promise<Response>((resolve) => {
+          release = resolve;
+        }),
+    );
+    const pending = server.recoveryGroup(note.id, server.recoveryScope());
+    vi.stubGlobal("fetch", original);
+    if (change === "epoch") epoch = "epoch-b";
+    else
+      vi.stubGlobal("fetch", async () =>
+        Response.json({
+          data: {
+            library_id: "lib",
+            library_epoch: epoch,
+            authorization_version: "2",
+            capabilities: { management: true },
+          },
+        }),
+      );
+    await server.connect();
+    release(Response.json({ data: { group: { kind: "note", id: note.id } } }));
+    expect(await pending).toBeNull();
+  },
+);

@@ -1,8 +1,16 @@
 import { Link } from "react-router-dom";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { sectionNames } from "../data/types";
 import { folderPath } from "../lib/domain";
-import { api, write, rootOptions } from "../data/server";
+import {
+  api,
+  write,
+  rootOptions,
+  recoveryGroup,
+  libraryScope,
+  recoveryScope,
+  type RecoveryGroup,
+} from "../data/server";
 import { useLibrary } from "../data/context";
 import { ErrorMessage, Modal, PageHead } from "../components/Primitives";
 
@@ -23,11 +31,9 @@ type Preview = {
 };
 
 export function Trash() {
-  const { reload, notify, data } = useLibrary();
+  const { reload } = useLibrary();
   const [retention, setRetention] = useState({ value: 0, revision: "0" });
   const [recover, setRecover] = useState<Item | null>(null);
-  const [destination, setDestination] = useState(""),
-    [name, setName] = useState("");
   const [query, setQuery] = useState("");
   const [items, setItems] = useState<Item[]>([]);
   const [error, setError] = useState("");
@@ -107,8 +113,6 @@ export function Trash() {
                 className="secondary"
                 disabled={busy}
                 onClick={() => {
-                  setDestination("");
-                  setName("");
                   setRecover(item);
                 }}
               >
@@ -135,58 +139,18 @@ export function Trash() {
           </article>
         ))}
       {recover && (
-        <Modal title={"恢复 " + recover.title} onClose={() => setRecover(null)}>
-          <p>如原目录也在回收站，可先恢复父目录，或在下方另选位置。</p>
-          <ErrorMessage message={error} />
-          <select
-            className="form-input"
-            aria-label="恢复位置"
-            value={destination}
-            onChange={(e) => setDestination(e.target.value)}
-          >
-            <option value="">原位置</option>
-            {rootOptions().map((r) => (
-              <option key={r.id} value={r.id}>
-                {sectionNames[r.code]}
-              </option>
-            ))}
-            {data!.folders.map((f) => (
-              <option key={f.id} value={f.id}>
-                {folderPath(data!.folders, f.id, f.section)}
-              </option>
-            ))}
-          </select>
-          {recover.kind === "folder" && (
-            <input
-              className="form-input"
-              placeholder="遇到同名目录时输入新名称"
-              maxLength={255}
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-            />
-          )}
-          <button
-            disabled={busy}
-            className="primary"
-            onClick={() =>
-              void act(async () => {
-                await write(
-                  "/trash/" + recover.kind + "/" + recover.id + "/restore",
-                  {
-                    library_id: recover.library_id,
-                    library_epoch: recover.library_epoch,
-                    expected_revision: recover.revision,
-                    target_folder_id: destination || undefined,
-                    new_name: name.trim() || undefined,
-                  },
-                );
-                setRecover(null);
-              })
-            }
-          >
-            确认恢复
-          </button>
-        </Modal>
+        <RestoreDialog
+          recover={recover}
+          busy={busy}
+          error={error}
+          onClose={() => setRecover(null)}
+          onConfirm={(restore) =>
+            void act(async () => {
+              await restore();
+              setRecover(null);
+            })
+          }
+        />
       )}
       {preview && (
         <Modal title="永久删除资料" onClose={() => setPreview(null)}>
@@ -211,5 +175,166 @@ export function Trash() {
         </Modal>
       )}
     </section>
+  );
+}
+
+function RestoreDialog({
+  recover,
+  busy,
+  error,
+  onClose,
+  onConfirm,
+}: {
+  recover: Item;
+  busy: boolean;
+  error: string;
+  onClose: () => void;
+  onConfirm: (restore: () => Promise<void>) => void;
+}) {
+  const { data } = useLibrary();
+  const [destination, setDestination] = useState(""),
+    [name, setName] = useState("");
+  const restore = async () => {
+    const result = await write(
+      "/trash/" + recover.kind + "/" + recover.id + "/restore",
+      {
+        library_id: recover.library_id,
+        library_epoch: recover.library_epoch,
+        expected_revision: recover.revision,
+        target_folder_id: destination || undefined,
+        new_name: name.trim() || undefined,
+      },
+    );
+    if (!result?.restored || result.id !== recover.id)
+      throw Error("请重新核对恢复结果");
+  };
+  return (
+    <Modal title={"恢复 " + recover.title} onClose={onClose}>
+      <p>如原目录也在回收站，可先恢复父目录，或在下方另选位置。</p>
+      <ErrorMessage message={error} />
+      <select
+        className="form-input"
+        aria-label="恢复位置"
+        value={destination}
+        onChange={(e) => setDestination(e.target.value)}
+      >
+        <option value="">原位置</option>
+        {rootOptions().map((r) => (
+          <option key={r.id} value={r.id}>
+            {sectionNames[r.code]}
+          </option>
+        ))}
+        {data!.folders.map((f) => (
+          <option key={f.id} value={f.id}>
+            {folderPath(data!.folders, f.id, f.section)}
+          </option>
+        ))}
+      </select>
+      {recover.kind === "folder" && (
+        <input
+          className="form-input"
+          placeholder="遇到同名目录时输入新名称"
+          maxLength={255}
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+        />
+      )}
+      <button
+        disabled={busy}
+        className="primary"
+        onClick={() => onConfirm(restore)}
+      >
+        确认恢复
+      </button>
+    </Modal>
+  );
+}
+
+// 在原链接上复用回收站的确认框，取消与恢复均不向历史栈插入中间页。
+export function RecoverNote({
+  noteId,
+  scope,
+  group,
+  recheck,
+}: {
+  noteId: string;
+  scope: string;
+  group: RecoveryGroup;
+  recheck: () => void;
+}) {
+  const { reload } = useLibrary();
+  const [item, setItem] = useState<Item | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const live = useRef(false);
+  useLayoutEffect(() => {
+    live.current = true;
+    return () => {
+      live.current = false;
+    };
+  }, []);
+  const current = () => live.current && scope === recoveryScope();
+  async function review(restore?: () => Promise<void>) {
+    setBusy(true);
+    try {
+      const checked = await recoveryGroup(noteId, scope);
+      if (!current() || checked?.kind !== group.kind || checked.id !== group.id)
+        throw Error();
+      if (!restore) {
+        // 仅为已获准的组取当前修订与确认信息，不从全表推断笔记归属。
+        const result = await api<{ items: Item[] }>(
+          "/trash",
+          { cache: "no-store" },
+          false,
+        );
+        const row = result.items.find(
+          (r) =>
+            r.kind === group.kind &&
+            r.id === group.id &&
+            r.library_id + "." + r.library_epoch === libraryScope() &&
+            /^[1-9]\d*$/.test(r.revision),
+        );
+        if (!current() || !row) throw Error();
+        setItem(row);
+      } else {
+        await restore();
+        if (!current()) return;
+        setItem(null);
+        await reload();
+        if (current()) recheck();
+      }
+    } catch {
+      if (live.current) {
+        setItem(null);
+        setFailed(true);
+      }
+    } finally {
+      if (live.current) setBusy(false);
+    }
+  }
+  if (failed || scope !== recoveryScope())
+    return <p role="alert">暂时无法读取原笔记。</p>;
+  return (
+    <>
+      <p>
+        {group.kind === "folder"
+          ? "这篇笔记随文件夹移入了回收站，恢复将包含同组资料。"
+          : "这篇笔记在回收站中。"}
+      </p>
+      <button className="primary" disabled={busy} onClick={() => void review()}>
+        {group.kind === "folder" ? "恢复所在文件夹…" : "恢复原笔记…"}
+      </button>
+      {item && (
+        <RestoreDialog
+          recover={item}
+          busy={busy}
+          error=""
+          onClose={() => {
+            if (!busy) setItem(null);
+          }}
+          onConfirm={(restore) => void review(restore)}
+        />
+      )}
+    </>
   );
 }
