@@ -1,8 +1,12 @@
-from typing import Literal
+from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Literal
 import hashlib
 import os
-from fastapi import Request
+import tempfile
+
+import anyio
+from fastapi import Depends, Request
 from fastapi.responses import FileResponse
 from starlette.concurrency import run_in_threadpool
 from pydantic import Field
@@ -14,6 +18,54 @@ from app.infrastructure.uow import transact, internal, lookup
 from app.modules.notes import service as notes
 from . import service
 from .schema import uploads, assets, refs, links
+
+
+class _DownloadResponse(FileResponse):
+    """沿用 FileResponse 的范围解析和分块发送，只读请求持有的已验副本。"""
+
+    def __init__(self, snapshot, info, filename):
+        super().__init__(
+            "", stat_result=info, filename=filename, media_type="application/octet-stream",
+            headers={"X-Content-Type-Options": "nosniff"},
+        )
+        self.snapshot = snapshot
+
+    @asynccontextmanager
+    async def _open_file(self):
+        yield anyio.wrap_file(self.snapshot)
+
+    async def __call__(self, scope, receive, send):
+        # 不能把路径交给服务器重新打开。完整响应和 Range 都走同一文件句柄。
+        extensions = dict(scope.get("extensions", {}))
+        extensions.pop("http.response.pathsend", None)
+        await super().__call__(dict(scope, extensions=extensions), receive, send)
+
+
+class _BoundedCopy:
+    def __init__(self, snapshot, limit):
+        self.snapshot = snapshot
+        self.limit = limit
+
+    def write(self, chunk):
+        # 即使原件在读取时增长，暂存也不超过登记大小。
+        if self.snapshot.tell() + len(chunk) > self.limit:
+            raise OSError("Original exceeds registered size")
+        if self.snapshot.write(chunk) != len(chunk):
+            raise OSError("Incomplete snapshot")
+
+
+def _copy_download(root, asset, snapshot):
+    try:
+        stamp = service._verify_original(root, asset, _BoundedCopy(snapshot, asset["bytes"]))
+    except Problem as exc:
+        if exc.code != "ASSET_CHANGED":
+            raise
+        raise OSError("Original unavailable") from None
+    info = (root / asset["storage_key"]).stat()
+    if service._file_stamp(info) != stamp or snapshot.tell() != asset["bytes"]:
+        raise OSError("Original changed")
+    snapshot.seek(0)
+    return info
 
 
 class Cancel(Command):
@@ -236,15 +288,23 @@ def register(app):
             notes.get(c, lid, a["owner_note_id"])
             return dict(a)
 
-    @app.get("/api/v1/assets/{id}/download")
-    def download(id: str):
+    def verified_download(id: str):
         a = downloadable(id)
-        return FileResponse(
-            db.asset_root / a["storage_key"],
-            filename=Path(a["original_name"]).name,
-            media_type="application/octet-stream",
-            headers={"X-Content-Type-Options": "nosniff"},
-        )
+        # 请求级依赖在传输结束或中止后关闭副本。复制与发送期间不持有数据库连接。
+        with tempfile.TemporaryFile(dir=db.config.root / "staging") as snapshot:
+            try:
+                info = _copy_download(db.asset_root, a, snapshot)
+            finally:
+                # 核验失败时也先复核可见性，失权后不返回原件的存储状态。
+                db.gate.check()
+                current = downloadable(id)
+                fields = ("library_id", "owner_note_id", "storage_key", "bytes", "sha256", "original_name")
+                require(all(current[k] == a[k] for k in fields), "ASSET_DELETED", "附件不可用", 410)
+            yield _DownloadResponse(snapshot, info, Path(a["original_name"]).name)
+
+    @app.get("/api/v1/assets/{id}/download")
+    def download(result=Depends(verified_download, scope="request")):
+        return result
 
     @app.get("/api/v1/assets/{id}/thumbnail")
     def thumbnail(id: str):
