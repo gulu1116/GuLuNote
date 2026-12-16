@@ -1,0 +1,119 @@
+"""原读取、属性差量和覆盖前保护。所有写入在库头锁内执行。"""
+
+from datetime import timedelta
+
+from sqlalchemy import delete, select, update
+
+from app.core.errors import require
+from app.core.types import content_hash, digest, iso, name_parts, now, uid
+from app.infrastructure.edit import note_proof, check
+from app.infrastructure.schema import heads
+from app.modules.assets.schema import assets
+from app.modules.catalog.schema import note_tags, sections, tags
+from app.modules.catalog.service import folder
+from app.modules.search.service import index
+from . import service
+from .document_parser import parse
+from .schema import notes, previews, versions
+
+
+def detail(db, conn, library, nid):
+    row = service.public(service.get(conn, library["id"], nid))
+    row.update(note_proof(db, conn, library, row))
+    pairs = conn.execute(
+        select(tags.c.id, tags.c.name).join(note_tags, note_tags.c.tag_id == tags.c.id)
+        .where(note_tags.c.note_id == nid, tags.c.library_id == library["id"])
+        .order_by(tags.c.id)
+    ).all()
+    row["tags"] = [name for _, name in pairs]
+    row["tag_ids"] = [tid for tid, _ in pairs]
+    row["tree_revision"] = str(conn.scalar(select(heads.c.tree_revision).where(
+        heads.c.library_id == library["id"])))
+    return row
+
+
+def tag_id(tx, name):
+    name, key, hashed = name_parts(name, 128)
+    existing = tx.conn.scalar(select(tags.c.id).where(
+        tags.c.library_id == tx.lid, tags.c.name_key_hash == hashed))
+    if existing:
+        return existing
+    tid = uid()
+    tx.conn.execute(tags.insert().values(
+        id=tid, library_id=tx.lid, name=name, name_key=key, name_key_hash=hashed, revision=1))
+    tx.change("tag", tid, 1)
+    return tid
+
+
+def patch(db, tx, nid, cmd):
+    original = detail(db, tx.conn, tx.library, nid)
+    check(cmd, original, cmd.expected_revision)
+    before = set(original["tag_ids"])
+    add, remove = set(cmd.add_tag_ids), set(cmd.remove_tag_ids)
+    require(remove <= before and not add & remove, "INVALID_INPUT", "Invalid tag delta", 422)
+    found = set(tx.conn.scalars(select(tags.c.id).where(
+        tags.c.library_id == tx.lid, tags.c.id.in_(add))))
+    require(found == add, "INVALID_INPUT", "Missing tags", 422)
+    add.update(tag_id(tx, name) for name in cmd.new_tag_names)
+    require(not add & remove, "INVALID_INPUT", "Overlapping tags", 422)
+    values = {}
+    if cmd.title is not None:
+        values["title"] = cmd.title.strip() or "未命名笔记"
+        values["content_hash"] = content_hash(values["title"], original["markdown"])
+    if cmd.target_folder_id is not None:
+        require(cmd.expected_tree_revision == str(tx.head["tree_revision"]),
+                "TREE_CHANGED", "Recheck the destination")
+        target = folder(tx.conn, tx.lid, cmd.target_folder_id)
+        values.update(folder_id=target["id"], manual_folder=True)
+        if tx.conn.scalar(select(sections.c.code).where(sections.c.id == target["section_id"])) == "inbox":
+            values["is_favorite"] = False
+    if remove:
+        tx.conn.execute(delete(note_tags).where(
+            note_tags.c.note_id == nid, note_tags.c.tag_id.in_(remove)))
+    if add - before:
+        tx.conn.execute(note_tags.insert(), [
+            dict(note_id=nid, tag_id=tid, library_id=tx.lid) for tid in sorted(add - before)])
+    revision = int(original["revision"]) + 1
+    tx.conn.execute(update(notes).where(notes.c.id == nid).values(**values, revision=revision))
+    if "title" in values:
+        index(tx, service.get(tx.conn, tx.lid, nid))
+    result = detail(db, tx.conn, tx.library, nid)
+    fields = ["title", "folder_id", "tag_ids", "is_favorite", "manual_folder"]
+    delta = {k: [original[k], result[k]] for k in fields if original[k] != result[k]}
+    require(delta, "NO_CHANGES", "No metadata changed", 422)
+    tx.change("note", nid, revision)
+    tx.head["search_revision"] += 1
+    tx.event("note", nid, "metadata", revision - 1, revision, delta=delta)
+    return result
+
+
+def recovery(db, tx, nid, cmd, confirm=False):
+    current = detail(db, tx.conn, tx.library, nid)
+    check(cmd, current, cmd.current_revision)
+    version = tx.conn.execute(select(versions).where(
+        versions.c.note_id == nid, versions.c.id == cmd.version_id,
+        versions.c.library_id == tx.lid)).mappings().first()
+    require(version and content_hash(version["title"], version["markdown"]) == version["content_hash"],
+            "NOT_FOUND", "Invalid history version", 404)
+    ids = set(parse(current["markdown"])[1]) | set(parse(version["markdown"])[1])
+    originals = dict(tx.conn.execute(select(assets.c.id, assets.c.sha256).where(
+        assets.c.owner_note_id == nid, assets.c.library_id == tx.lid,
+        assets.c.id.in_(ids), assets.c.state == "ready")).all())
+    missing = sorted(ids - originals.keys())
+    signature = digest([current["edit_token"], version["id"], version["content_hash"], originals])
+    if not confirm:
+        token, expires = uid(), now() + timedelta(minutes=5)
+        tx.conn.execute(previews.insert().values(
+            id=token, library_id=tx.lid, epoch=tx.epoch, target_type="restore",
+            target_id=nid, dependency_hash=signature, expires_at=expires))
+        return dict(preview_token=token, expires_at=iso(expires), missing=missing,
+                    current_revision=current["revision"], version_id=version["id"],
+                    title=version["title"], content_hash=version["content_hash"])
+    token = tx.conn.scalar(select(previews.c.id).where(
+        previews.c.id == cmd.preview_token, previews.c.library_id == tx.lid,
+        previews.c.epoch == tx.epoch, previews.c.target_type == "restore",
+        previews.c.target_id == nid, previews.c.dependency_hash == signature,
+        previews.c.expires_at > now()))
+    require(token and not missing, "PREVIEW_CHANGED", "Recheck the version and attachments")
+    result = service.restore(tx, nid, cmd)
+    return {**result, **detail(db, tx.conn, tx.library, nid)}

@@ -70,7 +70,7 @@ def lookup(tx, operation_id):
         if (
             len(parts) == 4
             and parts[1] == "notes"
-            and parts[3] in {"content", "restore", "move", "tags", "favorite", "pin", "title"}
+            and parts[3] in {"content", "restore", "restore-preview", "metadata", "archive", "move", "tags", "favorite", "pin", "title"}
         ):
             from app.modules.notes.service import get
 

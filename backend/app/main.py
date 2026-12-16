@@ -302,6 +302,7 @@ def create_app(config=None, management=False, lan=False):
                 "tree_revision": str(head["tree_revision"]),
                 "capabilities": {
                     "edit_token_v1": True,
+                    "note_recovery_v1": True,
                     "notes": bool(sections),
                     "lifecycle": True,
                     "lazy_notes": True,

@@ -9,7 +9,7 @@ from app.infrastructure.uow import transact
 from app.infrastructure.edit import note_proof, check
 from app.infrastructure.schema import heads
 from app.modules.catalog.schema import tags, note_tags
-from . import service
+from . import service, editing
 from .schema import notes, versions
 from app.modules.catalog.schema import folders
 
@@ -33,6 +33,19 @@ class Save(Command):
 class Restore(Command):
     version_id: str
     current_revision: Counter
+
+
+class ConfirmRestore(Restore):
+    preview_token: str
+
+
+class Metadata(Expected):
+    title: str | None = Field(default=None, max_length=512)
+    target_folder_id: str | None = None
+    expected_tree_revision: Counter | None = None
+    add_tag_ids: list[str] = []
+    remove_tag_ids: list[str] = []
+    new_tag_names: list[str] = []
 
 
 class Move(Expected):
@@ -77,8 +90,7 @@ def register(app):
     def create(cmd: New, request: Request):
         def action(tx):
             result = service.create(tx, cmd)
-            row = service.public(service.get(tx.conn, tx.lid, result["id"]))
-            return {**result, **note_proof(db, tx.conn, tx.library, row)}
+            return editing.detail(db, tx.conn, tx.library, result["id"])
         return write(request, cmd, "POST /notes", action)
 
     @app.get("/api/v1/notes")
@@ -203,15 +215,7 @@ def register(app):
     def get(id: str, request: Request):
         with db.engine.connect().execution_options(isolation_level="REPEATABLE READ") as c:
             library = db.identity(c)
-            data = service.public(service.get(c, library["id"], id))
-            data.update(note_proof(db, c, library, data))
-            data["tags"] = list(
-                c.execute(
-                    select(tags.c.name)
-                    .join(note_tags, note_tags.c.tag_id == tags.c.id)
-                    .where(note_tags.c.note_id == id)
-                ).scalars()
-            )
+            data = editing.detail(db, c, library, id)
         return response(request, data)
 
     @app.put("/api/v1/notes/{id}/content")
@@ -273,15 +277,23 @@ def register(app):
             v["created_at"] = service.iso(v["created_at"])
         return response(request, v)
 
+    @app.patch("/api/v1/notes/{id}/metadata")
+    def metadata(id: str, cmd: Metadata, request: Request):
+        return write(request, cmd, f"PATCH /notes/{id}/metadata",
+                     lambda tx: editing.patch(db, tx, id, cmd),
+                     lambda tx: service.get(tx.conn, tx.lid, id))
+
+    @app.post("/api/v1/notes/{id}/restore-preview")
+    def restore_preview(id: str, cmd: Restore, request: Request):
+        return write(request, cmd, f"POST /notes/{id}/restore-preview",
+                     lambda tx: editing.recovery(db, tx, id, cmd),
+                     lambda tx: service.get(tx.conn, tx.lid, id))
+
     @app.post("/api/v1/notes/{id}/restore")
-    def restore(id: str, cmd: Restore, request: Request):
-        return write(
-            request,
-            cmd,
-            "POST /notes/" + id + "/restore",
-            refresh,
-            lambda tx: service.get(tx.conn, tx.lid, id),
-        )
+    def restore(id: str, cmd: ConfirmRestore, request: Request):
+        return write(request, cmd, f"POST /notes/{id}/restore",
+                     lambda tx: editing.recovery(db, tx, id, cmd, True),
+                     lambda tx: service.get(tx.conn, tx.lid, id))
 
     @app.post("/api/v1/notes/{id}/move")
     def move(id: str, cmd: Move, request: Request):

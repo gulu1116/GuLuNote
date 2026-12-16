@@ -62,7 +62,7 @@ def create(tx, cmd, id=None):
     fid = cmd.folder_id or inbox_root
     folder(tx.conn, tx.lid, fid)
     id = id or uid()
-    title = cmd.title if cmd.title.strip() else "未命名笔记"
+    title = cmd.title.strip() or "未命名笔记"
     n = dict(
         id=id,
         library_id=tx.lid,
@@ -91,7 +91,7 @@ def prune(tx, id, limit):
     old = list(
         tx.conn.execute(
             select(versions.c.id)
-            .where(versions.c.note_id == id)
+            .where(versions.c.note_id == id, versions.c.kind == "manual")
             .order_by(versions.c.created_at.desc(), versions.c.id.desc())
             .offset(limit)
         ).scalars()
@@ -120,40 +120,31 @@ def save(tx, id, cmd):
     require(
         int(cmd.base_revision) == n["revision"], "REVISION_CONFLICT", "Export the draft and refresh"
     )
+    changed = n["markdown"] != cmd.markdown
     n.update(
-        title=cmd.title if cmd.title.strip() else "未命名笔记",
+        title=cmd.title.strip() or "未命名笔记",
         markdown=cmd.markdown,
         revision=n["revision"] + 1,
-        updated_at=now(),
+        updated_at=now() if changed else n["updated_at"],
     )
     n["content_hash"] = content_hash(n["title"], n["markdown"])
-    for hook in save_hooks:
-        hook(tx, n)
+    if changed:
+        for hook in save_hooks:
+            hook(tx, n)
+    else:
+        from app.modules.search.service import index
+        index(tx, n)
     tx.conn.execute(update(notes).where(notes.c.id == id).values(**n))
     snapshot = None
     if cmd.save_kind == "manual":
         latest = tx.conn.scalar(
             select(versions.c.content_hash)
-            .where(versions.c.note_id == id)
+            .where(versions.c.note_id == id, versions.c.kind == "manual")
             .order_by(versions.c.created_at.desc(), versions.c.id.desc())
             .limit(1)
         )
         if latest != n["content_hash"]:
-            snapshot = uid()
-            tx.conn.execute(
-                versions.insert().values(
-                    id=snapshot,
-                    note_id=id,
-                    library_id=tx.lid,
-                    title=n["title"],
-                    markdown=n["markdown"],
-                    content_hash=n["content_hash"],
-                    operation_id=cmd.operation_id,
-                    created_at=now(),
-                )
-            )
-            for hook in version_hooks:
-                hook(tx, n, snapshot)
+            snapshot = snapshot_version(tx, n, cmd.operation_id, "manual")
             prune(tx, id, setting(tx.conn, tx.lid, "version_limit", 20))
     if last is None:
         tx.conn.execute(
@@ -169,17 +160,30 @@ def save(tx, id, cmd):
         tx.conn.execute(update(cursors).where(key).values(last_seq=int(cmd.client_seq)))
     tx.head["search_revision"] += 1
     tx.change("note", id, n["revision"])
+    stamp = now()
     tx.event("note", id, "save", n["revision"] - 1, n["revision"],
-             delta={"content_hash": n["content_hash"]}, at=n["updated_at"])
+             delta={"content_hash": n["content_hash"] , "body_changed": changed}, at=stamp)
     return dict(
         note_id=id,
         revision=str(n["revision"]),
         accepted_client_seq=cmd.client_seq,
-        saved_at=iso(n["updated_at"]),
+        saved_at=iso(stamp),
+        writer_id=cmd.writer_id, operation_id=cmd.operation_id,
         snapshot_created=bool(snapshot),
         snapshot_id=snapshot,
         overwrote_newer_revision=False,
     )
+
+
+def snapshot_version(tx, n, op, kind):
+    vid = uid()
+    tx.conn.execute(versions.insert().values(
+        id=vid, note_id=n["id"], library_id=tx.lid, title=n["title"], markdown=n["markdown"],
+        content_hash=n["content_hash"], operation_id=op, created_at=now(), kind=kind,
+    ))
+    for hook in version_hooks:
+        hook(tx, n, vid)
+    return vid
 
 
 def restore(tx, id, cmd):
@@ -201,6 +205,10 @@ def restore(tx, id, cmd):
         .first()
     )
     require(v, "NOT_FOUND", "历史版本不存在", 404)
+    snapshot = snapshot_version(tx, n, cmd.operation_id, "before_restore")
+    from app.modules.assets.service import saved
+    from app.modules.search.service import index
+
     n.update(
         title=v["title"],
         markdown=v["markdown"],
@@ -208,12 +216,14 @@ def restore(tx, id, cmd):
         revision=n["revision"] + 1,
         updated_at=now(),
     )
-    for hook in save_hooks:
-        hook(tx, n)
+    saved(tx, n)
+    index(tx, n)
     tx.conn.execute(update(notes).where(notes.c.id == id).values(**n))
     tx.head["search_revision"] += 1
     tx.change("note", id, n["revision"])
-    return {"id": id, "revision": str(n["revision"])}
+    tx.event("note", id, "restore", n["revision"] - 1, n["revision"],
+             delta={"version_id": cmd.version_id, "snapshot_id": snapshot})
+    return {"id": id, "revision": str(n["revision"]), "snapshot_id": snapshot}
 
 
 def metadata(tx, id, cmd, kind, manual=True):
@@ -256,7 +266,7 @@ def metadata(tx, id, cmd, kind, manual=True):
                 422,
             )
         vals["is_favorite" if kind == "favorite" else "is_pinned"] = cmd.value
-    vals.update(revision=n["revision"] + 1, updated_at=now())
+    vals.update(revision=n["revision"] + 1)
     tx.conn.execute(update(notes).where(notes.c.id == id).values(**vals))
     tx.head["search_revision"] += 1
     tx.change("note", id, vals["revision"])
@@ -357,7 +367,7 @@ def delete_confirm(tx, cmd):
         .mappings()
         .first()
     )
-    require(p and p["expires_at"] > now(), "TREE_CHANGED", "删除预览已过期")
+    require(p and p["target_type"] in {"note", "folder", "trash_note", "trash_folder"} and p["expires_at"] > now(), "TREE_CHANGED", "删除预览已过期")
     fs, ns, h = dependencies(tx, p["target_type"], p["target_id"])
     require(h == p["dependency_hash"], "TREE_CHANGED", "内容或附件已改变，请重新预览")
     tx.conn.execute(update(notes).where(notes.c.id.in_(ns)).values(state="deleting"))

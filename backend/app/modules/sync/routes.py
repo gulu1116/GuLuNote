@@ -159,14 +159,18 @@ def register(app):
                 ]
                 visible = [n["id"] for n in rows]
                 names = {}
-                for nid, name in c.execute(
-                    select(note_tags.c.note_id, tags.c.name)
+                tag_ids = {}
+                for nid, tid, name in c.execute(
+                    select(note_tags.c.note_id, tags.c.id, tags.c.name)
                     .join(tags, tags.c.id == note_tags.c.tag_id)
                     .where(note_tags.c.note_id.in_(visible))
                 ):
                     names.setdefault(nid, []).append(name)
+                    tag_ids.setdefault(nid, []).append(tid)
                 for n in rows:
                     n["tags"] = names.get(n["id"], [])
+                    n["tag_ids"] = tag_ids.get(n["id"], [])
+                    n["tree_revision"] = str(c.scalar(select(heads.c.tree_revision).where(heads.c.library_id == lid)))
                     n.update(note_proof(db, c, library, n))
                 vv = [
                     dict(v)
