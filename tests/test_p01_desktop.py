@@ -176,7 +176,7 @@ def exercise_desktop(db, schemas, mode="upgrade"):
           patch.object(PrivateMySQL, "start") as start,
           patch.object(PrivateMySQL, "stop") as stop,
           patch.object(PrivateMySQL, "allocate", side_effect=schemas) as allocate,
-          patch.object(offline, "connection_config", return_value=db.config) as conn,
+          patch.object(offline, "connection_config", return_value=db.config),
           patch("app.desktop.upgrade.connection_config", return_value=db.config),
           patch.object(Lifecycle, "spawn", side_effect=AssertionError) as spawn):
         with pytest.raises(SystemExit):
@@ -278,18 +278,77 @@ def exercise_desktop(db, schemas, mode="upgrade"):
         assert read(gate.journal) == result and not gate.intent.exists()
         active.engine.dispose()
         print("OK", mode, "two starts 423, conflict held, keyboard cancel/retrieve, original bytes match")
-        fresh = root / "empty"
-        fresh.mkdir()
-        config.library = fresh
-        config.values = {}
-        url = make_url(db.config.db_url).set(database=schemas[-1])
-        assert "test" in fresh.parts and fresh.resolve() == fresh and not any(fresh.iterdir())
-        assert db.config.mode == "test" and url.database.startswith("gulunote_test_")
-        conn.return_value = replace(db.config, root=fresh, db_url=url.render_as_string(hide_password=False))
-        initialized = invoke("initialize", "--confirm", "NEW")
-        assert initialized["schema"] == HEAD and config.values["active_version"] == __version__
-        start.assert_called_with(initialize_empty=True)
         spawn.assert_not_called()
         assert start.call_count == stop.call_count
-        print("explicit new schema initialized; private start/stop paired; no business role")
     owner.processes.close()
+    exercise_initialization(db, bundle, schemas[2:4])
+
+
+def exercise_initialization(db, bundle, names):
+    from app.desktop.upgrade import recover
+
+    for index, name in enumerate(names):
+        root = db.config.root.parent / ("fresh-" + str(index))
+        assert "test" in root.parts and not root.exists() and db.config.mode == "test"
+        assert name.startswith("gulunote_test_")
+        for folder in ("runtime", "mysql", "library"):
+            (root / folder).mkdir(parents=True)
+        url = make_url(db.config.db_url).set(database=name)
+        cfg = replace(db.config, root=root / "library", db_url=url.render_as_string(hide_password=False))
+        config = SimpleNamespace(root=root, library=cfg.root, bundle=bundle, path=root / "config/runtime.json",
+                                 values=dict(installation_id="fixture", mysql_schema=name, mysql_port=1))
+        atomic_json(config.path, config.values)
+        starts = []
+
+        def start(mysql, *, initialize_empty):
+            starts.append(initialize_empty)
+            with db.engine.connect() as conn:
+                mysql.data = Path(conn.exec_driver_sql("SELECT @@datadir").scalar_one())
+
+        def save():
+            if index:
+                atomic_json(config.path, config.values)
+            raise RuntimeError("interrupted config")
+
+        config.save = save
+        with (patch.object(offline, "DesktopConfig", return_value=config),
+              patch.object(PrivateMySQL, "start", start), patch.object(PrivateMySQL, "stop"),
+              patch.object(offline, "connection_config", return_value=cfg),
+              patch("app.desktop.upgrade.connection_config", return_value=cfg)):
+            unknown = root / "mysql/unknown"
+            unknown.touch()
+            with pytest.raises(SystemExit, match="empty directories"):
+                invoke("initialize", "--confirm", "NEW")
+            unknown.unlink()
+            assert not starts
+            with pytest.raises(SystemExit, match="interrupted config"):
+                invoke("initialize", "--confirm", "NEW")
+            config.values = read(config.path)
+            assert bool(config.values.get("active_version")) == bool(index)
+            with pytest.raises(RuntimeError, match="NEW"):
+                recover(config)
+            assert invoke("records")["initialization"] == "initialized"
+            fresh = Database(cfg)
+            snapshot = current(fresh)
+            path = root / "runtime/new-library.json"
+            saved = read(path)
+            atomic_json(path, {**saved, "proof": {}})
+            with pytest.raises(SystemExit, match="changed"):
+                invoke("initialize", "--confirm", "NEW")
+            atomic_json(path, saved)
+            config.save = lambda: atomic_json(config.path, config.values)
+            with (patch("builtins.input", side_effect=["1", "NEW", "0"]), redirect_stdout(StringIO()),
+                  patch.object(sys, "argv", ["GuLuNote.Cli.exe", "maintenance"])):
+                entry.main()
+            assert read(path)["phase"] == "completed"
+            assert starts == [True, False, False]
+            for _ in range(2):
+                config.values = read(config.path)
+                recover(config)
+                owner = Lifecycle(config)
+                owner.child_command = lambda command: migrate(cfg=cfg)
+                owner.check_upgrade()
+                owner.processes.close()
+                assert config.values["active_version"] == __version__ and current(fresh) == snapshot
+            fresh.engine.dispose()
+            print("OK init interruption", "after" if index else "before", "config, verified twice")

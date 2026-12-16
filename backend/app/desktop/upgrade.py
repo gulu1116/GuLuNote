@@ -6,7 +6,11 @@ import re
 from app.infrastructure.runtime_gate import RuntimeGate
 
 
-def recover(config):
+def recover(config, *, initializing=False):
+    creation = config.root / "runtime/new-library.json"
+    if creation.exists() and not initializing:
+        if json.loads(creation.read_text(encoding="utf-8")).get("phase") != "completed":
+            raise RuntimeError("新建未完成，请从维护菜单选择 1，输入 NEW 核对并继续。")
     journal = config.root / "runtime/upgrade-journal.json"
     if not journal.exists():
         return

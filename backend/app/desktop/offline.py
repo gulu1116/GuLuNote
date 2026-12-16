@@ -20,7 +20,7 @@ from app.supervisor.inventory import HEAD, valid
 from .config import DesktopConfig
 from .lifecycle import Lifecycle
 from .resources import verify
-from .roles import migrate
+from . import initialization
 from .upgrade import check_previous, connection_config, recover
 
 
@@ -86,6 +86,9 @@ def records(config):
     runtime = config.library / "runtime"
     paths = (config.root / "runtime/maintenance-requests").glob("*.json")
     result = {"requests": [status(config, cutover.read(p)) for p in sorted(paths)]}
+    creation = initialization.journal(config)
+    if creation.exists():
+        result["initialization"] = cutover.read(creation)["phase"]
     for name in ("active", "maintenance", "maintenance-error", "restore-journal"):
         path = runtime / (name + ".json")
         if path.exists():
@@ -150,21 +153,19 @@ def execute(action, *, identity=None, confirmation=None, source=None):
         manifest = verify(config)
         valid(manifest["version"] == __version__ and manifest["schema_revision"] == HEAD,
               "Build and migration version mismatch")
-        recover(config)
         new = action == "initialize"
+        recover(config, initializing=new)
         if new:
             valid(confirmation == "NEW", "Type NEW to create an empty library")
         elif action != "retrieve":
             check_previous(config, __version__)
         owner = Lifecycle(config)
         try:
-            owner.mysql.start(initialize_empty=new)
+            creating = new and initialization.begin(config, owner.mysql)
+            owner.mysql.start(initialize_empty=creating)
             cfg = connection_config(config)
             if new:
-                migrate(initialize_empty=True, cfg=cfg)
-                config.values["active_version"] = __version__
-                config.save()
-                return {"phase": "initialized", "version": __version__, "schema": HEAD}
+                return initialization.complete(config, cfg, owner.mysql, creating, exclusive)
             if action == "recover":
                 with exclusive(cfg.root / "runtime/instance.lock"):
                     recover_maintenance(cfg)
@@ -214,7 +215,7 @@ def menu():
             if not action:
                 continue
             if action == "initialize":
-                if input("仅全新安装可用，输入 NEW 确认新建空库：") == "NEW":
+                if input("输入 NEW 确认新建空库或核验并完成上次新建：") == "NEW":
                     show(execute(action, confirmation="NEW"))
                 continue
             if action in ("records", "recover"):
