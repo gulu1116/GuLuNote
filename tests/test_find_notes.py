@@ -147,3 +147,27 @@ def test_literal_paths(client):
     assert client.get("/api/v1/search",params={"q":'"sample'}).status_code==422
     for q in ['"orions sample"', "'orions sample'"]:
         assert len(client.get("/api/v1/search",params={"q":q}).json()["data"]["items"])==1
+
+
+def test_multiline_backlink_positions(client):
+    from test_note_recovery import scope
+    target = post(client, "/notes", title="原题").json()["data"]
+    url = "/api/v1/notes/"+target["id"]
+    from app.modules.notes.document_parser import locations
+    auto = "<note:"+target["id"]+">"
+    assert locations("before\n"+auto, target["id"])[0]["match"] == auto
+    ref = "[旧名][id]"
+    prefix = "很长的段落"*90+"😀"
+    markdown = ("# 标题\r\n\r\n前一行\r\n"+prefix+ref+" "+ref+"\r\n"
+                "`"+ref+"`\r\n\r\n> 嵌套\r\n> "+ref+"\r\n\r\n"
+                "~~~md\r\n"+ref+"\r\n~~~\r\n\r\n[id]: note:"+target["id"])
+    source = post(client, "/notes", title="引用", markdown=markdown).json()["data"]
+    assert client.patch(url+"/metadata", json=dict(scope(target), expected_revision="1",
+                        operation_id=uid(), title="新题")).status_code == 200
+    row, = client.get(url+"/backlinks").json()["data"]["items"]
+    assert row["id"] == source["id"] and row["revision"] == "1" and row["count"] == 3
+    positions = row["locations"]
+    assert [p["line"] for p in positions] == [4, 4, 8]
+    assert [p["column"] for p in positions] == [len(prefix)+1, len(prefix)+len(ref)+2, 2]
+    assert all(p["match"] == ref and ref in p["excerpt"] and len(p["excerpt"]) <= 240
+               and p["heading"] == "标题" for p in positions)

@@ -1,3 +1,4 @@
+import { backlinkURL, type BacklinkHit } from "../lib/backlink";
 import { savePendingEditor } from "../data/pending-editor";
 import { downloadBlob, safeName } from "../lib/export";
 import {
@@ -490,7 +491,8 @@ export function References({
         id: string;
         title: string;
         count: number;
-        locations: { line: number; heading: string; excerpt: string }[];
+        revision: string;
+        locations: BacklinkHit[];
       }[]
     >([]),
     [referenceError, setReferenceError] = useState("");
@@ -557,18 +559,11 @@ export function References({
               </strong>
               {n.locations.map((m) => (
                 <button
-                  key={m.line}
+                  key={m.line + ":" + m.column}
                   className="file-row history-row"
                   onClick={() => {
                     onClose();
-                    navigate(
-                      "/notes/" +
-                        n.id +
-                        "?line=" +
-                        m.line +
-                        "&highlight=" +
-                        encodeURIComponent(m.excerpt),
-                    );
+                    navigate(backlinkURL(n.id, n.revision, m));
                   }}
                 >
                   {m.heading} · 第 {m.line} 行 · {m.excerpt}

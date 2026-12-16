@@ -1,3 +1,4 @@
+import { backlinkRange } from "../lib/backlink";
 import { StructureHistory } from "../components/StructureHistory";
 import { BodyHistory } from "../lib/body-history";
 import { WritingMenu } from "../components/WritingMenu";
@@ -219,6 +220,10 @@ function NoteEditor({
     [busy, setBusy] = useState(false),
     [richKey, setRichKey] = useState(0),
     [compact, setCompact] = useState(false);
+  const hit =
+    params.has("column") && body !== note.body
+      ? null
+      : backlinkRange(body, String(note.revision), params);
   const [favoriteBusy, setFavoriteBusy] = useState(false);
   const [command, setCommand] = useState<WritingCommand>();
   const [toolsOpen, setToolsOpen] = useState(false);
@@ -1148,7 +1153,9 @@ function NoteEditor({
           <p className="inline-note">这篇笔记已归档，仍可阅读和编辑。</p>
         )}
         <ErrorMessage message={error} />
-        {params.has("rev") && params.get("rev") !== String(note.revision) && (
+        {(hit === null ||
+          (params.has("rev") &&
+            params.get("rev") !== String(note.revision))) && (
           <p role="status">原命中位置已变化，请核对当前详情。</p>
         )}
         {placeholders(body).map((id, i) => (
@@ -1326,9 +1333,13 @@ function NoteEditor({
           ) : (
             <>
               <SourceEditor
-                key={richKey}
+                key={
+                  params.has("column")
+                    ? richKey + ":" + params.toString()
+                    : richKey
+                }
                 initialRange={
-                  hasRange.current ? richSelection.current : undefined
+                  hit || (hasRange.current ? richSelection.current : undefined)
                 }
                 onRange={(from, to) => {
                   if (!selectionLocked.current) {
@@ -1342,7 +1353,11 @@ function NoteEditor({
                 onChange={(body) => edit({ ...current.current, body })}
                 onComposition={setComposing}
                 onSave={() => void save(true)}
-                highlight={params.get("highlight") || undefined}
+                highlight={
+                  params.has("column")
+                    ? undefined
+                    : params.get("highlight") || undefined
+                }
                 line={Number(params.get("line"))}
                 onFiles={(f) => void files(f)}
                 onPaste={paste}
