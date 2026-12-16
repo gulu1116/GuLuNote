@@ -78,3 +78,26 @@ def counts(tx, ids):
             .group_by(edges.c.note_id)
         ).all())
     return values
+
+
+def update_availability(tx, before, after, available):
+    from sqlalchemy import update
+    from app.core.types import now
+
+    changes = defaultdict(list)
+    for (tid, nid), (raw, reason) in after.items():
+        require((reason is None) == available, "INVALID_LINK", "Check note availability")
+        previous = before[(tid, nid)]
+        if previous == reason:
+            continue
+        if raw != bool(reason):
+            tx.conn.execute(update(edges).where(edges.c.task_id == tid, edges.c.note_id == nid)
+                            .values(is_broken=bool(reason)))
+        changes[tid].append({"note_id": nid, "before": previous, "after": reason})
+    for tid, delta in changes.items():
+        rev = tx.conn.scalar(select(tasks.c.revision).where(tasks.c.id == tid))
+        stamp = now()
+        tx.conn.execute(update(tasks).where(tasks.c.id == tid)
+                        .values(revision=rev + 1, updated_at=stamp))
+        tx.event("task", tid, "edit", rev, rev + 1, delta={"availability": delta}, at=stamp)
+        tx.change("task", tid, rev + 1)

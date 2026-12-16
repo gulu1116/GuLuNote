@@ -126,3 +126,107 @@ def test_task_links(db):
         with TestClient(create_app(db.config, management=True)) as restart:
             reread = restart.get("/api/v1/" + path).json()["data"]
             assert reread["completed_at"] == done["completed_at"] and reread["note_ids"] == [a, b]
+
+
+def test_task_availability_and_cursor(db):
+    from sqlalchemy import update
+    from app.core.types import now
+    from app.infrastructure.schema import changes
+    from app.infrastructure.uow import internal
+    from app.modules.notes.schema import notes
+    from app.modules.tasks.schema import tasks, task_links
+    from app.modules.tasks.service import set_note_availability, save
+    from app.modules.tasks.routes import New
+
+    with TestClient(create_app(db.config, management=True)) as client:
+        boot = client.get("/api/v1/bootstrap").json()["data"]
+        client.headers["x-csrf-token"] = boot["csrf_token"]
+        epoch = boot["library_epoch"]
+
+        def note(title):
+            return client.post("/api/v1/notes", json={
+                "operation_id": uid(), "library_epoch": epoch, "title": title, "markdown": title
+            }).json()["data"]["id"]
+
+        a, b, c = sorted(note(x) for x in "ABC")
+        pair = internal(db, epoch, lambda tx: save(tx, New(
+            operation_id=uid(), library_epoch=epoch, title="AI source", note_ids=[a, b, a]
+        )))
+        tid = pair["id"]
+        path = "/api/v1/tasks/" + tid
+
+        def detail():
+            return client.get(path).json()["data"]
+
+        def patch(**data):
+            return client.patch(path, json={
+                **origin(detail()), "operation_id": uid(), **data
+            }).json()["data"]
+
+        def transition(ids, state):
+            def perform(tx):
+                with set_note_availability(tx, ids, state == "active"):
+                    tx.conn.execute(update(notes).where(notes.c.id.in_(ids)).values(state=state))
+            internal(db, epoch, perform)
+
+        def facts():
+            with db.engine.connect() as conn:
+                return (
+                    conn.execute(select(events.c.delta).where(events.c.entity_id == tid)
+                                 .order_by(events.c.after_revision)).scalars().all(),
+                    conn.execute(select(changes.c.revision).where(changes.c.entity_id == tid)
+                                 .order_by(changes.c.seq)).scalars().all(),
+                )
+
+        def reverse(nid):
+            return client.get("/api/v1/tasks?note_id=" + nid).json()["data"]["total"]
+
+        def bodies():
+            with db.engine.connect() as conn:
+                return conn.execute(select(notes.c.id, notes.c.markdown, notes.c.content_hash)
+                                    .where(notes.c.id.in_([a, b])).order_by(notes.c.id)).all()
+
+        original = bodies()
+        with db.engine.begin() as conn:
+            conn.execute(update(notes).where(notes.c.id == b).values(state="trashed"))
+            conn.execute(update(notes).where(notes.c.id == a).values(archived_at=now()))
+            assert not conn.scalar(select(task_links.c.is_broken).where(task_links.c.note_id == b))
+        edges = detail()["note_links"]
+        assert edges[0]["archived"] and not edges[0]["is_broken"]
+        assert edges[1]["reason"] == "trashed" and edges[1]["is_broken"]
+        assert patch(fields={"title": "renamed"})["note_links"] == edges
+        transition([b], "active")
+        assert not detail()["note_links"][1]["is_broken"]
+        assert facts()[1] == [1, 2, 3] and reverse(a) == reverse(b) == 1
+        for rev, state in [(4, "trashed"), (5, "active"), (6, "trashed")]:
+            transition([a, b], state)
+            delta, revisions = facts()
+            assert revisions == list(range(1, rev + 1)) and len(delta) == rev
+            assert len(delta[-1]["availability"]) == 2
+            transition([a, b], state)
+            assert facts() == (delta, revisions)
+        assert patch(remove_note_ids=[b])["note_task_counts"][b] == 0
+        transition([a, b], "active")
+        transition([b], "deleting")
+        assert detail()["note_ids"] == [a] and reverse(a) == 1 and reverse(b) == 0
+        assert facts()[1] == list(range(1, 9)) and bodies() == original
+        assert detail()["title"] == "renamed" and detail()["completed_at"] is None
+
+        # 同时刻按 ID 续页。无关笔记创建不能改变任务游标。
+        stamp = now()
+        ids = sorted(uid() for _ in range(101))
+        with db.engine.begin() as conn:
+            conn.execute(tasks.insert(), [
+                dict(id=id, library_id=boot["library_id"], title="Cursor C++", description="",
+                     plan_kind="none", revision=1, created_at=stamp, updated_at=stamp) for id in ids
+            ])
+        params = dict(q="cursor C++", limit=100)
+        first = client.get("/api/v1/tasks", params=params).json()["data"]
+        assert first["total"] == 101 and len(first["items"]) == 100
+        assert first["has_more"] and len(first["next_cursor"]) < 400
+        note("unrelated")
+        params["cursor"] = first["next_cursor"]
+        last = client.get("/api/v1/tasks", params=params).json()["data"]
+        assert not last["has_more"] and [r["id"] for r in first["items"] + last["items"]] == ids
+        patch(add_note_ids=[c])
+        assert client.get("/api/v1/tasks", params=params).status_code == 409

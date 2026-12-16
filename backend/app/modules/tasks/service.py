@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 from app.worker.registry import handlers
 from datetime import date, timedelta
 from sqlalchemy import delete, select, update
@@ -153,19 +154,36 @@ def prune(db, job):
     publish(db, job, action)
 
 
+@contextmanager
+def set_note_availability(tx, note_ids, available):
+    """03 在此上下文内一次更新本批成员与目录，退出时只推进仍在的关系。"""
+    from .links import projected, update_availability
+
+    ids = frozenset(note_ids)
+    condition = task_links.c.note_id.in_(ids)
+    before = {(tid, edge["note_id"]): edge["reason"]
+              for tid, _, edge in projected(tx.conn, tx.lid, condition)}
+    tx.task_note_batch = ids
+    try:
+        yield
+    finally:
+        del tx.task_note_batch
+    after = {(tid, edge["note_id"]): (raw, edge["reason"])
+             for tid, raw, edge in projected(tx.conn, tx.lid, condition)}
+    require(after.keys() <= before.keys(), "INVALID_LINK", "Unexpected new links")
+    update_availability(tx, before, after, available)
+
+
 def note_deleted(tx, nid):
-    ids = list(
-        tx.conn.execute(
-            select(task_links.c.task_id).where(
-                task_links.c.note_id == nid, task_links.c.is_broken.is_(False)
-            )
-        ).scalars()
-    )
-    tx.conn.execute(update(task_links).where(task_links.c.note_id == nid).values(is_broken=True))
-    for id in ids:
-        tx.conn.execute(update(tasks).where(tasks.c.id == id).values(revision=tasks.c.revision + 1))
-        revision = tx.conn.scalar(select(tasks.c.revision).where(tasks.c.id == id))
-        tx.change("task", id, revision)
+    # 旧永久删除入口在改状态后逐条通知，清理重复通知不再推进。
+    if nid in getattr(tx, "task_note_batch", ()):
+        return
+    from .links import projected, update_availability
+
+    rows = list(projected(tx.conn, tx.lid, task_links.c.note_id == nid))
+    before = {(tid, nid): None for tid, raw, _ in rows if not raw}
+    after = {(tid, nid): (raw, edge["reason"]) for tid, raw, edge in rows if not raw}
+    update_availability(tx, before, after, False)
 
 
 notes.delete_hooks.append(note_deleted)

@@ -1,6 +1,5 @@
-from datetime import date, datetime
+from datetime import date
 from typing import Literal, Any
-from zoneinfo import ZoneInfo
 from fastapi import Request
 from pydantic import Field
 from sqlalchemy import select, update, func
@@ -13,6 +12,7 @@ from app.core.errors import Problem
 from .schema import tasks
 from app.infrastructure.edit import task_proof, check
 from . import links, service
+from .listing import page
 
 
 class New(Command):
@@ -69,46 +69,13 @@ def register(app):
         anchor_date: date | None = None,
         completed: bool | None = None,
         q: str = "",
+        note_id: str | None = None,
         cursor: str | None = None,
         limit: int = 30,
     ):
-        from app.infrastructure.pagination import page
-
         with db.engine.connect().execution_options(isolation_level="REPEATABLE READ") as c:
-            library = db.identity(c)
-            lid = library["id"]
-            timezone = (
-                c.scalar(
-                    select(settings.c.value_json).where(
-                        settings.c.library_id == lid, settings.c.key == "timezone"
-                    )
-                )
-                or DEFAULTS["timezone"]
-            )
-            anchor = anchor_date or datetime.now(ZoneInfo(timezone)).date()
-            rows = []
-            for t in c.execute(
-                select(tasks)
-                .where(tasks.c.library_id == lid)
-                .order_by(tasks.c.updated_at.desc(), tasks.c.id)
-            ).mappings():
-                if completed is not None and bool(t["completed_at"]) != completed:
-                    continue
-                if q.casefold() not in (t["title"] + " " + t["description"]).casefold():
-                    continue
-                if service.in_view(t, view, anchor):
-                    rows.append(t)
-            rows = links.signed_rows(db, c, library, rows)
-        return response(
-            request,
-            page(
-                rows,
-                cursor,
-                limit,
-                [view, str(anchor_date), completed, q, [(r["id"], r["revision"]) for r in rows]],
-                (db.config.root / "secrets/session.key").read_bytes(),
-            ),
-        )
+            return response(request, page(db, c, view, anchor_date, completed, q, note_id,
+                                          cursor, limit))
 
     @app.get("/api/v1/tasks/{id}")
     def detail(id: str, request: Request):
