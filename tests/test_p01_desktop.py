@@ -2,6 +2,7 @@
 
 from contextlib import redirect_stdout
 from dataclasses import replace
+import errno
 from io import StringIO
 import hashlib
 import subprocess
@@ -133,6 +134,31 @@ def test_keyboard_reentry_after_failure():
         offline.menu()
     assert "held" in output.getvalue() and "requests" in output.getvalue()
     assert call.call_count == 2
+
+
+def test_retrieval_verifies_all_files_before_publishing(tmp_path):
+    from app.desktop import retrieval
+    from app.platform.files import durable_write
+
+    def damage_earlier_file(path, data):
+        durable_write(path, data)
+        if path.name == "before.zip":
+            (path.parent / "note.md").write_bytes(b"damaged")
+
+    notes = [{"id": "note", "markdown": "正文"}]
+    with (patch.object(retrieval, "durable_write", damage_earlier_file),
+          pytest.raises(RuntimeError, match="incomplete-retrieval-")):
+        retrieval.publish(tmp_path, notes, {}, b"package")
+    with (patch.object(retrieval, "durable_replace", side_effect=KeyboardInterrupt),
+          pytest.raises(RuntimeError, match="incomplete-retrieval-")):
+        retrieval.publish(tmp_path, notes, {}, b"package")
+    assert not list(tmp_path.glob("retrieved-*"))
+    assert len(list(tmp_path.glob("incomplete-retrieval-*"))) == 2
+    with patch.object(retrieval, "uid", return_value="fixed"):
+        first = retrieval.publish(tmp_path, notes, {}, b"original")
+        with pytest.raises(RuntimeError, match="incomplete-retrieval-fixed"):
+            retrieval.publish(tmp_path, notes, {}, b"collision")
+        assert (first / "before.zip").read_bytes() == b"original"
 
 
 def historical_suite(db, name, version):
@@ -352,6 +378,7 @@ def exercise_desktop(db, schemas, credentials, mode="upgrade"):
             assert (copies[0] / (row["id"] + ".md")).read_bytes() == row["markdown"].encode()
         for name, content in protected[2].items():
             assert (copies[0] / name).read_bytes() == content
+        exercise_retrieval_failure(active, directory, checked, copies[0])
         assert current(active) == before and gate.read_active() == result["new"]
         assert read(gate.journal) == result and not gate.intent.exists()
         active.engine.dispose()
@@ -360,6 +387,48 @@ def exercise_desktop(db, schemas, credentials, mode="upgrade"):
         assert start.call_count == stop.call_count
     owner.processes.close()
     exercise_initialization(db, bundle, schemas[2:4])
+
+
+def exercise_retrieval_failure(active, directory, checked, existing):
+    from app.platform.files import durable_write
+    from app.supervisor.candidate import isolated
+    from app.supervisor.inventory import capture
+
+    preview = read(directory / "preview.json")
+    args = ("retrieve", "--preview-id", directory.name, "--confirm", checked["confirmation"])
+
+    def contents(folder):
+        return {p.relative_to(folder): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+
+    def state():
+        with isolated(active, preview["database"]) as engine, engine.connect() as conn:
+            original = capture(conn, active.config.root / preview["asset_root"])
+        evidence = [active.gate.active, active.gate.journal, directory / "journal.json",
+                    directory / "before.zip", *existing.rglob("*")]
+        return original, current(active), {
+            p: (p.stat().st_mtime_ns, p.read_bytes()) for p in evidence if p.is_file()
+        }
+
+    expected = contents(existing)
+    baseline = state()
+
+    def no_space(path, data):
+        if path.name == "before.zip":
+            assert contents(path.parent) == {k: v for k, v in expected.items() if k.name != path.name}
+            raise OSError(errno.ENOSPC, "disk full")
+        durable_write(path, data)
+
+    with patch("app.desktop.retrieval.durable_write", no_space), pytest.raises(SystemExit) as error:
+        invoke(*args)
+    assert list(directory.glob("retrieved-*")) == [existing]
+    partial, = directory.glob("incomplete-retrieval-*")
+    assert str(partial) in str(error.value) and not (partial / "before.zip").exists()
+    assert state() == baseline
+    retry = Path(invoke(*args)["retrieved"])
+    assert retry != existing and contents(retry) == expected
+    assert set(directory.glob("retrieved-*")) == {existing, retry}
+    assert state() == baseline
+    print("OK", checked["mode"], "ENOSPC before.zip, incomplete only, retry identical, both suites unchanged")
 
 
 def exercise_initialization(db, bundle, names):

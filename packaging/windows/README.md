@@ -154,4 +154,6 @@ dist/windows/0.4.1/candidate/
 
 切换已到 `verified` 时，普通启动保持停写。请退出后选 10。控制器独占核对原套、候选零新写、双日志、试恢复库与保全包，显示两套正文及原件摘要。留空回到菜单，不切换指针。输入确认码后在本次备份下的全新私有目录另存原套 Markdown、原件和完整保全包。命令行使用 `maintenance retrieve --preview-id <预览号>`，确认时追加 `--confirm <此次核验摘要>`。输出含正文，请勿转发。证据缺失或不一致请保留现场，不手改指针。
 
+另存时先写入 `library\backups\<预览号>\incomplete-retrieval-<编号>`。只有正文、原件和 `before.zip` 都写齐且逐件核对后，才改名为 `retrieved-<编号>`。空间不足或中断后，可按提示路径定位未完成目录。请保留原保全包，确认空间足够后重新取回。重试使用新目录，已有副本保持不变。
+
 安装冒烟在全新测试目录中验证至 `verified`。待单独授权放写后，在原一次性测试环境运行 `tests/verify_restored.ps1 -EvidencePath <原证据目录>` 复核正文、附件摘要和缩略图。使用 Python 验收脚本的环境另以原参数加 `--verify-restored` 复核。
