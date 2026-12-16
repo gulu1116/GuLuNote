@@ -18,7 +18,8 @@ export type TaskCommand =
       add?: string[];
       remove?: string[];
       // 面板逐项写入前的本地检查，不进入请求体或回执键。
-      verifySelection?: (latest: LibraryData) => void;
+      verifySelection?: (latest: LibraryData, stale?: boolean) => void;
+      batch?: ReturnType<typeof taskSelectionBatch>;
     }
   | { type: "task.complete"; task: Task; completed: boolean };
 export const taskKey = (task: Task) =>
@@ -196,6 +197,67 @@ export const linkedToNote = (task: Task, id: string) =>
 
 export const noteTaskVersion = (noteId: string, task: Task) =>
   JSON.stringify([noteId, taskKey(task)]);
+
+function validRevision(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    /^(0|[1-9][0-9]{0,19})$/.test(value) &&
+    BigInt(value) <= 18446744073709551615n
+  );
+}
+
+function completeSharedTask(row: Task) {
+  if (
+    typeof row.editToken !== "string" ||
+    !row.editToken.trim() ||
+    typeof row.title !== "string" ||
+    !row.title.trim() ||
+    typeof row.description !== "string" ||
+    !["none", "day", "week", "month", "year"].includes(row.period) ||
+    typeof row.date !== "string" ||
+    typeof row.due !== "string" ||
+    typeof row.done !== "boolean" ||
+    !Array.isArray(row.links) ||
+    row.noteId !== (row.links[0]?.note_id ?? "")
+  )
+    return false;
+  const ids = new Set<string>();
+  for (const link of row.links) {
+    if (
+      typeof link?.note_id !== "string" ||
+      !link.note_id.trim() ||
+      ids.has(link.note_id) ||
+      link.is_broken !== (link.reason !== null) ||
+      ![null, "trashed", "deleted", "missing"].includes(link.reason)
+    )
+      return false;
+    ids.add(link.note_id);
+  }
+  return true;
+}
+
+// 共享缓存只用于否决本批原选择，不把其他页面的行或凭据带回本页。
+export function taskSelectionBatch(list: Task[]) {
+  const selected = new Map(list.map((task) => [task.id, task]));
+  const stale = new Set<Task>();
+  return {
+    stale,
+    observe(rows: Task[]) {
+      for (const row of rows) {
+        const task = selected.get(row?.id);
+        if (
+          task?.scope &&
+          sameScope(task.scope, row.scope) &&
+          validRevision(task.revision) &&
+          validRevision(row.revision) &&
+          BigInt(row.revision) > BigInt(task.revision) &&
+          completeSharedTask(row)
+        )
+          stale.add(task);
+      }
+    },
+  };
+}
 
 // 全局列表可能缺页，也可能比反查或单项重读旧。仅用确有的同对象证据否决原选择。
 export function selectionChanged(

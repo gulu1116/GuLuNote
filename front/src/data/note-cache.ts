@@ -245,6 +245,8 @@ export async function rememberBodies(
         await store.put({ epoch, cursor: snapshot.cursor }, "sync_cursor");
     }
     await tx.done;
+    // 仅在合并成功后返回事务实际读到的共享任务，不使用缺缓存时的页面兜底。
+    if (snapshot?.patch && snapshot.mergeTasks && boot) return previous?.tasks;
   } catch (e) {
     try {
       tx.abort();

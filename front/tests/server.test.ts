@@ -1091,6 +1091,201 @@ it("checks synchronized task state again when a queued panel patch reaches the t
   expect(writes).toHaveLength(0);
 });
 
+it("only accepts a strictly newer complete shared task from the original scope", async () => {
+  const { taskSelectionBatch } = await import("../src/data/tasks");
+  mockTasks();
+  const task = (await server.loadServer()).tasks[0];
+  const newer = { ...task, revision: "10", editToken: "new" };
+  const batch = taskSelectionBatch([task]);
+  for (const row of [
+    { ...newer, id: "other" },
+    { ...newer, scope: { ...task.scope!, library_id: "other" } },
+    { ...newer, scope: { ...task.scope!, library_epoch: "other" } },
+    { ...newer, revision: task.revision },
+    { ...newer, revision: "6" },
+    { ...newer, editToken: "" },
+    { ...newer, links: undefined },
+    { ...newer, links: [] },
+    { ...newer, title: "" },
+    ...["010", "1e2", "0x10", "10 ", "18446744073709551616", 10].map(
+      (revision) => ({ ...newer, revision: revision as string }),
+    ),
+  ]) {
+    batch.observe([row]);
+    expect(batch.stale.size).toBe(0);
+  }
+  for (const [from, to, stale] of [
+    ["8", "10", true],
+    ["10", "8", false],
+    ["9007199254740992", "9007199254740993", true],
+    ["9007199254740993", "9007199254740992", false],
+  ] as const) {
+    const original = { ...task, revision: from };
+    const check = taskSelectionBatch([original]);
+    check.observe([{ ...newer, revision: to }]);
+    expect(check.stale.has(original)).toBe(stale);
+  }
+});
+
+it.each(["shared", "blind", "receipt", "unknown"])(
+  "checks shared task evidence after the original receipt without adopting another page's window (%s)",
+  async (mode) => {
+    const { taskSelectionBatch, selectionChanged, readTask } = await import(
+      "../src/data/tasks"
+    );
+    const { scope } = mockTasks();
+    await server.loadServer();
+    const data = (await server.synchronize()).data!;
+    const task = data.tasks[0];
+    await server.draftPut(note.id, note.title, "newdraft");
+    const row = {
+      ...scope,
+      id: "U",
+      title: "U",
+      description: "",
+      plan_kind: "none",
+      note_ids: [],
+      note_links: [],
+      revision: "1",
+      edit_token: "U-1",
+    };
+    const u = readTask(row);
+    const batch = taskSelectionBatch([u, task]);
+    const remove = {
+      type: "task.patch" as const,
+      task,
+      batch,
+      remove: ["A"],
+      verifySelection(latest: typeof data, stale = false) {
+        if (stale || selectionChanged("A", task, latest))
+          throw Error("stale selection");
+      },
+    };
+    vi.resetModules();
+    const { local, rememberBodies } = await import("../src/data/note-cache");
+    const db = await local;
+    const requests: string[] = [];
+    const original = fetch;
+    const pending = mode === "receipt" || mode === "unknown";
+    let operation = "";
+    let committed = false;
+    vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+      const path = url.replace("/api/v1", "");
+      requests.push(path);
+      const body = options.body && JSON.parse(String(options.body));
+      if (path === "/tasks/U") {
+        const saved = Response.json({
+          data: {
+            ...row,
+            revision: "2",
+            edit_token: "U-2",
+            note_ids: ["A"],
+            note_links: [{ note_id: "A", is_broken: false, reason: null }],
+          },
+        });
+        // U 已成功，送达前另一页单独提交新窗口。
+        if (mode !== "blind") {
+          const newer = { ...task, revision: "9", editToken: "other" };
+          const other = {
+            ...data,
+            tasks: [newer, { ...newer, id: "unseen" }],
+            notes: [{ ...data.notes[0], revision: "2", body: "other" }],
+          };
+          await rememberBodies(other, epoch, {
+            data: other,
+            library: scope.library_id,
+            cursor: "other",
+          });
+        }
+        return saved;
+      }
+      if (path === "/tasks/T") {
+        expect(body).toMatchObject({
+          ...scope,
+          expected_revision: "7",
+          edit_token: "original",
+          remove_note_ids: ["A"],
+        });
+        if (pending) {
+          operation = body.operation_id;
+          throw TypeError("lost");
+        }
+        return Response.json(
+          { error: { code: "REVISION_CONFLICT" } },
+          { status: 409 },
+        );
+      }
+      if (path.startsWith("/operations/"))
+        return Response.json({
+          data: committed
+            ? {
+                state: "committed",
+                result: {
+                  ...row,
+                  id: task.id,
+                  title: task.title,
+                  revision: "8",
+                  edit_token: "T-8",
+                  note_ids: ["B", "C"],
+                  note_links: task.links!.slice(1),
+                },
+              }
+            : { state: "unknown" },
+        });
+      if (path.startsWith("/sync/changes?"))
+        return Response.json({ data: { items: [], next_cursor: "cursor" } });
+      return original(url, options);
+    });
+    if (pending) {
+      await expect(server.executeServer(remove)).rejects.toThrow("结果未确认");
+      committed = mode === "receipt";
+    }
+    requests.length = 0;
+    const result = await server.executeServer({
+      type: "task.patch",
+      task: u,
+      batch,
+      add: ["A"],
+    });
+    expect(result.notes).toEqual(data.notes);
+    expect(result.tasks.map((t) => t.id)).toEqual(["U", "T"]);
+    expect(result.tasks[1].revision).toBe("7");
+    const retry = server.executeServer(remove);
+    if (pending) {
+      if (committed) expect((await retry).tasks[0].revision).toBe("8");
+      else await expect(retry).rejects.toThrow("stale selection");
+      expect(operation).toBeTruthy();
+      expect(requests).toEqual([
+        "/tasks/U",
+        "/operations/" + operation + "?library_epoch=" + epoch,
+      ]);
+    } else if (mode === "shared") {
+      await expect(retry).rejects.toThrow("stale selection");
+      expect(requests).toEqual(["/tasks/U"]);
+    } else {
+      await expect(retry).rejects.toMatchObject({ status: 409 });
+      expect(requests).toEqual(["/tasks/U", "/tasks/T"]);
+    }
+    expect((await server.draftGet(note.id)).body).toBe("newdraft");
+    const cache = await db.get("state", "cache");
+    expect(cache.data.tasks[0]).toMatchObject({
+      id: "U",
+      revision: "2",
+      noteId: "A",
+    });
+    if (mode !== "blind") {
+      expect(cache.data.tasks[1].revision).toBe("9");
+      expect(cache.data.tasks[2].id).toBe("unseen");
+      expect(cache.cursor).toBe("other");
+      expect((await db.get("bodies", epoch + ":" + note.id)).note.body).toBe(
+        "other",
+      );
+    }
+    await server.synchronize();
+    expect(requests.at(-1)).toContain("cursor=cursor");
+  },
+);
+
 it("retains a later input and promotes only the matching chain on a delayed receipt", async () => {
   const { persist } = await import("../src/data/edit-session");
   const original = (await server.loadServer()).notes[0];

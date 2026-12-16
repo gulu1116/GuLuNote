@@ -12,6 +12,7 @@ import {
   reverseTaskQuery,
   sameScope,
   taskKey,
+  taskSelectionBatch,
 } from "../data/tasks";
 import type { LibraryData, Note, Task } from "../data/types";
 import { Modal, ErrorMessage } from "./Primitives";
@@ -194,13 +195,15 @@ export function NoteTasks({
     setError("");
     let succeeded = 0;
     let previous: LibraryData | undefined;
+    const batch = taskSelectionBatch(list);
     setResult("");
     try {
       for (const task of list) {
-        const verifySelection = (latest?: LibraryData) => {
+        const verifySelection = (latest?: LibraryData, stale = false) => {
           const read = accepted.current;
           const changed =
-            mode === "api" && latest && selectionChanged(id, task, latest);
+            stale ||
+            (mode === "api" && latest && selectionChanged(id, task, latest));
           if (changed)
             setKnown((old) => new Set(old).add(noteTaskVersion(id, task)));
           if (
@@ -215,6 +218,7 @@ export function NoteTasks({
         const next = await runTask({
           type: "task.patch",
           task,
+          batch,
           verifySelection,
           ...(remove ? { remove: [id] } : { add: [id] }),
         });

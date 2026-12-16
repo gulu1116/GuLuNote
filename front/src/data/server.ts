@@ -1446,7 +1446,8 @@ async function applyServer(c: Exclude<Command, { type: "note.content" }>) {
       )
         throw Error("知识库或写入能力已变化，请保留输入并重新打开。");
       const row = await submitTask(c, api, () => {
-        if (c.type === "task.patch") c.verifySelection?.(state);
+        if (c.type === "task.patch")
+          c.verifySelection?.(state, c.batch?.stale.has(c.task));
       });
       if (refreshing) await refreshing;
       if (c.type === "task.create") aliases.set(c.task.id, row.id);
@@ -1455,14 +1456,19 @@ async function applyServer(c: Exclude<Command, { type: "note.content" }>) {
       state = mergeTask(state, row);
       if (c.type === "task.create" && state.taskTotal !== undefined)
         state.taskTotal++;
-      await rememberBodies({ notes: [], versions: [], assets: [] }, scope!.library_epoch, {
-        data: state,
-        library: scope!.library_id,
-        patch: true,
-        mergeTasks: (data) => mergeTask(data, row),
-      }).catch(() => {
+      const shared = await rememberBodies(
+        { notes: [], versions: [], assets: [] },
+        scope!.library_epoch,
+        {
+          data: state,
+          library: scope!.library_id,
+          patch: true,
+          mergeTasks: (data) => mergeTask(data, row),
+        },
+      ).catch(() => {
         syncNotice = "事项写入已确认，本机缓存未更新。";
       });
+      if (c.type === "task.patch" && shared) c.batch?.observe(shared);
       return state;
     }
     case "preferences": {
