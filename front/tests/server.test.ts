@@ -2574,3 +2574,115 @@ it.each(["browser", "device"] as const)(
     }
   },
 );
+
+it.each(["note", "folder"] as const)(
+  "checks the exact legacy %s receipt after its root leaves the trash without submitting anything",
+  async (kind) => {
+    try {
+      await server.connect();
+      const { unlistedRestores, checkStoredRestore } = await import(
+        "../src/pages/Trash"
+      );
+      const db = await (await import("../src/data/note-cache")).local;
+      const library = server.libraryScope();
+      const key = ["restore-from-link", library, note.id];
+      const groupId = kind === "note" ? note.id : "folder-1";
+      const pending = { operation: "legacy", groupId };
+      const otherKey = ["restore-from-link", library, "another"];
+      const differentEpoch = ["restore-from-link", "lib.epoch-b", note.id];
+      const other = { ...pending, operation: "other" };
+      await db.put("state", pending, key);
+      await db.put("state", other, otherKey);
+      await db.put("state", pending, differentEpoch);
+      const row = {
+        id: groupId,
+        kind,
+        revision: "2",
+        title: "private",
+        trashed_at: "",
+        library_id: "lib",
+        library_epoch: epoch,
+      };
+      expect(await unlistedRestores([row])).toEqual([]);
+      const entries = await unlistedRestores([]);
+      expect(entries).toHaveLength(2);
+      const selected = entries.find(
+        (e) => e.pending.operation === pending.operation,
+      )!;
+      expect(selected.key).toEqual(key);
+      expect(selected.pending).toEqual(pending);
+      const committed = {
+        state: "committed",
+        status: 200,
+        result: { restored: true, id: groupId },
+      };
+      const base = fetch,
+        gets: string[] = [];
+      let reply: unknown = committed,
+        live = true;
+      let duringGet = async () => {};
+      vi.stubGlobal("fetch", async (url: string, o: RequestInit = {}) => {
+        if (url.endsWith("/bootstrap")) return base(url, o);
+        gets.push((o.method ?? "GET") + " " + url);
+        await duringGet();
+        if (reply === 403)
+          return Response.json(
+            { error: { code: "FORBIDDEN" } },
+            { status: 403 },
+          );
+        return Response.json({ data: reply });
+      });
+      const check = () => checkStoredRestore(selected, () => live);
+      for (reply of [
+        { state: "unknown" },
+        {},
+        403,
+        { ...committed, status: 410 },
+        { ...committed, result: { restored: false, id: groupId } },
+        { ...committed, result: { restored: true, id: "other" } },
+      ]) {
+        await expect(check()).rejects.toThrow();
+        expect(await db.get("state", key)).toEqual(pending);
+      }
+      reply = committed;
+      duringGet = async () => {
+        live = false;
+      };
+      await expect(check()).rejects.toThrow();
+      expect(await db.get("state", key)).toEqual(pending);
+      live = true;
+      for (const replacement of [
+        other,
+        { ...pending, groupId: "replaced" },
+        { ...pending, kind },
+      ]) {
+        duringGet = async () => {
+          await db.put("state", replacement, key);
+        };
+        await expect(check()).rejects.toThrow();
+        expect(await db.get("state", key)).toEqual(replacement);
+        await db.put("state", pending, key);
+      }
+      duringGet = async () => {
+        epoch = "epoch-b";
+        await server.connect();
+      };
+      await expect(check()).rejects.toThrow();
+      expect(await db.get("state", key)).toEqual(pending);
+      await expect(check()).rejects.toThrow();
+      epoch = "epoch-a";
+      await server.connect();
+      duringGet = async () => {};
+      await check();
+      expect(await db.get("state", key)).toBeUndefined();
+      expect(await db.get("state", otherKey)).toEqual(other);
+      expect(await db.get("state", differentEpoch)).toEqual(pending);
+      await expect(check()).rejects.toThrow();
+      expect(gets).toEqual(
+        Array(12).fill("GET /api/v1/operations/legacy?library_epoch=epoch-a"),
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  },
+);
