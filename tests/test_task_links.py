@@ -121,7 +121,17 @@ def test_task_links(db):
             err = send("PUT", path, {**payload, "title": "stale", "note_ids": [a]}, 409)
             assert err["code"] == "REVISION_CONFLICT"
         assert before == snapshot(db) and get(path)["note_ids"] == [a, b]
-        done = send("PUT", completion, {**origin(pair), "completed": True})
+        old = {"expected_revision": pair["revision"]}
+        send("PUT", path, {**old, "note_ids": [a], "title": pair["title"]}, 409)
+        assert snapshot(db) == before
+        send("PUT", completion, {**old, "completed": True}, 409)
+        assert snapshot(db) == before
+        command = {**origin(get(path)), "completed": True, "operation_id": uid()}
+        done = send("PUT", completion, command)
+        frozen = snapshot(db)
+        assert send("PUT", completion, command) == done
+        send("PUT", completion, {**command, "operation_id": uid()}, 409)
+        assert snapshot(db) == frozen
         assert done["note_ids"] == [a, b] and done["revision"] == "8"
         with TestClient(create_app(db.config, management=True)) as restart:
             reread = restart.get("/api/v1/" + path).json()["data"]
@@ -194,6 +204,15 @@ def test_task_availability_and_cursor(db):
         edges = detail()["note_links"]
         assert edges[0]["archived"] and not edges[0]["is_broken"]
         assert edges[1]["reason"] == "trashed" and edges[1]["is_broken"]
+        with db.engine.begin() as conn:
+            conn.execute(update(task_links).where(task_links.c.note_id == b).values(is_broken=True))
+        assert detail()["note_links"] == edges
+        with db.engine.begin() as conn:
+            conn.execute(update(task_links).where(task_links.c.note_id == b).values(is_broken=False))
+        before = snapshot(db)
+        assert client.put(path, json={**origin(detail()), "operation_id": uid(),
+                          "title": "bad", "note_ids": [a]}).status_code == 409
+        assert snapshot(db) == before
         assert patch(fields={"title": "renamed"})["note_links"] == edges
         transition([b], "active")
         assert not detail()["note_links"][1]["is_broken"]
@@ -208,6 +227,8 @@ def test_task_availability_and_cursor(db):
         assert patch(remove_note_ids=[b])["note_task_counts"][b] == 0
         transition([a, b], "active")
         transition([b], "deleting")
+        from app.modules.tasks.service import note_deleted
+        internal(db, epoch, lambda tx: note_deleted(tx, b))
         assert detail()["note_ids"] == [a] and reverse(a) == 1 and reverse(b) == 0
         assert facts()[1] == list(range(1, 9)) and bodies() == original
         assert detail()["title"] == "renamed" and detail()["completed_at"] is None
@@ -230,3 +251,59 @@ def test_task_availability_and_cursor(db):
         assert not last["has_more"] and [r["id"] for r in first["items"] + last["items"]] == ids
         patch(add_note_ids=[c])
         assert client.get("/api/v1/tasks", params=params).status_code == 409
+        transition([a, c], "trashed")
+        transition([a, c], "deleting")
+        assert facts()[1][-2:] == [10, 11]
+        assert {e["reason"] for e in detail()["note_links"]} == {"deleted"}
+        internal(db, epoch, lambda tx: note_deleted(tx, a))
+        assert detail()["revision"] == "11"
+
+
+def test_task_ai_sources_and_racing_edits(client, db):
+    """只提供合成的已完成分析和引用，调用真实确认入口，不运行模型。"""
+    from concurrent.futures import ThreadPoolExecutor
+    from app.core.types import now, digest
+    from app.modules.ai.schema import requests, citations
+    from app.modules.notes.schema import notes
+
+    def post(path, **payload):
+        return client.post("/api/v1/" + path, json={
+            "operation_id": uid(), "library_epoch": client.epoch, **payload
+        }).json()["data"]
+
+    ids = sorted(post("notes", title=x)["id"] for x in "ABC")
+    rid = uid()
+    with db.engine.begin() as conn:
+        lib = db.identity(conn)
+        scope = {"kind": "all"}
+        conn.execute(requests.insert().values(
+            id=rid, library_id=lib["id"], epoch=client.epoch, provider_id=uid(),
+            provider_revision=1, kind="analysis", scope_json=scope, scope_hash=digest(scope),
+            state="completed", dispatch_state="completed", question="", job_id=uid(),
+            session_id=uid(), created_at=now(),
+            result_json={"action_items": [{"title": "review", "quote": "AB"}]},
+        ))
+        for i, nid in enumerate(ids[:2]):
+            n = conn.execute(select(notes).where(notes.c.id == nid)).mappings().one()
+            conn.execute(citations.insert().values(
+                request_id=rid, evidence_id=str(i), note_id=nid, source_revision=n["revision"],
+                content_hash=n["content_hash"], title=n["title"], path_json=[], excerpt="",
+                anchor="", state="active",
+            ))
+    action = f"ai/requests/{rid}/actions"
+    created = post(action, kind="task")
+    assert not created["already_created"] and post(action, kind="task")["already_created"]
+    path = "/api/v1/tasks/" + created["id"]
+    row = client.get(path).json()["data"]
+    assert row["note_ids"] == ids[:2]
+
+    def add():
+        return client.patch(path, json={
+            **origin(row), "operation_id": uid(), "add_note_ids": [ids[2]],
+        }).status_code
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = [pool.submit(add) for _ in range(2)]
+        assert sorted(r.result() for r in results) == [200, 409]
+    row = client.get(path).json()["data"]
+    assert row["revision"] == "2" and row["note_ids"] == ids

@@ -4,11 +4,10 @@ from fastapi import Request
 from pydantic import Field
 from sqlalchemy import select, update, func
 from app.core.types import Command, Expected, Input, now
-from app.core.errors import require
+from app.core.errors import Problem, require
 from app.infrastructure.uow import transact
 from app.infrastructure.schema import settings
 from app.main import response, respond
-from app.core.errors import Problem
 from .schema import tasks
 from app.infrastructure.edit import task_proof, check
 from . import links, service
@@ -160,9 +159,16 @@ def register(app):
 
     @app.post("/api/v1/tasks/{id}/delete")
     def remove(id: str, cmd: Expected, request: Request):
+        def disabled(tx):
+            raise Problem(
+                "REVISION_CONFLICT",
+                "Task deletion is unavailable. Refresh the task list.",
+                details={"recovery": "refresh"},
+            )
+
         return respond(
             request,
-            transact(db, cmd, "POST /tasks/" + id + "/delete", refresh),
+            transact(db, cmd, "POST /tasks/" + id + "/delete", disabled),
         )
 
     @app.get("/api/v1/settings")
