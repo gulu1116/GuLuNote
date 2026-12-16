@@ -3,19 +3,17 @@ import { Link } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { api } from "../data/server";
 import {
+  linkedToNote as linked,
   noteTaskRows,
+  readTask,
   recentTaskSources,
   reverseTaskQuery,
   sameScope,
   taskKey,
-  taskLinks,
 } from "../data/tasks";
 import type { Note, Task } from "../data/types";
 import { Modal, ErrorMessage } from "./Primitives";
 import { MoreTasks } from "./TaskSources";
-
-const linked = (task: Task, id: string) =>
-  taskLinks(task).some((e) => e.note_id === id);
 
 export function NoteTasks({
   note,
@@ -41,6 +39,7 @@ export function NoteTasks({
   const id = note.id;
   const tasks = data!.tasks;
   const active = useRef<ReturnType<typeof reverseTaskQuery> | null>(null);
+  const [details, setDetails] = useState<Task[]>([]);
   const [loadingMore, setLoadingMore] = useState(false);
   useLayoutEffect(() => {
     setReverse([]);
@@ -65,8 +64,75 @@ export function NoteTasks({
       request.close();
       active.current = null;
     };
-  }, [id, tasks, invalid, mode, scope]);
-  const { rows, members } = noteTaskRows(id, reverse, tasks);
+  }, [id, tasks, invalid, mode, scope, details]);
+  const { rows, members, conflicts, available } = noteTaskRows(
+    id,
+    reverse,
+    tasks,
+    !cursor && total === reverse.length,
+    details,
+  );
+  function usable(task: Task) {
+    return (
+      !invalid &&
+      (mode === "demo" || (sameScope(task.scope, scope) && available(task)))
+    );
+  }
+  // 已判冲突的选择不能在下一轮首、续页待取时重新生效。
+  const [rejected, setRejected] = useState<Task[]>([]);
+  const valid = selected.filter(
+    (task) => usable(task) && !rejected.includes(task),
+  );
+  // 续页或另一项提交可能在确认期间改变候选。每次写入前再核对原选择。
+  const canSubmit = useRef<(task: Task, restoring: boolean) => boolean>(
+    () => false,
+  );
+  useLayoutEffect(() => {
+    const stale = selected.filter((task) => {
+      const current = rows.get(task.id);
+      return (
+        rejected.includes(task) ||
+        conflicts.has(task.id) ||
+        (current &&
+          BigInt(current.revision ?? 0) >= BigInt(task.revision ?? 0) &&
+          !usable(task))
+      );
+    });
+    if (
+      stale.length !== rejected.length ||
+      stale.some((task, i) => task !== rejected[i])
+    )
+      setRejected(stale);
+    canSubmit.current = (task, restoring) =>
+      restoring
+        ? !selected.length && undo.includes(task) && usable(task)
+        : valid.includes(task);
+    return () => {
+      canSubmit.current = () => false;
+    };
+  });
+  async function refresh(task: Task) {
+    const request = active.current;
+    if (busy || !request) return;
+    setBusy(true);
+    setError("");
+    try {
+      const row = readTask(await api("/tasks/" + task.id));
+      if (active.current !== request) return;
+      if (
+        row.id !== task.id ||
+        !sameScope(row.scope, scope) ||
+        !row.editToken ||
+        BigInt(row.revision!) < BigInt(task.revision ?? 0)
+      )
+        throw Error("无法核对当前事项，请重新打开。");
+      setDetails((items) => [...items.filter((t) => t.id !== row.id), row]);
+    } catch (e) {
+      if (active.current === request) setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
   const recent = recentTaskSources("task", scope);
   const all =
     mode === "api" && view === "linked" ? members : [...rows.values()];
@@ -88,18 +154,17 @@ export function NoteTasks({
                 : true) &&
       t.title.toLowerCase().includes(query.trim().toLowerCase()),
   );
-  const removed = selected.filter((t) => linked(t, id));
-  const unavailable = selected.filter(
-    (t) =>
-      invalid ||
-      (mode === "api" && !t.editToken) ||
-      rows.get(t.id)?.editToken !== t.editToken,
-  );
+  const removed = valid.filter((t) => linked(t, id));
+  const unavailable = selected.length - valid.length;
   async function apply(list: Task[], restoring = false) {
+    if (busy || !list.every((task) => canSubmit.current(task, restoring)))
+      return;
     setBusy(true);
     setError("");
     try {
       for (const task of list) {
+        if (!canSubmit.current(task, restoring))
+          throw Error("关联状态已变化，请刷新事项并重新选择。");
         const remove = linked(task, id);
         const next = await runTask({
           type: "task.patch",
@@ -165,7 +230,7 @@ export function NoteTasks({
             <div className="file-row" key={taskKey(task)}>
               <label>
                 <input
-                  disabled={busy}
+                  disabled={busy || (!chosen(task) && !usable(task))}
                   type="checkbox"
                   checked={chosen(task)}
                   onChange={() =>
@@ -177,8 +242,19 @@ export function NoteTasks({
                   }
                 />
                 {task.title} ·{" "}
-                {linked(task, id) ? "已关联，选中解除" : "可关联"}
+                {conflicts.has(task.id)
+                  ? "关联状态冲突，请刷新事项"
+                  : !usable(task)
+                    ? "不可用"
+                    : linked(task, id)
+                      ? "已关联，选中解除"
+                      : "可关联"}
               </label>
+              {conflicts.has(task.id) && (
+                <button disabled={busy} onClick={() => refresh(task)}>
+                  刷新事项
+                </button>
+              )}
               <Link to={"/planner?task=" + task.id}>详情</Link>
             </div>
           ))}
@@ -201,9 +277,14 @@ export function NoteTasks({
             <MoreTasks />
           )}
           <p>
-            逐项提交 · 新增 {selected.length - removed.length} · 重复项已合并 ·
-            解除 {removed.length} · 不可用 {unavailable.length}
+            逐项提交 · 新增 {valid.length - removed.length} · 重复项已合并 ·
+            解除 {removed.length} · 不可用 {unavailable}
           </p>
+          {!!unavailable && (
+            <p role="alert">
+              旧选择不可用，请核对当前状态，取消旧选择后重新选择。
+            </p>
+          )}
           {selected.map((t) => (
             <button
               key={t.id}
@@ -211,20 +292,21 @@ export function NoteTasks({
               className="text-button"
               onClick={() => setSelected(selected.filter((s) => s.id !== t.id))}
             >
-              {linked(t, id) ? "解除" : "新增"}「{t.title}」 ×
+              {!valid.includes(t) ? "不可用" : linked(t, id) ? "解除" : "新增"}
+              「{t.title}」 ×
             </button>
           ))}
           <div className="action-row">
             <button
               className="primary"
-              disabled={busy || !selected.length || !!unavailable.length}
+              disabled={busy || !selected.length || !!unavailable}
               onClick={() => void apply(selected)}
             >
               确认关联变更
             </button>
             {!!undo.length && (
               <button
-                disabled={busy || !!selected.length}
+                disabled={busy || !!selected.length || !undo.every(usable)}
                 onClick={() => void apply(undo, true)}
               >
                 撤销解除 {undo.length} 项

@@ -770,7 +770,15 @@ it("keeps the replayed T1 receipt out of N after another client unlinks it", asy
     await request.load();
     request.close();
     const [reverse, count] = accept.mock.lastCall!;
-    const { rows, members } = noteTaskRows("N", reverse, cache);
+    const { rows, members, conflicts, available } = noteTaskRows(
+      "N",
+      reverse,
+      cache,
+      count === reverse.length,
+    );
+    expect(conflicts.has("T1")).toBe(true);
+    expect(available(rows.get("T1")!)).toBe(false);
+    expect(available(rows.get("T2")!)).toBe(expected.length === 1);
     expect(members.map((t) => t.id)).toEqual(expected);
     expect(count).toBe(expected.length);
     expect(rows.get("T1")?.revision).toBe("2");
@@ -866,4 +874,91 @@ it("only enriches a reverse member from a newer linked row in the same scope", a
     { ...newer, links: [] },
   ])
     expect(noteTaskRows("A", [base], [invalid, other]).members).toEqual([base]);
+});
+
+it("blocks an old choice only after the final page and requires a new command from the refreshed task", async () => {
+  const { noteTaskRows, readTask, submitTask } = await import(
+    "../src/data/tasks"
+  );
+  const { scope } = mockTasks();
+  const wire = (id: string, revision: string, linked: boolean) => ({
+    ...scope,
+    id,
+    title: id,
+    revision,
+    edit_token: id + "-" + revision,
+    note_ids: linked ? ["N"] : [],
+    note_links: linked
+      ? [{ note_id: "N", is_broken: false, reason: null }]
+      : [],
+  });
+  const original = readTask(wire("T1", "1", false));
+  const replay = wire("T1", "2", true);
+  const current = readTask(wire("T1", "3", false));
+  const linked = wire("T1", "4", true);
+  const api = vi
+    .fn()
+    .mockRejectedValueOnce(Error("lost"))
+    .mockResolvedValueOnce({ state: "unknown" })
+    .mockResolvedValueOnce({ result: replay })
+    .mockResolvedValueOnce(linked)
+    .mockResolvedValueOnce(wire("T1", "5", false));
+  const add = { type: "task.patch" as const, task: original, add: ["N"] };
+  await expect(submitTask(add, api)).rejects.toThrow("结果未确认");
+  const choice = readTask(await submitTask(add, api));
+  const cache = [choice, readTask(wire("unrelated", "1", false))];
+  const members = Array.from({ length: 101 }, (_, i) =>
+    readTask(wire("S" + i, "1", true)),
+  );
+  const partial = noteTaskRows("N", members.slice(0, 100), cache, false);
+  expect(partial.available(choice)).toBe(true);
+  expect(partial.conflicts.size).toBe(0);
+  expect(partial.members).toHaveLength(100);
+  expect(
+    noteTaskRows(
+      "N",
+      [...members.slice(0, 100), choice],
+      cache,
+      true,
+    ).available(choice),
+  ).toBe(true);
+  const complete = noteTaskRows("N", members, cache, true);
+  expect(complete.conflicts).toEqual(new Set(["T1"]));
+  expect(complete.available(choice)).toBe(false);
+  expect(complete.rows.get("T1")).toBe(choice);
+  expect(complete.members).toEqual(members);
+  const changed = noteTaskRows("N", [choice], cache, false, [current]);
+  expect(changed.conflicts.has(choice.id)).toBe(true);
+  expect(changed.available(choice)).toBe(false);
+  const fresh = noteTaskRows("N", members, cache, true, [current]);
+  expect(fresh.available(choice)).toBe(false);
+  expect(fresh.available(current)).toBe(true);
+  expect(fresh.rows.get("unrelated")).toBe(cache[1]);
+  expect(fresh.rows.get("T1")).toBe(current);
+  expect(api).toHaveBeenCalledTimes(3);
+  const saved = readTask(await submitTask({ ...add, task: current }, api));
+  const next = noteTaskRows("N", [saved], [saved], true, [current]);
+  expect(next.available(current)).toBe(false);
+  expect(next.available(saved)).toBe(true);
+  await submitTask({ type: "task.patch", task: saved, remove: ["N"] }, api);
+  const writes = api.mock.calls
+    .filter(([, options]) => options?.method === "PATCH")
+    .map(([, options]) => JSON.parse(options.body));
+  expect(
+    writes.map((w) => [
+      w.expected_revision,
+      w.edit_token,
+      w.add_note_ids,
+      w.remove_note_ids,
+    ]),
+  ).toEqual([
+    ["1", "T1-1", ["N"], undefined],
+    ["3", "T1-3", ["N"], undefined],
+    ["4", "T1-4", undefined, ["N"]],
+  ]);
+  expect(new Set(writes.map((w) => w.operation_id)).size).toBe(3);
+  expect(api.mock.calls[2][0]).toContain(
+    "/operations/" + writes[0].operation_id,
+  );
+  expect(choice).toEqual(readTask(replay));
 });

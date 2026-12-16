@@ -183,21 +183,61 @@ export function mergeTask(data: LibraryData, row: any) {
   };
 }
 
-// 全部候选保留在 rows。已关联成员及顺序只来自本次反查已加载的页。
-export function noteTaskRows(noteId: string, reverse: Task[], cached: Task[]) {
+export const linkedToNote = (task: Task, id: string) =>
+  taskLinks(task).some((edge) => edge.note_id === id);
+
+// 本代已加载的反查页决定成员与顺序。只有完整反查才能用缺席判定缓存边冲突。
+export function noteTaskRows(
+  noteId: string,
+  reverse: Task[],
+  cached: Task[],
+  complete = false,
+  details: Task[] = [],
+) {
   const rows = new Map(reverse.map((task) => [task.id, task]));
-  for (const task of cached) {
-    const current = rows.get(task.id);
+  const conflicts = new Set<string>();
+  const candidates = new Map(cached.map((task) => [task.id, task]));
+  for (const detail of details) {
+    const previous = candidates.get(detail.id);
     if (
-      !current ||
-      (sameScope(task.scope, current.scope) &&
-        task.editToken &&
-        task.links?.some((edge) => edge.note_id === noteId) &&
-        BigInt(task.revision ?? 0) > BigInt(current.revision ?? 0))
+      !previous ||
+      (sameScope(previous.scope, detail.scope) &&
+        BigInt(detail.revision!) >= BigInt(previous.revision ?? 0))
     )
-      rows.set(task.id, task);
+      candidates.set(detail.id, detail);
   }
-  return { rows, members: reverse.map((task) => rows.get(task.id)!) };
+  for (const task of candidates.values()) {
+    const current = rows.get(task.id);
+    if (!current) {
+      rows.set(task.id, task);
+      if (complete && linkedToNote(task, noteId)) conflicts.add(task.id);
+    } else if (
+      sameScope(task.scope, current.scope) &&
+      task.editToken &&
+      BigInt(task.revision ?? 0) > BigInt(current.revision ?? 0)
+    ) {
+      if (task.links?.some((edge) => edge.note_id === noteId))
+        rows.set(task.id, task);
+      else conflicts.add(task.id);
+    }
+  }
+  function available(task: Task) {
+    const current = rows.get(task.id);
+    return (
+      !!current &&
+      !conflicts.has(task.id) &&
+      !!task.editToken &&
+      task.editToken === current.editToken &&
+      taskKey(task) === taskKey(current) &&
+      linkedToNote(task, noteId) === linkedToNote(current, noteId)
+    );
+  }
+  return {
+    rows,
+    members: reverse.map((task) => rows.get(task.id)!),
+    conflicts,
+    available,
+  };
 }
 
 // 每次重新反查都创建独立的读代次，首、续页与错误一起失效。
