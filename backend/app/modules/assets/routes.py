@@ -10,18 +10,52 @@ from sqlalchemy import select, update, delete
 from app.core.types import Command, Empty, Expected, uid, iso
 from app.core.errors import require, Problem
 from app.main import response, respond
-from app.infrastructure.uow import transact, internal
+from app.infrastructure.uow import transact, internal, lookup
 from app.modules.notes import service as notes
 from . import service
 from .schema import uploads, assets, refs, links
 
 
+class Cancel(Command):
+    note_id: str | None = None
+    asset_id: str | None = None
+    sha256: str | None = None
+    writer_id: str | None = None
+    upload_operation_id: str | None = None
+
+
 class New(Command):
+    writer_id: str | None = None
     note_id: str
     category: Literal["image", "attachment"]
     file_name: str = Field(min_length=1, max_length=255)
     declared_mime: str = Field(default="application/octet-stream", max_length=255)
     expected_bytes: int = Field(ge=0)
+
+
+def release_pending(tx, upload, cmd):
+    source = lookup(tx, cmd.upload_operation_id)
+    require(source and source["route"] == "POST /uploads", "ASSET_IN_USE", "缺少原上传回执")
+    proof = source["response_json"]
+    require(cmd.library_id == tx.lid and cmd.authorization_version == str(tx.head["authorization_version"])
+            and proof.get("authorization_version") == cmd.authorization_version
+            and proof.get("writer_id") == cmd.writer_id and proof.get("upload_id") == upload["id"]
+            and upload["state"] == "finalized" and upload["category"] == "image"
+            and upload["note_id"] == cmd.note_id and upload["reserved_asset_id"] == cmd.asset_id
+            and upload["sha256"] == cmd.sha256,
+            "ASSET_IN_USE", "请核对原上传及写入者")
+    require(tx.conn.scalar(select(assets.c.id).where(
+        assets.c.id == cmd.asset_id, assets.c.library_id == tx.lid,
+        assets.c.upload_id == upload["id"], assets.c.owner_note_id == cmd.note_id,
+        assets.c.sha256 == cmd.sha256, assets.c.state == "ready")),
+        "ASSET_IN_USE", "无法核对原件")
+    released = tx.conn.execute(delete(refs).where(
+        refs.c.asset_id == cmd.asset_id, refs.c.ref_kind == "pending_insert",
+        refs.c.ref_owner_id == cmd.note_id)).rowcount
+    if released:
+        tx.change("asset", cmd.asset_id, 1, "detached")
+        tx.head["search_revision"] += 1
+    return {"state": "finalized", "released": bool(released), "asset_id": cmd.asset_id}
 
 
 def register(app):
@@ -38,9 +72,19 @@ def register(app):
 
     @app.post("/api/v1/uploads")
     def create(cmd: New, request: Request):
-        return respond(
-            request, transact(db, cmd, "POST /uploads", lambda tx: service.create(tx, cmd))
-        )
+        def action(tx):
+            if cmd.writer_id is not None:
+                from app.infrastructure.edit import note_proof, check
+                current = note_proof(db, tx.conn, tx.library, notes.get(tx.conn, tx.lid, cmd.note_id))
+                check(cmd, current, current["revision"])
+                require(cmd.authorization_version == current["authorization_version"] and cmd.writer_id,
+                        "AUTHORIZATION_CHANGED", "请核对上传授权", 403)
+            result = service.create(tx, cmd)
+            if cmd.writer_id is not None:
+                result.update(writer_id=cmd.writer_id, authorization_version=cmd.authorization_version)
+            return result
+
+        return respond(request, transact(db, cmd, "POST /uploads", action))
 
     @app.get("/api/v1/uploads/{id}")
     def status(id: str, request: Request, library_id: str, library_epoch: str, note_id: str):
@@ -143,9 +187,13 @@ def register(app):
         )
 
     @app.post("/api/v1/uploads/{id}/cancel")
-    def cancel(id: str, cmd: Empty, request: Request):
+    def cancel(id: str, cmd: Cancel, request: Request):
         def action(tx):
             u = service.get_upload(tx, id)
+            proof = (cmd.note_id, cmd.asset_id, cmd.sha256, cmd.writer_id, cmd.upload_operation_id)
+            if any(x is not None for x in proof):
+                require(all(proof), "INVALID_INPUT", "请提供完整的原上传信息", 422)
+                return release_pending(tx, u, cmd)
             if u["state"] != "finalized":
                 tx.conn.execute(update(uploads).where(uploads.c.id == id).values(state="cancelled"))
             return {"state": "finalized" if u["state"] == "finalized" else "cancelled"}

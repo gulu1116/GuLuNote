@@ -9,7 +9,7 @@ import {
   replaceAnchor,
   type UploadAnchor,
 } from "../data/upload-anchor";
-import { protectAssets } from "../data/server";
+import { protectAssets, resolveUploadSlot } from "../data/server";
 import { local } from "../data/note-cache";
 import {
   openEditor,
@@ -614,18 +614,30 @@ function NoteEditor({
       note.libraryEpoch,
     );
     if (!mounted.current || signal.aborted || owner !== session.current) return;
-    const replacement = replaceAnchor(
-      current.current.body,
+    await resolveUploadSlot(
       slot,
-      note.id,
-      note.libraryEpoch || "demo",
-      next.uploadedAssetId,
+      false,
+      owner.writer,
+      () =>
+        mounted.current &&
+        !signal.aborted &&
+        owner === session.current &&
+        placeholders(current.current.body).filter((id) => id === slot.id)
+          .length === 1,
+      () => {
+        const replacement = replaceAnchor(
+          current.current.body,
+          slot,
+          note.id,
+          note.libraryEpoch || "demo",
+          next.uploadedAssetId,
+        );
+        replace(next);
+        edit({ ...current.current, body: replacement });
+        setRichKey((k) => k + 1);
+        return durable.current;
+      },
     );
-    replace(next);
-    edit({ ...current.current, body: replacement });
-    setRichKey((k) => k + 1);
-    if (await durable.current)
-      await (await local).delete("state", "upload:" + slot.id);
   };
   const repair = async (id: string, cancel = false) => {
     const slot: UploadAnchor | undefined = await (
@@ -633,21 +645,30 @@ function NoteEditor({
     ).get("state", "upload:" + id);
     if (!slot) throw Error("本机没有此文件，请重新选择原件");
     if (cancel) {
-      edit({
-        ...current.current,
-        body: replaceAnchor(
-          current.current.body,
-          slot,
-          note.id,
-          note.libraryEpoch || "demo",
-          null,
-        ),
+      const owner = session.current;
+      const valid = () =>
+        mounted.current &&
+        session.current === owner &&
+        slot.noteId === note.id &&
+        slot.epoch === (note.libraryEpoch || "demo") &&
+        placeholders(current.current.body).filter((x) => x === id).length === 1;
+      await resolveUploadSlot(slot, true, owner.writer, valid, () => {
+        edit({
+          ...current.current,
+          body: replaceAnchor(
+            current.current.body,
+            slot,
+            note.id,
+            note.libraryEpoch || "demo",
+            null,
+          ),
+        });
+        setRichKey((k) => k + 1);
+        return durable.current;
       });
-      if (await durable.current)
-        await (await local).delete("state", "upload:" + id);
-      setRichKey((k) => k + 1);
       return;
     }
+    if (slot.resolution) throw Error("该占位正在处理，请核对原件");
     const request = new AbortController();
     uploadController.current = request;
     try {

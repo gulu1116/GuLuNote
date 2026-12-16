@@ -1574,6 +1574,9 @@ export async function uploadServer(
     const u = await submit("/uploads", "POST", {
       ...scope,
       operation_id: slot.id,
+      ...(slot.edit_token
+        ? { writer_id: slot.session, edit_token: slot.edit_token }
+        : {}),
       note_id: noteId,
       category: file.type.startsWith("image/") ? "image" : "attachment",
       file_name: file.name,
@@ -1581,8 +1584,15 @@ export async function uploadServer(
       expected_bytes: file.size,
     });
     slot.uploadId = u.upload_id;
-    if (options.slot)
-      await (await local).put("state", slot, "upload:" + slot.id);
+    if (options.slot) {
+      const tx = (await local).transaction("state", "readwrite");
+      const key = "upload:" + slot.id,
+        original = await tx.store.get(key);
+      if (!original || original.resolution || original.session !== slot.session)
+        throw Error("原上传已取消或已在处理");
+      await tx.store.put(slot, key);
+      await tx.done;
+    }
   }
   const path = "/uploads/" + slot.uploadId;
   const status = () =>
@@ -1626,6 +1636,119 @@ export async function uploadServer(
     ...(await refreshNotes([noteId])),
     uploadedAssetId: result.asset_id as string,
   };
+}
+
+async function cancelPending(slot: UploadAnchor, valid: () => boolean) {
+  const {
+    library_id,
+    authorization_version,
+    epoch: library_epoch,
+    noteId: note_id,
+    uploadId,
+  } = slot;
+  if (!uploadId || !slot.edit_token || !slot.mime.startsWith("image/")) return;
+  const scope = { library_id, library_epoch, authorization_version };
+  checkScope(await connect(), scope as Origin);
+  if (!library_id || !slot.hash || (await checksum(slot.blob)) !== slot.hash)
+    throw Error("原文件摘要不匹配");
+  const path = "/uploads/" + uploadId;
+  const read = () =>
+    api(
+      path + "?" + new URLSearchParams({ library_id, library_epoch, note_id }),
+    );
+  let current = await read();
+  if (!valid()) throw Error("原占位已变化");
+  if (current.state !== "finalized") {
+    const result = await submit(path + "/cancel", "POST", {
+      ...scope,
+      operation_id: uid(),
+    });
+    if (result.state === "cancelled") return;
+    current = await read();
+  }
+  if (
+    current.state !== "finalized" ||
+    current.note_id !== note_id ||
+    current.sha256 !== slot.hash ||
+    current.received_bytes !== slot.size ||
+    !current.asset_id
+  )
+    throw Error("无法核对上传，已保留占用");
+  const db = await local;
+  const tx = db.transaction(["outbox", "drafts"]);
+  const queued = await tx.objectStore("outbox").getAll();
+  const drafts = await tx.objectStore("drafts").getAll();
+  const link = "asset:" + current.asset_id;
+  if (
+    !valid() ||
+    queued.some(
+      (o) =>
+        o.library_epoch === library_epoch &&
+        o.note_id === note_id &&
+        o.body?.markdown?.includes(link),
+    ) ||
+    drafts.some(
+      (d) =>
+        d.origin?.library_epoch === library_epoch && d.body?.includes(link),
+    )
+  )
+    throw Error("插入仍在处理或草稿引用原件，已保留占用");
+  const result = await submit(path + "/cancel", "POST", {
+    ...scope,
+    operation_id: uid(),
+    note_id,
+    asset_id: current.asset_id,
+    sha256: slot.hash,
+    writer_id: slot.session,
+    upload_operation_id: slot.id,
+  });
+  if (
+    result.asset_id !== current.asset_id ||
+    result.state !== "finalized" ||
+    typeof result.released !== "boolean"
+  )
+    throw Error("请核对占用解除结果");
+}
+
+// The local slot is the serialization point between explicit cancellation,
+// another tab retrying the upload, and late completions. Keep uncertain claims.
+export async function resolveUploadSlot(
+  slot: UploadAnchor,
+  cancel: boolean,
+  writer: string,
+  valid: () => boolean,
+  install: () => Promise<boolean>,
+) {
+  const db = await local,
+    key = "upload:" + slot.id;
+  const tx = db.transaction("state", "readwrite");
+  const current: UploadAnchor | undefined = await tx.store.get(key);
+  if (
+    !current ||
+    current.session !== slot.session ||
+    current.epoch !== slot.epoch ||
+    current.noteId !== slot.noteId ||
+    current.uploadId !== slot.uploadId ||
+    current.library_id !== slot.library_id ||
+    current.resolution === "inserting" ||
+    (!cancel && current.resolution) ||
+    !valid()
+  )
+    throw Error("占位已取消、已变化或插入仍在处理");
+  if (cancel && current.edit_token && current.session !== writer)
+    throw Error("请由原写入者确认取消");
+  current.resolution = cancel ? "cancelling" : "inserting";
+  await tx.store.put(current, key);
+  await tx.done;
+  if (cancel) await cancelPending(current, valid);
+  if (!valid()) {
+    if (!cancel) {
+      delete current.resolution;
+      await db.put("state", current, key);
+    }
+    throw Error("上传位置已变化，未插入原件");
+  }
+  if (await install()) await db.delete("state", key);
 }
 
 type GuardFile = {

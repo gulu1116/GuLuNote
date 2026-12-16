@@ -2026,3 +2026,129 @@ it.each(["late", "empty", "reverse", "single", "local"])(
     expect(await db.get("drafts", editor.key)).toEqual(draft);
   },
 );
+
+it.each([
+  "cancel",
+  "late",
+  "insert",
+  "unknown",
+  "old",
+  "epoch",
+  "writer",
+  "hash",
+])(
+  "serializes actual upload resolution and preserves unresolved holds (%s)",
+  async (mode) => {
+    const { anchor, marker, replaceAnchor } = await import(
+      "../src/data/upload-anchor"
+    );
+    const { local } = await import("../src/data/note-cache");
+    const db = await local;
+    const editor = openEditor((await server.loadServer()).notes[0]);
+    const file = new File(["image"], "same.png", { type: "image/png" });
+    const slot = anchor(file, epoch, note.id, editor.writer, 0, editor.origin);
+    if (mode === "old") delete slot.edit_token;
+    const key = "upload:" + slot.id;
+    await db.put("state", slot, key);
+    let body = marker(slot.id);
+    const base = fetch;
+    const requests: any[] = [];
+    let entered!: () => void, resume!: () => void;
+    const started = new Promise<void>((f) => (entered = f)),
+      hold = new Promise<void>((f) => (resume = f));
+    let statusReads = 0;
+    vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+      if (url.endsWith("/uploads")) {
+        const create = JSON.parse(String(options.body));
+        expect(create.operation_id).toBe(slot.id);
+        expect(create.writer_id).toBe(
+          mode === "old" ? undefined : slot.session,
+        );
+        return Response.json({ data: { upload_id: "upload" } });
+      }
+      if (url.includes("/uploads/upload?")) {
+        statusReads++;
+        return Response.json({
+          data: {
+            state: "finalized",
+            note_id: note.id,
+            received_bytes: 5,
+            asset_id: "original",
+            sha256: mode === "hash" && statusReads > 1 ? "bad" : slot.hash,
+          },
+        });
+      }
+      if (url.endsWith("/cancel")) {
+        requests.push(JSON.parse(String(options.body)));
+        if (mode === "late") {
+          entered();
+          await hold;
+        }
+        return Response.json({
+          data: { state: "finalized", released: true, asset_id: "original" },
+        });
+      }
+      return base(url, options);
+    });
+    const next = await server.uploadServer(note.id, file, epoch, { slot });
+    const resolve = (cancel: boolean) =>
+      server.resolveUploadSlot(
+        slot,
+        cancel,
+        mode === "writer" ? "another" : editor.writer,
+        () => body === marker(slot.id),
+        async () => {
+          body = replaceAnchor(
+            body,
+            slot,
+            note.id,
+            slot.epoch,
+            cancel ? null : next.uploadedAssetId,
+          );
+          return true;
+        },
+      );
+    if (mode === "unknown")
+      await db.put("outbox", {
+        operation_id: "other",
+        sent: true,
+        library_epoch: epoch,
+        note_id: note.id,
+        body: { markdown: "![x](asset:original)" },
+      });
+    if (mode === "epoch") epoch = "epoch-b";
+    if (mode === "insert") {
+      await resolve(false);
+      await expect(resolve(true)).rejects.toThrow();
+      expect(body).toContain("asset:original");
+    } else if (["cancel", "late", "old"].includes(mode)) {
+      const result = resolve(true);
+      if (mode === "late") {
+        await started;
+        await expect(resolve(false)).rejects.toThrow();
+        resume();
+      }
+      await result;
+      await expect(resolve(false)).rejects.toThrow();
+      expect(body).toBe("");
+      expect(await db.get("state", key)).toBeUndefined();
+    } else {
+      await expect(resolve(true)).rejects.toThrow();
+      expect(body).toBe(marker(slot.id));
+      expect(await db.get("state", key)).toBeDefined();
+    }
+    if (["cancel", "late"].includes(mode)) {
+      expect(requests).toHaveLength(1);
+      expect(requests[0]).toMatchObject({
+        library_epoch: epoch,
+        library_id: "lib",
+        authorization_version: "1",
+        upload_operation_id: slot.id,
+        writer_id: editor.writer,
+        note_id: note.id,
+        asset_id: "original",
+        sha256: slot.hash,
+      });
+    } else expect(requests).toEqual([]);
+  },
+);

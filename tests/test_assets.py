@@ -272,3 +272,87 @@ def test_lost_device_release_rescans_and_preserves_unknown(client, db):
     drain()
     assert client.get(f"/api/v1/assets/{second}/download").status_code == 410
     assert client.get(f"/api/v1/assets/{other}/download").content == b"file"
+
+
+def test_cancel_finalized_owner(client, db):
+    from hashlib import sha256
+    from sqlalchemy import select
+    from app.modules.assets.schema import refs
+
+    row = post(client, "/notes").json()["data"]
+    nid = row["id"]
+    scope = dict(library_id=row["library_id"], authorization_version=row["authorization_version"])
+    content = b"same"
+    digest = sha256(content).hexdigest()
+
+    def upload(legacy=False):
+        op, writer = uid(), uid()
+        proof = {} if legacy else dict(writer_id=writer, edit_token=row["edit_token"])
+        response = post(client, "/uploads", **scope, **proof, operation_id=op, note_id=nid,
+                        category="image", file_name="same.png", expected_bytes=len(content))
+        assert response.status_code == 200, response.text
+        path = "/uploads/" + response.json()["data"]["upload_id"]
+        assert client.put("/api/v1"+path+"/body", content=content, headers={
+            "content-type": "application/octet-stream", "x-library-epoch": client.epoch}).status_code == 200
+        aid = post(client, path+"/complete").json()["data"]["asset_id"]
+        return path+"/cancel", dict(scope, upload_operation_id=op, writer_id=writer, note_id=nid,
+                                    asset_id=aid, sha256=digest)
+
+    def holds(aid):
+        with db.engine.connect() as c:
+            return set(c.scalars(select(refs.c.ref_kind).where(refs.c.asset_id == aid)))
+
+    path, proof = upload()
+    other_path, other = upload()
+    old_path, old = upload(True)
+    assert post(client, old_path, **old).status_code == 409
+    assert holds(old["asset_id"]) == {"pending_insert"}
+    aid = proof["asset_id"]
+    assert post(client, path).json()["data"] == {"state": "finalized"}
+    assert post(client, path, note_id=nid).status_code == 422
+    for mismatch in (dict(writer_id=other["writer_id"]), dict(upload_operation_id=uid()),
+                     dict(upload_operation_id=other["upload_operation_id"]), dict(asset_id=other["asset_id"]),
+                     dict(note_id=uid()), dict(sha256="0"*64), dict(library_id=uid()),
+                     dict(library_epoch=uid()), dict(authorization_version="999")):
+        assert post(client, path, **{**proof, **mismatch}).status_code in (403, 409)
+        assert holds(aid) == {"pending_insert"}
+    with db.engine.begin() as c:
+        c.execute(refs.insert(), [dict(asset_id=aid, ref_owner_id=uid(), ref_kind=kind)
+                                  for kind in ("draft", "unknown", "version")])
+    op = uid()
+    for _ in range(2):
+        assert post(client, path, operation_id=op, **proof).json()["data"]["released"]
+    assert not post(client, path, **proof).json()["data"]["released"]
+    assert holds(aid) == {"draft", "unknown", "version"}
+    assert client.get("/api/v1/assets/"+aid+"/download").content == content
+    assert holds(other["asset_id"]) == {"pending_insert"}
+    assert client.put("/api/v1/notes/"+nid+"/content", json=dict(
+        scope, library_epoch=client.epoch, operation_id=uid(), edit_token=row["edit_token"],
+        writer_id=other["writer_id"], client_seq="1", base_revision=row["revision"],
+        base_content_hash=row["content_hash"], save_kind="manual", title="ok",
+        markdown=f"![go](asset:{other['asset_id']})")).status_code == 200
+    assert not post(client, other_path, **other).json()["data"]["released"]
+    assert holds(other["asset_id"]) == {"current", "version"}
+
+
+def test_cancel_insert_allows_reviewed_purge(client, db):
+    from test_note_lifecycle import recycle
+    row = post(client, "/notes").json()["data"]
+    nid = row["id"]
+    scope = dict(library_id=row["library_id"], authorization_version=row["authorization_version"])
+    op, writer = uid(), uid()
+    creation = dict(scope, operation_id=op, writer_id=writer, note_id=nid, category="image",
+                    file_name="unplaced.png", expected_bytes=4)
+    assert post(client, "/uploads", **creation).status_code == 409
+    upload = post(client, "/uploads", **creation, edit_token=row["edit_token"]).json()["data"]["upload_id"]
+    path = "/uploads/"+upload
+    body = client.put("/api/v1"+path+"/body", content=b"data", headers={
+        "content-type":"application/octet-stream", "x-library-epoch":client.epoch})
+    aid = post(client, path+"/complete").json()["data"]["asset_id"]
+    assert post(client, path+"/cancel", **scope, upload_operation_id=op, writer_id=writer,
+                asset_id=aid, sha256=body.json()["data"]["sha256"], note_id=nid).json()["data"]["released"]
+    assert post(client, f"/notes/{nid}/assets/{aid}/detach", expected_revision="1").status_code == 200
+    assert (db.asset_root / aid / "original").read_bytes() == b"data"
+    assert recycle(client, "note", nid, "1").status_code == 200
+    review = post(client, "/trash/previews", target_type="note", target_id=nid).json()["data"]
+    assert post(client, "/deletions", preview_token=review["preview_token"]).status_code == 200
