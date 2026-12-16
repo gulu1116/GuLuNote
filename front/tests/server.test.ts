@@ -2686,3 +2686,227 @@ it.each(["note", "folder"] as const)(
     }
   },
 );
+
+it.each(
+  (["note", "folder"] as const).flatMap((kind) => [
+    { kind, prior: "2", next: "4" },
+    { kind, prior: "8", next: "10" },
+    { kind, prior: "9007199254740992", next: "9007199254740993" },
+  ]),
+)(
+  "separates $kind recovery rounds $prior to $next only after a strictly newer root read and explicit confirmation",
+  async ({ kind, prior, next }) => {
+    try {
+      await server.connect();
+      const { restoreFromLink, checkStoredRestore, unlistedRestores } =
+        await import("../src/pages/Trash");
+      const db = await (await import("../src/data/note-cache")).local;
+      const base = fetch;
+      const group = { kind, id: kind === "note" ? note.id : "folder-1" };
+      const key = ["restore-from-link", server.libraryScope(), note.id];
+      let revision = prior,
+        grant = "1",
+        member = true,
+        answer = "unknown";
+      let delayed: (() => Promise<void>) | undefined,
+        holdList: (() => Promise<void>) | undefined;
+      const persisted: string[] = [];
+      const sent: any[] = [],
+        queried: string[] = [];
+      vi.stubGlobal("fetch", async (url: string, o: RequestInit = {}) => {
+        if (url.endsWith("/bootstrap")) {
+          const data = (await (await base(url, o)).json()).data;
+          return Response.json({
+            data: { ...data, authorization_version: grant },
+          });
+        }
+        if (url.includes("/trash?"))
+          return Response.json({ data: { group: member ? group : null } });
+        if (url.endsWith("/trash")) {
+          if (holdList) await holdList();
+          return Response.json({
+            data: {
+              items: [
+                { ...group, revision, library_id: "lib", library_epoch: epoch },
+              ],
+            },
+          });
+        }
+        if (url.includes("/operations/")) {
+          queried.push(url);
+          if (delayed) await delayed();
+          if (answer === "410" || answer === "403")
+            return Response.json(
+              { error: { code: "hidden" } },
+              { status: Number(answer) },
+            );
+          return Response.json({
+            data: { state: answer, result: { id: group.id, restored: true } },
+          });
+        }
+        if (url.endsWith("/restore")) {
+          const payload = JSON.parse(String(o.body));
+          const stored = (await unlistedRestores([])).find(
+            (e) => e.pending.operation === payload.operation_id,
+          );
+          if (stored?.pending.revision === payload.expected_revision)
+            persisted.push(payload.expected_revision);
+          sent.push(payload);
+          throw new TypeError("lost");
+        }
+        throw Error(url);
+      });
+      const open = (link: boolean, list?: string) =>
+        restoreFromLink(
+          link ? note.id : null,
+          server.recoveryScope(),
+          group,
+          () => true,
+          null,
+          undefined,
+          list,
+        );
+      const submit = (item: NonNullable<Awaited<ReturnType<typeof open>>>) =>
+        restoreFromLink(
+          item.noteId,
+          server.recoveryScope(),
+          group,
+          () => true,
+          item,
+          async (send) => {
+            await send("/trash/" + kind + "/" + group.id + "/restore", {
+              expected_revision: item.revision,
+            });
+          },
+        );
+      const first = (await open(true))!;
+      await expect(submit(first)).rejects.toThrow();
+      const original = await db.get("state", key);
+      expect(original).toMatchObject({
+        revision: prior,
+        libraryId: "lib",
+        libraryEpoch: epoch,
+        operation: sent[0].operation_id,
+      });
+      // 成员缓存前进，只有按组根返回的修订能证明新一轮。
+      await db.put(
+        "state",
+        { [note.id]: { revision: next } },
+        "body_index:" + epoch,
+      );
+      await expect(open(false)).rejects.toThrow();
+      await expect(open(true)).rejects.toThrow();
+      for (const [stored, current] of [
+        ["10", "8"],
+        ["10", "10"],
+        ["", "10"],
+        ["08", "10"],
+        ["9007199254740993", "9007199254740992"],
+      ]) {
+        await db.put("state", { ...original, revision: stored }, key);
+        revision = current;
+        await expect(open(true)).rejects.toThrow();
+      }
+      revision = next;
+      await db.put(
+        "state",
+        { kind, groupId: group.id, operation: original.operation },
+        key,
+      );
+      await expect(open(false)).rejects.toThrow();
+      await db.put("state", original, key);
+      member = false;
+      await expect(open(true)).rejects.toThrow();
+      member = true;
+      await expect(open(false, String(BigInt(next) + 1n))).rejects.toThrow();
+      answer = "403";
+      await expect(open(false)).rejects.toThrow();
+      grant = "2";
+      await server.connect();
+      answer = "410";
+      const fromLink = (await open(true))!;
+      answer = "unknown";
+      const fromRoot = (await open(false))!;
+      for (const candidate of [fromLink, fromRoot])
+        expect(candidate).toMatchObject({
+          newRound: true,
+          revision: next,
+          authorizationVersion: "2",
+        });
+      expect(sent).toHaveLength(1);
+      revision = prior;
+      await expect(submit(fromLink)).rejects.toThrow();
+      expect(sent).toHaveLength(1);
+      revision = next;
+      const [old] = await unlistedRestores([]);
+      let release!: () => void, started!: () => void;
+      const waiting = new Promise<void>((r) => {
+        started = r;
+      });
+      delayed = () =>
+        new Promise<void>((r) => {
+          release = r;
+          delayed = undefined;
+          started();
+        });
+      const late = checkStoredRestore(old, () => true);
+      await waiting;
+      if (prior === "2") {
+        // 旧号 GET 和新一轮确认的最后列表都在途，另一入口不能抢先发同一修订。
+        let resume!: () => void, reading!: () => void;
+        const paused = new Promise<void>((r) => {
+          reading = r;
+        });
+        holdList = () =>
+          new Promise<void>((r) => {
+            resume = r;
+            holdList = undefined;
+            reading();
+          });
+        const submitting = expect(submit(fromLink)).rejects.toThrow();
+        await paused;
+        await expect(submit(fromRoot)).rejects.toThrow();
+        expect(sent).toHaveLength(1);
+        resume();
+        await submitting;
+      } else {
+        await Promise.all([
+          expect(submit(fromLink)).rejects.toThrow(),
+          expect(submit(fromRoot)).rejects.toThrow(),
+        ]);
+      }
+      expect(sent).toHaveLength(2);
+      expect(sent[1]).toMatchObject({
+        expected_revision: next,
+        authorization_version: "2",
+      });
+      expect(sent[1].operation_id).not.toBe(sent[0].operation_id);
+      const both = await unlistedRestores([]);
+      expect(both).toHaveLength(2);
+      const latest = both.find((r) => r.pending.revision === next)!;
+      expect(latest.pending.operation).toBe(sent[1].operation_id);
+      await expect(open(false)).rejects.toThrow();
+      expect(queried.at(-1)).toContain(sent[1].operation_id);
+      if (prior === "2") {
+        answer = "410";
+        const result = expect(late).rejects.toThrow();
+        release();
+        await result;
+        expect(await unlistedRestores([])).toEqual(both);
+        answer = "committed";
+        await checkStoredRestore(old, () => true);
+      } else {
+        answer = "committed";
+        release();
+        await late;
+      }
+      expect(persisted).toEqual([prior, next]);
+      expect(await unlistedRestores([])).toEqual([latest]);
+      await checkStoredRestore(latest, () => true);
+      expect(await unlistedRestores([])).toEqual([]);
+      expect(sent).toHaveLength(2);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  },
+);

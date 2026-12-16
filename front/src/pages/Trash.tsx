@@ -40,6 +40,7 @@ export function Trash() {
   const [recover, setRecover] = useState<{
     group: RecoveryGroup;
     scope: string;
+    listedRevision: string;
   } | null>(null);
   const [unresolved, setUnresolved] = useState<StoredRestore[]>([]);
   const [receiptNotice, setReceiptNotice] = useState("");
@@ -78,7 +79,7 @@ export function Trash() {
     setRecover(null);
     void load().catch((e) => setError(e.message));
   };
-  const checkLegacy = async (entry: StoredRestore) => {
+  const checkReceipt = async (entry: StoredRestore) => {
     setBusy(true);
     setReceiptNotice("");
     try {
@@ -131,19 +132,12 @@ export function Trash() {
           key={JSON.stringify(entry.key)}
           className="secondary"
           disabled={busy || !!recover}
-          onClick={() =>
-            entry.pending.kind
-              ? setRecover({
-                  group: {
-                    kind: entry.pending.kind,
-                    id: entry.pending.groupId,
-                  },
-                  scope: entry.scope,
-                })
-              : void checkLegacy(entry)
-          }
+          onClick={() => void checkReceipt(entry)}
         >
           核对恢复回执
+          {unresolved.length > 1 && (
+            <span>（操作号末 8 位 {entry.pending.operation.slice(-8)}）</span>
+          )}
         </button>
       ))}
       {loaded && !items.length && <p>回收站为空。</p>}
@@ -181,6 +175,7 @@ export function Trash() {
                   setError("");
                   setRecover({
                     group: { kind: item.kind, id: item.id },
+                    listedRevision: item.revision,
                     scope: recoveryScope(),
                   });
                 }}
@@ -211,6 +206,7 @@ export function Trash() {
         <RecoverNote
           noteId={null}
           group={recover.group}
+          listedRevision={recover.listedRevision}
           scope={recover.scope}
           close={closeRestore}
           recheck={closeRestore}
@@ -254,7 +250,7 @@ function RestoreDialog({
   onClose,
   onConfirm,
 }: {
-  recover: Item;
+  recover: ReviewedRestore;
   reconfirm?: boolean;
   busy: boolean;
   error: string;
@@ -281,6 +277,12 @@ function RestoreDialog({
   return (
     <Modal title={"恢复 " + recover.title} onClose={onClose}>
       <p>如原目录也在回收站，可先恢复父目录，或在下方另选位置。</p>
+      {recover.newRound && (
+        <p role="status">
+          上一轮恢复结果仍待核对。当前回收组已更新至修订 {recover.revision}
+          ，请重新选择位置并确认本次恢复。
+        </p>
+      )}
       {reconfirm && (
         <p role="alert">
           上次恢复请求已被拒绝。已重新核对回收对象，请检查恢复选项后重新确认。
@@ -321,7 +323,11 @@ function RestoreDialog({
         className="primary"
         onClick={() => onConfirm(restore)}
       >
-        {reconfirm ? "重新确认恢复" : "确认恢复"}
+        {reconfirm
+          ? "重新确认恢复"
+          : recover.newRound
+            ? "确认本次恢复"
+            : "确认恢复"}
       </button>
       {reconfirm && (
         <button className="secondary" disabled={busy} onClick={onClose}>
@@ -335,18 +341,62 @@ function RestoreDialog({
 type ReviewedRestore = Item & {
   noteId: string | null;
   authorizationVersion: string;
+  newRound?: boolean;
 };
 
 type PendingRestore = {
   operation: string;
   groupId: string;
   kind?: RecoveryGroup["kind"];
+  libraryId?: string;
+  libraryEpoch?: string;
+  revision?: string;
 };
 function restoreRange(library: string) {
   const prefix = ["restore-from-link", library];
   return IDBKeyRange.bound(prefix, [...prefix, []], false, true);
 }
 class RestoreUnknown extends Error {}
+class UnresolvedReceipt extends RestoreUnknown {}
+
+// 恢复在锁内严格匹配组修订。只有原号的持久证据和当前读到的根都完整，才可另行确认。
+function validCounter(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    /^(0|[1-9][0-9]{0,19})$/.test(value) &&
+    BigInt(value) <= 18446744073709551615n
+  );
+}
+function revision(value: unknown) {
+  return validCounter(value) ? BigInt(value) : 0n;
+}
+function earlierRound(pending: PendingRestore, row: Item) {
+  const old = revision(pending.revision);
+  return (
+    pending.kind === row.kind &&
+    pending.groupId === row.id &&
+    pending.libraryId === row.library_id &&
+    pending.libraryEpoch === row.library_epoch &&
+    old > 0n &&
+    old < revision(row.revision)
+  );
+}
+function restoreKey(
+  key: IDBValidKey,
+  library: string,
+  pending: PendingRestore,
+): key is string[] {
+  return (
+    Array.isArray(key) &&
+    key[0] === "restore-from-link" &&
+    key[1] === library &&
+    ((pending?.libraryId === undefined &&
+      pending?.libraryEpoch === undefined) ||
+      pending?.libraryId + "." + pending?.libraryEpoch === library) &&
+    typeof key[2] === "string" &&
+    (key.length === 3 || (key.length === 4 && key[3] === pending?.operation))
+  );
+}
 
 type StoredRestore = {
   key: IDBValidKey;
@@ -365,10 +415,7 @@ export async function unlistedRestores(items: Item[]) {
   while (cursor) {
     const { key, value: pending } = cursor;
     if (
-      Array.isArray(key) &&
-      key.length === 3 &&
-      key[1] === library &&
-      typeof key[2] === "string" &&
+      restoreKey(key, library, pending) &&
       (pending?.kind === "note" ||
         pending?.kind === "folder" ||
         (pending?.kind === undefined && /^[a-zA-Z0-9_-]+$/.test(key[2]))) &&
@@ -379,7 +426,8 @@ export async function unlistedRestores(items: Item[]) {
       !items.some(
         (r) =>
           r.id === pending.groupId &&
-          (!pending.kind || r.kind === pending.kind),
+          (!pending.kind || r.kind === pending.kind) &&
+          !earlierRound(pending, r),
       )
     )
       rows.push({ key, pending, scope });
@@ -417,7 +465,10 @@ function matchesRestore(
   return (
     value?.operation === pending.operation &&
     value.groupId === pending.groupId &&
-    value.kind === pending.kind
+    value.kind === pending.kind &&
+    value.libraryId === pending.libraryId &&
+    value.libraryEpoch === pending.libraryEpoch &&
+    value.revision === pending.revision
   );
 }
 
@@ -442,10 +493,7 @@ export async function checkStoredRestore(
     if (
       !current() ||
       scope !== recoveryScope() ||
-      !Array.isArray(key) ||
-      key.length !== 3 ||
-      key[0] !== "restore-from-link" ||
-      key[1] !== libraryScope()
+      !restoreKey(key, libraryScope(), pending)
     )
       throw new RestoreUnknown();
   };
@@ -455,9 +503,18 @@ export async function checkStoredRestore(
     valid();
     if (!matchesRestore(await (await local).get("state", key), pending))
       throw new RestoreUnknown();
-    if (!(await restoreReceipt(pending, valid))) throw new RestoreUnknown();
+    try {
+      if (!(await restoreReceipt(pending, valid)))
+        throw new UnresolvedReceipt();
+    } catch (e) {
+      valid();
+      if ((e as { status?: number })?.status === 410)
+        throw new UnresolvedReceipt();
+      throw e;
+    }
     await clearRestore(key, pending, valid);
-  } catch {
+  } catch (e) {
+    if (e instanceof UnresolvedReceipt) throw e;
     throw new RestoreUnknown();
   }
 }
@@ -470,6 +527,7 @@ export async function restoreFromLink(
   current: () => boolean,
   item: ReviewedRestore | null,
   restore?: Restore,
+  listedRevision?: string,
 ) {
   const db = await local;
   const library = libraryScope();
@@ -479,43 +537,55 @@ export async function restoreFromLink(
     noteId ?? "root:" + group.kind + ":" + group.id,
   ];
   // 查重和占用在同一事务完成。兼容此前按成员 ID 保留的未决号。
-  async function reserve(next?: PendingRestore) {
+  let storedKey = key;
+  async function reserve(reviewed?: Item, next?: PendingRestore) {
     const tx = db.transaction("state", "readwrite");
     let cursor = await tx.store.openCursor(restoreRange(library));
+    let conflict: StoredRestore | undefined;
     while (cursor) {
       const pending: PendingRestore = cursor.value;
+      const sameKey = (cursor.key as string[])[2] === key[2];
       if (
-        (cursor.key as string[])[2] === key[2] ||
+        sameKey ||
         (pending.groupId === group.id &&
           (!pending.kind || pending.kind === group.kind))
-      )
-        return { key: cursor.key, pending };
+      ) {
+        if (reviewed && earlierRound(pending, reviewed)) {
+          // 保留旧键。新一轮同入口另占操作号子键，另一入口也会在同一事务读到。
+          if (sameKey && next) storedKey = [...key, next.operation];
+        } else if (
+          !conflict ||
+          revision(pending.revision) > revision(conflict.pending.revision)
+        ) {
+          conflict = { key: cursor.key, pending, scope };
+        }
+      }
       cursor = await cursor.continue();
     }
-    if (next) await tx.store.add(next, key);
+    if (next && !conflict) await tx.store.add(next, storedKey);
     await tx.done;
+    return conflict;
   }
   const valid = () => {
     if (!current() || scope !== recoveryScope())
       throw Error("请重新核对原链接");
   };
-  const read = async () => {
-    valid();
-    const authorizationVersion = getAuthorizationVersion();
-    if (
-      typeof authorizationVersion !== "string" ||
-      !/^(0|[1-9][0-9]{0,19})$/.test(authorizationVersion) ||
-      BigInt(authorizationVersion) > 18446744073709551615n
-    ) {
-      await connect();
-      throw Error("请重新核对恢复权限");
-    }
+  const checkMember = async () => {
     if (noteId !== null) {
       const checked = await recoveryGroup(noteId, scope);
       valid();
       if (checked?.kind !== group.kind || checked.id !== group.id)
         throw Error();
     }
+  };
+  const read = async (prior?: PendingRestore) => {
+    valid();
+    const authorizationVersion = getAuthorizationVersion();
+    if (!validCounter(authorizationVersion)) {
+      await connect();
+      throw Error("请重新核对恢复权限");
+    }
+    if (!prior) await checkMember();
     const result = await api<{ items: Item[] }>(
       "/trash",
       { cache: "no-store" },
@@ -527,10 +597,13 @@ export async function restoreFromLink(
         r.kind === group.kind &&
         r.id === group.id &&
         r.library_id + "." + r.library_epoch === libraryScope() &&
-        /^[1-9]\d*$/.test(r.revision),
+        revision(r.revision) > 0n,
     );
     if (
       !row ||
+      (prior && !earlierRound(prior, row)) ||
+      (listedRevision !== undefined &&
+        revision(row.revision) < revision(listedRevision)) ||
       (item &&
         (item.noteId !== noteId ||
           item.id !== row.id ||
@@ -541,22 +614,62 @@ export async function restoreFromLink(
           item.authorizationVersion !== authorizationVersion))
     )
       throw Error();
-    return { ...row, noteId, authorizationVersion };
+    if (prior) await checkMember();
+    return { ...row, noteId, authorizationVersion, newRound: item?.newRound };
   };
   valid();
-  const previous = await reserve();
+  const previous = await reserve(item?.newRound ? item : undefined);
   if (previous) {
-    await checkStoredRestore({ ...previous, scope }, current);
-    return null;
+    try {
+      await checkStoredRestore(previous, current);
+      const remaining = await reserve();
+      if (
+        remaining &&
+        revision(remaining.pending.revision) >=
+          revision(previous.pending.revision)
+      )
+        throw new RestoreUnknown();
+      return null;
+    } catch (e) {
+      // 410 和 unknown 都不证明旧请求未执行。独立读取当前组，原确认不跨修订复用。
+      if (
+        !(e instanceof UnresolvedReceipt) ||
+        restore ||
+        !revision(previous.pending.revision)
+      )
+        throw e;
+      const fresh = await read(previous.pending).catch(() => {
+        throw new RestoreUnknown();
+      });
+      if (await reserve(fresh)) throw new RestoreUnknown();
+      valid();
+      return { ...fresh, newRound: true };
+    }
   }
-  const row = await read();
-  if (!restore) return row;
+  if (!restore) return read();
   if (!item) throw Error();
-  const pending = { operation: uid(), groupId: group.id, kind: group.kind };
-  if (await reserve(pending)) throw new RestoreUnknown();
+  if (!item.newRound) await read();
+  const pending = {
+    operation: uid(),
+    groupId: group.id,
+    kind: group.kind,
+    libraryId: item.library_id,
+    libraryEpoch: item.library_epoch,
+    revision: item.revision,
+  };
+  if (await reserve(item.newRound ? item : undefined, pending))
+    throw new RestoreUnknown();
   let unknown = false;
   try {
+    // 新一轮先占用再作最后复读，防止另一入口在旧列表响应迟到前完成提交并清号。
+    if (item.newRound) await read();
     await restore(async (path, input) => {
+      if (
+        path !== "/trash/" + group.kind + "/" + group.id + "/restore" ||
+        (input as { expected_revision?: string }).expected_revision !==
+          pending.revision
+      )
+        throw Error();
       const options = {
         method: "POST",
         // 锁内按打开确认框时的授权复核首次写。续期不能替旧确认补签。
@@ -600,7 +713,7 @@ export async function restoreFromLink(
     // 只有首次请求在进入写事务前明确被拒绝，才重新读取并交给用户选择。
     return await read();
   } finally {
-    if (!unknown) await clearRestore(key, pending);
+    if (!unknown) await clearRestore(storedKey, pending);
   }
 }
 
@@ -610,10 +723,12 @@ export function RecoverNote({
   scope,
   group,
   recheck,
+  listedRevision,
   close,
 }: {
   noteId: string | null;
   close?: () => void;
+  listedRevision?: string;
   scope: string;
   group: RecoveryGroup;
   recheck: () => void;
@@ -642,6 +757,7 @@ export function RecoverNote({
         current,
         item,
         restore,
+        listedRevision,
       );
       if (!current()) return;
       setItem(row);
