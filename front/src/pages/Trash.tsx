@@ -1,9 +1,11 @@
 import { Link } from "react-router-dom";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { sectionNames } from "../data/types";
+import { uid, sectionNames } from "../data/types";
 import { folderPath } from "../lib/domain";
 import {
   api,
+  connect,
+  getLibraryEpoch,
   write,
   rootOptions,
   recoveryGroup,
@@ -11,6 +13,7 @@ import {
   recoveryScope,
   type RecoveryGroup,
 } from "../data/server";
+import { local } from "../data/note-cache";
 import { useLibrary } from "../data/context";
 import { ErrorMessage, Modal, PageHead } from "../components/Primitives";
 
@@ -178,6 +181,10 @@ export function Trash() {
   );
 }
 
+type Restore = (
+  submit?: (path: string, body: object) => Promise<any>,
+) => Promise<void>;
+
 function RestoreDialog({
   recover,
   busy,
@@ -189,13 +196,13 @@ function RestoreDialog({
   busy: boolean;
   error: string;
   onClose: () => void;
-  onConfirm: (restore: () => Promise<void>) => void;
+  onConfirm: (restore: Restore) => void;
 }) {
   const { data } = useLibrary();
   const [destination, setDestination] = useState(""),
     [name, setName] = useState("");
-  const restore = async () => {
-    const result = await write(
+  const restore: Restore = async (submit = write) => {
+    const result = await submit(
       "/trash/" + recover.kind + "/" + recover.id + "/restore",
       {
         library_id: recover.library_id,
@@ -214,6 +221,7 @@ function RestoreDialog({
       <ErrorMessage message={error} />
       <select
         className="form-input"
+        disabled={busy}
         aria-label="恢复位置"
         value={destination}
         onChange={(e) => setDestination(e.target.value)}
@@ -233,6 +241,7 @@ function RestoreDialog({
       {recover.kind === "folder" && (
         <input
           className="form-input"
+          disabled={busy}
           placeholder="遇到同名目录时输入新名称"
           maxLength={255}
           value={name}
@@ -248,6 +257,133 @@ function RestoreDialog({
       </button>
     </Modal>
   );
+}
+
+type PendingRestore = { operation: string; groupId: string };
+class RestoreUnknown extends Error {}
+
+// 同一原链接即使重载也必须先查待决号。只记 ID，不落盘凭据、名称或原文。
+export async function restoreFromLink(
+  noteId: string,
+  scope: string,
+  group: RecoveryGroup,
+  current: () => boolean,
+  item: Item | null,
+  restore?: Restore,
+) {
+  const db = await local;
+  const key = ["restore-from-link", libraryScope(), noteId];
+  const valid = () => {
+    if (!current() || scope !== recoveryScope())
+      throw Error("请重新核对原链接");
+  };
+  const read = async () => {
+    valid();
+    const checked = await recoveryGroup(noteId, scope);
+    valid();
+    if (checked?.kind !== group.kind || checked.id !== group.id) throw Error();
+    // 点查已确认成员。无参列表只用来取得该组的当前修订和确认信息。
+    const result = await api<{ items: Item[] }>(
+      "/trash",
+      { cache: "no-store" },
+      false,
+    );
+    valid();
+    const row = result.items.find(
+      (r) =>
+        r.kind === group.kind &&
+        r.id === group.id &&
+        r.library_id + "." + r.library_epoch === libraryScope() &&
+        /^[1-9]\d*$/.test(r.revision),
+    );
+    if (!row || (item && item.revision !== row.revision)) throw Error();
+    return row;
+  };
+  const receipt = async (pending: PendingRestore) => {
+    valid();
+    const r = await api(
+      "/operations/" +
+        encodeURIComponent(pending.operation) +
+        "?library_epoch=" +
+        encodeURIComponent(getLibraryEpoch()),
+      { cache: "no-store" },
+      false,
+    );
+    valid();
+    if (r.state === "unknown") return false;
+    if (
+      r.state !== "committed" ||
+      r.result?.restored !== true ||
+      r.result.id !== pending.groupId
+    )
+      throw Error();
+    return r.result;
+  };
+  const clear = async (pending: PendingRestore) => {
+    const tx = db.transaction("state", "readwrite");
+    if ((await tx.store.get(key))?.operation === pending.operation)
+      await tx.store.delete(key);
+    await tx.done;
+  };
+  valid();
+  const previous: PendingRestore | undefined = await db.get("state", key);
+  if (previous) {
+    try {
+      if (!(await receipt(previous))) throw new RestoreUnknown();
+      await clear(previous);
+      return null;
+    } catch {
+      throw new RestoreUnknown();
+    }
+  }
+  const row = await read();
+  if (!restore) return row;
+  if (!item) throw Error();
+  const pending = { operation: uid(), groupId: group.id };
+  await db.add("state", pending, key);
+  let unknown = false;
+  try {
+    await restore(async (path, input) => {
+      const options = {
+        method: "POST",
+        body: JSON.stringify({ ...input, operation_id: pending.operation }),
+      };
+      const post = async () => {
+        valid();
+        unknown = true;
+        try {
+          return await api(path, options, false);
+        } catch (e) {
+          const status = (e as { status?: number }).status;
+          if (status && status >= 400 && status < 500 && status !== 408)
+            unknown = false;
+          throw e;
+        }
+      };
+      try {
+        return await post();
+      } catch (e) {
+        const err = e as { code?: string; status?: number };
+        const csrf = err.status === 403 && err.code === "CSRF_FAILED";
+        if (!csrf && !unknown) throw e;
+        valid();
+        await connect();
+        const resolved = await receipt(pending);
+        if (resolved) return resolved;
+        // 只有服务在进入写事务前明确拒绝 CSRF，才可复核原确认并续用同一号。
+        if (!csrf) throw new RestoreUnknown();
+        await read();
+        return post();
+      }
+    });
+    unknown = false;
+    return null;
+  } catch (e) {
+    if (unknown) throw new RestoreUnknown();
+    throw e;
+  } finally {
+    if (!unknown) await clear(pending);
+  }
 }
 
 // 在原链接上复用回收站的确认框，取消与恢复均不向历史栈插入中间页。
@@ -274,46 +410,51 @@ export function RecoverNote({
     };
   }, []);
   const current = () => live.current && scope === recoveryScope();
-  async function review(restore?: () => Promise<void>) {
+  const [pending, setPending] = useState(false);
+  async function review(restore?: Restore) {
     setBusy(true);
     try {
-      const checked = await recoveryGroup(noteId, scope);
-      if (!current() || checked?.kind !== group.kind || checked.id !== group.id)
-        throw Error();
-      if (!restore) {
-        // 仅为已获准的组取当前修订与确认信息，不从全表推断笔记归属。
-        const result = await api<{ items: Item[] }>(
-          "/trash",
-          { cache: "no-store" },
-          false,
-        );
-        const row = result.items.find(
-          (r) =>
-            r.kind === group.kind &&
-            r.id === group.id &&
-            r.library_id + "." + r.library_epoch === libraryScope() &&
-            /^[1-9]\d*$/.test(r.revision),
-        );
-        if (!current() || !row) throw Error();
-        setItem(row);
-      } else {
-        await restore();
-        if (!current()) return;
-        setItem(null);
+      const row = await restoreFromLink(
+        noteId,
+        scope,
+        group,
+        current,
+        item,
+        restore,
+      );
+      if (!current()) return;
+      setItem(row);
+      setPending(false);
+      if (!row) {
         await reload();
         if (current()) recheck();
       }
-    } catch {
+    } catch (e) {
       if (live.current) {
         setItem(null);
-        setFailed(true);
+        if (e instanceof RestoreUnknown) setPending(true);
+        else setFailed(true);
       }
     } finally {
       if (live.current) setBusy(false);
     }
   }
   if (failed || scope !== recoveryScope())
-    return <p role="alert">暂时无法读取原笔记。</p>;
+    return <p role="alert">暂时无法读取原笔记。请重新核对后再选择恢复对象。</p>;
+  if (pending)
+    return (
+      <div>
+        <p role="status">恢复结果待核对，未重新提交。</p>
+        <button
+          className="secondary"
+          autoFocus
+          disabled={busy}
+          onClick={() => void review()}
+        >
+          核对恢复回执
+        </button>
+      </div>
+    );
   return (
     <>
       <p>

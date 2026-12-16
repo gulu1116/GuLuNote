@@ -2196,3 +2196,143 @@ it.each([403, 410])(
     }
   },
 );
+
+it.each([
+  "same",
+  "moved",
+  "revision",
+  "member",
+  "denied",
+  "receipt",
+  "lost",
+  "epoch",
+  "library",
+  "management",
+  "permission",
+])(
+  "binds a link restore to its confirmed scope and operation through renewal: %s",
+  async (mode) => {
+    try {
+      await server.connect();
+      const { restoreFromLink } = await import("../src/pages/Trash");
+      const base = fetch,
+        scope = server.recoveryScope();
+      const group = { kind: "folder" as const, id: "folder-1" };
+      const item = {
+        ...group,
+        library_id: "lib",
+        library_epoch: epoch,
+        title: "name",
+        revision: "2",
+        trashed_at: "",
+      };
+      const posts: any[] = [],
+        queries: string[] = [];
+      let committed = mode === "receipt";
+      vi.stubGlobal("fetch", async (url: string, o: RequestInit = {}) => {
+        const changed = posts.length > 0;
+        if (url.endsWith("/bootstrap")) {
+          const b = (await (await base(url, o)).json()).data;
+          if (mode === "permission") b.authorization_version = "2";
+          if (mode === "management") b.capabilities.management = false;
+          if (mode === "library") b.library_id = "other";
+          if (mode === "epoch") b.library_epoch = "new";
+          return Response.json({ data: b });
+        }
+        if (url.includes("/trash?"))
+          return Response.json({
+            data: {
+              group:
+                changed && mode === "member"
+                  ? null
+                  : changed && mode === "moved"
+                    ? { ...group, id: "other" }
+                    : group,
+            },
+          });
+        if (url.endsWith("/trash"))
+          return Response.json({
+            data: {
+              items: [
+                {
+                  ...item,
+                  revision: changed && mode === "revision" ? "3" : "2",
+                },
+              ],
+            },
+          });
+        if (url.includes("/operations/")) {
+          queries.push(url);
+          return Response.json({
+            data: committed
+              ? { state: "committed", result: { id: group.id, restored: true } }
+              : { state: "unknown" },
+          });
+        }
+        if (url.endsWith("/restore")) {
+          posts.push(JSON.parse(String(o.body)));
+          if (mode === "lost") throw new TypeError("network");
+          if (!changed)
+            return Response.json(
+              {
+                error: {
+                  code: mode === "denied" ? "FORBIDDEN" : "CSRF_FAILED",
+                  message: "reject",
+                },
+              },
+              { status: 403 },
+            );
+          return Response.json({ data: { id: group.id, restored: true } });
+        }
+        throw Error("unexpected " + url);
+      });
+      const attempt = () =>
+        restoreFromLink(
+          note.id,
+          scope,
+          group,
+          () => true,
+          item,
+          async (submit) => {
+            const result = await submit!("/trash/folder/folder-1/restore", {
+              expected_revision: "2",
+              target_folder_id: "selected",
+            });
+            expect(result).toEqual({ id: group.id, restored: true });
+          },
+        );
+      if (mode === "same" || mode === "receipt")
+        expect(await attempt()).toBeNull();
+      else await expect(attempt()).rejects.toThrow();
+      if (mode === "lost") {
+        await expect(attempt()).rejects.toThrow();
+        committed = true;
+        expect(await attempt()).toBeNull();
+      }
+      expect(posts).toHaveLength(mode === "same" ? 2 : 1);
+      if (mode === "same") expect(posts[1]).toEqual(posts[0]);
+      expect(queries).toEqual(
+        Array(
+          mode === "lost"
+            ? 3
+            : [
+                  "epoch",
+                  "library",
+                  "permission",
+                  "management",
+                  "denied",
+                ].includes(mode)
+              ? 0
+              : 1,
+        ).fill(
+          "/api/v1/operations/" +
+            posts[0].operation_id +
+            "?library_epoch=" +
+            epoch,
+        ),
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  },
+);
