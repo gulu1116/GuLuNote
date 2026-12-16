@@ -2796,3 +2796,306 @@ it.each(["complete", "changed"])(
     }
   },
 );
+
+async function clickOfflinePin(
+  data: Awaited<ReturnType<typeof server.loadServer>>,
+) {
+  const React = await import("react");
+  const { createRoot } = await import("react-dom/client");
+  let message = "",
+    label = "",
+    click: (() => void) | undefined;
+  const replace = vi.fn();
+  vi.doMock("../src/data/context", () => ({
+    useLibrary: () => ({
+      data: { ...data, listingGeneration: undefined },
+      replace,
+      notify: (s: string) => {
+        message = s;
+      },
+    }),
+  }));
+  vi.doMock("react-router-dom", async (load) => ({
+    ...(await load<typeof import("react-router-dom")>()),
+    useLocation: () => ({ pathname: "/inbox" }),
+    useParams: () => ({}),
+    useNavigate: () => vi.fn(),
+  }));
+  vi.doMock("../src/components/ResizeHandle", () => ({
+    usePanelWidth: () => [300, vi.fn()],
+    useAvailableWidth: () => 1100,
+    ResizeHandle: () => null,
+  }));
+  const { Library } = await import("../src/pages/Library");
+  const { eventWindow, document, host } = componentHost();
+  vi.stubGlobal("window", eventWindow);
+  vi.stubGlobal("document", document);
+  const root = createRoot(host as unknown as HTMLElement);
+  function Observe() {
+    const visit = (child: React.ReactNode) => {
+      if (!React.isValidElement(child)) return;
+      const { children, onClick } = child.props as {
+        children?: React.ReactNode;
+        onClick?: () => void;
+      };
+      if (
+        child.type === "button" &&
+        typeof children === "string" &&
+        ["固定离线缓存", "取消离线固定", "正在缓存正文…"].includes(children)
+      ) {
+        label = children;
+        click = onClick;
+      }
+      React.Children.forEach(children, visit);
+    };
+    visit(Library());
+    return null;
+  }
+  try {
+    root.render(React.createElement(Observe));
+    await vi.waitFor(() => expect(label).toBe("固定离线缓存"));
+    click!();
+    await vi.waitFor(() => {
+      expect(message).not.toBe("");
+      expect(label).not.toBe("正在缓存正文…");
+    });
+    return {
+      message,
+      label,
+      published: replace.mock.calls[0]?.[0] as typeof data | undefined,
+    };
+  } finally {
+    root.unmount();
+    vi.doUnmock("../src/data/context");
+    vi.doUnmock("react-router-dom");
+    vi.doUnmock("../src/components/ResizeHandle");
+  }
+}
+
+it.each([
+  "token",
+  "auth",
+  "epoch",
+  "repin token",
+  "repin auth",
+  "repin epoch",
+  "complete",
+  "legacy",
+  "renew",
+  "grant",
+  "repin grant",
+  "denied",
+  "repin denied",
+  "list denied",
+  "empty",
+  "stale response",
+  "extra response",
+  "late change",
+])("pins only packages that survive a cold offline open (%s)", async (mode) => {
+  const base = fetch;
+  const { local } = await import("../src/data/note-cache");
+  const { persist } = await import("../src/data/edit-session");
+  const db = await local;
+  const ids = [note.id, "note-b"];
+  const key = (id: string) => epoch + ":" + id;
+  const legacy = mode === "legacy",
+    repin = mode.startsWith("repin ");
+  const kind = mode.replace(/^repin /, "");
+  const fault = [
+    "token",
+    "auth",
+    "epoch",
+    "empty",
+    "stale response",
+    "extra response",
+    "late change",
+  ].includes(kind);
+  const failed = [
+    "denied",
+    "list denied",
+    "empty",
+    "stale response",
+    "extra response",
+    "late change",
+  ].includes(kind);
+  const origin = {
+    library_id: "lib",
+    library_epoch: epoch,
+    tree_revision: "1",
+  };
+  let auth = "1",
+    lazy = false,
+    pinning = false;
+  const reads: string[] = [];
+  const row = (id: string) => ({
+    ...note,
+    ...origin,
+    id,
+    section_id: "section-a",
+    folder_id: id === ids[1] ? "kept" : "root-a",
+    title: id + " title",
+    markdown: id + " body",
+    content_hash: "hash-" + id,
+    authorization_version: auth,
+    edit_token: legacy ? undefined : id + "-proof-" + auth,
+  });
+  vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+    if (offline) throw new TypeError("offline");
+    const { pathname, searchParams } = new URL(url, "http://localhost");
+    if (pathname.endsWith("/bootstrap")) {
+      const { data } = await (await base(url, options)).json();
+      data.capabilities.lazy_notes = lazy;
+      data.capabilities.note_recovery_v1 = !legacy;
+      data.authorization_version = auth;
+      if (pinning && kind === "renew") data.csrf_token = "renewed";
+      return Response.json({ data });
+    }
+    if (pathname.endsWith("/sync/catalog"))
+      return Response.json({
+        data: {
+          ...origin,
+          folders: [
+            {
+              id: "kept",
+              name: "B目录",
+              section_id: "section-a",
+              parent_id: "root-a",
+              revision: "1",
+            },
+          ],
+          assets: [],
+          tags: [],
+          opened: [],
+        },
+      });
+    if (pathname.endsWith("/notes") && pinning && kind === "list denied")
+      return Response.json(
+        { error: { message: "当前无权读取目录" } },
+        { status: 403 },
+      );
+    if (pathname.endsWith("/notes"))
+      return Response.json({
+        data: {
+          ...origin,
+          items: ids
+            .filter(
+              (id) => searchParams.get("under") !== "kept" || id === ids[1],
+            )
+            .map((id) => ({
+              ...row(id),
+              markdown: undefined,
+              edit_token: undefined,
+            })),
+        },
+      });
+    if (pathname.endsWith("/note-bundles")) {
+      const requested = searchParams.get("note_ids")!;
+      const notes = requested.split(",").map(row);
+      if (pinning) {
+        reads.push(requested);
+        if (kind === "denied")
+          return Response.json(
+            { error: { message: "当前无权读取" } },
+            { status: 403 },
+          );
+        if (kind === "empty") notes.length = 0;
+        if (kind === "stale response") notes[0].authorization_version = "0";
+        if (kind === "extra response")
+          notes.push({ ...row(ids[1]), markdown: "不应覆盖" });
+        if (kind === "late change") auth = "2";
+      }
+      return Response.json({ data: { notes, assets: [], versions: [] } });
+    }
+    return base(url, options);
+  });
+  let data = await server.loadServer();
+  const editor = openEditor(data.notes[0]);
+  await persist(editor, { title: "草稿", body: "原输入" });
+  const draft = await db.get("drafts", editor.key);
+  lazy = true;
+  if (repin) {
+    await server.pinOfflineFolder("inbox", null);
+    await server.unpinOfflineFolder("inbox", null);
+    vi.resetModules();
+    server = await import("../src/data/server");
+    data = await server.loadServer();
+  }
+  if (fault) {
+    const pkg = await db.get("bodies", key(note.id));
+    if (kind === "auth") pkg.note.origin.authorization_version = "0";
+    else if (kind === "epoch") pkg.note.libraryEpoch = "other";
+    else delete pkg.note.origin.edit_token;
+    await db.put("bodies", pkg, key(note.id));
+  }
+  if (mode === "repin denied") await server.pinOfflineFolder("inbox", "kept");
+  if (kind === "grant" || kind === "denied" || kind === "list denied") {
+    // No local corruption. A renewal advances the reported authorization
+    // version, then a normal single-note read makes B current before pinning.
+    auth = "2";
+    await server.connect();
+    data = await server.ensureServerNote(ids[1], true);
+  }
+  const priorA = await db.get("bodies", key(ids[0])),
+    priorB = await db.get("bodies", key(ids[1]));
+  const before = await server.offlinePins();
+  if (mode === "repin denied")
+    expect(before).toEqual([{ section: "inbox", folderId: "kept" }]);
+  pinning = true;
+  const ui = await clickOfflinePin(data);
+  const pins = await server.offlinePins();
+  const cached = ui.published?.notes.find((n) => n.id === note.id)?.cached;
+  offline = true;
+  vi.resetModules();
+  const cold = await import("../src/data/server");
+  await cold.loadServer();
+  const open = async (id: string) =>
+    cold.ensureServerNote(id).then(
+      (s) => s.notes.find((n) => n.id === id),
+      () => undefined,
+    );
+  const a = await open(note.id),
+    b = await open(ids[1]);
+  console.log(
+    "pin-cold",
+    mode,
+    reads.join(",") || "-",
+    ui.label,
+    ui.message,
+    pins.length,
+    cached,
+    a?.body,
+    b?.body,
+  );
+  expect(await db.get("drafts", editor.key)).toEqual(draft);
+  expect(editor.origin).toEqual(draft.origin);
+  expect(await db.getAll("outbox")).toEqual([]);
+  expect(await db.get("bodies", key(ids[1]))).toEqual(priorB);
+  expect(calls.some((c) => c.path.endsWith("/content"))).toBe(false);
+  expect(reads).toEqual(
+    fault || kind === "grant" || kind === "denied" ? [note.id] : [],
+  );
+  expect(b?.body).toBe(kind === "late change" ? undefined : "note-b body");
+  if (failed) {
+    expect(ui.message).not.toContain("已固定");
+    if (kind === "denied" || kind === "list denied")
+      expect(ui.message).toContain("无权读取");
+    expect(ui.published).toBeUndefined();
+    expect(ui.label).toBe("固定离线缓存");
+    expect(pins).toEqual(before);
+    expect(await db.get("bodies", key(note.id))).toEqual(priorA);
+    expect(a).toBeUndefined();
+  } else {
+    expect(ui.message).toContain("已固定");
+    expect(ui.label).toBe("取消离线固定");
+    expect(pins).toEqual([{ section: "inbox", folderId: null }]);
+    expect(cached).toBe(true);
+    expect(a?.body).toBe("note-a body");
+    expect(a?.revision).toBe("1");
+    if (legacy) expect(a?.origin).toBeUndefined();
+    else
+      expect(a?.origin).toMatchObject({
+        authorization_version: auth,
+        edit_token: note.id + "-proof-" + auth,
+      });
+  }
+});

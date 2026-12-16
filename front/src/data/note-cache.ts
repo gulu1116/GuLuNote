@@ -26,6 +26,14 @@ export const cacheMatches = (
 type CacheData = Pick<LibraryData, "notes" | "versions" | "assets">;
 type BodyBundle = Pick<CacheData, "versions" | "assets"> & { note: Note };
 
+function bundleFor(note: Note, data: CacheData): BodyBundle {
+  return {
+    note,
+    versions: data.versions.filter((v) => v.noteId === note.id),
+    assets: data.assets.filter((a) => a.noteId === note.id),
+  };
+}
+
 // Empty lists are legitimate for a lazy read. Each loaded row is a
 // note-specific reference, even when the underlying file bytes are shared.
 function ownedBy(
@@ -179,11 +187,7 @@ export async function rememberBodies(
       )
         throw new SnapshotChanged("本机已有较新版本，请重新读取");
       await bodies.put(
-        {
-          note: { ...n, bodyLoaded: true, cached: true },
-          versions: data.versions.filter((v) => v.noteId === n.id),
-          assets: data.assets.filter((a) => a.noteId === n.id),
-        },
+        bundleFor({ ...n, bodyLoaded: true, cached: true }, data),
         epoch + ":" + n.id,
       );
       index[n.id] = { revision: String(n.revision), hash: n.contentHash };
@@ -287,6 +291,26 @@ async function validContent(body: Note) {
 export async function cachedBody(epoch: string, id: string) {
   const bundle = await (await local).get("bodies", epoch + ":" + id);
   if (ownedBy(bundle, id) && (await validContent(bundle.note))) return bundle;
+}
+
+// The online header supersedes the old directory entry. Check both a
+// reusable package and a proposed repair against this same header and grant.
+export async function pinBundle(
+  header: Note,
+  scope: Scope,
+  repair?: CacheData,
+) {
+  if (!header.contentHash || header.libraryEpoch !== scope.library_epoch)
+    return;
+  if (!repair) {
+    const saved = await cachedBody(scope.library_epoch, header.id);
+    return matchesHeader(saved, header, scope) ? saved : undefined;
+  }
+  const row = repair.notes.find((n) => n.id === header.id);
+  if (!row) return;
+  const bundle = bundleFor(row, repair);
+  if (matchesHeader(bundle, header, scope) && (await validContent(row)))
+    return bundle;
 }
 
 // A disconnected page has no in-memory body to compare. Check the current

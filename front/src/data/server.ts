@@ -17,7 +17,7 @@ import {
   SnapshotChanged,
   sharedCursor,
   invalidateCursor,
-  cachedBody,
+  pinBundle,
   offlineBody,
   cacheMatches,
   type BodyIndex,
@@ -208,6 +208,7 @@ async function fetchServer(): Promise<LibraryData> {
     syncNotice = "当前使用浏览器缓存，修改将在连接恢复后同步";
     return state;
   }
+  const scope = boot;
   const roots = boot.sections;
   const epoch = boot.library_epoch,
     library = boot.library_id;
@@ -314,6 +315,7 @@ async function fetchServer(): Promise<LibraryData> {
   }
   const headerMap = new Map<string, any>(headers.map((h: any) => [h.id, h]));
   const previousMap = new Map(state?.notes.map((n) => [n.id, n]) || []);
+  const keepLoaded = new Set(hydrated);
   const index: BodyIndex =
     (await (await local).get("state", "body_index:" + epoch)) || {};
   if (boot.capabilities.lazy_notes) {
@@ -330,16 +332,12 @@ async function fetchServer(): Promise<LibraryData> {
       nextFolders,
       epoch,
     );
-    for (const n of ns) {
+    for (const [position, n] of ns.entries()) {
       const h = headerMap.get(n.id);
       n.excerpt = h.excerpt || "";
       n.bodyLoaded = false;
       n.contentHash = h.content_hash;
       n.cached = cacheMatches(n, index[n.id]);
-      if (n.cached && pinned.has(n.id)) {
-        const saved = (await cachedBody(epoch, n.id))?.note;
-        n.cached = !!saved && completeBody(saved, n, boot);
-      }
       const candidate = previousMap.get(n.id);
       const previous =
         candidate &&
@@ -347,6 +345,19 @@ async function fetchServer(): Promise<LibraryData> {
         candidate.bodyLoaded !== false
           ? candidate
           : undefined;
+      if (pinned.has(n.id)) {
+        // Reuse the same package a cold open would accept. A previously
+        // loaded row can have a stale grant even at an identical revision.
+        if (previous) keepLoaded.add(n.id);
+        const saved = n.cached ? await pinBundle(n, scope) : undefined;
+        n.cached = !!saved;
+        if (saved && keepLoaded.has(n.id)) {
+          ns[position] = { ...saved.note, cached: true };
+          if (partial) assets.push(...saved.assets);
+          vs.push(...saved.versions);
+        }
+        continue;
+      }
       if (
         previous &&
         previous.contentHash === n.contentHash &&
@@ -399,14 +410,20 @@ async function fetchServer(): Promise<LibraryData> {
       versions: LibraryData["versions"] = [],
       aa: LibraryData["assets"] = [];
     appendBundle(batch, roots, loaded, versions, aa, nextFolders, epoch);
-    if (
-      needed.slice(offset, offset + 8).some((id) => {
-        const row = loaded.find((n) => n.id === id),
-          header = ns.find((h) => h.id === id);
-        return !row || !header || !completeBody(row, header, boot);
-      })
-    )
-      throw Error("未取回全部同修订正文，请重新固定离线缓存");
+    const requested = needed.slice(offset, offset + 8);
+    const repair = { notes: loaded, versions, assets: aa };
+    const incomplete = "未取回全部同修订正文，请重新固定离线缓存";
+    if (loaded.length !== requested.length) throw Error(incomplete);
+    for (const id of requested) {
+      const header = ns.find((n) => n.id === id);
+      if (!header) throw Error(incomplete);
+      if (pinned.has(id)) {
+        if (!(await pinBundle(header, scope, repair))) throw Error(incomplete);
+      } else {
+        const row = loaded.find((n) => n.id === id);
+        if (!row || !completeBody(row, header, boot)) throw Error(incomplete);
+      }
+    }
     bodies.notes.push(...loaded);
     bodies.assets.push(...aa);
     bodies.versions.push(...versions);
@@ -414,7 +431,7 @@ async function fetchServer(): Promise<LibraryData> {
       const at = ns.findIndex((h) => h.id === n.id);
       if (at >= 0) {
         ns[at].cached = true;
-        if (hydrated.has(n.id)) {
+        if (keepLoaded.has(n.id)) {
           ns[at] = n;
           if (partial) assets.push(...aa.filter((a) => a.noteId === n.id));
           vs.push(...versions.filter((v) => v.noteId === n.id));
@@ -465,6 +482,13 @@ async function fetchServer(): Promise<LibraryData> {
     (catalog?.library_epoch && catalog.library_epoch !== epoch)
   )
     throw Error("目录世代已改变");
+  if (
+    pinned.size &&
+    (scope.authorization_version !== boot.authorization_version ||
+      scope.capabilities.note_recovery_v1 !==
+        boot.capabilities.note_recovery_v1)
+  )
+    throw Error("固定期间授权已变化，请重新核对离线缓存");
   const start = prior || catalog?.start_cursor || "";
   await rememberBodies(
     boot.capabilities.lazy_notes ? bodies : nextState,
@@ -792,6 +816,8 @@ export async function pinOfflineFolder(
     : [...pins, { section, folderId }];
   await db.put("state", next, "offline_pins");
   try {
+    // An earlier listing may already have read the old pin set.
+    if (refreshing) await refreshing;
     const data = await loadServer();
     if (!online) throw Error("缓存尚未完成，连接已中断。请联网后重试。");
     return data;
