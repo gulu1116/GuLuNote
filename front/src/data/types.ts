@@ -77,6 +77,8 @@ export type Preferences = {
   videoExtensions?: string[];
 };
 export type LibraryData = {
+  listingGeneration?: number;
+  openedBranches?: string[];
   notes: Note[];
   folders: Folder[];
   tasks: Task[];

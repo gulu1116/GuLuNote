@@ -1,3 +1,4 @@
+import { openBranch } from "../data/server";
 import { useState } from "react";
 import { useLibrary } from "../data/context";
 import { sectionNames, type Section } from "../data/types";
@@ -16,7 +17,7 @@ export function FolderSelect({
   exclude?: Set<string>;
   allowedSections?: Section[];
 }) {
-  const { data } = useLibrary();
+  const { data, replace, notify } = useLibrary();
   const [query, setQuery] = useState("");
   return (
     <div className="folder-picker">
@@ -74,7 +75,13 @@ export function FolderSelect({
               key={f.id}
               className={`tree-row ${folderId === f.id ? "active" : ""}`}
               aria-pressed={folderId === f.id}
-              onClick={() => onChange(section, f.id)}
+              onClick={() => {
+                onChange(section, f.id);
+                if (data!.listingGeneration)
+                  void openBranch(f.id)
+                    .then(replace)
+                    .catch((e) => notify(e.message));
+              }}
             >
               {folderPath(data!.folders, f.id, section)}
             </button>

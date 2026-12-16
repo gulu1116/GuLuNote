@@ -14,7 +14,7 @@ def register(app, encode):
     db = app.state.db
 
     @app.get("/api/v1/sync/catalog")
-    def catalog(request: Request):
+    def catalog(request: Request, partial: bool = False, path_id: str | None = None):
         with db.engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
             lib = db.identity(conn)
             lid = lib["id"]
@@ -25,6 +25,16 @@ def register(app, encode):
                 .join(folders, folders.c.id == closure.c.ancestor_id)
                 .where(folders.c.library_id == lid, folders.c.state != "active")
             )
+            opened = []
+            if partial:
+                if path_id:
+                    from app.modules.catalog.service import folder
+                    folder(conn, lid, path_id)
+                    opened = list(conn.scalars(select(closure.c.ancestor_id).where(
+                        closure.c.library_id == lid, closure.c.descendant_id == path_id)))
+                else:
+                    opened = list(conn.scalars(select(folders.c.id).where(
+                        folders.c.library_id == lid, folders.c.is_root.is_(True))))
             ff = [
                 dict(f)
                 for f in conn.execute(
@@ -33,6 +43,7 @@ def register(app, encode):
                         folders.c.is_root.is_(False),
                         folders.c.state == "active",
                         folders.c.id.not_in(blocked),
+                        folders.c.parent_id.in_(opened) if partial else True,
                     )
                 ).mappings()
             ]
@@ -40,7 +51,7 @@ def register(app, encode):
                 dict(t)
                 for t in conn.execute(select(tags).where(tags.c.library_id == lid)).mappings()
             ]
-            aa = [
+            aa = [] if partial else [
                 dict(a)
                 for a in conn.execute(
                     select(assets)
@@ -66,4 +77,8 @@ def register(app, encode):
             for a in aa:
                 a["created_at"] = iso(a["created_at"])
                 a.pop("storage_key")
-        return response(request, {"start_cursor": cursor, "library_epoch": lib["epoch"], "folders": ff, "tags": tt, "assets": aa})
+            scope = {}
+            if partial:
+                scope = dict(opened=opened, library_id=lid, tree_revision=str(conn.scalar(
+                    select(heads.c.tree_revision).where(heads.c.library_id == lid))))
+        return response(request, {**scope, "start_cursor": cursor, "library_epoch": lib["epoch"], "folders": ff, "tags": tt, "assets": aa})

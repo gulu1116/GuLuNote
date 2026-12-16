@@ -1244,3 +1244,100 @@ it("keeps unsaved input when draft and outbox writes fail", async () => {
   expect(await db.get("drafts", session.key)).toBeUndefined();
   expect(calls.filter((c) => c.path.endsWith("/content"))).toHaveLength(0);
 });
+
+it("reads one scoped page and only requested branches without pruning unloaded bodies", async () => {
+  const { local } = await import("../src/data/note-cache");
+  const db = await local;
+  await db.put("bodies", { note: { id: "other" } }, "epoch-a:other");
+  await db.put("state", { other: { revision: "1" } }, "body_index:epoch-a");
+  const origin = {
+    library_epoch: epoch,
+    library_id: "lib",
+    tree_revision: "1",
+  };
+  const requests: URL[] = [];
+  const original = fetch;
+  vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+    const u = new URL(url, "http://localhost");
+    requests.push(u);
+    if (u.pathname.endsWith("/bootstrap")) {
+      const { data } = await (await original(url, options)).json();
+      data.capabilities.lazy_notes = true;
+      return Response.json({ data });
+    }
+    if (u.pathname.endsWith("/sync/catalog")) {
+      const path = u.searchParams.get("path_id");
+      return Response.json({
+        data: {
+          ...origin,
+          tags: [{ name: "T", id: "tag-a" }],
+          assets: [],
+          opened: path ? [path] : [],
+          folders: path
+            ? [
+                {
+                  id: "f",
+                  name: "子目录",
+                  parent_id: "root-a",
+                  section_id: "section-a",
+                  revision: "1",
+                },
+              ]
+            : [],
+        },
+      });
+    }
+    if (u.pathname.endsWith("/notes"))
+      return Response.json({
+        data: {
+          ...origin,
+          next_cursor: u.searchParams.has("cursor") ? null : "next",
+          items: [
+            {
+              ...note,
+              id: u.searchParams.has("cursor") ? "n2" : "n1",
+              markdown: undefined,
+            },
+          ],
+        },
+      });
+    return original(url, options);
+  });
+  const first = await server.loadServer();
+  const lists = () => requests.filter((u) => u.pathname.endsWith("/notes"));
+  expect(lists()).toHaveLength(1);
+  expect(lists()[0].searchParams.get("limit")).toBe("30");
+  expect(first.folders).toEqual([]);
+  expect(await db.get("bodies", "epoch-a:other")).toBeTruthy();
+  expect((await server.openBranch("f")).folders[0].id).toBe("f");
+  await server.openBranch("f");
+  expect(requests.filter((u) => u.searchParams.has("path_id"))).toHaveLength(1);
+  const filter = {
+    section: "inbox" as const,
+    folderId: "favorites",
+    tag: "T",
+    sort: "title",
+    archived: false,
+  };
+  const page = await server.readNotePage(filter);
+  expect(page.ids).toEqual(["n1"]);
+  expect(Object.fromEntries(lists()[1].searchParams)).toMatchObject({
+    section_id: "section-a",
+    tag_id: "tag-a",
+    sort: "title",
+    favorite: "true",
+  });
+  const next = await server.readNotePage(filter, page.cursor!);
+  expect(next.ids).toEqual(["n2"]);
+  expect(next.cursor).toBeNull();
+  expect(next.data.notes[0].bodyLoaded).toBe(false);
+  expect(
+    (await server.ensureServerNote(note.id)).notes.find((n) => n.id === note.id)
+      ?.body,
+  ).toBe(note.markdown);
+  await expect(
+    server.readNotePage({ ...filter, tag: "missing" }),
+  ).rejects.toThrow("标签已变化");
+  origin.tree_revision = "2";
+  await expect(server.readNotePage(filter)).rejects.toThrow("目录或知识库");
+});

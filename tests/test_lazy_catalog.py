@@ -65,3 +65,37 @@ def test_header_pagination_is_complete_and_rejects_changed_results(client):
         ]["code"]
         == "SEARCH_CHANGED"
     )
+
+
+def test_scoped_branches_and_pages(client):
+    boot = client.get("/api/v1/bootstrap").json()["data"]
+    work = next(s for s in boot["sections"] if s["code"] == "work")
+    def folder(parent):
+        return post(client,"/folders",name=uid(),parent_id=parent).json()["data"]["id"]
+    a = folder(work["root_folder_id"])
+    b = folder(a)
+    c = folder(b)
+    other = folder(work["root_folder_id"])
+    hidden = folder(other)
+    def catalog(**fields):
+        d = client.get("/api/v1/sync/catalog",params=dict(partial=True, **fields)).json()["data"]
+        assert not d["assets"] and d["library_epoch"] == boot["library_epoch"]
+        return {f["id"] for f in d["folders"]}
+    assert catalog() >= {a,other}
+    assert not catalog() & {b,c,hidden}
+    assert catalog(path_id=b) >= {a,b,c} and hidden not in catalog(path_id=b)
+    ids = [post(client,"/notes",folder_id=c,title=t).json()["data"]["id"] for t in ["Z","A"]]
+    params = dict(section_id=work["id"],folder_id=c,sort="title",limit=1)
+    def page(**args):
+        return client.get("/api/v1/notes",params={**params, **args})
+    first = page().json()["data"]
+    assert first["items"][0]["id"] == ids[1]
+    cursor = first["next_cursor"]
+    assert page(cursor=cursor).json()["data"]["items"][0]["id"] == ids[0]
+    for field,value in [("sort","time"),("section_id",uid()),("tag_id",uid()),("favorite",True)]:
+        assert page(cursor=cursor,**{field:value}).status_code == 409
+    assert not page(tag_id=uid()).json()["data"]["items"]
+    assert not page(favorite=True).json()["data"]["items"]
+    assert len(page(folder_id="",under=a,limit=5).json()["data"]["items"]) == 2
+    folder(a)
+    assert page(cursor=cursor).status_code == 409

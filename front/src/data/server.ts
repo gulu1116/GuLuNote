@@ -37,6 +37,7 @@ let taskHeads = new Map<string, any>();
 let settings: any = {};
 let boot: any;
 let state: LibraryData;
+let listingGeneration = 0;
 let tags: any[] = [];
 let folderHeads = new Map<string, any>();
 let refreshing: Promise<LibraryData> | undefined;
@@ -166,7 +167,7 @@ export function loadServer(): Promise<LibraryData> {
         // A connection can fail after bootstrap too. Only reuse this library's cache.
         const cached = isNetworkError(error) ? await migrateCache() : undefined;
         if (!cached || cached.epoch !== boot?.library_epoch) throw error;
-        state = cached.data;
+        state = { ...cached.data, listingGeneration: undefined };
         online = false;
         syncNotice = "当前使用浏览器缓存，修改将在连接恢复后同步";
         return state;
@@ -187,13 +188,15 @@ async function fetchServer(): Promise<LibraryData> {
       ...(await db.get("state", "bootstrap")),
       library_epoch: cached.epoch,
     };
-    state = cached.data;
+    state = { ...cached.data, listingGeneration: undefined };
     online = false;
     syncNotice = "当前使用浏览器缓存，修改将在连接恢复后同步";
     return state;
   }
   const roots = boot.sections;
   const epoch = boot.library_epoch;
+  const partial =
+    boot.capabilities.lazy_notes && boot.capabilities.note_recovery_v1;
   const nextFolders = new Map();
   const fs: Folder[] = [];
   async function walk(parent: string, section: Section, root: string) {
@@ -211,7 +214,10 @@ async function fetchServer(): Promise<LibraryData> {
   let nextTags: any[];
   let catalog: any;
   if (boot.capabilities.lazy_notes) {
-    catalog = await api("/sync/catalog");
+    catalog = await api(
+      partial ? "/sync/catalog?partial=true" : "/sync/catalog",
+    );
+    if (partial) checkListing(catalog, boot);
     for (const f of catalog.folders) {
       nextFolders.set(f.id, f);
       const r = roots.find((r: any) => r.id === f.section_id);
@@ -234,28 +240,60 @@ async function fetchServer(): Promise<LibraryData> {
   const ns: Note[] = [],
     vs: LibraryData["versions"] = [],
     assets: LibraryData["assets"] = [];
-  const headers = await all(
-    boot.capabilities.lifecycle ? "/notes?include_archived=true" : "/notes",
-  );
+  const pins: OfflinePin[] =
+    (await (await local).get("state", "offline_pins")) || [];
+  const pinned = new Set<string>();
+  const basePath = boot.capabilities.lifecycle
+    ? "/notes?include_archived=true"
+    : "/notes";
+  const headers: any[] = [];
+  if (partial) {
+    const query = basePath + (basePath.includes("?") ? "&" : "?");
+    const first = await api(query + "limit=30");
+    checkListing(first, boot);
+    const byId = new Map<string, any>();
+    for (const h of first.items) byId.set(h.id, h);
+    if (hydrated.size) {
+      const extra = await api(
+        query + "limit=50&note_ids=" + [...hydrated].slice(-50).join(","),
+      );
+      checkListing(extra, boot);
+      for (const h of extra.items) byId.set(h.id, h);
+    }
+    for (const pin of pins) {
+      const section = roots.find((r: any) => r.code === pin.section);
+      if (!section) continue;
+      for (const h of await all(
+        query +
+          "section_id=" +
+          section.id +
+          (pin.folderId ? "&under=" + encodeURIComponent(pin.folderId) : ""),
+      )) {
+        pinned.add(h.id);
+        byId.set(h.id, h);
+      }
+    }
+    headers.push(...byId.values());
+  } else {
+    headers.push(...(await all(basePath)));
+    for (const h of headers)
+      if (
+        pins.some((p) =>
+          p.folderId
+            ? descendants(fs, p.folderId).has(h.folder_id)
+            : roots.some(
+                (r: any) =>
+                  r.code === p.section && r.root_folder_id === h.folder_id,
+              ) ||
+              fs.some((f) => f.id === h.folder_id && f.section === p.section),
+        )
+      )
+        pinned.add(h.id);
+  }
   const headerMap = new Map<string, any>(headers.map((h: any) => [h.id, h]));
   const previousMap = new Map(state?.notes.map((n) => [n.id, n]) || []);
   const index: BodyIndex =
     (await (await local).get("state", "body_index:" + epoch)) || {};
-  const pins: OfflinePin[] =
-    (await (await local).get("state", "offline_pins")) || [];
-  const pinned = new Set(
-    headers
-      .filter((h: any) =>
-        pins.some((p) => {
-          const r = roots.find((r: any) => r.code === p.section);
-          return p.folderId
-            ? descendants(fs, p.folderId).has(h.folder_id)
-            : h.folder_id === r?.root_folder_id ||
-                fs.some((f) => f.id === h.folder_id && f.section === p.section);
-        }),
-      )
-      .map((h: any) => h.id),
-  );
   if (boot.capabilities.lazy_notes) {
     appendBundle(
       {
@@ -294,6 +332,8 @@ async function fetchServer(): Promise<LibraryData> {
         n.tags = previous.tags;
         n.body = previous.body;
         n.bodyLoaded = true;
+        if (partial)
+          assets.push(...state.assets.filter((a) => a.noteId === n.id));
         vs.push(...state.versions.filter((v) => v.noteId === n.id));
       }
     }
@@ -340,6 +380,7 @@ async function fetchServer(): Promise<LibraryData> {
         ns[at].cached = true;
         if (hydrated.has(n.id)) {
           ns[at] = n;
+          if (partial) assets.push(...aa.filter((a) => a.noteId === n.id));
           vs.push(...versions.filter((v) => v.noteId === n.id));
         }
       }
@@ -362,6 +403,8 @@ async function fetchServer(): Promise<LibraryData> {
   });
   const nextSettings = await api("/settings");
   const nextState = {
+    listingGeneration: partial ? ++listingGeneration : undefined,
+    openedBranches: catalog?.opened,
     notes: ns,
     folders: fs,
     tasks,
@@ -382,7 +425,7 @@ async function fetchServer(): Promise<LibraryData> {
   if ((await connect()).library_epoch !== epoch)
     throw Error("知识库已切换，请重新加载");
   if (!boot.capabilities.lazy_notes) await rememberBodies(nextState, epoch);
-  await pruneCachedBodies(epoch, new Set(ns.map((n) => n.id)));
+  if (!partial) await pruneCachedBodies(epoch, new Set(ns.map((n) => n.id)));
   if (catalog?.library_epoch && catalog.library_epoch !== epoch)
     throw Error("目录世代已改变");
   await cacheHeaders(nextState, epoch, catalog?.start_cursor);
@@ -426,7 +469,7 @@ function appendBundle(
     const root = roots.find((r: any) => r.root_folder_id === n.folder_id);
     const section =
       root?.code ||
-      roots.find((r: any) => r.id === f?.section_id)?.code ||
+      roots.find((r: any) => r.id === (n.section_id || f?.section_id))?.code ||
       state?.folders.find((f) => f.id === n.folder_id)?.section;
     ns.push({
       id: n.id,
@@ -498,6 +541,9 @@ async function refreshNotes(ids: string[]) {
   const selected = new Set(unique);
   state = {
     ...state,
+    listingGeneration: state.listingGeneration
+      ? ++listingGeneration
+      : undefined,
     notes: [...state.notes.filter((n) => !selected.has(n.id)), ...notes],
     versions: [
       ...state.versions.filter((v) => !selected.has(v.noteId)),
@@ -526,7 +572,7 @@ export async function ensureServerNote(
 ): Promise<LibraryData> {
   if (refreshing) await refreshing;
   const note = state?.notes.find((n) => n.id === id);
-  if (!note) throw Error("这篇笔记不存在或已删除");
+  if (!note && !state?.listingGeneration) throw Error("这篇笔记不存在或已删除");
   hydrated.delete(id);
   hydrated.add(id);
   while (hydrated.size > 12) {
@@ -540,13 +586,14 @@ export async function ensureServerNote(
       versions: state.versions.filter((v) => v.noteId !== evicted),
     };
   }
-  if (!force && note.bodyLoaded !== false && note.origin) return state;
+  if (!force && note && note.bodyLoaded !== false && note.origin) return state;
   try {
     const result = await refreshNotes([id]);
     if (!result.notes.some((n) => n.id === id && n.bodyLoaded !== false))
       throw Error("正文当前无法读取，请刷新目录核对");
     return result;
   } catch (e) {
+    if (!note) throw e;
     const saved = await cachedBody(note.libraryEpoch || boot.library_epoch, id);
     if (
       !isNetworkError(e) ||
@@ -1753,4 +1800,114 @@ export async function undoStructure(
     field: item.field,
   });
   return refreshNotes([note.id]);
+}
+
+function checkListing(page: any, origin: any) {
+  if (
+    page.library_epoch !== origin.library_epoch ||
+    page.library_id !== origin.library_id ||
+    page.tree_revision !== origin.tree_revision ||
+    boot.library_epoch !== origin.library_epoch ||
+    boot.library_id !== origin.library_id ||
+    boot.tree_revision !== origin.tree_revision
+  )
+    throw Error("目录或知识库已变化，请刷新后重新选择");
+}
+export async function openBranch(id: string) {
+  if (!state.listingGeneration || state.openedBranches?.includes(id))
+    return state;
+  const origin = boot,
+    generation = state.listingGeneration;
+  const catalog = await api(
+    "/sync/catalog?partial=true&path_id=" + encodeURIComponent(id),
+  );
+  checkListing(catalog, origin);
+  if (!catalog.opened.includes(id) || generation !== state.listingGeneration)
+    throw Error("目录已变化，请刷新");
+  const folders = new Map(state.folders.map((f) => [f.id, f]));
+  for (const f of catalog.folders) {
+    const r = origin.sections.find((r: any) => r.id === f.section_id);
+    folderHeads.set(f.id, f);
+    folders.set(f.id, {
+      id: f.id,
+      name: f.name,
+      section: r.code,
+      parentId: f.parent_id === r.root_folder_id ? null : f.parent_id,
+      revision: String(f.revision),
+      treeRevision: catalog.tree_revision,
+      libraryEpoch: catalog.library_epoch,
+    });
+  }
+  state = {
+    ...state,
+    folders: [...folders.values()],
+    openedBranches: [
+      ...new Set([...(state.openedBranches || []), ...catalog.opened]),
+    ],
+  };
+  return state;
+}
+export async function readNotePage(
+  filter: {
+    section?: Section;
+    folderId: string;
+    tag: string;
+    archived: boolean;
+    sort: string;
+  },
+  cursor?: string,
+) {
+  const origin = boot,
+    generation = state.listingGeneration;
+  const q = new URLSearchParams({ limit: "30", sort: filter.sort });
+  if (filter.section) {
+    const section = origin.sections.find((r: any) => r.code === filter.section);
+    if (!section) throw Error("分区已变化，请刷新");
+    q.set("section_id", section.id);
+    if (filter.folderId === "favorites") q.set("favorite", "true");
+    else if (filter.folderId !== "root") q.set("folder_id", filter.folderId);
+  }
+  if (filter.archived) q.set("archived_only", "true");
+  if (cursor) q.set("cursor", cursor);
+  if (filter.tag) {
+    const tag = tags.find((t) => t.name === filter.tag);
+    if (!tag) throw Error("标签已变化，请重新选择");
+    q.set("tag_id", tag.id);
+  }
+  const page = await api("/notes?" + q);
+  const index: BodyIndex =
+    (await (await local).get("state", "body_index:" + origin.library_epoch)) ||
+    {};
+  checkListing(page, origin);
+  if (!generation || generation !== state.listingGeneration)
+    throw Error("列表已变化，请刷新");
+  const headers: Note[] = [];
+  appendBundle(
+    {
+      notes: page.items.map((n: any) => ({ ...n, markdown: "" })),
+      assets: [],
+      versions: [],
+    },
+    origin.sections,
+    headers,
+    [],
+    [],
+  );
+  const existing = new Map(state.notes.map((n) => [n.id, n]));
+  for (const h of headers) {
+    const old = existing.get(h.id);
+    if (old && BigInt(old.revision) >= BigInt(h.revision)) continue;
+    existing.set(h.id, {
+      ...h,
+      origin: undefined,
+      bodyLoaded: false,
+      cached: cacheMatches(h, index[h.id]),
+    });
+  }
+  state = { ...state, notes: [...existing.values()] };
+  return {
+    data: state,
+    ids: headers.map((h) => h.id),
+    cursor: page.next_cursor as string | null,
+  };
 }

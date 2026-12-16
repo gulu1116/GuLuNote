@@ -2,6 +2,8 @@ import { NoteBatch } from "../components/NoteBatch";
 import { DirectoryTransfer } from "../components/DirectoryTransfer";
 import {
   api,
+  readNotePage,
+  openBranch,
   tagOptions,
   selectNotes,
   write,
@@ -94,27 +96,82 @@ export function Library() {
       ),
     );
   }, [section, current?.id]);
-  const rows = d.notes
-    .filter(
-      (n) => !!n.archivedAt === archivedOnly && (!tag || n.tags.includes(tag)),
-    )
-    .filter(
-      (n) =>
-        all ||
-        (n.section === section &&
-          (folderId === "favorites"
-            ? n.favorite
-            : folderId === "root" || n.folderId === folderId)),
-    )
-    .sort(
-      (a, b) =>
-        Number(b.pinned) - Number(a.pinned) ||
-        (sort === "time"
-          ? b.updatedAt.localeCompare(a.updatedAt)
-          : sort === "created"
-            ? b.createdAt.localeCompare(a.createdAt)
-            : a.title.localeCompare(b.title, "zh")),
-    );
+  const [page, setPage] = useState<{ ids: string[]; cursor: string | null }>({
+    ids: [],
+    cursor: null,
+  });
+  const [reading, setReading] = useState(false),
+    [pageError, setPageError] = useState("");
+  const pageRequest = useRef(0);
+  const readPage = async (more = false) => {
+    const ticket = ++pageRequest.current;
+    setReading(true);
+    setPageError("");
+    if (!more) setPage({ ids: [], cursor: null });
+    try {
+      if (
+        !all &&
+        !["root", "favorites"].includes(folderId) &&
+        !d.openedBranches?.includes(folderId)
+      ) {
+        const branch = await openBranch(folderId);
+        if (ticket !== pageRequest.current) return;
+        replace(branch);
+      }
+      const result = await readNotePage(
+        {
+          section: all ? undefined : section,
+          folderId,
+          tag,
+          archived: archivedOnly,
+          sort,
+        },
+        more ? page.cursor || undefined : undefined,
+      );
+      if (ticket !== pageRequest.current) return;
+      replace(result.data);
+      setPage({
+        ids: more ? [...page.ids, ...result.ids] : result.ids,
+        cursor: result.cursor,
+      });
+      if (more) setLimit((x) => x + 30);
+    } catch (e) {
+      if (ticket === pageRequest.current) setPageError((e as Error).message);
+    } finally {
+      if (ticket === pageRequest.current) setReading(false);
+    }
+  };
+  useEffect(() => {
+    if (d.listingGeneration) void readPage();
+    return () => {
+      pageRequest.current++;
+    };
+  }, [folderId, section, all, archivedOnly, tag, sort, d.listingGeneration]);
+  const byId = new Map(d.notes.map((n) => [n.id, n]));
+  const rows = d.listingGeneration
+    ? page.ids.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : []))
+    : d.notes
+        .filter(
+          (n) =>
+            !!n.archivedAt === archivedOnly && (!tag || n.tags.includes(tag)),
+        )
+        .filter(
+          (n) =>
+            all ||
+            (n.section === section &&
+              (folderId === "favorites"
+                ? n.favorite
+                : folderId === "root" || n.folderId === folderId)),
+        )
+        .sort(
+          (a, b) =>
+            Number(b.pinned) - Number(a.pinned) ||
+            (sort === "time"
+              ? b.updatedAt.localeCompare(a.updatedAt)
+              : sort === "created"
+                ? b.createdAt.localeCompare(a.createdAt)
+                : a.title.localeCompare(b.title, "zh")),
+        );
   useEffect(() => {
     setTag("");
   }, [folderId, section, all, archivedOnly]);
@@ -201,7 +258,11 @@ export function Library() {
               ? "全部笔记"
               : current?.name || sectionNames[section]
         }
-        description={`${rows.length} 篇笔记`}
+        description={
+          reading
+            ? "正在读取…"
+            : `${page.cursor ? "已加载 " : ""}${rows.length} 篇笔记`
+        }
         action={
           <div className="action-row">
             {!all && folderId !== "favorites" && (
@@ -419,7 +480,13 @@ export function Library() {
               <option value="title">标题 A–Z</option>
             </select>
           </div>
-          {!rows.length && (
+          {pageError && (
+            <p role="alert">
+              {pageError}
+              <button onClick={() => void readPage()}>重新读取</button>
+            </p>
+          )}
+          {!reading && !pageError && !rows.length && (
             <div className="child-folders">
               {children.map((f) => (
                 <button
@@ -475,12 +542,25 @@ export function Library() {
               notes={rows.slice(0, limit)}
               showActions
               empty={
-                children.length
-                  ? "本层没有笔记，可打开上方的子文件夹。"
-                  : "还没有笔记。可直接新建或从设置中导入。"
+                reading
+                  ? "正在读取列表…"
+                  : pageError
+                    ? "列表尚未读取"
+                    : children.length
+                      ? "本层没有笔记，可打开上方的子文件夹。"
+                      : "还没有笔记。可直接新建或从设置中导入。"
               }
             />
           </div>
+          {!!d.listingGeneration && page.cursor && (
+            <button
+              disabled={reading}
+              className="text-button"
+              onClick={() => void readPage(true)}
+            >
+              加载更多
+            </button>
+          )}
           {rows.length > limit && (
             <button
               className="text-button"

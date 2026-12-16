@@ -145,7 +145,7 @@ def register(app):
                 rows = [
                     public(r)
                     for r in c.execute(
-                        select(notes)
+                        select(notes, folders.c.section_id)
                         .join(folders, folders.c.id == notes.c.folder_id)
                         .where(
                             notes.c.id.in_(ids),

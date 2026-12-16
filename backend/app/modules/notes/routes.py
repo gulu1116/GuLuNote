@@ -116,16 +116,27 @@ def register(app):
         limit: int = 30,
         include_archived: bool = False,
         archived_only: bool = False,
+        section_id: str | None = None,
+        tag_id: str | None = None,
+        favorite: bool = False,
+        sort: Literal["time", "title", "created"] = "time",
+        under: str | None = None,
+        note_ids: str | None = None,
     ):
         from app.infrastructure.pagination import query_page
 
-        with db.engine.connect() as c:
-            lid = db.identity(c)["id"]
+        from app.modules.catalog.schema import closure
+        with db.engine.connect().execution_options(isolation_level="REPEATABLE READ") as c:
+            library = db.identity(c)
+            lid = library["id"]
             q = select(
                 *[col for col in notes.c if col.name != "markdown"],
-                func.substring(notes.c.markdown, 1, 320).label("excerpt"),
-            ).where(
-                notes.c.library_id == lid, notes.c.state == "active"
+                func.substring(notes.c.markdown, 1, 320).label("excerpt"), folders.c.section_id,
+            ).join(folders, folders.c.id == notes.c.folder_id).where(
+                notes.c.library_id == lid, notes.c.state == "active", folders.c.library_id == lid,
+                folders.c.state == "active", notes.c.folder_id.not_in(
+                    select(closure.c.descendant_id).join(folders, folders.c.id == closure.c.ancestor_id)
+                    .where(folders.c.library_id == lid, folders.c.state != "active"))
             )
             if archived_only:
                 q = q.where(notes.c.archived_at.is_not(None))
@@ -133,10 +144,29 @@ def register(app):
                 q = q.where(notes.c.archived_at.is_(None))
             if folder_id:
                 q = q.where(notes.c.folder_id == folder_id)
-            revision = c.scalar(select(heads.c.search_revision).where(heads.c.library_id == lid))
+            if section_id:
+                q = q.where(folders.c.section_id == section_id)
+            if favorite:
+                q = q.where(notes.c.is_favorite.is_(True))
+            if tag_id:
+                q = q.where(notes.c.id.in_(select(note_tags.c.note_id).where(
+                    note_tags.c.library_id == lid, note_tags.c.tag_id == tag_id)))
+            if under:
+                q = q.where(notes.c.folder_id.in_(select(closure.c.descendant_id).where(
+                    closure.c.library_id == lid, closure.c.ancestor_id == under)))
+            if note_ids:
+                ids = note_ids.split(",")
+                require(len(ids) <= 50, "INVALID_INPUT", "Too many notes", 422)
+                q = q.where(notes.c.id.in_(ids))
+            revision, tree = c.execute(select(heads.c.search_revision, heads.c.tree_revision)
+                                       .where(heads.c.library_id == lid)).one()
+            order = {"time": notes.c.updated_at.desc(), "title": notes.c.title,
+                     "created": notes.c.created_at.desc()}[sort]
             result = query_page(
-                c, q.order_by(notes.c.is_pinned.desc(), notes.c.updated_at.desc(), notes.c.id),
-                cursor, limit, [folder_id, str(revision), include_archived, archived_only],
+                c, q.order_by(notes.c.is_pinned.desc(), order, notes.c.id),
+                cursor, limit, [lid, library["epoch"], folder_id, str(revision), str(tree),
+                                include_archived, archived_only, section_id, tag_id, favorite,
+                                sort, under, note_ids],
                 (db.config.root / "secrets/session.key").read_bytes(),
             )
             rows = [service.public(r, False) for r in result["items"]]
@@ -148,7 +178,8 @@ def register(app):
                 names.setdefault(nid, []).append(name)
             for row in rows:
                 row["tags"] = names.get(row["id"], [])
-        return response(request, {**result, "items": rows})
+        return response(request, {**result, "items": rows, "library_epoch": library["epoch"],
+                                  "library_id": lid, "tree_revision": str(tree)})
 
     @app.put("/api/v1/notes/{id}/title")
     def rename(id: str, cmd: Rename, request: Request):

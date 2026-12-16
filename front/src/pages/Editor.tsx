@@ -108,11 +108,12 @@ export function Editor() {
   const { data, replace } = useLibrary();
   const [loadError, setLoadError] = useState("");
   const note = data!.notes.find((n) => n.id === id);
+  const missing = !!id && !note && !!data!.listingGeneration;
   useEffect(() => {
-    if (!demoMode && note?.bodyLoaded === false) {
+    if (!demoMode && (missing || note?.bodyLoaded === false)) {
       let active = true;
       setLoadError("");
-      void ensureServerNote(note.id)
+      void ensureServerNote(id!)
         .then((d) => {
           if (active) {
             replace(d);
@@ -126,8 +127,8 @@ export function Editor() {
         active = false;
       };
     }
-  }, [id, note?.bodyLoaded]);
-  if (note?.bodyLoaded === false)
+  }, [id, note?.bodyLoaded, missing]);
+  if (missing || note?.bodyLoaded === false)
     return (
       <section className="content-panel">
         <p>{loadError || "正在读取正文…"}</p>
@@ -136,7 +137,7 @@ export function Editor() {
             className="secondary"
             onClick={() => {
               setLoadError("");
-              void ensureServerNote(note.id)
+              void ensureServerNote(id!)
                 .then(replace)
                 .catch((e) => setLoadError(e.message));
             }}
