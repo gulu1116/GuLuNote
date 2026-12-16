@@ -351,13 +351,21 @@ type PendingRestore = {
   libraryId?: string;
   libraryEpoch?: string;
   revision?: string;
+  // 旧记录没有阶段，不能证明尚未发送。
+  phase?: "reserved" | "sending";
+  confirmationScope?: string;
+  owner?: string;
 };
 function restoreRange(library: string) {
   const prefix = ["restore-from-link", library];
   return IDBKeyRange.bound(prefix, [...prefix, []], false, true);
 }
 class RestoreUnknown extends Error {}
-class UnresolvedReceipt extends RestoreUnknown {}
+class UnresolvedReceipt extends RestoreUnknown {
+  constructor(readonly reservation?: StoredRestore) {
+    super();
+  }
+}
 
 // 恢复在锁内严格匹配组修订。只有原号的持久证据和当前读到的根都完整，才可另行确认。
 function validCounter(value: unknown): value is string {
@@ -468,8 +476,57 @@ function matchesRestore(
     value.kind === pending.kind &&
     value.libraryId === pending.libraryId &&
     value.libraryEpoch === pending.libraryEpoch &&
-    value.revision === pending.revision
+    value.revision === pending.revision &&
+    value.phase === pending.phase &&
+    value.confirmationScope === pending.confirmationScope &&
+    value.owner === pending.owner
   );
+}
+
+function isReservation({ key, pending, scope }: StoredRestore) {
+  return (
+    pending.phase === "reserved" &&
+    scope === recoveryScope() &&
+    pending.confirmationScope === scope &&
+    restoreKey(key, libraryScope(), pending) &&
+    key[2] === pending.owner &&
+    !!pending.operation &&
+    !!pending.groupId &&
+    (pending.kind === "folder" || pending.kind === "note") &&
+    !!pending.libraryId &&
+    pending.libraryEpoch === getLibraryEpoch() &&
+    revision(pending.revision) > 0n
+  );
+}
+
+// 只有这笔读写事务能撤销占用或授予发送资格。POST 必须等事务提交。
+async function decideReservation(
+  entry: StoredRestore,
+  current: () => boolean,
+  action: "cancel" | "send",
+) {
+  const { key, pending } = entry;
+  const tx = (await local).transaction("state", "readwrite");
+  try {
+    const value = await tx.store.get(key);
+    if (!current() || !isReservation(entry) || !matchesRestore(value, pending))
+      throw new RestoreUnknown();
+    if (action === "cancel") await tx.store.delete(key);
+    else await tx.store.put({ ...pending, phase: "sending" }, key);
+    await tx.done;
+  } catch {
+    await tx.done.catch(() => {});
+    throw new RestoreUnknown();
+  }
+}
+
+export async function cancelRestoreReservation(
+  entry: StoredRestore,
+  current: () => boolean,
+) {
+  if (!current() || !isReservation(entry)) throw new RestoreUnknown();
+  await connect();
+  await decideReservation(entry, current, "cancel");
 }
 
 async function clearRestore(
@@ -503,13 +560,14 @@ export async function checkStoredRestore(
     valid();
     if (!matchesRestore(await (await local).get("state", key), pending))
       throw new RestoreUnknown();
+    const entry = { key, pending, scope };
+    const unresolved = () =>
+      new UnresolvedReceipt(isReservation(entry) ? entry : undefined);
     try {
-      if (!(await restoreReceipt(pending, valid)))
-        throw new UnresolvedReceipt();
+      if (!(await restoreReceipt(pending, valid))) throw unresolved();
     } catch (e) {
       valid();
-      if ((e as { status?: number })?.status === 410)
-        throw new UnresolvedReceipt();
+      if ((e as { status?: number })?.status === 410) throw unresolved();
       throw e;
     }
     await clearRestore(key, pending, valid);
@@ -628,6 +686,9 @@ export async function restoreFromLink(
           libraryId: item.library_id,
           libraryEpoch: item.library_epoch,
           revision: item.revision,
+          phase: "reserved" as const,
+          confirmationScope: scope,
+          owner: key[2],
         }
       : undefined;
   const previous = await reserve(item?.newRound ? item : undefined, pending);
@@ -651,7 +712,7 @@ export async function restoreFromLink(
       )
         throw e;
       const fresh = await read(previous.pending).catch(() => {
-        throw new RestoreUnknown();
+        throw e;
       });
       if (await reserve(fresh)) throw new RestoreUnknown();
       valid();
@@ -661,6 +722,7 @@ export async function restoreFromLink(
   if (!restore) return read();
   if (!item || !pending) throw Error();
   let unknown = false;
+  let stored: PendingRestore = pending;
   try {
     // 占用覆盖末次复读，避免旧列表迟到时另一入口已经完成提交并清号。
     await read();
@@ -681,7 +743,14 @@ export async function restoreFromLink(
         }),
       };
       valid();
+      await decideReservation(
+        { key: storedKey, pending, scope },
+        current,
+        "send",
+      );
+      stored = { ...pending, phase: "sending" };
       unknown = true;
+      valid();
       return api(path, options, false);
     });
     unknown = false;
@@ -714,7 +783,7 @@ export async function restoreFromLink(
     // 只有首次请求在进入写事务前明确被拒绝，才重新读取并交给用户选择。
     return await read();
   } finally {
-    if (!unknown) await clearRestore(storedKey, pending);
+    if (!unknown) await clearRestore(storedKey, stored);
   }
 }
 
@@ -747,9 +816,13 @@ export function RecoverNote({
   }, []);
   const current = () => live.current && scope === recoveryScope();
   const [pending, setPending] = useState(false);
+  const [reservation, setReservation] = useState<StoredRestore>();
+  const [cancelFailed, setCancelFailed] = useState(false);
   const [reconfirm, setReconfirm] = useState(false);
   async function review(restore?: Restore) {
     setBusy(true);
+    setReservation(undefined);
+    setCancelFailed(false);
     try {
       const row = await restoreFromLink(
         noteId,
@@ -771,8 +844,25 @@ export function RecoverNote({
     } catch (e) {
       if (live.current) {
         setItem(null);
-        if (e instanceof RestoreUnknown) setPending(true);
-        else setFailed(true);
+        if (e instanceof RestoreUnknown) {
+          setPending(true);
+          if (e instanceof UnresolvedReceipt) setReservation(e.reservation);
+        } else setFailed(true);
+      }
+    } finally {
+      if (live.current) setBusy(false);
+    }
+  }
+  async function cancel() {
+    if (!reservation || busy) return;
+    setBusy(true);
+    try {
+      await cancelRestoreReservation(reservation, current);
+      if (current()) await review();
+    } catch {
+      if (live.current) {
+        setReservation(undefined);
+        setCancelFailed(true);
       }
     } finally {
       if (live.current) setBusy(false);
@@ -797,6 +887,21 @@ export function RecoverNote({
     ) : pending ? (
       <div>
         <p role="status">恢复结果待核对，未重新提交。</p>
+        {reservation && (
+          <>
+            <p>
+              如果恢复请求尚未发送，可以取消本次操作。取消后请重新选择位置并确认。
+            </p>
+            <button
+              className="secondary"
+              disabled={busy}
+              onClick={() => void cancel()}
+            >
+              取消未发送的恢复
+            </button>
+          </>
+        )}
+        {cancelFailed && <p role="alert">未能取消，请核对原恢复回执。</p>}
         <button
           className="secondary"
           autoFocus
