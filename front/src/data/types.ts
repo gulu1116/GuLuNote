@@ -146,6 +146,9 @@ export type QuestionOptions = {
   workflow?: "general" | "compare" | "decisions" | "weekly";
   includeTasks?: boolean;
   pdfIds?: string[];
+  taskIds?: string[];
+  pdfPages?: Record<string, number[]>;
+  collectionId?: string;
 };
 export type Evidence = {
   metadata?: { created_at?: string; updated_at?: string; partial?: boolean };

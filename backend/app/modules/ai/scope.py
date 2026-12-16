@@ -1,0 +1,301 @@
+"""One local materialization for preview, first submission and dispatch checks."""
+from hashlib import sha256
+import hmac
+import time
+from uuid import UUID, uuid5
+
+from sqlalchemy import select, update
+from pydantic import StrictInt
+
+from app.core.types import Command, Counter, digest
+from app.core.errors import Problem, require
+from app.infrastructure import lan_scope
+from app.infrastructure.edit import proof
+from app.infrastructure.schema import jobs
+from app.infrastructure.uow import internal, access
+from app.modules import features
+from app.modules.notes import editing
+from app.worker.queue import fenced
+from . import service, provider, codex, agent, automation
+from .analysis_context import split_document, part_messages, MAX_PARTS
+from .schema import requests, citations, collections
+
+CHANGED = "资料、路径、历史或授权已变化，请重新选择并预览"
+
+
+class Confirmed(Command):
+    expected_provider_revision: Counter | None = None
+    expires: StrictInt | None = None
+    confirmation: str | None = None
+
+
+def validate_collection(tx, scope):
+    from .collections import query
+
+    if "collection_id" not in scope:
+        return
+    require(isinstance(scope["collection_id"], str), "INVALID_INPUT", "请重新选择合集", 422)
+    row = tx.conn.execute(select(collections).where(
+        collections.c.library_id == tx.lid, collections.c.id == scope["collection_id"])).mappings().first()
+    require(row and scope["kind"] == "selected_notes"
+            and set(tx.conn.scalars(query(tx.conn, tx.lid, row["filters_json"]))) == set(scope["note_ids"]),
+            "SCOPE_CHANGED", CHANGED)
+    return dict(id=row["id"], revision=str(row["revision"]), name=row["name"],
+                filters_digest=digest(row["filters_json"]))
+
+
+def wire(r, p, messages, step):
+    if p["kind"] == "codex":
+        return codex.wire(dict(library_id=r["library_id"], provider_id=p["id"], action="invoke",
+                               request_id=str(uuid5(UUID(r["id"]), str(step))), model=p["model"],
+                               messages=messages, library_epoch=r["epoch"]))
+    return provider.wire(p, messages)
+
+
+def envelope(r, p, messages, step):
+    content = wire(r, p, messages, step)
+    return dict(step=step, bytes=len(content), sha256=sha256(content).hexdigest())
+
+
+def describe(tx, prepared):
+    r, payload, p, evidence, members = prepared
+    messages, folders, turns, skipped = service.context(tx, r, payload, evidence)
+    enhanced = payload["provider_snapshot"]["agent_mode"]
+    covered = None
+    if r["kind"] == "analysis":
+        parts, covered = split_document(evidence[0]["excerpt"], 4 if payload.get("rule_id") else MAX_PARTS)
+        calls = [(2*i, part_messages(messages, text, i, len(parts))) for i, text in enumerate(parts)]
+    else:
+        calls = [(0, messages)] if evidence or enhanced or payload["workflow"] == "collection" else []
+    if enhanced:
+        calls = [(16*i, [m[0], {"role": "system", "content": agent.INSTRUCTIONS}, *m[1:]])
+                 for i, m in calls]
+    selected = {e["note_id"] for e in evidence if e["source_kind"] == "note"}
+    members_view = []
+    for nid in sorted(members):
+        row = members[nid]
+        members_view.append(dict(id=nid, revision=str(row["revision"]), folder_id=row["folder_id"],
+                                 hash=row["content_hash"], included=nid in selected))
+    manifest = dict(
+        request_id=r["id"], session_id=r["session_id"], purpose=payload["workflow"],
+        provider=dict(id=p["id"], revision=str(p["revision"]), **payload["provider_snapshot"]),
+        question=r["question"], scope=r["scope_json"], scope_label=payload["scope_label"],
+        target=payload["target"], selection=payload["selection"], collection=payload["collection"],
+        sources=[dict(e, source_revision=str(e["source_revision"])) for e in evidence],
+        context=payload["context_summary"], history_ids=turns, history=messages[1:-1],
+        folders=folders, tree_revision=str(tx.head["tree_revision"]), covered_characters=covered,
+        limits=dict(history_turns=3, question_characters=4000, answer_characters=6000, sources=8,
+                    folders=100, task_description=2000, pdf_pages=4),
+        excluded=skipped + [dict(id=m["id"], reason="未命中或超过本次来源上限") for m in members_view if not m["included"]],
+        members_digest=digest(members_view), payloads=[envelope(r, p, m, i) for i, m in calls],
+        derived_steps=enhanced or len(calls) > 1,
+        rule_id=payload.get("rule_id"), rule_revision=payload.get("rule_revision"),
+        authorization_version=str(tx.head["authorization_version"]),
+        feature_version=features.read(tx.conn, tx.library)[1]["version"],
+    )
+    if covered is not None:
+        source = manifest["sources"][0]
+        source["total_characters"] = len(source["excerpt"])
+        source["excerpt"] = source["excerpt"][:covered]
+        source["metadata_json"] = {**source["metadata_json"], "partial": covered < source["total_characters"]}
+    return manifest, messages, folders
+
+
+def freeze(tx, cmd, kind, rule=None):
+    prepared = service.plan(tx, cmd, kind)
+    r, payload, p, _, _ = prepared
+    if rule:
+        payload.update(rule_id=rule["id"], rule_revision=rule["revision"])
+    view, _, _ = describe(tx, prepared)
+    # 原问题、范围和选段已在业务记录内，作业只留复核所需的选项与摘要。
+    options = cmd.model_dump(mode="json", exclude_none=True, exclude={
+        "authorization_version", "confirmation", "expires", "edit_token",
+        "selection", "question", "scope",
+    })
+    payload["frozen"] = dict(digest=digest(view), payloads=view["payloads"], options=options, opening=lan_scope.opening.get(),
+                             config=digest([p["kind"], p["endpoint"], p["parameters_json"]]))
+    return prepared, view
+
+
+def originals(db, evidence):
+    # Verify the exact original, not just the extracted-page cache.
+    checked = set()
+    for item in evidence:
+        if item["source_kind"] != "pdf" or item["source_id"] in checked:
+            continue
+        key = item["source_id"]
+        target = db.asset_root / key / "original"
+        try:
+            require(str(UUID(key)) == key and not target.parent.is_symlink()
+                    and not target.is_symlink() and target.stat().st_size <= 20 * 1024 * 1024
+                    and sha256(target.read_bytes()).hexdigest() == item["content_hash"],
+                    "SOURCES_CHANGED", CHANGED)
+        except (OSError, ValueError):
+            require(False, "SOURCES_CHANGED", CHANGED)
+        checked.add(key)
+
+
+def review(db, tx, cmd, preview=False):
+    from .routes import Question, Analysis
+    from .organization_routes import Batch
+
+    features.authorize(tx)
+    require(preview or (cmd.confirmation and cmd.expires), "UPGRADE_REQUIRED",
+            "请保留输入，升级后重新选择并预览", 409)
+    require(cmd.library_id == tx.lid and cmd.library_epoch == tx.epoch
+            and cmd.authorization_version == str(tx.head["authorization_version"]),
+            "AUTHORIZATION_CHANGED", CHANGED, 403)
+    p = service.provider(tx, cmd.provider_id)
+    require(cmd.expected_provider_revision == str(p["revision"]), "PROVIDER_CHANGED", CHANGED)
+    require(p["kind"] == "mock" or tx.source == "api" and (
+        access.get()[2] or p["id"] in features.read(tx.conn, tx.library)[1]["verified"]),
+        "UNVERIFIED", "请在部署机确认服务", 403)
+    if isinstance(cmd, Batch):
+        require(len(set(cmd.note_ids)) == len(cmd.note_ids), "INVALID_INPUT", "笔记不可重复", 422)
+        selections = []
+        for nid in cmd.note_ids:
+            row = service.notes.get(tx.conn, tx.lid, nid)
+            selections.append(Analysis(
+                operation_id=str(UUID(digest([cmd.operation_id, nid])[:32], version=4)),
+                library_epoch=tx.epoch, library_id=tx.lid, provider_id=p["id"],
+                note_id=nid, source_revision=str(row["revision"]), mode=cmd.mode))
+    else:
+        if isinstance(cmd, Question):
+            require("scope" in cmd.model_fields_set, "INVALID_INPUT", "请明确选择资料范围", 422)
+        selections = [cmd]
+    prepared, views = [], []
+    for item in selections:
+        plan, view = freeze(tx, item, "question" if isinstance(item, Question) else "analysis")
+        originals(db, plan[3])
+        if isinstance(item, Analysis) or plan[1]["selection"]:
+            nid = item.note_id if isinstance(item, Analysis) else plan[1]["selection"]["note_id"]
+            original = editing.detail(db, tx.conn, tx.library, nid)
+            plan[1]["apply_origin"] = {k: original[k] for k in (
+                "id", "library_id", "library_epoch", "revision", "content_hash",
+                "tree_revision", "edit_token", "authorization_version")}
+            view["origin_digest"] = digest(plan[1]["apply_origin"])
+        prepared.append(plan)
+        views.append(view)
+    expires = int(time.time()) + 300 if preview else cmd.expires
+    binding = dict(expires=expires, previews=views, operation_id=cmd.operation_id,
+                   input=cmd.model_dump(mode="json", exclude={"confirmation", "expires"}),
+                   configuration=prepared[0][1]["frozen"]["config"])
+    # A signed summary permits a field-level explanation without caching previews.
+    groups = {
+        "资料或修订": ("sources", "members_digest", "target", "selection"),
+        "目录或合集": ("folders", "tree_revision", "scope_label", "collection"),
+        "历史": ("history_ids", "history"),
+        "请求内容": ("payloads", "question", "purpose", "scope"),
+        "服务或权限": ("provider", "authorization_version", "feature_version"),
+    }
+    checks = [digest([[v[k] for k in keys] for v in views]) for keys in groups.values()]
+    signature = proof(db, tx.conn, tx.library, "ai-scope", p, binding)["edit_token"]
+    token = ".".join([*checks, signature])
+    if preview:
+        return dict(expires=expires, confirmation=token, previews=views)
+    require(expires > time.time(), "PREVIEW_EXPIRED", "确认已到期，请重新预览")
+    if not hmac.compare_digest(token.encode(), cmd.confirmation.encode()):
+        prior = cmd.confirmation.split(".", len(checks))
+        changed = [key for key, before, after in zip(groups, prior, checks) if before != after]
+        label = "、".join(changed) or "原确认"
+        raise Problem("PREVIEW_CHANGED", label + "已变化，请重新选择并预览",
+                      details={"changed": changed})
+    return prepared
+
+
+def recheck(tx, job, db):
+    from .routes import Question, Analysis
+
+    payload = job["payload_json"]
+    frozen = payload.get("frozen")
+    require(frozen and job["epoch"] == tx.epoch and job["library_id"] == tx.lid
+            and features.authorized_job(tx, job), "AUTHORIZATION_CHANGED", CHANGED, 403)
+    if frozen.get("opening"):
+        require(lan_scope.current(db.config.root) == frozen["opening"], "LAN_DISABLED", CHANGED, 403)
+    rule = automation.validate_job(tx, payload)
+    row = tx.conn.execute(select(requests).where(
+        requests.c.id == payload["request_id"], requests.c.library_id == tx.lid,
+        requests.c.epoch == tx.epoch, requests.c.job_id == job["id"])).mappings().first()
+    require(row and row["state"] in ("queued", "generating"), "SOURCES_CHANGED", CHANGED)
+    options = frozen["options"]
+    if row["kind"] == "question":
+        scope = dict(row["scope_json"])
+        if payload["selection"] or payload["workflow"] == "collection":
+            scope.pop("include_archived", None)
+        cmd = Question(**options, scope=scope, question=row["question"], selection=payload["selection"])
+    else:
+        cmd = Analysis(**options)
+    prepared = service.plan(tx, cmd, row["kind"])
+    r, meta, p, ev, _ = prepared
+    if rule:
+        meta.update(rule_id=rule["id"], rule_revision=rule["revision"])
+    view, messages, folders = describe(tx, prepared)
+    originals(db, ev)
+    stored = [dict(e) for e in tx.conn.execute(select(citations).where(
+        citations.c.request_id == row["id"]).order_by(citations.c.evidence_id)).mappings()]
+    require(frozen["digest"] == digest(view) and frozen["payloads"] == view["payloads"] and ev == stored
+            and frozen["config"] == digest([p["kind"], p["endpoint"], p["parameters_json"]])
+            and all(r[k] == row[k] for k in r if k not in ("state", "dispatch_state"))
+            and all(meta[k] == payload.get(k) for k in meta), "PREVIEW_CHANGED", CHANGED)
+    return r, p, ev, messages, folders
+
+
+def permit(db, job, p, messages, step):
+    """Commit intent separately so a stop can still win at transport handoff."""
+    rid = job["payload_json"]["request_id"]
+
+    def record(tx, handoff=False, content=None):
+        current = fenced(tx, job)
+        r, provider_row, _, _, _ = recheck(tx, current, db)
+        expected = wire(r, provider_row, messages, step)
+        if content is not None:
+            require(content == expected, "PREVIEW_CHANGED", CHANGED)
+        entry = envelope(r, p, messages, step)
+        payload = dict(current["payload_json"])
+        log = list(payload.get("dispatch_log", []))
+        if handoff:
+            require(log and log[-1] == entry, "PREVIEW_CHANGED", CHANGED)
+            log[-1]["handed_off"] = True
+        else:
+            require(not any(i["step"] == step for i in log), "ALREADY_DISPATCHED", CHANGED)
+            planned = {item["step"]: item for item in payload["frozen"]["payloads"]}
+            if step in planned:
+                require(entry == planned[step], "PREVIEW_CHANGED", CHANGED)
+            else:
+                # Only follow-up calls produced by the bounded agent or part summarizer.
+                require(log and log[-1].get("handed_off") and step > log[-1]["step"]
+                        and (payload["provider_snapshot"]["agent_mode"] or r["kind"] == "analysis"),
+                        "PREVIEW_CHANGED", CHANGED)
+            log.append(entry)
+        tx.conn.execute(update(jobs).where(jobs.c.id == job["id"]).values(
+            payload_json={**payload, "dispatch_log": log}))
+        tx.conn.execute(update(requests).where(requests.c.id == rid).values(
+            dispatch_state="handed_off" if handoff else "intent"))
+
+    internal(db, job["epoch"], record)
+
+    def authorize(content=None):
+        internal(db, job["epoch"], lambda tx: record(tx, True, content))
+
+    return authorize
+
+
+def check_apply(db, tx, rid, cmd):
+    from app.infrastructure.edit import check
+
+    payload = tx.conn.scalar(select(jobs.c.payload_json).join(
+        requests, requests.c.job_id == jobs.c.id).where(
+        requests.c.id == rid, requests.c.library_id == tx.lid, requests.c.epoch == tx.epoch,
+        requests.c.state == "completed", jobs.c.library_id == tx.lid, jobs.c.epoch == tx.epoch,
+        jobs.c.state == "succeeded"))
+    origin = (payload or {}).get("apply_origin")
+    require(origin and payload.get("feature_version") == features.read(tx.conn, tx.library)[1]["version"]
+            and payload["request_id"] == rid and cmd.edit_token == origin["edit_token"]
+            and cmd.library_id == origin["library_id"] and tx.epoch == origin["library_epoch"]
+            and cmd.authorization_version == origin["authorization_version"],
+            "EDIT_TOKEN_INVALID", "请保留输入并重新预览")
+    current = editing.detail(db, tx.conn, tx.library, origin["id"])
+    check(cmd, current, origin["revision"])
+    require(current["content_hash"] == origin["content_hash"]
+            and current["tree_revision"] == origin["tree_revision"], "PREVIEW_CHANGED", CHANGED)
+    features.authorize(tx)

@@ -15,7 +15,7 @@ API = "/api/v1/"
 
 
 def selected(notes, task):
-    return dict(kind="selected_notes", note_ids=notes, include_tasks=True)
+    return dict(kind="selected_notes", note_ids=notes, include_tasks=True, task_ids=[task["id"]])
 
 
 def exercise(client, db, mapped):

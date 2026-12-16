@@ -142,10 +142,13 @@ def register(app):
 
     @app.post("/api/v1/ai/selection/apply")
     def apply(cmd: Edit, request: Request):
-        return respond(
-            request,
-            transact(db, cmd, "POST /ai/selection/apply", lambda tx: selection_edit.apply(tx, cmd)),
-        )
+        from .scope import check_apply
+
+        def action(tx):
+            check_apply(db, tx, cmd.request_id, cmd)
+            return selection_edit.apply(tx, cmd)
+
+        return respond(request, transact(db, cmd, "POST /ai/selection/apply", action))
 
     @app.post("/api/v1/ai/selection/{id}/undo")
     def undo(id: str, cmd: Command, request: Request):

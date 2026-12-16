@@ -114,6 +114,10 @@ def register(app):
                 tx.conn.execute(
                     rules.insert().values(id=id, library_id=tx.lid, created_at=now(), **values)
                 )
+            from app.modules.workspace_settings import store
+
+            store(tx, "rule_scope_" + id,
+                  automation.grant(tx, dict(id=id, **values)) if cmd.enabled else "")
             return {"id": id, "revision": str(values["revision"])}
 
         return respond(request, transact(db, cmd, "POST /ai/organization/rules", action))

@@ -31,7 +31,14 @@ def rotate(db):
 
 
 def send(client, route, **body):
-    result = post(client, route, **body)
+    boot = bootstrap(client)
+    body.update(operation_id=uid(), library_id=boot["library_id"], library_epoch=client.epoch,
+                authorization_version=boot["authorization_version"], expected_provider_revision="1")
+    response = client.post("/api/v1/ai/scope-preview", json=body)
+    assert response.status_code == 200, response.text
+    confirmation = response.json()["data"]
+    result = post(client, route, **body, expires=confirmation["expires"],
+                  confirmation=confirmation["confirmation"])
     assert result.status_code == 202, result.text
     return result.json()["data"]
 

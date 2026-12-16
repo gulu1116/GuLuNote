@@ -7,11 +7,21 @@ from app.modules.search.service import scope_query
 from app.modules.assets.schema import assets, refs
 from app.modules.tasks.schema import tasks, task_links
 
-EXTRA_FIELDS = {"pdf_asset_ids", "include_tasks"}
+EXTRA_FIELDS = {"pdf_asset_ids", "pdf_pages", "include_tasks", "task_ids", "collection_id"}
 
 
 def note_scope(scope):
     return {k: v for k, v in scope.items() if k not in EXTRA_FIELDS}
+
+
+def eligible(tx, scope):
+    from app.modules.catalog.schema import closure, folders
+    from app.modules.notes.schema import notes
+
+    blocked = select(closure.c.descendant_id).join(
+        folders, folders.c.id == closure.c.ancestor_id
+    ).where(closure.c.library_id == tx.lid, folders.c.state != "active")
+    return scope_query(tx.conn, tx.lid, note_scope(scope)).where(notes.c.folder_id.not_in(blocked))
 
 
 def canonical_scope(scope):
@@ -21,7 +31,7 @@ def canonical_scope(scope):
         value.pop("include_tasks", None)
     if not value.get("pdf_asset_ids"):
         value.pop("pdf_asset_ids", None)
-    for key in ["note_ids", "pdf_asset_ids"]:
+    for key in ["note_ids", "pdf_asset_ids", "task_ids"]:
         if isinstance(value.get(key), list):
             value[key] = sorted(value[key])
     return value
@@ -70,7 +80,7 @@ def validate(tx, request, evidence):
     scope = request["scope_json"]
     allowed = {
         n["id"]: n
-        for n in tx.conn.execute(scope_query(tx.conn, tx.lid, note_scope(scope))).mappings()
+        for n in tx.conn.execute(eligible(tx, scope)).mappings()
     }
     for e in evidence:
         require(e["state"] == "active", "SOURCES_CHANGED", "来源已不可用")
@@ -81,7 +91,8 @@ def validate(tx, request, evidence):
                 .mappings()
                 .first()
             )
-            valid = scope.get("include_tasks") and row and task_hash(row) == e["content_hash"]
+            valid = (scope.get("include_tasks") and row and task_hash(row) == e["content_hash"]
+                     and ("task_ids" not in scope or row["id"] in scope["task_ids"]))
         elif kind == "pdf":
             row = asset(tx, e["source_id"])
             valid = (
@@ -99,17 +110,20 @@ def validate(tx, request, evidence):
 
 def task_evidence(tx, scope, allowed):
     require(type(scope.get("include_tasks", False)) is bool, "INVALID_INPUT", "待办范围无效", 422)
-    if not scope.get("include_tasks"):
+    ids = scope.get("task_ids", [])
+    require(isinstance(ids, list) and len(ids) <= 4 and all(isinstance(i, str) for i in ids)
+            and len(set(ids)) == len(ids) and bool(ids) == scope.get("include_tasks", False),
+            "INVALID_INPUT", "请逐项选择最多四项任务并重新预览", 422)
+    if not ids:
         return [], 0
     rows = list(
         tx.conn.execute(
-            task_query(tx, scope, allowed).order_by(
-                tasks.c.completed_at.is_not(None), tasks.c.updated_at.desc()
-            )
+            task_query(tx, scope, allowed).where(tasks.c.id.in_(ids)).order_by(tasks.c.id)
         ).mappings()
     )
     evidence = []
-    for t in rows[:4]:
+    require(len(rows) == len(ids), "SOURCES_CHANGED", "所选任务已变化")
+    for t in rows:
         evidence.append(
             dict(
                 note_id=None,
@@ -119,6 +133,7 @@ def task_evidence(tx, scope, allowed):
                 content_hash=task_hash(t),
                 title=t["title"],
                 path_json=["计划与待办"],
+                metadata_json={"partial": len(t["description"]) > 2000},
                 anchor="",
                 state="active",
                 excerpt=f"事项：{t['title']}\n状态：{'已完成' if t['completed_at'] else '未完成'}\n计划类型：{t['plan_kind']}\n计划起始：{t['plan_start'] or '未安排'}\n截止：{t['due_date'] or '未设置'}\n最近修改：{t['updated_at']}\n说明：{t['description'][:2000]}",
@@ -136,6 +151,8 @@ def redact_jobs(tx, ids):
     ))).mappings():
         payload = dict(job["payload_json"])
         payload.pop("selection", None)
+        payload.pop("apply_origin", None)
+        payload.pop("frozen", None)
         payload.pop("context_summary", None)
         tx.conn.execute(update(jobs).where(jobs.c.id == job["id"]).values(payload_json=payload))
 

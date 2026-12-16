@@ -15,7 +15,8 @@ from .history import readable
 from app.infrastructure.schema import jobs
 from app.modules.notes import service as notes
 from .schema import providers, requests, citations, analyses
-from . import service
+from . import service, scope
+from .organization_routes import Batch
 from .provider import validate_endpoint, normalize_endpoint
 
 
@@ -63,12 +64,11 @@ class ProviderTest(Expected):
     agent_test: bool = False
 
 
-class Question(Command):
+class Question(scope.Confirmed):
     mode: Literal["basic", "agent"] | None = None
     question: str = Field(min_length=1, max_length=20000)
     scope: dict = Field(default_factory=lambda: {"kind": "all"})
     provider_id: str
-    expected_provider_revision: Counter | None = None
     session_id: str | None = None
     selection: dict | None = None
     target_note_id: str | None = None
@@ -76,7 +76,7 @@ class Question(Command):
     workflow: Literal["general", "compare", "decisions", "weekly", "project", "study", "rewrite", "collection"] = "general"
 
 
-class Analysis(Command):
+class Analysis(scope.Confirmed):
     mode: Literal["basic", "agent"] = "basic"
     note_id: str
     source_revision: Counter
@@ -323,6 +323,15 @@ def register(app):
             result = list_models(p, secret)
         return response(request, result)
 
+    @app.post("/api/v1/ai/scope-preview")
+    def preview(cmd: Question | Analysis | Batch, request: Request):
+        from app.infrastructure.uow import locked_tx
+
+        with db.gate.shared(), db.engine.begin() as conn:
+            tx = locked_tx(db, conn)
+            tx.source = "api"
+            return response(request, scope.review(db, tx, cmd, preview=True))
+
     @app.post("/api/v1/ai/questions")
     def question(cmd: Question, request: Request):
         return respond(
@@ -331,7 +340,7 @@ def register(app):
                 db,
                 cmd,
                 "POST /ai/questions",
-                lambda tx: service.create(tx, cmd, "question"),
+                lambda tx: service.persist(tx, scope.review(db, tx, cmd)[0]),
                 status=202,
             ),
         )
@@ -344,7 +353,7 @@ def register(app):
                 db,
                 cmd,
                 "POST /ai/analyses",
-                lambda tx: service.create(tx, cmd, "analysis"),
+                lambda tx: service.persist(tx, scope.review(db, tx, cmd)[0]),
                 status=202,
             ),
         )
@@ -364,6 +373,7 @@ def register(app):
                 for k in [
                     "id",
                     "epoch",
+                    "dispatch_state",
                     "session_id",
                     "state",
                     "result_json",
@@ -393,6 +403,9 @@ def register(app):
                 .first()
             )
             if job:
+                origin = job["payload_json"].get("apply_origin")
+                if origin and r["epoch"] == library["epoch"] and r["state"] == "completed":
+                    data["apply_origin"] = origin
                 data["phase"] = job["phase"]
                 data["progress_current"] = int(job["progress_current"])
                 data["progress_total"] = int(job["progress_total"])
@@ -430,6 +443,9 @@ def register(app):
                 except Problem:
                     e.update(excerpt="", title="", path_json=[], metadata_json=None, state="unavailable")
                     data["selection"] = None
+                    data.pop("apply_origin", None)
+                    if r["dispatch_state"] == "late":
+                        data["result_json"] = None
                 e["source_revision"] = str(e["source_revision"])
             selection = data.get("selection")
             if selection and not any(e["state"] == "active" and e["note_id"] == selection.get("note_id")
@@ -611,7 +627,8 @@ def register(app):
         from .organization import apply_analysis
 
         def action(tx):
-            return apply_analysis(tx, id, cmd)
+            scope.check_apply(db, tx, id, cmd)
+            return apply_analysis(tx, id, cmd, db=db)
 
         return respond(request, transact(db, cmd, "POST /ai/analyses/" + id + "/apply", action))
 

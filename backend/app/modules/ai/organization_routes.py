@@ -4,17 +4,17 @@ from typing import Literal
 from pydantic import Field
 from fastapi import Request, Query
 from sqlalchemy import select
-from app.core.types import Command, Empty, uid, now, iso
+from app.core.types import Empty, uid, now, iso
 from app.core.errors import require
 from app.infrastructure.uow import transact
 from .history import readable
 from app.main import response, respond
 from app.modules.notes import service as notes
 from .schema import batches, operations
-from . import service, organization
+from . import service, organization, scope
 
 
-class Batch(Command):
+class Batch(scope.Confirmed):
     note_ids: list[str] = Field(min_length=1, max_length=20)
     provider_id: str
     mode: Literal["basic", "agent"] = "basic"
@@ -25,27 +25,12 @@ def register(app, snapshot):
 
     @app.post("/api/v1/ai/organization/batches")
     def create(cmd: Batch, request: Request):
-        from .routes import Analysis
-
         def action(tx):
-            require(
-                len(set(cmd.note_ids)) == len(cmd.note_ids), "INVALID_INPUT", "笔记不可重复", 422
-            )
+            plans = scope.review(db, tx, cmd)
             bid, items = uid(), []
-            for id in cmd.note_ids:
+            for id, plan in zip(cmd.note_ids, plans, strict=True):
                 note = notes.get(tx.conn, tx.lid, id)
-                result = service.create(
-                    tx,
-                    Analysis(
-                        operation_id=uid(),
-                        library_epoch=tx.epoch,
-                        note_id=id,
-                        source_revision=str(note["revision"]),
-                        provider_id=cmd.provider_id,
-                        mode=cmd.mode,
-                    ),
-                    "analysis",
-                )
+                result = service.persist(tx, plan)
                 items.append(
                     {"note_id": id, "title": note["title"], "request_id": result["request_id"]}
                 )

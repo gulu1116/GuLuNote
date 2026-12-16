@@ -1,3 +1,4 @@
+import { confirmScope, type SendPreview } from "../lib/scope-preview";
 import { mergeTask, readTask, sameScope, submitTask } from "./tasks";
 import { readDevice, mergeDevice } from "./device-settings";
 import { saveSettings, settingsKey, pendingSettings } from "./settings";
@@ -74,7 +75,7 @@ export async function api<T = any>(
   };
   const featureVersion = boot?.capabilities?.feature_state?.version;
   const outbound =
-    /^\/(ai\/(questions|analyses|organization\/(rules|batches))|providers\/[^/]+\/(test|models|codex\/(models|login)))/.test(
+    /^\/(ai\/(scope-preview|questions|analyses|selection\/apply|organization\/(rules|batches))|providers\/[^/]+\/(test|models|codex\/(models|login)))/.test(
       path,
     ) &&
     (options.method === "POST" || path.endsWith("/models"));
@@ -250,7 +251,14 @@ type QuestionIntent = {
 };
 
 // 问题可能已经外发。原上下文和输入沿用旧存储键，旧版的裸操作号也只能查回执。
-async function submitQuestion(key: string, data: object, offerNew: boolean) {
+const isOnline = () => globalThis.navigator?.onLine !== false;
+export async function submitAI(
+  key: string,
+  data: object,
+  path = "/ai/questions",
+) {
+  if (!isOnline()) throw Error("离线时仅保留输入，请联网后重新预览");
+  if (!boot) await connect();
   const raw = sessionStorage.getItem(key);
   const library = libraryScope();
   const version = boot.capabilities?.feature_state?.version;
@@ -280,7 +288,12 @@ async function submitQuestion(key: string, data: object, offerNew: boolean) {
       false,
     );
     if (!current()) throw Error("原请求已变化，请重新核对");
-    if (receipt.state === "committed" && receipt.result?.request_id) {
+    if (
+      receipt.state === "committed" &&
+      (path === "/ai/organization/batches"
+        ? receipt.result?.id
+        : receipt.result?.request_id)
+    ) {
       save(pending.filter((p) => p.operation !== entry.operation));
       return receipt.result;
     }
@@ -296,16 +309,28 @@ async function submitQuestion(key: string, data: object, offerNew: boolean) {
     throw Error(
       pending.length ? "原问题待核对，未重发" : "权限已变化，请刷新并重新确认",
     );
-  if (
-    pending.length &&
-    (!offerNew ||
-      !window.confirm(
-        "原问题尚未查到回执，可能已发送。保留原操作待核对，并按当前授权另发一次独立提问？可能产生额外费用。",
-      ))
-  )
-    throw Error("原问题待核对，未重发");
-  if (!allowed()) throw Error("权限已变化，请重新确认");
+  if (pending.length) throw Error("原问题待核对，未重发");
   const operation = uid();
+  const original = JSON.parse(
+    JSON.stringify({
+      ...data,
+      library_id: boot.library_id,
+      library_epoch: epoch,
+      operation_id: operation,
+      authorization_version: authorization,
+    }),
+  );
+  const preview = await api<SendPreview>(
+    "/ai/scope-preview",
+    { method: "POST", body: JSON.stringify(original) },
+    false,
+  );
+  if (!allowed()) throw Error("权限已变化，请重新确认");
+  if (!preview.confirmation || !preview.expires || !preview.previews?.length)
+    throw Error("预览不可用，已保留输入");
+  if (!(await confirmScope(preview)))
+    throw Error("已取消发送，请核对范围后重新预览");
+  if (!allowed() || !isOnline()) throw Error("连接或权限已变化，请重新确认");
   const rows = [{ operation, library, version, authorization }, ...pending];
   save(rows);
   const clear = () => {
@@ -314,18 +339,24 @@ async function submitQuestion(key: string, data: object, offerNew: boolean) {
   try {
     // 已刷新过授权，禁用通用的 CSRF 自动重试，避免在换证后重送原号。
     const result = await api(
-      "/ai/questions",
+      path,
       {
         method: "POST",
         body: JSON.stringify({
-          ...data,
-          library_epoch: epoch,
-          operation_id: operation,
+          ...original,
+          confirmation: preview.confirmation,
+          expires: preview.expires,
         }),
       },
       false,
     );
-    if (!result?.request_id || libraryScope() !== library) throw Error();
+    if (
+      !(path === "/ai/organization/batches"
+        ? result?.id
+        : result?.request_id) ||
+      libraryScope() !== library
+    )
+      throw Error();
     clear();
     return result;
   } catch (error) {
@@ -343,12 +374,11 @@ export async function writeRecoverable(
   path: string,
   data: object,
   context: string,
-  offerNewQuestion = false,
+  _offerNewQuestion = false,
 ) {
   if (!boot) await connect();
   const key = `gulunote.request.${JSON.stringify([boot.library_epoch, path, context, data])}`;
-  if (path === "/ai/questions")
-    return submitQuestion(key, data, offerNewQuestion);
+  if (path === "/ai/questions") return submitAI(key, data);
   const operation = sessionStorage.getItem(key) || uid();
   sessionStorage.setItem(key, operation);
   try {
@@ -2330,8 +2360,13 @@ export async function askServer(
   const scopeValue = {
     ...selected,
     include_archived: includeArchived,
-    ...(options.includeTasks ? { include_tasks: true } : {}),
-    ...(options.pdfIds?.length ? { pdf_asset_ids: options.pdfIds } : {}),
+    ...(options.collectionId ? { collection_id: options.collectionId } : {}),
+    ...(options.includeTasks
+      ? { include_tasks: true, task_ids: options.taskIds }
+      : {}),
+    ...(options.pdfIds?.length
+      ? { pdf_asset_ids: options.pdfIds, pdf_pages: options.pdfPages }
+      : {}),
   };
   const providerId = options.providerId || (await selectedProvider());
   const provider = (await api("/providers")).items.find(

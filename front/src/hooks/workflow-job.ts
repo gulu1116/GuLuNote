@@ -14,6 +14,7 @@ export type WorkflowOutput = {
   }[];
 };
 export type WorkflowJob = {
+  apply_origin?: import("../lib/scope-preview").ApplyOrigin;
   id: string;
   state: string;
   phase?: string;

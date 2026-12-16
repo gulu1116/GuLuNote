@@ -1,3 +1,5 @@
+import { TaskSourcesPicker } from "../components/TaskSourcesPicker";
+import { pageNumbers } from "../lib/scope-preview";
 import {
   ResizeHandle,
   usePanelWidth,
@@ -49,6 +51,8 @@ type SavedView = {
   collectionId?: string;
   workflow?: QuestionOptions["workflow"];
   pdfIds?: string[];
+  taskIds?: string[];
+  pageInputs?: Record<string, string>;
   includeTasks?: boolean;
   id: string;
   scope: string;
@@ -75,7 +79,7 @@ function savedView(): SavedView | null {
       collectionId: params.get("collection") || undefined,
       archived: false,
       workflow: workflow && workflow in workflowPrompts ? workflow : "general",
-      includeTasks: workflow === "weekly",
+      includeTasks: false,
     };
   try {
     return JSON.parse(
@@ -122,6 +126,11 @@ export function Assistant() {
   const [workflow, setWorkflow] = useState<QuestionOptions["workflow"]>(
     initial?.workflow || "general",
   );
+  const [taskIds, setTaskIds] = useState<string[]>(initial?.taskIds || []);
+  const [collectionId, setCollectionId] = useState(initial?.collectionId);
+  const [pageInputs, setPageInputs] = useState<Record<string, string>>(
+    initial?.pageInputs || {},
+  );
   const [pdfIds, setPdfIds] = useState<string[]>(initial?.pdfIds || []);
   const [includeTasks, setIncludeTasks] = useState(
     initial?.includeTasks || false,
@@ -163,11 +172,6 @@ export function Assistant() {
   activeSession.current = sessionId;
   const controller = useRef<AbortController | null>(null);
   const notesKey = data!.notes.map((n) => n.id).join(",");
-  useEffect(() => {
-    setSelected((old) =>
-      old.filter((id) => data!.notes.some((n) => n.id === id)),
-    );
-  }, [notesKey]);
   const waiting = entries.some((e) =>
     ["queued", "generating"].includes(e.status),
   );
@@ -246,6 +250,9 @@ export function Assistant() {
         question,
         mode: requestMode,
         pdfIds,
+        taskIds,
+        collectionId,
+        pageInputs,
         includeTasks,
       }),
     );
@@ -261,10 +268,14 @@ export function Assistant() {
     question,
     requestMode,
     pdfIds.join(","),
+    taskIds,
+    collectionId,
+    pageInputs,
     includeTasks,
   ]);
   useEffect(() => {
-    if (!initial?.collectionId) return;
+    if (!initial?.collectionId || initial.id || initial.selected?.length)
+      return;
     let active = true;
     api("/ai/collections")
       .then((r) => {
@@ -323,7 +334,9 @@ export function Assistant() {
             : c.scope.kind === "section"
               ? sections.items.find((s: any) => s.id === c.scope.section_id)
                   ?.code || "selected"
-              : c.scope.kind === "all" ? "all" : "selected";
+              : c.scope.kind === "all"
+                ? "all"
+                : "selected";
       const p = configured.items.find((p: Provider) => p.id === c.provider_id);
       if (p) localStorage.setItem("gulunote.provider", p.id);
       resetConversation();
@@ -344,6 +357,16 @@ export function Assistant() {
       setWorkflow(c.workflow || "general");
       setRequestMode(c.mode || "basic");
       setPdfIds(c.scope.pdf_asset_ids || []);
+      setTaskIds(c.scope.task_ids || []);
+      setCollectionId(c.scope.collection_id);
+      setPageInputs(
+        Object.fromEntries(
+          Object.entries(c.scope.pdf_pages || {}).map(([id, pages]) => [
+            id,
+            pages.join(","),
+          ]),
+        ),
+      );
       setIncludeTasks(!!c.scope.include_tasks);
       setError("");
       followBottom.current = true;
@@ -467,6 +490,11 @@ export function Assistant() {
         {
           workflow,
           pdfIds,
+          taskIds,
+          collectionId,
+          pdfPages: Object.fromEntries(
+            pdfIds.map((id) => [id, pageNumbers(pageInputs[id] || "")]),
+          ),
           includeTasks,
           mode: requestMode,
           providerId: provider?.id,
@@ -511,13 +539,6 @@ export function Assistant() {
   const allowedAssets = data!.assets.filter((a) =>
     availableNotes.some((n) => n.id === a.noteId),
   );
-  const assetKey = allowedAssets.map((a) => a.id).join(",");
-  useEffect(() => {
-    setPdfIds((old) => {
-      const next = old.filter((id) => allowedAssets.some((a) => a.id === id));
-      return next.length === old.length ? old : next;
-    });
-  }, [assetKey]);
   return (
     <section
       className={`content-panel assistant-page ${historyOpen && !demoMode ? "history-open" : "history-hidden"}`}
@@ -646,7 +667,6 @@ export function Assistant() {
                     newTopic();
                     setWorkflow(key);
                     setQuestion(workflowPrompts[key]);
-                    if (key === "weekly") setIncludeTasks(true);
                   }}
                 >
                   <option value="general">自由提问</option>
@@ -695,9 +715,53 @@ export function Assistant() {
                         setIncludeTasks(e.target.checked);
                       }}
                     />
-                    包含所选范围的待办（最多 4
-                    项，优先未完成；全库范围含未关联笔记的待办）
+                    附带我勾选的待办
                   </label>
+                  {includeTasks && (
+                    <TaskSourcesPicker
+                      selected={taskIds}
+                      notes={
+                        scope === "all"
+                          ? undefined
+                          : availableNotes.map((n) => n.id)
+                      }
+                      disabled={locked}
+                      onChange={(ids) => {
+                        newTopic();
+                        setTaskIds(ids);
+                      }}
+                    />
+                  )}
+                  {pdfIds.map((id) => (
+                    <div key={id}>
+                      <label>
+                        {allowedAssets.find((a) => a.id === id)?.name || id} ·
+                        PDF 页码
+                        <input
+                          className="form-input"
+                          disabled={locked}
+                          placeholder="1-2,4"
+                          value={pageInputs[id] || ""}
+                          onChange={(e) => {
+                            newTopic();
+                            setPageInputs({
+                              ...pageInputs,
+                              [id]: e.target.value,
+                            });
+                          }}
+                        />
+                      </label>
+                      <button
+                        disabled={locked}
+                        onClick={() => {
+                          newTopic();
+                          setPdfIds(pdfIds.filter((i) => i !== id));
+                        }}
+                      >
+                        移除此附件
+                      </button>
+                    </div>
+                  ))}
                   <PdfSources
                     assets={allowedAssets}
                     selected={pdfIds}
@@ -768,7 +832,7 @@ export function Assistant() {
                       newTopic();
                       setWorkflow(key);
                       setQuestion(workflowPrompts[key]);
-                      setIncludeTasks(key === "weekly");
+
                       input.current?.focus();
                     }}
                   >
@@ -879,6 +943,7 @@ export function Assistant() {
             className="primary"
             disabled={draftScope === "selected" && !draftSelected.length}
             onClick={() => {
+              setCollectionId(undefined);
               setScope(draftScope);
               setSelected(draftSelected);
               newTopic();

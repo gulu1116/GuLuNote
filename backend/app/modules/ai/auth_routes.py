@@ -38,6 +38,7 @@ def register(app):
 
     @app.get("/api/v1/providers/{id}/codex/status")
     def status(id: str, request: Request):
+        features.check_probe(db)
         library, p = lookup(id)
         data = codex.call(db.config, library["id"], id, "status", library_epoch=library["epoch"])
         return response(request, {**data, "revision": str(p["revision"])})

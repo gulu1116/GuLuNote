@@ -87,9 +87,9 @@ export function Knowledge() {
         setScope({
           kind: "selected_notes",
           note_ids: matched.note_ids,
-          include_tasks: true,
+          collection_id: chosen.id,
         });
-      } else setScope({ ...c.scope_json, include_tasks: true });
+      } else setScope({ ...c.scope_json });
       setUpdating(c);
       setError("");
     } catch (e) {
@@ -151,10 +151,10 @@ export function Knowledge() {
               )}
               {tab === "project" && projectId && (
                 <ProjectCard
+                  key={projectId}
                   scope={{
                     kind: "folder",
                     folder_id: projectId,
-                    include_tasks: true,
                   }}
                   scopeRef={{ folder: projectId }}
                   title={

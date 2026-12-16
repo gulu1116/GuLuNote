@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo
 from app.modules import features
 from sqlalchemy import select, update, func
 from app.core.errors import require, Problem
-from app.core.types import now, uid
+from app.core.types import now, uid, digest
 from app.infrastructure.schema import jobs
 from app.worker.queue import enqueue, publish
 from app.worker.registry import handlers
@@ -45,11 +45,31 @@ def matches(tx, rule, note):
     )
 
 
+def grant(tx, rule):
+    from .service import provider
+
+    p = provider(tx, rule["provider_id"])
+    paths = [[(f["id"], f["name"]) for f in path(tx.conn, tx.lid, folder_id)]
+             for folder_id in (rule["source_folder_id"], rule["target_folder_id"]) if folder_id]
+    return digest([tx.lid, tx.epoch, rule["id"], rule["revision"], p["id"], p["revision"],
+                   rule["mode"], rule["keywords_json"], rule["tag_names_json"], paths,
+                   rule["daily_limit"], str(tx.head["authorization_version"]),
+                   features.read(tx.conn, tx.library)[1]["version"]])
+
+
+def approved(tx, rule):
+    saved = notes.setting(tx.conn, tx.lid, "rule_scope_" + rule["id"], None)
+    try:
+        return saved and saved == grant(tx, rule)
+    except Problem:
+        return False
+
+
 def schedule(tx, rule, note, nonce=None):
     state = features.read(tx.conn, tx.library)[1]
     if not state["automation"] or rule["provider_id"] not in state["verified"]:
         return None
-    if not rule["enabled"] or not matches(tx, rule, note):
+    if not rule["enabled"] or not approved(tx, rule) or not matches(tx, rule, note):
         return None
     if rule["mode"] == "organize" and note.get("manual_folder"):
         return None
@@ -65,6 +85,8 @@ def schedule(tx, rule, note, nonce=None):
             "note_id": note["id"],
             "source_folder_id": note["folder_id"],
             "content_hash": note["content_hash"],
+            "note_revision": note["revision"],
+            "tree_revision": tx.head["tree_revision"],
         },
         key,
         max_attempts=1,
@@ -81,7 +103,7 @@ def schedule(tx, rule, note, nonce=None):
 def on_save(tx, note):
     from app.infrastructure.uow import access
     session = access.get()
-    if session and session[3].startswith("POST /imports"):
+    if not session or not (session[3] == "POST /notes" or session[3].endswith("/content")):
         return
     for rule in tx.conn.execute(
         select(rules).where(rules.c.library_id == tx.lid, rules.c.enabled.is_(True))
@@ -94,7 +116,7 @@ def validate_job(tx, payload):
         return None
     rule = get_rule(tx, payload["rule_id"])
     require(
-        rule["enabled"] and rule["revision"] == payload["rule_revision"],
+        rule["enabled"] and rule["revision"] == payload["rule_revision"] and approved(tx, rule),
         "RULE_PAUSED",
         "规则已暂停或变更",
     )
@@ -120,6 +142,8 @@ def prepare(tx, job):
         return {"skipped": exc.code}
     if (
         note["content_hash"] != payload["content_hash"]
+        or note["revision"] != payload.get("note_revision")
+        or tx.head["tree_revision"] != payload.get("tree_revision")
         or note["folder_id"] != payload["source_folder_id"]
         or not matches(tx, rule, note)
         or (rule["mode"] == "organize" and note["manual_folder"])
@@ -131,6 +155,7 @@ def prepare(tx, job):
             select(jobs.c.state)
             .where(
                 jobs.c.library_id == tx.lid,
+                jobs.c.epoch == tx.epoch,
                 jobs.c.type == "provider_test",
                 jobs.c.payload_json["provider_id"].as_string() == provider["id"],
                 jobs.c.payload_json["revision"].as_integer() == provider["revision"],
@@ -168,7 +193,8 @@ def prepare(tx, job):
         return {"skipped": "已达到本规则每日篇数上限"}
     if rule["target_folder_id"]:
         folder(tx.conn, tx.lid, rule["target_folder_id"])
-    created = service.create(
+    from .scope import freeze
+    plan, _ = freeze(
         tx,
         Analysis(
             operation_id=uid(),
@@ -177,8 +203,9 @@ def prepare(tx, job):
             source_revision=str(note["revision"]),
             provider_id=provider["id"],
         ),
-        "analysis",
+        "analysis", rule=rule,
     )
+    created = service.persist(tx, plan)
     if created.get("reused"):
         return {"skipped": "这篇笔记已有分析任务", "request_id": created["request_id"]}
     current = tx.conn.scalar(select(jobs.c.payload_json).where(jobs.c.id == created["job_id"]))

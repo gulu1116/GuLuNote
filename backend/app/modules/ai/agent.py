@@ -3,14 +3,11 @@
 import json
 from sqlalchemy import select, update
 from app.core.errors import require, Problem
-from app.core.types import iso
 from app.infrastructure.uow import internal
 from app.infrastructure.schema import jobs
-from app.modules.catalog.service import path
-from app.modules.search.service import scope_query
-from . import retrieval, sources
+from . import retrieval
 from app.worker.queue import fenced
-from .schema import requests, citations
+from .schema import requests
 
 MAX_STEPS = 8
 MAX_SOURCES = 8
@@ -83,77 +80,24 @@ class KnowledgeTools:
             rid = self.job["payload_json"]["request_id"]
             r = tx.conn.execute(select(requests).where(requests.c.id == rid)).mappings().one()
             _, existing = self.verify(tx, r)
-            scoped = scope_query(tx.conn, tx.lid, sources.note_scope(r["scope_json"]))
+            # 工具只能定位已经逐项确认的片段，不能再从全文扩大取材。
+            selected = [e for e in existing if e["source_kind"] == "note"]
+            if r["kind"] == "analysis":
+                from .analysis_context import split_document, MAX_PARTS
+                for e in selected:
+                    _, covered = split_document(e["excerpt"], MAX_PARTS)
+                    e["excerpt"] = e["excerpt"][:covered]
             if action_name == "read_note":
-                from app.modules.notes.schema import notes
-
-                note_id = command.get("note_id")
-                selected = list(tx.conn.execute(scoped.where(notes.c.id == note_id)).mappings())
-                require(selected, "AGENT_SCOPE_VIOLATION", "Agent 请求的笔记不在本次范围内", 422)
+                selected = [e for e in selected if e["note_id"] == command["note_id"]]
+                require(selected, "AGENT_SCOPE_VIOLATION", "笔记不在已确认来源内", 422)
             else:
-                candidates = list(tx.conn.execute(scoped).mappings())
-
-                def rank(n):
-                    return retrieval.rank(n, words)
-
-                selected = sorted((n for n in candidates if rank(n)), key=lambda n: -rank(n))[:5]
-            known = {e["note_id"]: e for e in existing if e.get("source_kind", "note") == "note"}
-            next_eid = max((int(e["evidence_id"][1:]) for e in existing), default=0)
-            source_count = len(existing)
-            items = []
-            for note in selected:
-                if note["id"] not in known and source_count >= MAX_SOURCES:
-                    continue
-                limit = 6000 if action_name == "read_note" else 500
-                excerpt = retrieval.excerpt(note["markdown"], words, limit)
-                prior = known.get(note["id"])
-                evidence_id = prior["evidence_id"] if prior else "E" + str(next_eid + 1)
-                if not prior:
-                    next_eid += 1
-                    source_count += 1
-                # Keep the longer already-exposed excerpt when a later search only returns a snippet.
-                stored = prior["excerpt"] if prior else ""
-                if excerpt not in stored:
-                    stored = (stored + "\n…\n" + excerpt) if stored else excerpt
-                row = {
-                    "metadata_json": {
-                        "created_at": iso(note["created_at"]),
-                        "updated_at": iso(note["updated_at"]),
-                    },
-                    "source_revision": note["revision"],
-                    "content_hash": note["content_hash"],
-                    "title": note["title"],
-                    "path_json": [f["name"] for f in path(tx.conn, tx.lid, note["folder_id"])],
-                    "excerpt": stored,
-                    "anchor": "",
-                    "state": "active",
-                }
-                if prior:
-                    tx.conn.execute(
-                        update(citations)
-                        .where(
-                            citations.c.request_id == rid, citations.c.evidence_id == evidence_id
-                        )
-                        .values(**row)
-                    )
-                else:
-                    tx.conn.execute(
-                        citations.insert().values(
-                            request_id=rid, evidence_id=evidence_id, note_id=note["id"], **row
-                        )
-                    )
-                known[note["id"]] = {**row, "evidence_id": evidence_id}
-                items.append(
-                    {
-                        "evidence_id": evidence_id,
-                        "note_id": note["id"],
-                        "title": note["title"],
-                        "path": row["path_json"],
-                        "excerpt": excerpt,
-                        "metadata": row["metadata_json"],
-                        "truncated": len(note["markdown"]) > len(excerpt),
-                    }
-                )
+                selected = sorted(selected, key=lambda e: -retrieval.score(e["excerpt"], words))[:5]
+            items = [
+                dict(evidence_id=e["evidence_id"], note_id=e["note_id"], title=e["title"],
+                     path=e["path_json"], metadata=e["metadata_json"],
+                     excerpt=e["excerpt"][:6000], truncated=len(e["excerpt"]) > 6000)
+                for e in selected
+            ]
             result = {"items": items, "source_limit": MAX_SOURCES}
             cost = len(json.dumps(result, ensure_ascii=False))
             require(

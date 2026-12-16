@@ -144,6 +144,7 @@ def strip_job_authority(value):
             if key.endswith(("_token", "_secret", "_credential")) or key in {
                 "token", "feature_version", "secret_ref", "api_key", "authorization_version", "authorization",
                 "cookie", "password", "confirmation", "execution_grant", "tool_session",
+                "apply_origin", "frozen",
             }:
                 del value[key]
             else:
@@ -154,6 +155,10 @@ def strip_job_authority(value):
 
 
 def strip_authority(tables):
+    if "app_settings" in tables:
+        tables["app_settings"] = [
+            row for row in tables["app_settings"] if not row["key"].startswith("rule_scope_")
+        ]
     for provider in tables["provider_configs"]:
         provider["secret_ref"] = None
     for job in tables["jobs"]:
