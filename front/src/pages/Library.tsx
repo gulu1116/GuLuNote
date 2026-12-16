@@ -29,7 +29,9 @@ export function Library() {
   const { section: raw, folderId: folderRaw } = useParams();
   const location = useLocation(),
     navigate = useNavigate();
-  const archivedOnly = location.pathname === "/archive";
+  const archivedOnly =
+    location.pathname === "/library" &&
+    new URLSearchParams(location.search).get("archived") === "1";
   const all = location.pathname === "/library" || archivedOnly;
   const [batch, setBatch] = useState(false);
   const [tag, setTag] = useState("");

@@ -1,9 +1,9 @@
+import { ArchiveRedirect, Startup, Target } from "./components/WorkspaceRoute";
 import { PrintTransfer } from "./pages/PrintTransfer";
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import {
   createBrowserRouter,
   createRoutesFromElements,
-  Navigate,
   Route,
   RouterProvider,
 } from "react-router-dom";
@@ -47,19 +47,37 @@ const router = createBrowserRouter(
     <>
       <Route path="print/transfer/:id" element={<PrintTransfer />} />
       <Route element={<AppShell />}>
-        <Route index element={<Navigate to="/home" replace />} />
+        <Route index element={<Startup />} />
         <Route path="home" element={<Home />} />
         <Route path="library" element={<Library />} />
-        <Route path="archive" element={<Library />} />
+        <Route path="archive" element={<ArchiveRedirect />} />
         <Route path="trash" element={<Trash />} />
         <Route path="organize" element={<Organize />} />
-        <Route path="knowledge" element={<Knowledge />} />
+        <Route
+          path="knowledge"
+          element={
+            <Target>
+              <Knowledge />
+            </Target>
+          }
+        />
         <Route
           path="sections/:section/folders/:folderId"
-          element={<Library />}
+          element={
+            <Target>
+              <Library />
+            </Target>
+          }
         />
         <Route path="inbox" element={<Library />} />
-        <Route path="notes/:id" element={<Editor />} />
+        <Route
+          path="notes/:id"
+          element={
+            <Target>
+              <Editor />
+            </Target>
+          }
+        />
         <Route path="search" element={<Search />} />
         <Route path="planner" element={<Planner />} />
         <Route path="assistant" element={<Assistant />} />

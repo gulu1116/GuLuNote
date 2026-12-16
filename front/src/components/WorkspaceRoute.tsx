@@ -1,0 +1,227 @@
+import { useState, useEffect, type ReactNode } from "react";
+import { Link, Navigate, useLocation, useParams } from "react-router-dom";
+import { useLibrary } from "../data/context";
+import { local } from "../data/note-cache";
+import { api, getLibraryEpoch, libraryScope } from "../data/server";
+import { workspace, remember } from "../data/workspace";
+import { sectionNames, type LibraryData } from "../data/types";
+import { isNetworkError } from "../lib/network-errors";
+
+async function conflict() {
+  const epoch = getLibraryEpoch();
+  const queue = await (await local).getAll("outbox");
+  return queue.find((x) => x.library_epoch === epoch && x.blocked_reason)
+    ?.note_id;
+}
+
+export function ConflictNotice() {
+  const { mode, data } = useLibrary();
+  const [blocked, setBlocked] = useState(false);
+  useEffect(() => {
+    let active = true;
+    if (mode === "api" && data)
+      void conflict()
+        .then((id) => {
+          if (active) setBlocked(!!id);
+        })
+        .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [mode, data]);
+  return blocked ? (
+    <button
+      className="secondary"
+      onClick={() => window.dispatchEvent(new Event("gulunote:recovery"))}
+    >
+      有待处理的编辑冲突 · 打开草稿
+    </button>
+  ) : null;
+}
+
+export function ArchiveRedirect() {
+  const { search } = useLocation();
+  const params = new URLSearchParams(search);
+  params.set("archived", "1");
+  return <Navigate to={"/library?" + params} replace />;
+}
+
+async function collection(id: string) {
+  const result = await api("/ai/collections");
+  if (!id || !result.items.some((c: { id: string }) => c.id === id))
+    throw Error("原合集已失效");
+}
+
+async function checkNote(id: string, data: LibraryData, demo: boolean) {
+  const note = data.notes.find((n) => n.id === id);
+  if (demo) {
+    if (!note) throw Error("原文档已失效");
+    return;
+  }
+  try {
+    const item = await api("/notes/" + encodeURIComponent(id));
+    if (item.id !== id || item.library_epoch !== getLibraryEpoch())
+      throw Error("无法核实原文档");
+  } catch (e) {
+    if (!isNetworkError(e) || !note?.cached) throw e;
+  }
+}
+
+export async function startup(data: LibraryData, demo: boolean) {
+  const prefs = workspace();
+  const blocked = !demo && (await conflict());
+  if (blocked) return "/notes/" + encodeURIComponent(blocked);
+  if (!prefs.start || prefs.start === "home") return "/home";
+  if (prefs.start === "planner") return "/planner?view=day";
+  if (prefs.start === "last" && prefs.last) {
+    await checkNote(prefs.last, data, demo);
+    return "/notes/" + encodeURIComponent(prefs.last);
+  }
+  if (prefs.start.startsWith("collection:") && !demo) {
+    const id = prefs.start.slice(11);
+    await collection(id);
+    return "/knowledge?collection=" + encodeURIComponent(id);
+  }
+  throw Error("启动目标不可用");
+}
+
+export function Startup() {
+  const { data, mode } = useLibrary();
+  const [target, setTarget] = useState("");
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void startup(data!, mode === "demo")
+      .then((path) => {
+        if (live) setTarget(path);
+      })
+      .catch(() => {
+        if (live) setFailed(true);
+      });
+    return () => {
+      live = false;
+    };
+  }, []);
+  if (failed)
+    return <Navigate replace to="/home" state={{ startupFailed: true }} />;
+  return target ? (
+    <Navigate replace to={target} />
+  ) : (
+    <p role="status">正在核对启动目标…</p>
+  );
+}
+
+export function Target({ children }: { children: ReactNode }) {
+  const { id, folderId, section } = useParams();
+  const { pathname, search } = useLocation();
+  const { mode, data, reload } = useLibrary();
+  const [attempt, setAttempt] = useState(0);
+  const [state, setState] = useState<{
+    key: string;
+    error?: string;
+    redirect?: string;
+  }>();
+  const params = new URLSearchParams(search);
+  const chosen = pathname === "/knowledge" ? params.get("collection") : null;
+  const key = JSON.stringify([
+    libraryScope(),
+    id,
+    folderId,
+    section,
+    chosen,
+    attempt,
+  ]);
+  useEffect(() => {
+    let active = true;
+    async function resolve() {
+      if (id) {
+        await checkNote(id, data!, mode === "demo");
+        if (active && !data!.notes.some((n) => n.id === id)) await reload();
+        if (active) {
+          const prefs = workspace();
+          try {
+            if (prefs.start === "last" || prefs.recent)
+              remember({
+                ...(prefs.start === "last" ? { last: id } : {}),
+                ...(prefs.recent
+                  ? {
+                      opened: [
+                        id,
+                        ...(prefs.opened || []).filter((k) => k !== id),
+                      ].slice(0, 30),
+                    }
+                  : {}),
+              });
+          } catch {}
+        }
+      }
+      if (chosen !== null) await collection(chosen);
+      if (folderId) {
+        if (!section || !Object.hasOwn(sectionNames, section))
+          throw Error("原分区不可用");
+        if (!["root", "favorites"].includes(folderId)) {
+          let actual: string | undefined;
+          if (mode === "demo")
+            actual = data!.folders.find((f) => f.id === folderId)?.section;
+          else {
+            const path = await api(
+              "/folders/" + encodeURIComponent(folderId) + "/path",
+            );
+            const roots = await api("/sections");
+            if (path.items.at(-1)?.id !== folderId) throw Error("原目录不可用");
+            actual = roots.items.find(
+              (r: { root_folder_id: string }) =>
+                r.root_folder_id === path.items[0]?.id,
+            )?.code;
+          }
+          if (!actual) throw Error("无法核实目录位置");
+          if (actual !== section)
+            return (
+              "/sections/" +
+              actual +
+              "/folders/" +
+              encodeURIComponent(folderId) +
+              search
+            );
+        }
+      }
+    }
+    void resolve()
+      .then((redirect) => {
+        if (active) setState({ key, redirect });
+      })
+      .catch((e) => {
+        if (active)
+          setState({
+            key,
+            error: isNetworkError(e)
+              ? "连接中断，无法核对目标"
+              : e.message || "原目标暂不可用",
+          });
+      });
+    return () => {
+      active = false;
+    };
+  }, [key]);
+  if (state?.key !== key) return <p role="status">正在核对原目标…</p>;
+  if (state.redirect) return <Navigate replace to={state.redirect} />;
+  if (state.error)
+    return (
+      <section className="content-panel glass">
+        <h1>原链接暂时无法打开</h1>
+        <p role="alert">{state.error}</p>
+        <div className="action-row">
+          <Link to="/home">返回工作台</Link>
+          <Link to="/settings/features">修复启动页</Link>
+          {(id || folderId) && <Link to="/trash">在回收站查找</Link>}
+          <button
+            className="secondary"
+            onClick={() => setAttempt((v) => v + 1)}
+          >
+            重新核对
+          </button>
+        </div>
+      </section>
+    );
+  return children;
+}

@@ -41,7 +41,8 @@ export function Search() {
     });
   const [record, setRecord] = useState(() => {
     try {
-      return localStorage.getItem("gulunote.searches.off") !== "1";
+      const off = localStorage.getItem("gulunote.searches.off");
+      return off === "0" || (off === null && recent.length > 0);
     } catch {
       return false;
     }
@@ -53,6 +54,25 @@ export function Search() {
     sort = params.get("sort") || "relevance",
     days = params.get("days") || "all",
     createdDays = params.get("createdDays") || "all";
+  const invalid =
+    Array.from(params.keys()).some(
+      (k) =>
+        ![
+          "q",
+          "title",
+          "scope",
+          "tag",
+          "favorite",
+          "sort",
+          "days",
+          "createdDays",
+        ].includes(k) || params.getAll(k).length > 1,
+    ) ||
+    !["relevance", "time"].includes(sort) ||
+    [days, createdDays].some((d) => !["all", "7", "30"].includes(d)) ||
+    ["title", "favorite"].some(
+      (k) => params.has(k) && !["0", "1"].includes(params.get(k)!),
+    );
   const filter = (key: string, value: string) =>
     setParams(
       (prev) => {
@@ -146,10 +166,11 @@ export function Search() {
   }
   useEffect(() => {
     setLimit(30);
-    if (demoMode || composing || input !== q) return;
+    if (invalid || demoMode || composing || input !== q) return;
     load();
     return () => request.current?.abort();
   }, [
+    invalid,
     q,
     scope,
     tag,
@@ -201,6 +222,16 @@ export function Search() {
       results.push(n);
   if (demoMode && sort === "time")
     results.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  if (invalid)
+    return (
+      <section className="content-panel glass">
+        <p role="alert">原搜索条件暂不可用，未扩大范围。</p>
+        <code>{params.toString()}</code>
+        <button className="secondary" onClick={() => setParams({ q })}>
+          只保留关键词
+        </button>
+      </section>
+    );
   return (
     <section className="content-panel glass">
       <PageHead
@@ -217,6 +248,7 @@ export function Search() {
         className="search-form"
         onSubmit={(e) => {
           e.preventDefault();
+          if (composing) return;
           setQuery(input);
           saveRecent(input);
         }}

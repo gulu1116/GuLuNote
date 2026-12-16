@@ -123,6 +123,18 @@ export function FeatureSettings({
                 value={local.shortcut || ""}
                 placeholder="Ctrl / ⌘ + Shift + 字母"
                 onKeyDown={(e) => {
+                  if (
+                    e.nativeEvent.isComposing ||
+                    [
+                      "Tab",
+                      "Escape",
+                      "Control",
+                      "Meta",
+                      "Shift",
+                      "Alt",
+                    ].includes(e.key)
+                  )
+                    return;
                   e.preventDefault();
                   const k = shortcut(e.nativeEvent);
                   if (k) change({ shortcut: k });
@@ -138,7 +150,7 @@ export function FeatureSettings({
           {(["planner", "knowledge"] as const).map((k, i) => {
             const name = i ? "知识与回顾" : "计划与待办";
             return (
-              show(name, true, local[k] === false) && (
+              show(name, local[k] !== false, local[k] === false) && (
                 <label key={k}>
                   <input
                     type="checkbox"

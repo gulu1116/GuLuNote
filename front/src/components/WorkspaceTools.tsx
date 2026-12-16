@@ -1,0 +1,168 @@
+import { createContext, useContext, useState } from "react";
+import { createPortal } from "react-dom";
+import { Link } from "react-router-dom";
+import { useLibrary } from "../data/context";
+import { remember, workspace } from "../data/workspace";
+
+export const ToolSlot = createContext<HTMLElement | null>(null);
+
+export function NoteTools({
+  save,
+  link,
+  disabled,
+}: {
+  save: () => void;
+  link: () => void;
+  disabled: boolean;
+}) {
+  const slot = useContext(ToolSlot);
+  if (!slot) return null;
+  return createPortal(
+    <div className="action-row">
+      <button className="secondary" disabled={disabled} onClick={save}>
+        保存版本
+      </button>
+      <button className="secondary" onClick={link}>
+        关联笔记
+      </button>
+      <button
+        className="secondary"
+        onClick={() =>
+          document
+            .querySelector<HTMLElement>(
+              ".editor-detail [contenteditable=true],.editor-detail textarea",
+            )
+            ?.focus()
+        }
+      >
+        继续写作
+      </button>
+    </div>,
+    slot,
+  );
+}
+
+export function WorkspaceTools({
+  close,
+  create,
+  slot,
+}: {
+  close: () => void;
+  create: () => void;
+  slot: (node: HTMLElement | null) => void;
+}) {
+  const { data, notify } = useLibrary();
+  const [page, setPage] = useState("动作");
+  const prefs = workspace();
+  const actions = prefs.actions || [];
+  const tools = new Map([
+    ["/planner", "计划与待办"],
+    ["/knowledge", "知识与回顾"],
+    ["/organize", "整理记录"],
+    ["/assistant", "助手历史"],
+    ["/activity", "后台任务"],
+    ["/settings/features", "功能管理"],
+  ]);
+  function save(items: string[]) {
+    try {
+      remember({ actions: items });
+    } catch {
+      notify("无法保存本机常用入口");
+    }
+  }
+  return (
+    <>
+      <div className="action-row">
+        {["动作", "收藏"].map((p) => (
+          <button
+            className="secondary"
+            key={p}
+            aria-pressed={page === p}
+            onClick={() => setPage(p)}
+          >
+            {p}
+          </button>
+        ))}
+        <button className="text-button" onClick={close}>
+          关闭工具
+        </button>
+      </div>
+      <div hidden={page !== "动作"}>
+        <div ref={slot} />
+        <button className="primary" onClick={create}>
+          新建笔记
+        </button>
+        {!!actions.length && <h3>常用</h3>}
+        {actions.map(
+          (path, i) =>
+            tools.has(path) && (
+              <div key={path} className="action-row">
+                <Link to={path} id={"pin-" + i}>
+                  {tools.get(path)}
+                </Link>
+                {[-1, 1].map((d) => (
+                  <button
+                    className="text-button"
+                    key={d}
+                    disabled={!actions[i + d]}
+                    onClick={() => {
+                      const sorted = actions.slice();
+                      sorted.splice(i, 1);
+                      sorted.splice(i + d, 0, path);
+                      save(sorted);
+                    }}
+                  >
+                    {d < 0 ? "上移" : "下移"}
+                  </button>
+                ))}
+                <button
+                  className="text-button"
+                  onClick={() => save(actions.filter((x) => x !== path))}
+                >
+                  移除
+                </button>
+              </div>
+            ),
+        )}
+        <h3>更多</h3>
+        {[...tools].map(([path, title]) => (
+          <div key={path} className="action-row">
+            <Link to={path}>{title}</Link>
+            <button
+              className="text-button"
+              onClick={() => {
+                const i = actions.indexOf(path);
+                if (i >= 0) document.getElementById("pin-" + i)?.focus();
+                else if (confirm("加入常用 · " + title + "？"))
+                  save([...actions, path]);
+              }}
+            >
+              {actions.includes(path) ? "定位常用" : "加入常用"}
+            </button>
+          </div>
+        ))}
+      </div>
+      {page === "收藏" && (
+        <>
+          {data!.notes
+            .filter((n) => n.favorite)
+            .map((n) => (
+              <Link key={n.id} to={"/notes/" + n.id}>
+                {n.title}
+              </Link>
+            ))}
+          {prefs.recent && (
+            <>
+              <h3>最近打开</h3>
+              {prefs.opened?.map((id) => (
+                <Link key={id} to={"/notes/" + encodeURIComponent(id)}>
+                  {data!.notes.find((n) => n.id === id)?.title || "核对原笔记"}
+                </Link>
+              ))}
+            </>
+          )}
+        </>
+      )}
+    </>
+  );
+}
