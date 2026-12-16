@@ -1,3 +1,11 @@
+import {
+  persist,
+  proof,
+  checkScope,
+  acknowledge,
+  assertSettled,
+  type Origin,
+} from "./edit-session";
 import { isNetworkError, requestError } from "../lib/network-errors";
 import { sanitizeKnowledgeCache } from "../lib/knowledge-cache";
 import {
@@ -270,7 +278,15 @@ async function fetchServer(): Promise<LibraryData> {
         candidate.bodyLoaded !== false
           ? candidate
           : undefined;
-      if (previous && previous.contentHash === n.contentHash) {
+      if (
+        previous &&
+        previous.contentHash === n.contentHash &&
+        previous.revision === n.revision
+      ) {
+        n.origin = previous.origin;
+        n.treeRevision = previous.treeRevision;
+        n.tagIds = previous.tagIds;
+        n.tags = previous.tags;
         n.body = previous.body;
         n.bodyLoaded = true;
         vs.push(...state.versions.filter((v) => v.noteId === n.id));
@@ -408,6 +424,12 @@ function appendBundle(
     ns.push({
       id: n.id,
       libraryEpoch: epoch,
+      origin:
+        n.library_epoch === epoch && n.library_id === boot.library_id
+          ? proof(n)
+          : undefined,
+      tagIds: n.tag_ids,
+      treeRevision: n.tree_revision,
       title: n.title,
       body: n.markdown,
       bodyLoaded: true,
@@ -475,7 +497,10 @@ async function refreshNotes(ids: string[]) {
   }
   return state;
 }
-export async function ensureServerNote(id: string): Promise<LibraryData> {
+export async function ensureServerNote(
+  id: string,
+  force = false,
+): Promise<LibraryData> {
   if (refreshing) await refreshing;
   const note = state?.notes.find((n) => n.id === id);
   if (!note) throw Error("这篇笔记不存在或已删除");
@@ -492,7 +517,7 @@ export async function ensureServerNote(id: string): Promise<LibraryData> {
       versions: state.versions.filter((v) => v.noteId !== evicted),
     };
   }
-  if (note.bodyLoaded !== false) return state;
+  if (!force && note.bodyLoaded !== false && note.origin) return state;
   try {
     const result = await refreshNotes([id]);
     if (!result.notes.some((n) => n.id === id && n.bodyLoaded !== false))
@@ -501,7 +526,9 @@ export async function ensureServerNote(id: string): Promise<LibraryData> {
   } catch (e) {
     const saved = await cachedBody(note.libraryEpoch || boot.library_epoch, id);
     if (
+      !isNetworkError(e) ||
       !saved ||
+      saved.note.revision !== note.revision ||
       !cacheMatches(note, {
         revision: String(saved.note.revision),
         hash: saved.note.contentHash,
@@ -511,9 +538,7 @@ export async function ensureServerNote(id: string): Promise<LibraryData> {
     state = {
       ...state,
       notes: state.notes.map((n) =>
-        n.id === id
-          ? { ...n, body: saved.note.body, bodyLoaded: true, cached: true }
-          : n,
+        n.id === id ? { ...saved.note, bodyLoaded: true, cached: true } : n,
       ),
       versions: [
         ...state.versions.filter((v) => v.noteId !== id),
@@ -566,111 +591,193 @@ export async function unpinOfflineFolder(
 }
 const root = (section: string) =>
   boot.sections.find((r: any) => r.code === section).root_folder_id;
+function identity(origin: Origin) {
+  const { library_id, library_epoch, authorization_version, edit_token } =
+    origin;
+  return { library_id, library_epoch, authorization_version, edit_token };
+}
+async function receipt(body: any) {
+  const answer = await api(
+    "/operations/" + body.operation_id + "?library_epoch=" + body.library_epoch,
+    {},
+    false,
+  );
+  return answer.state === "committed" ? answer.result : undefined;
+}
+async function submit(
+  path: string,
+  method: string,
+  body: any,
+  wasSent = false,
+) {
+  const request = () =>
+    api(path, { method, body: JSON.stringify(body) }, false);
+  if (wasSent) {
+    const known = await receipt(body);
+    if (known) return known;
+  }
+  try {
+    return await request();
+  } catch (e) {
+    const error = e as { status?: number; code?: string };
+    if (error.status && error.status < 500 && error.code !== "CSRF_FAILED")
+      throw e;
+    const current = await connect();
+    checkScope(current, body);
+    return (await receipt(body)) ?? request();
+  }
+}
+function originalNote(note?: Note) {
+  if (
+    !note?.origin ||
+    note.bodyLoaded === false ||
+    note.libraryEpoch !== note.origin.library_epoch ||
+    String(note.revision) !== note.origin.base_revision ||
+    note.contentHash !== note.origin.base_content_hash
+  )
+    throw Error("请打开笔记详情，核对后重新选择");
+  return note.origin;
+}
+export async function previewRestore(note: Note, versionId: string) {
+  const origin = originalNote(note);
+  await assertSettled(note.id);
+  checkScope(await connect(), origin);
+  return submit("/notes/" + note.id + "/restore-preview", "POST", {
+    ...identity(origin),
+    operation_id: uid(),
+    version_id: versionId,
+    current_revision: origin.base_revision,
+  });
+}
+async function property(
+  c: Extract<Command, { type: "note.meta" | "note.rename" }>,
+) {
+  const note = c.original,
+    origin = originalNote(note);
+  if (!note || note.id !== c.id) throw Error("请重新打开笔记");
+  const base = {
+    ...identity(origin),
+    operation_id: uid(),
+    expected_revision: origin.base_revision,
+  };
+  const url = "/notes/" + c.id;
+  const patch = c.type === "note.meta" ? c.patch : {};
+  const flags = {
+    favorite: "favorite",
+    pinned: "pin",
+    archivedAt: "archive",
+  } as const;
+  for (const field of Object.keys(flags) as (keyof typeof flags)[]) {
+    if (!(field in patch)) continue;
+    if (
+      Object.keys(patch).length !== 1 ||
+      (field !== "archivedAt" && typeof patch[field] !== "boolean")
+    )
+      throw Error("一次只能更改一个标志");
+    const value = !!patch[field];
+    checkScope(await connect(), origin);
+    const result = await submit(url + "/" + flags[field], "PUT", {
+      ...base,
+      value,
+    });
+    if (result.id !== c.id || result.library_epoch !== origin.library_epoch)
+      throw Error("标志回执不匹配");
+    return;
+  }
+  const fields: Record<string, unknown> = {};
+  if (c.type === "note.rename") fields.title = c.title.trim();
+  if (
+    "folderId" in patch &&
+    (note.folderId !== patch.folderId || note.section !== patch.section)
+  ) {
+    fields.target_folder_id =
+      patch.folderId || root(patch.section || note.section);
+    fields.expected_tree_revision = note.treeRevision;
+  }
+  if (patch.tags) {
+    if (!note.tagIds || note.tagIds.length !== note.tags.length)
+      throw Error("请重新读取标签");
+    fields.remove_tag_ids = note.tagIds.filter(
+      (_, i) => !patch.tags!.includes(note.tags[i]),
+    );
+    fields.new_tag_names = patch.tags.filter((t) => !note.tags.includes(t));
+  }
+  await assertSettled(c.id);
+  checkScope(await connect(), origin);
+  await submit(url + "/metadata", "PATCH", { ...base, ...fields });
+}
+
+const creating = new Map<string, Promise<string>>();
+export function createOnce(note: Note) {
+  const { library_id, library_epoch, authorization_version } = boot;
+  const params = {
+    library_id,
+    library_epoch,
+    authorization_version,
+    folder_id: note.folderId || root(note.section),
+    title: note.title.trim(),
+    markdown: note.body,
+  };
+  const key = JSON.stringify(params);
+  let intent = creating.get(key);
+  if (!intent) {
+    const body = { ...params, operation_id: uid() };
+    intent = (async () => {
+      checkScope(await connect(), body as unknown as Origin);
+      const result = await submit("/notes", "POST", body);
+      if (
+        result.library_id !== library_id ||
+        result.library_epoch !== library_epoch
+      )
+        throw Error("知识库已变化");
+      return result.id as string;
+    })();
+    creating.set(key, intent);
+  }
+  return intent
+    .then(async (id) => {
+      aliases.set(note.id, id);
+      hydrated.add(id);
+      return await loadServer();
+    })
+    .finally(() => creating.delete(key));
+}
+
 let commands: Promise<unknown> = Promise.resolve();
 export function executeServer(c: Command): Promise<LibraryData> {
+  if (c.type === "note.create") return createOnce(c.note);
+  if (c.type === "note.content") {
+    if (!c.session || c.id !== c.session.noteId)
+      return Promise.reject(Error("缺少原编辑会话，输入已隔离"));
+    const saved = persist(
+      c.session,
+      { title: c.title, body: c.body },
+      c.manual,
+    );
+    return saved.then(async (id) => {
+      const db = await local;
+      if (sending) await sending;
+      if (await db.get("outbox", id!)) await flush();
+      const remaining = await db.get("outbox", id!);
+      if (remaining)
+        throw Error(remaining.blocked_reason || "请先处理前一笔未确认的保存");
+      return refreshNotes([c.id]);
+    });
+  }
   const operation = commands.catch(() => {}).then(() => applyServer(c));
   commands = operation;
   return operation;
 }
-async function applyServer(c: Command) {
+async function applyServer(c: Exclude<Command, { type: "note.content" }>) {
   if (refreshing) await refreshing;
   if (!boot) await connect();
   const id = "id" in c ? c.id : "";
-  let n = state.notes.find((n) => n.id === id);
+
   switch (c.type) {
-    case "note.create": {
-      const r = await write("/notes", {
-        title: c.note.title,
-        markdown: c.note.body,
-        folder_id: c.note.folderId || root(c.note.section),
-      });
-      aliases.set(c.note.id, r.id);
-      break;
-    }
-    case "note.content": {
-      if (!n) throw Error("笔记不可用，草稿已保留");
-      const database = await local;
-      const tx = database.transaction(["outbox", "counters"], "readwrite");
-      const epoch = c.libraryEpoch || n.libraryEpoch || boot.library_epoch;
-      const key = epoch + ":" + writer + ":" + id;
-      const seq =
-        BigInt((await tx.objectStore("counters").get(key)) || "0") + 1n;
-      const op = {
-        operation_id: uid(),
-        library_epoch: epoch,
-        writer_id: writer,
-        client_seq: String(seq),
-        base_revision: String(n.revision),
-        save_kind: c.manual ? "manual" : "auto",
-        title: c.title,
-        markdown: c.body,
-      };
-      await tx.objectStore("counters").put(String(seq), key);
-      await tx
-        .objectStore("outbox")
-        .put({ ...op, note_id: id, created_at: Date.now() });
-      await tx.done;
-      await flush();
-      const remaining = await database.get("outbox", op.operation_id);
-      if (remaining)
-        throw Error(remaining.blocked_reason || "修改已保存在浏览器，等待同步");
-      break;
-    }
-    case "note.rename": {
-      const current = await api(`/notes/${id}`);
-      await write(
-        `/notes/${id}/title`,
-        { expected_revision: current.revision, title: c.title },
-        "PUT",
-      );
-      break;
-    }
-    case "note.meta": {
-      const patch = c.patch;
-      for (const [field, value] of Object.entries(patch)) {
-        n = await api("/notes/" + id);
-        const expected_revision = String(n!.revision);
-        if (field === "section") continue;
-        if (field === "archivedAt")
-          await write(
-            `/notes/${id}/archive`,
-            { expected_revision, value: !!value },
-            "PUT",
-          );
-        if (field === "folderId")
-          await write(`/notes/${id}/move`, {
-            expected_revision,
-            target_folder_id:
-              value ||
-              root(
-                patch.section || state.notes.find((n) => n.id === id)!.section,
-              ),
-          });
-        if (field === "favorite" || field === "pinned")
-          await write(
-            `/notes/${id}/${field === "pinned" ? "pin" : field}`,
-            { expected_revision, value },
-            "PUT",
-          );
-        if (field === "tags") {
-          const ids = [];
-          for (const name of value as string[]) {
-            let t = tags.find((t) => t.name === name);
-            if (!t) {
-              t = { ...(await write("/tags", { name })), name };
-              tags.push(t);
-            }
-            ids.push(t.id);
-          }
-          await write(
-            `/notes/${id}/tags`,
-            { expected_revision, tag_ids: ids },
-            "PUT",
-          );
-        }
-      }
-      break;
-    }
+    case "note.rename":
+    case "note.meta":
+      await property(c);
+      return refreshNotes([id]);
     case "folder.save": {
       const f = c.folder;
       const old = folderHeads.get(f.id);
@@ -711,17 +818,18 @@ async function applyServer(c: Command) {
       break;
     }
     case "history.restore": {
-      await flush();
-      if (
-        (await (await local).getAll("outbox")).some((op) => op.note_id === id)
-      )
-        throw Error("这篇笔记仍有待同步内容，请先取出或完成同步后再恢复历史");
-      const current = await api("/notes/" + id);
-      await write(`/notes/${id}/restore`, {
+      await assertSettled(id);
+      const origin = originalNote(c.original);
+      if (!c.token || c.original?.id !== id) throw Error("请先预览恢复");
+      checkScope(await connect(), origin);
+      await submit("/notes/" + id + "/restore", "POST", {
+        ...identity(origin),
+        operation_id: uid(),
+        current_revision: origin.base_revision,
+        preview_token: c.token,
         version_id: c.versionId,
-        current_revision: current.revision,
       });
-      break;
+      return refreshNotes([id]);
     }
     case "asset.delete": {
       const a = state.assets.find((a) => a.id === id)!;
@@ -794,97 +902,91 @@ async function applyServer(c: Command) {
     default:
       throw Error("此功能尚未接入真实服务");
   }
-  return c.type === "note.content" ? refreshNotes([c.id]) : loadServer();
+  return loadServer();
 }
 let sending: Promise<number> | undefined;
 export function flush() {
   if (sending) return sending;
-  sending = (async () => {
-    const db = await local;
-    if (!(await db.count("outbox"))) return 0;
-    await connect();
-    let sent = 0;
-    const token = uid();
-    const tx = db.transaction("state", "readwrite");
-    const lease = await tx.store.get("sender");
-    if (lease && lease.until > Date.now()) {
-      await tx.done;
-      throw Error("另一页面正在同步，请稍后重试");
-    }
-    await tx.store.put({ token, until: Date.now() + 30000 }, "sender");
-    await tx.done;
-    try {
-      const ops = (await db.getAll("outbox")).sort(
-        (a, b) =>
-          a.created_at - b.created_at ||
-          Number(BigInt(a.client_seq) - BigInt(b.client_seq)),
-      );
-      for (const stored of ops) {
-        if (stored.blocked_reason) continue;
-        if (stored.library_epoch !== boot.library_epoch) {
-          await db.put("outbox", {
-            ...stored,
-            blocked_reason: "知识库已恢复，旧草稿已隔离，请取出核对",
-          });
-          continue;
-        }
-        const identity = await api("/sync/entities?note_ids=" + stored.note_id);
-        if (identity.items[0].state !== "active") {
-          await db.put("outbox", {
-            ...stored,
-            blocked_reason: "笔记已删除，旧草稿已隔离，请取出核对",
-          });
-          continue;
-        }
-        const { note_id, created_at, blocked_reason, ...op } = stored;
-        let result;
-        try {
-          result = await api(`/notes/${note_id}/content`, {
-            method: "PUT",
-            body: JSON.stringify(op),
-          });
-        } catch (e) {
-          const error = e as Error & { status?: number };
-          if ([404, 409, 410, 422].includes(error.status || 0)) {
-            await db.put("outbox", {
-              ...stored,
-              blocked_reason: error.message,
-            });
-            continue;
-          }
-          throw e;
-        }
-        if (result.overwrote_newer_revision)
-          syncNotice =
-            "此保存覆盖了较新的服务端版本，请核对正文；其他页面也将收到更新。";
-        const ack = db.transaction(["state", "outbox", "drafts"], "readwrite");
-        const current = await ack.objectStore("state").get("sender");
-        if (current?.token !== token) {
-          await ack.done;
-          throw Error("同步已由其他页面接管");
-        }
-        await ack.objectStore("outbox").delete(op.operation_id);
-        const draftKey = op.library_epoch + ":" + op.writer_id + ":" + note_id;
-        const draft = await ack.objectStore("drafts").get(draftKey);
-        if (draft?.title === op.title && draft?.body === op.markdown)
-          await ack.objectStore("drafts").delete(draftKey);
-        await ack
-          .objectStore("state")
-          .put({ token, until: Date.now() + 30000 }, "sender");
-        await ack.done;
-        sent++;
-      }
-    } finally {
-      const release = db.transaction("state", "readwrite");
-      if ((await release.store.get("sender"))?.token === token)
-        await release.store.delete("sender");
-      await release.done;
-    }
-    return sent;
-  })().finally(() => {
+  sending = sendAll().finally(() => {
     sending = undefined;
   });
   return sending;
+}
+async function sendAll() {
+  const db = await local;
+  if (!(await db.count("outbox"))) return 0;
+  const token = uid();
+  let sent = 0;
+  const keys = (await db.getAll("outbox"))
+    .sort(
+      (a, b) =>
+        a.created_at - b.created_at ||
+        Number(a.body?.client_seq) - Number(b.body?.client_seq),
+    )
+    .map((op) => op.operation_id);
+  try {
+    for (const id of keys) {
+      const boot = await connect();
+      const tx = db.transaction(["state", "outbox"], "readwrite");
+      const state = tx.objectStore("state"),
+        queue = tx.objectStore("outbox");
+      const stored = await queue.get(id);
+      if (!stored || stored.blocked_reason || stored.after) continue;
+      const lease = await state.get("sender");
+      if (lease && lease.token !== token && lease.until > Date.now())
+        throw Error("另一页面正在同步");
+      try {
+        checkScope(boot, stored.body);
+        if (
+          !stored.body?.edit_token ||
+          !stored.body.base_content_hash ||
+          stored.key !==
+            [
+              stored.body.library_epoch,
+              stored.body.writer_id,
+              stored.note_id,
+            ].join(":") ||
+          stored.body.operation_id !== id
+        )
+          throw Error("旧草稿已隔离");
+      } catch (e) {
+        await queue.put({ ...stored, blocked_reason: (e as Error).message });
+        await tx.done;
+        continue;
+      }
+      await state.put({ token, until: Date.now() + 90000 }, "sender");
+      await queue.put({ ...stored, sent: true });
+      await tx.done;
+      try {
+        const result = await submit(
+          "/notes/" + stored.note_id + "/content",
+          "PUT",
+          stored.body,
+          stored.sent,
+        );
+        await acknowledge(stored, result, token);
+        sent++;
+      } catch (e) {
+        const error = e as Error & { status?: number };
+        if (![403, 404, 409, 410, 422].includes(error.status || 0)) throw e;
+        const block = db.transaction(["state", "outbox"], "readwrite");
+        if (
+          (await block.objectStore("state").get("sender"))?.token === token &&
+          (await block.objectStore("outbox").get(id))
+        )
+          await block
+            .objectStore("outbox")
+            .put({ ...stored, sent: true, blocked_reason: error.message });
+        await block.done;
+      }
+    }
+    return sent;
+  } finally {
+    const release = db.transaction("state", "readwrite");
+    if ((await release.store.get("sender"))?.token === token)
+      await release.store.delete("sender");
+    await release.done;
+  }
 }
 export async function pending() {
   return (await local).count("outbox");
@@ -920,12 +1022,6 @@ export async function draftGet(id: string, epoch?: string) {
       (_, i) =>
         String(keys[i]).startsWith(epoch + ":") &&
         String(keys[i]).endsWith(":" + id),
-    )
-    .filter(
-      (d) =>
-        !state?.notes.find((n) => n.id === id) ||
-        d.updatedAt >
-          Date.parse(state.notes.find((n) => n.id === id)!.updatedAt),
     )
     .sort((a, b) => b.updatedAt - a.updatedAt)[0];
   return recovered ? { ...recovered, recovered: true } : undefined;

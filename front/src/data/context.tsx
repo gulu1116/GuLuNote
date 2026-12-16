@@ -59,7 +59,8 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
   }, [toast]);
   const run = useCallback(async (c: Command) => {
     if (
-      c.type === "note.meta" ||
+      (c.type === "note.meta" &&
+        !("pinned" in c.patch || "favorite" in c.patch)) ||
       c.type === "note.delete" ||
       c.type === "note.rename"
     )

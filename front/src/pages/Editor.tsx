@@ -1,4 +1,18 @@
-import { registerPendingEditor } from "../data/pending-editor";
+import {
+  openEditor,
+  persist,
+  discardDraft,
+  type Draft,
+} from "../data/edit-session";
+import { previewRestore, resolveCreated } from "../data/server";
+import { useBlocker } from "react-router-dom";
+import { uid } from "../data/types";
+import { copyText } from "../lib/clipboard";
+import {
+  prepareLeave,
+  registerLeaveGuard,
+  registerPendingEditor,
+} from "../data/pending-editor";
 import { exportServer, uploadServer } from "../data/server";
 import { copyPastedAssets } from "../lib/asset-copy";
 import { useEffect, useRef, useState, lazy, Suspense } from "react";
@@ -196,10 +210,13 @@ function NoteEditor({
     240,
     Math.max(240, writingWidth - 280),
   );
-  const [recoveredDraft, setRecoveredDraft] = useState<{
-    title: string;
-    body: string;
-  } | null>(null);
+  const [recoveredDraft, setRecoveredDraft] = useState<
+    | (Partial<Draft> & {
+        title: string;
+        body: string;
+      })
+    | null
+  >(null);
   const selectionLocked = useRef(false);
   useEffect(() => {
     selectionLocked.current = !!panel;
@@ -221,6 +238,11 @@ function NoteEditor({
     mounted = useRef(true),
     current = useRef({ title, body });
   current.current = { title, body };
+  const [initial] = useState(() => openEditor(note));
+  const session = useRef(initial);
+  const durable = useRef(Promise.resolve(true));
+  const [unsafe, setUnsafe] = useState(false);
+  const [conflict, setConflict] = useState(false);
   const saveRef = useRef<(manual: boolean) => Promise<void>>(null!);
   const save = async (manual: boolean) => {
     clearTimeout(timer.current);
@@ -228,52 +250,58 @@ function NoteEditor({
     if (composing) return;
     if (!manual && !dirty.current) return;
     const payload = { ...current.current };
+    const activeSession = session.current;
     const version = seq.current;
     setBusy(true);
     setStatus("正在保存");
-    const operation = queue.current
-      .catch(() => {})
-      .then(async () => {
-        await run({
-          type: "note.content",
-          id: note.id,
-          libraryEpoch: note.libraryEpoch,
-          ...payload,
-          manual,
-        });
-        if (seq.current === version) {
-          dirty.current = false;
-          await clearDraft(note.id, note.libraryEpoch);
-          if (mounted.current) {
-            setStatus(
-              demoMode
-                ? manual
-                  ? "已保存在此浏览器，并留下手动版本"
-                  : "已保存在此浏览器"
-                : manual
-                  ? "已保存，并留下手动版本"
-                  : "已保存到本地服务",
-            );
-            setError("");
-          }
-        }
+    const operation = (async () => {
+      await run({
+        type: "note.content",
+        session: activeSession,
+        id: note.id,
+        libraryEpoch: note.libraryEpoch,
+        ...payload,
+        manual,
       });
+      if (seq.current === version) {
+        dirty.current = false;
+        if (demoMode) await clearDraft(note.id, note.libraryEpoch);
+        setUnsafe(false);
+        setConflict(false);
+        if (mounted.current) {
+          setStatus(
+            demoMode
+              ? manual
+                ? "已保存在此浏览器，并留下手动版本"
+                : "已保存在此浏览器"
+              : manual
+                ? "已保存，并留下手动版本"
+                : "已保存到本地服务",
+          );
+          setError("");
+        }
+      }
+    })();
     queue.current = operation;
     try {
       await operation;
     } catch (e) {
-      try {
-        await putDraft(
-          note.id,
-          current.current.title,
-          current.current.body,
-          note.libraryEpoch,
-        );
-        if (mounted.current) setStatus("已保存在此浏览器，等待连接恢复");
-      } catch {
-        if (mounted.current) setStatus("当前更改尚未持久保存");
+      const safe = await durable.current;
+      if (mounted.current) {
+        setStatus(safe ? "有本机修改，等待核对" : "此设备未保存草稿");
+        setUnsafe(!safe);
+        setError((e as Error).message);
+        if (!demoMode && safe) {
+          void ensureServerNote(note.id, true)
+            .then((next) => {
+              if (mounted.current) {
+                replace(next);
+                setConflict(true);
+              }
+            })
+            .catch(() => {});
+        }
       }
-      if (mounted.current) setError((e as Error).message);
     } finally {
       if (mounted.current) setBusy(false);
     }
@@ -288,9 +316,9 @@ function NoteEditor({
           active &&
           draft &&
           !dirty.current &&
-          (draft.body !== note.body || draft.title !== note.title)
+          (!demoMode || draft.body !== note.body || draft.title !== note.title)
         ) {
-          if ("recovered" in draft && draft.recovered) {
+          if (!demoMode || ("recovered" in draft && draft.recovered)) {
             setRecoveredDraft(draft);
             return;
           }
@@ -308,7 +336,7 @@ function NoteEditor({
       mounted.current = false;
       clearTimeout(timer.current);
       clearTimeout(draftTimer.current);
-      if (dirty.current)
+      if (demoMode && dirty.current)
         void putDraft(
           note.id,
           current.current.title,
@@ -320,15 +348,25 @@ function NoteEditor({
   useEffect(() => {
     if (dirty.current) {
       if (
-        current.current.title === note.title &&
-        current.current.body === note.body
+        !demoMode &&
+        note.origin?.edit_token !== session.current.origin?.edit_token
       ) {
-        dirty.current = false;
-        setStatus(demoMode ? "已保存在此浏览器" : "已保存到本地服务");
-        setError("");
+        const active = session.current;
+        void import("../data/note-cache")
+          .then(async ({ local }) => {
+            const head = await (await local).get("state", active.key);
+            if (
+              active === session.current &&
+              dirty.current &&
+              head?.origin?.edit_token !== note.origin?.edit_token
+            )
+              setConflict(true);
+          })
+          .catch(() => setConflict(true));
       }
       return;
     }
+    session.current = openEditor(note);
     if (
       current.current.title !== note.title ||
       current.current.body !== note.body
@@ -339,7 +377,7 @@ function NoteEditor({
       setRichKey((k) => k + 1);
       setStatus("已接收服务端更新");
     }
-  }, [note.revision, note.title, note.body]);
+  }, [note.revision, note.title, note.body, note.origin?.edit_token, busy]);
   const edit = (next: { title: string; body: string }) => {
     current.current = next;
     setTitle(next.title);
@@ -350,16 +388,25 @@ function NoteEditor({
     clearTimeout(draftTimer.current);
     {
       const v = seq.current;
-      void putDraft(note.id, next.title, next.body, note.libraryEpoch)
+      durable.current = (
+        demoMode
+          ? putDraft(note.id, next.title, next.body, note.libraryEpoch)
+          : persist(session.current, next)
+      )
         .then(() => {
-          if (mounted.current && dirty.current && v === seq.current)
-            setStatus("已保存在此浏览器");
+          if (mounted.current && dirty.current && v === seq.current) {
+            setStatus("有本机修改");
+            setUnsafe(false);
+          }
+          return true;
         })
         .catch(() => {
           if (mounted.current) {
-            setStatus("当前更改尚未持久保存");
+            setUnsafe(true);
+            setStatus("此设备未保存草稿");
             setError("浏览器存储不可用，请复制或下载草稿。");
           }
+          return false;
         });
     }
     clearTimeout(timer.current);
@@ -483,7 +530,9 @@ function NoteEditor({
     observer.observe(grid);
     return () => observer.disconnect();
   }, [mode]);
-  const changeMode = (m: typeof mode) => {
+  const changeMode = async (m: typeof mode) => {
+    if ((await prepareLeave("mode")).some((r) => r.status === "needs-action"))
+      return;
     if (m === "split" && compact) {
       setMode("source");
       notify("窗口较窄，已切换为编辑；放大后可再次打开分栏");
@@ -543,6 +592,95 @@ function NoteEditor({
       }),
     [note.id],
   );
+  useEffect(
+    () =>
+      registerLeaveGuard(note.id, async (reason) => {
+        if (composing) return "needs-action";
+        if (!dirty.current) return "confirmed";
+        if (reason !== "mode") await saveRef.current(false);
+        if (!dirty.current) return "confirmed";
+        return (await durable.current) ? "local" : "needs-action";
+      }),
+    [note.id, composing],
+  );
+  const blank = note.title === "未命名笔记" && !body && title === note.title;
+  const blocker = useBlocker(() => dirty.current || blank);
+  useEffect(() => {
+    if (blocker.state !== "blocked") return;
+    let active = true;
+    void prepareLeave("navigate")
+      .then(async (results) => {
+        if (!active) return;
+        if (results.some((r) => r.status === "needs-action")) {
+          blocker.reset();
+          return;
+        }
+        if (
+          blank &&
+          !dirty.current &&
+          confirm("空白未命名笔记，移入回收站？取消则保留。")
+        )
+          await run({ type: "note.delete", id: note.id });
+        if (active) blocker.proceed();
+      })
+      .catch((e) => {
+        setError(e.message);
+        blocker.reset();
+      });
+    return () => {
+      active = false;
+    };
+  }, [blocker]);
+  const comparison: Partial<Draft> & { title: string; body: string } =
+    recoveredDraft || {
+      ...current.current,
+      key: session.current.key,
+      origin: session.current.origin,
+      seq: session.current.seq,
+    };
+  const sameScope =
+    demoMode ||
+    (comparison.origin &&
+      note.origin &&
+      comparison.origin.library_id === note.origin.library_id &&
+      comparison.origin.library_epoch === note.libraryEpoch);
+  async function resolve(choice: "merge" | "remote" | "copy") {
+    if (choice === "copy") {
+      const id = uid();
+      await run({
+        type: "note.create",
+        note: { ...note, id, title: comparison.title, body: comparison.body },
+      });
+      navigate("/notes/" + resolveCreated(id));
+      return;
+    }
+    if (recoveredDraft && dirty.current) throw Error("请先处理正在编辑的内容");
+    const merged =
+      choice === "merge"
+        ? prompt(
+            "核对当前修订 " + note.revision + " 后输入合并正文",
+            comparison.body,
+          )
+        : null;
+    if (choice === "merge" && (merged === null || !sameScope)) return;
+    if (!confirm("确认处理本机草稿并采用所选内容？")) return;
+    if (comparison.key && comparison.seq)
+      await discardDraft(comparison.key, comparison.seq);
+    session.current = openEditor(note);
+    setConflict(false);
+    setRecoveredDraft(null);
+    setError("");
+    clearTimeout(timer.current);
+    if (merged !== null) edit({ title: comparison.title, body: merged });
+    else {
+      dirty.current = false;
+      setTitle(note.title);
+      setBody(note.body);
+      current.current = { title: note.title, body: note.body };
+      setStatus("已使用服务版本");
+    }
+    setRichKey((k) => k + 1);
+  }
   return (
     <div
       className={`note-editor-with-assistant ${assistantOpen ? "assistant-open" : ""} ${assistantPage ? "inspector-page" : ""}`}
@@ -566,6 +704,10 @@ function NoteEditor({
             <input
               className="title-input"
               aria-label="笔记标题"
+              maxLength={512}
+              onFocus={(e) => {
+                if (title === "未命名笔记") e.currentTarget.select();
+              }}
               value={title}
               onCompositionStart={() => setComposing(true)}
               onCompositionEnd={() => setComposing(false)}
@@ -604,6 +746,7 @@ function NoteEditor({
                     try {
                       await run({
                         type: "note.meta",
+                        original: note,
                         id: note.id,
                         patch: { favorite: !note.favorite },
                       });
@@ -768,28 +911,69 @@ function NoteEditor({
             </button>
           </p>
         )}
-        {recoveredDraft && (
+        {unsafe && <div role="alert">此设备未保存草稿，请先复制或下载</div>}
+        {(unsafe || dirty.current) && (
+          <button onClick={() => void copyText(body)}>复制正文</button>
+        )}
+        {(recoveredDraft || conflict) && (
           <div className="inline-note">
-            发现此浏览器先前留下的草稿，请核对后恢复。
-            <button
-              onClick={() => {
-                edit(recoveredDraft);
-                setRecoveredDraft(null);
-              }}
-            >
-              恢复此草稿
+            <strong>请核对本机与服务版本</strong>
+            <pre>
+              本机 · {comparison.title}{" "}
+              {comparison.updatedAt &&
+                new Date(comparison.updatedAt).toLocaleString()}
+              {"\n"}
+              {comparison.body}
+            </pre>
+            <pre>
+              服务 · {note.title} {note.updatedAt} · r{note.revision}
+              {"\n"}
+              {note.body}
+            </pre>
+            <button onClick={() => void copyText(comparison.body)}>
+              复制草稿
             </button>
             <button
-              onClick={() => {
+              onClick={() =>
                 downloadBlob(
-                  new Blob([recoveredDraft.body], { type: "text/markdown" }),
-                  safeName(recoveredDraft.title) + "-草稿.md",
-                );
-              }}
+                  new Blob([comparison.body]),
+                  safeName(comparison.title) + "-草稿.md",
+                )
+              }
             >
               下载草稿
             </button>
-            <button onClick={() => setRecoveredDraft(null)}>暂不恢复</button>
+            <button
+              onClick={() =>
+                void resolve("copy").catch((e) => setError(e.message))
+              }
+            >
+              另存新笔记
+            </button>
+            {sameScope && (
+              <button
+                onClick={() =>
+                  void resolve("merge").catch((e) => setError(e.message))
+                }
+              >
+                核对并手工合并
+              </button>
+            )}
+            <button
+              onClick={() =>
+                void resolve("remote").catch((e) => setError(e.message))
+              }
+            >
+              放弃草稿，使用服务版本
+            </button>
+            <button
+              onClick={() => {
+                setRecoveredDraft(null);
+                setConflict(false);
+              }}
+            >
+              稍后核对
+            </button>
           </div>
         )}
         <div
@@ -881,7 +1065,7 @@ function NoteEditor({
             >
               内部引用
             </button>
-            {error && (
+            {(error || unsafe || dirty.current) && (
               <button
                 className="text-button"
                 onClick={() =>
@@ -910,19 +1094,35 @@ function NoteEditor({
             onRestore={async (id) => {
               clearTimeout(timer.current);
               clearTimeout(draftTimer.current);
-              await queue.current.catch(() => {});
+              if (dirty.current || composing) throw Error("请先处理本机修改");
+              await queue.current;
+              const token = demoMode
+                ? undefined
+                : await previewRestore(note, id);
+              if (token?.missing.length)
+                throw Error("缺少附件 " + token.missing.join("、"));
+              if (
+                dirty.current ||
+                !confirm("恢复所选版本？将先保护当前标题和正文。")
+              )
+                throw Error("恢复已停止");
               const v = data!.versions.find((v) => v.id === id)!;
               await run({
                 type: "history.restore",
+                original: note,
+                token: token?.preview_token,
                 id: note.id,
                 versionId: id,
               });
+              if (dirty.current || !mounted.current) return;
               seq.current++;
               dirty.current = false;
               setTitle(v.title);
               setBody(v.body);
               current.current = { title: v.title, body: v.body };
-              await clearDraft(note.id, note.libraryEpoch);
+              if (demoMode) await clearDraft(note.id, note.libraryEpoch);
+              setUnsafe(false);
+              setConflict(false);
               setStatus(
                 demoMode ? "已在此浏览器恢复所选版本" : "已恢复所选版本",
               );

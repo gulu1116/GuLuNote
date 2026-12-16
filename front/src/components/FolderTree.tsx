@@ -179,7 +179,10 @@ export function FolderTree({
       }
     }
   }
+  const dragNote = useRef<Note | undefined>(undefined);
   const dragStart = (event: DragEvent, kind: "folder" | "note", id: string) => {
+    dragNote.current =
+      kind === "note" ? data!.notes.find((n) => n.id === id) : undefined;
     event.dataTransfer.setData(
       "application/x-gulunote-tree",
       JSON.stringify({ kind, id }),
@@ -220,11 +223,13 @@ export function FolderTree({
             folder: { ...folder, section, parentId },
           });
       } else if (item.kind === "note") {
-        const note = data!.notes.find((n) => n.id === item.id);
+        const note =
+          dragNote.current?.id === item.id ? dragNote.current : undefined;
         if (!note) throw Error("笔记不存在，请刷新后重试");
         if (note.section !== section || note.folderId !== parentId)
           await run({
             type: "note.meta",
+            original: note,
             id: note.id,
             patch: { section, folderId: parentId },
           });
@@ -322,7 +327,12 @@ export function FolderTree({
               e.preventDefault();
               setError("");
               try {
-                await run({ type: "note.rename", id: n.id, title: noteName });
+                await run({
+                  type: "note.rename",
+                  original: renaming,
+                  id: n.id,
+                  title: noteName,
+                });
                 setRenaming(null);
                 requestAnimationFrame(() =>
                   treeRef.current

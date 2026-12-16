@@ -1,9 +1,9 @@
 import { copyText } from "../lib/clipboard";
-import { exportServer } from "../data/server";
+import { exportServer, ensureServerNote } from "../data/server";
 import { savePendingEditor } from "../data/pending-editor";
 import { demoMode } from "../data/repository";
 import { exportNote } from "../lib/export";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { type Note } from "../data/types";
 import { useLibrary } from "../data/context";
@@ -22,11 +22,25 @@ export function NoteMenu({
   onRename: (note: Note) => void;
   onDetails: (note: Note) => void;
 }) {
-  const { data, run, notify } = useLibrary();
+  const { data, run, notify, replace } = useLibrary();
   const current = data!.notes.find((n) => n.id === note.id) || note;
   const navigate = useNavigate();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  useEffect(() => {
+    if (demoMode || current.origin) return;
+    let active = true;
+    void ensureServerNote(note.id)
+      .then((next) => {
+        if (active) replace(next);
+      })
+      .catch((e) => {
+        if (active) setError(e.message);
+      });
+    return () => {
+      active = false;
+    };
+  }, [note.id]);
   const act = async (action: () => Promise<unknown>) => {
     setBusy(true);
     setError("");
@@ -58,7 +72,7 @@ export function NoteMenu({
       </button>
       <button
         role="menuitem"
-        disabled={busy}
+        disabled={busy || (!demoMode && !current.origin)}
         onClick={() => {
           onRename(current);
           onClose();
@@ -68,7 +82,7 @@ export function NoteMenu({
       </button>
       <button
         role="menuitem"
-        disabled={busy}
+        disabled={busy || (!demoMode && !current.origin)}
         onClick={() => {
           onDetails(current);
           onClose();
@@ -78,11 +92,12 @@ export function NoteMenu({
       </button>
       <button
         role="menuitem"
-        disabled={busy}
+        disabled={busy || (!demoMode && !current.origin)}
         onClick={() =>
           void act(() =>
             run({
               type: "note.meta",
+              original: current,
               id: note.id,
               patch: { pinned: !current.pinned },
             }),
@@ -94,11 +109,12 @@ export function NoteMenu({
       {current.section !== "inbox" && (
         <button
           role="menuitem"
-          disabled={busy}
+          disabled={busy || (!demoMode && !current.origin)}
           onClick={() =>
             void act(() =>
               run({
                 type: "note.meta",
+                original: current,
                 id: note.id,
                 patch: { favorite: !current.favorite },
               }),
@@ -197,7 +213,12 @@ export function RenameNote({
           setBusy(true);
           setError("");
           try {
-            await run({ type: "note.rename", id: note.id, title });
+            await run({
+              type: "note.rename",
+              original: note,
+              id: note.id,
+              title,
+            });
             onClose();
           } catch (e) {
             setError((e as Error).message);

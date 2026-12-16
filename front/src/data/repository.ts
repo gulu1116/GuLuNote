@@ -38,6 +38,7 @@ export type Command =
   | { type: "note.create"; note: Note }
   | {
       type: "note.content";
+      session?: import("./edit-session").EditSession;
       id: string;
       libraryEpoch?: string;
       title: string;
@@ -46,6 +47,7 @@ export type Command =
     }
   | {
       type: "note.meta";
+      original?: Note;
       id: string;
       patch: Partial<
         Pick<
@@ -54,13 +56,19 @@ export type Command =
         >
       >;
     }
-  | { type: "note.rename"; id: string; title: string }
+  | { type: "note.rename"; original?: Note; id: string; title: string }
   | { type: "note.delete"; id: string }
   | { type: "folder.save"; folder: Folder }
   | { type: "folder.delete"; id: string }
   | { type: "task.save"; task: Task }
   | { type: "task.delete"; id: string; expectedRevision?: string }
-  | { type: "history.restore"; id: string; versionId: string }
+  | {
+      type: "history.restore";
+      original?: Note;
+      token?: string;
+      id: string;
+      versionId: string;
+    }
   | { type: "preferences"; preferences: Preferences }
   | { type: "asset.delete"; id: string };
 export async function request<T>(

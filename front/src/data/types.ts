@@ -12,6 +12,9 @@ export type Folder = {
   parentId: string | null;
 };
 export type Note = {
+  origin?: import("./edit-session").Origin;
+  treeRevision?: string;
+  tagIds?: string[];
   id: string;
   libraryEpoch?: string;
   title: string;

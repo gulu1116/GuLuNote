@@ -447,6 +447,7 @@ function DemoAnalysis({ note, onClose }: { note: Note; onClose: () => void }) {
               try {
                 await run({
                   type: "note.meta",
+                  original: note,
                   id: note.id,
                   patch: { tags: [...new Set([...note.tags, "知识管理"])] },
                 });

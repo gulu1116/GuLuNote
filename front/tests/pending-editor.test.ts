@@ -37,3 +37,22 @@ test("an older editor cleanup cannot remove the replacement editor", async () =>
   expect(currentSaved).toBe(true);
   current();
 });
+
+test("prepareLeave reports confirmed, local and blocked editors separately", async () => {
+  const { registerLeaveGuard, prepareLeave } = await import(
+    "../src/data/pending-editor"
+  );
+  const cleanup = [
+    registerLeaveGuard("A", async () => "confirmed"),
+    registerLeaveGuard("B", async () => "local"),
+    registerLeaveGuard("C", async () => {
+      throw Error("Storage unavailable");
+    }),
+  ];
+  expect(await prepareLeave("navigation")).toEqual([
+    { noteId: "A", status: "confirmed" },
+    { noteId: "B", status: "local" },
+    { noteId: "C", status: "needs-action" },
+  ]);
+  cleanup.forEach((fn) => fn());
+});

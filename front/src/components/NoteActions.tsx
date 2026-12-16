@@ -14,6 +14,7 @@ export function NoteActions({
   onClose: () => void;
 }) {
   const { data, run, notify } = useLibrary();
+  const [original] = useState(note);
   const navigate = useNavigate();
   const [s, setS] = useState(note.section),
     [f, setF] = useState(note.folderId),
@@ -54,6 +55,7 @@ export function NoteActions({
               void perform(() =>
                 run({
                   type: "note.meta",
+                  original,
                   id: note.id,
                   patch: {
                     section: s,
@@ -101,6 +103,7 @@ export function NoteActions({
                 void perform(() =>
                   run({
                     type: "note.meta",
+                    original,
                     id: note.id,
                     patch: {
                       archivedAt: note.archivedAt
@@ -120,6 +123,7 @@ export function NoteActions({
                 void perform(() =>
                   run({
                     type: "note.meta",
+                    original,
                     id: note.id,
                     patch: { pinned: !note.pinned },
                   }),
@@ -136,6 +140,7 @@ export function NoteActions({
                   void perform(() =>
                     run({
                       type: "note.meta",
+                      original,
                       id: note.id,
                       patch: { favorite: !note.favorite },
                     }),
