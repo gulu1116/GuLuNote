@@ -6,6 +6,9 @@ export const sectionNames: Record<Section, string> = {
   inbox: "待整理",
 };
 export type Folder = {
+  revision?: string;
+  treeRevision?: string;
+  libraryEpoch?: string;
   id: string;
   name: string;
   section: Section;

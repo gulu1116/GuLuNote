@@ -1,0 +1,186 @@
+"""以库头锁保护的选择快照限制确认范围。"""
+
+from datetime import timedelta
+from types import SimpleNamespace
+from typing import Literal
+
+from fastapi import Request
+from pydantic import Field, StrictBool
+from sqlalchemy import select, update
+
+from app.core.errors import Problem, require
+from app.core.types import Command, Counter, Input, uid, now, iso
+from app.main import respond
+from app.infrastructure.uow import transact
+from app.modules.catalog.schema import folders, note_tags
+from . import lifecycle, service, editing
+from .schema import batches, batch_items, notes
+
+
+class Selection(Input):
+    section_id: str | None = None
+    folder_id: str | None = None
+    tag_id: str | None = None
+    favorite: bool = False
+    archived: bool = False
+
+
+class Preview(Command):
+    action: Literal["move", "add", "remove", "favorite", "archive", "trash", "export"]
+    target: str | None = None
+    value: StrictBool | None = None
+    selected: dict[str, Counter] | None = None
+    matching: Selection | None = None
+
+
+class Confirm(Command):
+    batch_id: str
+    note_ids: list[str] = Field(min_length=1)
+
+
+def selection(tx, cmd):
+    require((cmd.selected is None) != (cmd.matching is None), "INVALID_INPUT", "Choose one scope", 422)
+    if cmd.selected is not None:
+        return cmd.selected
+    scope = cmd.matching
+    q = select(notes.c.id, notes.c.revision).join(folders, folders.c.id == notes.c.folder_id).where(
+        notes.c.library_id == tx.lid, notes.c.state == "active", folders.c.state == "active",
+        notes.c.archived_at.is_not(None) if scope.archived else notes.c.archived_at.is_(None))
+    if scope.section_id:
+        q = q.where(folders.c.section_id == scope.section_id)
+    if scope.folder_id:
+        q = q.where(notes.c.folder_id == scope.folder_id)
+    if scope.favorite:
+        q = q.where(notes.c.is_favorite.is_(True))
+    if scope.tag_id:
+        q = q.where(notes.c.id.in_(select(note_tags.c.note_id).where(note_tags.c.tag_id == scope.tag_id)))
+    return {nid: str(rev) for nid, rev in tx.conn.execute(q)}
+
+
+def preview(tx, cmd):
+    require(cmd.library_id == tx.lid, "LIBRARY_EPOCH_CHANGED", "Reopen the list")
+    if cmd.action in {"move", "add", "remove"}:
+        require(cmd.target, "INVALID_INPUT", "Missing target", 422)
+    if cmd.action in {"archive", "favorite"}:
+        require(cmd.value is not None, "INVALID_INPUT", "Missing target state", 422)
+    selected = selection(tx, cmd)
+    require(selected, "INVALID_INPUT", "No selection", 422)
+    params = dict(action=cmd.action, target=cmd.target, value=cmd.value,
+                  tree_revision=str(tx.head["tree_revision"]), dependencies={},
+                  authorization=str(tx.head["authorization_version"]))
+    bid, expiry = uid(), now() + timedelta(minutes=5)
+    current = dict(tx.conn.execute(select(notes.c.id, notes.c.revision).where(
+        notes.c.library_id == tx.lid, notes.c.state == "active", notes.c.id.in_(list(selected)))).all())
+    rows, ready, conflicts = [], [], []
+    for nid, rev in selected.items():
+        valid = str(current.get(nid)) == rev
+        if valid and cmd.action == "trash":
+            params["dependencies"][nid] = lifecycle.impact(tx, "note", nid)[0]
+        rows.append(dict(batch_id=bid, note_id=nid, revision=int(rev), status="ready" if valid else "conflict"))
+        (ready if valid else conflicts).append(nid)
+    tx.conn.execute(batches.insert().values(
+        id=bid, library_id=tx.lid, epoch=tx.epoch, parameters=params, expires_at=expiry))
+    tx.conn.execute(batch_items.insert(), rows)
+    return dict(batch_id=bid, total=len(rows), ready=ready, conflicts=conflicts,
+                revisions=selected, expires_at=iso(expiry))
+
+
+def apply_item(db, tx, params, item):
+    from .routes import Metadata
+
+    nid, revision = item["note_id"], str(item["revision"])
+    row = editing.detail(db, tx.conn, tx.library, nid)
+    require(row["revision"] == revision, "REVISION_CONFLICT", "Recheck this note")
+    action, target = params["action"], params["target"]
+    cmd = SimpleNamespace(expected_revision=revision, value=params["value"])
+    if action == "archive":
+        lifecycle.archive(tx, nid, cmd)
+    elif action == "favorite":
+        if row["is_favorite"] != cmd.value:
+            service.metadata(tx, nid, cmd, action)
+            tx.event("note", nid, action, int(revision), int(revision)+1, delta={"is_favorite":cmd.value})
+    elif action != "export":
+        fields = {
+            "move": dict(target_folder_id=target, expected_tree_revision=params["tree_revision"]),
+            "add": dict(new_tag_names=[target]),
+            "remove": dict(remove_tag_ids=[target]),
+        }
+        editing.patch(db, tx, nid, Metadata(
+            operation_id=tx.operation_id, library_id=tx.lid, library_epoch=tx.epoch,
+            expected_revision=revision, edit_token=row["edit_token"], **fields[action]))
+
+
+def confirm(db, tx, cmd):
+    params = tx.conn.scalar(select(batches.c.parameters).where(
+        batches.c.library_id == tx.lid, batches.c.epoch == tx.epoch,
+        batches.c.id == cmd.batch_id, batches.c.expires_at > now()))
+    require(params and params["authorization"] == str(tx.head["authorization_version"]),
+            "PREVIEW_CHANGED", "Recheck the selection")
+    items = tx.conn.execute(select(batch_items).where(
+        batch_items.c.batch_id == cmd.batch_id, batch_items.c.note_id.in_(cmd.note_ids))).mappings().all()
+    require(len(items) == len(cmd.note_ids) and all(i["status"] != "conflict" for i in items),
+            "INVALID_INPUT", "Confirm only available items", 422)
+    result = {}
+    ready = []
+    for item in items:
+        if item["status"] != "ready":
+            result[item["note_id"]] = item["status"]
+        else:
+            ready.append(item)
+    if params["action"] == "trash":
+        return trash(tx, cmd, params, result, ready)
+    successful = []
+    for item in ready:
+        nid = item["note_id"]
+        before = tx.head.copy()
+        try:
+            with tx.conn.begin_nested():
+                apply_item(db, tx, params, item)
+            status = "success"
+            successful.append(nid)
+        except Problem as exc:
+            tx.head = before
+            status = exc.code
+        result[nid] = status
+        tx.conn.execute(update(batch_items).where(
+            batch_items.c.batch_id == cmd.batch_id, batch_items.c.note_id == nid).values(status=status))
+    data = {"items": result, "batch_id": cmd.batch_id}
+    if params["action"] == "export" and successful:
+        from app.modules.transfer.service import create_export
+        data.update(create_export(tx, SimpleNamespace(
+            kind="note_markdown", target_ids=successful, operation_id=tx.operation_id, include_assets=True)))
+    return data
+
+
+def trash(tx, cmd, params, result, items):
+    # 在改变任何成员前复核全部依赖，同一任务跨多篇只更新一次。
+    valid = {}
+    for item in items:
+        nid = item["note_id"]
+        try:
+            signature, _ = lifecycle.impact(tx, "note", nid)
+            require(signature == params["dependencies"][nid], "PREVIEW_CHANGED", "Recheck links")
+            valid[nid] = SimpleNamespace(expected_revision=str(item["revision"]))
+        except Problem as exc:
+            result[nid] = exc.code
+    with lifecycle.availability(tx, valid, False):
+        for nid, command in valid.items():
+            lifecycle.recycle(tx, nid, "note", command)
+            result[nid] = "success"
+    for item in items:
+        nid = item["note_id"]
+        tx.conn.execute(update(batch_items).where(
+            batch_items.c.batch_id == cmd.batch_id, batch_items.c.note_id == nid).values(status=result[nid]))
+    return {"items": result, "batch_id": cmd.batch_id}
+
+
+def register(app):
+    db = app.state.db
+
+    @app.post("/api/v1/notes/batch-preview")
+    def preview_batch(cmd: Preview, request: Request):
+        return respond(request, transact(db, cmd, "POST /notes/batch-preview", lambda tx: preview(tx, cmd)))
+
+    @app.post("/api/v1/notes/batch")
+    def confirm_batch(cmd: Confirm, request: Request):
+        return respond(request, transact(db, cmd, "POST /notes/batch", lambda tx: confirm(db, tx, cmd)))

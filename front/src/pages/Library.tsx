@@ -1,6 +1,9 @@
+import { NoteBatch } from "../components/NoteBatch";
 import { DirectoryTransfer } from "../components/DirectoryTransfer";
 import {
   api,
+  tagOptions,
+  write,
   pinOfflineFolder,
   unpinOfflineFolder,
   offlinePins,
@@ -21,19 +24,16 @@ import {
 import { PageHead, Icon } from "../components/Primitives";
 import { NoteList } from "../components/NoteList";
 export function Library() {
-  const { data, run, notify, replace } = useLibrary();
+  const { data, run, notify, replace, reload } = useLibrary();
   const { section: raw, folderId: folderRaw } = useParams();
   const location = useLocation(),
     navigate = useNavigate();
   const archivedOnly = location.pathname === "/archive";
   const all = location.pathname === "/library" || archivedOnly;
-  const [legacyIds, setLegacyIds] = useState<string[]>([]);
-  useEffect(() => {
-    if (archivedOnly)
-      void api("/ai/organization/legacy-archive")
-        .then((r) => setLegacyIds(r.note_ids))
-        .catch(() => notify("旧资料清单暂时无法读取，请到全部笔记查看"));
-  }, [archivedOnly]);
+  const [batch, setBatch] = useState(false);
+  const [tag, setTag] = useState("");
+  const [compact, setCompact] = useState(false);
+  const [revisions, setRevisions] = useState<Record<string, string>>({});
   const section: Section =
     location.pathname === "/inbox"
       ? "inbox"
@@ -68,7 +68,9 @@ export function Library() {
     );
   }, [section, current?.id]);
   const rows = d.notes
-    .filter((n) => (archivedOnly ? legacyIds.includes(n.id) : true))
+    .filter(
+      (n) => !!n.archivedAt === archivedOnly && (!tag || n.tags.includes(tag)),
+    )
     .filter(
       (n) =>
         all ||
@@ -82,10 +84,14 @@ export function Library() {
         Number(b.pinned) - Number(a.pinned) ||
         (sort === "time"
           ? b.updatedAt.localeCompare(a.updatedAt)
-          : a.title.localeCompare(b.title, "zh")),
+          : sort === "created"
+            ? b.createdAt.localeCompare(a.createdAt)
+            : a.title.localeCompare(b.title, "zh")),
     );
   useEffect(() => {
     setSelected([]);
+    setRevisions({});
+    setTag("");
     setAnchor(undefined);
   }, [folderId, section, archivedOnly]);
   const visibleIds = rows.map((n) => n.id).join(",");
@@ -98,6 +104,26 @@ export function Library() {
       : d.folders.filter(
           (f) => f.section === section && f.parentId === (current?.id || null),
         );
+  async function changeTag(action: string) {
+    const source = tagOptions().find((t) => t.name === tag);
+    if (!source) throw Error("标签已变化，请刷新");
+    const target =
+      action === "delete"
+        ? ""
+        : prompt(action === "merge" ? "输入要合入的已有标签" : "输入新名称");
+    if (target === null) return;
+    const path = "/tags/" + source.id + "/changes";
+    const body = { action, target, expected_revision: source.revision };
+    const preview = await write(path, body);
+    if (
+      !confirm(
+        "将影响 " + preview.notes + " 篇笔记，原标签筛选须重新选择。继续？",
+      )
+    )
+      return;
+    await write(path, { ...body, confirmation: preview.confirmation });
+    await reload();
+  }
   const create = async () => {
     const id = uid();
     try {
@@ -124,11 +150,22 @@ export function Library() {
   };
   return (
     <section className="content-panel">
+      {batch && (
+        <NoteBatch
+          selection={Object.fromEntries(
+            selected.map((id) => [id, revisions[id]]),
+          )}
+          onClose={() => setBatch(false)}
+          onComplete={(ids) =>
+            setSelected((old) => old.filter((id) => !ids.includes(id)))
+          }
+        />
+      )}
       <PageHead
         kicker=""
         title={
           archivedOnly
-            ? "旧归档资料"
+            ? "已归档"
             : all
               ? "全部笔记"
               : current?.name || sectionNames[section]
@@ -185,11 +222,7 @@ export function Library() {
           onClose={() => setTransfer(null)}
         />
       )}
-      {archivedOnly && (
-        <p>
-          旧归档资料已恢复到原目录。可使用 AI 归类重新整理，正文与引用保留。
-        </p>
-      )}
+      {archivedOnly && <p>取消归档将保留笔记当前位置、正文与引用。</p>}
       {!all && (
         <button
           className="secondary mobile-folder-toggle"
@@ -262,13 +295,71 @@ export function Library() {
             )}
             <button
               className="secondary"
-              onClick={() => setSelected(rows.slice(0, 20).map((n) => n.id))}
+              onClick={() => {
+                setSelected(rows.slice(0, limit).map((n) => n.id));
+                setRevisions(
+                  Object.fromEntries(
+                    rows.slice(0, limit).map((n) => [n.id, String(n.revision)]),
+                  ),
+                );
+              }}
             >
-              选择本页（最多 20 篇）
+              选择当前页
+            </button>
+            <button
+              className="secondary"
+              onClick={() => {
+                setSelected(rows.map((n) => n.id));
+                setRevisions(
+                  Object.fromEntries(
+                    rows.map((n) => [n.id, String(n.revision)]),
+                  ),
+                );
+              }}
+            >
+              选择全部匹配
+            </button>
+            <select
+              className="secondary"
+              value={tag}
+              aria-label="标签筛选"
+              onChange={(e) => setTag(e.target.value)}
+            >
+              <option value="">所有标签</option>
+              {[...new Set(d.notes.flatMap((n) => n.tags))].map((t) => (
+                <option key={t}>{t}</option>
+              ))}
+            </select>
+            {tag && (
+              <>
+                {[
+                  ["rename", "改名"],
+                  ["merge", "合并"],
+                  ["delete", "删除标签"],
+                ].map(([action, label]) => (
+                  <button
+                    key={action}
+                    onClick={() =>
+                      void changeTag(action).catch((e) => notify(e.message))
+                    }
+                  >
+                    {label}
+                  </button>
+                ))}
+                {!tagOptions().some((t) => t.name === tag) && (
+                  <span role="alert">标签已失效，请重新选择筛选条件</span>
+                )}
+              </>
+            )}
+            <button onClick={() => setCompact(!compact)}>
+              {compact ? "摘要" : "紧凑"}
             </button>
             {selected.length > 0 && (
               <>
                 <span>已选 {selected.length} 篇</span>
+                <button className="secondary" onClick={() => setBatch(true)}>
+                  批量管理
+                </button>
                 <button
                   className="primary"
                   onClick={() =>
@@ -294,6 +385,7 @@ export function Library() {
               onChange={(e) => setSort(e.target.value)}
             >
               <option value="time">修改时间 ↓</option>
+              <option value="created">创建时间 ↓</option>
               <option value="title">标题 A–Z</option>
             </select>
           </div>
@@ -315,6 +407,7 @@ export function Library() {
           )}
           <div className="note-list">
             <NoteList
+              compact={compact}
               selected={selected}
               onSelect={(id, range) => {
                 let ids = [id];
@@ -326,14 +419,20 @@ export function Library() {
                       .slice(Math.min(start, end), Math.max(start, end) + 1)
                       .map((n) => n.id);
                 }
+                setRevisions((prev) => ({
+                  ...prev,
+                  ...Object.fromEntries(
+                    rows
+                      .filter(
+                        (n) => ids.includes(n.id) && !selected.includes(n.id),
+                      )
+                      .map((n) => [n.id, String(n.revision)]),
+                  ),
+                }));
                 setSelected((old) => {
-                  if (!old.includes(id) && new Set([...old, ...ids]).size > 20)
-                    notify(
-                      "每批最多选择 20 篇；请先处理当前选择，再继续下一批。",
-                    );
                   return old.includes(id) && !range
                     ? old.filter((n) => n !== id)
-                    : [...new Set([...old, ...ids])].slice(0, 20);
+                    : [...new Set([...old, ...ids])];
                 });
                 setAnchor(id);
               }}

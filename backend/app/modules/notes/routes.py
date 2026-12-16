@@ -73,6 +73,11 @@ class Preview(Command):
     target_id: str
 
 
+class RecoverGroup(Expected):
+    target_folder_id: str | None = None
+    new_name: str | None = None
+
+
 class Recycle(Expected):
     preview_token: str
 
@@ -82,6 +87,9 @@ class Delete(Command):
 
 
 def register(app):
+    from . import batch, tag_changes
+    batch.register(app)
+    tag_changes.register(app)
     db = app.state.db
 
     def write(request, cmd, route, action, guard=None):
@@ -186,6 +194,7 @@ def register(app):
                             "kind": kind,
                             "title": item.get("title", item.get("name")),
                             "revision": str(item["revision"]),
+                            "library_epoch":db.identity(conn)["epoch"], "library_id":lid,
                             "trashed_at": service.iso(item["trashed_at"]),
                         }
                     )
@@ -194,7 +203,7 @@ def register(app):
         )
 
     @app.post("/api/v1/trash/{kind}/{id}/restore")
-    def restore_trash(kind: Literal["note", "folder"], id: str, cmd: Expected, request: Request):
+    def restore_trash(kind: Literal["note", "folder"], id: str, cmd: RecoverGroup, request: Request):
         return write(
             request,
             cmd,

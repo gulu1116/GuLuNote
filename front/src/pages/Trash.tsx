@@ -9,6 +9,8 @@ type Item = {
   title: string;
   revision: string;
   trashed_at: string;
+  library_epoch: string;
+  library_id: string;
 };
 type Preview = {
   item: Item;
@@ -22,6 +24,7 @@ export function Trash() {
   const [retention, setRetention] = useState({ value: 0, revision: "0" });
   const [days, setDays] = useState(0),
     [confirmRetention, setConfirmRetention] = useState(false);
+  const [query, setQuery] = useState("");
   const [items, setItems] = useState<Item[]>([]);
   const [error, setError] = useState("");
   const [loaded, setLoaded] = useState(false);
@@ -136,47 +139,61 @@ export function Trash() {
       )}
       {!loaded && <p role="status">正在读取回收站…</p>}
       {loaded && !items.length && <p>回收站为空。</p>}
-      {items.map((item) => (
-        <article className="file-row" key={item.id}>
-          <div>
-            <h3>{item.title}</h3>
-            <p>
-              {item.kind === "folder" ? "文件夹及其中资料" : "笔记"} ·{" "}
-              {new Date(item.trashed_at).toLocaleString("zh-CN")}
-            </p>
-          </div>
-          <div className="action-row">
-            <button
-              className="secondary"
-              disabled={busy}
-              onClick={() =>
-                void act(() =>
-                  write(`/trash/${item.kind}/${item.id}/restore`, {
-                    expected_revision: item.revision,
-                  }),
-                )
-              }
-            >
-              恢复
-            </button>
-            <button
-              className="text-button danger"
-              disabled={busy}
-              onClick={() =>
-                void act(async () => {
-                  const data = await write("/trash/previews", {
-                    target_type: item.kind,
-                    target_id: item.id,
-                  });
-                  setPreview({ ...data, item });
-                })
-              }
-            >
-              永久删除…
-            </button>
-          </div>
-        </article>
-      ))}
+      <input
+        className="form-input"
+        placeholder="搜索回收站"
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+      />
+      {items
+        .filter((item) =>
+          item.title.toLowerCase().includes(query.toLowerCase()),
+        )
+        .map((item) => (
+          <article className="file-row" key={item.id}>
+            <div>
+              <h3>{item.title}</h3>
+              <p>
+                {item.kind === "folder" ? "文件夹及其中资料" : "笔记"} ·{" "}
+                {new Date(item.trashed_at).toLocaleString("zh-CN")}
+              </p>
+            </div>
+            <div className="action-row">
+              <button
+                className="secondary"
+                disabled={busy}
+                onClick={() =>
+                  void act(() =>
+                    write(`/trash/${item.kind}/${item.id}/restore`, {
+                      library_id: item.library_id,
+                      library_epoch: item.library_epoch,
+                      expected_revision: item.revision,
+                    }),
+                  )
+                }
+              >
+                恢复
+              </button>
+              <button
+                className="text-button danger"
+                disabled={busy}
+                onClick={() =>
+                  void act(async () => {
+                    const data = await write("/trash/previews", {
+                      library_id: item.library_id,
+                      library_epoch: item.library_epoch,
+                      target_type: item.kind,
+                      target_id: item.id,
+                    });
+                    setPreview({ ...data, item });
+                  })
+                }
+              >
+                永久删除…
+              </button>
+            </div>
+          </article>
+        ))}
       {preview && (
         <Modal title="永久删除资料" onClose={() => setPreview(null)}>
           <p>

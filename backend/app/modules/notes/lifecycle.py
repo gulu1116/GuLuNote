@@ -175,7 +175,8 @@ def restore(tx, id, kind, cmd):
     )
     require(root["trash_group_id"] == id, "INVALID_INPUT", "请先恢复所属文件夹", 422)
     parent = root["parent_id"] if kind == "folder" else root["folder_id"]
-    catalog.folder(tx.conn, tx.lid, parent)
+    destination = cmd.target_folder_id or parent
+    catalog.folder(tx.conn, tx.lid, destination)
     members = tx.conn.scalars(select(notes.c.id).where(
         notes.c.library_id == tx.lid, notes.c.trash_group_id == id, notes.c.state == "trashed"))
     with availability(tx, members, True):
@@ -202,6 +203,27 @@ def restore(tx, id, kind, cmd):
                 )
                 tx.change(label, item["id"], item["revision"] + 1)
                 tx.event(label,item["id"],"recover",item["revision"],item["revision"]+1,delta={"group":id})
+        if destination != parent or cmd.new_name:
+            from types import SimpleNamespace
+            if kind == "note":
+                require(not cmd.new_name, "INVALID_INPUT", "Rename notes after recovery", 422)
+                service.metadata(tx, id, SimpleNamespace(
+                    target_folder_id=destination, expected_revision=root["revision"]+1), "move")
+            else:
+                revision = root["revision"] + 1
+                if cmd.new_name:
+                    # 允许已回收父目录下的组改名后移至新的有效位置。
+                    from app.core.types import name_parts
+                    name, key, hashed = name_parts(cmd.new_name)
+                    require(not tx.conn.scalar(select(folders.c.id).where(
+                        folders.c.parent_id.in_([parent, destination]), folders.c.id != id,
+                        folders.c.name_key_hash == hashed)), "NAME_CONFLICT", "Rename the folder")
+                    tx.conn.execute(update(folders).where(folders.c.id == id).values(
+                        name=name, name_key=key, name_key_hash=hashed))
+                if destination != parent:
+                    catalog.modify(tx, id, SimpleNamespace(
+                        expected_revision=revision, expected_tree_revision=tx.head["tree_revision"],
+                        target_parent_id=destination), True, recovering=True)
     tx.bump_tree()
     tx.head["search_revision"] += 1
     return {"restored": True, "id": id}

@@ -218,6 +218,9 @@ async function fetchServer(): Promise<LibraryData> {
         name: f.name,
         section: r.code,
         parentId: f.parent_id === r.root_folder_id ? null : f.parent_id,
+        revision: String(f.revision),
+        treeRevision: boot.tree_revision,
+        libraryEpoch: epoch,
       });
     }
     nextTags = catalog.tags;
@@ -786,7 +789,13 @@ async function applyServer(c: Exclude<Command, { type: "note.content" }>) {
         const r = await write("/folders", { parent_id: parent, name: f.name });
         aliases.set(f.id, r.id);
       } else {
-        let rev = old.revision;
+        if (
+          f.libraryEpoch !== boot.library_epoch ||
+          f.revision !== String(old.revision)
+        )
+          throw Error("目录已变化，请重新打开");
+        let rev = f.revision;
+        let tree = f.treeRevision;
         if (old.name !== f.name) {
           const r = await write(
             `/folders/${f.id}/name`,
@@ -794,12 +803,25 @@ async function applyServer(c: Exclude<Command, { type: "note.content" }>) {
             "PUT",
           );
           rev = r.revision;
+          tree = r.tree_revision;
         }
         if (old.parent_id !== parent) {
-          await connect();
+          const preview = await api("/folders/" + f.id + "/impact");
+          if (
+            preview.tree_revision !== tree ||
+            !confirm(
+              "移动此目录及 " +
+                preview.descendants +
+                " 个子目录、" +
+                preview.notes +
+                " 篇笔记？",
+            )
+          )
+            throw Error("请重新核对目录影响");
           await write(`/folders/${f.id}/move`, {
+            library_epoch: f.libraryEpoch,
             expected_revision: rev,
-            expected_tree_revision: boot.tree_revision,
+            expected_tree_revision: tree,
             target_parent_id: parent,
           });
         }
@@ -810,10 +832,43 @@ async function applyServer(c: Exclude<Command, { type: "note.content" }>) {
     case "folder.delete": {
       const kind = c.type === "note.delete" ? "notes" : "folders";
       const current =
-        kind === "notes" ? await api(`/notes/${id}`) : folderHeads.get(id);
-      if (!current) throw Error("对象已变化，请刷新后重试");
-      await write(`/${kind}/${id}/trash`, {
-        expected_revision: String(current.revision),
+        kind === "notes"
+          ? state.notes.find((n) => n.id === id)
+          : folderHeads.get(id);
+      if (!current) throw Error("对象已变化，请重新核对");
+      const scope = {
+        library_id: boot.library_id,
+        library_epoch: boot.library_epoch,
+      };
+      const preview = await write("/recycle-previews", {
+        ...scope,
+        target_type: kind === "notes" ? "note" : "folder",
+        target_id: id,
+      });
+      if (preview.expected_revision !== String(current.revision))
+        throw Error("对象已变化，请刷新核对");
+      if (
+        !confirm(
+          "移入回收站？包含 " +
+            preview.folders +
+            " 个目录、" +
+            preview.notes +
+            " 篇笔记、" +
+            preview.assets +
+            " 个原件、" +
+            preview.tasks +
+            " 条任务关联、" +
+            preview.backlinks +
+            " 条反链及 " +
+            preview.rules +
+            " 条规则。",
+        )
+      )
+        throw Error("已取消回收");
+      await write("/" + kind + "/" + id + "/trash", {
+        ...scope,
+        expected_revision: preview.expected_revision,
+        preview_token: preview.preview_token,
       });
       break;
     }
@@ -1426,4 +1481,26 @@ async function waitExport(r: { job_id: string; transfer_id: string }) {
     await new Promise((r) => setTimeout(r, 700));
   }
   throw Error("导出仍在后台处理，请在后台任务完成后下载");
+}
+
+export const tagOptions = (): {
+  id: string;
+  name: string;
+  revision: string;
+}[] => tags;
+export async function noteBatch(
+  action: "batch" | "batch-preview",
+  params: Record<string, unknown>,
+) {
+  const { library_id, library_epoch, authorization_version } = boot;
+  const scope = { library_id, library_epoch, authorization_version };
+  checkScope(await connect(), scope as Origin);
+  const result = await submit("/notes/" + action, "POST", {
+    ...params,
+    ...scope,
+    operation_id: uid(),
+  });
+  if (result.transfer_id)
+    await downloadExport(await waitExport(result), "GuLuNote-export.zip");
+  return result;
 }
