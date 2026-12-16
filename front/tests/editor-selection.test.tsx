@@ -1,0 +1,280 @@
+import "fake-indexeddb/auto";
+import { afterEach, expect, it, vi } from "vitest";
+import { act, Children, isValidElement, type ReactNode } from "react";
+import { createRoot } from "react-dom/client";
+import type { EditorView, ViewUpdate } from "@codemirror/view";
+import type { Transaction, TransactionSpec } from "@codemirror/state";
+import { Editor } from "../src/pages/Editor";
+import { SourceEditor } from "../src/components/SourceEditor";
+import { backlinkURL } from "../src/lib/backlink";
+import { getSchema } from "@tiptap/core";
+import { mapRange } from "../src/lib/body-history";
+import { richDocument, richExtensions } from "../src/lib/rich-document";
+
+const testPage = vi.hoisted(() => ({
+  key: "one",
+  query: new URLSearchParams(),
+  drafts: [] as string[],
+  note: {
+    id: "source",
+    body: "",
+    title: "标题",
+    tags: [],
+    section: "inbox",
+    revision: "3",
+    folderId: null,
+  },
+  view: undefined as EditorView | undefined,
+}));
+vi.mock("react-router-dom", async (load) => ({
+  ...(await load<typeof import("react-router-dom")>()),
+  useParams: () => ({ id: testPage.note.id }),
+  useSearchParams: () => [testPage.query],
+  useLocation: () => ({ key: testPage.key, search: "?" + testPage.query }),
+  useNavigate: () => vi.fn(),
+  useBlocker: () => ({ state: "unblocked" }),
+}));
+vi.mock("../src/data/context", () => ({
+  useLibrary: () => ({
+    data: { notes: [testPage.note], folders: [], assets: [], preferences: {} },
+    run: vi.fn(),
+    notify: vi.fn(),
+  }),
+}));
+vi.mock("../src/components/ResizeHandle", () => ({
+  usePanelWidth: () => [400, vi.fn()],
+  useAvailableWidth: () => 1200,
+  ResizeHandle: () => null,
+}));
+vi.mock("../src/data/repository", async (load) => ({
+  ...(await load<typeof import("../src/data/repository")>()),
+  demoMode: true,
+  getDraft: async () => undefined,
+  putDraft: async (_: string, _title: string, body: string) => {
+    testPage.drafts.push(body);
+  },
+}));
+vi.mock("@codemirror/view", async (load) => {
+  const actual = await load<typeof import("@codemirror/view")>();
+  return {
+    ...actual,
+    EditorView: new Proxy(actual.EditorView, {
+      construct(_, [config]) {
+        const view = {
+          state: config.state,
+          dom: config.parent,
+          focus: vi.fn(),
+          destroy: vi.fn(),
+          dispatch: (spec: TransactionSpec | Transaction) => {
+            const tr: Transaction =
+              "state" in spec ? spec : view.state.update(spec);
+            view.state = tr.state;
+            const update = {
+              state: tr.state,
+              transactions: [tr],
+              changes: tr.changes,
+              docChanged: tr.docChanged,
+              selectionSet: tr.selection !== undefined,
+            } as unknown as ViewUpdate;
+            for (const listener of tr.state.facet(
+              actual.EditorView.updateListener,
+            ))
+              listener(update);
+          },
+        };
+        testPage.view = view as unknown as EditorView;
+        return view;
+      },
+    }),
+  };
+});
+
+// Render the page hooks under React. Only mount the editor slot, preserving
+// its real key, capture handler and draft callbacks across rerenders.
+function elements(node: ReactNode): any[] {
+  const result: any[] = [];
+  Children.forEach(node, (child) => {
+    if (isValidElement(child)) {
+      result.push(child, ...elements((child.props as any).children));
+    }
+  });
+  return result;
+}
+function Source(props: Parameters<typeof SourceEditor>[0]) {
+  const host = SourceEditor(props);
+  host.props.ref.current = { isConnected: true };
+  return null;
+}
+let grid: any, rich: any, source: any, tabs: any[], warning: boolean;
+function Page() {
+  const slot = elements(Editor()).find((e) => e.props.onAssistantChange);
+  const tree = elements(slot.type(slot.props));
+  grid = tree.find((e) => e.props.className === "writing-grid").props;
+  warning = tree.some(
+    (e) => e.props.children === "原命中位置已变化，请核对当前详情。",
+  );
+  source = tree.find((e) => e.type === SourceEditor);
+  rich = tree.find((e) => e.props.history)?.props;
+  tabs = tree.filter((e) => e.props.role === "tab");
+  return source ? <Source key={source.key} {...source.props} /> : null;
+}
+let root: ReturnType<typeof createRoot>;
+afterEach(async () => {
+  if (root) await act(async () => root.unmount());
+  vi.unstubAllGlobals();
+});
+async function open(body: string, query = new URLSearchParams()) {
+  testPage.note = { ...testPage.note, body, revision: "3" };
+  testPage.query = query;
+  testPage.key = "one";
+  testPage.drafts = [];
+  const win = Object.assign(new EventTarget(), {
+    HTMLIFrameElement: class {},
+    matchMedia: () => Object.assign(new EventTarget(), { matches: false }),
+  });
+  const doc = Object.assign(new EventTarget(), {
+    nodeType: 9,
+    defaultView: win,
+    activeElement: null,
+    body: { classList: { toggle: vi.fn(), remove: vi.fn() } },
+    querySelector: () => null,
+  });
+  const host = Object.assign(new EventTarget(), {
+    nodeType: 1,
+    tagName: "DIV",
+    nodeName: "DIV",
+    ownerDocument: doc,
+    namespaceURI: "http://www.w3.org/1999/xhtml",
+    textContent: "",
+  });
+  vi.stubGlobal("window", win);
+  vi.stubGlobal("document", doc);
+  vi.stubGlobal("location", { search: "" });
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  root = createRoot(host as unknown as HTMLElement);
+  await render();
+}
+const render = () => act(async () => root.render(<Page />));
+const view = () => testPage.view!;
+const lf = (text: string) => text.replace(/\r\n/g, "\n");
+function check(body: string, from: number, to = from) {
+  expect(source.props.value).toBe(body);
+  expect(view().state.doc.toString()).toBe(lf(body));
+  const sel = view().state.selection.main;
+  expect([sel.from, sel.to]).toEqual([
+    lf(body.slice(0, from)).length,
+    lf(body.slice(0, to)).length,
+  ]);
+}
+async function enter(text: string) {
+  await act(async () => {
+    const { from, to } = view().state.selection.main;
+    view().dispatch({
+      changes: { from, to, insert: text },
+      selection: { anchor: from + lf(text).length },
+    });
+  });
+}
+async function key(key: string) {
+  const preventDefault = vi.fn(),
+    stopPropagation = vi.fn();
+  await act(async () =>
+    grid.onKeyDownCapture({
+      key,
+      ctrlKey: true,
+      nativeEvent: {},
+      target: {
+        closest: (selector: string) => selector.includes(".cm-content"),
+      },
+      preventDefault,
+      stopPropagation,
+    }),
+  );
+  expect(preventDefault).toHaveBeenCalledTimes(1);
+  expect(stopPropagation).toHaveBeenCalledTimes(1);
+}
+const word = "重复";
+const request = (column: number, rev = "3") =>
+  new URL(
+    backlinkURL("source", rev, {
+      line: 3,
+      column,
+      match: word,
+      excerpt: "",
+      heading: "",
+    }),
+    "http://localhost",
+  ).searchParams;
+for (const eol of ["\n", "\r\n"]) {
+  it.each(["valid", "stale", "none"])(
+    "consumes one backlink before page undo, redo, mode changes and typing " +
+      JSON.stringify(eol) +
+      " (%s)",
+    async (mode) => {
+      const raw = ["# 标题", "", "😀重复 重复末"].join(eol);
+      const at = raw.lastIndexOf(word);
+      await open(
+        raw,
+        mode === "none" ? undefined : request(5, mode === "stale" ? "2" : "3"),
+      );
+      if (mode === "valid") check(raw, at, at + word.length);
+      else check(raw, 0);
+      expect(warning).toBe(mode === "stale");
+      await act(async () =>
+        view().dispatch({ selection: { anchor: view().state.doc.length } }),
+      );
+      await enter("甲");
+      check(raw + "甲", raw.length + 1);
+      await key("z");
+      check(raw, raw.length);
+      await key("y");
+      check(raw + "甲", raw.length + 1);
+      await act(async () => tabs[0].props.onClick());
+      const model = richDocument(rich.initial);
+      const doc = getSchema(richExtensions).nodeFromJSON(model.content);
+      const position = mapRange(doc, rich.initial, rich.initialRange, true)!;
+      const back = mapRange(doc, rich.initial, position, false)!;
+      expect(back).toEqual({ from: raw.length + 1, to: raw.length + 1 });
+      await act(async () => rich.onSelection(back.from, back.to));
+      await act(async () => tabs[1].props.onClick());
+      check(raw + "甲", raw.length + 1);
+      await enter("乙");
+      check(raw + "甲乙", raw.length + 2);
+      expect(testPage.drafts).toEqual([
+        raw + "甲",
+        raw,
+        raw + "甲",
+        raw + "甲乙",
+      ]);
+    },
+  );
+  it(
+    "rechecks a fresh request and expires the old position on external replacement " +
+      JSON.stringify(eol),
+    async () => {
+      const raw = ["# 标题", "", "😀重复 重复末"].join(eol);
+      const at = raw.lastIndexOf(word);
+      await open(raw, request(5));
+      check(raw, at, at + 2);
+      await act(async () =>
+        view().dispatch({ selection: { anchor: view().state.doc.length } }),
+      );
+      await render();
+      check(raw, raw.length);
+      testPage.key = "two";
+      await render();
+      check(raw, at, at + 2);
+      const replacement = raw + "新稿";
+      testPage.note = { ...testPage.note, body: replacement, revision: "4" };
+      await render();
+      expect(warning).toBe(true);
+      check(replacement, 0);
+      testPage.key = "three";
+      testPage.query = request(2, "4");
+      await render();
+      expect(warning).toBe(false);
+      check(replacement, raw.indexOf(word), raw.indexOf(word) + 2);
+      expect(testPage.drafts).toEqual([]);
+    },
+  );
+}

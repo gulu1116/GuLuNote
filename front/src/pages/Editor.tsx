@@ -21,7 +21,7 @@ import {
   type Draft,
 } from "../data/edit-session";
 import { previewRestore, resolveCreated } from "../data/server";
-import { useBlocker } from "react-router-dom";
+import { useBlocker, useLocation } from "react-router-dom";
 import { uid } from "../data/types";
 import { copyText } from "../lib/clipboard";
 import {
@@ -220,10 +220,27 @@ function NoteEditor({
     [busy, setBusy] = useState(false),
     [richKey, setRichKey] = useState(0),
     [compact, setCompact] = useState(false);
-  const hit =
-    params.has("column") && body !== note.body
-      ? null
-      : backlinkRange(body, String(note.revision), params);
+  const locationKey = useLocation().key;
+  const request = params.has("column")
+    ? locationKey + ":" + params.toString()
+    : "";
+  const consumed = useRef<{
+    key: string;
+    invalid: boolean;
+    source: string;
+  } | null>(null);
+  const fresh = !!request && request !== consumed.current?.key;
+  const hit = !fresh
+    ? undefined
+    : body === note.body
+      ? backlinkRange(body, String(note.revision), params)
+      : null;
+  const expired = fresh
+    ? hit === null
+    : !!request &&
+      (consumed.current?.invalid ||
+        consumed.current?.source !== note.body ||
+        params.get("rev") !== String(note.revision));
   const [favoriteBusy, setFavoriteBusy] = useState(false);
   const [command, setCommand] = useState<WritingCommand>();
   const [toolsOpen, setToolsOpen] = useState(false);
@@ -254,6 +271,18 @@ function NoteEditor({
     from: 0,
     to: 0,
   });
+  // The route identifies a positioning request, not an enduring selection.
+  // Commit consumption after render so abandoned renders can't swallow a hit.
+  useEffect(() => {
+    consumed.current = request
+      ? { key: request, invalid: expired, source: note.body }
+      : null;
+    if (!fresh) return;
+    if (!hit) setRewriteSelection(null);
+    hasRange.current = !!hit;
+    richSelection.current = hit ?? { from: 0, to: 0 };
+    if (hit && (mode === "rich" || mode === "read")) setMode("source");
+  }, [request, expired, note.body]);
   const uploadController = useRef<AbortController | undefined>(undefined);
   const [uploadProgress, setUploadProgress] = useState("");
   useEffect(() => () => uploadController.current?.abort(), []);
@@ -464,6 +493,8 @@ function NoteEditor({
     ) {
       history.current = new BodyHistory();
       hasRange.current = false;
+      richSelection.current = { from: 0, to: 0 };
+      setRewriteSelection(null);
       setTitle(note.title);
       setBody(note.body);
       current.current = { title: note.title, body: note.body };
@@ -919,6 +950,8 @@ function NoteEditor({
       dirty.current = false;
       history.current = new BodyHistory();
       hasRange.current = false;
+      richSelection.current = { from: 0, to: 0 };
+      setRewriteSelection(null);
       setTitle(note.title);
       setBody(note.body);
       current.current = { title: note.title, body: note.body };
@@ -1153,7 +1186,7 @@ function NoteEditor({
           <p className="inline-note">这篇笔记已归档，仍可阅读和编辑。</p>
         )}
         <ErrorMessage message={error} />
-        {(hit === null ||
+        {(expired ||
           (params.has("rev") &&
             params.get("rev") !== String(note.revision))) && (
           <p role="status">原命中位置已变化，请核对当前详情。</p>
@@ -1333,16 +1366,13 @@ function NoteEditor({
           ) : (
             <>
               <SourceEditor
-                key={
-                  params.has("column")
-                    ? richKey + ":" + params.toString()
-                    : richKey
-                }
+                key={richKey + ":" + request}
                 initialRange={
-                  hit === null
-                    ? undefined
-                    : (hit ??
-                      (hasRange.current ? richSelection.current : undefined))
+                  fresh
+                    ? (hit ?? undefined)
+                    : hasRange.current
+                      ? richSelection.current
+                      : undefined
                 }
                 onRange={(from, to) => {
                   if (!selectionLocked.current) {
