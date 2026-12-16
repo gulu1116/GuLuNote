@@ -1,3 +1,4 @@
+import { BodyHistory } from "../lib/body-history";
 import { WritingMenu } from "../components/WritingMenu";
 import { type WritingCommand } from "../lib/writing-commands";
 import {
@@ -240,6 +241,8 @@ function NoteEditor({
   }, [panel]);
   const sourceInsert = useRef<((text: string) => void) | null>(null);
   const richInsert = useRef<((text: string) => void) | null>(null);
+  const history = useRef(new BodyHistory());
+  const hasRange = useRef(false);
   const richSelection = useRef<{ from: number; to: number }>({
     from: 0,
     to: 0,
@@ -431,6 +434,8 @@ function NoteEditor({
       current.current.title !== note.title ||
       current.current.body !== note.body
     ) {
+      history.current = new BodyHistory();
+      hasRange.current = false;
       setTitle(note.title);
       setBody(note.body);
       current.current = { title: note.title, body: note.body };
@@ -438,7 +443,23 @@ function NoteEditor({
       setStatus("已接收服务端更新");
     }
   }, [note.revision, note.title, note.body, note.origin?.edit_token, busy]);
-  const edit = (next: { title: string; body: string }) => {
+  const frame = () => ({
+    body: current.current.body,
+    ...richSelection.current,
+  });
+  const step = (redo: boolean) => {
+    if (leaveState.current.composing) return;
+    const target = history.current.step(frame(), redo);
+    if (!target) return;
+    richSelection.current = { from: target.from, to: target.to };
+    hasRange.current = true;
+    setRewriteSelection(null);
+    edit({ ...current.current, body: target.body }, true);
+    setRichKey((k) => k + 1);
+  };
+  const edit = (next: { title: string; body: string }, replay = false) => {
+    if (!replay && next.body !== current.current.body)
+      history.current.record(frame(), leaveState.current.composing);
     current.current = next;
     setTitle(next.title);
     setBody(next.body);
@@ -744,6 +765,7 @@ function NoteEditor({
   leaveState.current.conflict = conflict;
   const setComposing = (active: boolean) => {
     leaveState.current.composing = active;
+    if (!active) history.current.finishComposition();
     if (active) clearTimeout(timer.current);
     updateComposing(active);
   };
@@ -856,6 +878,8 @@ function NoteEditor({
     if (merged !== null) edit({ title: comparison.title, body: merged });
     else {
       dirty.current = false;
+      history.current = new BodyHistory();
+      hasRange.current = false;
       setTitle(note.title);
       setBody(note.body);
       current.current = { title: note.title, body: note.body };
@@ -1190,6 +1214,22 @@ function NoteEditor({
         )}
         <div
           className="writing-grid"
+          onKeyDownCapture={(e) => {
+            if (
+              e.nativeEvent.isComposing ||
+              leaveState.current.composing ||
+              !(e.metaKey || e.ctrlKey) ||
+              !(e.target as Element).closest(".cm-content,.ProseMirror") ||
+              (e.target as Element).closest("input,textarea")
+            )
+              return;
+            const key = e.key.toLowerCase();
+            if (key === "z" || key === "y") {
+              e.preventDefault();
+              e.stopPropagation();
+              step(e.shiftKey || key === "y");
+            }
+          }}
           onCompositionStart={() => setComposing(true)}
           onCompositionEnd={() => setComposing(false)}
           data-mode={mode}
@@ -1211,6 +1251,14 @@ function NoteEditor({
                 onCommand={setCommand}
                 key={richKey}
                 initial={body}
+                history={{
+                  step,
+                  canUndo: history.current.canUndo,
+                  canRedo: history.current.canRedo,
+                }}
+                initialRange={
+                  hasRange.current ? richSelection.current : undefined
+                }
                 onReady={(fn) => {
                   richInsert.current = fn;
                 }}
@@ -1219,6 +1267,7 @@ function NoteEditor({
                 onError={setError}
                 onSelection={(from, to) => {
                   if (!selectionLocked.current) {
+                    hasRange.current = true;
                     richSelection.current = { from, to };
                     setRewriteSelection(
                       to > from
@@ -1238,6 +1287,16 @@ function NoteEditor({
           ) : (
             <>
               <SourceEditor
+                key={richKey}
+                initialRange={
+                  hasRange.current ? richSelection.current : undefined
+                }
+                onRange={(from, to) => {
+                  if (!selectionLocked.current) {
+                    hasRange.current = true;
+                    richSelection.current = { from, to };
+                  }
+                }}
                 onCommand={setCommand}
                 onSelectionChange={setRewriteSelection}
                 value={body}

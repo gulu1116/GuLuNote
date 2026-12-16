@@ -1,0 +1,84 @@
+import type { Node } from "@tiptap/pm/model";
+
+export type Range = { from: number; to: number };
+type Frame = Range & { body: string };
+
+// One stack per open editor, independent of the lifetime of either view.
+export class BodyHistory {
+  private past: Frame[] = [];
+  private future: Frame[] = [];
+  private composing = false;
+  get canUndo() {
+    return !!this.past.length;
+  }
+  get canRedo() {
+    return !!this.future.length;
+  }
+  record(before: Frame, composing: boolean) {
+    if (!this.composing || !composing) this.past.push(before);
+    this.composing = composing;
+    this.future = [];
+    let bytes = 0;
+    for (let i = this.past.length - 1; i >= 0; i--) {
+      bytes += this.past[i].body.length * 2;
+      if (
+        i < this.past.length - 1 &&
+        (bytes > 8388608 || this.past.length - i > 100)
+      ) {
+        this.past.splice(0, i + 1);
+        break;
+      }
+    }
+  }
+  finishComposition() {
+    this.composing = false;
+  }
+  step(current: Frame, redo: boolean) {
+    const target = (redo ? this.future : this.past).pop();
+    if (target) (redo ? this.past : this.future).push(current);
+    this.composing = false;
+    return target;
+  }
+}
+
+// Map actual text nodes in document order. Never search a selected substring
+// globally: identical runs in two paragraphs must keep distinct offsets.
+export function mapRange(
+  doc: Node,
+  source: string,
+  range: Range,
+  toRich: boolean,
+): Range | undefined {
+  const spans: { rich: number; md: number; length: number }[] = [];
+  let cursor = 0,
+    reliable = true;
+  doc.descendants((node, pos) => {
+    if (!reliable) return false;
+    if (node.type.name === "rawMarkdown") {
+      const raw = String(node.attrs.source);
+      const at = source.indexOf(raw, cursor);
+      if (at === -1) reliable = false;
+      else cursor = at + raw.length;
+    }
+    if (!node.isText || !node.text) return;
+    const at = source.indexOf(node.text, cursor);
+    if (at === -1) {
+      reliable = false;
+      return;
+    }
+    spans.push({ rich: pos, md: at, length: node.text.length });
+    cursor = at + node.text.length;
+  });
+  const convert = (offset: number, end: boolean) => {
+    const input = toRich ? "md" : "rich",
+      output = toRich ? "rich" : "md";
+    const possible = spans.filter(
+      (s) => offset >= s[input] && offset <= s[input] + s.length,
+    );
+    const s = end ? possible[0] : possible.at(-1);
+    if (s) return s[output] + offset - s[input];
+  };
+  const from = convert(range.from, false),
+    to = convert(range.to, range.to > range.from);
+  if (from !== undefined && to !== undefined && to >= from) return { from, to };
+}

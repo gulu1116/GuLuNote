@@ -28,7 +28,11 @@ export function SourceEditor({
   onError,
   onReady,
   onSelectionChange,
+  initialRange,
+  onRange,
 }: {
+  initialRange?: { from: number; to: number };
+  onRange?: (from: number, to: number) => void;
   value: string;
   onChange: (s: string) => void;
   onComposition: (b: boolean) => void;
@@ -60,6 +64,7 @@ export function SourceEditor({
     onPaste,
     onError,
     onSelectionChange,
+    onRange,
   });
   latest.current = {
     onChange,
@@ -70,6 +75,7 @@ export function SourceEditor({
     onPaste,
     onError,
     onSelectionChange,
+    onRange,
   };
   useEffect(() => {
     const editor = new EditorView({
@@ -99,8 +105,14 @@ export function SourceEditor({
             spellcheck: "false",
           }),
           EditorView.updateListener.of((update) => {
+            if (
+              update.docChanged &&
+              !update.transactions.some((t) => t.annotation(externalUpdate))
+            )
+              latest.current.onChange(update.state.doc.toString());
             if (update.selectionSet || update.docChanged) {
               const { from, to } = update.state.selection.main;
+              latest.current.onRange?.(from, to);
               latest.current.onSelectionChange?.(
                 from === to
                   ? null
@@ -112,11 +124,6 @@ export function SourceEditor({
                     },
               );
             }
-            if (
-              update.docChanged &&
-              !update.transactions.some((t) => t.annotation(externalUpdate))
-            )
-              latest.current.onChange(update.state.doc.toString());
           }),
           EditorView.inputHandler.of((view, from, to, text) => {
             const issue = latest.current.onCommand;
@@ -233,7 +240,21 @@ export function SourceEditor({
       });
       editor.focus();
     });
-    if (highlight) {
+    if (initialRange) {
+      const clamp = (x: number) =>
+        Math.min(
+          editor.state.doc.length,
+          value.slice(0, x).replace(/\r\n/g, "\n").length,
+        );
+      editor.dispatch({
+        selection: {
+          anchor: clamp(initialRange.from),
+          head: clamp(initialRange.to),
+        },
+        scrollIntoView: true,
+      });
+      editor.focus();
+    } else if (highlight) {
       const doc = editor.state.doc;
       const start =
         line && line > 0 && line <= doc.lines ? doc.line(line).from : 0;

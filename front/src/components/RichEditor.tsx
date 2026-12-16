@@ -1,3 +1,4 @@
+import { mapRange, type Range } from "../lib/body-history";
 import { shortcut, type WritingCommand } from "../lib/writing-commands";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -12,7 +13,6 @@ import {
   RawMarkdown,
   richInsertion,
   richDocument,
-  serializeRichDocument,
 } from "../lib/rich-document";
 import { MarkdownView } from "./MarkdownView";
 import { Modal, ErrorMessage } from "./Primitives";
@@ -60,6 +60,8 @@ function RawBlock({ node, updateAttributes }: NodeViewProps) {
 }
 export function RichEditor({
   initial,
+  initialRange,
+  history,
   onChange,
   onSelection,
   onReady,
@@ -74,6 +76,12 @@ export function RichEditor({
   onPaste: (text: string) => Promise<string>;
   onError: (message: string) => void;
   initial: string;
+  initialRange?: Range;
+  history: {
+    step: (redo: boolean) => void;
+    canUndo: boolean;
+    canRedo: boolean;
+  };
   onChange: (value: string) => void;
   onSelection?: (from: number, to: number) => void;
 }) {
@@ -181,6 +189,10 @@ export function RichEditor({
       },
       onCreate: ({ editor }) => {
         originalJSON.current = JSON.stringify(editor.getJSON());
+        if (initialRange) {
+          const range = mapRange(editor.state.doc, initial, initialRange, true);
+          if (range) editor.chain().setTextSelection(range).focus().run();
+        }
       },
       onUpdate: ({ editor }) => {
         value.current =
@@ -191,32 +203,16 @@ export function RichEditor({
       },
       onTransaction: () => refresh((n) => n + 1),
       onSelectionUpdate: ({ editor }) => {
-        const { from, to, empty } = editor.state.selection;
-        if (empty) {
-          callbacks.current.onSelection?.(0, 0);
-          return;
-        }
-        // Temporary markers are serialized, never dispatched or saved.
-        const a = "\uE000",
-          b = "\uE001";
-        const tr = editor.state.tr.insertText(b, to).insertText(a, from);
-        const marked = serializeRichDocument(tr.doc.toJSON());
-        const clean = marked.replace(a, "").replace(b, "");
-        if (clean === value.current)
-          callbacks.current.onSelection?.(
-            marked.indexOf(a),
-            marked.indexOf(b) - 1,
-          );
-        else {
-          const text = editor.state.doc.textBetween(from, to, "\n");
-          const at = value.current.indexOf(text);
-          callbacks.current.onSelection?.(
-            at >= 0 && value.current.indexOf(text, at + 1) < 0 ? at : 0,
-            at >= 0 && value.current.indexOf(text, at + 1) < 0
-              ? at + text.length
-              : 0,
-          );
-        }
+        const range = mapRange(
+          editor.state.doc,
+          JSON.stringify(editor.getJSON()) === originalJSON.current
+            ? initial
+            : document.serialize(editor.getJSON()),
+          editor.state.selection,
+          false,
+        );
+        if (range) callbacks.current.onSelection?.(range.from, range.to);
+        else callbacks.current.onSelection?.(0, 0);
       },
     },
     [],
@@ -342,18 +338,8 @@ export function RichEditor({
           false,
           editor.isActive("table"),
         )}
-        {button(
-          "撤销",
-          () => editor.chain().focus().undo().run(),
-          false,
-          !editor.can().undo(),
-        )}
-        {button(
-          "重做",
-          () => editor.chain().focus().redo().run(),
-          false,
-          !editor.can().redo(),
-        )}
+        {button("撤销", () => history.step(false), false, !history.canUndo)}
+        {button("重做", () => history.step(true), false, !history.canRedo)}
         {editor.isActive("table") && (
           <div className="rich-table-tools">
             {button("增加行", () => editor.chain().focus().addRowAfter().run())}
