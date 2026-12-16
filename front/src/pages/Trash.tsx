@@ -6,6 +6,7 @@ import {
   api,
   connect,
   getLibraryEpoch,
+  getAuthorizationVersion,
   write,
   rootOptions,
   recoveryGroup,
@@ -271,6 +272,8 @@ function RestoreDialog({
   );
 }
 
+type ReviewedRestore = Item & { noteId: string; authorizationVersion: string };
+
 type PendingRestore = { operation: string; groupId: string };
 class RestoreUnknown extends Error {}
 
@@ -280,7 +283,7 @@ export async function restoreFromLink(
   scope: string,
   group: RecoveryGroup,
   current: () => boolean,
-  item: Item | null,
+  item: ReviewedRestore | null,
   restore?: Restore,
 ) {
   const db = await local;
@@ -291,6 +294,15 @@ export async function restoreFromLink(
   };
   const read = async () => {
     valid();
+    const authorizationVersion = getAuthorizationVersion();
+    if (
+      typeof authorizationVersion !== "string" ||
+      !/^(0|[1-9][0-9]{0,19})$/.test(authorizationVersion) ||
+      BigInt(authorizationVersion) > 18446744073709551615n
+    ) {
+      await connect();
+      throw Error("请重新核对恢复权限");
+    }
     const checked = await recoveryGroup(noteId, scope);
     valid();
     if (checked?.kind !== group.kind || checked.id !== group.id) throw Error();
@@ -308,8 +320,19 @@ export async function restoreFromLink(
         r.library_id + "." + r.library_epoch === libraryScope() &&
         /^[1-9]\d*$/.test(r.revision),
     );
-    if (!row || (item && item.revision !== row.revision)) throw Error();
-    return row;
+    if (
+      !row ||
+      (item &&
+        (item.noteId !== noteId ||
+          item.id !== row.id ||
+          item.kind !== row.kind ||
+          item.library_id !== row.library_id ||
+          item.library_epoch !== row.library_epoch ||
+          item.revision !== row.revision ||
+          item.authorizationVersion !== authorizationVersion))
+    )
+      throw Error();
+    return { ...row, noteId, authorizationVersion };
   };
   const receipt = async (pending: PendingRestore) => {
     valid();
@@ -360,7 +383,12 @@ export async function restoreFromLink(
     await restore(async (path, input) => {
       const options = {
         method: "POST",
-        body: JSON.stringify({ ...input, operation_id: pending.operation }),
+        // 锁内按打开确认框时的授权复核首次写。续期不能替旧确认补签。
+        body: JSON.stringify({
+          ...input,
+          operation_id: pending.operation,
+          authorization_version: item.authorizationVersion,
+        }),
       };
       valid();
       unknown = true;
@@ -373,6 +401,11 @@ export async function restoreFromLink(
     const { status, code } = e as { status?: number; code?: string };
     if (status && status >= 400 && status < 500 && status !== 408) {
       unknown = false;
+      if (status === 403 && code === "AUTHORIZATION_CHANGED") {
+        valid();
+        await connect();
+        throw e;
+      }
       if (status !== 403 || code !== "CSRF_FAILED") throw e;
     }
     // 原号只查回执。签名过期与缺少 CSRF 头同码，续期同范围也不能沿用旧确认。
@@ -408,7 +441,7 @@ export function RecoverNote({
   recheck: () => void;
 }) {
   const { reload } = useLibrary();
-  const [item, setItem] = useState<Item | null>(null);
+  const [item, setItem] = useState<ReviewedRestore | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const live = useRef(false);

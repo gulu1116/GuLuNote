@@ -2311,13 +2311,24 @@ it.each(
         }
         throw Error("unexpected " + url);
       });
+      const reviewed = await restoreFromLink(
+        note.id,
+        scope,
+        group,
+        () => true,
+        null,
+      );
+      expect(reviewed).toMatchObject({
+        authorizationVersion: "1",
+        noteId: note.id,
+      });
       const attempt = (destination = "selected") =>
         restoreFromLink(
           note.id,
           scope,
           group,
           () => true,
-          item,
+          reviewed,
           async (submit) => {
             const result = await submit!(
               "/trash/" + kind + "/" + group.id + "/restore",
@@ -2331,7 +2342,7 @@ it.each(
         );
       const refused = mode === "expired" || mode === "header";
       if (refused) {
-        expect(await attempt()).toEqual(item);
+        expect(await attempt()).toEqual(reviewed);
         expect(posts).toHaveLength(1);
         expect(reads).toEqual([
           "bootstrap",
@@ -2355,6 +2366,7 @@ it.each(
         expect(await attempt()).toBeNull();
       }
       expect(posts).toHaveLength(refused ? 2 : 1);
+      for (const post of posts) expect(post.authorization_version).toBe("1");
       expect(await db.get("state", key)).toBeUndefined();
       expect(await db.get("drafts", note.id)).toEqual({
         body: "independent",
@@ -2379,6 +2391,107 @@ it.each(
             epoch,
         ),
       );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  },
+);
+
+it.each(["note", "folder"] as const)(
+  "uses the %s restore dialog's verified grant, including zero, only on new commands",
+  async (kind) => {
+    try {
+      const { restoreFromLink } = await import("../src/pages/Trash");
+      const group = { kind, id: kind === "note" ? note.id : "folder-1" };
+      const row = {
+        ...group,
+        library_id: "lib",
+        library_epoch: epoch,
+        title: "name",
+        revision: "2",
+        trashed_at: "",
+      };
+      let version: unknown;
+      const base = fetch;
+      const posts: any[] = [],
+        receipts: string[] = [];
+      vi.stubGlobal("fetch", async (url: string, o: RequestInit = {}) => {
+        if (url.endsWith("/bootstrap")) {
+          const data = (await (await base(url, o)).json()).data;
+          data.authorization_version = version;
+          return Response.json({ data });
+        }
+        if (url.includes("/trash?")) return Response.json({ data: { group } });
+        if (url.endsWith("/trash"))
+          return Response.json({ data: { items: [row] } });
+        if (url.includes("/operations/")) {
+          receipts.push(url);
+          return Response.json({ data: { state: "unknown" } });
+        }
+        if (url.endsWith("/restore")) {
+          const b = JSON.parse(String(o.body));
+          posts.push(b);
+          if (b.authorization_version === "0")
+            return Response.json(
+              { error: { code: "AUTHORIZATION_CHANGED", message: "review" } },
+              { status: 403 },
+            );
+          return Response.json({ data: { id: group.id, restored: true } });
+        }
+        throw Error(url);
+      });
+      const open = () =>
+        restoreFromLink(
+          note.id,
+          server.recoveryScope(),
+          group,
+          () => true,
+          null,
+        );
+      const submit = (item: Awaited<ReturnType<typeof open>>) =>
+        restoreFromLink(
+          note.id,
+          server.recoveryScope(),
+          group,
+          () => true,
+          item,
+          async (send) => {
+            await send!("/trash/" + kind + "/" + group.id + "/restore", {
+              expected_revision: "2",
+            });
+          },
+        );
+      for (version of [undefined, null, "", 0, "-1", "18446744073709551616"]) {
+        await server.connect();
+        await expect(open()).rejects.toThrow();
+      }
+      version = "0";
+      await server.connect();
+      const old = await open();
+      expect(posts).toHaveLength(0);
+      version = "1";
+      await expect(submit(old)).rejects.toMatchObject({
+        status: 403,
+        code: "AUTHORIZATION_CHANGED",
+      });
+      expect(posts[0].authorization_version).toBe("0");
+      expect(server.getAuthorizationVersion()).toBe("1");
+      await expect(submit(old)).rejects.toThrow();
+      expect(posts).toHaveLength(1);
+      const fresh = await open();
+      expect(await submit(fresh)).toBeNull();
+      expect(posts[1].authorization_version).toBe("1");
+      expect(posts[1].operation_id).not.toBe(posts[0].operation_id);
+      const db = await (await import("../src/data/note-cache")).local;
+      const key = ["restore-from-link", server.libraryScope(), note.id];
+      const previous = { operation: "legacy", groupId: group.id };
+      await db.put("state", previous, key);
+      await expect(submit(fresh)).rejects.toThrow();
+      expect(receipts).toEqual([
+        "/api/v1/operations/legacy?library_epoch=" + epoch,
+      ]);
+      expect(await db.get("state", key)).toEqual(previous);
+      expect(posts).toHaveLength(2);
     } finally {
       vi.unstubAllGlobals();
     }
