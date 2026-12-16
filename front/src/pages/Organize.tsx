@@ -1,9 +1,8 @@
 import { Link } from "react-router-dom";
-import { uid } from "../data/types";
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useLibrary } from "../data/context";
-import { api, write } from "../data/server";
+import { api, write, submitAI } from "../data/server";
 import { type Provider, providerReady, aiPhase } from "../lib/providers";
 import { type AnalysisResult, applyAnalysis } from "../lib/analysis";
 import { aiErrorMessage } from "../lib/ai-errors";
@@ -87,14 +86,15 @@ export function Organize() {
     setError("");
     try {
       const key = `gulunote.batch.${provider.id}.${provider.revision}.${noteIds.join(",")}`;
-      const operation = sessionStorage.getItem(key) || uid();
-      sessionStorage.setItem(key, operation);
-      const result = await write("/ai/organization/batches", {
-        note_ids: noteIds,
-        provider_id: provider.id,
-        operation_id: operation,
-      });
-      sessionStorage.removeItem(key);
+      const result = await submitAI(
+        key,
+        {
+          note_ids: noteIds,
+          provider_id: provider.id,
+          expected_provider_revision: String(provider.revision),
+        },
+        "/ai/organization/batches",
+      );
       setParams({ batch: result.id });
     } catch (e) {
       setError((e as Error).message);

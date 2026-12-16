@@ -1,3 +1,4 @@
+import { readDenied } from "../lib/network-errors";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, writeRecoverable } from "../data/server";
@@ -71,7 +72,13 @@ export function SourceWatch({ note }: { note: Note }) {
         }
       })
       .catch((e) => {
-        if (active) setError(e.message);
+        if (active) {
+          if (readDenied(e)) {
+            setCards([]);
+            setRefreshing("");
+          }
+          setError(e.message);
+        }
       });
     return () => {
       active = false;

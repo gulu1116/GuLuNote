@@ -61,6 +61,7 @@ export function WorkflowRunner({
                 scope,
                 selection,
                 provider_id: provider!.id,
+                expected_provider_revision: String(provider!.revision),
                 mode: "basic",
                 ...extra,
               });

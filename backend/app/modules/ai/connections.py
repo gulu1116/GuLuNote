@@ -4,6 +4,7 @@ from sqlalchemy import select
 from fastapi import Request
 from app.core.errors import Problem
 from app.main import response
+from app.modules import features
 from . import codex
 from .schema import providers
 
@@ -14,6 +15,9 @@ def register(app):
         db = app.state.db
         with db.engine.connect() as conn:
             library = db.identity(conn)
+            if not features.read(conn, library)[1]["ai"]:
+                return response(request, dict(known=True, connected=False,
+                                              codex_authenticated=False, api_configured=0))
             items = list(
                 conn.execute(
                     select(providers).where(providers.c.library_id == library["id"])

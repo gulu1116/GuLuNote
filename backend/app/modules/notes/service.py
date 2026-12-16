@@ -208,9 +208,9 @@ def restore(tx, id, cmd):
     tx.conn.execute(update(notes).where(notes.c.id == id).values(**n))
     tx.head["search_revision"] += 1
     tx.change("note", id, n["revision"])
-    tx.event("note", id, "restore", n["revision"] - 1, n["revision"],
+    event_id = tx.event("note", id, "restore", n["revision"] - 1, n["revision"],
              delta={"version_id": cmd.version_id, "snapshot_id": snapshot})
-    return {"id": id, "revision": str(n["revision"]), "snapshot_id": snapshot}
+    return {"id": id, "revision": str(n["revision"]), "snapshot_id": snapshot, "event_id": event_id}
 
 
 def metadata(tx, id, cmd, kind, manual=True):

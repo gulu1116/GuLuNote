@@ -353,10 +353,11 @@ export function SmartCollections({ onCardSaved }: { onCardSaved: () => void }) {
           />
           {project && (
             <ProjectCard
+              key={id}
               scope={{
                 kind: "selected_notes",
                 note_ids: ids,
-                include_tasks: true,
+                collection_id: id,
               }}
               scopeRef={{ collection: id }}
               title={name + " · 接续"}

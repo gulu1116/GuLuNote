@@ -17,7 +17,7 @@ def _applicable(tx, id, cmd):
     require(
         n["revision"] == int(cmd.source_revision) == a["source_revision"]
         and n["content_hash"] == cmd.content_hash == a["content_hash"]
-        and int(cmd.tree_revision) == a["tree_revision"],
+        and int(cmd.tree_revision) == a["tree_revision"] == tx.head["tree_revision"],
         "STALE_ANALYSIS",
         "笔记或目录已变化，请重新分析",
     )
@@ -122,7 +122,7 @@ def _target(tx, a, cmd):
     return target, created_folders
 
 
-def apply_analysis(tx, id, cmd, automatic=False):
+def apply_analysis(tx, id, cmd, automatic=False, db=None):
     a, n = _applicable(tx, id, cmd)
     tag_ids = _tag_ids(tx, cmd)
     target, created_folders = _target(tx, a, cmd)
@@ -143,7 +143,17 @@ def apply_analysis(tx, id, cmd, automatic=False):
         "所选目录和标签已经应用，无需重复操作",
         422,
     )
-    if target and target != n["folder_id"]:
+    if db is not None:
+        from app.modules.notes import editing
+        from app.modules.notes.routes import Metadata
+
+        patch = Metadata(
+            operation_id=cmd.operation_id, library_id=cmd.library_id, library_epoch=tx.epoch,
+            expected_revision=str(rev), edit_token=cmd.edit_token,
+            expected_tree_revision=str(tx.head["tree_revision"]),
+            target_folder_id=target if target != n["folder_id"] else None, add_tag_ids=tag_ids)
+        editing.patch(db, tx, n["id"], patch)
+    elif target and target != n["folder_id"]:
         r = notes.metadata(
             tx,
             n["id"],
@@ -157,7 +167,7 @@ def apply_analysis(tx, id, cmd, automatic=False):
             manual=not automatic,
         )
         rev = int(r["revision"])
-    if tag_ids:
+    if tag_ids and db is None:
         from app.modules.catalog.schema import note_tags
 
         existing = list(

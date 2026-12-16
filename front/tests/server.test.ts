@@ -2,6 +2,10 @@ let openEditor: typeof import("../src/data/edit-session").openEditor;
 import { beforeEach, expect, it, vi } from "vitest";
 import { IDBFactory } from "fake-indexeddb";
 import "fake-indexeddb/auto";
+vi.mock("../src/lib/scope-preview", async (load) => ({
+  ...(await load<typeof import("../src/lib/scope-preview")>()),
+  confirmScope: async () => window.confirm("核对本次发送"),
+}));
 
 let server: typeof import("../src/data/server");
 let offline: boolean;
@@ -319,9 +323,19 @@ it("旧服务的完整缓存仍可离线打开，断网时不能谎报已固定�
 
 it("sends with the visible account even if another tab changes the global selection", async () => {
   const baseFetch = globalThis.fetch;
+  vi.stubGlobal("window", { confirm: () => true });
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string, options?: RequestInit) => {
+      if (url.endsWith("/ai/scope-preview")) {
+        expect(JSON.parse(String(options?.body))).toMatchObject({
+          provider_id: "visible",
+          expected_provider_revision: "3",
+        });
+        return Response.json({
+          data: { confirmation: "proof", expires: 123, previews: [{}] },
+        });
+      }
       if (url.endsWith("/providers"))
         return Response.json({
           data: { items: [{ id: "visible", revision: "3" }] },
@@ -4186,7 +4200,7 @@ it.each(["epoch", "permission"])(
   },
 );
 
-it("checks an uncertain question by original receipt across renewal and reload, and requires confirmation for a new intent", async () => {
+it("checks an uncertain question by original receipt across renewal and reload, and never replaces a pending intent", async () => {
   const path = "/ai/questions",
     context = "original-chat",
     body = { question: "same", provider_id: "one" };
@@ -4196,9 +4210,25 @@ it("checks an uncertain question by original receipt across renewal and reload, 
     reads: string[] = [];
   let grant = "test-grant",
     committed = false;
-  const confirm = vi.fn(() => false);
+  const confirm = vi.fn(() => true);
   vi.stubGlobal("window", { confirm });
   vi.stubGlobal("fetch", async (url: string, options: RequestInit = {}) => {
+    if (url.endsWith("/ai/scope-preview")) {
+      expect(new Headers(options.headers).get("X-Feature-Version")).toBe(grant);
+      const body = JSON.parse(String(options.body));
+      expect(body).toMatchObject({
+        library_id: "lib",
+        library_epoch: epoch,
+        authorization_version: "1",
+      });
+      return Response.json({
+        data: {
+          confirmation: "proof-" + body.operation_id,
+          expires: 123,
+          previews: [{}],
+        },
+      });
+    }
     if (url.endsWith("/bootstrap"))
       return Response.json({
         data: {
@@ -4220,6 +4250,8 @@ it("checks an uncertain question by original receipt across renewal and reload, 
     if (url.endsWith("/ai/requests/known"))
       return Response.json({ data: { id: "known", state: "completed" } });
     if (!url.endsWith(path)) throw Error(url);
+    const sent = JSON.parse(String(options.body));
+    expect(sent.confirmation).toBe("proof-" + sent.operation_id);
     posts.push({
       operation: JSON.parse(String(options.body)).operation_id,
       grant: new Headers(options.headers).get("X-Feature-Version"),
@@ -4252,18 +4284,15 @@ it("checks an uncertain question by original receipt across renewal and reload, 
     );
     expect(sessionStorage.getItem(key)).toBe(saved);
     expect(confirm).toHaveBeenCalledTimes(1);
-    confirm.mockReturnValueOnce(true);
-    expect(await send(true)).toEqual({ request_id: "new-job" });
-    expect(posts).toHaveLength(2);
-    expect(posts[1].operation).not.toBe(original);
-    expect(posts[1].grant).toBe("renewed");
+    await expect(send(true)).rejects.toThrow("待核对");
+    expect(posts).toHaveLength(1);
     expect(sessionStorage.getItem(key)).toBe(saved);
     committed = true;
     const result = await send();
     expect((await server.waitAI(result.request_id)).id).toBe("known");
     expect(sessionStorage.getItem(key)).toBeNull();
-    expect(posts).toHaveLength(2);
-    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(posts).toHaveLength(1);
+    expect(confirm).toHaveBeenCalledTimes(1);
     expect(reads).toEqual(
       Array(4).fill(
         "/api/v1/operations/" + original + "?library_epoch=" + epoch,
@@ -4293,10 +4322,15 @@ it("keeps legacy bare question IDs query-only even with a renewed session", asyn
 it("does not automatically replay questions after CSRF renewal or a permission change at dispatch", async () => {
   const send = () =>
     server.writeRecoverable("/ai/questions", { question: "renew" }, "chat");
+  vi.stubGlobal("window", { confirm: () => true });
   const base = fetch;
   const posts: string[] = [];
   let renew = false;
   vi.stubGlobal("fetch", async (url: string, options: RequestInit = {}) => {
+    if (url.endsWith("/ai/scope-preview"))
+      return Response.json({
+        data: { confirmation: "proof", expires: 123, previews: [{}] },
+      });
     if (url.endsWith("/ai/questions")) {
       posts.push(JSON.parse(String(options.body)).operation_id);
       return Response.json(

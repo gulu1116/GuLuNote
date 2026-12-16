@@ -2,6 +2,7 @@ from datetime import date
 from typing import Literal, Any
 from fastapi import Request
 from pydantic import Field
+from app.modules.properties import TextFields
 from app.modules import features
 from app.modules.features import DEFAULTS
 from sqlalchemy import select, update, func
@@ -37,8 +38,12 @@ class Edit(Fields, Expected):
     note_ids: list[str] = []
 
 
+class PatchFields(Fields, TextFields):
+    pass
+
+
 class Patch(Expected):
-    fields: Fields = Field(default_factory=Fields)
+    fields: PatchFields = Field(default_factory=PatchFields)
     add_note_ids: list[str] = []
     remove_note_ids: list[str] = []
 
@@ -82,6 +87,12 @@ def register(app):
     def signed(tx, id, removed=()):
         row = service.find(tx.conn, tx.lid, id)
         result = links.signed_rows(db, tx.conn, tx.library, [row])[0]
+        from app.infrastructure.schema import events
+
+        result["event_id"] = tx.conn.scalar(select(events.c.id).where(
+            events.c.library_id == tx.lid, events.c.epoch == tx.epoch,
+            events.c.entity_type == "task", events.c.entity_id == id,
+            events.c.after_revision == row["revision"]))
         result["note_task_counts"] = links.counts(tx, set(result["note_ids"]).union(removed))
         return result
 

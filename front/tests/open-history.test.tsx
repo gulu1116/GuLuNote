@@ -1,0 +1,1064 @@
+import "fake-indexeddb/auto";
+import { afterEach, expect, it, vi } from "vitest";
+import { act, Children, isValidElement, type ReactNode } from "react";
+import { createRoot } from "react-dom/client";
+import { Assistant } from "../src/pages/Assistant";
+import { Knowledge } from "../src/pages/Knowledge";
+import { Conversations } from "../src/components/Conversations";
+import { ConversationMessages } from "../src/components/ConversationMessages";
+import { KnowledgeCardView } from "../src/components/KnowledgeCardView";
+import { ProjectCard } from "../src/components/ProjectCard";
+import { WorkflowRunner } from "../src/components/WorkflowRunner";
+import { TaskSourcesPicker } from "../src/components/TaskSourcesPicker";
+import { SourceDetails } from "../src/components/SourceWatch";
+
+const page = vi.hoisted(() => ({
+  tab: "project",
+  epoch: "epoch",
+  api: vi.fn(),
+  write: vi.fn(),
+  saveProject: vi.fn(),
+  ask: vi.fn(),
+  scope: "lib.epoch.1",
+  data: {
+    notes: [{ id: "n", title: "source", section: "work" }],
+    folders: [],
+    tasks: [] as { id: string }[],
+    assets: [],
+    preferences: {},
+  },
+}));
+vi.mock("../src/data/context", () => ({
+  useLibrary: () => ({ data: page.data }),
+}));
+vi.mock("../src/data/server", () => ({
+  api: page.api,
+  write: page.write,
+  writeRecoverable: page.saveProject,
+  resetConversation: vi.fn(),
+  recoveryScope: () => page.scope,
+  getLibraryEpoch: () => page.epoch,
+  capabilities: () => ({ ai: true }),
+}));
+vi.mock("../src/data/repository", () => ({
+  demoMode: false,
+  askLibrary: page.ask,
+}));
+vi.mock("../src/components/ResizeHandle", () => ({
+  ResizeHandle: vi.fn(),
+  usePanelWidth: () => [400, vi.fn()],
+  useAvailableWidth: () => 1200,
+}));
+vi.mock("../src/lib/providers", () => ({ providerReady: () => true }));
+vi.mock("react-router-dom", async (load) => ({
+  ...(await load<typeof import("react-router-dom")>()),
+  useNavigate: () => vi.fn(),
+  useSearchParams: () => [new URLSearchParams("tab=" + page.tab), vi.fn()],
+}));
+
+const turn = {
+  id: "one",
+  state: "completed",
+  created_at: "2026-01-01",
+  session_id: "s",
+  question: "original",
+  result_json: { answer: "answer", citations: ["E1"] },
+  evidence: [
+    {
+      note_id: "n",
+      evidence_id: "E1",
+      path_json: [],
+      excerpt: "private quote",
+    },
+  ],
+};
+const history = { items: [turn], next_before: "older" };
+const card = {
+  id: "one",
+  body: "answer",
+  kind: "project",
+  sources: [{ id: "n", note_id: "n", excerpt: "private quote" }],
+  payload: {},
+};
+const cards = { items: [card], next_offset: null };
+const denial = Object.assign(Error("unavailable"), { status: 403 });
+const network = Object.assign(Error("network"), {
+  code: "NETWORK_UNAVAILABLE",
+});
+let nodes: any[], root: ReturnType<typeof createRoot>;
+function walk(node: ReactNode): any[] {
+  return Children.toArray(node).flatMap((el: any): any[] =>
+    isValidElement(el) ? [el, ...walk((el.props as any).children)] : [el],
+  );
+}
+const slot = (type: any) => nodes.find((e) => e.type === type)?.props;
+function Chat() {
+  nodes = walk(Assistant());
+  return null;
+}
+function Library() {
+  nodes = walk(Knowledge());
+  return null;
+}
+const older = () =>
+  nodes.find((e) => e.props?.className === "text-button older-messages").props;
+const messages = () => slot(ConversationMessages);
+const focus = () =>
+  act(async () => {
+    window.dispatchEvent(new Event("focus"));
+  });
+const setup = () => {
+  page.scope = "lib.epoch.1";
+  page.api.mockReset();
+  page.tab = "project";
+  page.epoch = "epoch";
+  page.data.notes = [{ id: "n", title: "source", section: "work" }];
+  page.data.tasks = [];
+  const contents = new Map<string, string>();
+  contents.set(
+    "gulunote.assistant.view",
+    JSON.stringify({ id: "s", scope: "all", question: "local input" }),
+  );
+  const storage = {
+    get length() {
+      return contents.size;
+    },
+    key: (i: number) => Array.from(contents.keys())[i],
+    removeItem: (k: string) => contents.delete(k),
+    getItem: (k: string) => contents.get(k) || null,
+    setItem: (k: string, v: string) => contents.set(k, v),
+  };
+  vi.stubGlobal("sessionStorage", storage);
+  vi.stubGlobal("localStorage", storage);
+  const win = Object.assign(new EventTarget(), {
+    HTMLIFrameElement: class {},
+    matchMedia: () => ({ matches: false }),
+  });
+  const doc = Object.assign(new EventTarget(), {
+    nodeType: 9,
+    defaultView: win,
+    body: {},
+  });
+  vi.stubGlobal("window", win);
+  vi.stubGlobal("document", doc);
+  vi.stubGlobal("location", { search: "" });
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  root = createRoot(
+    Object.assign(new EventTarget(), {
+      nodeType: 1,
+      tagName: "DIV",
+      nodeName: "DIV",
+      ownerDocument: doc,
+      namespaceURI: "http://www.w3.org/1999/xhtml",
+    }) as unknown as HTMLElement,
+  );
+};
+const open = async (chat = true) => {
+  setup();
+  page.api.mockResolvedValue(chat ? history : cards);
+  await act(async () => root.render(chat ? <Chat /> : <Library />));
+};
+afterEach(async () => {
+  if (root) await act(async () => root.unmount());
+  vi.unstubAllGlobals();
+});
+
+it.each(["denied", "empty"])(
+  "masks the current transcript and open source on %s while keeping local input",
+  async (reason) => {
+    await open();
+    page.ask.mockRejectedValueOnce(Error("pending"));
+    await act(async () => messages().submit("pending"));
+    expect(messages().entries.some((e: any) => e.question === "pending")).toBe(
+      true,
+    );
+    const answer = messages().entries.find((e: any) => e.answer).answer;
+    await act(async () => messages().setEvidence(answer.evidence[0]));
+    expect(nodes).toContain("private quote");
+    for (const response of [
+      { items: [] },
+      { items: [], next_before: "older" },
+      {
+        items: [{ ...turn, session_id: "other", evidence: [] }],
+        next_before: null,
+      },
+    ]) {
+      page.api.mockResolvedValueOnce(response);
+      await focus();
+      expect(nodes).toContain("private quote");
+    }
+    page.api.mockRejectedValueOnce(network);
+    await focus();
+    expect(nodes).toContain("private quote");
+    let finish!: (v: unknown) => void;
+    page.api.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    await focus();
+    if (reason === "denied") page.api.mockRejectedValueOnce(denial);
+    else page.api.mockResolvedValueOnce({ items: [], next_before: null });
+    await focus();
+    await act(async () => finish(history));
+    expect(nodes).not.toContain("private quote");
+    expect(messages().entries.map((e: any) => e.question)).toEqual(["pending"]);
+    expect(slot("textarea").value).toBe("local input");
+  },
+);
+
+it("ignores a missing page and drops late older entries after a complete empty first page", async () => {
+  await open();
+  page.api.mockRejectedValueOnce(
+    Object.assign(Error("cursor"), { status: 404 }),
+  );
+  await act(async () => older().onClick());
+  expect(messages().entries).toHaveLength(1);
+  let release!: (v: unknown) => void;
+  page.api.mockReturnValueOnce(
+    new Promise((resolve) => {
+      release = resolve;
+    }),
+  );
+  await act(async () => older().onClick());
+  page.api.mockResolvedValueOnce({ items: [], next_before: null });
+  await focus();
+  await act(async () =>
+    release({ items: [{ ...turn, id: "old" }], next_before: null }),
+  );
+  expect(messages().entries).toEqual([]);
+});
+
+it("does not redisplay cards from cache or a delayed response after explicit denial", async () => {
+  await open(false);
+  expect(slot(KnowledgeCardView).card.sources[0].excerpt).toBe("private quote");
+  page.api.mockRejectedValueOnce(network);
+  await focus();
+  expect(slot(KnowledgeCardView).offline).toBe(true);
+  let finish!: (v: unknown) => void;
+  page.api.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  await focus();
+  page.api.mockRejectedValueOnce(denial);
+  await focus();
+  await act(async () => finish(cards));
+  page.api.mockRejectedValueOnce(network);
+  await focus();
+  expect(slot(KnowledgeCardView)).toBeUndefined();
+  await focus();
+  expect(slot(KnowledgeCardView).card.id).toBe("one");
+});
+
+it("ignores a late denial from a superseded read and hides an unavailable quote by request ID", async () => {
+  await open();
+  const quote = messages().entries[0].answer.evidence[0];
+  await act(async () => messages().setEvidence(quote));
+  let fail!: (value: unknown) => void;
+  page.api.mockReturnValueOnce(
+    new Promise((_, reject) => {
+      fail = reject;
+    }),
+  );
+  await focus();
+  await focus();
+  await act(async () => fail(denial));
+  expect(nodes).toContain("private quote");
+  page.api.mockResolvedValueOnce({
+    items: [
+      {
+        ...turn,
+        evidence: [{ ...turn.evidence[0], excerpt: "", state: "unavailable" }],
+      },
+    ],
+    next_before: null,
+  });
+  await focus();
+  expect(nodes).not.toContain("private quote");
+  expect(messages().entries[0].answer.text).toBe("answer");
+});
+
+function holdRead() {
+  let resolve!: (v: unknown) => void;
+  let reject!: (e: Error) => void;
+  page.api.mockReturnValueOnce(
+    new Promise((yes, no) => {
+      resolve = yes;
+      reject = no;
+    }),
+  );
+  return { resolve, reject };
+}
+
+it.each(["first", "older"])(
+  "invalidates an outstanding %s read when the other route loses access",
+  async (late) => {
+    await open();
+    page.ask.mockRejectedValueOnce(Error("pending"));
+    await act(async () => messages().submit("pending"));
+    const draft = messages().entries.find((e: any) => e.question === "pending");
+    expect(draft.id).toMatch(/^draft-/);
+    const quote = messages().entries.find((e: any) => e.answer).answer
+      .evidence[0];
+    await act(async () => messages().setEvidence(quote));
+    const paginate = () => act(async () => older().onClick());
+    const held = holdRead();
+    if (late === "first") await focus();
+    else await paginate();
+    expect(nodes).toContain("private quote");
+    page.api.mockRejectedValueOnce(denial);
+    if (late === "first") await paginate();
+    else await focus();
+    expect(messages().entries).toEqual([draft]);
+    expect(nodes).not.toContain("private quote");
+    await act(async () => held.resolve(history));
+    expect(messages().entries).toEqual([draft]);
+    expect(nodes).not.toContain("private quote");
+    expect(slot("textarea").value).toBe("local input");
+    await focus();
+    expect(messages().entries).toContainEqual(draft);
+    expect(messages().entries.some((e: any) => e.id === "one")).toBe(true);
+  },
+);
+
+it("keeps a readable conversation pageable while the previous page is pending", async () => {
+  await open();
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) =>
+    callback(0),
+  );
+  const old = holdRead();
+  await act(async () => older().onClick());
+  await act(async () =>
+    nodes
+      .find((e) => e.props?.["aria-label"] === "展开对话列表")
+      .props.onClick(),
+  );
+  page.api
+    .mockResolvedValueOnce({ items: [] })
+    .mockResolvedValueOnce({ items: [] })
+    .mockResolvedValueOnce({
+      items: [{ ...turn, id: "two", session_id: "other" }],
+      next_before: "two",
+    });
+  await act(async () =>
+    slot(Conversations).onSelect({ id: "other", scope: { kind: "all" } }),
+  );
+  expect(older().disabled).toBe(false);
+  const next = holdRead();
+  await act(async () => older().onClick());
+  await act(async () => old.reject(denial));
+  expect(older().disabled).toBe(true);
+  expect(messages().entries.map((e: any) => e.id)).toEqual(["two"]);
+  await act(async () => next.resolve({ items: [], next_before: null }));
+  expect(messages().entries.map((e: any) => e.id)).toEqual(["two"]);
+  expect(
+    nodes.some((e) => e.props?.className === "text-button older-messages"),
+  ).toBe(false);
+  expect(slot("textarea").value).toBe("local input");
+});
+
+it("evicts only the denied card list across offline remounts until a fresh authorized read", async () => {
+  await open(false);
+  const key = "gulunote.cards.epoch.project.true";
+  const other = [
+    "gulunote.cards.epoch.study.true",
+    "gulunote.cards.else.project.true",
+  ];
+  for (const k of other)
+    localStorage.setItem(k, JSON.stringify([{ ...card, id: "other" }]));
+  const offlineMount = async (id: string) => {
+    page.api.mockRejectedValueOnce(network);
+    await act(async () => root.render(<Library key={id} />));
+  };
+  await offlineMount("before");
+  expect(slot(KnowledgeCardView).card.sources[0].excerpt).toBe("private quote");
+  page.api.mockRejectedValueOnce(denial);
+  await focus();
+  expect(slot(KnowledgeCardView)).toBeUndefined();
+  await offlineMount("after");
+  expect.soft(slot(KnowledgeCardView)).toBeUndefined();
+  expect.soft(localStorage.getItem(key) || "").not.toContain("private quote");
+  for (const k of other) expect(localStorage.getItem(k)).toContain("other");
+  const stale = holdRead();
+  await focus();
+  page.scope = "lib.epoch.2";
+  await act(async () => stale.resolve(cards));
+  expect(slot(KnowledgeCardView)).toBeUndefined();
+  page.api.mockResolvedValueOnce({
+    items: [
+      { ...card, sources: [{ ...card.sources[0], excerpt: "current quote" }] },
+    ],
+    next_offset: null,
+  });
+  await act(async () => root.render(<Library key="authorized" />));
+  expect(slot(KnowledgeCardView).card.id).toBe(card.id);
+  await offlineMount("again");
+  expect(slot(KnowledgeCardView).card.sources[0].excerpt).toBe("current quote");
+});
+
+it("preserves the in-flight draft and current input when paging is denied", async () => {
+  await open();
+  const old = holdRead();
+  await act(async () => older().onClick());
+  let fail!: (e: Error) => void;
+  page.ask.mockReturnValueOnce(
+    new Promise((_, reject) => {
+      fail = reject;
+    }),
+  );
+  await act(async () => {
+    void messages().submit("in flight");
+  });
+  const draft = messages().entries.find((e: any) => e.id === messages().busy);
+  expect(draft.question).toBe("in flight");
+  await act(async () =>
+    old.reject(Object.assign(Error("denied"), { status: 401 })),
+  );
+  expect(messages().entries).toEqual([draft]);
+  expect(messages().busy).toBe(draft.id);
+  page.api.mockRejectedValueOnce(network);
+  await act(async () => fail(network));
+  expect(messages().entries).toMatchObject([
+    { id: draft.id, status: "failed" },
+  ]);
+  expect(slot("textarea").value).toBe("local input");
+});
+
+function cardLists(missing = false) {
+  const items = ["project", "study"].flatMap((kind) =>
+    ["a", "b"].map((suffix) => {
+      const hidden = missing && suffix === "a";
+      const id = kind + suffix,
+        excerpt = hidden ? "" : "task quote " + suffix;
+      return {
+        id,
+        kind,
+        request_id: "request-" + id,
+        revision: "1",
+        title: "same",
+        body: excerpt,
+        payload: hidden ? {} : { answer: excerpt, quote: excerpt },
+        tasks: [],
+        state: hidden ? "missing" : "current",
+        sources: [
+          {
+            id: suffix,
+            note_id: suffix,
+            kind: "note",
+            status: "current",
+            excerpt: "note " + suffix,
+          },
+          {
+            id: "t" + suffix,
+            note_id: null,
+            kind: "task",
+            status: hidden ? "missing" : "current",
+            excerpt,
+            current_excerpt: excerpt,
+            content_hash: "hash",
+            source_revision: 1,
+          },
+        ],
+      };
+    }),
+  );
+  const list = (kind?: string) => ({
+    items: items.filter((c) => !kind || c.kind === kind),
+    next_offset: null,
+  });
+  return {
+    due: list("study"),
+    all: list("study"),
+    project: list("project"),
+    review: list(),
+  };
+}
+const samples = [
+  {
+    epoch: "epoch",
+    lid: "lib",
+    notes: ["a", "b"],
+    tasks: ["ta", "tb"],
+    before: cardLists(),
+    missing: cardLists(true),
+    restored: cardLists(),
+  },
+];
+const paths = {
+  due: "kind=study&due=true",
+  all: "kind=study&due=false",
+  project: "kind=project&due=false",
+  review: "include_summary=true&due=false",
+};
+const rendered = new Map<string, any[]>();
+function InspectCard(props: Parameters<typeof KnowledgeCardView>[0]) {
+  const view = walk(KnowledgeCardView(props));
+  const details = view.filter((n) => n.type === SourceDetails);
+  rendered.set(props.card.id, [
+    ...view,
+    ...details.flatMap((n) => walk(SourceDetails(n.props))),
+  ]);
+  return null;
+}
+function InspectPage() {
+  nodes = walk(Knowledge());
+  rendered.clear();
+  return nodes
+    .filter((n) => n.type === KnowledgeCardView)
+    .map((n) => (
+      <InspectCard
+        key={n.props.card.id}
+        card={n.props.card}
+        offline={n.props.offline}
+        onRefresh={n.props.onRefresh}
+        onRegenerate={n.props.onRegenerate}
+      />
+    ));
+}
+for (const sample of samples)
+  it.each([
+    ["review", "project"],
+    ["review", "due"],
+    ["due", "all"],
+    ["all", "due"],
+    ["project", "project"],
+    ["due", "due"],
+    ["review", "project", "blocked"],
+    ["review", "due", "blocked"],
+    ["due", "all", "blocked"],
+    ["all", "due", "blocked"],
+    ["due", "due", "blocked"],
+  ] as const)(
+    "keeps confirmed missing sources hidden from %s to offline %s (%#)",
+    async (online, offline, blocked?: "blocked") => {
+      setup();
+      page.epoch = sample.epoch;
+      page.scope = sample.lid + "." + sample.epoch;
+      page.data.notes = sample.notes.map((id) => ({
+        id,
+        title: "same",
+        section: "work",
+      }));
+      page.data.tasks = sample.tasks.map((id) => ({ id }));
+      const { api } =
+        await vi.importActual<typeof import("../src/data/server")>(
+          "../src/data/server",
+        );
+      page.api.mockImplementation(api);
+      let phase:
+        | keyof Pick<typeof sample, "before" | "missing" | "restored">
+        | "offline" = "before";
+      const fetch = vi.fn(async (url: string) => {
+        const filter = (Object.keys(paths) as (keyof typeof paths)[]).find(
+          (k) => url === "/api/v1/ai/cards?" + paths[k] + "&offset=0",
+        );
+        if (!filter) throw Error(url);
+        if (phase === "offline") throw TypeError("offline");
+        return Response.json({ data: sample[phase][filter] });
+      });
+      vi.stubGlobal("fetch", fetch);
+      let mount = 0;
+      const show = async (filter: keyof typeof paths) => {
+        page.tab = filter === "due" || filter === "all" ? "study" : filter;
+        await act(async () => root.render(<InspectPage key={++mount} />));
+        if (filter === "all") {
+          const box = nodes.find((n) => n.props?.type === "checkbox");
+          await act(async () =>
+            box.props.onChange({ target: { checked: false } }),
+          );
+        }
+        expect(fetch.mock.calls.at(-1)?.[0]).toBe(
+          "/api/v1/ai/cards?" + paths[filter] + "&offset=0",
+        );
+      };
+      const visible = () => [...rendered.values()].flat();
+      const projection = (s: any) => [
+        s.kind,
+        s.id,
+        s.status,
+        s.excerpt,
+        s.current_excerpt,
+      ];
+      const key = (filter: keyof typeof paths) =>
+        "gulunote.cards." +
+        page.epoch +
+        "." +
+        {
+          due: "study.true",
+          all: "study.false",
+          project: "project.true",
+          review: "review.true",
+        }[filter];
+      await show(offline);
+      expect(visible().join(" ")).toContain("task quote a");
+      await show(online);
+      const write =
+        blocked &&
+        vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+          throw Error("read only");
+        });
+      const old = holdRead();
+      await focus();
+      phase = "missing";
+      await focus();
+      await act(async () => old.resolve(sample.before[online]));
+      expect(visible()).toContain("来源当前不可用，旧摘录已隐藏。");
+      if (online === "review") expect(rendered.size).toBe(2);
+      const closed = holdRead();
+      await focus();
+      phase = "offline";
+      await show(offline);
+      await act(async () => closed.resolve(sample.before[online]));
+      expect.soft(visible().join(" ")).not.toContain("task quote a");
+      expect.soft(visible()).toContain("来源当前不可用，旧摘录已隐藏。");
+      expect(visible()).toEqual(expect.arrayContaining(["note a", "note b"]));
+      expect(visible().join(" ")).toContain("task quote b");
+      for (const node of nodes.filter((n) => n.type === KnowledgeCardView)) {
+        const c = node.props.card;
+        const live = sample.missing[offline].items.find((x) => x.id === c.id)!;
+        expect
+          .soft(c.sources.map(projection))
+          .toEqual(live.sources.map(projection));
+        expect.soft(c.body).toBe(live.body);
+        expect.soft(c.state).toBe(live.state);
+      }
+      for (const filter of [online, offline]) {
+        const saved = localStorage.getItem(key(filter))!;
+        if (write) {
+          expect(saved).toContain("task quote a");
+          continue;
+        }
+        expect.soft(saved).not.toContain("task quote a");
+        for (const c of JSON.parse(saved)) {
+          const live = sample.missing[filter].items.find((x) => x.id === c.id)!;
+          expect
+            .soft(c.sources.map(projection))
+            .toEqual(live.sources.map(projection));
+          expect.soft(c.state).toBe(live.state);
+          expect.soft(c.tasks).toEqual(live.tasks);
+        }
+      }
+      if (write) {
+        phase = "restored";
+        await focus();
+        expect(visible().join(" ")).toContain("task quote a");
+        phase = "offline";
+        await show(offline);
+        expect.soft(visible().join(" ")).not.toContain("task quote a");
+        write.mockRestore();
+      }
+      phase = "restored";
+      await focus();
+      phase = "offline";
+      await show(offline);
+      expect(visible().join(" ")).toContain("task quote a");
+    },
+  );
+
+it("keeps local inputs and a pending save while hiding an unedited answer on source loss", async () => {
+  setup();
+  page.tab = "study";
+  const first = cardLists().due;
+  page.api.mockResolvedValue(first);
+  await act(async () => root.render(<InspectPage />));
+  const view = () => rendered.get(first.items[0].id)!;
+  const button = (text: string) =>
+    view().find((n) => n.type === "button" && n.props.children === text).props;
+  const notes = () =>
+    view().find((n) => n.type === "textarea" && n.props["aria-label"]).props;
+  const answer = () =>
+    view().find((n) => n.type === "textarea" && !n.props["aria-label"]).props;
+  const question = () => view().find((n) => n.type === "input").props;
+  await act(async () => button("编辑卡片").onClick());
+  expect(answer().value).toBe("task quote a");
+  await act(async () => {
+    notes().onChange({ target: { value: "local note" } });
+    question().onChange({ target: { value: "local question" } });
+  });
+  let fail!: (e: Error) => void;
+  page.write.mockReset().mockReturnValueOnce(
+    new Promise((_, reject) => {
+      fail = reject;
+    }),
+  );
+  await act(async () => button("保存备注").onClick());
+  page.api.mockResolvedValue(cardLists(true).due);
+  page.data = { ...page.data };
+  await act(async () => root.render(<InspectPage />));
+  expect(notes().value).toBe("local note");
+  expect(notes().disabled).toBe(true);
+  expect(question().value).toBe("local question");
+  expect(answer().value).toBe("");
+  await act(async () => fail(network));
+  expect(notes().disabled).toBe(false);
+  expect(notes().value).toBe("local note");
+  expect(page.write).toHaveBeenCalledTimes(1);
+});
+
+it("does not treat an incomplete list or another request, source or epoch as revocation", async () => {
+  setup();
+  page.tab = "review";
+  const original = cardLists().due.items[0];
+  const key = "gulunote.cards.epoch.study.false";
+  const other = "gulunote.cards.other.study.false";
+  const task = original.sources[1];
+  const rows = [
+    original,
+    { ...original, id: "other" },
+    { ...original, request_id: "other" },
+    ...[
+      { id: "other" },
+      { note_id: "other" },
+      { kind: "pdf" },
+      { source_revision: 2 },
+      { content_hash: "other" },
+    ].map((fields) => ({ ...original, sources: [{ ...task, ...fields }] })),
+  ];
+  localStorage.setItem(key, JSON.stringify(rows));
+  localStorage.setItem(other, JSON.stringify([original]));
+  page.api
+    .mockResolvedValueOnce({ items: [], next_offset: 1 })
+    .mockResolvedValueOnce({
+      items: [cardLists().due.items[1]],
+      next_offset: 1,
+    });
+  await act(async () => root.render(<InspectPage />));
+  await focus();
+  expect(JSON.parse(localStorage.getItem(key)!)).toEqual(rows);
+  page.api.mockResolvedValueOnce(cardLists(true).review);
+  await focus();
+  const [masked, ...remaining] = JSON.parse(localStorage.getItem(key)!);
+  expect(masked.sources[1].status).toBe("missing");
+  expect(remaining).toEqual(rows.slice(1));
+  expect(JSON.parse(localStorage.getItem(other)!)).toEqual([original]);
+});
+
+it.each([401, 403])(
+  "blocks a %s list despite failed deletion until fresh data is persisted",
+  async (status) => {
+    await open(false);
+    const key = "gulunote.cards.epoch.project.true";
+    const other = "gulunote.cards.epoch.study.true";
+    localStorage.setItem(other, JSON.stringify([card]));
+    vi.spyOn(localStorage, "removeItem").mockImplementation(() => {
+      throw Error("read only");
+    });
+    page.api.mockRejectedValueOnce(Object.assign(Error("denied"), { status }));
+    await focus();
+    expect(localStorage.getItem(key)).toContain("private quote");
+    const remount = async (id: string) => {
+      page.api.mockRejectedValueOnce(network);
+      await act(async () => root.render(<Library key={id} />));
+    };
+    await remount("denied");
+    expect.soft(slot(KnowledgeCardView)).toBeUndefined();
+    page.tab = "study";
+    await remount("allowed");
+    expect(slot(KnowledgeCardView).card.id).toBe(card.id);
+    page.tab = "project";
+    await remount("back");
+    const write = vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+      throw Error("read only");
+    });
+    const current = {
+      items: [
+        {
+          ...card,
+          body: "fresh",
+          sources: [{ ...card.sources[0], excerpt: "fresh" }],
+        },
+      ],
+      next_offset: null,
+    };
+    page.api.mockResolvedValueOnce(current);
+    await focus();
+    expect(slot(KnowledgeCardView).card.body).toBe("fresh");
+    await remount("write failed");
+    expect.soft(slot(KnowledgeCardView)).toBeUndefined();
+    write.mockRestore();
+    page.api.mockResolvedValueOnce(current);
+    await focus();
+    await remount("saved");
+    expect(slot(KnowledgeCardView).card.sources[0].excerpt).toBe("fresh");
+  },
+);
+
+it.each([false, true])(
+  "masks only the matching project version without borrowing the current request (single=%s)",
+  async (single) => {
+    setup();
+    page.data.notes = ["a", "c"].map((id) => ({
+      id,
+      title: "same",
+      section: "work",
+    }));
+    page.data.tasks = [{ id: "ta" }];
+    const old = cardLists().project.items[0],
+      lost = cardLists(true).project.items[0];
+    const first = {
+      revision: "1",
+      updated_at: "2026-01-01",
+      body: "version one",
+      sources: [
+        ...old.sources,
+        { ...old.sources[0], id: "c", note_id: "c", excerpt: "note c" },
+      ],
+    };
+    const target = {
+      revision: single ? "1" : "2",
+      updated_at: "2026-01-02",
+      body: "target body",
+      sources: old.sources,
+    };
+    const history = single ? [target] : [target, first];
+    const cached = { ...old, revision: single ? "3" : "4", history };
+    const current = {
+      ...cached,
+      ...lost,
+      revision: cached.revision,
+      history: [
+        { ...target, body: "", sources: lost.sources },
+        ...history.slice(1),
+      ],
+    };
+    const key = "gulunote.cards.epoch.project.true";
+    page.api.mockResolvedValueOnce({ items: [cached], next_offset: null });
+    await act(async () => root.render(<InspectPage />));
+    page.tab = "review";
+    page.api.mockResolvedValueOnce({ items: [current], next_offset: null });
+    await act(async () => root.render(<InspectPage key="review" />));
+    const [saved] = JSON.parse(localStorage.getItem(key)!);
+    expect(saved.history[0].body).toBe("");
+    expect(saved.history[0].sources[1]).toMatchObject({
+      status: "missing",
+      excerpt: "",
+      current_excerpt: "",
+    });
+    expect(saved.history[1]).toEqual(history[1]);
+    page.api.mockRejectedValueOnce(network);
+    page.tab = "project";
+    await act(async () => root.render(<InspectPage key="offline" />));
+    const view = rendered.get(cached.id)!;
+    const sections = view
+      .filter((n) => n.type === SourceDetails)
+      .map((n) => walk(SourceDetails(n.props)));
+    expect(sections[0]).toContain("note a");
+    expect(sections[0]).not.toContain("task quote a");
+    expect(view.map((n) => n.props?.body)).not.toContain("target body");
+    if (!single) {
+      expect(sections[1]).toContain("task quote a");
+      expect(sections[1]).toContain("note c");
+      expect(view.map((n) => n.props?.body)).toContain("version one");
+    }
+  },
+);
+
+let editor: any[];
+function InspectProject(props: Parameters<typeof ProjectCard>[0]) {
+  editor = walk(ProjectCard(props));
+  return null;
+}
+function ProjectPage() {
+  const cards = InspectPage();
+  const props = slot(ProjectCard);
+  return (
+    <>
+      {cards}
+      {props && <InspectProject {...props} />}
+    </>
+  );
+}
+
+function transition(readable = false) {
+  const [first, second] = cardLists().project.items;
+  const notes = readable ? ["a", "c"] : ["a"];
+  const extra = {
+    ...first.sources[0],
+    id: "c",
+    note_id: "c",
+    excerpt: "note c",
+  };
+  const old = {
+    ...first,
+    sources: readable ? [...first.sources, extra] : first.sources,
+    updated_at: "2026-01-01",
+    scope_json: { kind: "selected_notes", note_ids: notes },
+  };
+  const lost = cardLists(true).project.items[0];
+  const history = {
+    revision: old.revision,
+    updated_at: old.updated_at,
+    body: readable ? old.body : "",
+    sources: readable ? old.sources : lost.sources,
+  };
+  const current = {
+    ...lost,
+    revision: "3",
+    request_id: "new",
+    history: [history],
+  };
+  const list = (c: unknown) => ({ items: [c, second], next_offset: null });
+  return {
+    epoch: "epoch",
+    lid: "lib",
+    notes: [...notes, "b"],
+    tasks: ["ta", "tb"],
+    id: old.id,
+    other_id: second.id,
+    warm: list(old),
+    job: { id: "new", result_json: { answer: "draft" } },
+    saved: { ids: [old.id] },
+    review: list(current),
+    restored: list({
+      ...old,
+      revision: "3",
+      request_id: "new",
+      history: [{ ...history, body: old.body, sources: old.sources }],
+    }),
+    body: old.body,
+    readable,
+  };
+}
+const transitions = [transition(), transition(true)];
+for (const sample of transitions)
+  it.each([false, true])(
+    sample.readable
+      ? "keeps r1 readable via its other note when r3 loses its task (read-only storage %s)"
+      : "masks former current r1 after the post-save list failed (read-only storage %s)",
+    async (blocked) => {
+      setup();
+      page.epoch = sample.epoch;
+      page.scope = sample.lid + "." + sample.epoch;
+      page.data.notes = sample.notes.map((id) => ({
+        id,
+        title: "same",
+        section: "work",
+      }));
+      page.data.tasks = sample.tasks.map((id) => ({ id }));
+      const { api } =
+        await vi.importActual<typeof import("../src/data/server")>(
+          "../src/data/server",
+        );
+      page.api.mockImplementation(api);
+      const fetch = vi.fn().mockRejectedValue(TypeError("offline"));
+      vi.stubGlobal("fetch", fetch);
+      const respond = (data: unknown) =>
+        fetch.mockResolvedValueOnce(Response.json({ data }));
+      const key = "gulunote.cards." + sample.epoch + ".project.true";
+      const cached = () =>
+        JSON.parse(localStorage.getItem(key)!).find(
+          (c: any) => c.id === sample.id,
+        );
+      const view = () => rendered.get(sample.id)!;
+      respond(sample.warm);
+      await act(async () => root.render(<ProjectPage />));
+      expect(cached().body).toBe(sample.body);
+      if (!sample.readable) {
+        const regenerate = view().find(
+          (n) => n.props?.children === "重新生成接续草稿",
+        );
+        await act(async () => regenerate.props.onClick());
+        await act(async () =>
+          editor
+            .find((n) => n.type === TaskSourcesPicker)
+            .props.onChange([sample.tasks[0]]),
+        );
+        const runner = editor.find((n) => n.type === WorkflowRunner).props;
+        expect(runner.scope.task_ids).toEqual([sample.tasks[0]]);
+        const save = walk(runner.children(sample.job)).find(
+          (n) => n.props?.children === "确认保存接续卡",
+        );
+        page.saveProject.mockReset().mockResolvedValueOnce(sample.saved);
+        await act(async () => save.props.onClick());
+        expect(page.saveProject).toHaveBeenCalledWith(
+          "/ai/cards",
+          expect.objectContaining({
+            card_id: sample.id,
+            expected_revision: "1",
+            request_id: sample.job.id,
+          }),
+          sample.job.id,
+        );
+        expect(fetch).toHaveBeenCalledTimes(2);
+        expect(fetch.mock.calls[1][0]).toBe(
+          "/api/v1/ai/cards?kind=project&due=false&offset=0",
+        );
+        expect(cached().revision).toBe("1");
+        expect(cached().body).toBe(sample.body);
+        expect(slot(KnowledgeCardView).offline).toBe(true);
+      }
+      const original = cached();
+      const task = original.sources.find((s: any) => s.kind === "task");
+      const separate = JSON.stringify([
+        { ...original, revision: "99" },
+        { ...original, updated_at: "2026-02-02" },
+        { ...original, request_id: undefined },
+        ...[
+          { id: sample.tasks[1] },
+          { note_id: undefined },
+          { content_hash: undefined },
+          { source_revision: 2 },
+        ].map((fields) => ({ ...original, sources: [{ ...task, ...fields }] })),
+      ]);
+      localStorage.setItem(key + ".variants", separate);
+      const write =
+        blocked &&
+        vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+          throw Error("read only");
+        });
+      page.tab = "review";
+      respond(sample.review);
+      await act(async () => root.render(<ProjectPage key="review" />));
+      expect(view()).toContain("来源当前不可用，旧摘录已隐藏。");
+      const displayed = () =>
+        nodes.find(
+          (n) => n.type === KnowledgeCardView && n.props.card.id === sample.id,
+        ).props.card;
+      expect(displayed().body).toBe("");
+      expect(displayed().history.at(-1).body).toBe(
+        sample.readable ? sample.body : "",
+      );
+      page.tab = "project";
+      await act(async () => root.render(<ProjectPage key="offline" />));
+      const check = (c: any) => {
+        expect(c.revision).toBe("1");
+        expect(c.sources.find((s: any) => s.kind === "note").status).toBe(
+          "current",
+        );
+        if (sample.readable) {
+          expect(c.body).toBe(sample.body);
+          expect(c.state).toBe("current");
+          return;
+        }
+        expect(c.state).toBe("missing");
+        expect(c.body).toBe("");
+        expect(c.payload.answer).toBeUndefined();
+        expect(c.sources.find((s: any) => s.kind === "task")).toMatchObject({
+          status: "missing",
+          excerpt: "",
+          current_excerpt: "",
+        });
+      };
+      expect(localStorage.getItem(key + ".variants")).toBe(separate);
+      check(displayed());
+      expect(view()).toContain(
+        original.sources.find((s: any) => s.kind === "note").excerpt,
+      );
+      if (sample.readable) expect(view()).toContain(task.excerpt);
+      else expect(view()).not.toContain(task.excerpt);
+      if (!write) check(cached());
+      else {
+        expect(cached()).toEqual(original);
+        write.mockRestore();
+      }
+      expect(rendered.has(sample.other_id)).toBe(true);
+      if (!sample.readable)
+        expect(view().map((n) => n.props?.body)).not.toContain(sample.body);
+      respond(sample.restored);
+      await focus();
+      await act(async () => root.render(<ProjectPage key="restored" />));
+      expect(cached().history.at(-1).body).toBe(sample.body);
+    },
+  );

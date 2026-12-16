@@ -1,14 +1,17 @@
-import { useCallback, useEffect, useState } from "react";
+import { readDenied, isNetworkError } from "../lib/network-errors";
+import { useCallback, useEffect, useState, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useLibrary } from "../data/context";
-import { api, getLibraryEpoch, write } from "../data/server";
-import { sanitizeCards } from "../lib/knowledge-cache";
+import { api, getLibraryEpoch, write, recoveryScope } from "../data/server";
+import { beginCardRead, cachedCards, saveCards } from "../lib/knowledge-cache";
 import { type KnowledgeCard } from "../lib/knowledge";
 import { SmartCollections } from "../components/SmartCollections";
 import { ProjectCard } from "../components/ProjectCard";
 import { KnowledgeCardView } from "../components/KnowledgeCardView";
 import { PageHead, ErrorMessage } from "../components/Primitives";
 import { demoMode } from "../data/repository";
+// A rejected cache key stays blocked across component remounts.
+const denied = new Set<string>();
 export function Knowledge() {
   const { data } = useLibrary();
   const [params, setParams] = useSearchParams();
@@ -22,48 +25,82 @@ export function Knowledge() {
     [updating, setUpdating] = useState<KnowledgeCard>(),
     [scope, setScope] = useState<Record<string, unknown>>();
   const cache = "gulunote.cards." + getLibraryEpoch() + "." + tab + "." + due;
+  const sequence = useRef(0);
+  const access = recoveryScope();
   const load = useCallback(
     async (offset = 0) => {
       if (demoMode || tab === "collections") return;
+      const id = ++sequence.current;
+      const current = () =>
+        id === sequence.current && access === recoveryScope();
       try {
+        const finishRead = beginCardRead(getLibraryEpoch());
         const r = await api(
           `/ai/cards?${tab === "review" ? "include_summary=true" : `kind=${tab}`}&due=${tab === "study" && due}&offset=${offset}`,
         );
-        setCards((old) => (offset ? [...old, ...r.items] : r.items));
+        if (
+          !current() ||
+          !Array.isArray(r.items) ||
+          (!offset && !r.items.length && r.next_offset !== null)
+        )
+          return;
+        const items = finishRead(r.items);
+        setCards((old) => {
+          if (!offset) return items;
+          const ids = new Set(items.map((c) => c.id));
+          return [...old.filter((c) => !ids.has(c.id)), ...items];
+        });
         setNext(r.next_offset);
         setOffline(false);
         setError("");
         if (!offset) {
           try {
-            localStorage.setItem(cache, JSON.stringify(r.items));
+            if (saveCards(cache, items)) denied.delete(cache);
           } catch {
             /* Cached reading is optional; online data remains available. */
           }
         }
       } catch (e) {
-        if (!offset) {
+        if (!current()) return;
+        if (readDenied(e)) {
+          denied.add(cache);
           try {
-            setCards(
-              sanitizeCards(
-                JSON.parse(localStorage.getItem(cache) || "[]"),
-                data!,
-              ),
-            );
+            localStorage.removeItem(cache);
+          } catch {
+            // Keep blocking offline reads on this page if storage is disabled.
+          }
+          setCards([]);
+          setUpdating(undefined);
+          setScope(undefined);
+          setNext(null);
+          setOffline(false);
+          setError((e as Error).message);
+          return;
+        }
+        if (!offset && isNetworkError(e)) {
+          try {
+            setCards(denied.has(cache) ? [] : cachedCards(cache, data!));
           } catch {
             setCards([]);
           }
         }
-        setOffline(true);
+        setOffline(isNetworkError(e) && !denied.has(cache));
         setError((e as Error).message);
       }
     },
-    [tab, due, cache, data],
+    [access, tab, due, cache, data],
   );
   useEffect(() => {
     setCards([]);
     setUpdating(undefined);
     setScope(undefined);
+    setNext(null);
+  }, [cache, access]);
+  useEffect(() => {
     void load();
+    return () => {
+      sequence.current++;
+    };
   }, [load]);
   useEffect(() => {
     const refreshOnFocus = () => void load();
@@ -87,9 +124,9 @@ export function Knowledge() {
         setScope({
           kind: "selected_notes",
           note_ids: matched.note_ids,
-          include_tasks: true,
+          collection_id: chosen.id,
         });
-      } else setScope({ ...c.scope_json, include_tasks: true });
+      } else setScope({ ...c.scope_json });
       setUpdating(c);
       setError("");
     } catch (e) {
@@ -151,10 +188,10 @@ export function Knowledge() {
               )}
               {tab === "project" && projectId && (
                 <ProjectCard
+                  key={projectId}
                   scope={{
                     kind: "folder",
                     folder_id: projectId,
-                    include_tasks: true,
                   }}
                   scopeRef={{ folder: projectId }}
                   title={

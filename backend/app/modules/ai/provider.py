@@ -53,6 +53,13 @@ def _request_json(client, method, url, **values):
         return response.status_code, response.headers, value
 
 
+def wire(provider, messages):
+    allowed = {k: provider["parameters_json"][k] for k in ("temperature", "max_tokens")
+               if k in provider["parameters_json"]}
+    return httpx.Request("POST", "https://local.invalid", json={
+        "model": provider["model"], "messages": messages, **allowed}).content
+
+
 def invoke(provider, secret, messages, kind, transport=None):
     require(provider["kind"] != "codex", "CODEX_UNAVAILABLE", "Codex 请求必须使用独立授权服务", 503)
     if provider["kind"] == "mock":
@@ -67,28 +74,27 @@ def invoke(provider, secret, messages, kind, transport=None):
                 "tag_suggestions": ["模拟"],
             }
         return {"answer": "模拟回答：根据本次提供的资料整理。", "citations": ["E1"], "mock": True}
-    params = provider["parameters_json"]
-    allowed = {k: params[k] for k in ["temperature", "max_tokens"] if k in params}
+    content = wire(provider, messages)
     with httpx.Client(
         timeout=60, follow_redirects=False, trust_env=False, transport=transport
     ) as client:
-        for attempt in range(3):
+        for attempt in range(1 if dispatch_guard.get() else 3):
             guard = dispatch_guard.get()
             if guard:
-                guard()
+                guard(content)
             try:
                 status, headers, payload = _request_json(client, "POST",
                     provider["endpoint"].rstrip("/") + "/chat/completions",
-                    headers={"Authorization": "Bearer " + secret},
-                    json={"model": provider["model"], "messages": messages, **allowed},
+                    headers={"Authorization": "Bearer " + secret, "Content-Type": "application/json"},
+                    content=content,
                 )
             except httpx.HTTPError:
-                if attempt < 2:
+                if not guard and attempt < 2:
                     time.sleep(2 if attempt == 0 else 10)
                     continue
                 raise Problem("PROVIDER_UNAVAILABLE", "模型服务连接失败", 503)
             if status == 429 or status >= 500:
-                if attempt < 2:
+                if not guard and attempt < 2:
                     try:
                         delay = min(60, max(0, float(headers.get("retry-after", "2"))))
                     except ValueError:

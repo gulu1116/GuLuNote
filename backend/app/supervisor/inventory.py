@@ -13,6 +13,8 @@ from app.modules.transfer.archive import sha, unpack, verify
 from .backup_compat import upgrade_snapshot, REVISIONS
 from .validation import validate_history, validate_relationships, validate_tree
 
+FIELDS = "0019_object_fields"
+RECOVERY = "0018_note_recovery"
 HEAD = REVISIONS[-1]
 OLD = "0016_knowledge"
 SAFETY = "0017_library_safety"
@@ -49,9 +51,13 @@ def decode(table, row):
 
 
 def columns(revision):
-    valid(revision in (OLD, SAFETY, HEAD), "Unsupported database revision")
-    omitted = {"note_batches", "note_batch_items"} if revision != HEAD else set()
-    fields = {"note_versions": {"kind"}} if revision != HEAD else {}
+    valid(revision in (OLD, SAFETY, RECOVERY, FIELDS, HEAD), "Unsupported database revision")
+    omitted = {"note_batches", "note_batch_items"} if revision in (OLD, SAFETY) else set()
+    fields = {"note_versions": {"kind"}} if revision in (OLD, SAFETY) else {}
+    if revision != HEAD:
+        fields["business_events"] = {"timezone", "occurred_at"}
+    if revision in (OLD, SAFETY, RECOVERY):
+        fields.update(notes={"note_type", "remark", "next_step"}, tasks={"remark", "next_step"})
     if revision == OLD:
         omitted.update({"business_events", "library_history_epochs"})
         fields.update(ADDED)
@@ -132,10 +138,32 @@ def check(tables, files, revision):
     valid(set(files) == expected, "Undeclared originals")
 
 
+def strip_job_authority(value):
+    if isinstance(value, dict):
+        for key in list(value):
+            if key.endswith(("_token", "_secret", "_credential")) or key in {
+                "token", "feature_version", "secret_ref", "api_key", "authorization_version", "authorization",
+                "cookie", "password", "confirmation", "execution_grant", "tool_session",
+                "apply_origin", "frozen",
+            }:
+                del value[key]
+            else:
+                strip_job_authority(value[key])
+    elif isinstance(value, list):
+        for item in value:
+            strip_job_authority(item)
+
+
 def strip_authority(tables):
+    if "app_settings" in tables:
+        tables["app_settings"] = [
+            row for row in tables["app_settings"] if not row["key"].startswith("rule_scope_")
+        ]
     for provider in tables["provider_configs"]:
         provider["secret_ref"] = None
     for job in tables["jobs"]:
+        strip_job_authority(job.get("payload_json"))
+        strip_job_authority(job.get("result_json"))
         job["lease_token"] = None
         job["lease_until"] = None
     for transfer in tables["transfer_requests"]:
@@ -144,6 +172,9 @@ def strip_authority(tables):
     for upload in tables["uploads"]:
         upload["receive_token"] = None
     # 回执和预览可包含令牌。换代均失效，不导出可执行授权。
+    if "note_batches" in tables:
+        tables["note_batches"] = []
+        tables["note_batch_items"] = []
     tables["operation_receipts"] = []
     tables["deletion_previews"] = []
 
@@ -170,7 +201,7 @@ def read_package(path):
         valid(
             all(type(value) is int for value in manifest["counts"].values()), "Invalid table count"
         )
-        if revision not in {HEAD, SAFETY, OLD}:
+        if revision not in {HEAD, FIELDS, RECOVERY, SAFETY, OLD}:
             data, manifest = upgrade_snapshot(data, manifest, OLD)
             revision = OLD
         check(data, files, revision)

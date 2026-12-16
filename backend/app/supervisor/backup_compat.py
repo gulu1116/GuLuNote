@@ -15,6 +15,8 @@ REVISIONS = [
     "0016_knowledge",
     "0017_library_safety",
     "0018_note_recovery",
+    "0019_object_fields",
+    "0020_event_history",
 ]
 
 
@@ -131,7 +133,7 @@ def upgrade_snapshot(tables, manifest, target):
         tables["library_heads"][0].update(write_seq=0, first_write_seq=None, authorization_version=1)
         for row in tables["operation_receipts"]:
             row.update(route=None, local_only=True)
-    if target == "0018_note_recovery":
+    if REVISIONS.index(source) < REVISIONS.index("0018_note_recovery") <= REVISIONS.index(target):
         required = {"id", "library_id", "note_id", "title", "markdown", "operation_id",
                     "content_hash", "created_at"}
         require(
@@ -154,6 +156,22 @@ def upgrade_snapshot(tables, manifest, target):
             row["kind"] = "manual" if key in manual else "protected"
         tables["note_batches"] = []
         tables["note_batch_items"] = []
+    if REVISIONS.index(source) < REVISIONS.index("0019_object_fields") <= REVISIONS.index(target):
+        for name in ("notes", "tasks"):
+            fields = {"remark": None, "next_step": None}
+            if name == "notes":
+                fields["note_type"] = None
+            require(name in tables, "INVALID_BACKUP", "Missing object table", 422)
+            for row in tables[name]:
+                require(isinstance(row, dict) and fields.keys().isdisjoint(row),
+                        "INVALID_BACKUP", "Unexpected object fields", 422)
+                row.update(fields)
+    if target == "0020_event_history":
+        require("business_events" in tables, "INVALID_BACKUP", "Missing events", 422)
+        for event in tables["business_events"]:
+            require(isinstance(event, dict) and not {"timezone", "occurred_at"}.intersection(event),
+                    "INVALID_BACKUP", "Unexpected event fields", 422)
+            event.update(timezone=None, occurred_at=None)
     return tables, {
         **manifest,
         "schema_revision": target,

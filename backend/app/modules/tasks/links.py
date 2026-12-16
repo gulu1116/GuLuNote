@@ -10,6 +10,7 @@ from app.modules.catalog.schema import closure, folders
 from app.modules.notes.schema import notes
 from .schema import task_links as edges, tasks
 from .service import public
+from app.modules.properties import TASK_FIELDS
 
 
 def projected(conn, lid, condition):
@@ -66,7 +67,7 @@ def signed_rows(db, conn, library, rows):
         tid = row["id"]
         item = public(row)
         item.update(sign("task", row, {**item, "links": state[tid]}))
-        item.update(note_ids=[e["note_id"] for e in grouped[tid]], note_links=grouped[tid])
+        item.update(property_fields=TASK_FIELDS, note_ids=[e["note_id"] for e in grouped[tid]], note_links=grouped[tid])
         result.append(item)
     return result
 

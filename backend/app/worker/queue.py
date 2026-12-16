@@ -97,6 +97,16 @@ def claim(db):
                 .mappings()
                 .first()
             )
+            if j and j["type"] in ("ai_question", "ai_analysis"):
+                from app.modules.ai.scope import recheck
+
+                try:
+                    recheck(tx, j, db)
+                except Problem as error:
+                    c.execute(update(jobs).where(jobs.c.id == j["id"]).values(
+                        state="needs_confirmation", last_error=error.code))
+                    tx.flush_head()
+                    return None
             if j and not features.authorized_job(tx, j):
                 c.execute(update(jobs).where(jobs.c.id == j["id"]).values(
                     state="needs_confirmation", last_error="AUTHORIZATION_CHANGED"

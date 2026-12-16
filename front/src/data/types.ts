@@ -14,7 +14,12 @@ export type Folder = {
   section: Section;
   parentId: string | null;
 };
-export type Note = {
+export type Properties = {
+  remark?: string | null;
+  next_step?: string | null;
+};
+export type Note = Properties & {
+  note_type?: string | null;
   displayPath?: string;
   origin?: import("./edit-session").Origin;
   treeRevision?: string;
@@ -45,7 +50,7 @@ export type NoteLink = {
   reason: "trashed" | "deleted" | "missing" | null;
   archived?: boolean;
 };
-export type Task = {
+export type Task = Properties & {
   scope?: TaskScope;
   editToken?: string;
   links?: NoteLink[];
@@ -141,6 +146,9 @@ export type QuestionOptions = {
   workflow?: "general" | "compare" | "decisions" | "weekly";
   includeTasks?: boolean;
   pdfIds?: string[];
+  taskIds?: string[];
+  pdfPages?: Record<string, number[]>;
+  collectionId?: string;
 };
 export type Evidence = {
   metadata?: { created_at?: string; updated_at?: string; partial?: boolean };

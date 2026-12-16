@@ -81,6 +81,8 @@ def register(app):
                     "id": r["session_id"],
                     "title": r["session_title"][:128],
                     "scope": r["scope_json"],
+                    "context_summary": r["payload_json"].get("context_summary"),
+                    "origin_epoch": r["epoch"],
                     "workflow": r["payload_json"].get("workflow", "general"),
                     "mode": "agent" if snapshot.get("agent_mode") else "basic",
                     "provider_id": r["provider_id"],
@@ -104,7 +106,8 @@ def register(app):
                     select(requests.c.id)
                     .where(
                         requests.c.library_id == tx.lid,
-                        requests.c.epoch == tx.epoch,
+                        readable(requests, tx.library),
+                        requests.c.kind == "question",
                         requests.c.session_id == id,
                     )
                     .limit(1)
@@ -115,7 +118,7 @@ def register(app):
             )
             row = (
                 tx.conn.execute(
-                    select(sessions).where(sessions.c.id == id, sessions.c.library_id == tx.lid)
+                    select(sessions).where(sessions.c.id == id, readable(sessions, tx.library))
                 )
                 .mappings()
                 .first()

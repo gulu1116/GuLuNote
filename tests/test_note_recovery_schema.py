@@ -45,10 +45,10 @@ def test_recovery_schema(db):
             assert error.code == "INVALID_BACKUP" and (tables, manifest) == invalid
         else:
             raise AssertionError("accepted unexpected kind")
-    archive = db.config.root / "recovery.zip"
+    archive = db.config.root / "backups" / "recovery.zip"
     backup(db, archive)
     files = unpack(archive)
-    assert verify(files, "gulunote-backup")["schema_revision"] == target
+    assert verify(files, "gulunote-backup")["schema_revision"] == "0020_event_history"
     rows = json.loads(files["database.json"])
     assert set(rows) == set(metadata.tables)
     assert all(v["kind"] in ("manual", "protected", "before_restore") for v in rows["note_versions"])

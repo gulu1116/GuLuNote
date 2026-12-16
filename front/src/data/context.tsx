@@ -21,6 +21,7 @@ type Context = {
   loading: boolean;
   error: string;
   disconnected: boolean;
+  accessDenied: boolean;
   reload: () => Promise<void>;
   runTask: (c: TaskCommand) => Promise<LibraryData>;
   run: (c: Command) => Promise<void>;
@@ -164,6 +165,9 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
         loading,
         error,
         disconnected,
+        accessDenied: [problem, syncError].some((e) =>
+          [401, 403].includes((e as { status?: number } | null)?.status ?? 0),
+        ),
         reload,
         run,
         runTask: mutate,

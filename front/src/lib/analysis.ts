@@ -1,3 +1,4 @@
+import { originalProof, type ApplyOrigin } from "./scope-preview";
 import { savePendingEditor } from "../data/pending-editor";
 import { uid } from "../data/types";
 import { useCallback, useEffect, useState } from "react";
@@ -9,6 +10,7 @@ export type FolderProposal = {
   reason: string;
 };
 export type AnalysisResult = {
+  apply_origin?: ApplyOrigin;
   id: string;
   state: string;
   created_at: string;
@@ -120,6 +122,7 @@ export async function applyAnalysis(
   try {
     const response = await write(`/ai/analyses/${result.id}/apply`, {
       ...payload,
+      ...originalProof(result.apply_origin),
       operation_id: operation,
     });
     sessionStorage.removeItem(key);

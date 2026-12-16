@@ -1,3 +1,5 @@
+import { TaskSourcesPicker } from "../components/TaskSourcesPicker";
+import { pageNumbers } from "../lib/scope-preview";
 import {
   ResizeHandle,
   usePanelWidth,
@@ -7,14 +9,16 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ConnectionHint } from "../components/ConnectionHint";
 import { ProviderChoice } from "../components/ProviderChoice";
-import { api, write, resetConversation, capabilities } from "../data/server";
-import { useLibrary } from "../data/context";
+import { readDenied } from "../lib/network-errors";
 import {
-  type Evidence,
-  type QuestionOptions,
-  sectionNames,
-  uid,
-} from "../data/types";
+  api,
+  write,
+  resetConversation,
+  capabilities,
+  recoveryScope,
+} from "../data/server";
+import { useLibrary } from "../data/context";
+import { type QuestionOptions, sectionNames, uid } from "../data/types";
 import { askLibrary, demoMode } from "../data/repository";
 import { folderPath, notesInScope } from "../lib/domain";
 import { aiErrorMessage } from "../lib/ai-errors";
@@ -49,6 +53,8 @@ type SavedView = {
   collectionId?: string;
   workflow?: QuestionOptions["workflow"];
   pdfIds?: string[];
+  taskIds?: string[];
+  pageInputs?: Record<string, string>;
   includeTasks?: boolean;
   id: string;
   scope: string;
@@ -75,7 +81,7 @@ function savedView(): SavedView | null {
       collectionId: params.get("collection") || undefined,
       archived: false,
       workflow: workflow && workflow in workflowPrompts ? workflow : "general",
-      includeTasks: workflow === "weekly",
+      includeTasks: false,
     };
   try {
     return JSON.parse(
@@ -122,6 +128,11 @@ export function Assistant() {
   const [workflow, setWorkflow] = useState<QuestionOptions["workflow"]>(
     initial?.workflow || "general",
   );
+  const [taskIds, setTaskIds] = useState<string[]>(initial?.taskIds || []);
+  const [collectionId, setCollectionId] = useState(initial?.collectionId);
+  const [pageInputs, setPageInputs] = useState<Record<string, string>>(
+    initial?.pageInputs || {},
+  );
   const [pdfIds, setPdfIds] = useState<string[]>(initial?.pdfIds || []);
   const [includeTasks, setIncludeTasks] = useState(
     initial?.includeTasks || false,
@@ -140,7 +151,29 @@ export function Assistant() {
     [error, setError] = useState(""),
     [busy, setBusy] = useState(""),
     [elapsed, setElapsed] = useState(0),
-    [evidence, setEvidence] = useState<Evidence | null>(null);
+    [citation, setCitation] = useState<{ request: string; id: string }>();
+  const evidence = entries
+    .find((e) => e.id === citation?.request)
+    ?.answer?.evidence.find((e) => e.id === citation?.id);
+  const historyGeneration = useRef(0);
+  const pageGeneration = useRef(0);
+  const access = recoveryScope();
+  function invalidateHistoryReads() {
+    // A denial on either route supersedes both outstanding reads.
+    historyGeneration.current++;
+    pageGeneration.current++;
+    setLoadingOlder(false);
+  }
+  function hideHistory() {
+    invalidateHistoryReads();
+    setEntries((rows) =>
+      rows.filter((e) => e.id.startsWith("draft-") && !e.answer),
+    );
+    setCitation(undefined);
+    setSessionTitle("");
+    setOlder(null);
+    cursorInitialized.current = false;
+  }
   const initialProviderResolved = useRef(false);
   const [binding, setBinding] = useState({
     providerId: initial?.providerId,
@@ -163,21 +196,35 @@ export function Assistant() {
   activeSession.current = sessionId;
   const controller = useRef<AbortController | null>(null);
   const notesKey = data!.notes.map((n) => n.id).join(",");
-  useEffect(() => {
-    setSelected((old) =>
-      old.filter((id) => data!.notes.some((n) => n.id === id)),
-    );
-  }, [notesKey]);
   const waiting = entries.some((e) =>
     ["queued", "generating"].includes(e.status),
   );
   useEffect(() => {
     if (demoMode || busy || !sessionId) return;
     let active = true;
-    const load = () =>
-      api("/ai/history?session_id=" + encodeURIComponent(sessionId))
+    const load = () => {
+      const generation = ++historyGeneration.current;
+      const current = () =>
+        active &&
+        generation === historyGeneration.current &&
+        activeSession.current === sessionId &&
+        access === recoveryScope();
+      return api("/ai/history?session_id=" + encodeURIComponent(sessionId))
         .then((r) => {
-          if (active) {
+          if (current()) {
+            if (
+              !Array.isArray(r.items) ||
+              r.items.some((item: any) => item.session_id !== sessionId)
+            ) {
+              setHistoryLoading(false);
+              return;
+            }
+            if (!r.items.length) {
+              // Only a complete first query is authoritative for this session.
+              if (r.next_before === null) hideHistory();
+              setHistoryLoading(false);
+              return;
+            }
             setEntries((old) =>
               [
                 ...old.filter(
@@ -203,11 +250,13 @@ export function Assistant() {
           }
         })
         .catch((e) => {
-          if (active) {
+          if (current()) {
+            if (readDenied(e)) hideHistory();
             setError(e.message);
             setHistoryLoading(false);
           }
         });
+    };
     void load();
     const timer = waiting ? setInterval(load, 1500) : undefined;
     window.addEventListener("focus", load);
@@ -216,7 +265,7 @@ export function Assistant() {
       clearInterval(timer);
       window.removeEventListener("focus", load);
     };
-  }, [busy, notesKey, waiting, sessionId]);
+  }, [access, busy, notesKey, waiting, sessionId]);
   useEffect(() => () => controller.current?.abort(), []);
   useEffect(() => {
     if (followBottom.current && scroll.current)
@@ -246,6 +295,9 @@ export function Assistant() {
         question,
         mode: requestMode,
         pdfIds,
+        taskIds,
+        collectionId,
+        pageInputs,
         includeTasks,
       }),
     );
@@ -261,10 +313,14 @@ export function Assistant() {
     question,
     requestMode,
     pdfIds.join(","),
+    taskIds,
+    collectionId,
+    pageInputs,
     includeTasks,
   ]);
   useEffect(() => {
-    if (!initial?.collectionId) return;
+    if (!initial?.collectionId || initial.id || initial.selected?.length)
+      return;
     let active = true;
     api("/ai/collections")
       .then((r) => {
@@ -286,6 +342,8 @@ export function Assistant() {
     };
   }, [initial?.collectionId]);
   const newTopic = () => {
+    invalidateHistoryReads();
+    setCitation(undefined);
     resetConversation();
     setSessionId("");
     setSessionTitle("");
@@ -322,10 +380,14 @@ export function Assistant() {
             ? c.scope.folder_id!
             : c.scope.kind === "section"
               ? sections.items.find((s: any) => s.id === c.scope.section_id)
-                  ?.code || "all"
-              : "all";
+                  ?.code || "selected"
+              : c.scope.kind === "all"
+                ? "all"
+                : "selected";
       const p = configured.items.find((p: Provider) => p.id === c.provider_id);
       if (p) localStorage.setItem("gulunote.provider", p.id);
+      invalidateHistoryReads();
+      setCitation(undefined);
       resetConversation();
       setProvider(p);
       setBinding({
@@ -335,8 +397,7 @@ export function Assistant() {
       setEntries([]);
       setOlder(null);
       cursorInitialized.current = false;
-      setQuestion("");
-      setNotice("");
+      setNotice("已保留输入，请核对原服务、资料和历史轮次后再发送。");
       setScope(nextScope);
       setSelected(c.scope.note_ids || []);
       setIncludeArchived(!!c.scope.include_archived);
@@ -345,6 +406,16 @@ export function Assistant() {
       setWorkflow(c.workflow || "general");
       setRequestMode(c.mode || "basic");
       setPdfIds(c.scope.pdf_asset_ids || []);
+      setTaskIds(c.scope.task_ids || []);
+      setCollectionId(c.scope.collection_id);
+      setPageInputs(
+        Object.fromEntries(
+          Object.entries(c.scope.pdf_pages || {}).map(([id, pages]) => [
+            id,
+            pages.join(","),
+          ]),
+        ),
+      );
       setIncludeTasks(!!c.scope.include_tasks);
       setError("");
       followBottom.current = true;
@@ -375,13 +446,23 @@ export function Assistant() {
   const loadOlder = async () => {
     if (!older || loadingOlder) return;
     const sid = sessionId;
+    const generation = pageGeneration.current;
+    const current = () =>
+      activeSession.current === sid &&
+      generation === pageGeneration.current &&
+      access === recoveryScope();
     const height = scroll.current?.scrollHeight || 0;
     setLoadingOlder(true);
     try {
       const r = await api(
         `/ai/history?session_id=${encodeURIComponent(sid)}&before_id=${encodeURIComponent(older)}`,
       );
-      if (activeSession.current !== sid) return;
+      if (
+        !current() ||
+        !Array.isArray(r.items) ||
+        r.items.some((item: any) => item.session_id !== sid)
+      )
+        return;
       followBottom.current = false;
       setEntries((old) => [
         ...r.items
@@ -395,9 +476,12 @@ export function Assistant() {
           scroll.current.scrollTop += scroll.current.scrollHeight - height;
       });
     } catch (e) {
-      if (activeSession.current === sid) setError((e as Error).message);
+      if (current()) {
+        if (readDenied(e)) hideHistory();
+        setError((e as Error).message);
+      }
     } finally {
-      setLoadingOlder(false);
+      if (generation === pageGeneration.current) setLoadingOlder(false);
     }
   };
   const folder = data!.folders.find((f) => f.id === scope);
@@ -433,7 +517,7 @@ export function Assistant() {
     setNotice("");
     setBusy(id);
     setError("");
-    setQuestion("");
+    if (!retry) setQuestion("");
     const current: Entry = {
       id,
       question: text,
@@ -468,6 +552,11 @@ export function Assistant() {
         {
           workflow,
           pdfIds,
+          taskIds,
+          collectionId,
+          pdfPages: Object.fromEntries(
+            pdfIds.map((id) => [id, pageNumbers(pageInputs[id] || "")]),
+          ),
           includeTasks,
           mode: requestMode,
           providerId: provider?.id,
@@ -484,6 +573,7 @@ export function Assistant() {
         ),
       );
     } catch (e) {
+      setQuestion((current) => current || text);
       setEntries((items) =>
         items.map((item) =>
           item.id === id
@@ -511,13 +601,6 @@ export function Assistant() {
   const allowedAssets = data!.assets.filter((a) =>
     availableNotes.some((n) => n.id === a.noteId),
   );
-  const assetKey = allowedAssets.map((a) => a.id).join(",");
-  useEffect(() => {
-    setPdfIds((old) => {
-      const next = old.filter((id) => allowedAssets.some((a) => a.id === id));
-      return next.length === old.length ? old : next;
-    });
-  }, [assetKey]);
   return (
     <section
       className={`content-panel assistant-page ${historyOpen && !demoMode ? "history-open" : "history-hidden"}`}
@@ -646,7 +729,6 @@ export function Assistant() {
                     newTopic();
                     setWorkflow(key);
                     setQuestion(workflowPrompts[key]);
-                    if (key === "weekly") setIncludeTasks(true);
                   }}
                 >
                   <option value="general">自由提问</option>
@@ -695,9 +777,53 @@ export function Assistant() {
                         setIncludeTasks(e.target.checked);
                       }}
                     />
-                    包含所选范围的待办（最多 4
-                    项，优先未完成；全库范围含未关联笔记的待办）
+                    附带我勾选的待办
                   </label>
+                  {includeTasks && (
+                    <TaskSourcesPicker
+                      selected={taskIds}
+                      notes={
+                        scope === "all"
+                          ? undefined
+                          : availableNotes.map((n) => n.id)
+                      }
+                      disabled={locked}
+                      onChange={(ids) => {
+                        newTopic();
+                        setTaskIds(ids);
+                      }}
+                    />
+                  )}
+                  {pdfIds.map((id) => (
+                    <div key={id}>
+                      <label>
+                        {allowedAssets.find((a) => a.id === id)?.name || id} ·
+                        PDF 页码
+                        <input
+                          className="form-input"
+                          disabled={locked}
+                          placeholder="1-2,4"
+                          value={pageInputs[id] || ""}
+                          onChange={(e) => {
+                            newTopic();
+                            setPageInputs({
+                              ...pageInputs,
+                              [id]: e.target.value,
+                            });
+                          }}
+                        />
+                      </label>
+                      <button
+                        disabled={locked}
+                        onClick={() => {
+                          newTopic();
+                          setPdfIds(pdfIds.filter((i) => i !== id));
+                        }}
+                      >
+                        移除此附件
+                      </button>
+                    </div>
+                  ))}
                   <PdfSources
                     assets={allowedAssets}
                     selected={pdfIds}
@@ -768,7 +894,7 @@ export function Assistant() {
                       newTopic();
                       setWorkflow(key);
                       setQuestion(workflowPrompts[key]);
-                      setIncludeTasks(key === "weekly");
+
                       input.current?.focus();
                     }}
                   >
@@ -785,7 +911,10 @@ export function Assistant() {
             ready={ready}
             locked={locked}
             timezone={data!.preferences.timezone}
-            setEvidence={setEvidence}
+            setEvidence={(e) => {
+              const row = entries.find((i) => i.answer?.evidence.includes(e));
+              if (row) setCitation({ request: row.id, id: e.id });
+            }}
             setError={setError}
             submit={submit}
           />
@@ -879,6 +1008,7 @@ export function Assistant() {
             className="primary"
             disabled={draftScope === "selected" && !draftSelected.length}
             onClick={() => {
+              setCollectionId(undefined);
               setScope(draftScope);
               setSelected(draftSelected);
               newTopic();
@@ -889,8 +1019,8 @@ export function Assistant() {
           </button>
         </Modal>
       )}
-      {evidence && (
-        <Modal side title="来源段落" onClose={() => setEvidence(null)}>
+      {evidence?.quote && (
+        <Modal side title="来源段落" onClose={() => setCitation(undefined)}>
           <h3>{evidence.title}</h3>
           <small>{evidence.path}</small>
           <p className="inline-note">

@@ -1,3 +1,4 @@
+import { PropertiesPanel } from "../components/PropertiesPanel";
 import { rememberTaskSource } from "../data/tasks";
 import { NoteTasks } from "../components/NoteTasks";
 import { backlinkRange } from "../lib/backlink";
@@ -1020,6 +1021,20 @@ function NoteEditor({
                 </button>
               </span>
               {note.tags.length > 0 && ` · ${note.tags.join("、")}`}
+              {note.origin && (
+                <PropertiesPanel
+                  key={note.id}
+                  row={note}
+                  save={async (original, patch) => {
+                    await run({
+                      type: "note.meta",
+                      id: note.id,
+                      original,
+                      patch,
+                    });
+                  }}
+                />
+              )}
             </>
           }
           action={

@@ -1,0 +1,442 @@
+from hashlib import sha256
+import json
+from unittest.mock import patch
+
+from sqlalchemy import select, update
+
+from app.core.types import uid
+from app.infrastructure.schema import jobs
+from app.modules.ai import provider, scope
+from app.modules.ai.schema import requests
+from app.modules.catalog.schema import folders
+from app.worker.queue import claim
+from app.worker.main import run_once
+from test_notes import post
+from test_workspace import bootstrap
+from test_readable_history import enable, send
+from test_knowledge_discovery import setup_pdf, drain
+
+API = "/api/v1/ai/"
+
+
+def review(client, route="questions", **values):
+    boot = bootstrap(client)
+    body = dict(operation_id=uid(), library_epoch=client.epoch, library_id=boot["library_id"],
+                authorization_version=boot["authorization_version"],
+                expected_provider_revision="1", **values)
+    result = client.post(API+"scope-preview", json=body)
+    assert result.status_code == 200, result.text
+    data = result.json()["data"]
+    return dict(body, confirmation=data["confirmation"], expires=data["expires"]), data["previews"][0]
+
+
+def submit(client, body, route="questions"):
+    result = client.post(API+route, json=body)
+    assert result.status_code == 202, result.text
+    return result.json()["data"]
+
+
+def question(client):
+    enable(client)
+    p = post(client, "/providers", display_name="mock", kind="mock").json()["data"]
+    n = post(client, "/notes", title="one", markdown="sample text").json()["data"]
+    return n, dict(provider_id=p["id"], question="sample",
+                   scope=dict(kind="selected_notes", note_ids=[n["id"]]))
+
+
+def test_exact_scope(client, db):
+    enable(client)
+    n, aid, p = setup_pdf(client, db)
+    chosen, other = [post(client, "/tasks", title=t, note_ids=[n["id"]]).json()["data"]
+                     for t in ("Chosen", "Excluded")]
+    selection = dict(kind="selected_notes", note_ids=[n["id"]], include_tasks=True,
+                     task_ids=[chosen["id"]], pdf_asset_ids=[aid], pdf_pages={aid: [2]})
+    data = dict(provider_id=p["id"], question="timeout", scope=selection)
+    body, view = review(client, **data)
+    for k in ("task_ids", "pdf_pages"):
+        invalid = dict(body, scope={key: value for key, value in selection.items() if key != k})
+        assert client.post(API+"scope-preview", json=invalid).status_code == 422
+    assert post(client, "/ai/questions", **data).status_code != 202
+    assert claim(db) is None
+    result = submit(client, body)
+    assert submit(client, body) == result
+    assert client.post(API+"questions", json=dict(body, question="other")).status_code == 409
+    received = []
+    def transport(p, secret, messages, kind):
+        received.append(provider.wire(p, messages))
+        return dict(answer="old answer", citations=["E2"])
+    with patch("app.modules.ai.service.invoke", transport):
+        drain(db)
+    wire, = received
+    assert view["payloads"] == [dict(bytes=len(wire), sha256=sha256(wire).hexdigest(), step=0)]
+    assert b"Second page" in wire and b"First page" not in wire
+    assert b"Chosen" in wire and b"Excluded" not in wire and other["id"].encode() not in wire
+    payload = json.loads(json.loads(wire)["messages"][-1]["content"])
+    assert payload["evidence"][0]["path_json"] == view["sources"][0]["path_json"]
+    assert payload["context_summary"]["pdf"][0]["selected_pages"] == [2]
+    pending, _ = review(client, **data)
+    queued, _ = review(client, **data)
+    submit(client, queued)
+    detached = post(client, f"/notes/{n['id']}/assets/{aid}/detach", expected_revision=n["revision"])
+    assert detached.status_code == 200, detached.text
+    assert client.post(API+"questions", json=pending).status_code in (409, 410)
+    with patch("app.modules.ai.service.invoke") as spy:
+        assert claim(db) is None and not spy.called
+    old = client.get(API+"requests/"+result["request_id"]).json()["data"]
+    assert old["state"] == "completed" and old["result_json"]["answer"] == "old answer"
+    pdf, = [e for e in old["evidence"] if e["source_kind"] == "pdf"]
+    assert pdf["excerpt"] == "" and pdf["state"] == "unavailable"
+    clear = post(client, "/deletion-previews/originals", asset_id=aid).json()["data"]
+    release = post(client, "/deletions/originals", asset_id=aid, preview_token=clear["preview_token"])
+    assert release.status_code == 200, release.text
+    drain(db)
+    assert not (db.asset_root / aid / "original").exists()
+    gone = client.get(API+"requests/"+result["request_id"]).json()["data"]
+    assert gone["state"] == "sources_deleted" and gone["result_json"] is None
+
+
+def test_changed_scope(client, db):
+    note, data = question(client)
+    body, _ = review(client, **data)
+    with db.engine.begin() as conn:
+        conn.execute(update(folders).where(folders.c.id == note["folder_id"]).values(name="changed"))
+    rejected = client.post(API+"questions", json=body)
+    assert rejected.status_code == 409 and rejected.json()["error"]["details"]["changed"]
+    enable(client, False)
+    enable(client)
+    assert client.post(API+"questions", json=body).status_code != 202
+    assert claim(db) is None
+
+
+def test_stop_windows(client, db):
+    _, data = question(client)
+    for window in ("claim", "claimed", "prepared", "intent", "late", "unknown"):
+        body, _ = review(client, **data)
+        result = submit(client, body)
+        handed = []
+        original = scope.permit
+
+        def acquire(db):
+            job = claim(db)
+            if window == "claimed":
+                assert job
+                enable(client, False)
+                enable(client)
+            return job
+
+        def permit(*args):
+            if window == "prepared":
+                enable(client, False)
+                enable(client)
+            authorize = original(*args)
+            if window == "intent":
+                enable(client, False)
+                enable(client)
+            return authorize
+
+        def transport(*args):
+            handed.append(True)
+            if window == "late":
+                enable(client, False)
+                enable(client)
+            if window == "unknown":
+                raise OSError("uncertain")
+            return dict(answer="late", citations=["E1"])
+
+        with patch("app.modules.ai.service.invoke", transport), patch.object(scope, "permit", permit):
+            if window == "claim":
+                enable(client, False)
+                enable(client)
+            with patch("app.worker.main.claim", acquire):
+                run_once(db)
+            assert len(handed) == int(window in ("late", "unknown"))
+            assert claim(db) is None
+            assert submit(client, body) == result
+            with db.engine.connect() as conn:
+                row = conn.execute(select(requests).where(requests.c.id == result["request_id"])).mappings().one()
+                assert row["state"] != "completed" and row["dispatch_state"] != "finished"
+                if window == "late":
+                    assert row["dispatch_state"] == "late"
+                state = conn.scalar(select(jobs.c.state).where(jobs.c.id == result["job_id"]))
+                assert state == "needs_confirmation"
+
+
+def test_selection(client, db):
+    note, data = question(client)
+    data.update(workflow="rewrite", mode="basic",
+                selection=dict(start=0, end=6, quote="sample", source_revision="1"))
+    req = send(client, "/ai/questions", **data)
+    with patch("app.modules.ai.service.invoke", return_value=dict(
+        answer="rewrite", replacement="new", citations=["E1"]
+    )) as transport:
+        drain(db)
+        assert "sample text" not in str(transport.call_args)
+    item = client.get(API+"requests/"+req["request_id"]).json()["data"]
+    assert item["state"] == "completed", item
+    origin = item["apply_origin"]
+    body = dict(request_id=item["id"], expected_revision="1", action="replace",
+                library_id=note["library_id"], authorization_version=origin["authorization_version"])
+    assert post(client, "/ai/selection/apply", **body).status_code == 409
+    assert post(client, "/ai/selection/apply", **body, edit_token=origin["edit_token"]).status_code == 200
+    assert client.get("/api/v1/notes/"+note["id"]).json()["data"]["markdown"] == "new text"
+
+
+def test_transport_boundary(client, db):
+    import httpx
+    from app.modules.ai.schema import providers
+
+    enable(client)
+    n, aid, p = setup_pdf(client, db)
+    with db.engine.begin() as conn:
+        conn.execute(update(providers).where(providers.c.id == p["id"]).values(
+            kind="openai_compatible_chat_completions", model="synthetic",
+            endpoint="https://receiver.invalid"))
+    data = dict(provider_id=p["id"], question="timeout", scope=dict(
+        kind="selected_notes", note_ids=[n["id"]], pdf_asset_ids=[aid], pdf_pages={aid: [2]}))
+    original = scope.permit
+    for window in ("success", "unknown", "extra", "detach"):
+        body, view = review(client, **data)
+        sent = submit(client, body)
+        received = []
+
+        def receiver(request):
+            received.append(request.content)
+            assert request.url.path == "/chat/completions"
+            if window == "unknown":
+                raise httpx.ReadTimeout("lost")
+            result = dict(answer="response", citations=["E2"])
+            return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(result)}}]})
+
+        def boundary(*args):
+            authorize = original(*args)
+            if window == "detach":
+                response = post(client, f"/notes/{n['id']}/assets/{aid}/detach", expected_revision=n["revision"])
+                assert response.status_code == 200, response.text
+            return authorize
+
+        def invoke(p, key, messages, kind):
+            if window == "extra":
+                messages = messages + [{"role": "user", "content": "unexpected"}]
+            return provider.invoke(p, key, messages, kind, transport=httpx.MockTransport(receiver))
+
+        with patch.object(scope, "permit", boundary), patch("app.modules.ai.service.invoke", invoke):
+            drain(db)
+            assert claim(db) is None
+        item = client.get(API+"requests/"+sent["request_id"]).json()["data"]
+        assert len(received) == int(window in ("success", "unknown")), item["state"]
+        if received:
+            wire, = received
+            assert view["payloads"] == [dict(step=0, bytes=len(wire), sha256=sha256(wire).hexdigest())]
+            assert b"Second page" in wire and b"First page" not in wire and aid.encode() in wire
+        assert item["state"] == ("completed" if window == "success" else "needs_confirmation"), item
+        assert submit(client, body) == sent
+        assert claim(db) is None
+
+
+def test_task_confirmation(client, db):
+    from test_object_fields import command
+
+    note, data = question(client)
+    task = post(client, "/tasks", title="same", note_ids=[note["id"]]).json()["data"]
+    data["scope"].update(include_tasks=True, task_ids=[task["id"]])
+    path = "/api/v1/tasks/"+task["id"]
+    with patch("app.modules.ai.service.invoke", wraps=provider.invoke) as transport:
+        for key in ("remark", "next_step"):
+            body, _ = review(client, **data)
+            queued, _ = review(client, **data)
+            submit(client, queued)
+            current = client.get(path).json()["data"]
+            assert client.patch(path, json=command(current, fields={key: "local"})).status_code == 200
+            assert client.post(API+"questions", json=body).status_code == 409
+            assert claim(db) is None and not transport.called
+        fresh, _ = review(client, **data)
+        submit(client, fresh)
+        drain(db)
+        assert transport.call_count == 1
+
+
+def test_batch_and_apply(client, db):
+    note, data = question(client)
+    route = "organization/batches"
+    body, view = review(client, route, provider_id=data["provider_id"], note_ids=[note["id"]])
+    batch = submit(client, body, route)
+    assert submit(client, body, route) == batch
+    drain(db)
+    item, = client.get(API+route+"/"+batch["id"]).json()["data"]["items"]
+    assert item["request_id"] == view["request_id"]
+    result = item["result"]
+    assert result["state"] == "completed", result
+    orig = result["apply_origin"]
+    proof = {k: orig[k] for k in ("library_id", "authorization_version", "content_hash", "tree_revision")}
+    path = "/ai/analyses/"+item["request_id"]+"/apply"
+    proof.update(source_revision=orig["revision"], tag_names=["模拟"])
+    assert post(client, path, **proof).status_code == 409
+    accepted = post(client, path, edit_token=orig["edit_token"], **proof)
+    assert accepted.status_code == 200, accepted.text
+    current = client.get("/api/v1/notes/"+note["id"]).json()["data"]
+    assert current["tags"] == ["模拟"] and current["markdown"] == "sample text"
+
+
+def test_explicit_rule(client, db):
+    from test_workspace import batch, preview
+    from test_ai_workflows import release
+    from app.supervisor.inventory import capture, strip_authority
+
+    note, data = question(client)
+    check = post(client, "/providers/"+data["provider_id"]+"/test", expected_revision="1")
+    assert check.status_code == 200, check.text
+    drain(db)
+    state = batch(client, preview(client, dict(automation_enabled=True)))["feature_state"]
+    assert state["automation"]
+    client.headers["X-Feature-Version"] = state["version"]
+    rule = post(client, "/ai/organization/rules", provider_id=data["provider_id"],
+                name="test", source_folder_id=note["folder_id"], keywords=["included"], enabled=True)
+    assert rule.status_code == 200, rule.text
+    with patch("app.modules.ai.service.invoke", wraps=provider.invoke) as transport:
+        post(client, "/notes", title="other", markdown="excluded")
+        post(client, "/notes", title="included", markdown="secret scope")
+        with db.engine.begin() as conn:
+            job = conn.execute(select(jobs).where(jobs.c.type == "ai_auto_prepare")).mappings().one()
+            assert (job["run_after"] - job["created_at"]).total_seconds() >= 14
+        release(db)
+        drain(db)
+        assert transport.call_count == 1
+        assert "secret scope" in str(transport.call_args) and "excluded" not in str(transport.call_args)
+        with db.engine.begin() as conn:
+            _, tables, _ = capture(conn, db.asset_root)
+            strip_authority(tables)
+            assert not any(r["key"].startswith("rule_scope_") for r in tables["app_settings"])
+            assert all("frozen" not in j["payload_json"] for j in tables["jobs"])
+        post(client, "/notes", title="included", markdown="pending")
+        enable(client, False)
+        enable(client)
+        release(db)
+        drain(db)
+        assert transport.call_count == 1
+
+
+def test_collection_and_history(client, db):
+    note, data = question(client)
+    collection = post(client, "/ai/collections", name="original", filters={"days": 1}).json()["data"]
+    data["scope"].update(collection_id=collection["id"])
+    body, view = review(client, **data)
+    assert view["collection"]["revision"] == "1"
+    assert post(client, "/ai/collections", id=collection["id"], name="current",
+                expected_revision="1", filters={"days": 2}).status_code == 200
+    assert client.post(API+"questions", json=body).status_code == 409
+    first = send(client, "/ai/questions", **data)
+    drain(db)
+    data.update(session_id=first["session_id"], question="continue")
+    pending, view = review(client, **data)
+    assert view["history_ids"] == [first["request_id"]]
+    post(client, "/notes", title="wider", markdown="not included")
+    assert client.post(API+"questions", json=pending).status_code == 409
+    assert claim(db) is None
+
+
+def test_guarded_agent(client, db):
+    n, data = question(client)
+    other = post(client, "/notes", title="outside", markdown="not allowed").json()["data"]
+    data["mode"] = "agent"
+    for target in (n, other):
+        original, view = review(client, **data)
+        submitted = submit(client, original)
+        calls = []
+
+        def tools(p, secret, messages, kind):
+            calls.append(provider.wire(p, messages))
+            if len(calls) == 1:
+                return dict(action="read_note", note_id=target["id"])
+            return dict(answer="answer", citations=["E1"])
+
+        with patch("app.modules.ai.service.invoke", tools):
+            drain(db)
+        assert view["payloads"][0]["sha256"] == sha256(calls[0]).hexdigest()
+        assert b"not allowed" not in b"".join(calls)
+        result = client.get(API+"requests/"+submitted["request_id"]).json()["data"]
+        assert len(calls) == (2 if target is n else 1)
+        assert (result["state"] == "completed") == (target is n)
+
+
+def test_reused_analysis(client, db):
+    _, data = question(client)
+    note = post(client, "/notes", title="long", markdown="A"*12000+"tail").json()["data"]
+    request = dict(provider_id=data["provider_id"], note_id=note["id"], source_revision="1")
+    body, view = review(client, **request)
+    first = submit(client, body, "analyses")
+    second = send(client, "/ai/analyses", **request)
+    assert first["request_id"] == second["request_id"] and second["reused"]
+    calls = []
+
+    def invoke(p, secret, messages, kind):
+        calls.append(provider.wire(p, messages))
+        return provider.invoke(p, secret, messages, kind)
+
+    with patch("app.modules.ai.service.invoke", invoke):
+        drain(db)
+    assert len(calls) == 3
+    assert [sha256(m).hexdigest() for m in calls[:2]] == [v["sha256"] for v in view["payloads"]]
+    assert b"tail" in calls[1] and b"tail" not in calls[0]
+    assert client.get(API+"requests/"+first["request_id"]).json()["data"]["state"] == "completed"
+
+
+def test_receipt_and_late_deletion(client, db):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    note, data = question(client)
+    body, _ = review(client, **data)
+    with ThreadPoolExecutor(4) as pool:
+        responses = list(pool.map(lambda _: submit(client, body), range(8)))
+    assert all(r == responses[0] for r in responses)
+    entered, release = Event(), Event()
+
+    def delayed(*args):
+        entered.set()
+        assert release.wait(5)
+        return dict(answer="delayed response", citations=["E1"])
+
+    with patch("app.modules.ai.service.invoke", delayed), ThreadPoolExecutor(1) as pool:
+        future = pool.submit(run_once, db)
+        assert entered.wait(5)
+        try:
+            preview = post(client, "/deletion-previews", target_type="note", target_id=note["id"])
+            deletion = post(client, "/deletions", preview_token=preview.json()["data"]["preview_token"])
+            assert deletion.status_code == 200, deletion.text
+        finally:
+            release.set()
+        future.result(5)
+    drain(db)
+    result = client.get(API+"requests/"+responses[0]["request_id"]).json()["data"]
+    assert result["state"] == "sources_deleted" and result["result_json"] is None
+    assert all(not e["excerpt"] for e in result["evidence"])
+
+
+def test_history_pages(client, db):
+    from datetime import timedelta
+
+    _, data = question(client)
+    first = send(client, "/ai/questions", **data)
+    drain(db)
+    with db.engine.begin() as conn:
+        request = dict(conn.execute(select(requests)).mappings().one())
+        job = dict(conn.execute(select(jobs).where(jobs.c.id == request["job_id"])).mappings().one())
+        additions, owners = [], []
+        for i in range(60):
+            rid, jid = uid(), uid()
+            additions.append(dict(request, id=rid, job_id=jid, question=f"第{i}轮",
+                                  created_at=request["created_at"] + timedelta(seconds=i+1)))
+            owners.append(dict(job, id=jid, dedupe_key="ai:"+rid,
+                               payload_json={"request_id": rid, "workflow": "general"}))
+        conn.execute(jobs.insert(), owners)
+        conn.execute(requests.insert(), additions)
+        conn.execute(requests.insert().values(dict(request, id=uid(), question="unproven")))
+    enable(client, False)
+    url = API+"history?session_id="+first["session_id"]
+    latest = client.get(url).json()["data"]
+    older = client.get(url+"&before_id="+latest["next_before"]).json()["data"]
+    assert len(latest["items"]) == 50 and latest["items"][-1]["question"] == "第59轮"
+    assert len(older["items"]) == 11 and older["items"][0]["id"] == first["request_id"]
+    assert older["next_before"] is None
+    assert len({i["id"] for i in latest["items"] + older["items"]}) == 61
+    assert claim(db) is None
