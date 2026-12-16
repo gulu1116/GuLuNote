@@ -198,6 +198,43 @@ export async function write(
     }),
   });
 }
+// 只为这次用户确认生成登录请求。新增服务要等本地记录落库后才有服务 ID。
+export function confirmCodexLogin(method: "browser" | "device") {
+  if (!window.confirm("确认连接官方服务并开始本次 Codex 账号登录？"))
+    return null;
+  const scope = recoveryScope(),
+    version = capabilities()?.feature_state?.version;
+  let used = false;
+  return async ({ id, revision }: { id: string; revision: string }) => {
+    if (used) throw Error("请重新确认登录");
+    used = true;
+    await connect();
+    if (
+      !version ||
+      scope !== recoveryScope() ||
+      !capabilities()?.management ||
+      !capabilities()?.ai ||
+      version !== capabilities()?.feature_state?.version
+    )
+      throw Error("请检查本机 AI 权限并重新确认登录");
+    return api(
+      "/providers/" + encodeURIComponent(id) + "/codex/login",
+      {
+        method: "POST",
+        headers: { "X-Confirm-Login": id },
+        signal: AbortSignal.timeout(60000),
+        body: JSON.stringify({
+          operation_id: uid(),
+          library_epoch: getLibraryEpoch(),
+          expected_revision: revision,
+          method,
+        }),
+      },
+      false,
+    );
+  };
+}
+
 type QuestionIntent = {
   operation: string;
   library: string;

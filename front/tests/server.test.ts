@@ -2336,3 +2336,57 @@ it.each([
     }
   },
 );
+
+it.each(["browser", "device"] as const)(
+  "requires a fresh explicit local confirmation for %s login",
+  async (method) => {
+    try {
+      await server.connect();
+      const base = fetch;
+      const requests: any[] = [];
+      const confirm = vi.fn(() => false);
+      vi.stubGlobal("window", { confirm });
+      let changed = false;
+      vi.stubGlobal("fetch", async (url: string, o: RequestInit = {}) => {
+        if (url.endsWith("/bootstrap")) {
+          const b = (await (await base(url, o)).json()).data;
+          if (changed) b.capabilities.feature_state.version = "renewed";
+          return Response.json({ data: b });
+        }
+        requests.push({
+          url,
+          method: o.method,
+          headers: new Headers(o.headers),
+          body: JSON.parse(String(o.body)),
+        });
+        return Response.json({ data: { state: "pending" } });
+      });
+      const provider = { id: "mock", revision: "1" };
+      expect(server.confirmCodexLogin(method)).toBeNull();
+      expect(requests).toHaveLength(0);
+      confirm.mockReturnValue(true);
+      const login = server.confirmCodexLogin(method)!;
+      expect(await login(provider)).toEqual({ state: "pending" });
+      await expect(login(provider)).rejects.toThrow("重新确认");
+      const stale = server.confirmCodexLogin(method)!;
+      changed = true;
+      await expect(stale(provider)).rejects.toThrow("权限");
+      expect(requests).toHaveLength(1);
+      const [r] = requests;
+      expect(r.url).toBe("/api/v1/providers/mock/codex/login");
+      expect(r.method).toBe("POST");
+      expect(r.headers.get("X-Confirm-Login")).toBe("mock");
+      expect(r.headers.get("X-Feature-Version")).toBe("test-grant");
+      expect(r.headers.get("X-CSRF-Token")).toBe("token");
+      expect(r.body).toEqual({
+        method,
+        expected_revision: "1",
+        library_epoch: epoch,
+        operation_id: expect.any(String),
+      });
+      expect(confirm).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  },
+);

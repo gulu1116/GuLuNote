@@ -1,6 +1,6 @@
 import { copyText } from "../lib/clipboard";
 import { useEffect, useState } from "react";
-import { api, write } from "../data/server";
+import { api, write, confirmCodexLogin } from "../data/server";
 import { ErrorMessage } from "./Primitives";
 
 type Status = {
@@ -71,6 +71,9 @@ export function CodexAccount({
     setModelsLoaded(false);
   }, [provider.id, provider.revision, status?.authenticated]);
   const control = async (action: string, method?: "browser" | "device") => {
+    const login =
+      action === "login" && method ? confirmCodexLogin(method) : null;
+    if (action === "login" && !login) return;
     const popup =
       action === "login" && method === "browser"
         ? window.open("about:blank", "_blank")
@@ -79,12 +82,14 @@ export function CodexAccount({
     setBusy(true);
     setError("");
     try {
-      const r = await write(
-        `/providers/${provider.id}/codex/${action}`,
-        { expected_revision: provider.revision, ...(method ? { method } : {}) },
-        "POST",
-        AbortSignal.timeout(60000),
-      );
+      const r = login
+        ? await login(provider)
+        : await write(
+            `/providers/${provider.id}/codex/${action}`,
+            { expected_revision: provider.revision },
+            "POST",
+            AbortSignal.timeout(60000),
+          );
       if (popup && r.authUrl) popup.location.href = r.authUrl;
       else if (popup) popup.close();
     } catch (e) {
