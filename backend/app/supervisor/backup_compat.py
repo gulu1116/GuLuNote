@@ -14,6 +14,7 @@ REVISIONS = [
     "0015_classification",
     "0016_knowledge",
     "0017_library_safety",
+    "0018_note_recovery",
 ]
 
 
@@ -42,7 +43,7 @@ def upgrade_snapshot(tables, manifest, target):
         "旧备份数量不一致",
         422,
     )
-    if target == "0017_library_safety":
+    if REVISIONS.index(source) < REVISIONS.index("0017_library_safety") <= REVISIONS.index(target):
         required = {
             "library_heads": {"library_id", "last_change_seq", "tree_revision", "search_revision"},
             "operation_receipts": {
@@ -124,12 +125,35 @@ def upgrade_snapshot(tables, manifest, target):
         for name in ["knowledge_collections", "knowledge_cards"]:
             require(name not in tables, "INVALID_BACKUP", "旧备份包含新版本表", 422)
             tables[name] = []
-    if target == "0017_library_safety":
+    if REVISIONS.index(source) < REVISIONS.index("0017_library_safety") <= REVISIONS.index(target):
         tables["business_events"] = []
         tables["library_history_epochs"] = []
         tables["library_heads"][0].update(write_seq=0, first_write_seq=None, authorization_version=1)
         for row in tables["operation_receipts"]:
             row.update(route=None, local_only=True)
+    if target == "0018_note_recovery":
+        required = {"id", "library_id", "note_id", "title", "markdown", "operation_id",
+                    "content_hash", "created_at"}
+        require(
+            not {"note_batches", "note_batch_items"} & tables.keys()
+            and {"note_versions", "operation_receipts"} <= tables.keys()
+            and all(isinstance(v, dict) and v.keys() == required
+                    and all(x is not None for x in v.values()) for v in tables["note_versions"]),
+            "INVALID_BACKUP", "Invalid legacy versions", 422,
+        )
+        manual = set()
+        for receipt in tables["operation_receipts"]:
+            require(isinstance(receipt, dict) and isinstance(receipt.get("response_json"), dict),
+                    "INVALID_BACKUP", "Invalid receipt", 422)
+            data = receipt["response_json"]
+            if data.get("snapshot_created") is True:
+                manual.add(tuple(map(str, (receipt.get("library_id"), receipt.get("operation_id"),
+                                           data.get("note_id"), data.get("snapshot_id")))))
+        for row in tables["note_versions"]:
+            key = tuple(str(row[k]) for k in ("library_id", "operation_id", "note_id", "id"))
+            row["kind"] = "manual" if key in manual else "protected"
+        tables["note_batches"] = []
+        tables["note_batch_items"] = []
     return tables, {
         **manifest,
         "schema_revision": target,

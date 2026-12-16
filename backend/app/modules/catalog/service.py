@@ -133,8 +133,10 @@ def create(tx, parent_id, name):
     return {"id": id, "revision": "1"}
 
 
-def modify(tx, id, cmd, moving=False):
-    f = folder(tx.conn, tx.lid, id)
+def modify(tx, id, cmd, moving=False, *, recovering=False):
+    f = (tx.conn.execute(select(folders).where(
+        folders.c.library_id == tx.lid, folders.c.id == id, folders.c.state == "active"
+    )).mappings().one() if recovering else folder(tx.conn, tx.lid, id))
     require(not f["is_root"], "ROOT_PROTECTED", "系统根目录不可修改")
     require(f["revision"] == int(cmd.expected_revision), "REVISION_CONFLICT", "目录已改变，请刷新")
     parent = cmd.target_parent_id if moving else f["parent_id"]
@@ -204,7 +206,11 @@ def modify(tx, id, cmd, moving=False):
         vals = {"revision": notes.c.revision + 1}
         if inbox:
             vals["is_favorite"] = False
-        tx.conn.execute(update(notes).where(notes.c.folder_id.in_(ids)).values(**vals))
+        affected = update(notes).where(notes.c.library_id == tx.lid, notes.c.folder_id.in_(ids))
+        if recovering:
+            # Notes in an independently trashed group keep their revision and flags.
+            affected = affected.where(notes.c.state == "active")
+        tx.conn.execute(affected.values(**vals))
     tx.conn.execute(
         update(folders)
         .where(folders.c.id == id)

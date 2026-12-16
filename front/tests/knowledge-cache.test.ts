@@ -54,7 +54,8 @@ test("old full cache becomes headers plus individual bodies without losing draft
   expect((await db.get("outbox", "pending")).markdown).toBe("离线修改");
   expect(
     cacheMatches({ ...note, revision: 3 }, { revision: "2", hash: "hash" }),
-  ).toBe(true);
+  ).toBe(false);
+  expect(cacheMatches(note, { revision: "2", hash: "hash" })).toBe(true);
   expect(
     cacheMatches(
       { ...note, revision: 3, contentHash: "changed" },

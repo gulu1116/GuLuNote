@@ -1,3 +1,4 @@
+let openEditor: typeof import("../src/data/edit-session").openEditor;
 import { beforeEach, expect, it, vi } from "vitest";
 import { IDBFactory } from "fake-indexeddb";
 import "fake-indexeddb/auto";
@@ -64,15 +65,25 @@ beforeEach(async () => {
         );
       }
       let data: unknown;
-      if (path === "/bootstrap")
+      const proof = () => ({
+        library_id: "lib",
+        authorization_version: "1",
+        library_epoch: epoch,
+        content_hash: "h" + note.revision,
+        edit_token: "t" + note.revision,
+      });
+      if (path.startsWith("/operations/")) data = { state: "unknown" };
+      else if (path === "/bootstrap")
         data = {
+          library_id: "lib",
+          authorization_version: "1",
           library_epoch: epoch,
           csrf_token: "token",
           tree_revision: "1",
           sections: [
             { id: "section-a", code: "inbox", root_folder_id: "root-a" },
           ],
-          capabilities: { management: true },
+          capabilities: { management: true, note_recovery_v1: true },
         };
       else if (
         path.endsWith("/children") ||
@@ -82,7 +93,7 @@ beforeEach(async () => {
         data = { items: [] };
       else if (path === "/notes") data = { items: [note], next_cursor: null };
       else if (path === "/sync/note-bundles")
-        data = { notes: [note], versions: [], assets: [] };
+        data = { notes: [{ ...note, ...proof() }], versions: [], assets: [] };
       else if (path === "/settings")
         data = {
           version_limit: { value: 20, revision: "0" },
@@ -108,7 +119,14 @@ beforeEach(async () => {
           revision: String(Number(note.revision) + 1),
         };
         changed = true;
-        data = { revision: note.revision };
+        data = {
+          ...proof(),
+          id: note.id,
+          revision: note.revision,
+          writer_id: body.writer_id,
+          accepted_client_seq: body.client_seq,
+          operation_id: body.operation_id,
+        };
       } else if (path.startsWith("/settings/") && options.method === "PUT")
         data = { revision: "1" };
       else throw Error("Unexpected request: " + path);
@@ -116,15 +134,17 @@ beforeEach(async () => {
     }),
   );
   server = await import("../src/data/server");
+  openEditor = (await import("../src/data/edit-session")).openEditor;
   await server.loadServer();
 });
 
 it("retains offline outbox and refreshes state after background synchronization", async () => {
-  await server.draftPut(note.id, "草稿标题", "离线正文");
+  const opened = (await server.loadServer()).notes[0];
   offline = true;
   await expect(
     server.executeServer({
       type: "note.content",
+      session: openEditor(opened),
       id: note.id,
       title: "草稿标题",
       body: "离线正文",
@@ -140,10 +160,12 @@ it("retains offline outbox and refreshes state after background synchronization"
 });
 
 it("isolates old epoch writes without blocking current saves", async () => {
+  const opened = (await server.loadServer()).notes[0];
   offline = true;
   await expect(
     server.executeServer({
       type: "note.content",
+      session: openEditor(opened),
       id: note.id,
       title: "旧库草稿",
       body: "旧库正文",
@@ -155,6 +177,7 @@ it("isolates old epoch writes without blocking current saves", async () => {
   await server.loadServer();
   await server.executeServer({
     type: "note.content",
+    session: openEditor((await server.loadServer()).notes[0]),
     id: note.id,
     title: "新库",
     body: "新库正文",
@@ -176,6 +199,7 @@ it("discovers another writer draft with its identity and requires explicit recov
   vi.resetModules();
   sessionStorage.removeItem("gulunote-writer");
   server = await import("../src/data/server");
+  openEditor = (await import("../src/data/edit-session")).openEditor;
   await server.connect();
   const draft = await server.draftGet(note.id);
   expect(draft.recovered).toBe(true);
@@ -191,6 +215,7 @@ it("refreshes an expired CSRF session while preserving the immutable operation",
   csrfFailure = true;
   await server.executeServer({
     type: "note.content",
+    session: openEditor((await server.loadServer()).notes[0]),
     id: note.id,
     title: "标题",
     body: "正文",
@@ -243,6 +268,7 @@ it("keeps a live editor's old epoch after a background reconnect and restore", a
   await expect(
     server.executeServer({
       type: "note.content",
+      session: openEditor(opened),
       id: note.id,
       libraryEpoch: opened.libraryEpoch,
       title: "恢复前草稿",
@@ -376,6 +402,7 @@ it("recovers a newly loaded page even with a saved unchanged sync cursor", async
   changed = false;
   vi.resetModules();
   server = await import("../src/data/server");
+  openEditor = (await import("../src/data/edit-session")).openEditor;
   const recovered = await server.synchronize();
   expect(recovered.data?.notes[0].id).toBe(note.id);
   expect(recovered.pending).toBe(0);
@@ -442,7 +469,7 @@ it("does not classify malformed JSON as a disconnected server", async () => {
 
 function mockTasks() {
   const original = globalThis.fetch;
-  const scope = { library_epoch: epoch, library_id: "library" };
+  const scope = { library_epoch: epoch, library_id: "lib" };
   const row = {
     ...scope,
     id: "T",
@@ -560,8 +587,18 @@ it.each(["Home", "Planner"])(
         find(child.props.children);
       });
     }
+    const { HomeContent } = await import("../src/pages/Home");
     function Capture() {
-      find(Page());
+      const root = Page();
+      if (page === "Home") {
+        // Home now delegates task commands to its dashboard child.
+        const content = root.type === HomeContent ? root : React.Children.toArray(root.props.children).find(
+          (c) => React.isValidElement(c) && c.type === HomeContent,
+        );
+        if (!React.isValidElement<React.ComponentProps<typeof HomeContent>>(content))
+          throw Error("Missing Home dashboard");
+        find(HomeContent(content.props));
+      } else find(root);
       return null;
     }
     try {
@@ -1044,4 +1081,2637 @@ it("checks synchronized task state again when a queued panel patch reaches the t
     }),
   ).rejects.toThrow("stale selection");
   expect(writes).toHaveLength(0);
+});
+
+it("retains a later input and promotes only the matching chain on a delayed receipt", async () => {
+  const { persist } = await import("../src/data/edit-session");
+  const original = (await server.loadServer()).notes[0];
+  const a = openEditor(original),
+    other = openEditor(original);
+  const fetchOriginal = fetch;
+  let release!: () => void;
+  let started!: () => void;
+  const sent = new Promise<void>((resolve) => (started = resolve));
+  const wait = new Promise<void>((resolve) => (release = resolve));
+  vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+    const result = await fetchOriginal(url, options);
+    if (url.endsWith("/content")) {
+      started();
+      await wait;
+    }
+    return result;
+  });
+  const request = server.executeServer({
+    type: "note.content",
+    session: a,
+    id: note.id,
+    title: "A",
+    body: "A",
+    manual: false,
+  });
+  await sent;
+  await persist(a, { title: "B", body: "B" });
+  await persist(other, { title: "other", body: "B" });
+  release();
+  await request;
+  vi.resetModules();
+  server = await import("../src/data/server");
+  await server.loadServer();
+  const drafts = await server.listDrafts();
+  expect(drafts.find((d) => d.key === a.key)).toMatchObject({
+    body: "B",
+    seq: 2,
+    origin: { edit_token: "t2", base_revision: "2", base_content_hash: "h2" },
+  });
+  expect(drafts.find((d) => d.key === other.key)).toMatchObject({
+    body: "B",
+    seq: 1,
+    origin: { edit_token: "t1" },
+  });
+  await server.executeServer({
+    type: "note.content",
+    session: a,
+    id: note.id,
+    title: "B",
+    body: "B",
+    manual: false,
+  });
+  expect(
+    calls.filter((c) => c.path.endsWith("/content")).at(-1)?.body,
+  ).toMatchObject({
+    base_revision: "2",
+    edit_token: "t2",
+    base_content_hash: "h2",
+  });
+});
+
+it("saves an unsent successor after lost A, without rebasing it on C", async () => {
+  const { persist } = await import("../src/data/edit-session");
+  const session = openEditor((await server.loadServer()).notes[0]);
+  const fetchOriginal = fetch;
+  let receipt: any;
+  vi.stubGlobal("fetch", async (url: string, opts: RequestInit) => {
+    if (url.endsWith("/content")) {
+      if (!receipt) {
+        receipt = (await (await fetchOriginal(url, opts)).json()).data;
+        offline = true;
+        throw new TypeError("lost");
+      }
+      const body = JSON.parse(String(opts.body));
+      expect(body.base_revision).toBe("2");
+      expect(body.edit_token).toBe("t2");
+      return Response.json(
+        { error: { code: "REVISION_CONFLICT" } },
+        { status: 409 },
+      );
+    }
+    if (url.includes("/operations/"))
+      return Response.json({ data: { state: "committed", result: receipt } });
+    return fetchOriginal(url, opts);
+  });
+  await expect(
+    server.executeServer({
+      type: "note.content",
+      session,
+      id: note.id,
+      title: "A",
+      body: "A",
+      manual: false,
+    }),
+  ).rejects.toThrow();
+  const op = await persist(session, { title: "B", body: "B" }, false);
+  offline = false;
+  note.revision = "3";
+  note.markdown = "C";
+  vi.resetModules();
+  server = await import("../src/data/server");
+  await server.loadServer();
+  await server.flush();
+  const saved = await server.exportLocalDrafts();
+  expect(saved.drafts[0]).toMatchObject({
+    body: "B",
+    origin: { edit_token: "t2" },
+  });
+  expect(saved.outbox).toHaveLength(1);
+  expect(saved.outbox[0]).toMatchObject({
+    operation_id: op,
+    blocked_reason: expect.any(String),
+  });
+  expect(note.markdown).toBe("C");
+});
+
+it("sends each flag independently and preserves the draft across reload and epoch change", async () => {
+  const { persist } = await import("../src/data/edit-session");
+  const original = (await server.loadServer()).notes[0];
+  const session = openEditor(original);
+  await persist(session, { title: "B", body: "local" });
+  const before = await server.listDrafts();
+  const fetchOriginal = fetch;
+  const flags: any[] = [];
+  vi.stubGlobal("fetch", async (url: string, opts: RequestInit) => {
+    if (url.endsWith("/pin") || url.endsWith("/favorite")) {
+      const body = JSON.parse(String(opts.body));
+      flags.push({ url, body });
+      note.revision = String(Number(note.revision) + 1);
+      if (url.endsWith("/pin")) note.is_pinned = body.value;
+      else note.is_favorite = body.value;
+      return Response.json({ data: { id: note.id, library_epoch: epoch } });
+    }
+    return fetchOriginal(url, opts);
+  });
+  for (const patch of [
+    { pinned: true },
+    { pinned: false },
+    { favorite: true },
+    { favorite: false },
+  ]) {
+    const current = (await server.loadServer()).notes[0];
+    await server.executeServer({
+      type: "note.meta",
+      original: current,
+      id: note.id,
+      patch,
+    });
+    expect(await server.listDrafts()).toEqual(before);
+  }
+  expect(flags.map((r) => r.body.value)).toEqual([true, false, true, false]);
+  expect(calls.some((c) => c.path.endsWith("/content"))).toBe(false);
+  vi.resetModules();
+  server = await import("../src/data/server");
+  epoch = "epoch-b";
+  await server.loadServer();
+  await expect(
+    server.executeServer({
+      type: "note.meta",
+      original,
+      id: note.id,
+      patch: { favorite: true },
+    }),
+  ).rejects.toThrow("隔离");
+  expect(flags).toHaveLength(4);
+  expect(await server.listDrafts()).toEqual(before);
+});
+
+it("deduplicates the same root creation across shell and library", async () => {
+  const fetchOriginal = fetch;
+  const created: any[] = [];
+  vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+    if (url === "/api/v1/notes" && options.method === "POST") {
+      const body = JSON.parse(String(options.body));
+      created.push(body);
+      return Response.json({ data: { ...body, id: note.id } });
+    }
+    return fetchOriginal(url, options);
+  });
+  const blank = {
+    ...(await server.loadServer()).notes[0],
+    body: "",
+    title: "未命名笔记",
+  };
+  await Promise.all(
+    ["first", "second"].map((id) =>
+      server.executeServer({ type: "note.create", note: { ...blank, id } }),
+    ),
+  );
+  expect(created).toHaveLength(1);
+  expect(created[0].folder_id).toBe("root-a");
+  expect(created[0]).not.toHaveProperty("favorite");
+  expect(server.resolveCreated("second")).toBe(note.id);
+});
+
+it("queries a lost flag receipt, retries only the original operation and leaves an old outbox isolated", async () => {
+  const { local } = await import("../src/data/note-cache");
+  const original = (await server.loadServer()).notes[0];
+  await (
+    await local
+  ).put("outbox", {
+    operation_id: "old",
+    note_id: note.id,
+    library_epoch: epoch,
+    markdown: "old",
+  });
+  const fetchOriginal = fetch;
+  const requests: any[] = [];
+  vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+    if (url.endsWith("/pin")) {
+      requests.push(JSON.parse(String(options.body)));
+      if (requests.length === 1) throw new TypeError("lost");
+      note.is_pinned = true;
+      note.revision = "2";
+      return Response.json({ data: { id: note.id, library_epoch: epoch } });
+    }
+    return fetchOriginal(url, options);
+  });
+  await server.executeServer({
+    type: "note.meta",
+    original,
+    id: note.id,
+    patch: { pinned: true },
+  });
+  expect(requests).toHaveLength(2);
+  expect(requests[0]).toEqual(requests[1]);
+  expect(
+    calls.find((c) => c.path === "/operations/" + requests[0].operation_id),
+  ).toBeDefined();
+  await server.flush();
+  expect((await server.exportLocalDrafts()).outbox[0].blocked_reason).toContain(
+    "隔离",
+  );
+  expect(calls.some((c) => c.path.endsWith("/content"))).toBe(false);
+});
+
+it("keeps the original time bounds, requests one page and exposes uncached attachment hits", async () => {
+  await server.loadServer();
+  const queries: URLSearchParams[] = [];
+  const mock = vi.mocked(fetch);
+  mock.mockImplementation(async (input) => {
+    const query = new URL(String(input), "http://localhost").searchParams;
+    queries.push(query);
+    return Response.json({
+      data: {
+        items: [
+          {
+            ...note,
+            id: "uncached",
+            note_id: "uncached",
+            path: ["收集"],
+            reason: "attachment",
+            attachments: [{ asset_id: "a", name: "S3.txt" }],
+          },
+        ],
+        next_cursor: query.has("cursor") ? null : "fixed",
+      },
+    });
+  });
+  const page = () => new AbortController().signal;
+  const first = await server.searchServer(
+    "S3",
+    "all",
+    "",
+    false,
+    "time",
+    page(),
+    "7",
+    "30",
+  );
+  expect(queries).toHaveLength(1);
+  expect(first.items[0].origin).toBeUndefined();
+  expect(first.items[0].attachments[0].asset_id).toBe("a");
+  await server.searchServer(
+    "S3",
+    "all",
+    "",
+    false,
+    "time",
+    page(),
+    "7",
+    "30",
+    first.next,
+  );
+  expect(queries[1].get("cursor")).toBe("fixed");
+  for (const key of ["updated_since", "created_since"])
+    expect(queries[1].get(key)).toBe(queries[0].get(key));
+  await expect(
+    server.searchServer("", "all", "gone", false, "time", page()),
+  ).rejects.toThrow("标签");
+  expect(queries).toHaveLength(2);
+});
+
+it("rebuilds after a rejected sync cursor without losing a draft", async () => {
+  const original = (await server.loadServer()).notes[0];
+  const { local, cacheHeaders } = await import("../src/data/note-cache");
+  const { persist } = await import("../src/data/edit-session");
+  const session = openEditor(original);
+  await persist(session, { title: "本机", body: "B" });
+  await cacheHeaders(await server.loadServer(), epoch, "invalid");
+  const mock = vi.mocked(fetch),
+    base = mock.getMockImplementation()!;
+  mock.mockImplementation(async (input, options) => {
+    if (String(input).includes("sync/changes"))
+      return Response.json(
+        { error: { code: "INVALID_CURSOR" } },
+        { status: 422 },
+      );
+    return base(input, options);
+  });
+  const result = await server.synchronize();
+  expect(result.message).toContain("重新读取");
+  expect((await (await local).get("drafts", session.key)).body).toBe("B");
+});
+
+it("promotes the complete A/B/C offline suffix through reload and persists the receipt for C", async () => {
+  const { persist } = await import("../src/data/edit-session");
+  const editor = openEditor((await server.loadServer()).notes[0]);
+  offline = true;
+  for (const body of ["A", "B", "C"])
+    await persist(editor, { body, title: body }, false);
+  await expect(server.flush()).rejects.toThrow();
+  vi.resetModules();
+  server = await import("../src/data/server");
+  offline = false;
+  await server.loadServer();
+  expect(await server.flush()).toBe(3);
+  expect(
+    calls
+      .filter((c) => c.path.endsWith("/content"))
+      .map((c) => [c.body.markdown, c.body.edit_token, c.body.client_seq]),
+  ).toEqual([
+    ["A", "t1", "1"],
+    ["B", "t2", "2"],
+    ["C", "t3", "3"],
+  ]);
+  vi.resetModules();
+  server = await import("../src/data/server");
+  expect((await server.loadServer()).notes[0].body).toBe("C");
+  expect(await server.pending()).toBe(0);
+  expect(await server.listDrafts()).toHaveLength(0);
+  const { local } = await import("../src/data/note-cache");
+  expect((await (await local).get("state", editor.key)).accepted).toBe(3);
+});
+it("retains a broken predecessor instead of rebasing from GET and allows explicit disposal", async () => {
+  const { persist, discardDraft } = await import("../src/data/edit-session");
+  const { local } = await import("../src/data/note-cache");
+  const editor = openEditor((await server.loadServer()).notes[0]);
+  const a = await persist(editor, { title: "A", body: "A" }, false);
+  await persist(editor, { title: "B", body: "B" }, false);
+  await (await local).delete("outbox", a!);
+  note.revision = "9";
+  await server.loadServer();
+  expect(await server.flush()).toBe(0);
+  const rows = await server.exportLocalDrafts();
+  expect(rows.outbox[0].blocked_reason).toContain("断开");
+  expect(rows.outbox[0].body.edit_token).toBe("t1");
+  expect(rows.drafts[0].body).toBe("B");
+  await discardDraft(editor.key, editor.seq);
+  expect(await server.pending()).toBe(0);
+});
+it("clears only an owned unsent tail, checks sequence, and keeps an uncertain sent record", async () => {
+  const { persist, discardDraft } = await import("../src/data/edit-session");
+  const { local } = await import("../src/data/note-cache");
+  const editor = openEditor((await server.loadServer()).notes[0]);
+  await persist(editor, { title: "A", body: "A" }, false);
+  vi.resetModules();
+  const other = await import("../src/data/edit-session");
+  await other.discardDraft(editor.key, 1);
+  const b = await persist(editor, { title: "B", body: "B" }, false);
+  const db = await local;
+  const row = await db.get("outbox", b!);
+  expect(row.after).toBeUndefined();
+  await expect(other.discardDraft(editor.key, 1)).rejects.toThrow();
+  await db.put("outbox", { ...row, sent: true, blocked_reason: "换代" });
+  await expect(other.discardDraft(editor.key, 2)).rejects.toThrow();
+  expect(await server.pending()).toBe(1);
+  expect((await server.listDrafts())[0].body).toBe("B");
+});
+it("isolates foreign drafts, including legacy values without key and seq, from current properties", async () => {
+  const { persist, assertSettled, discardDraft } = await import(
+    "../src/data/edit-session"
+  );
+  const { local } = await import("../src/data/note-cache");
+  const original = (await server.loadServer()).notes[0];
+  const editor = openEditor(original);
+  await persist(editor, { title: "A", body: "a" }, false);
+  await expect(assertSettled(note.id, original.origin!)).rejects.toThrow();
+  const key = epoch + ":legacy:" + note.id;
+  await (
+    await local
+  ).put("drafts", { title: "legacy", body: "old", updatedAt: 1 }, key);
+  epoch = "epoch-b";
+  const current = (await server.loadServer()).notes[0];
+  await assertSettled(note.id, current.origin!);
+  expect(await server.draftGet(note.id)).toBeUndefined();
+  const legacy = (await server.listDrafts()).find((d) => d.key === key)!;
+  expect(legacy.body).toBe("old");
+  await expect(
+    discardDraft(key, undefined, { ...legacy, body: "other" }),
+  ).rejects.toThrow();
+  await discardDraft(key, legacy.seq, legacy);
+  expect(await server.listDrafts()).toHaveLength(1);
+});
+
+it("previews actual note and folder counts, aborts on cancel and submits only the reviewed token", async () => {
+  const base = fetch;
+  const log: string[] = [];
+  const confirm = vi.fn(() => false);
+  vi.stubGlobal("confirm", confirm);
+  vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+    const path = new URL(url, "http://localhost").pathname.replace(
+      "/api/v1",
+      "",
+    );
+    const body = options.body ? JSON.parse(String(options.body)) : undefined;
+    if (path === "/folders/root-a/children")
+      return Response.json({
+        data: {
+          items: [
+            { id: "dir", name: "目录", parent_id: "root-a", revision: "2" },
+          ],
+        },
+      });
+    if (path === "/recycle-previews") {
+      log.push("preview:" + body.target_id);
+      return Response.json({
+        data: {
+          expected_revision: body.target_type === "note" ? "1" : "2",
+          preview_token: "reviewed-" + body.target_id,
+          notes: 1,
+          folders: body.target_type === "note" ? 0 : 1,
+          assets: 0,
+          tasks: 1,
+          backlinks: 0,
+          rules: 0,
+          previously_trashed: 1,
+          previously_trashed_folders: 0,
+        },
+      });
+    }
+    if (path.endsWith("/trash")) {
+      log.push(path + ":" + body.preview_token + ":" + body.expected_revision);
+      return Response.json({ data: {} });
+    }
+    return base(url, options);
+  });
+  await server.loadServer();
+  await expect(
+    server.executeServer({ type: "note.delete", id: note.id }),
+  ).rejects.toThrow("取消");
+  expect(log).toEqual(["preview:note-a"]);
+  confirm.mockReturnValue(true);
+  await server.executeServer({ type: "note.delete", id: note.id });
+  await server.executeServer({ type: "folder.delete", id: "dir" });
+  expect(confirm).toHaveBeenLastCalledWith(
+    expect.stringContaining("不含此前回收的 1 篇"),
+  );
+  expect(log).toEqual([
+    "preview:note-a",
+    "preview:note-a",
+    "/notes/note-a/trash:reviewed-note-a:1",
+    "preview:dir",
+    "/folders/dir/trash:reviewed-dir:2",
+  ]);
+});
+
+it("freezes an all-match selection in its section with the favorite filter", async () => {
+  const base = fetch;
+  let request: any;
+  vi.stubGlobal("fetch", async (url: string, opts: RequestInit) => {
+    if (url.endsWith("/batch-preview")) {
+      request = JSON.parse(String(opts.body));
+      return Response.json({
+        data: { batch_id: "selected", revisions: { n: "7" } },
+      });
+    }
+    return base(url, opts);
+  });
+  const frozen = await server.selectNotes("inbox", "favorites", "", false);
+  expect(frozen.revisions).toEqual({ n: "7" });
+  expect(request).toMatchObject({
+    library_id: "lib",
+    library_epoch: epoch,
+    action: "select",
+    matching: { section_id: "section-a", favorite: true, archived: false },
+  });
+  expect(request.matching).not.toHaveProperty("folder_id");
+  expect(() => server.selectNotes("inbox", "root", "missing", false)).toThrow();
+});
+
+it("does not replace a newer display with a delayed flag refresh or clear the local body", async () => {
+  const original = (await server.loadServer()).notes[0];
+  const { persist } = await import("../src/data/edit-session");
+  const session = openEditor(original);
+  await persist(session, { title: "B", body: "local" });
+  const base = fetch;
+  let started!: () => void, finish!: () => void;
+  const waiting = new Promise<void>((r) => (started = r));
+  const delay = new Promise<void>((r) => (finish = r));
+  let first = true;
+  vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+    if (url.endsWith("/pin")) {
+      note.revision = "2";
+      note.is_pinned = true;
+      return Response.json({ data: { id: note.id, library_epoch: epoch } });
+    }
+    if (first && url.includes("sync/note-bundles")) {
+      first = false;
+      const snapshot = await base(url, options);
+      started();
+      await delay;
+      return snapshot;
+    }
+    return base(url, options);
+  });
+  const late = server.executeServer({
+    type: "note.meta",
+    original,
+    id: note.id,
+    patch: { pinned: true },
+  });
+  await waiting;
+  note.revision = "3";
+  note.is_pinned = false;
+  note.markdown = "remote C";
+  await server.ensureServerNote(note.id, true);
+  finish();
+  expect((await late).notes[0]).toMatchObject({
+    revision: "3",
+    pinned: false,
+    body: "remote C",
+  });
+  expect((await server.listDrafts())[0]).toMatchObject({
+    body: "local",
+    origin: { edit_token: "t1" },
+    seq: 1,
+  });
+});
+
+it("does not renew an old upload's identity from bootstrap", async () => {
+  const { anchor } = await import("../src/data/upload-anchor");
+  const file = new File(["a"], "a.png", { type: "image/png" });
+  const slot = anchor(file, epoch, note.id, "writer", 0, {
+    library_id: "other",
+    authorization_version: "1",
+  });
+  await expect(
+    server.uploadServer(note.id, file, epoch, { slot }),
+  ).rejects.toThrow();
+  expect(calls.some((c) => c.path.startsWith("/uploads"))).toBe(false);
+});
+
+it("blocks navigation after another tab cancels an unsent save, until a new input is confirmed", async () => {
+  const { persist, localInput, cancelledInput, requireReceipt } = await import(
+    "../src/data/edit-session"
+  );
+  const { local } = await import("../src/data/note-cache");
+  const { execute, demoMode } = await import("../src/data/repository");
+  const { inputGuard, registerLeaveGuard, prepareLeave, checkNavigation } =
+    await import("../src/data/pending-editor");
+  const session = openEditor((await server.loadServer()).notes[0]);
+  const db = await local;
+  let input = { title: "标题", body: "A" },
+    dirty = true,
+    seq = 1;
+  await persist(session, input);
+  const durable = Promise.resolve(true);
+  const state = () => ({
+    session,
+    seq,
+    dirty,
+    composing: false,
+    conflict: false,
+    durable,
+    verifyLocal: () => localInput(session, input),
+  });
+  const guard = inputGuard(state, async () => {
+    try {
+      await (demoMode ? server.executeServer : execute)({
+        type: "note.content",
+        id: note.id,
+        session,
+        ...input,
+        manual: false,
+      });
+      dirty = false;
+    } catch {}
+  });
+  const cleanup = registerLeaveGuard(note.id, guard);
+  const instance = {},
+    read = () => ({
+      instance,
+      seq,
+      target: "home",
+      noteId: note.id,
+      composing: false,
+    });
+  const blocker = { proceed: vi.fn(), reset: vi.fn() };
+  const navigate = () =>
+    checkNavigation(
+      read,
+      blocker,
+      async () => {},
+      (e) => {
+        throw e;
+      },
+    );
+  const requests = () => calls.filter((c) => c.path.endsWith("/content"));
+  try {
+    const original = fetch;
+    let resume!: () => void, entered!: () => void;
+    const paused = new Promise<void>((r) => (entered = r)),
+      wait = new Promise<void>((r) => (resume = r));
+    vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+      if (url.includes("/bootstrap")) {
+        entered();
+        await wait;
+      }
+      return original(url, options);
+    });
+    const waiting = navigate();
+    await paused;
+    const [op] = await db.getAll("outbox");
+    expect(op.sent).toBe(false);
+    expect(op.body.client_seq).toBe("2");
+    expect(await localInput(session, input)).toBe(true);
+    vi.resetModules();
+    const other = await import("../src/data/edit-session");
+    await other.discardDraft(session.key, 2);
+    resume();
+    await waiting;
+    expect(await cancelledInput(session)).toBe(true);
+    expect((await db.get("state", session.key)).accepted).toBeUndefined();
+    expect(await localInput(session, input)).toBe(false);
+    expect(dirty).toBe(true);
+    expect(blocker.reset).toHaveBeenCalledOnce();
+    expect(blocker.proceed).not.toHaveBeenCalled();
+    expect(await prepareLeave("navigate")).toEqual([
+      { noteId: note.id, status: "needs-action" },
+    ]);
+    expect(await server.pending()).toBe(0);
+    expect(requests()).toHaveLength(0);
+    seq++;
+    input = { ...input, body: "B" };
+    await persist(session, input);
+    await navigate();
+    expect(blocker.proceed).toHaveBeenCalledOnce();
+    expect(dirty).toBe(false);
+    expect(requests()).toHaveLength(1);
+    const body = requests()[0].body;
+    expect(body.client_seq).toBe("5");
+    expect(await prepareLeave("navigate")).toEqual([
+      { noteId: note.id, status: "confirmed" },
+    ]);
+    await requireReceipt(session, body.operation_id, 5);
+    for (const field of [
+      "library_id",
+      "library_epoch",
+      "writer_id",
+      "note_id",
+      "operation_id",
+      "accepted_client_seq",
+    ]) {
+      const head = await db.get("state", session.key);
+      await db.put(
+        "state",
+        { ...head, receipt: { ...head.receipt, [field]: "wrong" } },
+        session.key,
+      );
+      await expect(
+        requireReceipt(session, body.operation_id, 5),
+      ).rejects.toThrow("匹配回执");
+      await db.put("state", head, session.key);
+    }
+  } finally {
+    cleanup();
+  }
+});
+
+it("keeps the exact local draft for an unknown sent request and forbids cancellation", async () => {
+  const { persist, localInput, discardDraft } = await import(
+    "../src/data/edit-session"
+  );
+  const { local } = await import("../src/data/note-cache");
+  const { inputGuard } = await import("../src/data/pending-editor");
+  const session = openEditor((await server.loadServer()).notes[0]);
+  const input = { title: "标题", body: "A" };
+  await persist(session, input);
+  const original = fetch;
+  let requests = 0;
+  vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+    if (url.includes("/content")) {
+      requests++;
+      throw Error("lost");
+    }
+    return original(url, options);
+  });
+  const guard = inputGuard(
+    () => ({
+      session,
+      dirty: true,
+      seq: 1,
+      composing: false,
+      conflict: false,
+      durable: written,
+      verifyLocal: () => localInput(session, input),
+    }),
+    async () => {
+      await expect(
+        server.executeServer({
+          type: "note.content",
+          id: note.id,
+          session,
+          ...input,
+          manual: false,
+        }),
+      ).rejects.toThrow();
+    },
+  );
+  const written = Promise.resolve(true);
+  expect(await guard("navigate")).toBe("local");
+  expect(requests).toBe(2);
+  expect(
+    (await (await local).get("state", session.key)).accepted,
+  ).toBeUndefined();
+  await expect(discardDraft(session.key, 2)).rejects.toThrow("未决请求");
+  expect(await localInput(session, input)).toBe(true);
+});
+
+it("keeps unsaved input when draft and outbox writes fail", async () => {
+  const { persist } = await import("../src/data/edit-session");
+  const { inputGuard } = await import("../src/data/pending-editor");
+  const session = openEditor((await server.loadServer()).notes[0]);
+  const input = { title: "标题", body: "A" };
+  const { local } = await import("../src/data/note-cache");
+  const db = await local;
+  const write = vi
+    .spyOn(IDBDatabase.prototype, "transaction")
+    .mockImplementation(() => {
+      throw Error("quota");
+    });
+  try {
+    const durable = persist(session, input).then(
+      () => true,
+      () => false,
+    );
+    const guard = inputGuard(
+      () => ({
+        session,
+        dirty: true,
+        seq: 1,
+        composing: false,
+        conflict: false,
+        durable,
+      }),
+      async () => {
+        await expect(
+          server.executeServer({
+            type: "note.content",
+            id: note.id,
+            session,
+            ...input,
+            manual: false,
+          }),
+        ).rejects.toThrow("quota");
+      },
+    );
+    expect(await guard("navigate")).toBe("needs-action");
+  } finally {
+    write.mockRestore();
+  }
+  expect(await db.get("state", session.key)).toBeUndefined();
+  expect(await db.get("drafts", session.key)).toBeUndefined();
+  expect(calls.filter((c) => c.path.endsWith("/content"))).toHaveLength(0);
+});
+
+it("reads one scoped page and only requested branches without pruning unloaded bodies", async () => {
+  const { local } = await import("../src/data/note-cache");
+  const db = await local;
+  await db.put("bodies", { note: { id: "other" } }, "epoch-a:other");
+  await db.put("state", { other: { revision: "1" } }, "body_index:epoch-a");
+  const origin = {
+    library_epoch: epoch,
+    library_id: "lib",
+    tree_revision: "1",
+  };
+  const requests: URL[] = [];
+  const original = fetch;
+  vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+    const u = new URL(url, "http://localhost");
+    requests.push(u);
+    if (u.pathname.endsWith("/bootstrap")) {
+      const { data } = await (await original(url, options)).json();
+      data.capabilities.lazy_notes = true;
+      return Response.json({ data });
+    }
+    if (u.pathname.endsWith("/sync/catalog")) {
+      const path = u.searchParams.get("path_id");
+      return Response.json({
+        data: {
+          ...origin,
+          tags: [{ name: "T", id: "tag-a" }],
+          assets: [],
+          opened: path ? [path] : [],
+          folders: path
+            ? [
+                {
+                  id: "f",
+                  name: "子目录",
+                  parent_id: "root-a",
+                  section_id: "section-a",
+                  revision: "1",
+                },
+              ]
+            : [],
+        },
+      });
+    }
+    if (u.pathname.endsWith("/notes"))
+      return Response.json({
+        data: {
+          ...origin,
+          next_cursor: u.searchParams.has("cursor") ? null : "next",
+          items: [
+            {
+              ...note,
+              id: u.searchParams.has("cursor") ? "n2" : "n1",
+              markdown: undefined,
+            },
+          ],
+        },
+      });
+    return original(url, options);
+  });
+  const first = await server.loadServer();
+  const lists = () => requests.filter((u) => u.pathname.endsWith("/notes"));
+  expect(lists()).toHaveLength(1);
+  expect(lists()[0].searchParams.get("limit")).toBe("30");
+  expect(first.folders).toEqual([]);
+  expect(await db.get("bodies", "epoch-a:other")).toBeTruthy();
+  expect((await server.openBranch("f")).folders[0].id).toBe("f");
+  await server.openBranch("f");
+  expect(requests.filter((u) => u.searchParams.has("path_id"))).toHaveLength(1);
+  const filter = {
+    section: "inbox" as const,
+    folderId: "favorites",
+    tag: "T",
+    sort: "title",
+    archived: false,
+  };
+  const page = await server.readNotePage(filter);
+  expect(page.ids).toEqual(["n1"]);
+  expect(Object.fromEntries(lists()[1].searchParams)).toMatchObject({
+    section_id: "section-a",
+    tag_id: "tag-a",
+    sort: "title",
+    favorite: "true",
+  });
+  const next = await server.readNotePage(filter, page.cursor!);
+  expect(next.ids).toEqual(["n2"]);
+  expect(next.cursor).toBeNull();
+  expect(next.data.notes[0].bodyLoaded).toBe(false);
+  expect(
+    (await server.ensureServerNote(note.id)).notes.find((n) => n.id === note.id)
+      ?.body,
+  ).toBe(note.markdown);
+  await expect(
+    server.readNotePage({ ...filter, tag: "missing" }),
+  ).rejects.toThrow("标签已变化");
+  origin.tree_revision = "2";
+  await expect(server.readNotePage(filter)).rejects.toThrow("目录或知识库");
+});
+
+it("previews only this device's owner guard, keeps cancelled holds and rescans after confirmation", async () => {
+  const row = (await server.loadServer()).notes[0],
+    session = openEditor(row);
+  const original = fetch,
+    actions: any[] = [];
+  vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+    if (!url.endsWith("/draft-assets")) return original(url, options);
+    const body = JSON.parse(String(options.body));
+    actions.push(body);
+    if (body.action === "hold")
+      return Response.json({ data: { protected: 1 } });
+    return Response.json({
+      data: {
+        preview_token: "token",
+        files: [
+          {
+            id: "f",
+            name: "offline.txt",
+            bytes: 5,
+            sha256: "hash",
+            protected: ["draft", "unknown"],
+          },
+        ],
+      },
+    });
+  });
+  await server.protectAssets(note.id, session);
+  expect(actions[0]).toMatchObject({
+    library_id: "lib",
+    library_epoch: epoch,
+    expected_revision: "1",
+    writer_id: session.writer,
+    action: "hold",
+  });
+  expect(await server.reviewDeviceAssets(row, () => false)).toEqual([]);
+  expect(actions.map((a) => a.action)).toEqual(["hold", "preview_release"]);
+  const result = await server.reviewDeviceAssets(
+    row,
+    (message) => message.includes("offline.txt") && message.includes("hash"),
+  );
+  expect(result).toEqual(["f · draft、unknown"]);
+  expect(actions[3]).toMatchObject({
+    action: "release",
+    preview_token: "token",
+    device_id: actions[0].device_id,
+    writer_id: session.writer,
+  });
+  expect(await server.reviewDeviceAssets(row, () => true)).toEqual([]);
+  expect(actions).toHaveLength(4);
+});
+
+it("atomically commits B when a late A+B sync races an equal or newer A and survives reload", async () => {
+  const base = fetch;
+  const { local, cachedBody } = await import("../src/data/note-cache");
+  const { persist } = await import("../src/data/edit-session");
+  const db = await local;
+  let revision = 1,
+    currentA = 1,
+    pause = false,
+    missing = false;
+  const b = "note-b";
+  const bundle = (id: string, r: number) => ({
+    ...note,
+    id,
+    revision: String(r),
+    markdown: id + "-" + r,
+    library_id: "lib",
+    library_epoch: epoch,
+    authorization_version: "1",
+    edit_token: "proof" + r,
+    content_hash: "hash" + r,
+  });
+  let enter!: () => void, resume!: () => void;
+  const waiting = new Promise<void>((r) => (enter = r)),
+    release = new Promise<void>((r) => (resume = r));
+  vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+    const u = new URL(url, "http://localhost"),
+      p = u.searchParams;
+    if (u.pathname.endsWith("note-bundles")) {
+      const ids = p.get("note_ids")!.split(",");
+      const notes = ids
+        .filter((id) => !missing || id !== b)
+        .map((id) => bundle(id, id === b ? revision : currentA));
+      if (pause && ids.length === 2) {
+        enter();
+        await release;
+      }
+      return Response.json({ data: { notes, versions: [], assets: [] } });
+    }
+    if (u.pathname.endsWith("/notes"))
+      return Response.json({
+        data: { items: [bundle(note.id, currentA), bundle(b, revision)] },
+      });
+    if (u.pathname.endsWith("/changes")) {
+      const cursor = "v" + revision;
+      return Response.json({
+        data: {
+          items:
+            p.get("cursor") === cursor
+              ? []
+              : [note.id, b].map((entity_id) => ({
+                  entity_id,
+                  entity_type: "note",
+                })),
+          next_cursor: cursor,
+          window_token: "window",
+          has_more: false,
+        },
+      });
+    }
+    if (u.pathname.endsWith("/entities"))
+      return Response.json({
+        data: {
+          items: [{ id: b, state: "active", revision: String(revision) }],
+        },
+      });
+    return base(url, options);
+  });
+  const original = (await server.synchronize()).data!;
+  const editor = openEditor(original.notes.find((n) => n.id === b)!);
+  await persist(editor, { title: "local", body: "draft" });
+  revision = currentA = 2;
+  pause = true;
+  const syncing = server.synchronize();
+  await waiting;
+  await server.ensureServerNote(note.id, true);
+  resume();
+  const merged = (await syncing).data!;
+  expect(merged.notes.map((n) => n.revision)).toEqual(["2", "2"]);
+  expect((await cachedBody(epoch, b))?.note.revision).toBe("2");
+  expect((await db.get("state", "sync_cursor")).cursor).toBe("v2");
+  expect(
+    (await server.synchronize()).data?.notes.find((n) => n.id === b)?.revision,
+  ).toBe("2");
+  vi.resetModules();
+  server = await import("../src/data/server");
+  const reloaded = await server.synchronize();
+  expect(reloaded.data?.notes.find((n) => n.id === b)?.body).toBe("note-b-2");
+  revision = 3;
+  currentA = 4;
+  missing = true;
+  await expect(server.synchronize()).rejects.toThrow("尚未取回");
+  expect((await db.get("state", "sync_cursor")).cursor).toBe("v2");
+  missing = false;
+  const originalPut = IDBObjectStore.prototype.put;
+  const broken = vi
+    .spyOn(IDBObjectStore.prototype, "put")
+    .mockImplementation(function (this: IDBObjectStore, value, key) {
+      if (key === "sync_cursor") throw Error("quota");
+      return originalPut.call(this, value, key);
+    });
+  try {
+    await expect(server.synchronize()).rejects.toThrow("quota");
+  } finally {
+    broken.mockRestore();
+  }
+  expect((await db.get("state", "sync_cursor")).cursor).toBe("v2");
+  expect((await cachedBody(epoch, b))?.note.revision).toBe("2");
+  expect(
+    (await db.get("state", "cache")).data.notes.find((n: any) => n.id === b)
+      .revision,
+  ).toBe("2");
+  const retry = (await server.synchronize()).data!;
+  expect(retry.notes.find((n) => n.id === b)?.revision).toBe("3");
+  expect((await cachedBody(epoch, b))?.note.revision).toBe("3");
+  expect((await db.get("state", "sync_cursor")).cursor).toBe("v3");
+  expect(await db.get("drafts", editor.key)).toMatchObject({
+    body: "draft",
+    seq: 1,
+  });
+});
+
+function componentHost() {
+  const eventWindow = Object.assign(new EventTarget(), {
+    HTMLIFrameElement: class {},
+  });
+  const document = Object.assign(new EventTarget(), {
+    nodeType: 9,
+    defaultView: eventWindow,
+    activeElement: null,
+    body: null,
+  });
+  const host = Object.assign(new EventTarget(), {
+    nodeType: 1,
+    tagName: "DIV",
+    nodeName: "DIV",
+    ownerDocument: document,
+    namespaceURI: "http://www.w3.org/1999/xhtml",
+    textContent: "",
+  });
+  return { eventWindow, document, host };
+}
+
+it.each(["same", "late", "advanced"])(
+  "mounts the LibraryProvider focus callback for competing refreshes (%s)",
+  async (mode) => {
+    const base = fetch;
+    const { local } = await import("../src/data/note-cache");
+    const db = await local;
+    const { eventWindow, document, host } = componentHost();
+    const React = await import("react");
+    const { createRoot } = await import("react-dom/client");
+    const { demoMode } = await import("../src/data/repository");
+    if (demoMode)
+      vi.doMock("../src/data/repository", async (importOriginal) => ({
+        ...(await importOriginal<typeof import("../src/data/repository")>()),
+        demoMode: false,
+        loadLibrary: server.loadServer,
+      }));
+    const { LibraryProvider, useLibrary } = await import("../src/data/context");
+    vi.stubGlobal("window", eventWindow);
+    vi.stubGlobal("document", document);
+    const root = createRoot(host as unknown as HTMLElement);
+    const b = "note-b";
+    let r = 1,
+      a = 1,
+      entered!: () => void,
+      resume!: () => void;
+    const started = new Promise<void>((f) => (entered = f)),
+      pause = new Promise<void>((f) => (resume = f));
+    const bundle = (id: string) => ({
+      ...note,
+      id,
+      revision: String(id === b ? r : a),
+      markdown: id + (id === b ? r : a),
+      library_id: "lib",
+      library_epoch: epoch,
+      authorization_version: "1",
+      edit_token: "proof" + r,
+      content_hash: "hash" + r,
+    });
+    vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+      const u = new URL(url, "http://localhost"),
+        params = u.searchParams;
+      if (u.pathname.endsWith("/notes"))
+        return Response.json({ data: { items: [bundle(note.id), bundle(b)] } });
+      if (u.pathname.endsWith("/note-bundles")) {
+        const notes = params.get("note_ids")!.split(",").map(bundle);
+        if (notes.length === 2 && r === 2 && mode !== "advanced") {
+          entered();
+          await pause;
+        }
+        return Response.json({ data: { notes, versions: [], assets: [] } });
+      }
+      if (u.pathname.endsWith("/changes")) {
+        const cursor = "p" + r;
+        return Response.json({
+          data: {
+            items:
+              params.get("cursor") === cursor
+                ? []
+                : [note.id, b].map((entity_id) => ({
+                    entity_id,
+                    entity_type: "note",
+                  })),
+            next_cursor: cursor,
+            window_token: "window",
+            has_more: false,
+          },
+        });
+      }
+      return base(url, options);
+    });
+    let latest: ReturnType<typeof useLibrary>;
+    function Observe() {
+      latest = useLibrary();
+      return null;
+    }
+    try {
+      root.render(
+        React.createElement(LibraryProvider, {
+          children: React.createElement(Observe),
+        }),
+      );
+      await vi.waitFor(async () =>
+        expect((await db.get("state", "sync_cursor"))?.cursor).toBe("p1"),
+      );
+      vi.resetModules();
+      const second = await import("../src/data/server");
+      await second.loadServer();
+      if (mode === "advanced") {
+        r = a = 3;
+        await second.synchronize();
+        eventWindow.dispatchEvent(new Event("focus"));
+      } else {
+        r = a = 2;
+        eventWindow.dispatchEvent(new Event("focus"));
+        await started;
+        a = 3;
+        if (mode === "same")
+          latest!.replace(await server.ensureServerNote(note.id, true));
+        else {
+          r = 3;
+          await second.synchronize();
+        }
+        resume();
+      }
+      await vi.waitFor(() =>
+        expect(latest!.data!.notes.map((n) => [n.id, n.revision])).toEqual([
+          [note.id, "3"],
+          [b, String(r)],
+        ]),
+      );
+      expect((await db.get("state", "sync_cursor")).cursor).toBe("p" + r);
+      expect((await db.get("bodies", epoch + ":" + b)).note.revision).toBe(
+        String(r),
+      );
+    } finally {
+      resume();
+      root.unmount();
+      vi.doUnmock("../src/data/repository");
+      vi.unstubAllGlobals();
+    }
+  },
+);
+
+it("repins the exact revision even if a pin-only change preserves the content hash", async () => {
+  const base = fetch;
+  const { local, cachedBody } = await import("../src/data/note-cache");
+  const db = await local;
+  const origin = {
+    library_id: "lib",
+    library_epoch: epoch,
+    tree_revision: "1",
+  };
+  let bundles = 0,
+    missing = false;
+  vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+    const path = new URL(url, "http://localhost").pathname;
+    const row = {
+      ...note,
+      ...origin,
+      section_id: "section-a",
+      content_hash: "constant",
+      authorization_version: "1",
+      edit_token: "t" + note.revision,
+    };
+    if (path.endsWith("/bootstrap")) {
+      const { data } = await (await base(url, options)).json();
+      data.capabilities.lazy_notes = true;
+      return Response.json({ data });
+    }
+    if (path.endsWith("/sync/catalog"))
+      return Response.json({
+        data: { ...origin, folders: [], assets: [], tags: [], opened: [] },
+      });
+    if (path.endsWith("/notes"))
+      return Response.json({
+        data: {
+          ...origin,
+          items: [{ ...row, markdown: undefined, edit_token: undefined }],
+        },
+      });
+    if (path.endsWith("/note-bundles")) {
+      bundles++;
+      return Response.json({
+        data: { notes: missing ? [] : [row], versions: [], assets: [] },
+      });
+    }
+    return base(url, options);
+  });
+  await server.pinOfflineFolder("inbox", null);
+  note.is_pinned = true;
+  note.revision = "2";
+  await server.pinOfflineFolder("inbox", null);
+  expect((await cachedBody(epoch, note.id))?.note).toMatchObject({
+    revision: "2",
+    pinned: true,
+    origin: { edit_token: "t2" },
+  });
+  await server.pinOfflineFolder("inbox", null);
+  expect(bundles).toBe(2);
+  const key = epoch + ":" + note.id;
+  const pkg = await db.get("bodies", key);
+  pkg.versions.push({ id: "v-b", noteId: "note-b" });
+  await db.put("bodies", pkg, key);
+  await server.pinOfflineFolder("inbox", null);
+  expect(bundles).toBe(3);
+  expect((await db.get("bodies", key)).versions).toEqual([]);
+  await db.delete("bodies", key);
+  missing = true;
+  await expect(server.pinOfflineFolder("inbox", null)).rejects.toThrow(
+    "未取回",
+  );
+  expect(await server.offlinePins()).toHaveLength(1);
+});
+
+it("reads the moved child at its final revision from a folder window without a library reload", async () => {
+  const base = fetch;
+  const { local } = await import("../src/data/note-cache");
+  const db = await local;
+  const origin = {
+    library_id: "lib",
+    library_epoch: epoch,
+    tree_revision: "1",
+  };
+  const requests: string[] = [];
+  vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+    const u = new URL(url, "http://localhost"),
+      path = u.pathname.split("/").at(-1)!;
+    requests.push(path);
+    if (path === "bootstrap") {
+      const { data } = await (await base(url, options)).json();
+      data.capabilities.lazy_notes = true;
+      data.tree_revision = origin.tree_revision;
+      data.sections.push({
+        id: "study",
+        code: "study",
+        root_folder_id: "new-root",
+      });
+      return Response.json({ data });
+    }
+    if (path === "catalog")
+      return Response.json({
+        data: {
+          ...origin,
+          start_cursor: "start",
+          folders: [],
+          tags: [],
+          assets: [],
+          opened: [],
+        },
+      });
+    if (path === "notes")
+      return Response.json({ data: { ...origin, items: [] } });
+    if (path === "changes")
+      return Response.json({
+        data: {
+          items:
+            u.searchParams.get("cursor") === "end"
+              ? []
+              : [
+                  {
+                    entity_type: "folder",
+                    entity_id: "parent",
+                    revision: "4",
+                    action: "scope_invalidated",
+                  },
+                  { entity_type: "note", entity_id: note.id, revision: "4" },
+                ],
+          next_cursor: "end",
+          has_more: false,
+          window_token: "window",
+        },
+      });
+    if (path === "note-bundles")
+      return Response.json({
+        data: {
+          notes: [
+            {
+              ...note,
+              ...origin,
+              folder_id: "nested",
+              section_id: "study",
+              revision: "4",
+              content_hash: "h4",
+              edit_token: "t4",
+              authorization_version: "1",
+            },
+          ],
+          versions: [],
+          assets: [],
+        },
+      });
+    return base(url, options);
+  });
+  await server.loadServer();
+  requests.length = 0;
+  origin.tree_revision = "2";
+  const result = await server.synchronize();
+  expect(result.data?.notes[0]).toMatchObject({
+    revision: "4",
+    folderId: "nested",
+    section: "study",
+  });
+  expect((await db.get("bodies", epoch + ":" + note.id)).note.revision).toBe(
+    "4",
+  );
+  expect((await db.get("state", "sync_cursor")).cursor).toBe("end");
+  expect(requests).toEqual([
+    "bootstrap",
+    "changes",
+    "catalog",
+    "note-bundles",
+    "bootstrap",
+  ]);
+  requests.length = 0;
+  await server.synchronize();
+  expect(requests).toEqual(["bootstrap", "changes"]);
+});
+
+it.each(["committed", "unknown", "changed"])(
+  "keeps an uncertain creation after a lost reconnect and reload (%s)",
+  async (state) => {
+    const previous = fetch;
+    const requests: any[] = [];
+    const original = (await server.loadServer()).notes[0];
+    vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+      if (url === "/api/v1/notes" && options.method === "POST") {
+        const body = JSON.parse(String(options.body));
+        requests.push(body);
+        if (requests.length === 1) {
+          offline = true;
+          throw new TypeError("lost");
+        }
+        return Response.json({ data: { ...body, id: note.id } });
+      }
+      if (url.includes("/operations/")) {
+        requests.push(url);
+        return Response.json({
+          data: { state, result: { ...requests[0], id: note.id } },
+        });
+      }
+      return previous(url, options);
+    });
+    await expect(server.createOnce(original)).rejects.toThrow();
+    offline = false;
+    if (state === "changed") epoch = "epoch-b";
+    vi.resetModules();
+    server = await import("../src/data/server");
+    await server.loadServer();
+    const retry = server.createOnce({ ...original, id: "again" });
+    if (state === "changed") {
+      await expect(retry).rejects.toThrow("隔离");
+      expect(requests).toHaveLength(1);
+      return;
+    }
+    await Promise.all([
+      retry,
+      server.createOnce({ ...original, id: "double" }),
+    ]);
+    expect(requests[1]).toBe(
+      "/api/v1/operations/" +
+        requests[0].operation_id +
+        "?library_epoch=epoch-a",
+    );
+    expect(requests).toHaveLength(state === "committed" ? 2 : 3);
+    if (state === "unknown") expect(requests[2]).toEqual(requests[0]);
+    expect(server.resolveCreated("again")).toBe(note.id);
+    expect(server.resolveCreated("double")).toBe(note.id);
+    await server.createOnce({ ...original, id: "new" });
+    expect(requests.at(-1).operation_id).not.toBe(requests[0].operation_id);
+  },
+);
+
+it.each(["late", "empty", "reverse", "single", "local"])(
+  "keeps a page's applied window distinct from the shared cache (%s)",
+  async (mode) => {
+    const base = fetch,
+      ids = [note.id, "note-b"];
+    const { local } = await import("../src/data/note-cache");
+    const { persist } = await import("../src/data/edit-session");
+    const db = await local;
+    let r = 1,
+      pause = false,
+      enter!: () => void,
+      resume!: () => void;
+    const entered = new Promise<void>((f) => (enter = f)),
+      released = new Promise<void>((f) => (resume = f));
+    const log: string[] = [];
+    const row = (id: string) => ({
+      ...note,
+      id,
+      revision: String(r),
+      markdown: id + "-" + r,
+      library_id: "lib",
+      library_epoch: epoch,
+      authorization_version: "1",
+      edit_token: "t" + r,
+      content_hash: "h" + r,
+    });
+    vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+      if (offline) throw new TypeError("offline");
+      const u = new URL(url, "http://localhost"),
+        params = u.searchParams;
+      if (u.pathname.endsWith("/notes"))
+        return Response.json({ data: { items: ids.map(row) } });
+      if (u.pathname.endsWith("/changes")) {
+        const cursor = "c" + r;
+        log.push("changes " + params.get("cursor") + "->" + cursor);
+        return Response.json({
+          data: {
+            items:
+              params.get("cursor") === cursor
+                ? []
+                : ids.map((entity_id) => ({ entity_type: "note", entity_id })),
+            next_cursor: cursor,
+            window_token: "window",
+            has_more: false,
+          },
+        });
+      }
+      if (u.pathname.endsWith("/note-bundles")) {
+        const notes = params.get("note_ids")!.split(",").map(row);
+        log.push("bundle " + notes.length + " r" + r);
+        if (pause) {
+          pause = false;
+          enter();
+          await released;
+        }
+        return Response.json({ data: { notes, assets: [], versions: [] } });
+      }
+      return base(url, options);
+    });
+    const original = (await server.synchronize()).data!;
+    const editor = openEditor(original.notes.find((n) => n.id === ids[1])!);
+    await persist(editor, { title: "local", body: "D" });
+    const draft = await db.get("drafts", editor.key);
+    vi.resetModules();
+    const another = await import("../src/data/server");
+    await another.loadServer();
+    const [first, second] =
+      mode === "reverse" ? [another, server] : [server, another];
+    log.length = 0;
+    r = 2;
+    let old;
+    if (mode === "local") {
+      await second.ensureServerNote(ids[1], true);
+      await first.ensureServerNote(ids[0], true);
+      const cache = await db.get("state", "cache");
+      expect(cache.data.notes.map((n: any) => n.revision)).toEqual(["2", "2"]);
+      expect(cache.cursor).toBe("c1");
+      expect(log).toEqual(["bundle 1 r2", "bundle 1 r2"]);
+    } else if (mode !== "empty") {
+      pause = true;
+      old = (
+        mode === "single"
+          ? first.ensureServerNote(note.id, true)
+          : first.synchronize().then((x) => x.data!)
+      ).catch((e) => String(e));
+      await entered;
+      r = 3;
+    }
+    const versions = (x: typeof original | string) =>
+      typeof x === "string"
+        ? x
+        : x.notes
+            .map((n) => n.revision)
+            .sort()
+            .join("");
+    const newer = versions((await second.synchronize()).data!);
+    resume();
+    const late = old ? versions(await old) : "-";
+    const empty = versions((await first.synchronize()).data!);
+    const again = versions((await first.synchronize()).data!);
+    const forced = versions(await first.ensureServerNote(note.id, true));
+    const snapshot = await db.get("state", "cache"),
+      cursor = (await db.get("state", "sync_cursor")).cursor;
+    const index = await db.get("state", "body_index:" + epoch);
+    const disk = await Promise.all(
+      ids.map(async (id) =>
+        [
+          snapshot.data.notes.find((n: any) => n.id === id).revision,
+          index[id].revision,
+          (await db.get("bodies", epoch + ":" + id)).note.revision,
+        ].join(""),
+      ),
+    );
+    offline = true;
+    vi.resetModules();
+    const reloaded = await import("../src/data/server");
+    await reloaded.loadServer();
+    const bodies = [];
+    for (const id of ids)
+      bodies.push(
+        await reloaded
+          .ensureServerNote(id)
+          .then((data) => data.notes.find((n) => n.id === id)?.body)
+          .catch(() => "unreadable"),
+      );
+    console.log(
+      "shared",
+      mode,
+      JSON.stringify({
+        newer,
+        late,
+        empty,
+        again,
+        forced,
+        disk,
+        cursor,
+        bodies,
+        log,
+      }),
+    );
+    const expected = String(r).repeat(2);
+    expect(newer).toBe(expected);
+    if (old) expect(late).toBe(expected);
+    expect(snapshot.cursor).toBe(cursor);
+    expect([empty, again, forced]).toEqual([expected, expected, expected]);
+    expect(cursor).toBe("c" + r);
+    expect(disk).toEqual(ids.map(() => String(r).repeat(3)));
+    expect(bodies).toEqual(ids.map((id) => id + "-" + r));
+    expect(await db.get("drafts", editor.key)).toEqual(draft);
+  },
+);
+
+it.each([
+  "cancel",
+  "late",
+  "insert",
+  "unknown",
+  "old",
+  "epoch",
+  "writer",
+  "hash",
+])(
+  "serializes actual upload resolution and preserves unresolved holds (%s)",
+  async (mode) => {
+    const { anchor, marker, replaceAnchor } = await import(
+      "../src/data/upload-anchor"
+    );
+    const { local } = await import("../src/data/note-cache");
+    const db = await local;
+    const editor = openEditor((await server.loadServer()).notes[0]);
+    const file = new File(["image"], "same.png", { type: "image/png" });
+    const slot = anchor(file, epoch, note.id, editor.writer, 0, editor.origin);
+    if (mode === "old") delete slot.edit_token;
+    const key = "upload:" + slot.id;
+    await db.put("state", slot, key);
+    let body = marker(slot.id);
+    const base = fetch;
+    const requests: any[] = [];
+    let entered!: () => void, resume!: () => void;
+    const started = new Promise<void>((f) => (entered = f)),
+      hold = new Promise<void>((f) => (resume = f));
+    let statusReads = 0;
+    vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+      if (url.endsWith("/uploads")) {
+        const create = JSON.parse(String(options.body));
+        expect(create.operation_id).toBe(slot.id);
+        expect(create.writer_id).toBe(
+          mode === "old" ? undefined : slot.session,
+        );
+        return Response.json({ data: { upload_id: "upload" } });
+      }
+      if (url.includes("/uploads/upload?")) {
+        statusReads++;
+        return Response.json({
+          data: {
+            state: "finalized",
+            note_id: note.id,
+            received_bytes: 5,
+            asset_id: "original",
+            sha256: mode === "hash" && statusReads > 1 ? "bad" : slot.hash,
+          },
+        });
+      }
+      if (url.endsWith("/cancel")) {
+        requests.push(JSON.parse(String(options.body)));
+        if (mode === "late") {
+          entered();
+          await hold;
+        }
+        return Response.json({
+          data: { state: "finalized", released: true, asset_id: "original" },
+        });
+      }
+      return base(url, options);
+    });
+    const next = await server.uploadServer(note.id, file, epoch, { slot });
+    const resolve = (cancel: boolean) =>
+      server.resolveUploadSlot(
+        slot,
+        cancel,
+        mode === "writer" ? "another" : editor.writer,
+        () => body === marker(slot.id),
+        async () => {
+          body = replaceAnchor(
+            body,
+            slot,
+            note.id,
+            slot.epoch,
+            cancel ? null : next.uploadedAssetId,
+          );
+          return true;
+        },
+      );
+    if (mode === "unknown")
+      await db.put("outbox", {
+        operation_id: "other",
+        sent: true,
+        library_epoch: epoch,
+        note_id: note.id,
+        body: { markdown: "![x](asset:original)" },
+      });
+    if (mode === "epoch") epoch = "epoch-b";
+    if (mode === "insert") {
+      await resolve(false);
+      await expect(resolve(true)).rejects.toThrow();
+      expect(body).toContain("asset:original");
+    } else if (["cancel", "late", "old"].includes(mode)) {
+      const result = resolve(true);
+      if (mode === "late") {
+        await started;
+        await expect(resolve(false)).rejects.toThrow();
+        resume();
+      }
+      await result;
+      await expect(resolve(false)).rejects.toThrow();
+      expect(body).toBe("");
+      expect(await db.get("state", key)).toBeUndefined();
+    } else {
+      await expect(resolve(true)).rejects.toThrow();
+      expect(body).toBe(marker(slot.id));
+      expect(await db.get("state", key)).toBeDefined();
+    }
+    if (["cancel", "late"].includes(mode)) {
+      expect(requests).toHaveLength(1);
+      expect(requests[0]).toMatchObject({
+        library_epoch: epoch,
+        library_id: "lib",
+        authorization_version: "1",
+        upload_operation_id: slot.id,
+        writer_id: editor.writer,
+        note_id: note.id,
+        asset_id: "original",
+        sha256: slot.hash,
+      });
+    } else expect(requests).toEqual([]);
+  },
+);
+
+it.each([
+  "valid",
+  "own history",
+  "shared file",
+  "header title",
+  "foreign asset",
+  "foreign history",
+  "retry header title",
+  "retry foreign asset",
+  "retry foreign history",
+  "missing",
+  "no origin",
+  "old revision",
+  "wrong id",
+  "wrong library",
+  "wrong epoch",
+  "wrong note epoch",
+  "unloaded",
+  "wrong base hash",
+  "wrong body",
+  "wrong hash",
+  "wrong base",
+  "wrong authorization",
+  "empty token",
+  "wrong token",
+  "retry failed",
+  "retry conflict",
+])(
+  "checks the actual covered package before publishing a late window (%s)",
+  async (fault) => {
+    const base = fetch,
+      ids = [note.id, "note-b"];
+    const { local } = await import("../src/data/note-cache");
+    const { persist, assertSettled } = await import("../src/data/edit-session");
+    const db = await local;
+    const fails = fault.startsWith("retry");
+    const valid = ["valid", "own history", "shared file"].includes(fault);
+    const damage = fault.replace(/^retry /, "");
+    const memberFault = [
+      "header title",
+      "foreign asset",
+      "foreign history",
+    ].includes(damage);
+    let r = 1,
+      started!: () => void,
+      resume!: () => void;
+    const waiting = new Promise<void>((f) => (started = f)),
+      gate = new Promise<void>((f) => (resume = f));
+    const requests: string[] = [];
+    const row = (id: string) => ({
+      ...note,
+      id,
+      revision: String(r),
+      markdown: id + "-" + r,
+      library_id: "lib",
+      library_epoch: epoch,
+      authorization_version: "1",
+      edit_token: id + "-proof-" + r,
+      content_hash: id + "-hash-" + r,
+    });
+    vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+      if (offline) throw new TypeError("offline");
+      const { pathname, searchParams } = new URL(url, "http://localhost");
+      if (pathname.endsWith("/notes"))
+        return Response.json({ data: { items: ids.map(row) } });
+      if (pathname.endsWith("/changes")) {
+        requests.push(searchParams.get("cursor") + "->c" + r);
+        return Response.json({
+          data: {
+            items: ids.map((entity_id) => ({ entity_id, entity_type: "note" })),
+            next_cursor: "c" + r,
+            window_token: "w",
+            has_more: false,
+          },
+        });
+      }
+      if (pathname.endsWith("/note-bundles")) {
+        const notes = searchParams.get("note_ids")!.split(",").map(row);
+        requests.push((notes.length === 2 ? "AB" : "A") + r);
+        if (r === 2) {
+          started();
+          await gate;
+        } else if (r === 3 && notes.length === 2) {
+          if (fault === "retry failed" || (fails && memberFault))
+            notes[1].edit_token = "";
+          if (fault === "retry conflict") notes[0].revision = "2";
+        }
+        expect(searchParams.get("include_versions")).toBe("false");
+        const assets =
+          damage === "shared file" || damage === "foreign asset"
+            ? notes.map((n) => ({
+                id: "ref-" + n.id,
+                owner_note_id: n.id,
+                original_name: "shared.txt",
+                mime: "text/plain",
+                bytes: 12,
+                sha256: "same-bytes",
+                created_at: n.created_at,
+              }))
+            : [];
+        return Response.json({ data: { notes, assets, versions: [] } });
+      }
+      return base(url, options);
+    });
+    const original = (await server.synchronize()).data!;
+    const editor = openEditor(original.notes.find((n) => n.id === note.id)!);
+    await persist(editor, { title: "本机", body: "D" });
+    const draft = await db.get("drafts", editor.key);
+    vi.resetModules();
+    const peer = await import("../src/data/server");
+    const other = await (await import("../src/data/note-cache")).local;
+    expect(other).not.toBe(db);
+    await peer.loadServer();
+    const key = epoch + ":" + note.id;
+    const old = await other.get("bodies", key);
+    requests.length = 0;
+    r = 2;
+    const syncing = server.synchronize();
+    await waiting;
+    r = 3;
+    const before = await server.ensureServerNote(note.id, true);
+    const pkg = await other.get("bodies", key);
+    const a = pkg.note;
+    // Synthetic local damage through a separate connection. No server write.
+    const patch: Record<string, object> = {
+      "no origin": { origin: undefined },
+      "old revision": old.note,
+      "wrong id": { id: ids[1] },
+      "wrong library": { origin: { ...a.origin, library_id: "other" } },
+      "wrong epoch": { origin: { ...a.origin, library_epoch: "other" } },
+      "wrong note epoch": { libraryEpoch: "other" },
+      unloaded: { bodyLoaded: false },
+      "wrong body": { body: "stale" },
+      "wrong hash": { contentHash: "stale" },
+      "wrong base": { origin: { ...a.origin, base_revision: "1" } },
+      "wrong base hash": {
+        origin: { ...a.origin, base_content_hash: "other" },
+      },
+      "wrong authorization": {
+        origin: { ...a.origin, authorization_version: "0" },
+      },
+      "empty token": { origin: { ...a.origin, edit_token: "" } },
+      "wrong token": { origin: { ...a.origin, edit_token: "stale" } },
+    };
+    if (fault === "missing") await other.delete("bodies", key);
+    else if (damage === "header title") {
+      const heads = await other.get("state", "cache");
+      heads.data.notes.find((n: any) => n.id === note.id).title = "损坏标题";
+      await other.put("state", heads, "cache");
+    } else if (damage === "foreign asset") {
+      const b = await other.get("bodies", epoch + ":" + ids[1]);
+      expect(pkg.assets[0].noteId).toBe(note.id);
+      pkg.assets.push(b.assets[0]);
+      await other.put("bodies", pkg, key);
+    } else if (damage === "foreign history" || damage === "own history") {
+      // Existing historical rows can be present even though this sync window
+      // deliberately did not request versions.
+      pkg.versions.push({
+        id: "old-a",
+        noteId: note.id,
+        title: "旧标题",
+        body: "A0",
+        createdAt: a.createdAt,
+      });
+      if (damage === "foreign history")
+        pkg.versions.push({
+          id: "old-b",
+          noteId: ids[1],
+          title: "另一篇",
+          body: "B0",
+          createdAt: a.createdAt,
+        });
+      await other.put("bodies", pkg, key);
+    } else if (!valid) {
+      Object.assign(a, patch[fails ? "no origin" : fault]);
+      await other.put("bodies", pkg, key);
+    }
+    resume();
+    const outcome = await syncing
+      .then((result) => result.data!)
+      .catch((e: Error) => e.message);
+    const current = await server.ensureServerNote(note.id);
+    const cache = await db.get("state", "cache");
+    const cursor = (await db.get("state", "sync_cursor")).cursor;
+    const revision = (id: string) =>
+      current.notes.find((n) => n.id === id)!.revision;
+    console.log(
+      "covered",
+      fault,
+      ids.map(revision).join("/"),
+      cursor,
+      requests.join(","),
+    );
+    expect(await other.get("drafts", editor.key)).toEqual(draft);
+    expect(draft.origin).toEqual(editor.origin);
+    expect(draft.origin.base_revision).toBe("1");
+    await expect(assertSettled(note.id, editor.origin!)).rejects.toThrow(
+      "本机草稿",
+    );
+    expect(await other.getAll("outbox")).toEqual([]);
+    expect(calls.some((c) => c.path.endsWith("/content"))).toBe(false);
+    const result = valid ? "2" : fails ? "1" : "3";
+    expect(cursor).toBe("c" + result);
+    expect(cache.cursor).toBe(cursor);
+    expect(ids.map(revision)).toEqual(["3", result]);
+    expect(requests).toEqual([
+      "c1->c2",
+      "AB2",
+      "A3",
+      ...(valid ? [] : ["c1->c3", "AB3"]),
+    ]);
+    const index = await db.get("state", "body_index:" + epoch);
+    for (const id of ids) {
+      expect(cache.data.notes.find((n: any) => n.id === id).revision).toBe(
+        revision(id),
+      );
+      expect(index[id]).toEqual({
+        revision: revision(id),
+        hash: id + "-hash-" + revision(id),
+      });
+    }
+    if (fails) {
+      expect(outcome).toContain(
+        fault === "retry conflict" ? "未完整落盘" : "凭据",
+      );
+      expect(current).toEqual(before);
+      expect(await db.get("bodies", key)).toEqual(pkg);
+      expect((await db.get("bodies", epoch + ":" + ids[1])).note.body).toBe(
+        ids[1] + "-1",
+      );
+      if (memberFault) {
+        offline = true;
+        vi.resetModules();
+        const reload = await import("../src/data/server");
+        await reload.loadServer();
+        await expect(reload.ensureServerNote(note.id)).rejects.toThrow(
+          "尚未缓存",
+        );
+        const opened = await reload.ensureServerNote(ids[1]);
+        expect(opened.versions).toEqual([]);
+        expect(opened.notes.find((n) => n.id === ids[1])?.body).toBe(
+          ids[1] + "-1",
+        );
+        expect(await db.get("drafts", editor.key)).toEqual(draft);
+        expect(await db.get("bodies", key)).toEqual(pkg);
+        expect((await db.get("state", "sync_cursor")).cursor).toBe("c1");
+      }
+      return;
+    }
+    expect(outcome).toEqual(current);
+    offline = true;
+    vi.resetModules();
+    const reload = await import("../src/data/server");
+    await reload.loadServer();
+    for (const id of ids) {
+      const loaded = await reload.ensureServerNote(id);
+      if (id === note.id) {
+        expect(loaded.versions).toEqual(
+          fault === "own history" ? pkg.versions : [],
+        );
+        if (damage === "shared file" || damage === "foreign asset") {
+          expect(
+            loaded.assets.filter((x) => x.noteId === id).map((x) => x.id),
+          ).toEqual(["ref-" + id]);
+          expect(
+            (await db.get("bodies", key)).assets.map((x: any) => x.noteId),
+          ).toEqual([id]);
+        }
+      }
+      const n = loaded.notes.find((n) => n.id === id)!;
+      expect(n.title).toBe(note.title);
+      const v = revision(id);
+      expect(n).toMatchObject({
+        body: id + "-" + v,
+        revision: v,
+        contentHash: id + "-hash-" + v,
+        origin: {
+          library_id: "lib",
+          library_epoch: epoch,
+          authorization_version: "1",
+          base_revision: v,
+          base_content_hash: id + "-hash-" + v,
+          edit_token: id + "-proof-" + v,
+        },
+      });
+    }
+  },
+);
+
+it.each(["offline", "receipt", "503", "wrong id", "empty", "epoch", "revoked"])(
+  "keeps a committed creation until its exact online read succeeds (%s)",
+  async (fault) => {
+    const base = fetch;
+    const input = {
+      ...(await server.loadServer()).notes[0],
+      title: "合成新建",
+      body: "合成输入",
+    };
+    const posts: any[] = [],
+      receipts: string[] = [],
+      reads: string[] = [],
+      navigation: string[] = [];
+    const slots = vi.spyOn(sessionStorage, "setItem");
+    let committed = false,
+      broken = true,
+      auth = "1",
+      lose = fault === "receipt";
+    const created = () => ({
+      ...note,
+      ...posts.at(-1),
+      id: "created-" + posts.length,
+      edit_token: "created-proof",
+      content_hash: "created-hash",
+    });
+    vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+      const { pathname, searchParams } = new URL(url, "http://localhost");
+      if (pathname.endsWith("/notes") && options.method === "POST") {
+        posts.push(JSON.parse(String(options.body)));
+        if (lose) {
+          offline = true;
+          throw new TypeError("response lost");
+        }
+        committed = true;
+        return Response.json({ data: created() });
+      }
+      if (pathname.includes("/operations/")) {
+        receipts.push(pathname.split("/").at(-1)!);
+        committed = true;
+        return Response.json({
+          data: { state: "committed", result: created() },
+        });
+      }
+      if (pathname.endsWith("/bootstrap") && auth !== "1") {
+        const body = await (await base(url, options)).json();
+        body.data.authorization_version = auth;
+        return Response.json(body);
+      }
+      if (
+        committed &&
+        broken &&
+        fault !== "503" &&
+        fault !== "empty" &&
+        fault !== "wrong id"
+      )
+        throw new TypeError("connection lost after commit");
+      if (
+        pathname.endsWith("/note-bundles") &&
+        searchParams.get("note_ids")?.includes("created-")
+      ) {
+        reads.push(searchParams.get("note_ids")!);
+        if (broken && fault === "503")
+          return Response.json(
+            { error: { message: "later" } },
+            { status: 503 },
+          );
+        const notes =
+          broken && fault === "empty"
+            ? []
+            : [
+                broken && fault === "wrong id"
+                  ? { ...created(), id: note.id }
+                  : created(),
+              ];
+        return Response.json({ data: { notes, assets: [], versions: [] } });
+      }
+      return base(url, options);
+    });
+    let repo = await import("../src/data/repository");
+    const click = async (id: string) => {
+      const execute = repo.demoMode ? server.executeServer : repo.execute;
+      const data = await execute({
+        type: "note.create",
+        note: { ...input, id },
+      });
+      navigation.push(repo.resolveCreated(id));
+      return data;
+    };
+    async function reload() {
+      vi.resetModules();
+      server = await import("../src/data/server");
+      repo = await import("../src/data/repository");
+      await server.loadServer();
+    }
+    if (lose) {
+      await expect(click("lost")).rejects.toThrow();
+      offline = lose = false;
+      await reload();
+    }
+    const first = await click("first").then(
+      () => "resolved",
+      (error: Error) => error.message,
+    );
+    const target = repo.resolveCreated("first");
+    const slot = slots.mock.calls.find(([key]) =>
+      key.startsWith("gulunote.create."),
+    )![0];
+    const saved = sessionStorage.getItem(slot);
+    const early = [...navigation];
+    committed = false;
+    broken = false;
+    if (fault === "epoch") epoch = "epoch-b";
+    if (fault === "revoked") auth = "2";
+    await reload();
+    const attempts = await Promise.allSettled([
+      click("retry"),
+      click("double"),
+    ]);
+    console.log(
+      "creation",
+      repo.demoMode ? "server" : "repository",
+      fault,
+      first,
+      early,
+      posts.length,
+      receipts.length,
+      reads,
+      navigation,
+    );
+    expect(first).toContain("已创建");
+    expect(target).toBe("first");
+    expect(early).toEqual([]);
+    expect(saved).not.toContain("合成");
+    expect(JSON.parse(saved!)).toMatchObject({
+      operation_id: posts[0].operation_id,
+      created_id: "created-1",
+    });
+    expect(posts).toHaveLength(1);
+    expect(receipts).toEqual(
+      fault === "receipt" ? [posts[0].operation_id] : [],
+    );
+    if (fault === "epoch" || fault === "revoked") {
+      expect(attempts.map((a) => a.status)).toEqual(["rejected", "rejected"]);
+      expect(navigation).toEqual([]);
+      expect(sessionStorage.getItem(slot)).toBe(saved);
+      expect(reads).toEqual([]);
+      return;
+    }
+    for (const a of attempts) {
+      if (a.status !== "fulfilled") throw a.reason;
+      expect(a.value.notes.find((n) => n.id === "created-1")).toMatchObject({
+        body: input.body,
+        origin: { edit_token: "created-proof" },
+      });
+    }
+    expect(navigation).toEqual(["created-1", "created-1"]);
+    expect(reads.at(-1)).toBe("created-1");
+    expect(sessionStorage.getItem(slot)).toBeNull();
+    await click("another");
+    expect(posts).toHaveLength(2);
+    expect(posts[0].operation_id).not.toBe(posts[1].operation_id);
+    expect(navigation.at(-1)).toBe("created-2");
+  },
+);
+
+it.each(["header", "version", "asset", "body id", "body title", "index"])(
+  "refuses an unrelated package on offline open without a preceding sync (%s)",
+  async (fault) => {
+    const db = await (await import("../src/data/note-cache")).local;
+    const key = epoch + ":" + note.id;
+    const cache = await db.get("state", "cache");
+    const bundle = await db.get("bodies", key);
+    if (fault === "header") {
+      cache.data.notes[0].title = "仅换头标题";
+      await db.put("state", cache, "cache");
+    } else if (fault === "index") {
+      await db.put("state", {}, "body_index:" + epoch);
+    } else {
+      if (fault === "version")
+        bundle.versions.push({
+          id: "v",
+          noteId: "note-b",
+          title: "B0",
+          body: "他篇版本",
+        });
+      if (fault === "asset")
+        bundle.assets.push({ id: "ref-b", noteId: "note-b", name: "B.txt" });
+      if (fault === "body id") bundle.note.id = "note-b";
+      if (fault === "body title") bundle.note.title = "另一标题";
+      await db.put("bodies", bundle, key);
+    }
+    offline = true;
+    vi.resetModules();
+    const reload = await import("../src/data/server");
+    await reload.loadServer();
+    await expect(reload.ensureServerNote(note.id)).rejects.toThrow("尚未缓存");
+    expect(await db.get("bodies", key)).toEqual(bundle);
+  },
+);
+
+it.each(["own", "foreign list", "foreign detail"])(
+  "runs History list and selected version reads after reopening cached content (%s)",
+  async (mode) => {
+    offline = true;
+    vi.resetModules();
+    const reload = await import("../src/data/server");
+    await reload.loadServer();
+    const data = await reload.ensureServerNote(note.id);
+    const React = await import("react");
+    const { createRoot } = await import("react-dom/client");
+    vi.doMock("../src/data/context", () => ({ useLibrary: () => ({ data }) }));
+    vi.doMock("../src/data/repository", async (load) => ({
+      ...(await load<typeof import("../src/data/repository")>()),
+      demoMode: false,
+    }));
+    const { History } = await import("../src/components/EditorPanels");
+    const { eventWindow, document, host } = componentHost();
+    vi.stubGlobal("window", eventWindow);
+    vi.stubGlobal("document", document);
+    const root = createRoot(host as unknown as HTMLElement);
+    const requests: string[] = [];
+    const path = "/api/v1/notes/" + note.id + "/versions";
+    const row = {
+      id: "v1",
+      note_id: note.id,
+      title: "旧标题",
+      library_epoch: epoch,
+      library_id: "lib",
+      content_hash: "v1hash",
+      created_at: note.created_at,
+    };
+    vi.stubGlobal("fetch", async (url: string) => {
+      requests.push(url);
+      if (url === path)
+        return Response.json({
+          data: {
+            items: [
+              { ...row, note_id: mode === "foreign list" ? "note-b" : note.id },
+            ],
+          },
+        });
+      return Response.json({
+        data: {
+          ...row,
+          note_id: mode === "foreign detail" ? "note-b" : note.id,
+          markdown: mode === "own" ? "A0" : "B0",
+        },
+      });
+    });
+    let select: (() => void) | undefined;
+    let message = "",
+      preview = "";
+    function Observe() {
+      // Execute the panel hooks and observe its output before DOM rendering.
+      const panel = History({
+        note: data.notes[0],
+        onClose: vi.fn(),
+        onRestore: vi.fn(),
+      });
+      const visit = (child: React.ReactNode) => {
+        if (!React.isValidElement<any>(child)) return;
+        const {
+          className,
+          children,
+          onClick,
+          message: error,
+        } = child.props as {
+          className?: string;
+          children?: React.ReactNode;
+          onClick?: () => void;
+          message?: string;
+        };
+        if (className?.includes("history-row")) select = onClick;
+        if (error) message = error;
+        if (child.type === "pre") preview = String(children);
+        React.Children.forEach(children, visit);
+      };
+      visit(panel);
+      return null;
+    }
+    try {
+      root.render(React.createElement(Observe));
+      if (mode === "foreign list") {
+        await vi.waitFor(() => expect(message).toContain("原知识库已变化"));
+        expect(select).toBeUndefined();
+        expect(requests).toEqual([path]);
+      } else {
+        await vi.waitFor(() => expect(select).toBeDefined());
+        select!();
+        if (mode === "foreign detail")
+          await vi.waitFor(() => expect(message).toContain("历史版本已变化"));
+        else await vi.waitFor(() => expect(preview).toBe("A0"));
+        expect(requests).toEqual([path, path + "/v1"]);
+      }
+      if (mode !== "own") expect(preview).toBe("");
+    } finally {
+      root.unmount();
+      vi.doUnmock("../src/data/repository");
+      vi.doUnmock("../src/data/context");
+      vi.unstubAllGlobals();
+    }
+  },
+);
+
+it.each(["complete", "changed"])(
+  "checks the v1 title and Markdown digest before offline publication (%s)",
+  async (mode) => {
+    const db = await (await import("../src/data/note-cache")).local;
+    const key = epoch + ":" + note.id;
+    const cache = await db.get("state", "cache");
+    const bundle = await db.get("bodies", key);
+    // backend/app/core/types.py content_hash("原文", "服务端正文")
+    const digest =
+      "971adfe0286486363d67979a5851d4098ddf78aa6b4be5c768ffec20f3fde072";
+    for (const row of [cache.data.notes[0], bundle.note]) {
+      row.contentHash = digest;
+      row.origin.base_content_hash = digest;
+    }
+    if (mode === "changed") bundle.note.body = "同键异篇";
+    bundle.assets = [{ id: "ref-a", noteId: note.id, name: "shared.txt" }];
+    await db.put("bodies", bundle, key);
+    await db.put("state", cache, "cache");
+    await db.put(
+      "state",
+      { [note.id]: { revision: "1", hash: digest } },
+      "body_index:" + epoch,
+    );
+    offline = true;
+    vi.resetModules();
+    const reload = await import("../src/data/server");
+    await reload.loadServer();
+    const { cachedBody } = await import("../src/data/note-cache");
+    expect(!!(await cachedBody(epoch, note.id))).toBe(mode === "complete");
+    const reading = reload.ensureServerNote(note.id);
+    if (mode === "changed") await expect(reading).rejects.toThrow("尚未缓存");
+    else {
+      const data = await reading;
+      expect(data.notes[0].body).toBe(note.markdown);
+      expect(data.assets).toEqual(bundle.assets);
+    }
+  },
+);
+
+async function clickOfflinePin(
+  data: Awaited<ReturnType<typeof server.loadServer>>,
+) {
+  const React = await import("react");
+  const { createRoot } = await import("react-dom/client");
+  let message = "",
+    label = "",
+    click: (() => void) | undefined;
+  const replace = vi.fn();
+  vi.doMock("../src/data/context", () => ({
+    useLibrary: () => ({
+      data: { ...data, listingGeneration: undefined },
+      replace,
+      notify: (s: string) => {
+        message = s;
+      },
+    }),
+  }));
+  vi.doMock("react-router-dom", async (load) => ({
+    ...(await load<typeof import("react-router-dom")>()),
+    useLocation: () => ({ pathname: "/inbox" }),
+    useParams: () => ({}),
+    useNavigate: () => vi.fn(),
+  }));
+  vi.doMock("../src/components/ResizeHandle", () => ({
+    usePanelWidth: () => [300, vi.fn()],
+    useAvailableWidth: () => 1100,
+    ResizeHandle: () => null,
+  }));
+  const { Library } = await import("../src/pages/Library");
+  const { eventWindow, document, host } = componentHost();
+  vi.stubGlobal("window", eventWindow);
+  vi.stubGlobal("document", document);
+  const root = createRoot(host as unknown as HTMLElement);
+  function Observe() {
+    const visit = (child: React.ReactNode) => {
+      if (!React.isValidElement(child)) return;
+      const { children, onClick } = child.props as {
+        children?: React.ReactNode;
+        onClick?: () => void;
+      };
+      if (
+        child.type === "button" &&
+        typeof children === "string" &&
+        ["固定离线缓存", "取消离线固定", "正在缓存正文…"].includes(children)
+      ) {
+        label = children;
+        click = onClick;
+      }
+      React.Children.forEach(children, visit);
+    };
+    visit(Library());
+    return null;
+  }
+  try {
+    root.render(React.createElement(Observe));
+    await vi.waitFor(() => expect(label).toBe("固定离线缓存"));
+    click!();
+    await vi.waitFor(() => {
+      expect(message).not.toBe("");
+      expect(label).not.toBe("正在缓存正文…");
+    });
+    return {
+      message,
+      label,
+      published: replace.mock.calls[0]?.[0] as typeof data | undefined,
+    };
+  } finally {
+    root.unmount();
+    vi.doUnmock("../src/data/context");
+    vi.doUnmock("react-router-dom");
+    vi.doUnmock("../src/components/ResizeHandle");
+  }
+}
+
+it.each([
+  "token",
+  "auth",
+  "epoch",
+  "repin token",
+  "repin auth",
+  "repin epoch",
+  "complete",
+  "legacy",
+  "renew",
+  "grant",
+  "repin grant",
+  "denied",
+  "repin denied",
+  "list denied",
+  "empty",
+  "stale response",
+  "extra response",
+  "late change",
+])("pins only packages that survive a cold offline open (%s)", async (mode) => {
+  const base = fetch;
+  const { local } = await import("../src/data/note-cache");
+  const { persist } = await import("../src/data/edit-session");
+  const db = await local;
+  const ids = [note.id, "note-b"];
+  const key = (id: string) => epoch + ":" + id;
+  const legacy = mode === "legacy",
+    repin = mode.startsWith("repin ");
+  const kind = mode.replace(/^repin /, "");
+  const fault = [
+    "token",
+    "auth",
+    "epoch",
+    "empty",
+    "stale response",
+    "extra response",
+    "late change",
+  ].includes(kind);
+  const failed = [
+    "denied",
+    "list denied",
+    "empty",
+    "stale response",
+    "extra response",
+    "late change",
+  ].includes(kind);
+  const origin = {
+    library_id: "lib",
+    library_epoch: epoch,
+    tree_revision: "1",
+  };
+  let auth = "1",
+    lazy = false,
+    pinning = false;
+  const reads: string[] = [];
+  const row = (id: string) => ({
+    ...note,
+    ...origin,
+    id,
+    section_id: "section-a",
+    folder_id: id === ids[1] ? "kept" : "root-a",
+    title: id + " title",
+    markdown: id + " body",
+    content_hash: "hash-" + id,
+    authorization_version: auth,
+    edit_token: legacy ? undefined : id + "-proof-" + auth,
+  });
+  vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+    if (offline) throw new TypeError("offline");
+    const { pathname, searchParams } = new URL(url, "http://localhost");
+    if (pathname.endsWith("/bootstrap")) {
+      const { data } = await (await base(url, options)).json();
+      data.capabilities.lazy_notes = lazy;
+      data.capabilities.note_recovery_v1 = !legacy;
+      data.authorization_version = auth;
+      if (pinning && kind === "renew") data.csrf_token = "renewed";
+      return Response.json({ data });
+    }
+    if (pathname.endsWith("/sync/catalog"))
+      return Response.json({
+        data: {
+          ...origin,
+          folders: [
+            {
+              id: "kept",
+              name: "B目录",
+              section_id: "section-a",
+              parent_id: "root-a",
+              revision: "1",
+            },
+          ],
+          assets: [],
+          tags: [],
+          opened: [],
+        },
+      });
+    if (pathname.endsWith("/notes") && pinning && kind === "list denied")
+      return Response.json(
+        { error: { message: "当前无权读取目录" } },
+        { status: 403 },
+      );
+    if (pathname.endsWith("/notes"))
+      return Response.json({
+        data: {
+          ...origin,
+          items: ids
+            .filter(
+              (id) => searchParams.get("under") !== "kept" || id === ids[1],
+            )
+            .map((id) => ({
+              ...row(id),
+              markdown: undefined,
+              edit_token: undefined,
+            })),
+        },
+      });
+    if (pathname.endsWith("/note-bundles")) {
+      const requested = searchParams.get("note_ids")!;
+      const notes = requested.split(",").map(row);
+      if (pinning) {
+        reads.push(requested);
+        if (kind === "denied")
+          return Response.json(
+            { error: { message: "当前无权读取" } },
+            { status: 403 },
+          );
+        if (kind === "empty") notes.length = 0;
+        if (kind === "stale response") notes[0].authorization_version = "0";
+        if (kind === "extra response")
+          notes.push({ ...row(ids[1]), markdown: "不应覆盖" });
+        if (kind === "late change") auth = "2";
+      }
+      return Response.json({ data: { notes, assets: [], versions: [] } });
+    }
+    return base(url, options);
+  });
+  let data = await server.loadServer();
+  const editor = openEditor(data.notes[0]);
+  await persist(editor, { title: "草稿", body: "原输入" });
+  const draft = await db.get("drafts", editor.key);
+  lazy = true;
+  if (repin) {
+    await server.pinOfflineFolder("inbox", null);
+    await server.unpinOfflineFolder("inbox", null);
+    vi.resetModules();
+    server = await import("../src/data/server");
+    data = await server.loadServer();
+  }
+  if (fault) {
+    const pkg = await db.get("bodies", key(note.id));
+    if (kind === "auth") pkg.note.origin.authorization_version = "0";
+    else if (kind === "epoch") pkg.note.libraryEpoch = "other";
+    else delete pkg.note.origin.edit_token;
+    await db.put("bodies", pkg, key(note.id));
+  }
+  if (mode === "repin denied") await server.pinOfflineFolder("inbox", "kept");
+  if (kind === "grant" || kind === "denied" || kind === "list denied") {
+    // No local corruption. A renewal advances the reported authorization
+    // version, then a normal single-note read makes B current before pinning.
+    auth = "2";
+    await server.connect();
+    data = await server.ensureServerNote(ids[1], true);
+  }
+  const priorA = await db.get("bodies", key(ids[0])),
+    priorB = await db.get("bodies", key(ids[1]));
+  const before = await server.offlinePins();
+  if (mode === "repin denied")
+    expect(before).toEqual([{ section: "inbox", folderId: "kept" }]);
+  pinning = true;
+  const ui = await clickOfflinePin(data);
+  const pins = await server.offlinePins();
+  const cached = ui.published?.notes.find((n) => n.id === note.id)?.cached;
+  offline = true;
+  vi.resetModules();
+  const cold = await import("../src/data/server");
+  await cold.loadServer();
+  const open = async (id: string) =>
+    cold.ensureServerNote(id).then(
+      (s) => s.notes.find((n) => n.id === id),
+      () => undefined,
+    );
+  const a = await open(note.id),
+    b = await open(ids[1]);
+  console.log(
+    "pin-cold",
+    mode,
+    reads.join(",") || "-",
+    ui.label,
+    ui.message,
+    pins.length,
+    cached,
+    a?.body,
+    b?.body,
+  );
+  expect(await db.get("drafts", editor.key)).toEqual(draft);
+  expect(editor.origin).toEqual(draft.origin);
+  expect(await db.getAll("outbox")).toEqual([]);
+  expect(await db.get("bodies", key(ids[1]))).toEqual(priorB);
+  expect(calls.some((c) => c.path.endsWith("/content"))).toBe(false);
+  expect(reads).toEqual(
+    fault || kind === "grant" || kind === "denied" ? [note.id] : [],
+  );
+  expect(b?.body).toBe(kind === "late change" ? undefined : "note-b body");
+  if (failed) {
+    expect(ui.message).not.toContain("已固定");
+    if (kind === "denied" || kind === "list denied")
+      expect(ui.message).toContain("无权读取");
+    expect(ui.published).toBeUndefined();
+    expect(ui.label).toBe("固定离线缓存");
+    expect(pins).toEqual(before);
+    expect(await db.get("bodies", key(note.id))).toEqual(priorA);
+    expect(a).toBeUndefined();
+  } else {
+    expect(ui.message).toContain("已固定");
+    expect(ui.label).toBe("取消离线固定");
+    expect(pins).toEqual([{ section: "inbox", folderId: null }]);
+    expect(cached).toBe(true);
+    expect(a?.body).toBe("note-a body");
+    expect(a?.revision).toBe("1");
+    if (legacy) expect(a?.origin).toBeUndefined();
+    else
+      expect(a?.origin).toMatchObject({
+        authorization_version: auth,
+        edit_token: note.id + "-proof-" + auth,
+      });
+  }
 });

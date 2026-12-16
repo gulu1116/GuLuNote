@@ -1,0 +1,177 @@
+from concurrent.futures import ThreadPoolExecutor
+from sqlalchemy import select, update
+from app.core.types import uid
+from app.modules.catalog.schema import closure, note_tags
+from app.modules.notes.schema import notes
+
+
+def test_batches(client, db):
+    boot = client.get("/api/v1/bootstrap").json()["data"]
+    client.headers["x-csrf-token"] = boot["csrf_token"]
+
+    def post(path, **fields):
+        return client.post("/api/v1/"+path, json=dict(
+            operation_id=uid(), library_id=boot["library_id"], library_epoch=boot["library_epoch"], **fields))
+
+    root = next(s["root_folder_id"] for s in boot["sections"] if s["code"] == "work")
+    a, b = [post("folders", parent_id=root, name=uid()).json()["data"]["id"] for _ in range(2)]
+    tree = client.get("/api/v1/bootstrap").json()["data"]["tree_revision"]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        jobs = [pool.submit(post, f"folders/{x}/move", expected_revision="1",
+                            expected_tree_revision=tree, target_parent_id=y) for x, y in [(a,b),(b,a)]]
+        assert sorted(job.result().status_code for job in jobs) == [200,409]
+    with db.engine.connect() as conn:
+        assert set(conn.scalars(select(closure.c.descendant_id).where(closure.c.ancestor_id==root))) >= {a,b}
+    rows = [post("notes", folder_id=a, title=str(i)).json()["data"] for i in range(51)]
+    selection = {r["id"]: r["revision"] for r in rows[:50]}
+    for row in rows[:2]:
+        assert client.put(f"/api/v1/notes/{row['id']}/pin", json=dict(
+            operation_id=uid(), library_id=row["library_id"], library_epoch=row["library_epoch"],
+            expected_revision="1", edit_token=row["edit_token"], value=True)).status_code == 200
+    preview = post("notes/batch-preview", selected=selection, action="add", target="batch").json()["data"]
+    assert len(preview["ready"]) == 48 and set(preview["conflicts"]) == set(list(selection)[:2])
+    for _ in range(2):
+        result = post("notes/batch", batch_id=preview["batch_id"], note_ids=preview["ready"]).json()["data"]
+        assert set(result["items"].values()) == {"success"}
+    with db.engine.connect() as conn:
+        assert set(conn.scalars(select(note_tags.c.note_id).where(
+            note_tags.c.note_id.in_(list(selection))))) == set(preview["ready"])
+        assert conn.scalar(select(notes.c.revision).where(notes.c.id == rows[-1]["id"])) == 1
+        assert all(r == 2 for r in conn.scalars(select(notes.c.revision).where(notes.c.id.in_(list(selection)))))
+    print("folders 200 + 409, batch 48 + 2, outside revision 1")
+    token = post("recycle-previews", target_type="folder", target_id=a).json()["data"]
+    added = post("notes", folder_id=a).json()["data"]["id"]
+    assert post(f"folders/{a}/trash", expected_revision=token["expected_revision"],
+                preview_token=token["preview_token"]).status_code == 409
+    with db.engine.connect() as conn:
+        assert set(conn.scalars(select(notes.c.state).where(notes.c.folder_id==a))) == {"active"}
+    token = post("recycle-previews", target_type="note", target_id=added).json()["data"]
+    source = post("notes", markdown=f"`[fake](note:{added})` [real](note:{added})").json()["data"]
+    assert post(f"notes/{added}/trash", expected_revision="1", preview_token=token["preview_token"]).status_code==409
+    assert client.get(f"/api/v1/notes/{added}/backlinks").json()["data"]["items"][0]["id"]==source["id"]
+
+
+def test_archived_identity(client, db):
+    from app.modules.ai.schema import legacy_archives
+    from app.core.types import now
+    from test_notes import post
+    old, ordinary = [post(client, "/notes", title="same").json()["data"] for _ in range(2)]
+    with db.engine.begin() as c:
+        stamp = now()
+        c.execute(legacy_archives.insert().values(id=old["id"], library_id=old["library_id"],
+                                                folder_id=old["folder_id"], archived_at=stamp))
+        assert all(value is None for value in c.scalars(select(notes.c.archived_at).where(
+            notes.c.id.in_([old["id"], ordinary["id"]]))))
+        # 仅模拟 01 已核对无冲突项的候选主列回填，实际迁移单独验。
+        c.execute(update(notes).where(notes.c.id==old["id"]).values(archived_at=stamp))
+    rows = client.get("/api/v1/notes?archived_only=true").json()["data"]["items"]
+    assert [r["id"] for r in rows] == [old["id"]]
+    url = "/api/v1/notes/"+old["id"]
+    current = client.get(url).json()["data"]
+    assert client.put(url+"/archive",json=dict(
+        library_id=current["library_id"], library_epoch=current["library_epoch"],
+        edit_token=current["edit_token"], operation_id=uid(), expected_revision="1", value=False)).status_code==200
+    assert not client.get("/api/v1/notes?archived_only=true").json()["data"]["items"]
+    assert client.get(url).json()["data"]["folder_id"]==old["folder_id"]
+    with db.engine.connect() as c:
+        source = c.execute(select(legacy_archives).where(legacy_archives.c.id == old["id"])).one()
+        assert source.folder_id == old["folder_id"] and source.archived_at == stamp
+
+
+def test_tag_impact(client):
+    from test_notes import post
+    row = post(client, "/notes", title="tags").json()["data"]
+    payload = dict(library_id=row["library_id"], library_epoch=client.epoch, edit_token=row["edit_token"],
+                   expected_revision="1", operation_id=uid(), new_tag_names=["left","right"])
+    row = client.patch("/api/v1/notes/"+row["id"]+"/metadata",json=payload).json()["data"]
+    path = "/tags/"+row["tag_ids"][row["tags"].index("left")]+"/changes"
+    args = dict(action="merge",target="right",expected_revision="1")
+    preview = post(client,path,**args).json()["data"]
+    assert preview["notes"]==1
+    assert post(client,path,**args,confirmation=preview["confirmation"]).status_code==200
+    assert client.get("/api/v1/notes/"+row["id"]).json()["data"]["tags"]==["right"]
+
+
+def test_fixed_selection(client):
+    from test_notes import post
+    root = client.get("/api/v1/sections").json()["data"]["items"][0]["root_folder_id"]
+    folder = post(client, "/folders", parent_id=root, name=uid()).json()["data"]["id"]
+    a, b = [post(client, "/notes", folder_id=folder).json()["data"] for _ in range(2)]
+    url = "/notes/batch-preview"
+    lid = a["library_id"]
+    selected = post(client, url, library_id=lid, action="select",
+                    matching=dict(folder_id=folder)).json()["data"]
+    assert selected["revisions"] == {a["id"]: "1", b["id"]: "1"}
+    assert post(client, "/notes/batch", library_id=lid, batch_id=selected["batch_id"],
+                note_ids=[a["id"]]).status_code == 422
+    extra = post(client, "/notes", folder_id=folder).json()["data"]
+    assert client.put("/api/v1/notes/"+a["id"]+"/pin", json=dict(
+        operation_id=uid(), library_epoch=client.epoch, library_id=lid,
+        expected_revision="1", edit_token=a["edit_token"], value=True)).status_code == 200
+    args = dict(library_id=lid, action="add", target="T", selection_id=selected["batch_id"])
+    assert post(client, url, **args, selected={extra["id"]:"1"}).status_code == 409
+    assert post(client, url, **args, selected={a["id"]:"2"}).status_code == 409
+    preview = post(client, url, **args, selected=selected["revisions"]).json()["data"]
+    assert preview["ready"] == [b["id"]] and preview["conflicts"] == [a["id"]]
+
+
+def test_restore_outside_trashed_parent(client):
+    from test_notes import post
+    from test_note_lifecycle import recycle, restore_group
+    root = client.get("/api/v1/sections").json()["data"]["items"][0]["root_folder_id"]
+    parent = post(client, "/folders", parent_id=root, name=uid()).json()["data"]["id"]
+    nid = post(client, "/notes", folder_id=parent).json()["data"]["id"]
+    assert recycle(client, "note", nid, "1").status_code == 200
+    assert recycle(client, "folder", parent, "1").status_code == 200
+    assert restore_group(client, "note", nid, "2").status_code == 410
+    assert restore_group(client, "note", nid, "2", target_folder_id=root).status_code == 200
+    row = client.get("/api/v1/notes/"+nid).json()["data"]
+    assert row["folder_id"] == root and row["revision"] == "3"
+
+
+def test_mixed_eligibility(client):
+    from test_notes import post
+    root = next(s["root_folder_id"] for s in client.get("/api/v1/bootstrap").json()["data"]["sections"]
+                if s["code"] == "work")
+    inbox = post(client, "/notes").json()["data"]
+    a, b = [post(client, "/notes", folder_id=root).json()["data"] for _ in range(2)]
+    lid = a["library_id"]
+    target = "Tag-" + uid()
+    a = client.patch("/api/v1/notes/"+a["id"]+"/metadata", json=dict(
+        library_id=lid, library_epoch=client.epoch, edit_token=a["edit_token"], expected_revision="1",
+        operation_id=uid(), new_tag_names=[target])).json()["data"]
+    selected = {r["id"]: r["revision"] for r in [a, b, inbox]}
+
+    def preview(action, **fields):
+        return post(client, "/notes/batch-preview", library_id=lid, selected=selected,
+                    action=action, **fields).json()["data"]
+
+    fav = preview("favorite", value=True)
+    assert fav["conflicts"] == [inbox["id"]] and fav["reasons"][inbox["id"]] == "INBOX_FAVORITE"
+    assert len(fav["ready"]) == 2
+    assert len(preview("favorite", value=False)["skipped"]) == 3
+    assert len(preview("archive", value=False)["skipped"]) == 3
+    assert len(preview("move", target=root)["skipped"]) == 2
+    assert len(preview("move", target=uid())["conflicts"]) == 3
+    tag = preview("add", target=" "+target.upper()+" ")
+    assert tag["skipped"] == [a["id"]] and tag["reasons"][a["id"]] == "NO_CHANGES"
+    assert preview("remove", target=a["tag_ids"][0])["ready"] == [a["id"]]
+    for batch, invalid in [(fav, inbox), (tag, a)]:
+        assert post(client, "/notes/batch", library_id=lid, batch_id=batch["batch_id"],
+                    note_ids=batch["ready"]+[invalid["id"]]).status_code == 422
+    post(client, "/notes", markdown=f"[real](note:{a['id']})")
+    trash = preview("trash")
+    assert trash["impacts"][a["id"]]["backlinks"] == 1
+    assert trash["impacts"][b["id"]]["backlinks"] == 0
+    post(client, "/notes", markdown=f"[new](note:{a['id']})")
+    assert post(client, "/notes/batch", library_id=lid, batch_id=trash["batch_id"],
+                note_ids=[a["id"]]).json()["data"]["items"][a["id"]] == "PREVIEW_CHANGED"
+    assert client.put("/api/v1/notes/"+b["id"]+"/pin", json=dict(
+        library_id=lid, operation_id=uid(), library_epoch=client.epoch, expected_revision="1",
+        edit_token=b["edit_token"], value=True)).status_code == 200
+    op = uid()
+    for _ in range(2):
+        result = post(client, "/notes/batch", operation_id=op, library_id=lid,
+                      batch_id=fav["batch_id"], note_ids=fav["ready"]).json()["data"]
+        assert result["items"] == {a["id"]: "success", b["id"]: "REVISION_CONFLICT"}
+    assert client.get("/api/v1/notes/"+a["id"]).json()["data"]["revision"] == "3"

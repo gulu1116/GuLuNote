@@ -1,6 +1,38 @@
 import { rememberTaskSource } from "../data/tasks";
 import { NoteTasks } from "../components/NoteTasks";
-import { registerPendingEditor } from "../data/pending-editor";
+import { backlinkRange } from "../lib/backlink";
+import { StructureHistory } from "../components/StructureHistory";
+import { BodyHistory } from "../lib/body-history";
+import { WritingMenu } from "../components/WritingMenu";
+import { type WritingCommand } from "../lib/writing-commands";
+import {
+  anchor,
+  marker,
+  placeholders,
+  replaceAnchor,
+  type UploadAnchor,
+} from "../data/upload-anchor";
+import { protectAssets, resolveUploadSlot } from "../data/server";
+import { local } from "../data/note-cache";
+import {
+  openEditor,
+  persist,
+  localInput,
+  cancelledInput,
+  discardDraft,
+  type Draft,
+} from "../data/edit-session";
+import { previewRestore, resolveCreated } from "../data/server";
+import { useBlocker, useLocation } from "react-router-dom";
+import { uid } from "../data/types";
+import { copyText } from "../lib/clipboard";
+import {
+  prepareLeave,
+  inputGuard,
+  checkNavigation,
+  registerLeaveGuard,
+  registerPendingEditor,
+} from "../data/pending-editor";
 import { exportServer, uploadServer } from "../data/server";
 import { copyPastedAssets } from "../lib/asset-copy";
 import { useEffect, useRef, useState, lazy, Suspense } from "react";
@@ -79,11 +111,12 @@ export function Editor() {
   const { data, replace } = useLibrary();
   const [loadError, setLoadError] = useState("");
   const note = data!.notes.find((n) => n.id === id);
+  const missing = !!id && !note && !!data!.listingGeneration;
   useEffect(() => {
-    if (!demoMode && note?.bodyLoaded === false) {
+    if (!demoMode && (missing || note?.bodyLoaded === false)) {
       let active = true;
       setLoadError("");
-      void ensureServerNote(note.id)
+      void ensureServerNote(id!)
         .then((d) => {
           if (active) {
             replace(d);
@@ -97,8 +130,8 @@ export function Editor() {
         active = false;
       };
     }
-  }, [id, note?.bodyLoaded]);
-  if (note?.bodyLoaded === false)
+  }, [id, note?.bodyLoaded, missing]);
+  if (missing || note?.bodyLoaded === false)
     return (
       <section className="content-panel">
         <p>{loadError || "正在读取正文…"}</p>
@@ -107,7 +140,7 @@ export function Editor() {
             className="secondary"
             onClick={() => {
               setLoadError("");
-              void ensureServerNote(note.id)
+              void ensureServerNote(id!)
                 .then(replace)
                 .catch((e) => setLoadError(e.message));
             }}
@@ -179,16 +212,39 @@ function NoteEditor({
   const [title, setTitle] = useState(note.title),
     [body, setBody] = useState(note.body),
     [mode, setMode] = useState<"source" | "read" | "split" | "rich">("source"),
-    [panel, setPanel] = useState(""),
+    [panel, setPanel] = useState(params.has("asset") ? "attachments" : ""),
+    [mergeText, setMergeText] = useState<string | null>(null),
     [status, setStatus] = useState(
       demoMode ? "已保存在此浏览器 · 演示数据" : "已保存到本地服务",
     ),
     [error, setError] = useState(""),
-    [composing, setComposing] = useState(false),
+    [composing, updateComposing] = useState(false),
     [busy, setBusy] = useState(false),
     [richKey, setRichKey] = useState(0),
     [compact, setCompact] = useState(false);
+  const locationKey = useLocation().key;
+  const request = params.has("column")
+    ? locationKey + ":" + params.toString()
+    : "";
+  const consumed = useRef<{
+    key: string;
+    invalid: boolean;
+    source: string;
+  } | null>(null);
+  const fresh = !!request && request !== consumed.current?.key;
+  const hit = !fresh
+    ? undefined
+    : body === note.body
+      ? backlinkRange(body, String(note.revision), params)
+      : null;
+  const expired = fresh
+    ? hit === null
+    : !!request &&
+      (consumed.current?.invalid ||
+        consumed.current?.source !== note.body ||
+        params.get("rev") !== String(note.revision));
   const [favoriteBusy, setFavoriteBusy] = useState(false);
+  const [command, setCommand] = useState<WritingCommand>();
   const [toolsOpen, setToolsOpen] = useState(false);
   const toolsButton = useRef<HTMLButtonElement>(null);
   const [writingWidth, setWritingWidth] = useState(900);
@@ -198,10 +254,13 @@ function NoteEditor({
     240,
     Math.max(240, writingWidth - 280),
   );
-  const [recoveredDraft, setRecoveredDraft] = useState<{
-    title: string;
-    body: string;
-  } | null>(null);
+  const [recoveredDraft, setRecoveredDraft] = useState<
+    | (Partial<Draft> & {
+        title: string;
+        body: string;
+      })
+    | null
+  >(null);
   useEffect(() => {
     if (note.libraryEpoch === data?.taskScope?.library_epoch)
       rememberTaskSource("note", data?.taskScope, note.id);
@@ -212,10 +271,24 @@ function NoteEditor({
   }, [panel]);
   const sourceInsert = useRef<((text: string) => void) | null>(null);
   const richInsert = useRef<((text: string) => void) | null>(null);
+  const history = useRef(new BodyHistory());
+  const hasRange = useRef(false);
   const richSelection = useRef<{ from: number; to: number }>({
     from: 0,
     to: 0,
   });
+  // The route identifies a positioning request, not an enduring selection.
+  // Commit consumption after render so abandoned renders can't swallow a hit.
+  useEffect(() => {
+    consumed.current = request
+      ? { key: request, invalid: expired, source: note.body }
+      : null;
+    if (!fresh) return;
+    if (!hit) setRewriteSelection(null);
+    hasRange.current = !!hit;
+    richSelection.current = hit ?? { from: 0, to: 0 };
+    if (hit && (mode === "rich" || mode === "read")) setMode("source");
+  }, [request, expired, note.body]);
   const uploadController = useRef<AbortController | undefined>(undefined);
   const [uploadProgress, setUploadProgress] = useState("");
   useEffect(() => () => uploadController.current?.abort(), []);
@@ -227,59 +300,130 @@ function NoteEditor({
     mounted = useRef(true),
     current = useRef({ title, body });
   current.current = { title, body };
+  const [initial] = useState(() => openEditor(note));
+  const session = useRef(initial);
+  const durable = useRef(Promise.resolve(true));
+  const [unsafe, setUnsafe] = useState(false);
+  const [conflict, setConflict] = useState(false);
+  const pinQueue = useRef(Promise.resolve());
+  const lastPins = useRef("");
+  const holdOriginals = (text: string) => {
+    if (demoMode) return;
+    const active = session.current;
+    const pins = [
+      active.writer,
+      ...(text.match(/asset:[0-9a-f-]{36}/gi) || []),
+    ].join(",");
+    if (lastPins.current === pins) return;
+    lastPins.current = pins;
+    pinQueue.current = pinQueue.current
+      .then(() => protectAssets(note.id, active))
+      .catch(() => {
+        lastPins.current = "";
+        if (mounted.current && session.current === active)
+          setError("离线原件占用尚未确认，请勿清理原件");
+      });
+  };
+  useEffect(() => {
+    const hold = () => holdOriginals(current.current.body);
+    hold();
+    window.addEventListener("online", hold);
+    return () => window.removeEventListener("online", hold);
+  }, [note.id]);
+  useEffect(() => {
+    if (panel === "attachments") lastPins.current = "";
+  }, [panel]);
   const saveRef = useRef<(manual: boolean) => Promise<void>>(null!);
+  const verifyLocal = async () => {
+    if (demoMode) return true;
+    const active = session.current,
+      version = seq.current;
+    const valid = await localInput(active, current.current).catch(() => false);
+    if (
+      !valid &&
+      mounted.current &&
+      dirty.current &&
+      active === session.current &&
+      version === seq.current
+    ) {
+      setUnsafe(true);
+      setStatus("此设备未保存草稿");
+      setError("本机草稿已放弃或无法核实，请复制、下载或重新编辑。");
+    }
+    return valid;
+  };
   const save = async (manual: boolean) => {
+    if (conflict && !manual) return;
     clearTimeout(timer.current);
     clearTimeout(draftTimer.current);
-    if (composing) return;
+    if (leaveState.current.composing) return;
     if (!manual && !dirty.current) return;
+    if (placeholders(current.current.body).length) {
+      setStatus("附件尚未完成，草稿仅在本机");
+      return;
+    }
     const payload = { ...current.current };
+    const activeSession = session.current;
     const version = seq.current;
     setBusy(true);
     setStatus("正在保存");
-    const operation = queue.current
-      .catch(() => {})
-      .then(async () => {
-        await run({
-          type: "note.content",
-          id: note.id,
-          libraryEpoch: note.libraryEpoch,
-          ...payload,
-          manual,
-        });
-        if (seq.current === version) {
-          dirty.current = false;
-          await clearDraft(note.id, note.libraryEpoch);
-          if (mounted.current) {
-            setStatus(
-              demoMode
-                ? manual
-                  ? "已保存在此浏览器，并留下手动版本"
-                  : "已保存在此浏览器"
-                : manual
-                  ? "已保存，并留下手动版本"
-                  : "已保存到本地服务",
-            );
-            setError("");
-          }
-        }
+    const operation = (async () => {
+      await run({
+        type: "note.content",
+        session: activeSession,
+        id: note.id,
+        libraryEpoch: note.libraryEpoch,
+        ...payload,
+        manual,
       });
+      if (seq.current === version && activeSession === session.current) {
+        dirty.current = false;
+        lastPins.current = "";
+        if (demoMode) await clearDraft(note.id, note.libraryEpoch);
+        setUnsafe(false);
+        setConflict(false);
+        if (mounted.current) {
+          setStatus(
+            demoMode
+              ? manual
+                ? "已保存在此浏览器，并留下手动版本"
+                : "已保存在此浏览器"
+              : manual
+                ? "已保存，并留下手动版本"
+                : "已保存到本地服务",
+          );
+          setError("");
+        }
+      }
+    })();
     queue.current = operation;
     try {
       await operation;
     } catch (e) {
-      try {
-        await putDraft(
-          note.id,
-          current.current.title,
-          current.current.body,
-          note.libraryEpoch,
-        );
-        if (mounted.current) setStatus("已保存在此浏览器，等待连接恢复");
-      } catch {
-        if (mounted.current) setStatus("当前更改尚未持久保存");
+      const safe = (await durable.current) && (await verifyLocal());
+      if (
+        mounted.current &&
+        seq.current === version &&
+        activeSession === session.current
+      ) {
+        setStatus(safe ? "有本机修改，等待核对" : "此设备未保存草稿");
+        setUnsafe(!safe);
+        setError((e as Error).message);
+        if (!demoMode && safe) {
+          void ensureServerNote(note.id, true)
+            .then((next) => {
+              if (
+                mounted.current &&
+                seq.current === version &&
+                activeSession === session.current
+              ) {
+                replace(next);
+                setConflict(true);
+              }
+            })
+            .catch(() => {});
+        }
       }
-      if (mounted.current) setError((e as Error).message);
     } finally {
       if (mounted.current) setBusy(false);
     }
@@ -294,9 +438,9 @@ function NoteEditor({
           active &&
           draft &&
           !dirty.current &&
-          (draft.body !== note.body || draft.title !== note.title)
+          (!demoMode || draft.body !== note.body || draft.title !== note.title)
         ) {
-          if ("recovered" in draft && draft.recovered) {
+          if (!demoMode || ("recovered" in draft && draft.recovered)) {
             setRecoveredDraft(draft);
             return;
           }
@@ -314,7 +458,7 @@ function NoteEditor({
       mounted.current = false;
       clearTimeout(timer.current);
       clearTimeout(draftTimer.current);
-      if (dirty.current)
+      if (demoMode && dirty.current)
         void putDraft(
           note.id,
           current.current.title,
@@ -326,46 +470,91 @@ function NoteEditor({
   useEffect(() => {
     if (dirty.current) {
       if (
-        current.current.title === note.title &&
-        current.current.body === note.body
+        !demoMode &&
+        note.origin?.edit_token !== session.current.origin?.edit_token
       ) {
-        dirty.current = false;
-        setStatus(demoMode ? "已保存在此浏览器" : "已保存到本地服务");
-        setError("");
+        const active = session.current;
+        void local
+          .then((db) => db.get("state", active.key))
+          .then((head) => {
+            if (
+              active === session.current &&
+              dirty.current &&
+              head?.origin?.edit_token !== note.origin?.edit_token
+            )
+              setConflict(true);
+          })
+          .catch(() => setConflict(true));
       }
       return;
     }
     if (
+      session.current.origin?.edit_token !== note.origin?.edit_token ||
+      demoMode
+    )
+      session.current = openEditor(note);
+    if (
       current.current.title !== note.title ||
       current.current.body !== note.body
     ) {
+      history.current = new BodyHistory();
+      hasRange.current = false;
+      richSelection.current = { from: 0, to: 0 };
+      setRewriteSelection(null);
       setTitle(note.title);
       setBody(note.body);
       current.current = { title: note.title, body: note.body };
       setRichKey((k) => k + 1);
       setStatus("已接收服务端更新");
     }
-  }, [note.revision, note.title, note.body]);
-  const edit = (next: { title: string; body: string }) => {
+  }, [note.revision, note.title, note.body, note.origin?.edit_token, busy]);
+  const frame = () => ({
+    body: current.current.body,
+    ...richSelection.current,
+  });
+  const step = (redo: boolean) => {
+    if (leaveState.current.composing) return;
+    const target = history.current.step(frame(), redo);
+    if (!target) return;
+    richSelection.current = { from: target.from, to: target.to };
+    hasRange.current = true;
+    setRewriteSelection(null);
+    edit({ ...current.current, body: target.body }, true);
+    setRichKey((k) => k + 1);
+  };
+  const edit = (next: { title: string; body: string }, replay = false) => {
+    if (replay && next.body === current.current.body) return;
+    if (!replay && next.body !== current.current.body)
+      history.current.record(frame(), leaveState.current.composing);
     current.current = next;
     setTitle(next.title);
     setBody(next.body);
     dirty.current = true;
+    holdOriginals(next.body);
     seq.current++;
     setStatus("有未保存更改");
     clearTimeout(draftTimer.current);
     {
       const v = seq.current;
-      void putDraft(note.id, next.title, next.body, note.libraryEpoch)
+      durable.current = (
+        demoMode
+          ? putDraft(note.id, next.title, next.body, note.libraryEpoch)
+          : persist(session.current, next)
+      )
         .then(() => {
-          if (mounted.current && dirty.current && v === seq.current)
-            setStatus("已保存在此浏览器");
+          if (mounted.current && dirty.current && v === seq.current) {
+            setStatus("有本机修改");
+            setUnsafe(false);
+          }
+          return true;
         })
         .catch(() => {
-          if (mounted.current) {
-            setStatus("当前更改尚未持久保存");
+          if (mounted.current && v === seq.current) {
+            setUnsafe(true);
+            setStatus("此设备未保存草稿");
             setError("浏览器存储不可用，请复制或下载草稿。");
           }
+          return false;
         });
     }
     clearTimeout(timer.current);
@@ -440,38 +629,136 @@ function NoteEditor({
       setRichKey((k) => k + 1);
     }
   };
-  const files = async (files: File[]) => {
-    uploadController.current?.abort();
-    const request = new AbortController();
-    uploadController.current = request;
-    for (const file of files) {
-      setStatus(`正在保存 ${file.name}`);
-      try {
-        setUploadProgress(`${file.name}：准备上传`);
-        const next = await uploadAsset(
+  const uploadSlot = async (slot: UploadAnchor, signal: AbortSignal) => {
+    const owner = session.current;
+    if (
+      !demoMode &&
+      (slot.library_id !== owner.origin?.library_id ||
+        slot.authorization_version !== owner.origin?.authorization_version)
+    )
+      throw Error("上传来源或授权已变化，请核对原件");
+    replaceAnchor(
+      current.current.body,
+      slot,
+      note.id,
+      note.libraryEpoch || "demo",
+      null,
+    );
+    const file = new File([slot.blob], slot.name, { type: slot.mime });
+    const next = await uploadAsset(
+      note.id,
+      file,
+      {
+        slot,
+        signal,
+        onProgress: (sent) =>
+          setUploadProgress(slot.name + " · " + sent + "/" + slot.size),
+      },
+      note.libraryEpoch,
+    );
+    if (!mounted.current || signal.aborted || owner !== session.current) return;
+    await resolveUploadSlot(
+      slot,
+      false,
+      owner.writer,
+      () =>
+        mounted.current &&
+        !signal.aborted &&
+        owner === session.current &&
+        placeholders(current.current.body).filter((id) => id === slot.id)
+          .length === 1,
+      () => {
+        const replacement = replaceAnchor(
+          current.current.body,
+          slot,
           note.id,
-          file,
-          {
-            signal: request.signal,
-            onProgress: (sent, total) =>
-              setUploadProgress(
-                `${file.name}：${Math.round((sent / Math.max(1, total)) * 100)}%`,
-              ),
-          },
-          note.libraryEpoch,
+          note.libraryEpoch || "demo",
+          next.uploadedAssetId,
         );
         replace(next);
-        const a = next.assets.find((a) => a.id === next.uploadedAssetId);
-        if (!a) throw Error("服务未返回新附件，请刷新后检查");
-        if (a.type.startsWith("image/"))
-          insert(`![${a.name.replace(/[[\]]/g, "")}](asset:${a.id})`);
-        setStatus("文件已保存");
-      } catch (e) {
-        setError(`${file.name}：${(e as Error).message}`);
-        if (request.signal.aborted) break;
-      }
+        edit({ ...current.current, body: replacement });
+        setRichKey((k) => k + 1);
+        return durable.current;
+      },
+    );
+  };
+  const repair = async (id: string, cancel = false) => {
+    const slot: UploadAnchor | undefined = await (
+      await local
+    ).get("state", "upload:" + id);
+    if (!slot) throw Error("本机没有此文件，请重新选择原件");
+    if (cancel) {
+      const owner = session.current;
+      const valid = () =>
+        mounted.current &&
+        session.current === owner &&
+        slot.noteId === note.id &&
+        slot.epoch === (note.libraryEpoch || "demo") &&
+        placeholders(current.current.body).filter((x) => x === id).length === 1;
+      await resolveUploadSlot(slot, true, owner.writer, valid, () => {
+        edit({
+          ...current.current,
+          body: replaceAnchor(
+            current.current.body,
+            slot,
+            note.id,
+            note.libraryEpoch || "demo",
+            null,
+          ),
+        });
+        setRichKey((k) => k + 1);
+        return durable.current;
+      });
+      return;
     }
-    if (uploadController.current === request) setUploadProgress("");
+    if (slot.resolution) throw Error("该占位正在处理，请核对原件");
+    const request = new AbortController();
+    uploadController.current = request;
+    try {
+      await uploadSlot(slot, request.signal);
+    } finally {
+      setUploadProgress("");
+    }
+  };
+  const files = async (files: File[]) => {
+    if (!files.length) return;
+    const slots = files.map((f, i) =>
+      anchor(
+        f,
+        note.libraryEpoch || "demo",
+        note.id,
+        session.current.writer,
+        i,
+        session.current.origin,
+      ),
+    );
+    insert(slots.map((slot) => marker(slot.id)).join("\n"));
+    const request = new AbortController();
+    uploadController.current = request;
+    const failures: string[] = [];
+    try {
+      const db = await local;
+      const tx = db.transaction("state", "readwrite");
+      for (const slot of slots) await tx.store.put(slot, "upload:" + slot.id);
+      await tx.done;
+      for (const slot of slots) {
+        if (!mounted.current || request.signal.aborted) break;
+        setUploadProgress(slot.name);
+        try {
+          await uploadSlot(slot, request.signal);
+        } catch (e) {
+          failures.push(
+            slot.name + " #" + (slot.order + 1) + " " + (e as Error).message,
+          );
+        }
+      }
+    } catch (e) {
+      failures.push((e as Error).message);
+    }
+    if (mounted.current) {
+      if (failures.length) setError(failures.join(" · "));
+      if (uploadController.current === request) setUploadProgress("");
+    }
   };
   useEffect(() => {
     const grid = document.querySelector(".writing-grid");
@@ -489,7 +776,9 @@ function NoteEditor({
     observer.observe(grid);
     return () => observer.disconnect();
   }, [mode]);
-  const changeMode = (m: typeof mode) => {
+  const changeMode = async (m: typeof mode) => {
+    if ((await prepareLeave("mode")).some((r) => r.status === "needs-action"))
+      return;
     if (m === "split" && compact) {
       setMode("source");
       notify("窗口较窄，已切换为编辑；放大后可再次打开分栏");
@@ -549,6 +838,134 @@ function NoteEditor({
       }),
     [note.id],
   );
+  const leaveState = useRef({ composing, conflict });
+  leaveState.current.conflict = conflict;
+  const setComposing = (active: boolean) => {
+    leaveState.current.composing = active;
+    if (!active) history.current.finishComposition();
+    if (active) clearTimeout(timer.current);
+    updateComposing(active);
+  };
+  useEffect(
+    () =>
+      registerLeaveGuard(
+        note.id,
+        inputGuard(
+          () => ({
+            ...leaveState.current,
+            session: session.current,
+            seq: seq.current,
+            dirty: dirty.current,
+            durable: durable.current,
+            verifyLocal,
+          }),
+          () => saveRef.current(false),
+        ),
+      ),
+    [note.id],
+  );
+  const blank = note.title === "未命名笔记" && !body && title === note.title;
+  const blocker = useBlocker(
+    () => dirty.current || blank || leaveState.current.composing,
+  );
+  const navigation = useRef(blocker);
+  navigation.current = blocker;
+  useEffect(() => {
+    if (blocker.state !== "blocked") return;
+    let active = true;
+    void checkNavigation(
+      () => {
+        const live = navigation.current;
+        if (
+          !active ||
+          !mounted.current ||
+          live.state !== "blocked" ||
+          live !== blocker
+        )
+          return null;
+        return {
+          target: live.location.key,
+          instance: initial,
+          noteId: note.id,
+          seq: seq.current,
+          composing: leaveState.current.composing,
+        };
+      },
+      blocker,
+      async () => {
+        if (
+          blank &&
+          !dirty.current &&
+          confirm("空白未命名笔记，移入回收站？取消则保留。")
+        )
+          await run({ type: "note.delete", id: note.id });
+      },
+      (error) => setError((error as Error).message),
+    );
+    return () => {
+      active = false;
+    };
+  }, [blocker, note.id, initial]);
+  const comparison: Partial<Draft> & { title: string; body: string } =
+    recoveredDraft || {
+      ...current.current,
+      key: session.current.key,
+      origin: session.current.origin,
+      seq: session.current.seq,
+    };
+  const sameScope =
+    demoMode ||
+    (comparison.origin &&
+      note.origin &&
+      comparison.origin.library_id === note.origin.library_id &&
+      comparison.origin.library_epoch === note.libraryEpoch);
+  async function resolve(choice: "merge" | "remote" | "copy") {
+    if (choice === "copy") {
+      if (placeholders(comparison.body).length) throw Error("请先处理上传占位");
+      const id = uid();
+      await run({
+        type: "note.create",
+        recover: true,
+        note: { ...note, id, title: comparison.title, body: comparison.body },
+      });
+      navigate("/notes/" + resolveCreated(id));
+      return;
+    }
+    if (recoveredDraft && dirty.current) throw Error("请先处理正在编辑的内容");
+    if (choice === "merge" && mergeText === null) {
+      setMergeText(comparison.body);
+      return;
+    }
+    const merged = choice === "merge" ? mergeText : null;
+    if (choice === "merge" && (merged === null || !sameScope)) return;
+    if (!confirm("确认处理本机草稿并采用所选内容？")) return;
+    const active = session.current,
+      version = seq.current;
+    if (comparison.key && (recoveredDraft || !(await cancelledInput(active))))
+      await discardDraft(comparison.key, comparison.seq, comparison);
+    if (session.current !== active || version !== seq.current)
+      throw Error("已有新输入，请重新核对");
+    setUnsafe(false);
+    setMergeText(null);
+    session.current = openEditor(note);
+    setConflict(false);
+    setRecoveredDraft(null);
+    setError("");
+    clearTimeout(timer.current);
+    if (merged !== null) edit({ title: comparison.title, body: merged });
+    else {
+      dirty.current = false;
+      history.current = new BodyHistory();
+      hasRange.current = false;
+      richSelection.current = { from: 0, to: 0 };
+      setRewriteSelection(null);
+      setTitle(note.title);
+      setBody(note.body);
+      current.current = { title: note.title, body: note.body };
+      setStatus("已使用服务版本");
+    }
+    setRichKey((k) => k + 1);
+  }
   return (
     <div
       className={`note-editor-with-assistant ${assistantOpen ? "assistant-open" : ""} ${assistantPage ? "inspector-page" : ""}`}
@@ -572,6 +989,10 @@ function NoteEditor({
             <input
               className="title-input"
               aria-label="笔记标题"
+              maxLength={512}
+              onFocus={(e) => {
+                if (title === "未命名笔记") e.currentTarget.select();
+              }}
               value={title}
               onCompositionStart={() => setComposing(true)}
               onCompositionEnd={() => setComposing(false)}
@@ -610,6 +1031,7 @@ function NoteEditor({
                     try {
                       await run({
                         type: "note.meta",
+                        original: note,
                         id: note.id,
                         patch: { favorite: !note.favorite },
                       });
@@ -712,6 +1134,11 @@ function NoteEditor({
             >
               附件 {data!.assets.filter((a) => a.noteId === note.id).length}
             </button>
+            {!demoMode && (
+              <button role="menuitem" onClick={() => setPanel("structure")}>
+                结构变更
+              </button>
+            )}
             <button role="menuitem" onClick={() => setPanel("history")}>
               版本历史
             </button>
@@ -769,6 +1196,30 @@ function NoteEditor({
           <p className="inline-note">这篇笔记已归档，仍可阅读和编辑。</p>
         )}
         <ErrorMessage message={error} />
+        {(expired ||
+          (params.has("rev") &&
+            params.get("rev") !== String(note.revision))) && (
+          <p role="status">原命中位置已变化，请核对当前详情。</p>
+        )}
+        {placeholders(body).map((id, i) => (
+          <div key={id} className="inline-note">
+            待上传 {i + 1}
+            <button
+              disabled={!!uploadProgress}
+              onClick={() => void repair(id).catch((e) => setError(e.message))}
+            >
+              重试原件
+            </button>
+            <button
+              disabled={!!uploadProgress}
+              onClick={() =>
+                void repair(id, true).catch((e) => setError(e.message))
+              }
+            >
+              取消占位
+            </button>
+          </div>
+        ))}
         {uploadProgress && (
           <p role="status">
             {uploadProgress}{" "}
@@ -777,32 +1228,97 @@ function NoteEditor({
             </button>
           </p>
         )}
-        {recoveredDraft && (
+        {unsafe && <div role="alert">此设备未保存草稿，请先复制或下载</div>}
+        {(unsafe || dirty.current) && (
+          <button onClick={() => void copyText(body)}>复制正文</button>
+        )}
+        {(recoveredDraft || conflict || (unsafe && !demoMode)) && (
           <div className="inline-note">
-            发现此浏览器先前留下的草稿，请核对后恢复。
-            <button
-              onClick={() => {
-                edit(recoveredDraft);
-                setRecoveredDraft(null);
-              }}
-            >
-              恢复此草稿
+            <strong>请核对本机与服务版本</strong>
+            <pre>
+              本机 · {comparison.title}{" "}
+              {comparison.updatedAt &&
+                new Date(comparison.updatedAt).toLocaleString()}
+              {"\n"}
+              {comparison.body}
+            </pre>
+            <pre>
+              服务 · {note.title} {note.updatedAt} · r{note.revision}
+              {"\n"}
+              {note.body}
+            </pre>
+            <button onClick={() => void copyText(comparison.body)}>
+              复制草稿
             </button>
             <button
-              onClick={() => {
+              onClick={() =>
                 downloadBlob(
-                  new Blob([recoveredDraft.body], { type: "text/markdown" }),
-                  safeName(recoveredDraft.title) + "-草稿.md",
-                );
-              }}
+                  new Blob([comparison.body]),
+                  safeName(comparison.title) + "-草稿.md",
+                )
+              }
             >
               下载草稿
             </button>
-            <button onClick={() => setRecoveredDraft(null)}>暂不恢复</button>
+            <button
+              onClick={() =>
+                void resolve("copy").catch((e) => setError(e.message))
+              }
+            >
+              另存新笔记
+            </button>
+            {sameScope && mergeText !== null && (
+              <textarea
+                rows={12}
+                aria-label="核对并编辑合并正文"
+                value={mergeText}
+                onChange={(e) => setMergeText(e.target.value)}
+              />
+            )}
+            {sameScope && (
+              <button
+                onClick={() =>
+                  void resolve("merge").catch((e) => setError(e.message))
+                }
+              >
+                {mergeText === null ? "核对并手工合并" : "采用合并正文"}
+              </button>
+            )}
+            <button
+              onClick={() =>
+                void resolve("remote").catch((e) => setError(e.message))
+              }
+            >
+              放弃草稿，使用服务版本
+            </button>
+            <button
+              onClick={() => {
+                setRecoveredDraft(null);
+                setConflict(false);
+              }}
+            >
+              稍后核对
+            </button>
           </div>
         )}
         <div
           className="writing-grid"
+          onKeyDownCapture={(e) => {
+            if (
+              e.nativeEvent.isComposing ||
+              leaveState.current.composing ||
+              !(e.metaKey || e.ctrlKey) ||
+              !(e.target as Element).closest(".cm-content,.ProseMirror") ||
+              (e.target as Element).closest("input,textarea")
+            )
+              return;
+            const key = e.key.toLowerCase();
+            if (key === "z" || key === "y") {
+              e.preventDefault();
+              e.stopPropagation();
+              step(e.shiftKey || key === "y");
+            }
+          }}
           onCompositionStart={() => setComposing(true)}
           onCompositionEnd={() => setComposing(false)}
           data-mode={mode}
@@ -821,8 +1337,17 @@ function NoteEditor({
           {mode === "rich" ? (
             <Suspense fallback={<p>正在加载富文本编辑器…</p>}>
               <RichEditor
+                onCommand={setCommand}
                 key={richKey}
                 initial={body}
+                history={{
+                  step,
+                  canUndo: history.current.canUndo,
+                  canRedo: history.current.canRedo,
+                }}
+                initialRange={
+                  hasRange.current ? richSelection.current : undefined
+                }
                 onReady={(fn) => {
                   richInsert.current = fn;
                 }}
@@ -831,6 +1356,7 @@ function NoteEditor({
                 onError={setError}
                 onSelection={(from, to) => {
                   if (!selectionLocked.current) {
+                    hasRange.current = true;
                     richSelection.current = { from, to };
                     setRewriteSelection(
                       to > from
@@ -850,12 +1376,42 @@ function NoteEditor({
           ) : (
             <>
               <SourceEditor
+                key={richKey + ":" + request}
+                initialRange={
+                  fresh
+                    ? (hit ?? undefined)
+                    : hasRange.current
+                      ? richSelection.current
+                      : undefined
+                }
+                onRange={(from, to) => {
+                  if (!selectionLocked.current) {
+                    hasRange.current = true;
+                    richSelection.current = { from, to };
+                  }
+                }}
+                onCommand={setCommand}
                 onSelectionChange={setRewriteSelection}
                 value={body}
-                onChange={(body) => edit({ ...current.current, body })}
+                onHistory={step}
+                onChange={(body, replay, steps) => {
+                  if (replay)
+                    history.current.follow(
+                      frame(),
+                      body,
+                      replay === "redo",
+                      steps,
+                    );
+                  edit({ ...current.current, body }, !!replay);
+                }}
                 onComposition={setComposing}
                 onSave={() => void save(true)}
-                highlight={params.get("highlight") || undefined}
+                highlight={
+                  params.has("column")
+                    ? undefined
+                    : params.get("highlight") || undefined
+                }
+                line={Number(params.get("line"))}
                 onFiles={(f) => void files(f)}
                 onPaste={paste}
                 onReady={(fn) => {
@@ -890,7 +1446,7 @@ function NoteEditor({
             >
               内部引用
             </button>
-            {error && (
+            {(error || unsafe || dirty.current) && (
               <button
                 className="text-button"
                 onClick={() =>
@@ -905,33 +1461,60 @@ function NoteEditor({
             )}
           </div>
         </div>
+        {command && (
+          <WritingMenu
+            note={note}
+            command={command}
+            onClose={() => setCommand(undefined)}
+          />
+        )}
         {panel === "attachments" && (
           <Attachments
             note={{ ...note, body }}
+            onFiles={files}
             onClose={() => setPanel("")}
             onInsert={insert}
           />
         )}{" "}
+        {panel === "structure" && (
+          <StructureHistory note={note} onClose={() => setPanel("")} />
+        )}
         {panel === "history" && (
           <History
             note={note}
             onClose={() => setPanel("")}
-            onRestore={async (id) => {
+            onRestore={async (id, v) => {
               clearTimeout(timer.current);
               clearTimeout(draftTimer.current);
-              await queue.current.catch(() => {});
-              const v = data!.versions.find((v) => v.id === id)!;
+              if (dirty.current || composing) throw Error("请先处理本机修改");
+              await queue.current;
+              const token = demoMode
+                ? undefined
+                : await previewRestore(note, id);
+              if (token?.missing.length)
+                throw Error("缺少附件 " + token.missing.join("、"));
+              if (
+                dirty.current ||
+                !confirm("恢复所选版本？将先保护当前标题和正文。")
+              )
+                throw Error("恢复已停止");
+
               await run({
                 type: "history.restore",
+                original: note,
+                token: token?.preview_token,
                 id: note.id,
                 versionId: id,
               });
+              if (dirty.current || !mounted.current || !demoMode) return;
               seq.current++;
               dirty.current = false;
               setTitle(v.title);
               setBody(v.body);
               current.current = { title: v.title, body: v.body };
-              await clearDraft(note.id, note.libraryEpoch);
+              if (demoMode) await clearDraft(note.id, note.libraryEpoch);
+              setUnsafe(false);
+              setConflict(false);
               setStatus(
                 demoMode ? "已在此浏览器恢复所选版本" : "已恢复所选版本",
               );

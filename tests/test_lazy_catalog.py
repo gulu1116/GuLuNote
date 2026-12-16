@@ -11,7 +11,8 @@ def test_catalog_and_headers_are_lightweight_and_backlinks_are_authoritative(cli
     data = client.get("/api/v1/notes").json()["data"]["items"]
     assert all("markdown" not in n and len(n["excerpt"]) <= 320 for n in data)
     catalog = client.get("/api/v1/sync/catalog").json()["data"]
-    assert set(catalog) == {"folders", "tags", "assets"}
+    assert set(catalog) == {"folders", "tags", "assets", "start_cursor", "library_epoch"}
+    assert catalog["start_cursor"] and catalog["library_epoch"] == client.epoch
     assert "重要正文" not in str(catalog)
     assert [
         n["id"]
@@ -52,10 +53,93 @@ def test_header_pagination_is_complete_and_rejects_changed_results(client):
             "title": "新标题",
         },
     )
-    assert changed.status_code == 200
+    assert changed.status_code == 409
+    from test_note_recovery import scope
+    path = "/api/v1/notes/"+seen[0]
+    original = client.get(path).json()["data"]
+    assert client.patch(path+"/metadata", json=dict(scope(original), operation_id=uid(),
+                        expected_revision="1", title="新标题")).status_code == 200
     assert (
         client.get("/api/v1/notes", params={"limit": 10, "cursor": first["next_cursor"]}).json()[
             "error"
         ]["code"]
         == "SEARCH_CHANGED"
     )
+
+
+def test_scoped_branches_and_pages(client):
+    boot = client.get("/api/v1/bootstrap").json()["data"]
+    work = next(s for s in boot["sections"] if s["code"] == "work")
+    def folder(parent):
+        return post(client,"/folders",name=uid(),parent_id=parent).json()["data"]["id"]
+    a = folder(work["root_folder_id"])
+    b = folder(a)
+    c = folder(b)
+    other = folder(work["root_folder_id"])
+    hidden = folder(other)
+    def catalog(**fields):
+        d = client.get("/api/v1/sync/catalog",params=dict(partial=True, **fields)).json()["data"]
+        assert not d["assets"] and d["library_epoch"] == boot["library_epoch"]
+        return {f["id"] for f in d["folders"]}
+    assert catalog() >= {a,other}
+    assert not catalog() & {b,c,hidden}
+    assert catalog(path_id=b) >= {a,b,c} and hidden not in catalog(path_id=b)
+    ids = [post(client,"/notes",folder_id=c,title=t).json()["data"]["id"] for t in ["Z","A"]]
+    params = dict(section_id=work["id"],folder_id=c,sort="title",limit=1)
+    def page(**args):
+        return client.get("/api/v1/notes",params={**params, **args})
+    first = page().json()["data"]
+    assert first["items"][0]["id"] == ids[1]
+    cursor = first["next_cursor"]
+    assert page(cursor=cursor).json()["data"]["items"][0]["id"] == ids[0]
+    for field,value in [("sort","time"),("section_id",uid()),("tag_id",uid()),("favorite",True)]:
+        assert page(cursor=cursor,**{field:value}).status_code == 409
+    assert not page(tag_id=uid()).json()["data"]["items"]
+    assert not page(favorite=True).json()["data"]["items"]
+    assert len(page(folder_id="",under=a,limit=5).json()["data"]["items"]) == 2
+    folder(a)
+    assert page(cursor=cursor).status_code == 409
+
+
+def home_snapshot(client,db):
+    from datetime import timedelta
+    from sqlalchemy import update
+    from app.core.types import now
+    from app.modules.notes.schema import notes
+    boot = client.get("/api/v1/bootstrap").json()["data"]
+    root = next(s["root_folder_id"] for s in boot["sections"] if s["code"] == "work")
+    parent = post(client,"/folders",name="parent",parent_id=root).json()["data"]["id"]
+    child = post(client,"/folders",name="hidden",parent_id=parent).json()["data"]["id"]
+    rows = [post(client,"/notes",title=f"row {i}",folder_id=child if i<43 else None).json()["data"]
+            for i in range(78)]
+    # 32 newer archived pins fill the ordinary initial page. Active pins are older.
+    stamp = now()
+    with db.engine.begin() as c:
+        for i,row in enumerate(rows):
+            c.execute(update(notes).where(notes.c.id==row["id"]).values(
+                archived_at=stamp if i<32 else None, is_pinned=i<41,
+                updated_at=stamp+timedelta(seconds=(100 if i<32 else 0)+i//2)))
+    def listing(**params):
+        return client.get("/api/v1/notes",params=params).json()["data"]
+    ordinary=listing(include_archived=True,limit=30)
+    truth=listing(limit=100,count=True)
+    data=listing(home=True)
+    assert child not in {f["id"] for f in client.get("/api/v1/sync/catalog?partial=true").json()["data"]["folders"]}
+    items = sorted(truth["items"], key=lambda n:n["id"])
+    items.sort(key=lambda n:n["updated_at"],reverse=True)
+    pins = [n for n in items if n["is_pinned"]]
+    assert data["totals"] == {"recent":truth["total"],"pinned":len(pins),"inbox":35}
+    for key, expected in [("recent",items),("pinned",pins)]:
+        ids = [n["id"] for n in data[key]]
+        print("workbench",key,data["totals"][key],ids)
+        assert ids==[n["id"] for n in expected[:6]] and len(ids)==6
+        assert all("markdown" not in n for n in data[key])
+        assert not set(ids)&{n["id"] for n in ordinary["items"]}
+    assert data["pinned"][0]["folder_path"]==["parent","hidden"]
+    assert not listing(folder_id=parent,count=True)["total"]
+    assert client.get("/api/v1/notes/"+rows[32]["id"]).json()["data"]["id"]==rows[32]["id"]
+    return data
+
+
+def test_home_snapshot(client,db):
+    home_snapshot(client,db)

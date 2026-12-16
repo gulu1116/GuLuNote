@@ -1,6 +1,12 @@
 import { PrintTransfer } from "./pages/PrintTransfer";
 import { Component, type ErrorInfo, type ReactNode } from "react";
-import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import {
+  createBrowserRouter,
+  createRoutesFromElements,
+  Navigate,
+  Route,
+  RouterProvider,
+} from "react-router-dom";
 import { LibraryProvider } from "./data/context";
 import { AppearanceProvider } from "./hooks/appearance";
 import { AppShell } from "./components/AppShell";
@@ -36,46 +42,49 @@ class Boundary extends Component<{ children: ReactNode }, { error: boolean }> {
     );
   }
 }
+const router = createBrowserRouter(
+  createRoutesFromElements(
+    <>
+      <Route path="print/transfer/:id" element={<PrintTransfer />} />
+      <Route element={<AppShell />}>
+        <Route index element={<Navigate to="/home" replace />} />
+        <Route path="home" element={<Home />} />
+        <Route path="library" element={<Library />} />
+        <Route path="archive" element={<Library />} />
+        <Route path="trash" element={<Trash />} />
+        <Route path="organize" element={<Organize />} />
+        <Route path="knowledge" element={<Knowledge />} />
+        <Route
+          path="sections/:section/folders/:folderId"
+          element={<Library />}
+        />
+        <Route path="inbox" element={<Library />} />
+        <Route path="notes/:id" element={<Editor />} />
+        <Route path="search" element={<Search />} />
+        <Route path="planner" element={<Planner />} />
+        <Route path="assistant" element={<Assistant />} />
+        <Route path="settings" element={<Settings />} />
+        <Route path="settings/:tab" element={<Settings />} />
+        <Route path="activity" element={<Activity />} />
+        <Route
+          path="*"
+          element={
+            <section className="content-panel glass">
+              <h1>这个页面不存在</h1>
+              <a href="/home">返回工作台</a>
+            </section>
+          }
+        />
+      </Route>
+    </>,
+  ),
+);
 export default function App() {
   return (
     <Boundary>
       <AppearanceProvider>
         <LibraryProvider>
-          <BrowserRouter>
-            <Routes>
-              <Route path="print/transfer/:id" element={<PrintTransfer />} />
-              <Route element={<AppShell />}>
-                <Route index element={<Navigate to="/home" replace />} />
-                <Route path="home" element={<Home />} />
-                <Route path="library" element={<Library />} />
-                <Route path="archive" element={<Library />} />
-                <Route path="trash" element={<Trash />} />
-                <Route path="organize" element={<Organize />} />
-                <Route path="knowledge" element={<Knowledge />} />
-                <Route
-                  path="sections/:section/folders/:folderId"
-                  element={<Library />}
-                />
-                <Route path="inbox" element={<Library />} />
-                <Route path="notes/:id" element={<Editor />} />
-                <Route path="search" element={<Search />} />
-                <Route path="planner" element={<Planner />} />
-                <Route path="assistant" element={<Assistant />} />
-                <Route path="settings" element={<Settings />} />
-                <Route path="settings/:tab" element={<Settings />} />
-                <Route path="activity" element={<Activity />} />
-                <Route
-                  path="*"
-                  element={
-                    <section className="content-panel glass">
-                      <h1>这个页面不存在</h1>
-                      <a href="/home">返回工作台</a>
-                    </section>
-                  }
-                />
-              </Route>
-            </Routes>
-          </BrowserRouter>
+          <RouterProvider router={router} />
         </LibraryProvider>
       </AppearanceProvider>
     </Boundary>

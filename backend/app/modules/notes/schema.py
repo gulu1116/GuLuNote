@@ -4,6 +4,7 @@ from app.infrastructure.schema import (
     CHAR,
     COUNT,
     ID,
+    JSON,
     Index,
     String,
     TEXT,
@@ -34,6 +35,7 @@ notes = table(
 )
 versions = table(
     "note_versions",
+    C("kind", String(16), nullable=False, server_default="protected"),
     C("id", ID, primary_key=True),
     C("note_id", ID, nullable=False),
     C("library_id", ID, nullable=False),
@@ -53,4 +55,19 @@ previews = table(
     C("target_id", ID, nullable=False),
     C("dependency_hash", CHAR(64), nullable=False),
     C("expires_at", TIME, nullable=False),
+)
+batches = table(
+    "note_batches",
+    C("id", ID, primary_key=True),
+    C("library_id", ID, nullable=False),
+    C("epoch", ID, nullable=False),
+    C("parameters", JSON, nullable=False),
+    C("expires_at", TIME, nullable=False),
+)
+batch_items = table(
+    "note_batch_items",
+    C("batch_id", ID, primary_key=True),
+    C("note_id", ID, primary_key=True),
+    C("revision", COUNT, nullable=False),
+    C("status", String(32), nullable=False),
 )

@@ -1,4 +1,5 @@
 import { openDB } from "idb";
+import { checksum } from "./upload-anchor";
 import { type LibraryData, type Note } from "./types";
 export const local = openDB("gulunote-server-v1", 3, {
   upgrade(db) {
@@ -18,45 +19,251 @@ export const cacheMatches = (
   h?: { revision: string; hash?: string },
 ) =>
   !!h &&
-  (h.revision === String(n.revision) ||
-    (!!n.contentHash && h.hash === n.contentHash));
+  h.revision === String(n.revision) &&
+  !!n.contentHash &&
+  h.hash === n.contentHash;
+
+type CacheData = Pick<LibraryData, "notes" | "versions" | "assets">;
+type BodyBundle = Pick<CacheData, "versions" | "assets"> & { note: Note };
+
+function bundleFor(note: Note, data: CacheData): BodyBundle {
+  return {
+    note,
+    versions: data.versions.filter((v) => v.noteId === note.id),
+    assets: data.assets.filter((a) => a.noteId === note.id),
+  };
+}
+
+// Empty lists are legitimate for a lazy read. Each loaded row is a
+// note-specific reference, even when the underlying file bytes are shared.
+function ownedBy(
+  bundle: BodyBundle | undefined,
+  id: string,
+): bundle is BodyBundle {
+  if (bundle?.note?.id !== id) return false;
+  for (const rows of [bundle.versions, bundle.assets]) {
+    if (!Array.isArray(rows)) return false;
+    for (const row of rows)
+      if (row?.noteId !== id || typeof row.id !== "string" || !row.id)
+        return false;
+  }
+  return true;
+}
+
+type Scope = {
+  library_id: string;
+  library_epoch: string;
+  authorization_version: string;
+  capabilities?: { note_recovery_v1?: boolean };
+};
+
+function matchesHeader(
+  bundle: BodyBundle | undefined,
+  header: Note,
+  boot: Scope,
+): bundle is BodyBundle {
+  if (!ownedBy(bundle, header.id)) return false;
+  const body = bundle.note,
+    proof = body.origin;
+  if (
+    body.libraryEpoch !== boot.library_epoch ||
+    body.bodyLoaded !== true ||
+    typeof body.body !== "string" ||
+    typeof body.title !== "string" ||
+    body.title !== header.title ||
+    body.revision !== header.revision ||
+    body.contentHash !== header.contentHash
+  )
+    return false;
+  // A legacy read without editing support must not acquire a new proof.
+  if (!proof) return !header.origin && !boot.capabilities?.note_recovery_v1;
+  return (
+    proof.library_id === boot.library_id &&
+    proof.library_epoch === boot.library_epoch &&
+    !!boot.authorization_version &&
+    proof.authorization_version === boot.authorization_version &&
+    proof.base_revision === String(header.revision) &&
+    proof.base_content_hash === header.contentHash &&
+    typeof proof.edit_token === "string" &&
+    proof.edit_token.length > 0 &&
+    (!header.origin ||
+      (proof.edit_token === header.origin.edit_token &&
+        proof.authorization_version === header.origin.authorization_version))
+  );
+}
+
+// Unlike a lazy header, a covered window has a known body and original proof.
+function coversWindow(
+  bundle: BodyBundle | undefined,
+  visible: Note,
+  boot: Scope | undefined,
+) {
+  return (
+    !!boot &&
+    !!visible.origin &&
+    matchesHeader(bundle, visible, boot) &&
+    bundle.note.body === visible.body
+  );
+}
+
+export class SnapshotChanged extends Error {}
+export async function sharedCursor(epoch: string) {
+  const saved = await (await local).get("state", "sync_cursor");
+  return saved?.epoch === epoch ? String(saved.cursor) : "";
+}
+export async function invalidateCursor(epoch: string, expected: string) {
+  const tx = (await local).transaction("state", "readwrite");
+  const saved = await tx.store.get("sync_cursor");
+  if (saved?.epoch === epoch && saved.cursor === expected)
+    await tx.store.delete("sync_cursor");
+  await tx.done;
+}
+
+type Snapshot = {
+  mergeTasks?: (data: LibraryData) => LibraryData;
+  patch?: boolean;
+  tree?: boolean;
+  covered?: Note[];
+  partial?: boolean;
+  prune?: boolean;
+  data: LibraryData;
+  cursor?: string;
+  library?: string;
+  prior?: string;
+  removed?: string[];
+};
+
+// A cursor certifies the entire window. Commit it together with bodies, index and headers.
 export async function rememberBodies(
-  data: Pick<LibraryData, "notes" | "versions" | "assets">,
+  data: CacheData,
   epoch: string,
+  snapshot?: Snapshot,
 ) {
   const db = await local,
     tx = db.transaction(["state", "bodies"], "readwrite");
-  const index: BodyIndex =
-    (await tx.objectStore("state").get("body_index:" + epoch)) || {};
-  for (const n of data.notes) {
-    if (n.bodyLoaded === false) continue;
-    await tx
-      .objectStore("bodies")
-      .put(
-        {
-          note: { ...n, bodyLoaded: true, cached: true },
-          versions: data.versions.filter((v) => v.noteId === n.id),
-          assets: data.assets.filter((a) => a.noteId === n.id),
-        },
+  const store = tx.objectStore("state"),
+    bodies = tx.objectStore("bodies");
+  try {
+    const key = "body_index:" + epoch;
+    const index: BodyIndex = (await store.get(key)) || {};
+    const boot = await store.get("bootstrap");
+    if (
+      boot &&
+      (boot.library_epoch !== epoch ||
+        (snapshot?.library && boot.library_id !== snapshot.library))
+    )
+      throw new SnapshotChanged("缓存知识库已切换，请重新读取");
+    const old = await store.get("sync_cursor");
+    const cursor = old?.epoch === epoch ? old.cursor : "";
+    if (snapshot?.prior !== undefined && cursor !== snapshot.prior)
+      throw new SnapshotChanged("其他页面已推进同步，请重新读取");
+    const cached = snapshot && (await store.get("cache"));
+    const previous: LibraryData | undefined =
+      cached?.epoch === epoch ? cached.data : undefined;
+    const priorNotes = new Map(previous?.notes.map((n) => [n.id, n]));
+    for (const n of snapshot?.covered || []) {
+      const stored = priorNotes.get(n.id);
+      if (
+        !stored ||
+        stored.title !== n.title ||
+        stored.libraryEpoch !== epoch ||
+        !cacheMatches(n, index[n.id]) ||
+        !cacheMatches(stored, index[n.id]) ||
+        !coversWindow(await bodies.get(epoch + ":" + n.id), n, boot)
+      )
+        throw new SnapshotChanged("已有修订未完整落盘，请重新同步");
+    }
+    const removed = new Set(snapshot?.removed);
+    if (snapshot?.prune) {
+      const visible = new Set(snapshot.data.notes.map((n) => n.id));
+      for (const id of Object.keys(index))
+        if (!visible.has(id)) removed.add(id);
+    }
+    for (const n of data.notes) {
+      if (n.bodyLoaded === false) continue;
+      if (
+        [index[n.id], priorNotes.get(n.id)].some(
+          (item) => item && BigInt(item.revision) > BigInt(n.revision),
+        )
+      )
+        throw new SnapshotChanged("本机已有较新版本，请重新读取");
+      await bodies.put(
+        bundleFor({ ...n, bodyLoaded: true, cached: true }, data),
         epoch + ":" + n.id,
       );
-    index[n.id] = { revision: String(n.revision), hash: n.contentHash };
+      index[n.id] = { revision: String(n.revision), hash: n.contentHash };
+    }
+    for (const id of removed) {
+      delete index[id];
+      await bodies.delete(epoch + ":" + id);
+    }
+    await store.put(index, key);
+    if (snapshot) {
+      // A page owns only the IDs in this patch. Merge under the same
+      // transaction that validated the watermark and updated body records.
+      const patch = snapshot.patch && (previous || snapshot.data);
+      const incoming = patch ? data : snapshot.data;
+      const touched = new Set([...removed, ...incoming.notes.map((n) => n.id)]);
+      const keep = snapshot.partial || patch;
+      const base = previous || patch || undefined;
+      const notes = keep
+        ? (base?.notes || []).filter((n) => !touched.has(n.id))
+        : [];
+      for (const n of incoming.notes) {
+        const existing = priorNotes.get(n.id);
+        if (existing && BigInt(existing.revision) > BigInt(n.revision))
+          throw new SnapshotChanged("缓存目录已有较新版本");
+        notes.push({
+          ...n,
+          body: "",
+          bodyLoaded: false,
+          cached: cacheMatches(n, index[n.id]),
+        });
+      }
+      const slim = {
+        ...(snapshot.mergeTasks?.(patch || snapshot.data) ?? (patch || snapshot.data)),
+        ...(snapshot.tree
+          ? {
+              folders: snapshot.data.folders,
+              openedBranches: snapshot.data.openedBranches,
+            }
+          : {}),
+        notes,
+        versions: [],
+        assets: keep
+          ? [
+              ...(base?.assets || []).filter((a) => !touched.has(a.noteId)),
+              ...incoming.assets,
+            ]
+          : incoming.assets,
+      };
+      await store.put(
+        { epoch, data: slim, lazy: true, cursor: snapshot.cursor || cursor },
+        "cache",
+      );
+      if (snapshot.cursor)
+        await store.put({ epoch, cursor: snapshot.cursor }, "sync_cursor");
+    }
+    await tx.done;
+  } catch (e) {
+    try {
+      tx.abort();
+    } catch {
+      /* Already aborted by IndexedDB. */
+    }
+    await tx.done.catch(() => {});
+    throw e;
   }
-  await tx.objectStore("state").put(index, "body_index:" + epoch);
-  await tx.done;
 }
-export async function cacheHeaders(data: LibraryData, epoch: string) {
-  const slim = {
-    ...data,
-    notes: data.notes.map((n) => ({
-      ...n,
-      body: "",
-      bodyLoaded: false,
-      cached: n.cached || n.bodyLoaded !== false,
-    })),
-    versions: [],
-  };
-  await (await local).put("state", { epoch, data: slim, lazy: true }, "cache");
+export async function cacheHeaders(
+  data: LibraryData,
+  epoch: string,
+  cursor?: string,
+) {
+  await rememberBodies({ notes: [], versions: [], assets: [] }, epoch, {
+    data,
+    cursor,
+  });
 }
 export async function migrateCache() {
   const cached = await (await local).get("state", "cache");
@@ -66,27 +273,80 @@ export async function migrateCache() {
   }
   return (await local).get("state", "cache");
 }
-export async function cachedBody(epoch: string, id: string) {
-  return (await local).get("bodies", epoch + ":" + id) as Promise<
-    | {
-        note: Note;
-        versions: LibraryData["versions"];
-        assets: LibraryData["assets"];
-      }
-    | undefined
-  >;
-}
-export async function pruneCachedBodies(epoch: string, visible: Set<string>) {
-  const db = await local,
-    tx = db.transaction(["state", "bodies"], "readwrite");
-  const index: BodyIndex =
-    (await tx.objectStore("state").get("body_index:" + epoch)) || {};
-  for (const id of Object.keys(index)) {
-    if (!visible.has(id)) {
-      await tx.objectStore("bodies").delete(epoch + ":" + id);
-      delete index[id];
+async function validContent(body: Note) {
+  // The server's v1 content hash frames each UTF-8 field with its byte
+  // length (backend/app/core/types.py). Opaque non-v1 hashes are compared above.
+  if (body.contentHash && /^[0-9a-f]{64}$/.test(body.contentHash)) {
+    const fields: BlobPart[] = [new Uint8Array([1])];
+    for (const text of [body.title, body.body]) {
+      const bytes = new TextEncoder().encode(text);
+      const size = new DataView(new ArrayBuffer(8));
+      size.setBigUint64(0, BigInt(bytes.byteLength));
+      fields.push(size.buffer, bytes);
     }
+    return (await checksum(new Blob(fields))) === body.contentHash;
   }
-  await tx.objectStore("state").put(index, "body_index:" + epoch);
+  return true;
+}
+
+export async function cachedBody(epoch: string, id: string) {
+  const bundle = await (await local).get("bodies", epoch + ":" + id);
+  if (ownedBy(bundle, id) && (await validContent(bundle.note))) return bundle;
+}
+
+// The online header supersedes the old directory entry. Check both a
+// reusable package and a proposed repair against this same header and grant.
+export async function pinBundle(
+  header: Note,
+  scope: Scope,
+  repair?: CacheData,
+) {
+  if (!header.contentHash || header.libraryEpoch !== scope.library_epoch)
+    return;
+  if (!repair) {
+    const saved = await cachedBody(scope.library_epoch, header.id);
+    return matchesHeader(saved, header, scope) ? saved : undefined;
+  }
+  const row = repair.notes.find((n) => n.id === header.id);
+  if (!row) return;
+  const bundle = bundleFor(row, repair);
+  if (matchesHeader(bundle, header, scope) && (await validContent(row)))
+    return bundle;
+}
+
+// A disconnected page has no in-memory body to compare. Check the current
+// header, index and package in one snapshot before exposing any of its rows.
+export async function offlineBody(header: Note, scope: Scope) {
+  const { id } = header;
+  const epoch = scope.library_epoch;
+  const tx = (await local).transaction(["state", "bodies"]);
+  const store = tx.objectStore("state");
+  const [cache, index, boot, bundle] = await Promise.all([
+    store.get("cache"),
+    store.get("body_index:" + epoch),
+    store.get("bootstrap"),
+    tx.objectStore("bodies").get(epoch + ":" + id),
+  ]);
   await tx.done;
+  const stored: Note | undefined = cache?.data.notes.find(
+    (n: Note) => n.id === id,
+  );
+  if (
+    !stored ||
+    cache.epoch !== epoch ||
+    stored.libraryEpoch !== epoch ||
+    boot?.library_epoch !== epoch ||
+    boot.library_id !== scope.library_id ||
+    boot.authorization_version !== scope.authorization_version ||
+    !cacheMatches(stored, index?.[id]) ||
+    !cacheMatches(header, index?.[id]) ||
+    stored.title !== header.title ||
+    header.libraryEpoch !== epoch ||
+    !matchesHeader(bundle, header, boot) ||
+    (stored.origin &&
+      stored.origin.edit_token !== bundle.note.origin?.edit_token) ||
+    (header.bodyLoaded && header.body !== bundle.note.body)
+  )
+    return;
+  return (await validContent(bundle.note)) ? bundle : undefined;
 }

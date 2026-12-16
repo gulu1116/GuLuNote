@@ -1,3 +1,4 @@
+import { openBranch } from "../data/server";
 import { DirectoryTransfer } from "./DirectoryTransfer";
 import { NoteMenu } from "./NoteMenu";
 import { NoteActions } from "./NoteActions";
@@ -27,7 +28,7 @@ export function FolderTree({
   currentNoteId?: string;
   onOpen?: (id: string) => void;
 }) {
-  const { data, run } = useLibrary();
+  const { data, run, replace } = useLibrary();
   const navigate = useNavigate();
   const [closed, setClosed] = useState<string[]>(() => {
     try {
@@ -102,6 +103,21 @@ export function FolderTree({
     ? data!.notes.find((n) => n.id === currentNoteId)
     : undefined;
   const selectedFolderId = currentNote?.folderId || currentId;
+  const expand = (id: string) => {
+    setClosed((old) => old.filter((x) => x !== id));
+    if (data!.listingGeneration && !data!.openedBranches?.includes(id))
+      void openBranch(id)
+        .then(replace)
+        .catch((e) => setError(e.message));
+  };
+  useEffect(() => {
+    if (
+      selectedFolderId &&
+      !["root", "favorites"].includes(selectedFolderId) &&
+      data!.listingGeneration
+    )
+      expand(selectedFolderId);
+  }, [selectedFolderId, data!.listingGeneration]);
   const reveal = () => {
     const ancestors = new Set<string>();
     let folder = data!.folders.find((f) => f.id === selectedFolderId);
@@ -120,7 +136,7 @@ export function FolderTree({
       folder = data!.folders.find((f) => f.id === folder!.parentId);
     }
     setClosed((old) => old.filter((id) => !ancestors.has(id)));
-  }, [selectedFolderId, currentNoteId, section]);
+  }, [selectedFolderId, currentNoteId, section, data!.openedBranches]);
   const open = (id: string) =>
     onOpen
       ? onOpen(id)
@@ -179,7 +195,10 @@ export function FolderTree({
       }
     }
   }
+  const dragNote = useRef<Note | undefined>(undefined);
   const dragStart = (event: DragEvent, kind: "folder" | "note", id: string) => {
+    dragNote.current =
+      kind === "note" ? data!.notes.find((n) => n.id === id) : undefined;
     event.dataTransfer.setData(
       "application/x-gulunote-tree",
       JSON.stringify({ kind, id }),
@@ -220,11 +239,13 @@ export function FolderTree({
             folder: { ...folder, section, parentId },
           });
       } else if (item.kind === "note") {
-        const note = data!.notes.find((n) => n.id === item.id);
+        const note =
+          dragNote.current?.id === item.id ? dragNote.current : undefined;
         if (!note) throw Error("笔记不存在，请刷新后重试");
         if (note.section !== section || note.folderId !== parentId)
           await run({
             type: "note.meta",
+            original: note,
             id: note.id,
             patch: { section, folderId: parentId },
           });
@@ -322,7 +343,12 @@ export function FolderTree({
               e.preventDefault();
               setError("");
               try {
-                await run({ type: "note.rename", id: n.id, title: noteName });
+                await run({
+                  type: "note.rename",
+                  original: renaming,
+                  id: n.id,
+                  title: noteName,
+                });
                 setRenaming(null);
                 requestAnimationFrame(() =>
                   treeRef.current
@@ -412,10 +438,13 @@ export function FolderTree({
       )
       .sort((a, b) => a.name.localeCompare(b.name, "zh"))
       .map((f) => {
+        const unread =
+          data!.listingGeneration && !data!.openedBranches?.includes(f.id);
         const hasChildren =
+          !!unread ||
           data!.folders.some((c) => c.parentId === f.id) ||
           data!.notes.some((n) => n.section === section && n.folderId === f.id);
-        const expanded = !!search || !closed.includes(f.id);
+        const expanded = !unread && (!!search || !closed.includes(f.id));
         return (
           <div key={f.id} className="folder-tree-node">
             <div
@@ -437,11 +466,7 @@ export function FolderTree({
                 disabled={!hasChildren}
                 type="button"
                 onClick={() =>
-                  setClosed(
-                    expanded
-                      ? [...closed, f.id]
-                      : closed.filter((id) => id !== f.id),
-                  )
+                  expanded ? setClosed([...closed, f.id]) : expand(f.id)
                 }
               >
                 {hasChildren && <Icon name="chevron-right" />}
@@ -471,8 +496,7 @@ export function FolderTree({
                       setError("");
                     } else if (e.key === "ArrowRight" && hasChildren) {
                       e.preventDefault();
-                      if (!expanded)
-                        setClosed(closed.filter((id) => id !== f.id));
+                      if (!expanded) expand(f.id);
                       else moveTreeFocus(e.currentTarget, 1);
                     } else if (e.key === "ArrowLeft") {
                       e.preventDefault();

@@ -1,14 +1,26 @@
 import { mergeTask, readTask, sameScope, submitTask } from "./tasks";
+import { anchor, checksum, type UploadAnchor } from "./upload-anchor";
+import {
+  persist,
+  requireReceipt,
+  proof,
+  checkScope,
+  acknowledge,
+  assertSettled,
+  type Origin,
+} from "./edit-session";
 import { isNetworkError, requestError } from "../lib/network-errors";
 import { sanitizeKnowledgeCache } from "../lib/knowledge-cache";
 import {
   local,
   migrateCache,
   rememberBodies,
-  cacheHeaders,
-  cachedBody,
+  SnapshotChanged,
+  sharedCursor,
+  invalidateCursor,
+  pinBundle,
+  offlineBody,
   cacheMatches,
-  pruneCachedBodies,
   type BodyIndex,
   type OfflinePin,
 } from "./note-cache";
@@ -16,6 +28,7 @@ import { descendants } from "../lib/domain";
 import { aiErrorMessage } from "../lib/ai-errors";
 import {
   defaultPreferences,
+  sectionNames,
   type LibraryData,
   type Task,
   type Note,
@@ -28,6 +41,9 @@ const hydrated = new Set<string>();
 let settings: any = {};
 let boot: any;
 let state: LibraryData;
+// A different document can commit its cursor without updating this module.
+let applied: { library: string; epoch: string; cursor: string } | undefined;
+let listingGeneration = 0;
 let tags: any[] = [];
 let folderHeads = new Map<string, any>();
 let refreshing: Promise<LibraryData> | undefined;
@@ -157,7 +173,12 @@ export function loadServer(): Promise<LibraryData> {
         // A connection can fail after bootstrap too. Only reuse this library's cache.
         const cached = isNetworkError(error) ? await migrateCache() : undefined;
         if (!cached || cached.epoch !== boot?.library_epoch) throw error;
-        state = cached.data;
+        state = { ...cached.data, listingGeneration: undefined };
+        applied = {
+          library: boot.library_id,
+          epoch: cached.epoch,
+          cursor: cached.cursor || "",
+        };
         online = false;
         syncNotice = "当前使用浏览器缓存，修改将在连接恢复后同步";
         return state;
@@ -178,13 +199,28 @@ async function fetchServer(): Promise<LibraryData> {
       ...(await db.get("state", "bootstrap")),
       library_epoch: cached.epoch,
     };
-    state = cached.data;
+    state = { ...cached.data, listingGeneration: undefined };
+    applied = {
+      library: boot.library_id,
+      epoch: cached.epoch,
+      cursor: cached.cursor || "",
+    };
     online = false;
     syncNotice = "当前使用浏览器缓存，修改将在连接恢复后同步";
     return state;
   }
+  const scope = boot;
   const roots = boot.sections;
-  const epoch = boot.library_epoch;
+  const epoch = boot.library_epoch,
+    library = boot.library_id;
+  const prior = await sharedCursor(epoch);
+  const bodies: Pick<LibraryData, "notes" | "assets" | "versions"> = {
+    notes: [],
+    assets: [],
+    versions: [],
+  };
+  const partial =
+    boot.capabilities.lazy_notes && boot.capabilities.note_recovery_v1;
   const nextFolders = new Map();
   const fs: Folder[] = [];
   async function walk(parent: string, section: Section, root: string) {
@@ -202,7 +238,10 @@ async function fetchServer(): Promise<LibraryData> {
   let nextTags: any[];
   let catalog: any;
   if (boot.capabilities.lazy_notes) {
-    catalog = await api("/sync/catalog");
+    catalog = await api(
+      partial ? "/sync/catalog?partial=true" : "/sync/catalog",
+    );
+    if (partial) checkListing(catalog, boot);
     for (const f of catalog.folders) {
       nextFolders.set(f.id, f);
       const r = roots.find((r: any) => r.id === f.section_id);
@@ -211,6 +250,9 @@ async function fetchServer(): Promise<LibraryData> {
         name: f.name,
         section: r.code,
         parentId: f.parent_id === r.root_folder_id ? null : f.parent_id,
+        revision: String(f.revision),
+        treeRevision: boot.tree_revision,
+        libraryEpoch: epoch,
       });
     }
     nextTags = catalog.tags;
@@ -222,28 +264,61 @@ async function fetchServer(): Promise<LibraryData> {
   const ns: Note[] = [],
     vs: LibraryData["versions"] = [],
     assets: LibraryData["assets"] = [];
-  const headers = await all(
-    boot.capabilities.lifecycle ? "/notes?include_archived=true" : "/notes",
-  );
-  const headerMap = new Map<string, any>(headers.map((h: any) => [h.id, h]));
-  const previousMap = new Map(state?.notes.map((n) => [n.id, n]) || []);
-  const index: BodyIndex =
-    (await (await local).get("state", "body_index:" + epoch)) || {};
   const pins: OfflinePin[] =
     (await (await local).get("state", "offline_pins")) || [];
-  const pinned = new Set(
-    headers
-      .filter((h: any) =>
-        pins.some((p) => {
-          const r = roots.find((r: any) => r.code === p.section);
-          return p.folderId
+  const pinned = new Set<string>();
+  const basePath = boot.capabilities.lifecycle
+    ? "/notes?include_archived=true"
+    : "/notes";
+  const headers: any[] = [];
+  if (partial) {
+    const query = basePath + (basePath.includes("?") ? "&" : "?");
+    const first = await api(query + "limit=30");
+    checkListing(first, boot);
+    const byId = new Map<string, any>();
+    for (const h of first.items) byId.set(h.id, h);
+    if (hydrated.size) {
+      const extra = await api(
+        query + "limit=50&note_ids=" + [...hydrated].slice(-50).join(","),
+      );
+      checkListing(extra, boot);
+      for (const h of extra.items) byId.set(h.id, h);
+    }
+    for (const pin of pins) {
+      const section = roots.find((r: any) => r.code === pin.section);
+      if (!section) continue;
+      for (const h of await all(
+        query +
+          "section_id=" +
+          section.id +
+          (pin.folderId ? "&under=" + encodeURIComponent(pin.folderId) : ""),
+      )) {
+        pinned.add(h.id);
+        byId.set(h.id, h);
+      }
+    }
+    headers.push(...byId.values());
+  } else {
+    headers.push(...(await all(basePath)));
+    for (const h of headers)
+      if (
+        pins.some((p) =>
+          p.folderId
             ? descendants(fs, p.folderId).has(h.folder_id)
-            : h.folder_id === r?.root_folder_id ||
-                fs.some((f) => f.id === h.folder_id && f.section === p.section);
-        }),
+            : roots.some(
+                (r: any) =>
+                  r.code === p.section && r.root_folder_id === h.folder_id,
+              ) ||
+              fs.some((f) => f.id === h.folder_id && f.section === p.section),
+        )
       )
-      .map((h: any) => h.id),
-  );
+        pinned.add(h.id);
+  }
+  const headerMap = new Map<string, any>(headers.map((h: any) => [h.id, h]));
+  const previousMap = new Map(state?.notes.map((n) => [n.id, n]) || []);
+  const keepLoaded = new Set(hydrated);
+  const index: BodyIndex =
+    (await (await local).get("state", "body_index:" + epoch)) || {};
   if (boot.capabilities.lazy_notes) {
     appendBundle(
       {
@@ -258,7 +333,7 @@ async function fetchServer(): Promise<LibraryData> {
       nextFolders,
       epoch,
     );
-    for (const n of ns) {
+    for (const [position, n] of ns.entries()) {
       const h = headerMap.get(n.id);
       n.excerpt = h.excerpt || "";
       n.bodyLoaded = false;
@@ -271,9 +346,32 @@ async function fetchServer(): Promise<LibraryData> {
         candidate.bodyLoaded !== false
           ? candidate
           : undefined;
-      if (previous && previous.contentHash === n.contentHash) {
+      if (pinned.has(n.id)) {
+        // Reuse the same package a cold open would accept. A previously
+        // loaded row can have a stale grant even at an identical revision.
+        if (previous) keepLoaded.add(n.id);
+        const saved = n.cached ? await pinBundle(n, scope) : undefined;
+        n.cached = !!saved;
+        if (saved && keepLoaded.has(n.id)) {
+          ns[position] = { ...saved.note, cached: true };
+          if (partial) assets.push(...saved.assets);
+          vs.push(...saved.versions);
+        }
+        continue;
+      }
+      if (
+        previous &&
+        previous.contentHash === n.contentHash &&
+        previous.revision === n.revision
+      ) {
+        n.origin = previous.origin;
+        n.treeRevision = previous.treeRevision;
+        n.tagIds = previous.tagIds;
+        n.tags = previous.tags;
         n.body = previous.body;
         n.bodyLoaded = true;
+        if (partial)
+          assets.push(...state.assets.filter((a) => a.noteId === n.id));
         vs.push(...state.versions.filter((v) => v.noteId === n.id));
       }
     }
@@ -281,7 +379,7 @@ async function fetchServer(): Promise<LibraryData> {
     for (let offset = 0; offset < headers.length; offset += 50)
       appendBundle(
         await api(
-          "/sync/note-bundles?note_ids=" +
+          "/sync/note-bundles?include_versions=false&note_ids=" +
             headers
               .slice(offset, offset + 50)
               .map((h: any) => h.id)
@@ -306,20 +404,37 @@ async function fetchServer(): Promise<LibraryData> {
     : [];
   for (let offset = 0; offset < needed.length; offset += 8) {
     const batch = await api(
-      "/sync/note-bundles?note_ids=" +
+      "/sync/note-bundles?include_versions=false&note_ids=" +
         needed.slice(offset, offset + 8).join(","),
     );
     const loaded: Note[] = [],
       versions: LibraryData["versions"] = [],
       aa: LibraryData["assets"] = [];
     appendBundle(batch, roots, loaded, versions, aa, nextFolders, epoch);
-    await rememberBodies({ notes: loaded, versions, assets: aa }, epoch);
+    const requested = needed.slice(offset, offset + 8);
+    const repair = { notes: loaded, versions, assets: aa };
+    const incomplete = "未取回全部同修订正文，请重新固定离线缓存";
+    if (loaded.length !== requested.length) throw Error(incomplete);
+    for (const id of requested) {
+      const header = ns.find((n) => n.id === id);
+      if (!header) throw Error(incomplete);
+      if (pinned.has(id)) {
+        if (!(await pinBundle(header, scope, repair))) throw Error(incomplete);
+      } else {
+        const row = loaded.find((n) => n.id === id);
+        if (!row || !completeBody(row, header, boot)) throw Error(incomplete);
+      }
+    }
+    bodies.notes.push(...loaded);
+    bodies.assets.push(...aa);
+    bodies.versions.push(...versions);
     for (const n of loaded) {
       const at = ns.findIndex((h) => h.id === n.id);
       if (at >= 0) {
         ns[at].cached = true;
-        if (hydrated.has(n.id)) {
+        if (keepLoaded.has(n.id)) {
           ns[at] = n;
+          if (partial) assets.push(...aa.filter((a) => a.noteId === n.id));
           vs.push(...versions.filter((v) => v.noteId === n.id));
         }
       }
@@ -330,6 +445,8 @@ async function fetchServer(): Promise<LibraryData> {
   const taskScope = { library_id: boot.library_id, library_epoch: epoch };
   const nextSettings = await api("/settings");
   const nextState = {
+    listingGeneration: partial ? ++listingGeneration : undefined,
+    openedBranches: catalog?.opened,
     notes: ns,
     folders: fs,
     tasks,
@@ -353,9 +470,32 @@ async function fetchServer(): Promise<LibraryData> {
   };
   if ((await connect()).library_epoch !== epoch)
     throw Error("知识库已切换，请重新加载");
-  if (!boot.capabilities.lazy_notes) await rememberBodies(nextState, epoch);
-  await pruneCachedBodies(epoch, new Set(ns.map((n) => n.id)));
-  await cacheHeaders(nextState, epoch);
+  if (
+    boot.library_id !== library ||
+    (catalog?.library_epoch && catalog.library_epoch !== epoch)
+  )
+    throw Error("目录世代已改变");
+  if (
+    pinned.size &&
+    (scope.authorization_version !== boot.authorization_version ||
+      scope.capabilities.note_recovery_v1 !==
+        boot.capabilities.note_recovery_v1)
+  )
+    throw Error("固定期间授权已变化，请重新核对离线缓存");
+  const start = prior || catalog?.start_cursor || "";
+  await rememberBodies(
+    boot.capabilities.lazy_notes ? bodies : nextState,
+    epoch,
+    {
+      library,
+      prior,
+      cursor: !prior ? start : undefined,
+      data: nextState,
+      partial,
+      prune: !partial,
+    },
+  );
+  applied = { epoch, library, cursor: start };
   folderHeads = nextFolders;
   tags = nextTags;
   settings = nextSettings;
@@ -395,11 +535,17 @@ function appendBundle(
     const root = roots.find((r: any) => r.root_folder_id === n.folder_id);
     const section =
       root?.code ||
-      roots.find((r: any) => r.id === f?.section_id)?.code ||
+      roots.find((r: any) => r.id === (n.section_id || f?.section_id))?.code ||
       state?.folders.find((f) => f.id === n.folder_id)?.section;
     ns.push({
       id: n.id,
       libraryEpoch: epoch,
+      origin:
+        n.library_epoch === epoch && n.library_id === boot.library_id
+          ? proof(n)
+          : undefined,
+      tagIds: n.tag_ids,
+      treeRevision: n.tree_revision,
       title: n.title,
       body: n.markdown,
       bodyLoaded: true,
@@ -418,16 +564,44 @@ function appendBundle(
     });
   }
 }
-async function refreshNotes(ids: string[]) {
-  if (!state) return loadServer();
+type WindowCommit = {
+  mergeTasks?: (data: LibraryData) => LibraryData;
+  tree?: boolean;
+  cursor: string;
+  prior: string;
+  library: string;
+  epoch: string;
+};
+async function refreshNotes(
+  ids: string[],
+  window?: WindowCommit,
+  creation?: Origin,
+) {
+  if (!state) {
+    const loaded = await loadServer();
+    if (!creation) return loaded;
+  }
   const epoch = boot.library_epoch;
+  const library = boot.library_id;
+  let expected = window?.prior ?? (await sharedCursor(epoch));
+  if (!window && !synchronizing && applied?.cursor !== expected) {
+    await synchronize();
+    expected = await sharedCursor(epoch);
+    if (
+      applied?.cursor !== expected ||
+      boot.library_epoch !== epoch ||
+      boot.library_id !== library
+    )
+      throw new SnapshotChanged("同步水位已变化，请重试");
+  }
+  const previous = new Map(state.notes.map((n) => [n.id, n]));
   const unique = [...new Set(ids)];
   const notes: Note[] = [],
     versions: LibraryData["versions"] = [],
     assets: LibraryData["assets"] = [];
   for (let offset = 0; offset < unique.length; offset += 50) {
     const batch = await api(
-      "/sync/note-bundles?note_ids=" +
+      "/sync/note-bundles?include_versions=false&note_ids=" +
         unique.slice(offset, offset + 50).join(","),
     );
     appendBundle(
@@ -440,37 +614,128 @@ async function refreshNotes(ids: string[]) {
       epoch,
     );
   }
-  if ((await connect()).library_epoch !== epoch)
+  // A creation may complete only on an actual read of that ID. Never infer
+  // visibility from an old header, an empty response or an offline snapshot.
+  if (
+    creation &&
+    (notes.length !== 1 ||
+      notes[0].id !== ids[0] ||
+      !completeBody(notes[0], notes[0], creation) ||
+      notes[0].origin?.authorization_version !== creation.authorization_version)
+  )
+    throw Error("无法核对新笔记的在线读取结果");
+  const received = new Map(notes.map((n) => [n.id, n]));
+  const missing = unique.filter((id) => !received.has(id));
+  const removed: string[] = [];
+  for (let i = 0; i < missing.length; i += 100) {
+    const part = missing.slice(i, i + 100);
+    const checked = await api(
+      "/sync/entities?note_ids=" + part.map(encodeURIComponent).join(","),
+    );
+    for (const id of part) {
+      if (!checked.items.some((r: any) => r.id === id && r.state === "deleted"))
+        throw Error("部分正文尚未取回，稍后重新同步");
+      removed.push(id);
+    }
+  }
+  const current = await connect();
+  if (creation) checkScope(current, creation);
+  if (
+    current.library_epoch !== epoch ||
+    current.library_id !== library ||
+    (window && (window.epoch !== epoch || window.library !== library))
+  )
     throw Error("知识库已切换，请重新加载；没有应用旧正文。");
-  const selected = new Set(unique);
-  state = {
-    ...state,
-    notes: [...state.notes.filter((n) => !selected.has(n.id)), ...notes],
-    versions: [
-      ...state.versions.filter((v) => !selected.has(v.noteId)),
-      ...versions,
-    ],
-    assets: [...state.assets.filter((a) => !selected.has(a.noteId)), ...assets],
+  const visible = new Map(state.notes.map((n) => [n.id, n]));
+  const selected = new Set<string>();
+  for (const id of unique) {
+    const incoming = received.get(id),
+      latest = visible.get(id);
+    if (!incoming) {
+      if (latest !== previous.get(id))
+        throw Error("笔记状态已变化，请重新同步");
+    } else {
+      if (
+        !incoming.origin ||
+        incoming.origin.library_id !== library ||
+        incoming.origin.library_epoch !== epoch
+      )
+        throw Error("缺少同版正文凭据，请重新同步");
+      if (!latest && previous.has(id))
+        throw Error("笔记状态已变化，请重新同步");
+      if (
+        latest &&
+        (BigInt(latest.revision) > BigInt(incoming.revision) ||
+          (latest !== previous.get(id) &&
+            latest.bodyLoaded !== false &&
+            latest.origin &&
+            latest.revision === incoming.revision))
+      ) {
+        if (latest.bodyLoaded === false || !latest.origin)
+          throw Error("已有更新的笔记，请重新同步");
+        continue;
+      }
+    }
+    selected.add(id);
+  }
+  const patch = {
+    notes: notes.filter((n) => selected.has(n.id)),
+    versions: versions.filter((v) => selected.has(v.noteId)),
+    assets: assets.filter((a) => selected.has(a.noteId)),
   };
+  let cached = true;
   try {
-    await rememberBodies({ notes, versions, assets }, epoch);
-    await cacheHeaders(state, epoch);
-  } catch {
+    await rememberBodies(patch, epoch, {
+      data: state,
+      removed,
+      library,
+      cursor: window?.cursor,
+      prior: expected,
+      patch: true,
+      covered: window
+        ? unique.filter((id) => !selected.has(id)).map((id) => visible.get(id)!)
+        : [],
+      tree: window?.tree,
+      mergeTasks: window?.mergeTasks,
+    });
+  } catch (e) {
+    if (e instanceof SnapshotChanged) throw e;
     syncNotice =
       "正文已从服务读取，但浏览器缓存写入失败；请先不要离线，检查可用存储空间。";
-    state = {
-      ...state,
-      notes: state.notes.map((n) =>
-        selected.has(n.id) ? { ...n, cached: false } : n,
-      ),
-    };
+    if (window) throw e;
+    cached = false;
   }
+  if (boot.library_epoch !== epoch || boot.library_id !== library)
+    throw Error("知识库已切换，请重新读取");
+  // No uncommitted window may become the module's visible state.
+  state = {
+    ...(window?.mergeTasks?.(state) ?? state),
+    listingGeneration: state.listingGeneration
+      ? ++listingGeneration
+      : undefined,
+    notes: [
+      ...state.notes.filter((n) => !selected.has(n.id)),
+      ...patch.notes.map((n) => ({ ...n, cached })),
+    ],
+    versions: [
+      ...state.versions.filter((v) => !selected.has(v.noteId)),
+      ...patch.versions,
+    ],
+    assets: [
+      ...state.assets.filter((a) => !selected.has(a.noteId)),
+      ...patch.assets,
+    ],
+  };
+  if (window) applied = { library, epoch, cursor: window.cursor };
   return state;
 }
-export async function ensureServerNote(id: string): Promise<LibraryData> {
+export async function ensureServerNote(
+  id: string,
+  force = false,
+): Promise<LibraryData> {
   if (refreshing) await refreshing;
   const note = state?.notes.find((n) => n.id === id);
-  if (!note) throw Error("这篇笔记不存在或已删除");
+  if (!note && !state?.listingGeneration) throw Error("这篇笔记不存在或已删除");
   hydrated.delete(id);
   hydrated.add(id);
   while (hydrated.size > 12) {
@@ -484,33 +749,42 @@ export async function ensureServerNote(id: string): Promise<LibraryData> {
       versions: state.versions.filter((v) => v.noteId !== evicted),
     };
   }
-  if (note.bodyLoaded !== false) return state;
+  if (!force && note && note.bodyLoaded !== false && note.origin) return state;
   try {
-    const result = await refreshNotes([id]);
+    const result = await refreshNotes([id]).catch(async (error) => {
+      if (!(error instanceof SnapshotChanged)) throw error;
+      if (!synchronizing) await synchronize();
+      return refreshNotes([id]);
+    });
     if (!result.notes.some((n) => n.id === id && n.bodyLoaded !== false))
       throw Error("正文当前无法读取，请刷新目录核对");
     return result;
   } catch (e) {
-    const saved = await cachedBody(note.libraryEpoch || boot.library_epoch, id);
+    if (!note) throw e;
+    const scope = boot;
+    const saved = isNetworkError(e)
+      ? await offlineBody(note, scope)
+      : undefined;
     if (
       !saved ||
-      !cacheMatches(note, {
-        revision: String(saved.note.revision),
-        hash: saved.note.contentHash,
-      })
+      boot.library_id !== scope.library_id ||
+      boot.library_epoch !== scope.library_epoch ||
+      boot.authorization_version !== scope.authorization_version ||
+      state.notes.find((n) => n.id === id) !== note
     )
       throw Error("当前版本的正文尚未缓存，请联网后打开；没有写入空白内容。");
     state = {
       ...state,
       notes: state.notes.map((n) =>
-        n.id === id
-          ? { ...n, body: saved.note.body, bodyLoaded: true, cached: true }
-          : n,
+        n.id === id ? { ...saved.note, bodyLoaded: true, cached: true } : n,
       ),
       versions: [
         ...state.versions.filter((v) => v.noteId !== id),
         ...saved.versions,
       ],
+      assets: saved.assets.length
+        ? [...state.assets.filter((a) => a.noteId !== id), ...saved.assets]
+        : state.assets,
     };
     return state;
   }
@@ -536,6 +810,8 @@ export async function pinOfflineFolder(
     : [...pins, { section, folderId }];
   await db.put("state", next, "offline_pins");
   try {
+    // An earlier listing may already have read the old pin set.
+    if (refreshing) await refreshing;
     const data = await loadServer();
     if (!online) throw Error("缓存尚未完成，连接已中断。请联网后重试。");
     return data;
@@ -558,111 +834,241 @@ export async function unpinOfflineFolder(
 }
 const root = (section: string) =>
   boot.sections.find((r: any) => r.code === section).root_folder_id;
+function identity(origin: Origin) {
+  const { library_id, library_epoch, authorization_version, edit_token } =
+    origin;
+  return { library_id, library_epoch, authorization_version, edit_token };
+}
+async function receipt(body: any) {
+  const answer = await api(
+    "/operations/" + body.operation_id + "?library_epoch=" + body.library_epoch,
+    {},
+    false,
+  );
+  return answer.state === "committed" ? answer.result : undefined;
+}
+async function submit(
+  path: string,
+  method: string,
+  body: any,
+  wasSent = false,
+) {
+  const request = () =>
+    api(path, { method, body: JSON.stringify(body) }, false);
+  if (wasSent) {
+    const known = await receipt(body);
+    if (known) return known;
+  }
+  try {
+    return await request();
+  } catch (e) {
+    const error = e as { status?: number; code?: string };
+    if (error.status && error.status < 500 && error.code !== "CSRF_FAILED")
+      throw e;
+    const current = await connect();
+    checkScope(current, body);
+    return (await receipt(body)) ?? request();
+  }
+}
+function originalNote(note?: Note) {
+  if (
+    !note?.origin ||
+    note.bodyLoaded === false ||
+    note.libraryEpoch !== note.origin.library_epoch ||
+    String(note.revision) !== note.origin.base_revision ||
+    note.contentHash !== note.origin.base_content_hash
+  )
+    throw Error("请打开笔记详情，核对后重新选择");
+  return note.origin;
+}
+export async function previewRestore(note: Note, versionId: string) {
+  const origin = originalNote(note);
+  await assertSettled(note.id, origin);
+  checkScope(await connect(), origin);
+  return submit("/notes/" + note.id + "/restore-preview", "POST", {
+    ...identity(origin),
+    operation_id: uid(),
+    version_id: versionId,
+    current_revision: origin.base_revision,
+  });
+}
+async function property(
+  c: Extract<Command, { type: "note.meta" | "note.rename" }>,
+) {
+  const note = c.original,
+    origin = originalNote(note);
+  if (!note || note.id !== c.id) throw Error("请重新打开笔记");
+  const base = {
+    ...identity(origin),
+    operation_id: uid(),
+    expected_revision: origin.base_revision,
+  };
+  const url = "/notes/" + c.id;
+  const patch = c.type === "note.meta" ? c.patch : {};
+  const flags = {
+    favorite: "favorite",
+    pinned: "pin",
+    archivedAt: "archive",
+  } as const;
+  for (const field of Object.keys(flags) as (keyof typeof flags)[]) {
+    if (!(field in patch)) continue;
+    if (
+      Object.keys(patch).length !== 1 ||
+      (field !== "archivedAt" && typeof patch[field] !== "boolean")
+    )
+      throw Error("一次只能更改一个标志");
+    const value = !!patch[field];
+    checkScope(await connect(), origin);
+    const result = await submit(url + "/" + flags[field], "PUT", {
+      ...base,
+      value,
+    });
+    if (result.id !== c.id || result.library_epoch !== origin.library_epoch)
+      throw Error("标志回执不匹配");
+    return;
+  }
+  const fields: Record<string, unknown> = {};
+  if (c.type === "note.rename") fields.title = c.title.trim();
+  if (
+    "folderId" in patch &&
+    (note.folderId !== patch.folderId || note.section !== patch.section)
+  ) {
+    fields.target_folder_id =
+      patch.folderId || root(patch.section || note.section);
+    fields.expected_tree_revision = note.treeRevision;
+  }
+  if (patch.tags) {
+    if (!note.tagIds || note.tagIds.length !== note.tags.length)
+      throw Error("请重新读取标签");
+    fields.remove_tag_ids = note.tagIds.filter(
+      (_, i) => !patch.tags!.includes(note.tags[i]),
+    );
+    fields.new_tag_names = patch.tags.filter((t) => !note.tags.includes(t));
+  }
+  await assertSettled(c.id, origin);
+  checkScope(await connect(), origin);
+  await submit(url + "/metadata", "PATCH", { ...base, ...fields });
+}
+
+const creating = new Map<string, Promise<{ id: string; data: LibraryData }>>();
+export function createOnce(note: Note) {
+  const { library_id, library_epoch, authorization_version } = boot;
+  const params = {
+    library_id,
+    library_epoch,
+    authorization_version,
+    folder_id: note.folderId || root(note.section),
+    title: note.title.trim(),
+    markdown: note.body,
+  };
+  const key = JSON.stringify(params);
+  let intent = creating.get(key);
+  if (!intent) {
+    intent = (async () => {
+      // The local placeholder ID changes on another click. Only persist the
+      // scope, operation number and committed ID, never the title or body.
+      const slot =
+        "gulunote.create." +
+        (await checksum(
+          new Blob([
+            JSON.stringify([
+              note.section,
+              note.folderId || null,
+              params.title,
+              params.markdown,
+            ]),
+          ]),
+        ));
+      const saved = sessionStorage.getItem(slot);
+      const proof = saved
+        ? JSON.parse(saved)
+        : {
+            library_id,
+            library_epoch,
+            authorization_version,
+            folder_id: params.folder_id,
+            operation_id: uid(),
+          };
+      const current = await connect();
+      checkScope(current, params as unknown as Origin);
+      checkScope(current, proof);
+      if (proof.folder_id !== params.folder_id || !proof.operation_id)
+        throw Error("未确认的新建目标已变化，请核对后另建");
+      if (!proof.created_id) {
+        const body = { ...params, operation_id: proof.operation_id };
+        sessionStorage.setItem(slot, JSON.stringify(proof));
+        const result = await submit("/notes", "POST", body, !!saved);
+        if (
+          result.library_id !== library_id ||
+          result.library_epoch !== library_epoch ||
+          typeof result.id !== "string" ||
+          !result.id
+        )
+          throw Error("知识库已变化");
+        proof.created_id = result.id;
+        sessionStorage.setItem(slot, JSON.stringify(proof));
+      }
+      const id: string = proof.created_id;
+      try {
+        const data = await refreshNotes([id], undefined, proof);
+        checkScope(boot, proof);
+        checkScope(boot, originalNote(data.notes.find((n) => n.id === id)));
+        hydrated.add(id);
+        sessionStorage.removeItem(slot);
+        return { id, data };
+      } catch (cause) {
+        throw new Error(
+          "笔记已创建，暂时无法在线读回。请核对连接和权限后重试，将继续打开原笔记。",
+          { cause },
+        );
+      }
+    })().finally(() => creating.delete(key));
+    creating.set(key, intent);
+  }
+  return intent.then(({ id, data }) => {
+    aliases.set(note.id, id);
+    return data;
+  });
+}
+
 let commands: Promise<unknown> = Promise.resolve();
 export function executeServer(c: Command): Promise<LibraryData> {
+  if (c.type === "note.create") return createOnce(c.note);
+  if (c.type === "note.content") {
+    if (!c.session || c.id !== c.session.noteId)
+      return Promise.reject(Error("缺少原编辑会话，输入已隔离"));
+    const saved = persist(
+      c.session,
+      { title: c.title, body: c.body },
+      c.manual,
+    );
+    const session = c.session,
+      seq = session.seq;
+    return saved.then(async (id) => {
+      const db = await local;
+      if (sending) await sending;
+      if (await db.get("outbox", id!)) await flush();
+      const remaining = await db.get("outbox", id!);
+      if (remaining)
+        throw Error(remaining.blocked_reason || "请先处理前一笔未确认的保存");
+      await requireReceipt(session, id!, seq);
+      return refreshNotes([c.id]);
+    });
+  }
   const operation = commands.catch(() => {}).then(() => applyServer(c));
   commands = operation;
   return operation;
 }
-async function applyServer(c: Command) {
+async function applyServer(c: Exclude<Command, { type: "note.content" }>) {
   if (refreshing) await refreshing;
   if (!boot) await connect();
   const id = "id" in c ? c.id : "";
-  let n = state.notes.find((n) => n.id === id);
+
   switch (c.type) {
-    case "note.create": {
-      const r = await write("/notes", {
-        title: c.note.title,
-        markdown: c.note.body,
-        folder_id: c.note.folderId || root(c.note.section),
-      });
-      aliases.set(c.note.id, r.id);
-      break;
-    }
-    case "note.content": {
-      if (!n) throw Error("笔记不可用，草稿已保留");
-      const database = await local;
-      const tx = database.transaction(["outbox", "counters"], "readwrite");
-      const epoch = c.libraryEpoch || n.libraryEpoch || boot.library_epoch;
-      const key = epoch + ":" + writer + ":" + id;
-      const seq =
-        BigInt((await tx.objectStore("counters").get(key)) || "0") + 1n;
-      const op = {
-        operation_id: uid(),
-        library_epoch: epoch,
-        writer_id: writer,
-        client_seq: String(seq),
-        base_revision: String(n.revision),
-        save_kind: c.manual ? "manual" : "auto",
-        title: c.title,
-        markdown: c.body,
-      };
-      await tx.objectStore("counters").put(String(seq), key);
-      await tx
-        .objectStore("outbox")
-        .put({ ...op, note_id: id, created_at: Date.now() });
-      await tx.done;
-      await flush();
-      const remaining = await database.get("outbox", op.operation_id);
-      if (remaining)
-        throw Error(remaining.blocked_reason || "修改已保存在浏览器，等待同步");
-      break;
-    }
-    case "note.rename": {
-      const current = await api(`/notes/${id}`);
-      await write(
-        `/notes/${id}/title`,
-        { expected_revision: current.revision, title: c.title },
-        "PUT",
-      );
-      break;
-    }
-    case "note.meta": {
-      const patch = c.patch;
-      for (const [field, value] of Object.entries(patch)) {
-        n = await api("/notes/" + id);
-        const expected_revision = String(n!.revision);
-        if (field === "section") continue;
-        if (field === "archivedAt")
-          await write(
-            `/notes/${id}/archive`,
-            { expected_revision, value: !!value },
-            "PUT",
-          );
-        if (field === "folderId")
-          await write(`/notes/${id}/move`, {
-            expected_revision,
-            target_folder_id:
-              value ||
-              root(
-                patch.section || state.notes.find((n) => n.id === id)!.section,
-              ),
-          });
-        if (field === "favorite" || field === "pinned")
-          await write(
-            `/notes/${id}/${field === "pinned" ? "pin" : field}`,
-            { expected_revision, value },
-            "PUT",
-          );
-        if (field === "tags") {
-          const ids = [];
-          for (const name of value as string[]) {
-            let t = tags.find((t) => t.name === name);
-            if (!t) {
-              t = { ...(await write("/tags", { name })), name };
-              tags.push(t);
-            }
-            ids.push(t.id);
-          }
-          await write(
-            `/notes/${id}/tags`,
-            { expected_revision, tag_ids: ids },
-            "PUT",
-          );
-        }
-      }
-      break;
-    }
+    case "note.rename":
+    case "note.meta":
+      await property(c);
+      return refreshNotes([id]);
     case "folder.save": {
       const f = c.folder;
       const old = folderHeads.get(f.id);
@@ -671,7 +1077,13 @@ async function applyServer(c: Command) {
         const r = await write("/folders", { parent_id: parent, name: f.name });
         aliases.set(f.id, r.id);
       } else {
-        let rev = old.revision;
+        if (
+          f.libraryEpoch !== boot.library_epoch ||
+          f.revision !== String(old.revision)
+        )
+          throw Error("目录已变化，请重新打开");
+        let rev = f.revision;
+        let tree = f.treeRevision;
         if (old.name !== f.name) {
           const r = await write(
             `/folders/${f.id}/name`,
@@ -679,12 +1091,25 @@ async function applyServer(c: Command) {
             "PUT",
           );
           rev = r.revision;
+          tree = r.tree_revision;
         }
         if (old.parent_id !== parent) {
-          await connect();
+          const preview = await api("/folders/" + f.id + "/impact");
+          if (
+            preview.tree_revision !== tree ||
+            !confirm(
+              "移动此目录及 " +
+                preview.descendants +
+                " 个子目录、" +
+                preview.notes +
+                " 篇笔记？",
+            )
+          )
+            throw Error("请重新核对目录影响");
           await write(`/folders/${f.id}/move`, {
+            library_epoch: f.libraryEpoch,
             expected_revision: rev,
-            expected_tree_revision: boot.tree_revision,
+            expected_tree_revision: tree,
             target_parent_id: parent,
           });
         }
@@ -695,30 +1120,74 @@ async function applyServer(c: Command) {
     case "folder.delete": {
       const kind = c.type === "note.delete" ? "notes" : "folders";
       const current =
-        kind === "notes" ? await api(`/notes/${id}`) : folderHeads.get(id);
-      if (!current) throw Error("对象已变化，请刷新后重试");
-      await write(`/${kind}/${id}/trash`, {
-        expected_revision: String(current.revision),
+        kind === "notes"
+          ? state.notes.find((n) => n.id === id)
+          : folderHeads.get(id);
+      if (!current) throw Error("对象已变化，请重新核对");
+      const scope = {
+        library_id: boot.library_id,
+        library_epoch: boot.library_epoch,
+      };
+      const preview = await write("/recycle-previews", {
+        ...scope,
+        target_type: kind === "notes" ? "note" : "folder",
+        target_id: id,
+      });
+      if (preview.expected_revision !== String(current.revision))
+        throw Error("对象已变化，请刷新核对");
+      if (
+        !confirm(
+          "移入回收站？包含 " +
+            preview.folders +
+            " 个目录、" +
+            preview.notes +
+            " 篇笔记、" +
+            preview.assets +
+            " 个原件、" +
+            preview.tasks +
+            " 条任务关联、" +
+            preview.backlinks +
+            " 条反链及 " +
+            preview.rules +
+            " 条规则。" +
+            (preview.previously_trashed || preview.previously_trashed_folders
+              ? "不含此前回收的 " +
+                preview.previously_trashed +
+                " 篇笔记和 " +
+                preview.previously_trashed_folders +
+                " 个目录。"
+              : ""),
+        )
+      )
+        throw Error("已取消回收");
+      await write("/" + kind + "/" + id + "/trash", {
+        ...scope,
+        expected_revision: preview.expected_revision,
+        preview_token: preview.preview_token,
       });
       break;
     }
     case "history.restore": {
-      await flush();
-      if (
-        (await (await local).getAll("outbox")).some((op) => op.note_id === id)
-      )
-        throw Error("这篇笔记仍有待同步内容，请先取出或完成同步后再恢复历史");
-      const current = await api("/notes/" + id);
-      await write(`/notes/${id}/restore`, {
+      const origin = originalNote(c.original);
+      await assertSettled(id, origin);
+      if (!c.token || c.original?.id !== id) throw Error("请先预览恢复");
+      checkScope(await connect(), origin);
+      await submit("/notes/" + id + "/restore", "POST", {
+        ...identity(origin),
+        operation_id: uid(),
+        current_revision: origin.base_revision,
+        preview_token: c.token,
         version_id: c.versionId,
-        current_revision: current.revision,
       });
-      break;
+      return refreshNotes([id]);
     }
     case "asset.delete": {
       const a = state.assets.find((a) => a.id === id)!;
-      const n = await api("/notes/" + a.noteId);
+      const n = c.note;
+      if (!n.origin || n.id !== a.noteId) throw Error("请重新打开原笔记");
+      checkScope(boot, n.origin);
       await write(`/notes/${a.noteId}/assets/${id}/detach`, {
+        ...identity(n.origin),
         expected_revision: n.revision,
       });
       break;
@@ -766,7 +1235,12 @@ async function applyServer(c: Command) {
       state = mergeTask(state, row);
       if (c.type === "task.create" && state.taskTotal !== undefined)
         state.taskTotal++;
-      await cacheHeaders(state, scope!.library_epoch).catch(() => {
+      await rememberBodies({ notes: [], versions: [], assets: [] }, scope!.library_epoch, {
+        data: state,
+        library: scope!.library_id,
+        patch: true,
+        mergeTasks: (data) => mergeTask(data, row),
+      }).catch(() => {
         syncNotice = "事项写入已确认，本机缓存未更新。";
       });
       return state;
@@ -803,97 +1277,112 @@ async function applyServer(c: Command) {
     default:
       throw Error("此功能尚未接入真实服务");
   }
-  return c.type === "note.content" ? refreshNotes([c.id]) : loadServer();
+  return loadServer();
 }
 let sending: Promise<number> | undefined;
 export function flush() {
   if (sending) return sending;
-  sending = (async () => {
-    const db = await local;
-    if (!(await db.count("outbox"))) return 0;
-    await connect();
-    let sent = 0;
-    const token = uid();
-    const tx = db.transaction("state", "readwrite");
-    const lease = await tx.store.get("sender");
-    if (lease && lease.until > Date.now()) {
-      await tx.done;
-      throw Error("另一页面正在同步，请稍后重试");
-    }
-    await tx.store.put({ token, until: Date.now() + 30000 }, "sender");
-    await tx.done;
-    try {
-      const ops = (await db.getAll("outbox")).sort(
-        (a, b) =>
-          a.created_at - b.created_at ||
-          Number(BigInt(a.client_seq) - BigInt(b.client_seq)),
-      );
-      for (const stored of ops) {
-        if (stored.blocked_reason) continue;
-        if (stored.library_epoch !== boot.library_epoch) {
-          await db.put("outbox", {
-            ...stored,
-            blocked_reason: "知识库已恢复，旧草稿已隔离，请取出核对",
-          });
-          continue;
-        }
-        const identity = await api("/sync/entities?note_ids=" + stored.note_id);
-        if (identity.items[0].state !== "active") {
-          await db.put("outbox", {
-            ...stored,
-            blocked_reason: "笔记已删除，旧草稿已隔离，请取出核对",
-          });
-          continue;
-        }
-        const { note_id, created_at, blocked_reason, ...op } = stored;
-        let result;
-        try {
-          result = await api(`/notes/${note_id}/content`, {
-            method: "PUT",
-            body: JSON.stringify(op),
-          });
-        } catch (e) {
-          const error = e as Error & { status?: number };
-          if ([404, 409, 410, 422].includes(error.status || 0)) {
-            await db.put("outbox", {
-              ...stored,
-              blocked_reason: error.message,
-            });
-            continue;
-          }
-          throw e;
-        }
-        if (result.overwrote_newer_revision)
-          syncNotice =
-            "此保存覆盖了较新的服务端版本，请核对正文；其他页面也将收到更新。";
-        const ack = db.transaction(["state", "outbox", "drafts"], "readwrite");
-        const current = await ack.objectStore("state").get("sender");
-        if (current?.token !== token) {
-          await ack.done;
-          throw Error("同步已由其他页面接管");
-        }
-        await ack.objectStore("outbox").delete(op.operation_id);
-        const draftKey = op.library_epoch + ":" + op.writer_id + ":" + note_id;
-        const draft = await ack.objectStore("drafts").get(draftKey);
-        if (draft?.title === op.title && draft?.body === op.markdown)
-          await ack.objectStore("drafts").delete(draftKey);
-        await ack
-          .objectStore("state")
-          .put({ token, until: Date.now() + 30000 }, "sender");
-        await ack.done;
-        sent++;
-      }
-    } finally {
-      const release = db.transaction("state", "readwrite");
-      if ((await release.store.get("sender"))?.token === token)
-        await release.store.delete("sender");
-      await release.done;
-    }
-    return sent;
-  })().finally(() => {
+  sending = sendAll().finally(() => {
     sending = undefined;
   });
   return sending;
+}
+async function sendAll() {
+  const db = await local;
+  if (!(await db.count("outbox"))) return 0;
+  const token = uid();
+  let sent = 0;
+  const keys = (await db.getAll("outbox"))
+    .sort(
+      (a, b) =>
+        a.created_at - b.created_at ||
+        Number(a.body?.client_seq) - Number(b.body?.client_seq),
+    )
+    .map((op) => op.operation_id);
+  try {
+    for (const id of keys) {
+      const boot = await connect();
+      const tx = db.transaction(["state", "outbox"], "readwrite");
+      const state = tx.objectStore("state"),
+        queue = tx.objectStore("outbox");
+      const stored = await queue.get(id);
+      if (!stored || stored.blocked_reason) continue;
+      if (stored.after) {
+        const parent = await queue.get(stored.after);
+        if (
+          !parent ||
+          parent.key !== stored.key ||
+          parent.note_id !== stored.note_id ||
+          parent.body?.writer_id !== stored.body?.writer_id ||
+          !(Number(parent.body?.client_seq) < Number(stored.body?.client_seq))
+        ) {
+          await queue.put({
+            ...stored,
+            blocked_reason: "前序保存已断开，请核对草稿",
+          });
+          await tx.done;
+        }
+        continue;
+      }
+      const lease = await state.get("sender");
+      if (lease && lease.token !== token && lease.until > Date.now())
+        throw Error("另一页面正在同步");
+      try {
+        checkScope(boot, stored.body);
+        if (
+          !stored.body?.edit_token ||
+          !stored.body.base_content_hash ||
+          stored.key !==
+            [
+              stored.body.library_epoch,
+              stored.body.writer_id,
+              stored.note_id,
+            ].join(":") ||
+          stored.body.operation_id !== id
+        )
+          throw Error("旧草稿已隔离");
+      } catch (e) {
+        await queue.put({ ...stored, blocked_reason: (e as Error).message });
+        await tx.done;
+        continue;
+      }
+      await state.put({ token, until: Date.now() + 90000 }, "sender");
+      await queue.put({ ...stored, sent: true });
+      await tx.done;
+      try {
+        const result = await submit(
+          "/notes/" + stored.note_id + "/content",
+          "PUT",
+          stored.body,
+          stored.sent,
+        );
+        await acknowledge(stored, result, token);
+        sent++;
+      } catch (e) {
+        const error = e as Error & { status?: number };
+        if (![403, 404, 409, 410, 422].includes(error.status || 0)) throw e;
+        const block = db.transaction(["state", "outbox"], "readwrite");
+        if (
+          (await block.objectStore("state").get("sender"))?.token === token &&
+          (await block.objectStore("outbox").get(id))
+        )
+          await block.objectStore("outbox").put({
+            ...stored,
+            sent: true,
+            rejected:
+              !stored.sent && [409, 410, 422].includes(error.status || 0),
+            blocked_reason: error.message,
+          });
+        await block.done;
+      }
+    }
+    return sent;
+  } finally {
+    const release = db.transaction("state", "readwrite");
+    if ((await release.store.get("sender"))?.token === token)
+      await release.store.delete("sender");
+    await release.done;
+  }
 }
 export async function pending() {
   return (await local).count("outbox");
@@ -920,21 +1409,18 @@ export async function draftGet(id: string, epoch?: string) {
   epoch ||= boot.library_epoch;
   const db = await local;
   const own = await db.get("drafts", epoch + ":" + writer + ":" + id);
-  if (own) return own;
+  if (own) return { ...own, key: epoch + ":" + writer + ":" + id };
   const tx = db.transaction("drafts");
   const keys = await tx.store.getAllKeys();
   const values = await tx.store.getAll();
   const recovered = values
+    .map((d, i) => ({ ...d, key: String(keys[i]) }))
     .filter(
       (_, i) =>
         String(keys[i]).startsWith(epoch + ":") &&
-        String(keys[i]).endsWith(":" + id),
-    )
-    .filter(
-      (d) =>
-        !state?.notes.find((n) => n.id === id) ||
-        d.updatedAt >
-          Date.parse(state.notes.find((n) => n.id === id)!.updatedAt),
+        String(keys[i]).endsWith(":" + id) &&
+        (!values[i].origin?.library_id ||
+          values[i].origin.library_id === boot.library_id),
     )
     .sort((a, b) => b.updatedAt - a.updatedAt)[0];
   return recovered ? { ...recovered, recovered: true } : undefined;
@@ -955,6 +1441,7 @@ export async function exportLocalDrafts() {
 export async function listDrafts(): Promise<
   Array<{
     key: string;
+    seq?: number;
     title: string;
     body: string;
     updatedAt: number;
@@ -981,74 +1468,135 @@ let synchronizing:
   | undefined;
 export function synchronize() {
   if (synchronizing) return synchronizing;
-  synchronizing = (async () => {
-    await connect();
-    const epoch = boot.library_epoch;
-    const db = await local;
-    const saved = await db.get("state", "sync_cursor");
-    let cursor = saved?.epoch === boot.library_epoch ? saved.cursor : "";
-    let window = "";
-    let changed = !state || !saved || saved.epoch !== boot.library_epoch;
-    let full = changed;
-    const affected = new Set<string>();
-    const affectedTasks = new Set<string>();
-    for (;;) {
-      const p = new URLSearchParams({ limit: "100" });
-      if (cursor) p.set("cursor", cursor);
-      if (window) p.set("window_token", window);
-      const page = await api("/sync/changes?" + p);
-      changed ||= page.items.length > 0;
-      for (const change of page.items) {
-        if (change.entity_type === "task" && boot.capabilities.edit_token_v1)
-          affectedTasks.add(change.entity_id);
-        else if (change.entity_type === "note") affected.add(change.entity_id);
-        else full = true;
-      }
-      cursor = page.next_cursor;
-      window = page.window_token;
-      if (!page.has_more) break;
-    }
-    for (const op of await db.getAll("outbox"))
-      if (op.library_epoch === epoch) affected.add(op.note_id);
-    const sent = await flush();
-    if (affectedTasks.size && (affected.size || sent)) full = true;
-    if (!full && affectedTasks.size) {
-      for (const id of affectedTasks) {
-        const row = await api("/tasks/" + encodeURIComponent(id));
-        if (epoch !== boot.library_epoch || !sameScope(row, state.taskScope))
-          throw Error("知识库已变化，请重新加载。");
-        const current = state.tasks.find((t) => t.id === id);
-        if (current && BigInt(current.revision!) >= BigInt(row.revision))
-          continue;
-        state = { ...mergeTask(state, row), taskCounts: undefined };
-      }
-      await cacheHeaders(state, epoch);
-      changed = false;
-    }
-    const data =
-      changed || sent
-        ? full
-          ? await loadServer()
-          : boot.capabilities.lazy_notes
-            ? await loadServer()
-            : await refreshNotes([...affected])
-        : undefined;
-    if (!online || epoch !== boot.library_epoch)
-      throw Error("连接或知识库已改变，稍后重新同步");
-    await db.put("state", { epoch, cursor }, "sync_cursor");
-    const count = await pending();
-    return {
-      data: data || state,
-      pending: count,
-      message: count ? "存在待同步或已隔离的内容，请检查本机草稿" : syncNotice,
-    };
-  })().finally(() => {
-    synchronizing = undefined;
-  });
+  synchronizing = synchronizeOnce()
+    .catch((error) => {
+      if (!(error instanceof SnapshotChanged)) throw error;
+      return synchronizeOnce();
+    })
+    .finally(() => {
+      synchronizing = undefined;
+    });
   return synchronizing;
+}
+async function synchronizeOnce() {
+  await connect();
+  const epoch = boot.library_epoch;
+  const db = await local;
+  const library = boot.library_id;
+  if (!state || refreshing) await loadServer();
+  if (!applied || applied.library !== library || applied.epoch !== epoch)
+    await loadServer();
+  if (
+    !applied ||
+    applied.library !== library ||
+    applied.epoch !== epoch ||
+    !online
+  )
+    throw Error("知识库已切换，请重新读取");
+  const prior = await sharedCursor(epoch);
+  // prior is only the transaction compare-and-set guard. Always query
+  // from this document's last applied window, even after another tab won.
+  const initial = applied.cursor;
+  let cursor = initial;
+  let window = "";
+  let changed = !cursor;
+  let full = changed,
+    tree = false;
+  const affected = new Set<string>();
+  const affectedTasks = new Set<string>();
+  for (;;) {
+    const p = new URLSearchParams({ limit: "100" });
+    if (cursor) p.set("cursor", cursor);
+    if (window) p.set("window_token", window);
+    let page;
+    try {
+      page = await api("/sync/changes?" + p);
+    } catch (error) {
+      if (
+        ![
+          "RESYNC_REQUIRED",
+          "INVALID_CURSOR",
+          "LIBRARY_EPOCH_CHANGED",
+        ].includes((error as any).code)
+      )
+        throw error;
+      await invalidateCursor(epoch, initial);
+      const data = await loadServer();
+      if (!online) throw error;
+
+      return {
+        data,
+        pending: await pending(),
+        message: "同步窗口已更新，已重新读取目录并保留本机草稿",
+      };
+    }
+    changed ||= page.items.length > 0;
+    for (const change of page.items) {
+      if (change.entity_type === "task" && boot.capabilities.edit_token_v1)
+        affectedTasks.add(change.entity_id);
+      else if (change.entity_type === "note") affected.add(change.entity_id);
+      else if (change.entity_type === "folder" && state.listingGeneration) {
+        tree = true;
+        if (change.action === "scope_invalidated") {
+          const subtree = descendants(state.folders, change.entity_id);
+          for (const n of state.notes)
+            if (n.folderId && subtree.has(n.folderId) && n.bodyLoaded !== false)
+              affected.add(n.id);
+        }
+      } else full = true;
+    }
+    cursor = page.next_cursor;
+    window = page.window_token;
+    if (!page.has_more) break;
+  }
+  for (const op of await db.getAll("outbox"))
+    if (op.library_epoch === epoch) affected.add(op.note_id);
+  const sent = await flush();
+  if (!online || epoch !== boot.library_epoch || library !== boot.library_id)
+    throw Error("连接或知识库已改变，稍后重新同步");
+  if (changed || sent) {
+    if (full) await loadServer();
+    else if (tree) await openBranch("");
+    if (!online || epoch !== boot.library_epoch || library !== boot.library_id)
+      throw Error("知识库已切换，请重新同步");
+    const savedNow = await db.get("state", "sync_cursor");
+    if (!prior && savedNow?.epoch === epoch && savedNow.cursor) {
+      if (applied.cursor !== savedNow.cursor)
+        throw new SnapshotChanged("同步水位已变化");
+      return { data: state, pending: await pending(), message: syncNotice };
+    }
+    const updates: { id: string; revision: string }[] = [];
+    for (const id of affectedTasks) {
+      const row = await api("/tasks/" + encodeURIComponent(id));
+      if (row.id !== id || !sameScope(row, { library_id: library, library_epoch: epoch }))
+        throw Error("知识库已变化，请重新加载。");
+      updates.push(row);
+    }
+    const mergeTasks = (data: LibraryData) => {
+      for (const row of updates) {
+        const current = data.tasks.find((t) => t.id === row.id);
+        if (current && BigInt(current.revision!) >= BigInt(row.revision)) continue;
+        data = mergeTask(data, row);
+      }
+      return data;
+    };
+    await refreshNotes([...affected], {
+      cursor, prior, library, epoch, tree,
+      mergeTasks: updates.length ? mergeTasks : undefined,
+    });
+  } else if ((await sharedCursor(epoch)) !== prior)
+    throw new SnapshotChanged("同步水位已变化");
+  const data = state;
+  const count = await pending();
+  return {
+    data: data || state,
+    pending: count,
+    message: count ? "存在待同步或已隔离的内容，请检查本机草稿" : syncNotice,
+  };
 }
 
 export type UploadOptions = {
+  slot?: UploadAnchor;
   signal?: AbortSignal;
   onProgress?: (sent: number, total: number) => void;
 };
@@ -1101,32 +1649,332 @@ export async function uploadServer(
   if (options.signal?.aborted)
     throw new DOMException("上传已取消", "AbortError");
   const libraryEpoch = epoch || boot.library_epoch;
-  const u = await write("/uploads", {
+  const slot =
+    options.slot || anchor(file, libraryEpoch, noteId, uid(), 0, boot);
+  if (
+    slot.epoch !== libraryEpoch ||
+    slot.noteId !== noteId ||
+    slot.size !== file.size ||
+    slot.name !== file.name
+  )
+    throw Error("文件与原上传位置不匹配");
+  const { library_id, authorization_version } = slot;
+  if (!library_id || !authorization_version)
+    throw Error("旧上传缺少原库凭据，请重新选择文件");
+  const scope = {
+    library_id,
     library_epoch: libraryEpoch,
-    note_id: noteId,
-    category: file.type.startsWith("image/") ? "image" : "attachment",
-    file_name: file.name,
-    declared_mime: file.type || "application/octet-stream",
-    expected_bytes: file.size,
-  });
-  let completed;
-  try {
-    await uploadBody(u.upload_id, file, libraryEpoch, options);
-    if (options.signal?.aborted)
-      throw new DOMException("上传已取消", "AbortError");
-    completed = await write(`/uploads/${u.upload_id}/complete`, {
-      library_epoch: libraryEpoch,
-    });
-  } catch (error) {
-    await write(`/uploads/${u.upload_id}/cancel`, {
-      library_epoch: libraryEpoch,
-    }).catch(() => {});
-    throw error;
-  }
-  return {
-    ...(await loadServer()),
-    uploadedAssetId: completed.asset_id as string,
+    authorization_version,
   };
+  checkScope(await connect(), scope as Origin);
+  const hash = await checksum(file);
+  if (slot.hash && slot.hash !== hash) throw Error("原文件摘要不匹配");
+  slot.hash = hash;
+  if (!slot.uploadId) {
+    const u = await submit("/uploads", "POST", {
+      ...scope,
+      operation_id: slot.id,
+      ...(slot.edit_token
+        ? { writer_id: slot.session, edit_token: slot.edit_token }
+        : {}),
+      note_id: noteId,
+      category: file.type.startsWith("image/") ? "image" : "attachment",
+      file_name: file.name,
+      declared_mime: file.type || "application/octet-stream",
+      expected_bytes: file.size,
+    });
+    slot.uploadId = u.upload_id;
+    if (options.slot) {
+      const tx = (await local).transaction("state", "readwrite");
+      const key = "upload:" + slot.id,
+        original = await tx.store.get(key);
+      if (!original || original.resolution || original.session !== slot.session)
+        throw Error("原上传已取消或已在处理");
+      await tx.store.put(slot, key);
+      await tx.done;
+    }
+  }
+  const path = "/uploads/" + slot.uploadId;
+  const status = () =>
+    api(
+      path +
+        "?" +
+        new URLSearchParams({
+          library_id,
+          library_epoch: libraryEpoch,
+          note_id: noteId,
+        }),
+    );
+  let current = await status();
+  if (["created", "failed"].includes(current.state)) {
+    try {
+      await uploadBody(slot.uploadId!, file, libraryEpoch, options);
+    } catch (e) {
+      current = await status();
+      if (!["received", "finalized"].includes(current.state)) throw e;
+    }
+    current = await status();
+  }
+  if (options.signal?.aborted)
+    throw new DOMException("上传已取消", "AbortError");
+  if (
+    !["received", "finalized"].includes(current.state) ||
+    current.received_bytes !== file.size ||
+    current.sha256 !== hash ||
+    current.note_id !== noteId
+  )
+    throw Error("文件仍在接收或摘要不匹配，请稍后核对");
+  const result =
+    current.state === "finalized"
+      ? current
+      : await submit(path + "/complete", "POST", {
+          ...scope,
+          operation_id: slot.completion,
+        });
+  if (!result.asset_id) throw Error("原件尚未确认");
+  return {
+    ...(await refreshNotes([noteId])),
+    uploadedAssetId: result.asset_id as string,
+  };
+}
+
+async function cancelPending(slot: UploadAnchor, valid: () => boolean) {
+  const {
+    library_id,
+    authorization_version,
+    epoch: library_epoch,
+    noteId: note_id,
+    uploadId,
+  } = slot;
+  if (!uploadId || !slot.edit_token || !slot.mime.startsWith("image/")) return;
+  const scope = { library_id, library_epoch, authorization_version };
+  checkScope(await connect(), scope as Origin);
+  if (!library_id || !slot.hash || (await checksum(slot.blob)) !== slot.hash)
+    throw Error("原文件摘要不匹配");
+  const path = "/uploads/" + uploadId;
+  const read = () =>
+    api(
+      path + "?" + new URLSearchParams({ library_id, library_epoch, note_id }),
+    );
+  let current = await read();
+  if (!valid()) throw Error("原占位已变化");
+  if (current.state !== "finalized") {
+    const result = await submit(path + "/cancel", "POST", {
+      ...scope,
+      operation_id: uid(),
+    });
+    if (result.state === "cancelled") return;
+    current = await read();
+  }
+  if (
+    current.state !== "finalized" ||
+    current.note_id !== note_id ||
+    current.sha256 !== slot.hash ||
+    current.received_bytes !== slot.size ||
+    !current.asset_id
+  )
+    throw Error("无法核对上传，已保留占用");
+  const db = await local;
+  const tx = db.transaction(["outbox", "drafts"]);
+  const queued = await tx.objectStore("outbox").getAll();
+  const drafts = await tx.objectStore("drafts").getAll();
+  const link = "asset:" + current.asset_id;
+  if (
+    !valid() ||
+    queued.some(
+      (o) =>
+        o.library_epoch === library_epoch &&
+        o.note_id === note_id &&
+        o.body?.markdown?.includes(link),
+    ) ||
+    drafts.some(
+      (d) =>
+        d.origin?.library_epoch === library_epoch && d.body?.includes(link),
+    )
+  )
+    throw Error("插入仍在处理或草稿引用原件，已保留占用");
+  const result = await submit(path + "/cancel", "POST", {
+    ...scope,
+    operation_id: uid(),
+    note_id,
+    asset_id: current.asset_id,
+    sha256: slot.hash,
+    writer_id: slot.session,
+    upload_operation_id: slot.id,
+  });
+  if (
+    result.asset_id !== current.asset_id ||
+    result.state !== "finalized" ||
+    typeof result.released !== "boolean"
+  )
+    throw Error("请核对占用解除结果");
+}
+
+// The local slot is the serialization point between explicit cancellation,
+// another tab retrying the upload, and late completions. Keep uncertain claims.
+export async function resolveUploadSlot(
+  slot: UploadAnchor,
+  cancel: boolean,
+  writer: string,
+  valid: () => boolean,
+  install: () => Promise<boolean>,
+) {
+  const db = await local,
+    key = "upload:" + slot.id;
+  const tx = db.transaction("state", "readwrite");
+  const current: UploadAnchor | undefined = await tx.store.get(key);
+  if (
+    !current ||
+    current.session !== slot.session ||
+    current.epoch !== slot.epoch ||
+    current.noteId !== slot.noteId ||
+    current.uploadId !== slot.uploadId ||
+    current.library_id !== slot.library_id ||
+    current.resolution === "inserting" ||
+    (!cancel && current.resolution) ||
+    !valid()
+  )
+    throw Error("占位已取消、已变化或插入仍在处理");
+  if (cancel && current.edit_token && current.session !== writer)
+    throw Error("请由原写入者确认取消");
+  current.resolution = cancel ? "cancelling" : "inserting";
+  await tx.store.put(current, key);
+  await tx.done;
+  if (cancel) await cancelPending(current, valid);
+  if (!valid()) {
+    if (!cancel) {
+      delete current.resolution;
+      await db.put("state", current, key);
+    }
+    throw Error("上传位置已变化，未插入原件");
+  }
+  if (await install()) await db.delete("state", key);
+}
+
+type GuardFile = {
+  id: string;
+  name: string;
+  bytes: number;
+  sha256: string;
+  protected: string[];
+};
+function guardPrefix(id: string, origin: Origin) {
+  return ["ownerHold", origin.library_id, origin.library_epoch, id, ""].join(
+    ":",
+  );
+}
+export async function protectAssets(
+  id: string,
+  session: import("./edit-session").EditSession,
+) {
+  if (!session.origin || session.noteId !== id) return;
+  const db = await local;
+  const tx = db.transaction("state", "readwrite");
+  const head = await tx.store.get(session.key);
+  const origin: Origin = head?.origin || session.origin;
+  if (
+    origin.library_id !== session.origin.library_id ||
+    origin.library_epoch !== session.epoch
+  )
+    throw Error("知识库已变化，不能登记离线占用");
+  const device = (await tx.store.get("device")) || uid();
+  await tx.store.put(device, "device");
+  const key = guardPrefix(id, origin) + session.writer;
+  const attempt = uid();
+  await tx.store.put(attempt, key);
+  await tx.done;
+  checkScope(boot, origin);
+  const result = await write(
+    "/notes/" + id + "/draft-assets",
+    {
+      ...identity(origin),
+      action: "hold",
+      expected_revision: origin.base_revision,
+      device_id: device,
+      writer_id: session.writer,
+      asset_ids: [],
+    },
+    "PUT",
+  );
+  if (!result.protected) await forgetGuard(key, attempt);
+}
+async function forgetGuard(key: string, attempt: string) {
+  const tx = (await local).transaction("state", "readwrite");
+  if ((await tx.store.get(key)) === attempt) await tx.store.delete(key);
+  await tx.done;
+}
+export async function reviewDeviceAssets(
+  note: Note,
+  ask: (message: string) => boolean,
+) {
+  const origin = originalNote(note),
+    db = await local;
+  await assertSettled(note.id, origin);
+  checkScope(await connect(), origin);
+  const device = await db.get("state", "device");
+  if (!device) throw Error("没有本设备标识，保留所有占用");
+  const prefix = guardPrefix(note.id, origin);
+  const keys = await db.getAllKeys(
+    "state",
+    IDBKeyRange.bound(prefix, prefix + "\uffff"),
+  );
+  const rescanned = new Map<string, string[]>();
+  for (const k of keys) {
+    const key = String(k),
+      attempt = await db.get("state", key);
+    if (!attempt) continue;
+    const writer = key.slice(prefix.length);
+    const path = "/notes/" + note.id + "/draft-assets";
+    const body = {
+      ...identity(origin),
+      expected_revision: origin.base_revision,
+      device_id: device,
+      writer_id: writer,
+      asset_ids: [],
+    };
+    const preview: { files: GuardFile[]; preview_token: string } = await write(
+      path,
+      { ...body, action: "preview_release" },
+      "PUT",
+    );
+    if (!preview.files.length) {
+      await forgetGuard(key, attempt);
+      continue;
+    }
+    const impact = preview.files
+      .map((f) =>
+        [
+          f.name,
+          f.id,
+          f.bytes + " 字节",
+          f.sha256,
+          f.protected.join("、"),
+        ].join(" · "),
+      )
+      .join("\n");
+    if (
+      !ask(
+        "解除本设备会话 " +
+          writer.slice(-8) +
+          " 对以下原件的离线占用？请先确认对应页面和草稿均已同步。解除后会重新检查引用，原件保留。\n" +
+          impact,
+      )
+    )
+      continue;
+    await assertSettled(note.id, origin);
+    if ((await db.get("state", key)) !== attempt)
+      throw Error("占用已更新，请重新核对");
+    const result = await write(
+      path,
+      { ...body, action: "release", preview_token: preview.preview_token },
+      "PUT",
+    );
+    for (const file of result.files) rescanned.set(file.id, file.protected);
+    await forgetGuard(key, attempt);
+  }
+  return [...rescanned].map(
+    ([id, reasons]) => id + " · " + (reasons.join("、") || "未发现占用"),
+  );
 }
 
 export async function searchServer(
@@ -1138,10 +1986,13 @@ export async function searchServer(
   signal: AbortSignal,
   days = "all",
   createdDays = "all",
+  next?: string,
+  titleOnly = false,
 ) {
   const params = new URLSearchParams({
     q,
-    limit: "100",
+    limit: "30",
+    title_only: String(titleOnly),
     sort: sort === "time" ? "updated_desc" : "relevance",
   });
   if (scope !== "all") {
@@ -1151,7 +2002,8 @@ export async function searchServer(
   }
   if (tag) {
     const t = tags.find((t) => t.name === tag);
-    if (t) params.set("tag_ids", t.id);
+    if (!t) throw Error("所选标签已变化，请重新选择");
+    params.set("tag_ids", t.id);
   }
   if (favorite) params.set("favorite", "true");
   if (days !== "all")
@@ -1164,21 +2016,42 @@ export async function searchServer(
       "created_since",
       new Date(Date.now() - Number(createdDays) * 86400000).toISOString(),
     );
-  const rows: any[] = [];
-  let cursor = "";
-  do {
-    if (cursor) params.set("cursor", cursor);
-    const r = await api("/search?" + params, { signal });
-    rows.push(...r.items);
-    cursor = r.next_cursor || "";
-  } while (cursor);
-  return rows.map((r) => ({
-    id: r.note_id as string,
-    excerpt: (r.snippets || [])
-      .flatMap((s: any) => s.segments || [])
-      .map((s: any) => s.text || "")
-      .join("\n") as string,
-  }));
+  const query = next ? new URLSearchParams(next) : params;
+  const page = await api("/search?" + query, { signal });
+  const items: Note[] = [];
+  appendBundle(
+    { notes: page.items, assets: [], versions: [] },
+    boot.sections,
+    items,
+    [],
+    [],
+  );
+  const results = items.map((note, index) => {
+    const r = page.items[index];
+    return {
+      ...note,
+      body: "",
+      bodyLoaded: false,
+      cached: false,
+      origin: undefined,
+      path: (r.path as string[]).join(" / "),
+      reason: r.reason as string,
+      highlight: r.highlight as string | undefined,
+      attachments: (r.attachments || []) as {
+        asset_id: string;
+        name: string;
+      }[],
+      excerpt: (r.snippets || [])
+        .flatMap((s: any) => s.segments || [])
+        .map((s: any) => s.text || "")
+        .join("\n") as string,
+    };
+  });
+  if (page.next_cursor) query.set("cursor", page.next_cursor);
+  return {
+    items: results,
+    next: page.next_cursor ? query.toString() : undefined,
+  };
 }
 export async function selectedProvider() {
   const id = localStorage.getItem("gulunote.provider");
@@ -1356,4 +2229,293 @@ async function waitExport(r: { job_id: string; transfer_id: string }) {
     await new Promise((r) => setTimeout(r, 700));
   }
   throw Error("导出仍在后台处理，请在后台任务完成后下载");
+}
+
+export const tagOptions = (): {
+  id: string;
+  name: string;
+  revision: string;
+}[] => tags;
+export async function noteBatch(
+  action: "batch" | "batch-preview",
+  params: Record<string, unknown>,
+) {
+  const { library_id, library_epoch, authorization_version } = boot;
+  const scope = { library_id, library_epoch, authorization_version };
+  checkScope(await connect(), scope as Origin);
+  const result = await submit("/notes/" + action, "POST", {
+    ...params,
+    ...scope,
+    operation_id: uid(),
+  });
+  if (result.transfer_id)
+    await downloadExport(await waitExport(result), "GuLuNote-export.zip");
+  return result;
+}
+
+export const canReviewOriginals = () => !!boot?.capabilities?.management;
+
+export function rootOptions(): { code: Section; id: string }[] {
+  return (boot?.sections || []).map((s: any) => ({
+    code: s.code,
+    id: s.root_folder_id,
+  }));
+}
+export function selectNotes(
+  section: Section | undefined,
+  folderId: string,
+  tag: string,
+  archived: boolean,
+) {
+  const section_id =
+    section && boot.sections.find((s: any) => s.code === section)?.id;
+  const tag_id = tag ? tags.find((t) => t.name === tag)?.id : undefined;
+  if ((section && !section_id) || (tag && !tag_id))
+    throw Error("所选范围已变化，请重新选择");
+  return noteBatch("batch-preview", {
+    action: "select",
+    matching: {
+      section_id,
+      folder_id: ["root", "favorites"].includes(folderId)
+        ? undefined
+        : folderId,
+      tag_id,
+      favorite: folderId === "favorites",
+      archived,
+    },
+  });
+}
+
+type StructureItem = {
+  event_id: string;
+  field: string;
+  before: unknown;
+  after: unknown;
+  time: string;
+  source: string;
+  batch_id?: string;
+  available: boolean;
+};
+export async function structureHistory(note: Note) {
+  const origin = originalNote(note);
+  const result = await api<{
+    revision: string;
+    library_epoch: string;
+    library_id: string;
+    tree_revision: string;
+    items: StructureItem[];
+  }>("/notes/" + note.id + "/structure");
+  if (
+    result.library_id !== origin.library_id ||
+    result.library_epoch !== origin.library_epoch ||
+    result.revision !== origin.base_revision
+  )
+    throw Error("笔记已变化，请重新打开核对");
+  return result;
+}
+export async function undoStructure(
+  note: Note,
+  treeRevision: string,
+  item: StructureItem,
+) {
+  const origin = originalNote(note);
+  await assertSettled(note.id, origin);
+  checkScope(await connect(), origin);
+  await submit("/notes/" + note.id + "/structure/undo", "POST", {
+    ...identity(origin),
+    operation_id: uid(),
+    expected_revision: origin.base_revision,
+    expected_tree_revision: treeRevision,
+    event_id: item.event_id,
+    field: item.field,
+  });
+  return refreshNotes([note.id]);
+}
+
+function completeBody(body: Note, header: Note, origin: any) {
+  return (
+    body.id === header.id &&
+    body.title === header.title &&
+    body.bodyLoaded !== false &&
+    typeof body.body === "string" &&
+    body.origin?.library_epoch === origin.library_epoch &&
+    body.origin?.library_id === origin.library_id &&
+    body.origin?.base_revision === String(header.revision) &&
+    body.origin.base_content_hash === header.contentHash &&
+    body.revision === header.revision &&
+    body.contentHash === header.contentHash
+  );
+}
+function checkListing(page: any, origin: any) {
+  if (
+    page.library_epoch !== origin.library_epoch ||
+    page.library_id !== origin.library_id ||
+    page.tree_revision !== origin.tree_revision ||
+    boot.library_epoch !== origin.library_epoch ||
+    boot.library_id !== origin.library_id ||
+    boot.tree_revision !== origin.tree_revision
+  )
+    throw Error("目录或知识库已变化，请刷新后重新选择");
+}
+export async function openBranch(id: string) {
+  if (!state.listingGeneration || state.openedBranches?.includes(id))
+    return state;
+  const origin = boot,
+    generation = state.listingGeneration;
+  const catalog = await api(
+    "/sync/catalog?partial=true" +
+      (id ? "&path_id=" + encodeURIComponent(id) : ""),
+  );
+  checkListing(catalog, origin);
+  if (
+    (id && !catalog.opened.includes(id)) ||
+    generation !== state.listingGeneration
+  )
+    throw Error("目录已变化，请刷新");
+  if (!id) folderHeads = new Map();
+  const folders = new Map((id ? state.folders : []).map((f) => [f.id, f]));
+  for (const f of catalog.folders) {
+    const r = origin.sections.find((r: any) => r.id === f.section_id);
+    folderHeads.set(f.id, f);
+    folders.set(f.id, {
+      id: f.id,
+      name: f.name,
+      section: r.code,
+      parentId: f.parent_id === r.root_folder_id ? null : f.parent_id,
+      revision: String(f.revision),
+      treeRevision: catalog.tree_revision,
+      libraryEpoch: catalog.library_epoch,
+    });
+  }
+  state = {
+    ...state,
+    folders: [...folders.values()],
+    openedBranches: [
+      ...new Set([
+        ...(id ? state.openedBranches || [] : []),
+        ...catalog.opened,
+      ]),
+    ],
+  };
+  return state;
+}
+export async function readNotePage(
+  filter: {
+    section?: Section;
+    folderId: string;
+    tag: string;
+    archived: boolean;
+    sort: string;
+  },
+  cursor?: string,
+) {
+  const origin = boot,
+    generation = state.listingGeneration;
+  const q = new URLSearchParams({ limit: "30", sort: filter.sort });
+  q.set("count", "true");
+  if (filter.section) {
+    const section = origin.sections.find((r: any) => r.code === filter.section);
+    if (!section) throw Error("分区已变化，请刷新");
+    q.set("section_id", section.id);
+    if (filter.folderId === "favorites") q.set("favorite", "true");
+    else if (filter.folderId !== "root") q.set("folder_id", filter.folderId);
+  }
+  if (filter.archived) q.set("archived_only", "true");
+  if (cursor) q.set("cursor", cursor);
+  if (filter.tag) {
+    const tag = tags.find((t) => t.name === filter.tag);
+    if (!tag) throw Error("标签已变化，请重新选择");
+    q.set("tag_id", tag.id);
+  }
+  const page = await api("/notes?" + q);
+  const index: BodyIndex =
+    (await (await local).get("state", "body_index:" + origin.library_epoch)) ||
+    {};
+  checkListing(page, origin);
+  if (!generation || generation !== state.listingGeneration)
+    throw Error("列表已变化，请刷新");
+  const headers: Note[] = [];
+  appendBundle(
+    {
+      notes: page.items.map((n: any) => ({ ...n, markdown: "" })),
+      assets: [],
+      versions: [],
+    },
+    origin.sections,
+    headers,
+    [],
+    [],
+  );
+  const existing = new Map(state.notes.map((n) => [n.id, n]));
+  for (const h of headers) {
+    const old = existing.get(h.id);
+    if (old && BigInt(old.revision) >= BigInt(h.revision)) continue;
+    existing.set(h.id, {
+      ...h,
+      origin: undefined,
+      bodyLoaded: false,
+      cached: cacheMatches(h, index[h.id]),
+    });
+  }
+  state = { ...state, notes: [...existing.values()] };
+  return {
+    data: state,
+    total: page.total as number,
+    ids: headers.map((h) => h.id),
+    cursor: page.next_cursor as string | null,
+  };
+}
+
+export type HomeData = {
+  recent: Note[];
+  pinned: Note[];
+  totals?: { recent: number; pinned: number; inbox: number };
+};
+// The workbench is a projection. Never replace the open document, cached headers or cursor with it.
+export async function readHome(): Promise<HomeData> {
+  const origin = boot || (await connect());
+  const page = await api("/notes?home=true");
+  checkListing(page, origin);
+  const totals = page.totals;
+  if (
+    !totals ||
+    ![totals.recent, totals.pinned, totals.inbox].every(
+      (n) => Number.isSafeInteger(n) && n >= 0,
+    ) ||
+    totals.pinned > totals.recent ||
+    totals.inbox > totals.recent
+  )
+    throw Error("工作台总数不完整，请重新读取");
+  function list(key: "recent" | "pinned") {
+    const rows = page[key];
+    if (
+      !Array.isArray(rows) ||
+      rows.length !== Math.min(totals[key], 6) ||
+      new Set(rows.map((r) => r.id)).size !== rows.length
+    )
+      throw Error("工作台列表不完整，请重新读取");
+    const items: Note[] = [];
+    appendBundle(
+      { notes: rows, assets: [], versions: [] },
+      origin.sections,
+      items,
+      [],
+      [],
+    );
+    return items.map((n, i) => {
+      if (!n.section || n.archivedAt || (key === "pinned" && !n.pinned))
+        throw Error("笔记状态已变化，请重新读取");
+      return {
+        ...n,
+        body: "",
+        bodyLoaded: false,
+        origin: undefined,
+        cached: false,
+        displayPath: [sectionNames[n.section], ...rows[i].folder_path].join(
+          " / ",
+        ),
+      };
+    });
+  }
+  return { recent: list("recent"), pinned: list("pinned"), totals };
 }

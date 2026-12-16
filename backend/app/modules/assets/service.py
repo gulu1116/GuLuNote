@@ -5,7 +5,7 @@ import hashlib
 import os
 from app.platform import locks
 from pathlib import Path
-from sqlalchemy import select, update, delete
+from sqlalchemy import select, update, delete, or_
 from app.core.errors import require
 from app.core.types import uid, now
 from app.modules.notes import service as notes
@@ -114,6 +114,8 @@ def complete(db, tx, id):
             )
         else:
             require(src.exists(), "UPLOAD_NOT_READY", "暂存文件缺失，请重新上传", 422)
+            require(hashlib.sha256(src.read_bytes()).hexdigest() == u["sha256"],
+                    "FILE_CORRUPT", "Check the staged file", 422)
             durable_replace(src, dest)
         tx.conn.execute(
             assets.insert().values(
@@ -183,13 +185,28 @@ def version(tx, n, vid):
 
 
 def deleted(tx, id):
-    ids = list(tx.conn.execute(select(assets.c.id).where(assets.c.owner_note_id == id)).scalars())
+    from app.modules.notes.schema import versions
+    require(not tx.conn.scalar(select(assets.c.id).where(
+        assets.c.library_id == tx.lid, assets.c.owner_note_id == id,
+        assets.c.state.not_in(["ready","deleted"]))), "ASSET_IN_USE", "Check pending original cleanup")
+    originals = dict(tx.conn.execute(select(assets.c.id, assets.c.sha256).where(
+        assets.c.library_id == tx.lid, assets.c.owner_note_id == id, assets.c.state == "ready")).all())
+    ids = list(originals)
+    owned_versions = select(versions.c.id).where(
+        versions.c.library_id == tx.lid, versions.c.note_id == id)
+    known = or_(
+        refs.c.ref_kind.in_(["current", "explicit"]) & (refs.c.ref_owner_id == id),
+        (refs.c.ref_kind == "version") & refs.c.ref_owner_id.in_(owned_versions))
+    require(not tx.conn.scalar(select(refs.c.asset_id).where(
+        refs.c.asset_id.in_(ids), ~known
+    )), "ASSET_IN_USE", "Resolve unknown references, pending drafts or exports before permanent deletion")
     tx.conn.execute(update(assets).where(assets.c.id.in_(ids)).values(state="delete_pending"))
     tx.conn.execute(delete(refs).where(refs.c.asset_id.in_(ids), refs.c.ref_kind != "export"))
     tx.conn.execute(delete(links).where(links.c.source_id == id))
     for aid in ids:
         if not tx.conn.scalar(select(refs.c.asset_id).where(refs.c.asset_id == aid).limit(1)):
-            enqueue(tx, "asset_delete", {"asset_id": aid}, "asset_delete:" + aid)
+            enqueue(tx, "asset_delete", {"asset_id": aid, "owner":id, "sha256":originals[aid]},
+                    "asset_delete:" + aid)
 
 
 def thumbnail(db, job):
@@ -244,13 +261,32 @@ def remove(db, job):
         a = tx.conn.execute(select(assets).where(assets.c.id == aid)).mappings().first()
         if not a:
             return {}
-        require(
-            a["state"] == "delete_pending"
-            and not tx.conn.scalar(select(refs.c.asset_id).where(refs.c.asset_id == aid).limit(1)),
-            "ASSET_IN_USE",
-            "附件仍被引用",
-        )
-        (db.asset_root / a["storage_key"]).unlink(missing_ok=True)
+        require(a["state"] == "delete_pending" and a["library_id"] == tx.lid,
+                "ASSET_IN_USE", "原件状态已变化")
+        if tx.conn.scalar(select(refs.c.asset_id).where(refs.c.asset_id == aid).limit(1)):
+            if job["payload_json"].get("review"):
+                tx.conn.execute(update(assets).where(assets.c.id == aid).values(state="ready"))
+                return {"deleted": False}
+            require(False, "ASSET_IN_USE", "附件仍被引用")
+        from app.modules.notes.schema import notes as nt
+        from .protection import dependencies
+
+        owner = tx.conn.scalar(select(nt.c.state).where(nt.c.id == a["owner_note_id"]))
+        if owner in ("deleting", None):
+            payload = job["payload_json"]
+            require(payload.get("owner") == a["owner_note_id"] and payload.get("sha256") == a["sha256"]
+                    and a["library_id"] == tx.lid, "ASSET_IN_USE", "Unknown deletion scope")
+        else:
+            protected, signature = dependencies(tx, a)
+            if protected or signature != job["payload_json"].get("review"):
+                tx.conn.execute(update(assets).where(assets.c.id == aid).values(state="ready"))
+                return {"deleted": False}
+        source = db.asset_root / a["storage_key"]
+        if source.exists():
+            with source.open("rb") as stream:
+                require(hashlib.file_digest(stream, "sha256").hexdigest() == a["sha256"],
+                        "FILE_CORRUPT", "Original changed after confirmation")
+            source.unlink()
         (db.config.root / "thumbnails" / f"{aid}.png").unlink(missing_ok=True)
         from app.modules.ai.documents import cleanup_asset
 

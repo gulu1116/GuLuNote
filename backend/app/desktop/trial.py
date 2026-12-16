@@ -11,7 +11,7 @@ from uuid import UUID
 from app.core.types import digest
 from app.infrastructure.db import Database
 from app.supervisor.cutover import read
-from app.supervisor.inventory import HEAD, OLD, inventory, read_package, valid
+from app.supervisor.inventory import HEAD, OLD, SAFETY, inventory, read_package, valid
 from .build_identity import fingerprint
 
 
@@ -70,7 +70,7 @@ def activated_directory(config, gate, revision):
                   and journal["phase"] == "switching", "Uncertain installation journal")
         valid(released["new"] == active and released["phase"] == "released"
               and released["id"] == active["cutover"] and active["version"] == version
-              and active["revision"] == revision == HEAD, "Cannot prove original activation")
+              and active["revision"] == revision and revision in (SAFETY, HEAD), "Cannot prove original activation")
         valid(("build" in active) == ("active_build" in values)
               and active.get("build") == values.get("active_build"), "Conflicting source build records")
     else:

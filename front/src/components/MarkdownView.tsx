@@ -159,7 +159,7 @@ export function MarkdownView({ body }: { body: string }) {
                 title={n.title}
                 onClick={() => navigate("/notes/" + id)}
               >
-                {children}
+                {props.title === "自动标题" ? n.title : children}
               </button>
             ) : (
               <span title="原笔记已删除">{children}（已删除）</span>

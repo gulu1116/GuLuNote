@@ -15,6 +15,7 @@ from .validation import validate_history, validate_relationships, validate_tree
 
 HEAD = REVISIONS[-1]
 OLD = "0016_knowledge"
+SAFETY = "0017_library_safety"
 ADDED = {
     "library_heads": {"write_seq", "first_write_seq", "authorization_version"},
     "operation_receipts": {"route", "local_only"},
@@ -48,11 +49,16 @@ def decode(table, row):
 
 
 def columns(revision):
-    valid(revision in (HEAD, OLD), "Unsupported database revision")
+    valid(revision in (OLD, SAFETY, HEAD), "Unsupported database revision")
+    omitted = {"note_batches", "note_batch_items"} if revision != HEAD else set()
+    fields = {"note_versions": {"kind"}} if revision != HEAD else {}
+    if revision == OLD:
+        omitted.update({"business_events", "library_history_epochs"})
+        fields.update(ADDED)
     return {
-        name: [col for col in t.c if revision == HEAD or col.name not in ADDED.get(name, set())]
+        name: [col for col in t.c if col.name not in fields.get(name, set())]
         for name, t in metadata.tables.items()
-        if revision == HEAD or name not in {"business_events", "library_history_epochs"}
+        if name not in omitted
     }
 
 
@@ -105,7 +111,8 @@ def check(tables, files, revision):
         all(row.get("library_id", lid) == lid for rows in tables.values() for row in rows),
         "Mixed libraries",
     )
-    validate_relationships(tables)
+    # Validate legacy relationships against a converted copy, retaining the source shape.
+    validate_relationships(_upgrade(revision, tables) if revision != HEAD else tables)
     validate_tree(tables)
     validate_history(tables)
     owners = {n["id"] for n in tables["notes"]}
@@ -163,7 +170,7 @@ def read_package(path):
         valid(
             all(type(value) is int for value in manifest["counts"].values()), "Invalid table count"
         )
-        if revision not in {HEAD, OLD}:
+        if revision not in {HEAD, SAFETY, OLD}:
             data, manifest = upgrade_snapshot(data, manifest, OLD)
             revision = OLD
         check(data, files, revision)
@@ -198,12 +205,19 @@ def difference(before, after):
     return result
 
 
+def _upgrade(revision, tables):
+    manifest = {"schema_revision": revision, "counts": {k: len(v) for k, v in tables.items()}}
+    data, _ = upgrade_snapshot(tables, manifest, HEAD)
+    return data
+
+
 def convert(revision, tables):
     if revision == HEAD:
         return deepcopy(tables)
-    data = tables
-    manifest = {"schema_revision": revision, "counts": {k: len(v) for k, v in data.items()}}
-    data, _ = upgrade_snapshot(data, manifest, HEAD)
+    data = _upgrade(revision, tables)
+    if revision != OLD:
+        # From 0017 onward the archive table is provenance, not current state.
+        return data
     notes = {n["id"]: n for n in data["notes"]}
     for archive in data["note_legacy_archives"]:
         note = notes.get(archive["id"])

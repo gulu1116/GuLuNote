@@ -31,6 +31,19 @@ def locked_tx(db, conn):
     return Tx(conn, current, head)
 
 
+def _check_restore_result(tx, parts):
+    # The receipt refers to the restored object, not a current trash entry.
+    match parts:
+        case ["", "trash", "note", note_id, "restore"]:
+            from app.modules.notes.service import get
+
+            get(tx.conn, tx.lid, note_id)
+        case ["", "trash", "folder", folder_id, "restore"]:
+            from app.modules.catalog.service import folder
+
+            folder(tx.conn, tx.lid, folder_id)
+
+
 def lookup(tx, operation_id):
     row = (
         tx.conn.execute(
@@ -51,6 +64,8 @@ def lookup(tx, operation_id):
     if row and row["route"]:
         path = row["route"].split(" ", 1)[1].removeprefix("/api/v1")
         parts = path.split("/")
+        if row["route"].startswith("POST "):
+            _check_restore_result(tx, parts)
         if path == "/notes":
             from app.modules.notes.service import get
 
@@ -70,7 +85,7 @@ def lookup(tx, operation_id):
         if (
             len(parts) == 4
             and parts[1] == "notes"
-            and parts[3] in {"content", "restore", "move", "tags", "favorite", "pin", "title"}
+            and parts[3] in {"content", "restore", "restore-preview", "metadata", "archive", "move", "tags", "favorite", "pin", "title"}
         ):
             from app.modules.notes.service import get
 
@@ -196,6 +211,9 @@ def transact(db, command, route, action, *, status=200, guard=None, read_guard=N
                 "IDEMPOTENCY_PAYLOAD_MISMATCH",
                 "Use a new operation ID for changed input",
             )
+            if row["route"] is None and route.startswith("POST /trash/"):
+                # Only a matching legacy digest establishes the original route.
+                _check_restore_result(tx, route.split(" ", 1)[1].split("/"))
             return Ack(row["response_json"], tx.epoch, row["http_status"], True)
         if "authorization_version" in payload:
             require(

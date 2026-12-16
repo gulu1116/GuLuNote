@@ -57,7 +57,7 @@ def connection_config(config):
 
 def needs_upgrade(config, target):
     from app.infrastructure.db import Database
-    from app.supervisor.inventory import HEAD, OLD, schema, valid
+    from app.supervisor.inventory import HEAD, OLD, SAFETY, schema, valid
     from app.supervisor.backup import models
 
     models()
@@ -74,7 +74,7 @@ def needs_upgrade(config, target):
         with db.engine.connect() as connection:
             revision = schema(connection)
             db.identity(connection)
-            valid(revision in (HEAD, OLD), "Unsupported schema")
-            return revision == OLD
+            valid(revision in (HEAD, SAFETY, OLD), "Unsupported schema")
+            return revision != HEAD
     finally:
         db.engine.dispose()

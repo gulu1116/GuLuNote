@@ -6,12 +6,19 @@ export const sectionNames: Record<Section, string> = {
   inbox: "待整理",
 };
 export type Folder = {
+  revision?: string;
+  treeRevision?: string;
+  libraryEpoch?: string;
   id: string;
   name: string;
   section: Section;
   parentId: string | null;
 };
 export type Note = {
+  displayPath?: string;
+  origin?: import("./edit-session").Origin;
+  treeRevision?: string;
+  tagIds?: string[];
   id: string;
   libraryEpoch?: string;
   title: string;
@@ -82,6 +89,8 @@ export type Preferences = {
   videoExtensions?: string[];
 };
 export type LibraryData = {
+  listingGeneration?: number;
+  openedBranches?: string[];
   notes: Note[];
   folders: Folder[];
   tasks: Task[];

@@ -1,12 +1,18 @@
+import { NoteBatch } from "../components/NoteBatch";
 import { DirectoryTransfer } from "../components/DirectoryTransfer";
 import {
   api,
+  readNotePage,
+  openBranch,
+  tagOptions,
+  selectNotes,
+  write,
   pinOfflineFolder,
   unpinOfflineFolder,
   offlinePins,
 } from "../data/server";
-import { resolveCreated } from "../data/repository";
-import { useState, useEffect } from "react";
+import { resolveCreated, demoMode } from "../data/repository";
+import { useState, useEffect, useRef } from "react";
 import { useNavigate, useParams, useLocation } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { type Section, sectionNames, uid } from "../data/types";
@@ -21,19 +27,16 @@ import {
 import { PageHead, Icon } from "../components/Primitives";
 import { NoteList } from "../components/NoteList";
 export function Library() {
-  const { data, run, notify, replace } = useLibrary();
+  const { data, run, notify, replace, reload } = useLibrary();
   const { section: raw, folderId: folderRaw } = useParams();
   const location = useLocation(),
     navigate = useNavigate();
   const archivedOnly = location.pathname === "/archive";
   const all = location.pathname === "/library" || archivedOnly;
-  const [legacyIds, setLegacyIds] = useState<string[]>([]);
-  useEffect(() => {
-    if (archivedOnly)
-      void api("/ai/organization/legacy-archive")
-        .then((r) => setLegacyIds(r.note_ids))
-        .catch(() => notify("旧资料清单暂时无法读取，请到全部笔记查看"));
-  }, [archivedOnly]);
+  const [batch, setBatch] = useState(false);
+  const [tag, setTag] = useState("");
+  const [compact, setCompact] = useState(false);
+  const [revisions, setRevisions] = useState<Record<string, string>>({});
   const section: Section =
     location.pathname === "/inbox"
       ? "inbox"
@@ -54,6 +57,32 @@ export function Library() {
   );
   const [transfer, setTransfer] = useState<"import" | "export" | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
+  const [selectionId, setSelectionId] = useState<string>();
+  const request = useRef(0);
+  async function selectMatching() {
+    const version = ++request.current;
+    try {
+      const result = demoMode
+        ? {
+            batch_id: undefined,
+            revisions: Object.fromEntries(
+              rows.map((n) => [n.id, String(n.revision)]),
+            ),
+          }
+        : await selectNotes(
+            all ? undefined : section,
+            folderId,
+            tag,
+            archivedOnly,
+          );
+      if (request.current !== version) return;
+      setSelectionId(result.batch_id);
+      setSelected(Object.keys(result.revisions));
+      setRevisions(result.revisions);
+    } catch (e) {
+      if (request.current === version) notify((e as Error).message);
+    }
+  }
   const [anchor, setAnchor] = useState<string>();
   const [cacheBusy, setCacheBusy] = useState(false),
     [pinnedOffline, setPinnedOffline] = useState(false);
@@ -67,37 +96,126 @@ export function Library() {
       ),
     );
   }, [section, current?.id]);
-  const rows = d.notes
-    .filter((n) => (archivedOnly ? legacyIds.includes(n.id) : true))
-    .filter(
-      (n) =>
-        all ||
-        (n.section === section &&
-          (folderId === "favorites"
-            ? n.favorite
-            : folderId === "root" || n.folderId === folderId)),
-    )
-    .sort(
-      (a, b) =>
-        Number(b.pinned) - Number(a.pinned) ||
-        (sort === "time"
-          ? b.updatedAt.localeCompare(a.updatedAt)
-          : a.title.localeCompare(b.title, "zh")),
-    );
+  const [page, setPage] = useState<{
+    ids: string[];
+    cursor: string | null;
+    total?: number;
+  }>({
+    ids: [],
+    cursor: null,
+  });
+  const [reading, setReading] = useState(false),
+    [pageError, setPageError] = useState("");
+  const pageRequest = useRef(0);
+  const readPage = async (more = false) => {
+    const ticket = ++pageRequest.current;
+    setReading(true);
+    setPageError("");
+    if (!more) setPage({ ids: [], cursor: null });
+    try {
+      if (
+        !all &&
+        !["root", "favorites"].includes(folderId) &&
+        !d.openedBranches?.includes(folderId)
+      ) {
+        const branch = await openBranch(folderId);
+        if (ticket !== pageRequest.current) return;
+        replace(branch);
+      }
+      const result = await readNotePage(
+        {
+          section: all ? undefined : section,
+          folderId,
+          tag,
+          archived: archivedOnly,
+          sort,
+        },
+        more ? page.cursor || undefined : undefined,
+      );
+      if (ticket !== pageRequest.current) return;
+      replace(result.data);
+      setPage({
+        ids: more ? [...page.ids, ...result.ids] : result.ids,
+        cursor: result.cursor,
+        total: result.total,
+      });
+      if (more) setLimit((x) => x + 30);
+    } catch (e) {
+      if (ticket === pageRequest.current) setPageError((e as Error).message);
+    } finally {
+      if (ticket === pageRequest.current) setReading(false);
+    }
+  };
+  useEffect(() => {
+    if (d.listingGeneration) void readPage();
+    return () => {
+      pageRequest.current++;
+    };
+  }, [folderId, section, all, archivedOnly, tag, sort, d.listingGeneration]);
+  const byId = new Map(d.notes.map((n) => [n.id, n]));
+  const rows = d.listingGeneration
+    ? page.ids.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : []))
+    : d.notes
+        .filter(
+          (n) =>
+            !!n.archivedAt === archivedOnly && (!tag || n.tags.includes(tag)),
+        )
+        .filter(
+          (n) =>
+            all ||
+            (n.section === section &&
+              (folderId === "favorites"
+                ? n.favorite
+                : folderId === "root" || n.folderId === folderId)),
+        )
+        .sort(
+          (a, b) =>
+            Number(b.pinned) - Number(a.pinned) ||
+            (sort === "time"
+              ? b.updatedAt.localeCompare(a.updatedAt)
+              : sort === "created"
+                ? b.createdAt.localeCompare(a.createdAt)
+                : a.title.localeCompare(b.title, "zh")),
+        );
+  useEffect(() => {
+    setTag("");
+  }, [folderId, section, all, archivedOnly]);
   useEffect(() => {
     setSelected([]);
+    setSelectionId(undefined);
+    setRevisions({});
     setAnchor(undefined);
-  }, [folderId, section, archivedOnly]);
-  const visibleIds = rows.map((n) => n.id).join(",");
-  useEffect(() => {
-    setSelected((old) => old.filter((id) => rows.some((n) => n.id === id)));
-  }, [visibleIds]);
+    setLimit(30);
+    return () => {
+      request.current++;
+    };
+  }, [folderId, section, all, archivedOnly, tag]);
   const children =
     all || folderId === "favorites"
       ? []
       : d.folders.filter(
           (f) => f.section === section && f.parentId === (current?.id || null),
         );
+  async function changeTag(action: string) {
+    const source = tagOptions().find((t) => t.name === tag);
+    if (!source) throw Error("标签已变化，请刷新");
+    const target =
+      action === "delete"
+        ? ""
+        : prompt(action === "merge" ? "输入要合入的已有标签" : "输入新名称");
+    if (target === null) return;
+    const path = "/tags/" + source.id + "/changes";
+    const body = { action, target, expected_revision: source.revision };
+    const preview = await write(path, body);
+    if (
+      !confirm(
+        "将影响 " + preview.notes + " 篇笔记，原标签筛选须重新选择。继续？",
+      )
+    )
+      return;
+    await write(path, { ...body, confirmation: preview.confirmation });
+    await reload();
+  }
   const create = async () => {
     const id = uid();
     try {
@@ -124,16 +242,36 @@ export function Library() {
   };
   return (
     <section className="content-panel">
+      {batch && (
+        <NoteBatch
+          selectionId={selectionId}
+          selection={Object.fromEntries(
+            selected.map((id) => [id, revisions[id]]),
+          )}
+          onClose={() => setBatch(false)}
+          onComplete={(ids) =>
+            setSelected((old) => old.filter((id) => !ids.includes(id)))
+          }
+        />
+      )}
       <PageHead
         kicker=""
         title={
           archivedOnly
-            ? "旧归档资料"
+            ? "已归档"
             : all
               ? "全部笔记"
               : current?.name || sectionNames[section]
         }
-        description={`${rows.length} 篇笔记`}
+        description={
+          reading
+            ? "正在读取…"
+            : d.listingGeneration
+              ? page.total === undefined
+                ? "总数待核对"
+                : `${page.total} 篇笔记`
+              : `${demoMode ? "" : "本机缓存 "}${rows.length} 篇笔记`
+        }
         action={
           <div className="action-row">
             {!all && folderId !== "favorites" && (
@@ -185,11 +323,7 @@ export function Library() {
           onClose={() => setTransfer(null)}
         />
       )}
-      {archivedOnly && (
-        <p>
-          旧归档资料已恢复到原目录。可使用 AI 归类重新整理，正文与引用保留。
-        </p>
-      )}
+      {archivedOnly && <p>取消归档将保留笔记当前位置、正文与引用。</p>}
       {!all && (
         <button
           className="secondary mobile-folder-toggle"
@@ -262,13 +396,66 @@ export function Library() {
             )}
             <button
               className="secondary"
-              onClick={() => setSelected(rows.slice(0, 20).map((n) => n.id))}
+              onClick={() => {
+                request.current++;
+                setSelectionId(undefined);
+                setSelected(rows.slice(0, limit).map((n) => n.id));
+                setRevisions(
+                  Object.fromEntries(
+                    rows.slice(0, limit).map((n) => [n.id, String(n.revision)]),
+                  ),
+                );
+              }}
             >
-              选择本页（最多 20 篇）
+              选择当前页
+            </button>
+            <button className="secondary" onClick={() => void selectMatching()}>
+              选择全部匹配
+            </button>
+            <select
+              className="secondary"
+              value={tag}
+              aria-label="标签筛选"
+              onChange={(e) => setTag(e.target.value)}
+            >
+              <option value="">所有标签</option>
+              {(d.listingGeneration
+                ? tagOptions().map((t) => t.name)
+                : [...new Set(d.notes.flatMap((n) => n.tags))]
+              ).map((t) => (
+                <option key={t}>{t}</option>
+              ))}
+            </select>
+            {tag && (
+              <>
+                {[
+                  ["rename", "改名"],
+                  ["merge", "合并"],
+                  ["delete", "删除标签"],
+                ].map(([action, label]) => (
+                  <button
+                    key={action}
+                    onClick={() =>
+                      void changeTag(action).catch((e) => notify(e.message))
+                    }
+                  >
+                    {label}
+                  </button>
+                ))}
+                {!tagOptions().some((t) => t.name === tag) && (
+                  <span role="alert">标签已失效，请重新选择筛选条件</span>
+                )}
+              </>
+            )}
+            <button onClick={() => setCompact(!compact)}>
+              {compact ? "摘要" : "紧凑"}
             </button>
             {selected.length > 0 && (
               <>
                 <span>已选 {selected.length} 篇</span>
+                <button className="secondary" onClick={() => setBatch(true)}>
+                  批量管理
+                </button>
                 <button
                   className="primary"
                   onClick={() =>
@@ -277,7 +464,14 @@ export function Library() {
                 >
                   整理选中笔记
                 </button>
-                <button className="text-button" onClick={() => setSelected([])}>
+                <button
+                  className="text-button"
+                  onClick={() => {
+                    request.current++;
+                    setSelectionId(undefined);
+                    setSelected([]);
+                  }}
+                >
                   取消选择
                 </button>
               </>
@@ -294,10 +488,17 @@ export function Library() {
               onChange={(e) => setSort(e.target.value)}
             >
               <option value="time">修改时间 ↓</option>
+              <option value="created">创建时间 ↓</option>
               <option value="title">标题 A–Z</option>
             </select>
           </div>
-          {!rows.length && (
+          {pageError && (
+            <p role="alert">
+              {pageError}
+              <button onClick={() => void readPage()}>重新读取</button>
+            </p>
+          )}
+          {!reading && !pageError && !rows.length && (
             <div className="child-folders">
               {children.map((f) => (
                 <button
@@ -315,8 +516,15 @@ export function Library() {
           )}
           <div className="note-list">
             <NoteList
+              compact={compact}
               selected={selected}
               onSelect={(id, range) => {
+                request.current++;
+                if (selectionId && !selected.includes(id)) {
+                  notify("请先取消全部匹配，再重新选择新增项");
+                  return;
+                }
+                if (selectionId) range = false;
                 let ids = [id];
                 if (range && anchor) {
                   const start = rows.findIndex((n) => n.id === anchor),
@@ -326,26 +534,45 @@ export function Library() {
                       .slice(Math.min(start, end), Math.max(start, end) + 1)
                       .map((n) => n.id);
                 }
+                setRevisions((prev) => ({
+                  ...prev,
+                  ...Object.fromEntries(
+                    rows
+                      .filter(
+                        (n) => ids.includes(n.id) && !selected.includes(n.id),
+                      )
+                      .map((n) => [n.id, String(n.revision)]),
+                  ),
+                }));
                 setSelected((old) => {
-                  if (!old.includes(id) && new Set([...old, ...ids]).size > 20)
-                    notify(
-                      "每批最多选择 20 篇；请先处理当前选择，再继续下一批。",
-                    );
                   return old.includes(id) && !range
                     ? old.filter((n) => n !== id)
-                    : [...new Set([...old, ...ids])].slice(0, 20);
+                    : [...new Set([...old, ...ids])];
                 });
                 setAnchor(id);
               }}
               notes={rows.slice(0, limit)}
               showActions
               empty={
-                children.length
-                  ? "本层没有笔记，可打开上方的子文件夹。"
-                  : "还没有笔记。可直接新建或从设置中导入。"
+                reading
+                  ? "正在读取列表…"
+                  : pageError
+                    ? "列表尚未读取"
+                    : children.length
+                      ? "本层没有笔记，可打开上方的子文件夹。"
+                      : "还没有笔记。可直接新建或从设置中导入。"
               }
             />
           </div>
+          {!!d.listingGeneration && page.cursor && (
+            <button
+              disabled={reading}
+              className="text-button"
+              onClick={() => void readPage(true)}
+            >
+              加载更多
+            </button>
+          )}
           {rows.length > limit && (
             <button
               className="text-button"
