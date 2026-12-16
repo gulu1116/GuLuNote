@@ -1697,3 +1697,107 @@ it("repins the exact revision even if a pin-only change preserves the content ha
   );
   expect(await server.offlinePins()).toHaveLength(1);
 });
+
+it("reads the moved child at its final revision from a folder window without a library reload", async () => {
+  const base = fetch;
+  const { local } = await import("../src/data/note-cache");
+  const db = await local;
+  const origin = {
+    library_id: "lib",
+    library_epoch: epoch,
+    tree_revision: "1",
+  };
+  const requests: string[] = [];
+  vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+    const u = new URL(url, "http://localhost"),
+      path = u.pathname.split("/").at(-1)!;
+    requests.push(path);
+    if (path === "bootstrap") {
+      const { data } = await (await base(url, options)).json();
+      data.capabilities.lazy_notes = true;
+      data.tree_revision = origin.tree_revision;
+      data.sections.push({
+        id: "study",
+        code: "study",
+        root_folder_id: "new-root",
+      });
+      return Response.json({ data });
+    }
+    if (path === "catalog")
+      return Response.json({
+        data: {
+          ...origin,
+          start_cursor: "start",
+          folders: [],
+          tags: [],
+          assets: [],
+          opened: [],
+        },
+      });
+    if (path === "notes")
+      return Response.json({ data: { ...origin, items: [] } });
+    if (path === "changes")
+      return Response.json({
+        data: {
+          items:
+            u.searchParams.get("cursor") === "end"
+              ? []
+              : [
+                  {
+                    entity_type: "folder",
+                    entity_id: "parent",
+                    revision: "4",
+                    action: "scope_invalidated",
+                  },
+                  { entity_type: "note", entity_id: note.id, revision: "4" },
+                ],
+          next_cursor: "end",
+          has_more: false,
+          window_token: "window",
+        },
+      });
+    if (path === "note-bundles")
+      return Response.json({
+        data: {
+          notes: [
+            {
+              ...note,
+              ...origin,
+              folder_id: "nested",
+              section_id: "study",
+              revision: "4",
+              content_hash: "h4",
+              edit_token: "t4",
+              authorization_version: "1",
+            },
+          ],
+          versions: [],
+          assets: [],
+        },
+      });
+    return base(url, options);
+  });
+  await server.loadServer();
+  requests.length = 0;
+  origin.tree_revision = "2";
+  const result = await server.synchronize();
+  expect(result.data?.notes[0]).toMatchObject({
+    revision: "4",
+    folderId: "nested",
+    section: "study",
+  });
+  expect((await db.get("bodies", epoch + ":" + note.id)).note.revision).toBe(
+    "4",
+  );
+  expect((await db.get("state", "sync_cursor")).cursor).toBe("end");
+  expect(requests).toEqual([
+    "bootstrap",
+    "changes",
+    "catalog",
+    "note-bundles",
+    "bootstrap",
+  ]);
+  requests.length = 0;
+  await server.synchronize();
+  expect(requests).toEqual(["bootstrap", "changes"]);
+});

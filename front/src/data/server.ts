@@ -1316,7 +1316,8 @@ export function synchronize() {
     const prior = cursor;
     let window = "";
     let changed = !state || !saved || saved.epoch !== boot.library_epoch;
-    let full = changed;
+    let full = changed,
+      tree = false;
     const affected = new Set<string>();
     for (;;) {
       const p = new URLSearchParams({ limit: "100" });
@@ -1348,7 +1349,19 @@ export function synchronize() {
       changed ||= page.items.length > 0;
       for (const change of page.items) {
         if (change.entity_type === "note") affected.add(change.entity_id);
-        else full = true;
+        else if (change.entity_type === "folder" && state.listingGeneration) {
+          tree = true;
+          if (change.action === "scope_invalidated") {
+            const subtree = descendants(state.folders, change.entity_id);
+            for (const n of state.notes)
+              if (
+                n.folderId &&
+                subtree.has(n.folderId) &&
+                n.bodyLoaded !== false
+              )
+                affected.add(n.id);
+          }
+        } else full = true;
       }
       cursor = page.next_cursor;
       window = page.window_token;
@@ -1361,6 +1374,7 @@ export function synchronize() {
       throw Error("连接或知识库已改变，稍后重新同步");
     if (changed || sent) {
       if (full) await loadServer();
+      else if (tree) await openBranch("");
       if (
         !online ||
         epoch !== boot.library_epoch ||
@@ -2029,12 +2043,17 @@ export async function openBranch(id: string) {
   const origin = boot,
     generation = state.listingGeneration;
   const catalog = await api(
-    "/sync/catalog?partial=true&path_id=" + encodeURIComponent(id),
+    "/sync/catalog?partial=true" +
+      (id ? "&path_id=" + encodeURIComponent(id) : ""),
   );
   checkListing(catalog, origin);
-  if (!catalog.opened.includes(id) || generation !== state.listingGeneration)
+  if (
+    (id && !catalog.opened.includes(id)) ||
+    generation !== state.listingGeneration
+  )
     throw Error("目录已变化，请刷新");
-  const folders = new Map(state.folders.map((f) => [f.id, f]));
+  if (!id) folderHeads = new Map();
+  const folders = new Map((id ? state.folders : []).map((f) => [f.id, f]));
   for (const f of catalog.folders) {
     const r = origin.sections.find((r: any) => r.id === f.section_id);
     folderHeads.set(f.id, f);
@@ -2052,7 +2071,10 @@ export async function openBranch(id: string) {
     ...state,
     folders: [...folders.values()],
     openedBranches: [
-      ...new Set([...(state.openedBranches || []), ...catalog.opened]),
+      ...new Set([
+        ...(id ? state.openedBranches || [] : []),
+        ...catalog.opened,
+      ]),
     ],
   };
   return state;

@@ -174,6 +174,7 @@ def restore(tx, id, kind, cmd):
     members = tx.conn.scalars(select(notes.c.id).where(
         notes.c.library_id == tx.lid, notes.c.trash_group_id == id, notes.c.state == "trashed"))
     with availability(tx, members, True):
+        restored = {}
         for current, label in [(folders, "folder"), (notes, "note")]:
             rows = list(
                 tx.conn.execute(
@@ -184,6 +185,7 @@ def restore(tx, id, kind, cmd):
                     )
                 ).mappings()
             )
+            restored[label] = rows
             for item in rows:
                 tx.conn.execute(
                     update(current)
@@ -195,8 +197,6 @@ def restore(tx, id, kind, cmd):
                         revision=item["revision"] + 1,
                     )
                 )
-                tx.change(label, item["id"], item["revision"] + 1)
-                tx.event(label,item["id"],"recover",item["revision"],item["revision"]+1,delta={"group":id, "previous_parent": parent, "destination": destination})
         if destination != parent or cmd.new_name:
             from types import SimpleNamespace
             if kind == "note":
@@ -223,6 +223,19 @@ def restore(tx, id, kind, cmd):
                     catalog.modify(tx, id, SimpleNamespace(
                         expected_revision=revision, expected_tree_revision=tx.head["tree_revision"],
                         target_parent_id=destination), True, recovering=True)
+        # Moving a recovered subtree can advance its descendants again.
+        # Publish only the final revision while the library lock is still held.
+        for current, label in [(folders, "folder"), (notes, "note")]:
+            rows = restored[label]
+            final = dict(tx.conn.execute(select(current.c.id, current.c.revision).where(
+                current.c.library_id == tx.lid,
+                current.c.id.in_([item["id"] for item in rows]))).all())
+            for item in rows:
+                key = item["id"]
+                if not (label == "folder" and key == id and destination != parent):
+                    tx.change(label, key, final[key])
+                tx.event(label, key, "recover", item["revision"], final[key],
+                         delta={"group":id, "previous_parent":parent, "destination":destination})
     tx.bump_tree()
     tx.head["search_revision"] += 1
     return {"restored": True, "id": id}

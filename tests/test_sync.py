@@ -68,3 +68,26 @@ def test_two_note_window_and_pin_revision(client):
     latest = pin(older[a["id"]],False)
     assert bundle(a["id"])[a["id"]]["revision"]==latest["revision"]=="3"
     assert [c["entity_id"] for c in window(changes["next_cursor"])["items"]]==[a["id"]]
+
+
+def test_moved_parent_recovery_window(client, db):
+    from app.core.types import uid
+    from app.infrastructure.schema import events
+    from sqlalchemy import select
+    from test_note_lifecycle import recycle
+    roots = {s["code"]:s["root_folder_id"] for s in client.get("/api/v1/sections").json()["data"]["items"]}
+    folder = post(client,"/folders",parent_id=roots["work"],name=uid()).json()["data"]["id"]
+    nested = post(client,"/folders",parent_id=folder,name=uid()).json()["data"]["id"]
+    note = post(client,"/notes",folder_id=nested,title="inside",markdown="last").json()["data"]
+    assert recycle(client,"folder",folder,"1").status_code==200
+    start=client.get("/api/v1/sync/catalog?partial=true").json()["data"]["start_cursor"]
+    assert post(client,"/trash/folder/"+folder+"/restore",expected_revision="2",
+                target_folder_id=roots["study"]).status_code==200
+    window=client.get("/api/v1/sync/changes",params={"cursor":start}).json()["data"]
+    notifications=[c["revision"] for c in window["items"] if c["entity_id"]==note["id"]]
+    result=client.get("/api/v1/sync/note-bundles",params={"note_ids":note["id"]}).json()["data"]["notes"][0]
+    with db.engine.connect() as c:
+        stored=c.scalar(select(events.c.after_revision).where(events.c.entity_id==note["id"], events.c.action=="recover"))
+    print("parent recovery", notifications,stored,result["revision"])
+    assert notifications==[result["revision"]]==[str(stored)]
+    assert result["markdown"]=="last"
