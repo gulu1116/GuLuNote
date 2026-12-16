@@ -6,6 +6,7 @@ beforeEach(() => {
   vi.stubGlobal("indexedDB", new IDBFactory());
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -35,7 +36,7 @@ const groups: Group[] = [
 const scope = { library_id: "lib", library_epoch: "epoch" };
 
 // 两页各有独立连接和确认回调，只共享本机 IndexedDB。
-async function page(group: Group, link: boolean) {
+async function page(group: Group, link: boolean, current = () => true) {
   vi.resetModules();
   const server = await import("../src/data/server");
   const trash = await import("../src/pages/Trash");
@@ -44,7 +45,7 @@ async function page(group: Group, link: boolean) {
     link ? "note" : null,
     server.recoveryScope(),
     group,
-    () => true,
+    current,
   ] as const;
   const open = () => trash.restoreFromLink(...args, null);
   const confirm = (
@@ -64,6 +65,8 @@ async function page(group: Group, link: boolean) {
     confirm,
     connect: server.connect,
     check: trash.checkStoredRestore,
+    cancel: trash.cancelRestoreReservation,
+    db: await (await import("../src/data/note-cache")).local,
     records: () => trash.unlistedRestores([]),
   };
 }
@@ -199,7 +202,11 @@ it.each(cases)(
           "?library_epoch=epoch",
       ),
     );
-    expect(await b.records()).toEqual(drop ? occupied : before);
+    expect(owner.pending.phase).toBe("reserved");
+    const sent = occupied.map((r) =>
+      r === owner ? { ...r, pending: { ...r.pending, phase: "sending" } } : r,
+    );
+    expect(await b.records()).toEqual(drop ? sent : before);
   },
 );
 
@@ -246,5 +253,235 @@ it.each(
     }
     expect(await observer.records()).toEqual(before);
     expect(posts).toHaveLength(renewed ? 1 : 0);
+  },
+);
+
+it.each(
+  groups.flatMap((group) => [true, false].map((link) => ({ group, link }))),
+)(
+  "revokes the paused $group.kind holder (link=$link) before a new choice, even on the same key",
+  async ({ group, link }) => {
+    const { s, posts } = service(group);
+    const b = await page(group, link),
+      a = await page(group, !link);
+    const first = (await b.open())!;
+    const list = (s.pauseList = pause());
+    const stale = b.confirm(first, "work");
+    await list.started;
+    const [held] = await a.records();
+    await expect(a.open()).rejects.toMatchObject({ reservation: held });
+    await a.cancel(held, () => true);
+    expect(await b.records()).toEqual([]);
+    const fresh = await page(group, link);
+    const item = (await fresh.open())!;
+    expect(posts).toHaveLength(0);
+    const next = (s.pauseList = pause());
+    const submit = fresh.confirm(item, "study");
+    await next.started;
+    const [replacement] = await a.records();
+    expect(replacement.key).toEqual(held.key);
+    expect(replacement.pending.operation).not.toBe(held.pending.operation);
+    list.release();
+    await expect(stale).rejects.toThrow();
+    await expect(a.cancel(held, () => true)).rejects.toThrow();
+    expect(await a.records()).toEqual([replacement]);
+    expect(posts).toHaveLength(0);
+    next.release();
+    await submit;
+    expect(posts).toEqual([
+      expect.objectContaining({
+        operation_id: replacement.pending.operation,
+        target_folder_id: "study",
+        expected_revision: "4",
+        authorization_version: "1",
+      }),
+    ]);
+  },
+);
+
+it.each(groups)(
+  "keeps the granted $kind operation on lost responses, reload and stale cancel",
+  async (group) => {
+    const { s, posts, gets } = service(group);
+    const b = await page(group, false),
+      a = await page(group, true);
+    const item = (await b.open())!;
+    const list = (s.pauseList = pause());
+    s.drop = true;
+    const attempt = b.confirm(item, "work");
+    await list.started;
+    const [held] = await a.records();
+    list.release();
+    await expect(attempt).rejects.toThrow();
+    const [sent] = await a.records();
+    expect(sent.pending.phase).toBe("sending");
+    await expect(a.cancel(held, () => true)).rejects.toThrow();
+    const fresh = await page(group, false);
+    for (s.receipt of ["unknown", "410"]) {
+      await expect(fresh.open()).rejects.toMatchObject({
+        reservation: undefined,
+      });
+      expect(await fresh.records()).toEqual([sent]);
+    }
+    expect(gets).toEqual(
+      Array(3).fill(
+        "/api/v1/operations/" + sent.pending.operation + "?library_epoch=epoch",
+      ),
+    );
+    expect(posts).toHaveLength(1);
+  },
+);
+
+it.each(["read", "write", "commit"])(
+  "fails closed on %s failure in the send transaction",
+  async (fault) => {
+    const { s, posts } = service(groups[0]);
+    const b = await page(groups[0], true);
+    const item = (await b.open())!;
+    const list = (s.pauseList = pause());
+    const attempt = b.confirm(item, "work");
+    await list.started;
+    const create = IDBObjectStore.prototype.put;
+    if (fault === "read")
+      vi.spyOn(IDBObjectStore.prototype, "get").mockImplementationOnce(() => {
+        throw Error("read");
+      });
+    else
+      vi.spyOn(IDBObjectStore.prototype, "put").mockImplementationOnce(
+        function (this: IDBObjectStore, value, key) {
+          if (fault === "write") throw Error("write");
+          const req = create.call(this, value, key);
+          req.addEventListener("success", () => this.transaction.abort());
+          return req;
+        },
+      );
+    list.release();
+    await expect(attempt).rejects.toThrow();
+    expect(posts).toHaveLength(0);
+  },
+);
+
+it.each([
+  "operation",
+  "groupId",
+  "kind",
+  "libraryId",
+  "libraryEpoch",
+  "revision",
+  "owner",
+  "confirmationScope",
+  "phase",
+])("cannot send or clear a reservation after its %s changed", async (field) => {
+  const { s, posts } = service(groups[1]);
+  const b = await page(groups[1], true);
+  const item = (await b.open())!;
+  const list = (s.pauseList = pause());
+  const attempt = b.confirm(item, "work");
+  await list.started;
+  const [held] = await b.records();
+  const replacement = {
+    ...held.pending,
+    [field]: field === "phase" ? undefined : "changed",
+  };
+  await b.db.put("state", replacement, held.key);
+  list.release();
+  await expect(attempt).rejects.toThrow();
+  await expect(b.cancel(held, () => true)).rejects.toThrow();
+  expect(await b.db.get("state", held.key)).toEqual(replacement);
+  expect(posts).toHaveLength(0);
+});
+
+it("keeps the operation read-only when the page leaves just after the send grant commits", async () => {
+  const { s, posts } = service(groups[0]);
+  let live = true;
+  const b = await page(groups[0], true, () => live);
+  const first = (await b.open())!;
+  const list = (s.pauseList = pause());
+  const attempt = b.confirm(first, "work");
+  await list.started;
+  const [held] = await b.records();
+  const put = IDBObjectStore.prototype.put;
+  vi.spyOn(IDBObjectStore.prototype, "put").mockImplementationOnce(function (
+    this: IDBObjectStore,
+    value,
+    key,
+  ) {
+    this.transaction.addEventListener("complete", () => {
+      live = false;
+    });
+    return put.call(this, value, key);
+  });
+  list.release();
+  await expect(attempt).rejects.toThrow();
+  expect(live).toBe(false);
+  const fresh = await page(groups[0], false);
+  await expect(fresh.cancel(held, () => true)).rejects.toThrow();
+  await expect(fresh.open()).rejects.toMatchObject({ reservation: undefined });
+  const [sent] = await fresh.records();
+  expect(sent.pending).toEqual({ ...held.pending, phase: "sending" });
+  expect(posts).toEqual([]);
+});
+
+it.each(["read", "delete", "commit", "authorization", "epoch"])(
+  "does not offer a replacement when cancellation fails on %s",
+  async (fault) => {
+    const { s, posts } = service(groups[1]);
+    const b = await page(groups[1], false),
+      a = await page(groups[1], true);
+    const item = (await b.open())!;
+    const list = (s.pauseList = pause());
+    const attempt = b.confirm(item, "work");
+    await list.started;
+    const [held] = await a.records();
+    if (fault === "authorization") s.grant = "2";
+    else if (fault === "epoch") s.epoch = "other";
+    else if (fault === "read")
+      vi.spyOn(IDBObjectStore.prototype, "get").mockImplementationOnce(() => {
+        throw Error("read");
+      });
+    else {
+      const remove = IDBObjectStore.prototype.delete;
+      vi.spyOn(IDBObjectStore.prototype, "delete").mockImplementationOnce(
+        function (this: IDBObjectStore, key) {
+          if (fault === "delete") throw Error("delete");
+          const req = remove.call(this, key);
+          req.addEventListener("success", () => this.transaction.abort());
+          return req;
+        },
+      );
+    }
+    await expect(a.cancel(held, () => true)).rejects.toThrow();
+    expect(await b.records()).toEqual([held]);
+    expect(posts).toEqual([]);
+    // 取消并未提交，持有者仍须复读。本例令其明确读失败，不发送。
+    s.failList = true;
+    list.release();
+    await expect(attempt).rejects.toThrow();
+    expect(posts).toEqual([]);
+  },
+);
+
+it.each(groups)(
+  "never cancels a legacy $kind operation without a phase",
+  async (group) => {
+    const { s, posts } = service(group);
+    const a = await page(group, true);
+    const key = ["restore-from-link", "lib.epoch", "note"];
+    const old = {
+      operation: "existing",
+      groupId: group.id,
+      kind: group.kind,
+      revision: "4",
+      libraryId: "lib",
+      libraryEpoch: "epoch",
+    };
+    await a.db.put("state", old, key);
+    const [entry] = await a.records();
+    for (s.receipt of ["410", "unknown"]) {
+      await expect(a.open()).rejects.toMatchObject({ reservation: undefined });
+      await expect(a.cancel(entry, () => true)).rejects.toThrow();
+      expect(await a.db.get("state", key)).toEqual(old);
+    }
+    expect(posts).toEqual([]);
   },
 );
