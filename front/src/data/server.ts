@@ -457,6 +457,8 @@ function appendBundle(
 async function refreshNotes(ids: string[]) {
   if (!state) return loadServer();
   const epoch = boot.library_epoch;
+  const library = boot.library_id;
+  const previous = new Map(state.notes.map((n) => [n.id, n]));
   const unique = [...new Set(ids)];
   const notes: Note[] = [],
     versions: LibraryData["versions"] = [],
@@ -476,8 +478,22 @@ async function refreshNotes(ids: string[]) {
       epoch,
     );
   }
-  if ((await connect()).library_epoch !== epoch)
+  const current = await connect();
+  if (current.library_epoch !== epoch || current.library_id !== library)
     throw Error("知识库已切换，请重新加载；没有应用旧正文。");
+  const received = new Map(notes.map((n) => [n.id, n]));
+  const visible = new Map(state.notes.map((n) => [n.id, n]));
+  for (const id of unique) {
+    const incoming = received.get(id),
+      latest = visible.get(id);
+    if (latest === previous.get(id)) continue;
+    if (
+      !latest ||
+      !incoming ||
+      BigInt(latest.revision) >= BigInt(incoming.revision)
+    )
+      return state;
+  }
   const selected = new Set(unique);
   state = {
     ...state,
@@ -1284,7 +1300,8 @@ export async function uploadServer(
   if (options.signal?.aborted)
     throw new DOMException("上传已取消", "AbortError");
   const libraryEpoch = epoch || boot.library_epoch;
-  const slot = options.slot || anchor(file, libraryEpoch, noteId, uid(), 0);
+  const slot =
+    options.slot || anchor(file, libraryEpoch, noteId, uid(), 0, boot);
   if (
     slot.epoch !== libraryEpoch ||
     slot.noteId !== noteId ||
@@ -1292,7 +1309,9 @@ export async function uploadServer(
     slot.name !== file.name
   )
     throw Error("文件与原上传位置不匹配");
-  const { library_id, authorization_version } = boot;
+  const { library_id, authorization_version } = slot;
+  if (!library_id || !authorization_version)
+    throw Error("旧上传缺少原库凭据，请重新选择文件");
   const scope = {
     library_id,
     library_epoch: libraryEpoch,

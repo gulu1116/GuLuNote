@@ -1,6 +1,8 @@
 import { uid } from "./types";
 
 export type UploadAnchor = {
+  library_id?: string;
+  authorization_version?: string;
   id: string;
   name: string;
   size: number;
@@ -20,8 +22,11 @@ export function anchor(
   noteId: string,
   session: string,
   order: number,
+  origin?: { library_id: string; authorization_version: string },
 ): UploadAnchor {
   return {
+    library_id: origin?.library_id,
+    authorization_version: origin?.authorization_version,
     id: uid(),
     name: file.name,
     size: file.size,

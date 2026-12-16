@@ -285,7 +285,7 @@ function NoteEditor({
         ...payload,
         manual,
       });
-      if (seq.current === version) {
+      if (seq.current === version && activeSession === session.current) {
         dirty.current = false;
         if (!demoMode && lastPins.current) {
           lastPins.current = "";
@@ -315,14 +315,22 @@ function NoteEditor({
       await operation;
     } catch (e) {
       const safe = await durable.current;
-      if (mounted.current) {
+      if (
+        mounted.current &&
+        seq.current === version &&
+        activeSession === session.current
+      ) {
         setStatus(safe ? "有本机修改，等待核对" : "此设备未保存草稿");
         setUnsafe(!safe);
         setError((e as Error).message);
         if (!demoMode && safe) {
           void ensureServerNote(note.id, true)
             .then((next) => {
-              if (mounted.current) {
+              if (
+                mounted.current &&
+                seq.current === version &&
+                activeSession === session.current
+              ) {
                 replace(next);
                 setConflict(true);
               }
@@ -380,9 +388,9 @@ function NoteEditor({
         note.origin?.edit_token !== session.current.origin?.edit_token
       ) {
         const active = session.current;
-        void import("../data/note-cache")
-          .then(async ({ local }) => {
-            const head = await (await local).get("state", active.key);
+        void local
+          .then((db) => db.get("state", active.key))
+          .then((head) => {
             if (
               active === session.current &&
               dirty.current &&
@@ -394,7 +402,11 @@ function NoteEditor({
       }
       return;
     }
-    session.current = openEditor(note);
+    if (
+      session.current.origin?.edit_token !== note.origin?.edit_token ||
+      demoMode
+    )
+      session.current = openEditor(note);
     if (
       current.current.title !== note.title ||
       current.current.body !== note.body
@@ -440,7 +452,7 @@ function NoteEditor({
           return true;
         })
         .catch(() => {
-          if (mounted.current) {
+          if (mounted.current && v === seq.current) {
             setUnsafe(true);
             setStatus("此设备未保存草稿");
             setError("浏览器存储不可用，请复制或下载草稿。");
@@ -521,6 +533,20 @@ function NoteEditor({
     }
   };
   const uploadSlot = async (slot: UploadAnchor, signal: AbortSignal) => {
+    const owner = session.current;
+    if (
+      !demoMode &&
+      (slot.library_id !== owner.origin?.library_id ||
+        slot.authorization_version !== owner.origin?.authorization_version)
+    )
+      throw Error("上传来源或授权已变化，请核对原件");
+    replaceAnchor(
+      current.current.body,
+      slot,
+      note.id,
+      note.libraryEpoch || "demo",
+      null,
+    );
     const file = new File([slot.blob], slot.name, { type: slot.mime });
     const next = await uploadAsset(
       note.id,
@@ -533,7 +559,7 @@ function NoteEditor({
       },
       note.libraryEpoch,
     );
-    if (!mounted.current || signal.aborted) return;
+    if (!mounted.current || signal.aborted || owner !== session.current) return;
     const replacement = replaceAnchor(
       current.current.body,
       slot,
@@ -585,6 +611,7 @@ function NoteEditor({
         note.id,
         session.current.writer,
         i,
+        session.current.origin,
       ),
     );
     insert(slots.map((slot) => marker(slot.id)).join("\n"));

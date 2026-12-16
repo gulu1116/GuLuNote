@@ -958,3 +958,65 @@ it("freezes an all-match selection in its section with the favorite filter", asy
   expect(request.matching).not.toHaveProperty("folder_id");
   expect(() => server.selectNotes("inbox", "root", "missing", false)).toThrow();
 });
+
+it("does not replace a newer display with a delayed flag refresh or clear the local body", async () => {
+  const original = (await server.loadServer()).notes[0];
+  const { persist } = await import("../src/data/edit-session");
+  const session = openEditor(original);
+  await persist(session, { title: "B", body: "local" });
+  const base = fetch;
+  let started!: () => void, finish!: () => void;
+  const waiting = new Promise<void>((r) => (started = r));
+  const delay = new Promise<void>((r) => (finish = r));
+  let first = true;
+  vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+    if (url.endsWith("/pin")) {
+      note.revision = "2";
+      note.is_pinned = true;
+      return Response.json({ data: { id: note.id, library_epoch: epoch } });
+    }
+    if (first && url.includes("sync/note-bundles")) {
+      first = false;
+      const snapshot = await base(url, options);
+      started();
+      await delay;
+      return snapshot;
+    }
+    return base(url, options);
+  });
+  const late = server.executeServer({
+    type: "note.meta",
+    original,
+    id: note.id,
+    patch: { pinned: true },
+  });
+  await waiting;
+  note.revision = "3";
+  note.is_pinned = false;
+  note.markdown = "remote C";
+  await server.ensureServerNote(note.id, true);
+  finish();
+  expect((await late).notes[0]).toMatchObject({
+    revision: "3",
+    pinned: false,
+    body: "remote C",
+  });
+  expect((await server.listDrafts())[0]).toMatchObject({
+    body: "local",
+    origin: { edit_token: "t1" },
+    seq: 1,
+  });
+});
+
+it("does not renew an old upload's identity from bootstrap", async () => {
+  const { anchor } = await import("../src/data/upload-anchor");
+  const file = new File(["a"], "a.png", { type: "image/png" });
+  const slot = anchor(file, epoch, note.id, "writer", 0, {
+    library_id: "other",
+    authorization_version: "1",
+  });
+  await expect(
+    server.uploadServer(note.id, file, epoch, { slot }),
+  ).rejects.toThrow();
+  expect(calls.some((c) => c.path.startsWith("/uploads"))).toBe(false);
+});
