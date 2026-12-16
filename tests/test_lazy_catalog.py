@@ -11,7 +11,8 @@ def test_catalog_and_headers_are_lightweight_and_backlinks_are_authoritative(cli
     data = client.get("/api/v1/notes").json()["data"]["items"]
     assert all("markdown" not in n and len(n["excerpt"]) <= 320 for n in data)
     catalog = client.get("/api/v1/sync/catalog").json()["data"]
-    assert set(catalog) == {"folders", "tags", "assets"}
+    assert set(catalog) == {"folders", "tags", "assets", "start_cursor", "library_epoch"}
+    assert catalog["start_cursor"] and catalog["library_epoch"] == client.epoch
     assert "重要正文" not in str(catalog)
     assert [
         n["id"]
@@ -52,7 +53,12 @@ def test_header_pagination_is_complete_and_rejects_changed_results(client):
             "title": "新标题",
         },
     )
-    assert changed.status_code == 200
+    assert changed.status_code == 409
+    from test_note_recovery import scope
+    path = "/api/v1/notes/"+seen[0]
+    original = client.get(path).json()["data"]
+    assert client.patch(path+"/metadata", json=dict(scope(original), operation_id=uid(),
+                        expected_revision="1", title="新标题")).status_code == 200
     assert (
         client.get("/api/v1/notes", params={"limit": 10, "cursor": first["next_cursor"]}).json()[
             "error"

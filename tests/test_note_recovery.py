@@ -118,3 +118,20 @@ def test_recovery(db):
                     assert reply.status_code == 409, (path, reply.text)
                     assert state() == before
             print("30-case isolation matrix", switch, "15 rejections, all rows unchanged")
+
+
+def test_create_at_section_root(client, db):
+    from app.modules.notes.schema import notes
+    boot = client.get("/api/v1/bootstrap").json()["data"]
+    client.headers["x-csrf-token"] = boot["csrf_token"]
+    root = next(r["root_folder_id"] for r in boot["sections"] if r["code"] == "work")
+    body = dict(library_id=boot["library_id"], library_epoch=client.epoch, operation_id=uid(),
+                folder_id=root, title="   ", markdown="")
+    path = "/api/v1/notes"
+    created = client.post(path, json=body).json()["data"]
+    assert client.post(path, json=body).json()["data"] == created
+    assert client.get(path+"/"+created["id"]).json()["data"] == created
+    assert created["title"] == "未命名笔记" and created["folder_id"] == root
+    assert not created["is_favorite"] and not created["is_pinned"]
+    with db.engine.connect() as conn:
+        assert conn.scalars(select(notes.c.id).where(notes.c.folder_id == root)).all() == [created["id"]]
