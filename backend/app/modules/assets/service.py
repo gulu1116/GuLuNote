@@ -3,11 +3,13 @@ from app.platform.files import durable_replace
 from app.worker.registry import handlers
 import hashlib
 import os
+import tempfile
 from app.platform import locks
 from pathlib import Path
 from sqlalchemy import select, update, delete, or_
-from app.core.errors import require
+from app.core.errors import Problem, require
 from app.core.types import uid, now
+from app.infrastructure.schema import heads, jobs
 from app.modules.notes import service as notes
 from app.modules.notes.document_parser import parse
 from app.worker.queue import enqueue, publish
@@ -209,46 +211,126 @@ def deleted(tx, id):
                     "asset_delete:" + aid)
 
 
-def thumbnail(db, job):
+def _file_stamp(info):
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def _verify_original(root, asset, snapshot=None):
+    path = root / asset["storage_key"]
+    require(
+        asset["storage_key"] == asset["id"] + "/original"
+        and path.resolve() == path and path.is_file(),
+        "ASSET_CHANGED", "Check the original path",
+    )
+    # 复制和摘要使用同一批字节。原件在核验中发生变化时，不发布本次结果。
+    with path.open("rb") as stream:
+        info = os.fstat(stream.fileno())
+        require(
+            asset.get("bytes", info.st_size) == info.st_size,
+            "ASSET_CHANGED", "Original size changed",
+        )
+        stamp = _file_stamp(info)
+        digest = hashlib.sha256()
+        while chunk := stream.read(1024 * 1024):
+            digest.update(chunk)
+            if snapshot is not None:
+                snapshot.write(chunk)
+        require(
+            digest.hexdigest() == asset["sha256"] and _file_stamp(os.fstat(stream.fileno())) == stamp,
+            "ASSET_CHANGED", "Recheck the original image",
+        )
+    return stamp
+
+
+def intact_original(root, asset):
+    try:
+        _verify_original(root, asset)
+        return True
+    except (OSError, Problem):
+        return False
+
+
+def _thumbnail_source(conn, job):
+    payload = job["payload_json"]
+    aid = payload["asset_id"]
+    row = conn.execute(
+        select(
+            assets.c.id, assets.c.owner_note_id, assets.c.storage_key,
+            assets.c.sha256, assets.c.bytes, heads.c.authorization_version, jobs.c.payload_json,
+        )
+        .join(heads, heads.c.library_id == assets.c.library_id)
+        .join(jobs, jobs.c.library_id == assets.c.library_id)
+        .where(
+            assets.c.id == aid, assets.c.library_id == job["library_id"],
+            assets.c.state == "ready", assets.c.thumbnail_status == "pending",
+            jobs.c.id == job["id"], jobs.c.epoch == job["epoch"], jobs.c.type == "thumbnail",
+            jobs.c.dedupe_key == "thumbnail:" + aid,
+        )
+    ).mappings().one_or_none()
+    require(
+        row and row["payload_json"] == payload
+        and payload.get("sha256", row["sha256"]) == row["sha256"],
+        "ASSET_CHANGED", "Recheck the image and thumbnail job",
+    )
+    return row
+
+
+def _decode_thumbnail(snapshot, tmp, rebuilding):
     import subprocess
 
-    aid = job["payload_json"]["asset_id"]
-    with db.engine.connect() as c:
-        a = c.execute(select(assets).where(assets.c.id == aid)).mappings().one()
-    tmp = db.config.root / "staging" / f"{aid}-{job['lease_token']}.png"
-    status = "ready"
-    # First launch on Windows can spend time loading/scanning the bundled
-    # interpreter. Retry a helper startup failure, not a rejected image (exit 2).
-    for attempt in range(2):
+    # Windows 冷启动超时可再试一次，解码拒绝（退出码 2）无需重试。
+    for _ in range(2):
         tmp.unlink(missing_ok=True)
+        snapshot.seek(0)
         try:
             result = limited_run(
-                runtime_command("thumbnail", str(db.asset_root / a["storage_key"]), str(tmp)),
+                runtime_command("thumbnail", "-", str(tmp)),
+                stdin=snapshot,
                 timeout=30 if os.name == "nt" else 15,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 check=False,
             )
             if result.returncode == 0:
-                break
+                return "ready"
             if result.returncode == 2:
-                status = "unsupported"
-                break
+                return "unsupported"
         except (subprocess.TimeoutExpired, OSError):
-            pass
-        if attempt == 1:
-            status = "unsupported"
+            continue
+    if rebuilding:
+        raise OSError("Thumbnail helper unavailable")
+    return "unsupported"
+
+
+def thumbnail(db, job):
+    aid = job["payload_json"]["asset_id"]
+    with db.engine.connect() as conn:
+        source = _thumbnail_source(conn, job)
+    staging = db.config.root / "staging"
+    tmp = staging / f"{aid}-{job['lease_token']}.png"
+    original = db.asset_root / source["storage_key"]
 
     def action(tx):
-        current = tx.conn.execute(select(assets).where(assets.c.id == aid)).mappings().one()
-        require(current["state"] == "ready", "ASSET_DELETED", "附件已删除", 410)
-        notes.get(tx.conn, tx.lid, current["owner_note_id"])
+        # publish 已核当前代和租约。锁内只查归属、权限与刚验过的文件标识。
+        require(
+            tx.lid == job["library_id"] and _thumbnail_source(tx.conn, job) == source,
+            "ASSET_CHANGED", "Recheck the image and permissions",
+        )
+        notes.get(tx.conn, tx.lid, source["owner_note_id"])
+        require(
+            original.resolve() == original and _file_stamp(original.stat()) == stamp,
+            "ASSET_CHANGED", "Original changed before publication",
+        )
         if status == "ready":
             os.replace(tmp, db.config.root / "thumbnails" / f"{aid}.png")
         tx.conn.execute(update(assets).where(assets.c.id == aid).values(thumbnail_status=status))
         return {"thumbnail_status": status}
 
     try:
+        with tempfile.TemporaryFile(dir=staging) as snapshot:
+            _verify_original(db.asset_root, source, snapshot)
+            status = _decode_thumbnail(snapshot, tmp, "sha256" in job["payload_json"])
+        stamp = _verify_original(db.asset_root, source)
         publish(db, job, action)
     finally:
         tmp.unlink(missing_ok=True)

@@ -44,6 +44,16 @@ def _check_restore_result(tx, parts):
             folder(tx.conn, tx.lid, folder_id)
 
 
+def _receipt_path(route):
+    # HTTP 回执持久化方法和绝对路径。无路径的内部标识仅供进程内同号同载重放。
+    if route.isidentifier():
+        return None
+    method, _, path = route.partition(" ")
+    path = path.removeprefix("/api/v1")
+    require(method and path.startswith("/"), "INVALID_ROUTE", "Expected a method and path")
+    return path
+
+
 def lookup(tx, operation_id):
     row = (
         tx.conn.execute(
@@ -62,7 +72,13 @@ def lookup(tx, operation_id):
         # 旧回执没有对象路由，单凭操作号无法核实当前可读性。只能按原命令核对。
         return None
     if row and row["route"]:
-        path = row["route"].split(" ", 1)[1].removeprefix("/api/v1")
+        path = _receipt_path(row["route"])
+        if path is None:
+            session = access.get()
+            if session and session[3].startswith("GET "):
+                return None
+            require(not session, "IDEMPOTENCY_PAYLOAD_MISMATCH", "Internal operation ID")
+            return row
         parts = path.split("/")
         if row["route"].startswith("POST "):
             _check_restore_result(tx, parts)
@@ -179,6 +195,8 @@ def transact(db, command, route, action, *, status=200, guard=None, read_guard=N
     )
     session = access.get()
     actual = session[3] if session else route
+    if not session:
+        _receipt_path(actual)
     request_hash = digest({"route": actual, "payload": payload})
     with db.gate.shared(), db.engine.begin() as conn:
         tx = locked_tx(db, conn)

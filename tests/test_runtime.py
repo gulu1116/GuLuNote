@@ -10,6 +10,8 @@ from app.worker.queue import enqueue, claim, publish
 
 
 def test_atomic_replay_and_epoch(db):
+    from test_trash_restore_auth import snapshot
+
     with db.engine.connect() as c:
         epoch = db.identity(c)["epoch"]
     cmd = Empty(operation_id=uid(), library_epoch=epoch)
@@ -21,14 +23,71 @@ def test_atomic_replay_and_epoch(db):
     with ThreadPoolExecutor(4) as pool:
         results = list(pool.map(lambda _: transact(db, cmd, "probe", action), range(8)))
     assert sum(not r.replayed for r in results) == 1
+    assert all(r.data == {"ok": True} and r.epoch == epoch for r in results)
+    committed = snapshot(db)
     with db.engine.connect() as c:
         assert c.scalar(select(func.count()).select_from(changes)) == 1
         assert c.scalar(select(heads.c.last_change_seq)) == 1
-    with pytest.raises(Problem, match="同一操作"):
+    with pytest.raises(Problem) as conflict:
         transact(db, cmd, "changed", action)
+    assert conflict.value.code == "IDEMPOTENCY_PAYLOAD_MISMATCH"
+    with pytest.raises(Problem) as changed:
+        transact(db, cmd.model_copy(update={"edit_token": "different"}), "probe", action)
+    assert changed.value.code == "IDEMPOTENCY_PAYLOAD_MISMATCH"
     cmd.library_epoch = uid()
-    with pytest.raises(Problem, match="恢复或切换"):
+    with pytest.raises(Problem) as stale:
         transact(db, cmd, "probe", action)
+    assert stale.value.code == "LIBRARY_EPOCH_CHANGED"
+    assert snapshot(db) == committed
+
+
+def test_internal_receipt_is_not_an_http_result(client, db):
+    cmd = Empty(operation_id=uid(), library_epoch=client.epoch)
+    for route in ("/notes", "POST notes", "POST "):
+        with pytest.raises(Problem) as invalid:
+            transact(db, cmd, route, lambda tx: pytest.fail("invalid route executed"))
+        assert invalid.value.code == "INVALID_ROUTE"
+    transact(db, cmd, "probe", lambda tx: {"internal": True})
+    result = client.get("/api/v1/operations/" + cmd.operation_id, params={"library_epoch": client.epoch})
+    assert result.json()["data"] == {"state": "unknown"}
+    conflict = client.post("/api/v1/notes", json=cmd.model_dump(exclude_unset=True))
+    assert conflict.status_code == 409 and conflict.json()["error"]["code"] == "IDEMPOTENCY_PAYLOAD_MISMATCH"
+
+
+def test_http_atomic_replay_and_epoch(client, db):
+    from test_note_lifecycle import recycle
+    from test_trash_restore_auth import snapshot
+
+    command = dict(operation_id=uid(), library_epoch=client.epoch, title="original")
+    url = "/api/v1/notes"
+    lookup = "/api/v1/operations/" + command["operation_id"]
+    params = {"library_epoch": client.epoch}
+    with ThreadPoolExecutor(4) as pool:
+        replies = list(pool.map(lambda _: client.post(url, json=command), range(8)))
+    assert all(r.status_code == 200 for r in replies)
+    assert sorted(r.headers["X-Operation-Replayed"] for r in replies) == ["false"] + ["true"] * 7
+    original = replies[0].json()["data"]
+    assert all(r.json()["data"] == original for r in replies)
+    committed = snapshot(db)
+    assert len(committed["notes"]) == len(committed["changes"]) == 1
+    receipt, = committed["operation_receipts"]
+    assert receipt.route == "POST /notes" and receipt.operation_id == command["operation_id"]
+    for change, code in [
+        ({"title": "changed"}, "IDEMPOTENCY_PAYLOAD_MISMATCH"),
+        ({"library_epoch": uid()}, "LIBRARY_EPOCH_CHANGED"),
+    ]:
+        rejected = client.post(url, json={**command, **change})
+        assert rejected.status_code == 409 and rejected.json()["error"]["code"] == code
+    assert client.get(lookup, params=params).json()["data"] == {
+        "state": "committed", "status": 200, "result": original,
+    }
+    assert snapshot(db) == committed
+
+    assert recycle(client, "note", original["id"], "1").status_code == 200
+    hidden = snapshot(db)
+    for result in (client.get(lookup, params=params), client.post(url, json=command)):
+        assert result.status_code == 410 and "data" not in result.json()
+    assert snapshot(db) == hidden
 
 
 def test_rollback_and_fencing(db):

@@ -7,7 +7,7 @@ from pypdf import PdfWriter
 from pypdf.generic import DictionaryObject, NameObject, DecodedStreamObject
 from app.core.types import uid, now
 from app.modules.ai import service
-from app.modules.ai.schema import documents, providers
+from app.modules.ai.schema import citations, documents, providers
 from app.modules.notes.schema import notes
 from app.worker.main import run_once
 from test_notes import post
@@ -163,15 +163,54 @@ def test_pdf_scope_and_detach_invalidate_results_and_cache(client, db):
         scope={"kind": "all", "pdf_asset_ids": [aid]},
     ).json()["data"]
     drain(db)
+    request_url = "/api/v1/ai/requests/" + r["request_id"]
+    download = f"/api/v1/assets/{aid}/download"
+    original = client.get(download)
+    assert original.status_code == 200 and original.content.startswith(b"%PDF")
+
+    def pages(result):
+        return [e for e in result["evidence"] if e["source_kind"] == "pdf" and e["source_id"] == aid]
+
+    stored_pages = select(citations).where(
+        citations.c.request_id == r["request_id"], citations.c.source_kind == "pdf",
+        citations.c.source_id == aid,
+    )
+    completed = client.get(request_url).json()["data"]
+    assert completed["state"] == "completed" and completed["result_json"]["answer"]
+    assert any("checking logs" in e["excerpt"] for e in pages(completed))
+    with db.engine.connect() as conn:
+        indexed = conn.execute(select(documents).where(documents.c.asset_id == aid)).one()
+        assert indexed.state == "ready" and len(indexed.pages_json) == 2
+
     detached = post(
         client, f"/notes/{note['id']}/assets/{aid}/detach", expected_revision=note["revision"]
     )
     assert detached.status_code == 200
-    result = client.get("/api/v1/ai/requests/" + r["request_id"]).json()["data"]
+    hidden = client.get(request_url).json()["data"]
+    assert hidden["state"] == "completed" and hidden["result_json"] == completed["result_json"]
+    assert len(pages(hidden)) == len(pages(completed))
+    assert all(not e["excerpt"] and e["state"] == "unavailable" for e in pages(hidden))
+    assert client.get(download).content == original.content
+    with db.engine.connect() as conn:
+        assert conn.execute(select(documents).where(documents.c.asset_id == aid)).one() == indexed
+        assert any("checking logs" in e.excerpt for e in conn.execute(stored_pages))
+
+    preview = post(client, "/deletion-previews/originals", asset_id=aid).json()["data"]
+    assert not preview["protected"] and preview["sha256"] == indexed.sha256
+    confirmed = post(client, "/deletions/originals", asset_id=aid, preview_token=preview["preview_token"])
+    assert confirmed.status_code == 200
+    drain(db)
+    assert client.get(download).status_code == 410
+    assert not (db.asset_root / aid / "original").exists()
+    result = client.get(request_url).json()["data"]
+    assert len(pages(result)) == len(pages(completed))
     assert result["state"] == "sources_deleted" and result["result_json"] is None
     assert all(not e["excerpt"] for e in result["evidence"] if e["source_kind"] == "pdf")
     with db.engine.connect() as conn:
         assert not conn.scalar(select(documents.c.asset_id).where(documents.c.asset_id == aid))
+        stored = conn.execute(stored_pages).all()
+        assert len(stored) == len(pages(completed))
+        assert all(e.state == "deleted" and not e.excerpt for e in stored)
 
 
 def test_weekly_reads_recent_notes_and_confirmed_task_scope(client, db, monkeypatch):
@@ -259,7 +298,10 @@ def test_task_version_changes_block_use_and_delete_is_disabled(client, db):
     assert client.get("/api/v1/tasks/" + task["id"]).json()["data"]["revision"] == "2"
 
 
-def test_related_explains_duplicates_and_rejects_legacy_hidden_archive(client):
+def test_related_explains_duplicates_and_rejects_legacy_hidden_archive(client, db):
+    from test_note_recovery import scope
+    from test_trash_restore_auth import snapshot
+
     first = post(
         client,
         "/notes",
@@ -282,6 +324,7 @@ def test_related_explains_duplicates_and_rejects_legacy_hidden_archive(client):
         and rows[0]["reason"].startswith("正文相同")
     )
     assert any(r["id"] == other["id"] and "共同词语" in r["reason"] for r in rows)
+    before = snapshot(db)
     rejected = client.put(
         "/api/v1/notes/" + duplicate["id"] + "/archive",
         json={
@@ -291,7 +334,8 @@ def test_related_explains_duplicates_and_rejects_legacy_hidden_archive(client):
             "value": True,
         },
     )
-    assert rejected.status_code == 409 and rejected.json()["error"]["code"] == "UPGRADE_REQUIRED"
+    assert rejected.status_code == 409 and rejected.json()["error"]["code"] == "EDIT_TOKEN_INVALID"
+    assert snapshot(db) == before
     assert duplicate["id"] in [
         r["id"]
         for r in client.get("/api/v1/notes/" + first["id"] + "/related").json()["data"]["items"]
@@ -302,6 +346,27 @@ def test_related_explains_duplicates_and_rejects_legacy_hidden_archive(client):
             "/api/v1/notes/" + first["id"] + "/related?include_archived=true"
         ).json()["data"]["items"]
     ]
+
+    url = "/api/v1/notes/" + duplicate["id"]
+    related = "/api/v1/notes/" + first["id"] + "/related"
+    for value, revision in [(True, "1"), (False, "2")]:
+        row = client.get(url).json()["data"]
+        assert row["id"] == duplicate["id"] and row["revision"] == revision
+        command = dict(scope(row), operation_id=uid(), expected_revision=revision, value=value)
+        saved = client.put(url + "/archive", json=command)
+        assert saved.status_code == 200 and saved.headers["X-Operation-Replayed"] == "false"
+        assert saved.json()["data"]["id"] == duplicate["id"]
+        committed = snapshot(db)
+        replay = client.put(url + "/archive", json=command)
+        assert replay.status_code == 200 and replay.headers["X-Operation-Replayed"] == "true"
+        assert replay.json()["data"] == saved.json()["data"] and snapshot(db) == committed
+        visible = client.get(related).json()["data"]["items"]
+        assert (duplicate["id"] in {r["id"] for r in visible}) == (not value)
+        included = client.get(related + "?include_archived=true").json()["data"]["items"]
+        assert any(r["id"] == duplicate["id"] and r["archived"] == value for r in included)
+    restored = client.get(url).json()["data"]
+    assert restored["revision"] == "3" and restored["archived_at"] is None
+    assert restored["folder_id"] == duplicate["folder_id"] and restored["markdown"] == first["markdown"]
 
 
 def test_agent_adds_note_evidence_without_overwriting_pdf_pages(client, db, monkeypatch):
