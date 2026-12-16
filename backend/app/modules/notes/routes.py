@@ -95,6 +95,8 @@ class Delete(Command):
 
 
 def register(app):
+    from app.modules import object_history
+    object_history.register(app)
     from . import batch, tag_changes
     batch.register(app)
     tag_changes.register(app)

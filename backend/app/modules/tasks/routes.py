@@ -87,6 +87,12 @@ def register(app):
     def signed(tx, id, removed=()):
         row = service.find(tx.conn, tx.lid, id)
         result = links.signed_rows(db, tx.conn, tx.library, [row])[0]
+        from app.infrastructure.schema import events
+
+        result["event_id"] = tx.conn.scalar(select(events.c.id).where(
+            events.c.library_id == tx.lid, events.c.epoch == tx.epoch,
+            events.c.entity_type == "task", events.c.entity_id == id,
+            events.c.after_revision == row["revision"]))
         result["note_task_counts"] = links.counts(tx, set(result["note_ids"]).union(removed))
         return result
 

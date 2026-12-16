@@ -7,7 +7,7 @@ from sqlalchemy import delete, select, update
 from app.core.errors import require
 from app.core.types import content_hash, digest, iso, name_parts, now, uid
 from app.infrastructure.edit import note_proof, check
-from app.infrastructure.schema import heads
+from app.infrastructure.schema import events, heads
 from app.modules.assets.schema import assets
 from app.modules.catalog.schema import note_tags, sections, tags
 from app.modules.catalog.service import folder
@@ -21,6 +21,10 @@ from .schema import notes, previews, versions
 def detail(db, conn, library, nid):
     row = service.public(service.get(conn, library["id"], nid))
     row.update(note_proof(db, conn, library, row))
+    row["event_id"] = conn.scalar(select(events.c.id).where(
+        events.c.library_id == library["id"], events.c.epoch == library["epoch"],
+        events.c.entity_type == "note", events.c.entity_id == nid,
+        events.c.after_revision == int(row["revision"])))
     pairs = conn.execute(
         select(tags.c.id, tags.c.name).join(note_tags, note_tags.c.tag_id == tags.c.id)
         .where(note_tags.c.note_id == nid, tags.c.library_id == library["id"])
@@ -68,6 +72,8 @@ def patch(db, tx, nid, cmd, *, batch_id=None, undo_of=None, manual=None):
         values.update(folder_id=target["id"], manual_folder=True if manual is None else manual)
         if tx.conn.scalar(select(sections.c.code).where(sections.c.id == target["section_id"])) == "inbox":
             values["is_favorite"] = False
+    if not (add - before or remove or any(original[k] != v for k, v in values.items())):
+        return original
     if remove:
         tx.conn.execute(delete(note_tags).where(
             note_tags.c.note_id == nid, note_tags.c.tag_id.in_(remove)))
@@ -88,7 +94,7 @@ def patch(db, tx, nid, cmd, *, batch_id=None, undo_of=None, manual=None):
         delta["undo_of"] = undo_of
     if batch_id:
         delta["batch_id"] = batch_id
-    tx.event("note", nid, "metadata", revision - 1, revision, delta=delta)
+    result["event_id"] = tx.event("note", nid, "metadata", revision - 1, revision, delta=delta)
     return result
 
 

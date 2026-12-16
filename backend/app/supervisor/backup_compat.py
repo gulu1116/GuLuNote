@@ -16,6 +16,7 @@ REVISIONS = [
     "0017_library_safety",
     "0018_note_recovery",
     "0019_object_fields",
+    "0020_event_history",
 ]
 
 
@@ -155,7 +156,7 @@ def upgrade_snapshot(tables, manifest, target):
             row["kind"] = "manual" if key in manual else "protected"
         tables["note_batches"] = []
         tables["note_batch_items"] = []
-    if target == "0019_object_fields":
+    if REVISIONS.index(source) < REVISIONS.index("0019_object_fields") <= REVISIONS.index(target):
         for name in ("notes", "tasks"):
             fields = {"remark": None, "next_step": None}
             if name == "notes":
@@ -165,6 +166,12 @@ def upgrade_snapshot(tables, manifest, target):
                 require(isinstance(row, dict) and fields.keys().isdisjoint(row),
                         "INVALID_BACKUP", "Unexpected object fields", 422)
                 row.update(fields)
+    if target == "0020_event_history":
+        require("business_events" in tables, "INVALID_BACKUP", "Missing events", 422)
+        for event in tables["business_events"]:
+            require(isinstance(event, dict) and not {"timezone", "occurred_at"}.intersection(event),
+                    "INVALID_BACKUP", "Unexpected event fields", 422)
+            event.update(timezone=None, occurred_at=None)
     return tables, {
         **manifest,
         "schema_revision": target,

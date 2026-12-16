@@ -90,6 +90,10 @@ def lookup(tx, operation_id):
             from app.modules.notes.service import get
 
             get(tx.conn, tx.lid, parts[2])
+        if len(parts) == 5 and parts[1] == "notes" and parts[3:] == ["structure", "undo"]:
+            from app.modules.notes.service import get
+
+            get(tx.conn, tx.lid, parts[2])
         if len(parts) == 4 and parts[1] == "uploads" and parts[3] == "complete":
             from app.modules.assets.service import get_upload
 
@@ -107,13 +111,16 @@ class Tx:
         self.source = "worker"
 
     def event(self, kind, id, action, before, after, *, item=0, delta=None, due_date=None, at=None):
+        event_id = uid()
         at = at or now()
         day = at.replace(tzinfo=timezone.utc).astimezone(ZoneInfo(self.library["timezone"])).date()
         self.conn.execute(
             events.insert().values(
                 library_id=self.lid,
                 epoch=self.epoch,
-                id=uid(),
+                id=event_id,
+                occurred_at=now(),
+                timezone=self.library["timezone"],
                 operation_id=self.operation_id,
                 entity_type=kind,
                 entity_id=id,
@@ -128,6 +135,8 @@ class Tx:
                 library_day=day,
             )
         )
+
+        return event_id
 
     def change(self, kind, id, revision, action="upsert"):
         self.head["last_change_seq"] += 1

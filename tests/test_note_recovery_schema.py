@@ -48,7 +48,7 @@ def test_recovery_schema(db):
     archive = db.config.root / "backups" / "recovery.zip"
     backup(db, archive)
     files = unpack(archive)
-    assert verify(files, "gulunote-backup")["schema_revision"] == "0019_object_fields"
+    assert verify(files, "gulunote-backup")["schema_revision"] == "0020_event_history"
     rows = json.loads(files["database.json"])
     assert set(rows) == set(metadata.tables)
     assert all(v["kind"] in ("manual", "protected", "before_restore") for v in rows["note_versions"])

@@ -49,6 +49,9 @@ def upgrade(engine, version):
 
 
 def quarantine(tables, epoch):
+    from .inventory import strip_authority
+
+    strip_authority(tables)
     lib = tables["libraries"][0]
     tables["library_history_epochs"].append({"library_id": lib["id"], "epoch": lib["epoch"]})
     lib["epoch"] = epoch

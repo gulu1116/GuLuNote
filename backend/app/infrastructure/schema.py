@@ -142,10 +142,13 @@ events = table(
     C("source", String(32), nullable=False),
     C("before_revision", COUNT),
     C("after_revision", COUNT),
+    C("occurred_at", TIME),
+    C("timezone", String(64)),
     C("effective_at", TIME, nullable=False),
     C("library_day", Date, nullable=False),
     C("due_date", Date),
     C("delta", JSON, nullable=False),
+    Index("ix_object_events", "library_id", "entity_type", "entity_id", "effective_at", "id"),
     UniqueConstraint("library_id", "epoch", "operation_id", "entity_type", "entity_id", "action", "item"),
 )
 history_epochs = table(

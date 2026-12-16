@@ -140,8 +140,11 @@ def apply(tx, old, values, add, remove, existing=frozenset()):
         tx.conn.execute(task_links.insert(), [
             dict(task_id=id, note_id=nid, is_broken=False) for nid in added
         ])
+    changes = {key: [old[key] if old else None, fields[key]]
+               for key in TASK_FIELDS if key in fields}
     tx.event("task", id, "edit" if old else "create", old["revision"] if old else None, rev,
-             delta={"fields": sorted(fields), "added": added, "removed": sorted(remove)}, at=stamp)
+             delta={"fields": sorted(fields), "added": added, "removed": sorted(remove),
+                    **changes}, at=stamp)
     tx.change("task", id, rev)
     return {"id": id, "revision": str(rev)}
 

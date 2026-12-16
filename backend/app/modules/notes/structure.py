@@ -8,6 +8,7 @@ from app.core.errors import require
 from app.infrastructure.edit import check
 from app.infrastructure.schema import events
 from app.main import response
+from app.modules.properties import NOTE_FIELDS
 from . import editing, lifecycle, service
 
 
@@ -17,7 +18,7 @@ class Undo(Expected):
     expected_tree_revision: Counter
 
 
-FIELDS = {"title", "tag_ids", "folder_id", "is_pinned", "is_favorite", "archived"}
+FIELDS = {*NOTE_FIELDS, "title", "tag_ids", "folder_id", "is_pinned", "is_favorite", "archived"}
 
 
 def changes(event):
@@ -87,6 +88,8 @@ def undo(db, tx, nid, cmd):
         values = {}
         if field == "title":
             values["title"] = before
+        elif field in NOTE_FIELDS:
+            values[field] = before
         elif field == "folder_id":
             from app.modules.catalog.schema import sections
             from app.modules.catalog.service import folder
@@ -98,7 +101,9 @@ def undo(db, tx, nid, cmd):
         else:
             values.update(add_tag_ids=sorted(set(before)-set(row["tag_ids"])),
                           remove_tag_ids=sorted(set(row["tag_ids"])-set(before)))
-        patch = Metadata(**cmd.model_dump(exclude={"field","event_id","expected_tree_revision"}), **values)
+        # 只允许恢复原事件中记录的未知旧码，外部输入仍须通过白名单。
+        patch = Metadata(**cmd.model_dump(exclude={"field","event_id","expected_tree_revision"}))
+        patch = patch.model_copy(update=values)
         manual = None
         if field == "folder_id":
             delta = tx.conn.scalar(select(events.c.delta).where(
