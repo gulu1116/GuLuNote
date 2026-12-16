@@ -7,6 +7,9 @@ import { Knowledge } from "../src/pages/Knowledge";
 import { Conversations } from "../src/components/Conversations";
 import { ConversationMessages } from "../src/components/ConversationMessages";
 import { KnowledgeCardView } from "../src/components/KnowledgeCardView";
+import { ProjectCard } from "../src/components/ProjectCard";
+import { WorkflowRunner } from "../src/components/WorkflowRunner";
+import { TaskSourcesPicker } from "../src/components/TaskSourcesPicker";
 import { SourceDetails } from "../src/components/SourceWatch";
 
 const page = vi.hoisted(() => ({
@@ -14,6 +17,7 @@ const page = vi.hoisted(() => ({
   epoch: "epoch",
   api: vi.fn(),
   write: vi.fn(),
+  saveProject: vi.fn(),
   ask: vi.fn(),
   scope: "lib.epoch.1",
   data: {
@@ -30,6 +34,7 @@ vi.mock("../src/data/context", () => ({
 vi.mock("../src/data/server", () => ({
   api: page.api,
   write: page.write,
+  writeRecoverable: page.saveProject,
   resetConversation: vi.fn(),
   recoveryScope: () => page.scope,
   getLibraryEpoch: () => page.epoch,
@@ -490,8 +495,11 @@ const paths = {
 const rendered = new Map<string, any[]>();
 function InspectCard(props: Parameters<typeof KnowledgeCardView>[0]) {
   const view = walk(KnowledgeCardView(props));
-  const details = view.find((n) => n.type === SourceDetails);
-  rendered.set(props.card.id, [...view, ...walk(SourceDetails(details.props))]);
+  const details = view.filter((n) => n.type === SourceDetails);
+  rendered.set(props.card.id, [
+    ...view,
+    ...details.flatMap((n) => walk(SourceDetails(n.props))),
+  ]);
   return null;
 }
 function InspectPage() {
@@ -846,3 +854,211 @@ it.each([false, true])(
     }
   },
 );
+
+let editor: any[];
+function InspectProject(props: Parameters<typeof ProjectCard>[0]) {
+  editor = walk(ProjectCard(props));
+  return null;
+}
+function ProjectPage() {
+  const cards = InspectPage();
+  const props = slot(ProjectCard);
+  return (
+    <>
+      {cards}
+      {props && <InspectProject {...props} />}
+    </>
+  );
+}
+
+function transition(readable = false) {
+  const [first, second] = cardLists().project.items;
+  const notes = readable ? ["a", "c"] : ["a"];
+  const extra = {
+    ...first.sources[0],
+    id: "c",
+    note_id: "c",
+    excerpt: "note c",
+  };
+  const old = {
+    ...first,
+    sources: readable ? [...first.sources, extra] : first.sources,
+    updated_at: "2026-01-01",
+    scope_json: { kind: "selected_notes", note_ids: notes },
+  };
+  const lost = cardLists(true).project.items[0];
+  const history = {
+    revision: old.revision,
+    updated_at: old.updated_at,
+    body: readable ? old.body : "",
+    sources: readable ? old.sources : lost.sources,
+  };
+  const current = {
+    ...lost,
+    revision: "3",
+    request_id: "new",
+    history: [history],
+  };
+  const list = (c: unknown) => ({ items: [c, second], next_offset: null });
+  return {
+    epoch: "epoch",
+    lid: "lib",
+    notes: [...notes, "b"],
+    tasks: ["ta", "tb"],
+    id: old.id,
+    other_id: second.id,
+    warm: list(old),
+    job: { id: "new", result_json: { answer: "draft" } },
+    saved: { ids: [old.id] },
+    review: list(current),
+    restored: list({
+      ...old,
+      revision: "3",
+      request_id: "new",
+      history: [{ ...history, body: old.body, sources: old.sources }],
+    }),
+    body: old.body,
+    readable,
+  };
+}
+const transitions = [transition(), transition(true)];
+for (const sample of transitions)
+  it.each([false, true])(
+    sample.readable
+      ? "keeps r1 readable via its other note when r3 loses its task (read-only storage %s)"
+      : "masks former current r1 after the post-save list failed (read-only storage %s)",
+    async (blocked) => {
+      setup();
+      page.epoch = sample.epoch;
+      page.scope = sample.lid + "." + sample.epoch;
+      page.data.notes = sample.notes.map((id) => ({
+        id,
+        title: "same",
+        section: "work",
+      }));
+      page.data.tasks = sample.tasks.map((id) => ({ id }));
+      const { api } =
+        await vi.importActual<typeof import("../src/data/server")>(
+          "../src/data/server",
+        );
+      page.api.mockImplementation(api);
+      const fetch = vi.fn().mockRejectedValue(TypeError("offline"));
+      vi.stubGlobal("fetch", fetch);
+      const respond = (data: unknown) =>
+        fetch.mockResolvedValueOnce(Response.json({ data }));
+      const key = "gulunote.cards." + sample.epoch + ".project.true";
+      const cached = () =>
+        JSON.parse(localStorage.getItem(key)!).find(
+          (c: any) => c.id === sample.id,
+        );
+      const view = () => rendered.get(sample.id)!;
+      respond(sample.warm);
+      await act(async () => root.render(<ProjectPage />));
+      expect(cached().body).toBe(sample.body);
+      if (!sample.readable) {
+        const regenerate = view().find(
+          (n) => n.props?.children === "重新生成接续草稿",
+        );
+        await act(async () => regenerate.props.onClick());
+        await act(async () =>
+          editor
+            .find((n) => n.type === TaskSourcesPicker)
+            .props.onChange([sample.tasks[0]]),
+        );
+        const runner = editor.find((n) => n.type === WorkflowRunner).props;
+        expect(runner.scope.task_ids).toEqual([sample.tasks[0]]);
+        const save = walk(runner.children(sample.job)).find(
+          (n) => n.props?.children === "确认保存接续卡",
+        );
+        page.saveProject.mockReset().mockResolvedValueOnce(sample.saved);
+        await act(async () => save.props.onClick());
+        expect(page.saveProject).toHaveBeenCalledWith(
+          "/ai/cards",
+          expect.objectContaining({
+            card_id: sample.id,
+            expected_revision: "1",
+            request_id: sample.job.id,
+          }),
+          sample.job.id,
+        );
+        expect(fetch).toHaveBeenCalledTimes(2);
+        expect(fetch.mock.calls[1][0]).toBe(
+          "/api/v1/ai/cards?kind=project&due=false&offset=0",
+        );
+        expect(cached().revision).toBe("1");
+        expect(cached().body).toBe(sample.body);
+        expect(slot(KnowledgeCardView).offline).toBe(true);
+      }
+      const original = cached();
+      const task = original.sources.find((s: any) => s.kind === "task");
+      const separate = JSON.stringify([
+        { ...original, revision: "99" },
+        { ...original, updated_at: "2026-02-02" },
+        { ...original, request_id: undefined },
+        ...[
+          { id: sample.tasks[1] },
+          { note_id: undefined },
+          { content_hash: undefined },
+          { source_revision: 2 },
+        ].map((fields) => ({ ...original, sources: [{ ...task, ...fields }] })),
+      ]);
+      localStorage.setItem(key + ".variants", separate);
+      const write =
+        blocked &&
+        vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+          throw Error("read only");
+        });
+      page.tab = "review";
+      respond(sample.review);
+      await act(async () => root.render(<ProjectPage key="review" />));
+      expect(view()).toContain("来源当前不可用，旧摘录已隐藏。");
+      const displayed = () =>
+        nodes.find(
+          (n) => n.type === KnowledgeCardView && n.props.card.id === sample.id,
+        ).props.card;
+      expect(displayed().body).toBe("");
+      expect(displayed().history.at(-1).body).toBe(
+        sample.readable ? sample.body : "",
+      );
+      page.tab = "project";
+      await act(async () => root.render(<ProjectPage key="offline" />));
+      const check = (c: any) => {
+        expect(c.revision).toBe("1");
+        expect(c.sources.find((s: any) => s.kind === "note").status).toBe(
+          "current",
+        );
+        if (sample.readable) {
+          expect(c.body).toBe(sample.body);
+          expect(c.state).toBe("current");
+          return;
+        }
+        expect(c.state).toBe("missing");
+        expect(c.body).toBe("");
+        expect(c.payload.answer).toBeUndefined();
+        expect(c.sources.find((s: any) => s.kind === "task")).toMatchObject({
+          status: "missing",
+          excerpt: "",
+          current_excerpt: "",
+        });
+      };
+      expect(localStorage.getItem(key + ".variants")).toBe(separate);
+      check(displayed());
+      expect(view()).toContain(
+        original.sources.find((s: any) => s.kind === "note").excerpt,
+      );
+      if (sample.readable) expect(view()).toContain(task.excerpt);
+      else expect(view()).not.toContain(task.excerpt);
+      if (!write) check(cached());
+      else {
+        expect(cached()).toEqual(original);
+        write.mockRestore();
+      }
+      expect(rendered.has(sample.other_id)).toBe(true);
+      if (!sample.readable)
+        expect(view().map((n) => n.props?.body)).not.toContain(sample.body);
+      respond(sample.restored);
+      await focus();
+      await act(async () => root.render(<ProjectPage key="restored" />));
+      expect(cached().history.at(-1).body).toBe(sample.body);
+    },
+  );

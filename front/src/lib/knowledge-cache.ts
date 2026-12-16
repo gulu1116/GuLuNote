@@ -132,11 +132,17 @@ function mask(
   cards: KnowledgeCard[],
   missing: Set<string> | Map<string, string>,
 ) {
+  const lookup = (id: string) =>
+    missing instanceof Map ? missing.get(id) : missing.has(id);
   return cards.map((card) =>
     redactCard(card, (source, version) => {
       const id = identity(card, source, version);
       if (!id) return false;
-      return missing instanceof Map ? missing.get(id) : missing.has(id);
+      const direct = lookup(id);
+      if (direct || version || card.kind !== "project") return direct;
+      // Another filter may already list this exact snapshot in history.
+      const archived = identity(card, source, card);
+      return archived && lookup(archived);
     }),
   );
 }
