@@ -3,6 +3,8 @@ import base64
 from datetime import datetime
 import hmac
 import json
+import re
+from unicodedata import unidata_version
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import and_, func, or_, select
@@ -55,13 +57,17 @@ def after(cursor, key, binding):
 
 
 def keyword_page(conn, query, q, boundary, limit):
-    # MySQL LOWER 不等价于 Python casefold（如 ß→ss）。只排除肯定不匹配的
-    # ASCII 行。非 ASCII 候选流式精筛，计数和翻页共用一次判定，不积存全集。
+    # Unicode 15.0 折叠不删除字符，且下列汉字仅能由自身产生。因此匹配
+    # 必含同一连续原文。仅取短片段作必要条件，最终仍以完整 casefold 为准。
     needle = q.casefold()
     text = func.concat(tasks.c.title, " ", tasks.c.description)
-    candidate = func.length(text) != func.char_length(text)
-    if needle.isascii():
-        candidate = or_(candidate, func.locate(needle, func.lower(text)) > 0)
+    if unidata_version == "15.0.0" and (han := re.search(r"[\u4e00-\u9fff]{1,16}", needle)):
+        candidate = func.locate(han.group(), text) > 0
+    else:
+        # LOWER 不能替代 casefold（如 ß→ss），保留所有非 ASCII 候选。
+        candidate = func.length(text) != func.char_length(text)
+        if needle.isascii():
+            candidate = or_(candidate, func.locate(needle, func.lower(text)) > 0)
     ordered = query.order_by(tasks.c.updated_at.desc(), tasks.c.id)
     scan = ordered.where(candidate).with_only_columns(tasks.c.id, text, boundary)
     total = 0

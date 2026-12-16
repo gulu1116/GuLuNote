@@ -404,3 +404,58 @@ def test_task_snapshot_proofs(client, db):
     })
     assert result.status_code == 409 and result.json()["error"]["code"] == "EDIT_TOKEN_INVALID"
     assert before == snapshot(db)
+
+
+def test_task_han_casefold_invariant():
+    # 预筛依赖每个输出汉字有唯一原像，且相邻输出中间没有被折叠为空的字符。
+    for code in range(0x110000):
+        if 0xD800 <= code <= 0xDFFF:
+            continue
+        char = chr(code)
+        folded = char.casefold()
+        assert folded
+        if folded != char:
+            assert not any("\u4e00" <= c <= "\u9fff" for c in folded)
+
+
+def test_task_han_pages(client, db):
+    from app.core.types import now
+    from app.modules.tasks.schema import tasks, task_links
+
+    nid = client.post("/api/v1/notes", json={
+        "operation_id": uid(), "library_epoch": client.epoch, "title": "关联样本"
+    }).json()["data"]["id"]
+    stamp = now()
+    terms = [("任务项目", "Straße_% ﬃ Σ İ µ")] * 101 + [
+        ("任务项目", "不相关"), ("项", "目"), ("任务", "项目 STRASSE_%"),
+        ("𠀀", "ß"), ("一" * 16 + "甲", ""), ("一" * 16 + "乙", ""),
+    ]
+    rows = [
+        dict(id=uid(), title=title, description=description, plan_kind="none",
+             revision=1, created_at=stamp, updated_at=stamp)
+        for title, description in terms
+    ]
+    with db.engine.begin() as conn:
+        lid = db.identity(conn)["id"]
+        conn.execute(tasks.insert().values(library_id=lid), rows)
+        conn.execute(task_links.insert(), [
+            dict(task_id=r["id"], note_id=nid, is_broken=False) for r in rows[:101]
+        ])
+    for q, linked in [
+        ("任务项目 STRASSE_%", False), ("项目 strasse_% FFI ς i\u0307 μ", False),
+        ("项目", True), ("项 目", False), ("任务 项目", False), ("项目不存在", False),
+        ("𠀀 SS", False), ("一" * 16 + "乙", False),
+    ]:
+        expected = sorted(r["id"] for r in (rows[:101] if linked else rows)
+                          if q.casefold() in (r["title"] + " " + r["description"]).casefold())
+        params = {"q": q, "limit": 100}
+        if linked:
+            params["note_id"] = nid
+        for start in range(0, max(1, len(expected)), 100):
+            response = client.get("/api/v1/tasks", params=params)
+            assert response.status_code == 200
+            page = response.json()["data"]
+            assert page["total"] == len(expected)
+            assert [r["id"] for r in page["items"]] == expected[start:start + 100]
+            assert page["has_more"] == bool(page["next_cursor"]) == (start + 100 < len(expected))
+            params["cursor"] = page["next_cursor"]
