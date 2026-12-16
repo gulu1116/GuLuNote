@@ -3,13 +3,19 @@ import { useCallback, useEffect, useState, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { api, getLibraryEpoch, write, recoveryScope } from "../data/server";
-import { applyMissingSources, sanitizeCards } from "../lib/knowledge-cache";
+import {
+  applyMissingSources,
+  cachedCards,
+  saveCards,
+} from "../lib/knowledge-cache";
 import { type KnowledgeCard } from "../lib/knowledge";
 import { SmartCollections } from "../components/SmartCollections";
 import { ProjectCard } from "../components/ProjectCard";
 import { KnowledgeCardView } from "../components/KnowledgeCardView";
 import { PageHead, ErrorMessage } from "../components/Primitives";
 import { demoMode } from "../data/repository";
+// A rejected cache key stays blocked across component remounts.
+const denied = new Set<string>();
 export function Knowledge() {
   const { data } = useLibrary();
   const [params, setParams] = useSearchParams();
@@ -24,7 +30,6 @@ export function Knowledge() {
     [scope, setScope] = useState<Record<string, unknown>>();
   const cache = "gulunote.cards." + getLibraryEpoch() + "." + tab + "." + due;
   const sequence = useRef(0);
-  const denied = useRef(new Set<string>());
   const access = recoveryScope();
   const load = useCallback(
     async (offset = 0) => {
@@ -43,7 +48,6 @@ export function Knowledge() {
         )
           return;
         applyMissingSources(r.items, getLibraryEpoch());
-        if (!offset) denied.current.delete(cache);
         setCards((old) => {
           if (!offset) return r.items;
           const ids = new Set(r.items.map((c: KnowledgeCard) => c.id));
@@ -54,7 +58,7 @@ export function Knowledge() {
         setError("");
         if (!offset) {
           try {
-            localStorage.setItem(cache, JSON.stringify(r.items));
+            if (saveCards(cache, r.items)) denied.delete(cache);
           } catch {
             /* Cached reading is optional; online data remains available. */
           }
@@ -62,7 +66,7 @@ export function Knowledge() {
       } catch (e) {
         if (!current()) return;
         if (readDenied(e)) {
-          denied.current.add(cache);
+          denied.add(cache);
           try {
             localStorage.removeItem(cache);
           } catch {
@@ -76,19 +80,14 @@ export function Knowledge() {
           setError((e as Error).message);
           return;
         }
-        if (!offset && !denied.current.has(cache) && isNetworkError(e)) {
+        if (!offset && isNetworkError(e)) {
           try {
-            setCards(
-              sanitizeCards(
-                JSON.parse(localStorage.getItem(cache) || "[]"),
-                data!,
-              ),
-            );
+            setCards(denied.has(cache) ? [] : cachedCards(cache, data!));
           } catch {
             setCards([]);
           }
         }
-        setOffline(isNetworkError(e) && !denied.current.has(cache));
+        setOffline(isNetworkError(e) && !denied.has(cache));
         setError((e as Error).message);
       }
     },

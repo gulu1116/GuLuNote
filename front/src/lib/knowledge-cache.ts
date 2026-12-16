@@ -74,21 +74,42 @@ export function sanitizeKnowledgeCache(data: Visible, epoch: string) {
   updateCaches(epoch, (cards) => redactCards(cards, data, true));
 }
 
+// Keep only source identities for failed writes, never the rejected text.
+// These guards survive route changes within this document.
+const unpersisted = new Map<string, Set<string>>();
+const identity = (card: KnowledgeCard, source: KnowledgeSource) =>
+  JSON.stringify([
+    card.kind,
+    card.id,
+    card.request_id,
+    source.kind,
+    source.id,
+    source.note_id,
+    source.source_revision,
+    source.content_hash,
+  ]);
+
+function mask(cards: KnowledgeCard[], missing: Set<string>) {
+  return cards.map((c) => redactCard(c, (s) => missing.has(identity(c, s))));
+}
+export function cachedCards(key: string, data: Visible) {
+  const cards = JSON.parse(localStorage.getItem(key) || "[]");
+  const missing = unpersisted.get(key);
+  return sanitizeCards(missing ? mask(cards, missing) : cards, data);
+}
+
+export function saveCards(key: string, cards: KnowledgeCard[]) {
+  const raw = JSON.stringify(cards);
+  localStorage.setItem(key, raw);
+  if (localStorage.getItem(key) !== raw) return false;
+  unpersisted.delete(key);
+  return true;
+}
+
 // Only a missing source in a current response can revoke its cached copies.
 // A project history entry has no request_id on the wire, so do not infer a match.
 export function applyMissingSources(items: KnowledgeCard[], epoch: string) {
   const missing = new Set<string>();
-  const identity = (card: KnowledgeCard, source: KnowledgeSource) =>
-    JSON.stringify([
-      card.kind,
-      card.id,
-      card.request_id,
-      source.kind,
-      source.id,
-      source.note_id,
-      source.source_revision,
-      source.content_hash,
-    ]);
   for (const card of items) {
     if (!card.id || !card.request_id) continue;
     for (const source of card.sources)
@@ -96,14 +117,21 @@ export function applyMissingSources(items: KnowledgeCard[], epoch: string) {
         missing.add(identity(card, source));
   }
   if (!missing.size || !epoch) return;
-  updateCaches(epoch, (cards) =>
-    cards.map((c) => redactCard(c, (s) => missing.has(identity(c, s)))),
+  updateCaches(
+    epoch,
+    (cards) => mask(cards, missing),
+    (key) => {
+      const pending = unpersisted.get(key) ?? new Set<string>();
+      for (const id of missing) pending.add(id);
+      unpersisted.set(key, pending);
+    },
   );
 }
 
 function updateCaches(
   epoch: string,
   update: (cards: KnowledgeCard[]) => KnowledgeCard[],
+  failed?: (key: string) => void,
 ) {
   try {
     for (let i = 0; i < localStorage.length; i++) {
@@ -114,9 +142,13 @@ function updateCaches(
           localStorage.getItem(key) || "[]",
         );
         const updated = update(cards);
-        if (updated.some((card, index) => card !== cards[index]))
-          localStorage.setItem(key, JSON.stringify(updated));
+        if (updated.some((card, index) => card !== cards[index])) {
+          const raw = JSON.stringify(updated);
+          localStorage.setItem(key, raw);
+          if (failed && localStorage.getItem(key) !== raw) failed(key);
+        }
       } catch {
+        failed?.(key);
         // A damaged entry should not prevent masking another filter.
       }
     }

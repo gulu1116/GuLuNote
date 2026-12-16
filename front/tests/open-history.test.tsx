@@ -517,9 +517,14 @@ for (const sample of samples)
     ["all", "due"],
     ["project", "project"],
     ["due", "due"],
+    ["review", "project", "blocked"],
+    ["review", "due", "blocked"],
+    ["due", "all", "blocked"],
+    ["all", "due", "blocked"],
+    ["due", "due", "blocked"],
   ] as const)(
-    "keeps confirmed missing sources hidden from %s to offline %s",
-    async (online, offline) => {
+    "keeps confirmed missing sources hidden from %s to offline %s (%#)",
+    async (online, offline, blocked?: "blocked") => {
       setup();
       page.epoch = sample.epoch;
       page.scope = sample.lid + "." + sample.epoch;
@@ -581,6 +586,11 @@ for (const sample of samples)
       await show(offline);
       expect(visible().join(" ")).toContain("task quote a");
       await show(online);
+      const write =
+        blocked &&
+        vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+          throw Error("read only");
+        });
       const old = holdRead();
       await focus();
       phase = "missing";
@@ -597,8 +607,21 @@ for (const sample of samples)
       expect.soft(visible()).toContain("来源当前不可用，旧摘录已隐藏。");
       expect(visible()).toEqual(expect.arrayContaining(["note a", "note b"]));
       expect(visible().join(" ")).toContain("task quote b");
+      for (const node of nodes.filter((n) => n.type === KnowledgeCardView)) {
+        const c = node.props.card;
+        const live = sample.missing[offline].items.find((x) => x.id === c.id)!;
+        expect
+          .soft(c.sources.map(projection))
+          .toEqual(live.sources.map(projection));
+        expect.soft(c.body).toBe(live.body);
+        expect.soft(c.state).toBe(live.state);
+      }
       for (const filter of [online, offline]) {
         const saved = localStorage.getItem(key(filter))!;
+        if (write) {
+          expect(saved).toContain("task quote a");
+          continue;
+        }
         expect.soft(saved).not.toContain("task quote a");
         for (const c of JSON.parse(saved)) {
           const live = sample.missing[filter].items.find((x) => x.id === c.id)!;
@@ -608,6 +631,15 @@ for (const sample of samples)
           expect.soft(c.state).toBe(live.state);
           expect.soft(c.tasks).toEqual(live.tasks);
         }
+      }
+      if (write) {
+        phase = "restored";
+        await focus();
+        expect(visible().join(" ")).toContain("task quote a");
+        phase = "offline";
+        await show(offline);
+        expect.soft(visible().join(" ")).not.toContain("task quote a");
+        write.mockRestore();
       }
       phase = "restored";
       await focus();
@@ -694,3 +726,53 @@ it("does not treat an incomplete list or another request, source or epoch as rev
   expect(remaining).toEqual(rows.slice(1));
   expect(JSON.parse(localStorage.getItem(other)!)).toEqual([original]);
 });
+
+it.each([401, 403])(
+  "blocks a %s list despite failed deletion until fresh data is persisted",
+  async (status) => {
+    await open(false);
+    const key = "gulunote.cards.epoch.project.true";
+    const other = "gulunote.cards.epoch.study.true";
+    localStorage.setItem(other, JSON.stringify([card]));
+    vi.spyOn(localStorage, "removeItem").mockImplementation(() => {
+      throw Error("read only");
+    });
+    page.api.mockRejectedValueOnce(Object.assign(Error("denied"), { status }));
+    await focus();
+    expect(localStorage.getItem(key)).toContain("private quote");
+    const remount = async (id: string) => {
+      page.api.mockRejectedValueOnce(network);
+      await act(async () => root.render(<Library key={id} />));
+    };
+    await remount("denied");
+    expect.soft(slot(KnowledgeCardView)).toBeUndefined();
+    page.tab = "study";
+    await remount("allowed");
+    expect(slot(KnowledgeCardView).card.id).toBe(card.id);
+    page.tab = "project";
+    await remount("back");
+    const write = vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+      throw Error("read only");
+    });
+    const current = {
+      items: [
+        {
+          ...card,
+          body: "fresh",
+          sources: [{ ...card.sources[0], excerpt: "fresh" }],
+        },
+      ],
+      next_offset: null,
+    };
+    page.api.mockResolvedValueOnce(current);
+    await focus();
+    expect(slot(KnowledgeCardView).card.body).toBe("fresh");
+    await remount("write failed");
+    expect.soft(slot(KnowledgeCardView)).toBeUndefined();
+    write.mockRestore();
+    page.api.mockResolvedValueOnce(current);
+    await focus();
+    await remount("saved");
+    expect(slot(KnowledgeCardView).card.sources[0].excerpt).toBe("fresh");
+  },
+);
