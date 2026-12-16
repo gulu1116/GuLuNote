@@ -1,0 +1,81 @@
+"""只读核验未放写套件。导出在私有新目录完成，不改变活动指针或许可。"""
+
+from uuid import UUID
+
+from app.core.types import digest, uid
+from app.modules.transfer.archive import sha
+from app.platform.files import durable_write
+from app.supervisor.candidate import isolated
+from app.supervisor.cutover import current, read
+from app.supervisor.inventory import capture, inventory, read_package, valid
+
+
+def retrieve(db, identity, confirmation):
+    # Caller holds launcher, instance and write locks.
+    gate = db.gate
+    root = db.config.root
+    valid(str(UUID(identity)) == identity and not gate.intent.exists(), "Pending maintenance")
+    directory = root / "backups" / identity
+    valid(directory.resolve() == directory, "Unsafe recovery path")
+    record = read(gate.journal)
+    target = gate.read_active()
+    valid(
+        record["id"] == identity == target.get("cutover")
+        and record["phase"] == "verified"
+        and record["new"] == target == gate.original
+        and read(directory / "journal.json") == {**record, "phase": "switching"},
+        "Cannot verify pending activation",
+    )
+    db.verify()
+    _, data, files = current(db)
+    head = data["library_heads"][0]
+    valid(
+        head["first_write_seq"] is None and head["write_seq"] == target["watermark"]
+        and digest(inventory(data, files)) == record["baseline"]
+        and digest(read(directory / "baseline.json")) == record["baseline"],
+        "Uncertain writes after verification",
+    )
+
+    before = read(directory / "preview.json")
+    originals = root / before["asset_root"]
+    valid(
+        before["preview_id"] == identity and before["active"] == record["old"]
+        and before["mode"] == record["mode"] and before["manifest"] == record["source"]
+        and before["server_uuid"] == target["server_uuid"]
+        and originals.resolve() == originals and originals.is_relative_to(root)
+        and str(originals.stat().st_dev) == before["asset_device"]
+        and record["trial"] != before["database"],
+        "Unverified original suite",
+    )
+    with isolated(db, before["database"]) as engine, engine.connect() as conn:
+        original = capture(conn, originals)
+        valid(digest(inventory(*original[1:])) == record["source"], "Original changed")
+    package = directory / "before.zip"
+    valid(package.resolve() == package and sha(package.read_bytes()) == record["protected"],
+          "Protection package changed")
+    protected = read_package(package)
+    trial_root = directory / "trial-originals"
+    valid(trial_root.resolve() == trial_root, "Unsafe trial originals")
+    with isolated(db, record["trial"]) as trial, trial.connect() as conn:
+        actual = capture(conn, trial_root)
+        valid(actual == protected, "Trial changed")
+    result = dict(
+        id=identity, phase="verified", mode=record["mode"], confirmation=digest(record),
+        candidate_notes=[{k: r[k] for k in ("id", "title", "markdown")} for r in data["notes"]],
+        protected_notes=[{k: r[k] for k in ("id", "title", "markdown")} for r in protected[1]["notes"]],
+        originals={k: sha(v) for k, v in protected[2].items()},
+    )
+    if confirmation is None:
+        return result
+    valid(confirmation == result["confirmation"], "Confirm the checked protection package")
+    blob = package.read_bytes()
+    valid(sha(blob) == record["protected"] and gate.read_active() == target
+          and read(gate.journal) == record and not gate.intent.exists(), "Evidence changed")
+    destination = directory / ("retrieved-" + uid())
+    destination.mkdir(mode=0o700)
+    for note in result["protected_notes"]:
+        durable_write(destination / (note["id"] + ".md"), note["markdown"].encode("utf-8"))
+    for name, content in protected[2].items():
+        durable_write(destination / name, content)
+    durable_write(destination / "before.zip", blob)
+    return dict(id=identity, phase="verified", retrieved=str(destination), sha256=record["protected"])

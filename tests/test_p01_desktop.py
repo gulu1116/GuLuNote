@@ -21,7 +21,7 @@ from app.desktop.lifecycle import Lifecycle, request
 from app.desktop.roles import migrate
 from app.infrastructure.db import Database
 from app.infrastructure.runtime_gate import atomic_json
-from app.supervisor.cutover import current, preview, read, release
+from app.supervisor.cutover import current, preview, read
 from app.supervisor.inventory import HEAD, OLD, read_package
 
 
@@ -116,7 +116,35 @@ def test_keyboard_reentry_after_failure():
     assert call.call_count == 2
 
 
-def exercise_desktop(db, schemas):
+def historical_suite(db, name, version):
+    """独立生成既有 0017 历史输入，不变更已验真套件或调用放写。"""
+    from app.core.types import uid, digest, now
+    from app.supervisor.candidate import build
+    from app.supervisor.backup import publish_backup
+    from app.modules.transfer.archive import sha
+
+    assert db.config.mode == "test" and "test" in db.config.root.parts
+    assert not db.gate.read_active() and not db.gate.journal.exists()
+    snapshot = current(db)
+    identity = uid()
+    folder = db.config.root / "backups" / identity
+    folder.mkdir()
+    package = folder / "before.zip"
+    publish_backup(snapshot, package)
+    info = dict(cutover=identity, generation=uid(), db_schema=name, version=version, revision=HEAD,
+                library_id=snapshot[1]["libraries"][0]["id"], epoch=uid())
+    info["asset_root"] = "stores/" + info["generation"] + "/attachments"
+    base, _ = build(db, read_package(package), info, folder, at=now())
+    record = dict(id=identity, phase="released", baseline=digest(base), new=info,
+                  protected=sha(package.read_bytes()))
+    atomic_json(folder / "baseline.json", base)
+    atomic_json(folder / "journal.json", record)
+    atomic_json(db.gate.journal, record)
+    atomic_json(db.gate.active, info)
+
+
+def exercise_desktop(db, schemas, mode="upgrade"):
+
     root = db.config.root.parent / "desktop"
     assert "test" in root.parts and not root.exists()
     bundle = root / "versions" / __version__ / "_internal"
@@ -127,7 +155,7 @@ def exercise_desktop(db, schemas):
     previous.parent.mkdir(exist_ok=True)
     previous.touch()
     config = SimpleNamespace(root=root, bundle=bundle, library=db.config.root,
-                             values={"active_version": __version__}, save=Mock())
+                             values={"active_version": __version__}, save=Mock(), environment=Mock(return_value={}))
     owner = Lifecycle(config)
     children = []
 
@@ -174,8 +202,25 @@ def exercise_desktop(db, schemas):
         config.values["active_version"] = old
         with pytest.raises(RuntimeError, match="离线确认"):
             owner.check_upgrade()
-        original = current(db)
-        report = invoke("upgrade")
+        if mode == "rollback":
+            historical_suite(db, schemas[-2], __version__)
+            config.values["active_version"] = __version__
+            report = invoke("rollback")
+        elif mode == "restore":
+            from app.supervisor.backup import publish_backup
+            source = root / "sample.zip"
+            publish_backup(current(db), source)
+            replaced = invoke("restore", "--input", str(source))
+            raw = source.read_bytes()
+            source.write_bytes(b"changed")
+            with pytest.raises(SystemExit):
+                prepare("prepare", replaced)
+            allocate.assert_not_called()
+            source.write_bytes(raw)
+            report = invoke("restore", "--input", str(source))
+        else:
+            report = invoke("upgrade")
+        original = db.gate.read_active()
 
         def interrupt(path, value):
             atomic_json(path, value)
@@ -185,74 +230,54 @@ def exercise_desktop(db, schemas):
         with (patch("app.supervisor.candidate.atomic_json", interrupt),
               pytest.raises(SystemExit, match="simulated loss")):
             prepare("prepare", report)
-        assert db.gate.intent.exists() and not db.gate.read_active() and original == current(db)
+        assert db.gate.intent.exists() and db.gate.read_active() == original
         assert invoke("records")["maintenance-error"]["id"] == report["preview_id"]
         info = invoke("recover")
         item = next(r for r in info["requests"] if r["preview"] == report)
         assert item["can_resume"] and item["checkpoint"] and Path(item["protection"]).is_file()
         result = prepare("resume", report)
+        if mode == "rollback":
+            assert result["phase"] == "preserved" and db.gate.read_active() == original
+            with pytest.raises(SystemExit):
+                prepare("confirm-rollback", report)
+            result = prepare("confirm-rollback", report, result["preservation_confirmation"])
         assert result["phase"] == "verified" and result["new"]["version"] == __version__
         assert allocate.call_count == 2
-        assert invoke("records")["restore-journal"]["phase"] == "verified"
-        with pytest.raises(Problem):
-            owner.check_upgrade()
-        print("interrupted copy retained original; public recover/resume verified; no writes")
-
-        def release_test(identity):
-            active = Database(db.config)
-            try:
-                release(active, identity)
-            finally:
-                active.engine.dispose()
-
-        release_test(result["id"])
-        children.clear()
-        for _ in range(2):
-            owner.check_upgrade()
-        assert config.values["active_version"] == __version__
-        if old != __version__:
-            assert config.values["previous_version"] == old
-        assert children == [("migrate",), ("migrate",)]
-        gate = db.gate
-        released = read(gate.journal)
-        atomic_json(gate.journal, {**released, "new": result["old"]})
-        with pytest.raises(Problem):
-            owner.check_upgrade()
-        atomic_json(gate.journal, released)
-        print(old, "->", __version__, "two startup checks no preview; ambiguous pointer held")
-        source = Path(item["protection"])
-        assert read_package(source)[0] == OLD
-        mutable = root / "sample.zip"
-        mutable.write_bytes(source.read_bytes())
-        replaced = invoke("restore", "--input", str(mutable))
-        mutable.write_bytes(b"changed")
+        identity = result["id"]
+        active = Database(db.config)
+        before = current(active)
+        with (patch("app.desktop.config.DesktopConfig", return_value=config),
+              patch.object(Lifecycle, "status"), patch.object(sys, "argv", ["cli", "start", "--no-browser"])):
+            for _ in range(2):
+                with pytest.raises(Problem) as held:
+                    entry.main()
+                assert held.value.status == 423
+        gate = active.gate
+        with offline.exclusive(config.library / "runtime/write.lock"), pytest.raises(SystemExit):
+            invoke("retrieve", "--preview-id", identity)
+        atomic_json(gate.journal, {**result, "baseline": "unknown"})
         with pytest.raises(SystemExit):
-            prepare("prepare", replaced)
-        assert allocate.call_count == 2 and gate.read_active() == result["new"]
-        restore = invoke("restore", "--input", str(source))
-        result = prepare("prepare", restore)
-        assert result["phase"] == "verified"
-        release_test(result["id"])
-        rollback = invoke("rollback")
-        before = gate.read_active()
-        saved = prepare("prepare", rollback)
-        assert saved["phase"] == "preserved"
-        found = next(r for r in invoke("records")["requests"] if r["phase"] == "preserved")
-        assert found["trial_schema"] != found["candidate_schema"] == saved["new"]["db_schema"]
-        for name in ("protection", "trial", "delta"):
-            assert Path(found[name]).exists()
-        with pytest.raises(SystemExit):
-            prepare("confirm-rollback", rollback)
-        assert gate.read_active() == before
-        keys = ["8", rollback["preview_id"], found["preservation_confirmation"][-10:], "0"]
-        with (patch("builtins.input", side_effect=keys), redirect_stdout(StringIO()),
-              patch.object(sys, "argv", ["GuLuNote.Cli.exe", "maintenance"])):
-            entry.main()
-        result = read(gate.journal)
-        assert result["id"] == rollback["preview_id"] and result["phase"] == "verified"
-        assert result["new"] == gate.read_active() != before
-        assert allocate.call_count == 6
-        print("public restore, preserved rollback, records, wrong and fresh second confirmation OK")
+            invoke("retrieve", "--preview-id", identity)
+        atomic_json(gate.journal, result)
+        checked = invoke("retrieve", "--preview-id", identity)
+        protected = read_package(Path(item["protection"]))
+        assert checked["candidate_notes"] and checked["protected_notes"] and checked["originals"]
+        directory = Path(item["protection"]).parent
+        for answer in ("", checked["confirmation"][-10:]):
+            with (patch("builtins.input", side_effect=["10", answer, "0"]), redirect_stdout(StringIO()),
+                  patch.object(sys, "argv", ["GuLuNote.Cli.exe", "maintenance"])):
+                entry.main()
+            copies = list(directory.glob("retrieved-*"))
+            assert len(copies) == int(bool(answer))
+        assert read_package(copies[0] / "before.zip") == protected
+        for row in protected[1]["notes"]:
+            assert (copies[0] / (row["id"] + ".md")).read_bytes() == row["markdown"].encode()
+        for name, content in protected[2].items():
+            assert (copies[0] / name).read_bytes() == content
+        assert current(active) == before and gate.read_active() == result["new"]
+        assert read(gate.journal) == result and not gate.intent.exists()
+        active.engine.dispose()
+        print("OK", mode, "two starts 423, conflict held, keyboard cancel/retrieve, original bytes match")
         fresh = root / "empty"
         fresh.mkdir()
         config.library = fresh
