@@ -26,10 +26,11 @@ class Selection(Input):
 
 
 class Preview(Command):
-    action: Literal["move", "add", "remove", "favorite", "archive", "trash", "export"]
+    action: Literal["select", "move", "add", "remove", "favorite", "archive", "trash", "export"]
     target: str | None = None
     value: StrictBool | None = None
     selected: dict[str, Counter] | None = None
+    selection_id: str | None = None
     matching: Selection | None = None
 
 
@@ -40,6 +41,18 @@ class Confirm(Command):
 
 def selection(tx, cmd):
     require((cmd.selected is None) != (cmd.matching is None), "INVALID_INPUT", "Choose one scope", 422)
+    if cmd.selection_id:
+        fixed = tx.conn.scalar(select(batches.c.parameters).where(
+            batches.c.id == cmd.selection_id, batches.c.library_id == tx.lid,
+            batches.c.epoch == tx.epoch, batches.c.expires_at > now()))
+        require(fixed and fixed["action"] == "select" and
+                fixed["authorization"] == str(tx.head["authorization_version"]),
+                "PREVIEW_CHANGED", "请重新选择匹配项")
+        original = {nid: str(rev) for nid, rev in tx.conn.execute(
+            select(batch_items.c.note_id, batch_items.c.revision)
+            .where(batch_items.c.batch_id == cmd.selection_id))}
+        require(cmd.selected and all(original.get(nid) == rev for nid, rev in cmd.selected.items()),
+                "PREVIEW_CHANGED", "选择范围或修订发生变化")
     if cmd.selected is not None:
         return cmd.selected
     scope = cmd.matching
@@ -53,6 +66,10 @@ def selection(tx, cmd):
     if scope.favorite:
         q = q.where(notes.c.is_favorite.is_(True))
     if scope.tag_id:
+        from app.modules.catalog.schema import tags
+        require(tx.conn.scalar(select(tags.c.id).where(
+            tags.c.id == scope.tag_id, tags.c.library_id == tx.lid)),
+            "INVALID_INPUT", "标签已变化", 422)
         q = q.where(notes.c.id.in_(select(note_tags.c.note_id).where(note_tags.c.tag_id == scope.tag_id)))
     return {nid: str(rev) for nid, rev in tx.conn.execute(q)}
 
@@ -68,6 +85,8 @@ def preview(tx, cmd):
     params = dict(action=cmd.action, target=cmd.target, value=cmd.value,
                   tree_revision=str(tx.head["tree_revision"]), dependencies={},
                   authorization=str(tx.head["authorization_version"]))
+    if cmd.matching:
+        params["matching"] = cmd.matching.model_dump()
     bid, expiry = uid(), now() + timedelta(minutes=5)
     current = dict(tx.conn.execute(select(notes.c.id, notes.c.revision).where(
         notes.c.library_id == tx.lid, notes.c.state == "active", notes.c.id.in_(list(selected)))).all())
@@ -116,6 +135,7 @@ def confirm(db, tx, cmd):
         batches.c.id == cmd.batch_id, batches.c.expires_at > now()))
     require(params and params["authorization"] == str(tx.head["authorization_version"]),
             "PREVIEW_CHANGED", "Recheck the selection")
+    require(params["action"] != "select", "INVALID_INPUT", "请先预览具体操作", 422)
     items = tx.conn.execute(select(batch_items).where(
         batch_items.c.batch_id == cmd.batch_id, batch_items.c.note_id.in_(cmd.note_ids))).mappings().all()
     require(len(items) == len(cmd.note_ids) and all(i["status"] != "conflict" for i in items),

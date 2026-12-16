@@ -3,13 +3,14 @@ import { DirectoryTransfer } from "../components/DirectoryTransfer";
 import {
   api,
   tagOptions,
+  selectNotes,
   write,
   pinOfflineFolder,
   unpinOfflineFolder,
   offlinePins,
 } from "../data/server";
-import { resolveCreated } from "../data/repository";
-import { useState, useEffect } from "react";
+import { resolveCreated, demoMode } from "../data/repository";
+import { useState, useEffect, useRef } from "react";
 import { useNavigate, useParams, useLocation } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { type Section, sectionNames, uid } from "../data/types";
@@ -54,6 +55,32 @@ export function Library() {
   );
   const [transfer, setTransfer] = useState<"import" | "export" | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
+  const [selectionId, setSelectionId] = useState<string>();
+  const request = useRef(0);
+  async function selectMatching() {
+    const version = ++request.current;
+    try {
+      const result = demoMode
+        ? {
+            batch_id: undefined,
+            revisions: Object.fromEntries(
+              rows.map((n) => [n.id, String(n.revision)]),
+            ),
+          }
+        : await selectNotes(
+            all ? undefined : section,
+            folderId,
+            tag,
+            archivedOnly,
+          );
+      if (request.current !== version) return;
+      setSelectionId(result.batch_id);
+      setSelected(Object.keys(result.revisions));
+      setRevisions(result.revisions);
+    } catch (e) {
+      if (request.current === version) notify((e as Error).message);
+    }
+  }
   const [anchor, setAnchor] = useState<string>();
   const [cacheBusy, setCacheBusy] = useState(false),
     [pinnedOffline, setPinnedOffline] = useState(false);
@@ -89,15 +116,18 @@ export function Library() {
             : a.title.localeCompare(b.title, "zh")),
     );
   useEffect(() => {
-    setSelected([]);
-    setRevisions({});
     setTag("");
-    setAnchor(undefined);
-  }, [folderId, section, archivedOnly]);
-  const visibleIds = rows.map((n) => n.id).join(",");
+  }, [folderId, section, all, archivedOnly]);
   useEffect(() => {
-    setSelected((old) => old.filter((id) => rows.some((n) => n.id === id)));
-  }, [visibleIds]);
+    setSelected([]);
+    setSelectionId(undefined);
+    setRevisions({});
+    setAnchor(undefined);
+    setLimit(30);
+    return () => {
+      request.current++;
+    };
+  }, [folderId, section, all, archivedOnly, tag]);
   const children =
     all || folderId === "favorites"
       ? []
@@ -152,6 +182,7 @@ export function Library() {
     <section className="content-panel">
       {batch && (
         <NoteBatch
+          selectionId={selectionId}
           selection={Object.fromEntries(
             selected.map((id) => [id, revisions[id]]),
           )}
@@ -296,6 +327,8 @@ export function Library() {
             <button
               className="secondary"
               onClick={() => {
+                request.current++;
+                setSelectionId(undefined);
                 setSelected(rows.slice(0, limit).map((n) => n.id));
                 setRevisions(
                   Object.fromEntries(
@@ -306,17 +339,7 @@ export function Library() {
             >
               选择当前页
             </button>
-            <button
-              className="secondary"
-              onClick={() => {
-                setSelected(rows.map((n) => n.id));
-                setRevisions(
-                  Object.fromEntries(
-                    rows.map((n) => [n.id, String(n.revision)]),
-                  ),
-                );
-              }}
-            >
+            <button className="secondary" onClick={() => void selectMatching()}>
               选择全部匹配
             </button>
             <select
@@ -368,7 +391,14 @@ export function Library() {
                 >
                   整理选中笔记
                 </button>
-                <button className="text-button" onClick={() => setSelected([])}>
+                <button
+                  className="text-button"
+                  onClick={() => {
+                    request.current++;
+                    setSelectionId(undefined);
+                    setSelected([]);
+                  }}
+                >
                   取消选择
                 </button>
               </>
@@ -410,6 +440,12 @@ export function Library() {
               compact={compact}
               selected={selected}
               onSelect={(id, range) => {
+                request.current++;
+                if (selectionId && !selected.includes(id)) {
+                  notify("请先取消全部匹配，再重新选择新增项");
+                  return;
+                }
+                if (selectionId) range = false;
                 let ids = [id];
                 if (range && anchor) {
                   const start = rows.findIndex((n) => n.id === anchor),

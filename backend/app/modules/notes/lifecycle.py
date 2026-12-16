@@ -166,7 +166,7 @@ def restore(tx, id, kind, cmd):
     require(root["trash_group_id"] == id, "INVALID_INPUT", "请先恢复所属文件夹", 422)
     parent = root["parent_id"] if kind == "folder" else root["folder_id"]
     destination = cmd.target_folder_id or parent
-    catalog.folder(tx.conn, tx.lid, destination)
+    dest = catalog.folder(tx.conn, tx.lid, destination)
     members = tx.conn.scalars(select(notes.c.id).where(
         notes.c.library_id == tx.lid, notes.c.trash_group_id == id, notes.c.state == "trashed"))
     with availability(tx, members, True):
@@ -192,13 +192,18 @@ def restore(tx, id, kind, cmd):
                     )
                 )
                 tx.change(label, item["id"], item["revision"] + 1)
-                tx.event(label,item["id"],"recover",item["revision"],item["revision"]+1,delta={"group":id})
+                tx.event(label,item["id"],"recover",item["revision"],item["revision"]+1,delta={"group":id, "previous_parent": parent, "destination": destination})
         if destination != parent or cmd.new_name:
             from types import SimpleNamespace
             if kind == "note":
                 require(not cmd.new_name, "INVALID_INPUT", "Rename notes after recovery", 422)
-                service.metadata(tx, id, SimpleNamespace(
-                    target_folder_id=destination, expected_revision=root["revision"]+1), "move")
+                # The original parent may itself be in another trash group.
+                from app.modules.catalog.schema import sections
+                inbox = tx.conn.scalar(select(sections.c.code).where(
+                    sections.c.id == dest["section_id"])) == "inbox"
+                tx.conn.execute(update(notes).where(notes.c.id == id).values(
+                    folder_id=destination, manual_folder=True,
+                    is_favorite=False if inbox else root["is_favorite"]))
             else:
                 revision = root["revision"] + 1
                 if cmd.new_name:

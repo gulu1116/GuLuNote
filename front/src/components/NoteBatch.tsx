@@ -13,10 +13,12 @@ type Preview = {
 };
 export function NoteBatch({
   selection,
+  selectionId,
   onComplete,
   onClose,
 }: {
   selection: Record<string, string>;
+  selectionId?: string;
   onComplete: (ids: string[]) => void;
   onClose: () => void;
 }) {
@@ -36,6 +38,7 @@ export function NoteBatch({
       if (!preview) {
         const result = await noteBatch("batch-preview", {
           selected: selection,
+          selection_id: selectionId,
           action,
           target,
           value,

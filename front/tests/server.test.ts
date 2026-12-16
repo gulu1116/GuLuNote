@@ -934,3 +934,27 @@ it("previews actual note and folder counts, aborts on cancel and submits only th
     "/folders/dir/trash:reviewed-dir:2",
   ]);
 });
+
+it("freezes an all-match selection in its section with the favorite filter", async () => {
+  const base = fetch;
+  let request: any;
+  vi.stubGlobal("fetch", async (url: string, opts: RequestInit) => {
+    if (url.endsWith("/batch-preview")) {
+      request = JSON.parse(String(opts.body));
+      return Response.json({
+        data: { batch_id: "selected", revisions: { n: "7" } },
+      });
+    }
+    return base(url, opts);
+  });
+  const frozen = await server.selectNotes("inbox", "favorites", "", false);
+  expect(frozen.revisions).toEqual({ n: "7" });
+  expect(request).toMatchObject({
+    library_id: "lib",
+    library_epoch: epoch,
+    action: "select",
+    matching: { section_id: "section-a", favorite: true, archived: false },
+  });
+  expect(request.matching).not.toHaveProperty("folder_id");
+  expect(() => server.selectNotes("inbox", "root", "missing", false)).toThrow();
+});

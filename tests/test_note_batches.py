@@ -87,3 +87,41 @@ def test_tag_impact(client):
     assert preview["notes"]==1
     assert post(client,path,**args,confirmation=preview["confirmation"]).status_code==200
     assert client.get("/api/v1/notes/"+row["id"]).json()["data"]["tags"]==["right"]
+
+
+def test_fixed_selection(client):
+    from test_notes import post
+    root = client.get("/api/v1/sections").json()["data"]["items"][0]["root_folder_id"]
+    folder = post(client, "/folders", parent_id=root, name=uid()).json()["data"]["id"]
+    a, b = [post(client, "/notes", folder_id=folder).json()["data"] for _ in range(2)]
+    url = "/notes/batch-preview"
+    lid = a["library_id"]
+    selected = post(client, url, library_id=lid, action="select",
+                    matching=dict(folder_id=folder)).json()["data"]
+    assert selected["revisions"] == {a["id"]: "1", b["id"]: "1"}
+    assert post(client, "/notes/batch", library_id=lid, batch_id=selected["batch_id"],
+                note_ids=[a["id"]]).status_code == 422
+    extra = post(client, "/notes", folder_id=folder).json()["data"]
+    assert client.put("/api/v1/notes/"+a["id"]+"/pin", json=dict(
+        operation_id=uid(), library_epoch=client.epoch, library_id=lid,
+        expected_revision="1", edit_token=a["edit_token"], value=True)).status_code == 200
+    args = dict(library_id=lid, action="add", target="T", selection_id=selected["batch_id"])
+    assert post(client, url, **args, selected={extra["id"]:"1"}).status_code == 409
+    assert post(client, url, **args, selected={a["id"]:"2"}).status_code == 409
+    preview = post(client, url, **args, selected=selected["revisions"]).json()["data"]
+    assert preview["ready"] == [b["id"]] and preview["conflicts"] == [a["id"]]
+
+
+def test_restore_outside_trashed_parent(client):
+    from test_notes import post
+    from test_note_lifecycle import recycle
+    root = client.get("/api/v1/sections").json()["data"]["items"][0]["root_folder_id"]
+    parent = post(client, "/folders", parent_id=root, name=uid()).json()["data"]["id"]
+    nid = post(client, "/notes", folder_id=parent).json()["data"]["id"]
+    assert recycle(client, "note", nid, "1").status_code == 200
+    assert recycle(client, "folder", parent, "1").status_code == 200
+    url = "/trash/note/"+nid+"/restore"
+    assert post(client, url, expected_revision="2").status_code == 410
+    assert post(client, url, expected_revision="2", target_folder_id=root).status_code == 200
+    row = client.get("/api/v1/notes/"+nid).json()["data"]
+    assert row["folder_id"] == root and row["revision"] == "3"

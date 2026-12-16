@@ -1654,3 +1654,34 @@ export async function noteBatch(
 }
 
 export const canReviewOriginals = () => !!boot?.capabilities?.management;
+
+export function rootOptions(): { code: Section; id: string }[] {
+  return (boot?.sections || []).map((s: any) => ({
+    code: s.code,
+    id: s.root_folder_id,
+  }));
+}
+export function selectNotes(
+  section: Section | undefined,
+  folderId: string,
+  tag: string,
+  archived: boolean,
+) {
+  const section_id =
+    section && boot.sections.find((s: any) => s.code === section)?.id;
+  const tag_id = tag ? tags.find((t) => t.name === tag)?.id : undefined;
+  if ((section && !section_id) || (tag && !tag_id))
+    throw Error("所选范围已变化，请重新选择");
+  return noteBatch("batch-preview", {
+    action: "select",
+    matching: {
+      section_id,
+      folder_id: ["root", "favorites"].includes(folderId)
+        ? undefined
+        : folderId,
+      tag_id,
+      favorite: folderId === "favorites",
+      archived,
+    },
+  });
+}
