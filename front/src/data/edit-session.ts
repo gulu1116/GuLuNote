@@ -93,6 +93,18 @@ export async function persist(
     device = uid();
     await state.put(device, "device");
   }
+  if (head?.tail) {
+    const parent = await tx.objectStore("outbox").get(head.tail);
+    if (
+      !parent ||
+      parent.key !== key ||
+      parent.note_id !== noteId ||
+      parent.body?.writer_id !== writer ||
+      parent.library_epoch !== session.epoch ||
+      Number(parent.body.client_seq) >= seq
+    )
+      throw Error("前序保存已断开，请先取出并处理本机草稿");
+  }
   const origin: Origin | undefined = head?.origin || session.origin;
   const draft: Draft = {
     ...input,
@@ -125,18 +137,16 @@ export async function persist(
       markdown: input.body,
       save_kind: manual ? "manual" : "auto",
     };
-    await tx
-      .objectStore("outbox")
-      .put({
-        operation_id: operation,
-        note_id: noteId,
-        library_epoch: session.epoch,
-        key,
-        body,
-        after: head?.tail,
-        created_at: Date.now(),
-        sent: false,
-      });
+    await tx.objectStore("outbox").put({
+      operation_id: operation,
+      note_id: noteId,
+      library_epoch: session.epoch,
+      key,
+      body,
+      after: head?.tail,
+      created_at: Date.now(),
+      sent: false,
+    });
     await state.put({ ...head, seq, tail: operation, origin }, key);
   }
   await tx.done;
@@ -176,39 +186,71 @@ export async function acknowledge(op: any, result: any, lease: string) {
     head = await state.get(key);
   const original = { title: body.title, body: body.markdown };
   const draft: Draft | undefined = await drafts.get(key);
+  // Advance the entire provable suffix, retaining each child's immediate dependency.
+  const suffix = (await queue.getAll()).filter(
+    (child) => child.key === key && child.operation_id !== operation_id,
+  );
+  const sameBase = (value?: Origin) =>
+    !!value &&
+    (
+      [
+        "library_id",
+        "library_epoch",
+        "authorization_version",
+        "base_revision",
+        "base_content_hash",
+        "edit_token",
+      ] as const
+    ).every((field) => value[field] === body[field]);
+  let parent = operation_id,
+    last = accepted;
+  for (;;) {
+    const children = suffix.filter((child) => child.after === parent);
+    if (children.length !== 1) break;
+    const [child] = children;
+    const seq = Number(child.body?.client_seq);
+    if (
+      child.sent ||
+      child.blocked_reason ||
+      !Number.isSafeInteger(seq) ||
+      seq <= last ||
+      child.body?.operation_id !== child.operation_id ||
+      child.body?.writer_id !== body.writer_id ||
+      child.library_epoch !== body.library_epoch ||
+      child.note_id !== note_id ||
+      !sameBase(child.body)
+    )
+      break;
+    await queue.put({
+      ...child,
+      after: parent === operation_id ? undefined : parent,
+      body: { ...child.body, ...next },
+    });
+    parent = child.operation_id;
+    last = seq;
+  }
   if (
     draft &&
+    draft.key === key &&
     draft.session === body.writer_id &&
-    draft.origin?.edit_token === body.edit_token
+    sameBase(draft.origin)
   ) {
     if (draft.seq === accepted) await drafts.delete(key);
-    else if (draft.seq > accepted)
+    else if (
+      draft.seq >= last &&
+      head.tail === parent &&
+      (draft.after === parent || (draft.seq === last && last > accepted))
+    ) {
       await drafts.put(
         {
           ...draft,
           original,
           origin: next,
-          after: draft.after === operation_id ? undefined : draft.after,
+          after: parent === operation_id ? undefined : parent,
         },
         key,
       );
-  }
-  for (const child of await queue.getAll()) {
-    if (
-      child.after !== operation_id ||
-      child.sent ||
-      child.key !== key ||
-      child.body?.writer_id !== body.writer_id ||
-      Number(child.body.client_seq) <= accepted ||
-      child.note_id !== note_id ||
-      child.body.edit_token !== body.edit_token
-    )
-      continue;
-    await queue.put({
-      ...child,
-      after: undefined,
-      body: { ...child.body, ...next },
-    });
+    }
   }
   await queue.delete(operation_id);
   await state.put(
@@ -224,31 +266,67 @@ export async function acknowledge(op: any, result: any, lease: string) {
   await tx.done;
 }
 
-export async function discardDraft(key: string, seq: number) {
+export async function discardDraft(
+  key: string,
+  seq?: number,
+  expected?: Input & { updatedAt?: number },
+) {
   const db = await local;
-  const tx = db.transaction(["drafts", "outbox"], "readwrite");
-  const pending = (await tx.objectStore("outbox").getAll()).filter(
-    (op) => op.key === key,
-  );
+  const tx = db.transaction(["drafts", "outbox", "state"], "readwrite");
+  const queue = tx.objectStore("outbox"),
+    state = tx.objectStore("state"),
+    drafts = tx.objectStore("drafts");
+  const draft = await drafts.get(key),
+    head = await state.get(key);
+  const pending = (await queue.getAll()).filter((op) => op.key === key);
   if (
-    pending.some((op) => op.sent && !op.blocked_reason) ||
-    (await tx.objectStore("drafts").get(key))?.seq !== seq
+    !draft ||
+    draft.seq !== seq ||
+    (draft.key && draft.key !== key) ||
+    (seq === undefined &&
+      (!expected ||
+        expected.title !== draft.title ||
+        expected.body !== draft.body ||
+        expected.updatedAt !== draft.updatedAt)) ||
+    pending.some(
+      (op) =>
+        (op.sent && !op.rejected) ||
+        !seq ||
+        op.body?.writer_id !== draft.session ||
+        [op.library_epoch, op.body?.writer_id, op.note_id].join(":") !== key ||
+        !(Number(op.body?.client_seq) <= seq),
+    ) ||
+    (head?.tail &&
+      (head.seq > Number(seq) ||
+        !pending.some((op) => op.operation_id === head.tail)))
   )
     throw Error("存在未决请求或新输入，请重新核对");
-  for (const op of pending)
-    await tx.objectStore("outbox").delete(op.operation_id);
-  await tx.objectStore("drafts").delete(key);
+  for (const op of pending) await queue.delete(op.operation_id);
+  if (head?.tail) await state.put({ ...head, tail: undefined }, key);
+  await drafts.delete(key);
   await tx.done;
 }
-
-export async function assertSettled(id: string) {
+export async function assertSettled(id: string, origin: Origin) {
   const db = await local;
   const tx = db.transaction(["drafts", "outbox"]);
+  const drafts = tx.objectStore("drafts");
+  const keys = await drafts.getAllKeys(),
+    rows = await drafts.getAll();
+  const same = (o?: Origin) =>
+    !o?.library_id || o.library_id === origin.library_id;
   if (
-    (await tx.objectStore("drafts").getAllKeys()).some((k) =>
-      String(k).endsWith(":" + id),
+    keys.some(
+      (key, i) =>
+        String(key).startsWith(origin.library_epoch + ":") &&
+        String(key).endsWith(":" + id) &&
+        same(rows[i].origin),
     ) ||
-    (await tx.objectStore("outbox").getAll()).some((op) => op.note_id === id)
+    (await tx.objectStore("outbox").getAll()).some(
+      (op) =>
+        op.note_id === id &&
+        op.library_epoch === origin.library_epoch &&
+        same(op.body),
+    )
   )
     throw Error("请先取出并处理本机草稿与待同步请求");
 }

@@ -1,3 +1,4 @@
+import { discardDraft } from "./edit-session";
 import { isNetworkError } from "../lib/network-errors";
 import { savePendingEditor, savePendingEditors } from "./pending-editor";
 import { synchronize, pending, exportLocalDrafts, listDrafts } from "./server";
@@ -247,6 +248,22 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
                 }
               >
                 下载草稿
+              </button>
+              <button
+                onClick={async () => {
+                  if (
+                    !confirm("放弃这份本机草稿和未发送的保存？此操作无法撤销。")
+                  )
+                    return;
+                  try {
+                    await discardDraft(d.key, d.seq, d);
+                    setDrafts(await listDrafts());
+                  } catch (error) {
+                    setToast((error as Error).message);
+                  }
+                }}
+              >
+                放弃此草稿
               </button>
             </div>
           ))}

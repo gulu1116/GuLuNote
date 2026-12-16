@@ -19,6 +19,8 @@ import { uid } from "../data/types";
 import { copyText } from "../lib/clipboard";
 import {
   prepareLeave,
+  inputGuard,
+  checkNavigation,
   registerLeaveGuard,
   registerPendingEditor,
 } from "../data/pending-editor";
@@ -206,7 +208,7 @@ function NoteEditor({
       demoMode ? "已保存在此浏览器 · 演示数据" : "已保存到本地服务",
     ),
     [error, setError] = useState(""),
-    [composing, setComposing] = useState(false),
+    [composing, updateComposing] = useState(false),
     [busy, setBusy] = useState(false),
     [richKey, setRichKey] = useState(0),
     [compact, setCompact] = useState(false);
@@ -257,9 +259,10 @@ function NoteEditor({
   const lastPins = useRef("");
   const saveRef = useRef<(manual: boolean) => Promise<void>>(null!);
   const save = async (manual: boolean) => {
+    if (conflict && !manual) return;
     clearTimeout(timer.current);
     clearTimeout(draftTimer.current);
-    if (composing) return;
+    if (leaveState.current.composing) return;
     if (!manual && !dirty.current) return;
     if (placeholders(current.current.body).length) {
       setStatus("附件尚未完成，草稿仅在本机");
@@ -687,45 +690,72 @@ function NoteEditor({
       }),
     [note.id],
   );
+  const leaveState = useRef({ composing, conflict });
+  leaveState.current.conflict = conflict;
+  const setComposing = (active: boolean) => {
+    leaveState.current.composing = active;
+    if (active) clearTimeout(timer.current);
+    updateComposing(active);
+  };
   useEffect(
     () =>
-      registerLeaveGuard(note.id, async (reason) => {
-        if (composing) return "needs-action";
-        if (!dirty.current) return "confirmed";
-        if (reason !== "mode") await saveRef.current(false);
-        if (!dirty.current) return "confirmed";
-        return (await durable.current) ? "local" : "needs-action";
-      }),
-    [note.id, composing],
+      registerLeaveGuard(
+        note.id,
+        inputGuard(
+          () => ({
+            ...leaveState.current,
+            session: session.current,
+            seq: seq.current,
+            dirty: dirty.current,
+            durable: durable.current,
+          }),
+          () => saveRef.current(false),
+        ),
+      ),
+    [note.id],
   );
   const blank = note.title === "未命名笔记" && !body && title === note.title;
-  const blocker = useBlocker(() => dirty.current || blank);
+  const blocker = useBlocker(
+    () => dirty.current || blank || leaveState.current.composing,
+  );
+  const navigation = useRef(blocker);
+  navigation.current = blocker;
   useEffect(() => {
     if (blocker.state !== "blocked") return;
     let active = true;
-    void prepareLeave("navigate")
-      .then(async (results) => {
-        if (!active) return;
-        if (results.some((r) => r.status === "needs-action")) {
-          blocker.reset();
-          return;
-        }
+    void checkNavigation(
+      () => {
+        const live = navigation.current;
+        if (
+          !active ||
+          !mounted.current ||
+          live.state !== "blocked" ||
+          live !== blocker
+        )
+          return null;
+        return {
+          target: live.location.key,
+          instance: initial,
+          noteId: note.id,
+          seq: seq.current,
+          composing: leaveState.current.composing,
+        };
+      },
+      blocker,
+      async () => {
         if (
           blank &&
           !dirty.current &&
           confirm("空白未命名笔记，移入回收站？取消则保留。")
         )
           await run({ type: "note.delete", id: note.id });
-        if (active) blocker.proceed();
-      })
-      .catch((e) => {
-        setError(e.message);
-        blocker.reset();
-      });
+      },
+      (error) => setError((error as Error).message),
+    );
     return () => {
       active = false;
     };
-  }, [blocker]);
+  }, [blocker, note.id, initial]);
   const comparison: Partial<Draft> & { title: string; body: string } =
     recoveredDraft || {
       ...current.current,
@@ -759,8 +789,8 @@ function NoteEditor({
     const merged = choice === "merge" ? mergeText : null;
     if (choice === "merge" && (merged === null || !sameScope)) return;
     if (!confirm("确认处理本机草稿并采用所选内容？")) return;
-    if (comparison.key && comparison.seq)
-      await discardDraft(comparison.key, comparison.seq);
+    if (comparison.key)
+      await discardDraft(comparison.key, comparison.seq, comparison);
     setMergeText(null);
     session.current = openEditor(note);
     setConflict(false);

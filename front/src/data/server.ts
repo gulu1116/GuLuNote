@@ -646,7 +646,7 @@ function originalNote(note?: Note) {
 }
 export async function previewRestore(note: Note, versionId: string) {
   const origin = originalNote(note);
-  await assertSettled(note.id);
+  await assertSettled(note.id, origin);
   checkScope(await connect(), origin);
   return submit("/notes/" + note.id + "/restore-preview", "POST", {
     ...identity(origin),
@@ -708,7 +708,7 @@ async function property(
     );
     fields.new_tag_names = patch.tags.filter((t) => !note.tags.includes(t));
   }
-  await assertSettled(c.id);
+  await assertSettled(c.id, origin);
   checkScope(await connect(), origin);
   await submit(url + "/metadata", "PATCH", { ...base, ...fields });
 }
@@ -876,8 +876,8 @@ async function applyServer(c: Exclude<Command, { type: "note.content" }>) {
       break;
     }
     case "history.restore": {
-      await assertSettled(id);
       const origin = originalNote(c.original);
+      await assertSettled(id, origin);
       if (!c.token || c.original?.id !== id) throw Error("请先预览恢复");
       checkScope(await connect(), origin);
       await submit("/notes/" + id + "/restore", "POST", {
@@ -992,7 +992,24 @@ async function sendAll() {
       const state = tx.objectStore("state"),
         queue = tx.objectStore("outbox");
       const stored = await queue.get(id);
-      if (!stored || stored.blocked_reason || stored.after) continue;
+      if (!stored || stored.blocked_reason) continue;
+      if (stored.after) {
+        const parent = await queue.get(stored.after);
+        if (
+          !parent ||
+          parent.key !== stored.key ||
+          parent.note_id !== stored.note_id ||
+          parent.body?.writer_id !== stored.body?.writer_id ||
+          !(Number(parent.body?.client_seq) < Number(stored.body?.client_seq))
+        ) {
+          await queue.put({
+            ...stored,
+            blocked_reason: "前序保存已断开，请核对草稿",
+          });
+          await tx.done;
+        }
+        continue;
+      }
       const lease = await state.get("sender");
       if (lease && lease.token !== token && lease.until > Date.now())
         throw Error("另一页面正在同步");
@@ -1035,9 +1052,13 @@ async function sendAll() {
           (await block.objectStore("state").get("sender"))?.token === token &&
           (await block.objectStore("outbox").get(id))
         )
-          await block
-            .objectStore("outbox")
-            .put({ ...stored, sent: true, blocked_reason: error.message });
+          await block.objectStore("outbox").put({
+            ...stored,
+            sent: true,
+            rejected:
+              !stored.sent && [409, 410, 422].includes(error.status || 0),
+            blocked_reason: error.message,
+          });
         await block.done;
       }
     }
@@ -1074,15 +1095,18 @@ export async function draftGet(id: string, epoch?: string) {
   epoch ||= boot.library_epoch;
   const db = await local;
   const own = await db.get("drafts", epoch + ":" + writer + ":" + id);
-  if (own) return own;
+  if (own) return { ...own, key: epoch + ":" + writer + ":" + id };
   const tx = db.transaction("drafts");
   const keys = await tx.store.getAllKeys();
   const values = await tx.store.getAll();
   const recovered = values
+    .map((d, i) => ({ ...d, key: String(keys[i]) }))
     .filter(
       (_, i) =>
         String(keys[i]).startsWith(epoch + ":") &&
-        String(keys[i]).endsWith(":" + id),
+        String(keys[i]).endsWith(":" + id) &&
+        (!values[i].origin?.library_id ||
+          values[i].origin.library_id === boot.library_id),
     )
     .sort((a, b) => b.updatedAt - a.updatedAt)[0];
   return recovered ? { ...recovered, recovered: true } : undefined;
@@ -1103,6 +1127,7 @@ export async function exportLocalDrafts() {
 export async function listDrafts(): Promise<
   Array<{
     key: string;
+    seq?: number;
     title: string;
     body: string;
     updatedAt: number;

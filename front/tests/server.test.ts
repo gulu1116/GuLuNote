@@ -782,3 +782,93 @@ it("rebuilds after a rejected sync cursor without losing a draft", async () => {
   expect(result.message).toContain("重新读取");
   expect((await (await local).get("drafts", session.key)).body).toBe("B");
 });
+
+it("promotes the complete A/B/C offline suffix through reload and persists the receipt for C", async () => {
+  const { persist } = await import("../src/data/edit-session");
+  const editor = openEditor((await server.loadServer()).notes[0]);
+  offline = true;
+  for (const body of ["A", "B", "C"])
+    await persist(editor, { body, title: body }, false);
+  await expect(server.flush()).rejects.toThrow();
+  vi.resetModules();
+  server = await import("../src/data/server");
+  offline = false;
+  await server.loadServer();
+  expect(await server.flush()).toBe(3);
+  expect(
+    calls
+      .filter((c) => c.path.endsWith("/content"))
+      .map((c) => [c.body.markdown, c.body.edit_token, c.body.client_seq]),
+  ).toEqual([
+    ["A", "t1", "1"],
+    ["B", "t2", "2"],
+    ["C", "t3", "3"],
+  ]);
+  vi.resetModules();
+  server = await import("../src/data/server");
+  expect((await server.loadServer()).notes[0].body).toBe("C");
+  expect(await server.pending()).toBe(0);
+  expect(await server.listDrafts()).toHaveLength(0);
+  const { local } = await import("../src/data/note-cache");
+  expect((await (await local).get("state", editor.key)).accepted).toBe(3);
+});
+it("retains a broken predecessor instead of rebasing from GET and allows explicit disposal", async () => {
+  const { persist, discardDraft } = await import("../src/data/edit-session");
+  const { local } = await import("../src/data/note-cache");
+  const editor = openEditor((await server.loadServer()).notes[0]);
+  const a = await persist(editor, { title: "A", body: "A" }, false);
+  await persist(editor, { title: "B", body: "B" }, false);
+  await (await local).delete("outbox", a!);
+  note.revision = "9";
+  await server.loadServer();
+  expect(await server.flush()).toBe(0);
+  const rows = await server.exportLocalDrafts();
+  expect(rows.outbox[0].blocked_reason).toContain("断开");
+  expect(rows.outbox[0].body.edit_token).toBe("t1");
+  expect(rows.drafts[0].body).toBe("B");
+  await discardDraft(editor.key, editor.seq);
+  expect(await server.pending()).toBe(0);
+});
+it("clears only an owned unsent tail, checks sequence, and keeps an uncertain sent record", async () => {
+  const { persist, discardDraft } = await import("../src/data/edit-session");
+  const { local } = await import("../src/data/note-cache");
+  const editor = openEditor((await server.loadServer()).notes[0]);
+  await persist(editor, { title: "A", body: "A" }, false);
+  vi.resetModules();
+  const other = await import("../src/data/edit-session");
+  await other.discardDraft(editor.key, 1);
+  const b = await persist(editor, { title: "B", body: "B" }, false);
+  const db = await local;
+  const row = await db.get("outbox", b!);
+  expect(row.after).toBeUndefined();
+  await expect(other.discardDraft(editor.key, 1)).rejects.toThrow();
+  await db.put("outbox", { ...row, sent: true, blocked_reason: "换代" });
+  await expect(other.discardDraft(editor.key, 2)).rejects.toThrow();
+  expect(await server.pending()).toBe(1);
+  expect((await server.listDrafts())[0].body).toBe("B");
+});
+it("isolates foreign drafts, including legacy values without key and seq, from current properties", async () => {
+  const { persist, assertSettled, discardDraft } = await import(
+    "../src/data/edit-session"
+  );
+  const { local } = await import("../src/data/note-cache");
+  const original = (await server.loadServer()).notes[0];
+  const editor = openEditor(original);
+  await persist(editor, { title: "A", body: "a" }, false);
+  await expect(assertSettled(note.id, original.origin!)).rejects.toThrow();
+  const key = epoch + ":legacy:" + note.id;
+  await (
+    await local
+  ).put("drafts", { title: "legacy", body: "old", updatedAt: 1 }, key);
+  epoch = "epoch-b";
+  const current = (await server.loadServer()).notes[0];
+  await assertSettled(note.id, current.origin!);
+  expect(await server.draftGet(note.id)).toBeUndefined();
+  const legacy = (await server.listDrafts()).find((d) => d.key === key)!;
+  expect(legacy.body).toBe("old");
+  await expect(
+    discardDraft(key, undefined, { ...legacy, body: "other" }),
+  ).rejects.toThrow();
+  await discardDraft(key, legacy.seq, legacy);
+  expect(await server.listDrafts()).toHaveLength(1);
+});
