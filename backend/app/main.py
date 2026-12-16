@@ -313,6 +313,7 @@ def create_app(config=None, management=False, lan=False):
                     "assets": hasattr(app.state, "assets_ready"),
                     "ai": hasattr(app.state, "ai_ready") and feature_state["ai"],
                     "feature_state": feature_state,
+                    "settings_batch_v1": True,
                     "management": management,
                     "desktop_management": management and bool(os.getenv("GULUNOTE_DESKTOP_ROOT")),
                 },

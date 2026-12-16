@@ -12,6 +12,25 @@ from test_note_lifecycle import recycle
 
 
 def configure(client, days, revision="0"):
+    from test_workspace import bootstrap
+
+    boot = bootstrap(client)
+    body = dict(
+        operation_id=uid(), library_epoch=client.epoch, library_id=boot["library_id"],
+        authorization_version=boot["authorization_version"],
+        expected_revision=boot["capabilities"]["feature_state"]["revision"],
+        changes=[dict(key="trash_retention_days", expected_revision=revision, value=days)],
+    )
+    result = client.post("/api/v1/settings/preview", json=body)
+    if result.status_code != 200:
+        return result
+    data = result.json()["data"]
+    return client.post("/api/v1/settings/batch", json={
+        **body, **{k: data[k] for k in ("expires", "confirmed", "edit_token")}
+    })
+
+
+def legacy_configure(client, days, revision="0"):
     return client.put(
         "/api/v1/settings/trash_retention_days",
         json={
@@ -53,6 +72,7 @@ def test_trash_expiry_requires_opt_in_and_preserves_notes_after_rejected_legacy_
         )
     at = now().timestamp()
     assert internal(db, client.epoch, lambda tx: expire(tx, at)) == 0
+    assert legacy_configure(client, 30).status_code == 409
     assert configure(client, 30).status_code == 200
     assert internal(db, client.epoch, lambda tx: expire(tx, at)) == 1
     drain(db)
@@ -77,6 +97,7 @@ def test_newer_trash_protects_parent_without_starving_other_groups(client, db):
             .where(folders.c.id.in_([*blocked, eligible["id"]]))
             .values(trashed_at=now() - timedelta(days=60))
         )
+    assert legacy_configure(client, 30).status_code == 409
     assert configure(client, 30).status_code == 200
     assert internal(db, client.epoch, lambda tx: expire(tx, now().timestamp())) == 1
     drain(db)

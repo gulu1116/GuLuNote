@@ -38,6 +38,9 @@ class Setting(Expected):
 
 
 def register(app):
+    from app.modules import workspace_settings
+
+    workspace_settings.register(app)
     db = app.state.db
 
     @app.get("/api/v1/tasks")
@@ -61,7 +64,7 @@ def register(app):
                         settings.c.library_id == lid, settings.c.key == "timezone"
                     )
                 )
-                or DEFAULTS["timezone"]
+                or features.DEFAULTS["timezone"]
             )
             anchor = anchor_date or datetime.now(ZoneInfo(timezone)).date()
             rows = []
