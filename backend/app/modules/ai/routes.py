@@ -349,8 +349,9 @@ def register(app):
             ),
         )
 
-    def snapshot(id):
-        with db.engine.connect() as c:
+    def snapshot(id, conn=None):
+        from contextlib import nullcontext
+        with nullcontext(conn) if conn is not None else db.engine.connect() as c:
             library = db.identity(c)
             r = (
                 c.execute(select(requests).where(requests.c.id == id, readable(requests, library)))
@@ -362,6 +363,7 @@ def register(app):
                 k: r[k]
                 for k in [
                     "id",
+                    "epoch",
                     "session_id",
                     "state",
                     "result_json",
@@ -420,9 +422,13 @@ def register(app):
                 try:
                     validate(SimpleNamespace(conn=c, lid=library["id"]), r, [e])
                 except Problem:
-                    e.update(excerpt="", state="unavailable")
+                    e.update(excerpt="", title="", path_json=[], metadata_json=None, state="unavailable")
                     data["selection"] = None
                 e["source_revision"] = str(e["source_revision"])
+            selection = data.get("selection")
+            if selection and not any(e["state"] == "active" and e["note_id"] == selection.get("note_id")
+                                     for e in ev):
+                data["selection"] = None
             data["evidence"] = ev
             a = c.execute(select(analyses).where(analyses.c.id == id)).mappings().first()
             if a:
@@ -468,10 +474,11 @@ def register(app):
                     .limit(limit + 1)
                 ).scalars()
             )
+            items = [snapshot(id, conn) for id in reversed(ids[:limit])]
         return response(
             request,
             {
-                "items": [snapshot(id) for id in reversed(ids[:limit])],
+                "items": items,
                 "next_before": ids[limit - 1] if len(ids) > limit else None,
             },
         )

@@ -13,6 +13,7 @@ from app.worker.queue import enqueue, publish, fenced
 from app.infrastructure.schema import jobs
 from .analysis_context import directory_context, analyze_parts, MAX_PARTS
 from .schema import providers, requests, citations, analyses, events, operations, batches, sessions
+from .history import readable
 from .provider import invoke
 from . import automation, retrieval, sources, documents, workflow_generation
 
@@ -150,7 +151,7 @@ def create(tx, cmd, kind):
         prior = (
             tx.conn.execute(
                 select(requests)
-                .where(requests.c.session_id == sid, requests.c.library_id == tx.lid)
+                .where(requests.c.session_id == sid, readable(requests, tx.library))
                 .order_by(requests.c.created_at.desc(), requests.c.id.desc())
                 .limit(1)
             )
@@ -162,7 +163,6 @@ def create(tx, cmd, kind):
         require(
             prior
             and prior["kind"] == "question"
-            and prior["epoch"] == tx.epoch
             and prior["provider_id"] == p["id"]
             and prior["provider_revision"] == p["revision"]
             and prior_payload.get("scope_policy", 1) == 2
@@ -336,7 +336,7 @@ def run(db, job):
                         requests.c.provider_id == r["provider_id"],
                         requests.c.provider_revision == r["provider_revision"],
                         requests.c.kind == "question",
-                        requests.c.epoch == tx.epoch,
+                        readable(requests, tx.library),
                         requests.c.state == "completed",
                         requests.c.id != rid,
                     )

@@ -53,6 +53,7 @@ def asset(tx, id):
                 assets.c.state == "ready",
                 assets.c.id.in_(
                     select(refs.c.asset_id).where(
+                        refs.c.ref_owner_id == assets.c.owner_note_id,
                         refs.c.ref_kind.in_(["current", "explicit", "pending_insert"])
                     )
                 ),
@@ -85,6 +86,7 @@ def validate(tx, request, evidence):
             row = asset(tx, e["source_id"])
             valid = (
                 row["id"] in scope.get("pdf_asset_ids", [])
+                and row["owner_note_id"] == e["note_id"]
                 and row["owner_note_id"] in allowed
                 and row["sha256"] == e["content_hash"]
             )

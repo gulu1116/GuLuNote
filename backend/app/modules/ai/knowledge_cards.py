@@ -11,6 +11,7 @@ from app.modules.notes import service as notes
 from app.modules.notes.schema import notes as note_table
 from app.modules.search.service import scope_query
 from . import actions, knowledge_sources, sources
+from .history import readable
 from .schema import knowledge_cards as cards, collections
 
 
@@ -37,7 +38,7 @@ def project_scope(tx, row):
 
 def get(tx, id):
     row = (
-        tx.conn.execute(select(cards).where(cards.c.id == id, cards.c.library_id == tx.lid))
+        tx.conn.execute(select(cards).where(cards.c.id == id, readable(cards, tx.library)))
         .mappings()
         .first()
     )
@@ -273,7 +274,6 @@ def update_card(tx, id, cmd):
                 if cmd.question is not None and row["kind"] == "study"
                 else row["title"]
             ),
-            epoch=tx.epoch,
             revision=row["revision"] + 1,
             updated_at=now(),
         )

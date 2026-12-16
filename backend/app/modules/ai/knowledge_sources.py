@@ -55,6 +55,8 @@ def inspect(tx, snapshots):
                     )
             else:
                 a = sources.asset(tx, old["id"])
+                if a["owner_note_id"] != old["note_id"]:
+                    raise Problem("NOT_FOUND", "来源已变化", 410)
                 notes.get(tx.conn, tx.lid, a["owner_note_id"])
                 if a["sha256"] != old["content_hash"]:
                     item["status"] = "changed"

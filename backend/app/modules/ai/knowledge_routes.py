@@ -8,6 +8,7 @@ from app.core.types import Command, Expected, Counter
 from app.core.errors import require
 from app.infrastructure.uow import transact
 from app.main import response, respond
+from .history import readable
 from .schema import knowledge_cards as cards
 from . import knowledge_cards as service, selection_edit
 
@@ -47,6 +48,8 @@ def register(app):
         request: Request,
         kind: Literal["project", "study", "summary"] | None = None,
         note_id: str | None = None,
+        q: str = "",
+        limit: int = Query(50, ge=1, le=100),
         offset: int = Query(0, ge=0),
         due: bool = False,
         request_id: str | None = None,
@@ -54,8 +57,9 @@ def register(app):
     ):
         with db.engine.connect() as conn:
             library = db.identity(conn)
+            term = q.strip().casefold()
             q = select(cards).where(
-                cards.c.library_id == library["id"],
+                readable(cards, library),
                 cards.c.kind.in_(
                     [kind]
                     if kind
@@ -79,14 +83,24 @@ def register(app):
                     cards.c.payload_json["paused"].as_boolean().is_(False),
                     cards.c.payload_json["due_date"].as_string() <= today,
                 )
-            rows = list(
-                conn.execute(
-                    q.order_by(cards.c.updated_at.desc(), cards.c.id).offset(offset).limit(51)
-                ).mappings()
-            )
-            items = [service.detail(conn, library, row) for row in rows[:50]]
+            rows = q.order_by(cards.c.updated_at.desc(), cards.c.id)
+            if term:
+                # 只检索当前可见投影；过滤完成后再计分页。
+                items = []
+                for row in conn.execute(rows).mappings():
+                    item = service.detail(conn, library, row)
+                    if any(term in text.casefold() for text in (
+                        item["title"], item["body"], item["payload"].get("user_notes") or ""
+                    )):
+                        items.append(item)
+                        if len(items) > offset + limit:
+                            break
+                items = items[offset:]
+            else:
+                items = [service.detail(conn, library, row) for row in
+                         conn.execute(rows.offset(offset).limit(limit + 1)).mappings()]
         return response(
-            request, {"items": items, "next_offset": offset + 50 if len(rows) > 50 else None}
+            request, {"items": items[:limit], "next_offset": offset + limit if len(items) > limit else None}
         )
 
     @app.get("/api/v1/ai/cards/{id}")
@@ -95,7 +109,7 @@ def register(app):
 
         with db.engine.connect() as conn:
             library = db.identity(conn)
-            row = service.get(SimpleNamespace(conn=conn, lid=library["id"]), id)
+            row = service.get(SimpleNamespace(conn=conn, lid=library["id"], library=library), id)
             return response(request, service.detail(conn, library, row))
 
     @app.post("/api/v1/ai/cards")

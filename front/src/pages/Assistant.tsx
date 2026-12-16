@@ -322,8 +322,8 @@ export function Assistant() {
             ? c.scope.folder_id!
             : c.scope.kind === "section"
               ? sections.items.find((s: any) => s.id === c.scope.section_id)
-                  ?.code || "all"
-              : "all";
+                  ?.code || "selected"
+              : c.scope.kind === "all" ? "all" : "selected";
       const p = configured.items.find((p: Provider) => p.id === c.provider_id);
       if (p) localStorage.setItem("gulunote.provider", p.id);
       resetConversation();
@@ -335,8 +335,7 @@ export function Assistant() {
       setEntries([]);
       setOlder(null);
       cursorInitialized.current = false;
-      setQuestion("");
-      setNotice("");
+      setNotice("已保留输入，请核对原服务、资料和历史轮次后再发送。");
       setScope(nextScope);
       setSelected(c.scope.note_ids || []);
       setIncludeArchived(!!c.scope.include_archived);
@@ -484,6 +483,7 @@ export function Assistant() {
         ),
       );
     } catch (e) {
+      setQuestion((current) => current || text);
       setEntries((items) =>
         items.map((item) =>
           item.id === id
