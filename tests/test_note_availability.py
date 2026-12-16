@@ -87,3 +87,45 @@ def test_note_availability(client, db):
     with db.engine.connect() as c:
         assert c.scalars(select(task_links.c.note_id).where(task_links.c.task_id == tid)).all()==ids[1:]
         assert not c.scalar(select(notes.c.id).where(notes.c.id.in_(ids)))
+
+
+def test_permanent_confirmation_marker(client, db):
+    from app.infrastructure.schema import tombstones
+
+    nid = post(client, "/notes").json()["data"]["id"]
+    tid = uid()
+    with db.engine.begin() as c:
+        lid = db.identity(c)["id"]
+        c.execute(tasks.insert().values(id=tid, library_id=lid, title="T", description="",
+                                       plan_kind="none", revision=1, created_at=now(), updated_at=now()))
+        c.execute(task_links.insert().values(task_id=tid, note_id=nid, is_broken=True))
+
+    def verify(revision, confirmed, cleaned):
+        with db.engine.connect() as c:
+            assert c.scalar(select(tasks.c.revision).where(tasks.c.id == tid)) == revision
+            markers = c.scalars(select(changes.c.seq).where(
+                changes.c.library_id == lid, changes.c.entity_type == "note",
+                changes.c.entity_id == nid, changes.c.action == "delete",
+                changes.c.revision == 0)).all()
+            assert len(markers) == int(confirmed)
+            assert bool(c.scalar(select(tombstones.c.entity_id).where(
+                tombstones.c.entity_type == "note", tombstones.c.entity_id == nid))) == cleaned
+            assert len(c.scalars(select(events.c.id).where(events.c.entity_id == tid)).all()) == revision-1
+            print("confirmation", revision, len(markers), cleaned)
+
+    preview = post(client, "/deletion-previews", target_type="note", target_id=nid).json()["data"]
+    command = dict(preview_token=preview["preview_token"], operation_id=uid())
+    verify(1, False, False)
+    result = post(client, "/deletions", **command)
+    if not hasattr(task_service, "set_note_availability"):
+        assert result.json()["error"]["code"] == "TASK_LINKS_PENDING"
+        verify(1, False, False)
+        return
+    assert result.status_code == 200, result.text
+    verify(2, True, False)
+    assert post(client, "/deletions", **command).headers["x-operation-replayed"] == "true"
+    verify(2, True, False)
+    assert run_once(db)
+    verify(2, True, True)
+    assert post(client, "/deletions", **command).headers["x-operation-replayed"] == "true"
+    verify(2, True, True)
