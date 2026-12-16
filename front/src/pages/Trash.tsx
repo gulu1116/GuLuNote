@@ -37,7 +37,11 @@ type Preview = {
 export function Trash() {
   const { reload } = useLibrary();
   const [retention, setRetention] = useState({ value: 0, revision: "0" });
-  const [recover, setRecover] = useState<Item | null>(null);
+  const [recover, setRecover] = useState<{
+    group: RecoveryGroup;
+    scope: string;
+  } | null>(null);
+  const [unresolved, setUnresolved] = useState<RecoveryGroup[]>([]);
   const [query, setQuery] = useState("");
   const [items, setItems] = useState<Item[]>([]);
   const [error, setError] = useState("");
@@ -50,6 +54,18 @@ export function Trash() {
       api("/settings"),
     ]);
     setItems(trash.items);
+    // 丢回包后根组可能已不在列表。仍可按原号查询，不显示旧名称。
+    const records: PendingRestore[] = await (
+      await local
+    ).getAll("state", restoreRange(libraryScope()));
+    setUnresolved(
+      records.flatMap((p) =>
+        p.kind &&
+        !trash.items.some((r) => r.id === p.groupId && r.kind === p.kind)
+          ? [{ kind: p.kind, id: p.groupId }]
+          : [],
+      ),
+    );
     const setting = settings.trash_retention_days || {
       value: 0,
       revision: "0",
@@ -60,6 +76,10 @@ export function Trash() {
   useEffect(() => {
     void load().catch((e) => setError(e.message));
   }, []);
+  const closeRestore = () => {
+    setRecover(null);
+    void load().catch((e) => setError(e.message));
+  };
   const act = async (fn: () => Promise<unknown>) => {
     setBusy(true);
     setError("");
@@ -92,6 +112,16 @@ export function Trash() {
         </p>
       )}
       {!loaded && <p role="status">正在读取回收站…</p>}
+      {unresolved.map((group) => (
+        <button
+          key={group.id}
+          className="secondary"
+          disabled={busy || !!recover}
+          onClick={() => setRecover({ group, scope: recoveryScope() })}
+        >
+          核对恢复回执
+        </button>
+      ))}
       {loaded && !items.length && <p>回收站为空。</p>}
       <input
         className="form-input"
@@ -115,9 +145,20 @@ export function Trash() {
             <div className="action-row">
               <button
                 className="secondary"
-                disabled={busy}
+                disabled={busy || !!recover}
                 onClick={() => {
-                  setRecover(item);
+                  if (
+                    item.library_id + "." + item.library_epoch !==
+                    libraryScope()
+                  ) {
+                    setError("知识库已变化，请重新读取回收站");
+                    return;
+                  }
+                  setError("");
+                  setRecover({
+                    group: { kind: item.kind, id: item.id },
+                    scope: recoveryScope(),
+                  });
                 }}
               >
                 恢复
@@ -143,17 +184,12 @@ export function Trash() {
           </article>
         ))}
       {recover && (
-        <RestoreDialog
-          recover={recover}
-          busy={busy}
-          error={error}
-          onClose={() => setRecover(null)}
-          onConfirm={(restore) =>
-            void act(async () => {
-              await restore();
-              setRecover(null);
-            })
-          }
+        <RecoverNote
+          noteId={null}
+          group={recover.group}
+          scope={recover.scope}
+          close={closeRestore}
+          recheck={closeRestore}
         />
       )}
       {preview && (
@@ -183,7 +219,7 @@ export function Trash() {
 }
 
 type Restore = (
-  submit?: (path: string, body: object) => Promise<any>,
+  submit: (path: string, body: object) => Promise<any>,
 ) => Promise<void>;
 
 function RestoreDialog({
@@ -204,7 +240,7 @@ function RestoreDialog({
   const { data } = useLibrary();
   const [destination, setDestination] = useState(""),
     [name, setName] = useState("");
-  const restore: Restore = async (submit = write) => {
+  const restore: Restore = async (submit) => {
     const result = await submit(
       "/trash/" + recover.kind + "/" + recover.id + "/restore",
       {
@@ -272,14 +308,25 @@ function RestoreDialog({
   );
 }
 
-type ReviewedRestore = Item & { noteId: string; authorizationVersion: string };
+type ReviewedRestore = Item & {
+  noteId: string | null;
+  authorizationVersion: string;
+};
 
-type PendingRestore = { operation: string; groupId: string };
+type PendingRestore = {
+  operation: string;
+  groupId: string;
+  kind?: RecoveryGroup["kind"];
+};
+function restoreRange(library: string) {
+  const prefix = ["restore-from-link", library];
+  return IDBKeyRange.bound(prefix, [...prefix, []], false, true);
+}
 class RestoreUnknown extends Error {}
 
-// 同一原链接即使重载也必须先查待决号。只记 ID，不落盘凭据、名称或原文。
+// 两入口共用恢复确认。普通回收站只核可见根组，旧链接还须核原笔记成员。
 export async function restoreFromLink(
-  noteId: string,
+  noteId: string | null,
   scope: string,
   group: RecoveryGroup,
   current: () => boolean,
@@ -287,7 +334,29 @@ export async function restoreFromLink(
   restore?: Restore,
 ) {
   const db = await local;
-  const key = ["restore-from-link", libraryScope(), noteId];
+  const library = libraryScope();
+  const key = [
+    "restore-from-link",
+    library,
+    noteId ?? "root:" + group.kind + ":" + group.id,
+  ];
+  // 查重和占用在同一事务完成。兼容此前按成员 ID 保留的未决号。
+  async function reserve(next?: PendingRestore) {
+    const tx = db.transaction("state", "readwrite");
+    let cursor = await tx.store.openCursor(restoreRange(library));
+    while (cursor) {
+      const pending: PendingRestore = cursor.value;
+      if (
+        (cursor.key as string[])[2] === key[2] ||
+        (pending.groupId === group.id &&
+          (!pending.kind || pending.kind === group.kind))
+      )
+        return { key: cursor.key, pending };
+      cursor = await cursor.continue();
+    }
+    if (next) await tx.store.add(next, key);
+    await tx.done;
+  }
   const valid = () => {
     if (!current() || scope !== recoveryScope())
       throw Error("请重新核对原链接");
@@ -303,10 +372,12 @@ export async function restoreFromLink(
       await connect();
       throw Error("请重新核对恢复权限");
     }
-    const checked = await recoveryGroup(noteId, scope);
-    valid();
-    if (checked?.kind !== group.kind || checked.id !== group.id) throw Error();
-    // 点查已确认成员。无参列表只用来取得该组的当前修订和确认信息。
+    if (noteId !== null) {
+      const checked = await recoveryGroup(noteId, scope);
+      valid();
+      if (checked?.kind !== group.kind || checked.id !== group.id)
+        throw Error();
+    }
     const result = await api<{ items: Item[] }>(
       "/trash",
       { cache: "no-store" },
@@ -354,20 +425,23 @@ export async function restoreFromLink(
       throw Error();
     return r.result;
   };
-  const clear = async (pending: PendingRestore) => {
+  const clear = async (
+    pending: PendingRestore,
+    storedKey: IDBValidKey = key,
+  ) => {
     const tx = db.transaction("state", "readwrite");
-    if ((await tx.store.get(key))?.operation === pending.operation)
-      await tx.store.delete(key);
+    if ((await tx.store.get(storedKey))?.operation === pending.operation)
+      await tx.store.delete(storedKey);
     await tx.done;
   };
   valid();
-  const previous: PendingRestore | undefined = await db.get("state", key);
+  const previous = await reserve();
   if (previous) {
     try {
       valid();
       await connect();
-      if (!(await receipt(previous))) throw new RestoreUnknown();
-      await clear(previous);
+      if (!(await receipt(previous.pending))) throw new RestoreUnknown();
+      await clear(previous.pending, previous.key);
       return null;
     } catch {
       throw new RestoreUnknown();
@@ -376,8 +450,8 @@ export async function restoreFromLink(
   const row = await read();
   if (!restore) return row;
   if (!item) throw Error();
-  const pending = { operation: uid(), groupId: group.id };
-  await db.add("state", pending, key);
+  const pending = { operation: uid(), groupId: group.id, kind: group.kind };
+  if (await reserve(pending)) throw new RestoreUnknown();
   let unknown = false;
   try {
     await restore(async (path, input) => {
@@ -434,8 +508,10 @@ export function RecoverNote({
   scope,
   group,
   recheck,
+  close,
 }: {
-  noteId: string;
+  noteId: string | null;
+  close?: () => void;
   scope: string;
   group: RecoveryGroup;
   recheck: () => void;
@@ -483,10 +559,23 @@ export function RecoverNote({
       if (live.current) setBusy(false);
     }
   }
-  if (failed || scope !== recoveryScope())
-    return <p role="alert">暂时无法读取原笔记。请重新核对后再选择恢复对象。</p>;
-  if (pending)
-    return (
+  const fromTrash = noteId === null;
+  useEffect(() => {
+    if (fromTrash) void review();
+  }, []);
+  const dismiss = () => {
+    if (busy) return;
+    setItem(null);
+    close?.();
+  };
+  const feedback =
+    failed || scope !== recoveryScope() ? (
+      <p role="alert">
+        {fromTrash
+          ? "恢复对象或权限已变化，请重新读取回收站。"
+          : "暂时无法读取原笔记。请重新核对后再选择恢复对象。"}
+      </p>
+    ) : pending ? (
       <div>
         <p role="status">恢复结果待核对，未重新提交。</p>
         <button
@@ -498,26 +587,42 @@ export function RecoverNote({
           核对恢复回执
         </button>
       </div>
+    ) : null;
+  if (feedback)
+    return fromTrash ? (
+      <Modal title="核对恢复" onClose={dismiss}>
+        {feedback}
+      </Modal>
+    ) : (
+      feedback
     );
   return (
     <>
-      <p>
-        {group.kind === "folder"
-          ? "这篇笔记随文件夹移入了回收站，恢复将包含同组资料。"
-          : "这篇笔记在回收站中。"}
-      </p>
-      <button className="primary" disabled={busy} onClick={() => void review()}>
-        {group.kind === "folder" ? "恢复所在文件夹…" : "恢复原笔记…"}
-      </button>
+      {fromTrash ? (
+        !item && <p role="status">正在核对恢复对象…</p>
+      ) : (
+        <>
+          <p>
+            {group.kind === "folder"
+              ? "这篇笔记随文件夹移入了回收站，恢复将包含同组资料。"
+              : "这篇笔记在回收站中。"}
+          </p>
+          <button
+            className="primary"
+            disabled={busy}
+            onClick={() => void review()}
+          >
+            {group.kind === "folder" ? "恢复所在文件夹…" : "恢复原笔记…"}
+          </button>
+        </>
+      )}
       {item && (
         <RestoreDialog
           recover={item}
           reconfirm={reconfirm}
           busy={busy}
           error=""
-          onClose={() => {
-            if (!busy) setItem(null);
-          }}
+          onClose={dismiss}
           onConfirm={(restore) => void review(restore)}
         />
       )}

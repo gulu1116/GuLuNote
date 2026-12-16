@@ -2215,11 +2215,13 @@ const restoreScenarios = [
 ];
 it.each(
   restoreScenarios.flatMap((mode) =>
-    (["note", "folder"] as const).map((kind) => ({ kind, mode })),
+    (["note", "folder"] as const).flatMap((kind) =>
+      [true, false].map((fromLink) => ({ kind, mode, fromLink })),
+    ),
   ),
 )(
-  "$kind restore requires fresh consent after a rejection and never replays an uncertain result: $mode",
-  async ({ mode, kind }) => {
+  "$kind restore (link $fromLink) requires fresh consent after a rejection and never replays an uncertain result: $mode",
+  async ({ mode, kind, fromLink }) => {
     try {
       await server.connect();
       const { restoreFromLink } = await import("../src/pages/Trash");
@@ -2227,7 +2229,13 @@ it.each(
         scope = server.recoveryScope();
       const group = { kind, id: kind === "folder" ? "folder-1" : note.id };
       const db = await (await import("../src/data/note-cache")).local;
-      const key = ["restore-from-link", server.libraryScope(), note.id];
+      const member = fromLink ? note.id : null;
+      const key = [
+        "restore-from-link",
+        server.libraryScope(),
+        member ?? "root:" + kind + ":" + group.id,
+      ];
+      let lookups = 0;
       await db.put("drafts", { body: "independent" }, note.id);
       const reads: string[] = [];
       const lost = ["lost", "empty", "pending-csrf", "receipt"].includes(mode);
@@ -2254,6 +2262,7 @@ it.each(
           if (mode === "epoch") b.library_epoch = "new";
           return Response.json({ data: b });
         }
+        if (url.includes("/trash?")) lookups++;
         if (url.includes("/trash?"))
           return Response.json({
             data: {
@@ -2268,12 +2277,16 @@ it.each(
         if (url.endsWith("/trash"))
           return Response.json({
             data: {
-              items: [
-                {
-                  ...item,
-                  revision: changed && mode === "revision" ? "3" : "2",
-                },
-              ],
+              items:
+                changed && mode === "member"
+                  ? []
+                  : [
+                      {
+                        ...item,
+                        id: changed && mode === "moved" ? "moved" : item.id,
+                        revision: changed && mode === "revision" ? "3" : "2",
+                      },
+                    ],
             },
           });
         if (url.includes("/operations/")) {
@@ -2312,7 +2325,7 @@ it.each(
         throw Error("unexpected " + url);
       });
       const reviewed = await restoreFromLink(
-        note.id,
+        member,
         scope,
         group,
         () => true,
@@ -2320,11 +2333,11 @@ it.each(
       );
       expect(reviewed).toMatchObject({
         authorizationVersion: "1",
-        noteId: note.id,
+        noteId: member,
       });
       const attempt = (destination = "selected") =>
         restoreFromLink(
-          note.id,
+          member,
           scope,
           group,
           () => true,
@@ -2347,7 +2360,7 @@ it.each(
         expect(reads).toEqual([
           "bootstrap",
           posts[0].operation_id,
-          "trash",
+          ...(fromLink ? ["trash"] : []),
           "trash",
         ]);
         expect(await db.get("state", key)).toBeUndefined();
@@ -2360,11 +2373,21 @@ it.each(
       if (lost && mode !== "receipt") {
         const saved = await db.get("state", key);
         expect(saved.operation).toBe(posts[0].operation_id);
-        await expect(attempt()).rejects.toThrow();
+        // 换入口也只能查原号。
+        await expect(
+          restoreFromLink(
+            fromLink ? null : note.id,
+            scope,
+            group,
+            () => true,
+            null,
+          ),
+        ).rejects.toThrow();
         expect(await db.get("state", key)).toEqual(saved);
         committed = true;
         expect(await attempt()).toBeNull();
       }
+      if (!fromLink) expect(lookups).toBe(0);
       expect(posts).toHaveLength(refused ? 2 : 1);
       for (const post of posts) expect(post.authorization_version).toBe("1");
       expect(await db.get("state", key)).toBeUndefined();
