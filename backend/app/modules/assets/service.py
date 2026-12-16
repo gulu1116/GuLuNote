@@ -209,12 +209,31 @@ def deleted(tx, id):
                     "asset_delete:" + aid)
 
 
+def intact_original(root, asset):
+    path = root / asset["storage_key"]
+    try:
+        if asset["storage_key"] != asset["id"] + "/original" or path.resolve() != path or not path.is_file():
+            return False
+        with path.open("rb") as stream:
+            return hashlib.file_digest(stream, "sha256").hexdigest() == asset["sha256"]
+    except OSError:
+        return False
+
+
 def thumbnail(db, job):
     import subprocess
 
     aid = job["payload_json"]["asset_id"]
     with db.engine.connect() as c:
         a = c.execute(select(assets).where(assets.c.id == aid)).mappings().one()
+    rebuilding = "sha256" in job["payload_json"]
+    if rebuilding:
+        require(
+            a["state"] == "ready" and a["thumbnail_status"] == "pending"
+            and a["sha256"] == job["payload_json"]["sha256"]
+            and intact_original(db.asset_root, a),
+            "ASSET_CHANGED", "Recheck the restored image",
+        )
     tmp = db.config.root / "staging" / f"{aid}-{job['lease_token']}.png"
     status = "ready"
     # First launch on Windows can spend time loading/scanning the bundled
@@ -237,6 +256,10 @@ def thumbnail(db, job):
         except (subprocess.TimeoutExpired, OSError):
             pass
         if attempt == 1:
+            if rebuilding:
+                # 子进程未能正常启动时沿用队列的有限重试，解码拒绝仍按上方退出码处理。
+                tmp.unlink(missing_ok=True)
+                raise OSError("Thumbnail helper unavailable")
             status = "unsupported"
 
     def action(tx):
