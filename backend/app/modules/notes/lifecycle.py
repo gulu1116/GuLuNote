@@ -83,13 +83,17 @@ def preview(tx, cmd):
     return dict(counts, preview_token=token, expected_revision=str(root["revision"]), expires_at=iso(expires))
 
 
-def archive(tx, id, cmd):
+def archive(tx, id, cmd, *, batch_id=None, undo_of=None):
     note = service.get(tx.conn, tx.lid, id)
     require(
         note["revision"] == int(cmd.expected_revision), "REVISION_CONFLICT", "笔记已变化，请刷新"
     )
     require(bool(note["archived_at"]) != cmd.value, "NO_CHANGES", "归档状态未变化", 422)
-    tx.event("note", id, "archive", note["revision"], note["revision"]+1, delta={"value":cmd.value,"previous":iso(note["archived_at"]),"folder_id":note["folder_id"]})
+    delta = ({"archived": [not cmd.value, cmd.value], "undo_of": undo_of} if undo_of else
+             {"value": cmd.value, "previous": iso(note["archived_at"]), "batch_id": batch_id,
+              "folder_id": note["folder_id"]})
+    tx.event("note", id, "metadata" if undo_of else "archive",
+             note["revision"], note["revision"] + 1, delta=delta)
     tx.conn.execute(
         update(notes)
         .where(notes.c.id == id)

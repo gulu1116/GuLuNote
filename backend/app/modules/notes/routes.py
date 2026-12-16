@@ -95,6 +95,9 @@ def register(app):
     def write(request, cmd, route, action, guard=None):
         return respond(request, transact(db, cmd, route, action, read_guard=guard))
 
+    from . import structure
+    structure.register(app, write)
+
     def refresh(tx):
         require(False, "REVISION_CONFLICT", "Keep your input and refresh before editing")
 
@@ -332,7 +335,7 @@ def register(app):
             updated = service.public(service.get(tx.conn, tx.lid, id))
             tx.event(
                 "note", id, kind, int(row["revision"]), int(updated["revision"]),
-                delta={field: cmd.value},
+                delta={field: cmd.value, "previous": row[field]},
             )
             return {**note_proof(db, tx.conn, tx.library, updated), field: updated[field]}
 

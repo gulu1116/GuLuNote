@@ -104,7 +104,7 @@ def preview(tx, cmd):
                 revisions=selected, expires_at=iso(expiry))
 
 
-def apply_item(db, tx, params, item):
+def apply_item(db, tx, params, item, batch_id):
     from .routes import Metadata
 
     nid, revision = item["note_id"], str(item["revision"])
@@ -113,11 +113,11 @@ def apply_item(db, tx, params, item):
     action, target = params["action"], params["target"]
     cmd = SimpleNamespace(expected_revision=revision, value=params["value"])
     if action == "archive":
-        lifecycle.archive(tx, nid, cmd)
+        lifecycle.archive(tx, nid, cmd, batch_id=batch_id)
     elif action == "favorite":
         if row["is_favorite"] != cmd.value:
             service.metadata(tx, nid, cmd, action)
-            tx.event("note", nid, action, int(revision), int(revision)+1, delta={"is_favorite":cmd.value})
+            tx.event("note", nid, action, int(revision), int(revision)+1, delta={"is_favorite":cmd.value, "previous":row["is_favorite"], "batch_id":batch_id})
     elif action != "export":
         fields = {
             "move": dict(target_folder_id=target, expected_tree_revision=params["tree_revision"]),
@@ -126,7 +126,7 @@ def apply_item(db, tx, params, item):
         }
         editing.patch(db, tx, nid, Metadata(
             operation_id=tx.operation_id, library_id=tx.lid, library_epoch=tx.epoch,
-            expected_revision=revision, edit_token=row["edit_token"], **fields[action]))
+            expected_revision=revision, edit_token=row["edit_token"], **fields[action]), batch_id=batch_id)
 
 
 def confirm(db, tx, cmd):
@@ -155,7 +155,7 @@ def confirm(db, tx, cmd):
         before = tx.head.copy()
         try:
             with tx.conn.begin_nested():
-                apply_item(db, tx, params, item)
+                apply_item(db, tx, params, item, cmd.batch_id)
             status = "success"
             successful.append(nid)
         except Problem as exc:

@@ -45,7 +45,7 @@ def tag_id(tx, name):
     return tid
 
 
-def patch(db, tx, nid, cmd):
+def patch(db, tx, nid, cmd, *, batch_id=None, undo_of=None, manual=None):
     original = detail(db, tx.conn, tx.library, nid)
     check(cmd, original, cmd.expected_revision)
     before = set(original["tag_ids"])
@@ -64,7 +64,7 @@ def patch(db, tx, nid, cmd):
         require(cmd.expected_tree_revision == str(tx.head["tree_revision"]),
                 "TREE_CHANGED", "Recheck the destination")
         target = folder(tx.conn, tx.lid, cmd.target_folder_id)
-        values.update(folder_id=target["id"], manual_folder=True)
+        values.update(folder_id=target["id"], manual_folder=True if manual is None else manual)
         if tx.conn.scalar(select(sections.c.code).where(sections.c.id == target["section_id"])) == "inbox":
             values["is_favorite"] = False
     if remove:
@@ -83,6 +83,10 @@ def patch(db, tx, nid, cmd):
     require(delta, "NO_CHANGES", "No metadata changed", 422)
     tx.change("note", nid, revision)
     tx.head["search_revision"] += 1
+    if undo_of:
+        delta["undo_of"] = undo_of
+    if batch_id:
+        delta["batch_id"] = batch_id
     tx.event("note", nid, "metadata", revision - 1, revision, delta=delta)
     return result
 

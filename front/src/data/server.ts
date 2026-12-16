@@ -1708,3 +1708,49 @@ export function selectNotes(
     },
   });
 }
+
+type StructureItem = {
+  event_id: string;
+  field: string;
+  before: unknown;
+  after: unknown;
+  time: string;
+  source: string;
+  batch_id?: string;
+  available: boolean;
+};
+export async function structureHistory(note: Note) {
+  const origin = originalNote(note);
+  const result = await api<{
+    revision: string;
+    library_epoch: string;
+    library_id: string;
+    tree_revision: string;
+    items: StructureItem[];
+  }>("/notes/" + note.id + "/structure");
+  if (
+    result.library_id !== origin.library_id ||
+    result.library_epoch !== origin.library_epoch ||
+    result.revision !== origin.base_revision
+  )
+    throw Error("笔记已变化，请重新打开核对");
+  return result;
+}
+export async function undoStructure(
+  note: Note,
+  treeRevision: string,
+  item: StructureItem,
+) {
+  const origin = originalNote(note);
+  await assertSettled(note.id, origin);
+  checkScope(await connect(), origin);
+  await submit("/notes/" + note.id + "/structure/undo", "POST", {
+    ...identity(origin),
+    operation_id: uid(),
+    expected_revision: origin.base_revision,
+    expected_tree_revision: treeRevision,
+    event_id: item.event_id,
+    field: item.field,
+  });
+  return refreshNotes([note.id]);
+}

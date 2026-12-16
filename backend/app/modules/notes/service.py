@@ -120,6 +120,7 @@ def save(tx, id, cmd):
     require(
         int(cmd.base_revision) == n["revision"], "REVISION_CONFLICT", "Export the draft and refresh"
     )
+    title_changed = n["title"] != (cmd.title.strip() or "未命名笔记")
     changed = n["markdown"] != cmd.markdown
     n.update(
         title=cmd.title.strip() or "未命名笔记",
@@ -162,7 +163,7 @@ def save(tx, id, cmd):
     tx.change("note", id, n["revision"])
     stamp = now()
     tx.event("note", id, "save", n["revision"] - 1, n["revision"],
-             delta={"content_hash": n["content_hash"] , "body_changed": changed}, at=stamp)
+             delta={"content_hash": n["content_hash"] , "body_changed": changed, "title_changed": title_changed}, at=stamp)
     return dict(
         note_id=id,
         revision=str(n["revision"]),

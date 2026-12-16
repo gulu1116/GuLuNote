@@ -1,3 +1,4 @@
+import { StructureHistory } from "../components/StructureHistory";
 import { BodyHistory } from "../lib/body-history";
 import { WritingMenu } from "../components/WritingMenu";
 import { type WritingCommand } from "../lib/writing-commands";
@@ -1055,6 +1056,11 @@ function NoteEditor({
             >
               附件 {data!.assets.filter((a) => a.noteId === note.id).length}
             </button>
+            {!demoMode && (
+              <button role="menuitem" onClick={() => setPanel("structure")}>
+                结构变更
+              </button>
+            )}
             <button role="menuitem" onClick={() => setPanel("history")}>
               版本历史
             </button>
@@ -1369,6 +1375,9 @@ function NoteEditor({
             onInsert={insert}
           />
         )}{" "}
+        {panel === "structure" && (
+          <StructureHistory note={note} onClose={() => setPanel("")} />
+        )}
         {panel === "history" && (
           <History
             note={note}
