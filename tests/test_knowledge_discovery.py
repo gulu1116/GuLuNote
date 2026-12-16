@@ -7,7 +7,7 @@ from pypdf import PdfWriter
 from pypdf.generic import DictionaryObject, NameObject, DecodedStreamObject
 from app.core.types import uid, now
 from app.modules.ai import service
-from app.modules.ai.schema import documents, providers
+from app.modules.ai.schema import citations, documents, providers
 from app.modules.notes.schema import notes
 from app.worker.main import run_once
 from test_notes import post
@@ -163,15 +163,54 @@ def test_pdf_scope_and_detach_invalidate_results_and_cache(client, db):
         scope={"kind": "all", "pdf_asset_ids": [aid]},
     ).json()["data"]
     drain(db)
+    request_url = "/api/v1/ai/requests/" + r["request_id"]
+    download = f"/api/v1/assets/{aid}/download"
+    original = client.get(download)
+    assert original.status_code == 200 and original.content.startswith(b"%PDF")
+
+    def pages(result):
+        return [e for e in result["evidence"] if e["source_kind"] == "pdf" and e["source_id"] == aid]
+
+    stored_pages = select(citations).where(
+        citations.c.request_id == r["request_id"], citations.c.source_kind == "pdf",
+        citations.c.source_id == aid,
+    )
+    completed = client.get(request_url).json()["data"]
+    assert completed["state"] == "completed" and completed["result_json"]["answer"]
+    assert any("checking logs" in e["excerpt"] for e in pages(completed))
+    with db.engine.connect() as conn:
+        indexed = conn.execute(select(documents).where(documents.c.asset_id == aid)).one()
+        assert indexed.state == "ready" and len(indexed.pages_json) == 2
+
     detached = post(
         client, f"/notes/{note['id']}/assets/{aid}/detach", expected_revision=note["revision"]
     )
     assert detached.status_code == 200
-    result = client.get("/api/v1/ai/requests/" + r["request_id"]).json()["data"]
+    hidden = client.get(request_url).json()["data"]
+    assert hidden["state"] == "completed" and hidden["result_json"] == completed["result_json"]
+    assert len(pages(hidden)) == len(pages(completed))
+    assert all(not e["excerpt"] and e["state"] == "unavailable" for e in pages(hidden))
+    assert client.get(download).content == original.content
+    with db.engine.connect() as conn:
+        assert conn.execute(select(documents).where(documents.c.asset_id == aid)).one() == indexed
+        assert any("checking logs" in e.excerpt for e in conn.execute(stored_pages))
+
+    preview = post(client, "/deletion-previews/originals", asset_id=aid).json()["data"]
+    assert not preview["protected"] and preview["sha256"] == indexed.sha256
+    confirmed = post(client, "/deletions/originals", asset_id=aid, preview_token=preview["preview_token"])
+    assert confirmed.status_code == 200
+    drain(db)
+    assert client.get(download).status_code == 410
+    assert not (db.asset_root / aid / "original").exists()
+    result = client.get(request_url).json()["data"]
+    assert len(pages(result)) == len(pages(completed))
     assert result["state"] == "sources_deleted" and result["result_json"] is None
     assert all(not e["excerpt"] for e in result["evidence"] if e["source_kind"] == "pdf")
     with db.engine.connect() as conn:
         assert not conn.scalar(select(documents.c.asset_id).where(documents.c.asset_id == aid))
+        stored = conn.execute(stored_pages).all()
+        assert len(stored) == len(pages(completed))
+        assert all(e.state == "deleted" and not e.excerpt for e in stored)
 
 
 def test_weekly_reads_recent_notes_and_confirmed_task_scope(client, db, monkeypatch):
