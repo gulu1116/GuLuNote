@@ -196,14 +196,113 @@ export async function write(
     }),
   });
 }
+type QuestionIntent = {
+  operation: string;
+  library: string;
+  version: string;
+  authorization: string;
+};
+
+// 问题可能已经外发。原上下文和输入沿用旧存储键，旧版的裸操作号也只能查回执。
+async function submitQuestion(key: string, data: object, offerNew: boolean) {
+  const raw = sessionStorage.getItem(key);
+  const library = libraryScope();
+  const version = boot.capabilities?.feature_state?.version;
+  const authorization = boot.authorization_version;
+  const epoch = boot.library_epoch;
+  const pending: QuestionIntent[] = !raw
+    ? []
+    : raw.startsWith("[")
+      ? JSON.parse(raw)
+      : [{ operation: raw, library, version: "", authorization: "" }];
+  const current = () =>
+    libraryScope() === library && sessionStorage.getItem(key) === raw;
+  const save = (rows: QuestionIntent[]) => {
+    if (rows.length) sessionStorage.setItem(key, JSON.stringify(rows));
+    else sessionStorage.removeItem(key);
+  };
+  await connect();
+  if (!current()) throw Error("原请求已变化，请重新核对");
+  for (const entry of pending) {
+    if (entry.library !== library) throw Error("请回到原库核对问题");
+    const receipt = await api(
+      "/operations/" +
+        encodeURIComponent(entry.operation) +
+        "?library_epoch=" +
+        encodeURIComponent(epoch),
+      { cache: "no-store" },
+      false,
+    );
+    if (!current()) throw Error("原请求已变化，请重新核对");
+    if (receipt.state === "committed" && receipt.result?.request_id) {
+      save(pending.filter((p) => p.operation !== entry.operation));
+      return receipt.result;
+    }
+    if (receipt.state !== "unknown") throw Error("问题回执待核对，未重发");
+  }
+  const allowed = () =>
+    current() &&
+    version &&
+    boot.capabilities?.ai &&
+    boot.capabilities.feature_state?.version === version &&
+    boot.authorization_version === authorization;
+  if (!allowed())
+    throw Error(
+      pending.length ? "原问题待核对，未重发" : "权限已变化，请刷新并重新确认",
+    );
+  if (
+    pending.length &&
+    (!offerNew ||
+      !window.confirm(
+        "原问题尚未查到回执，可能已发送。保留原操作待核对，并按当前授权另发一次独立提问？可能产生额外费用。",
+      ))
+  )
+    throw Error("原问题待核对，未重发");
+  if (!allowed()) throw Error("权限已变化，请重新确认");
+  const operation = uid();
+  const rows = [{ operation, library, version, authorization }, ...pending];
+  save(rows);
+  const clear = () => {
+    if (sessionStorage.getItem(key) === JSON.stringify(rows)) save(pending);
+  };
+  try {
+    // 已刷新过授权，禁用通用的 CSRF 自动重试，避免在换证后重送原号。
+    const result = await api(
+      "/ai/questions",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          ...data,
+          library_epoch: epoch,
+          operation_id: operation,
+        }),
+      },
+      false,
+    );
+    if (!result?.request_id || libraryScope() !== library) throw Error();
+    clear();
+    return result;
+  } catch (error) {
+    const status = (error as { status?: number }).status;
+    if (status && status < 500 && status !== 408) {
+      clear();
+      throw error;
+    }
+    throw Error("原问题待核对，再次提交相同输入时会先查原回执。");
+  }
+}
+
 // Keep the same operation after an uncertain response; a retry recovers its receipt.
 export async function writeRecoverable(
   path: string,
   data: object,
   context: string,
+  offerNewQuestion = false,
 ) {
   if (!boot) await connect();
   const key = `gulunote.request.${JSON.stringify([boot.library_epoch, path, context, data])}`;
+  if (path === "/ai/questions")
+    return submitQuestion(key, data, offerNewQuestion);
   const operation = sessionStorage.getItem(key) || uid();
   sessionStorage.setItem(key, operation);
   try {
@@ -1664,6 +1763,7 @@ export async function askServer(
           : {}),
     },
     key,
+    true,
   );
   conversation = { key, id: r.session_id };
   try {

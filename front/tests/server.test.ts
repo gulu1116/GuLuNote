@@ -1438,3 +1438,138 @@ it.each(["epoch", "permission"])(
     expect(await pending).toBeNull();
   },
 );
+
+it("checks an uncertain question by original receipt across renewal and reload, and requires confirmation for a new intent", async () => {
+  const path = "/ai/questions",
+    context = "original-chat",
+    body = { question: "same", provider_id: "one" };
+  const key =
+    "gulunote.request." + JSON.stringify([epoch, path, context, body]);
+  const posts: { operation: string; grant: string | null }[] = [],
+    reads: string[] = [];
+  let grant = "test-grant",
+    committed = false;
+  const confirm = vi.fn(() => false);
+  vi.stubGlobal("window", { confirm });
+  vi.stubGlobal("fetch", async (url: string, options: RequestInit = {}) => {
+    if (url.endsWith("/bootstrap"))
+      return Response.json({
+        data: {
+          library_id: "lib",
+          library_epoch: epoch,
+          authorization_version: "1",
+          csrf_token: "renewed",
+          capabilities: { ai: true, feature_state: { version: grant } },
+        },
+      });
+    if (url.includes("/operations/")) {
+      reads.push(url);
+      return Response.json({
+        data: committed
+          ? { state: "committed", result: { request_id: "known" } }
+          : { state: "unknown" },
+      });
+    }
+    if (url.endsWith("/ai/requests/known"))
+      return Response.json({ data: { id: "known", state: "completed" } });
+    if (!url.endsWith(path)) throw Error(url);
+    posts.push({
+      operation: JSON.parse(String(options.body)).operation_id,
+      grant: new Headers(options.headers).get("X-Feature-Version"),
+    });
+    if (posts.length === 1) throw TypeError("lost");
+    return Response.json({ data: { request_id: "new-job" } });
+  });
+  try {
+    const send = (offer = false) =>
+      server.writeRecoverable(path, body, context, offer);
+    await expect(send()).rejects.toThrow("待核对");
+    const original = posts[0].operation;
+    const saved = sessionStorage.getItem(key)!;
+    expect(JSON.parse(saved)[0]).toMatchObject({
+      operation: original,
+      version: "test-grant",
+      library: "lib." + epoch,
+    });
+    grant = "renewed";
+    vi.resetModules();
+    server = await import("../src/data/server");
+    await server.connect();
+    await expect(send()).rejects.toThrow("待核对");
+    await expect(send(true)).rejects.toThrow("待核对");
+    expect(posts).toEqual([{ operation: original, grant: "test-grant" }]);
+    expect(reads).toEqual(
+      Array(2).fill(
+        "/api/v1/operations/" + original + "?library_epoch=" + epoch,
+      ),
+    );
+    expect(sessionStorage.getItem(key)).toBe(saved);
+    expect(confirm).toHaveBeenCalledTimes(1);
+    confirm.mockReturnValueOnce(true);
+    expect(await send(true)).toEqual({ request_id: "new-job" });
+    expect(posts).toHaveLength(2);
+    expect(posts[1].operation).not.toBe(original);
+    expect(posts[1].grant).toBe("renewed");
+    expect(sessionStorage.getItem(key)).toBe(saved);
+    committed = true;
+    const result = await send();
+    expect((await server.waitAI(result.request_id)).id).toBe("known");
+    expect(sessionStorage.getItem(key)).toBeNull();
+    expect(posts).toHaveLength(2);
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(reads).toEqual(
+      Array(4).fill(
+        "/api/v1/operations/" + original + "?library_epoch=" + epoch,
+      ),
+    );
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("keeps legacy bare question IDs query-only even with a renewed session", async () => {
+  const path = "/ai/questions",
+    body = { question: "legacy" };
+  const key = "gulunote.request." + JSON.stringify([epoch, path, "old", body]);
+  sessionStorage.setItem(key, "original-id");
+  calls = [];
+  await expect(server.writeRecoverable(path, body, "old")).rejects.toThrow(
+    "待核对",
+  );
+  expect(calls.map((c) => c.path)).toEqual([
+    "/bootstrap",
+    "/operations/original-id",
+  ]);
+  expect(sessionStorage.getItem(key)).toBe("original-id");
+});
+
+it("does not automatically replay questions after CSRF renewal or a permission change at dispatch", async () => {
+  const send = () =>
+    server.writeRecoverable("/ai/questions", { question: "renew" }, "chat");
+  const base = fetch;
+  const posts: string[] = [];
+  let renew = false;
+  vi.stubGlobal("fetch", async (url: string, options: RequestInit = {}) => {
+    if (url.endsWith("/ai/questions")) {
+      posts.push(JSON.parse(String(options.body)).operation_id);
+      return Response.json(
+        { error: { code: "CSRF_FAILED", message: "expired" } },
+        { status: 403 },
+      );
+    }
+    if (renew && url.endsWith("/bootstrap"))
+      return Response.json({
+        data: {
+          library_id: "lib",
+          library_epoch: epoch,
+          authorization_version: "1",
+          capabilities: { ai: true, feature_state: { version: "next" } },
+        },
+      });
+    return base(url, options);
+  });
+  await expect(send()).rejects.toThrow("expired");
+  renew = true;
+  await expect(send()).rejects.toThrow("权限已变化");
+  expect(posts).toHaveLength(1);
+});
