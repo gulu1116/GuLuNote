@@ -54,6 +54,28 @@ def after(cursor, key, binding):
     return or_(tasks.c.updated_at < stamp, and_(tasks.c.updated_at == stamp, tasks.c.id > id))
 
 
+def keyword_page(conn, query, q, boundary, limit):
+    # MySQL LOWER 不等价于 Python casefold（如 ß→ss）。只排除肯定不匹配的
+    # ASCII 行。非 ASCII 候选流式精筛，计数和翻页共用一次判定，不积存全集。
+    needle = q.casefold()
+    text = func.concat(tasks.c.title, " ", tasks.c.description)
+    candidate = func.length(text) != func.char_length(text)
+    if needle.isascii():
+        candidate = or_(candidate, func.locate(needle, func.lower(text)) > 0)
+    ordered = query.order_by(tasks.c.updated_at.desc(), tasks.c.id)
+    scan = ordered.where(candidate).with_only_columns(tasks.c.id, text, boundary)
+    total = 0
+    ids = []
+    with conn.execute(scan.execution_options(yield_per=32)) as stream:
+        for tid, content, in_page in stream:
+            if needle in content.casefold():
+                total += 1
+                if in_page and len(ids) < limit + 1:
+                    ids.append(tid)
+    rows = conn.execute(ordered.where(tasks.c.id.in_(ids))).mappings().all() if ids else []
+    return total, rows
+
+
 def page(db, conn, view, anchor_date, completed, q, note_id, cursor, limit):
     require(1 <= limit <= 100, "INVALID_INPUT", "Choose a limit between 1 and 100", 422)
     library = db.identity(conn)
@@ -73,17 +95,16 @@ def page(db, conn, view, anchor_date, completed, q, note_id, cursor, limit):
                             else tasks.c.completed_at.is_(None))
     if view != "all":
         query = query.where(date_filter(view, anchor_date or today))
-    if q:
-        text = func.lower(func.concat(tasks.c.title, " ", tasks.c.description))
-        query = query.where(func.locate(q.lower(), text) > 0)
     if note_id:
         query = query.where(tasks.c.id.in_(select(task_links.c.task_id)
                                           .where(task_links.c.note_id == note_id)))
-    total = conn.scalar(select(func.count()).select_from(query.subquery()))
-    if cursor:
-        query = query.where(after(cursor, key, binding))
-    rows = conn.execute(query.order_by(tasks.c.updated_at.desc(), tasks.c.id)
-                       .limit(limit + 1)).mappings().all()
+    boundary = after(cursor, key, binding) if cursor else True
+    if q:
+        total, rows = keyword_page(conn, query, q, boundary, limit)
+    else:
+        total = conn.scalar(select(func.count()).select_from(query.subquery()))
+        rows = conn.execute(query.where(boundary).order_by(tasks.c.updated_at.desc(), tasks.c.id)
+                           .limit(limit + 1)).mappings().all()
     token = None
     if len(rows) > limit:
         last = rows[limit - 1]

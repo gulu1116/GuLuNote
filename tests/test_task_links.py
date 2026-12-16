@@ -322,3 +322,38 @@ def test_task_ai_sources_and_racing_edits(client, db):
         assert sorted(r.result() for r in results) == [200, 409]
     row = client.get(path).json()["data"]
     assert row["revision"] == "2" and row["note_ids"] == ids
+
+
+def test_task_casefold_pages(client, db):
+    from app.core.types import now
+    from app.modules.tasks.schema import tasks
+
+    pairs = [("Straße", "STRASSE"), ("ﬃ", "ffi"), ("Σ", "ς"), ("İ", "i\u0307"), ("µ", "μ")]
+    terms = [term for pair in pairs for term in pair] + ["i", "e", "é", "ß", "σ"]
+    stamp = now()
+    ids = sorted(uid() for _ in terms)
+    # 同时刻、跨标题与说明，另测部分展开、组合点、重音不折叠与空匹配。
+    rows = [
+        dict(id=tid, title="fold " + term, description="suffix", plan_kind="none",
+             revision=1, created_at=stamp, updated_at=stamp)
+        for tid, term in zip(ids, terms)
+    ]
+    with db.engine.begin() as conn:
+        lid = db.identity(conn)["id"]
+        conn.execute(tasks.insert().values(library_id=lid), rows)
+    for needle in terms + ["ss", "ff", "STRASSE suffix", "absent"]:
+        q = "fold " + needle
+        expected = [r["id"] for r in rows
+                    if q.casefold() in (r["title"] + " " + r["description"]).casefold()]
+        params = {"q": q, "limit": 1}
+        actual = []
+        for _ in range(len(expected) + 1):
+            response = client.get("/api/v1/tasks", params=params)
+            assert response.status_code == 200
+            page = response.json()["data"]
+            assert page["total"] == len(expected)
+            actual.extend(r["id"] for r in page["items"])
+            if not page["has_more"]:
+                break
+            params["cursor"] = page["next_cursor"]
+        assert actual == expected and not page["has_more"]
