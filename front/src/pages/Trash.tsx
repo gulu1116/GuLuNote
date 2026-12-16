@@ -618,7 +618,19 @@ export async function restoreFromLink(
     return { ...row, noteId, authorizationVersion, newRound: item?.newRound };
   };
   valid();
-  const previous = await reserve(item?.newRound ? item : undefined);
+  // 两类确认共用一次查重与占用。另一页已占用时只核对其原号。
+  const pending =
+    restore && item
+      ? {
+          operation: uid(),
+          groupId: group.id,
+          kind: group.kind,
+          libraryId: item.library_id,
+          libraryEpoch: item.library_epoch,
+          revision: item.revision,
+        }
+      : undefined;
+  const previous = await reserve(item?.newRound ? item : undefined, pending);
   if (previous) {
     try {
       await checkStoredRestore(previous, current);
@@ -647,22 +659,11 @@ export async function restoreFromLink(
     }
   }
   if (!restore) return read();
-  if (!item) throw Error();
-  if (!item.newRound) await read();
-  const pending = {
-    operation: uid(),
-    groupId: group.id,
-    kind: group.kind,
-    libraryId: item.library_id,
-    libraryEpoch: item.library_epoch,
-    revision: item.revision,
-  };
-  if (await reserve(item.newRound ? item : undefined, pending))
-    throw new RestoreUnknown();
+  if (!item || !pending) throw Error();
   let unknown = false;
   try {
-    // 新一轮先占用再作最后复读，防止另一入口在旧列表响应迟到前完成提交并清号。
-    if (item.newRound) await read();
+    // 占用覆盖末次复读，避免旧列表迟到时另一入口已经完成提交并清号。
+    await read();
     await restore(async (path, input) => {
       if (
         path !== "/trash/" + group.kind + "/" + group.id + "/restore" ||
