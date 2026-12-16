@@ -58,6 +58,11 @@ export function Knowledge() {
         if (!current()) return;
         if (readDenied(e)) {
           denied.current.add(cache);
+          try {
+            localStorage.removeItem(cache);
+          } catch {
+            // Keep blocking offline reads on this page if storage is disabled.
+          }
           setCards([]);
           setUpdating(undefined);
           setScope(undefined);

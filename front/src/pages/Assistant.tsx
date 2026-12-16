@@ -158,8 +158,14 @@ export function Assistant() {
   const historyGeneration = useRef(0);
   const pageGeneration = useRef(0);
   const access = recoveryScope();
-  function hideHistory() {
+  function invalidateHistoryReads() {
+    // A denial on either route supersedes both outstanding reads.
+    historyGeneration.current++;
     pageGeneration.current++;
+    setLoadingOlder(false);
+  }
+  function hideHistory() {
+    invalidateHistoryReads();
     setEntries((rows) =>
       rows.filter((e) => e.id.startsWith("draft-") && !e.answer),
     );
@@ -336,7 +342,7 @@ export function Assistant() {
     };
   }, [initial?.collectionId]);
   const newTopic = () => {
-    pageGeneration.current++;
+    invalidateHistoryReads();
     setCitation(undefined);
     resetConversation();
     setSessionId("");
@@ -380,7 +386,7 @@ export function Assistant() {
                 : "selected";
       const p = configured.items.find((p: Provider) => p.id === c.provider_id);
       if (p) localStorage.setItem("gulunote.provider", p.id);
-      pageGeneration.current++;
+      invalidateHistoryReads();
       setCitation(undefined);
       resetConversation();
       setProvider(p);
@@ -475,7 +481,7 @@ export function Assistant() {
         setError((e as Error).message);
       }
     } finally {
-      setLoadingOlder(false);
+      if (generation === pageGeneration.current) setLoadingOlder(false);
     }
   };
   const folder = data!.folders.find((f) => f.id === scope);

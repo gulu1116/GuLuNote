@@ -4,6 +4,7 @@ import { act, Children, isValidElement, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { Assistant } from "../src/pages/Assistant";
 import { Knowledge } from "../src/pages/Knowledge";
+import { Conversations } from "../src/components/Conversations";
 import { ConversationMessages } from "../src/components/ConversationMessages";
 import { KnowledgeCardView } from "../src/components/KnowledgeCardView";
 
@@ -24,6 +25,7 @@ vi.mock("../src/data/context", () => ({
 }));
 vi.mock("../src/data/server", () => ({
   api: page.api,
+  resetConversation: vi.fn(),
   recoveryScope: () => page.scope,
   getLibraryEpoch: () => "epoch",
   capabilities: () => ({ ai: true }),
@@ -33,6 +35,7 @@ vi.mock("../src/data/repository", () => ({
   askLibrary: page.ask,
 }));
 vi.mock("../src/components/ResizeHandle", () => ({
+  ResizeHandle: vi.fn(),
   usePanelWidth: () => [400, vi.fn()],
   useAvailableWidth: () => 1200,
 }));
@@ -87,6 +90,8 @@ function Library() {
   nodes = walk(Knowledge());
   return null;
 }
+const older = () =>
+  nodes.find((e) => e.props?.className === "text-button older-messages").props;
 const messages = () => slot(ConversationMessages);
 const focus = () =>
   act(async () => {
@@ -101,6 +106,7 @@ const open = async (chat = true) => {
     JSON.stringify({ id: "s", scope: "all", question: "local input" }),
   );
   const storage = {
+    removeItem: (k: string) => contents.delete(k),
     getItem: (k: string) => contents.get(k) || null,
     setItem: (k: string, v: string) => contents.set(k, v),
   };
@@ -181,9 +187,6 @@ it.each(["denied", "empty"])(
 
 it("ignores a missing page and drops late older entries after a complete empty first page", async () => {
   await open();
-  const older = () =>
-    nodes.find((e) => e.props?.className === "text-button older-messages")
-      .props;
   page.api.mockRejectedValueOnce(
     Object.assign(Error("cursor"), { status: 404 }),
   );
@@ -253,4 +256,150 @@ it("ignores a late denial from a superseded read and hides an unavailable quote 
   await focus();
   expect(nodes).not.toContain("private quote");
   expect(messages().entries[0].answer.text).toBe("answer");
+});
+
+function holdRead() {
+  let resolve!: (v: unknown) => void;
+  let reject!: (e: Error) => void;
+  page.api.mockReturnValueOnce(
+    new Promise((yes, no) => {
+      resolve = yes;
+      reject = no;
+    }),
+  );
+  return { resolve, reject };
+}
+
+it.each(["first", "older"])(
+  "invalidates an outstanding %s read when the other route loses access",
+  async (late) => {
+    await open();
+    page.ask.mockRejectedValueOnce(Error("pending"));
+    await act(async () => messages().submit("pending"));
+    const draft = messages().entries.find((e: any) => e.question === "pending");
+    expect(draft.id).toMatch(/^draft-/);
+    const quote = messages().entries.find((e: any) => e.answer).answer
+      .evidence[0];
+    await act(async () => messages().setEvidence(quote));
+    const paginate = () => act(async () => older().onClick());
+    const held = holdRead();
+    if (late === "first") await focus();
+    else await paginate();
+    expect(nodes).toContain("private quote");
+    page.api.mockRejectedValueOnce(denial);
+    if (late === "first") await paginate();
+    else await focus();
+    expect(messages().entries).toEqual([draft]);
+    expect(nodes).not.toContain("private quote");
+    await act(async () => held.resolve(history));
+    expect(messages().entries).toEqual([draft]);
+    expect(nodes).not.toContain("private quote");
+    expect(slot("textarea").value).toBe("local input");
+    await focus();
+    expect(messages().entries).toContainEqual(draft);
+    expect(messages().entries.some((e: any) => e.id === "one")).toBe(true);
+  },
+);
+
+it("keeps a readable conversation pageable while the previous page is pending", async () => {
+  await open();
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) =>
+    callback(0),
+  );
+  const old = holdRead();
+  await act(async () => older().onClick());
+  await act(async () =>
+    nodes
+      .find((e) => e.props?.["aria-label"] === "展开对话列表")
+      .props.onClick(),
+  );
+  page.api
+    .mockResolvedValueOnce({ items: [] })
+    .mockResolvedValueOnce({ items: [] })
+    .mockResolvedValueOnce({
+      items: [{ ...turn, id: "two", session_id: "other" }],
+      next_before: "two",
+    });
+  await act(async () =>
+    slot(Conversations).onSelect({ id: "other", scope: { kind: "all" } }),
+  );
+  expect(older().disabled).toBe(false);
+  const next = holdRead();
+  await act(async () => older().onClick());
+  await act(async () => old.reject(denial));
+  expect(older().disabled).toBe(true);
+  expect(messages().entries.map((e: any) => e.id)).toEqual(["two"]);
+  await act(async () => next.resolve({ items: [], next_before: null }));
+  expect(messages().entries.map((e: any) => e.id)).toEqual(["two"]);
+  expect(
+    nodes.some((e) => e.props?.className === "text-button older-messages"),
+  ).toBe(false);
+  expect(slot("textarea").value).toBe("local input");
+});
+
+it("evicts only the denied card list across offline remounts until a fresh authorized read", async () => {
+  await open(false);
+  const key = "gulunote.cards.epoch.project.true";
+  const other = [
+    "gulunote.cards.epoch.study.true",
+    "gulunote.cards.else.project.true",
+  ];
+  for (const k of other)
+    localStorage.setItem(k, JSON.stringify([{ ...card, id: "other" }]));
+  const offlineMount = async (id: string) => {
+    page.api.mockRejectedValueOnce(network);
+    await act(async () => root.render(<Library key={id} />));
+  };
+  await offlineMount("before");
+  expect(slot(KnowledgeCardView).card.sources[0].excerpt).toBe("private quote");
+  page.api.mockRejectedValueOnce(denial);
+  await focus();
+  expect(slot(KnowledgeCardView)).toBeUndefined();
+  await offlineMount("after");
+  expect.soft(slot(KnowledgeCardView)).toBeUndefined();
+  expect.soft(localStorage.getItem(key) || "").not.toContain("private quote");
+  for (const k of other) expect(localStorage.getItem(k)).toContain("other");
+  const stale = holdRead();
+  await focus();
+  page.scope = "lib.epoch.2";
+  await act(async () => stale.resolve(cards));
+  expect(slot(KnowledgeCardView)).toBeUndefined();
+  page.api.mockResolvedValueOnce({
+    items: [
+      { ...card, sources: [{ ...card.sources[0], excerpt: "current quote" }] },
+    ],
+    next_offset: null,
+  });
+  await act(async () => root.render(<Library key="authorized" />));
+  expect(slot(KnowledgeCardView).card.id).toBe(card.id);
+  await offlineMount("again");
+  expect(slot(KnowledgeCardView).card.sources[0].excerpt).toBe("current quote");
+});
+
+it("preserves the in-flight draft and current input when paging is denied", async () => {
+  await open();
+  const old = holdRead();
+  await act(async () => older().onClick());
+  let fail!: (e: Error) => void;
+  page.ask.mockReturnValueOnce(
+    new Promise((_, reject) => {
+      fail = reject;
+    }),
+  );
+  await act(async () => {
+    void messages().submit("in flight");
+  });
+  const draft = messages().entries.find((e: any) => e.id === messages().busy);
+  expect(draft.question).toBe("in flight");
+  await act(async () =>
+    old.reject(Object.assign(Error("denied"), { status: 401 })),
+  );
+  expect(messages().entries).toEqual([draft]);
+  expect(messages().busy).toBe(draft.id);
+  page.api.mockRejectedValueOnce(network);
+  await act(async () => fail(network));
+  expect(messages().entries).toMatchObject([
+    { id: draft.id, status: "failed" },
+  ]);
+  expect(slot("textarea").value).toBe("local input");
 });
