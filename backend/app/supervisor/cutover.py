@@ -269,24 +269,56 @@ def confirm_rollback(db, preview_id, confirmation):
     )
     db.gate.check()
     with maintenance(db, "cutover", {"id": preview_id, "old": db.gate.original}):
+        valid(read(directory / "journal.json") == record, "Rollback confirmation changed")
         valid(db.gate.read_active() == record["old"] == db.gate.original, "Source changed")
         snapshot = current(db)
-        valid(record["source"] == digest(inventory(*snapshot[1:])), "Source changed")
-        valid(digest(read(directory / "delta.json")) == record["delta"], "Delta changed")
-        retained = directory / "before.zip"
-        valid(
-            sha(retained.read_bytes()) == record["protected"]
-            and sha((directory / "input.zip").read_bytes()) == record["package"],
-            "Protected package changed",
-        )
-        with isolated(db, record["trial"]) as trial, trial.connect() as conn:
-            actual = capture(conn, directory / "trial-originals")
-            valid(inventory(*actual[1:]) == inventory(*read_package(retained)[1:]), "Trial changed")
-        target = record["new"]
-        with isolated(db, target["db_schema"]) as engine, engine.connect() as conn:
-            actual = capture(conn, db.config.root / target["asset_root"])
-            valid(digest(inventory(*actual[1:])) == record["baseline"], "Candidate changed")
-        return switch(db, record, directory)
+        if record["source"] == digest(inventory(*snapshot[1:])):
+            return finish_rollback(db, record, directory)
+        invalidate_rollback(db, directory, snapshot)
+    # 先持久化作废并正常退出维护，再向调用方报告过期。
+    valid(False, "Source changed")
+
+
+def invalidate_rollback(db, directory, snapshot):
+    """仅持有实例锁和写锁且原套仍在放写时，作废未切换的保全确认。"""
+    path = directory / "journal.json"
+    pending = read(path)
+    before = read(directory / "preview.json")
+    released = read(db.gate.journal)
+    active = db.gate.original
+    valid(
+        pending["mode"] == before["mode"] == "rollback"
+        and pending["phase"] in {"preserved", "invalidated"}
+        and pending["id"] == before["preview_id"] == directory.name
+        and pending["source"] == before["manifest"]
+        and pending["old"] == before["active"] == active == db.gate.read_active()
+        and released["phase"] == "released"
+        and released["new"] == active
+        and released["id"] == active["cutover"] != pending["id"]
+        and released == read(directory.parent / released["id"] / "journal.json")
+        and snapshot[1]["library_heads"][0]["write_seq"] > before["write_seq"],
+        "Cannot prove original suite is still active",
+    )
+    if pending["phase"] == "preserved":
+        atomic_json(path, {**pending, "phase": "invalidated", "reason": "source_changed"})
+
+
+def finish_rollback(db, record, directory):
+    valid(digest(read(directory / "delta.json")) == record["delta"], "Delta changed")
+    retained = directory / "before.zip"
+    valid(
+        sha(retained.read_bytes()) == record["protected"]
+        and sha((directory / "input.zip").read_bytes()) == record["package"],
+        "Protected package changed",
+    )
+    with isolated(db, record["trial"]) as trial, trial.connect() as conn:
+        actual = capture(conn, directory / "trial-originals")
+        valid(inventory(*actual[1:]) == inventory(*read_package(retained)[1:]), "Trial changed")
+    target = record["new"]
+    with isolated(db, target["db_schema"]) as engine, engine.connect() as conn:
+        actual = capture(conn, db.config.root / target["asset_root"])
+        valid(digest(inventory(*actual[1:])) == record["baseline"], "Candidate changed")
+    return switch(db, record, directory)
 
 
 def collection_hits_for_source(engine, snapshot):
@@ -327,7 +359,8 @@ def recover(config, intent):
             snapshot = current(db)
             if (directory / "preview.json").exists():
                 before = read(directory / "preview.json")
-                valid(digest(inventory(*snapshot[1:])) == before["manifest"], "Source changed")
+                if digest(inventory(*snapshot[1:])) != before["manifest"]:
+                    invalidate_rollback(db, directory, snapshot)
             else:
                 valid(not (directory / "journal.json").exists(), "Missing preview")
             if record.get("id") == intent["id"]:

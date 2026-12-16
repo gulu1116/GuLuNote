@@ -72,7 +72,9 @@ def recover_maintenance(config):
         return
     from .cutover import recover
 
-    recover(config, intent_data)
+    with open(config.root / "runtime/write.lock", "a") as lock:
+        locks.flock(lock, locks.LOCK_EX)
+        recover(config, intent_data)
 
 
 def backup(db, target):
