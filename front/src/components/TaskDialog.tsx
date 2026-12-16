@@ -59,6 +59,10 @@ function TaskEditor({ task, onClose }: { task: Task; onClose: () => void }) {
       !!base.scope?.library_id &&
       !!base.scope.library_epoch &&
       sameScope(row.scope, base.scope) &&
+      typeof row.title === "string" &&
+      !!row.title.trim() &&
+      typeof row.description === "string" &&
+      typeof row.editToken === "string" &&
       !!row.editToken &&
       /^\d+$/.test(row.revision ?? "") &&
       [row.remark, row.next_step].every(

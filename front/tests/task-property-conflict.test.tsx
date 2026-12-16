@@ -179,6 +179,10 @@ it.each([
   { ...fresh, id: "x" },
   { ...fresh, library_epoch: "other" },
   { ...fresh, library_id: "other" },
+  { ...fresh, title: undefined },
+  { ...fresh, title: " " },
+  { ...fresh, description: undefined },
+  { ...fresh, description: null },
   { ...fresh, remark: undefined },
   { ...fresh, edit_token: null },
 ])("masks unavailable rereads and discards explicitly %j", async (row) => {
@@ -188,6 +192,8 @@ it.each([
   else lib.api.mockRejectedValueOnce(Error("403"));
   await click("保存属性");
   expect(notice).toContain("不可读取");
+  expect(button("仅重选本机")).toBeUndefined();
+  expect(lib.api).toHaveBeenCalledTimes(1);
   expect(notice).not.toContain("remote");
   expect(button("保存属性").disabled).toBe(true);
   expect(field(0).value).toBe("local");
@@ -213,3 +219,33 @@ it("keeps switched objects separate", async () => {
   await click("属性");
   expect(field(1).value).toBe("remote-n");
 });
+
+it("accepts an empty description and nullable properties, but waits for confirmation", async () => {
+  await open(0);
+  lib.runTask.mockRejectedValueOnce(Error("conflict"));
+  lib.api.mockResolvedValueOnce({
+    ...fresh,
+    description: "",
+    next_step: null,
+    remark: null,
+  });
+  await click("保存属性");
+  await click("仅重选本机备注");
+  expect(field(0).value).toBe("local");
+  expect(lib.runTask).toHaveBeenCalledTimes(1);
+  expect(button("保存属性").disabled).toBeFalsy();
+});
+
+it.each(["title", "description"])(
+  "rejects a partial live row without %s",
+  async (key) => {
+    await open(1);
+    lib.data.tasks = [readTask({ ...fresh, [key]: undefined })];
+    await render();
+    expect(field(1).value).toBe("local");
+    expect(button("仅重选本机")).toBeUndefined();
+    expect(button("保存属性").disabled).toBe(true);
+    expect(lib.runTask).not.toHaveBeenCalled();
+    expect(lib.api).not.toHaveBeenCalled();
+  },
+);

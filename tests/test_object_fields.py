@@ -150,3 +150,17 @@ def test_task_property_conflict(client, db):
         events = read(task + "/events")["items"]
         assert len(events) == len(history) + 1 and events[0]["id"] == saved["event_id"]
         assert events[0]["operation_id"] == confirmed["operation_id"]
+
+
+def test_task_detail_shape(client):
+    task = client.post("/api/v1/tasks", json={
+        "operation_id": uid(), "library_epoch": client.epoch, "title": "valid", "description": "",
+    }).json()["data"]
+    path = "/api/v1/tasks/" + task["id"]
+    row = client.get(path).json()["data"]
+    assert row["title"] == "valid" and row["description"] == ""
+    assert row["next_step"] is row["remark"] is None
+    assert row["edit_token"] and row["note_links"] == row["note_ids"] == []
+    for fields in ({"title": " "}, {"description": None}):
+        assert client.patch(path, json=command(row, fields=fields)).status_code == 422
+    assert client.get(path).json()["data"] == row
