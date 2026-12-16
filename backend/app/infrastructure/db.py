@@ -1,5 +1,6 @@
 from sqlalchemy import create_engine, select
 from app.core.types import uid, now
+from app.core.errors import require
 from .schema import libraries, heads
 from .runtime_gate import RuntimeGate
 
@@ -9,7 +10,7 @@ class Database:
         self.config = config
         config.prepare()
         self.gate = RuntimeGate(config.root)
-        active = self.gate.read_active()
+        active = self.gate.original
         url = config.db_url
         if active.get("db_schema"):
             from sqlalchemy.engine import make_url
@@ -23,6 +24,35 @@ class Database:
             connect_args={"init_command": "SET time_zone='+00:00'", "connect_timeout": 5},
         )
         self.asset_root = config.root / active.get("asset_root", "attachments")
+
+        require(
+            self.asset_root.resolve() == self.asset_root
+            and self.asset_root.is_relative_to(config.root),
+            "MAINTENANCE",
+            "Unsafe original root",
+            423,
+        )
+
+    def verify(self):
+        from app.supervisor.inventory import HEAD, schema
+        from app.supervisor.backup import models
+
+        models()
+        with self.engine.connect() as conn:
+            require(
+                schema(conn) == HEAD,
+                "MAINTENANCE",
+                "Use an isolated candidate for this revision",
+                423,
+            )
+            self.identity(conn)
+            require(
+                conn.exec_driver_sql("SELECT DATABASE()").scalar_one() == self.engine.url.database
+                and self.asset_root.is_dir(),
+                "MAINTENANCE",
+                "Invalid active suite",
+                423,
+            )
 
     def initialize(self):
         # Installer holds the instance lock; normal API startup never creates tables.
@@ -42,4 +72,31 @@ class Database:
                 )
 
     def identity(self, conn):
-        return conn.execute(select(libraries)).mappings().one()
+        lib = conn.execute(select(libraries)).mappings().one()
+        target = self.gate.original
+        if target:
+            require(
+                target.get("library_id", lib["id"]) == lib["id"]
+                and target.get("epoch", lib["epoch"]) == lib["epoch"],
+                "MAINTENANCE",
+                "Active library identity changed",
+                423,
+            )
+        if target.get("cutover"):
+            from app import __version__
+
+            schema, server, revision = conn.exec_driver_sql(
+                "SELECT DATABASE(), @@server_uuid, version_num FROM alembic_version"
+            ).one()
+            require(
+                schema == target["db_schema"]
+                and server == target["server_uuid"]
+                and revision == target["revision"]
+                and target["version"] == __version__
+                and self.asset_root.resolve() == self.asset_root
+                and str(self.asset_root.stat().st_dev) == target["asset_device"],
+                "MAINTENANCE",
+                "Active suite mismatch",
+                423,
+            )
+        return lib

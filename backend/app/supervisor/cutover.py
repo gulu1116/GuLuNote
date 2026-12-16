@@ -1,0 +1,356 @@
+"""部署机离线迁移。确认绑定静止点，候选只在独立空间构建。"""
+
+import json
+import shutil
+from uuid import UUID
+
+from app import __version__
+from app.core.errors import require
+from app.core.types import uid, digest, now
+from app.infrastructure.db import Database
+from app.infrastructure.runtime_gate import atomic_json
+from app.modules.transfer.archive import sha
+from app.platform.files import durable_write
+from .backup import maintenance, models, publish_backup
+from .candidate import build, isolated, load, collection_hits
+from .inventory import (
+    HEAD,
+    OLD,
+    archive_report,
+    capture,
+    convert,
+    difference,
+    inventory,
+    read_package,
+    valid,
+)
+
+
+def read(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def current(db):
+    models()
+    with db.engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
+        valid(
+            conn.exec_driver_sql("SELECT DATABASE()").scalar_one() == db.engine.url.database,
+            "Database resolution mismatch",
+        )
+        snapshot = capture(conn, db.asset_root)
+        db.identity(conn)
+        return snapshot
+
+
+def describe(db, snapshot, mode, source, preview_id):
+    revision, tables, files = snapshot
+    lib = tables["libraries"][0]
+    head = tables["library_heads"][0]
+    before = inventory(tables, files)
+    selected = snapshot
+    package = None
+    if source:
+        valid(source.is_file() and not source.is_symlink(), "Missing or linked package")
+        package = sha(source.read_bytes())
+        selected = read_package(source)
+        valid(sha(source.read_bytes()) == package, "Package changed")
+    expected = inventory(selected[1], selected[2])
+    mapped = inventory(convert(*selected[:2]), selected[2])
+    with db.engine.connect() as conn:
+        server = conn.exec_driver_sql("SELECT @@server_uuid").scalar_one()
+    result = dict(
+        server_uuid=server,
+        asset_device=str(db.asset_root.stat().st_dev),
+        asset_root=str(db.asset_root.relative_to(db.config.root)),
+        target_program=__version__,
+        preview_id=preview_id,
+        mode=mode,
+        package=package,
+        schema=revision,
+        program="0.4.1" if revision == OLD else __version__,
+        target_revision=HEAD,
+        library_id=lib["id"],
+        epoch=lib["epoch"],
+        timezone=lib["timezone"],
+        database=db.engine.url.database,
+        active=db.gate.read_active(),
+        write_seq=head.get("write_seq", head["last_change_seq"]),
+        manifest=digest(before),
+        target_manifest=digest(expected),
+        counts={name: len(items) for name, items in expected.items()},
+        archives=archive_report(selected[1]),
+        impact=difference(before, expected),
+        conversions=difference(expected, mapped),
+        invalidates=["sessions", "receipts", "execution grants", "old jobs"],
+        warning="Sync or export all browser drafts. Record unreachable devices before continuing.",
+        recovery="backups/" + preview_id + "/before.zip",
+    )
+    if mode == "rollback":
+        old = read(db.config.root / "runtime/restore-journal.json")
+        valid(
+            old["phase"] == "released"
+            and old["new"] == result["active"]
+            and old["protected"] == package,
+            "No verified rollback source",
+        )
+        baseline = db.config.root / "backups" / old["id"] / "baseline.json"
+        original = read(baseline)
+        valid(digest(original) == old["baseline"], "Damaged baseline")
+        result["delta"] = difference(original, before)
+        result["unrepresentable"] = [
+            "business_events",
+            "library_history_epochs",
+            "authorization_version",
+            "first_write_seq",
+            "write_seq",
+        ]
+    result["confirmation"] = digest(result)
+    return result
+
+
+def preview(db, mode, source=None):
+    valid(
+        mode in ("upgrade", "restore", "rollback") and bool(source) == (mode != "upgrade"),
+        "Choose upgrade, restore or rollback",
+    )
+    db.gate.check()
+    preview_id = uid()
+    snapshot = current(db)
+    report = describe(db, snapshot, mode, source, preview_id)
+    report["free_bytes"] = shutil.disk_usage(db.config.root).free
+    report["required_bytes"] = space(snapshot, source)
+    return report
+
+
+def space(snapshot, source):
+    size = len(json.dumps(snapshot[1], ensure_ascii=False).encode())
+    size += sum(len(b) for b in snapshot[2].values())
+    return 8 * size + (source.stat().st_size * 4 if source else 0)
+
+
+def probe(config, target, baseline=None):
+    db = Database(config)
+    try:
+        valid(db.gate.read_active() == target, "Unexpected active suite")
+        db.verify()
+        if baseline:
+            report = inventory(*current(db)[1:])
+            valid(digest(report) == baseline, "Cutover baseline mismatch")
+    finally:
+        db.engine.dispose()
+
+
+def prepare(db, report, confirmation, *, candidate, trial, source=None, resume=False):
+    preview_id = report["preview_id"]
+    valid(
+        str(UUID(preview_id)) == preview_id and candidate.casefold() != trial.casefold(),
+        "Invalid target",
+    )
+    db.gate.check()
+    valid(confirmation == report["confirmation"], "Explicit preview confirmation required")
+    valid(
+        report["mode"] in ("upgrade", "restore", "rollback")
+        and bool(source) == (report["mode"] != "upgrade"),
+        "Operation mismatch",
+    )
+    directory = db.config.root / "backups" / preview_id
+    valid(directory.exists() == resume and directory.resolve() == directory, "Preview already used")
+    with maintenance(db, "cutover", {"id": preview_id, "old": db.gate.original}):
+        valid(
+            db.gate.read_active() == db.gate.original and directory.exists() == resume,
+            "Stale runtime",
+        )
+        snapshot = current(db)
+        valid(
+            shutil.disk_usage(db.config.root).free >= space(snapshot, source), "Insufficient space"
+        )
+        if not resume:
+            directory.mkdir(mode=0o700)
+        staged = directory / "input.zip" if source else None
+        if source:
+            valid(not source.is_symlink(), "Linked input")
+            if not resume:
+                durable_write(staged, source.read_bytes())
+                staged.chmod(0o400)
+            valid(sha(source.read_bytes()) == report["package"], "Source package replaced")
+        bound = describe(db, snapshot, report["mode"], staged, preview_id)
+        valid(bound["confirmation"] == confirmation, "Refresh the maintenance preview")
+        protection = directory / "before.zip"
+        if resume:
+            record = read(directory / "journal.json")
+            valid(
+                record["phase"] == "building"
+                and record["trial"] == trial
+                and record["new"]["db_schema"] == candidate
+                and record["old"] == db.gate.original
+                and record["source"] == bound["manifest"]
+                and read(directory / "preview.json") == bound
+                and record["protected"] == sha(protection.read_bytes())
+                and (directory / "interrupted.json").is_file(),
+                "Cannot resume this candidate",
+            )
+        else:
+            atomic_json(directory / "preview.json", bound)
+            record = dict(
+                id=preview_id,
+                phase="protecting",
+                old=db.gate.original,
+                source=bound["manifest"],
+                revision=snapshot[0],
+                program=bound["program"],
+                mode=bound["mode"],
+            )
+            atomic_json(directory / "journal.json", record)
+            publish_backup(snapshot, protection)
+            record.update(protected=sha(protection.read_bytes()), trial=trial)
+        protected = read_package(protection)
+        with isolated(db, trial) as engine:
+            trial_root = directory / "trial-originals"
+            load(engine, protected, trial_root, directory / "trial", resume=resume)
+            expected_hits = collection_hits_for_source(engine, protected)
+        selected = read_package(staged) if staged else protected
+        if resume:
+            target = record["new"]
+        else:
+            target = dict(
+                generation=uid(),
+                db_schema=candidate,
+                library_id=selected[1]["libraries"][0]["id"],
+                epoch=uid(),
+                revision=HEAD,
+                version=__version__,
+                cutover=preview_id,
+            )
+            target["asset_root"] = "stores/" + target["generation"] + "/attachments"
+            record.update(phase="building", new=target)
+            atomic_json(directory / "journal.json", record)
+        baseline, hits = build(db, selected, target, directory, at=expected_hits[0], resume=resume)
+        valid(target["server_uuid"] == bound["server_uuid"], "Unexpected candidate server")
+        if not staged:
+            valid(hits == expected_hits[1], "Saved collection membership changed")
+        atomic_json(directory / "baseline.json", baseline)
+        atomic_json(
+            directory / "transformations.json", difference(inventory(*selected[1:]), baseline)
+        )
+        valid(bound["manifest"] == digest(inventory(*current(db)[1:])), "Source changed")
+        if source:
+            valid(sha(source.read_bytes()) == bound["package"], "Source package replaced")
+        record.update(baseline=digest(baseline))
+        if bound["mode"] == "rollback":
+            atomic_json(directory / "delta.json", bound["delta"])
+            record.update(phase="preserved", delta=digest(bound["delta"]), package=bound["package"])
+            atomic_json(directory / "journal.json", record)
+            return {**record, "preservation_confirmation": digest(record)}
+        return switch(db, record, directory)
+
+
+def switch(db, record, directory):
+    record["phase"] = "switching"
+    atomic_json(directory / "journal.json", record)
+    atomic_json(db.gate.journal, record)
+    atomic_json(db.gate.active, record["new"])
+    probe(db.config, record["new"], record["baseline"])
+    record["phase"] = "verified"
+    atomic_json(db.gate.journal, record)
+    return record
+
+
+def confirm_rollback(db, preview_id, confirmation):
+    """保全和试恢复完成后再核部署机确认，期间任何变化均须重新预览。"""
+    valid(str(UUID(preview_id)) == preview_id, "Invalid preview")
+    directory = db.config.root / "backups" / preview_id
+    record = read(directory / "journal.json")
+    valid(
+        record["id"] == preview_id
+        and record["phase"] == "preserved"
+        and record["mode"] == "rollback"
+        and digest(record) == confirmation,
+        "Confirm preserved data and rollback effects",
+    )
+    db.gate.check()
+    with maintenance(db, "cutover", {"id": preview_id, "old": db.gate.original}):
+        valid(db.gate.read_active() == record["old"] == db.gate.original, "Source changed")
+        snapshot = current(db)
+        valid(record["source"] == digest(inventory(*snapshot[1:])), "Source changed")
+        valid(digest(read(directory / "delta.json")) == record["delta"], "Delta changed")
+        retained = directory / "before.zip"
+        valid(
+            sha(retained.read_bytes()) == record["protected"]
+            and sha((directory / "input.zip").read_bytes()) == record["package"],
+            "Protected package changed",
+        )
+        with isolated(db, record["trial"]) as trial, trial.connect() as conn:
+            actual = capture(conn, directory / "trial-originals")
+            valid(inventory(*actual[1:]) == inventory(*read_package(retained)[1:]), "Trial changed")
+        target = record["new"]
+        with isolated(db, target["db_schema"]) as engine, engine.connect() as conn:
+            actual = capture(conn, db.config.root / target["asset_root"])
+            valid(digest(inventory(*actual[1:])) == record["baseline"], "Candidate changed")
+        return switch(db, record, directory)
+
+
+def collection_hits_for_source(engine, snapshot):
+    at = now()
+    with engine.connect() as conn:
+        return at, collection_hits(conn, snapshot[1], at)
+
+
+def release(db, preview_id):
+    # 仅隔离演练，P01 合流验收前不允许开启真实旧库写入。
+    require(
+        db.config.mode == "test"
+        and "test" in db.config.root.parts
+        and db.engine.url.database.startswith("gulunote_test_"),
+        "MAINTENANCE",
+        "Integrated acceptance required before live writes",
+        423,
+    )
+    path = db.config.root / "runtime/restore-journal.json"
+    with maintenance(db, "release", {"id": preview_id}):
+        record = read(path)
+        valid(record["id"] == preview_id and record["phase"] == "verified", "No verified cutover")
+        probe(db.config, record["new"], record["baseline"])
+        record["phase"] = "released"
+        atomic_json(path, record)
+        atomic_json(db.config.root / "backups" / preview_id / "journal.json", record)
+
+
+def recover(config, intent):
+    """调用者持有实例锁。未替换指针则核对原套，已替换时绝不自动回切。"""
+    valid(intent["operation"] in {"cutover", "release"}, "Inspect legacy restore journal")
+    db = Database(config)
+    try:
+        path = config.root / "runtime/restore-journal.json"
+        record = read(path) if path.exists() else {}
+        if intent["operation"] == "cutover" and db.gate.original == intent["old"]:
+            directory = config.root / "backups" / intent["id"]
+            snapshot = current(db)
+            if (directory / "preview.json").exists():
+                before = read(directory / "preview.json")
+                valid(digest(inventory(*snapshot[1:])) == before["manifest"], "Source changed")
+            else:
+                valid(not (directory / "journal.json").exists(), "Missing preview")
+            if record.get("id") == intent["id"]:
+                valid(record["phase"] == "switching", "Unknown write state")
+                previous = db.gate.original.get("cutover")
+                if previous:
+                    atomic_json(path, read(config.root / "backups" / previous / "journal.json"))
+                else:
+                    atomic_json(path, {**record, "phase": "aborted"})
+            atomic_json(directory / "interrupted.json", {"decision": "retain original"})
+        else:
+            valid(
+                record.get("id") == intent["id"]
+                and record["phase"] in {"switching", "verified", "released"},
+                "Missing activation evidence",
+            )
+            probe(
+                config, record["new"], None if record["phase"] == "released" else record["baseline"]
+            )
+            if record["phase"] == "switching":
+                atomic_json(path, {**record, "phase": "verified"})
+            if record["phase"] == "released":
+                atomic_json(config.root / "backups" / record["id"] / "journal.json", record)
+        db.gate.intent.unlink()
+    finally:
+        db.engine.dispose()

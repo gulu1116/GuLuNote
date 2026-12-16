@@ -32,7 +32,9 @@ class RuntimeGate:
         self.root = root
         self.intent = root / "runtime/maintenance.json"
         self.active = root / "runtime/active.json"
-        self.generation = self.read_active().get("generation")
+        self.original = self.read_active()
+        self.generation = self.original.get("generation")
+        self.journal = root / "runtime/restore-journal.json"
 
     def read_active(self):
         return json.loads(self.active.read_text(encoding="utf-8")) if self.active.exists() else {}
@@ -40,8 +42,17 @@ class RuntimeGate:
     def check(self):
         if self.intent.exists():
             raise Problem("MAINTENANCE", "系统维护中，修改会保留在浏览器，请稍后重试", 423, True)
-        if self.read_active().get("generation") != self.generation:
+        if self.read_active() != self.original:
             raise Problem("LIBRARY_EPOCH_CHANGED", "知识库已切换，请重新连接并检查本机草稿")
+
+        journal = (
+            json.loads(self.journal.read_text(encoding="utf-8")) if self.journal.exists() else {}
+        )
+        if self.original.get("cutover") or (
+            journal.get("id") and journal.get("phase") != "aborted"
+        ):
+            if journal.get("phase") != "released" or journal.get("new") != self.original:
+                raise Problem("MAINTENANCE", "Verify the active suite before writes", 423)
 
     @contextmanager
     def shared(self):

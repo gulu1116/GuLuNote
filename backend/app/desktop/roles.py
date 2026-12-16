@@ -15,8 +15,11 @@ def alembic_config():
     return config
 
 
-def migrate():
-    from alembic import command
+def migrate(*, initialize_empty=False):
+    from sqlalchemy import inspect
+    from app.supervisor.candidate import upgrade
+    from app.supervisor.inventory import HEAD, valid, schema
+    from app.supervisor.backup import models
     from app.core.config import Config
     from app.infrastructure.db import Database
     from app.modules.catalog.service import initialize
@@ -26,13 +29,24 @@ def migrate():
     cfg = Config.load()
     cfg.prepare()
     with open(cfg.root / "runtime/instance.lock", "a") as lock:
-        locks.flock(lock, locks.LOCK_EX | locks.LOCK_NB)
+        try:
+            locks.flock(lock, locks.LOCK_EX | locks.LOCK_NB)
+        except BlockingIOError:
+            raise SystemExit("请先停止应用，再核验迁移状态") from None
         recover_maintenance(cfg)
-        command.upgrade(alembic_config(), "head")
+        models()
         db = Database(cfg)
         try:
-            db.initialize()
-            initialize(db)
+            db.gate.check()
+            if not inspect(db.engine).get_table_names():
+                valid(initialize_empty and not db.gate.original and not db.gate.journal.exists()
+                      and not any(db.asset_root.iterdir()), "Explicit empty initialization required")
+                upgrade(db.engine, HEAD)
+                db.initialize()
+                initialize(db)
+            with db.engine.connect() as connection:
+                valid(schema(connection) == HEAD, "Use an offline upgrade preview")
+            db.verify()
         finally:
             db.engine.dispose()
 
@@ -70,13 +84,11 @@ def main(argv=None):
         threading.Thread(target=watch, daemon=True).start()
         server.run()
     elif role == "migrate":
-        migrate()
+        migrate(initialize_empty=values == ["--initialize-empty"])
     elif role == "alembic":
-        from alembic import command
-
         if values != ["upgrade", "head"]:
             raise ValueError("Unsupported migration command")
-        command.upgrade(alembic_config(), "head")
+        migrate()
     elif role in MODULES:
         runpy.run_module(MODULES[role], run_name="__main__")
     else:

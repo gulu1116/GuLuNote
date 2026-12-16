@@ -7,6 +7,7 @@ from app.core.types import Command, now, iso
 from app.core.errors import require
 from app.main import response, respond
 from app.infrastructure.uow import transact
+from .history import readable
 from .schema import requests, sessions
 from app.infrastructure.schema import jobs
 
@@ -44,10 +45,11 @@ def register(app):
                     .label("position"),
                     func.count().over(partition_by=requests.c.session_id).label("turn_count"),
                 )
+                .select_from(requests)
                 .join(jobs, jobs.c.id == requests.c.job_id)
                 .where(
                     requests.c.library_id == lib["id"],
-                    requests.c.epoch == lib["epoch"],
+                    readable(requests, lib),
                     requests.c.kind == "question",
                     purpose.in_(["general", "compare", "decisions", "weekly"]),
                     *([purpose == workflow] if workflow else []),
@@ -58,11 +60,12 @@ def register(app):
             title = func.coalesce(sessions.c.title, ranked.c.question)
             query = (
                 select(ranked, title.label("session_title"))
+                .select_from(ranked)
                 .outerjoin(
                     sessions,
                     (sessions.c.id == ranked.c.session_id)
                     & (sessions.c.library_id == lib["id"])
-                    & (sessions.c.epoch == lib["epoch"]),
+                    & (readable(sessions, lib)),
                 )
                 .where(ranked.c.position == 1, title.contains(q.strip(), autoescape=True))
                 .order_by(ranked.c.created_at.desc(), ranked.c.id.desc())

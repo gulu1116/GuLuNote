@@ -63,6 +63,8 @@ def create_app(config=None, management=False, lan=False):
     require(not (management and lan), "LOCAL_ONLY", "LAN cannot manage the server", 403)
     config = config or Config.load()
     db = Database(config)
+    db.gate.check()
+    db.verify()
     session_secret(config.root)
     app = FastAPI(title="GuLuNote", version=__version__)
     app.state.db = db

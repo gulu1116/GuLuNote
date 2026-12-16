@@ -27,6 +27,8 @@ def main():
 
     recovery_db = Database(cfg)
     try:
+        recovery_db.gate.check()
+        recovery_db.verify()
         recover_imports(recovery_db)
     finally:
         recovery_db.engine.dispose()

@@ -17,6 +17,10 @@ GRACE = 86400
 
 
 def collect(db, at=None):
+    db.gate.check()
+    if db.gate.original.get("cutover"):
+        # 恢复后的旧依赖未经重新确认，不按旧观察记录删除。
+        return
     at = time.time() if at is None else at
     journal = db.config.root / "runtime/cleanup-observations.json"
     try:

@@ -7,6 +7,7 @@ from sqlalchemy import select
 from app.core.types import Command, Empty, uid, now, iso
 from app.core.errors import require
 from app.infrastructure.uow import transact
+from .history import readable
 from app.main import response, respond
 from app.modules.notes import service as notes
 from .schema import batches, operations
@@ -72,7 +73,7 @@ def register(app, snapshot):
                 dict(row)
                 for row in conn.execute(
                     select(batches)
-                    .where(batches.c.library_id == lib["id"], batches.c.epoch == lib["epoch"])
+                    .where(batches.c.library_id == lib["id"], readable(batches, lib))
                     .order_by(batches.c.created_at.desc())
                     .limit(50)
                 ).mappings()
@@ -100,7 +101,7 @@ def register(app, snapshot):
                     select(batches).where(
                         batches.c.id == id,
                         batches.c.library_id == lib["id"],
-                        batches.c.epoch == lib["epoch"],
+                        readable(batches, lib),
                     )
                 )
                 .mappings()
@@ -118,7 +119,7 @@ def register(app, snapshot):
     def changes(request: Request, note_id: str | None = None):
         with db.engine.connect() as conn:
             lib = db.identity(conn)
-            query = select(operations).where(operations.c.library_id == lib["id"])
+            query = select(operations).where(readable(operations, lib))
             if note_id:
                 query = query.where(operations.c.note_id == note_id)
             rows = [

@@ -1,0 +1,565 @@
+"""仅由离线验证入口提供一组独占、已核实的空 schema。"""
+
+from fastapi.testclient import TestClient
+import pytest
+from sqlalchemy import select, update
+from app.core.errors import Problem
+from app.core.types import uid, now
+from app.infrastructure.db import Database
+from app.infrastructure.schema import heads, jobs
+from app.infrastructure.uow import internal
+from app.main import create_app
+from app.modules.ai.schema import batches, requests, sessions
+from app.supervisor.backup import backup, restore
+from app.supervisor.cutover import preview, release, current
+from app.worker.queue import claim, enqueue
+
+
+def history(tx):
+    session, provider, batch = uid(), uid(), uid()
+    ids = []
+    for i in range(2):
+        request_id = uid()
+        job = enqueue(
+            tx,
+            "ai_question",
+            {"workflow": "general", "provider_snapshot": {"display_name": "previous"}},
+            request_id,
+        )
+        tx.conn.execute(update(jobs).where(jobs.c.id == job).values(state="succeeded"))
+        tx.conn.execute(
+            requests.insert().values(
+                id=request_id,
+                library_id=tx.lid,
+                epoch=tx.epoch,
+                provider_id=provider,
+                provider_revision=1,
+                kind="question",
+                scope_json={"kind": "all"},
+                scope_hash="a" * 64,
+                state="completed",
+                dispatch_state="completed",
+                question=f"round {i}",
+                result_json={"answer": str(i)},
+                job_id=job,
+                session_id=session,
+                created_at=now(),
+            )
+        )
+        ids.append(request_id)
+    tx.conn.execute(
+        sessions.insert().values(
+            id=session, library_id=tx.lid, epoch=tx.epoch, title="renamed", updated_at=now()
+        )
+    )
+    tx.conn.execute(
+        batches.insert().values(
+            id=batch,
+            library_id=tx.lid,
+            epoch=tx.epoch,
+            provider_id=provider,
+            items_json=[{"request_id": ids[0]}],
+            created_at=now(),
+        )
+    )
+    for kind in ("delete", "asset_delete", "history_prune", "ai_question"):
+        enqueue(tx, kind, {}, uid())
+    return ids, batch
+
+
+def check_history(client, ids, batch):
+    def data(path):
+        result = client.get("/api/v1/ai/" + path)
+        assert result.status_code == 200, result.text
+        return result.json()["data"]
+
+    assert [r["id"] for r in data("history")["items"]] == ids
+    session = data("sessions")["items"][0]
+    assert session["count"] == 2 and session["title"] == "renamed"
+    assert data("sessions?q=renamed")["items"] == [session]
+    page = data("history?limit=1")
+    assert page["items"][0]["id"] == ids[1]
+    assert data("history?before_id=" + page["next_before"])["items"][0]["id"] == ids[0]
+    assert data("organization/batches")["items"][0]["id"] == batch
+    assert data("organization/batches/" + batch)["items"][0]["result"]["id"] == ids[0]
+    assert [data("requests/" + rid)["id"] for rid in ids] == ids
+
+
+def exercise_restore(db, schemas):
+    from unittest.mock import patch
+    from app.supervisor import cutover
+    from app.infrastructure.runtime_gate import atomic_json
+    from app.infrastructure.schema import receipts
+    from app.worker.main import run_once
+    from test_p01_package import check_authority
+
+    check_authority(db, db.config.root / "backups")
+    link = trashed_link(db, True)
+    check_trashed_link(current(db), link)
+    with db.engine.connect() as conn:
+        epoch = db.identity(conn)["epoch"]
+    ids, batch = internal(db, epoch, history)
+    with TestClient(create_app(db.config, management=True)) as client:
+        check_history(client, ids, batch)
+        check_trashed_link(current(db), link, client)
+        old_session = client.get("/api/v1/bootstrap").json()["data"]["csrf_token"]
+    path = backup(db, db.config.root / "backups/history.zip")
+    original_file = next(db.asset_root.glob("*/original"))
+    hidden = original_file.with_name("absent")
+    original_file.rename(hidden)
+    try:
+        with pytest.raises(Problem, match="original"):
+            preview(db, "restore", path)
+    finally:
+        hidden.rename(original_file)
+    report = preview(db, "restore", path)
+    data = path.read_bytes()
+    path.write_bytes(data + b"change")
+    with pytest.raises(Problem, match="replaced"):
+        restore(
+            db, path, report["confirmation"], report=report, candidate=schemas[0], trial=schemas[1]
+        )
+    path.write_bytes(data)
+    report = preview(db, "restore", path)
+    with patch.object(cutover.shutil, "disk_usage", return_value=type("Space", (), {"free": 0})):
+        with pytest.raises(Problem, match="Insufficient space"):
+            restore(
+                db,
+                path,
+                report["confirmation"],
+                report=report,
+                candidate=schemas[0],
+                trial=schemas[1],
+            )
+
+    def before_switch(file, value):
+        atomic_json(file, value)
+        if file == db.gate.journal and value["phase"] == "switching":
+            raise SystemExit("before switch")
+
+    from app.supervisor import candidate
+
+    def interrupt_batch(file, value):
+        atomic_json(file, value)
+        if file.parent.name == "candidate" and value.get("table") == "notes":
+            raise SystemExit("batch checkpoint")
+
+    with patch.object(candidate, "atomic_json", interrupt_batch), pytest.raises(SystemExit):
+        restore(
+            db, path, report["confirmation"], report=report, candidate=schemas[4], trial=schemas[5]
+        )
+    restart_twice(db.config)
+    with (
+        patch.object(cutover, "atomic_json", before_switch),
+        pytest.raises(SystemExit, match="before switch"),
+    ):
+        restore(
+            db,
+            path,
+            report["confirmation"],
+            report=report,
+            candidate=schemas[4],
+            trial=schemas[5],
+            resume=True,
+        )
+    print("interrupted candidate resumed after checkpoint verification")
+    restart_twice(db.config)
+    assert db.gate.read_active() == {} and cutover.read(db.gate.journal)["phase"] == "aborted"
+    report = preview(db, "restore", path)
+
+    def interrupt(file, value):
+        atomic_json(file, value)
+        if file == db.gate.active or (file == db.gate.journal and value["phase"] == "released"):
+            raise SystemExit("power loss")
+
+    with (
+        patch.object(cutover, "atomic_json", interrupt),
+        pytest.raises(SystemExit, match="power loss"),
+    ):
+        restore(
+            db, path, report["confirmation"], report=report, candidate=schemas[0], trial=schemas[1]
+        )
+    db.engine.dispose()
+    restart_twice(db.config)
+    action = cutover.read(db.gate.journal)
+    assert action["phase"] == "verified"
+    active = Database(db.config)
+    assert action["new"]["epoch"] != epoch
+    with pytest.raises(Problem):
+        claim(active)
+    with pytest.raises(Problem):
+        create_app(active.config)
+    with (
+        patch.object(cutover, "atomic_json", interrupt),
+        pytest.raises(SystemExit, match="power loss"),
+    ):
+        release(active, action["id"])
+    restart_twice(active.config)
+    for _ in range(2):
+        active.engine.dispose()
+        active = Database(active.config)
+        from app.desktop.roles import migrate
+
+        migrate()
+        with TestClient(create_app(active.config, management=True)) as client:
+            assert (
+                client.get("/api/v1/bootstrap").json()["data"]["library_epoch"]
+                == action["new"]["epoch"]
+            )
+            client.cookies.set("gulunote_session", old_session)
+            assert (
+                client.post(
+                    "/api/v1/notes",
+                    headers={"x-csrf-token": old_session},
+                    json={"library_epoch": epoch, "operation_id": uid()},
+                ).status_code
+                == 403
+            )
+            check_history(client, ids, batch)
+            check_trashed_link(current(active), link, client)
+        assert claim(active) is None and run_once(active) is False
+        with active.engine.connect() as conn:
+            assert not conn.execute(select(receipts)).first()
+            assert all(
+                r.epoch == epoch and r.state in ("succeeded", "needs_confirmation")
+                for r in conn.execute(select(jobs))
+            )
+    with active.engine.connect() as conn:
+        assert conn.scalar(select(heads.c.first_write_seq)) is None
+
+    def interrupt_first(tx):
+        enqueue(tx, "thumbnail", {}, uid())
+        raise SystemExit("before commit")
+
+    with pytest.raises(SystemExit):
+        internal(active, action["new"]["epoch"], interrupt_first)
+    restart_twice(active.config)
+    assert claim(active) is None
+    with active.engine.connect() as conn:
+        assert conn.scalar(select(heads.c.first_write_seq)) is None
+    internal(active, action["new"]["epoch"], lambda tx: enqueue(tx, "thumbnail", {}, uid()))
+    active.engine.dispose()
+    restart_twice(active.config)
+    active = Database(active.config)
+    with active.engine.connect() as conn:
+        assert conn.scalar(select(heads.c.first_write_seq)) == action["new"]["watermark"] + 1
+    pointer = active.gate.read_active()
+    atomic_json(active.gate.active, {**pointer, "epoch": uid()})
+    try:
+        with pytest.raises(Problem):
+            active.gate.check()
+        with pytest.raises(Problem):
+            create_app(active.config)
+    finally:
+        atomic_json(active.gate.active, pointer)
+    with active.engine.begin() as conn:
+        conn.execute(update(requests).values(library_id=uid()))
+        conn.execute(update(batches).values(library_id=uid()))
+    with TestClient(create_app(active.config, management=True)) as client:
+        assert not client.get("/api/v1/ai/history").json()["data"]["items"]
+        assert not client.get("/api/v1/ai/sessions").json()["data"]["items"]
+        assert client.get("/api/v1/ai/requests/" + ids[0]).status_code == 404
+        assert client.get("/api/v1/ai/organization/batches/" + batch).status_code == 404
+    with active.engine.begin() as conn:
+        conn.execute(update(requests).values(library_id=pointer["library_id"]))
+        conn.execute(update(batches).values(library_id=pointer["library_id"]))
+    print(
+        "missing file, low space, stale package, pre-switch, mismatched pointer, foreign history OK"
+    )
+    print(
+        "restore, history, sessions, rename, batches, old jobs, interrupted switch/release/first write OK"
+    )
+    exercise_rollback(active, action, schemas[2:4])
+    active.engine.dispose()
+
+
+def exercise_upgrade(db, schemas):
+    from sqlalchemy import Engine, event, inspect
+    from app.supervisor.backup import recover_maintenance
+    from app.supervisor.candidate import isolated
+    from app.supervisor.inventory import HEAD, OLD, inventory
+
+    from test_p01_package import check_authority
+
+    check_authority(db, db.config.root / "backups")
+    link = trashed_link(db, False)
+    from app.desktop.roles import migrate
+
+    source = current(db)
+    with pytest.raises(Problem, match="offline upgrade"):
+        migrate(initialize_empty=True)
+    assert current(db) == source
+    check_trashed_link(source, link)
+    assert source[0] == OLD
+    original = inventory(*source[1:])
+    pointer = db.gate.read_active()
+    archives = source[1]["note_legacy_archives"]
+    assert len(archives) == 1
+    for index, stop in enumerate([3, 7]):
+        count = 0
+
+        def interrupt(conn, cursor, statement, params, context, many):
+            nonlocal count
+            if conn.engine.url.database != schemas[index * 2]:
+                return
+            sql = statement.strip().lower()
+            if sql.startswith("alter table library_heads add column write_seq") or (
+                count and sql.startswith(("alter table", "create table"))
+            ):
+                count += 1
+                if count == stop:
+                    raise RuntimeError("Interrupted DDL")
+
+        event.listen(Engine, "after_cursor_execute", interrupt)
+        try:
+            report = preview(db, "upgrade")
+            with pytest.raises(RuntimeError, match="Interrupted DDL"):
+                restore(
+                    db,
+                    None,
+                    report["confirmation"],
+                    report=report,
+                    candidate=schemas[index * 2],
+                    trial=schemas[index * 2 + 1],
+                )
+        finally:
+            event.remove(Engine, "after_cursor_execute", interrupt)
+        with isolated(db, schemas[index * 2]) as partial:
+            assert any(
+                c["name"] == "write_seq" for c in inspect(partial).get_columns("library_heads")
+            )
+            with partial.connect() as conn:
+                assert (
+                    conn.exec_driver_sql("select version_num from alembic_version").scalar_one()
+                    == OLD
+                )
+        for _ in range(2):
+            recover_maintenance(db.config)
+            assert db.gate.read_active() == pointer
+            assert inventory(*current(db)[1:]) == original
+        print("DDL failure", count, "unpublished, source equal after two recoveries")
+    report = preview(db, "upgrade")
+    active = restore(
+        db, None, report["confirmation"], report=report, candidate=schemas[4], trial=schemas[5]
+    )
+    assert db.gate.read_active() == active["new"]
+    new = Database(db.config)
+    release(new, active["id"])
+    revision, data, files = current(new)
+    assert revision == HEAD and files == source[2]
+    for name in ["task_note_links", "note_tags", "note_versions", "assets", "folder_closure"]:
+        assert inventory({name: data[name]}, {}) == inventory({name: source[1][name]}, {})
+    with TestClient(create_app(new.config, management=True)) as client:
+        check_trashed_link(current(new), link, client)
+        archive = client.get("/api/v1/ai/organization/legacy-archive").json()["data"]
+        assert archive["note_ids"] == [archives[0]["id"]]
+        note = client.get("/api/v1/notes/" + archives[0]["id"]).json()["data"]
+        assert note["folder_id"] == archives[0]["folder_id"] and note["archived_at"]
+    exercise_rollback(new, active, schemas[6:8])
+    new.engine.dispose()
+    print("0016 -> 0017 verified, archive, links, history and originals equal")
+
+
+def trashed_link(db, broken):
+    from app.core.types import name_parts, content_hash
+    from app.modules.catalog.schema import folders, closure, sections
+    from app.modules.notes.schema import notes
+    from app.modules.tasks.schema import tasks, task_links
+    from app.modules.assets.schema import assets
+
+    folder, task, d = uid(), uid(), uid()
+    with db.engine.begin() as c:
+        lid = db.identity(c)["id"]
+        section, root = c.execute(
+            select(sections.c.id, sections.c.root_folder_id).where(sections.c.code == "work")
+        ).one()
+        a = c.scalar(select(assets.c.owner_note_id))
+        name, key, hash_ = name_parts("recycled")
+        c.execute(
+            folders.insert().values(
+                id=folder,
+                library_id=lid,
+                section_id=section,
+                parent_id=root,
+                name=name,
+                name_key=key,
+                name_key_hash=hash_,
+                is_root=False,
+                state="active",
+                revision=1,
+            )
+        )
+        for parent, depth in [(folder, 0), (root, 1)]:
+            c.execute(
+                closure.insert().values(
+                    library_id=lid, ancestor_id=parent, descendant_id=folder, depth=depth
+                )
+            )
+        c.execute(
+            notes.insert().values(
+                id=d,
+                library_id=lid,
+                folder_id=folder,
+                title="D",
+                markdown="D",
+                content_hash=content_hash("D", "D"),
+                revision=1,
+                is_favorite=False,
+                is_pinned=False,
+                state="active",
+                created_at=now(),
+                updated_at=now(),
+            )
+        )
+        c.execute(
+            tasks.insert().values(
+                id=task,
+                library_id=lid,
+                title="A+D",
+                description="",
+                plan_kind="none",
+                revision=1,
+                created_at=now(),
+                updated_at=now(),
+            )
+        )
+        for note in [a, d]:
+            c.execute(task_links.insert().values(task_id=task, note_id=note, is_broken=False))
+        group = dict(state="trashed", trashed_at=now(), trash_group_id=folder, revision=2)
+        c.execute(update(folders).where(folders.c.id == folder).values(**group))
+        c.execute(update(notes).where(notes.c.id == d).values(**group))
+        if broken:
+            c.execute(update(task_links).where(task_links.c.note_id == d).values(is_broken=True))
+    return task, a, d, folder, broken
+
+
+def check_trashed_link(snapshot, link, client=None):
+    task, a, d, group, broken = link
+    rows = snapshot[1]
+    edges = {r["note_id"]: r["is_broken"] for r in rows["task_note_links"] if r["task_id"] == task}
+    assert edges == {a: False, d: broken}
+    assert next(f["trash_group_id"] for f in rows["folders"] if f["id"] == group) == group
+    assert next(n["trash_group_id"] for n in rows["notes"] if n["id"] == d) == group
+    if client:
+        assert client.get("/api/v1/notes/" + d).status_code == 410
+        assert client.get("/api/v1/notes/" + a).status_code == 200
+        listing = client.get("/api/v1/tasks").json()["data"]["items"]
+        assert set(next(t["note_ids"] for t in listing if t["id"] == task)) == {a, d}
+    print("A+D", edges, "group", group, "A 200 D 410" if client else "source")
+
+
+def restart_twice(config):
+    from app.supervisor.backup import recover_maintenance
+    from app.platform import locks
+
+    for _ in range(2):
+        with open(config.root / "runtime/instance.lock", "a") as instance:
+            locks.flock(instance, locks.LOCK_EX | locks.LOCK_NB)
+            recover_maintenance(config)
+        restarted = Database(config)
+        restarted.verify()
+        restarted.engine.dispose()
+
+
+def exercise_rollback(active, action, schemas):
+    from sqlalchemy import delete
+    from app.infrastructure.schema import tombstones
+    from app.modules.assets.schema import assets, refs
+    from app.modules.notes.schema import notes
+    from app.modules.catalog.schema import note_tags
+    from app.modules.transfer.archive import sha
+    from app.platform.files import durable_write
+    from app.supervisor.inventory import read_package
+    from app.supervisor.cutover import confirm_rollback
+
+    epoch = action["new"]["epoch"]
+    path = active.config.root / "backups" / action["id"] / "before.zip"
+    data = b"synthetic increment"
+    aid = uid()
+    key = aid + "/original"
+    durable_write(active.asset_root / key, data)
+    with TestClient(create_app(active.config, management=True)) as client:
+        boot = client.get("/api/v1/bootstrap").json()["data"]
+        added = client.post(
+            "/api/v1/notes",
+            json={"operation_id": uid(), "library_epoch": epoch, "title": "increment"},
+            headers={"x-csrf-token": boot["csrf_token"]},
+        ).json()["data"]["id"]
+
+    def increment(tx):
+        tx.conn.execute(
+            assets.insert().values(
+                id=aid,
+                library_id=tx.lid,
+                owner_note_id=added,
+                storage_key=key,
+                original_name="added.txt",
+                mime="text/plain",
+                bytes=len(data),
+                sha256=sha(data),
+                state="ready",
+                thumbnail_status="none",
+                created_at=now(),
+            )
+        )
+        tx.conn.execute(refs.insert().values(asset_id=aid, ref_kind="explicit", ref_owner_id=added))
+        note, tag = tx.conn.execute(select(note_tags.c.note_id, note_tags.c.tag_id).limit(1)).one()
+        tx.conn.execute(
+            delete(note_tags).where(note_tags.c.note_id == note, note_tags.c.tag_id == tag)
+        )
+        removed = tx.conn.scalar(
+            select(notes.c.id).where(
+                notes.c.state == "trashed", notes.c.trash_group_id == notes.c.id
+            )
+        )
+        assert removed
+        tx.conn.execute(delete(notes).where(notes.c.id == removed))
+        tx.change("note", removed, 2, "delete")
+        tx.conn.execute(
+            tombstones.insert().values(
+                library_id=tx.lid,
+                epoch=tx.epoch,
+                entity_type="note",
+                entity_id=removed,
+                delete_seq=tx.head["last_change_seq"],
+                deleted_at=now(),
+            )
+        )
+        return removed
+
+    removed = internal(active, epoch, increment)
+    report = preview(active, "rollback", path)
+    for name, key_ in (
+        ("notes", "added"),
+        ("notes", "removed"),
+        ("note_tags", "removed"),
+        ("tombstones", "added"),
+        ("assets", "added"),
+        ("originals", "added"),
+        ("operation_receipts", "added"),
+    ):
+        assert report["delta"][name][key_]
+    record = restore(
+        active, path, report["confirmation"], report=report, candidate=schemas[0], trial=schemas[1]
+    )
+    assert record["phase"] == "preserved" and active.gate.read_active() == action["new"]
+    protected = active.config.root / "backups" / record["id"]
+    _, rows, files = read_package(protected / "before.zip")
+    assert files["assets/" + key] == (protected / "trial-originals" / key).read_bytes() == data
+    assert added in {r["id"] for r in rows["notes"]}
+    assert removed in {r["entity_id"] for r in rows["tombstones"]}
+    assert not rows["operation_receipts"]
+    with pytest.raises(Problem):
+        confirm_rollback(active, record["id"], "stale")
+    assert active.gate.read_active() == action["new"]
+    result = confirm_rollback(active, record["id"], record["preservation_confirmation"])
+    assert result["new"]["epoch"] != epoch
+    rollback = Database(active.config)
+    release(rollback, result["id"])
+    restart_twice(active.config)
+    _, rows, files = current(rollback)
+    ids = {r["id"] for r in rows["notes"]}
+    assert removed in ids and added not in ids and "assets/" + key not in files
+    assert (active.asset_root / key).read_bytes() == data
+    rollback.engine.dispose()
+    print("rollback preserved notes, deleted note, tombstone, tag edge, originals, fresh epoch OK")

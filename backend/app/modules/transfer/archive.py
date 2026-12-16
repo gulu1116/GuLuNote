@@ -9,6 +9,7 @@ import zipfile
 import re
 import os
 from pathlib import PurePosixPath
+from uuid import uuid4
 from app.core.errors import require
 
 
@@ -43,8 +44,14 @@ def _unpack(path, max_bytes):
                 "压缩包包含不安全路径",
                 422,
             )
-            if entry.is_dir():
-                continue
+            require(
+                entry.orig_filename == name
+                and not entry.is_dir()
+                and stat.S_IFMT(mode) in (0, stat.S_IFREG),
+                "INVALID_ARCHIVE",
+                "Invalid member",
+                422,
+            )
             require(
                 str(p) == name and name not in files, "INVALID_ARCHIVE", "包内路径重复或不规范", 422
             )
@@ -65,21 +72,39 @@ def _unpack(path, max_bytes):
     return files
 
 
-def pack(path, files, manifest):
+def pack(path, files, manifest, *, validate=None):
     manifest = {
         **manifest,
         "format_version": 1,
         "files": [{"path": p, "bytes": len(b), "sha256": sha(b)} for p, b in sorted(files.items())],
         "complete": True,
     }
-    tmp = path.with_suffix(".tmp")
-    with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_STORED) as z:
-        for name, data in files.items():
-            z.writestr(name, data)
-        z.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
-    with open(tmp, "rb+") as f:
-        os.fsync(f.fileno())
-    durable_replace(tmp, path)
+    encoded = json.dumps(manifest, ensure_ascii=False, indent=2).encode()
+    require(
+        len(files) + 1 <= 10000 and sum(map(len, files.values())) + len(encoded) <= 2 * 1024**3,
+        "INVALID_ARCHIVE",
+        "Package exceeds restore limits",
+        422,
+    )
+    tmp = path.with_name(path.name + "." + uuid4().hex + ".tmp")
+    try:
+        with tmp.open("xb") as stream:
+            from app.platform.files import restrict_private_path
+
+            restrict_private_path(tmp)
+            with zipfile.ZipFile(stream, "w", compression=zipfile.ZIP_STORED) as z:
+                for name, data in files.items():
+                    z.writestr(name, data)
+                z.writestr("manifest.json", encoded)
+            stream.flush()
+            os.fsync(stream.fileno())
+        if validate:
+            validate(tmp)
+        else:
+            verify(unpack(tmp), manifest["format"])
+        durable_replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def verify(files, format):

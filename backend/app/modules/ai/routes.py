@@ -10,6 +10,7 @@ from app.core.types import Command, Expected, Empty, Counter, uid
 from app.core.errors import require
 from app.main import response, respond
 from app.infrastructure.uow import transact
+from .history import readable
 from app.infrastructure.schema import jobs
 from app.modules.notes import service as notes
 from .schema import providers, requests, citations, analyses
@@ -348,9 +349,9 @@ def register(app):
 
     def snapshot(id):
         with db.engine.connect() as c:
-            lid = db.identity(c)["id"]
+            library = db.identity(c)
             r = (
-                c.execute(select(requests).where(requests.c.id == id, requests.c.library_id == lid))
+                c.execute(select(requests).where(requests.c.id == id, readable(requests, library)))
                 .mappings()
                 .first()
             )
@@ -410,7 +411,15 @@ def register(app):
                 dict(e)
                 for e in c.execute(select(citations).where(citations.c.request_id == id)).mappings()
             ]
+            from types import SimpleNamespace
+            from .sources import validate
+            from app.core.errors import Problem
             for e in ev:
+                try:
+                    validate(SimpleNamespace(conn=c, lid=library["id"]), r, [e])
+                except Problem:
+                    e.update(excerpt="", state="unavailable")
+                    data["selection"] = None
                 e["source_revision"] = str(e["source_revision"])
             data["evidence"] = ev
             a = c.execute(select(analyses).where(analyses.c.id == id)).mappings().first()
@@ -433,7 +442,7 @@ def register(app):
             lib = db.identity(conn)
             filters = [
                 requests.c.library_id == lib["id"],
-                requests.c.epoch == lib["epoch"],
+                readable(requests, lib),
                 requests.c.kind == "question",
             ]
             if session_id:
@@ -476,7 +485,7 @@ def register(app):
                 .where(
                     analyses.c.note_id == note_id,
                     requests.c.library_id == lib["id"],
-                    requests.c.epoch == lib["epoch"],
+                    readable(requests, lib),
                 )
                 .order_by(requests.c.created_at.desc(), requests.c.id.desc())
                 .limit(1)
@@ -517,7 +526,7 @@ def register(app):
                 .where(
                     analyses.c.note_id == note_id,
                     requests.c.library_id == lib["id"],
-                    requests.c.epoch == lib["epoch"],
+                    readable(requests, lib),
                     requests.c.state == "completed",
                 )
                 .order_by(requests.c.created_at.desc(), requests.c.id.desc())
@@ -563,7 +572,7 @@ def register(app):
         def action(tx):
             r = (
                 tx.conn.execute(
-                    select(requests).where(requests.c.id == id, requests.c.library_id == tx.lid)
+                    select(requests).where(requests.c.id == id, requests.c.library_id == tx.lid, requests.c.epoch == tx.epoch)
                 )
                 .mappings()
                 .first()

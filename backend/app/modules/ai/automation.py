@@ -75,6 +75,10 @@ def schedule(tx, rule, note, nonce=None):
 
 
 def on_save(tx, note):
+    from app.infrastructure.uow import access
+    session = access.get()
+    if session and session[3].startswith("POST /imports"):
+        return
     for rule in tx.conn.execute(
         select(rules).where(rules.c.library_id == tx.lid, rules.c.enabled.is_(True))
     ).mappings():

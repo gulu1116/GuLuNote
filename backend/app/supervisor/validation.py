@@ -26,9 +26,7 @@ def validate_relationships(tables):
         valid(row["note_id"] in notes and row["tag_id"] in tags, "笔记标签关联不完整")
     for row in tables["task_note_links"]:
         valid(row["task_id"] in tasks, "待办关联所属事项缺失")
-        # Older backups can contain links left behind by a deleted note.
-        if row["note_id"] not in notes or notes[row["note_id"]]["state"] != "active":
-            row["is_broken"] = True
+        valid(row["note_id"] in notes or row["is_broken"], "Unmarked missing task link")
     for aid, kind, owner in refs:
         a = assets.get(aid)
         valid(a is not None, "资源引用指向不存在的附件")
@@ -44,8 +42,6 @@ def validate_relationships(tables):
         else:
             valid(False, "未知资源引用类型")
     for n in notes.values():
-        if n["state"] != "active":
-            continue
         documents = [("current", n["id"], n["markdown"])] + [
             ("version", v["id"], v["markdown"])
             for v in versions.values()
@@ -61,3 +57,80 @@ def validate_relationships(tables):
                     and (aid, kind, owner) in refs,
                     "正文或历史所需的附件关联不完整",
                 )
+
+
+def validate_tree(tables):
+    sections = tables["sections"]
+    roots = {s["root_folder_id"]: s["id"] for s in sections}
+    require(
+        len(roots) == len(sections) == 4
+        and {s["code"] for s in sections} == {"work", "study", "life", "inbox"},
+        "INVALID_BACKUP",
+        "Invalid sections",
+        422,
+    )
+    folders = {f["id"]: f for f in tables["folders"]}
+    require(set(roots) <= folders.keys(), "INVALID_BACKUP", "Missing section root", 422)
+    expected = set()
+    for folder in folders.values():
+        node, seen = folder, set()
+        while True:
+            require(
+                node and node["id"] not in seen and node["section_id"] == folder["section_id"],
+                "INVALID_BACKUP",
+                "Invalid folder hierarchy",
+                422,
+            )
+            expected.add((node["id"], folder["id"], len(seen)))
+            seen.add(node["id"])
+            if node["id"] in roots:
+                require(
+                    node["is_root"]
+                    and node["parent_id"] is None
+                    and node["section_id"] == roots[node["id"]],
+                    "INVALID_BACKUP",
+                    "Bad root",
+                    422,
+                )
+                break
+            require(not node["is_root"], "INVALID_BACKUP", "Invalid nested root", 422)
+            node = folders.get(node["parent_id"])
+    actual = {(r["ancestor_id"], r["descendant_id"], r["depth"]) for r in tables["folder_closure"]}
+    require(actual == expected, "INVALID_BACKUP", "Folder closure mismatch", 422)
+    for note in tables["notes"]:
+        require(
+            note["folder_id"] in folders
+            and content_hash(note["title"], note["markdown"]) == note["content_hash"],
+            "INVALID_BACKUP",
+            "Note location or digest mismatch",
+            422,
+        )
+
+
+def validate_history(tables):
+    lib = tables["libraries"][0]
+    epochs = {e["epoch"] for e in tables.get("library_history_epochs", [])}
+    require(lib["epoch"] not in epochs, "INVALID_BACKUP", "Ambiguous history", 422)
+    epochs.add(lib["epoch"])
+    jobs = {j["id"]: j for j in tables["jobs"]}
+    requests = {r["id"]: r for r in tables["ai_requests"]}
+    for name in (
+        "ai_requests",
+        "ai_session_metadata",
+        "ai_organization_batches",
+        "ai_organization_operations",
+        "business_events",
+    ):
+        require(
+            all(r["epoch"] in epochs for r in tables.get(name, [])),
+            "INVALID_BACKUP",
+            "Unknown history origin",
+            422,
+        )
+    for r in requests.values():
+        job = jobs.get(r["job_id"])
+        require(job and job["epoch"] == r["epoch"], "INVALID_BACKUP", "Missing workflow", 422)
+    for batch in tables["ai_organization_batches"]:
+        for item in batch["items_json"]:
+            r = requests.get(item["request_id"])
+            require(r and r["epoch"] == batch["epoch"], "INVALID_BACKUP", "Missing result", 422)

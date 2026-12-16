@@ -52,6 +52,8 @@ def load_handlers():
 
 def main():
     db = Database(Config.load())
+    db.gate.check()
+    db.verify()
     load_handlers()
     from app.infrastructure.runtime_gate import atomic_json
     import os

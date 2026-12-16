@@ -272,8 +272,13 @@ def commit(db, tx, id, cmd):
 
 def recover_imports(db):
     """Compensate uncommitted deterministic files while the instance lock is held."""
+    db.gate.check()
+    if db.gate.original.get("cutover"):
+        return
     with db.engine.connect() as c:
-        rows = list(c.execute(select(transfers).where(transfers.c.kind == "import")).mappings())
+        lib = db.identity(c)
+        rows = list(c.execute(select(transfers).where(transfers.c.kind == "import",
+                    transfers.c.library_id == lib["id"], transfers.c.epoch == lib["epoch"])).mappings())
         known = {r["payload_json"]["file"] for r in rows}
         for row in rows:
             if row["state"] != "preview":
