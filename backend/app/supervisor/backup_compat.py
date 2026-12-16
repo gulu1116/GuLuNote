@@ -63,7 +63,10 @@ def upgrade_snapshot(tables, manifest, target):
             422,
         )
     # 分步升级可能在后续表才发现错误，不向调用方暴露部分转换结果。
-    tables = deepcopy(tables)
+    try:
+        tables = deepcopy(tables)
+    except RecursionError:
+        require(False, "INVALID_BACKUP", "旧备份嵌套数据无法安全复制", 422)
     if source == "6f8bae938482":
         for table, fields in [
             ("notes", ["archived_at", "trashed_at", "trash_group_id"]),

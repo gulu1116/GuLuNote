@@ -61,3 +61,39 @@ def test_legacy_heads_and_receipts():
                 upgrade_snapshot(bad, meta, target)
             assert (err.value.code, err.value.status) == ("INVALID_BACKUP", 422)
             assert (bad, meta) == unchanged
+
+
+def test_nested_legacy_receipt_copy():
+    import json
+
+    lid, epoch = uid(), uid()
+    rows = {
+        "library_heads": [
+            dict(library_id=lid, last_change_seq=4, tree_revision=1, search_revision=2)
+        ],
+        "operation_receipts": [
+            dict(
+                library_id=lid,
+                epoch=epoch,
+                operation_id=uid(),
+                request_hash=digest({"operation": i}),
+                http_status=200,
+                response_json={"fields": [{"value": i}]},
+            )
+            for i in range(3)
+        ],
+    }
+    meta = {"schema_revision": "0016_knowledge", "counts": {k: len(v) for k, v in rows.items()}}
+    original = json.dumps([rows, meta])
+    converted, _ = upgrade_snapshot(rows, meta, "0017_library_safety")
+    converted["operation_receipts"][-1]["response_json"]["fields"].clear()
+    assert json.dumps([rows, meta]) == original
+    last = rows["operation_receipts"][-1]["response_json"]
+    for _ in range(520):
+        last["fields"] = [last["fields"]]
+    original = json.dumps([rows, meta])
+    rows, meta = json.loads(original)
+    with pytest.raises(Problem) as failure:
+        upgrade_snapshot(rows, meta, "0017_library_safety")
+    assert (failure.value.code, failure.value.status) == ("INVALID_BACKUP", 422)
+    assert json.dumps([rows, meta]) == original
