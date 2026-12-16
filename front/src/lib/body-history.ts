@@ -33,6 +33,16 @@ export class BodyHistory {
   finishComposition() {
     this.composing = false;
   }
+  // The native command already changed the document. Move the shared
+  // cursor once, including any adjacent edits CodeMirror grouped together.
+  follow(current: Frame, target: string, redo: boolean) {
+    const branch = redo ? this.future : this.past;
+    let i = branch.length;
+    while (i > 0 && branch[i - 1].body !== target) i--;
+    branch.splice(Math.max(0, i - 1));
+    (redo ? this.past : this.future).push(current);
+    this.composing = false;
+  }
   step(current: Frame, redo: boolean) {
     const target = (redo ? this.future : this.past).pop();
     if (target) (redo ? this.past : this.future).push(current);

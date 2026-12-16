@@ -5,6 +5,8 @@ import {
   Annotation,
   EditorState,
   Transaction,
+  StateEffect,
+  MapMode,
   type ChangeSet,
 } from "@codemirror/state";
 import { markdown } from "@codemirror/lang-markdown";
@@ -12,6 +14,9 @@ import {
   defaultKeymap,
   history,
   historyKeymap,
+  invertedEffects,
+  undoDepth,
+  redoDepth,
   indentWithTab,
 } from "@codemirror/commands";
 import {
@@ -42,15 +47,53 @@ function editorRange(raw: string, range: { from: number; to: number }) {
   return { anchor: offset(range.from), head: offset(range.to) };
 }
 
-function applyChanges(raw: string, changes: ChangeSet, lineBreak: string) {
+// CodeMirror history contains LF-only text. Keep the erased non-default
+// separators at their original positions in the inverse transaction.
+const separator = StateEffect.define<{ at: number; text: string }>({
+  map(value, changes) {
+    const at = changes.mapPos(value.at, 1, MapMode.TrackAfter);
+    return at === null ? undefined : { ...value, at };
+  },
+});
+function removedBreaks(raw: string, changes: ChangeSet, lineBreak: string) {
+  const effects: StateEffect<unknown>[] = [];
+  const offset = orderedOffsets(raw);
+  changes.iterChanges((from, to) => {
+    if (from === to) return;
+    const deleted = raw.slice(offset(from), offset(to));
+    let extra = 0;
+    for (const match of deleted.matchAll(/\r\n?|\n/g)) {
+      const text = match[0];
+      if (text !== lineBreak)
+        effects.push(separator.of({ at: from + match.index - extra, text }));
+      extra += text.length - 1;
+    }
+  });
+  return effects;
+}
+
+function applyChanges(
+  raw: string,
+  changes: ChangeSet,
+  lineBreak: string,
+  transactions: readonly Transaction[],
+) {
+  const restored = new Map<number, string>();
+  for (const tr of transactions)
+    for (const effect of tr.effects)
+      if (effect.is(separator))
+        restored.set(effect.value.at, effect.value.text);
+
   // Retain untouched spans verbatim, even in files with mixed endings.
   let result = "",
     cursor = 0;
   const sourceOffset = orderedOffsets(raw);
-  changes.iterChanges((from, to, _start, _end, inserted) => {
+  changes.iterChanges((from, to, start, _end, inserted) => {
     result +=
       raw.slice(cursor, sourceOffset(from)) +
-      inserted.sliceString(0, inserted.length, lineBreak);
+      inserted
+        .toString()
+        .replace(/\n/g, (_, i: number) => restored.get(start + i) ?? lineBreak);
     cursor = sourceOffset(to);
   });
   return result + raw.slice(cursor);
@@ -59,6 +102,7 @@ function applyChanges(raw: string, changes: ChangeSet, lineBreak: string) {
 export function SourceEditor({
   value,
   onChange,
+  onHistory,
   onComposition,
   onSave,
   highlight,
@@ -75,7 +119,8 @@ export function SourceEditor({
   initialRange?: { from: number; to: number };
   onRange?: (from: number, to: number) => void;
   value: string;
-  onChange: (s: string) => void;
+  onChange: (s: string, replay?: "undo" | "redo") => void;
+  onHistory?: (redo: boolean) => void;
   onComposition: (b: boolean) => void;
   onSave: () => void;
   highlight?: string;
@@ -100,6 +145,7 @@ export function SourceEditor({
   const lineBreak = useRef(value.match(/\r\n?|\n/)?.[0] ?? "\n");
   const latest = useRef({
     onChange,
+    onHistory,
     onComposition,
     onSave,
     onCommand,
@@ -111,6 +157,7 @@ export function SourceEditor({
   });
   latest.current = {
     onChange,
+    onHistory,
     onComposition,
     onSave,
     onCommand,
@@ -127,7 +174,28 @@ export function SourceEditor({
         doc: value,
         extensions: [
           markdown(),
+          // After a page-level undo or mode change the view is new. Only
+          // fall back to the shared stack when history() has no local step.
+          EditorView.domEventHandlers({
+            beforeinput(event, view) {
+              const forward = event.inputType === "historyRedo";
+              if (
+                (!forward && event.inputType !== "historyUndo") ||
+                !latest.current.onHistory ||
+                (forward ? redoDepth : undoDepth)(view.state)
+              )
+                return false;
+              event.preventDefault();
+              latest.current.onHistory(forward);
+              return true;
+            },
+          }),
           history(),
+          invertedEffects.of((tr) =>
+            tr.docChanged
+              ? removedBreaks(source.current, tr.changes, lineBreak.current)
+              : [],
+          ),
           syntaxHighlighting(defaultHighlightStyle),
           keymap.of([
             {
@@ -156,8 +224,19 @@ export function SourceEditor({
                 source.current,
                 update.changes,
                 lineBreak.current,
+                update.transactions,
               );
-              latest.current.onChange(source.current);
+              const replay = update.transactions.find(
+                (t) => t.isUserEvent("undo") || t.isUserEvent("redo"),
+              );
+              latest.current.onChange(
+                source.current,
+                replay
+                  ? replay.isUserEvent("redo")
+                    ? "redo"
+                    : "undo"
+                  : undefined,
+              );
             }
             if (update.selectionSet || update.docChanged) {
               const selection = update.state.selection.main;

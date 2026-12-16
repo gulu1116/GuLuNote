@@ -1383,7 +1383,12 @@ function NoteEditor({
                 onCommand={setCommand}
                 onSelectionChange={setRewriteSelection}
                 value={body}
-                onChange={(body) => edit({ ...current.current, body })}
+                onHistory={step}
+                onChange={(body, replay) => {
+                  if (replay)
+                    history.current.follow(frame(), body, replay === "redo");
+                  edit({ ...current.current, body }, !!replay);
+                }}
                 onComposition={setComposing}
                 onSave={() => void save(true)}
                 highlight={

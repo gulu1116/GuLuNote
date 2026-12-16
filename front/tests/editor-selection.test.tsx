@@ -2,6 +2,7 @@ import "fake-indexeddb/auto";
 import { afterEach, expect, it, vi } from "vitest";
 import { act, Children, isValidElement, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
+import { undo, redo } from "@codemirror/commands";
 import type { EditorView, ViewUpdate } from "@codemirror/view";
 import type { Transaction, TransactionSpec } from "@codemirror/state";
 import { Editor } from "../src/pages/Editor";
@@ -25,6 +26,7 @@ const testPage = vi.hoisted(() => ({
     folderId: null,
   },
   view: undefined as EditorView | undefined,
+  beforeInput: [] as ((e: InputEvent, view: EditorView) => boolean | void)[],
 }));
 vi.mock("react-router-dom", async (load) => ({
   ...(await load<typeof import("react-router-dom")>()),
@@ -56,10 +58,18 @@ vi.mock("../src/data/repository", async (load) => ({
 }));
 vi.mock("@codemirror/view", async (load) => {
   const actual = await load<typeof import("@codemirror/view")>();
+  const handlers = actual.EditorView.domEventHandlers;
+  const pending: typeof testPage.beforeInput = [];
+  vi.spyOn(actual.EditorView, "domEventHandlers").mockImplementation((spec) => {
+    const handle = spec.beforeinput;
+    if (handle) pending.push((event, view) => handle.call(view, event, view));
+    return handlers(spec);
+  });
   return {
     ...actual,
     EditorView: new Proxy(actual.EditorView, {
       construct(_, [config]) {
+        testPage.beforeInput = pending.splice(0);
         const view = {
           state: config.state,
           dom: config.parent,
@@ -128,6 +138,7 @@ async function open(body: string, query = new URLSearchParams()) {
   testPage.query = query;
   testPage.key = "one";
   testPage.drafts = [];
+  testPage.beforeInput = [];
   const win = Object.assign(new EventTarget(), {
     HTMLIFrameElement: class {},
     matchMedia: () => Object.assign(new EventTarget(), { matches: false }),
@@ -275,6 +286,113 @@ for (const eol of ["\n", "\r\n"]) {
       expect(warning).toBe(false);
       check(replacement, raw.indexOf(word), raw.indexOf(word) + 2);
       expect(testPage.drafts).toEqual([]);
+    },
+  );
+}
+
+async function historyAction(mode: string, forward: boolean) {
+  if (mode === "keyboard") return key(forward ? "y" : "z");
+  await act(async () => {
+    if (mode === "commands") {
+      expect((forward ? redo : undo)(view())).toBe(true);
+    } else {
+      const preventDefault = vi.fn();
+      const event = {
+        inputType: forward ? "historyRedo" : "historyUndo",
+        preventDefault,
+      } as unknown as InputEvent;
+      const index = testPage.beforeInput.findIndex((handle) =>
+        handle(event, view()),
+      );
+      expect(index).toBeGreaterThanOrEqual(0);
+      if (mode === "beforeinput")
+        expect(index).toBe(testPage.beforeInput.length - 1);
+      expect(preventDefault).toHaveBeenCalledTimes(1);
+    }
+  });
+}
+for (const first of ["\r\n", "\n"]) {
+  const second = first === "\n" ? "\r\n" : "\n";
+  it.each(["commands", "beforeinput", "keyboard"])(
+    "preserves the removed second separator after " +
+      JSON.stringify(first) +
+      " via %s",
+    async (mode) => {
+      const prefix = "😀甲" + first + "乙",
+        raw = prefix + second + "丙",
+        joined = prefix + "丙";
+      await open(raw);
+      const from = lf(prefix).length;
+      await act(async () =>
+        view().dispatch({ selection: { anchor: from, head: from + 1 } }),
+      );
+      check(raw, prefix.length, prefix.length + second.length);
+      await enter("");
+      check(joined, prefix.length);
+      await historyAction(mode, false);
+      check(raw, prefix.length, prefix.length + second.length);
+      await historyAction(mode, true);
+      check(joined, prefix.length);
+      await enter("新");
+      check(prefix + "新丙", prefix.length + 1);
+      expect(testPage.drafts).toEqual([joined, raw, joined, prefix + "新丙"]);
+    },
+  );
+  it(
+    "does not add a second page undo for native undo after " +
+      JSON.stringify(first),
+    async () => {
+      const prefix = "首" + first + "中",
+        raw = prefix + second + "尾";
+      await open(raw);
+      const anchor = lf(prefix).length;
+      await act(async () =>
+        view().dispatch({ selection: { anchor, head: anchor + 1 } }),
+      );
+      await enter("");
+      await historyAction("beforeinput", false);
+      await key("z");
+      check(raw, prefix.length, prefix.length + second.length);
+      await key("y");
+      check(prefix + "尾", prefix.length);
+      await historyAction("remounted", false);
+      check(raw, prefix.length, prefix.length + second.length);
+      expect(testPage.drafts).toEqual([prefix + "尾", raw, prefix + "尾", raw]);
+    },
+  );
+  it(
+    "keeps a native group of adjacent deletions as a single page step " +
+      JSON.stringify(first),
+    async () => {
+      const prefix = "首" + first + "中",
+        raw = prefix + second + first + "尾";
+      await open(raw);
+      const anchor = lf(prefix).length;
+      await act(async () =>
+        view().dispatch({ selection: { anchor, head: anchor + 1 } }),
+      );
+      await enter("");
+      check(prefix + first + "尾", prefix.length);
+      await act(async () =>
+        view().dispatch({
+          changes: { from: anchor, to: anchor + 1 },
+          selection: { anchor },
+        }),
+      );
+      check(prefix + "尾", prefix.length);
+      await historyAction("commands", false);
+      check(raw, prefix.length, prefix.length + second.length);
+      await key("y");
+      check(prefix + "尾", prefix.length);
+      await key("z");
+      check(raw, prefix.length, prefix.length + second.length);
+      expect(testPage.drafts).toEqual([
+        prefix + first + "尾",
+        prefix + "尾",
+        raw,
+        prefix + "尾",
+        raw,
+      ]);
     },
   );
 }
