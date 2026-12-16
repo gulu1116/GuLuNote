@@ -103,7 +103,7 @@ def exercise_restore(db, schemas):
         check_history(client, ids, batch)
         check_trashed_link(current(db), link, client)
         old_session = client.get("/api/v1/bootstrap").json()["data"]["csrf_token"]
-    path = backup(db, db.config.root / "backups/history.zip")
+    path, origin = paired_origin(db)
     original_file = next(db.asset_root.glob("*/original"))
     hidden = original_file.with_name("absent")
     original_file.rename(hidden)
@@ -201,6 +201,7 @@ def exercise_restore(db, schemas):
         from app.desktop.roles import migrate
 
         migrate()
+        verify_paired_origin(active, origin)
         with TestClient(create_app(active.config, management=True)) as client:
             assert (
                 client.get("/api/v1/bootstrap").json()["data"]["library_epoch"]
@@ -563,3 +564,145 @@ def exercise_rollback(active, action, schemas):
     assert (active.asset_root / key).read_bytes() == data
     rollback.engine.dispose()
     print("rollback preserved notes, deleted note, tombstone, tag edge, originals, fresh epoch OK")
+
+
+def paired_origin(db):
+    """同一任务在源与整包中修订均为 2，正文修订均为 6。"""
+    from app.core.types import content_hash, name_parts
+    from app.modules.catalog.schema import tags, note_tags, sections
+    from app.modules.tasks.schema import tasks, task_links
+    from app.modules.notes.schema import notes
+
+    a, b, c, task, first, second = [uid() for _ in range(6)]
+    with db.engine.begin() as conn:
+        library = db.identity(conn)["id"]
+        folder = conn.scalar(select(sections.c.root_folder_id).where(sections.c.code == "work"))
+        for nid in [a, b, c]:
+            conn.execute(
+                notes.insert().values(
+                    id=nid,
+                    library_id=library,
+                    folder_id=folder,
+                    title="paired",
+                    markdown="copy",
+                    content_hash=content_hash("paired", "copy"),
+                    revision=6,
+                    is_favorite=False,
+                    is_pinned=False,
+                    state="active",
+                    created_at=now(),
+                    updated_at=now(),
+                )
+            )
+        conn.execute(
+            tasks.insert().values(
+                id=task,
+                library_id=library,
+                title="joint",
+                description="",
+                plan_kind="none",
+                revision=2,
+                created_at=now(),
+                updated_at=now(),
+            )
+        )
+        for nid in [a, c]:
+            conn.execute(task_links.insert().values(task_id=task, note_id=nid, is_broken=False))
+        for tid, label in [(first, "first"), (second, "second")]:
+            n, k, h = name_parts(label)
+            conn.execute(
+                tags.insert().values(
+                    id=tid, name=n, name_key=k, name_key_hash=h, revision=1, library_id=library
+                )
+            )
+            conn.execute(note_tags.insert().values(note_id=a, tag_id=tid, library_id=library))
+    path = backup(db, db.config.root / "backups/history.zip")
+    with db.engine.begin() as conn:
+        conn.execute(
+            update(task_links)
+            .where(task_links.c.task_id == task, task_links.c.note_id == c)
+            .values(note_id=b)
+        )
+        conn.execute(
+            note_tags.delete().where(note_tags.c.note_id == a, note_tags.c.tag_id == second)
+        )
+        conn.execute(
+            update(notes)
+            .where(notes.c.id == a)
+            .values(markdown="source", content_hash=content_hash("paired", "source"))
+        )
+    with TestClient(create_app(db.config, management=True)) as client:
+        old_task = next(
+            r for r in client.get("/api/v1/tasks").json()["data"]["items"] if r["id"] == task
+        )
+        changed, same = [client.get("/api/v1/notes/" + nid).json()["data"] for nid in [a, b]]
+    assert set(old_task["note_ids"]) == {a, b} and changed["tags"] == ["first"]
+    return path, (old_task, changed, same, c, first)
+
+
+def verify_paired_origin(db, origin):
+    old_task, changed, same, c, tag = origin
+    before = current(db)
+    with TestClient(create_app(db.config, management=True)) as client:
+        boot = client.get("/api/v1/bootstrap").json()["data"]
+        client.headers["x-csrf-token"] = boot["csrf_token"]
+
+        def denied(path, row, data, method="PUT"):
+            payload = dict(
+                library_id=boot["library_id"],
+                library_epoch=boot["library_epoch"],
+                operation_id=uid(),
+                edit_token=row["edit_token"],
+                **data,
+            )
+            response = client.request(method, "/api/v1/" + path, json=payload)
+            assert response.status_code == 409, (path, response.text)
+            print(path, response.json()["meta"]["request_id"], response.json()["error"]["code"])
+
+        task = next(
+            r
+            for r in client.get("/api/v1/tasks").json()["data"]["items"]
+            if r["id"] == old_task["id"]
+        )
+        assert task["revision"] == old_task["revision"] == "2"
+        assert set(task["note_ids"]) == {changed["id"], c}
+        path = "tasks/" + task["id"]
+        denied(
+            path,
+            old_task,
+            dict(title="old", expected_revision="2", note_ids=[*old_task["note_ids"], c]),
+        )
+        denied(path + "/completion", old_task, dict(completed=True, expected_revision="2"))
+        for row in [changed, same]:
+            path = "notes/" + row["id"]
+            fresh = client.get("/api/v1/" + path).json()["data"]
+            assert fresh["revision"] == row["revision"] == "6"
+            assert (fresh["state_hash"] == row["state_hash"]) == (row is same)
+            denied(
+                path + "/content",
+                row,
+                dict(
+                    writer_id=uid(),
+                    client_seq="8",
+                    base_revision="6",
+                    base_content_hash=row["content_hash"],
+                    save_kind="auto",
+                    title="paired",
+                    markdown="old",
+                ),
+            )
+        assert set(client.get("/api/v1/notes/" + changed["id"]).json()["data"]["tags"]) == {
+            "first",
+            "second",
+        }
+        path = "notes/" + changed["id"]
+        denied(path + "/title", changed, dict(expected_revision="6", title="old"))
+        denied(
+            path + "/move",
+            changed,
+            dict(expected_revision="6", target_folder_id=changed["folder_id"]),
+            "POST",
+        )
+        denied(path + "/tags", changed, dict(expected_revision="6", tag_ids=[tag]))
+    assert before == current(db)
+    print("paired task 2 AB/AC, note 6 A/AB and same content, snapshot unchanged")
