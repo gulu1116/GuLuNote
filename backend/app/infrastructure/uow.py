@@ -45,6 +45,9 @@ def lookup(tx, operation_id):
     )
     if row and row["local_only"]:
         require(access.get() and access.get()[2], "LOCAL_ONLY", "Use the management endpoint", 403)
+    if row and not row["route"] and access.get() and access.get()[3].startswith("GET "):
+        # 旧回执没有对象路由，单凭操作号无法核实当前可读性。只能按原命令核对。
+        return None
     if row and row["route"]:
         path = row["route"].split(" ", 1)[1].removeprefix("/api/v1")
         parts = path.split("/")

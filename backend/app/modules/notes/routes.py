@@ -1,5 +1,5 @@
 from typing import Literal
-from pydantic import Field
+from pydantic import Field, StrictBool
 from fastapi import Request
 from sqlalchemy import select, delete, update, func
 from app.core.types import Command, Expected, Counter, name_parts, uid
@@ -44,7 +44,7 @@ class Rename(Expected):
 
 
 class Flag(Expected):
-    value: bool
+    value: StrictBool
 
 
 class Tags(Expected):
@@ -293,25 +293,36 @@ def register(app):
             lambda tx: service.get(tx.conn, tx.lid, id),
         )
 
-    @app.put("/api/v1/notes/{id}/favorite")
-    def favorite(id: str, cmd: Flag, request: Request):
+    def flag(request, id, cmd, kind, field):
+        def action(tx):
+            row = service.public(service.get(tx.conn, tx.lid, id))
+            original = note_proof(db, tx.conn, tx.library, row)
+            check(cmd, original, cmd.expected_revision)
+            if row[field] == cmd.value:
+                return {**original, field: cmd.value}
+            service.metadata(tx, id, cmd, kind)
+            updated = service.public(service.get(tx.conn, tx.lid, id))
+            tx.event(
+                "note", id, kind, int(row["revision"]), int(updated["revision"]),
+                delta={field: cmd.value},
+            )
+            return {**note_proof(db, tx.conn, tx.library, updated), field: updated[field]}
+
         return write(
             request,
             cmd,
-            "PUT /notes/" + id + "/favorite",
-            lambda tx: service.metadata(tx, id, cmd, "favorite"),
+            f"PUT /notes/{id}/{kind}",
+            action,
             lambda tx: service.get(tx.conn, tx.lid, id),
         )
 
+    @app.put("/api/v1/notes/{id}/favorite")
+    def favorite(id: str, cmd: Flag, request: Request):
+        return flag(request, id, cmd, "favorite", "is_favorite")
+
     @app.put("/api/v1/notes/{id}/pin")
     def pin(id: str, cmd: Flag, request: Request):
-        return write(
-            request,
-            cmd,
-            "PUT /notes/" + id + "/pin",
-            lambda tx: service.metadata(tx, id, cmd, "pin"),
-            lambda tx: service.get(tx.conn, tx.lid, id),
-        )
+        return flag(request, id, cmd, "pin", "is_pinned")
 
     @app.put("/api/v1/notes/{id}/tags")
     def set_tags(id: str, cmd: Tags, request: Request):
