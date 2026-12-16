@@ -14,6 +14,10 @@ from test_object_fields import command
 API = "/api/v1/"
 
 
+def selected(notes, task):
+    return dict(kind="selected_notes", note_ids=notes, include_tasks=True)
+
+
 def exercise(client, db, mapped):
     enable(client)
     provider = post(client, "/providers", display_name="mock", kind="mock").json()["data"]
@@ -21,7 +25,7 @@ def exercise(client, db, mapped):
     task, other = [post(client, "/tasks", title="same", description="body\n说明：line",
                         note_ids=notes).json()["data"] for _ in range(2)]
     # Both tasks are accessible in the same scope. Only one was cited.
-    scope = dict(kind="selected_notes", note_ids=notes, include_tasks=True)
+    scope = selected(notes, task)
     req = send(client, "/ai/questions", provider_id=provider["id"], scope=scope, question="body")
     rid = req["request_id"]
     path = API + "ai/requests/" + rid
@@ -105,3 +109,91 @@ def test_local_task_history(client, db):
 
 def test_mapped_task_history(client, db):
     exercise(client, db, True)
+
+
+def boundary(client, db, mapped):
+    from types import SimpleNamespace
+    import pytest
+    from app.core.errors import Problem
+    from app.modules.ai import sources
+
+    enable(client)
+    provider = post(client, "/providers", display_name="mock", kind="mock").json()["data"]
+    samples = []
+    for length in (1999, 2000, 2001, 2004):
+        description = "😀\n" + "文" * (length-3) + "尾"
+        assert len(description) == length
+        note = post(client, "/notes", title="same", markdown="source").json()["data"]["id"]
+        task = post(client, "/tasks", title="same", description=description, note_ids=[note]).json()["data"]
+        rid = send(client, "/ai/questions", provider_id=provider["id"],
+                   scope=selected([note], task), question="text")["request_id"]
+        with patch("app.modules.ai.service.invoke", return_value={"answer": "summary", "citations": ["E2"]}):
+            drain(db)
+        result = post(client, "/ai/requests/"+rid+"/actions", kind="note", title="summary")
+        assert result.status_code == 200, result.text
+        card, = client.get(API+"ai/cards?include_summary=true&request_id="+rid).json()["data"]["items"]
+        samples.append((length, description, task["id"], rid, card["id"]))
+    enable(client, False)
+    epoch = rotate(db) if mapped else client.epoch
+    with (TestClient(create_app(db.config, management=True)) if mapped else nullcontext(client)) as current, \
+            patch("app.modules.ai.service.invoke") as spy:
+        current.epoch = epoch
+        current.headers["x-csrf-token"] = bootstrap(current)["csrf_token"]
+        read = lambda url: current.get(url).json()["data"]
+        for length, original, tid, rid, card in samples:
+            path = API+"tasks/"+tid
+            base = read(path)
+            assert base["description"] == original
+
+            def check(expected):
+                view = read(API+"ai/cards/"+card)
+                source, = view["sources"]
+                assert source["id"] == tid and view["state"] == expected, (length, expected, view["state"])
+                turn = read(API+"ai/requests/"+rid)
+                citation, = [e for e in turn["evidence"] if e["source_kind"] == "task"]
+                assert citation["source_id"] == tid
+                assert citation["state"] == ("active" if expected == "current" else "unavailable")
+                if expected == "current":
+                    assert citation["excerpt"] == source["excerpt"] and source["excerpt"].endswith(original[:2000])
+                else:
+                    assert not citation["excerpt"]
+                    assert bool(source["excerpt"]) == (expected == "changed")
+
+            def change(**fields):
+                response = current.patch(path, json=command(read(path), fields=fields))
+                assert response.status_code == 200, response.text
+
+            check("current")
+            change(remark="remark")
+            check("current")
+            change(next_step="next")
+            check("current")
+            assert current.patch(path, json=command(base, fields={"remark": "stale"})).status_code == 409
+            with db.engine.connect() as conn:
+                request = conn.execute(select(requests).where(requests.c.id == rid)).mappings().one()
+                source = conn.execute(select(citations).where(
+                    citations.c.request_id == rid, citations.c.source_kind == "task")).mappings().one()
+                with pytest.raises(Problem, match="来源内容"):
+                    sources.validate(SimpleNamespace(conn=conn, lid=request["library_id"]), request, [source])
+
+            for changed in (original + ("12345" if length == 2004 else "123456789"),
+                            original[:-1] + "改", original[:-1]):
+                change(description=changed)
+                check("changed" if length <= 2000 else "missing")
+                change(description=original)
+                check("current")
+            with db.engine.begin() as conn:
+                conn.execute(update(citations).where(citations.c.request_id == rid,
+                    citations.c.source_kind == "task").values(content_hash="0"*64))
+            check("missing")
+        assert claim(db) is None
+        enable(current)
+        assert claim(db) is None and not spy.called
+
+
+def test_local_boundary(client, db):
+    boundary(client, db, False)
+
+
+def test_mapped_boundary(client, db):
+    boundary(client, db, True)

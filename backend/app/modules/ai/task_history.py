@@ -60,13 +60,14 @@ def compare(tx, request_id, old, *, card=False):
     _check(fields)
     state, kind, start, due, description = fields.groups()
     original = dict(id=task_id, revision=revision, title=source["title"], description=description)
-    if sources.task_hash(original) != source["content_hash"]:
+    full = sources.task_hash(original) == source["content_hash"]
+    if not full:
         # For a truncated legacy excerpt only an exact match to the original
         # full-description digest proves equality. Never invent the unseen suffix.
         _check(len(description) == 2000 and row["description"].startswith(description)
                and sources.task_hash({**original, "description": row["description"]}) == source["content_hash"])
     same = (
-        row["title"] == source["title"] and row["description"][:2000] == description
+        row["title"] == source["title"] and (not full or row["description"] == description)
         and state == ("已完成" if row["completed_at"] else "未完成")
         and kind == row["plan_kind"] and start == str(row["plan_start"] or "未安排")
         and due == str(row["due_date"] or "未设置")
