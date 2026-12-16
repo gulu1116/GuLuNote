@@ -1150,7 +1150,8 @@ it.each(["shared", "blind", "receipt", "unknown"])(
       edit_token: "U-1",
     };
     const u = readTask(row);
-    const batch = taskSelectionBatch([u, task]);
+    const revisions = new Map<string, bigint>();
+    const batch = taskSelectionBatch([u, task], revisions);
     const remove = {
       type: "task.patch" as const,
       task,
@@ -1252,8 +1253,24 @@ it.each(["shared", "blind", "receipt", "unknown"])(
     expect(result.tasks[1].revision).toBe("7");
     const retry = server.executeServer(remove);
     if (pending) {
-      if (committed) expect((await retry).tasks[0].revision).toBe("8");
-      else await expect(retry).rejects.toThrow("stale selection");
+      if (committed) {
+        const saved = (await retry).tasks[0];
+        expect(saved.revision).toBe("8");
+        // 新一批撤销的依据是解除回执 r8。即使共享页被换出，仍记得 U 写回见过 r9。
+        const undo = taskSelectionBatch([saved], revisions, true);
+        expect(undo.stale.has(saved)).toBe(true);
+        await expect(
+          server.executeServer({
+            type: "task.patch",
+            task: saved,
+            add: ["A"],
+            batch: undo,
+            verifySelection(_, stale) {
+              if (stale) throw Error("stale undo");
+            },
+          }),
+        ).rejects.toThrow("stale undo");
+      } else await expect(retry).rejects.toThrow("stale selection");
       expect(operation).toBeTruthy();
       expect(requests).toEqual([
         "/tasks/U",
@@ -1283,6 +1300,70 @@ it.each(["shared", "blind", "receipt", "unknown"])(
     }
     await server.synchronize();
     expect(requests.at(-1)).toContain("cursor=cursor");
+  },
+);
+
+it.each(["committed", "unknown"])(
+  "checks the pending link undo before considering newer shared evidence (%s)",
+  async (outcome) => {
+    const { pendingLinkUndo, taskSelectionBatch } = await import(
+      "../src/data/tasks"
+    );
+    const { local, rememberBodies } = await import("../src/data/note-cache");
+    const { scope, writes, lose } = mockTasks();
+    const data = await server.loadServer();
+    const task = data.tasks[0];
+    const revisions = new Map<string, bigint>();
+    const undo = () =>
+      server.executeServer({
+        type: "task.patch",
+        task,
+        add: ["N"],
+        batch: taskSelectionBatch([task], revisions, true),
+        verifySelection(_, stale) {
+          if (stale) throw Error("stale undo");
+        },
+      });
+    lose(true, true);
+    await expect(undo()).rejects.toThrow("结果未确认");
+    expect(pendingLinkUndo(task, "N")).toBe(true);
+    expect(pendingLinkUndo(task, "A")).toBe(false);
+    expect(writes[0].body).toEqual({
+      ...scope,
+      expected_revision: "7",
+      edit_token: "original",
+      operation_id: expect.any(String),
+      add_note_ids: ["N"],
+      fields: {},
+    });
+    const other = {
+      ...data,
+      tasks: [{ ...task, revision: "9", editToken: "newer" }],
+    };
+    await rememberBodies(other, epoch, {
+      data: other,
+      library: scope.library_id,
+    });
+    lose(false, outcome === "unknown");
+    const pending = undo();
+    if (outcome === "committed")
+      expect((await pending).tasks[0].revision).toBe("8");
+    else await expect(pending).rejects.toThrow("stale undo");
+    expect(pendingLinkUndo(task, "N")).toBe(outcome === "unknown");
+    const receipts = vi
+      .mocked(fetch)
+      .mock.calls.filter(([url]) => String(url).includes("/operations/"));
+    expect(receipts.map(([url]) => url)).toEqual(
+      Array(2).fill(
+        "/api/v1/operations/" +
+          writes[0].body.operation_id +
+          "?library_epoch=" +
+          epoch,
+      ),
+    );
+    expect(writes).toHaveLength(1);
+    const cache = await (await local).get("state", "cache");
+    expect(cache.data.tasks[0].revision).toBe("9");
   },
 );
 

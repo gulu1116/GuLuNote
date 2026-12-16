@@ -6,6 +6,7 @@ import {
   linkedToNote as linked,
   noteTaskRows,
   noteTaskVersion,
+  pendingLinkUndo,
   selectionChanged,
   readTask,
   recentTaskSources,
@@ -38,6 +39,7 @@ export function NoteTasks({
   }>();
   const [selected, setSelected] = useState<Task[]>([]),
     [undo, setUndo] = useState<Task[]>([]);
+  const revisions = useRef(new Map<string, bigint>());
   const [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
   const invalid =
@@ -188,14 +190,31 @@ export function NoteTasks({
   );
   const removed = valid.filter((t) => linked(t, id));
   const unavailable = selected.length - valid.length;
+  const pendingUndo = (task: Task) =>
+    mode === "api" && !invalid && pendingLinkUndo(task, id);
+  // 其它过期项不能挡住未决项查号，也不能跟着这次核对一起发出。
+  const pending = undo.find(pendingUndo);
+  const undoList = pending ? [pending] : undo;
+  const blockedUndo = !pending && !undo.every(usable);
   async function apply(list: Task[], restoring = false) {
-    if (busy || !list.every((task) => canSubmit.current(task, restoring)))
+    if (
+      busy ||
+      !list.every(
+        (task) =>
+          canSubmit.current(task, restoring) ||
+          (restoring && pendingUndo(task)),
+      )
+    )
       return;
     setBusy(true);
     setError("");
     let succeeded = 0;
     let previous: LibraryData | undefined;
-    const batch = taskSelectionBatch(list);
+    const batch = taskSelectionBatch(
+      restoring ? list : [...undo, ...list],
+      revisions.current,
+      restoring,
+    );
     setResult("");
     try {
       for (const task of list) {
@@ -213,8 +232,9 @@ export function NoteTasks({
           )
             throw Error("关联状态已变化，请刷新事项并重新选择。");
         };
-        verifySelection(previous);
-        const remove = linked(task, id);
+        // 待确认的撤销先按原载荷查号。若仍需发出，队列内的 verifySelection 仍会执行。
+        if (!restoring || !pendingUndo(task)) verifySelection(previous);
+        const remove = !restoring && linked(task, id);
         const next = await runTask({
           type: "task.patch",
           task,
@@ -224,17 +244,28 @@ export function NoteTasks({
         });
         previous = next;
         succeeded++;
-        const saved = next.tasks.find((t) => t.id === task.id)!;
+        const saved =
+          batch.confirmed ?? next.tasks.find((t) => t.id === task.id)!;
         if (remove)
           setUndo((items) => [...items.filter((t) => t.id !== task.id), saved]);
         else setUndo((items) => items.filter((t) => t.id !== task.id));
         setSelected((items) => items.filter((t) => t.id !== task.id));
       }
     } catch (e) {
-      setError(
-        (e as Error).message +
-          (restoring ? " 请重读后核对撤销结果。" : " 已停止，未确认项仍保留。"),
-      );
+      const failure = e as { status?: number; code?: string };
+      if (
+        restoring &&
+        failure.status === 409 &&
+        failure.code === "REVISION_CONFLICT"
+      ) {
+        const task = list[succeeded];
+        setKnown((old) => new Set(old).add(noteTaskVersion(id, task)));
+        setUndo((items) => items.filter((item) => item !== task));
+        setError("事项已变化，请刷新事项并重新选择。");
+      } else
+        setError(
+          (e as Error).message + (restoring ? "" : " 已停止，未确认项仍保留。"),
+        );
     } finally {
       setResult(`已成功 ${succeeded} 项，剩余 ${list.length - succeeded} 项。`);
       setBusy(false);
@@ -352,6 +383,9 @@ export function NoteTasks({
               「{t.title}」 ×
             </button>
           ))}
+          {blockedUndo && !error && (
+            <p role="alert">事项已变化，请重读事项并重新选择。</p>
+          )}
           <div className="action-row">
             <button
               className="primary"
@@ -362,10 +396,10 @@ export function NoteTasks({
             </button>
             {!!undo.length && (
               <button
-                disabled={busy || !!selected.length || !undo.every(usable)}
-                onClick={() => void apply(undo, true)}
+                disabled={busy || !!selected.length || blockedUndo}
+                onClick={() => void apply(undoList, true)}
               >
-                撤销解除 {undo.length} 项
+                撤销解除 {undoList.length} 项
               </button>
             )}
           </div>
