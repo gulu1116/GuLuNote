@@ -21,7 +21,21 @@ export function TaskDialog({
   task: Task;
   onClose: () => void;
 }) {
-  const { data, runTask, mode } = useLibrary();
+  return (
+    <TaskEditor
+      key={JSON.stringify([
+        task.scope?.library_id,
+        task.scope?.library_epoch,
+        task.id,
+      ])}
+      task={task}
+      onClose={onClose}
+    />
+  );
+}
+
+function TaskEditor({ task, onClose }: { task: Task; onClose: () => void }) {
+  const { data, runTask, mode, disconnected, accessDenied } = useLibrary();
   useEffect(() => {
     rememberTaskSource("task", task.scope, task.id);
   }, [task]);
@@ -34,21 +48,64 @@ export function TaskDialog({
     [busy, setBusy] = useState(false);
   const [choice, setChoice] = useState(false),
     [confirm, setConfirm] = useState(false);
-  const [latest, setLatest] = useState<Task>();
+  const [latest, setLatest] = useState<Task | null>();
   const current = data!.tasks.find((t) => t.id === task.id);
   const wrongScope = !sameScope(base.scope, data!.taskScope);
-  const comparison =
-    latest ??
-    (current && BigInt(current.revision ?? 0) >= BigInt(base.revision ?? 0)
-      ? current
-      : undefined);
-  const stale =
-    wrongScope ||
-    !!(
-      comparison &&
-      (comparison.revision !== base.revision ||
-        comparison.editToken !== base.editToken)
+  const [listed] = useState(!!current);
+  function readable(row?: Task | null): row is Task {
+    return (
+      !!row &&
+      row.id === base.id &&
+      !!base.scope?.library_id &&
+      !!base.scope.library_epoch &&
+      sameScope(row.scope, base.scope) &&
+      !!row.editToken &&
+      /^\d+$/.test(row.revision ?? "") &&
+      [row.remark, row.next_step].every(
+        (v) => v === null || typeof v === "string",
+      )
     );
+  }
+  // A detail opened outside the current page still has its own signed row.
+  const unavailable =
+    mode === "api" &&
+    !!base.editToken &&
+    (wrongScope ||
+      disconnected ||
+      accessDenied ||
+      latest === null ||
+      (!current && listed) ||
+      (current && !readable(current)));
+  let newest: Task | undefined;
+  if (!unavailable) {
+    for (const candidate of [task, base, current, latest]) {
+      if (
+        readable(candidate) &&
+        (!newest || BigInt(candidate.revision!) >= BigInt(newest.revision!))
+      )
+        newest = candidate;
+    }
+  }
+  const comparison = newest;
+  const stale = !!(
+    wrongScope ||
+    unavailable ||
+    (mode === "api" && base.editToken && !comparison) ||
+    (comparison &&
+      (comparison.revision !== base.revision ||
+        comparison.editToken !== base.editToken))
+  );
+  async function readConflict() {
+    if (mode !== "api") return;
+    setLatest(null);
+    try {
+      const row = readTask(await api("/tasks/" + encodeURIComponent(base.id)));
+      if (readable(row) && BigInt(row.revision!) >= BigInt(base.revision!))
+        setLatest(row);
+    } catch {
+      /* Failed reads must not fall back to cached server fields. */
+    }
+  }
   const fields = taskDiff(base, {
     ...draft,
     title: draft.title === base.title ? base.title : draft.title.trim(),
@@ -89,10 +146,7 @@ export function TaskDialog({
     } catch (e) {
       setError((e as Error).message + " 请保留当前输入，核对最新版本。");
       setChoice(false);
-      if (mode === "api") {
-        const row = await api("/tasks/" + base.id).catch(() => null);
-        if (row && sameScope(row, base.scope)) setLatest(readTask(row));
-      }
+      await readConflict();
     } finally {
       setBusy(false);
     }
@@ -202,6 +256,8 @@ export function TaskDialog({
         {base.editToken && (
           <PropertiesPanel
             row={base}
+            current={comparison ?? null}
+            reselect={reset}
             disabled={dirty || stale || busy}
             save={async (task, fields) => {
               setBusy(true);
@@ -213,6 +269,9 @@ export function TaskDialog({
                 });
                 const saved = next.tasks.find((t) => t.id === base.id);
                 if (saved) reset(saved);
+              } catch (e) {
+                await readConflict();
+                throw e;
               } finally {
                 setBusy(false);
               }

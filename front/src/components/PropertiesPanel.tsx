@@ -33,10 +33,14 @@ export function propertyError(key: keyof Values, value?: string | null) {
 
 export function PropertiesPanel<T extends Note | Task>({
   row,
+  current = row,
+  reselect,
   save,
   disabled,
 }: {
   row: T;
+  current?: T | null;
+  reselect?: (row: T) => void;
   save: (original: T, patch: Values) => Promise<void>;
   disabled?: boolean;
 }) {
@@ -51,12 +55,11 @@ export function PropertiesPanel<T extends Note | Task>({
   const previous = original.note_type;
   const stale =
     base &&
-    (base.revision !== row.revision ||
-      ("body" in base && "body" in row
-        ? base.origin?.edit_token !== row.origin?.edit_token
-        : "editToken" in base &&
-          "editToken" in row &&
-          base.editToken !== row.editToken));
+    (!current ||
+      base.revision !== current.revision ||
+      ("body" in base && "body" in current
+        ? base.origin?.edit_token !== current.origin?.edit_token
+        : (base as Task).editToken !== (current as Task).editToken));
   const invalid = keys.some((k) => propertyError(k, patch[k]));
   const canSave =
     !busy && !invalid && !stale && !disabled && Object.keys(patch).length > 0;
@@ -114,12 +117,42 @@ export function PropertiesPanel<T extends Note | Task>({
             <ErrorMessage message={error} />
             {stale && (
               <div role="alert">
-                版本已变，请保留输入，核对后重新选择。当前 r{row.revision}
-                {keys.map((k) => (
-                  <p key={k}>
-                    {names[k]} · {(row as Values)[k] ?? "未设置"}
-                  </p>
-                ))}
+                {!current ? (
+                  "当前版本不可读取，已保留本机输入。请核对权限并重新打开。"
+                ) : (
+                  <>
+                    版本已变，原 r{base.revision}，当前 r{current.revision}
+                    。核对后请重新选择。
+                    {keys
+                      .filter((k) => k !== "note_type" || "body" in base)
+                      .map((k) => (
+                        <div key={k}>
+                          <p style={{ whiteSpace: "pre-wrap" }}>
+                            {names[k]} · 原值 {original[k] ?? "未设置"} · 当前{" "}
+                            {(current as Values)[k] ?? "未设置"}
+                          </p>
+                          {reselect &&
+                            Object.hasOwn(patch, k) &&
+                            patch[k] !== (current as Values)[k] && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => {
+                                  if (composing.current) return;
+                                  reselect(current);
+                                  setBase(current);
+                                  setPatch({ [k]: patch[k] });
+                                  setAdding(true);
+                                  setError("");
+                                }}
+                              >
+                                仅重选本机{names[k]}，放弃其余修改后核对
+                              </button>
+                            )}
+                        </div>
+                      ))}
+                  </>
+                )}
               </div>
             )}
             <fieldset

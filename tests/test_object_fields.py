@@ -125,3 +125,28 @@ def test_event_backup(client, db):
     fact, = [e for e in data["business_events"] if e["id"] == saved["event_id"]]
     assert fact["epoch"] == client.epoch and fact["delta"]["remark"] == [None, "one"]
     assert data["library_history_epochs"] == [dict(library_id=old["library_id"], epoch=client.epoch)]
+
+
+def test_task_property_conflict(client, db):
+    path, b, task = create(client)
+    read = lambda url: client.get(url).json()["data"]
+    origin = read(path)
+    for key in ("remark", "next_step"):
+        base = read(task)
+        request = command(base, fields={key: "local"})
+        remote = command(base, fields={key: "remote"})
+        assert client.patch(task, json=remote).status_code == 200
+        current = read(task)
+        history = read(task + "/events")["items"]
+        assert client.patch(task, json=request).status_code == 409
+        assert read(task) == current and read(task + "/events")["items"] == history
+        confirmed = command(current, fields=request["fields"])
+        assert confirmed["operation_id"] != request["operation_id"]
+        saved = client.patch(task, json=confirmed).json()["data"]
+        assert saved[key] == "local"
+        for other in {"remark", "next_step", "description", "title", "note_ids", "note_links"} - {key}:
+            assert saved[other] == current[other]
+        assert len(saved["note_links"]) == 2 and read(path)["markdown"] == origin["markdown"]
+        events = read(task + "/events")["items"]
+        assert len(events) == len(history) + 1 and events[0]["id"] == saved["event_id"]
+        assert events[0]["operation_id"] == confirmed["operation_id"]
