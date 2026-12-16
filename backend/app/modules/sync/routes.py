@@ -127,7 +127,7 @@ def register(app):
         return response(request, {"items": out})
 
     @app.get("/api/v1/sync/note-bundles")
-    def bundles(request: Request, note_ids: str):
+    def bundles(request: Request, note_ids: str, include_versions: bool = True):
         """Bounded bulk fetch for the existing frontend's library data model."""
         from app.modules.notes.schema import notes, versions
         from app.infrastructure.edit import note_proof
@@ -169,12 +169,13 @@ def register(app):
                 ):
                     names.setdefault(nid, []).append(name)
                     tag_ids.setdefault(nid, []).append(tid)
+                tree = str(c.scalar(select(heads.c.tree_revision).where(heads.c.library_id == lid)))
                 for n in rows:
                     n["tags"] = names.get(n["id"], [])
                     n["tag_ids"] = tag_ids.get(n["id"], [])
-                    n["tree_revision"] = str(c.scalar(select(heads.c.tree_revision).where(heads.c.library_id == lid)))
+                    n["tree_revision"] = tree
                     n.update(note_proof(db, c, library, n))
-                vv = [
+                vv = [] if not include_versions else [
                     dict(v)
                     for v in c.execute(
                         select(versions).where(

@@ -300,7 +300,7 @@ async function fetchServer(): Promise<LibraryData> {
     for (let offset = 0; offset < headers.length; offset += 50)
       appendBundle(
         await api(
-          "/sync/note-bundles?note_ids=" +
+          "/sync/note-bundles?include_versions=false&note_ids=" +
             headers
               .slice(offset, offset + 50)
               .map((h: any) => h.id)
@@ -325,7 +325,7 @@ async function fetchServer(): Promise<LibraryData> {
     : [];
   for (let offset = 0; offset < needed.length; offset += 8) {
     const batch = await api(
-      "/sync/note-bundles?note_ids=" +
+      "/sync/note-bundles?include_versions=false&note_ids=" +
         needed.slice(offset, offset + 8).join(","),
     );
     const loaded: Note[] = [],
@@ -463,7 +463,7 @@ async function refreshNotes(ids: string[]) {
     assets: LibraryData["assets"] = [];
   for (let offset = 0; offset < unique.length; offset += 50) {
     const batch = await api(
-      "/sync/note-bundles?note_ids=" +
+      "/sync/note-bundles?include_versions=false&note_ids=" +
         unique.slice(offset, offset + 50).join(","),
     );
     appendBundle(

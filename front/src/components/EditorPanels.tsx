@@ -1,3 +1,4 @@
+import { downloadBlob, safeName } from "../lib/export";
 import { api, write, canReviewOriginals } from "../data/server";
 import { Inspector } from "./Inspector";
 import { ServerAnalysis } from "./ServerAI";
@@ -257,17 +258,97 @@ export function History({
 }: {
   note: Note;
   onClose: () => void;
-  onRestore: (id: string) => Promise<void>;
+  onRestore: (
+    id: string,
+    version: { title: string; body: string },
+  ) => Promise<void>;
 }) {
   const { data } = useLibrary();
-  const versions = data!.versions.filter((v) => v.noteId === note.id);
+  type Entry = {
+    id: string;
+    title: string;
+    body?: string;
+    createdAt: string;
+    kind?: string;
+    hash?: string;
+  };
+  const [versions, setVersions] = useState<Entry[]>(() =>
+    data!.versions.filter((v) => v.noteId === note.id),
+  );
   const [selected, setSelected] = useState(""),
     [confirm, setConfirm] = useState(false),
     [error, setError] = useState(""),
-    [busy, setBusy] = useState(false);
+    [busy, setBusy] = useState(false),
+    [loading, setLoading] = useState(!demoMode);
+  const url = "/notes/" + note.id + "/versions";
+  useEffect(() => {
+    if (demoMode) return;
+    let active = true;
+    setLoading(true);
+    setConfirm(false);
+    setSelected("");
+    setVersions([]);
+    void api(url)
+      .then((result) => {
+        if (!active) return;
+        const entries = result.items.map((row: any) => {
+          if (
+            row.library_epoch !== note.libraryEpoch ||
+            row.library_id !== note.origin?.library_id ||
+            row.note_id !== note.id
+          )
+            throw Error("原知识库已变化，请重新打开");
+          return {
+            id: row.id,
+            title: row.title,
+            createdAt: row.created_at,
+            kind: row.kind,
+            hash: row.content_hash,
+          };
+        });
+        setVersions(entries);
+      })
+      .catch((e) => {
+        if (active) setError(e.message);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [url, note.libraryEpoch, note.revision]);
   const v = versions.find((v) => v.id === selected);
+  useEffect(() => {
+    if (!v || v.body !== undefined) return;
+    let active = true;
+    setError("");
+    void api(url + "/" + v.id)
+      .then((row) => {
+        if (!active) return;
+        if (
+          row.library_epoch !== note.libraryEpoch ||
+          row.library_id !== note.origin?.library_id ||
+          row.id !== v.id ||
+          row.note_id !== note.id ||
+          row.content_hash !== v.hash
+        )
+          throw Error("历史版本已变化，请重新核对");
+        setVersions((prev) =>
+          prev.map((item) =>
+            item.id === v.id ? { ...item, body: row.markdown } : item,
+          ),
+        );
+      })
+      .catch((e) => {
+        if (active) setError(e.message);
+      });
+    return () => {
+      active = false;
+    };
+  }, [v, url, note.libraryEpoch]);
   return (
-    <Modal side title="手动历史" onClose={onClose}>
+    <Modal side title="历史版本" onClose={onClose}>
       <ErrorMessage message={error} />
       {versions.map((v) => (
         <button
@@ -279,15 +360,41 @@ export function History({
           }}
         >
           {new Date(v.createdAt).toLocaleString("zh-CN")}
-          <small>{v.title} · 手动保存</small>
+          <small>
+            {v.title} ·{" "}
+            {v.kind === "before_restore"
+              ? "恢复前保护"
+              : v.kind === "protected"
+                ? "保留的旧版本"
+                : "手动保存"}{" "}
+            · {v.hash?.slice(0, 12)}
+          </small>
         </button>
       ))}
-      {!versions.length && (
+      {loading && <p role="status">正在读取历史…</p>}
+      {!error && !loading && !versions.length && (
         <Empty>还没有手动版本。自动保存不会创建历史。</Empty>
       )}
-      {v && (
+      {v && v.body !== undefined && (
         <>
           <h3>{v.title}</h3>
+          <p>
+            当前标题为“{note.title}”，正文
+            {note.body === v.body ? "相同" : "有变化"}。
+          </p>
+          <details>
+            <summary>对照当前正文</summary>
+            <pre>{note.body}</pre>
+            <pre>{v.body}</pre>
+          </details>
+          <button
+            className="text-button"
+            onClick={() =>
+              downloadBlob(new Blob([v.body!]), safeName(v.title) + ".md")
+            }
+          >
+            下载此版本
+          </button>
           <div className="version-preview">
             <MarkdownView body={v.body} />
           </div>
@@ -305,7 +412,7 @@ export function History({
                 onClick={async () => {
                   setBusy(true);
                   try {
-                    await onRestore(v.id);
+                    await onRestore(v.id, { title: v.title, body: v.body! });
                     onClose();
                   } catch (e) {
                     setError((e as Error).message);
@@ -325,7 +432,7 @@ export function History({
         </>
       )}
       <p className="inline-note">
-        先预览标题与正文，再确认恢复。仅主动手动保存生成版本。
+        先预览标题与正文，再确认恢复。自动保存不挤占手动版本，恢复前另存保护快照。
       </p>
     </Modal>
   );

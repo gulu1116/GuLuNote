@@ -82,6 +82,10 @@ def test_recovery(db):
         assert c.post(url + "/restore", json=restore).json()["data"] == restored
         history = c.get(url + "/versions").json()["data"]["items"]
         assert [r["kind"] for r in history] == ["before_restore", "manual"]
+        assert all("markdown" not in r and r["library_epoch"] == origin["library_epoch"] for r in history)
+        params = dict(note_ids=first["id"], include_versions="false")
+        bundle = c.get("/api/v1/sync/note-bundles", params=params).json()["data"]
+        assert not bundle["versions"] and bundle["notes"][0]["edit_token"] == restored["edit_token"]
         assert c.get(url + "/versions/" + history[0]["id"]).json()["data"]["markdown"] == "32"
         with db.engine.begin() as conn:
             from app.infrastructure.uow import locked_tx

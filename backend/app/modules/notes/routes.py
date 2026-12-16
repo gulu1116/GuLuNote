@@ -255,26 +255,28 @@ def register(app):
 
     @app.get("/api/v1/notes/{id}/versions")
     def history(id: str, request: Request):
-        with db.engine.connect() as c:
-            lid = db.identity(c)["id"]
+        with db.engine.connect().execution_options(isolation_level="REPEATABLE READ") as c:
+            lib = db.identity(c)
+            lid = lib["id"]
             service.get(c, lid, id)
             rows = [
                 dict(r)
                 for r in c.execute(
-                    select(versions)
+                    select(*[col for col in versions.c if col.name != "markdown"])
                     .where(versions.c.note_id == id, versions.c.library_id == lid)
                     .order_by(versions.c.created_at.desc(), versions.c.id.desc())
                 ).mappings()
             ]
             for r in rows:
                 r["created_at"] = service.iso(r["created_at"])
-                r.pop("markdown")
+                r["library_epoch"] = lib["epoch"]
         return response(request, {"items": rows, "has_more": False, "next_cursor": None})
 
     @app.get("/api/v1/notes/{id}/versions/{vid}")
     def version(id: str, vid: str, request: Request):
-        with db.engine.connect() as c:
-            lid = db.identity(c)["id"]
+        with db.engine.connect().execution_options(isolation_level="REPEATABLE READ") as c:
+            lib = db.identity(c)
+            lid = lib["id"]
             service.get(c, lid, id)
             v = (
                 c.execute(
@@ -287,6 +289,7 @@ def register(app):
             )
             require(v, "NOT_FOUND", "历史版本不存在", 404)
             v = dict(v)
+            v["library_epoch"] = lib["epoch"]
             v["created_at"] = service.iso(v["created_at"])
         return response(request, v)
 

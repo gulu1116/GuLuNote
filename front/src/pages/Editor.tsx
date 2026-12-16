@@ -1261,7 +1261,7 @@ function NoteEditor({
           <History
             note={note}
             onClose={() => setPanel("")}
-            onRestore={async (id) => {
+            onRestore={async (id, v) => {
               clearTimeout(timer.current);
               clearTimeout(draftTimer.current);
               if (dirty.current || composing) throw Error("请先处理本机修改");
@@ -1276,7 +1276,7 @@ function NoteEditor({
                 !confirm("恢复所选版本？将先保护当前标题和正文。")
               )
                 throw Error("恢复已停止");
-              const v = data!.versions.find((v) => v.id === id)!;
+
               await run({
                 type: "history.restore",
                 original: note,
@@ -1284,7 +1284,7 @@ function NoteEditor({
                 id: note.id,
                 versionId: id,
               });
-              if (dirty.current || !mounted.current) return;
+              if (dirty.current || !mounted.current || !demoMode) return;
               seq.current++;
               dirty.current = false;
               setTitle(v.title);
