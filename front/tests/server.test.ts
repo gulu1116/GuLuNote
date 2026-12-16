@@ -1020,3 +1020,227 @@ it("does not renew an old upload's identity from bootstrap", async () => {
   ).rejects.toThrow();
   expect(calls.some((c) => c.path.startsWith("/uploads"))).toBe(false);
 });
+
+it("blocks navigation after another tab cancels an unsent save, until a new input is confirmed", async () => {
+  const { persist, localInput, cancelledInput, requireReceipt } = await import(
+    "../src/data/edit-session"
+  );
+  const { local } = await import("../src/data/note-cache");
+  const { execute, demoMode } = await import("../src/data/repository");
+  const { inputGuard, registerLeaveGuard, prepareLeave, checkNavigation } =
+    await import("../src/data/pending-editor");
+  const session = openEditor((await server.loadServer()).notes[0]);
+  const db = await local;
+  let input = { title: "标题", body: "A" },
+    dirty = true,
+    seq = 1;
+  await persist(session, input);
+  const durable = Promise.resolve(true);
+  const state = () => ({
+    session,
+    seq,
+    dirty,
+    composing: false,
+    conflict: false,
+    durable,
+    verifyLocal: () => localInput(session, input),
+  });
+  const guard = inputGuard(state, async () => {
+    try {
+      await (demoMode ? server.executeServer : execute)({
+        type: "note.content",
+        id: note.id,
+        session,
+        ...input,
+        manual: false,
+      });
+      dirty = false;
+    } catch {}
+  });
+  const cleanup = registerLeaveGuard(note.id, guard);
+  const instance = {},
+    read = () => ({
+      instance,
+      seq,
+      target: "home",
+      noteId: note.id,
+      composing: false,
+    });
+  const blocker = { proceed: vi.fn(), reset: vi.fn() };
+  const navigate = () =>
+    checkNavigation(
+      read,
+      blocker,
+      async () => {},
+      (e) => {
+        throw e;
+      },
+    );
+  const requests = () => calls.filter((c) => c.path.endsWith("/content"));
+  try {
+    const original = fetch;
+    let resume!: () => void, entered!: () => void;
+    const paused = new Promise<void>((r) => (entered = r)),
+      wait = new Promise<void>((r) => (resume = r));
+    vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+      if (url.includes("/bootstrap")) {
+        entered();
+        await wait;
+      }
+      return original(url, options);
+    });
+    const waiting = navigate();
+    await paused;
+    const [op] = await db.getAll("outbox");
+    expect(op.sent).toBe(false);
+    expect(op.body.client_seq).toBe("2");
+    expect(await localInput(session, input)).toBe(true);
+    vi.resetModules();
+    const other = await import("../src/data/edit-session");
+    await other.discardDraft(session.key, 2);
+    resume();
+    await waiting;
+    expect(await cancelledInput(session)).toBe(true);
+    expect((await db.get("state", session.key)).accepted).toBeUndefined();
+    expect(await localInput(session, input)).toBe(false);
+    expect(dirty).toBe(true);
+    expect(blocker.reset).toHaveBeenCalledOnce();
+    expect(blocker.proceed).not.toHaveBeenCalled();
+    expect(await prepareLeave("navigate")).toEqual([
+      { noteId: note.id, status: "needs-action" },
+    ]);
+    expect(await server.pending()).toBe(0);
+    expect(requests()).toHaveLength(0);
+    seq++;
+    input = { ...input, body: "B" };
+    await persist(session, input);
+    await navigate();
+    expect(blocker.proceed).toHaveBeenCalledOnce();
+    expect(dirty).toBe(false);
+    expect(requests()).toHaveLength(1);
+    const body = requests()[0].body;
+    expect(body.client_seq).toBe("5");
+    expect(await prepareLeave("navigate")).toEqual([
+      { noteId: note.id, status: "confirmed" },
+    ]);
+    await requireReceipt(session, body.operation_id, 5);
+    for (const field of [
+      "library_id",
+      "library_epoch",
+      "writer_id",
+      "note_id",
+      "operation_id",
+      "accepted_client_seq",
+    ]) {
+      const head = await db.get("state", session.key);
+      await db.put(
+        "state",
+        { ...head, receipt: { ...head.receipt, [field]: "wrong" } },
+        session.key,
+      );
+      await expect(
+        requireReceipt(session, body.operation_id, 5),
+      ).rejects.toThrow("匹配回执");
+      await db.put("state", head, session.key);
+    }
+  } finally {
+    cleanup();
+  }
+});
+
+it("keeps the exact local draft for an unknown sent request and forbids cancellation", async () => {
+  const { persist, localInput, discardDraft } = await import(
+    "../src/data/edit-session"
+  );
+  const { local } = await import("../src/data/note-cache");
+  const { inputGuard } = await import("../src/data/pending-editor");
+  const session = openEditor((await server.loadServer()).notes[0]);
+  const input = { title: "标题", body: "A" };
+  await persist(session, input);
+  const original = fetch;
+  let requests = 0;
+  vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+    if (url.includes("/content")) {
+      requests++;
+      throw Error("lost");
+    }
+    return original(url, options);
+  });
+  const guard = inputGuard(
+    () => ({
+      session,
+      dirty: true,
+      seq: 1,
+      composing: false,
+      conflict: false,
+      durable: written,
+      verifyLocal: () => localInput(session, input),
+    }),
+    async () => {
+      await expect(
+        server.executeServer({
+          type: "note.content",
+          id: note.id,
+          session,
+          ...input,
+          manual: false,
+        }),
+      ).rejects.toThrow();
+    },
+  );
+  const written = Promise.resolve(true);
+  expect(await guard("navigate")).toBe("local");
+  expect(requests).toBe(2);
+  expect(
+    (await (await local).get("state", session.key)).accepted,
+  ).toBeUndefined();
+  await expect(discardDraft(session.key, 2)).rejects.toThrow("未决请求");
+  expect(await localInput(session, input)).toBe(true);
+});
+
+it("keeps unsaved input when draft and outbox writes fail", async () => {
+  const { persist } = await import("../src/data/edit-session");
+  const { inputGuard } = await import("../src/data/pending-editor");
+  const session = openEditor((await server.loadServer()).notes[0]);
+  const input = { title: "标题", body: "A" };
+  const { local } = await import("../src/data/note-cache");
+  const db = await local;
+  const write = vi
+    .spyOn(IDBDatabase.prototype, "transaction")
+    .mockImplementation(() => {
+      throw Error("quota");
+    });
+  try {
+    const durable = persist(session, input).then(
+      () => true,
+      () => false,
+    );
+    const guard = inputGuard(
+      () => ({
+        session,
+        dirty: true,
+        seq: 1,
+        composing: false,
+        conflict: false,
+        durable,
+      }),
+      async () => {
+        await expect(
+          server.executeServer({
+            type: "note.content",
+            id: note.id,
+            session,
+            ...input,
+            manual: false,
+          }),
+        ).rejects.toThrow("quota");
+      },
+    );
+    expect(await guard("navigate")).toBe("needs-action");
+  } finally {
+    write.mockRestore();
+  }
+  expect(await db.get("state", session.key)).toBeUndefined();
+  expect(await db.get("drafts", session.key)).toBeUndefined();
+  expect(calls.filter((c) => c.path.endsWith("/content"))).toHaveLength(0);
+});

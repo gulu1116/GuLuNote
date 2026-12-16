@@ -35,20 +35,23 @@ type InputState = {
   dirty: boolean;
   composing: boolean;
   durable: Promise<boolean>;
+  verifyLocal?: () => Promise<boolean>;
   conflict: boolean;
 };
 // The editor supplies live refs. A completed older disk write says nothing about a newer edit.
 export function inputGuard(read: () => InputState, save: Save): Guard {
   const guard: Guard = async (reason) => {
-    const start = read();
+    const start = { ...read() };
     if (start.composing) return "needs-action";
     if (start.dirty && !start.conflict && reason !== "mode") await save();
     for (;;) {
-      const pending = read();
+      const pending = { ...read() };
       if (pending.composing) return "needs-action";
       if (!pending.dirty) return "confirmed";
       if (pending.session !== start.session) return "needs-action";
-      const ok = await pending.durable;
+      const ok =
+        (await pending.durable) &&
+        (!pending.verifyLocal || (await pending.verifyLocal()));
       const latest = read();
       if (
         latest.seq !== pending.seq ||
@@ -65,7 +68,9 @@ export function inputGuard(read: () => InputState, save: Save): Guard {
 }
 export async function prepareLeave(reason: string): Promise<LeaveResult[]> {
   const snapshot = [...guards];
-  const inputs = snapshot.map((e) => e.callback.read?.());
+  const inputs = snapshot.map(
+    (e) => e.callback.read && { ...e.callback.read() },
+  );
   const results = await Promise.all(
     snapshot.map(async (entry) => {
       try {
@@ -118,6 +123,9 @@ export async function checkNavigation(
   const first = read();
   if (!first) return;
   const snapshot = [...guards];
+  const inputs = snapshot.map(
+    (g) => g.callback.read && { ...g.callback.read() },
+  );
   function current() {
     const now = read();
     if (
@@ -131,7 +139,20 @@ export async function checkNavigation(
       now.composing ||
       now.seq !== first!.seq ||
       snapshot.length !== guards.size ||
-      snapshot.some((g) => !guards.has(g))
+      snapshot.some((g, i) => {
+        if (!guards.has(g)) return true;
+        const latest = g.callback.read?.(),
+          original = inputs[i];
+        return (
+          latest &&
+          original &&
+          (latest.seq !== original.seq ||
+            latest.composing ||
+            (latest.dirty &&
+              (latest.session !== original.session ||
+                latest.durable !== original.durable)))
+        );
+      })
     ) {
       blocker.reset();
       return false;
@@ -150,7 +171,19 @@ export async function checkNavigation(
       return;
     }
     await beforeProceed();
-    if (current()) blocker.proceed();
+    if (!current()) return;
+    const valid = await Promise.all(
+      snapshot.map(async (entry) => {
+        const input = entry.callback.read?.();
+        return (
+          !input?.dirty || !input.verifyLocal || (await input.verifyLocal())
+        );
+      }),
+    );
+    if (current()) {
+      if (valid.every(Boolean)) blocker.proceed();
+      else blocker.reset();
+    }
   } catch (error) {
     if (current()) {
       onError(error);

@@ -12,6 +12,8 @@ import { local } from "../data/note-cache";
 import {
   openEditor,
   persist,
+  localInput,
+  cancelledInput,
   discardDraft,
   type Draft,
 } from "../data/edit-session";
@@ -261,6 +263,24 @@ function NoteEditor({
   const pinQueue = useRef(Promise.resolve());
   const lastPins = useRef("");
   const saveRef = useRef<(manual: boolean) => Promise<void>>(null!);
+  const verifyLocal = async () => {
+    if (demoMode) return true;
+    const active = session.current,
+      version = seq.current;
+    const valid = await localInput(active, current.current).catch(() => false);
+    if (
+      !valid &&
+      mounted.current &&
+      dirty.current &&
+      active === session.current &&
+      version === seq.current
+    ) {
+      setUnsafe(true);
+      setStatus("此设备未保存草稿");
+      setError("本机草稿已放弃或无法核实，请复制、下载或重新编辑。");
+    }
+    return valid;
+  };
   const save = async (manual: boolean) => {
     if (conflict && !manual) return;
     clearTimeout(timer.current);
@@ -314,7 +334,7 @@ function NoteEditor({
     try {
       await operation;
     } catch (e) {
-      const safe = await durable.current;
+      const safe = (await durable.current) && (await verifyLocal());
       if (
         mounted.current &&
         seq.current === version &&
@@ -738,6 +758,7 @@ function NoteEditor({
             seq: seq.current,
             dirty: dirty.current,
             durable: durable.current,
+            verifyLocal,
           }),
           () => saveRef.current(false),
         ),
@@ -819,8 +840,13 @@ function NoteEditor({
     const merged = choice === "merge" ? mergeText : null;
     if (choice === "merge" && (merged === null || !sameScope)) return;
     if (!confirm("确认处理本机草稿并采用所选内容？")) return;
-    if (comparison.key)
+    const active = session.current,
+      version = seq.current;
+    if (comparison.key && (recoveredDraft || !(await cancelledInput(active))))
       await discardDraft(comparison.key, comparison.seq, comparison);
+    if (session.current !== active || version !== seq.current)
+      throw Error("已有新输入，请重新核对");
+    setUnsafe(false);
     setMergeText(null);
     session.current = openEditor(note);
     setConflict(false);
@@ -1093,7 +1119,7 @@ function NoteEditor({
         {(unsafe || dirty.current) && (
           <button onClick={() => void copyText(body)}>复制正文</button>
         )}
-        {(recoveredDraft || conflict) && (
+        {(recoveredDraft || conflict || (unsafe && !demoMode)) && (
           <div className="inline-note">
             <strong>请核对本机与服务版本</strong>
             <pre>

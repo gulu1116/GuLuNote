@@ -1,6 +1,7 @@
 import { anchor, checksum, type UploadAnchor } from "./upload-anchor";
 import {
   persist,
+  requireReceipt,
   proof,
   checkScope,
   acknowledge,
@@ -776,6 +777,8 @@ export function executeServer(c: Command): Promise<LibraryData> {
       { title: c.title, body: c.body },
       c.manual,
     );
+    const session = c.session,
+      seq = session.seq;
     return saved.then(async (id) => {
       const db = await local;
       if (sending) await sending;
@@ -783,6 +786,7 @@ export function executeServer(c: Command): Promise<LibraryData> {
       const remaining = await db.get("outbox", id!);
       if (remaining)
         throw Error(remaining.blocked_reason || "请先处理前一笔未确认的保存");
+      await requireReceipt(session, id!, seq);
       return refreshNotes([c.id]);
     });
   }

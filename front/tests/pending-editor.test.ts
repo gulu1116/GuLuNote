@@ -212,3 +212,62 @@ test("the editor navigation callback rechecks IME, target, unmount and final inp
     router.dispose();
   }
 });
+
+test("checks secondary instance changes and revoked local proof immediately before proceeding", async () => {
+  const { inputGuard, registerLeaveGuard, checkNavigation } = await import(
+    "../src/data/pending-editor"
+  );
+  const instance = {},
+    read = () => ({
+      instance,
+      seq: 1,
+      target: "home",
+      noteId: "A",
+      composing: false,
+    });
+  let valid = true;
+  const state = {
+    session: {},
+    dirty: true,
+    seq: 1,
+    composing: false,
+    conflict: false,
+    durable: Promise.resolve(true),
+    verifyLocal: async () => valid,
+  };
+  const first = registerLeaveGuard("A", async () => "confirmed");
+  const second = registerLeaveGuard(
+    "A",
+    inputGuard(
+      () => state,
+      async () => {},
+    ),
+  );
+  let advanced = 0,
+    stopped = 0;
+  const nav = (fn: () => void) =>
+    checkNavigation(
+      read,
+      { proceed: () => advanced++, reset: () => stopped++ },
+      async () => {
+        fn();
+      },
+      (e) => {
+        throw e;
+      },
+    );
+  try {
+    await nav(() => state.seq++);
+    await nav(() => (valid = false));
+    valid = true;
+    state.durable = Promise.resolve(false);
+    await nav(() => {});
+    expect([advanced, stopped]).toEqual([0, 3]);
+    state.durable = Promise.resolve(true);
+    await nav(() => {});
+    expect([advanced, stopped]).toEqual([1, 3]);
+  } finally {
+    first();
+    second();
+  }
+});

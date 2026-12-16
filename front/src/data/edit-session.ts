@@ -16,6 +16,7 @@ export type Draft = Input & {
   updatedAt: number;
   session: string;
   seq: number;
+  inputSeq?: number;
   device: string;
   key: string;
   after?: string;
@@ -26,6 +27,7 @@ export type EditSession = {
   epoch: string;
   key: string;
   seq: number;
+  inputSeq?: number;
   origin?: Origin;
   original: Input;
 };
@@ -82,12 +84,15 @@ export async function persist(
   manual?: boolean,
 ) {
   const seq = ++session.seq;
-  const { key, writer, noteId } = session;
+  if (manual === undefined) session.inputSeq = seq;
+  const { key, writer, noteId, inputSeq } = session;
   const db = await local;
   const tx = db.transaction(["drafts", "state", "outbox"], "readwrite");
   const state = tx.objectStore("state"),
     drafts = tx.objectStore("drafts");
   const head = await state.get(key);
+  if (inputSeq && head?.cancelled >= inputSeq)
+    throw Error("这次输入已在另一页面放弃，请先核对或重新编辑");
   let device = await state.get("device");
   if (!device) {
     device = uid();
@@ -111,6 +116,7 @@ export async function persist(
     session: writer,
     key,
     seq,
+    inputSeq,
     device,
     origin,
     original: head?.original || session.original,
@@ -257,6 +263,14 @@ export async function acknowledge(op: any, result: any, lease: string) {
     {
       ...head,
       accepted,
+      receipt: {
+        library_id: next.library_id,
+        library_epoch: next.library_epoch,
+        note_id,
+        operation_id,
+        writer_id: result.writer_id,
+        accepted_client_seq: result.accepted_client_seq,
+      },
       original,
       origin: next,
       tail: head.tail === operation_id ? undefined : head.tail,
@@ -302,7 +316,8 @@ export async function discardDraft(
   )
     throw Error("存在未决请求或新输入，请重新核对");
   for (const op of pending) await queue.delete(op.operation_id);
-  if (head?.tail) await state.put({ ...head, tail: undefined }, key);
+  if (seq !== undefined)
+    await state.put({ ...head, tail: undefined, cancelled: seq }, key);
   await drafts.delete(key);
   await tx.done;
 }
@@ -329,4 +344,50 @@ export async function assertSettled(id: string, origin: Origin) {
     )
   )
     throw Error("请先取出并处理本机草稿与待同步请求");
+}
+
+// One bounded receipt per writer. A superseded or missing receipt cannot prove this save.
+export async function requireReceipt(
+  session: EditSession,
+  operation: string,
+  seq: number,
+) {
+  const head = await (await local).get("state", session.key);
+  const receipt = head?.receipt;
+  if (head?.cancelled >= seq)
+    throw Error("这次输入已在另一页面放弃，请先核对或重新编辑");
+  if (
+    !receipt ||
+    !session.origin ||
+    receipt.library_id !== session.origin.library_id ||
+    receipt.library_epoch !== session.epoch ||
+    receipt.note_id !== session.noteId ||
+    receipt.writer_id !== session.writer ||
+    receipt.operation_id !== operation ||
+    receipt.accepted_client_seq !== String(seq) ||
+    head.accepted !== seq
+  )
+    throw Error("未找到本次保存的匹配回执，请核对草稿");
+}
+
+// An earlier successful disk write may have been explicitly discarded in a different tab.
+export async function localInput(session: EditSession, input: Input) {
+  const { key, writer, inputSeq, epoch, origin } = session;
+  const draft: Draft | undefined = await (await local).get("drafts", key);
+  return (
+    !!draft &&
+    !!inputSeq &&
+    draft.key === key &&
+    draft.inputSeq === inputSeq &&
+    draft.session === writer &&
+    draft.origin?.library_id === origin?.library_id &&
+    (!draft.origin || draft.origin.library_epoch === epoch) &&
+    draft.title === input.title &&
+    draft.body === input.body
+  );
+}
+
+export async function cancelledInput(session: EditSession) {
+  const head = await (await local).get("state", session.key);
+  return !!session.inputSeq && head?.cancelled >= session.inputSeq;
 }
