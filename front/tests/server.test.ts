@@ -962,3 +962,86 @@ it("blocks an old choice only after the final page and requires a new command fr
   );
   expect(choice).toEqual(readTask(replay));
 });
+
+it("retains a confirmed conflict for the exact note and task version while reloading", async () => {
+  const { noteTaskRows, noteTaskVersion } = await import("../src/data/tasks");
+  mockTasks();
+  const task = (await server.loadServer()).tasks[0];
+  const conflict = noteTaskRows("A", [], [task], true);
+  expect(conflict.conflicts.has(task.id)).toBe(true);
+  const known = new Set([noteTaskVersion("A", task)]);
+  const unrelated = { ...task, id: "U" };
+  for (const page of [[], [unrelated]]) {
+    const cached = [unrelated, { ...task }];
+    expect(noteTaskRows("A", page, cached).available(task)).toBe(true);
+    const next = noteTaskRows("A", page, cached, false, [], known);
+    expect(next.available(task)).toBe(false);
+    expect(next.available(unrelated)).toBe(true);
+    expect(
+      noteTaskRows("C", page, cached, false, [], known).available(task),
+    ).toBe(true);
+  }
+  const fresh = { ...task, revision: "8", editToken: "fresh", links: [] };
+  const read = noteTaskRows("A", [], [task], false, [fresh], known);
+  expect(read.available(task)).toBe(false);
+  expect(read.available(fresh)).toBe(true);
+  expect(
+    noteTaskVersion("A", {
+      ...task,
+      scope: { ...task.scope!, library_epoch: "other" },
+    }),
+  ).not.toBe(noteTaskVersion("A", task));
+});
+
+it("checks synchronized task state again when a queued panel patch reaches the transport", async () => {
+  const { selectionChanged } = await import("../src/data/tasks");
+  const { scope, writes } = mockTasks();
+  const data = await server.loadServer();
+  const task = data.tasks[0];
+  await server.synchronize();
+  const original = globalThis.fetch;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, options: RequestInit = {}) => {
+      if (url.includes("/sync/changes?"))
+        return Response.json({
+          data: {
+            items: [{ entity_type: "task", entity_id: task.id }],
+            next_cursor: "2",
+            has_more: false,
+          },
+        });
+      if (url.endsWith("/tasks/T") && !options.method)
+        return Response.json({
+          data: {
+            ...scope,
+            id: task.id,
+            title: task.title,
+            revision: "8",
+            note_ids: [],
+            note_links: [],
+            edit_token: "new",
+          },
+        });
+      return original(url, options);
+    }),
+  );
+  const latest = (await server.synchronize()).data!;
+  expect(latest.tasks[0].revision).toBe("8");
+  expect(selectionChanged("A", task, data)).toBe(false);
+  expect(selectionChanged("A", task, { ...latest, tasks: [] })).toBe(false);
+  expect(selectionChanged("A", latest.tasks[0], data)).toBe(false);
+  expect(selectionChanged("A", task, latest)).toBe(true);
+  await expect(
+    server.executeServer({
+      type: "task.patch",
+      task,
+      remove: ["A"],
+      verifySelection(snapshot) {
+        if (selectionChanged("A", task, snapshot))
+          throw Error("stale selection");
+      },
+    }),
+  ).rejects.toThrow("stale selection");
+  expect(writes).toHaveLength(0);
+});

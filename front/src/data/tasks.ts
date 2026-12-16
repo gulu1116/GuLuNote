@@ -17,6 +17,8 @@ export type TaskCommand =
       fields?: TaskFields;
       add?: string[];
       remove?: string[];
+      // 面板逐项写入前的本地检查，不进入请求体或回执键。
+      verifySelection?: (latest: LibraryData) => void;
     }
   | { type: "task.complete"; task: Task; completed: boolean };
 export const taskKey = (task: Task) =>
@@ -125,7 +127,11 @@ export function taskRequest(c: TaskCommand) {
 
 type Request = (path: string, options?: RequestInit) => Promise<any>;
 const pending = new Map<string, string>();
-export async function submitTask(c: TaskCommand, api: Request) {
+export async function submitTask(
+  c: TaskCommand,
+  api: Request,
+  beforeWrite?: () => void,
+) {
   const req = taskRequest(c);
   const key = JSON.stringify(req);
   const previous = pending.get(key);
@@ -144,6 +150,8 @@ export async function submitTask(c: TaskCommand, api: Request) {
       return saved.result;
     }
   }
+  // 旧号回执仍可取回。排队或等回执期间同步可能已更新同一任务。
+  beforeWrite?.();
   pending.set(key, operation_id);
   try {
     const result = await api(req.path, {
@@ -186,6 +194,27 @@ export function mergeTask(data: LibraryData, row: any) {
 export const linkedToNote = (task: Task, id: string) =>
   taskLinks(task).some((edge) => edge.note_id === id);
 
+export const noteTaskVersion = (noteId: string, task: Task) =>
+  JSON.stringify([noteId, taskKey(task)]);
+
+// 全局列表可能缺页，也可能比反查或单项重读旧。仅用确有的同对象证据否决原选择。
+export function selectionChanged(
+  noteId: string,
+  original: Task,
+  latest: LibraryData,
+) {
+  if (!sameScope(original.scope, latest.taskScope)) return true;
+  const current = latest.tasks.find((task) => task.id === original.id);
+  if (!current) return false;
+  if (!sameScope(original.scope, current.scope)) return true;
+  if (current.revision !== original.revision)
+    return BigInt(current.revision ?? 0) > BigInt(original.revision ?? 0);
+  return (
+    current.editToken !== original.editToken ||
+    linkedToNote(current, noteId) !== linkedToNote(original, noteId)
+  );
+}
+
 // 本代已加载的反查页决定成员与顺序。只有完整反查才能用缺席判定缓存边冲突。
 export function noteTaskRows(
   noteId: string,
@@ -193,6 +222,7 @@ export function noteTaskRows(
   cached: Task[],
   complete = false,
   details: Task[] = [],
+  known: ReadonlySet<string> = new Set(),
 ) {
   const rows = new Map(reverse.map((task) => [task.id, task]));
   const conflicts = new Set<string>();
@@ -220,6 +250,10 @@ export function noteTaskRows(
         rows.set(task.id, task);
       else conflicts.add(task.id);
     }
+  }
+  if (known.size) {
+    for (const task of rows.values())
+      if (known.has(noteTaskVersion(noteId, task))) conflicts.add(task.id);
   }
   function available(task: Task) {
     const current = rows.get(task.id);

@@ -756,7 +756,9 @@ async function applyServer(c: Command) {
         !boot.capabilities.edit_token_v1
       )
         throw Error("知识库或写入能力已变化，请保留输入并重新打开。");
-      const row = await submitTask(c, api);
+      const row = await submitTask(c, api, () => {
+        if (c.type === "task.patch") c.verifySelection?.(state);
+      });
       if (refreshing) await refreshing;
       if (c.type === "task.create") aliases.set(c.task.id, row.id);
       if (!sameScope(scope, boot))

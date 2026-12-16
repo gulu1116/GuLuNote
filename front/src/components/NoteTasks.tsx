@@ -5,13 +5,15 @@ import { api } from "../data/server";
 import {
   linkedToNote as linked,
   noteTaskRows,
+  noteTaskVersion,
+  selectionChanged,
   readTask,
   recentTaskSources,
   reverseTaskQuery,
   sameScope,
   taskKey,
 } from "../data/tasks";
-import type { Note, Task } from "../data/types";
+import type { LibraryData, Note, Task } from "../data/types";
 import { Modal, ErrorMessage } from "./Primitives";
 import { MoreTasks } from "./TaskSources";
 
@@ -26,9 +28,13 @@ export function NoteTasks({
   const [scope] = useState(data!.taskScope);
   const [query, setQuery] = useState(""),
     [view, setView] = useState("linked");
-  const [reverse, setReverse] = useState<Task[]>([]),
-    [cursor, setCursor] = useState("");
-  const [total, setTotal] = useState<number>();
+  const [page, setPage] = useState<{
+    tasks: Task[];
+    details: Task[];
+    items: Task[];
+    count: number;
+    cursor: string;
+  }>();
   const [selected, setSelected] = useState<Task[]>([]),
     [undo, setUndo] = useState<Task[]>([]);
   const [error, setError] = useState(""),
@@ -40,11 +46,13 @@ export function NoteTasks({
   const tasks = data!.tasks;
   const active = useRef<ReturnType<typeof reverseTaskQuery> | null>(null);
   const [details, setDetails] = useState<Task[]>([]);
+  // 只记录明确冲突的原版本。换代待取、失败或缺页都不能撤销这个事实。
+  const [known, setKnown] = useState(new Set<string>());
+  const accepted = useRef<ReturnType<typeof noteTaskRows> | null>(null);
+  const [result, setResult] = useState("");
   const [loadingMore, setLoadingMore] = useState(false);
   useLayoutEffect(() => {
-    setReverse([]);
-    setCursor("");
-    setTotal(undefined);
+    setPage(undefined);
     setLoadingMore(false);
     if (invalid || mode === "demo") return;
     const request = reverseTaskQuery(
@@ -52,9 +60,25 @@ export function NoteTasks({
       id,
       scope,
       (items, count, next) => {
-        setReverse(items);
-        setCursor(next);
-        setTotal(count);
+        // 同一次批量操作中，反查回包也可能早于下一次渲染。
+        const snapshot = noteTaskRows(
+          id,
+          items,
+          tasks,
+          !next && count === items.length,
+          details,
+        );
+        accepted.current = snapshot;
+        setKnown((old) => {
+          const versions = new Set(old);
+          for (const task of items)
+            if (task.editToken && linked(task, id))
+              versions.delete(noteTaskVersion(id, task));
+          for (const key of snapshot.conflicts)
+            versions.add(noteTaskVersion(id, snapshot.rows.get(key)!));
+          return versions;
+        });
+        setPage({ tasks, details, items, count, cursor: next });
       },
       setError,
     );
@@ -62,15 +86,22 @@ export function NoteTasks({
     void request.load();
     return () => {
       request.close();
+      accepted.current = null;
       active.current = null;
     };
   }, [id, tasks, invalid, mode, scope, details]);
+  const currentPage =
+    page?.tasks === tasks && page.details === details ? page : undefined;
+  const reverse = currentPage?.items ?? [];
+  const cursor = currentPage?.cursor;
+  const total = currentPage?.count;
   const { rows, members, conflicts, available } = noteTaskRows(
     id,
     reverse,
     tasks,
     !cursor && total === reverse.length,
     details,
+    known,
   );
   function usable(task: Task) {
     return (
@@ -161,16 +192,34 @@ export function NoteTasks({
       return;
     setBusy(true);
     setError("");
+    let succeeded = 0;
+    let previous: LibraryData | undefined;
+    setResult("");
     try {
       for (const task of list) {
-        if (!canSubmit.current(task, restoring))
-          throw Error("关联状态已变化，请刷新事项并重新选择。");
+        const verifySelection = (latest?: LibraryData) => {
+          const read = accepted.current;
+          const changed =
+            mode === "api" && latest && selectionChanged(id, task, latest);
+          if (changed)
+            setKnown((old) => new Set(old).add(noteTaskVersion(id, task)));
+          if (
+            changed ||
+            !canSubmit.current(task, restoring) ||
+            (read && read.rows.has(task.id) && !read.available(task))
+          )
+            throw Error("关联状态已变化，请刷新事项并重新选择。");
+        };
+        verifySelection(previous);
         const remove = linked(task, id);
         const next = await runTask({
           type: "task.patch",
           task,
+          verifySelection,
           ...(remove ? { remove: [id] } : { add: [id] }),
         });
+        previous = next;
+        succeeded++;
         const saved = next.tasks.find((t) => t.id === task.id)!;
         if (remove)
           setUndo((items) => [...items.filter((t) => t.id !== task.id), saved]);
@@ -183,6 +232,7 @@ export function NoteTasks({
           (restoring ? " 请重读后核对撤销结果。" : " 已停止，未确认项仍保留。"),
       );
     } finally {
+      setResult(`已成功 ${succeeded} 项，剩余 ${list.length - succeeded} 项。`);
       setBusy(false);
     }
   }
@@ -196,6 +246,7 @@ export function NoteTasks({
       confirmDiscard
     >
       <ErrorMessage message={error} />
+      {result && <p role="status">{result}</p>}
       {invalid ? (
         <p role="alert">知识库已变化，请重新打开笔记。</p>
       ) : (
@@ -250,7 +301,8 @@ export function NoteTasks({
                       ? "已关联，选中解除"
                       : "可关联"}
               </label>
-              {conflicts.has(task.id) && (
+              {(conflicts.has(task.id) ||
+                (chosen(task) && !valid.some((t) => t.id === task.id))) && (
                 <button disabled={busy} onClick={() => refresh(task)}>
                   刷新事项
                 </button>
