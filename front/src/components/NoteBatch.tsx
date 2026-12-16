@@ -9,7 +9,27 @@ type Preview = {
   batch_id: string;
   ready: string[];
   conflicts: string[];
+  skipped: string[];
+  impacts: Record<string, Record<string, number>>;
+  reasons: Record<string, string>;
   total: number;
+};
+const actions: Record<string, string> = {
+  INBOX_FAVORITE: "待整理区不支持收藏",
+  MISSING_TARGET: "目标已不可用",
+  NO_CHANGES: "无变化，已跳过",
+  REVISION_CONFLICT: "修订冲突，请重新读取",
+  PREVIEW_CHANGED: "影响范围已变化，请重查",
+};
+const impactNames: Record<string, string> = {
+  notes: "笔记",
+  backlinks: "反链",
+  tasks: "任务关联",
+  assets: "原件",
+  uploads: "上传",
+  references: "附件引用",
+  folders: "目录",
+  rules: "规则",
 };
 export function NoteBatch({
   selection,
@@ -47,7 +67,7 @@ export function NoteBatch({
         setIds(result.ready);
         setFailures(
           Object.fromEntries(
-            result.conflicts.map((id: string) => [id, "REVISION_CONFLICT"]),
+            result.conflicts.map((id: string) => [id, result.reasons[id]]),
           ),
         );
         return;
@@ -140,8 +160,8 @@ export function NoteBatch({
       {preview && (
         <>
           <p>
-            共 {preview.total} 篇，可确认 {preview.ready.length} 篇，冲突{" "}
-            {preview.conflicts.length} 篇
+            共 {preview.total} 篇，可确认 {preview.ready.length} 篇，不可执行{" "}
+            {preview.conflicts.length} 篇，跳过 {preview.skipped.length} 篇
           </p>
           <div className="version-preview">
             {Object.keys(selection).map((id) => (
@@ -149,7 +169,9 @@ export function NoteBatch({
                 <label>
                   <input
                     type="checkbox"
-                    disabled={!!failures[id] || busy}
+                    disabled={
+                      !preview.ready.includes(id) || !!failures[id] || busy
+                    }
                     checked={ids.includes(id)}
                     onChange={(e) =>
                       setIds(
@@ -160,7 +182,17 @@ export function NoteBatch({
                     }
                   />
                   {data!.notes.find((n) => n.id === id)?.title || id} · r
-                  {selection[id]} {failures[id]}
+                  {selection[id]}{" "}
+                  {actions[failures[id] || preview.reasons[id]] || failures[id]}
+                  {preview.impacts[id] && (
+                    <span>
+                      {" "}
+                      · 本次回收{" "}
+                      {Object.entries(preview.impacts[id])
+                        .map(([key, n]) => (impactNames[key] || key) + " " + n)
+                        .join("、")}
+                    </span>
+                  )}
                 </label>
               </div>
             ))}

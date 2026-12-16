@@ -9,10 +9,10 @@ from pydantic import Field, StrictBool
 from sqlalchemy import select, update
 
 from app.core.errors import Problem, require
-from app.core.types import Command, Counter, Input, uid, now, iso
+from app.core.types import Command, Counter, Input, uid, now, iso, name_parts
 from app.main import respond
 from app.infrastructure.uow import transact
-from app.modules.catalog.schema import folders, note_tags
+from app.modules.catalog.schema import folders, note_tags, sections, tags
 from . import lifecycle, service, editing
 from .schema import batches, batch_items, notes
 
@@ -66,12 +66,51 @@ def selection(tx, cmd):
     if scope.favorite:
         q = q.where(notes.c.is_favorite.is_(True))
     if scope.tag_id:
-        from app.modules.catalog.schema import tags
         require(tx.conn.scalar(select(tags.c.id).where(
             tags.c.id == scope.tag_id, tags.c.library_id == tx.lid)),
             "INVALID_INPUT", "标签已变化", 422)
         q = q.where(notes.c.id.in_(select(note_tags.c.note_id).where(note_tags.c.tag_id == scope.tag_id)))
     return {nid: str(rev) for nid, rev in tx.conn.execute(q)}
+
+
+def eligibility(tx, params, selected):
+    """Resolve the same action against the current snapshot for both steps."""
+    action, target, value = params["action"], params["target"], params["value"]
+    current = {r.id: r for r in tx.conn.execute(
+        select(notes.c.id, notes.c.revision, notes.c.folder_id, notes.c.is_favorite,
+               notes.c.archived_at, sections.c.code)
+        .join(folders, folders.c.id == notes.c.folder_id)
+        .join(sections, sections.c.id == folders.c.section_id)
+        .where(notes.c.library_id == tx.lid, notes.c.state == "active",
+               notes.c.id.in_(selected), folders.c.state == "active"))}
+    missing, tagged = False, set()
+    if action == "move":
+        missing = not tx.conn.scalar(select(folders.c.id).where(
+            folders.c.id == target, folders.c.library_id == tx.lid, folders.c.state == "active"))
+    if action in {"add", "remove"}:
+        match = (tags.c.name_key_hash == name_parts(target, 128)[2] if action == "add"
+                 else tags.c.id == target)
+        tag = tx.conn.scalar(select(tags.c.id).where(tags.c.library_id == tx.lid, match))
+        missing = not tag and action == "remove"
+        if tag:
+            tagged = set(tx.conn.scalars(select(note_tags.c.note_id).where(
+                note_tags.c.tag_id == tag, note_tags.c.note_id.in_(selected))))
+
+    def reason(nid, rev):
+        row = current.get(nid)
+        if not row or str(row.revision) != str(rev):
+            return "REVISION_CONFLICT"
+        if missing:
+            return "MISSING_TARGET"
+        if action == "favorite" and value and row.code == "inbox":
+            return "INBOX_FAVORITE"
+        if (action == "add" and nid in tagged or action == "remove" and nid not in tagged
+                or action == "move" and target == row.folder_id
+                or action == "archive" and bool(row.archived_at) == value
+                or action == "favorite" and bool(row.is_favorite) == value):
+            return "NO_CHANGES"
+
+    return {nid: why for nid, rev in selected.items() if (why := reason(nid, rev))}
 
 
 def preview(tx, cmd):
@@ -88,19 +127,21 @@ def preview(tx, cmd):
     if cmd.matching:
         params["matching"] = cmd.matching.model_dump()
     bid, expiry = uid(), now() + timedelta(minutes=5)
-    current = dict(tx.conn.execute(select(notes.c.id, notes.c.revision).where(
-        notes.c.library_id == tx.lid, notes.c.state == "active", notes.c.id.in_(list(selected)))).all())
-    rows, ready, conflicts = [], [], []
+    reasons = eligibility(tx, params, selected)
+    groups = {"ready": [], "conflict": [], "skipped": []}
+    rows, impacts = [], {}
     for nid, rev in selected.items():
-        valid = str(current.get(nid)) == rev
-        if valid and cmd.action == "trash":
-            params["dependencies"][nid] = lifecycle.impact(tx, "note", nid)[0]
-        rows.append(dict(batch_id=bid, note_id=nid, revision=int(rev), status="ready" if valid else "conflict"))
-        (ready if valid else conflicts).append(nid)
+        status = ("skipped" if reasons.get(nid) == "NO_CHANGES" else
+                  "conflict" if nid in reasons else "ready")
+        if status == "ready" and cmd.action == "trash":
+            params["dependencies"][nid], impacts[nid] = lifecycle.impact(tx, "note", nid, recycling=True)
+        rows.append(dict(batch_id=bid, note_id=nid, revision=int(rev), status=status))
+        groups[status].append(nid)
     tx.conn.execute(batches.insert().values(
         id=bid, library_id=tx.lid, epoch=tx.epoch, parameters=params, expires_at=expiry))
     tx.conn.execute(batch_items.insert(), rows)
-    return dict(batch_id=bid, total=len(rows), ready=ready, conflicts=conflicts,
+    return dict(batch_id=bid, total=len(rows), ready=groups["ready"], conflicts=groups["conflict"],
+                skipped=groups["skipped"], reasons=reasons, impacts=impacts,
                 revisions=selected, expires_at=iso(expiry))
 
 
@@ -138,7 +179,7 @@ def confirm(db, tx, cmd):
     require(params["action"] != "select", "INVALID_INPUT", "请先预览具体操作", 422)
     items = tx.conn.execute(select(batch_items).where(
         batch_items.c.batch_id == cmd.batch_id, batch_items.c.note_id.in_(cmd.note_ids))).mappings().all()
-    require(len(items) == len(cmd.note_ids) and all(i["status"] != "conflict" for i in items),
+    require(len(items) == len(cmd.note_ids) and all(i["status"] not in {"conflict", "skipped"} for i in items),
             "INVALID_INPUT", "Confirm only available items", 422)
     result = {}
     ready = []
@@ -147,6 +188,12 @@ def confirm(db, tx, cmd):
             result[item["note_id"]] = item["status"]
         else:
             ready.append(item)
+    reasons = eligibility(tx, params, {i["note_id"]: i["revision"] for i in ready})
+    for nid, why in reasons.items():
+        tx.conn.execute(update(batch_items).where(
+            batch_items.c.batch_id == cmd.batch_id, batch_items.c.note_id == nid).values(status=why))
+        result[nid] = why
+    ready = [i for i in ready if i["note_id"] not in reasons]
     if params["action"] == "trash":
         return trash(tx, cmd, params, result, ready)
     successful = []
@@ -178,7 +225,7 @@ def trash(tx, cmd, params, result, items):
     for item in items:
         nid = item["note_id"]
         try:
-            signature, _ = lifecycle.impact(tx, "note", nid)
+            signature, _ = lifecycle.impact(tx, "note", nid, recycling=True)
             require(signature == params["dependencies"][nid], "PREVIEW_CHANGED", "Recheck links")
             valid[nid] = SimpleNamespace(expected_revision=str(item["revision"]))
         except Problem as exc:
