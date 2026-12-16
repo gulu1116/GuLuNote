@@ -5657,3 +5657,100 @@ it.each(
     }
   },
 );
+
+it("checks only the original removal receipt without replaying or replacing newer tasks", async () => {
+  const { pendingRemovals, matchesRemoval, checkRemoval, taskSelectionBatch } =
+    await import("../src/data/tasks");
+  const { scope, writes, lose } = mockTasks();
+  const data = await server.loadServer();
+  const task = data.tasks[0];
+  lose(true, true);
+  await expect(
+    server.executeServer({
+      type: "task.patch",
+      task,
+      remove: ["A"],
+      batch: taskSelectionBatch([task]),
+    }),
+  ).rejects.toThrow("结果未确认");
+  const [item] = pendingRemovals(scope, "A");
+  expect(item.operationId).toBe(writes[0].body.operation_id);
+  expect(pendingRemovals(scope, "B")).toEqual([]);
+  expect(pendingRemovals({ ...scope, library_epoch: "other" }, "A")).toEqual(
+    [],
+  );
+  expect(pendingRemovals({ ...scope, library_id: "other" }, "A")).toEqual([]);
+  expect(matchesRemoval(item, task)).toBe(true);
+  for (const change of [
+    { id: "else" },
+    { revision: "9" },
+    { editToken: "other" },
+  ]) {
+    expect(matchesRemoval(item, { ...task, ...change })).toBe(false);
+  }
+  const result = { ...scope, id: task.id, revision: "8", note_ids: ["B", "C"] };
+  const committed = { state: "committed", status: 200, result };
+  const lookup = vi.fn().mockResolvedValue(committed);
+  const current = () => true;
+  await expect(checkRemoval(item, lookup, () => false)).rejects.toThrow();
+  expect(lookup).not.toHaveBeenCalled();
+  lookup.mockResolvedValueOnce({ state: "unknown" });
+  expect(await checkRemoval(item, lookup, current)).toBe(false);
+  for (const status of [403, 404, 503]) {
+    lookup.mockRejectedValueOnce({ status });
+    await expect(checkRemoval(item, lookup, current)).rejects.toMatchObject({
+      status,
+    });
+  }
+  for (const change of [
+    { library_id: "other" },
+    { library_epoch: "other" },
+    { id: "else" },
+    { revision: "9" },
+    { note_ids: ["A"] },
+  ]) {
+    lookup.mockResolvedValueOnce({
+      ...committed,
+      result: { ...result, ...change },
+    });
+    await expect(checkRemoval(item, lookup, current)).rejects.toThrow();
+  }
+  const switched = vi.fn().mockReturnValueOnce(true).mockReturnValue(false);
+  await expect(checkRemoval(item, lookup, switched)).rejects.toThrow();
+  expect(pendingRemovals(scope, "A")).toEqual([item]);
+  const checks = await Promise.allSettled([
+    checkRemoval(item, lookup, current),
+    checkRemoval(item, lookup, current),
+  ]);
+  expect(checks.map((r) => r.status)).toEqual(["fulfilled", "rejected"]);
+  expect(checks[0]).toMatchObject({ value: true });
+  expect(pendingRemovals(scope, "A")).toEqual([]);
+  await expect(checkRemoval(item, lookup, current)).rejects.toThrow();
+  expect(lookup.mock.calls).toEqual(
+    Array(12).fill([
+      "/operations/" + item.operationId + "?library_epoch=" + epoch,
+    ]),
+  );
+  expect(writes).toHaveLength(1);
+});
+
+it("keeps inverse, mixed and unbatched requests out of original removal checks", async () => {
+  const { pendingRemovals, submitTask, taskSelectionBatch } = await import(
+    "../src/data/tasks"
+  );
+  const { scope } = mockTasks();
+  const task = (await server.loadServer()).tasks[0];
+  const batch = taskSelectionBatch([task]);
+  const offline = vi.fn().mockRejectedValue(new TypeError("offline"));
+  for (const change of [
+    { add: ["A"], batch: taskSelectionBatch([task], undefined, true) },
+    { remove: ["A"], fields: { title: "changed" }, batch },
+    { remove: ["A", "B"], batch },
+    { remove: ["A"] },
+  ]) {
+    await expect(
+      submitTask({ type: "task.patch", task, ...change }, offline),
+    ).rejects.toThrow("结果未确认");
+    expect(pendingRemovals(scope, "A")).toEqual([]);
+  }
+});

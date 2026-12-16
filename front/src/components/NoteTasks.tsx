@@ -1,9 +1,13 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useLibrary } from "../data/context";
-import { api } from "../data/server";
+import { api, libraryScope } from "../data/server";
 import {
+  checkRemoval,
   linkedToNote as linked,
+  matchesRemoval,
+  pendingRemovals,
+  type PendingRemoval,
   noteTaskRows,
   noteTaskVersion,
   pendingLinkUndo,
@@ -54,8 +58,10 @@ export function NoteTasks({
   const [known, setKnown] = useState(new Set<string>());
   const accepted = useRef<ReturnType<typeof noteTaskRows> | null>(null);
   const [result, setResult] = useState<
-    string | { succeeded: number; checked: boolean }
-  >("");
+    | { succeeded: number; remaining: Task[] }
+    | { succeeded: number; checked: boolean }
+  >();
+  const [receiptNotice, setReceiptNotice] = useState("");
   // 服务明确拒绝的项已移出撤销列表，只保留 ID 用于提示。
   const [undoRejected, setUndoRejected] = useState<string[]>([]);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -206,8 +212,52 @@ export function NoteTasks({
     pending ? undo.filter(pendingUndo) : [],
     usable,
     undoRejected.length,
-    typeof result === "string" ? undefined : result,
+    result && "checked" in result ? result : undefined,
   );
+  const removals = mode === "api" && !invalid ? pendingRemovals(scope, id) : [];
+  async function checkOriginal(item: PendingRemoval) {
+    if (busy || !scope || !removals.includes(item)) return;
+    setBusy(true);
+    setError("");
+    setReceiptNotice("");
+    try {
+      const confirmed = await checkRemoval(
+        item,
+        (path) => api(path, {}, false),
+        () =>
+          !!active.current &&
+          libraryScope() === scope.library_id + "." + scope.library_epoch,
+      );
+      if (!confirmed) {
+        setError("尚未查到原解除回执，请稍后再核对。未重新提交。");
+        return;
+      }
+      // 只结算原选择，不合并历史行、不追加撤销，也不继续处理其它项。
+      const keep = (task: Task) => !matchesRemoval(item, task);
+      setKnown((old) => new Set(old).add(noteTaskVersion(id, item.task)));
+      setSelected((items) => items.filter(keep));
+      if (
+        result &&
+        "remaining" in result &&
+        result.remaining.some((t) => !keep(t))
+      ) {
+        setResult({
+          succeeded: result.succeeded + 1,
+          remaining: result.remaining.filter(keep),
+        });
+      }
+      setReceiptNotice("已按原号核实解除成功 1 项。");
+    } catch (e) {
+      const status = (e as { status?: number }).status;
+      setError(
+        status === 403 || status === 404
+          ? "当前无法读取原解除结果，请核对事项和访问权限。"
+          : "原解除回执核对失败，请稍后再核对。未重新提交。",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
   async function apply(list: Task[], restoring = false) {
     if (
       busy ||
@@ -227,7 +277,8 @@ export function NoteTasks({
       revisions.current,
       restoring,
     );
-    setResult("");
+    setReceiptNotice("");
+    setResult(undefined);
     try {
       for (const task of list) {
         const verifySelection = (latest?: LibraryData, stale = false) => {
@@ -285,7 +336,7 @@ export function NoteTasks({
       setResult(
         restoring
           ? { succeeded, checked: !!pending }
-          : `已成功 ${succeeded} 项，剩余 ${list.length - succeeded} 项。`,
+          : { succeeded, remaining: list.slice(succeeded) },
       );
       setBusy(false);
     }
@@ -300,11 +351,27 @@ export function NoteTasks({
       confirmDiscard
     >
       <ErrorMessage message={error} />
-      {typeof result === "string" && result && <p role="status">{result}</p>}
+      {result && "remaining" in result && (
+        <p role="status">
+          已成功 {result.succeeded} 项，剩余 {result.remaining.length} 项。
+        </p>
+      )}
       {invalid ? (
         <p role="alert">知识库已变化，请重新打开笔记。</p>
       ) : (
         <>
+          {receiptNotice && <p role="status">{receiptNotice}</p>}
+          {removals.length > 0 && (
+            <p>核对只查原号，不会重新提交。整页重载后将无法在此查号。</p>
+          )}
+          {removals.map((item) => (
+            <div className="file-row" key={item.operationId}>
+              <span>原解除待核对 · 操作号 {item.operationId.slice(0, 8)}</span>
+              <button disabled={busy} onClick={() => void checkOriginal(item)}>
+                核对解除回执
+              </button>
+            </div>
+          ))}
           <p>
             {note.title} · 已关联{" "}
             {mode === "demo"
