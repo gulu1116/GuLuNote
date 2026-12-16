@@ -4,6 +4,7 @@ import hmac
 from sqlalchemy import select
 from app.core.errors import Problem, require
 from app.core.types import canonical, digest
+from . import lan_scope
 from .schema import heads
 
 
@@ -21,6 +22,7 @@ def proof(db, conn, library, kind, row, state):
     }
     key = (db.config.root / "secrets/session.key").read_bytes()
     require(len(key) == 32, "MAINTENANCE", "Invalid signing key", 423)
+    key = lan_scope.scoped(key, lan_scope.opening.get())
     payload = canonical(["gulunote/edit/v1", kind, fields]).encode()
     return {**fields, "edit_token": "v1." + hmac.digest(key, payload, "sha256").hex()}
 

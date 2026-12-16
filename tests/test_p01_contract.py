@@ -19,7 +19,7 @@ def test_protection(db):
     lan = root / "runtime/lan-status.json"
     before = counts()
     with TestClient(create_app(db.config, lan=True), base_url="http://10.0.0.5") as client:
-        atomic_json(lan, {"state": "running"})
+        atomic_json(lan, {"state": "running", "opening": uid()})
         boot = client.get("/api/v1/bootstrap").json()["data"]
         client.headers.update({"x-csrf-token": boot["csrf_token"], "Origin": "http://10.0.0.5"})
         for path in [
@@ -144,7 +144,9 @@ def test_original_read(db):
         }
         first = watermark()
         legacy = {"library_epoch": origin["library_epoch"], "expected_revision": "1"}
-        write(path, {**legacy, "operation_id": uid(), "title": "old", "note_ids": notes[:1]}, code=409)
+        write(
+            path, {**legacy, "operation_id": uid(), "title": "old", "note_ids": notes[:1]}, code=409
+        )
         write(complete, {**legacy, "operation_id": uid(), "completed": True}, code=409)
         with TestClient(create_app(db.config, management=True)) as restart:
             after = restart.get("/api/v1/tasks").json()["data"]["items"]
@@ -307,3 +309,101 @@ def test_original_read(db):
         for token in (saved["edit_token"], reopened["edit_token"]):
             assert token.encode() not in package["database.json"]
             assert token.encode().hex().encode() not in package["database.sql"]
+
+
+def test_permission_boundaries(db):
+    from sqlalchemy import Engine, event, update
+    from app.modules.notes.schema import notes
+    from app.infrastructure.schema import receipts
+    from app.supervisor.lan import LANListeners
+    from app.worker.queue import claim, renew
+    from app.core.errors import Problem
+    import pytest
+
+    def state():
+        with db.engine.connect() as c:
+            return (
+                tuple(c.execute(select(heads)).one()),
+                *[
+                    c.scalar(select(func.count()).select_from(t))
+                    for t in (receipts, jobs, events, notes)
+                ],
+            )
+
+    listener = LANListeners(db.config.root)
+    with TestClient(create_app(db.config, lan=True), base_url="http://10.0.0.5") as client:
+        assert client.get("/api/v1/bootstrap").status_code == 403
+        listener.write("running")
+        boot = client.get("/api/v1/bootstrap").json()["data"]
+        client.headers.update({"x-csrf-token": boot["csrf_token"], "Origin": "http://10.0.0.5"})
+        req = {"library_epoch": boot["library_epoch"], "operation_id": uid(), "title": "lan"}
+        path = "/api/v1/notes"
+        row = client.post("/api/v1/tasks", json={**req, "operation_id": uid()}).json()["data"]
+        before = state()
+
+        # 在真实锁语句执行后、应用核验前模拟停用。
+        def close(conn, cursor, statement, params, context, many):
+            if "library_heads" in statement and "FOR UPDATE" in statement:
+                listener.stop()
+
+        event.listen(Engine, "after_cursor_execute", close)
+        try:
+            assert client.post(path, json=req).status_code == 403
+        finally:
+            event.remove(Engine, "after_cursor_execute", close)
+        assert client.post(path, json=req).status_code == 403
+        listener.write("running")
+        assert client.post(path, json=req).status_code == 403
+        client.headers["x-csrf-token"] = client.get("/api/v1/bootstrap").json()["data"][
+            "csrf_token"
+        ]
+        complete = {
+            **req,
+            "library_id": row["library_id"],
+            "edit_token": row["edit_token"],
+            "expected_revision": row["revision"],
+            "completed": True,
+        }
+        complete.pop("title")
+        assert (
+            client.put("/api/v1/tasks/" + row["id"] + "/completion", json=complete).status_code
+            == 409
+        )
+        assert state() == before
+        # 已在锁内获准的写入可完成。停用从下一次授权检查开始生效。
+        def close_after_write(conn, cursor, statement, params, context, many):
+            if statement.startswith("INSERT INTO notes "):
+                listener.stop()
+
+        event.listen(Engine, "after_cursor_execute", close_after_write)
+        try:
+            created = client.post(path, json=req)
+        finally:
+            event.remove(Engine, "after_cursor_execute", close_after_write)
+        assert created.status_code == 200
+        assert client.post(path, json=req).status_code == 403
+        listener.write("running")
+        client.headers["x-csrf-token"] = client.get("/api/v1/bootstrap").json()["data"]["csrf_token"]
+        note = created.json()["data"]["id"]
+        receipt = (
+            "/api/v1/operations/" + req["operation_id"] + "?library_epoch=" + req["library_epoch"]
+        )
+        assert client.get(receipt).json()["data"]["state"] == "committed"
+        before = state()
+        with db.engine.begin() as c:
+            c.execute(update(notes).where(notes.c.id == note).values(state="trashed"))
+        assert client.get(receipt).status_code == 410
+        assert client.post(path, json=req).status_code == 410
+        with db.engine.begin() as c:
+            c.execute(update(notes).where(notes.c.id == note).values(state="active"))
+        atomic_json(db.gate.intent, {"operation": "backup"})
+        try:
+            assert client.post(path, json=req).status_code == 423
+            for call in (lambda: claim(db), lambda: renew(db, {})):
+                with pytest.raises(Problem, match="维护"):
+                    call()
+        finally:
+            db.gate.intent.unlink()
+        assert state() == before
+        listener.stop()
+    print("LAN lock, disabled, reopened, unreadable receipt, maintenance claim and renew OK")

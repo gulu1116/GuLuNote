@@ -1,5 +1,6 @@
 """Own separate LAN listeners; disabling closes every public business process."""
 
+from app.core.types import uid
 import http.client
 import os
 import subprocess
@@ -20,10 +21,13 @@ class LANListeners:
         self.write("disabled")
 
     def write(self, state, **fields):
+        if state == "running":
+            fields["opening"] = uid()
         self.state = state
         atomic_json(self.status, {"state": state, **fields})
 
     def stop(self):
+        self.write("disabled")
         for p in self.processes:
             p.terminate()
         for p in self.processes:

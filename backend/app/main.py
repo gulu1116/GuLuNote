@@ -16,6 +16,7 @@ from app.core.config import Config
 from app.core.errors import Problem, require
 from app.core.types import Empty, uid, iso
 from app.infrastructure.db import Database
+from app.infrastructure import lan_scope
 from app.infrastructure.runtime_gate import session_secret
 from app.infrastructure.schema import jobs, heads
 from app.infrastructure.uow import Ack, transact, access, locked_tx, lookup
@@ -102,16 +103,9 @@ def create_app(config=None, management=False, lan=False):
             }:
                 db.gate.check()
             path = request.url.path.removeprefix("/api/v1")
-            if lan:
-                from app.platform.lan import access_status
-
-                state = access_status(config.root)["state"]
-                require(
-                    state == "running" or (state == "starting" and path == "/health/ready"),
-                    "LAN_DISABLED",
-                    "LAN access is disabled",
-                    403,
-                )
+            scope = (
+                lan_scope.current(config.root, ready_probe=path == "/health/ready") if lan else None
+            )
             writing = request.method in {"POST", "PUT", "PATCH", "DELETE"}
             if writing or path.startswith("/operations/"):
                 local = path.startswith(
@@ -134,7 +128,12 @@ def create_app(config=None, management=False, lan=False):
                     lib = db.identity(conn)
                 cookie = request.cookies.get("gulunote_session", "")
                 require(
-                    valid_session(cookie, session_secret(config.root), lib, management),
+                    valid_session(
+                        cookie,
+                        lan_scope.scoped(session_secret(config.root), scope),
+                        lib,
+                        management,
+                    ),
                     "CSRF_FAILED",
                     "Reconnect to the library",
                     403,
@@ -167,9 +166,11 @@ def create_app(config=None, management=False, lan=False):
                 binding = access.set(
                     (lib["id"], lib["epoch"], management, request.method + " " + path, local)
                 )
+            context = lan_scope.opening.set(scope)
             try:
                 result = await call_next(request)
             finally:
+                lan_scope.opening.reset(context)
                 if writing or path.startswith("/operations/"):
                     access.reset(binding)
         except Problem as e:
@@ -282,7 +283,7 @@ def create_app(config=None, management=False, lan=False):
                         )
                     ).mappings()
                 ]
-        secret = session_secret(config.root)
+        secret = lan_scope.scoped(session_secret(config.root), lan_scope.opening.get())
         token = request.cookies.get("gulunote_session", "")
         if not valid_session(token, secret, lib, management):
             raw = f"{int(time.time())}:{lib['id']}:{lib['epoch']}:{int(management)}:{secrets.token_hex(16)}"

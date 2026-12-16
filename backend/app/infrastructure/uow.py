@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from sqlalchemy import select, update
 from app.core.errors import require
 from app.core.types import digest, now, uid
+from . import lan_scope
 from .schema import heads, receipts, changes, events
 
 
@@ -21,6 +22,8 @@ def locked_tx(db, conn):
     )
     current = db.identity(conn)
     require(lib == current, "LIBRARY_EPOCH_CHANGED", "Refresh the library")
+    if scope := lan_scope.opening.get():
+        require(lan_scope.current(db.config.root) == scope, "LAN_DISABLED", "Reconnect to LAN", 403)
     if session := access.get():
         require(
             session[:2] == (lib["id"], lib["epoch"]), "LIBRARY_EPOCH_CHANGED", "Refresh the library"
