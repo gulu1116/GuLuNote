@@ -69,3 +69,78 @@ def test_trash_lookup(client, db):
     with db.engine.connect() as c:
         assert not c.scalar(select(notes.c.id).where(notes.c.id == nid))
     print("lookup inactive body 410/[]/deleted; single, folder, restored, anonymous, wrong epoch and purge verified")
+
+
+def test_independent_trash_group_on_parent_relocation(client, db):
+    sections = {s["code"]:s for s in client.get("/api/v1/sections").json()["data"]["items"]}
+    cases = []
+    for section in ("work", "study", "inbox"):
+        def folder(parent):
+            return post(client, "/folders", parent_id=parent, name=uid()).json()["data"]["id"]
+
+        original = sections["work"]["root_folder_id"]
+        parent = folder(original)
+        nested = folder(parent)
+        dest = folder(sections[section]["root_folder_id"])
+        row = post(client, "/notes", folder_id=nested, title="independent", markdown=uid()).json()["data"]
+        nid = row["id"]
+        sibling = post(client, "/notes", folder_id=nested, title="group member").json()["data"]
+        assert client.put("/api/v1/notes/"+nid+"/favorite", json=dict(
+            library_id=row["library_id"], library_epoch=client.epoch, operation_id=uid(),
+            value=True, edit_token=row["edit_token"], expected_revision="1")).status_code == 200
+
+        def snapshot():
+            with db.engine.connect() as c:
+                note = c.execute(select(notes).where(notes.c.id == nid)).mappings().one()
+                root = c.execute(select(folders).where(folders.c.id == parent)).mappings().one()
+                path = c.execute(select(closure.c.ancestor_id).where(
+                    closure.c.descendant_id == nested).order_by(closure.c.depth)).scalars().all()
+                version = c.scalar(select(heads.c.authorization_version).where(heads.c.library_id == row["library_id"]))
+                history = c.execute(select(events.c.before_revision, events.c.after_revision, events.c.delta)
+                                    .where(events.c.entity_id == nid, events.c.action == "recover")).all()
+                return note, root, path, version, history
+
+        def changes(cursor):
+            page = client.get("/api/v1/sync/changes", params={"cursor":cursor}).json()["data"]
+            return page["next_cursor"], [(r["entity_id"], r["revision"]) for r in page["items"]]
+
+        assert recycle(client, "note", nid, "2").status_code == 200
+        assert lookup(client, row) == {"kind":"note","id":nid}
+        assert recycle(client, "folder", parent, "1").status_code == 200
+        assert lookup(client, row) == {"kind":"note","id":nid}
+        assert lookup(client, sibling) == {"kind":"folder","id":parent}
+        before, old_root, old_path, auth, history = snapshot()
+        assert old_root.state == "trashed" and old_path == [nested, parent, original] and not history
+        cursor = client.get("/api/v1/sync/catalog?partial=true").json()["data"]["start_cursor"]
+        assert post(client, "/trash/folder/"+parent+"/restore", expected_revision="2",
+                    target_folder_id=dest).status_code == 200
+        changed, restored, path, permission, history = snapshot()
+        diff = sorted(k for k in changed if changed[k] != before[k])
+        assert path == [nested, parent, dest, sections[section]["root_folder_id"]]
+        assert restored.state == "active" and restored.parent_id == dest
+        assert restored.section_id == sections[section]["id"] and permission == auth
+        assert changed.state == "trashed" and changed.trash_group_id == nid and not history
+        assert lookup(client, row) == {"kind":"note","id":nid}
+        assert lookup(client, sibling) is None
+        assert client.get("/api/v1/notes/"+nid).status_code == 410
+        cursor, notified = changes(cursor)
+        assert [v for i,v in notified if i == nid] == []
+        assert [v for i,v in notified if i == sibling["id"]] == ["4"]
+        assert [v for i,v in notified if i == parent] == ["4"]
+        assert post(client, "/trash/note/"+nid+"/restore", expected_revision=str(changed.revision)).status_code == 200
+        final, _, final_path, _, events_after = snapshot()
+        assert final.state == "active" and final.folder_id == nested and final.trash_group_id is None
+        assert final_path == path and lookup(client, row) is None
+        assert final.is_favorite == (section != "inbox")
+        cursor, notified = changes(cursor)
+        assert notified == [(nid, str(final.revision))]
+        event, = events_after
+        assert (event.before_revision, event.after_revision) == (changed.revision, final.revision)
+        assert event.delta == dict(group=nid, previous_parent=nested, destination=nested)
+        bundle, = client.get("/api/v1/sync/note-bundles", params={"note_ids":nid}).json()["data"]["notes"]
+        assert bundle["revision"] == str(final.revision) and bundle["markdown"] == row["markdown"]
+        print("independent", section, "changed fields", diff, "revision", before.revision, changed.revision,
+              final.revision, "favorite", before.is_favorite, changed.is_favorite, final.is_favorite,
+              "groups intact auth", auth, permission, "notifications 0+1 recover 0+1")
+        cases.append(diff)
+    assert cases == [[], [], []]

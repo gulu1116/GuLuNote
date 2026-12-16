@@ -6,7 +6,7 @@ from sqlalchemy import select, update
 from app.core.errors import require
 from app.core.types import now, uid, digest, iso
 from app.modules.catalog import service as catalog
-from app.modules.catalog.schema import folders, closure
+from app.modules.catalog.schema import folders, closure, sections
 from .schema import notes, previews
 from . import service
 
@@ -171,6 +171,7 @@ def restore(tx, id, kind, cmd):
     parent = root["parent_id"] if kind == "folder" else root["folder_id"]
     destination = cmd.target_folder_id or parent
     dest = catalog.folder(tx.conn, tx.lid, destination)
+    inbox = tx.conn.scalar(select(sections.c.code).where(sections.c.id == dest["section_id"])) == "inbox"
     members = tx.conn.scalars(select(notes.c.id).where(
         notes.c.library_id == tx.lid, notes.c.trash_group_id == id, notes.c.state == "trashed"))
     with availability(tx, members, True):
@@ -195,6 +196,7 @@ def restore(tx, id, kind, cmd):
                         trashed_at=None,
                         trash_group_id=None,
                         revision=item["revision"] + 1,
+                        **({"is_favorite": False} if label == "note" and inbox else {}),
                     )
                 )
         if destination != parent or cmd.new_name:
@@ -202,12 +204,8 @@ def restore(tx, id, kind, cmd):
             if kind == "note":
                 require(not cmd.new_name, "INVALID_INPUT", "Rename notes after recovery", 422)
                 # The original parent may itself be in another trash group.
-                from app.modules.catalog.schema import sections
-                inbox = tx.conn.scalar(select(sections.c.code).where(
-                    sections.c.id == dest["section_id"])) == "inbox"
                 tx.conn.execute(update(notes).where(notes.c.id == id).values(
-                    folder_id=destination, manual_folder=True,
-                    is_favorite=False if inbox else root["is_favorite"]))
+                    folder_id=destination, manual_folder=True))
             else:
                 revision = root["revision"] + 1
                 if cmd.new_name:

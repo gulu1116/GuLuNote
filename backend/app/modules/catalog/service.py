@@ -206,7 +206,11 @@ def modify(tx, id, cmd, moving=False, *, recovering=False):
         vals = {"revision": notes.c.revision + 1}
         if inbox:
             vals["is_favorite"] = False
-        tx.conn.execute(update(notes).where(notes.c.folder_id.in_(ids)).values(**vals))
+        affected = update(notes).where(notes.c.library_id == tx.lid, notes.c.folder_id.in_(ids))
+        if recovering:
+            # Notes in an independently trashed group keep their revision and flags.
+            affected = affected.where(notes.c.state == "active")
+        tx.conn.execute(affected.values(**vals))
     tx.conn.execute(
         update(folders)
         .where(folders.c.id == id)
