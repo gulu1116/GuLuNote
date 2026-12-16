@@ -11,6 +11,7 @@ from app.infrastructure.uow import transact
 from app.infrastructure.edit import note_proof, check
 from app.infrastructure.schema import heads
 from app.modules.catalog.schema import tags, note_tags
+from app.modules.properties import NoteType, TextFields
 from . import service, editing, lifecycle
 from .schema import notes, versions
 from app.modules.catalog.schema import folders, closure
@@ -41,7 +42,8 @@ class ConfirmRestore(Restore):
     preview_token: str
 
 
-class Metadata(Expected):
+class Metadata(Expected, TextFields):
+    note_type: NoteType | None = None
     title: str | None = Field(default=None, max_length=512)
     target_folder_id: str | None = None
     expected_tree_revision: Counter | None = None

@@ -89,7 +89,12 @@ def test_recovery(db):
         assert c.get(url + "/versions/" + history[0]["id"]).json()["data"]["markdown"] == "32"
         with db.engine.begin() as conn:
             from app.infrastructure.uow import locked_tx
-            service.prune(locked_tx(db, conn), first["id"], 0)
+            from app.modules.notes.history_limit import rotate
+            rotate(locked_tx(db, conn), first["id"], 0)
+            from app.modules.notes.schema import previews, versions
+            assert len(conn.execute(select(versions).where(versions.c.note_id == first["id"])).all()) == 2
+            conn.execute(update(previews).where(previews.c.target_id == first["id"]).values(expires_at=service.now()))
+            rotate(locked_tx(db, conn), first["id"], 0)
         assert [r["kind"] for r in c.get(url + "/versions").json()["data"]["items"]] == ["before_restore"]
         for switch in (False, True):
             stale = read()

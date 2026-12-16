@@ -13,6 +13,7 @@ from app.modules.transfer.archive import sha, unpack, verify
 from .backup_compat import upgrade_snapshot, REVISIONS
 from .validation import validate_history, validate_relationships, validate_tree
 
+RECOVERY = "0018_note_recovery"
 HEAD = REVISIONS[-1]
 OLD = "0016_knowledge"
 SAFETY = "0017_library_safety"
@@ -49,9 +50,11 @@ def decode(table, row):
 
 
 def columns(revision):
-    valid(revision in (OLD, SAFETY, HEAD), "Unsupported database revision")
-    omitted = {"note_batches", "note_batch_items"} if revision != HEAD else set()
-    fields = {"note_versions": {"kind"}} if revision != HEAD else {}
+    valid(revision in (OLD, SAFETY, RECOVERY, HEAD), "Unsupported database revision")
+    omitted = {"note_batches", "note_batch_items"} if revision in (OLD, SAFETY) else set()
+    fields = {"note_versions": {"kind"}} if revision in (OLD, SAFETY) else {}
+    if revision != HEAD:
+        fields.update(notes={"note_type", "remark", "next_step"}, tasks={"remark", "next_step"})
     if revision == OLD:
         omitted.update({"business_events", "library_history_epochs"})
         fields.update(ADDED)
@@ -170,7 +173,7 @@ def read_package(path):
         valid(
             all(type(value) is int for value in manifest["counts"].values()), "Invalid table count"
         )
-        if revision not in {HEAD, SAFETY, OLD}:
+        if revision not in {HEAD, RECOVERY, SAFETY, OLD}:
             data, manifest = upgrade_snapshot(data, manifest, OLD)
             revision = OLD
         check(data, files, revision)

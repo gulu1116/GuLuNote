@@ -1,3 +1,4 @@
+import { PropertiesPanel } from "./PropertiesPanel";
 import { TaskSources } from "./TaskSources";
 import {
   rememberTaskSource,
@@ -198,6 +199,26 @@ export function TaskDialog({
             onChange={(e) => setDraft({ ...draft, title: e.target.value })}
           />
         </label>
+        {base.editToken && (
+          <PropertiesPanel
+            row={base}
+            disabled={dirty || stale || busy}
+            save={async (task, fields) => {
+              setBusy(true);
+              try {
+                const next = await runTask({
+                  type: "task.patch",
+                  task,
+                  fields,
+                });
+                const saved = next.tasks.find((t) => t.id === base.id);
+                if (saved) reset(saved);
+              } finally {
+                setBusy(false);
+              }
+            }}
+          />
+        )}
         <label>
           说明
           <textarea

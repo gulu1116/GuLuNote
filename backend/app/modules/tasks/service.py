@@ -6,6 +6,7 @@ from app.core.types import uid, now, iso
 from app.core.errors import require
 from app.modules.notes import service as notes
 from app.worker.queue import publish
+from app.modules.properties import TASK_FIELDS
 from .schema import tasks, task_links
 
 delete_hooks = []
@@ -104,6 +105,8 @@ def edit(tx, old, cmd, *, patch):
         require(existing <= submitted, "REVISION_CONFLICT", "Keep all links and refresh")
         add, remove, fields = submitted - existing, set(), cmd
     values = {k: getattr(fields, k) if k in fields.model_fields_set else old[k] for k in EDITABLE}
+    if patch:
+        values.update({k: getattr(fields, k) for k in TASK_FIELDS if k in fields.model_fields_set})
     if old["plan_kind"] != "none" and values["plan_kind"] == "none":
         require("plan_start" in fields.model_fields_set, "INVALID_INPUT", "Clear plan start", 422)
     return apply(tx, old, values, add, remove, existing)

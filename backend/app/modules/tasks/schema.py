@@ -5,6 +5,8 @@ tasks = table(
     "tasks",
     C("id", ID, primary_key=True),
     C("library_id", ID, nullable=False),
+    C("remark", TEXT),
+    C("next_step", String(512)),
     C("title", String(512), nullable=False),
     C("description", TEXT, nullable=False),
     C("plan_kind", String(16), nullable=False),

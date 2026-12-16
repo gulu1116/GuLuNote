@@ -7,7 +7,10 @@ import {
 } from "./types";
 
 type TaskFields = Partial<
-  Pick<Task, "title" | "description" | "period" | "date" | "due">
+  Pick<
+    Task,
+    "title" | "description" | "period" | "date" | "due" | "remark" | "next_step"
+  >
 >;
 export type TaskCommand =
   | { type: "task.create"; task: Task; scope?: TaskScope }
@@ -45,6 +48,8 @@ export function readTask(t: any): Task {
   return {
     id: t.id,
     title: t.title,
+    remark: t.remark,
+    next_step: t.next_step,
     description: t.description,
     period: t.plan_kind,
     date: t.plan_start || "",
@@ -118,7 +123,11 @@ export function taskRequest(c: TaskCommand) {
     method: "PATCH",
     body: {
       ...origin,
-      fields: serialize(c.fields ?? {}),
+      fields: {
+        ...serialize(c.fields ?? {}),
+        remark: c.fields?.remark,
+        next_step: c.fields?.next_step,
+      },
       add_note_ids: c.add,
       remove_note_ids: c.remove,
     },

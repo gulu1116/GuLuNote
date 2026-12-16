@@ -2,6 +2,7 @@ from datetime import date
 from typing import Literal, Any
 from fastapi import Request
 from pydantic import Field
+from app.modules.properties import TextFields
 from app.modules import features
 from app.modules.features import DEFAULTS
 from sqlalchemy import select, update, func
@@ -37,8 +38,12 @@ class Edit(Fields, Expected):
     note_ids: list[str] = []
 
 
+class PatchFields(Fields, TextFields):
+    pass
+
+
 class Patch(Expected):
-    fields: Fields = Field(default_factory=Fields)
+    fields: PatchFields = Field(default_factory=PatchFields)
     add_note_ids: list[str] = []
     remove_note_ids: list[str] = []
 

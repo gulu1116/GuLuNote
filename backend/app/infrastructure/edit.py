@@ -66,6 +66,7 @@ def check(command, current, revision):
 
 def note_proof(db, conn, library, row):
     from app.modules.catalog.schema import note_tags
+    from app.modules.properties import NOTE_FIELDS
 
     tags = list(
         conn.scalars(
@@ -77,6 +78,7 @@ def note_proof(db, conn, library, row):
     state = {
         k: row[k]
         for k in (
+            *NOTE_FIELDS,
             "content_hash",
             "folder_id",
             "state",
@@ -90,6 +92,7 @@ def note_proof(db, conn, library, row):
     }
     return {
         **proof(db, conn, library, "note", row, {**state, "tag_ids": tags}),
+        "property_fields": NOTE_FIELDS,
         "content_hash": row["content_hash"],
     }
 

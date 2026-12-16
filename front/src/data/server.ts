@@ -764,6 +764,9 @@ function appendBundle(
         n.library_epoch === epoch && n.library_id === boot.library_id
           ? proof(n)
           : undefined,
+      note_type: n.note_type,
+      remark: n.remark,
+      next_step: n.next_step,
       tagIds: n.tag_ids,
       treeRevision: n.tree_revision,
       title: n.title,
@@ -1157,6 +1160,8 @@ async function property(
       patch.folderId || root(patch.section || note.section);
     fields.expected_tree_revision = note.treeRevision;
   }
+  for (const key of ["note_type", "remark", "next_step"] as const)
+    if (key in patch) fields[key] = patch[key];
   if (patch.tags) {
     if (!note.tagIds || note.tagIds.length !== note.tags.length)
       throw Error("请重新读取标签");

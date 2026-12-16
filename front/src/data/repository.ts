@@ -52,7 +52,15 @@ export type Command =
       patch: Partial<
         Pick<
           Note,
-          "section" | "folderId" | "tags" | "pinned" | "favorite" | "archivedAt"
+          | "note_type"
+          | "remark"
+          | "next_step"
+          | "section"
+          | "folderId"
+          | "tags"
+          | "pinned"
+          | "favorite"
+          | "archivedAt"
         >
       >;
     }

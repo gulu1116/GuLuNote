@@ -12,6 +12,7 @@ from app.modules.assets.schema import assets
 from app.modules.catalog.schema import note_tags, sections, tags
 from app.modules.catalog.service import folder
 from app.modules.search.service import index
+from app.modules.properties import NOTE_FIELDS
 from . import service
 from .document_parser import parse
 from .schema import notes, previews, versions
@@ -56,7 +57,7 @@ def patch(db, tx, nid, cmd, *, batch_id=None, undo_of=None, manual=None):
     require(found == add, "INVALID_INPUT", "Missing tags", 422)
     add.update(tag_id(tx, name) for name in cmd.new_tag_names)
     require(not add & remove, "INVALID_INPUT", "Overlapping tags", 422)
-    values = {}
+    values = {k: getattr(cmd, k) for k in NOTE_FIELDS if k in cmd.model_fields_set}
     if cmd.title is not None:
         values["title"] = cmd.title.strip() or "未命名笔记"
         values["content_hash"] = content_hash(values["title"], original["markdown"])
@@ -78,7 +79,7 @@ def patch(db, tx, nid, cmd, *, batch_id=None, undo_of=None, manual=None):
     if "title" in values:
         index(tx, service.get(tx.conn, tx.lid, nid))
     result = detail(db, tx.conn, tx.library, nid)
-    fields = ["title", "folder_id", "tag_ids", "is_favorite", "manual_folder"]
+    fields = [*NOTE_FIELDS, "title", "folder_id", "tag_ids", "is_favorite", "manual_folder"]
     delta = {k: [original[k], result[k]] for k in fields if original[k] != result[k]}
     require(delta, "NO_CHANGES", "No metadata changed", 422)
     tx.change("note", nid, revision)
