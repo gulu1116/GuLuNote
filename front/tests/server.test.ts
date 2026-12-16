@@ -656,3 +656,68 @@ it("does not accept an old receipt over a later revision", async () => {
     mergeTask(data, { ...scope, id: "T", revision: "6", note_ids: [] }),
   ).toThrow("更新版本");
 });
+
+it("keeps T1's receipt but reloads N after T2 and ignores an old continuation", async () => {
+  const { mergeTask, submitTask, reverseTaskQuery } = await import(
+    "../src/data/tasks"
+  );
+  const { scope } = mockTasks();
+  const data = await server.loadServer();
+  const first = {
+    ...scope,
+    id: "T1",
+    revision: "8",
+    note_ids: ["N"],
+    note_task_counts: { N: 1 },
+  };
+  const second = { ...first, id: "T2", note_task_counts: { N: 2 } };
+  const api = vi
+    .fn()
+    .mockRejectedValueOnce(Error("lost reply"))
+    .mockResolvedValueOnce({ state: "unknown" })
+    .mockResolvedValueOnce({ state: "committed", result: first });
+  const command = {
+    type: "task.patch" as const,
+    task: { ...data.tasks[0], id: "T1" },
+    add: ["N"],
+  };
+  await expect(submitTask(command, api)).rejects.toThrow("结果未确认");
+  const afterT2 = mergeTask(data, second);
+  const saved = await submitTask(command, api);
+  expect(saved.note_task_counts.N).toBe(1);
+  expect(api).toHaveBeenCalledTimes(3);
+  expect(mergeTask(afterT2, saved).taskCounts).toBeUndefined();
+
+  const accept = vi.fn(),
+    fail = vi.fn();
+  let release!: (page: object) => void;
+  const read = vi
+    .fn()
+    .mockResolvedValueOnce({
+      items: [first],
+      total: 101,
+      next_cursor: "old",
+      list_revision: "1",
+    })
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+    )
+    .mockResolvedValueOnce({
+      items: [first, second],
+      total: 2,
+      list_revision: "2",
+    });
+  const old = reverseTaskQuery(read, "N", scope, accept, fail);
+  await old.load();
+  const late = old.load();
+  old.close();
+  await reverseTaskQuery(read, "N", scope, accept, fail).load();
+  release({ items: [first], total: 1, list_revision: "1" });
+  await late;
+  expect(accept).toHaveBeenCalledTimes(2);
+  expect(accept.mock.lastCall?.[1]).toBe(2);
+  expect(fail).not.toHaveBeenCalled();
+});

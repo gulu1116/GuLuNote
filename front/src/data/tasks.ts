@@ -178,7 +178,44 @@ export function mergeTask(data: LibraryData, row: any) {
     ...data,
     tasks: [task, ...data.tasks.filter((t) => t.id !== task.id)],
     taskPageChanged: !!data.taskCursor,
-    taskCounts: { ...data.taskCounts, ...row.note_task_counts },
+    // 回执中的计数只反映提交时刻，其他任务也可能已改变同一笔记。
+    taskCounts: undefined,
+  };
+}
+
+// 每次重新反查都创建独立的读代次，首、续页与错误一起失效。
+export function reverseTaskQuery(
+  api: Request,
+  id: string,
+  scope: TaskScope | undefined,
+  accept: (rows: Task[], total: number, cursor: string) => void,
+  fail: (reason: string) => void,
+) {
+  let live = true;
+  let rows: Task[] = [];
+  let cursor = "";
+  let revision: string | undefined;
+  return {
+    close() {
+      live = false;
+    },
+    async load() {
+      const params = new URLSearchParams({ note_id: id, limit: "100", cursor });
+      try {
+        const page = await api("/tasks?" + params);
+        if (!live) return;
+        if (page.items.some((r: Task["scope"]) => !sameScope(r, scope)))
+          throw Error("请重新打开当前知识库。");
+        if (cursor && page.list_revision !== revision)
+          throw Error("关联事项已变化，请重新打开。");
+        rows = [...rows, ...page.items.map(readTask)];
+        revision = page.list_revision;
+        cursor = page.next_cursor || "";
+        accept(rows, page.total, cursor);
+      } catch (e) {
+        if (live) fail((e as Error).message);
+      }
+    },
   };
 }
 

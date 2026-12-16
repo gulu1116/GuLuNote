@@ -1,10 +1,10 @@
-import { useEffect, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { api } from "../data/server";
 import {
   recentTaskSources,
-  readTask,
+  reverseTaskQuery,
   sameScope,
   taskKey,
   taskLinks,
@@ -39,30 +39,32 @@ export function NoteTasks({
     note.libraryEpoch !== scope?.library_epoch;
   const id = note.id;
   const tasks = data!.tasks;
-  const readPage = async (cursor: string) => {
-    const params = new URLSearchParams({ note_id: id, limit: "100", cursor });
-    const result = await api("/tasks?" + params);
-    if (result.items.some((r: Task["scope"]) => !sameScope(r, scope)))
-      throw Error("请重新打开当前知识库。");
-    return result;
-  };
-  useEffect(() => {
+  const active = useRef<ReturnType<typeof reverseTaskQuery> | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  useLayoutEffect(() => {
+    setReverse([]);
+    setCursor("");
+    setTotal(undefined);
+    setLoadingMore(false);
     if (invalid || mode === "demo") return;
-    let live = true;
-    void readPage("")
-      .then((page) => {
-        if (!live) return;
-        setReverse(page.items.map(readTask));
-        setCursor(page.next_cursor);
-        setTotal(page.total);
-      })
-      .catch((e) => {
-        if (live) setError(e.message);
-      });
+    const request = reverseTaskQuery(
+      api,
+      id,
+      scope,
+      (items, count, next) => {
+        setReverse(items);
+        setCursor(next);
+        setTotal(count);
+      },
+      setError,
+    );
+    active.current = request;
+    void request.load();
     return () => {
-      live = false;
+      request.close();
+      active.current = null;
     };
-  }, [id, tasks, invalid, mode]);
+  }, [id, tasks, invalid, mode, scope]);
   const rows = new Map(reverse.map((t) => [t.id, t]));
   for (const t of tasks) {
     if (BigInt(t.revision ?? 0) >= BigInt(rows.get(t.id)?.revision ?? 0))
@@ -139,7 +141,7 @@ export function NoteTasks({
             {note.title} · 已关联{" "}
             {mode === "demo"
               ? all.filter((t) => linked(t, id)).length
-              : (data!.taskCounts?.[id] ?? total ?? "…")}
+              : (total ?? "…")}
           </p>
           <input
             className="form-input"
@@ -185,18 +187,13 @@ export function NoteTasks({
           {view === "linked" ? (
             cursor && (
               <button
-                disabled={busy}
+                disabled={busy || loadingMore}
                 onClick={async () => {
-                  setBusy(true);
-                  try {
-                    const page = await readPage(cursor);
-                    setReverse([...reverse, ...page.items.map(readTask)]);
-                    setCursor(page.next_cursor);
-                  } catch (e) {
-                    setError((e as Error).message);
-                  } finally {
-                    setBusy(false);
-                  }
+                  const request = active.current;
+                  if (!request) return;
+                  setLoadingMore(true);
+                  await request.load();
+                  if (active.current === request) setLoadingMore(false);
                 }}
               >
                 加载更多关联
