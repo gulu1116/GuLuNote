@@ -46,6 +46,22 @@ def recycle(client, kind, id, revision):
                 preview_token=token["preview_token"])
 
 
+def read_restore(client, kind, group_id, revision):
+    boot = client.get("/api/v1/bootstrap").json()["data"]
+    groups = client.get("/api/v1/trash").json()["data"]["items"]
+    item = next(g for g in groups if g["kind"] == kind and g["id"] == group_id)
+    assert item["revision"] == revision
+    assert item["library_id"] == boot["library_id"]
+    assert item["library_epoch"] == boot["library_epoch"] == client.epoch
+    return dict(library_id=item["library_id"], library_epoch=item["library_epoch"],
+                authorization_version=boot["authorization_version"], expected_revision=revision)
+
+
+def restore_group(client, kind, group_id, revision, **options):
+    scope = read_restore(client, kind, group_id, revision)
+    return post(client, f"/trash/{kind}/{group_id}/restore", **scope, **options)
+
+
 def test_trash_preserves_content_and_restores_whole_folder(client, db):
     root = client.get("/api/v1/sections").json()["data"]["items"][0]["root_folder_id"]
     folder = post(client, "/folders", parent_id=root, name="项目资料").json()["data"]
@@ -58,12 +74,7 @@ def test_trash_preserves_content_and_restores_whole_folder(client, db):
         assert conn.scalar(select(notes.c.markdown).where(notes.c.id == note["id"])) == "必须保留"
     trash = client.get("/api/v1/trash").json()["data"]["items"]
     assert len(trash) == 1 and trash[0]["kind"] == "folder"
-    assert (
-        post(
-            client, f"/trash/folder/{folder['id']}/restore", expected_revision=trash[0]["revision"]
-        ).status_code
-        == 200
-    )
+    assert restore_group(client, "folder", folder["id"], trash[0]["revision"]).status_code == 200
     actual = client.get(f"/api/v1/notes/{note['id']}").json()["data"]
     assert actual["folder_id"] == folder["id"] and actual["markdown"] == "必须保留"
     assert not client.get("/api/v1/trash").json()["data"]["items"]
@@ -76,7 +87,7 @@ def test_trash_purge_requires_fresh_preview(client, db):
         "data"
     ]
     item = client.get("/api/v1/trash").json()["data"]["items"][0]
-    post(client, f"/trash/note/{note['id']}/restore", expected_revision=item["revision"])
+    assert restore_group(client, "note", note["id"], item["revision"]).status_code == 200
     assert post(client, "/deletions", preview_token=preview["preview_token"]).status_code == 404
     current = client.get(f"/api/v1/notes/{note['id']}").json()["data"]
     recycle(client, "note", note["id"], current["revision"])

@@ -117,15 +117,14 @@ def test_fixed_selection(client):
 
 def test_restore_outside_trashed_parent(client):
     from test_notes import post
-    from test_note_lifecycle import recycle
+    from test_note_lifecycle import recycle, restore_group
     root = client.get("/api/v1/sections").json()["data"]["items"][0]["root_folder_id"]
     parent = post(client, "/folders", parent_id=root, name=uid()).json()["data"]["id"]
     nid = post(client, "/notes", folder_id=parent).json()["data"]["id"]
     assert recycle(client, "note", nid, "1").status_code == 200
     assert recycle(client, "folder", parent, "1").status_code == 200
-    url = "/trash/note/"+nid+"/restore"
-    assert post(client, url, expected_revision="2").status_code == 410
-    assert post(client, url, expected_revision="2", target_folder_id=root).status_code == 200
+    assert restore_group(client, "note", nid, "2").status_code == 410
+    assert restore_group(client, "note", nid, "2", target_folder_id=root).status_code == 200
     row = client.get("/api/v1/notes/"+nid).json()["data"]
     assert row["folder_id"] == root and row["revision"] == "3"
 

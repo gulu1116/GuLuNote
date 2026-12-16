@@ -7,7 +7,7 @@ from app.core.types import uid
 from app.infrastructure.schema import jobs
 from app.modules.search.schema import documents
 from test_notes import post
-from test_note_lifecycle import recycle
+from test_note_lifecycle import recycle, restore_group
 
 
 def test_keyword_pages(client, db):
@@ -80,7 +80,7 @@ def test_backlink_locations(client):
     assert row["locations"][0]["line"] == 3 and row["locations"][0]["heading"] == "小节"
     assert recycle(client, "note", source["id"], "1").status_code == 200
     assert not rows()
-    assert post(client, "/trash/note/"+source["id"]+"/restore", expected_revision="2").status_code == 200
+    assert restore_group(client, "note", source["id"], "2").status_code == 200
     assert rows()[0]["count"] == 2
 
 

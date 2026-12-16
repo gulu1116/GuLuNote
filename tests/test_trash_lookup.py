@@ -4,7 +4,7 @@ from app.infrastructure.schema import events, heads
 from app.modules.catalog.schema import closure, folders
 from app.modules.notes.schema import notes
 from test_notes import post
-from test_note_lifecycle import recycle
+from test_note_lifecycle import recycle, restore_group
 
 
 def lookup(client, row, **changes):
@@ -47,14 +47,14 @@ def test_trash_lookup(client, db):
     assert client.get("/api/v1/trash", params={"note_id":nid}).json()["data"] == {"group":None}
     with TestClient(create_app(db.config, management=True)) as anonymous:
         assert lookup(anonymous, row) is None
-    assert post(client, "/trash/note/"+nid+"/restore", expected_revision="2").status_code == 200
+    assert restore_group(client, "note", nid, "2").status_code == 200
     assert lookup(client, row) is None
     assert recycle(client, "folder", parent, "1").status_code == 200
     unavailable()
     assert lookup(client, row) == lookup(client, other) == {"kind": "folder", "id": parent}
     groups = client.get("/api/v1/trash").json()["data"]["items"]
     assert parent in {g["id"] for g in groups} and nid not in {g["id"] for g in groups}
-    assert post(client, "/trash/folder/"+parent+"/restore", expected_revision="2").status_code == 200
+    assert restore_group(client, "folder", parent, "2").status_code == 200
     assert lookup(client, row) is None
     current = client.get(url).json()["data"]
     assert current["id"] == nid and current["markdown"] == row["markdown"]
@@ -112,7 +112,7 @@ def test_independent_trash_group_on_parent_relocation(client, db):
         before, old_root, old_path, auth, history = snapshot()
         assert old_root.state == "trashed" and old_path == [nested, parent, original] and not history
         cursor = client.get("/api/v1/sync/catalog?partial=true").json()["data"]["start_cursor"]
-        assert post(client, "/trash/folder/"+parent+"/restore", expected_revision="2",
+        assert restore_group(client, "folder", parent, "2",
                     target_folder_id=dest).status_code == 200
         changed, restored, path, permission, history = snapshot()
         diff = sorted(k for k in changed if changed[k] != before[k])
@@ -127,7 +127,7 @@ def test_independent_trash_group_on_parent_relocation(client, db):
         assert [v for i,v in notified if i == nid] == []
         assert [v for i,v in notified if i == sibling["id"]] == ["4"]
         assert [v for i,v in notified if i == parent] == ["4"]
-        assert post(client, "/trash/note/"+nid+"/restore", expected_revision=str(changed.revision)).status_code == 200
+        assert restore_group(client, "note", nid, str(changed.revision)).status_code == 200
         final, _, final_path, _, events_after = snapshot()
         assert final.state == "active" and final.folder_id == nested and final.trash_group_id is None
         assert final_path == path and lookup(client, row) is None

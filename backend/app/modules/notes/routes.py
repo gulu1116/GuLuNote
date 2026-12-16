@@ -279,12 +279,14 @@ def register(app):
 
     @app.post("/api/v1/trash/{kind}/{id}/restore")
     def restore_trash(kind: Literal["note", "folder"], id: str, cmd: RecoverGroup, request: Request):
-        return write(
-            request,
-            cmd,
-            "POST /trash/" + kind + "/" + id + "/restore",
-            lambda tx: lifecycle.restore(tx, id, kind, cmd),
-        )
+        def action(tx):
+            # transact has already checked any supplied version against the locked head.
+            # Older requests may omit it only when replaying a committed result.
+            require(cmd.authorization_version is not None, "AUTHORIZATION_CHANGED",
+                    "请重新读取回收站并再次选择恢复对象", 403)
+            return lifecycle.restore(tx, id, kind, cmd)
+
+        return write(request, cmd, "POST /trash/" + kind + "/" + id + "/restore", action)
 
     @app.post("/api/v1/trash/previews")
     def purge_preview(cmd: Preview, request: Request):

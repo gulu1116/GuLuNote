@@ -10,7 +10,7 @@ from app.modules.tasks import service as task_service
 from app.modules.tasks.schema import tasks, task_links
 from app.worker.main import run_once
 from test_notes import post
-from test_note_lifecycle import recycle
+from test_note_lifecycle import recycle, restore_group
 
 
 def test_note_availability(client, db):
@@ -53,7 +53,7 @@ def test_note_availability(client, db):
     assert post(client, endpoint, **command).status_code == 200
     assert post(client, endpoint, **command).headers["x-operation-replayed"] == "true"
     verify(2, "trashed")
-    assert post(client, f"/trash/folder/{folder}/restore", expected_revision="2").status_code == 200
+    assert restore_group(client, "folder", folder, "2").status_code == 200
     verify(3, None)
     for index, nid in enumerate(ids):
         assert recycle(client, "note", nid, "3").status_code == 200
