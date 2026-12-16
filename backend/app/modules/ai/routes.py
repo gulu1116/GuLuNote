@@ -420,7 +420,13 @@ def register(app):
             from app.core.errors import Problem
             for e in ev:
                 try:
-                    validate(SimpleNamespace(conn=c, lid=library["id"]), r, [e])
+                    tx = SimpleNamespace(conn=c, lid=library["id"], library=library)
+                    if e["source_kind"] == "task" and r["state"] == "completed":
+                        from .task_history import compare
+                        _, unchanged = compare(tx, id, e)
+                        require(unchanged, "SOURCES_CHANGED", "待办内容已变化")
+                    else:
+                        validate(tx, r, [e])
                 except Problem:
                     e.update(excerpt="", title="", path_json=[], metadata_json=None, state="unavailable")
                     data["selection"] = None

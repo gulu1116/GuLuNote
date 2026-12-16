@@ -6,7 +6,7 @@ from app.core.errors import Problem
 from app.modules.notes import service as notes
 from app.modules.catalog.service import path
 from app.modules.assets.schema import assets
-from app.modules.tasks.schema import tasks
+from . import task_history
 from . import retrieval, sources
 from .schema import knowledge_cards
 
@@ -23,10 +23,10 @@ def snapshot(tx, evidence):
     return rows
 
 
-def inspect(tx, snapshots):
+def inspect(tx, snapshots, request_id=None):
     result = []
     for old in snapshots:
-        item = {**old, "status": "current", "current_excerpt": old["excerpt"]}
+        item = {**old, "status": "current", "current_excerpt": old.get("excerpt", "")}
         try:
             if old["kind"] == "note":
                 n = notes.get(tx.conn, tx.lid, old["id"])
@@ -40,16 +40,8 @@ def inspect(tx, snapshots):
                         n["markdown"], retrieval.terms(old["excerpt"][:300])
                     )
             elif old["kind"] == "task":
-                t = (
-                    tx.conn.execute(
-                        select(tasks).where(tasks.c.id == old["id"], tasks.c.library_id == tx.lid)
-                    )
-                    .mappings()
-                    .first()
-                )
-                if not t:
-                    raise Problem("NOT_FOUND", "来源已删除", 410)
-                if sources.task_hash(t) != old["content_hash"]:
+                t, unchanged = task_history.compare(tx, request_id, old, card=True)
+                if not unchanged:
                     item.update(
                         status="changed", current_excerpt=t["title"] + "\n" + t["description"]
                     )
