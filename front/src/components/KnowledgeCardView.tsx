@@ -19,16 +19,19 @@ export function KnowledgeCardView({
   const [notes, setNotes] = useState(card.payload.user_notes || ""),
     [dirty, setDirty] = useState(false),
     [editing, setEditing] = useState(false),
-    [question, setQuestion] = useState(card.payload.question || ""),
-    [answer, setAnswer] = useState(card.payload.answer || ""),
+    [draftQuestion, setQuestion] = useState<string>(),
+    [draftAnswer, setAnswer] = useState<string>(),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
+  // A source can become unavailable without a card revision change.
+  const question = draftQuestion ?? card.payload.question ?? "";
+  const answer = draftAnswer ?? card.payload.answer ?? "";
   const base = useRef(card.revision);
   useEffect(() => {
     if (!dirty) {
       setNotes(card.payload.user_notes || "");
-      setQuestion(card.payload.question || "");
-      setAnswer(card.payload.answer || "");
+      setQuestion(undefined);
+      setAnswer(undefined);
       base.current = card.revision;
     }
   }, [card.id, card.revision, dirty]);

@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { api, getLibraryEpoch, write, recoveryScope } from "../data/server";
-import { sanitizeCards } from "../lib/knowledge-cache";
+import { applyMissingSources, sanitizeCards } from "../lib/knowledge-cache";
 import { type KnowledgeCard } from "../lib/knowledge";
 import { SmartCollections } from "../components/SmartCollections";
 import { ProjectCard } from "../components/ProjectCard";
@@ -42,8 +42,13 @@ export function Knowledge() {
           (!offset && !r.items.length && r.next_offset !== null)
         )
           return;
+        applyMissingSources(r.items, getLibraryEpoch());
         if (!offset) denied.current.delete(cache);
-        setCards((old) => (offset ? [...old, ...r.items] : r.items));
+        setCards((old) => {
+          if (!offset) return r.items;
+          const ids = new Set(r.items.map((c: KnowledgeCard) => c.id));
+          return [...old.filter((c) => !ids.has(c.id)), ...r.items];
+        });
         setNext(r.next_offset);
         setOffline(false);
         setError("");
@@ -93,6 +98,9 @@ export function Knowledge() {
     setCards([]);
     setUpdating(undefined);
     setScope(undefined);
+    setNext(null);
+  }, [cache, access]);
+  useEffect(() => {
     void load();
     return () => {
       sequence.current++;

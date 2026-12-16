@@ -19,6 +19,8 @@ export type KnowledgeSource = {
   title: string;
   excerpt: string;
   current_excerpt: string;
+  source_revision?: number;
+  content_hash?: string;
   current_title?: string;
   metadata_changed?: boolean;
 };

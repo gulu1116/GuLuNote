@@ -7,15 +7,19 @@ import { Knowledge } from "../src/pages/Knowledge";
 import { Conversations } from "../src/components/Conversations";
 import { ConversationMessages } from "../src/components/ConversationMessages";
 import { KnowledgeCardView } from "../src/components/KnowledgeCardView";
+import { SourceDetails } from "../src/components/SourceWatch";
 
 const page = vi.hoisted(() => ({
+  tab: "project",
+  epoch: "epoch",
   api: vi.fn(),
+  write: vi.fn(),
   ask: vi.fn(),
   scope: "lib.epoch.1",
   data: {
     notes: [{ id: "n", title: "source", section: "work" }],
     folders: [],
-    tasks: [],
+    tasks: [] as { id: string }[],
     assets: [],
     preferences: {},
   },
@@ -25,9 +29,10 @@ vi.mock("../src/data/context", () => ({
 }));
 vi.mock("../src/data/server", () => ({
   api: page.api,
+  write: page.write,
   resetConversation: vi.fn(),
   recoveryScope: () => page.scope,
-  getLibraryEpoch: () => "epoch",
+  getLibraryEpoch: () => page.epoch,
   capabilities: () => ({ ai: true }),
 }));
 vi.mock("../src/data/repository", () => ({
@@ -43,7 +48,7 @@ vi.mock("../src/lib/providers", () => ({ providerReady: () => true }));
 vi.mock("react-router-dom", async (load) => ({
   ...(await load<typeof import("react-router-dom")>()),
   useNavigate: () => vi.fn(),
-  useSearchParams: () => [new URLSearchParams("tab=project"), vi.fn()],
+  useSearchParams: () => [new URLSearchParams("tab=" + page.tab), vi.fn()],
 }));
 
 const turn = {
@@ -97,15 +102,23 @@ const focus = () =>
   act(async () => {
     window.dispatchEvent(new Event("focus"));
   });
-const open = async (chat = true) => {
+const setup = () => {
   page.scope = "lib.epoch.1";
-  page.api.mockReset().mockResolvedValue(chat ? history : cards);
+  page.api.mockReset();
+  page.tab = "project";
+  page.epoch = "epoch";
+  page.data.notes = [{ id: "n", title: "source", section: "work" }];
+  page.data.tasks = [];
   const contents = new Map<string, string>();
   contents.set(
     "gulunote.assistant.view",
     JSON.stringify({ id: "s", scope: "all", question: "local input" }),
   );
   const storage = {
+    get length() {
+      return contents.size;
+    },
+    key: (i: number) => Array.from(contents.keys())[i],
     removeItem: (k: string) => contents.delete(k),
     getItem: (k: string) => contents.get(k) || null,
     setItem: (k: string, v: string) => contents.set(k, v),
@@ -134,6 +147,10 @@ const open = async (chat = true) => {
       namespaceURI: "http://www.w3.org/1999/xhtml",
     }) as unknown as HTMLElement,
   );
+};
+const open = async (chat = true) => {
+  setup();
+  page.api.mockResolvedValue(chat ? history : cards);
   await act(async () => root.render(chat ? <Chat /> : <Library />));
 };
 afterEach(async () => {
@@ -402,4 +419,278 @@ it("preserves the in-flight draft and current input when paging is denied", asyn
     { id: draft.id, status: "failed" },
   ]);
   expect(slot("textarea").value).toBe("local input");
+});
+
+function cardLists(missing = false) {
+  const items = ["project", "study"].flatMap((kind) =>
+    ["a", "b"].map((suffix) => {
+      const hidden = missing && suffix === "a";
+      const id = kind + suffix,
+        excerpt = hidden ? "" : "task quote " + suffix;
+      return {
+        id,
+        kind,
+        request_id: "request-" + id,
+        revision: "1",
+        title: "same",
+        body: excerpt,
+        payload: hidden ? {} : { answer: excerpt, quote: excerpt },
+        tasks: [],
+        state: hidden ? "missing" : "current",
+        sources: [
+          {
+            id: suffix,
+            note_id: suffix,
+            kind: "note",
+            status: "current",
+            excerpt: "note " + suffix,
+          },
+          {
+            id: "t" + suffix,
+            note_id: null,
+            kind: "task",
+            status: hidden ? "missing" : "current",
+            excerpt,
+            current_excerpt: excerpt,
+            content_hash: "hash",
+            source_revision: 1,
+          },
+        ],
+      };
+    }),
+  );
+  const list = (kind?: string) => ({
+    items: items.filter((c) => !kind || c.kind === kind),
+    next_offset: null,
+  });
+  return {
+    due: list("study"),
+    all: list("study"),
+    project: list("project"),
+    review: list(),
+  };
+}
+const samples = [
+  {
+    epoch: "epoch",
+    lid: "lib",
+    notes: ["a", "b"],
+    tasks: ["ta", "tb"],
+    before: cardLists(),
+    missing: cardLists(true),
+    restored: cardLists(),
+  },
+];
+const paths = {
+  due: "kind=study&due=true",
+  all: "kind=study&due=false",
+  project: "kind=project&due=false",
+  review: "include_summary=true&due=false",
+};
+const rendered = new Map<string, any[]>();
+function InspectCard(props: Parameters<typeof KnowledgeCardView>[0]) {
+  const view = walk(KnowledgeCardView(props));
+  const details = view.find((n) => n.type === SourceDetails);
+  rendered.set(props.card.id, [...view, ...walk(SourceDetails(details.props))]);
+  return null;
+}
+function InspectPage() {
+  nodes = walk(Knowledge());
+  rendered.clear();
+  return nodes
+    .filter((n) => n.type === KnowledgeCardView)
+    .map((n) => (
+      <InspectCard
+        key={n.props.card.id}
+        card={n.props.card}
+        offline={n.props.offline}
+        onRefresh={n.props.onRefresh}
+        onRegenerate={n.props.onRegenerate}
+      />
+    ));
+}
+for (const sample of samples)
+  it.each([
+    ["review", "project"],
+    ["review", "due"],
+    ["due", "all"],
+    ["all", "due"],
+    ["project", "project"],
+    ["due", "due"],
+  ] as const)(
+    "keeps confirmed missing sources hidden from %s to offline %s",
+    async (online, offline) => {
+      setup();
+      page.epoch = sample.epoch;
+      page.scope = sample.lid + "." + sample.epoch;
+      page.data.notes = sample.notes.map((id) => ({
+        id,
+        title: "same",
+        section: "work",
+      }));
+      page.data.tasks = sample.tasks.map((id) => ({ id }));
+      const { api } =
+        await vi.importActual<typeof import("../src/data/server")>(
+          "../src/data/server",
+        );
+      page.api.mockImplementation(api);
+      let phase:
+        | keyof Pick<typeof sample, "before" | "missing" | "restored">
+        | "offline" = "before";
+      const fetch = vi.fn(async (url: string) => {
+        const filter = (Object.keys(paths) as (keyof typeof paths)[]).find(
+          (k) => url === "/api/v1/ai/cards?" + paths[k] + "&offset=0",
+        );
+        if (!filter) throw Error(url);
+        if (phase === "offline") throw TypeError("offline");
+        return Response.json({ data: sample[phase][filter] });
+      });
+      vi.stubGlobal("fetch", fetch);
+      let mount = 0;
+      const show = async (filter: keyof typeof paths) => {
+        page.tab = filter === "due" || filter === "all" ? "study" : filter;
+        await act(async () => root.render(<InspectPage key={++mount} />));
+        if (filter === "all") {
+          const box = nodes.find((n) => n.props?.type === "checkbox");
+          await act(async () =>
+            box.props.onChange({ target: { checked: false } }),
+          );
+        }
+        expect(fetch.mock.calls.at(-1)?.[0]).toBe(
+          "/api/v1/ai/cards?" + paths[filter] + "&offset=0",
+        );
+      };
+      const visible = () => [...rendered.values()].flat();
+      const projection = (s: any) => [
+        s.kind,
+        s.id,
+        s.status,
+        s.excerpt,
+        s.current_excerpt,
+      ];
+      const key = (filter: keyof typeof paths) =>
+        "gulunote.cards." +
+        page.epoch +
+        "." +
+        {
+          due: "study.true",
+          all: "study.false",
+          project: "project.true",
+          review: "review.true",
+        }[filter];
+      await show(offline);
+      expect(visible().join(" ")).toContain("task quote a");
+      await show(online);
+      const old = holdRead();
+      await focus();
+      phase = "missing";
+      await focus();
+      await act(async () => old.resolve(sample.before[online]));
+      expect(visible()).toContain("来源当前不可用，旧摘录已隐藏。");
+      if (online === "review") expect(rendered.size).toBe(2);
+      const closed = holdRead();
+      await focus();
+      phase = "offline";
+      await show(offline);
+      await act(async () => closed.resolve(sample.before[online]));
+      expect.soft(visible().join(" ")).not.toContain("task quote a");
+      expect.soft(visible()).toContain("来源当前不可用，旧摘录已隐藏。");
+      expect(visible()).toEqual(expect.arrayContaining(["note a", "note b"]));
+      expect(visible().join(" ")).toContain("task quote b");
+      for (const filter of [online, offline]) {
+        const saved = localStorage.getItem(key(filter))!;
+        expect.soft(saved).not.toContain("task quote a");
+        for (const c of JSON.parse(saved)) {
+          const live = sample.missing[filter].items.find((x) => x.id === c.id)!;
+          expect
+            .soft(c.sources.map(projection))
+            .toEqual(live.sources.map(projection));
+          expect.soft(c.state).toBe(live.state);
+          expect.soft(c.tasks).toEqual(live.tasks);
+        }
+      }
+      phase = "restored";
+      await focus();
+      phase = "offline";
+      await show(offline);
+      expect(visible().join(" ")).toContain("task quote a");
+    },
+  );
+
+it("keeps local inputs and a pending save while hiding an unedited answer on source loss", async () => {
+  setup();
+  page.tab = "study";
+  const first = cardLists().due;
+  page.api.mockResolvedValue(first);
+  await act(async () => root.render(<InspectPage />));
+  const view = () => rendered.get(first.items[0].id)!;
+  const button = (text: string) =>
+    view().find((n) => n.type === "button" && n.props.children === text).props;
+  const notes = () =>
+    view().find((n) => n.type === "textarea" && n.props["aria-label"]).props;
+  const answer = () =>
+    view().find((n) => n.type === "textarea" && !n.props["aria-label"]).props;
+  const question = () => view().find((n) => n.type === "input").props;
+  await act(async () => button("编辑卡片").onClick());
+  expect(answer().value).toBe("task quote a");
+  await act(async () => {
+    notes().onChange({ target: { value: "local note" } });
+    question().onChange({ target: { value: "local question" } });
+  });
+  let fail!: (e: Error) => void;
+  page.write.mockReset().mockReturnValueOnce(
+    new Promise((_, reject) => {
+      fail = reject;
+    }),
+  );
+  await act(async () => button("保存备注").onClick());
+  page.api.mockResolvedValue(cardLists(true).due);
+  page.data = { ...page.data };
+  await act(async () => root.render(<InspectPage />));
+  expect(notes().value).toBe("local note");
+  expect(notes().disabled).toBe(true);
+  expect(question().value).toBe("local question");
+  expect(answer().value).toBe("");
+  await act(async () => fail(network));
+  expect(notes().disabled).toBe(false);
+  expect(notes().value).toBe("local note");
+  expect(page.write).toHaveBeenCalledTimes(1);
+});
+
+it("does not treat an incomplete list or another request, source or epoch as revocation", async () => {
+  setup();
+  page.tab = "review";
+  const original = cardLists().due.items[0];
+  const key = "gulunote.cards.epoch.study.false";
+  const other = "gulunote.cards.other.study.false";
+  const task = original.sources[1];
+  const rows = [
+    original,
+    { ...original, id: "other" },
+    { ...original, request_id: "other" },
+    ...[
+      { id: "other" },
+      { note_id: "other" },
+      { kind: "pdf" },
+      { source_revision: 2 },
+      { content_hash: "other" },
+    ].map((fields) => ({ ...original, sources: [{ ...task, ...fields }] })),
+  ];
+  localStorage.setItem(key, JSON.stringify(rows));
+  localStorage.setItem(other, JSON.stringify([original]));
+  page.api
+    .mockResolvedValueOnce({ items: [], next_offset: 1 })
+    .mockResolvedValueOnce({
+      items: [cardLists().due.items[1]],
+      next_offset: 1,
+    });
+  await act(async () => root.render(<InspectPage />));
+  await focus();
+  expect(JSON.parse(localStorage.getItem(key)!)).toEqual(rows);
+  page.api.mockResolvedValueOnce(cardLists(true).review);
+  await focus();
+  const [masked, ...remaining] = JSON.parse(localStorage.getItem(key)!);
+  expect(masked.sources[1].status).toBe("missing");
+  expect(remaining).toEqual(rows.slice(1));
+  expect(JSON.parse(localStorage.getItem(other)!)).toEqual([original]);
 });
