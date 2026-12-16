@@ -1392,3 +1392,308 @@ it("previews only this device's owner guard, keeps cancelled holds and rescans a
   expect(await server.reviewDeviceAssets(row, () => true)).toEqual([]);
   expect(actions).toHaveLength(4);
 });
+
+it("atomically commits B when a late A+B sync races an equal or newer A and survives reload", async () => {
+  const base = fetch;
+  const { local, cachedBody } = await import("../src/data/note-cache");
+  const { persist } = await import("../src/data/edit-session");
+  const db = await local;
+  let revision = 1,
+    currentA = 1,
+    pause = false,
+    missing = false;
+  const b = "note-b";
+  const bundle = (id: string, r: number) => ({
+    ...note,
+    id,
+    revision: String(r),
+    markdown: id + "-" + r,
+    library_id: "lib",
+    library_epoch: epoch,
+    authorization_version: "1",
+    edit_token: "proof" + r,
+    content_hash: "hash" + r,
+  });
+  let enter!: () => void, resume!: () => void;
+  const waiting = new Promise<void>((r) => (enter = r)),
+    release = new Promise<void>((r) => (resume = r));
+  vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+    const u = new URL(url, "http://localhost"),
+      p = u.searchParams;
+    if (u.pathname.endsWith("note-bundles")) {
+      const ids = p.get("note_ids")!.split(",");
+      const notes = ids
+        .filter((id) => !missing || id !== b)
+        .map((id) => bundle(id, id === b ? revision : currentA));
+      if (pause && ids.length === 2) {
+        enter();
+        await release;
+      }
+      return Response.json({ data: { notes, versions: [], assets: [] } });
+    }
+    if (u.pathname.endsWith("/notes"))
+      return Response.json({
+        data: { items: [bundle(note.id, currentA), bundle(b, revision)] },
+      });
+    if (u.pathname.endsWith("/changes")) {
+      const cursor = "v" + revision;
+      return Response.json({
+        data: {
+          items:
+            p.get("cursor") === cursor
+              ? []
+              : [note.id, b].map((entity_id) => ({
+                  entity_id,
+                  entity_type: "note",
+                })),
+          next_cursor: cursor,
+          window_token: "window",
+          has_more: false,
+        },
+      });
+    }
+    if (u.pathname.endsWith("/entities"))
+      return Response.json({
+        data: {
+          items: [{ id: b, state: "active", revision: String(revision) }],
+        },
+      });
+    return base(url, options);
+  });
+  const original = (await server.synchronize()).data!;
+  const editor = openEditor(original.notes.find((n) => n.id === b)!);
+  await persist(editor, { title: "local", body: "draft" });
+  revision = currentA = 2;
+  pause = true;
+  const syncing = server.synchronize();
+  await waiting;
+  await server.ensureServerNote(note.id, true);
+  resume();
+  const merged = (await syncing).data!;
+  expect(merged.notes.map((n) => n.revision)).toEqual(["2", "2"]);
+  expect((await cachedBody(epoch, b))?.note.revision).toBe("2");
+  expect((await db.get("state", "sync_cursor")).cursor).toBe("v2");
+  expect(
+    (await server.synchronize()).data?.notes.find((n) => n.id === b)?.revision,
+  ).toBe("2");
+  vi.resetModules();
+  server = await import("../src/data/server");
+  const reloaded = await server.synchronize();
+  expect(reloaded.data?.notes.find((n) => n.id === b)?.body).toBe("note-b-2");
+  revision = 3;
+  currentA = 4;
+  missing = true;
+  await expect(server.synchronize()).rejects.toThrow("尚未取回");
+  expect((await db.get("state", "sync_cursor")).cursor).toBe("v2");
+  missing = false;
+  const originalPut = IDBObjectStore.prototype.put;
+  const broken = vi
+    .spyOn(IDBObjectStore.prototype, "put")
+    .mockImplementation(function (this: IDBObjectStore, value, key) {
+      if (key === "sync_cursor") throw Error("quota");
+      return originalPut.call(this, value, key);
+    });
+  try {
+    await expect(server.synchronize()).rejects.toThrow("quota");
+  } finally {
+    broken.mockRestore();
+  }
+  expect((await db.get("state", "sync_cursor")).cursor).toBe("v2");
+  expect((await cachedBody(epoch, b))?.note.revision).toBe("2");
+  expect(
+    (await db.get("state", "cache")).data.notes.find((n: any) => n.id === b)
+      .revision,
+  ).toBe("2");
+  const retry = (await server.synchronize()).data!;
+  expect(retry.notes.find((n) => n.id === b)?.revision).toBe("3");
+  expect((await cachedBody(epoch, b))?.note.revision).toBe("3");
+  expect((await db.get("state", "sync_cursor")).cursor).toBe("v3");
+  expect(await db.get("drafts", editor.key)).toMatchObject({
+    body: "draft",
+    seq: 1,
+  });
+});
+
+it("mounts the LibraryProvider focus callback and merges a competing single refresh with the two-note window", async () => {
+  const base = fetch;
+  const { local } = await import("../src/data/note-cache");
+  const db = await local;
+  const eventWindow = Object.assign(new EventTarget(), {
+    HTMLIFrameElement: class {},
+  });
+  const document = Object.assign(new EventTarget(), {
+    nodeType: 9,
+    defaultView: eventWindow,
+    activeElement: null,
+    body: null,
+  });
+  const host = Object.assign(new EventTarget(), {
+    nodeType: 1,
+    tagName: "DIV",
+    nodeName: "DIV",
+    ownerDocument: document,
+    namespaceURI: "http://www.w3.org/1999/xhtml",
+    textContent: "",
+  });
+  const React = await import("react");
+  const { createRoot } = await import("react-dom/client");
+  const { demoMode } = await import("../src/data/repository");
+  if (demoMode)
+    vi.doMock("../src/data/repository", async (importOriginal) => ({
+      ...(await importOriginal<typeof import("../src/data/repository")>()),
+      demoMode: false,
+      loadLibrary: server.loadServer,
+    }));
+  const { LibraryProvider, useLibrary } = await import("../src/data/context");
+  vi.stubGlobal("window", eventWindow);
+  vi.stubGlobal("document", document);
+  const root = createRoot(host as unknown as HTMLElement);
+  const b = "note-b";
+  let r = 1,
+    a = 1,
+    entered!: () => void,
+    resume!: () => void;
+  const started = new Promise<void>((f) => (entered = f)),
+    pause = new Promise<void>((f) => (resume = f));
+  const bundle = (id: string) => ({
+    ...note,
+    id,
+    revision: String(id === b ? r : a),
+    markdown: id + (id === b ? r : a),
+    library_id: "lib",
+    library_epoch: epoch,
+    authorization_version: "1",
+    edit_token: "proof" + r,
+    content_hash: "hash" + r,
+  });
+  vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+    const u = new URL(url, "http://localhost"),
+      params = u.searchParams;
+    if (u.pathname.endsWith("/notes"))
+      return Response.json({ data: { items: [bundle(note.id), bundle(b)] } });
+    if (u.pathname.endsWith("/note-bundles")) {
+      const notes = params.get("note_ids")!.split(",").map(bundle);
+      if (notes.length === 2 && r === 2) {
+        entered();
+        await pause;
+      }
+      return Response.json({ data: { notes, versions: [], assets: [] } });
+    }
+    if (u.pathname.endsWith("/changes")) {
+      const cursor = "p" + r;
+      return Response.json({
+        data: {
+          items:
+            params.get("cursor") === cursor
+              ? []
+              : [note.id, b].map((entity_id) => ({
+                  entity_id,
+                  entity_type: "note",
+                })),
+          next_cursor: cursor,
+          window_token: "window",
+          has_more: false,
+        },
+      });
+    }
+    return base(url, options);
+  });
+  let latest: ReturnType<typeof useLibrary>;
+  function Observe() {
+    latest = useLibrary();
+    return null;
+  }
+  try {
+    root.render(
+      React.createElement(LibraryProvider, {
+        children: React.createElement(Observe),
+      }),
+    );
+    await vi.waitFor(async () =>
+      expect((await db.get("state", "sync_cursor"))?.cursor).toBe("p1"),
+    );
+    r = a = 2;
+    eventWindow.dispatchEvent(new Event("focus"));
+    await started;
+    a = 3;
+    latest!.replace(await server.ensureServerNote(note.id, true));
+    resume();
+    await vi.waitFor(() =>
+      expect(latest!.data!.notes.map((n) => [n.id, n.revision])).toEqual([
+        [note.id, "3"],
+        [b, "2"],
+      ]),
+    );
+    expect((await db.get("state", "sync_cursor")).cursor).toBe("p2");
+    expect((await db.get("bodies", epoch + ":" + b)).note.revision).toBe("2");
+  } finally {
+    resume();
+    root.unmount();
+    vi.doUnmock("../src/data/repository");
+    vi.unstubAllGlobals();
+  }
+});
+
+it("repins the exact revision even if a pin-only change preserves the content hash", async () => {
+  const base = fetch;
+  const { local, cachedBody } = await import("../src/data/note-cache");
+  const db = await local;
+  const origin = {
+    library_id: "lib",
+    library_epoch: epoch,
+    tree_revision: "1",
+  };
+  let bundles = 0,
+    missing = false;
+  vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+    const path = new URL(url, "http://localhost").pathname;
+    const row = {
+      ...note,
+      ...origin,
+      section_id: "section-a",
+      content_hash: "constant",
+      authorization_version: "1",
+      edit_token: "t" + note.revision,
+    };
+    if (path.endsWith("/bootstrap")) {
+      const { data } = await (await base(url, options)).json();
+      data.capabilities.lazy_notes = true;
+      return Response.json({ data });
+    }
+    if (path.endsWith("/sync/catalog"))
+      return Response.json({
+        data: { ...origin, folders: [], assets: [], tags: [], opened: [] },
+      });
+    if (path.endsWith("/notes"))
+      return Response.json({
+        data: {
+          ...origin,
+          items: [{ ...row, markdown: undefined, edit_token: undefined }],
+        },
+      });
+    if (path.endsWith("/note-bundles")) {
+      bundles++;
+      return Response.json({
+        data: { notes: missing ? [] : [row], versions: [], assets: [] },
+      });
+    }
+    return base(url, options);
+  });
+  await server.pinOfflineFolder("inbox", null);
+  note.is_pinned = true;
+  note.revision = "2";
+  await server.pinOfflineFolder("inbox", null);
+  expect((await cachedBody(epoch, note.id))?.note).toMatchObject({
+    revision: "2",
+    pinned: true,
+    origin: { edit_token: "t2" },
+  });
+  await server.pinOfflineFolder("inbox", null);
+  expect(bundles).toBe(2);
+  await db.delete("bodies", epoch + ":" + note.id);
+  missing = true;
+  await expect(server.pinOfflineFolder("inbox", null)).rejects.toThrow(
+    "未取回",
+  );
+  expect(await server.offlinePins()).toHaveLength(1);
+});

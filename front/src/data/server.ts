@@ -314,6 +314,10 @@ async function fetchServer(): Promise<LibraryData> {
       n.bodyLoaded = false;
       n.contentHash = h.content_hash;
       n.cached = cacheMatches(n, index[n.id]);
+      if (n.cached && pinned.has(n.id)) {
+        const saved = (await cachedBody(epoch, n.id))?.note;
+        n.cached = !!saved && completeBody(saved, n, boot);
+      }
       const candidate = previousMap.get(n.id);
       const previous =
         candidate &&
@@ -373,6 +377,14 @@ async function fetchServer(): Promise<LibraryData> {
       versions: LibraryData["versions"] = [],
       aa: LibraryData["assets"] = [];
     appendBundle(batch, roots, loaded, versions, aa, nextFolders, epoch);
+    if (
+      needed.slice(offset, offset + 8).some((id) => {
+        const row = loaded.find((n) => n.id === id),
+          header = ns.find((h) => h.id === id);
+        return !row || !header || !completeBody(row, header, boot);
+      })
+    )
+      throw Error("未取回全部同修订正文，请重新固定离线缓存");
     await rememberBodies({ notes: loaded, versions, assets: aa }, epoch);
     for (const n of loaded) {
       const at = ns.findIndex((h) => h.id === n.id);
@@ -428,7 +440,12 @@ async function fetchServer(): Promise<LibraryData> {
   if (!partial) await pruneCachedBodies(epoch, new Set(ns.map((n) => n.id)));
   if (catalog?.library_epoch && catalog.library_epoch !== epoch)
     throw Error("目录世代已改变");
-  await cacheHeaders(nextState, epoch, catalog?.start_cursor);
+  const savedCursor = await (await local).get("state", "sync_cursor");
+  await cacheHeaders(
+    nextState,
+    epoch,
+    savedCursor?.epoch === epoch ? undefined : catalog?.start_cursor,
+  );
   folderHeads = nextFolders;
   taskHeads = nextTasks;
   tags = nextTags;
@@ -498,7 +515,13 @@ function appendBundle(
     });
   }
 }
-async function refreshNotes(ids: string[]) {
+type WindowCommit = {
+  cursor: string;
+  prior: string;
+  library: string;
+  epoch: string;
+};
+async function refreshNotes(ids: string[], window?: WindowCommit) {
   if (!state) return loadServer();
   const epoch = boot.library_epoch;
   const library = boot.library_id;
@@ -522,47 +545,101 @@ async function refreshNotes(ids: string[]) {
       epoch,
     );
   }
-  const current = await connect();
-  if (current.library_epoch !== epoch || current.library_id !== library)
-    throw Error("知识库已切换，请重新加载；没有应用旧正文。");
   const received = new Map(notes.map((n) => [n.id, n]));
+  const missing = unique.filter((id) => !received.has(id));
+  const removed: string[] = [];
+  for (let i = 0; i < missing.length; i += 100) {
+    const part = missing.slice(i, i + 100);
+    const checked = await api(
+      "/sync/entities?note_ids=" + part.map(encodeURIComponent).join(","),
+    );
+    for (const id of part) {
+      if (!checked.items.some((r: any) => r.id === id && r.state === "deleted"))
+        throw Error("部分正文尚未取回，稍后重新同步");
+      removed.push(id);
+    }
+  }
+  const current = await connect();
+  if (
+    current.library_epoch !== epoch ||
+    current.library_id !== library ||
+    (window && (window.epoch !== epoch || window.library !== library))
+  )
+    throw Error("知识库已切换，请重新加载；没有应用旧正文。");
   const visible = new Map(state.notes.map((n) => [n.id, n]));
+  const selected = new Set<string>();
   for (const id of unique) {
     const incoming = received.get(id),
       latest = visible.get(id);
-    if (latest === previous.get(id)) continue;
-    if (
-      !latest ||
-      !incoming ||
-      BigInt(latest.revision) >= BigInt(incoming.revision)
-    )
-      return state;
+    if (!incoming) {
+      if (latest !== previous.get(id))
+        throw Error("笔记状态已变化，请重新同步");
+    } else {
+      if (
+        !incoming.origin ||
+        incoming.origin.library_id !== library ||
+        incoming.origin.library_epoch !== epoch
+      )
+        throw Error("缺少同版正文凭据，请重新同步");
+      if (!latest && previous.has(id))
+        throw Error("笔记状态已变化，请重新同步");
+      if (
+        latest &&
+        (BigInt(latest.revision) > BigInt(incoming.revision) ||
+          (latest !== previous.get(id) &&
+            latest.bodyLoaded !== false &&
+            latest.origin &&
+            latest.revision === incoming.revision))
+      ) {
+        if (latest.bodyLoaded === false || !latest.origin)
+          throw Error("已有更新的笔记，请重新同步");
+        continue;
+      }
+    }
+    selected.add(id);
   }
-  const selected = new Set(unique);
-  state = {
+  const merged: LibraryData = {
     ...state,
     listingGeneration: state.listingGeneration
       ? ++listingGeneration
       : undefined,
-    notes: [...state.notes.filter((n) => !selected.has(n.id)), ...notes],
+    notes: [
+      ...state.notes.filter((n) => !selected.has(n.id)),
+      ...notes.filter((n) => selected.has(n.id)),
+    ],
     versions: [
       ...state.versions.filter((v) => !selected.has(v.noteId)),
-      ...versions,
+      ...versions.filter((v) => selected.has(v.noteId)),
     ],
-    assets: [...state.assets.filter((a) => !selected.has(a.noteId)), ...assets],
+    assets: [
+      ...state.assets.filter((a) => !selected.has(a.noteId)),
+      ...assets.filter((a) => selected.has(a.noteId)),
+    ],
   };
+  state = merged;
   try {
-    await rememberBodies({ notes, versions, assets }, epoch);
-    await cacheHeaders(state, epoch);
-  } catch {
+    await rememberBodies(
+      { ...merged, notes: merged.notes.filter((n) => received.has(n.id)) },
+      epoch,
+      {
+        data: merged,
+        removed,
+        library,
+        cursor: window?.cursor,
+        prior: window?.prior,
+      },
+    );
+  } catch (e) {
     syncNotice =
       "正文已从服务读取，但浏览器缓存写入失败；请先不要离线，检查可用存储空间。";
-    state = {
-      ...state,
-      notes: state.notes.map((n) =>
-        selected.has(n.id) ? { ...n, cached: false } : n,
-      ),
-    };
+    if (state === merged)
+      state = {
+        ...merged,
+        notes: merged.notes.map((n) =>
+          received.has(n.id) ? { ...n, cached: false } : n,
+        ),
+      };
+    if (window) throw e;
   }
   return state;
 }
@@ -1232,8 +1309,11 @@ export function synchronize() {
     await connect();
     const epoch = boot.library_epoch;
     const db = await local;
+    const library = boot.library_id;
+    if (!state || refreshing) await loadServer();
     const saved = await db.get("state", "sync_cursor");
     let cursor = saved?.epoch === boot.library_epoch ? saved.cursor : "";
+    const prior = cursor;
     let window = "";
     let changed = !state || !saved || saved.epoch !== boot.library_epoch;
     let full = changed;
@@ -1254,6 +1334,7 @@ export function synchronize() {
           ].includes((error as any).code)
         )
           throw error;
+        await db.delete("state", "sync_cursor");
         const data = await loadServer();
         if (!online) throw error;
         if (!boot.capabilities.lazy_notes)
@@ -1276,15 +1357,22 @@ export function synchronize() {
     for (const op of await db.getAll("outbox"))
       if (op.library_epoch === epoch) affected.add(op.note_id);
     const sent = await flush();
-    const data =
-      changed || sent
-        ? full || affected.size > 50 || !affected.size
-          ? await loadServer()
-          : await refreshNotes([...affected])
-        : undefined;
-    if (!online || epoch !== boot.library_epoch)
+    if (!online || epoch !== boot.library_epoch || library !== boot.library_id)
       throw Error("连接或知识库已改变，稍后重新同步");
-    if (changed || sent) await cacheHeaders(state, epoch, cursor);
+    if (changed || sent) {
+      if (full) await loadServer();
+      if (
+        !online ||
+        epoch !== boot.library_epoch ||
+        library !== boot.library_id
+      )
+        throw Error("知识库已切换，请重新同步");
+      const savedNow = await db.get("state", "sync_cursor");
+      if (!prior && savedNow?.epoch === epoch && savedNow.cursor)
+        return { data: state, pending: await pending(), message: syncNotice };
+      await refreshNotes([...affected], { cursor, prior, library, epoch });
+    }
+    const data = state;
     const count = await pending();
     return {
       data: data || state,
@@ -1911,6 +1999,19 @@ export async function undoStructure(
   return refreshNotes([note.id]);
 }
 
+function completeBody(body: Note, header: Note, origin: any) {
+  return (
+    body.id === header.id &&
+    body.bodyLoaded !== false &&
+    typeof body.body === "string" &&
+    body.origin?.library_epoch === origin.library_epoch &&
+    body.origin?.library_id === origin.library_id &&
+    body.origin?.base_revision === String(header.revision) &&
+    body.origin.base_content_hash === header.contentHash &&
+    body.revision === header.revision &&
+    body.contentHash === header.contentHash
+  );
+}
 function checkListing(page: any, origin: any) {
   if (
     page.library_epoch !== origin.library_epoch ||

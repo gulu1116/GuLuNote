@@ -38,3 +38,33 @@ def test_catalog_watermark(client):
     assert [row["entity_id"] for row in window["items"]] == [added]
     assert client.get(path, params={"cursor": window["window_token"]}).status_code == 422
     assert client.get(path, params={"window_token": start}).status_code == 409
+
+
+def test_two_note_window_and_pin_revision(client):
+    from app.core.types import uid
+    from test_note_recovery import scope
+    a, b = [post(client,"/notes",title=name,markdown=name).json()["data"] for name in ("A","B")]
+    start = client.get("/api/v1/sync/catalog?partial=true").json()["data"]["start_cursor"]
+    def pin(row,value):
+        return client.put("/api/v1/notes/"+row["id"]+"/pin",json=dict(
+            scope(row), operation_id=uid(), expected_revision=row["revision"], value=value)).json()["data"]
+    for item in (a,b):
+        assert pin(item,True)["revision"]=="2"
+    def window(cursor):
+        return client.get("/api/v1/sync/changes", params={"cursor":cursor}).json()["data"]
+    changes = window(start)
+    assert {event["entity_id"] for event in changes["items"]} == {a["id"],b["id"]}
+    def bundle(*ids):
+        response = client.get("/api/v1/sync/note-bundles",params=dict(
+            note_ids=",".join(ids),include_versions="false")).json()["data"]
+        return {n["id"]:n for n in response["notes"]}
+    older = bundle(a["id"],b["id"])
+    for item in (a,b):
+        changed = older[item["id"]]
+        assert changed["is_pinned"] and changed["revision"]=="2"
+        assert item["content_hash"]==changed["content_hash"]
+        assert item["edit_token"]!=changed["edit_token"]
+    assert not window(changes["next_cursor"])["items"]
+    latest = pin(older[a["id"]],False)
+    assert bundle(a["id"])[a["id"]]["revision"]==latest["revision"]=="3"
+    assert [c["entity_id"] for c in window(changes["next_cursor"])["items"]]==[a["id"]]
