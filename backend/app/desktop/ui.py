@@ -4,7 +4,7 @@ import json
 import queue
 import threading
 import tkinter as tk
-from tkinter import filedialog, messagebox, simpledialog, ttk
+from tkinter import filedialog, messagebox, ttk
 import traceback
 
 from app.desktop.config import DesktopConfig
@@ -63,9 +63,24 @@ def main():
             return
 
         def preview_ready(value):
-            counts = value["preview"].get("counts", {})
-            if messagebox.askokcancel("确认恢复", f"来源：{path}\n笔记记录：{counts.get('notes', '未知')}\n\n将替换当前知识库；先自动保存当前备份。API 密钥和 Codex 需重新连接。未同步草稿请先取出。"):
-                background(lambda: request(config, "restore", path=path, replace=True), lambda _: messagebox.showinfo("恢复完成", "知识库已恢复，请刷新网页并检查本机草稿。"))
+            report = value["preview"]
+            dialog = tk.Toplevel(root)
+            dialog.title("核对恢复影响")
+            ttk.Label(dialog, wraplength=540, text=(
+                "请先同步或导出所有设备的草稿。未同步草稿不在备份内。"
+                "检查下方对象增减、附件与历史来源。恢复会使原登录、凭据和旧作业失效。"
+                "本阶段仅供预览，当前库未替换。"
+            )).pack(padx=14, pady=10)
+            detail = tk.Text(dialog, width=74, height=20, wrap="word")
+            detail.insert("1.0", json.dumps(report, ensure_ascii=False, indent=2))
+            detail.configure(state="disabled")
+            detail.pack(fill="both", expand=True, padx=12)
+            close = ttk.Button(dialog, text="返回", command=dialog.destroy)
+            close.pack(pady=10)
+            dialog.bind("<Escape>", lambda _: dialog.destroy())
+            detail.bind("<Tab>", lambda _: (close.focus_set(), "break")[1])
+            detail.focus_set()
+
         background(lambda: request(config, "restore", path=path), preview_ready)
 
     def connection():

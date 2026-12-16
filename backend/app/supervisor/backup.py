@@ -77,6 +77,16 @@ def recover_maintenance(config):
 
 def backup(db, target):
     db.gate.check()
+    root = db.config.root
+    absolute = target.absolute()
+    require(
+        not target.is_symlink()
+        and absolute.resolve() == absolute
+        and (not absolute.is_relative_to(root) or absolute.parent == root / "backups"),
+        "INVALID_BACKUP",
+        "Choose a separate backup destination",
+        422,
+    )
     models()
     journal = db.config.root / "runtime/backup-journal.json"
     with maintenance(db, "backup"):
@@ -165,7 +175,15 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "action",
-        choices=["backup", "upgrade", "restore", "rollback", "confirm-rollback", "release"],
+        choices=[
+            "backup",
+            "upgrade",
+            "restore",
+            "rollback",
+            "confirm-rollback",
+            "release",
+            "recover",
+        ],
     )
     parser.add_argument("path", type=Path, nargs="?")
     parser.add_argument("--preview-id")
@@ -174,7 +192,19 @@ def main():
     parser.add_argument("--trial")
     parser.add_argument("--resume", action="store_true")
     args = parser.parse_args()
-    db = Database(Config.load())
+    config = Config.load()
+    if args.action == "recover":
+        config.prepare()
+        with open(config.root / "runtime/instance.lock", "a") as instance:
+            locks.flock(instance, locks.LOCK_EX | locks.LOCK_NB)
+            recover_maintenance(config)
+        return
+    if args.action in ("restore", "backup", "rollback") and not args.path:
+        parser.error("Supply the package path")
+    if args.action in ("release", "confirm-rollback") or args.confirm:
+        if not args.preview_id:
+            parser.error("Supply the preview ID")
+    db = Database(config)
     try:
         if args.action == "backup":
             backup(db, args.path)
