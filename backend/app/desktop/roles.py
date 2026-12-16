@@ -15,7 +15,7 @@ def alembic_config():
     return config
 
 
-def migrate(*, initialize_empty=False):
+def migrate(*, initialize_empty=False, cfg=None):
     from sqlalchemy import inspect
     from app.supervisor.candidate import upgrade
     from app.supervisor.inventory import HEAD, valid, schema
@@ -26,7 +26,7 @@ def migrate(*, initialize_empty=False):
     from app.platform import locks
     from app.supervisor.backup import recover_maintenance
 
-    cfg = Config.load()
+    cfg = cfg or Config.load()
     cfg.prepare()
     with open(cfg.root / "runtime/instance.lock", "a") as lock:
         try:

@@ -69,7 +69,7 @@ def main():
             ttk.Label(dialog, wraplength=540, text=(
                 "请先同步或导出所有设备的草稿。未同步草稿不在备份内。"
                 "检查下方对象增减、附件与历史来源。恢复会使原登录、凭据和旧作业失效。"
-                "本阶段仅供预览，当前库未替换。"
+                "当前库未替换。请退出应用，从开始菜单打开 GuLuNote Maintenance 重新预览并确认。"
             )).pack(padx=14, pady=10)
             detail = tk.Text(dialog, width=74, height=20, wrap="word")
             detail.insert("1.0", json.dumps(report, ensure_ascii=False, indent=2))
@@ -181,7 +181,7 @@ def main():
                  "open_diagnostics": diagnostics, "stop": stop, "show": lambda: None}.get(action, lambda: None)()
         while not errors.empty():
             show()
-            messagebox.showerror("GuLuNote", errors.get_nowait())
+            messagebox.showerror("GuLuNote", errors.get_nowait() + "\n新建或升级请退出后打开开始菜单的 GuLuNote Maintenance。")
         if value["state"] == "stopped" and not service_thread.is_alive():
             if tray:
                 tray.stop()

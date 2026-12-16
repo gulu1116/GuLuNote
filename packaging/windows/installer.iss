@@ -47,11 +47,12 @@ Source: "{#VCRedist}"; DestDir: "{tmp}"; DestName: "GuLuNote-vc-runtime.exe"; Fl
 
 [Icons]
 Name: "{group}\GuLuNote"; Filename: "{app}\GuLuNote.exe"
+Name: "{group}\GuLuNote Maintenance"; Filename: "{app}\GuLuNote.Cli.exe"; Parameters: "maintenance"
 Name: "{group}\Uninstall GuLuNote"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\GuLuNote"; Filename: "{app}\GuLuNote.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\GuLuNote.exe"; Description: "Start GuLuNote"; Flags: postinstall nowait skipifsilent runasoriginaluser; Check: CanLaunch
+Filename: "{app}\GuLuNote.Cli.exe"; Parameters: "maintenance"; Description: "Open GuLuNote Maintenance (new library or upgrade)"; Flags: postinstall nowait skipifsilent runasoriginaluser; Check: CanLaunch
 
 [UninstallRun]
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""{app}\uninstall-isolation-host.ps1"" -AppRoot ""{app}"" -Version ""{#AppVersion}"""; Flags: runhidden waituntilterminated; RunOnceId: "GuLuNoteIsolationHostCleanup"

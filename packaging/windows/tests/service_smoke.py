@@ -38,7 +38,9 @@ def run(origin, evidence):
     upload = call("/uploads", {"note_id": note["id"], "category": "image", "file_name": "验收图片.png", "declared_mime": "image/png", "expected_bytes": len(image)})
     call(f"/uploads/{upload['upload_id']}/body", method="PUT", binary=image)
     asset = call(f"/uploads/{upload['upload_id']}/complete", {})["asset_id"]
-    call(f"/notes/{note['id']}/content", {"writer_id": str(uuid4()), "client_seq": "1", "base_revision": "1", "save_kind": "manual", "title": note["title"], "markdown": note["markdown"] + f"\n\n![验收](asset:{asset})"}, method="PUT")
+    call(f"/notes/{note['id']}/content", {"writer_id": str(uuid4()), "client_seq": "1", "library_id": boot["library_id"],
+         "edit_token": note["edit_token"], "base_revision": note["revision"],
+         "base_content_hash": note["content_hash"], "save_kind": "manual", "title": note["title"], "markdown": note["markdown"] + f"\n\n![验收](asset:{asset})"}, method="PUT")
     deadline = time.monotonic() + 60
     while time.monotonic() < deadline:
         rows = call(f"/notes/{note['id']}/assets")["items"]

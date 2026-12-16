@@ -23,14 +23,14 @@ def main(bundle, root):
     result = {"platform": sys.platform, "python": sys.version, "cases": {}}
     canary = config.library / "private-canary.txt"
     canary.parent.mkdir(parents=True, exist_ok=True)
-    durable_write(canary, b"PRIVATE_PROBE_CANARY")
     mysql = PrivateMySQL(config, ProcessTree())
     print("P0: starting private MySQL", flush=True)
     try:
-        mysql.start()
+        mysql.start(initialize_empty=True)
         result["cases"]["mysql"] = "pass"
     finally:
         mysql.stop()
+    durable_write(canary, b"PRIVATE_PROBE_CANARY")
     os.environ.update(config.environment())
     print("P0: checking AppContainer and Codex", flush=True)
     identity = uuid4().hex

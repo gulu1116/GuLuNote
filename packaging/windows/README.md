@@ -1,6 +1,6 @@
 # GuLuNote Windows 安装与构建
 
-本目录将 GuLuNote 0.4.1 打包为单个 Windows 安装文件：
+下列文件名沿用旧版示例。离线维护步骤适用于含 GuLuNote Maintenance 的候选构建，已发布的 0.4.1 不含此入口。
 
 **`GuLuNote-0.4.1-windows-x64-setup.exe`**
 
@@ -9,12 +9,12 @@
 ## 安装和使用
 
 1. 在 Windows 11 x64 电脑上双击安装包，按提示确认安装。
-2. 从桌面或开始菜单启动 GuLuNote，等待首次初始化完成。
+2. 全新安装时从安装向导或开始菜单打开 **GuLuNote Maintenance**，选 1，输入 `NEW` 明确新建空库。退出维护后再启动 GuLuNote。已有资料或初始化记录时请保留现场，勿删目录强行新建。
 3. 浏览器打开后即可创建笔记；需要 AI 时，在“设置与数据 → AI 服务”登录自己的账号或添加 API 服务。
 
 程序位于 `C:\Program Files\GuLuNote`，数据位于 `%LOCALAPPDATA%\GuLuNote`，使用本地 NTFS 磁盘。安装需要一次管理员授权，日常使用支持普通用户及中文用户名。关闭浏览器后服务继续运行，在托盘菜单选择“退出”即可停止。
 
-升级前退出 GuLuNote，再运行新安装包。卸载保留个人知识库，重装后继续使用。完整备份和恢复可从网页设置进入本机窗口，换机后重新连接 AI 账号。
+升级前同步或导出所有设备的草稿，记录未联系上的设备。退出 GuLuNote，再运行新安装包。卸载保留个人知识库。网页设置可进入本机窗口创建完整备份或查看恢复预览，正式操作需退出后进入离线维护。换机后重新连接 AI 账号。
 
 局域网访问在“连接与访问”中开启。地址自动使用当前电脑的 IP 和 HTTP 端口；首次按 Windows 提示确认网络授权后，其他同一局域网设备直接打开该地址。关闭开关会停止对外访问，本机仍可使用。
 
@@ -117,7 +117,15 @@ dist/windows/0.4.1/candidate/
 | 导出诊断 | `doctor --output D:\备份\diagnostics.zip` |
 | 创建备份 | `backup --output D:\备份\gulunote.zip` |
 | 预检恢复文件 | `restore --input D:\备份\gulunote.zip` |
-| 确认恢复 | `restore --input D:\备份\gulunote.zip --replace-existing` |
+| 进入键盘菜单 | `maintenance` |
+| 全新安装 | `maintenance initialize --confirm NEW` |
+| 升级或回退预览 | `maintenance upgrade` 或 `maintenance rollback` |
+| 整库恢复预览 | `maintenance restore --input D:\备份\gulunote.zip` |
+| 确认预览 | `maintenance prepare --preview-id <预览号> --confirm <预览摘要>` |
+| 查记录与检查点 | `maintenance records` |
+| 中断后核验 | `maintenance recover` |
+| 续作 | `maintenance resume --preview-id <预览号> --confirm <预览摘要>` |
+| 回退二次确认 | `maintenance confirm-rollback --preview-id <预览号> --confirm <保全摘要>` |
 | 停止 | `stop` |
 
 例如查看当前状态：
@@ -126,4 +134,12 @@ dist/windows/0.4.1/candidate/
 & "$env:ProgramFiles\GuLuNote\GuLuNote.Cli.exe" status --json
 ```
 
-恢复前会自动创建当前知识库的保护备份，维护结束后重新启动服务。个人资料与程序文件分开保存，升级和卸载沿用这一结构。
+### 离线处理顺序
+
+1. 退出应用，等待服务停止。菜单选 2 升级、3 恢复或 4 回退。维护仅按需启动本机私库。程序版本相同也要检查库结构。旧版替换开关和直接启动上一版的开关均已关闭。
+2. 核对版本、库、世代、水位、空间、对象和文件差异、授权和作业失效范围。浏览器未同步草稿不在包中。键入界面给出的确认码才执行，留空返回。脚本应在人工核对后填入本次 `preview_id` 和完整 `confirmation`。原库变化或原路径换包须重新预览。
+3. 菜单选 5 查看记录。原套保全包位于个人数据目录 `library\backups\<预览号>\before.zip`，同目录 `trial-originals` 为试恢复原件。回退还会生成 `delta.json`，记录与新套基线相比的变化。保留新旧套件、保全包和记录，新增内容可从新套保全包单独找回。切勿运行包内 SQL。
+4. 退出后再次打开菜单，选 9 可按原号重新打开尚未执行的预览。复制中断时先选 6 核验，选 5 查看失败记录和检查点。`can_resume` 为真时可选 7，系统仍会复核全部绑定值。结构变换中断请保留半成品并重新预览，使用全新候选。证据不明时保持维护，不手动改指针或日志。
+5. 回退在 `preserved` 停下，核对新套保全包、试恢复、增量和旧版无法表达的内容后选 8。脚本需另填 `preservation_confirmation`。其间有新写入必须重新预览和保全。切换到 `verified` 表示完成验真，本阶段尚未获准放写，不自动启动服务。
+
+安装冒烟在全新测试目录中验证至 `verified`。待单独授权放写后，在原一次性测试环境运行 `tests/verify_restored.ps1 -EvidencePath <原证据目录>` 复核正文、附件摘要和缩略图。使用 Python 验收脚本的环境另以原参数加 `--verify-restored` 复核。

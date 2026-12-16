@@ -13,6 +13,10 @@ from pypdf.generic import DictionaryObject, NameObject, StreamObject
 def main(binary, work):
     binary, work = Path(binary), Path(work)
     work.mkdir(parents=True, exist_ok=True)
+    help_result = subprocess.run([str(binary), "maintenance", "--help"], check=True,
+                                 capture_output=True, timeout=30)
+    for command in (b"upgrade", b"prepare", b"restore", b"recover", b"resume", b"confirm-rollback"):
+        assert command in help_result.stdout
     image, thumbnail = work / "input.png", work / "thumbnail.png"
     Image.new("RGB", (2048, 2048), "#265b42").save(image)
     subprocess.run([str(binary), "_run", "thumbnail", str(image), str(thumbnail)], check=True, timeout=30)

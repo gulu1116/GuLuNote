@@ -39,7 +39,8 @@ def request(config, action, **values):
         try:
             locks.flock(lock, locks.LOCK_EX | locks.LOCK_NB)
         except BlockingIOError:
-            pass
+            if (root / "offline.locked").exists():
+                raise RuntimeError("正在离线维护，请稍后重试")
         else:
             raise RuntimeError("GuLuNote 尚未运行，请先启动应用")
     atomic_json(root / f"request-{identity}.json", {"action": action, **values})
@@ -198,6 +199,7 @@ class Lifecycle:
                 self.notify("duplicate")
                 return
             lifetime.enter_context(installed_runtime())
+            (self.config.root / "runtime/offline.locked").unlink(missing_ok=True)
             try:
                 from app.desktop.resources import verify
 
@@ -260,27 +262,24 @@ class Lifecycle:
 
     def check_upgrade(self):
         """先核停写与版本，再允许启动业务服务。"""
-        from app.desktop.upgrade import confirm
-        from app.infrastructure.runtime_gate import RuntimeGate
+        from app.desktop.upgrade import confirm, needs_upgrade
 
         manifest = json.loads((self.config.bundle / "payload-manifest.json").read_text(encoding="utf-8"))
         if (self.config.library / "runtime/maintenance.json").exists():
             self.child_command("backup", "recover", timeout=600)
         old = self.config.values.get("active_version")
         target = manifest["version"]
-        if old and old != target:
-            previous = self.config.bundle.parent.parent / old / "GuLuNote.Cli.exe"
-            if not previous.is_file():
-                raise RuntimeError("旧版本程序缺失，无法验证回退能力，请先修复安装。")
-            suite = RuntimeGate(self.config.library).original
-            if not suite.get("cutover") or suite.get("version") != target:
-                report = json.loads(self.child_command("backup", "upgrade", timeout=600))
-                atomic_json(self.config.root / "runtime/upgrade-preview.json", report)
-                raise RuntimeError(
-                    "升级需离线确认。请先同步或导出草稿，再核对 runtime/upgrade-preview.json。"
-                    "原版本和知识库已保留。"
-                )
-        self.child_command("migrate", *([] if old else ["--initialize-empty"]))
+        if needs_upgrade(self.config, target):
+            report = json.loads(self.child_command("backup", "upgrade", timeout=600))
+            atomic_json(self.config.root / "runtime/upgrade-preview.json", report)
+            raise RuntimeError(
+                "升级需离线确认。请同步或导出草稿，退出后打开开始菜单的 GuLuNote Maintenance。"
+                "原版本和知识库已保留。"
+            )
+        try:
+            self.child_command("migrate")
+        except RuntimeError as error:
+            raise RuntimeError("未通过结构或维护核验，请退出并打开 GuLuNote Maintenance 检查记录或升级。") from error
         confirm(self.config, version=target)
         if old != target:
             if old:

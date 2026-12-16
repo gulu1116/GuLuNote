@@ -10,7 +10,11 @@ def main():
         from .roles import main as role_main
 
         return role_main(sys.argv[2:])
-    parser = argparse.ArgumentParser(description="GuLuNote 本机服务与维护")
+    if sys.argv[1:2] == ["maintenance"]:
+        from .offline import main as maintenance
+
+        return maintenance(sys.argv[2:])
+    parser = argparse.ArgumentParser(description="GuLuNote 本机服务与维护。退出服务后运行 maintenance 进入离线维护。")
     parser.add_argument("command", nargs="?", default="gui", choices=["gui", "start", "status", "doctor", "stop", "backup", "restore", "rollback"])
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--no-browser", action="store_true")

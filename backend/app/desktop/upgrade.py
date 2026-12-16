@@ -1,6 +1,7 @@
 """启动前只读检查。旧日志不证明零写入，不能自动切回。"""
 
 import json
+import re
 
 from app.infrastructure.runtime_gate import RuntimeGate
 
@@ -31,3 +32,41 @@ def rollback(config):
     if not gate.original.get("cutover"):
         raise RuntimeError("没有已核验的回退记录，当前知识库未改变。")
     raise RuntimeError("请退出应用，在离线维护中预览 rollback，保全并试恢复当前库，再确认回退。")
+
+
+def check_previous(config, target):
+    old = config.values.get("active_version")
+    if not old or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?", old):
+        raise RuntimeError("缺少有效旧版本。新用户请先在 GuLuNote Maintenance 明确新建。")
+    if old != target and not (config.bundle.parent.parent / old / "GuLuNote.Cli.exe").is_file():
+        raise RuntimeError("旧版本程序缺失，无法验证回退能力，请先修复安装。")
+
+
+def connection_config(config):
+    from app.core.config import Config
+
+    env = config.environment()
+    return Config(env["GULUNOTE_DB_URL"], config.library, "real", (), (), config.bundle / "front/dist")
+
+
+def needs_upgrade(config, target):
+    from app.infrastructure.db import Database
+    from app.supervisor.inventory import HEAD, OLD, schema, valid
+    from app.supervisor.backup import models
+
+    models()
+
+    check_previous(config, target)
+    gate = RuntimeGate(config.library)
+    gate.check()
+    if config.values["active_version"] != target and not gate.original.get("cutover"):
+        return True
+    db = Database(connection_config(config))
+    try:
+        with db.engine.connect() as connection:
+            revision = schema(connection)
+            db.identity(connection)
+            valid(revision in (HEAD, OLD), "Unsupported schema")
+            return revision == OLD
+    finally:
+        db.engine.dispose()

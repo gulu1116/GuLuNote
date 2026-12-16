@@ -5,6 +5,7 @@ import os
 import re
 import subprocess
 import time
+from uuid import uuid4
 
 from app.infrastructure.runtime_gate import atomic_json
 from app.platform.files import durable_write, durable_replace, restrict_private_path
@@ -55,7 +56,37 @@ class PrivateMySQL:
         )
         return result.returncode == 0
 
-    def start(self):
+    @staticmethod
+    def grant(cursor, schema):
+        # 仅允许本控制器生成的精确库名，不授通配符权限。
+        if not re.fullmatch("gulunote(?:[a-f0-9]{32})?", schema):
+            raise ValueError("无效的本机库名")
+        cursor.execute(
+            "GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, DROP, REFERENCES "
+            f"ON `{schema}`.* TO 'gulunote'@'localhost'"
+        )
+
+    def allocate(self, server_uuid):
+        schema = "gulunote" + uuid4().hex
+        with self.connect() as connection, connection.cursor() as cursor:
+            cursor.execute("SELECT @@server_uuid, @@datadir")
+            server, directory = cursor.fetchone()
+            if server != server_uuid or not self.data.samefile(directory):
+                raise RuntimeError("预览与本机数据库不一致")
+            cursor.execute(f"CREATE DATABASE `{schema}` CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin")
+            self.grant(cursor, schema)
+        return schema
+
+    def start(self, *, initialize_empty=False):
+        state = json.loads(self.journal.read_text(encoding="utf-8")) if self.journal.exists() else {}
+        secrets = self.config.root / "secrets/database.dpapi"
+        if initialize_empty:
+            if (any(self.root.iterdir()) or secrets.exists() or self.config.values.get("active_version")
+                    or any(self.config.library.iterdir())):
+                raise RuntimeError("检测到原有资料或初始化记录，不能新建，请保留现场并核对安装。")
+        elif not (state.get("phase") == "ready" and secrets.is_file() and (self.data / "mysql").is_dir()):
+            raise RuntimeError("私库尚未就绪。新用户请从开始菜单打开 GuLuNote Maintenance 明确新建。")
+
         if not (self.base / "bin/mysqld.exe").is_file():
             raise RuntimeError("安装内容缺少 MySQL，请使用完整安装包修复")
         self.runtime_base = legacy_directory(self.base, self.config.values["installation_id"])
@@ -74,18 +105,13 @@ class PrivateMySQL:
         )
         content = "[mysqld]\n" + "".join(f'{k}="{v}"\n' for k, v in settings.items())
         durable_write(self.options, content.encode())
-        state = json.loads(self.journal.read_text(encoding="utf-8")) if self.journal.exists() else {}
         initial = self.root / "initialize.log"
         self.config.credentials()  # Commit recoverable, protected credentials first.
-        if not (self.data / "mysql").exists():
-            if self.data.exists() and any(self.data.iterdir()):
+        if initialize_empty:
+            if self.data.exists() or (self.root / "initializing-data").exists():
                 raise RuntimeError("数据库初始化曾中断，原文件已保留；请导出诊断，不要删除数据")
             atomic_json(self.journal, {"phase": "initializing"})
             staging = self.root / "initializing-data"
-            if staging.exists():
-                from uuid import uuid4
-
-                staging.rename(self.root / ("interrupted-initialization-" + uuid4().hex))
             with initial.open("wb") as log:
                 restrict_private_path(initial)
                 self.processes.run(
@@ -95,8 +121,6 @@ class PrivateMySQL:
                 )
             if not (staging / "mysql").is_dir():
                 raise RuntimeError("MySQL 未生成初始化数据，请查看本机诊断；原数据已保留")
-            if self.data.exists():
-                self.data.rmdir()  # Only the previously checked empty directory.
             durable_replace(staging, self.data)
             atomic_json(self.journal, {"phase": "database_initialized"})
         self.log = (self.root / "process.log").open("ab")
@@ -106,7 +130,7 @@ class PrivateMySQL:
         )
         deadline = time.monotonic() + 90
         temporary = None
-        for candidate in (initial, self.root / "server.log"):
+        for candidate in (initial, self.root / "server.log") if initialize_empty else ():
             if candidate.exists():
                 match = re.search(r"temporary password[^\r\n]*root@localhost: (\S+)", candidate.read_text(encoding="utf-8", errors="replace"))
                 if match:
@@ -128,18 +152,21 @@ class PrivateMySQL:
             raise RuntimeError("专用 MySQL 未就绪，凭据与数据已保留")
         with connection:
             with connection.cursor() as cursor:
-                if state.get("phase") != "ready":
-                    cursor.execute("CREATE DATABASE IF NOT EXISTS gulunote CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin")
+                cursor.execute("SELECT @@datadir")
+                if not self.data.samefile(cursor.fetchone()[0]):
+                    raise RuntimeError("本机 MySQL 目录不一致")
+                if initialize_empty:
+                    cursor.execute("CREATE DATABASE gulunote CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin")
                     cursor.execute("CREATE USER IF NOT EXISTS 'gulunote'@'localhost' IDENTIFIED BY %s", (self.config.credentials()["app"],))
                     cursor.execute("ALTER USER 'gulunote'@'localhost' IDENTIFIED BY %s", (self.config.credentials()["app"],))
-                    cursor.execute("GRANT ALL PRIVILEGES ON gulunote.* TO 'gulunote'@'localhost'")
-                    cursor.execute("GRANT ALL PRIVILEGES ON `gulunote\\_restore\\_%`.* TO 'gulunote'@'localhost'")
+                    self.grant(cursor, "gulunote")
                 cursor.execute("SELECT VERSION(), @@ngram_token_size, @@innodb_ft_enable_stopword, @@lower_case_table_names")
                 version, ngram, stopwords, case = cursor.fetchone()
                 if version.split("-", 1)[0] != "8.4.6" or (ngram, stopwords, case) != (2, 0, 1):
                     raise RuntimeError("数据库版本或检索参数与安装包不匹配")
-        atomic_json(self.journal, {"phase": "ready"})
-        initial.unlink(missing_ok=True)
+        if initialize_empty:
+            atomic_json(self.journal, {"phase": "ready"})
+            initial.unlink(missing_ok=True)
         # The regular error log may contain initialization output. Rotate away
         # only the initialization log after the first successful credential change.
 
@@ -148,7 +175,9 @@ class PrivateMySQL:
             try:
                 with self.connect() as connection:
                     with connection.cursor() as cursor:
-                        cursor.execute("SHUTDOWN")
+                        cursor.execute("SELECT @@datadir")
+                        if self.data.samefile(cursor.fetchone()[0]):
+                            cursor.execute("SHUTDOWN")
             except Exception:
                 pass
             try:
