@@ -48,6 +48,7 @@ export function NoteList({
             )}
             <button
               className="note-row"
+              data-note-id={n.id}
               draggable
               onDragStart={(e) => {
                 e.dataTransfer.setData(
@@ -84,8 +85,14 @@ export function NoteList({
               )}
               <span className="note-meta">
                 {n.archivedAt && <span className="tag">已归档</span>}
-                <span title={folderPath(data!.folders, n.folderId, n.section)}>
-                  {folderPath(data!.folders, n.folderId, n.section)}
+                <span
+                  title={
+                    n.displayPath ||
+                    folderPath(data!.folders, n.folderId, n.section)
+                  }
+                >
+                  {n.displayPath ||
+                    folderPath(data!.folders, n.folderId, n.section)}
                 </span>
                 {n.tags.slice(0, 2).map((t) => (
                   <span className="tag" key={t}>

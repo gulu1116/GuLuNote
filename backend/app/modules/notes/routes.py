@@ -122,6 +122,8 @@ def register(app):
         sort: Literal["time", "title", "created"] = "time",
         under: str | None = None,
         note_ids: str | None = None,
+        home: bool = False,
+        count: bool = False,
     ):
         from app.infrastructure.pagination import query_page
 
@@ -160,6 +162,11 @@ def register(app):
                 q = q.where(notes.c.id.in_(ids))
             revision, tree = c.execute(select(heads.c.search_revision, heads.c.tree_revision)
                                        .where(heads.c.library_id == lid)).one()
+            if home:
+                from .dashboard import home as dashboard
+                require(not any([cursor, section_id, folder_id, favorite, tag_id, include_archived,
+                                 archived_only, under, note_ids]), "INVALID_INPUT", "Use home scope", 422)
+                return response(request, dashboard(c, q, library, tree))
             order = {"time": notes.c.updated_at.desc(), "title": notes.c.title,
                      "created": notes.c.created_at.desc()}[sort]
             result = query_page(
@@ -169,6 +176,8 @@ def register(app):
                                 sort, under, note_ids],
                 (db.config.root / "secrets/session.key").read_bytes(),
             )
+            if count:
+                result["total"] = c.scalar(q.with_only_columns(func.count(notes.c.id)))
             rows = [service.public(r, False) for r in result["items"]]
             names = {}
             for nid, name in c.execute(

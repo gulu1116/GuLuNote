@@ -1,4 +1,6 @@
-import { useState, useRef } from "react";
+import { readHome, type HomeData } from "../data/server";
+import { demoMode } from "../data/repository";
+import { useState, useRef, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { today } from "../data/types";
@@ -7,6 +9,73 @@ import { taskPeriod, taskInView } from "../lib/domain";
 import { NoteList } from "../components/NoteList";
 import { Icon } from "../components/Primitives";
 export function Home() {
+  const { data } = useLibrary();
+  const [result, setResult] = useState<HomeData>();
+  const [error, setError] = useState("");
+  const [attempt, retry] = useState(0);
+  const version = data!.listingGeneration;
+  useEffect(() => {
+    if (demoMode || !version) return;
+    let active = true;
+    setError("");
+    setResult(undefined);
+    void readHome()
+      .then((r) => {
+        if (active) setResult(r);
+      })
+      .catch((e) => {
+        if (active) setError(e.message);
+      });
+    return () => {
+      active = false;
+    };
+  }, [version, attempt]);
+  if (!demoMode && version)
+    return (
+      <>
+        {error && (
+          <p role="alert">
+            {error}{" "}
+            <button onClick={() => retry((a) => a + 1)}>重新读取</button>
+          </p>
+        )}
+        <HomeContent
+          dashboard={result}
+          notice={!!error ? "未能读取工作台" : "正在读取工作台…"}
+        />
+      </>
+    );
+  const recent = data!.notes
+    .filter((n) => !n.archivedAt)
+    .sort(
+      (a, b) =>
+        b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id),
+    );
+  const pinned = recent.filter((n) => n.pinned);
+  return (
+    <HomeContent
+      dashboard={{
+        recent: recent.slice(0, 6),
+        pinned: pinned.slice(0, 6),
+        totals: demoMode
+          ? {
+              recent: recent.length,
+              pinned: pinned.length,
+              inbox: recent.filter((n) => n.section === "inbox").length,
+            }
+          : undefined,
+      }}
+      notice="仅显示本机缓存，完整数量待联网核对"
+    />
+  );
+}
+export function HomeContent({
+  dashboard,
+  notice,
+}: {
+  dashboard?: HomeData;
+  notice: string;
+}) {
   const { data, run } = useLibrary();
   const navigate = useNavigate();
   const [tab, setTab] = useState<"recent" | "pinned">("recent");
@@ -25,10 +94,7 @@ export function Home() {
         ),
     ),
     long = pending.filter((t) => t.period === "none");
-  const notes = [...d.notes]
-    .filter((n) => !n.archivedAt && (tab === "recent" || n.pinned))
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-    .slice(0, 5);
+  const totals = dashboard?.totals;
   return (
     <>
       <div className="page-head">
@@ -78,11 +144,7 @@ export function Home() {
                   onClick={() => setTab(t)}
                 >
                   {i ? "置顶" : "最近写下"}
-                  {i === 1 && (
-                    <small>
-                      {d.notes.filter((n) => n.pinned && !n.archivedAt).length}
-                    </small>
-                  )}
+                  <small>{totals?.[t] ?? "—"}</small>
                 </button>
               ))}
             </div>
@@ -100,14 +162,22 @@ export function Home() {
             tabIndex={0}
             aria-labelledby={`tab-${tab}`}
           >
-            <NoteList
-              notes={notes}
-              empty={
-                tab === "pinned"
-                  ? "还没有置顶笔记"
-                  : "还没有笔记。先写一篇，再慢慢归类。"
-              }
-            />
+            {!totals && <p role="status">{notice}</p>}
+            {dashboard &&
+              (["recent", "pinned"] as const).map((key) => (
+                <div hidden={tab !== key} key={key} data-home-list={key}>
+                  <NoteList
+                    notes={dashboard[key]}
+                    empty={
+                      !totals
+                        ? notice
+                        : key === "pinned"
+                          ? "还没有置顶笔记"
+                          : "还没有笔记。先写一篇，再慢慢归类。"
+                    }
+                  />
+                </div>
+              ))}
           </div>
         </section>
         <div className="side-stack">
@@ -204,14 +274,14 @@ export function Home() {
               <>
                 <div className="card-title">
                   <h2>待整理</h2>
-                  <small>
-                    {d.notes.filter((n) => n.section === "inbox").length} 篇
-                  </small>
+                  <small>{totals?.inbox ?? "—"} 篇</small>
                 </div>
                 <p className="pending-copy">
-                  {d.notes.some((n) => n.section === "inbox")
-                    ? "这些笔记还未归类。"
-                    : "暂时没有待整理笔记。"}
+                  {!totals
+                    ? notice
+                    : totals.inbox
+                      ? "这些笔记还未归类。"
+                      : "暂时没有待整理笔记。"}
                 </p>
                 <button
                   className="task-footer"

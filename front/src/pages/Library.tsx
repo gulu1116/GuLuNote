@@ -96,7 +96,11 @@ export function Library() {
       ),
     );
   }, [section, current?.id]);
-  const [page, setPage] = useState<{ ids: string[]; cursor: string | null }>({
+  const [page, setPage] = useState<{
+    ids: string[];
+    cursor: string | null;
+    total?: number;
+  }>({
     ids: [],
     cursor: null,
   });
@@ -133,6 +137,7 @@ export function Library() {
       setPage({
         ids: more ? [...page.ids, ...result.ids] : result.ids,
         cursor: result.cursor,
+        total: result.total,
       });
       if (more) setLimit((x) => x + 30);
     } catch (e) {
@@ -261,7 +266,11 @@ export function Library() {
         description={
           reading
             ? "正在读取…"
-            : `${page.cursor ? "已加载 " : ""}${rows.length} 篇笔记`
+            : d.listingGeneration
+              ? page.total === undefined
+                ? "总数待核对"
+                : `${page.total} 篇笔记`
+              : `${demoMode ? "" : "本机缓存 "}${rows.length} 篇笔记`
         }
         action={
           <div className="action-row">
@@ -410,7 +419,10 @@ export function Library() {
               onChange={(e) => setTag(e.target.value)}
             >
               <option value="">所有标签</option>
-              {[...new Set(d.notes.flatMap((n) => n.tags))].map((t) => (
+              {(d.listingGeneration
+                ? tagOptions().map((t) => t.name)
+                : [...new Set(d.notes.flatMap((n) => n.tags))]
+              ).map((t) => (
                 <option key={t}>{t}</option>
               ))}
             </select>

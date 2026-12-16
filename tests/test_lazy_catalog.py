@@ -99,3 +99,47 @@ def test_scoped_branches_and_pages(client):
     assert len(page(folder_id="",under=a,limit=5).json()["data"]["items"]) == 2
     folder(a)
     assert page(cursor=cursor).status_code == 409
+
+
+def home_snapshot(client,db):
+    from datetime import timedelta
+    from sqlalchemy import update
+    from app.core.types import now
+    from app.modules.notes.schema import notes
+    boot = client.get("/api/v1/bootstrap").json()["data"]
+    root = next(s["root_folder_id"] for s in boot["sections"] if s["code"] == "work")
+    parent = post(client,"/folders",name="parent",parent_id=root).json()["data"]["id"]
+    child = post(client,"/folders",name="hidden",parent_id=parent).json()["data"]["id"]
+    rows = [post(client,"/notes",title=f"row {i}",folder_id=child if i<43 else None).json()["data"]
+            for i in range(78)]
+    # 32 newer archived pins fill the ordinary initial page. Active pins are older.
+    stamp = now()
+    with db.engine.begin() as c:
+        for i,row in enumerate(rows):
+            c.execute(update(notes).where(notes.c.id==row["id"]).values(
+                archived_at=stamp if i<32 else None, is_pinned=i<41,
+                updated_at=stamp+timedelta(seconds=(100 if i<32 else 0)+i//2)))
+    def listing(**params):
+        return client.get("/api/v1/notes",params=params).json()["data"]
+    ordinary=listing(include_archived=True,limit=30)
+    truth=listing(limit=100,count=True)
+    data=listing(home=True)
+    assert child not in {f["id"] for f in client.get("/api/v1/sync/catalog?partial=true").json()["data"]["folders"]}
+    items = sorted(truth["items"], key=lambda n:n["id"])
+    items.sort(key=lambda n:n["updated_at"],reverse=True)
+    pins = [n for n in items if n["is_pinned"]]
+    assert data["totals"] == {"recent":truth["total"],"pinned":len(pins),"inbox":35}
+    for key, expected in [("recent",items),("pinned",pins)]:
+        ids = [n["id"] for n in data[key]]
+        print("workbench",key,data["totals"][key],ids)
+        assert ids==[n["id"] for n in expected[:6]] and len(ids)==6
+        assert all("markdown" not in n for n in data[key])
+        assert not set(ids)&{n["id"] for n in ordinary["items"]}
+    assert data["pinned"][0]["folder_path"]==["parent","hidden"]
+    assert not listing(folder_id=parent,count=True)["total"]
+    assert client.get("/api/v1/notes/"+rows[32]["id"]).json()["data"]["id"]==rows[32]["id"]
+    return data
+
+
+def test_home_snapshot(client,db):
+    home_snapshot(client,db)

@@ -15,6 +15,7 @@ export type Folder = {
   parentId: string | null;
 };
 export type Note = {
+  displayPath?: string;
   origin?: import("./edit-session").Origin;
   treeRevision?: string;
   tagIds?: string[];

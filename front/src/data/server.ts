@@ -25,6 +25,7 @@ import { descendants } from "../lib/domain";
 import { aiErrorMessage } from "../lib/ai-errors";
 import {
   defaultPreferences,
+  sectionNames,
   type LibraryData,
   type Note,
   type Folder,
@@ -2092,6 +2093,7 @@ export async function readNotePage(
   const origin = boot,
     generation = state.listingGeneration;
   const q = new URLSearchParams({ limit: "30", sort: filter.sort });
+  q.set("count", "true");
   if (filter.section) {
     const section = origin.sections.find((r: any) => r.code === filter.section);
     if (!section) throw Error("分区已变化，请刷新");
@@ -2139,7 +2141,62 @@ export async function readNotePage(
   state = { ...state, notes: [...existing.values()] };
   return {
     data: state,
+    total: page.total as number,
     ids: headers.map((h) => h.id),
     cursor: page.next_cursor as string | null,
   };
+}
+
+export type HomeData = {
+  recent: Note[];
+  pinned: Note[];
+  totals?: { recent: number; pinned: number; inbox: number };
+};
+// The workbench is a projection. Never replace the open document, cached headers or cursor with it.
+export async function readHome(): Promise<HomeData> {
+  const origin = boot || (await connect());
+  const page = await api("/notes?home=true");
+  checkListing(page, origin);
+  const totals = page.totals;
+  if (
+    !totals ||
+    ![totals.recent, totals.pinned, totals.inbox].every(
+      (n) => Number.isSafeInteger(n) && n >= 0,
+    ) ||
+    totals.pinned > totals.recent ||
+    totals.inbox > totals.recent
+  )
+    throw Error("工作台总数不完整，请重新读取");
+  function list(key: "recent" | "pinned") {
+    const rows = page[key];
+    if (
+      !Array.isArray(rows) ||
+      rows.length !== Math.min(totals[key], 6) ||
+      new Set(rows.map((r) => r.id)).size !== rows.length
+    )
+      throw Error("工作台列表不完整，请重新读取");
+    const items: Note[] = [];
+    appendBundle(
+      { notes: rows, assets: [], versions: [] },
+      origin.sections,
+      items,
+      [],
+      [],
+    );
+    return items.map((n, i) => {
+      if (!n.section || n.archivedAt || (key === "pinned" && !n.pinned))
+        throw Error("笔记状态已变化，请重新读取");
+      return {
+        ...n,
+        body: "",
+        bodyLoaded: false,
+        origin: undefined,
+        cached: false,
+        displayPath: [sectionNames[n.section], ...rows[i].folder_path].join(
+          " / ",
+        ),
+      };
+    });
+  }
+  return { recent: list("recent"), pinned: list("pinned"), totals };
 }
