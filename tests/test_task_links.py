@@ -357,3 +357,50 @@ def test_task_casefold_pages(client, db):
                 break
             params["cursor"] = page["next_cursor"]
         assert actual == expected and not page["has_more"]
+
+
+def test_task_snapshot_proofs(client, db):
+    from sqlalchemy import event
+    from app.infrastructure.edit import task_proof
+    from app.modules.tasks.links import signed_rows
+    from app.modules.tasks.schema import tasks
+
+    def create(path, **fields):
+        return client.post("/api/v1/" + path, json={
+            "operation_id": uid(), "library_epoch": client.epoch, **fields
+        }).json()["data"]
+
+    ids = sorted(create("notes", title=x)["id"] for x in "AB")
+    rows = [create("tasks", title="proof sample", note_ids=ids) for _ in range(2)]
+    calls = []
+
+    def observe(conn, cursor, statement, parameters, context, many):
+        if "library_heads.authorization_version" in statement:
+            calls.append(parameters)
+
+    with db.engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
+        library = db.identity(conn)
+        batch = conn.execute(select(tasks).where(
+            tasks.c.id.in_([r["id"] for r in rows])
+        )).mappings().all()
+        event.listen(conn, "before_cursor_execute", observe)
+        assert signed_rows(db, conn, library, []) == [] and not calls
+        signed = signed_rows(db, conn, library, batch)
+        assert len(calls) == 1
+        for row, result in zip(batch, signed):
+            assert result["edit_token"] == task_proof(db, conn, library, row)["edit_token"]
+        assert len(calls) == 3
+
+    page = client.get("/api/v1/tasks", params={"note_id": ids[0]}).json()["data"]
+    tokens = {r["id"]: r["edit_token"] for r in page["items"]}
+    assert len(set(tokens.values())) == 2
+    for row in rows:
+        detail = client.get("/api/v1/tasks/" + row["id"]).json()["data"]
+        assert tokens[row["id"]] == detail["edit_token"] == row["edit_token"]
+    before = snapshot(db)
+    wrong = {**origin(rows[0]), "edit_token": rows[1]["edit_token"]}
+    result = client.put("/api/v1/tasks/" + rows[0]["id"] + "/completion", json={
+        **wrong, "operation_id": uid(), "completed": True,
+    })
+    assert result.status_code == 409 and result.json()["error"]["code"] == "EDIT_TOKEN_INVALID"
+    assert before == snapshot(db)

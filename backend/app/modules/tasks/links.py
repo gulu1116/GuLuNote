@@ -4,7 +4,7 @@ from collections import defaultdict
 from sqlalchemy import func, select
 
 from app.core.errors import require
-from app.infrastructure.edit import proof
+from app.infrastructure.edit import proof_factory
 from app.infrastructure.schema import tombstones
 from app.modules.catalog.schema import closure, folders
 from app.modules.notes.schema import notes
@@ -53,16 +53,19 @@ def signed_rows(db, conn, library, rows):
         return []
     grouped = defaultdict(list)
     state = defaultdict(list)
+    for row in rows:
+        require(row["library_id"] == library["id"], "NOT_FOUND", "Task not found", 404)
     ids = [row["id"] for row in rows]
     for tid, raw, edge in projected(conn, library["id"], edges.c.task_id.in_(ids)):
         grouped[tid].append(edge)
         # 与 infrastructure.edit.task_proof 的 [ID, 原值, 实际有效性] 完全一致。
         state[tid].append([edge["note_id"], raw, not edge["is_broken"]])
+    sign = proof_factory(db, conn, library)
     result = []
     for row in rows:
         tid = row["id"]
         item = public(row)
-        item.update(proof(db, conn, library, "task", row, {**item, "links": state[tid]}))
+        item.update(sign("task", row, {**item, "links": state[tid]}))
         item.update(note_ids=[e["note_id"] for e in grouped[tid]], note_links=grouped[tid])
         result.append(item)
     return result
