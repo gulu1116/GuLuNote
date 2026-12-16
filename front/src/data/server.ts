@@ -1251,6 +1251,23 @@ export function createOnce(note: Note) {
   });
 }
 
+// 撤销可能在上次写回很久后才重试。只读同一个已提交窗口，不改变本页的同步位置。
+async function checkUndoCache(c: Extract<Command, { type: "task.patch" }>) {
+  const tx = (await local).transaction("state");
+  const [savedBoot, cache] = await Promise.all([
+    tx.store.get("bootstrap"),
+    tx.store.get("cache"),
+    tx.done,
+  ]);
+  if (
+    sameScope(c.task.scope, savedBoot) &&
+    cache?.epoch === c.task.scope?.library_epoch &&
+    sameScope(c.task.scope, cache?.data?.taskScope) &&
+    Array.isArray(cache?.data?.tasks)
+  )
+    c.batch?.observe(cache.data.tasks);
+}
+
 let commands: Promise<unknown> = Promise.resolve();
 export function executeServer(c: Command): Promise<LibraryData> {
   if (c.type === "note.create") return createOnce(c.note);
@@ -1445,15 +1462,25 @@ async function applyServer(c: Exclude<Command, { type: "note.content" }>) {
         !boot.capabilities.edit_token_v1
       )
         throw Error("知识库或写入能力已变化，请保留输入并重新打开。");
-      const row = await submitTask(c, api, () => {
-        if (c.type === "task.patch")
-          c.verifySelection?.(state, c.batch?.stale.has(c.task));
-      });
+      const panel = c.type === "task.patch" ? c.batch : undefined;
+      const row = await submitTask(
+        c,
+        api,
+        () => {
+          if (c.type === "task.patch")
+            c.verifySelection?.(state, panel?.stale.has(c.task));
+        },
+        c.type === "task.patch" && panel?.restoring
+          ? () => checkUndoCache(c).catch(() => {})
+          : undefined,
+      );
       if (refreshing) await refreshing;
       if (c.type === "task.create") aliases.set(c.task.id, row.id);
       if (!sameScope(scope, boot))
         throw Error("知识库已变化，请先核对原库回执。");
-      state = mergeTask(state, row);
+      // 原号确认成功与采用哪个版本分开。撤销只能使用原回执，不能借用本页较新行。
+      if (panel) panel.confirmed = readTask(row);
+      state = mergeTask(state, row, !!panel);
       if (c.type === "task.create" && state.taskTotal !== undefined)
         state.taskTotal++;
       const shared = await rememberBodies(
@@ -1463,7 +1490,7 @@ async function applyServer(c: Exclude<Command, { type: "note.content" }>) {
           data: state,
           library: scope!.library_id,
           patch: true,
-          mergeTasks: (data) => mergeTask(data, row),
+          mergeTasks: (data) => mergeTask(data, row, !!panel),
         },
       ).catch(() => {
         syncNotice = "事项写入已确认，本机缓存未更新。";

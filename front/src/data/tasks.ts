@@ -128,10 +128,23 @@ export function taskRequest(c: TaskCommand) {
 
 type Request = (path: string, options?: RequestInit) => Promise<any>;
 const pending = new Map<string, string>();
+export function pendingLinkUndo(task: Task, noteId: string) {
+  if (
+    !task.editToken ||
+    !task.revision ||
+    !task.scope?.library_id ||
+    !task.scope.library_epoch
+  )
+    return false;
+  const req = taskRequest({ type: "task.patch", task, add: [noteId] });
+  return pending.has(JSON.stringify(req));
+}
+
 export async function submitTask(
   c: TaskCommand,
   api: Request,
   beforeWrite?: () => void,
+  beforeCheck?: () => Promise<void>,
 ) {
   const req = taskRequest(c);
   const key = JSON.stringify(req);
@@ -152,6 +165,7 @@ export async function submitTask(
     }
   }
   // 旧号回执仍可取回。排队或等回执期间同步可能已更新同一任务。
+  if (beforeCheck) await beforeCheck();
   beforeWrite?.();
   pending.set(key, operation_id);
   try {
@@ -176,13 +190,15 @@ export async function submitTask(
   }
 }
 
-export function mergeTask(data: LibraryData, row: any) {
+export function mergeTask(data: LibraryData, row: any, keepNewer = false) {
   const task = readTask(row);
   if (!sameScope(task.scope, data.taskScope))
     throw Error("知识库已变化，请保留输入并刷新。");
   const existing = data.tasks.find((t) => t.id === task.id);
-  if (existing && BigInt(existing.revision!) > BigInt(task.revision!))
+  if (existing && BigInt(existing.revision!) > BigInt(task.revision!)) {
+    if (keepNewer) return data;
     throw Error("已有更新版本，请重新核对。");
+  }
   return {
     ...data,
     tasks: [task, ...data.tasks.filter((t) => t.id !== task.id)],
@@ -236,12 +252,31 @@ function completeSharedTask(row: Task) {
   return true;
 }
 
-// 共享缓存只用于否决本批原选择，不把其他页面的行或凭据带回本页。
-export function taskSelectionBatch(list: Task[]) {
+// 面板跨批次只保留修订上界。r3 可否决原选择 r2，但不能否决同为 r3 的解除回执。
+export function taskSelectionBatch(
+  list: Task[],
+  revisions = new Map<string, bigint>(),
+  restoring = false,
+) {
   const selected = new Map(list.map((task) => [task.id, task]));
   const stale = new Set<Task>();
+  const key = (task: Task) =>
+    JSON.stringify([
+      task.scope?.library_id,
+      task.scope?.library_epoch,
+      task.id,
+    ]);
+  if (restoring)
+    for (const task of list)
+      if (
+        validRevision(task.revision) &&
+        (revisions.get(key(task)) ?? 0n) > BigInt(task.revision)
+      )
+        stale.add(task);
   return {
     stale,
+    restoring,
+    confirmed: undefined as Task | undefined,
     observe(rows: Task[]) {
       for (const row of rows) {
         const task = selected.get(row?.id);
@@ -252,8 +287,12 @@ export function taskSelectionBatch(list: Task[]) {
           validRevision(row.revision) &&
           BigInt(row.revision) > BigInt(task.revision) &&
           completeSharedTask(row)
-        )
+        ) {
+          const id = key(task);
+          const revision = BigInt(row.revision);
+          if (revision > (revisions.get(id) ?? 0n)) revisions.set(id, revision);
           stale.add(task);
+        }
       }
     },
   };
