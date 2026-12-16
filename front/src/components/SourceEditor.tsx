@@ -25,6 +25,9 @@ import {
   defaultHighlightStyle,
 } from "@codemirror/language";
 const externalUpdate = Annotation.define<boolean>();
+// One marker per actual edit. CodeMirror combines the effects of adjacent
+// transactions, including groups whose final text equals their starting text.
+const sharedEdit = StateEffect.define<null>();
 
 // CodeMirror counts one UTF-16 unit per line break. The shared editor range,
 // history and backlink contract all address the original Markdown instead.
@@ -119,7 +122,7 @@ export function SourceEditor({
   initialRange?: { from: number; to: number };
   onRange?: (from: number, to: number) => void;
   value: string;
-  onChange: (s: string, replay?: "undo" | "redo") => void;
+  onChange: (s: string, replay?: "undo" | "redo", steps?: number) => void;
   onHistory?: (redo: boolean) => void;
   onComposition: (b: boolean) => void;
   onSave: () => void;
@@ -191,11 +194,27 @@ export function SourceEditor({
             },
           }),
           history(),
-          invertedEffects.of((tr) =>
-            tr.docChanged
-              ? removedBreaks(source.current, tr.changes, lineBreak.current)
-              : [],
-          ),
+          invertedEffects.of((tr) => {
+            const replayingEdit = tr.effects.some((effect) =>
+              effect.is(sharedEdit),
+            );
+            if (!tr.docChanged && !replayingEdit) return [];
+            const effects = removedBreaks(
+              source.current,
+              tr.changes,
+              lineBreak.current,
+            );
+            // A non-default separator replaced by the default is a raw edit
+            // even if both documents look identical in the LF-only view.
+            // Replaying a group puts one frame on the opposite stack.
+            if (
+              effects.length ||
+              !tr.startState.doc.eq(tr.newDoc) ||
+              replayingEdit
+            )
+              effects.push(sharedEdit.of(null));
+            return effects;
+          }),
           syntaxHighlighting(defaultHighlightStyle),
           keymap.of([
             {
@@ -216,27 +235,33 @@ export function SourceEditor({
             spellcheck: "false",
           }),
           EditorView.updateListener.of((update) => {
+            const replay = update.transactions.find(
+              (t) => t.isUserEvent("undo") || t.isUserEvent("redo"),
+            );
+            const steps = replay?.effects.filter((effect) =>
+              effect.is(sharedEdit),
+            ).length;
             if (
-              update.docChanged &&
+              (update.docChanged || steps) &&
               !update.transactions.some((t) => t.annotation(externalUpdate))
             ) {
+              const previous = source.current;
               source.current = applyChanges(
-                source.current,
+                previous,
                 update.changes,
                 lineBreak.current,
                 update.transactions,
               );
-              const replay = update.transactions.find(
-                (t) => t.isUserEvent("undo") || t.isUserEvent("redo"),
-              );
-              latest.current.onChange(
-                source.current,
-                replay
-                  ? replay.isUserEvent("redo")
-                    ? "redo"
-                    : "undo"
-                  : undefined,
-              );
+              if (source.current !== previous || steps)
+                latest.current.onChange(
+                  source.current,
+                  replay
+                    ? replay.isUserEvent("redo")
+                      ? "redo"
+                      : "undo"
+                    : undefined,
+                  steps,
+                );
             }
             if (update.selectionSet || update.docChanged) {
               const selection = update.state.selection.main;

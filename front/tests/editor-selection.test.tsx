@@ -2,14 +2,14 @@ import "fake-indexeddb/auto";
 import { afterEach, expect, it, vi } from "vitest";
 import { act, Children, isValidElement, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { undo, redo } from "@codemirror/commands";
+import { undo, redo, undoDepth, redoDepth } from "@codemirror/commands";
 import type { EditorView, ViewUpdate } from "@codemirror/view";
-import type { Transaction, TransactionSpec } from "@codemirror/state";
+import { Transaction, type TransactionSpec } from "@codemirror/state";
 import { Editor } from "../src/pages/Editor";
 import { SourceEditor } from "../src/components/SourceEditor";
 import { backlinkURL } from "../src/lib/backlink";
 import { getSchema } from "@tiptap/core";
-import { mapRange } from "../src/lib/body-history";
+import { BodyHistory, mapRange } from "../src/lib/body-history";
 import { richDocument, richExtensions } from "../src/lib/rich-document";
 
 const testPage = vi.hoisted(() => ({
@@ -392,6 +392,196 @@ for (const first of ["\r\n", "\n"]) {
         raw,
         prefix + "尾",
         raw,
+      ]);
+    },
+  );
+}
+
+async function replaceFirst(text: string, userEvent: string) {
+  await act(async () => {
+    view().dispatch({
+      selection: { anchor: 0, head: 1 },
+      annotations: Transaction.addToHistory.of(false),
+    });
+    view().dispatch({ ...view().state.replaceSelection(text), userEvent });
+  });
+}
+for (const first of ["\r\n", "\n"]) {
+  const second = first === "\n" ? "\r\n" : "\n";
+  const prefix = "首" + first + "中",
+    raw = prefix + second + "尾",
+    joined = prefix + "尾";
+  async function removeBreak() {
+    await open(raw);
+    const anchor = lf(prefix).length;
+    await act(async () => {
+      view().dispatch({ selection: { anchor, head: anchor + 1 } });
+      view().dispatch({
+        ...view().state.replaceSelection(""),
+        userEvent: "delete.selection",
+      });
+    });
+    check(joined, prefix.length);
+  }
+  it.each(["input.type", "input.paste"])(
+    "keeps shared frames through native same-text %s " + JSON.stringify(first),
+    async (event) => {
+      const records = vi.spyOn(BodyHistory.prototype, "record");
+      try {
+        await removeBreak();
+        const history = records.mock.instances[0] as unknown as {
+          past: unknown[];
+          future: unknown[];
+        };
+        const snapshot = () => {
+          const state = view().state,
+            { from, to } = state.selection.main;
+          return [
+            source.props.value,
+            from,
+            to,
+            undoDepth(state),
+            redoDepth(state),
+            history.past.length,
+            history.future.length,
+            testPage.drafts.length,
+          ];
+        };
+        const trace = [snapshot()];
+        await replaceFirst("首", event);
+        trace.push(snapshot());
+        await historyAction("beforeinput", false);
+        trace.push(snapshot());
+        await key("z");
+        trace.push(snapshot());
+        console.log("same-text", event, JSON.stringify(trace));
+        expect(trace).toEqual([
+          [joined, 3, 3, 1, 0, 1, 0, 1],
+          [joined, 1, 1, 2, 0, 1, 0, 1],
+          [joined, 0, 1, 1, 1, 1, 0, 1],
+          [raw, 3, 4, 0, 0, 0, 1, 2],
+        ]);
+        check(raw, prefix.length, prefix.length + second.length);
+        await key("y");
+        check(joined, 0, 1);
+        expect(testPage.drafts).toEqual([joined, raw, joined]);
+      } finally {
+        records.mockRestore();
+      }
+    },
+  );
+  it(
+    "keeps shared frames for an LF-equivalent raw separator edit " +
+      JSON.stringify(first),
+    async () => {
+      await open(raw);
+      const anchor = lf(prefix).length;
+      await act(async () => {
+        view().dispatch({ selection: { anchor, head: anchor + 1 } });
+        view().dispatch({
+          ...view().state.replaceSelection("\n"),
+          userEvent: "input.paste",
+        });
+      });
+      const replaced = prefix + first + "尾";
+      check(replaced, prefix.length + first.length);
+      await historyAction("beforeinput", false);
+      check(raw, prefix.length, prefix.length + second.length);
+      await key("y");
+      check(replaced, prefix.length + first.length);
+      expect(testPage.drafts).toEqual([replaced, raw, replaced]);
+    },
+  );
+  it(
+    "keeps shared frames until a real edit branches after undo " +
+      JSON.stringify(first),
+    async () => {
+      await removeBreak();
+      await replaceFirst("首", "input.type");
+      await historyAction("beforeinput", false);
+      await key("z");
+      check(raw, prefix.length, prefix.length + second.length);
+      await replaceFirst("首", "input.paste");
+      check(raw, 1);
+      await key("y");
+      check(joined, 0, 1);
+      await key("z");
+      check(raw, 1);
+      await enter("新");
+      await key("y");
+      const branched = "首新" + raw.slice(1);
+      check(branched, 2);
+      expect(testPage.drafts).toEqual([joined, raw, joined, raw, branched]);
+    },
+  );
+  it(
+    "keeps shared frames after native redo and mode changes " +
+      JSON.stringify(first),
+    async () => {
+      await removeBreak();
+      await replaceFirst("改", "input.paste");
+      await replaceFirst("首", "input.paste");
+      await replaceFirst("首", "input.paste");
+      await historyAction("beforeinput", false);
+      check(joined, 0, 1);
+      await historyAction("beforeinput", true);
+      check(joined, 1);
+      await act(async () => tabs[0].props.onClick());
+      expect(rich.initialRange).toEqual({ from: 1, to: 1 });
+      await act(async () => tabs[1].props.onClick());
+      check(joined, 1);
+      await key("z");
+      const changed = "改" + joined.slice(1);
+      check(changed, 0, 1);
+      await key("z");
+      check(joined, 0, 1);
+      await key("z");
+      check(raw, prefix.length, prefix.length + second.length);
+      expect(testPage.drafts).toEqual([
+        joined,
+        changed,
+        joined,
+        changed,
+        joined,
+        raw,
+      ]);
+    },
+  );
+  it(
+    "keeps shared frames aligned for grouped edits returning to the same text " +
+      JSON.stringify(first),
+    async () => {
+      await removeBreak();
+      const changed = "改" + joined.slice(1);
+      await replaceFirst("改", "input.type");
+      await replaceFirst("首", "input.type");
+      await replaceFirst("改", "input.type");
+      await replaceFirst("首", "input.type");
+      check(joined, 1);
+      expect(undoDepth(view().state)).toBe(2);
+      await historyAction("beforeinput", false);
+      check(joined, 0, 1);
+      await historyAction("beforeinput", true);
+      check(joined, 1);
+      await key("z");
+      check(joined, 0, 1);
+      await key("z");
+      check(raw, prefix.length, prefix.length + second.length);
+      await key("y");
+      check(joined, 0, 1);
+      await key("y");
+      check(joined, 1);
+      await enter("新");
+      check("首新" + joined.slice(1), 2);
+      expect(testPage.drafts).toEqual([
+        joined,
+        changed,
+        joined,
+        changed,
+        joined,
+        raw,
+        joined,
+        "首新" + joined.slice(1),
       ]);
     },
   );

@@ -35,11 +35,18 @@ export class BodyHistory {
   }
   // The native command already changed the document. Move the shared
   // cursor once, including any adjacent edits CodeMirror grouped together.
-  follow(current: Frame, target: string, redo: boolean) {
+  follow(current: Frame, target: string, redo: boolean, steps = 1) {
     const branch = redo ? this.future : this.past;
-    let i = branch.length;
-    while (i > 0 && branch[i - 1].body !== target) i--;
-    branch.splice(Math.max(0, i - 1));
+    // A group may visit the same text multiple times. Prefer its full span,
+    // then match by body if IME composition coalesced the shared frames.
+    let i = branch.length - steps;
+    if (branch[i]?.body !== target) {
+      i = branch.length - 1;
+      while (i >= 0 && branch[i].body !== target) i--;
+      if (i < 0 && target === current.body) return;
+    }
+    // A real undo can extend beyond the shared stack's retention limit.
+    branch.splice(Math.max(0, i));
     (redo ? this.past : this.future).push(current);
     this.composing = false;
   }

@@ -517,6 +517,7 @@ function NoteEditor({
     setRichKey((k) => k + 1);
   };
   const edit = (next: { title: string; body: string }, replay = false) => {
+    if (replay && next.body === current.current.body) return;
     if (!replay && next.body !== current.current.body)
       history.current.record(frame(), leaveState.current.composing);
     current.current = next;
@@ -1384,9 +1385,14 @@ function NoteEditor({
                 onSelectionChange={setRewriteSelection}
                 value={body}
                 onHistory={step}
-                onChange={(body, replay) => {
+                onChange={(body, replay, steps) => {
                   if (replay)
-                    history.current.follow(frame(), body, replay === "redo");
+                    history.current.follow(
+                      frame(),
+                      body,
+                      replay === "redo",
+                      steps,
+                    );
                   edit({ ...current.current, body }, !!replay);
                 }}
                 onComposition={setComposing}
