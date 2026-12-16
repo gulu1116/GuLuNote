@@ -1,7 +1,12 @@
 import { shortcut, type WritingCommand } from "../lib/writing-commands";
 import { useEffect, useRef } from "react";
 import { EditorView, keymap, placeholder } from "@codemirror/view";
-import { Annotation, EditorState, Transaction } from "@codemirror/state";
+import {
+  Annotation,
+  EditorState,
+  Transaction,
+  type ChangeSet,
+} from "@codemirror/state";
 import { markdown } from "@codemirror/lang-markdown";
 import {
   defaultKeymap,
@@ -15,6 +20,42 @@ import {
   defaultHighlightStyle,
 } from "@codemirror/language";
 const externalUpdate = Annotation.define<boolean>();
+
+// CodeMirror counts one UTF-16 unit per line break. The shared editor range,
+// history and backlink contract all address the original Markdown instead.
+const normalized = (text: string) => text.replace(/\r\n?/g, "\n");
+function orderedOffsets(raw: string) {
+  // ChangeSet and selection endpoints arrive in order. Scan each CRLF once.
+  const breaks = /\r\n/g;
+  let next = breaks.exec(raw),
+    extra = 0;
+  return (offset: number) => {
+    while (next && next.index < offset + extra) {
+      extra++;
+      next = breaks.exec(raw);
+    }
+    return offset + extra;
+  };
+}
+function editorRange(raw: string, range: { from: number; to: number }) {
+  const offset = (x: number) => normalized(raw.slice(0, Math.max(0, x))).length;
+  return { anchor: offset(range.from), head: offset(range.to) };
+}
+
+function applyChanges(raw: string, changes: ChangeSet, lineBreak: string) {
+  // Retain untouched spans verbatim, even in files with mixed endings.
+  let result = "",
+    cursor = 0;
+  const sourceOffset = orderedOffsets(raw);
+  changes.iterChanges((from, to, _start, _end, inserted) => {
+    result +=
+      raw.slice(cursor, sourceOffset(from)) +
+      inserted.sliceString(0, inserted.length, lineBreak);
+    cursor = sourceOffset(to);
+  });
+  return result + raw.slice(cursor);
+}
+
 export function SourceEditor({
   value,
   onChange,
@@ -55,6 +96,8 @@ export function SourceEditor({
 }) {
   const ref = useRef<HTMLDivElement>(null),
     view = useRef<EditorView | null>(null);
+  const source = useRef(value);
+  const lineBreak = useRef(value.match(/\r\n?|\n/)?.[0] ?? "\n");
   const latest = useRef({
     onChange,
     onComposition,
@@ -108,10 +151,20 @@ export function SourceEditor({
             if (
               update.docChanged &&
               !update.transactions.some((t) => t.annotation(externalUpdate))
-            )
-              latest.current.onChange(update.state.doc.toString());
+            ) {
+              source.current = applyChanges(
+                source.current,
+                update.changes,
+                lineBreak.current,
+              );
+              latest.current.onChange(source.current);
+            }
             if (update.selectionSet || update.docChanged) {
-              const { from, to } = update.state.selection.main;
+              const selection = update.state.selection.main;
+              const raw = source.current;
+              const sourceOffset = orderedOffsets(raw);
+              const from = sourceOffset(selection.from);
+              const to = sourceOffset(selection.to);
               latest.current.onRange?.(from, to);
               latest.current.onSelectionChange?.(
                 from === to
@@ -119,8 +172,8 @@ export function SourceEditor({
                   : {
                       from,
                       to,
-                      text: update.state.doc.sliceString(from, to),
-                      prefix: update.state.doc.sliceString(0, from),
+                      text: raw.slice(from, to),
+                      prefix: raw.slice(0, from),
                     },
               );
             }
@@ -156,7 +209,7 @@ export function SourceEditor({
                 const start = kind === "reference" ? from - 1 : from;
                 view.dispatch({
                   changes: { from: start, to: from + 1, insert: markdown },
-                  selection: { anchor: start + markdown.length },
+                  selection: { anchor: start + normalized(markdown).length },
                 });
                 view.focus();
               },
@@ -190,7 +243,7 @@ export function SourceEditor({
                       );
                     editor.dispatch({
                       changes: { from, to, insert: content },
-                      selection: { anchor: from + content.length },
+                      selection: { anchor: from + normalized(content).length },
                       scrollIntoView: true,
                     });
                   })
@@ -235,22 +288,14 @@ export function SourceEditor({
       const { from, to } = editor.state.selection.main;
       editor.dispatch({
         changes: { from, to, insert: text },
-        selection: { anchor: from + text.length },
+        selection: { anchor: from + normalized(text).length },
         scrollIntoView: true,
       });
       editor.focus();
     });
     if (initialRange) {
-      const clamp = (x: number) =>
-        Math.min(
-          editor.state.doc.length,
-          value.slice(0, x).replace(/\r\n/g, "\n").length,
-        );
       editor.dispatch({
-        selection: {
-          anchor: clamp(initialRange.from),
-          head: clamp(initialRange.to),
-        },
+        selection: editorRange(value, initialRange),
         scrollIntoView: true,
       });
       editor.focus();
@@ -276,15 +321,26 @@ export function SourceEditor({
   }, []);
   useEffect(() => {
     const editor = view.current;
-    if (editor && editor.state.doc.toString() !== value && !editor.composing) {
-      editor.dispatch({
-        changes: { from: 0, to: editor.state.doc.length, insert: value },
-        annotations: [
-          externalUpdate.of(true),
-          Transaction.addToHistory.of(false),
-        ],
-      });
+    if (!editor || editor.composing || source.current === value) return;
+    source.current = value;
+    lineBreak.current = value.match(/\r\n?|\n/)?.[0] ?? "\n";
+    if (editor.state.doc.toString() === normalized(value)) {
+      // A line-ending-only change keeps the same visible range. Republish
+      // its raw offsets without a document transaction or an undo step.
+      editor.dispatch({ selection: editor.state.selection });
+      return;
     }
+    editor.dispatch({
+      changes: { from: 0, to: editor.state.doc.length, insert: value },
+      selection: initialRange
+        ? editorRange(value, initialRange)
+        : { anchor: 0 },
+      scrollIntoView: !!initialRange,
+      annotations: [
+        externalUpdate.of(true),
+        Transaction.addToHistory.of(false),
+      ],
+    });
   }, [value]);
   return <div className="source-block source-editor" ref={ref} />;
 }

@@ -1339,7 +1339,10 @@ function NoteEditor({
                     : richKey
                 }
                 initialRange={
-                  hit || (hasRange.current ? richSelection.current : undefined)
+                  hit === null
+                    ? undefined
+                    : (hit ??
+                      (hasRange.current ? richSelection.current : undefined))
                 }
                 onRange={(from, to) => {
                   if (!selectionLocked.current) {
