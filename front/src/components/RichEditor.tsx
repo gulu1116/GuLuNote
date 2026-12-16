@@ -1,3 +1,4 @@
+import { shortcut, type WritingCommand } from "../lib/writing-commands";
 import { useEffect, useRef, useState } from "react";
 import {
   useEditor,
@@ -62,11 +63,13 @@ export function RichEditor({
   onChange,
   onSelection,
   onReady,
+  onCommand,
   onFiles,
   onPaste,
   onError,
 }: {
   onReady: (insert: ((text: string) => void) | null) => void;
+  onCommand?: (c: WritingCommand) => void;
   onFiles: (files: File[]) => void;
   onPaste: (text: string) => Promise<string>;
   onError: (message: string) => void;
@@ -77,11 +80,19 @@ export function RichEditor({
   const callbacks = useRef({
     onChange,
     onSelection,
+    onCommand,
     onFiles,
     onPaste,
     onError,
   });
-  callbacks.current = { onChange, onSelection, onFiles, onPaste, onError };
+  callbacks.current = {
+    onCommand,
+    onChange,
+    onSelection,
+    onFiles,
+    onPaste,
+    onError,
+  };
   const [document] = useState(() => richDocument(initial));
   const value = useRef(initial);
   const originalJSON = useRef("");
@@ -98,6 +109,44 @@ export function RichEditor({
       ],
       content: document.content,
       editorProps: {
+        handleTextInput: (view, from, to, text) => {
+          const issue = callbacks.current.onCommand;
+          if (!issue || from !== to || (text !== "[" && text !== "/"))
+            return false;
+          const pos = view.state.doc.resolve(from);
+          const code =
+            !!pos.parent.type.spec.code ||
+            pos.marks().some((m) => m.type.name === "code");
+          const kind = shortcut(
+            pos.parent.textBetween(0, pos.parentOffset),
+            text,
+            code,
+            view.composing,
+          );
+          if (!kind) return false;
+          view.dispatch(view.state.tr.insertText(text, from, to));
+          const doc = view.state.doc;
+          issue({
+            kind,
+            apply: (markdown) => {
+              if (view.isDestroyed || doc !== view.state.doc)
+                throw Error("插入位置已变化，请重新选择");
+              const start = kind === "reference" ? from - 1 : from;
+              if (
+                !editor
+                  ?.chain()
+                  .focus()
+                  .insertContentAt(
+                    { from: start, to: from + 1 },
+                    richInsertion(markdown),
+                  )
+                  .run()
+              )
+                throw Error("当前位置无法插入，请切换源码模式");
+            },
+          });
+          return true;
+        },
         handlePaste: (view, event) => {
           const files = Array.from(event.clipboardData?.files || []);
           if (files.length) {

@@ -1,3 +1,4 @@
+import { shortcut, type WritingCommand } from "../lib/writing-commands";
 import { useEffect, useRef } from "react";
 import { EditorView, keymap, placeholder } from "@codemirror/view";
 import { Annotation, EditorState, Transaction } from "@codemirror/state";
@@ -9,6 +10,7 @@ import {
   indentWithTab,
 } from "@codemirror/commands";
 import {
+  syntaxTree,
   syntaxHighlighting,
   defaultHighlightStyle,
 } from "@codemirror/language";
@@ -20,6 +22,7 @@ export function SourceEditor({
   onSave,
   highlight,
   line,
+  onCommand,
   onFiles,
   onPaste,
   onError,
@@ -32,6 +35,7 @@ export function SourceEditor({
   onSave: () => void;
   highlight?: string;
   line?: number;
+  onCommand?: (c: WritingCommand) => void;
   onFiles: (files: File[]) => void;
   onPaste?: (text: string) => Promise<string>;
   onError?: (message: string) => void;
@@ -51,6 +55,7 @@ export function SourceEditor({
     onChange,
     onComposition,
     onSave,
+    onCommand,
     onFiles,
     onPaste,
     onError,
@@ -60,6 +65,7 @@ export function SourceEditor({
     onChange,
     onComposition,
     onSave,
+    onCommand,
     onFiles,
     onPaste,
     onError,
@@ -111,6 +117,44 @@ export function SourceEditor({
               !update.transactions.some((t) => t.annotation(externalUpdate))
             )
               latest.current.onChange(update.state.doc.toString());
+          }),
+          EditorView.inputHandler.of((view, from, to, text) => {
+            const issue = latest.current.onCommand;
+            if (!issue || from !== to || (text !== "[" && text !== "/"))
+              return false;
+            const line = view.state.doc.lineAt(from);
+            const node = syntaxTree(view.state).resolveInner(from, -1);
+            const code = !!(
+              node.matchContext(["FencedCode"]) ||
+              node.name.includes("Code") ||
+              node.parent?.name.includes("Code")
+            );
+            const kind = shortcut(
+              view.state.sliceDoc(line.from, from),
+              text,
+              code,
+              view.composing,
+            );
+            if (!kind) return false;
+            view.dispatch({
+              changes: { from, to, insert: text },
+              selection: { anchor: from + 1 },
+            });
+            const doc = view.state.doc;
+            issue({
+              kind,
+              apply: (markdown) => {
+                if (!view.dom.isConnected || doc !== view.state.doc)
+                  throw Error("插入位置已变化，请重新选择");
+                const start = kind === "reference" ? from - 1 : from;
+                view.dispatch({
+                  changes: { from: start, to: from + 1, insert: markdown },
+                  selection: { anchor: start + markdown.length },
+                });
+                view.focus();
+              },
+            });
+            return true;
           }),
           EditorView.domEventHandlers({
             compositionstart: () => {

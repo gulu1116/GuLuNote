@@ -1,3 +1,5 @@
+import { WritingMenu } from "../components/WritingMenu";
+import { type WritingCommand } from "../lib/writing-commands";
 import {
   anchor,
   marker,
@@ -213,6 +215,7 @@ function NoteEditor({
     [richKey, setRichKey] = useState(0),
     [compact, setCompact] = useState(false);
   const [favoriteBusy, setFavoriteBusy] = useState(false);
+  const [command, setCommand] = useState<WritingCommand>();
   const [toolsOpen, setToolsOpen] = useState(false);
   const toolsButton = useRef<HTMLButtonElement>(null);
   const [writingWidth, setWritingWidth] = useState(900);
@@ -1152,6 +1155,7 @@ function NoteEditor({
           {mode === "rich" ? (
             <Suspense fallback={<p>正在加载富文本编辑器…</p>}>
               <RichEditor
+                onCommand={setCommand}
                 key={richKey}
                 initial={body}
                 onReady={(fn) => {
@@ -1181,6 +1185,7 @@ function NoteEditor({
           ) : (
             <>
               <SourceEditor
+                onCommand={setCommand}
                 onSelectionChange={setRewriteSelection}
                 value={body}
                 onChange={(body) => edit({ ...current.current, body })}
@@ -1237,6 +1242,13 @@ function NoteEditor({
             )}
           </div>
         </div>
+        {command && (
+          <WritingMenu
+            note={note}
+            command={command}
+            onClose={() => setCommand(undefined)}
+          />
+        )}
         {panel === "attachments" && (
           <Attachments
             note={{ ...note, body }}
