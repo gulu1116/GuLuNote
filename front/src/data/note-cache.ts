@@ -23,6 +23,48 @@ export const cacheMatches = (
   h.hash === n.contentHash;
 
 type CacheData = Pick<LibraryData, "notes" | "versions" | "assets">;
+type BodyBundle = Pick<CacheData, "versions" | "assets"> & { note: Note };
+
+// A newer single-note read can cover an older window only if that exact
+// server version, including its original edit proof, is still readable.
+function coversWindow(
+  bundle: BodyBundle | undefined,
+  visible: Note,
+  boot:
+    | {
+        library_id: string;
+        library_epoch: string;
+        authorization_version: string;
+      }
+    | undefined,
+) {
+  const body = bundle?.note,
+    proof = body?.origin;
+  if (!boot || !body || !proof || !visible.origin) return false;
+  return (
+    body.id === visible.id &&
+    body.libraryEpoch === boot.library_epoch &&
+    body.bodyLoaded === true &&
+    typeof body.body === "string" &&
+    body.body === visible.body &&
+    body.title === visible.title &&
+    body.revision === visible.revision &&
+    body.contentHash === visible.contentHash &&
+    proof.library_id === boot.library_id &&
+    proof.library_epoch === boot.library_epoch &&
+    !!boot.authorization_version &&
+    proof.authorization_version === boot.authorization_version &&
+    proof.authorization_version === visible.origin.authorization_version &&
+    proof.base_revision === String(visible.revision) &&
+    proof.base_content_hash === visible.contentHash &&
+    typeof proof.edit_token === "string" &&
+    proof.edit_token.length > 0 &&
+    proof.edit_token === visible.origin.edit_token &&
+    Array.isArray(bundle.versions) &&
+    Array.isArray(bundle.assets)
+  );
+}
+
 export class SnapshotChanged extends Error {}
 export async function sharedCursor(epoch: string) {
   const saved = await (await local).get("state", "sync_cursor");
@@ -83,7 +125,7 @@ export async function rememberBodies(
         !stored ||
         !cacheMatches(n, index[n.id]) ||
         !cacheMatches(stored, index[n.id]) ||
-        !(await bodies.getKey(epoch + ":" + n.id))
+        !coversWindow(await bodies.get(epoch + ":" + n.id), n, boot)
       )
         throw new SnapshotChanged("已有修订未完整落盘，请重新同步");
     }
@@ -193,11 +235,6 @@ export async function migrateCache() {
 }
 export async function cachedBody(epoch: string, id: string) {
   return (await local).get("bodies", epoch + ":" + id) as Promise<
-    | {
-        note: Note;
-        versions: LibraryData["versions"];
-        assets: LibraryData["assets"];
-      }
-    | undefined
+    BodyBundle | undefined
   >;
 }

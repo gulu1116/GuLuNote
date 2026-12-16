@@ -2152,3 +2152,205 @@ it.each([
     } else expect(requests).toEqual([]);
   },
 );
+
+it.each([
+  "valid",
+  "missing",
+  "no origin",
+  "old revision",
+  "wrong id",
+  "wrong library",
+  "wrong epoch",
+  "wrong note epoch",
+  "unloaded",
+  "wrong base hash",
+  "wrong body",
+  "wrong hash",
+  "wrong base",
+  "wrong authorization",
+  "empty token",
+  "wrong token",
+  "retry failed",
+  "retry conflict",
+])(
+  "checks the actual covered package before publishing a late window (%s)",
+  async (fault) => {
+    const base = fetch,
+      ids = [note.id, "note-b"];
+    const { local } = await import("../src/data/note-cache");
+    const { persist, assertSettled } = await import("../src/data/edit-session");
+    const db = await local;
+    const fails = fault.startsWith("retry");
+    let r = 1,
+      started!: () => void,
+      resume!: () => void;
+    const waiting = new Promise<void>((f) => (started = f)),
+      gate = new Promise<void>((f) => (resume = f));
+    const requests: string[] = [];
+    const row = (id: string) => ({
+      ...note,
+      id,
+      revision: String(r),
+      markdown: id + "-" + r,
+      library_id: "lib",
+      library_epoch: epoch,
+      authorization_version: "1",
+      edit_token: id + "-proof-" + r,
+      content_hash: id + "-hash-" + r,
+    });
+    vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+      if (offline) throw new TypeError("offline");
+      const { pathname, searchParams } = new URL(url, "http://localhost");
+      if (pathname.endsWith("/notes"))
+        return Response.json({ data: { items: ids.map(row) } });
+      if (pathname.endsWith("/changes")) {
+        requests.push(searchParams.get("cursor") + "->c" + r);
+        return Response.json({
+          data: {
+            items: ids.map((entity_id) => ({ entity_id, entity_type: "note" })),
+            next_cursor: "c" + r,
+            window_token: "w",
+            has_more: false,
+          },
+        });
+      }
+      if (pathname.endsWith("/note-bundles")) {
+        const notes = searchParams.get("note_ids")!.split(",").map(row);
+        requests.push((notes.length === 2 ? "AB" : "A") + r);
+        if (r === 2) {
+          started();
+          await gate;
+        } else if (r === 3 && notes.length === 2) {
+          if (fault === "retry failed") notes[1].edit_token = "";
+          if (fault === "retry conflict") notes[0].revision = "2";
+        }
+        return Response.json({ data: { notes, assets: [], versions: [] } });
+      }
+      return base(url, options);
+    });
+    const original = (await server.synchronize()).data!;
+    const editor = openEditor(original.notes.find((n) => n.id === note.id)!);
+    await persist(editor, { title: "本机", body: "D" });
+    const draft = await db.get("drafts", editor.key);
+    vi.resetModules();
+    const peer = await import("../src/data/server");
+    const other = await (await import("../src/data/note-cache")).local;
+    expect(other).not.toBe(db);
+    await peer.loadServer();
+    const key = epoch + ":" + note.id;
+    const old = await other.get("bodies", key);
+    requests.length = 0;
+    r = 2;
+    const syncing = server.synchronize();
+    await waiting;
+    r = 3;
+    const before = await server.ensureServerNote(note.id, true);
+    const pkg = await other.get("bodies", key);
+    const a = pkg.note;
+    // A second connection replaces only the package, leaving the fresh header and index intact.
+    const patch: Record<string, object> = {
+      "no origin": { origin: undefined },
+      "old revision": old.note,
+      "wrong id": { id: ids[1] },
+      "wrong library": { origin: { ...a.origin, library_id: "other" } },
+      "wrong epoch": { origin: { ...a.origin, library_epoch: "other" } },
+      "wrong note epoch": { libraryEpoch: "other" },
+      unloaded: { bodyLoaded: false },
+      "wrong body": { body: "stale" },
+      "wrong hash": { contentHash: "stale" },
+      "wrong base": { origin: { ...a.origin, base_revision: "1" } },
+      "wrong base hash": {
+        origin: { ...a.origin, base_content_hash: "other" },
+      },
+      "wrong authorization": {
+        origin: { ...a.origin, authorization_version: "0" },
+      },
+      "empty token": { origin: { ...a.origin, edit_token: "" } },
+      "wrong token": { origin: { ...a.origin, edit_token: "stale" } },
+    };
+    if (fault === "missing") await other.delete("bodies", key);
+    else if (fault !== "valid") {
+      Object.assign(a, patch[fails ? "no origin" : fault]);
+      await other.put("bodies", pkg, key);
+    }
+    resume();
+    const outcome = await syncing
+      .then((result) => result.data!)
+      .catch((e: Error) => e.message);
+    const current = await server.ensureServerNote(note.id);
+    const cache = await db.get("state", "cache");
+    const cursor = (await db.get("state", "sync_cursor")).cursor;
+    const revision = (id: string) =>
+      current.notes.find((n) => n.id === id)!.revision;
+    console.log(
+      "covered",
+      fault,
+      ids.map(revision).join("/"),
+      cursor,
+      requests.join(","),
+    );
+    expect(await other.get("drafts", editor.key)).toEqual(draft);
+    expect(draft.origin).toEqual(editor.origin);
+    expect(draft.origin.base_revision).toBe("1");
+    await expect(assertSettled(note.id, editor.origin!)).rejects.toThrow(
+      "本机草稿",
+    );
+    expect(await other.getAll("outbox")).toEqual([]);
+    expect(calls.some((c) => c.path.endsWith("/content"))).toBe(false);
+    const result = fault === "valid" ? "2" : fails ? "1" : "3";
+    expect(cursor).toBe("c" + result);
+    expect(cache.cursor).toBe(cursor);
+    expect(ids.map(revision)).toEqual(["3", result]);
+    expect(requests).toEqual([
+      "c1->c2",
+      "AB2",
+      "A3",
+      ...(fault === "valid" ? [] : ["c1->c3", "AB3"]),
+    ]);
+    const index = await db.get("state", "body_index:" + epoch);
+    for (const id of ids) {
+      expect(cache.data.notes.find((n: any) => n.id === id).revision).toBe(
+        revision(id),
+      );
+      expect(index[id]).toEqual({
+        revision: revision(id),
+        hash: id + "-hash-" + revision(id),
+      });
+    }
+    if (fails) {
+      expect(outcome).toContain(
+        fault === "retry conflict" ? "未完整落盘" : "凭据",
+      );
+      expect(current).toEqual(before);
+      expect(await db.get("bodies", key)).toEqual(pkg);
+      expect((await db.get("bodies", epoch + ":" + ids[1])).note.body).toBe(
+        ids[1] + "-1",
+      );
+      return;
+    }
+    expect(outcome).toEqual(current);
+    offline = true;
+    vi.resetModules();
+    const reload = await import("../src/data/server");
+    await reload.loadServer();
+    for (const id of ids) {
+      const n = (await reload.ensureServerNote(id)).notes.find(
+        (n) => n.id === id,
+      )!;
+      const v = revision(id);
+      expect(n).toMatchObject({
+        body: id + "-" + v,
+        revision: v,
+        contentHash: id + "-hash-" + v,
+        origin: {
+          library_id: "lib",
+          library_epoch: epoch,
+          authorization_version: "1",
+          base_revision: v,
+          base_content_hash: id + "-hash-" + v,
+          edit_token: id + "-proof-" + v,
+        },
+      });
+    }
+  },
+);
