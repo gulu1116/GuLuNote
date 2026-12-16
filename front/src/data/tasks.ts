@@ -127,7 +127,79 @@ export function taskRequest(c: TaskCommand) {
 }
 
 type Request = (path: string, options?: RequestInit) => Promise<any>;
-const pending = new Map<string, string>();
+type PendingTask = { operationId: string; removal?: PendingRemoval };
+export type PendingRemoval = {
+  operationId: string;
+  task: Task;
+  noteId: string;
+};
+const pending = new Map<string, PendingTask>();
+
+const receiptPath = (operationId: string, epoch: string) =>
+  "/operations/" + operationId + "?library_epoch=" + epoch;
+
+function removalKey(task: Task, noteId: string) {
+  return JSON.stringify(
+    taskRequest({ type: "task.patch", task, remove: [noteId] }),
+  );
+}
+
+// 只在当前文档中保留首批未确认的原载。重开面板时不从当前行猜操作号。
+export function pendingRemovals(scope: TaskScope | undefined, noteId: string) {
+  const items: PendingRemoval[] = [];
+  for (const { removal } of pending.values())
+    if (removal?.noteId === noteId && sameScope(removal.task.scope, scope))
+      items.push(removal);
+  return items;
+}
+
+export function matchesRemoval(item: PendingRemoval, task: Task) {
+  return (
+    linkedToNote(task, item.noteId) &&
+    taskKey(task) === taskKey(item.task) &&
+    task.editToken === item.task.editToken
+  );
+}
+
+// 单独核对只读回执。未知、失读、失败均不得落入 submitTask 的重试路径。
+export async function checkRemoval(
+  item: PendingRemoval,
+  api: Request,
+  current: () => boolean,
+) {
+  const { task, operationId, noteId } = item;
+  const key = removalKey(task, noteId);
+  const verify = () => {
+    const entry = pending.get(key);
+    if (
+      !current() ||
+      entry?.removal !== item ||
+      entry.operationId !== operationId
+    )
+      throw Error("核对对象已变化，请重新打开关联事项。");
+  };
+  verify();
+  const receipt = await api(
+    receiptPath(operationId, task.scope!.library_epoch),
+  );
+  verify();
+  if (receipt?.state === "unknown") return false;
+  const row = receipt?.result;
+  if (
+    receipt?.state !== "committed" ||
+    receipt.status !== 200 ||
+    row?.id !== task.id ||
+    !sameScope(task.scope, row) ||
+    !validRevision(row.revision) ||
+    BigInt(row.revision) !== BigInt(task.revision!) + 1n ||
+    !Array.isArray(row.note_ids) ||
+    row.note_ids.includes(noteId)
+  )
+    throw Error("无法核实原解除回执，请稍后再核对。");
+  pending.delete(key);
+  return true;
+}
+
 export function pendingLinkUndo(task: Task, noteId: string) {
   if (
     !task.editToken ||
@@ -149,14 +221,8 @@ export async function submitTask(
   const req = taskRequest(c);
   const key = JSON.stringify(req);
   const previous = pending.get(key);
-  const operation_id = previous || uid();
-  const receipt = () =>
-    api(
-      "/operations/" +
-        operation_id +
-        "?library_epoch=" +
-        req.body.library_epoch,
-    );
+  const operation_id = previous?.operationId || uid();
+  const receipt = () => api(receiptPath(operation_id, req.body.library_epoch));
   if (previous) {
     const saved = await receipt();
     if (saved.result) {
@@ -167,7 +233,8 @@ export async function submitTask(
   // 旧号回执仍可取回。排队或等回执期间同步可能已更新同一任务。
   if (beforeCheck) await beforeCheck();
   beforeWrite?.();
-  pending.set(key, operation_id);
+  const entry: PendingTask = { operationId: operation_id };
+  pending.set(key, entry);
   try {
     const result = await api(req.path, {
       method: req.method,
@@ -185,6 +252,21 @@ export async function submitTask(
     if (saved?.result) {
       pending.delete(key);
       return saved.result;
+    }
+    if (
+      c.type === "task.patch" &&
+      c.batch &&
+      !c.batch.restoring &&
+      c.remove?.length === 1 &&
+      linkedToNote(c.task, c.remove[0]) &&
+      removalKey(c.task, c.remove[0]) === key
+    ) {
+      entry.removal = {
+        operationId: operation_id,
+        task: c.task,
+        noteId: c.remove[0],
+      };
+      throw Error("解除结果未确认，请按原号核对回执。");
     }
     throw Error("结果未确认，请保留输入，恢复连接后按原内容重试。");
   }
