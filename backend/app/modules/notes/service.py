@@ -334,7 +334,8 @@ def dependencies(tx, kind, id):
 
 
 def preview(tx, cmd):
-    fs, ns, h = dependencies(tx, cmd.target_type, cmd.target_id)
+    from .lifecycle import impact
+    h, counts = impact(tx, cmd.target_type, cmd.target_id)
     id = uid()
     tx.conn.execute(
         previews.insert().values(
@@ -349,8 +350,7 @@ def preview(tx, cmd):
     )
     return {
         "preview_token": id,
-        "folders": len(fs),
-        "notes": len(ns),
+        **counts,
         "warning": "永久删除，没有回收站",
     }
 
@@ -368,15 +368,18 @@ def delete_confirm(tx, cmd):
         .first()
     )
     require(p and p["target_type"] in {"note", "folder", "trash_note", "trash_folder"} and p["expires_at"] > now(), "TREE_CHANGED", "删除预览已过期")
-    fs, ns, h = dependencies(tx, p["target_type"], p["target_id"])
+    from .lifecycle import availability, impact
+    fs, ns, _ = dependencies(tx, p["target_type"], p["target_id"])
+    h, _ = impact(tx, p["target_type"], p["target_id"])
     require(h == p["dependency_hash"], "TREE_CHANGED", "内容或附件已改变，请重新预览")
-    tx.conn.execute(update(notes).where(notes.c.id.in_(ns)).values(state="deleting"))
-    if fs:
-        tx.conn.execute(update(folders).where(folders.c.id.in_(fs)).values(state="deleting"))
-    for id in ns:
-        for hook in delete_hooks:
-            hook(tx, id)
-        tx.change("note", id, 0, "delete")
+    with availability(tx, ns, False):
+        tx.conn.execute(update(notes).where(notes.c.id.in_(ns)).values(state="deleting"))
+        if fs:
+            tx.conn.execute(update(folders).where(folders.c.id.in_(fs)).values(state="deleting"))
+        for id in ns:
+            for hook in delete_hooks:
+                hook(tx, id)
+            tx.change("note", id, 0, "delete")
     tx.bump_tree()
     jid = enqueue(tx, "delete", {"notes": ns, "folders": fs}, "delete:" + cmd.operation_id)
     return {"deletion_job_id": jid, "state": "deleting"}
@@ -384,9 +387,11 @@ def delete_confirm(tx, cmd):
 
 def cleanup(db, job):
     def action(tx):
+        # 逻辑删除时已经通知，清理不得重复推进任务，也不能重建已解绑的边。
         for id in job["payload_json"]["notes"]:
-            for hook in delete_hooks:
-                hook(tx, id)
+            require(tx.conn.scalar(select(notes.c.id).where(
+                notes.c.library_id == tx.lid, notes.c.id == id, notes.c.state == "deleting"
+            )), "NOTE_CHANGED", "Recheck the deletion job")
             tx.conn.execute(delete(versions).where(versions.c.note_id == id))
             tx.conn.execute(delete(note_tags).where(note_tags.c.note_id == id))
             tx.conn.execute(delete(notes).where(notes.c.id == id))

@@ -40,13 +40,19 @@ def test_old_archive_client_is_rejected_and_note_remains_in_question_scope(clien
     assert client.get(f"/api/v1/ai/requests/{request['request_id']}").json()["data"]["evidence"]
 
 
+def recycle(client, kind, id, revision):
+    token = post(client, "/recycle-previews", target_type=kind, target_id=id).json()["data"]
+    return post(client, f"/{kind}s/{id}/trash", expected_revision=revision,
+                preview_token=token["preview_token"])
+
+
 def test_trash_preserves_content_and_restores_whole_folder(client, db):
     root = client.get("/api/v1/sections").json()["data"]["items"][0]["root_folder_id"]
     folder = post(client, "/folders", parent_id=root, name="项目资料").json()["data"]
     note = post(client, "/notes", folder_id=folder["id"], title="原文", markdown="必须保留").json()[
         "data"
     ]
-    assert post(client, f"/folders/{folder['id']}/trash", expected_revision="1").status_code == 200
+    assert recycle(client, "folder", folder["id"], "1").status_code == 200
     assert client.get(f"/api/v1/notes/{note['id']}").status_code == 410
     with db.engine.connect() as conn:
         assert conn.scalar(select(notes.c.markdown).where(notes.c.id == note["id"])) == "必须保留"
@@ -65,7 +71,7 @@ def test_trash_preserves_content_and_restores_whole_folder(client, db):
 
 def test_trash_purge_requires_fresh_preview(client, db):
     note = post(client, "/notes", title="删除测试", markdown="原文").json()["data"]
-    post(client, f"/notes/{note['id']}/trash", expected_revision="1")
+    recycle(client, "note", note["id"], "1")
     preview = post(client, "/trash/previews", target_type="note", target_id=note["id"]).json()[
         "data"
     ]
@@ -73,7 +79,7 @@ def test_trash_purge_requires_fresh_preview(client, db):
     post(client, f"/trash/note/{note['id']}/restore", expected_revision=item["revision"])
     assert post(client, "/deletions", preview_token=preview["preview_token"]).status_code == 404
     current = client.get(f"/api/v1/notes/{note['id']}").json()["data"]
-    post(client, f"/notes/{note['id']}/trash", expected_revision=current["revision"])
+    recycle(client, "note", note["id"], current["revision"])
     preview = post(client, "/trash/previews", target_type="note", target_id=note["id"]).json()[
         "data"
     ]

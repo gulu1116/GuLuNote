@@ -9,7 +9,7 @@ from app.infrastructure.uow import transact
 from app.infrastructure.edit import note_proof, check
 from app.infrastructure.schema import heads
 from app.modules.catalog.schema import tags, note_tags
-from . import service, editing
+from . import service, editing, lifecycle
 from .schema import notes, versions
 from app.modules.catalog.schema import folders
 
@@ -71,6 +71,10 @@ class Tag(Command):
 class Preview(Command):
     target_type: Literal["note", "folder"]
     target_id: str
+
+
+class Recycle(Expected):
+    preview_token: str
 
 
 class Delete(Command):
@@ -141,27 +145,27 @@ def register(app):
 
     @app.put("/api/v1/notes/{id}/archive")
     def archive(id: str, cmd: Flag, request: Request):
-        return write(
-            request, cmd, "PUT /notes/" + id + "/archive", refresh
-        )
+        def action(tx):
+            original = editing.detail(db, tx.conn, tx.library, id)
+            check(cmd, original, cmd.expected_revision)
+            return lifecycle.archive(tx, id, cmd)
+
+        return write(request, cmd, f"PUT /notes/{id}/archive", action,
+                     lambda tx: service.get(tx.conn, tx.lid, id))
+
+    @app.post("/api/v1/recycle-previews")
+    def recycle_preview(cmd: Preview, request: Request):
+        return write(request, cmd, "POST /recycle-previews", lambda tx: lifecycle.preview(tx, cmd))
 
     @app.post("/api/v1/notes/{id}/trash")
-    def trash_note(id: str, cmd: Expected, request: Request):
-        return write(
-            request,
-            cmd,
-            "POST /notes/" + id + "/trash",
-            refresh,
-        )
+    def trash_note(id: str, cmd: Recycle, request: Request):
+        return write(request, cmd, f"POST /notes/{id}/trash",
+                     lambda tx: lifecycle.trash(tx, id, "note", cmd))
 
     @app.post("/api/v1/folders/{id}/trash")
-    def trash_folder(id: str, cmd: Expected, request: Request):
-        return write(
-            request,
-            cmd,
-            "POST /folders/" + id + "/trash",
-            refresh,
-        )
+    def trash_folder(id: str, cmd: Recycle, request: Request):
+        return write(request, cmd, f"POST /folders/{id}/trash",
+                     lambda tx: lifecycle.trash(tx, id, "folder", cmd))
 
     @app.get("/api/v1/trash")
     def trash_listing(request: Request):
@@ -195,7 +199,7 @@ def register(app):
             request,
             cmd,
             "POST /trash/" + kind + "/" + id + "/restore",
-            refresh,
+            lambda tx: lifecycle.restore(tx, id, kind, cmd),
         )
 
     @app.post("/api/v1/trash/previews")

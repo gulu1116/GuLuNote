@@ -1,21 +1,92 @@
 """Reversible visibility changes; attachments and content remain intact."""
 
+from contextlib import contextmanager
+from datetime import timedelta
 from sqlalchemy import select, update
 from app.core.errors import require
-from app.core.types import now
+from app.core.types import now, uid, digest, iso
 from app.modules.catalog import service as catalog
 from app.modules.catalog.schema import folders, closure
-from .schema import notes
+from .schema import notes, previews
 from . import service
 
 
+@contextmanager
+def availability(tx, ids, available):
+    from app.modules.tasks import service as tasks
+    from app.modules.tasks.schema import task_links
+
+    members = frozenset(ids)
+    parent = getattr(tx, "availability_scope", None)
+    if parent is not None:
+        require(members <= parent[0] and available == parent[1],
+                "INVALID_LINK", "Overlapping availability scope")
+        yield
+        return
+    hook = getattr(tasks, "set_note_availability", None)
+    if hook:
+        tx.availability_scope = members, available
+        try:
+            with hook(tx, members, available):
+                yield
+        finally:
+            del tx.availability_scope
+        return
+    # 02 合流前，禁止在未更新关联投影时提交。
+    require(not tx.conn.scalar(select(task_links.c.task_id).where(
+        task_links.c.note_id.in_(members)).limit(1)), "TASK_LINKS_PENDING",
+        "Task link synchronization required")
+    yield
+
+
+def impact(tx, kind, target):
+    from app.modules.assets.schema import links, assets, refs, uploads
+    from app.modules.tasks.schema import task_links, tasks
+    from app.modules.ai.schema import rules
+
+    fs, ids, base = service.dependencies(tx, kind, target)
+
+    def rows(*columns, where):
+        return sorted(tuple(row) for row in tx.conn.execute(select(*columns).where(where)))
+
+    dep = {
+        "folders": rows(folders.c.id, folders.c.revision, where=folders.c.id.in_(fs)),
+        "backlinks": rows(links.c.source_id, links.c.target_id, notes.c.revision,
+                          where=(links.c.target_id.in_(ids) & (links.c.source_id == notes.c.id))),
+        "tasks": list(map(tuple, tx.conn.execute(select(
+            task_links.c.task_id, task_links.c.note_id, task_links.c.is_broken, tasks.c.revision
+        ).outerjoin(tasks, tasks.c.id == task_links.c.task_id)
+          .where(task_links.c.note_id.in_(ids)).order_by(task_links.c.task_id, task_links.c.note_id)))),
+        "assets": rows(assets.c.id, assets.c.sha256, assets.c.state, where=assets.c.owner_note_id.in_(ids)),
+        "uploads": rows(uploads.c.id, uploads.c.state, where=uploads.c.note_id.in_(ids)),
+        "references": rows(refs.c.asset_id, refs.c.ref_kind, refs.c.ref_owner_id,
+                           where=refs.c.asset_id.in_(select(assets.c.id).where(assets.c.owner_note_id.in_(ids)))),
+        "rules": rows(rules.c.id, rules.c.revision,
+                      where=rules.c.source_folder_id.in_(fs) | rules.c.target_folder_id.in_(fs)),
+    }
+    return digest([tx.lid, tx.epoch, kind, target, base, dep]), {
+        "notes": len(ids), **{key: len(value) for key, value in dep.items()}
+    }
+
+
+def preview(tx, cmd):
+    kind, target = cmd.target_type, cmd.target_id
+    root = catalog.folder(tx.conn, tx.lid, target) if kind=="folder" else service.get(tx.conn, tx.lid, target)
+    signature, counts = impact(tx, kind, target)
+    token, expires = uid(), now() + timedelta(minutes=5)
+    tx.conn.execute(previews.insert().values(
+        id=token, library_id=tx.lid, epoch=tx.epoch, target_type="recycle_"+kind,
+        target_id=target, dependency_hash=signature, expires_at=expires))
+    return dict(counts, preview_token=token, expected_revision=str(root["revision"]), expires_at=iso(expires))
+
+
 def archive(tx, id, cmd):
-    require(not cmd.value, "UPGRADE_REQUIRED", "归档已改为归类到目录，请刷新页面后使用 AI 归类", 409)
     note = service.get(tx.conn, tx.lid, id)
     require(
         note["revision"] == int(cmd.expected_revision), "REVISION_CONFLICT", "笔记已变化，请刷新"
     )
     require(bool(note["archived_at"]) != cmd.value, "NO_CHANGES", "归档状态未变化", 422)
+    tx.event("note", id, "archive", note["revision"], note["revision"]+1, delta={"value":cmd.value,"previous":iso(note["archived_at"]),"folder_id":note["folder_id"]})
     tx.conn.execute(
         update(notes)
         .where(notes.c.id == id)
@@ -23,10 +94,20 @@ def archive(tx, id, cmd):
     )
     tx.head["search_revision"] += 1
     tx.change("note", id, note["revision"] + 1)
-    return {"id": id, "revision": str(note["revision"] + 1)}
+    return {"id": id, "revision": str(note["revision"] + 1), "library_epoch":tx.epoch}
 
 
 def trash(tx, id, kind, cmd):
+    signature, _ = impact(tx, kind, id)
+    require(tx.conn.scalar(select(previews.c.id).where(
+        previews.c.id == cmd.preview_token, previews.c.library_id == tx.lid,
+        previews.c.epoch == tx.epoch, previews.c.target_type == "recycle_"+kind,
+        previews.c.target_id == id, previews.c.dependency_hash == signature,
+        previews.c.expires_at > now())), "PREVIEW_CHANGED", "Recheck affected items")
+    return recycle(tx, id, kind, cmd)
+
+
+def recycle(tx, id, kind, cmd):
     root = (
         catalog.folder(tx.conn, tx.lid, id)
         if kind == "folder"
@@ -53,28 +134,30 @@ def trash(tx, id, kind, cmd):
             query.where(notes.c.folder_id.in_(fids) if fids else notes.c.id == id)
         ).mappings()
     )
-    for note in rows:
-        tx.conn.execute(
-            update(notes)
-            .where(notes.c.id == note["id"])
-            .values(
-                state="trashed", trashed_at=now(), trash_group_id=id, revision=note["revision"] + 1
-            )
-        )
-        tx.change("note", note["id"], note["revision"] + 1, "delete")
-    if fids:
-        for f in tx.conn.execute(
-            select(folders).where(folders.c.id.in_(fids), folders.c.state == "active")
-        ).mappings():
+    with availability(tx, (row["id"] for row in rows), False):
+        for note in rows:
             tx.conn.execute(
-                update(folders)
-                .where(folders.c.id == f["id"])
+                update(notes)
+                .where(notes.c.id == note["id"])
                 .values(
-                    state="trashed", trashed_at=now(), trash_group_id=id, revision=f["revision"] + 1
+                    state="trashed", trashed_at=now(), trash_group_id=id, revision=note["revision"] + 1
                 )
             )
-            tx.change("folder", f["id"], f["revision"] + 1, "delete")
-        tx.bump_tree()
+            tx.change("note", note["id"], note["revision"] + 1, "delete")
+            tx.event("note",note["id"],"trash",note["revision"],note["revision"]+1,delta={"group":id})
+        if fids:
+            for f in tx.conn.execute(
+                select(folders).where(folders.c.id.in_(fids), folders.c.state == "active")
+            ).mappings():
+                tx.conn.execute(
+                    update(folders)
+                    .where(folders.c.id == f["id"])
+                    .values(
+                        state="trashed", trashed_at=now(), trash_group_id=id, revision=f["revision"] + 1
+                    )
+                )
+                tx.change("folder", f["id"], f["revision"] + 1, "delete")
+            tx.bump_tree()
     tx.head["search_revision"] += 1
     return {"id": id, "notes": len(rows), "folders": len(fids)}
 
@@ -93,34 +176,32 @@ def restore(tx, id, kind, cmd):
     require(root["trash_group_id"] == id, "INVALID_INPUT", "请先恢复所属文件夹", 422)
     parent = root["parent_id"] if kind == "folder" else root["folder_id"]
     catalog.folder(tx.conn, tx.lid, parent)
-    for current, label in [(folders, "folder"), (notes, "note")]:
-        rows = list(
-            tx.conn.execute(
-                select(current).where(
-                    current.c.library_id == tx.lid,
-                    current.c.trash_group_id == id,
-                    current.c.state == "trashed",
-                )
-            ).mappings()
-        )
-        for item in rows:
-            tx.conn.execute(
-                update(current)
-                .where(current.c.id == item["id"])
-                .values(
-                    state="active",
-                    trashed_at=None,
-                    trash_group_id=None,
-                    revision=item["revision"] + 1,
-                )
+    members = tx.conn.scalars(select(notes.c.id).where(
+        notes.c.library_id == tx.lid, notes.c.trash_group_id == id, notes.c.state == "trashed"))
+    with availability(tx, members, True):
+        for current, label in [(folders, "folder"), (notes, "note")]:
+            rows = list(
+                tx.conn.execute(
+                    select(current).where(
+                        current.c.library_id == tx.lid,
+                        current.c.trash_group_id == id,
+                        current.c.state == "trashed",
+                    )
+                ).mappings()
             )
-            tx.change(label, item["id"], item["revision"] + 1)
-    from app.modules.tasks.schema import task_links
-
-    active_notes = select(notes.c.id).where(notes.c.library_id == tx.lid, notes.c.state == "active")
-    tx.conn.execute(
-        update(task_links).where(task_links.c.note_id.in_(active_notes)).values(is_broken=False)
-    )
+            for item in rows:
+                tx.conn.execute(
+                    update(current)
+                    .where(current.c.id == item["id"])
+                    .values(
+                        state="active",
+                        trashed_at=None,
+                        trash_group_id=None,
+                        revision=item["revision"] + 1,
+                    )
+                )
+                tx.change(label, item["id"], item["revision"] + 1)
+                tx.event(label,item["id"],"recover",item["revision"],item["revision"]+1,delta={"group":id})
     tx.bump_tree()
     tx.head["search_revision"] += 1
     return {"restored": True, "id": id}
