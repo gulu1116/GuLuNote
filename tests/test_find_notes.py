@@ -82,3 +82,46 @@ def test_backlink_locations(client):
     assert not rows()
     assert post(client, "/trash/note/"+source["id"]+"/restore", expected_revision="2").status_code == 200
     assert rows()[0]["count"] == 2
+
+
+def test_time_and_filter_seek(client, db):
+    from sqlalchemy import event, update
+    from app.modules.notes.schema import notes
+    from app.core.types import now
+    from test_note_recovery import scope
+    boot = client.get("/api/v1/bootstrap").json()["data"]
+    root = next(s["root_folder_id"] for s in boot["sections"] if s["code"] == "work")
+    folder = post(client, "/folders", parent_id=root, name=uid()).json()["data"]["id"]
+    rows = [post(client, "/notes", title="needle "+str(i), folder_id=folder).json()["data"]
+            for i in range(7)]
+    for row in rows[::2]:
+        assert client.put("/api/v1/notes/"+row["id"]+"/favorite", json=dict(
+            scope(row), operation_id=uid(), expected_revision="1", value=True)).status_code == 200
+    with db.engine.begin() as c:
+        c.execute(update(notes).where(notes.c.folder_id==folder).values(updated_at=now()))
+    def search(**fields):
+        return client.get("/api/v1/search",params=dict(scope_kind="folder",folder_id=folder,limit=2,**fields))
+    cases = [{}, {"favorite":True},{"sort":"updated_desc","q":"needle"},
+             {"sort":"updated_desc","title_only":True,"q":"needle"},{"q":"needle"},
+             {"q":"missing","sort":"updated_desc"}]
+    errors = []
+    def capture(context):
+        errors.append(context.original_exception.args[0])
+    event.listen(client.app.state.db.engine,"handle_error",capture)
+    try:
+        codes = [search(**mode).status_code for mode in cases]
+        print("filter, favorite, updated, title-time, relevance, empty", codes, "DB errors", errors)
+        assert codes == [200] * len(cases)
+    finally:
+        event.remove(client.app.state.db.engine,"handle_error",capture)
+    for mode in cases:
+        page = search(**mode).json()["data"]
+        found = []
+        while True:
+            found.extend(item["id"] for item in page["items"])
+            if not page["next_cursor"]:
+                break
+            assert len(found)<=len(rows)
+            page = search(**mode, cursor=page["next_cursor"]).json()["data"]
+        truth = rows[::2] if mode.get("favorite") else [] if mode.get("q")=="missing" else rows
+        assert found == sorted(row["id"] for row in truth)

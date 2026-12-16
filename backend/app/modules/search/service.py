@@ -1,6 +1,6 @@
 import unicodedata
 import shlex
-from sqlalchemy import select, delete, or_, func, literal, case, and_
+from sqlalchemy import select, delete, or_, func, case, and_
 from app.core.errors import require
 from app.modules.notes import service as notes
 from app.modules.notes.schema import notes as nt
@@ -158,16 +158,20 @@ def search(
         filenames.append(func.lower(assets.c.original_name).like(escaped, escape="!"))
         q = q.where(or_(titles[-1], texts[-1], linked.where(
             assets.c.owner_note_id == nt.c.id, filenames[-1]).exists()))
-    rank = literal(0)
+    rank = None
     if words and sort == "relevance":
         rank = case((title == norm(query), 0), (and_(*titles), 1),
                     (and_(*(texts or titles)), 2), else_=3)
+        q = q.add_columns(rank.label("rank")).order_by(rank)
     if after:
         previous, stamp, nid = after
-        q = q.where(or_(rank > previous,
-                        and_(rank == previous, nt.c.updated_at < stamp),
-                        and_(rank == previous, nt.c.updated_at == stamp, nt.c.id > nid)))
-    q = q.add_columns(rank.label("rank")).order_by(rank, nt.c.updated_at.desc(), nt.c.id)
+        later = or_(nt.c.updated_at < stamp,
+                    and_(nt.c.updated_at == stamp, nt.c.id > nid))
+        if rank is not None:
+            require(previous is not None, "INVALID_CURSOR", "相关度位置无效", 422)
+            later = or_(rank > previous, and_(rank == previous, later))
+        q = q.where(later)
+    q = q.order_by(nt.c.updated_at.desc(), nt.c.id)
     if limit is not None:
         q = q.limit(limit)
     rows = list(c.execute(q).mappings())
