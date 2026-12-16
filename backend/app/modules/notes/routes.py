@@ -4,14 +4,16 @@ from fastapi import Request
 from sqlalchemy import select, delete, update, func
 from app.core.types import Command, Expected, Counter, name_parts, uid
 from app.core.errors import require
-from app.main import response, respond
+from app.main import response, respond, valid_session
+from app.infrastructure import lan_scope
+from app.infrastructure.runtime_gate import session_secret
 from app.infrastructure.uow import transact
 from app.infrastructure.edit import note_proof, check
 from app.infrastructure.schema import heads
 from app.modules.catalog.schema import tags, note_tags
 from . import service, editing, lifecycle
 from .schema import notes, versions
-from app.modules.catalog.schema import folders
+from app.modules.catalog.schema import folders, closure
 
 
 class New(Command):
@@ -218,8 +220,38 @@ def register(app):
         return write(request, cmd, f"POST /folders/{id}/trash",
                      lambda tx: lifecycle.trash(tx, id, "folder", cmd))
 
+    def visible_group(request, note_id, library_id, library_epoch):
+        # A missing body (including a sync tombstone) is not evidence of recovery.
+        with db.gate.shared(), db.engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
+            library = db.identity(conn)
+            if not note_id or (library_id, library_epoch) != (library["id"], library["epoch"]):
+                return None
+            secret = lan_scope.scoped(session_secret(db.config.root), lan_scope.opening.get())
+            if not valid_session(request.cookies.get("gulunote_session", ""), secret, library,
+                                 app.state.management):
+                return None
+            member = conn.execute(select(notes.c.id, notes.c.folder_id, notes.c.trash_group_id).where(
+                notes.c.library_id == library_id, notes.c.id == note_id, notes.c.state == "trashed")).first()
+            if not member or member.id != note_id or not member.trash_group_id:
+                return None
+            group = member.trash_group_id
+            if group == note_id:
+                return {"kind": "note", "id": note_id}
+            root = conn.scalar(select(folders.c.id).join(
+                closure, closure.c.ancestor_id == folders.c.id).where(
+                folders.c.library_id == library_id, folders.c.id == group,
+                folders.c.state == "trashed", folders.c.trash_group_id == group,
+                closure.c.library_id == library_id, closure.c.descendant_id == member.folder_id))
+            if root == group:
+                return {"kind": "folder", "id": group}
+            return None
+
     @app.get("/api/v1/trash")
-    def trash_listing(request: Request):
+    def trash_listing(request: Request, note_id: str | None = None, library_id: str | None = None,
+                      library_epoch: str | None = None):
+        if any(value is not None for value in (note_id, library_id, library_epoch)):
+            group = visible_group(request, note_id, library_id, library_epoch)
+            return response(request, {"group": group})
         with db.engine.connect() as conn:
             lid = db.identity(conn)["id"]
             items = []
