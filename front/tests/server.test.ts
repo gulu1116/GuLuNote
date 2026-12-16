@@ -1716,7 +1716,7 @@ it.each([422, 200, 503])(
   },
 );
 
-it.each([200, 422, 503])(
+it.each([200, 409, 422, 503])(
   "discards a stale preview %i without confirming or issuing the old batch",
   async (status) => {
     try {
@@ -1983,4 +1983,36 @@ it("does not overwrite a newer device version after the value returns to its ori
     fontSize: 16,
     deviceOrigin: { versions: { fontSize: 2 } },
   });
+});
+
+it("keeps the second unknown operation when the first preview conflicts", async () => {
+  try {
+    const { settings, key, previous, confirm, requests, result, release, id } =
+      await settingRace("preview", true);
+    await expect(
+      settings.saveSettings(
+        { ...previous, historyLimit: 8 },
+        previous,
+        {},
+        "editor",
+      ),
+    ).rejects.toThrow("待核对");
+    const second = settings.pendingSettings(key)!;
+    release(409);
+    await expect(result).rejects.toBeInstanceOf(settings.SupersededSettings);
+    vi.resetModules();
+    const reloaded = await import("../src/data/settings");
+    expect(reloaded.pendingSettings(key)).toEqual(second);
+    expect(second.operation).toBe(requests[2].id);
+    expect(second.values.historyLimit).toBe(8);
+    expect(reloaded.settingsHistory(key)[0].attempt).toBe(id);
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(requests.map((x) => [x.path, x.limit])).toEqual([
+      ["preview", 5],
+      ["preview", 8],
+      ["batch", 8],
+    ]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
