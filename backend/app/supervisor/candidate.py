@@ -112,13 +112,16 @@ def rebuild(conn, data):
         ]
 
 
-def load(engine, snapshot, root: Path, checkpoints: Path, *, resume=False):
+def load(engine, snapshot, root: Path, checkpoints: Path, *, resume=False, program=None):
     revision, tables, files = snapshot
     if not resume:
         valid(not inspect(engine).get_table_names(), "Candidate must be empty")
         root.mkdir(mode=0o700, parents=True)
         checkpoints.mkdir(mode=0o700, parents=True)
-        upgrade(engine, revision)
+        if program:
+            program.create(engine, revision, checkpoints.parent)
+        else:
+            upgrade(engine, revision)
         atomic_json(checkpoints / "ready.json", {"revision": revision})
     valid(
         checkpoints.resolve() == checkpoints

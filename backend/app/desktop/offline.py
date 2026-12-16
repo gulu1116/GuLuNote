@@ -21,6 +21,7 @@ from .config import DesktopConfig
 from .lifecycle import Lifecycle
 from .resources import verify
 from . import initialization
+from .trial import SourceDatabase
 from .upgrade import check_previous, connection_config, recover
 
 
@@ -122,6 +123,9 @@ def perform(config, mysql, db, action, identity, confirmation, source):
     report = request["preview"]
     valid(report["preview_id"] == identity and report["target_program"] == __version__
           and report["target_revision"] == HEAD, "Preview belongs to another build")
+    valid(report["source_build"] == db.trial_program.identity
+          and report["target_build"] == db.trial_program.target, "Source or target build changed")
+    db.trial_program.verify()
     if action == "confirm-rollback":
         return cutover.confirm_rollback(db, identity, confirmation)
     db.gate.check()
@@ -166,11 +170,15 @@ def execute(action, *, identity=None, confirmation=None, source=None):
             cfg = connection_config(config)
             if new:
                 return initialization.complete(config, cfg, owner.mysql, creating, exclusive)
+
+            def original(cfg):
+                return SourceDatabase(cfg, config, owner.mysql)
+
             if action == "recover":
                 with exclusive(cfg.root / "runtime/instance.lock"):
-                    recover_maintenance(cfg)
+                    recover_maintenance(cfg, source_factory=original)
                 return records(config)
-            db = Database(cfg)
+            db = Database(cfg) if action == "retrieve" else original(cfg)
             try:
                 if action == "retrieve":
                     from .retrieval import retrieve
@@ -203,7 +211,7 @@ def menu():
                "5": "records", "6": "recover", "7": "resume", "8": "confirm-rollback",
                "9": "prepare", "10": "retrieve"}
     print("请退出应用，先同步或导出所有草稿并记录离线设备。未同步草稿不在备份中。")
-    print("保留原套和保全包。verified 仅表示验真，合流验收前保持停写。")
+    print("请断开外部网络。保留原套和保全包。verified 仅表示验真，合流验收前保持停写。")
     while True:
         print("1 新建空库  2 升级预览  3 恢复预览  4 回退预览  5 记录及保全位置")
         print("6 中断后核验  7 续作  8 回退二次确认  9 重新打开预览并执行  10 只读核对及取回  0 退出")

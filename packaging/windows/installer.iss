@@ -1,6 +1,9 @@
 #ifndef AppVersion
   #error AppVersion is required
 #endif
+#ifndef BuildSlot
+  #error BuildSlot is required
+#endif
 #if Pos('-', AppVersion) > 0
   #define NumericVersion Copy(AppVersion, 1, Pos('-', AppVersion) - 1)
 #else
@@ -42,7 +45,7 @@ Source: "{#WorkRoot}\installed.json"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#WorkRoot}\uninstall-firewall.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#WorkRoot}\install-isolation-host.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#WorkRoot}\uninstall-isolation-host.ps1"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#WorkRoot}\frozen\GuLuNoteApp\*"; DestDir: "{app}\versions\{#AppVersion}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#WorkRoot}\frozen\GuLuNoteApp\*"; DestDir: "{app}\versions\{#BuildSlot}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#VCRedist}"; DestDir: "{tmp}"; DestName: "GuLuNote-vc-runtime.exe"; Flags: deleteafterinstall
 
 [Icons]
@@ -55,7 +58,7 @@ Name: "{autodesktop}\GuLuNote"; Filename: "{app}\GuLuNote.exe"; Tasks: desktopic
 Filename: "{app}\GuLuNote.Cli.exe"; Parameters: "maintenance"; Description: "Open GuLuNote Maintenance (new library or upgrade)"; Flags: postinstall nowait skipifsilent runasoriginaluser; Check: CanLaunch
 
 [UninstallRun]
-Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""{app}\uninstall-isolation-host.ps1"" -AppRoot ""{app}"" -Version ""{#AppVersion}"""; Flags: runhidden waituntilterminated; RunOnceId: "GuLuNoteIsolationHostCleanup"
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""{app}\uninstall-isolation-host.ps1"" -AppRoot ""{app}"" -Version ""{#BuildSlot}"""; Flags: runhidden waituntilterminated; RunOnceId: "GuLuNoteIsolationHostCleanup"
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""{app}\uninstall-firewall.ps1"" -AppRoot ""{app}"""; Flags: runhidden waituntilterminated; RunOnceId: "GuLuNoteFirewallCleanup"
 
 [UninstallDelete]
@@ -116,7 +119,7 @@ begin
       // before extraction, even though the ordinary application is stopped.
       ExtractTemporaryFile('install-isolation-host.ps1');
       if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
-        '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + ExpandConstant('{tmp}\install-isolation-host.ps1') + '" -AppRoot "' + ExpandConstant('{app}') + '" -Version "{#AppVersion}" -StopOnly',
+        '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + ExpandConstant('{tmp}\install-isolation-host.ps1') + '" -AppRoot "' + ExpandConstant('{app}') + '" -Version "{#BuildSlot}" -StopOnly',
         '', SW_HIDE, ewWaitUntilTerminated, Code) then
         RaiseException('Could not stop the previous isolated AI runtime.');
       if Code <> 0 then
@@ -126,13 +129,13 @@ begin
   if CurStep = ssPostInstall then begin
     IsolationSetupFailed := True;
     if not Exec(ExpandConstant('{sys}\icacls.exe'),
-      '"' + ExpandConstant('{app}\versions\{#AppVersion}\_internal\codex') + '" /grant "*S-1-15-2-1:(OI)(CI)(RX)" /T /Q',
+      '"' + ExpandConstant('{app}\versions\{#BuildSlot}\_internal\codex') + '" /grant "*S-1-15-2-1:(OI)(CI)(RX)" /T /Q',
       '', SW_HIDE, ewWaitUntilTerminated, Code) then
       RaiseException('Could not prepare isolated Codex program access.');
     if Code <> 0 then
       RaiseException('Could not prepare isolated Codex program access: ' + IntToStr(Code));
     if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
-      '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\install-isolation-host.ps1') + '" -AppRoot "' + ExpandConstant('{app}') + '" -Version "{#AppVersion}"',
+      '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\install-isolation-host.ps1') + '" -AppRoot "' + ExpandConstant('{app}') + '" -Version "{#BuildSlot}"',
       '', SW_HIDE, ewWaitUntilTerminated, Code) then
       RaiseException('Could not configure the isolated AI runtime.');
     if Code <> 0 then

@@ -1,6 +1,8 @@
 """Own one private MySQL process, without registering or changing system services."""
 
+from contextlib import contextmanager
 import json
+import secrets
 import os
 import re
 import subprocess
@@ -76,6 +78,34 @@ class PrivateMySQL:
             cursor.execute(f"CREATE DATABASE `{schema}` CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin")
             self.grant(cursor, schema)
         return schema
+
+    @contextmanager
+    def trial_credentials(self, engine, *, create):
+        name = engine.url.database
+        if not re.fullmatch("gulunote[a-f0-9]{32}", name):
+            raise RuntimeError("未知的试恢复库")
+        user = "gltrial" + uuid4().hex[:20]
+        password = secrets.token_hex(32)
+        grants = "SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, DROP, REFERENCES" if create else "SELECT"
+        with self.connect() as admin, admin.cursor() as cursor:
+            cursor.execute("SELECT @@datadir, @@server_uuid")
+            directory, server = cursor.fetchone()
+            with engine.connect() as conn:
+                if not self.data.samefile(directory) or conn.exec_driver_sql(
+                    "SELECT DATABASE(), @@server_uuid"
+                ).one() != (name, server):
+                    raise RuntimeError("试恢复库身份不符")
+            cursor.execute("CREATE USER %s@'localhost' IDENTIFIED BY %s", (user, password))
+            try:
+                cursor.execute(f"GRANT {grants} ON `{name}`.* TO %s@'localhost'", (user,))
+                cursor.execute("SHOW GRANTS FOR %s@'localhost'", (user,))
+                rows = [row[0] for row in cursor.fetchall()]
+                if (len(rows) != 2 or not any(row.startswith("GRANT USAGE ON *.* ") for row in rows)
+                        or not any(f" ON `{name}`.* " in row for row in rows)):
+                    raise RuntimeError("试恢复账号权限不符")
+                yield engine.url.set(username=user, password=password).render_as_string(hide_password=False)
+            finally:
+                cursor.execute("DROP USER %s@'localhost'", (user,))
 
     def start(self, *, initialize_empty=False):
         state = json.loads(self.journal.read_text(encoding="utf-8")) if self.journal.exists() else {}

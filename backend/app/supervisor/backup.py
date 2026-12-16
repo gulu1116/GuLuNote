@@ -59,7 +59,7 @@ def maintenance(db, operation, recovery=None):
                 db.gate.intent.unlink(missing_ok=True)
 
 
-def recover_maintenance(config):
+def recover_maintenance(config, *, source_factory=None):
     """Called only by the instance-lock owner, before starting API/worker."""
     intent = config.root / "runtime/maintenance.json"
     if not intent.exists():
@@ -74,7 +74,7 @@ def recover_maintenance(config):
 
     with open(config.root / "runtime/write.lock", "a") as lock:
         locks.flock(lock, locks.LOCK_EX)
-        recover(config, intent_data)
+        recover(config, intent_data, source_factory=source_factory)
 
 
 def backup(db, target):
@@ -104,7 +104,7 @@ def backup(db, target):
     return target
 
 
-def publish_backup(snapshot, target):
+def publish_backup(snapshot, target, *, program=None):
     from copy import deepcopy
 
     schema, tables, originals = snapshot
@@ -148,7 +148,7 @@ def publish_backup(snapshot, target):
         {
             "format": "gulunote-backup",
             "schema_revision": schema,
-            "app_version": "0.4.1" if schema == OLD else __version__,
+            "app_version": "0.4.1" if schema == OLD else (program or __version__),
             "created_at": iso(now()),
             "counts": counts,
             "restore_encoding": "typed-json-v1",

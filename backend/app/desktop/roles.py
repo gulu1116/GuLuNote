@@ -83,6 +83,23 @@ def main(argv=None):
 
         threading.Thread(target=watch, daemon=True).start()
         server.run()
+    elif role == "trial-schema" and not values:
+        from sqlalchemy import inspect
+        from app.core.config import Config
+        from app.infrastructure.db import Database
+        from app.supervisor.candidate import upgrade
+        from app.supervisor.inventory import HEAD, valid
+
+        db = Database(Config.load())
+        try:
+            valid(db.engine.url.username.startswith("gltrial")
+                  and db.engine.url.host in ("localhost", "127.0.0.1")
+                  and db.engine.url.database.startswith("gulunote") and not db.gate.original
+                  and not db.gate.journal.exists() and not db.gate.intent.exists()
+                  and not inspect(db.engine).get_table_names(), "Trial requires a fresh database")
+            upgrade(db.engine, HEAD)
+        finally:
+            db.engine.dispose()
     elif role == "migrate":
         migrate(initialize_empty=values == ["--initialize-empty"])
     elif role == "alembic":

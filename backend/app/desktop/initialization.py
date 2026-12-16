@@ -87,6 +87,7 @@ def complete(config, cfg, mysql, creating, exclusive):
                   and target(config) == record["target"], "Initial library changed")
             if not config.values.get("active_version"):
                 config.values["active_version"] = __version__
+                config.values["active_build"] = config.bundle.parent.name
                 config.save()
             valid(read(config.path) == config.values, "Configuration not durable")
             atomic_json(path, {**record, "phase": "completed"})

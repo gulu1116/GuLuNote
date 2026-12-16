@@ -72,6 +72,11 @@ class Database:
                 )
 
     def identity(self, conn):
+        from app import __version__
+
+        return self._identity(conn, __version__)
+
+    def _identity(self, conn, program):
         lib = conn.execute(select(libraries)).mappings().one()
         target = self.gate.original
         if target:
@@ -83,8 +88,6 @@ class Database:
                 423,
             )
         if target.get("cutover"):
-            from app import __version__
-
             schema, server, revision = conn.exec_driver_sql(
                 "SELECT DATABASE(), @@server_uuid, version_num FROM alembic_version"
             ).one()
@@ -92,7 +95,7 @@ class Database:
                 schema == target["db_schema"]
                 and server == target["server_uuid"]
                 and revision == target["revision"]
-                and target["version"] == __version__
+                and target["version"] == program
                 and self.asset_root.resolve() == self.asset_root
                 and str(self.asset_root.stat().st_dev) == target["asset_device"],
                 "MAINTENANCE",

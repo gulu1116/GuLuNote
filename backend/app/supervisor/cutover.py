@@ -85,6 +85,10 @@ def describe(db, snapshot, mode, source, preview_id):
         warning="Sync or export all browser drafts. Record unreachable devices before continuing.",
         recovery="backups/" + preview_id + "/before.zip",
     )
+    program = getattr(db, "trial_program", None)
+    if program:
+        result.update(program=program.identity["version"], source_build=program.identity,
+                      target_build=program.target)
     if mode == "rollback":
         old = read(db.config.root / "runtime/restore-journal.json")
         valid(
@@ -201,12 +205,16 @@ def prepare(db, report, confirmation, *, candidate, trial, source=None, resume=F
                 mode=bound["mode"],
             )
             atomic_json(directory / "journal.json", record)
-            publish_backup(snapshot, protection)
+            publish_backup(snapshot, protection, program=bound["program"])
             record.update(protected=sha(protection.read_bytes()), trial=trial)
         protected = read_package(protection)
         with isolated(db, trial) as engine:
             trial_root = directory / "trial-originals"
-            load(engine, protected, trial_root, directory / "trial", resume=resume)
+            program = getattr(db, "trial_program", None)
+            load(engine, protected, trial_root, directory / "trial", resume=resume, program=program)
+            if program:
+                readback = program.compare(engine, protected, directory)
+                record.update(source_build=program.identity, trial_readback=readback)
             expected_hits = collection_hits_for_source(engine, protected)
         selected = read_package(staged) if staged else protected
         if resume:
@@ -221,6 +229,8 @@ def prepare(db, report, confirmation, *, candidate, trial, source=None, resume=F
                 version=__version__,
                 cutover=preview_id,
             )
+            if program:
+                target["build"] = program.target
             target["asset_root"] = "stores/" + target["generation"] + "/attachments"
             record.update(phase="building", new=target)
             atomic_json(directory / "journal.json", record)
@@ -245,6 +255,13 @@ def prepare(db, report, confirmation, *, candidate, trial, source=None, resume=F
 
 
 def switch(db, record, directory):
+    program = getattr(db, "trial_program", None)
+    if program:
+        program.verify()
+        valid(record.get("source_build") == program.identity
+              and record["new"].get("build") == program.target
+              and record.get("trial_readback") == digest(inventory(*read_package(directory / "before.zip")[1:])),
+              "Unverified original build or trial")
     record["phase"] = "switching"
     atomic_json(directory / "journal.json", record)
     atomic_json(db.gate.journal, record)
@@ -347,7 +364,7 @@ def release(db, preview_id):
         atomic_json(db.config.root / "backups" / preview_id / "journal.json", record)
 
 
-def recover(config, intent):
+def recover(config, intent, *, source_factory=None):
     """调用者持有实例锁。未替换指针则核对原套，已替换时绝不自动回切。"""
     valid(intent["operation"] in {"cutover", "release"}, "Inspect legacy restore journal")
     db = Database(config)
@@ -356,6 +373,9 @@ def recover(config, intent):
         record = read(path) if path.exists() else {}
         if intent["operation"] == "cutover" and db.gate.original == intent["old"]:
             directory = config.root / "backups" / intent["id"]
+            if source_factory:
+                db.engine.dispose()
+                db = source_factory(config)
             snapshot = current(db)
             if (directory / "preview.json").exists():
                 before = read(directory / "preview.json")

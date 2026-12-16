@@ -281,8 +281,9 @@ class Lifecycle:
         except RuntimeError as error:
             raise RuntimeError("未通过结构或维护核验，请退出并打开 GuLuNote Maintenance 检查记录或升级。") from error
         confirm(self.config, version=target)
-        if old != target:
-            if old:
+        if old != target or self.config.values.get("active_build") != self.config.bundle.parent.name:
+            if old and old != target:
                 self.config.values["previous_version"] = old
             self.config.values["active_version"] = target
+            self.config.values["active_build"] = self.config.bundle.parent.name
             self.config.save()

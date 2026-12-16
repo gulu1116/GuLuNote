@@ -1,6 +1,7 @@
 """Stable, small launcher. Versioned application files stay available for rollback."""
 
 import ctypes
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -19,10 +20,19 @@ def main():
         raise ValueError("Invalid installed version")
     console = Path(sys.executable).stem == "GuLuNote.Cli"
     name = "GuLuNote.Cli.exe" if console else "GuLuNote.App.exe"
-    binary = root / "versions" / version / name
+    slot = installed["slot"]
+    if not re.fullmatch(re.escape(version) + r"-b[0-9a-f]{32}", slot):
+        raise ValueError("Invalid build slot")
+    binary = root / "versions" / slot / name
     if not binary.is_file():
         raise FileNotFoundError("应用文件缺失，请使用安装包修复")
     manifest = binary.parent / "_internal/payload-manifest.json"
+    with (binary.parent / "GuLuNote.Cli.exe").open("rb") as file:
+        cli = hashlib.file_digest(file, "sha256").hexdigest()
+    fingerprint = hashlib.sha256(manifest.read_bytes()).hexdigest()
+    if (cli != installed["cli"] or fingerprint != installed["manifest"]
+            or slot != version + "-b" + cli[:16] + fingerprint[:16]):
+        raise ValueError("安装构建摘要不一致")
     if json.loads(manifest.read_text(encoding="utf-8"))["version"] != version:
         raise ValueError("安装索引和程序版本不一致，请修复安装")
     return subprocess.call([str(binary), *args], cwd=binary.parent)

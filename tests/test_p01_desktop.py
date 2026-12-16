@@ -3,6 +3,8 @@
 from contextlib import redirect_stdout
 from dataclasses import replace
 from io import StringIO
+import hashlib
+import subprocess
 import json
 from pathlib import Path
 import runpy
@@ -25,16 +27,27 @@ from app.supervisor.cutover import current, preview, read
 from app.supervisor.inventory import HEAD, OLD, read_package
 
 
+def installation(root):
+    encoded = json.dumps(dict(version=__version__, schema_revision=HEAD)).encode()
+    cli = hashlib.sha256(b"").hexdigest()
+    manifest = hashlib.sha256(encoded).hexdigest()
+    slot = __version__ + "-b" + cli[:16] + manifest[:16]
+    bundle = root / "versions" / slot / "_internal"
+    bundle.mkdir(parents=True)
+    (bundle / "payload-manifest.json").write_bytes(encoded)
+    (bundle.parent / "GuLuNote.Cli.exe").touch()
+    atomic_json(root / "installed.json", dict(version=__version__, slot=slot, cli=cli, manifest=manifest))
+    return bundle
+
+
 def test_stable_launcher_and_schema_guard(tmp_path):
     windows = Path("packaging/windows")
     bootstrap = runpy.run_path(str(windows / "bootstrap.py"))
     bind_build = runpy.run_path(str(windows / "console.py"))["bind_build"]
     cli = tmp_path / "GuLuNote.Cli.exe"
-    target = tmp_path / "versions" / __version__ / cli.name
-    manifest = target.parent / "_internal/payload-manifest.json"
-    atomic_json(tmp_path / "installed.json", {"version": __version__})
-    atomic_json(manifest, {"version": __version__, "schema_revision": HEAD})
-    target.touch()
+    bundle = installation(tmp_path)
+    target = bundle.parent / cli.name
+    manifest = bundle / "payload-manifest.json"
     bind_build(manifest.parent)
     with (patch.object(sys, "executable", str(cli)),
           patch.object(sys, "argv", [str(cli), "maintenance", "upgrade"]),
@@ -51,16 +64,14 @@ def test_stable_launcher_and_schema_guard(tmp_path):
             bootstrap["main"]()
         assert child.call_count == 1
     assert 'Parameters: "maintenance"' in (windows / "installer.iss").read_text()
+    assert 'versions\\{#BuildSlot}' in (windows / "installer.iss").read_text()
     assert 'collect_submodules("app")' in (windows / "gulunote.spec").read_text()
 
 
 def test_frozen_public_entry(tmp_path):
     windows = Path("packaging/windows")
     cli = tmp_path / "GuLuNote.Cli.exe"
-    bundle = tmp_path / "versions" / __version__ / "_internal"
-    atomic_json(tmp_path / "installed.json", {"version": __version__})
-    atomic_json(bundle / "payload-manifest.json", dict(version=__version__, schema_revision=HEAD))
-    (bundle.parent / cli.name).touch()
+    bundle = installation(tmp_path)
 
     def launch(command, cwd):
         assert Path(command[0]) == bundle.parent / cli.name and cwd == bundle.parent
@@ -75,6 +86,14 @@ def test_frozen_public_entry(tmp_path):
           redirect_stdout(StringIO())):
         assert runpy.run_path(str(windows / "bootstrap.py"))["main"]() == 0
     action.assert_called_once_with(action="records")
+
+
+def test_installed_roles_cannot_confirm_or_force_new():
+    with patch("app.desktop.roles.main") as run:
+        for args in (["backup", "upgrade", "--confirm", "x"], ["migrate", "--initialize-empty"]):
+            with patch.object(sys, "argv", ["cli", "_run", *args]), pytest.raises(SystemExit):
+                entry.main()
+        run.assert_not_called()
 
 
 def test_private_server_bound_allocation(tmp_path):
@@ -143,17 +162,45 @@ def historical_suite(db, name, version):
     atomic_json(db.gate.active, info)
 
 
-def exercise_desktop(db, schemas, mode="upgrade"):
+def source_process(command, *, cwd, env, **kwargs):
+    """Replace Windows process creation only. Run the pinned Python roles on the test socket."""
+    assert command[0] == str(cwd / "GuLuNote.Cli.exe") and command[1] == "_run"
+    assert env["GULUNOTE_MODE"] == "test" and "test" in Path(env["GULUNOTE_DATA_ROOT"]).parts
+    url = make_url(env["GULUNOTE_DB_URL"])
+    assert url.database.startswith("gulunote_test_") and url.username.startswith("gltrial")
+    assert "unix_socket" in url.query
+    source = read(cwd / "_internal/payload-manifest.json")
+    base = "/src/legacy" if source["schema_revision"] == OLD else "/src"
+    env["PYTHONPATH"] = base + "/backend:/tmp/deps"
+    script = ("import app; app.__version__='0.4.1'; "
+              "from app.desktop.entry import main; main()")
+    result = subprocess.run([sys.executable, "-c", script, *command[1:]], cwd=base, env=env,
+                            capture_output=True, timeout=100)
+    if result.returncode:
+        print("Trial error", result.stderr.decode().splitlines()[-1].split(":")[0], file=sys.stderr)
+        raise RuntimeError("Source process failed")
+    print("OK trial", source["schema_revision"], command[2], "test socket only", file=sys.stderr)
+
+
+def exercise_desktop(db, schemas, credentials, mode="upgrade"):
+    from app.desktop.build_identity import fingerprint
 
     root = db.config.root.parent / "desktop"
     assert "test" in root.parts and not root.exists()
-    bundle = root / "versions" / __version__ / "_internal"
-    atomic_json(bundle / "payload-manifest.json", dict(version=__version__, schema_revision=HEAD, files=[]))
+    bundle = installation(root)
     (root / "runtime").mkdir()
     old = "0.4.1"
     previous = bundle.parent.parent / old / "GuLuNote.Cli.exe"
-    previous.parent.mkdir(exist_ok=True)
-    previous.touch()
+    pins = []
+    for slot, revision in [(old, OLD), (old + "-b" + "f" * 32, HEAD)]:
+        folder = bundle.parent.parent / slot
+        atomic_json(folder / "_internal/payload-manifest.json", dict(
+            version=old, schema_revision=revision, dirty=False,
+            source_commit="377c7d78525538f39a483de94f93af3a9777d2c7" if revision == OLD else "f" * 40))
+        (folder / previous.name).write_bytes(revision.encode())
+        pins.append(fingerprint(folder))
+    atomic_json(bundle / "payload-manifest.json", dict(version=__version__, schema_revision=HEAD,
+                files=[], dirty=False, source_commit="e" * 40, trial_builds=pins))
     config = SimpleNamespace(root=root, bundle=bundle, library=db.config.root,
                              values={"active_version": __version__}, save=Mock(), environment=Mock(return_value={}))
     owner = Lifecycle(config)
@@ -176,6 +223,8 @@ def exercise_desktop(db, schemas, mode="upgrade"):
           patch.object(PrivateMySQL, "start") as start,
           patch.object(PrivateMySQL, "stop") as stop,
           patch.object(PrivateMySQL, "allocate", side_effect=schemas) as allocate,
+          patch.object(PrivateMySQL, "trial_credentials", credentials),
+          patch("app.platform.processes.ProcessTree.run", side_effect=source_process) as processes,
           patch.object(offline, "connection_config", return_value=db.config),
           patch("app.desktop.upgrade.connection_config", return_value=db.config),
           patch.object(Lifecycle, "spawn", side_effect=AssertionError) as spawn):
@@ -192,6 +241,22 @@ def exercise_desktop(db, schemas, mode="upgrade"):
         with pytest.raises(RuntimeError, match="离线确认"):
             owner.check_upgrade()
         assert children == [("backup", "upgrade")]
+        config.values["active_version"] = old
+        raw = previous.read_bytes()
+        previous.unlink()
+        with pytest.raises(SystemExit):
+            invoke("upgrade")
+        previous.write_bytes(b"wrong executable")
+        with pytest.raises(SystemExit):
+            invoke("upgrade")
+        previous.write_bytes(raw)
+        source_manifest = previous.parent / "_internal/payload-manifest.json"
+        info = read(source_manifest)
+        atomic_json(source_manifest, {**info, "version": "8.8.8"})
+        with pytest.raises(SystemExit):
+            invoke("upgrade")
+        atomic_json(source_manifest, info)
+        print("OK missing, altered CLI and mismatched source version refused")
         same = invoke("upgrade")
         assert same["schema"] == OLD and same["target_revision"] == HEAD
         assert same["target_program"] == __version__
@@ -202,10 +267,13 @@ def exercise_desktop(db, schemas, mode="upgrade"):
         config.values["active_version"] = old
         with pytest.raises(RuntimeError, match="离线确认"):
             owner.check_upgrade()
-        if mode == "rollback":
-            historical_suite(db, schemas[-2], __version__)
-            config.values["active_version"] = __version__
-            report = invoke("rollback")
+        if mode in ("rollback", "handoff"):
+            historical_suite(db, schemas[-2], old)
+            if old != __version__:
+                with pytest.raises(Problem, match="Active suite mismatch"):
+                    owner.check_upgrade()
+            report = invoke("rollback" if mode == "rollback" else "upgrade")
+            assert report["schema"] == HEAD and report["program"] == old
         elif mode == "restore":
             from app.supervisor.backup import publish_backup
             source = root / "sample.zip"
@@ -221,6 +289,15 @@ def exercise_desktop(db, schemas, mode="upgrade"):
         else:
             report = invoke("upgrade")
         original = db.gate.read_active()
+        exact = next(p for p in bundle.parent.parent.glob("*/GuLuNote.Cli.exe")
+                     if p.read_bytes() == report["schema"].encode())
+        exact.write_bytes(b"changed after preview")
+        with pytest.raises(SystemExit):
+            prepare("prepare", report)
+        exact.write_bytes(report["schema"].encode())
+        with patch("app.desktop.trial.disconnected", return_value=False), pytest.raises(SystemExit):
+            prepare("prepare", report)
+        allocate.assert_not_called()
 
         def interrupt(path, value):
             atomic_json(path, value)
@@ -242,7 +319,8 @@ def exercise_desktop(db, schemas, mode="upgrade"):
                 prepare("confirm-rollback", report)
             result = prepare("confirm-rollback", report, result["preservation_confirmation"])
         assert result["phase"] == "verified" and result["new"]["version"] == __version__
-        assert allocate.call_count == 2
+        assert allocate.call_count == 2 and processes.call_count == 3
+        assert result["trial_readback"] and result["source_build"] == report["source_build"]
         identity = result["id"]
         active = Database(db.config)
         before = current(active)

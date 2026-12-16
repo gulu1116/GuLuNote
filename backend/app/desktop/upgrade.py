@@ -42,7 +42,9 @@ def check_previous(config, target):
     old = config.values.get("active_version")
     if not old or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?", old):
         raise RuntimeError("缺少有效旧版本。新用户请先在 GuLuNote Maintenance 明确新建。")
-    if old != target and not (config.bundle.parent.parent / old / "GuLuNote.Cli.exe").is_file():
+    versions = config.bundle.parent.parent
+    if old != target and not any((p / "GuLuNote.Cli.exe").is_file()
+                                 for p in [versions / old, *versions.glob(old + "-b*")]):
         raise RuntimeError("旧版本程序缺失，无法验证回退能力，请先修复安装。")
 
 
@@ -63,6 +65,8 @@ def needs_upgrade(config, target):
     check_previous(config, target)
     gate = RuntimeGate(config.library)
     gate.check()
+    if gate.original.get("build") and gate.original["build"] != config.bundle.parent.name:
+        raise RuntimeError("活动构建不匹配，请使用离线维护。")
     if config.values["active_version"] != target and not gate.original.get("cutover"):
         return True
     db = Database(connection_config(config))
