@@ -43,6 +43,9 @@ def test_features(client, db):
         assert not bootstrap(client)["capabilities"]["feature_state"]["automation"]
         assert client.get(API + "/providers").json()["data"]["items"][0]["verified"]
         assert client.get(API + "/ai/organization/rules").json()["data"]["items"][0]["enabled"] is False
+        saved = batch(client, preview(client, {"automation_enabled": True}))
+        assert saved["feature_state"]["ai"] and saved["feature_state"]["automation"]
+        assert not client.get(API + "/ai/organization/rules").json()["data"]["items"][0]["enabled"]
         assert not call.called and not models.called
 
 
@@ -99,8 +102,18 @@ def test_workspace_batch(client, db):
     body = preview(client, dict(version_limit=1, ai_enabled=True, timezone="UTC"))
     bad = [*body["changes"][:-1], {**body["changes"][-1], "value": "wrong/timezone"}]
     batch(client, {**body, "changes": bad}, 422)
+    for key in ("version_limit", "feature_epoch"):
+        changed = [*body["changes"][:-1], {**body["changes"][0], "key": key}]
+        batch(client, {**body, "changes": changed}, 422)
     batch(client, {**body, "confirmed": ["settings"]}, 409)
     assert snapshot() == before
+    from app.main import create_app
+    from fastapi.testclient import TestClient
+
+    with TestClient(create_app(db.config, management=False)) as second:
+        seen = second.get(API + "/settings").json()["data"]
+        assert seen["version_limit"]["value"] == 20 and not seen["ai_enabled"]["effective"]
+        assert seen["timezone"]["value"] == "Asia/Shanghai"
     saved = batch(client, body)
     assert saved == batch(client, body)
     assert snapshot()[4] == before[4]
@@ -153,3 +166,68 @@ def test_old_jobs_and_permissions(client, db):
     with pytest.raises(Problem, match="取消"):
         publish(db, job, lambda tx: {"result": "late"})
     assert claim(db) is None
+
+
+def test_history_requires_the_reviewed_set(client, db):
+    from app.infrastructure.uow import internal
+    from app.modules.notes import service, history_limit
+    from app.modules.notes.schema import versions
+    from app.worker.main import run_once
+    from test_notes import post
+
+    nid = post(client, "/notes", title="candidate").json()["data"]["id"]
+
+    def snapshot(tx):
+        n = service.get(tx.conn, tx.lid, nid)
+        return service.snapshot_version(tx, n, uid(), "manual")
+
+    ids = [internal(db, client.epoch, snapshot) for _ in range(3)]
+    body = preview(client, {"version_limit": 1})
+    ids.append(internal(db, client.epoch, snapshot))
+    batch(client, body, 409)
+    assert client.get(API + "/settings").json()["data"]["version_limit"]["revision"] == "0"
+    approved = batch(client, preview(client, {"version_limit": 1}))
+    ids.append(internal(db, client.epoch, snapshot))
+    internal(db, client.epoch, lambda tx: history_limit.rotate(tx, nid, 1))
+    assert run_once(db)
+    with db.engine.connect() as c:
+        assert set(c.scalars(select(versions.c.id))) == set(ids)
+        assert c.scalar(select(jobs.c.last_error).where(
+            jobs.c.id == approved["job_ids"][0]
+        )) == "PREVIEW_CHANGED"
+
+
+def test_collection_target_is_not_reused(client):
+    from test_notes import post
+
+    def create():
+        return post(client, "/ai/collections", name="same", filters={"section": "work"}).json()["data"]
+
+    first = create()
+    assert post(client, "/ai/collections/" + first["id"] + "/delete",
+                expected_revision=first["revision"]).status_code == 200
+    second = create()
+    items = client.get(API + "/ai/collections").json()["data"]["items"]
+    assert second["id"] != first["id"]
+    assert [item["id"] for item in items] == [second["id"]]
+    assert not bootstrap(client)["capabilities"]["ai"]
+
+
+def test_lan_batch_rejected(client, db):
+    from app.main import create_app
+    from app.infrastructure.runtime_gate import atomic_json
+    from fastapi.testclient import TestClient
+
+    signed = preview(client, {"version_limit": 5})
+    status = db.config.root / "runtime/lan-status.json"
+    with TestClient(create_app(db.config, lan=True), base_url="http://10.0.0.5") as lan:
+        atomic_json(status, {"state": "running", "opening": uid()})
+        try:
+            lan.headers.update({"x-csrf-token": bootstrap(lan)["csrf_token"], "Origin": "http://10.0.0.5"})
+            for path in ("/settings/preview", "/settings/batch"):
+                result = lan.post(API + path, json=signed)
+                assert result.status_code == 403 and result.json()["error"]["code"] == "LOCAL_ONLY"
+            assert lan.get(API + "/settings").json()["data"]["version_limit"]["revision"] == "0"
+        finally:
+            atomic_json(status, {"state": "disabled"})
+        assert lan.get(API + "/bootstrap").status_code == 403

@@ -89,11 +89,14 @@ def test_retry_after_file_rename_reuses_reserved_asset(client, db, monkeypatch):
 
 
 def test_history_pruning_keeps_latest_checkpoints_and_referenced_image(client, db):
+    from test_workspace import preview, batch
+
     note, upload_id = upload(client)
     assert body(client, upload_id).status_code == 200
     asset_id = post(client, f"/uploads/{upload_id}/complete").json()["data"]["asset_id"]
     writer = uid()
     for i in range(20):
+        original = client.get(f"/api/v1/notes/{note}").json()["data"]
         assert (
             client.put(
                 f"/api/v1/notes/{note}/content",
@@ -101,6 +104,9 @@ def test_history_pruning_keeps_latest_checkpoints_and_referenced_image(client, d
                     "operation_id": uid(),
                     "library_epoch": client.epoch,
                     "writer_id": writer,
+                    "library_id": original["library_id"],
+                    "edit_token": original["edit_token"],
+                    "base_content_hash": original["content_hash"],
                     "client_seq": str(i + 1),
                     "base_revision": str(i + 1),
                     "save_kind": "manual",
@@ -120,8 +126,10 @@ def test_history_pruning_keeps_latest_checkpoints_and_referenced_image(client, d
                 "value": 5,
             },
         ).status_code
-        == 200
+        == 409
     )
+    saved = batch(client, preview(client, {"version_limit": 5}))
+    assert len(saved["job_ids"]) == 1
     for _ in range(30):
         if not run_once(db):
             break

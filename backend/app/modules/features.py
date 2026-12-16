@@ -80,11 +80,11 @@ def read(conn, library):
     }
 
 
-def authorize(tx, *, automatic=False, version=None):
+def authorize(tx, *, automatic=False):
     state = read(tx.conn, tx.library)[1]
     require(state["automation" if automatic else "ai"], "FEATURE_DISABLED",
             "Review feature settings on the host", 403)
-    require(state["version"] == (version or requested_version.get()), "AUTHORIZATION_CHANGED",
+    require(state["version"] == requested_version.get(), "AUTHORIZATION_CHANGED",
             "Refresh permissions and confirm again", 403)
     return state
 

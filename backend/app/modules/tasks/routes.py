@@ -4,6 +4,7 @@ from zoneinfo import ZoneInfo
 from fastapi import Request
 from pydantic import Field
 from app.modules import features
+from app.modules.features import DEFAULTS
 from sqlalchemy import select, update, func
 from app.core.types import Command, Expected, Counter, now
 from app.core.errors import require
@@ -64,7 +65,7 @@ def register(app):
                         settings.c.library_id == lid, settings.c.key == "timezone"
                     )
                 )
-                or features.DEFAULTS["timezone"]
+                or DEFAULTS["timezone"]
             )
             anchor = anchor_date or datetime.now(ZoneInfo(timezone)).date()
             rows = []

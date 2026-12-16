@@ -78,6 +78,14 @@ def review(db, tx, cmd, expires):
         require(changes.get("ai_enabled", state["ai"]) and state["verified"],
                 "DEPENDENCY_REQUIRED", "Enable AI and verify a service first", 422)
     permissions = bool(changes.keys() & set(features.SCOPES))
+    # 首次修改开关时固化同代有效的继承值。换代后只允许本次明确重授的范围。
+    inherited = {}
+    if permissions:
+        for key in features.SCOPES:
+            value = current[key]
+            if key not in changes and (value["source"] == "default" or
+                                       state["reasons"]["ai_enabled"] == "review"):
+                inherited[key] = value["effective"]
     history = plan(tx, changes["version_limit"]) if "version_limit" in changes else {}
     affected = []
     active = []
@@ -98,7 +106,7 @@ def review(db, tx, cmd, expires):
     if changes.get("trash_retention_days"):
         confirm.append("expiry")
     impact = dict(
-        changes=changes, previous={k: current[k]["value"] for k in changes},
+        inherited=inherited, changes=changes, previous={k: current[k]["value"] for k in changes},
         history=history, pause_rules=affected, jobs=active, confirmed=confirm, expires=expires,
         offline_devices="unknown", feature_version=state["version"], operation_id=cmd.operation_id,
     )
@@ -125,7 +133,7 @@ def commit(db, tx, cmd):
     check(cmd, signature, cmd.expected_revision)
     require(cmd.expires > time.time() and cmd.confirmed == impact["confirmed"],
             "PREVIEW_CHANGED", "Review the impact and confirm each scope")
-    changes = impact["changes"]
+    changes = {**impact["inherited"], **impact["changes"]}
     revisions = {k: store(tx, k, v) for k, v in changes.items()}
     if "timezone" in changes:
         tx.conn.execute(update(libraries).where(libraries.c.id == tx.lid)
