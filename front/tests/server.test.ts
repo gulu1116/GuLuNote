@@ -872,3 +872,65 @@ it("isolates foreign drafts, including legacy values without key and seq, from c
   await discardDraft(key, legacy.seq, legacy);
   expect(await server.listDrafts()).toHaveLength(1);
 });
+
+it("previews actual note and folder counts, aborts on cancel and submits only the reviewed token", async () => {
+  const base = fetch;
+  const log: string[] = [];
+  const confirm = vi.fn(() => false);
+  vi.stubGlobal("confirm", confirm);
+  vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+    const path = new URL(url, "http://localhost").pathname.replace(
+      "/api/v1",
+      "",
+    );
+    const body = options.body ? JSON.parse(String(options.body)) : undefined;
+    if (path === "/folders/root-a/children")
+      return Response.json({
+        data: {
+          items: [
+            { id: "dir", name: "目录", parent_id: "root-a", revision: "2" },
+          ],
+        },
+      });
+    if (path === "/recycle-previews") {
+      log.push("preview:" + body.target_id);
+      return Response.json({
+        data: {
+          expected_revision: body.target_type === "note" ? "1" : "2",
+          preview_token: "reviewed-" + body.target_id,
+          notes: 1,
+          folders: body.target_type === "note" ? 0 : 1,
+          assets: 0,
+          tasks: 1,
+          backlinks: 0,
+          rules: 0,
+          previously_trashed: 1,
+          previously_trashed_folders: 0,
+        },
+      });
+    }
+    if (path.endsWith("/trash")) {
+      log.push(path + ":" + body.preview_token + ":" + body.expected_revision);
+      return Response.json({ data: {} });
+    }
+    return base(url, options);
+  });
+  await server.loadServer();
+  await expect(
+    server.executeServer({ type: "note.delete", id: note.id }),
+  ).rejects.toThrow("取消");
+  expect(log).toEqual(["preview:note-a"]);
+  confirm.mockReturnValue(true);
+  await server.executeServer({ type: "note.delete", id: note.id });
+  await server.executeServer({ type: "folder.delete", id: "dir" });
+  expect(confirm).toHaveBeenLastCalledWith(
+    expect.stringContaining("不含此前回收的 1 篇"),
+  );
+  expect(log).toEqual([
+    "preview:note-a",
+    "preview:note-a",
+    "/notes/note-a/trash:reviewed-note-a:1",
+    "preview:dir",
+    "/folders/dir/trash:reviewed-dir:2",
+  ]);
+});

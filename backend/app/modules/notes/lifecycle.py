@@ -39,12 +39,12 @@ def availability(tx, ids, available):
     yield
 
 
-def impact(tx, kind, target):
+def impact(tx, kind, target, *, recycling=False):
     from app.modules.assets.schema import links, assets, refs, uploads
     from app.modules.tasks.schema import task_links, tasks
     from app.modules.ai.schema import rules
 
-    fs, ids, base = service.dependencies(tx, kind, target)
+    fs, ids, base = service.dependencies(tx, kind, target, recycling=recycling)
 
     def rows(*columns, where):
         return sorted(tuple(row) for row in tx.conn.execute(select(*columns).where(where)))
@@ -64,15 +64,18 @@ def impact(tx, kind, target):
         "rules": rows(rules.c.id, rules.c.revision,
                       where=rules.c.source_folder_id.in_(fs) | rules.c.target_folder_id.in_(fs)),
     }
-    return digest([tx.lid, tx.epoch, kind, target, base, dep]), {
-        "notes": len(ids), **{key: len(value) for key, value in dep.items()}
-    }
+    counts = {"notes": len(ids), **{key: len(value) for key, value in dep.items()}}
+    if recycling and kind == "folder":
+        all_folders, all_notes, _ = service.dependencies(tx, kind, target)
+        counts["previously_trashed"] = len(all_notes) - len(ids)
+        counts["previously_trashed_folders"] = len(all_folders) - len(fs)
+    return digest([tx.lid, tx.epoch, kind, target, base, dep, counts]), counts
 
 
 def preview(tx, cmd):
     kind, target = cmd.target_type, cmd.target_id
     root = catalog.folder(tx.conn, tx.lid, target) if kind=="folder" else service.get(tx.conn, tx.lid, target)
-    signature, counts = impact(tx, kind, target)
+    signature, counts = impact(tx, kind, target, recycling=True)
     token, expires = uid(), now() + timedelta(minutes=5)
     tx.conn.execute(previews.insert().values(
         id=token, library_id=tx.lid, epoch=tx.epoch, target_type="recycle_"+kind,
@@ -98,7 +101,7 @@ def archive(tx, id, cmd):
 
 
 def trash(tx, id, kind, cmd):
-    signature, _ = impact(tx, kind, id)
+    signature, _ = impact(tx, kind, id, recycling=True)
     require(tx.conn.scalar(select(previews.c.id).where(
         previews.c.id == cmd.preview_token, previews.c.library_id == tx.lid,
         previews.c.epoch == tx.epoch, previews.c.target_type == "recycle_"+kind,
@@ -117,23 +120,10 @@ def recycle(tx, id, kind, cmd):
         root["revision"] == int(cmd.expected_revision), "REVISION_CONFLICT", "对象已变化，请刷新"
     )
     require(kind != "folder" or not root["is_root"], "INVALID_INPUT", "系统分区不能移入回收站", 422)
-    fids = (
-        list(
-            tx.conn.execute(
-                select(closure.c.descendant_id).where(
-                    closure.c.library_id == tx.lid, closure.c.ancestor_id == id
-                )
-            ).scalars()
-        )
-        if kind == "folder"
-        else []
-    )
-    query = select(notes).where(notes.c.library_id == tx.lid, notes.c.state == "active")
-    rows = list(
-        tx.conn.execute(
-            query.where(notes.c.folder_id.in_(fids) if fids else notes.c.id == id)
-        ).mappings()
-    )
+    fids, ids, _ = service.dependencies(tx, kind, id, recycling=True)
+    rows = list(tx.conn.execute(select(notes).where(
+        notes.c.library_id == tx.lid, notes.c.id.in_(ids), notes.c.state == "active"
+    )).mappings())
     with availability(tx, (row["id"] for row in rows), False):
         for note in rows:
             tx.conn.execute(

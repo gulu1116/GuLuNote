@@ -864,7 +864,14 @@ async function applyServer(c: Exclude<Command, { type: "note.content" }>) {
             preview.backlinks +
             " 条反链及 " +
             preview.rules +
-            " 条规则。",
+            " 条规则。" +
+            (preview.previously_trashed || preview.previously_trashed_folders
+              ? "不含此前回收的 " +
+                preview.previously_trashed +
+                " 篇笔记和 " +
+                preview.previously_trashed_folders +
+                " 个目录。"
+              : ""),
         )
       )
         throw Error("已取消回收");

@@ -273,7 +273,7 @@ def metadata(tx, id, cmd, kind, manual=True):
     return {"id": id, "revision": str(vals["revision"])}
 
 
-def dependencies(tx, kind, id):
+def dependencies(tx, kind, id, *, recycling=False):
     fs = []
     trashed = kind.startswith("trash_")
     kind = kind.removeprefix("trash_")
@@ -291,16 +291,22 @@ def dependencies(tx, kind, id):
             f and (not trashed or f["state"] == "trashed"), "NOT_FOUND", "回收站对象不存在", 404
         )
         require(not f["is_root"], "ROOT_PROTECTED", "系统根不可删除")
-        fs = list(
-            tx.conn.execute(
-                select(closure.c.descendant_id).where(closure.c.ancestor_id == id)
-            ).scalars()
-        )
-        ns = list(
-            tx.conn.execute(
-                select(notes.c.id, notes.c.revision).where(notes.c.folder_id.in_(fs))
-            ).all()
-        )
+        descendants = tx.conn.execute(
+            select(folders.c.id, folders.c.state)
+            .join(closure, closure.c.descendant_id == folders.c.id)
+            .where(closure.c.ancestor_id == id, closure.c.library_id == tx.lid,
+                   folders.c.library_id == tx.lid)
+        ).all()
+        members = tx.conn.execute(
+            select(notes.c.id, notes.c.revision, notes.c.state).where(
+                notes.c.library_id == tx.lid,
+                notes.c.folder_id.in_([fid for fid, _ in descendants]))
+        ).all()
+        require(all(state != "deleting" for _, state in descendants)
+                and all(state != "deleting" for _, _, state in members),
+                "DELETE_IN_PROGRESS", "子项正在清理，请完成后重新预览")
+        fs = [fid for fid, state in descendants if not recycling or state == "active"]
+        ns = [(nid, rev) for nid, rev, state in members if not recycling or state == "active"]
     else:
         n = (
             tx.conn.execute(select(notes).where(notes.c.id == id, notes.c.library_id == tx.lid))
