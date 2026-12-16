@@ -83,6 +83,7 @@ def counts(tx, ids):
 def update_availability(tx, before, after, available):
     from sqlalchemy import update
     from app.core.types import now
+    from app.infrastructure.schema import events
 
     changes = defaultdict(list)
     for (tid, nid), (raw, reason) in after.items():
@@ -94,7 +95,22 @@ def update_availability(tx, before, after, available):
             tx.conn.execute(update(edges).where(edges.c.task_id == tid, edges.c.note_id == nid)
                             .values(is_broken=bool(reason)))
         changes[tid].append({"note_id": nid, "before": previous, "after": reason})
+    # 同一事务可依次清理多个回收组。只补齐本事务尚未提交的那一份差异。
+    if not hasattr(tx, "task_availability"):
+        tx.task_availability = {}
     for tid, delta in changes.items():
+        if tid in tx.task_availability:
+            pending = tx.task_availability[tid]
+            pending.extend(delta)
+            pending.sort(key=lambda edge: edge["note_id"])
+            result = tx.conn.execute(update(events).where(
+                events.c.library_id == tx.lid, events.c.epoch == tx.epoch,
+                events.c.operation_id == tx.operation_id, events.c.entity_type == "task",
+                events.c.entity_id == tid, events.c.action == "edit", events.c.item == 0,
+            ).values(delta={"availability": pending}))
+            require(result.rowcount == 1, "INVALID_LINK", "Missing availability event")
+            continue
+        tx.task_availability[tid] = delta
         rev = tx.conn.scalar(select(tasks.c.revision).where(tasks.c.id == tid))
         stamp = now()
         tx.conn.execute(update(tasks).where(tasks.c.id == tid)

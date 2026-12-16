@@ -160,6 +160,10 @@ def set_note_availability(tx, note_ids, available):
     from .links import projected, update_availability
 
     ids = frozenset(note_ids)
+    if hasattr(tx, "task_note_batch"):
+        require(ids <= tx.task_note_batch, "INVALID_LINK", "Missing batch members")
+        yield
+        return
     condition = task_links.c.note_id.in_(ids)
     before = {(tid, edge["note_id"]): edge["reason"]
               for tid, _, edge in projected(tx.conn, tx.lid, condition)}
@@ -175,15 +179,28 @@ def set_note_availability(tx, note_ids, available):
 
 
 def note_deleted(tx, nid):
-    # 旧永久删除入口在改状态后逐条通知，清理重复通知不再推进。
+    # 旧入口在改状态之后才通知，无法从原始位反推删除前的实际失效原因。
     if nid in getattr(tx, "task_note_batch", ()):
         return
-    from .links import projected, update_availability
+    from app.infrastructure.schema import changes, tombstones
 
-    rows = list(projected(tx.conn, tx.lid, task_links.c.note_id == nid))
-    before = {(tid, nid): None for tid, raw, _ in rows if not raw}
-    after = {(tid, nid): (raw, edge["reason"]) for tid, raw, edge in rows if not raw}
-    update_availability(tx, before, after, False)
+    linked = tx.conn.scalar(
+        select(task_links.c.task_id).join(tasks, tasks.c.id == task_links.c.task_id)
+        .where(tasks.c.library_id == tx.lid, task_links.c.note_id == nid).limit(1)
+    )
+    if not linked:
+        return
+    # 确认后清理可重复通知。回收也写 delete，只有永久删除确认写 revision=0。
+    confirmed = tx.conn.scalar(select(changes.c.seq).where(
+        changes.c.library_id == tx.lid, changes.c.entity_type == "note",
+        changes.c.entity_id == nid, changes.c.action == "delete", changes.c.revision == 0,
+    ).limit(1))
+    if not confirmed:
+        confirmed = tx.conn.scalar(select(tombstones.c.entity_id).where(
+            tombstones.c.library_id == tx.lid, tombstones.c.entity_type == "note",
+            tombstones.c.entity_id == nid,
+        ).limit(1))
+    require(confirmed, "UPGRADE_REQUIRED", "请使用支持批量关联更新的删除入口", 409)
 
 
 notes.delete_hooks.append(note_deleted)

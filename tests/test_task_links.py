@@ -145,7 +145,7 @@ def test_task_availability_and_cursor(db):
     from app.infrastructure.uow import internal
     from app.modules.notes.schema import notes
     from app.modules.tasks.schema import tasks, task_links
-    from app.modules.tasks.service import set_note_availability, save
+    from app.modules.tasks.service import set_note_availability, save, note_deleted
     from app.modules.tasks.routes import New
 
     with TestClient(create_app(db.config, management=True)) as client:
@@ -177,6 +177,10 @@ def test_task_availability_and_cursor(db):
             def perform(tx):
                 with set_note_availability(tx, ids, state == "active"):
                     tx.conn.execute(update(notes).where(notes.c.id.in_(ids)).values(state=state))
+                    if state == "deleting":
+                        for nid in ids:
+                            note_deleted(tx, nid)
+                            tx.change("note", nid, 0, "delete")
             internal(db, epoch, perform)
 
         def facts():
@@ -227,7 +231,6 @@ def test_task_availability_and_cursor(db):
         assert patch(remove_note_ids=[b])["note_task_counts"][b] == 0
         transition([a, b], "active")
         transition([b], "deleting")
-        from app.modules.tasks.service import note_deleted
         internal(db, epoch, lambda tx: note_deleted(tx, b))
         assert detail()["note_ids"] == [a] and reverse(a) == 1 and reverse(b) == 0
         assert facts()[1] == list(range(1, 9)) and bodies() == original
@@ -252,8 +255,20 @@ def test_task_availability_and_cursor(db):
         patch(add_note_ids=[c])
         assert client.get("/api/v1/tasks", params=params).status_code == 409
         transition([a, c], "trashed")
-        transition([a, c], "deleting")
-        assert facts()[1][-2:] == [10, 11]
+        # 两个回收组依次确认，同一事务只产生一个任务事件及同步变更。
+        def expire(tx):
+            for nid in (c, a):
+                with set_note_availability(tx, [nid], False):
+                    tx.conn.execute(update(notes).where(notes.c.id == nid).values(state="deleting"))
+                    note_deleted(tx, nid)
+                    tx.change("note", nid, 0, "delete")
+
+        internal(db, epoch, expire)
+        delta, revisions = facts()
+        assert revisions == list(range(1, 12)) and len(delta) == 11
+        assert delta[-1]["availability"] == [
+            {"note_id": nid, "before": "trashed", "after": "deleted"} for nid in (a, c)
+        ]
         assert {e["reason"] for e in detail()["note_links"]} == {"deleted"}
         internal(db, epoch, lambda tx: note_deleted(tx, a))
         assert detail()["revision"] == "11"
