@@ -161,7 +161,45 @@ def test_retrieval_verifies_all_files_before_publishing(tmp_path):
         assert (first / "before.zip").read_bytes() == b"original"
 
 
-def historical_suite(db, name, version):
+PRE_SLOT = "74675c77920a38f11a309cc2d0e37d45c6a9b68a"
+
+
+def test_approved_slot_cannot_replace_missing_activation(tmp_path):
+    from app.core.types import uid
+    from app.desktop.build_identity import fingerprint
+    from app.desktop.trial import Trial
+    from app.infrastructure.runtime_gate import RuntimeGate
+
+    version = "0.4.1"
+    bundle = installation(tmp_path)
+    config = SimpleNamespace(bundle=bundle, values={"active_version": version}, path=tmp_path / "runtime.json")
+    atomic_json(config.path, config.values)
+    gate = RuntimeGate(tmp_path)
+    active = dict(cutover=uid(), version=version, revision=HEAD)
+    released = dict(id=active["cutover"], phase="released", new=active)
+    atomic_json(gate.active, active)
+    atomic_json(gate.journal, released)
+    atomic_json(tmp_path / "backups" / active["cutover"] / "journal.json", released)
+    gate = RuntimeGate(tmp_path)
+    replacement = bundle.parent.parent / (version + "-b" + "1" * 32)
+    atomic_json(replacement / "_internal/payload-manifest.json", dict(
+        version=version, schema_revision=HEAD, dirty=False, source_commit="f" * 40, trial_builds=[]))
+    (replacement / "GuLuNote.Cli.exe").write_bytes(b"replacement")
+    atomic_json(bundle / "payload-manifest.json", dict(trial_builds=[fingerprint(replacement)]))
+    with pytest.raises(Problem, match="Missing historical source directory"):
+        Trial(config, gate, None, HEAD, "test")
+    replacement.rename(replacement.with_name(version))
+    with pytest.raises(Problem, match="Missing source build slot"):
+        Trial(config, gate, None, HEAD, "test")
+    atomic_json(gate.journal, {**released, "phase": "verified"})
+    with pytest.raises(Problem, match="Uncertain installation journal"):
+        Trial(config, gate, None, HEAD, "test")
+    gate.journal.unlink()
+    with pytest.raises(Problem, match="Missing activation journal"):
+        Trial(config, gate, None, HEAD, "test")
+
+
+def historical_suite(db, name, version, slot=None):
     """独立生成既有 0017 历史输入，不变更已验真套件或调用放写。"""
     from app.core.types import uid, digest, now
     from app.supervisor.candidate import build
@@ -178,6 +216,8 @@ def historical_suite(db, name, version):
     publish_backup(snapshot, package)
     info = dict(cutover=identity, generation=uid(), db_schema=name, version=version, revision=HEAD,
                 library_id=snapshot[1]["libraries"][0]["id"], epoch=uid())
+    if slot:
+        info["build"] = slot
     info["asset_root"] = "stores/" + info["generation"] + "/attachments"
     base, _ = build(db, read_package(package), info, folder, at=now())
     record = dict(id=identity, phase="released", baseline=digest(base), new=info,
@@ -197,12 +237,17 @@ def source_process(command, *, cwd, env, **kwargs):
     assert "unix_socket" in url.query
     source = read(cwd / "_internal/payload-manifest.json")
     base = "/src/legacy" if source["schema_revision"] == OLD else "/src"
+    if source["source_commit"] == PRE_SLOT:
+        base = "/src/pre-slot"
     env["PYTHONPATH"] = base + "/backend:/tmp/deps"
     script = ("import app; app.__version__='0.4.1'; "
               "from app.desktop.entry import main; main()")
     result = subprocess.run([sys.executable, "-c", script, *command[1:]], cwd=base, env=env,
                             capture_output=True, timeout=100)
     if result.returncode:
+        if source["source_commit"] == PRE_SLOT:
+            assert b"Unknown runtime role" in result.stderr and command[2:] == ["trial-schema"]
+            raise RuntimeError("Original CLI does not support trial-schema")
         print("Trial error", result.stderr.decode().splitlines()[-1].split(":")[0], file=sys.stderr)
         raise RuntimeError("Source process failed")
     print("OK trial", source["schema_revision"], command[2], "test socket only", file=sys.stderr)
@@ -218,16 +263,21 @@ def exercise_desktop(db, schemas, credentials, mode="upgrade"):
     old = "0.4.1"
     previous = bundle.parent.parent / old / "GuLuNote.Cli.exe"
     pins = []
-    for slot, revision in [(old, OLD), (old + "-b" + "f" * 32, HEAD)]:
-        folder = bundle.parent.parent / slot
+    for revision in (OLD, HEAD):
+        folder = bundle.parent.parent / (old if revision == OLD else "staged")
         atomic_json(folder / "_internal/payload-manifest.json", dict(
             version=old, schema_revision=revision, dirty=False,
             source_commit="377c7d78525538f39a483de94f93af3a9777d2c7" if revision == OLD else "f" * 40))
         (folder / previous.name).write_bytes(revision.encode())
+        if revision == HEAD:
+            cli = hashlib.sha256((folder / previous.name).read_bytes()).hexdigest()
+            payload = hashlib.sha256((folder / "_internal/payload-manifest.json").read_bytes()).hexdigest()
+            slot = old + "-b" + cli[:16] + payload[:16]
+            folder = folder.rename(folder.with_name(slot))
         pins.append(fingerprint(folder))
     atomic_json(bundle / "payload-manifest.json", dict(version=__version__, schema_revision=HEAD,
                 files=[], dirty=False, source_commit="e" * 40, trial_builds=pins))
-    config = SimpleNamespace(root=root, bundle=bundle, library=db.config.root,
+    config = SimpleNamespace(root=root, bundle=bundle, library=db.config.root, path=root / "config/runtime.json",
                              values={"active_version": __version__}, save=Mock(), environment=Mock(return_value={}))
     owner = Lifecycle(config)
     children = []
@@ -268,6 +318,7 @@ def exercise_desktop(db, schemas, credentials, mode="upgrade"):
             owner.check_upgrade()
         assert children == [("backup", "upgrade")]
         config.values["active_version"] = old
+        atomic_json(config.path, config.values)
         raw = previous.read_bytes()
         previous.unlink()
         with pytest.raises(SystemExit):
@@ -293,13 +344,21 @@ def exercise_desktop(db, schemas, credentials, mode="upgrade"):
         config.values["active_version"] = old
         with pytest.raises(RuntimeError, match="离线确认"):
             owner.check_upgrade()
-        if mode in ("rollback", "handoff"):
-            historical_suite(db, schemas[-2], old)
+        if mode in ("rollback", "handoff", "unsupported"):
+            marked = mode != "unsupported"
+            historical_suite(db, schemas[-2], old, slot if marked else None)
+            if marked:
+                config.values["active_build"] = slot
+                atomic_json(config.path, config.values)
             if old != __version__:
-                with pytest.raises(Problem, match="Active suite mismatch"):
+                with pytest.raises((Problem, RuntimeError), match="Active suite mismatch|活动构建不匹配"):
                     owner.check_upgrade()
+            if not marked:
+                exercise_pre_slot(db, config, previous, pins[1], prepare, allocate, processes)
+                return
+            exercise_marked_source(db, config, slot)
             report = invoke("rollback" if mode == "rollback" else "upgrade")
-            assert report["schema"] == HEAD and report["program"] == old
+            assert report["schema"] == HEAD and report["program"] == old and report["source_build"] == pins[1]
         elif mode == "restore":
             from app.supervisor.backup import publish_backup
             source = root / "sample.zip"
@@ -387,6 +446,102 @@ def exercise_desktop(db, schemas, credentials, mode="upgrade"):
         assert start.call_count == stop.call_count
     owner.processes.close()
     exercise_initialization(db, bundle, schemas[2:4])
+
+
+def historical_state(db):
+    from app.supervisor.candidate import isolated
+    from app.supervisor.inventory import capture
+
+    gate = db.gate
+    active = gate.read_active()
+    history = gate.root / "backups" / active["cutover"]
+    files = [gate.active, gate.journal, history / "journal.json", history / "before.zip"]
+    with isolated(db, active["db_schema"]) as engine, engine.connect() as conn:
+        snapshot = capture(conn, gate.root / active["asset_root"])
+    return snapshot, [(path.stat().st_mtime_ns, path.read_bytes()) for path in files]
+
+
+def exercise_marked_source(db, config, slot):
+    from app.desktop.build_identity import fingerprint
+    from app.desktop.trial import Trial
+    from app.infrastructure.runtime_gate import RuntimeGate
+
+    baseline = historical_state(db)
+    config.values.pop("active_build")
+    for override in ({}, {"active_build": "0.4.1-b" + "0" * 32}):
+        with patch.dict(config.values, override):
+            atomic_json(config.path, config.values)
+            with pytest.raises(SystemExit, match="Conflicting source build records"):
+                invoke("upgrade")
+            assert historical_state(db) == baseline
+    config.values["active_build"] = slot
+    atomic_json(config.path, config.values)
+    program = Trial(config, RuntimeGate(config.library), None, HEAD, "test")
+    manifest = config.bundle / "payload-manifest.json"
+    target = read(manifest)
+    cli = program.directory / "GuLuNote.Cli.exe"
+    raw = cli.read_bytes()
+    cli.write_bytes(b"other approved CLI")
+    atomic_json(manifest, {**target, "trial_builds": [fingerprint(program.directory)]})
+    with pytest.raises(SystemExit, match="Source build slot mismatch"):
+        invoke("upgrade")
+    cli.write_bytes(raw)
+    with pytest.raises(Problem, match="Original build not approved"):
+        program.verify()
+    atomic_json(manifest, target)
+    atomic_json(config.path, {**config.values, "active_build": None})
+    with pytest.raises(Problem, match="Activation records changed"):
+        program.verify()
+    atomic_json(config.path, config.values)
+    assert historical_state(db) == baseline
+    print("OK missing, conflicting, wrong slot, withdrawn approval and changed config refused")
+
+
+def exercise_pre_slot(db, config, previous, replacement, prepare, allocate, processes):
+    """未分槽的 0017 安装。另一份同版本程序从未启用。"""
+    from sqlalchemy import inspect
+    from app.desktop.build_identity import fingerprint
+    from app.supervisor.candidate import isolated
+
+    active = db.gate.read_active()
+    assert "build" not in active and "active_build" not in config.values
+    baseline = historical_state(db)
+    manifest = config.bundle / "payload-manifest.json"
+    target = read(manifest)
+    previous.write_bytes(b"pre-slot CLI")
+    atomic_json(previous.parent / "_internal/payload-manifest.json", dict(
+        version=active["version"], schema_revision=HEAD, dirty=False, source_commit=PRE_SLOT))
+    original = fingerprint(previous.parent)
+    atomic_json(manifest, {**target, "trial_builds": [replacement]})
+    with pytest.raises(SystemExit, match="Original build not approved"):
+        invoke("upgrade")
+    assert historical_state(db) == baseline
+    unseen = previous.parent.rename(previous.parent.with_name("unavailable"))
+    with pytest.raises(SystemExit, match="Missing historical source directory"):
+        invoke("upgrade")
+    unseen.rename(previous.parent)
+    config.values["active_build"] = next(p.name for p in previous.parent.parent.glob("0.4.1-b*"))
+    atomic_json(config.path, config.values)
+    with pytest.raises(SystemExit, match="Conflicting source build records"):
+        invoke("upgrade")
+    config.values.pop("active_build")
+    atomic_json(config.path, config.values)
+    assert historical_state(db) == baseline
+    print("OK unmarked 0017, replacement alone approved, missing original or pointer slot refused")
+    atomic_json(manifest, {**target, "trial_builds": [original]})
+    report = invoke("upgrade")
+    assert report["source_build"] == original
+    allocate.assert_not_called()
+    processes.assert_not_called()
+    with pytest.raises(SystemExit, match="Original CLI does not support trial-schema"):
+        prepare("prepare", report)
+    assert processes.call_count == 1 and processes.call_args.kwargs["cwd"] == previous.parent
+    item = next(r for r in invoke("records")["requests"] if r["preview"] == report)
+    for name in ("candidate_schema", "trial_schema"):
+        with isolated(db, item[name]) as engine:
+            assert not inspect(engine).get_table_names()
+    assert historical_state(db) == baseline and Path(item["protection"]).is_file()
+    print("OK pre-slot 74675c7 unsupported, both databases empty, original and history unchanged")
 
 
 def exercise_retrieval_failure(active, directory, checked, existing):

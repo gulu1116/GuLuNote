@@ -1,7 +1,9 @@
 """Run only the pinned source build's migration and backup tools on an isolated copy."""
 
+import hashlib
 import os
 from pathlib import Path
+import re
 import shutil
 from tempfile import TemporaryDirectory
 from uuid import UUID
@@ -46,30 +48,75 @@ def disconnected():
     return all(row.kind == 24 or row.status in (0, 1, 2) for row in rows)
 
 
+def activated_directory(config, gate, revision):
+    """Resolve the historical launcher path without consulting the approval list."""
+    active = gate.original
+    values = config.values
+    valid(read(config.path) == values and gate.read_active() == active, "Activation records changed")
+    version = values["active_version"]
+    versions = config.bundle.parent.parent
+    if "cutover" in active:
+        valid(str(UUID(active["cutover"])) == active["cutover"], "Invalid source operation")
+        previous = gate.root / "backups" / active["cutover"] / "journal.json"
+        valid(previous.is_file() and gate.journal.is_file(), "Missing activation journal")
+        released = read(previous)
+        journal = read(gate.journal)
+        if journal != released:
+            # A power loss can leave a switching journal over the old active pointer.
+            valid(gate.intent.is_file(), "Uncertain installation journal")
+            intent = read(gate.intent)
+            valid(intent["operation"] == "cutover" and intent["old"] == active
+                  and intent["id"] == journal["id"] and journal["old"] == active
+                  and journal["phase"] == "switching", "Uncertain installation journal")
+        valid(released["new"] == active and released["phase"] == "released"
+              and released["id"] == active["cutover"] and active["version"] == version
+              and active["revision"] == revision == HEAD, "Cannot prove original activation")
+        valid(("build" in active) == ("active_build" in values)
+              and active.get("build") == values.get("active_build"), "Conflicting source build records")
+    else:
+        valid("build" not in active, "Missing activation journal")
+
+    if "active_build" not in values:
+        # Before build slots the installer and launcher used versions/<active_version> only.
+        return versions / version
+    slot = values["active_build"]
+    valid(isinstance(slot, str) and re.fullmatch(re.escape(version) + r"-b[0-9a-f]{32}", slot),
+          "Invalid source build slot")
+    return versions / slot
+
+
 class Trial:
-    def __init__(self, config, mysql, revision, mode):
+    def __init__(self, config, gate, mysql, revision, mode):
         self.mode = mode
-        version = config.values["active_version"]
-        manifest = read(config.bundle / "payload-manifest.json")
-        pins = manifest.get("trial_builds", [])
-        versions = config.bundle.parent.parent
-        slot = config.values.get("active_build")
-        matches = []
-        for directory in [versions / version, *versions.glob(version + "-b*")]:
-            if not directory.is_dir() or (slot and directory.name != slot):
-                continue
-            source = fingerprint(directory)
-            if (source["version"] == version and source["schema"] == revision
-                    and (source in pins or (directory == config.bundle.parent and slot == directory.name))):
-                matches.append((directory, source))
-        valid(len(matches) == 1, "Missing or ambiguous approved source build")
-        self.directory, self.identity = matches[0]
+        self.config = config
+        self.gate = gate
+        self.revision = revision
         self.mysql = mysql
         self.target = config.bundle.parent.name
+        self.directory, self.identity = self.source()
+
+    def source(self):
+        directory = activated_directory(self.config, self.gate, self.revision)
+        version = self.config.values["active_version"]
+        valid(directory.is_dir(), "Missing historical source directory")
+        source = fingerprint(directory)
+        valid(source["version"] == version and source["schema"] == self.revision,
+              "Source version or schema mismatch")
+        payload = directory / "_internal/payload-manifest.json"
+        if directory.name == version:
+            valid("trial_builds" not in read(payload), "Missing source build slot")
+        else:
+            manifest = hashlib.sha256(payload.read_bytes()).hexdigest()
+            valid(directory.name == version + "-b" + source["cli"][:16] + manifest[:16],
+                  "Source build slot mismatch")
+        pins = read(self.config.bundle / "payload-manifest.json").get("trial_builds", [])
+        current = directory == self.config.bundle.parent and "active_build" in self.config.values
+        valid(source in pins or current, "Original build not approved")
+        return directory, source
 
     def verify(self):
         valid(disconnected(), "Disconnect network adapters before legacy trial")
-        valid(fingerprint(self.directory) == self.identity, "Source build changed")
+        valid(self.source() == (self.directory, self.identity), "Source build changed")
 
     def run(self, engine, path, *, create):
         self.verify()
@@ -116,25 +163,7 @@ class SourceDatabase(Database):
             models()
             with self.engine.connect() as connection:
                 revision = schema(connection)
-            self.trial_program = Trial(config, mysql, revision, cfg.mode)
-            active = self.gate.original
-            if active.get("cutover"):
-                valid(str(UUID(active["cutover"])) == active["cutover"], "Invalid source operation")
-                previous = cfg.root / "backups" / active["cutover"] / "journal.json"
-                released = read(previous)
-                journal = read(self.gate.journal)
-                if journal != released:
-                    # A power loss can leave a switching journal over the old active pointer.
-                    intent = read(self.gate.intent)
-                    valid(intent["operation"] == "cutover" and intent["old"] == active
-                          and intent["id"] == journal["id"] and journal["old"] == active
-                          and journal["phase"] == "switching", "Uncertain installation journal")
-                valid(released["new"] == active and released["phase"] == "released"
-                      and released["id"] == active["cutover"]
-                      and active["version"] == self.trial_program.identity["version"]
-                      and active.get("build", self.trial_program.directory.name)
-                      == self.trial_program.directory.name and active["revision"] == HEAD,
-                      "Cannot prove original activation")
+            self.trial_program = Trial(config, self.gate, mysql, revision, cfg.mode)
         except BaseException:
             self.engine.dispose()
             raise
