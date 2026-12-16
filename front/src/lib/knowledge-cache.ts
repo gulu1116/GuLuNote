@@ -1,5 +1,5 @@
 import { type KnowledgeCard, type KnowledgeSource } from "./knowledge";
-import { type LibraryData } from "../data/types";
+import { type LibraryData, uid } from "../data/types";
 type Visible = Pick<LibraryData, "notes" | "tasks" | "assets" | "taskCursor">;
 export function sanitizeCards(cards: KnowledgeCard[], data: Visible) {
   return redactCards(cards, data, false);
@@ -20,12 +20,14 @@ function redactCard(
   c: KnowledgeCard,
   unavailable: (s: KnowledgeSource) => boolean,
   includeHistory = false,
+  marker?: (source: KnowledgeSource) => string | undefined,
 ) {
   const redact = (s: KnowledgeSource) =>
     unavailable(s)
       ? {
           ...s,
           status: "missing" as const,
+          missingRead: marker?.(s) ?? (s as CachedSource).missingRead,
           excerpt: "",
           current_excerpt: "",
           current_title: undefined,
@@ -89,8 +91,19 @@ const identity = (card: KnowledgeCard, source: KnowledgeSource) =>
     source.content_hash,
   ]);
 
-function mask(cards: KnowledgeCard[], missing: Set<string>) {
-  return cards.map((c) => redactCard(c, (s) => missing.has(identity(c, s))));
+type CachedSource = KnowledgeSource & { missingRead?: string };
+function mask(
+  cards: KnowledgeCard[],
+  missing: Set<string> | Map<string, string>,
+) {
+  return cards.map((c) =>
+    redactCard(
+      c,
+      (s) => missing.has(identity(c, s)),
+      false,
+      missing instanceof Map ? (s) => missing.get(identity(c, s)) : undefined,
+    ),
+  );
 }
 export function cachedCards(key: string, data: Visible) {
   const cards = JSON.parse(localStorage.getItem(key) || "[]");
@@ -106,26 +119,51 @@ export function saveCards(key: string, cards: KnowledgeCard[]) {
   return true;
 }
 
-// Only a missing source in a current response can revoke its cached copies.
-// A project history entry has no request_id on the wire, so do not infer a match.
-export function applyMissingSources(items: KnowledgeCard[], epoch: string) {
-  const missing = new Set<string>();
-  for (const card of items) {
-    if (!card.id || !card.request_id) continue;
-    for (const source of card.sources)
-      if (source.id && source.kind && source.status === "missing")
-        missing.add(identity(card, source));
-  }
-  if (!missing.size || !epoch) return;
-  updateCaches(
-    epoch,
-    (cards) => mask(cards, missing),
-    (key) => {
-      const pending = unpersisted.get(key) ?? new Set<string>();
-      for (const id of missing) pending.add(id);
-      unpersisted.set(key, pending);
-    },
-  );
+// A local observation ID travels only with the masked cache entry. Snapshot it
+// before issuing the request, since another page may confirm a loss meanwhile.
+function observations(
+  epoch: string,
+  visit: (key: string, marker: string) => void,
+) {
+  updateCaches(epoch, (cards) => {
+    for (const card of cards)
+      for (const source of card.sources as CachedSource[]) {
+        if (source.status === "missing" && source.missingRead)
+          visit(identity(card, source), source.missingRead);
+      }
+    return cards;
+  });
+}
+
+export function beginCardRead(epoch: string) {
+  const known = new Set<string>();
+  observations(epoch, (_, marker) => known.add(marker));
+  return (items: KnowledgeCard[]) => {
+    const later = new Map<string, string>();
+    observations(epoch, (id, marker) => {
+      if (!known.has(marker)) later.set(id, marker);
+    });
+    const missing = new Map<string, string>();
+    for (const card of items) {
+      if (!card.id || !card.request_id) continue;
+      for (const source of card.sources)
+        if (source.id && source.kind && source.status === "missing")
+          missing.set(identity(card, source), uid());
+    }
+    if (missing.size && epoch) {
+      updateCaches(
+        epoch,
+        (cards) => mask(cards, missing),
+        (key) => {
+          const pending = unpersisted.get(key) ?? new Set<string>();
+          for (const id of missing.keys()) pending.add(id);
+          unpersisted.set(key, pending);
+        },
+      );
+    }
+    for (const [id, mark] of later) if (!missing.has(id)) missing.set(id, mark);
+    return missing.size ? mask(items, missing) : items;
+  };
 }
 
 function updateCaches(

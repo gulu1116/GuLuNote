@@ -3,11 +3,7 @@ import { useCallback, useEffect, useState, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { api, getLibraryEpoch, write, recoveryScope } from "../data/server";
-import {
-  applyMissingSources,
-  cachedCards,
-  saveCards,
-} from "../lib/knowledge-cache";
+import { beginCardRead, cachedCards, saveCards } from "../lib/knowledge-cache";
 import { type KnowledgeCard } from "../lib/knowledge";
 import { SmartCollections } from "../components/SmartCollections";
 import { ProjectCard } from "../components/ProjectCard";
@@ -38,6 +34,7 @@ export function Knowledge() {
       const current = () =>
         id === sequence.current && access === recoveryScope();
       try {
+        const finishRead = beginCardRead(getLibraryEpoch());
         const r = await api(
           `/ai/cards?${tab === "review" ? "include_summary=true" : `kind=${tab}`}&due=${tab === "study" && due}&offset=${offset}`,
         );
@@ -47,18 +44,18 @@ export function Knowledge() {
           (!offset && !r.items.length && r.next_offset !== null)
         )
           return;
-        applyMissingSources(r.items, getLibraryEpoch());
+        const items = finishRead(r.items);
         setCards((old) => {
-          if (!offset) return r.items;
-          const ids = new Set(r.items.map((c: KnowledgeCard) => c.id));
-          return [...old.filter((c) => !ids.has(c.id)), ...r.items];
+          if (!offset) return items;
+          const ids = new Set(items.map((c) => c.id));
+          return [...old.filter((c) => !ids.has(c.id)), ...items];
         });
         setNext(r.next_offset);
         setOffline(false);
         setError("");
         if (!offset) {
           try {
-            if (saveCards(cache, r.items)) denied.delete(cache);
+            if (saveCards(cache, items)) denied.delete(cache);
           } catch {
             /* Cached reading is optional; online data remains available. */
           }

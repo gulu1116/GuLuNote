@@ -148,3 +148,83 @@ test("a partial task page masks unknown sources without destroying their saved c
     vi.unstubAllGlobals();
   }
 });
+
+test("a response started before another page masked a source cannot restore it", async () => {
+  const { beginCardRead, saveCards } = await import(
+    "../src/lib/knowledge-cache"
+  );
+  const { vi } = await import("vitest");
+  const storage = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    key: (i: number) => [...storage.keys()][i],
+    get length() {
+      return storage.size;
+    },
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => storage.set(key, value),
+  });
+  try {
+    const key = "gulunote.cards.epoch.study.true";
+    const review = "gulunote.cards.epoch.review.true";
+    const task = {
+      kind: "task",
+      id: "task",
+      status: "current",
+      excerpt: "private",
+      current_excerpt: "private",
+    };
+    const note = {
+      kind: "note",
+      id: "note",
+      status: "current",
+      excerpt: "readable",
+    };
+    const card = {
+      id: "card",
+      kind: "study",
+      request_id: "req",
+      body: "private",
+      payload: { answer: "private" },
+      sources: [task, note],
+    } as unknown as KnowledgeCard;
+    const other = { ...card, id: "other", request_id: "otherRequest" };
+    const rows = [card, other];
+    saveCards(key, rows);
+    const delayed = beginCardRead("epoch");
+    const hide = () =>
+      saveCards(
+        review,
+        beginCardRead("epoch")([
+          {
+            ...card,
+            state: "missing",
+            body: "",
+            payload: {},
+            sources: [
+              {
+                ...card.sources[0],
+                status: "missing",
+                excerpt: "",
+                current_excerpt: "",
+              },
+              card.sources[1],
+            ],
+          },
+        ]),
+      );
+    hide();
+    const masked = JSON.parse(storage.get(key)!);
+    expect(masked[0].sources[0].status).toBe("missing");
+    expect(JSON.stringify(masked[0])).not.toContain("private");
+    saveCards(key, delayed(rows));
+    expect(JSON.parse(storage.get(key)!)).toEqual(masked);
+    expect(masked[0].sources[1]).toEqual(note);
+    expect(masked[1]).toEqual(other);
+    const afterFirst = beginCardRead("epoch");
+    hide();
+    expect(afterFirst(rows)[0].body).toBe("");
+    expect(beginCardRead("epoch")(rows)).toEqual(rows);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
