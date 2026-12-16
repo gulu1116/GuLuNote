@@ -554,8 +554,15 @@ type WindowCommit = {
   library: string;
   epoch: string;
 };
-async function refreshNotes(ids: string[], window?: WindowCommit) {
-  if (!state) return loadServer();
+async function refreshNotes(
+  ids: string[],
+  window?: WindowCommit,
+  creation?: Origin,
+) {
+  if (!state) {
+    const loaded = await loadServer();
+    if (!creation) return loaded;
+  }
   const epoch = boot.library_epoch;
   const library = boot.library_id;
   let expected = window?.prior ?? (await sharedCursor(epoch));
@@ -589,6 +596,16 @@ async function refreshNotes(ids: string[], window?: WindowCommit) {
       epoch,
     );
   }
+  // A creation may complete only on an actual read of that ID. Never infer
+  // visibility from an old header, an empty response or an offline snapshot.
+  if (
+    creation &&
+    (notes.length !== 1 ||
+      notes[0].id !== ids[0] ||
+      !completeBody(notes[0], notes[0], creation) ||
+      notes[0].origin?.authorization_version !== creation.authorization_version)
+  )
+    throw Error("无法核对新笔记的在线读取结果");
   const received = new Map(notes.map((n) => [n.id, n]));
   const missing = unique.filter((id) => !received.has(id));
   const removed: string[] = [];
@@ -604,6 +621,7 @@ async function refreshNotes(ids: string[], window?: WindowCommit) {
     }
   }
   const current = await connect();
+  if (creation) checkScope(current, creation);
   if (
     current.library_epoch !== epoch ||
     current.library_id !== library ||
@@ -923,7 +941,7 @@ export function createOnce(note: Note) {
   if (!intent) {
     intent = (async () => {
       // The local placeholder ID changes on another click. Only persist the
-      // scope and operation number, never the title or body.
+      // scope, operation number and committed ID, never the title or body.
       const slot =
         "gulunote.create." +
         (await checksum(
@@ -951,20 +969,34 @@ export function createOnce(note: Note) {
       checkScope(current, proof);
       if (proof.folder_id !== params.folder_id || !proof.operation_id)
         throw Error("未确认的新建目标已变化，请核对后另建");
-      const body = { ...params, operation_id: proof.operation_id };
-      sessionStorage.setItem(slot, JSON.stringify(proof));
-      const result = await submit("/notes", "POST", body, !!saved);
-      if (
-        result.library_id !== library_id ||
-        result.library_epoch !== library_epoch ||
-        !result.id
-      )
-        throw Error("知识库已变化");
-      hydrated.add(result.id);
-      const data = await loadServer();
-      checkScope(boot, proof);
-      sessionStorage.removeItem(slot);
-      return { id: result.id as string, data };
+      if (!proof.created_id) {
+        const body = { ...params, operation_id: proof.operation_id };
+        sessionStorage.setItem(slot, JSON.stringify(proof));
+        const result = await submit("/notes", "POST", body, !!saved);
+        if (
+          result.library_id !== library_id ||
+          result.library_epoch !== library_epoch ||
+          typeof result.id !== "string" ||
+          !result.id
+        )
+          throw Error("知识库已变化");
+        proof.created_id = result.id;
+        sessionStorage.setItem(slot, JSON.stringify(proof));
+      }
+      const id: string = proof.created_id;
+      try {
+        const data = await refreshNotes([id], undefined, proof);
+        checkScope(boot, proof);
+        checkScope(boot, originalNote(data.notes.find((n) => n.id === id)));
+        hydrated.add(id);
+        sessionStorage.removeItem(slot);
+        return { id, data };
+      } catch (cause) {
+        throw new Error(
+          "笔记已创建，暂时无法在线读回。请核对连接和权限后重试，将继续打开原笔记。",
+          { cause },
+        );
+      }
     })().finally(() => creating.delete(key));
     creating.set(key, intent);
   }

@@ -2354,3 +2354,168 @@ it.each([
     }
   },
 );
+
+it.each(["offline", "receipt", "503", "wrong id", "empty", "epoch", "revoked"])(
+  "keeps a committed creation until its exact online read succeeds (%s)",
+  async (fault) => {
+    const base = fetch;
+    const input = {
+      ...(await server.loadServer()).notes[0],
+      title: "合成新建",
+      body: "合成输入",
+    };
+    const posts: any[] = [],
+      receipts: string[] = [],
+      reads: string[] = [],
+      navigation: string[] = [];
+    const slots = vi.spyOn(sessionStorage, "setItem");
+    let committed = false,
+      broken = true,
+      auth = "1",
+      lose = fault === "receipt";
+    const created = () => ({
+      ...note,
+      ...posts.at(-1),
+      id: "created-" + posts.length,
+      edit_token: "created-proof",
+      content_hash: "created-hash",
+    });
+    vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+      const { pathname, searchParams } = new URL(url, "http://localhost");
+      if (pathname.endsWith("/notes") && options.method === "POST") {
+        posts.push(JSON.parse(String(options.body)));
+        if (lose) {
+          offline = true;
+          throw new TypeError("response lost");
+        }
+        committed = true;
+        return Response.json({ data: created() });
+      }
+      if (pathname.includes("/operations/")) {
+        receipts.push(pathname.split("/").at(-1)!);
+        committed = true;
+        return Response.json({
+          data: { state: "committed", result: created() },
+        });
+      }
+      if (pathname.endsWith("/bootstrap") && auth !== "1") {
+        const body = await (await base(url, options)).json();
+        body.data.authorization_version = auth;
+        return Response.json(body);
+      }
+      if (
+        committed &&
+        broken &&
+        fault !== "503" &&
+        fault !== "empty" &&
+        fault !== "wrong id"
+      )
+        throw new TypeError("connection lost after commit");
+      if (
+        pathname.endsWith("/note-bundles") &&
+        searchParams.get("note_ids")?.includes("created-")
+      ) {
+        reads.push(searchParams.get("note_ids")!);
+        if (broken && fault === "503")
+          return Response.json(
+            { error: { message: "later" } },
+            { status: 503 },
+          );
+        const notes =
+          broken && fault === "empty"
+            ? []
+            : [
+                broken && fault === "wrong id"
+                  ? { ...created(), id: note.id }
+                  : created(),
+              ];
+        return Response.json({ data: { notes, assets: [], versions: [] } });
+      }
+      return base(url, options);
+    });
+    let repo = await import("../src/data/repository");
+    const click = async (id: string) => {
+      const execute = repo.demoMode ? server.executeServer : repo.execute;
+      const data = await execute({
+        type: "note.create",
+        note: { ...input, id },
+      });
+      navigation.push(repo.resolveCreated(id));
+      return data;
+    };
+    async function reload() {
+      vi.resetModules();
+      server = await import("../src/data/server");
+      repo = await import("../src/data/repository");
+      await server.loadServer();
+    }
+    if (lose) {
+      await expect(click("lost")).rejects.toThrow();
+      offline = lose = false;
+      await reload();
+    }
+    const first = await click("first").then(
+      () => "resolved",
+      (error: Error) => error.message,
+    );
+    const target = repo.resolveCreated("first");
+    const slot = slots.mock.calls.find(([key]) =>
+      key.startsWith("gulunote.create."),
+    )![0];
+    const saved = sessionStorage.getItem(slot);
+    const early = [...navigation];
+    committed = false;
+    broken = false;
+    if (fault === "epoch") epoch = "epoch-b";
+    if (fault === "revoked") auth = "2";
+    await reload();
+    const attempts = await Promise.allSettled([
+      click("retry"),
+      click("double"),
+    ]);
+    console.log(
+      "creation",
+      repo.demoMode ? "server" : "repository",
+      fault,
+      first,
+      early,
+      posts.length,
+      receipts.length,
+      reads,
+      navigation,
+    );
+    expect(first).toContain("已创建");
+    expect(target).toBe("first");
+    expect(early).toEqual([]);
+    expect(saved).not.toContain("合成");
+    expect(JSON.parse(saved!)).toMatchObject({
+      operation_id: posts[0].operation_id,
+      created_id: "created-1",
+    });
+    expect(posts).toHaveLength(1);
+    expect(receipts).toEqual(
+      fault === "receipt" ? [posts[0].operation_id] : [],
+    );
+    if (fault === "epoch" || fault === "revoked") {
+      expect(attempts.map((a) => a.status)).toEqual(["rejected", "rejected"]);
+      expect(navigation).toEqual([]);
+      expect(sessionStorage.getItem(slot)).toBe(saved);
+      expect(reads).toEqual([]);
+      return;
+    }
+    for (const a of attempts) {
+      if (a.status !== "fulfilled") throw a.reason;
+      expect(a.value.notes.find((n) => n.id === "created-1")).toMatchObject({
+        body: input.body,
+        origin: { edit_token: "created-proof" },
+      });
+    }
+    expect(navigation).toEqual(["created-1", "created-1"]);
+    expect(reads.at(-1)).toBe("created-1");
+    expect(sessionStorage.getItem(slot)).toBeNull();
+    await click("another");
+    expect(posts).toHaveLength(2);
+    expect(posts[0].operation_id).not.toBe(posts[1].operation_id);
+    expect(navigation.at(-1)).toBe("created-2");
+  },
+);
