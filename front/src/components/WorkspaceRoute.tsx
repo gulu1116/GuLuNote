@@ -12,13 +12,14 @@ import { RecoverNote } from "../pages/Trash";
 import {
   api,
   getLibraryEpoch,
+  getAuthorizationVersion,
   libraryScope,
   recoveryGroup,
   recoveryScope,
   type RecoveryGroup,
 } from "../data/server";
 import { workspace, remember } from "../data/workspace";
-import { sectionNames, type LibraryData } from "../data/types";
+import { sectionNames, type LibraryData, uid } from "../data/types";
 import { isNetworkError } from "../lib/network-errors";
 
 async function conflict() {
@@ -66,24 +67,58 @@ async function collection(id: string) {
     throw Error("原合集已失效");
 }
 
-async function checkNote(id: string, data: LibraryData, demo: boolean) {
+export async function checkNote(
+  id: string,
+  data: LibraryData,
+  demo: boolean,
+  active = () => true,
+) {
   const note = data.notes.find((n) => n.id === id);
   if (demo) {
     if (!note) throw Error("原文档已失效");
     return;
   }
+  // 拒读只限制该库代和原 ID 的离线打开，不删除缓存或独立草稿。
+  const scope = recoveryScope();
+  const library = libraryScope();
+  const key = ["note-access-denied", library, id];
+  const db = await local;
+  const before = await db.get("state", key);
+  let item;
   try {
-    const item = await api("/notes/" + encodeURIComponent(id), {
-      cache: "no-store",
-    });
-    if (
-      item.id !== id ||
-      item.library_id + "." + item.library_epoch !== libraryScope()
-    )
-      throw Error("无法核实原文档");
+    item = await api("/notes/" + encodeURIComponent(id), { cache: "no-store" });
   } catch (e) {
-    if (!isNetworkError(e) || !note?.cached) throw e;
+    if (
+      [401, 403, 404, 410].includes((e as { status: number }).status) &&
+      library === libraryScope()
+    )
+      await db.put("state", uid(), key);
+    if (
+      !isNetworkError(e) ||
+      !note?.cached ||
+      scope !== recoveryScope() ||
+      (await db.get("state", key))
+    )
+      throw e;
+    return;
   }
+  if (
+    item?.id !== id ||
+    item.library_id + "." + item.library_epoch !== library ||
+    item.authorization_version !== getAuthorizationVersion() ||
+    typeof item.markdown !== "string" ||
+    !item.edit_token ||
+    !active() ||
+    scope !== recoveryScope()
+  )
+    throw Error("无法核实原文档");
+  // 迟到成功不得解除请求开始后新增的拒读标记，跨页比较和删除在同一事务内。
+  const tx = db.transaction("state", "readwrite");
+  const latest = await tx.store.get(key);
+  if (latest !== before || !active() || scope !== recoveryScope())
+    throw Error("请重新核对原文档");
+  if (latest) await tx.store.delete(key);
+  await tx.done;
 }
 
 export async function startup(data: LibraryData, demo: boolean) {
@@ -134,9 +169,9 @@ export function Target({ children }: { children: ReactNode }) {
   const { id, folderId, section } = useParams();
   const { pathname, search, key: entry } = useLocation();
   const navigate = useNavigate();
-  const scope = useMemo(recoveryScope, [id, entry]);
   const { mode, data, reload } = useLibrary();
   const [attempt, setAttempt] = useState(0);
+  const scope = useMemo(recoveryScope, [id, entry, attempt]);
   const [state, setState] = useState<{
     key: string;
     error?: string;
@@ -158,7 +193,7 @@ export function Target({ children }: { children: ReactNode }) {
     async function resolve() {
       if (id) {
         if (scope !== recoveryScope()) throw Error();
-        await checkNote(id, data!, mode === "demo");
+        await checkNote(id, data!, mode === "demo", () => active);
         if (scope !== recoveryScope()) throw Error();
         if (active && !data!.notes.some((n) => n.id === id)) await reload();
         if (scope !== recoveryScope()) throw Error();
@@ -266,6 +301,7 @@ export function Target({ children }: { children: ReactNode }) {
           {folderId && <Link to="/trash">在回收站查找</Link>}
           <button
             className="secondary"
+            autoFocus
             onClick={() => setAttempt((v) => v + 1)}
           >
             重新核对

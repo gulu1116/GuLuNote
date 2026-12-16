@@ -2123,3 +2123,76 @@ it.each(["cancel", "submit", "empty", "unsupported", "unknown"])(
     }
   },
 );
+
+it.each([403, 410])(
+  "blocks cached opens after %i until a fresh online read of this ID and scope",
+  async (status) => {
+    try {
+      const data = await server.loadServer();
+      const n = data.notes[0];
+      n.cached = true;
+      const { checkNote } = await import("../src/components/WorkspaceRoute");
+      const db = await (await import("../src/data/note-cache")).local;
+      await db.put("drafts", { body: "independent" }, n.id);
+      const detail = {
+        ...note,
+        library_id: "lib",
+        library_epoch: epoch,
+        authorization_version: "1",
+        edit_token: "ok",
+      };
+      const base = fetch;
+      let read = async (): Promise<Response> => {
+        throw new TypeError("offline");
+      };
+      vi.stubGlobal("fetch", (url: string, o?: RequestInit) =>
+        url.endsWith("/notes/" + n.id) ? read() : base(url, o),
+      );
+      const open = () => checkNote(n.id, data, false);
+      const unavailable = read;
+      await open();
+      let release!: (r: Response) => void;
+      read = () =>
+        new Promise<Response>((r) => {
+          release = r;
+        });
+      const late = open();
+      await vi.waitFor(() => expect(release).toBeTypeOf("function"));
+      read = async () =>
+        Response.json({ error: { message: "no" } }, { status });
+      await expect(open()).rejects.toThrow("no");
+      // 另一页写回迟到的正文和目录快照，重载沿用同一份 IndexedDB。
+      vi.resetModules();
+      const other = await import("../src/data/note-cache");
+      await other.rememberBodies(data, epoch);
+      await other.cacheHeaders(data, epoch);
+      const reloaded = await import("../src/data/server");
+      await reloaded.connect();
+      const retry = await import("../src/components/WorkspaceRoute");
+      release(Response.json({ data: detail }));
+      await expect(late).rejects.toThrow("重新核对");
+      read = unavailable;
+      await expect(open()).rejects.toThrow();
+      await expect(
+        retry.checkNote(n.id, (await other.migrateCache()).data, false),
+      ).rejects.toThrow();
+      epoch = "epoch-b";
+      await server.connect();
+      await open();
+      epoch = "epoch-a";
+      await server.connect();
+      read = async () =>
+        Response.json({ data: { ...detail, authorization_version: "2" } });
+      await expect(open()).rejects.toThrow();
+      read = unavailable;
+      await expect(open()).rejects.toThrow();
+      read = async () => Response.json({ data: detail });
+      await open();
+      read = unavailable;
+      await open();
+      expect(await db.get("drafts", n.id)).toEqual({ body: "independent" });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  },
+);

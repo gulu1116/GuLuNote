@@ -47,6 +47,7 @@ let online = true;
 export const capabilities = () => boot?.capabilities;
 export const libraryScope = () =>
   boot ? boot.library_id + "." + boot.library_epoch : "demo";
+export const getAuthorizationVersion = () => boot?.authorization_version;
 export const getLibraryEpoch = () => boot?.library_epoch || "";
 export const getSyncNotice = () => syncNotice;
 const aliases = new Map<string, string>();
