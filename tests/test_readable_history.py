@@ -118,3 +118,14 @@ def test_mapped_history(client, db):
                 conn.execute(update(jobs).where(jobs.c.id == first["job_id"]).values(epoch=uid()))
             assert current.get("/api/v1/ai/requests/"+first["request_id"]).status_code == 404
             assert current.get(path).status_code == 404
+
+            history_path = "/api/v1/ai/history?session_id=" + other["session_id"]
+            assert current.get(history_path).json()["data"]["items"][0]["evidence"][0]["excerpt"]
+            for url in (history_path, "/api/v1/ai/cards?include_summary=true"):
+                denied = current.get(url, headers={"host": "invalid.invalid"})
+                assert denied.status_code == 403 and denied.json()["error"]["code"] == "INVALID_HOST"
+            with db.engine.begin() as conn:
+                conn.execute(update(jobs).where(jobs.c.id == other["job_id"]).values(epoch=uid()))
+            assert current.get(history_path).json()["data"] == {"items": [], "next_before": None}
+            assert current.get("/api/v1/ai/requests/" + other["request_id"]).status_code == 404
+            assert len(current.get("/api/v1/ai/history?session_id=" + sid).json()["data"]["items"]) == 1

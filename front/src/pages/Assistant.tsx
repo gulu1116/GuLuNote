@@ -9,14 +9,16 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ConnectionHint } from "../components/ConnectionHint";
 import { ProviderChoice } from "../components/ProviderChoice";
-import { api, write, resetConversation, capabilities } from "../data/server";
-import { useLibrary } from "../data/context";
+import { readDenied } from "../lib/network-errors";
 import {
-  type Evidence,
-  type QuestionOptions,
-  sectionNames,
-  uid,
-} from "../data/types";
+  api,
+  write,
+  resetConversation,
+  capabilities,
+  recoveryScope,
+} from "../data/server";
+import { useLibrary } from "../data/context";
+import { type QuestionOptions, sectionNames, uid } from "../data/types";
 import { askLibrary, demoMode } from "../data/repository";
 import { folderPath, notesInScope } from "../lib/domain";
 import { aiErrorMessage } from "../lib/ai-errors";
@@ -149,7 +151,23 @@ export function Assistant() {
     [error, setError] = useState(""),
     [busy, setBusy] = useState(""),
     [elapsed, setElapsed] = useState(0),
-    [evidence, setEvidence] = useState<Evidence | null>(null);
+    [citation, setCitation] = useState<{ request: string; id: string }>();
+  const evidence = entries
+    .find((e) => e.id === citation?.request)
+    ?.answer?.evidence.find((e) => e.id === citation?.id);
+  const historyGeneration = useRef(0);
+  const pageGeneration = useRef(0);
+  const access = recoveryScope();
+  function hideHistory() {
+    pageGeneration.current++;
+    setEntries((rows) =>
+      rows.filter((e) => e.id.startsWith("draft-") && !e.answer),
+    );
+    setCitation(undefined);
+    setSessionTitle("");
+    setOlder(null);
+    cursorInitialized.current = false;
+  }
   const initialProviderResolved = useRef(false);
   const [binding, setBinding] = useState({
     providerId: initial?.providerId,
@@ -178,10 +196,29 @@ export function Assistant() {
   useEffect(() => {
     if (demoMode || busy || !sessionId) return;
     let active = true;
-    const load = () =>
-      api("/ai/history?session_id=" + encodeURIComponent(sessionId))
+    const load = () => {
+      const generation = ++historyGeneration.current;
+      const current = () =>
+        active &&
+        generation === historyGeneration.current &&
+        activeSession.current === sessionId &&
+        access === recoveryScope();
+      return api("/ai/history?session_id=" + encodeURIComponent(sessionId))
         .then((r) => {
-          if (active) {
+          if (current()) {
+            if (
+              !Array.isArray(r.items) ||
+              r.items.some((item: any) => item.session_id !== sessionId)
+            ) {
+              setHistoryLoading(false);
+              return;
+            }
+            if (!r.items.length) {
+              // Only a complete first query is authoritative for this session.
+              if (r.next_before === null) hideHistory();
+              setHistoryLoading(false);
+              return;
+            }
             setEntries((old) =>
               [
                 ...old.filter(
@@ -207,11 +244,13 @@ export function Assistant() {
           }
         })
         .catch((e) => {
-          if (active) {
+          if (current()) {
+            if (readDenied(e)) hideHistory();
             setError(e.message);
             setHistoryLoading(false);
           }
         });
+    };
     void load();
     const timer = waiting ? setInterval(load, 1500) : undefined;
     window.addEventListener("focus", load);
@@ -220,7 +259,7 @@ export function Assistant() {
       clearInterval(timer);
       window.removeEventListener("focus", load);
     };
-  }, [busy, notesKey, waiting, sessionId]);
+  }, [access, busy, notesKey, waiting, sessionId]);
   useEffect(() => () => controller.current?.abort(), []);
   useEffect(() => {
     if (followBottom.current && scroll.current)
@@ -297,6 +336,8 @@ export function Assistant() {
     };
   }, [initial?.collectionId]);
   const newTopic = () => {
+    pageGeneration.current++;
+    setCitation(undefined);
     resetConversation();
     setSessionId("");
     setSessionTitle("");
@@ -339,6 +380,8 @@ export function Assistant() {
                 : "selected";
       const p = configured.items.find((p: Provider) => p.id === c.provider_id);
       if (p) localStorage.setItem("gulunote.provider", p.id);
+      pageGeneration.current++;
+      setCitation(undefined);
       resetConversation();
       setProvider(p);
       setBinding({
@@ -397,13 +440,23 @@ export function Assistant() {
   const loadOlder = async () => {
     if (!older || loadingOlder) return;
     const sid = sessionId;
+    const generation = pageGeneration.current;
+    const current = () =>
+      activeSession.current === sid &&
+      generation === pageGeneration.current &&
+      access === recoveryScope();
     const height = scroll.current?.scrollHeight || 0;
     setLoadingOlder(true);
     try {
       const r = await api(
         `/ai/history?session_id=${encodeURIComponent(sid)}&before_id=${encodeURIComponent(older)}`,
       );
-      if (activeSession.current !== sid) return;
+      if (
+        !current() ||
+        !Array.isArray(r.items) ||
+        r.items.some((item: any) => item.session_id !== sid)
+      )
+        return;
       followBottom.current = false;
       setEntries((old) => [
         ...r.items
@@ -417,7 +470,10 @@ export function Assistant() {
           scroll.current.scrollTop += scroll.current.scrollHeight - height;
       });
     } catch (e) {
-      if (activeSession.current === sid) setError((e as Error).message);
+      if (current()) {
+        if (readDenied(e)) hideHistory();
+        setError((e as Error).message);
+      }
     } finally {
       setLoadingOlder(false);
     }
@@ -455,7 +511,7 @@ export function Assistant() {
     setNotice("");
     setBusy(id);
     setError("");
-    setQuestion("");
+    if (!retry) setQuestion("");
     const current: Entry = {
       id,
       question: text,
@@ -849,7 +905,10 @@ export function Assistant() {
             ready={ready}
             locked={locked}
             timezone={data!.preferences.timezone}
-            setEvidence={setEvidence}
+            setEvidence={(e) => {
+              const row = entries.find((i) => i.answer?.evidence.includes(e));
+              if (row) setCitation({ request: row.id, id: e.id });
+            }}
             setError={setError}
             submit={submit}
           />
@@ -954,8 +1013,8 @@ export function Assistant() {
           </button>
         </Modal>
       )}
-      {evidence && (
-        <Modal side title="来源段落" onClose={() => setEvidence(null)}>
+      {evidence?.quote && (
+        <Modal side title="来源段落" onClose={() => setCitation(undefined)}>
           <h3>{evidence.title}</h3>
           <small>{evidence.path}</small>
           <p className="inline-note">

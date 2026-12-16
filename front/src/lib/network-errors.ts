@@ -22,3 +22,8 @@ export function requestError(error: unknown, signal?: AbortSignal): Error {
     },
   );
 }
+
+export function readDenied(error: unknown) {
+  const status = (error as { status?: number } | null)?.status;
+  return status === 401 || status === 403;
+}

@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
+import { readDenied, isNetworkError } from "../lib/network-errors";
+import { useCallback, useEffect, useState, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useLibrary } from "../data/context";
-import { api, getLibraryEpoch, write } from "../data/server";
+import { api, getLibraryEpoch, write, recoveryScope } from "../data/server";
 import { sanitizeCards } from "../lib/knowledge-cache";
 import { type KnowledgeCard } from "../lib/knowledge";
 import { SmartCollections } from "../components/SmartCollections";
@@ -22,13 +23,26 @@ export function Knowledge() {
     [updating, setUpdating] = useState<KnowledgeCard>(),
     [scope, setScope] = useState<Record<string, unknown>>();
   const cache = "gulunote.cards." + getLibraryEpoch() + "." + tab + "." + due;
+  const sequence = useRef(0);
+  const denied = useRef(new Set<string>());
+  const access = recoveryScope();
   const load = useCallback(
     async (offset = 0) => {
       if (demoMode || tab === "collections") return;
+      const id = ++sequence.current;
+      const current = () =>
+        id === sequence.current && access === recoveryScope();
       try {
         const r = await api(
           `/ai/cards?${tab === "review" ? "include_summary=true" : `kind=${tab}`}&due=${tab === "study" && due}&offset=${offset}`,
         );
+        if (
+          !current() ||
+          !Array.isArray(r.items) ||
+          (!offset && !r.items.length && r.next_offset !== null)
+        )
+          return;
+        if (!offset) denied.current.delete(cache);
         setCards((old) => (offset ? [...old, ...r.items] : r.items));
         setNext(r.next_offset);
         setOffline(false);
@@ -41,7 +55,18 @@ export function Knowledge() {
           }
         }
       } catch (e) {
-        if (!offset) {
+        if (!current()) return;
+        if (readDenied(e)) {
+          denied.current.add(cache);
+          setCards([]);
+          setUpdating(undefined);
+          setScope(undefined);
+          setNext(null);
+          setOffline(false);
+          setError((e as Error).message);
+          return;
+        }
+        if (!offset && !denied.current.has(cache) && isNetworkError(e)) {
           try {
             setCards(
               sanitizeCards(
@@ -53,17 +78,20 @@ export function Knowledge() {
             setCards([]);
           }
         }
-        setOffline(true);
+        setOffline(isNetworkError(e) && !denied.current.has(cache));
         setError((e as Error).message);
       }
     },
-    [tab, due, cache, data],
+    [access, tab, due, cache, data],
   );
   useEffect(() => {
     setCards([]);
     setUpdating(undefined);
     setScope(undefined);
     void load();
+    return () => {
+      sequence.current++;
+    };
   }, [load]);
   useEffect(() => {
     const refreshOnFocus = () => void load();
