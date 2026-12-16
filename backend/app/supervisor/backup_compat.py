@@ -1,5 +1,7 @@
 """Explicit upgrades of verified backup data; never execute code from a package."""
 
+from copy import deepcopy
+
 from app.core.errors import require
 
 REVISIONS = [
@@ -40,6 +42,28 @@ def upgrade_snapshot(tables, manifest, target):
         "旧备份数量不一致",
         422,
     )
+    if target == "0017_library_safety":
+        required = {
+            "library_heads": {"library_id", "last_change_seq", "tree_revision", "search_revision"},
+            "operation_receipts": {
+                "library_id", "epoch", "operation_id", "request_hash", "http_status", "response_json",
+            },
+        }
+        require(
+            not {"business_events", "library_history_epochs"} & tables.keys()
+            and required.keys() <= tables.keys()
+            and len(tables["library_heads"]) == 1
+            and all(
+                isinstance(row, dict) and row.keys() == fields
+                and all(value is not None for value in row.values())
+                for name, fields in required.items() for row in tables[name]
+            ),
+            "INVALID_BACKUP",
+            "Invalid source library or receipt rows",
+            422,
+        )
+    # 分步升级可能在后续表才发现错误，不向调用方暴露部分转换结果。
+    tables = deepcopy(tables)
     if source == "6f8bae938482":
         for table, fields in [
             ("notes", ["archived_at", "trashed_at", "trash_group_id"]),
@@ -98,15 +122,10 @@ def upgrade_snapshot(tables, manifest, target):
             require(name not in tables, "INVALID_BACKUP", "旧备份包含新版本表", 422)
             tables[name] = []
     if target == "0017_library_safety":
-        for name in ["business_events", "library_history_epochs"]:
-            require(name not in tables, "INVALID_BACKUP", "Unexpected history table", 422)
-            tables[name] = []
-        for row in tables["library_heads"]:
-            require(not {"write_seq", "first_write_seq", "authorization_version"} & row.keys(),
-                    "INVALID_BACKUP", "Unexpected library fields", 422)
-            row.update(write_seq=0, first_write_seq=None, authorization_version=1)
+        tables["business_events"] = []
+        tables["library_history_epochs"] = []
+        tables["library_heads"][0].update(write_seq=0, first_write_seq=None, authorization_version=1)
         for row in tables["operation_receipts"]:
-            require(not {"route", "local_only"} & row.keys(), "INVALID_BACKUP", "Unexpected receipt fields", 422)
             row.update(route=None, local_only=True)
     return tables, {
         **manifest,

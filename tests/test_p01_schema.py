@@ -1,3 +1,8 @@
+from copy import deepcopy
+
+import pytest
+from app.core.errors import Problem
+from app.core.types import uid, digest
 from sqlalchemy import inspect
 
 from app.infrastructure.schema import metadata
@@ -9,14 +14,50 @@ def test_registered_schema(db):
     assert set(schema.get_table_names()) == set(metadata.tables) | {"alembic_version"}
     for name, table in metadata.tables.items():
         assert set(table.c.keys()) == {column["name"] for column in schema.get_columns(name)}
-    rows = {"library_heads": [{}], "operation_receipts": [{}]}
-    data, manifest = upgrade_snapshot(
-        rows, {"counts": dict.fromkeys(rows, 1), "schema_revision": "0016_knowledge"},
-        "0017_library_safety",
+
+
+def test_legacy_heads_and_receipts():
+    lid, epoch, operation = uid(), uid(), uid()
+    head = dict(library_id=lid, last_change_seq=12, tree_revision=3, search_revision=4)
+    receipt = dict(
+        library_id=lid, epoch=epoch, operation_id=operation,
+        request_hash=digest({"route": "POST /notes",
+                             "payload": {"operation_id": operation, "library_epoch": epoch}}),
+        http_status=200, response_json={"id": uid(), "revision": "1"},
     )
+    rows = {"library_heads": [head], "operation_receipts": [receipt]}
+    target = "0017_library_safety"
+    source = {"counts": dict.fromkeys(rows, 1), "schema_revision": "0016_knowledge"}
+    original = deepcopy((rows, source))
+    data, manifest = upgrade_snapshot(rows, source, target)
+    assert (rows, source) == original
     assert data["library_heads"] == [
-        {"write_seq": 0, "first_write_seq": None, "authorization_version": 1}
+        dict(head, write_seq=0, first_write_seq=None, authorization_version=1)
     ]
-    assert data["operation_receipts"] == [{"route": None, "local_only": True}]
+    assert data["operation_receipts"] == [dict(receipt, route=None, local_only=True)]
     assert data["business_events"] == data["library_history_epochs"] == []
     assert manifest["counts"]["business_events"] == 0
+    assert upgrade_snapshot(data, manifest, target) == (data, manifest)
+
+    for name, extra in (("library_heads", "write_seq"), ("operation_receipts", "local_only")):
+        for defect in ("missing", "null", "count", "field", "extra", "collection", "null_field"):
+            bad, meta = deepcopy(original)
+            if defect == "missing":
+                del bad[name], meta["counts"][name]
+            elif defect == "null":
+                bad[name][0] = None
+            elif defect == "count":
+                meta["counts"][name] += 1
+            elif defect == "field":
+                del bad[name][0]["library_id"]
+            elif defect == "extra":
+                bad[name][0][extra] = 0
+            elif defect == "collection":
+                bad[name] = {}
+            else:
+                bad[name][0]["library_id"] = None
+            unchanged = deepcopy((bad, meta))
+            with pytest.raises(Problem) as err:
+                upgrade_snapshot(bad, meta, target)
+            assert (err.value.code, err.value.status) == ("INVALID_BACKUP", 422)
+            assert (bad, meta) == unchanged
