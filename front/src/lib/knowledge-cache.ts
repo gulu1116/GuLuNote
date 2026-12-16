@@ -13,39 +13,43 @@ function redactCards(cards: KnowledgeCard[], data: Visible, persist = false) {
     // 缺页时展示仍遮蔽未核实来源，避免把暂时缺页固化为永久删除。
     (s.kind === "task" && !tasks.has(s.id) && !(persist && data.taskCursor)) ||
     (s.kind === "pdf" && !assets.has(s.id));
-  return cards.map((c) => redactCard(c, unavailable, true));
+  return cards.map((c) => redactCard(c, unavailable));
 }
+
+type Version = NonNullable<KnowledgeCard["history"]>[number];
+type CachedSource = KnowledgeSource & { missingRead?: string };
 
 function redactCard(
   c: KnowledgeCard,
-  unavailable: (s: KnowledgeSource) => boolean,
-  includeHistory = false,
-  marker?: (source: KnowledgeSource) => string | undefined,
+  unavailable: (
+    s: KnowledgeSource,
+    version?: Version,
+  ) => boolean | string | undefined,
 ) {
-  const redact = (s: KnowledgeSource) =>
-    unavailable(s)
-      ? {
-          ...s,
-          status: "missing" as const,
-          missingRead: marker?.(s) ?? (s as CachedSource).missingRead,
-          excerpt: "",
-          current_excerpt: "",
-          current_title: undefined,
-          current_path: [],
-          path: [],
-          title: "来源不可用",
-        }
-      : s;
-  const history = !includeHistory
-    ? c.history
-    : c.history?.map((h) => ({
-        ...h,
-        body: h.sources.some(unavailable) ? "" : h.body,
-        sources: h.sources.map(redact),
-      }));
-  if (!c.sources.some(unavailable))
-    return includeHistory ? { ...c, history } : c;
-  const sources = c.sources.map(redact);
+  function redact(s: CachedSource, version?: Version) {
+    const loss = unavailable(s, version);
+    if (!loss) return s;
+    return {
+      ...s,
+      status: "missing" as const,
+      missingRead: typeof loss === "string" ? loss : s.missingRead,
+      excerpt: "",
+      current_excerpt: "",
+      current_title: undefined,
+      current_path: [],
+      path: [],
+      title: "来源不可用",
+    };
+  }
+  const history = c.history?.map((h) => {
+    const sources = h.sources.map((s) => redact(s, h));
+    return sources.some((s, i) => s !== h.sources[i])
+      ? { ...h, body: "", sources }
+      : h;
+  });
+  const sources = c.sources.map((s) => redact(s));
+  if (!sources.some((s, i) => s !== c.sources[i]))
+    return history?.some((h, i) => h !== c.history![i]) ? { ...c, history } : c;
   return {
     ...c,
     title: c.kind === "study" ? "来源不可用的回顾卡" : c.title,
@@ -79,32 +83,64 @@ export function sanitizeKnowledgeCache(data: Visible, epoch: string) {
 // Keep only source identities for failed writes, never the rejected text.
 // These guards survive route changes within this document.
 const unpersisted = new Map<string, Set<string>>();
-const identity = (card: KnowledgeCard, source: KnowledgeSource) =>
-  JSON.stringify([
+// Old project history omits request_id. The immutable revision within this
+// card identifies the saved version independently of the current request.
+const present = (value: unknown) =>
+  typeof value === "string" && value.length > 0;
+function identity(
+  card: KnowledgeCard,
+  source: KnowledgeSource,
+  version?: Version,
+) {
+  if (
+    !present(card.id) ||
+    !["project", "study", "summary"].includes(card.kind) ||
+    !present(source.id) ||
+    !present(source.content_hash) ||
+    !Number.isSafeInteger(source.source_revision) ||
+    (source.source_revision ?? 0) <= 0
+  )
+    return;
+  if (
+    version
+      ? card.kind !== "project" ||
+        !present(version.revision) ||
+        !present(version.updated_at)
+      : !present(card.request_id)
+  )
+    return;
+  if (source.kind === "task") {
+    if (source.note_id !== null) return;
+  } else if (source.kind === "note") {
+    if (source.note_id !== source.id) return;
+  } else if (source.kind !== "pdf" || !present(source.note_id)) return;
+  return JSON.stringify([
     card.kind,
     card.id,
-    card.request_id,
+    version
+      ? ["version", version.revision, version.updated_at]
+      : ["request", card.request_id],
     source.kind,
     source.id,
     source.note_id,
     source.source_revision,
     source.content_hash,
   ]);
+}
 
-type CachedSource = KnowledgeSource & { missingRead?: string };
 function mask(
   cards: KnowledgeCard[],
   missing: Set<string> | Map<string, string>,
 ) {
-  return cards.map((c) =>
-    redactCard(
-      c,
-      (s) => missing.has(identity(c, s)),
-      false,
-      missing instanceof Map ? (s) => missing.get(identity(c, s)) : undefined,
-    ),
+  return cards.map((card) =>
+    redactCard(card, (source, version) => {
+      const id = identity(card, source, version);
+      if (!id) return false;
+      return missing instanceof Map ? missing.get(id) : missing.has(id);
+    }),
   );
 }
+
 export function cachedCards(key: string, data: Visible) {
   const cards = JSON.parse(localStorage.getItem(key) || "[]");
   const missing = unpersisted.get(key);
@@ -119,18 +155,32 @@ export function saveCards(key: string, cards: KnowledgeCard[]) {
   return true;
 }
 
-// A local observation ID travels only with the masked cache entry. Snapshot it
-// before issuing the request, since another page may confirm a loss meanwhile.
+function visitMissing(
+  cards: KnowledgeCard[],
+  visit: (id: string, source: CachedSource) => void,
+) {
+  for (const card of cards) {
+    const collect = (sources: KnowledgeSource[], version?: Version) => {
+      for (const source of sources) {
+        if (source.status !== "missing") continue;
+        const id = identity(card, source, version);
+        if (id) visit(id, source);
+      }
+    };
+    collect(card.sources);
+    for (const version of card.history ?? []) collect(version.sources, version);
+  }
+}
+
+// Only locally stamped losses can supersede an outstanding page read.
 function observations(
   epoch: string,
   visit: (key: string, marker: string) => void,
 ) {
   updateCaches(epoch, (cards) => {
-    for (const card of cards)
-      for (const source of card.sources as CachedSource[]) {
-        if (source.status === "missing" && source.missingRead)
-          visit(identity(card, source), source.missingRead);
-      }
+    visitMissing(cards, (id, source) => {
+      if (source.missingRead) visit(id, source.missingRead);
+    });
     return cards;
   });
 }
@@ -144,12 +194,7 @@ export function beginCardRead(epoch: string) {
       if (!known.has(marker)) later.set(id, marker);
     });
     const missing = new Map<string, string>();
-    for (const card of items) {
-      if (!card.id || !card.request_id) continue;
-      for (const source of card.sources)
-        if (source.id && source.kind && source.status === "missing")
-          missing.set(identity(card, source), uid());
-    }
+    visitMissing(items, (id) => missing.set(id, uid()));
     if (missing.size && epoch) {
       updateCaches(
         epoch,

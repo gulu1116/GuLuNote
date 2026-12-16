@@ -776,3 +776,73 @@ it.each([401, 403])(
     expect(slot(KnowledgeCardView).card.sources[0].excerpt).toBe("fresh");
   },
 );
+
+it.each([false, true])(
+  "masks only the matching project version without borrowing the current request (single=%s)",
+  async (single) => {
+    setup();
+    page.data.notes = ["a", "c"].map((id) => ({
+      id,
+      title: "same",
+      section: "work",
+    }));
+    page.data.tasks = [{ id: "ta" }];
+    const old = cardLists().project.items[0],
+      lost = cardLists(true).project.items[0];
+    const first = {
+      revision: "1",
+      updated_at: "2026-01-01",
+      body: "version one",
+      sources: [
+        ...old.sources,
+        { ...old.sources[0], id: "c", note_id: "c", excerpt: "note c" },
+      ],
+    };
+    const target = {
+      revision: single ? "1" : "2",
+      updated_at: "2026-01-02",
+      body: "target body",
+      sources: old.sources,
+    };
+    const history = single ? [target] : [target, first];
+    const cached = { ...old, revision: single ? "3" : "4", history };
+    const current = {
+      ...cached,
+      ...lost,
+      revision: cached.revision,
+      history: [
+        { ...target, body: "", sources: lost.sources },
+        ...history.slice(1),
+      ],
+    };
+    const key = "gulunote.cards.epoch.project.true";
+    page.api.mockResolvedValueOnce({ items: [cached], next_offset: null });
+    await act(async () => root.render(<InspectPage />));
+    page.tab = "review";
+    page.api.mockResolvedValueOnce({ items: [current], next_offset: null });
+    await act(async () => root.render(<InspectPage key="review" />));
+    const [saved] = JSON.parse(localStorage.getItem(key)!);
+    expect(saved.history[0].body).toBe("");
+    expect(saved.history[0].sources[1]).toMatchObject({
+      status: "missing",
+      excerpt: "",
+      current_excerpt: "",
+    });
+    expect(saved.history[1]).toEqual(history[1]);
+    page.api.mockRejectedValueOnce(network);
+    page.tab = "project";
+    await act(async () => root.render(<InspectPage key="offline" />));
+    const view = rendered.get(cached.id)!;
+    const sections = view
+      .filter((n) => n.type === SourceDetails)
+      .map((n) => walk(SourceDetails(n.props)));
+    expect(sections[0]).toContain("note a");
+    expect(sections[0]).not.toContain("task quote a");
+    expect(view.map((n) => n.props?.body)).not.toContain("target body");
+    if (!single) {
+      expect(sections[1]).toContain("task quote a");
+      expect(sections[1]).toContain("note c");
+      expect(view.map((n) => n.props?.body)).toContain("version one");
+    }
+  },
+);

@@ -169,6 +169,9 @@ test("a response started before another page masked a source cannot restore it",
     const task = {
       kind: "task",
       id: "task",
+      note_id: null,
+      source_revision: 1,
+      content_hash: "hash",
       status: "current",
       excerpt: "private",
       current_excerpt: "private",
@@ -224,6 +227,80 @@ test("a response started before another page masked a source cannot restore it",
     hide();
     expect(afterFirst(rows)[0].body).toBe("");
     expect(beginCardRead("epoch")(rows)).toEqual(rows);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+test("missing identity fields on both sides never substitute for a task's explicit null note_id", async () => {
+  const { beginCardRead, saveCards } = await import(
+    "../src/lib/knowledge-cache"
+  );
+  const { vi } = await import("vitest");
+  const key = "gulunote.cards.proof.project.true";
+  let raw = "";
+  vi.stubGlobal("localStorage", {
+    key: () => key,
+    length: 1,
+    getItem: () => raw,
+    setItem: (_: string, value: string) => {
+      raw = value;
+    },
+  });
+  try {
+    for (const omit of [
+      "kind",
+      "id",
+      "request_id",
+      "source.kind",
+      "source.id",
+      "source.note_id",
+      "source.source_revision",
+      "source.content_hash",
+      "version.revision",
+      "version.updated_at",
+      "none",
+    ]) {
+      const task = {
+        kind: "task",
+        id: "t",
+        note_id: null,
+        source_revision: 1,
+        content_hash: "hash",
+        status: "current",
+        excerpt: "private",
+        current_excerpt: "private",
+      };
+      const version = {
+        revision: "1",
+        updated_at: "2026-01-01",
+        body: "old",
+        sources: [task],
+      };
+      const card = {
+        id: "c",
+        kind: "project",
+        request_id: "req",
+        body: "new",
+        sources: [task],
+        payload: {},
+        history: [version],
+      };
+      const [group, field] = omit.split(".");
+      const row =
+        group === "source" ? task : group === "version" ? version : card;
+      Reflect.deleteProperty(row, field || group);
+      saveCards(key, [card as unknown as KnowledgeCard]);
+      task.status = "missing";
+      beginCardRead("proof")([card as unknown as KnowledgeCard]);
+      const [saved] = JSON.parse(raw);
+      expect(saved.body, omit).toBe(
+        group === "version" || omit === "none" ? "" : "new",
+      );
+      expect(saved.history[0].body, omit).toBe(
+        omit === "request_id" || omit === "none" ? "" : "old",
+      );
+    }
   } finally {
     vi.unstubAllGlobals();
   }

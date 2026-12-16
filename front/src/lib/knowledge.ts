@@ -13,7 +13,7 @@ export type Collection = {
 };
 export type KnowledgeSource = {
   id: string;
-  note_id: string;
+  note_id: string | null;
   kind: "note" | "pdf" | "task";
   status: "current" | "changed" | "missing";
   title: string;
