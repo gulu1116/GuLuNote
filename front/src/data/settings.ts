@@ -1,4 +1,4 @@
-import { type Preferences, uid } from "./types";
+import { defaultPreferences, type Preferences, uid } from "./types";
 import { api, connect } from "./server";
 
 export function targets(p: Preferences) {
@@ -108,17 +108,52 @@ export async function checkSettings(scope: string, operation: string) {
   return receipt.state === "committed";
 }
 
+// 清理只读已生效的库值，不借用编辑表单，更不提交其中未保存的设置。
+export async function reviewHistory(scope: string) {
+  const key = settingsKey(scope, "history");
+  const pending = pendingSettings(key);
+  if (pending?.operation) {
+    if (!(await checkSettings(scope, pending.operation)))
+      throw Error("清理仍待核对，未重新提交");
+    settleSettings(key, pending, "清理提交已确认");
+    return "已查到清理回执，请查看任务进度";
+  }
+  const current = await connect();
+  if (
+    scope !== current.library_id + "." + current.library_epoch ||
+    !current.capabilities?.management ||
+    !current.capabilities.settings_batch_v1
+  )
+    throw Error("请在当前知识库的部署机重新预览");
+  const settings = await api("/settings", { cache: "no-store" });
+  const input = {
+    ...defaultPreferences,
+    settingsScope: scope,
+    settingsRevision: current.capabilities.feature_state.revision,
+    historyLimit: settings.version_limit.value,
+  };
+  if (pendingSettings(key)?.operation) throw Error("请先核对清理回执");
+  const result = await saveSettings(input, input, settings, "history");
+  if (!result) return "已取消，未提交清理";
+  return result.job_ids.length
+    ? "已提交清理，请查看任务进度"
+    : "当前没有可清理的历史版本";
+}
+
 export async function saveSettings(
   input: Preferences,
   previous: Preferences,
   settings: Record<string, { revision: string }>,
   form: string,
 ) {
+  const historyOnly = form === "history";
   const before = targets(previous);
   const changes = Object.entries(targets(input))
-    .filter(
-      ([k, v]) =>
-        JSON.stringify(before[k as keyof typeof before]) !== JSON.stringify(v),
+    .filter(([k, v]) =>
+      historyOnly
+        ? k === "version_limit"
+        : JSON.stringify(before[k as keyof typeof before]) !==
+          JSON.stringify(v),
     )
     .map(([key, value]) => ({
       key,
@@ -212,6 +247,18 @@ export async function saveSettings(
       remove: string[];
       protected: string[];
     }[];
+    if (historyOnly) {
+      if (
+        impact.history_only !== true ||
+        impact.previous.version_limit !== input.historyLimit ||
+        !impact.confirmed.includes("history")
+      )
+        throw Error("无法确认当前上限，请刷新后重新预览");
+      if (!history.some((v) => v.remove.length)) {
+        cancel();
+        return { job_ids: [] };
+      }
+    }
     const summary = changes.map(
       ({ key, value }) => key + " · " + impact.previous[key] + " → " + value,
     );
@@ -224,7 +271,7 @@ export async function saveSettings(
           " 个作业。已发请求无法撤回。",
       );
     summary.push("断连设备可能仍有输入。可取消并从同步与草稿导出。");
-    if (!window.confirm(summary.join("\n"))) return cancel();
+    if (!historyOnly && !window.confirm(summary.join("\n"))) return cancel();
     if (
       impact.confirmed.includes("history") &&
       !window.confirm(
@@ -232,7 +279,11 @@ export async function saveSettings(
           history.flatMap((v) => v.remove).length +
           " 个历史版本，保护 " +
           history.flatMap((v) => v.protected).length +
-          " 个。确认调整上限？",
+          (historyOnly
+            ? " 个。保持已保存的上限 " +
+              input.historyLimit +
+              " 不变。断连设备可能仍有输入，可先从同步与草稿导出。确认清理？"
+            : " 个。确认调整上限？"),
       )
     )
       return cancel();

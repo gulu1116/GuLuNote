@@ -231,3 +231,106 @@ def test_lan_batch_rejected(client, db):
         finally:
             atomic_json(status, {"state": "disabled"})
         assert lan.get(API + "/bootstrap").status_code == 403
+
+
+def test_history_review_preserves_limit_and_rechecks_batches(client, db):
+    from app.infrastructure.schema import settings
+    from app.infrastructure.uow import internal
+    from app.modules.notes import service
+    from app.modules.notes.schema import versions
+    from app.worker.main import run_once
+    from test_notes import post
+
+    def snapshot(tx, nid, kind="manual"):
+        return service.snapshot_version(tx, service.get(tx.conn, tx.lid, nid), uid(), kind)
+
+    def remaining():
+        with db.engine.connect() as conn:
+            return set(conn.scalars(select(versions.c.id)))
+
+    def stored():
+        with db.engine.connect() as conn:
+            return conn.execute(select(settings)).all()
+
+    ids = sorted(post(client, "/notes", title=str(i)).json()["data"]["id"] for i in range(22))
+    for nid in ids:
+        for _ in range(2):
+            internal(db, client.epoch, lambda tx: snapshot(tx, nid))
+    protected = internal(db, client.epoch, lambda tx: snapshot(tx, ids[0], "before_restore"))
+    first = batch(client, preview(client, {"version_limit": 1}))
+    original = stored()
+    assert len(first["job_ids"]) == 2
+    with db.engine.connect() as conn:
+        payloads = [conn.scalar(select(jobs.c.payload_json).where(jobs.c.id == jid))
+                    for jid in first["job_ids"]]
+        assert [len(p["confirmed"]) for p in payloads] == [20, 2]
+    internal(db, client.epoch, lambda tx: snapshot(tx, ids[0]))
+    assert run_once(db) and run_once(db)
+    assert len(remaining()) == 44 and protected in remaining()
+    with db.engine.connect() as conn:
+        assert conn.scalar(select(jobs.c.last_error).where(
+            jobs.c.id == first["job_ids"][0])) == "PREVIEW_CHANGED"
+    review = preview(client, {"version_limit": 1})
+    batch(client, {**review, "confirmed": ["settings"]}, 409)
+    internal(db, client.epoch, lambda tx: snapshot(tx, ids[0]))
+    batch(client, review, 409)
+    assert stored() == original and not run_once(db)
+    approved = preview(client, {"version_limit": 1})
+    before = remaining()
+    result = batch(client, approved)
+    assert result == batch(client, approved)
+    assert len(result["job_ids"]) == 1
+    assert first["feature_state"]["revision"] == result["feature_state"]["revision"]
+    assert stored() == original and remaining() == before
+    assert run_once(db) and not run_once(db)
+    assert len(remaining()) == 23 and protected in remaining() and stored() == original
+    print("22 notes, 20+2 jobs, changed batch paused; confirmed retry 45 -> 23, limit r1 unchanged")
+
+
+def test_history_only_is_a_receipted_write_even_at_default(client, db):
+    from app.core.errors import Problem
+    from app.infrastructure.schema import heads, changes, events, receipts, settings
+    from app.infrastructure.uow import internal
+    from app.modules.notes import service
+    from app.modules.notes.schema import versions
+    from app.modules.workspace_settings import enqueue
+    from app.worker.main import run_once
+    from test_notes import post
+
+    def snapshot():
+        with db.engine.connect() as c:
+            return [c.execute(select(t)).all() for t in
+                    (heads, changes, events, receipts, settings, jobs, versions)]
+
+    def fail_after_enqueue(*args, **kwargs):
+        enqueue(*args, **kwargs)
+        raise Problem("TEST_FAILURE", "after enqueue", 503)
+
+    nid = post(client, "/notes", title="default").json()["data"]["id"]
+    for _ in range(21):
+        internal(db, client.epoch, lambda tx: service.snapshot_version(
+            tx, service.get(tx.conn, tx.lid, nid), uid(), "manual"))
+    before = snapshot()
+    for changeset in ({"version_limit": 20}, {"version_limit": 2, "timezone": "UTC"}):
+        cmd = preview(client, changeset)
+        with patch("app.modules.workspace_settings.enqueue", side_effect=fail_after_enqueue):
+            batch(client, cmd, 503)
+        assert snapshot() == before
+    approved = preview(client, {"version_limit": 20})
+    assert snapshot() == before
+    result = batch(client, approved)
+    after = snapshot()
+    assert after[0][0].write_seq == before[0][0].write_seq + 1
+    assert after[1] == before[1] and after[4] == before[4] == []
+    assert len(after[3]) == len(before[3]) + 1 and len(after[5]) == 1
+    assert result["values"]["version_limit"] == dict(value=20, revision="0", source="default")
+    receipt = client.get(API + "/operations/" + approved["operation_id"],
+                         params={"library_epoch": client.epoch}).json()["data"]
+    assert receipt["state"] == "committed" and receipt["result"] == result
+    assert batch(client, approved) == result and snapshot() == after
+    assert run_once(db) and not run_once(db) and len(snapshot()[6]) == 20
+    stale = preview(client, {"version_limit": 20})
+    batch(client, preview(client, {"version_limit": 21}))
+    changed = snapshot()
+    batch(client, stale, 409)
+    assert snapshot() == changed

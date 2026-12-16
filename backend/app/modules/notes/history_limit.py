@@ -6,6 +6,7 @@ from app.core.types import now, digest
 from app.core.errors import require
 from app.modules.assets.schema import refs
 from app.infrastructure.schema import settings
+from app.modules.features import DEFAULTS
 from .schema import notes, previews, versions
 
 
@@ -72,10 +73,12 @@ def execute(tx, job):
     row = tx.conn.execute(select(settings).where(
         settings.c.library_id == tx.lid, settings.c.key == "version_limit"
     )).mappings().first()
-    require(row and data.get("confirmed") and row["revision"] == data.get("revision")
-            and row["value_json"] == data.get("limit"),
+    revision = row["revision"] if row else 0
+    limit = row["value_json"] if row else DEFAULTS["version_limit"]
+    require(data.get("confirmed") and revision == data.get("revision")
+            and limit == data.get("limit"),
             "PREVIEW_CHANGED", "Preview history again")
-    current = plan(tx, row["value_json"], data["confirmed"].keys())
+    current = plan(tx, limit, data["confirmed"].keys())
     require(current == data["confirmed"], "PREVIEW_CHANGED", "History changed, preview again")
     ids = [vid for item in current.values() for vid in item["remove"]]
     discard(tx, ids)

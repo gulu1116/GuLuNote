@@ -97,11 +97,15 @@ def review(db, tx, cmd, expires):
             jobs.c.state.in_(["pending", "retry_wait", "running"]),
             jobs.c.type.in_(["ai_auto_apply", "ai_auto_prepare", "ai_question", "ai_analysis", "provider_test"]),
         ))])
+    # 单独重审当前额度下的清理。签入原设置修订，不创建新额度或变更通知。
+    history_only = changes == {"version_limit": current["version_limit"]["value"]}
     confirm = ["settings"]
     if permissions:
         confirm.append("permissions")
-    if "version_limit" in changes and (changes["version_limit"] < current["version_limit"]["value"]
-                                       or any(v["remove"] for v in history.values())):
+    if "version_limit" in changes and (
+        history_only or changes["version_limit"] < current["version_limit"]["value"]
+        or any(v["remove"] for v in history.values())
+    ):
         confirm.append("history")
     if changes.get("trash_retention_days"):
         confirm.append("expiry")
@@ -110,6 +114,8 @@ def review(db, tx, cmd, expires):
         history=history, pause_rules=affected, jobs=active, confirmed=confirm, expires=expires,
         offline_devices="unknown", feature_version=state["version"], operation_id=cmd.operation_id,
     )
+    if history_only:
+        impact["history_only"] = True
     signature = proof(db, tx.conn, tx.library, "settings", {
         "id": tx.lid, "revision": state["revision"]
     }, impact)
@@ -134,7 +140,10 @@ def commit(db, tx, cmd):
     require(cmd.expires > time.time() and cmd.confirmed == impact["confirmed"],
             "PREVIEW_CHANGED", "Review the impact and confirm each scope")
     changes = {**impact["inherited"], **impact["changes"]}
-    revisions = {k: store(tx, k, v) for k, v in changes.items()}
+    if impact.get("history_only"):
+        revisions = {"version_limit": int(cmd.changes[0].expected_revision)}
+    else:
+        revisions = {k: store(tx, k, v) for k, v in changes.items()}
     if "timezone" in changes:
         tx.conn.execute(update(libraries).where(libraries.c.id == tx.lid)
                         .values(timezone=changes["timezone"]))
@@ -158,9 +167,12 @@ def commit(db, tx, cmd):
         }, f"prune:{cmd.operation_id}:{start}", max_attempts=1))
     values, state = features.read(tx.conn, tx.library)
     rev = int(state["revision"])
-    tx.change("settings", tx.lid, rev, "settings_changed")
-    tx.event("settings", tx.lid, "update", int(cmd.expected_revision), rev,
-             delta={"keys": sorted(changes)})
+    if impact.get("history_only"):
+        tx.event("settings", tx.lid, "history_prune", rev, rev, delta={"batches": len(job_ids)})
+    else:
+        tx.change("settings", tx.lid, rev, "settings_changed")
+        tx.event("settings", tx.lid, "update", int(cmd.expected_revision), rev,
+                 delta={"keys": sorted(changes)})
     return dict(values=values, feature_state=state, job_ids=job_ids)
 
 

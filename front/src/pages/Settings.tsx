@@ -5,6 +5,7 @@ import {
   settingsKey,
   pendingSettings,
   checkSettings,
+  reviewHistory,
   settingsHistory,
   editSettings,
   SupersededSettings,
@@ -645,7 +646,29 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
   );
 }
 export function Activity() {
-  const { mode } = useLibrary();
+  const { mode, data } = useLibrary();
+  const scope = data?.preferences.settingsScope || "";
+  const [reviewing, setReviewing] = useState(false);
+  const [notice, setNotice] = useState("");
+  const historyPending = pendingSettings(
+    settingsKey(scope, "history"),
+  )?.operation;
+  const paused = (job: any) =>
+    job.type === "history_prune" &&
+    job.state === "failed" &&
+    job.last_error === "PREVIEW_CHANGED";
+  const review = async () => {
+    setReviewing(true);
+    setNotice("");
+    try {
+      setNotice(await reviewHistory(scope));
+      await load();
+    } catch (e) {
+      setNotice((e as Error).message);
+    } finally {
+      setReviewing(false);
+    }
+  };
   const [jobs, setJobs] = useState<any[]>([]),
     [error, setError] = useState(""),
     [loading, setLoading] = useState(true);
@@ -711,6 +734,22 @@ export function Activity() {
         刷新任务
       </button>
       <ErrorMessage message={error} retry={() => void load()} />
+      {mode !== "demo" &&
+        capabilities()?.management &&
+        capabilities()?.settings_batch_v1 &&
+        (jobs.some(paused) || historyPending) && (
+          <div>
+            <p>库设置已保存。版本、依赖或上限发生变化时，相关清理会暂停。</p>
+            <button
+              className="secondary"
+              disabled={reviewing}
+              onClick={() => void review()}
+            >
+              {historyPending ? "核对清理回执" : "按当前上限重新预览清理"}
+            </button>
+          </div>
+        )}
+      {notice && <p role="status">{notice}</p>}
       {loading && <p role="status">正在读取任务…</p>}
       {!loading && !jobs.length && <p>暂无后台任务。</p>}
       {jobs.map((j) => (
@@ -726,8 +765,14 @@ export function Activity() {
               已跳过：{aiErrorMessage(j.result_json.skipped)}
             </p>
           )}
-          {j.last_error && (
-            <ErrorMessage message={aiErrorMessage(j.last_error)} />
+          {paused(j) ? (
+            <p>
+              库设置已保存，此批清理因版本、依赖或上限变化暂停。请在部署机重新预览。
+            </p>
+          ) : (
+            j.last_error && (
+              <ErrorMessage message={aiErrorMessage(j.last_error)} />
+            )
           )}
           <div className="action-row">
             {j.result_url && (
@@ -757,20 +802,21 @@ export function Activity() {
                 下载导出文件
               </a>
             )}
-            {["failed", "cancelled", "needs_confirmation"].includes(
-              j.state,
-            ) && (
-              <p>
-                已保存的数据仍保留。
-                {j.type === "provider_test" ? (
-                  <a href="/settings/ai">检查 AI 配置并重新测试</a>
-                ) : j.type === "ai_question" ? (
-                  <a href="/assistant">回到问答记录重试</a>
-                ) : (
-                  <a href="/library">回到笔记并重新发起操作</a>
-                )}
-              </p>
-            )}
+            {!paused(j) &&
+              ["failed", "cancelled", "needs_confirmation"].includes(
+                j.state,
+              ) && (
+                <p>
+                  已保存的数据仍保留。
+                  {j.type === "provider_test" ? (
+                    <a href="/settings/ai">检查 AI 配置并重新测试</a>
+                  ) : j.type === "ai_question" ? (
+                    <a href="/assistant">回到问答记录重试</a>
+                  ) : (
+                    <a href="/library">回到笔记并重新发起操作</a>
+                  )}
+                </p>
+              )}
           </div>
         </article>
       ))}

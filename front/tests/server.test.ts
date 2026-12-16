@@ -2016,3 +2016,110 @@ it("keeps the second unknown operation when the first preview conflicts", async 
     vi.unstubAllGlobals();
   }
 });
+
+it.each(["cancel", "submit", "empty", "unsupported", "unknown"])(
+  "previews current quota separately and submits only after explicit confirmation: %s",
+  async (mode) => {
+    try {
+      const x = await import("../src/data/settings");
+      const p = (await server.loadServer()).preferences;
+      const scope = p.settingsScope!;
+      const editor = x.settingsKey(scope, "editor");
+      const key = x.settingsKey(scope, "history");
+      localStorage.setItem(
+        editor,
+        JSON.stringify({ values: { ...p, historyLimit: 8 }, reason: "draft" }),
+      );
+      const confirm = vi.fn(() => mode !== "cancel");
+      vi.stubGlobal("window", { confirm });
+      const requests: any[] = [];
+      let query = "";
+      vi.stubGlobal("fetch", async (url: string, o: RequestInit = {}) => {
+        if (url.endsWith("/bootstrap"))
+          return Response.json({
+            data: {
+              library_id: "lib",
+              library_epoch: epoch,
+              authorization_version: "1",
+              capabilities: {
+                management: true,
+                settings_batch_v1: true,
+                feature_state: { revision: "7" },
+              },
+            },
+          });
+        if (url.endsWith("/settings"))
+          return Response.json({
+            data: { version_limit: { value: 1, revision: "3" } },
+          });
+        if (url.includes("/operations/")) {
+          query = url;
+          return Response.json({ data: { state: "committed" } });
+        }
+        const body = JSON.parse(String(o.body));
+        requests.push([url.split("/").at(-1), body]);
+        if (url.endsWith("/preview"))
+          return Response.json({
+            data: {
+              history_only: mode === "unsupported" ? undefined : true,
+              previous: { version_limit: 1 },
+              confirmed: ["settings", "history"],
+              history: {
+                n: {
+                  protected: ["p"],
+                  remove: mode === "empty" ? [] : ["a", "b"],
+                },
+              },
+              edit_token: "fresh",
+              expires: 123,
+            },
+          });
+        expect(confirm).toHaveBeenCalledTimes(1);
+        if (mode === "unknown") throw Error("lost");
+        return Response.json({ data: { job_ids: ["prune"] } });
+      });
+      if (mode === "unsupported")
+        await expect(x.reviewHistory(scope)).rejects.toThrow("无法确认");
+      else if (mode === "unknown") {
+        await expect(x.reviewHistory(scope)).rejects.toThrow("待核对");
+        expect(x.pendingSettings(key)?.operation).toBe(
+          requests[0][1].operation_id,
+        );
+        expect(await x.reviewHistory(scope)).toContain("回执");
+        expect(query).toContain(requests[0][1].operation_id);
+      } else
+        expect(await x.reviewHistory(scope)).toContain(
+          mode === "cancel" ? "已取消" : mode === "empty" ? "没有" : "已提交",
+        );
+      const submit = mode === "submit" || mode === "unknown";
+      expect(requests.map((r) => r[0])).toEqual(
+        submit ? ["preview", "batch"] : ["preview"],
+      );
+      const preview = requests[0][1];
+      expect(preview.expected_revision).toBe("7");
+      expect(preview.changes).toEqual([
+        { key: "version_limit", value: 1, expected_revision: "3" },
+      ]);
+      expect(confirm).toHaveBeenCalledTimes(
+        mode === "empty" || mode === "unsupported" ? 0 : 1,
+      );
+      if (submit) {
+        expect(confirm).toHaveBeenCalledWith(
+          expect.stringContaining("永久清理 2 个历史版本，保护 1 个"),
+        );
+        expect(requests[1][1]).toEqual({
+          ...preview,
+          edit_token: "fresh",
+          expires: 123,
+          confirmed: ["settings", "history"],
+        });
+      }
+      expect(x.pendingSettings(key)?.operation).toBeUndefined();
+      expect(x.pendingSettings(editor)?.values.historyLimit).toBe(8);
+      localStorage.removeItem(editor);
+      localStorage.removeItem(key);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  },
+);
