@@ -855,7 +855,7 @@ async function property(
   await submit(url + "/metadata", "PATCH", { ...base, ...fields });
 }
 
-const creating = new Map<string, Promise<string>>();
+const creating = new Map<string, Promise<{ id: string; data: LibraryData }>>();
 export function createOnce(note: Note) {
   const { library_id, library_epoch, authorization_version } = boot;
   const params = {
@@ -869,26 +869,57 @@ export function createOnce(note: Note) {
   const key = JSON.stringify(params);
   let intent = creating.get(key);
   if (!intent) {
-    const body = { ...params, operation_id: uid() };
     intent = (async () => {
-      checkScope(await connect(), body as unknown as Origin);
-      const result = await submit("/notes", "POST", body);
+      // The local placeholder ID changes on another click. Only persist the
+      // scope and operation number, never the title or body.
+      const slot =
+        "gulunote.create." +
+        (await checksum(
+          new Blob([
+            JSON.stringify([
+              note.section,
+              note.folderId || null,
+              params.title,
+              params.markdown,
+            ]),
+          ]),
+        ));
+      const saved = sessionStorage.getItem(slot);
+      const proof = saved
+        ? JSON.parse(saved)
+        : {
+            library_id,
+            library_epoch,
+            authorization_version,
+            folder_id: params.folder_id,
+            operation_id: uid(),
+          };
+      const current = await connect();
+      checkScope(current, params as unknown as Origin);
+      checkScope(current, proof);
+      if (proof.folder_id !== params.folder_id || !proof.operation_id)
+        throw Error("未确认的新建目标已变化，请核对后另建");
+      const body = { ...params, operation_id: proof.operation_id };
+      sessionStorage.setItem(slot, JSON.stringify(proof));
+      const result = await submit("/notes", "POST", body, !!saved);
       if (
         result.library_id !== library_id ||
-        result.library_epoch !== library_epoch
+        result.library_epoch !== library_epoch ||
+        !result.id
       )
         throw Error("知识库已变化");
-      return result.id as string;
-    })();
+      hydrated.add(result.id);
+      const data = await loadServer();
+      checkScope(boot, proof);
+      sessionStorage.removeItem(slot);
+      return { id: result.id as string, data };
+    })().finally(() => creating.delete(key));
     creating.set(key, intent);
   }
-  return intent
-    .then(async (id) => {
-      aliases.set(note.id, id);
-      hydrated.add(id);
-      return await loadServer();
-    })
-    .finally(() => creating.delete(key));
+  return intent.then(({ id, data }) => {
+    aliases.set(note.id, id);
+    return data;
+  });
 }
 
 let commands: Promise<unknown> = Promise.resolve();

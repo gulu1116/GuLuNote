@@ -1801,3 +1801,57 @@ it("reads the moved child at its final revision from a folder window without a l
   await server.synchronize();
   expect(requests).toEqual(["bootstrap", "changes"]);
 });
+
+it.each(["committed", "unknown", "changed"])(
+  "keeps an uncertain creation after a lost reconnect and reload (%s)",
+  async (state) => {
+    const previous = fetch;
+    const requests: any[] = [];
+    const original = (await server.loadServer()).notes[0];
+    vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+      if (url === "/api/v1/notes" && options.method === "POST") {
+        const body = JSON.parse(String(options.body));
+        requests.push(body);
+        if (requests.length === 1) {
+          offline = true;
+          throw new TypeError("lost");
+        }
+        return Response.json({ data: { ...body, id: note.id } });
+      }
+      if (url.includes("/operations/")) {
+        requests.push(url);
+        return Response.json({
+          data: { state, result: { ...requests[0], id: note.id } },
+        });
+      }
+      return previous(url, options);
+    });
+    await expect(server.createOnce(original)).rejects.toThrow();
+    offline = false;
+    if (state === "changed") epoch = "epoch-b";
+    vi.resetModules();
+    server = await import("../src/data/server");
+    await server.loadServer();
+    const retry = server.createOnce({ ...original, id: "again" });
+    if (state === "changed") {
+      await expect(retry).rejects.toThrow("隔离");
+      expect(requests).toHaveLength(1);
+      return;
+    }
+    await Promise.all([
+      retry,
+      server.createOnce({ ...original, id: "double" }),
+    ]);
+    expect(requests[1]).toBe(
+      "/api/v1/operations/" +
+        requests[0].operation_id +
+        "?library_epoch=epoch-a",
+    );
+    expect(requests).toHaveLength(state === "committed" ? 2 : 3);
+    if (state === "unknown") expect(requests[2]).toEqual(requests[0]);
+    expect(server.resolveCreated("again")).toBe(note.id);
+    expect(server.resolveCreated("double")).toBe(note.id);
+    await server.createOnce({ ...original, id: "new" });
+    expect(requests.at(-1).operation_id).not.toBe(requests[0].operation_id);
+  },
+);
