@@ -35,4 +35,4 @@ def test_packaging_head_includes_annotated_alembic_revisions(tmp_path):
     (tmp_path / "first.py").write_text('revision: str = "first"\ndown_revision: str | None = None\n')
     (tmp_path / "last.py").write_text('revision = "last"\ndown_revision = "first"\n')
     assert head(tmp_path) == "last"
-    assert head(repository / "backend/migrations/versions") == "0016_knowledge"
+    assert head(repository / "backend/migrations/versions") == "0017_library_safety"

@@ -1,5 +1,6 @@
 from sqlalchemy import (
     MetaData,
+    Date,
     Table,
     Column as C,
     String,
@@ -41,6 +42,9 @@ heads = table(
     "library_heads",
     C("library_id", ID, primary_key=True),
     C("last_change_seq", COUNT, nullable=False),
+    C("write_seq", COUNT, nullable=False, server_default="0"),
+    C("first_write_seq", COUNT),
+    C("authorization_version", COUNT, nullable=False, server_default="1"),
     C("tree_revision", COUNT, nullable=False),
     C("search_revision", COUNT, nullable=False),
 )
@@ -57,6 +61,8 @@ receipts = table(
     C("epoch", ID, primary_key=True),
     C("operation_id", ID, primary_key=True),
     C("request_hash", CHAR(64), nullable=False),
+    C("route", String(512)),
+    C("local_only", Boolean, nullable=False, server_default="1"),
     C("http_status", Integer, nullable=False),
     C("response_json", JSON, nullable=False),
 )
@@ -121,4 +127,29 @@ job_events = table(
     C("message_code", String(128), nullable=False),
     C("safe_details", JSON),
     C("created_at", TIME, nullable=False),
+)
+
+events = table(
+    "business_events",
+    C("library_id", ID, primary_key=True),
+    C("id", ID, primary_key=True),
+    C("epoch", ID, nullable=False),
+    C("operation_id", ID, nullable=False),
+    C("entity_type", String(32), nullable=False),
+    C("entity_id", ID, nullable=False),
+    C("action", String(64), nullable=False),
+    C("item", Integer, nullable=False),
+    C("source", String(32), nullable=False),
+    C("before_revision", COUNT),
+    C("after_revision", COUNT),
+    C("effective_at", TIME, nullable=False),
+    C("library_day", Date, nullable=False),
+    C("due_date", Date),
+    C("delta", JSON, nullable=False),
+    UniqueConstraint("library_id", "epoch", "operation_id", "entity_type", "entity_id", "action", "item"),
+)
+history_epochs = table(
+    "library_history_epochs",
+    C("library_id", ID, primary_key=True),
+    C("epoch", ID, primary_key=True),
 )

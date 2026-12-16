@@ -11,6 +11,7 @@ REVISIONS = [
     "0014_evidence",
     "0015_classification",
     "0016_knowledge",
+    "0017_library_safety",
 ]
 
 
@@ -96,6 +97,17 @@ def upgrade_snapshot(tables, manifest, target):
         for name in ["knowledge_collections", "knowledge_cards"]:
             require(name not in tables, "INVALID_BACKUP", "旧备份包含新版本表", 422)
             tables[name] = []
+    if target == "0017_library_safety":
+        for name in ["business_events", "library_history_epochs"]:
+            require(name not in tables, "INVALID_BACKUP", "Unexpected history table", 422)
+            tables[name] = []
+        for row in tables["library_heads"]:
+            require(not {"write_seq", "first_write_seq", "authorization_version"} & row.keys(),
+                    "INVALID_BACKUP", "Unexpected library fields", 422)
+            row.update(write_seq=0, first_write_seq=None, authorization_version=1)
+        for row in tables["operation_receipts"]:
+            require(not {"route", "local_only"} & row.keys(), "INVALID_BACKUP", "Unexpected receipt fields", 422)
+            row.update(route=None, local_only=True)
     return tables, {
         **manifest,
         "schema_revision": target,
