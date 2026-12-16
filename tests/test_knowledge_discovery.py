@@ -259,7 +259,10 @@ def test_task_version_changes_block_use_and_delete_is_disabled(client, db):
     assert client.get("/api/v1/tasks/" + task["id"]).json()["data"]["revision"] == "2"
 
 
-def test_related_explains_duplicates_and_rejects_legacy_hidden_archive(client):
+def test_related_explains_duplicates_and_rejects_legacy_hidden_archive(client, db):
+    from test_note_recovery import scope
+    from test_trash_restore_auth import snapshot
+
     first = post(
         client,
         "/notes",
@@ -282,6 +285,7 @@ def test_related_explains_duplicates_and_rejects_legacy_hidden_archive(client):
         and rows[0]["reason"].startswith("正文相同")
     )
     assert any(r["id"] == other["id"] and "共同词语" in r["reason"] for r in rows)
+    before = snapshot(db)
     rejected = client.put(
         "/api/v1/notes/" + duplicate["id"] + "/archive",
         json={
@@ -291,7 +295,8 @@ def test_related_explains_duplicates_and_rejects_legacy_hidden_archive(client):
             "value": True,
         },
     )
-    assert rejected.status_code == 409 and rejected.json()["error"]["code"] == "UPGRADE_REQUIRED"
+    assert rejected.status_code == 409 and rejected.json()["error"]["code"] == "EDIT_TOKEN_INVALID"
+    assert snapshot(db) == before
     assert duplicate["id"] in [
         r["id"]
         for r in client.get("/api/v1/notes/" + first["id"] + "/related").json()["data"]["items"]
@@ -302,6 +307,27 @@ def test_related_explains_duplicates_and_rejects_legacy_hidden_archive(client):
             "/api/v1/notes/" + first["id"] + "/related?include_archived=true"
         ).json()["data"]["items"]
     ]
+
+    url = "/api/v1/notes/" + duplicate["id"]
+    related = "/api/v1/notes/" + first["id"] + "/related"
+    for value, revision in [(True, "1"), (False, "2")]:
+        row = client.get(url).json()["data"]
+        assert row["id"] == duplicate["id"] and row["revision"] == revision
+        command = dict(scope(row), operation_id=uid(), expected_revision=revision, value=value)
+        saved = client.put(url + "/archive", json=command)
+        assert saved.status_code == 200 and saved.headers["X-Operation-Replayed"] == "false"
+        assert saved.json()["data"]["id"] == duplicate["id"]
+        committed = snapshot(db)
+        replay = client.put(url + "/archive", json=command)
+        assert replay.status_code == 200 and replay.headers["X-Operation-Replayed"] == "true"
+        assert replay.json()["data"] == saved.json()["data"] and snapshot(db) == committed
+        visible = client.get(related).json()["data"]["items"]
+        assert (duplicate["id"] in {r["id"] for r in visible}) == (not value)
+        included = client.get(related + "?include_archived=true").json()["data"]["items"]
+        assert any(r["id"] == duplicate["id"] and r["archived"] == value for r in included)
+    restored = client.get(url).json()["data"]
+    assert restored["revision"] == "3" and restored["archived_at"] is None
+    assert restored["folder_id"] == duplicate["folder_id"] and restored["markdown"] == first["markdown"]
 
 
 def test_agent_adds_note_evidence_without_overwriting_pdf_pages(client, db, monkeypatch):
