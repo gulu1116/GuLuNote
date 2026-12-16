@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { api } from "../data/server";
 import {
+  noteTaskRows,
   recentTaskSources,
   reverseTaskQuery,
   sameScope,
@@ -65,13 +66,10 @@ export function NoteTasks({
       active.current = null;
     };
   }, [id, tasks, invalid, mode, scope]);
-  const rows = new Map(reverse.map((t) => [t.id, t]));
-  for (const t of tasks) {
-    if (BigInt(t.revision ?? 0) >= BigInt(rows.get(t.id)?.revision ?? 0))
-      rows.set(t.id, t);
-  }
+  const { rows, members } = noteTaskRows(id, reverse, tasks);
   const recent = recentTaskSources("task", scope);
-  const all = [...rows.values()];
+  const all =
+    mode === "api" && view === "linked" ? members : [...rows.values()];
   if (view === "recent")
     all.sort((a, b) => recent.indexOf(a.id) - recent.indexOf(b.id));
   const chosen = (task: Task) => selected.some((s) => s.id === task.id);

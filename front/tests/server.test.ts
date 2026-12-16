@@ -721,3 +721,149 @@ it("keeps T1's receipt but reloads N after T2 and ignores an old continuation", 
   expect(accept.mock.lastCall?.[1]).toBe(2);
   expect(fail).not.toHaveBeenCalled();
 });
+
+it("keeps the replayed T1 receipt out of N after another client unlinks it", async () => {
+  const { mergeTask, noteTaskRows, reverseTaskQuery, submitTask } =
+    await import("../src/data/tasks");
+  const { scope } = mockTasks();
+  const data = await server.loadServer();
+  const row = {
+    ...scope,
+    id: "T1",
+    revision: "2",
+    title: "first",
+    note_ids: ["N"],
+    note_links: [{ note_id: "N", is_broken: false, reason: null }],
+    note_task_counts: { N: 1 },
+    edit_token: "first-2",
+  };
+  const other = {
+    ...row,
+    id: "T2",
+    title: "second",
+    edit_token: "second-2",
+    note_task_counts: { N: 2 },
+  };
+  const command = {
+    type: "task.patch" as const,
+    task: { ...data.tasks[0], id: "T1", revision: "1" },
+    add: ["N"],
+  };
+  const api = vi
+    .fn()
+    .mockRejectedValueOnce(Error("lost reply"))
+    .mockResolvedValueOnce({ state: "unknown" })
+    .mockResolvedValueOnce({ state: "committed", result: row });
+  await expect(submitTask(command, api)).rejects.toThrow("结果未确认");
+  const saved = await submitTask(command, api);
+  const op = JSON.parse(api.mock.calls[0][1].body).operation_id;
+  expect(api.mock.calls[2][0]).toBe(api.mock.calls[1][0]);
+  expect(api.mock.calls[2][0]).toContain("/operations/" + op);
+  const cache = mergeTask(mergeTask(data, other), saved).tasks;
+  const accept = vi.fn();
+  const read = vi
+    .fn()
+    .mockResolvedValueOnce({ items: [other], total: 1, list_revision: "5" })
+    .mockResolvedValueOnce({ items: [], total: 0, list_revision: "6" });
+  for (const expected of [["T2"], []]) {
+    const request = reverseTaskQuery(read, "N", scope, accept, vi.fn());
+    await request.load();
+    request.close();
+    const [reverse, count] = accept.mock.lastCall!;
+    const { rows, members } = noteTaskRows("N", reverse, cache);
+    expect(members.map((t) => t.id)).toEqual(expected);
+    expect(count).toBe(expected.length);
+    expect(rows.get("T1")?.revision).toBe("2");
+  }
+  expect(saved).toEqual(row);
+  expect(saved.note_task_counts.N).toBe(1);
+});
+
+it("keeps each reverse page authoritative during unlink and concurrent refresh", async () => {
+  const { noteTaskRows, readTask, reverseTaskQuery } = await import(
+    "../src/data/tasks"
+  );
+  const { scope } = mockTasks();
+  const raw = Array.from({ length: 101 }, (_, i) => ({
+    ...scope,
+    id: "T" + i,
+    title: "task" + i,
+    revision: "2",
+    edit_token: "proof" + i,
+    note_ids: ["N"],
+    note_links: [{ note_id: "N", is_broken: false, reason: null }],
+  }));
+  const cache = raw.map(readTask);
+  const accept = vi.fn(),
+    fail = vi.fn();
+  const read = vi
+    .fn()
+    .mockResolvedValueOnce({
+      items: raw.slice(0, 100),
+      total: 101,
+      next_cursor: "more",
+      list_revision: "10",
+    })
+    .mockResolvedValueOnce({
+      items: raw.slice(100),
+      total: 101,
+      list_revision: "10",
+    });
+  const previous = reverseTaskQuery(read, "N", scope, accept, fail);
+  const visible = () =>
+    noteTaskRows("N", accept.mock.lastCall![0], cache).members.map((t) => t.id);
+  await previous.load();
+  expect(visible()).toEqual(raw.slice(0, 100).map((t) => t.id));
+  await previous.load();
+  expect(visible()).toEqual(raw.map((t) => t.id));
+  previous.close();
+  let release!: (page: object) => void;
+  const stale = reverseTaskQuery(
+    () =>
+      new Promise((resolve) => {
+        release = resolve;
+      }),
+    "N",
+    scope,
+    accept,
+    fail,
+  );
+  const pending = stale.load();
+  stale.close();
+  const latest = reverseTaskQuery(
+    async () => ({ items: raw.slice(1), total: 100, list_revision: "11" }),
+    "N",
+    scope,
+    accept,
+    fail,
+  );
+  await latest.load();
+  release({
+    items: raw.slice(0, 100),
+    total: 101,
+    next_cursor: "more",
+    list_revision: "10",
+  });
+  await pending;
+  expect(visible()).toEqual(raw.slice(1).map((t) => t.id));
+  expect(accept.mock.lastCall?.slice(1)).toEqual([100, ""]);
+  expect(accept).toHaveBeenCalledTimes(3);
+  expect(fail).not.toHaveBeenCalled();
+});
+
+it("only enriches a reverse member from a newer linked row in the same scope", async () => {
+  const { noteTaskRows } = await import("../src/data/tasks");
+  mockTasks();
+  const base = (await server.loadServer()).tasks[0];
+  const newer = { ...base, title: "updated", revision: "8", editToken: "new" };
+  const other = { ...newer, id: "other" };
+  expect(noteTaskRows("A", [base], [other, newer]).members).toEqual([newer]);
+  for (const invalid of [
+    { ...newer, revision: "7" },
+    { ...newer, revision: "6" },
+    { ...newer, scope: { ...base.scope!, library_epoch: "old" } },
+    { ...newer, editToken: undefined },
+    { ...newer, links: [] },
+  ])
+    expect(noteTaskRows("A", [base], [invalid, other]).members).toEqual([base]);
+});
