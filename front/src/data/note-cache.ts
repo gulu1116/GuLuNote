@@ -1,4 +1,5 @@
 import { openDB } from "idb";
+import { checksum } from "./upload-anchor";
 import { type LibraryData, type Note } from "./types";
 export const local = openDB("gulunote-server-v1", 3, {
   upgrade(db) {
@@ -25,43 +26,75 @@ export const cacheMatches = (
 type CacheData = Pick<LibraryData, "notes" | "versions" | "assets">;
 type BodyBundle = Pick<CacheData, "versions" | "assets"> & { note: Note };
 
-// A newer single-note read can cover an older window only if that exact
-// server version, including its original edit proof, is still readable.
-function coversWindow(
+// Empty lists are legitimate for a lazy read. Each loaded row is a
+// note-specific reference, even when the underlying file bytes are shared.
+function ownedBy(
   bundle: BodyBundle | undefined,
-  visible: Note,
-  boot:
-    | {
-        library_id: string;
-        library_epoch: string;
-        authorization_version: string;
-      }
-    | undefined,
-) {
-  const body = bundle?.note,
-    proof = body?.origin;
-  if (!boot || !body || !proof || !visible.origin) return false;
+  id: string,
+): bundle is BodyBundle {
+  if (bundle?.note?.id !== id) return false;
+  for (const rows of [bundle.versions, bundle.assets]) {
+    if (!Array.isArray(rows)) return false;
+    for (const row of rows)
+      if (row?.noteId !== id || typeof row.id !== "string" || !row.id)
+        return false;
+  }
+  return true;
+}
+
+type Scope = {
+  library_id: string;
+  library_epoch: string;
+  authorization_version: string;
+  capabilities?: { note_recovery_v1?: boolean };
+};
+
+function matchesHeader(
+  bundle: BodyBundle | undefined,
+  header: Note,
+  boot: Scope,
+): bundle is BodyBundle {
+  if (!ownedBy(bundle, header.id)) return false;
+  const body = bundle.note,
+    proof = body.origin;
+  if (
+    body.libraryEpoch !== boot.library_epoch ||
+    body.bodyLoaded !== true ||
+    typeof body.body !== "string" ||
+    typeof body.title !== "string" ||
+    body.title !== header.title ||
+    body.revision !== header.revision ||
+    body.contentHash !== header.contentHash
+  )
+    return false;
+  // A legacy read without editing support must not acquire a new proof.
+  if (!proof) return !header.origin && !boot.capabilities?.note_recovery_v1;
   return (
-    body.id === visible.id &&
-    body.libraryEpoch === boot.library_epoch &&
-    body.bodyLoaded === true &&
-    typeof body.body === "string" &&
-    body.body === visible.body &&
-    body.title === visible.title &&
-    body.revision === visible.revision &&
-    body.contentHash === visible.contentHash &&
     proof.library_id === boot.library_id &&
     proof.library_epoch === boot.library_epoch &&
     !!boot.authorization_version &&
     proof.authorization_version === boot.authorization_version &&
-    proof.authorization_version === visible.origin.authorization_version &&
-    proof.base_revision === String(visible.revision) &&
-    proof.base_content_hash === visible.contentHash &&
+    proof.base_revision === String(header.revision) &&
+    proof.base_content_hash === header.contentHash &&
     typeof proof.edit_token === "string" &&
     proof.edit_token.length > 0 &&
-    proof.edit_token === visible.origin.edit_token &&
-    Array.isArray(bundle.versions) &&
-    Array.isArray(bundle.assets)
+    (!header.origin ||
+      (proof.edit_token === header.origin.edit_token &&
+        proof.authorization_version === header.origin.authorization_version))
+  );
+}
+
+// Unlike a lazy header, a covered window has a known body and original proof.
+function coversWindow(
+  bundle: BodyBundle | undefined,
+  visible: Note,
+  boot: Scope | undefined,
+) {
+  return (
+    !!boot &&
+    !!visible.origin &&
+    matchesHeader(bundle, visible, boot) &&
+    bundle.note.body === visible.body
   );
 }
 
@@ -123,6 +156,8 @@ export async function rememberBodies(
       const stored = priorNotes.get(n.id);
       if (
         !stored ||
+        stored.title !== n.title ||
+        stored.libraryEpoch !== epoch ||
         !cacheMatches(n, index[n.id]) ||
         !cacheMatches(stored, index[n.id]) ||
         !coversWindow(await bodies.get(epoch + ":" + n.id), n, boot)
@@ -233,8 +268,60 @@ export async function migrateCache() {
   }
   return (await local).get("state", "cache");
 }
+async function validContent(body: Note) {
+  // The server's v1 content hash frames each UTF-8 field with its byte
+  // length (backend/app/core/types.py). Opaque non-v1 hashes are compared above.
+  if (body.contentHash && /^[0-9a-f]{64}$/.test(body.contentHash)) {
+    const fields: BlobPart[] = [new Uint8Array([1])];
+    for (const text of [body.title, body.body]) {
+      const bytes = new TextEncoder().encode(text);
+      const size = new DataView(new ArrayBuffer(8));
+      size.setBigUint64(0, BigInt(bytes.byteLength));
+      fields.push(size.buffer, bytes);
+    }
+    return (await checksum(new Blob(fields))) === body.contentHash;
+  }
+  return true;
+}
+
 export async function cachedBody(epoch: string, id: string) {
-  return (await local).get("bodies", epoch + ":" + id) as Promise<
-    BodyBundle | undefined
-  >;
+  const bundle = await (await local).get("bodies", epoch + ":" + id);
+  if (ownedBy(bundle, id) && (await validContent(bundle.note))) return bundle;
+}
+
+// A disconnected page has no in-memory body to compare. Check the current
+// header, index and package in one snapshot before exposing any of its rows.
+export async function offlineBody(header: Note, scope: Scope) {
+  const { id } = header;
+  const epoch = scope.library_epoch;
+  const tx = (await local).transaction(["state", "bodies"]);
+  const store = tx.objectStore("state");
+  const [cache, index, boot, bundle] = await Promise.all([
+    store.get("cache"),
+    store.get("body_index:" + epoch),
+    store.get("bootstrap"),
+    tx.objectStore("bodies").get(epoch + ":" + id),
+  ]);
+  await tx.done;
+  const stored: Note | undefined = cache?.data.notes.find(
+    (n: Note) => n.id === id,
+  );
+  if (
+    !stored ||
+    cache.epoch !== epoch ||
+    stored.libraryEpoch !== epoch ||
+    boot?.library_epoch !== epoch ||
+    boot.library_id !== scope.library_id ||
+    boot.authorization_version !== scope.authorization_version ||
+    !cacheMatches(stored, index?.[id]) ||
+    !cacheMatches(header, index?.[id]) ||
+    stored.title !== header.title ||
+    header.libraryEpoch !== epoch ||
+    !matchesHeader(bundle, header, boot) ||
+    (stored.origin &&
+      stored.origin.edit_token !== bundle.note.origin?.edit_token) ||
+    (header.bodyLoaded && header.body !== bundle.note.body)
+  )
+    return;
+  return (await validContent(bundle.note)) ? bundle : undefined;
 }

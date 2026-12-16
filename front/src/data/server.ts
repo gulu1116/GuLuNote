@@ -18,6 +18,7 @@ import {
   sharedCursor,
   invalidateCursor,
   cachedBody,
+  offlineBody,
   cacheMatches,
   type BodyIndex,
   type OfflinePin,
@@ -742,15 +743,16 @@ export async function ensureServerNote(
     return result;
   } catch (e) {
     if (!note) throw e;
-    const saved = await cachedBody(note.libraryEpoch || boot.library_epoch, id);
+    const scope = boot;
+    const saved = isNetworkError(e)
+      ? await offlineBody(note, scope)
+      : undefined;
     if (
-      !isNetworkError(e) ||
       !saved ||
-      saved.note.revision !== note.revision ||
-      !cacheMatches(note, {
-        revision: String(saved.note.revision),
-        hash: saved.note.contentHash,
-      })
+      boot.library_id !== scope.library_id ||
+      boot.library_epoch !== scope.library_epoch ||
+      boot.authorization_version !== scope.authorization_version ||
+      state.notes.find((n) => n.id === id) !== note
     )
       throw Error("当前版本的正文尚未缓存，请联网后打开；没有写入空白内容。");
     state = {
@@ -762,6 +764,9 @@ export async function ensureServerNote(
         ...state.versions.filter((v) => v.noteId !== id),
         ...saved.versions,
       ],
+      assets: saved.assets.length
+        ? [...state.assets.filter((a) => a.noteId !== id), ...saved.assets]
+        : state.assets,
     };
     return state;
   }
@@ -2267,6 +2272,7 @@ export async function undoStructure(
 function completeBody(body: Note, header: Note, origin: any) {
   return (
     body.id === header.id &&
+    body.title === header.title &&
     body.bodyLoaded !== false &&
     typeof body.body === "string" &&
     body.origin?.library_epoch === origin.library_epoch &&

@@ -1514,29 +1514,34 @@ it("atomically commits B when a late A+B sync races an equal or newer A and surv
   });
 });
 
+function componentHost() {
+  const eventWindow = Object.assign(new EventTarget(), {
+    HTMLIFrameElement: class {},
+  });
+  const document = Object.assign(new EventTarget(), {
+    nodeType: 9,
+    defaultView: eventWindow,
+    activeElement: null,
+    body: null,
+  });
+  const host = Object.assign(new EventTarget(), {
+    nodeType: 1,
+    tagName: "DIV",
+    nodeName: "DIV",
+    ownerDocument: document,
+    namespaceURI: "http://www.w3.org/1999/xhtml",
+    textContent: "",
+  });
+  return { eventWindow, document, host };
+}
+
 it.each(["same", "late", "advanced"])(
   "mounts the LibraryProvider focus callback for competing refreshes (%s)",
   async (mode) => {
     const base = fetch;
     const { local } = await import("../src/data/note-cache");
     const db = await local;
-    const eventWindow = Object.assign(new EventTarget(), {
-      HTMLIFrameElement: class {},
-    });
-    const document = Object.assign(new EventTarget(), {
-      nodeType: 9,
-      defaultView: eventWindow,
-      activeElement: null,
-      body: null,
-    });
-    const host = Object.assign(new EventTarget(), {
-      nodeType: 1,
-      tagName: "DIV",
-      nodeName: "DIV",
-      ownerDocument: document,
-      namespaceURI: "http://www.w3.org/1999/xhtml",
-      textContent: "",
-    });
+    const { eventWindow, document, host } = componentHost();
     const React = await import("react");
     const { createRoot } = await import("react-dom/client");
     const { demoMode } = await import("../src/data/repository");
@@ -1709,7 +1714,14 @@ it("repins the exact revision even if a pin-only change preserves the content ha
   });
   await server.pinOfflineFolder("inbox", null);
   expect(bundles).toBe(2);
-  await db.delete("bodies", epoch + ":" + note.id);
+  const key = epoch + ":" + note.id;
+  const pkg = await db.get("bodies", key);
+  pkg.versions.push({ id: "v-b", noteId: "note-b" });
+  await db.put("bodies", pkg, key);
+  await server.pinOfflineFolder("inbox", null);
+  expect(bundles).toBe(3);
+  expect((await db.get("bodies", key)).versions).toEqual([]);
+  await db.delete("bodies", key);
   missing = true;
   await expect(server.pinOfflineFolder("inbox", null)).rejects.toThrow(
     "未取回",
@@ -2155,6 +2167,14 @@ it.each([
 
 it.each([
   "valid",
+  "own history",
+  "shared file",
+  "header title",
+  "foreign asset",
+  "foreign history",
+  "retry header title",
+  "retry foreign asset",
+  "retry foreign history",
   "missing",
   "no origin",
   "old revision",
@@ -2181,6 +2201,13 @@ it.each([
     const { persist, assertSettled } = await import("../src/data/edit-session");
     const db = await local;
     const fails = fault.startsWith("retry");
+    const valid = ["valid", "own history", "shared file"].includes(fault);
+    const damage = fault.replace(/^retry /, "");
+    const memberFault = [
+      "header title",
+      "foreign asset",
+      "foreign history",
+    ].includes(damage);
     let r = 1,
       started!: () => void,
       resume!: () => void;
@@ -2221,10 +2248,24 @@ it.each([
           started();
           await gate;
         } else if (r === 3 && notes.length === 2) {
-          if (fault === "retry failed") notes[1].edit_token = "";
+          if (fault === "retry failed" || (fails && memberFault))
+            notes[1].edit_token = "";
           if (fault === "retry conflict") notes[0].revision = "2";
         }
-        return Response.json({ data: { notes, assets: [], versions: [] } });
+        expect(searchParams.get("include_versions")).toBe("false");
+        const assets =
+          damage === "shared file" || damage === "foreign asset"
+            ? notes.map((n) => ({
+                id: "ref-" + n.id,
+                owner_note_id: n.id,
+                original_name: "shared.txt",
+                mime: "text/plain",
+                bytes: 12,
+                sha256: "same-bytes",
+                created_at: n.created_at,
+              }))
+            : [];
+        return Response.json({ data: { notes, assets, versions: [] } });
       }
       return base(url, options);
     });
@@ -2247,7 +2288,7 @@ it.each([
     const before = await server.ensureServerNote(note.id, true);
     const pkg = await other.get("bodies", key);
     const a = pkg.note;
-    // A second connection replaces only the package, leaving the fresh header and index intact.
+    // Synthetic local damage through a separate connection. No server write.
     const patch: Record<string, object> = {
       "no origin": { origin: undefined },
       "old revision": old.note,
@@ -2269,7 +2310,35 @@ it.each([
       "wrong token": { origin: { ...a.origin, edit_token: "stale" } },
     };
     if (fault === "missing") await other.delete("bodies", key);
-    else if (fault !== "valid") {
+    else if (damage === "header title") {
+      const heads = await other.get("state", "cache");
+      heads.data.notes.find((n: any) => n.id === note.id).title = "损坏标题";
+      await other.put("state", heads, "cache");
+    } else if (damage === "foreign asset") {
+      const b = await other.get("bodies", epoch + ":" + ids[1]);
+      expect(pkg.assets[0].noteId).toBe(note.id);
+      pkg.assets.push(b.assets[0]);
+      await other.put("bodies", pkg, key);
+    } else if (damage === "foreign history" || damage === "own history") {
+      // Existing historical rows can be present even though this sync window
+      // deliberately did not request versions.
+      pkg.versions.push({
+        id: "old-a",
+        noteId: note.id,
+        title: "旧标题",
+        body: "A0",
+        createdAt: a.createdAt,
+      });
+      if (damage === "foreign history")
+        pkg.versions.push({
+          id: "old-b",
+          noteId: ids[1],
+          title: "另一篇",
+          body: "B0",
+          createdAt: a.createdAt,
+        });
+      await other.put("bodies", pkg, key);
+    } else if (!valid) {
       Object.assign(a, patch[fails ? "no origin" : fault]);
       await other.put("bodies", pkg, key);
     }
@@ -2297,7 +2366,7 @@ it.each([
     );
     expect(await other.getAll("outbox")).toEqual([]);
     expect(calls.some((c) => c.path.endsWith("/content"))).toBe(false);
-    const result = fault === "valid" ? "2" : fails ? "1" : "3";
+    const result = valid ? "2" : fails ? "1" : "3";
     expect(cursor).toBe("c" + result);
     expect(cache.cursor).toBe(cursor);
     expect(ids.map(revision)).toEqual(["3", result]);
@@ -2305,7 +2374,7 @@ it.each([
       "c1->c2",
       "AB2",
       "A3",
-      ...(fault === "valid" ? [] : ["c1->c3", "AB3"]),
+      ...(valid ? [] : ["c1->c3", "AB3"]),
     ]);
     const index = await db.get("state", "body_index:" + epoch);
     for (const id of ids) {
@@ -2326,6 +2395,23 @@ it.each([
       expect((await db.get("bodies", epoch + ":" + ids[1])).note.body).toBe(
         ids[1] + "-1",
       );
+      if (memberFault) {
+        offline = true;
+        vi.resetModules();
+        const reload = await import("../src/data/server");
+        await reload.loadServer();
+        await expect(reload.ensureServerNote(note.id)).rejects.toThrow(
+          "尚未缓存",
+        );
+        const opened = await reload.ensureServerNote(ids[1]);
+        expect(opened.versions).toEqual([]);
+        expect(opened.notes.find((n) => n.id === ids[1])?.body).toBe(
+          ids[1] + "-1",
+        );
+        expect(await db.get("drafts", editor.key)).toEqual(draft);
+        expect(await db.get("bodies", key)).toEqual(pkg);
+        expect((await db.get("state", "sync_cursor")).cursor).toBe("c1");
+      }
       return;
     }
     expect(outcome).toEqual(current);
@@ -2334,9 +2420,22 @@ it.each([
     const reload = await import("../src/data/server");
     await reload.loadServer();
     for (const id of ids) {
-      const n = (await reload.ensureServerNote(id)).notes.find(
-        (n) => n.id === id,
-      )!;
+      const loaded = await reload.ensureServerNote(id);
+      if (id === note.id) {
+        expect(loaded.versions).toEqual(
+          fault === "own history" ? pkg.versions : [],
+        );
+        if (damage === "shared file" || damage === "foreign asset") {
+          expect(
+            loaded.assets.filter((x) => x.noteId === id).map((x) => x.id),
+          ).toEqual(["ref-" + id]);
+          expect(
+            (await db.get("bodies", key)).assets.map((x: any) => x.noteId),
+          ).toEqual([id]);
+        }
+      }
+      const n = loaded.notes.find((n) => n.id === id)!;
+      expect(n.title).toBe(note.title);
       const v = revision(id);
       expect(n).toMatchObject({
         body: id + "-" + v,
@@ -2517,5 +2616,183 @@ it.each(["offline", "receipt", "503", "wrong id", "empty", "epoch", "revoked"])(
     expect(posts).toHaveLength(2);
     expect(posts[0].operation_id).not.toBe(posts[1].operation_id);
     expect(navigation.at(-1)).toBe("created-2");
+  },
+);
+
+it.each(["header", "version", "asset", "body id", "body title", "index"])(
+  "refuses an unrelated package on offline open without a preceding sync (%s)",
+  async (fault) => {
+    const db = await (await import("../src/data/note-cache")).local;
+    const key = epoch + ":" + note.id;
+    const cache = await db.get("state", "cache");
+    const bundle = await db.get("bodies", key);
+    if (fault === "header") {
+      cache.data.notes[0].title = "仅换头标题";
+      await db.put("state", cache, "cache");
+    } else if (fault === "index") {
+      await db.put("state", {}, "body_index:" + epoch);
+    } else {
+      if (fault === "version")
+        bundle.versions.push({
+          id: "v",
+          noteId: "note-b",
+          title: "B0",
+          body: "他篇版本",
+        });
+      if (fault === "asset")
+        bundle.assets.push({ id: "ref-b", noteId: "note-b", name: "B.txt" });
+      if (fault === "body id") bundle.note.id = "note-b";
+      if (fault === "body title") bundle.note.title = "另一标题";
+      await db.put("bodies", bundle, key);
+    }
+    offline = true;
+    vi.resetModules();
+    const reload = await import("../src/data/server");
+    await reload.loadServer();
+    await expect(reload.ensureServerNote(note.id)).rejects.toThrow("尚未缓存");
+    expect(await db.get("bodies", key)).toEqual(bundle);
+  },
+);
+
+it.each(["own", "foreign list", "foreign detail"])(
+  "runs History list and selected version reads after reopening cached content (%s)",
+  async (mode) => {
+    offline = true;
+    vi.resetModules();
+    const reload = await import("../src/data/server");
+    await reload.loadServer();
+    const data = await reload.ensureServerNote(note.id);
+    const React = await import("react");
+    const { createRoot } = await import("react-dom/client");
+    vi.doMock("../src/data/context", () => ({ useLibrary: () => ({ data }) }));
+    vi.doMock("../src/data/repository", async (load) => ({
+      ...(await load<typeof import("../src/data/repository")>()),
+      demoMode: false,
+    }));
+    const { History } = await import("../src/components/EditorPanels");
+    const { eventWindow, document, host } = componentHost();
+    vi.stubGlobal("window", eventWindow);
+    vi.stubGlobal("document", document);
+    const root = createRoot(host as unknown as HTMLElement);
+    const requests: string[] = [];
+    const path = "/api/v1/notes/" + note.id + "/versions";
+    const row = {
+      id: "v1",
+      note_id: note.id,
+      title: "旧标题",
+      library_epoch: epoch,
+      library_id: "lib",
+      content_hash: "v1hash",
+      created_at: note.created_at,
+    };
+    vi.stubGlobal("fetch", async (url: string) => {
+      requests.push(url);
+      if (url === path)
+        return Response.json({
+          data: {
+            items: [
+              { ...row, note_id: mode === "foreign list" ? "note-b" : note.id },
+            ],
+          },
+        });
+      return Response.json({
+        data: {
+          ...row,
+          note_id: mode === "foreign detail" ? "note-b" : note.id,
+          markdown: mode === "own" ? "A0" : "B0",
+        },
+      });
+    });
+    let select: (() => void) | undefined;
+    let message = "",
+      preview = "";
+    function Observe() {
+      // Execute the panel hooks and observe its output before DOM rendering.
+      const panel = History({
+        note: data.notes[0],
+        onClose: vi.fn(),
+        onRestore: vi.fn(),
+      });
+      const visit = (child: React.ReactNode) => {
+        if (!React.isValidElement<any>(child)) return;
+        const {
+          className,
+          children,
+          onClick,
+          message: error,
+        } = child.props as {
+          className?: string;
+          children?: React.ReactNode;
+          onClick?: () => void;
+          message?: string;
+        };
+        if (className?.includes("history-row")) select = onClick;
+        if (error) message = error;
+        if (child.type === "pre") preview = String(children);
+        React.Children.forEach(children, visit);
+      };
+      visit(panel);
+      return null;
+    }
+    try {
+      root.render(React.createElement(Observe));
+      if (mode === "foreign list") {
+        await vi.waitFor(() => expect(message).toContain("原知识库已变化"));
+        expect(select).toBeUndefined();
+        expect(requests).toEqual([path]);
+      } else {
+        await vi.waitFor(() => expect(select).toBeDefined());
+        select!();
+        if (mode === "foreign detail")
+          await vi.waitFor(() => expect(message).toContain("历史版本已变化"));
+        else await vi.waitFor(() => expect(preview).toBe("A0"));
+        expect(requests).toEqual([path, path + "/v1"]);
+      }
+      if (mode !== "own") expect(preview).toBe("");
+    } finally {
+      root.unmount();
+      vi.doUnmock("../src/data/repository");
+      vi.doUnmock("../src/data/context");
+      vi.unstubAllGlobals();
+    }
+  },
+);
+
+it.each(["complete", "changed"])(
+  "checks the v1 title and Markdown digest before offline publication (%s)",
+  async (mode) => {
+    const db = await (await import("../src/data/note-cache")).local;
+    const key = epoch + ":" + note.id;
+    const cache = await db.get("state", "cache");
+    const bundle = await db.get("bodies", key);
+    // backend/app/core/types.py content_hash("原文", "服务端正文")
+    const digest =
+      "971adfe0286486363d67979a5851d4098ddf78aa6b4be5c768ffec20f3fde072";
+    for (const row of [cache.data.notes[0], bundle.note]) {
+      row.contentHash = digest;
+      row.origin.base_content_hash = digest;
+    }
+    if (mode === "changed") bundle.note.body = "同键异篇";
+    bundle.assets = [{ id: "ref-a", noteId: note.id, name: "shared.txt" }];
+    await db.put("bodies", bundle, key);
+    await db.put("state", cache, "cache");
+    await db.put(
+      "state",
+      { [note.id]: { revision: "1", hash: digest } },
+      "body_index:" + epoch,
+    );
+    offline = true;
+    vi.resetModules();
+    const reload = await import("../src/data/server");
+    await reload.loadServer();
+    const { cachedBody } = await import("../src/data/note-cache");
+    expect(!!(await cachedBody(epoch, note.id))).toBe(mode === "complete");
+    const reading = reload.ensureServerNote(note.id);
+    if (mode === "changed") await expect(reading).rejects.toThrow("尚未缓存");
+    else {
+      const data = await reading;
+      expect(data.notes[0].body).toBe(note.markdown);
+      expect(data.assets).toEqual(bundle.assets);
+    }
   },
 );
