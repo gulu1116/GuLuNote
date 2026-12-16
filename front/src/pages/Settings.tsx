@@ -170,8 +170,7 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
     void action(async () => {
       try {
         await run({ type: "preferences", preferences: prefs, form: tab });
-        if (pending?.deviceOnly && pendingSettings(key)?.deviceOnly)
-          localStorage.removeItem(key);
+        if (pending?.deviceOnly) settleSettings(key, pending, "本机设置已保存");
         setDirty(false);
         notify("设置已保存");
         onClose();

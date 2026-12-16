@@ -66,6 +66,7 @@ export type Asset = {
   createdAt: string;
 };
 export type Preferences = {
+  deviceOrigin?: import("./device-settings").DeviceOrigin;
   retentionDays?: number;
   aiEnabled?: boolean;
   automationEnabled?: boolean;

@@ -1,3 +1,4 @@
+import { readDevice, mergeDevice } from "./device-settings";
 import { saveSettings, settingsKey, pendingSettings } from "./settings";
 import { anchor, checksum, type UploadAnchor } from "./upload-anchor";
 import {
@@ -545,7 +546,7 @@ async function fetchServer(): Promise<LibraryData> {
     versions: vs,
     preferences: {
       ...defaultPreferences,
-      ...((await (await local).get("state", "preferences")) || {}),
+      ...(await readDevice()),
       settingsRevision,
       settingsScope: libraryScope(),
       retentionDays: nextSettings.trash_retention_days?.value ?? 0,
@@ -1141,33 +1142,24 @@ async function applyServer(c: Exclude<Command, { type: "note.content" }>) {
       break;
     case "preferences": {
       const form = c.form || "editor";
+      const previous = state.preferences;
       const result = await saveSettings(
         c.preferences,
-        state.preferences,
+        previous,
         settings,
         form,
       );
       if (result === false) throw Error("已取消，输入已保留");
       const key = settingsKey(c.preferences.settingsScope || "", form);
       try {
-        await (
-          await local
-        ).put(
-          "state",
-          {
-            fontSize: c.preferences.fontSize,
-            readingWidth: c.preferences.readingWidth,
-            footnotes: c.preferences.footnotes,
-            html: c.preferences.html,
-            toc: c.preferences.toc || false,
-          },
-          "preferences",
-        );
+        const skipped = await mergeDevice(c.preferences, previous);
+        if (skipped.length)
+          syncNotice = "其他页面已修改相同的设备偏好，已保留较新值。";
       } catch {
         const reason = result
           ? "库设置已保存，本机显示偏好未保存"
           : "本机显示偏好未保存";
-        if (!pendingSettings(key)?.operation)
+        if (!pendingSettings(key))
           localStorage.setItem(
             key,
             JSON.stringify({ values: c.preferences, reason, deviceOnly: true }),

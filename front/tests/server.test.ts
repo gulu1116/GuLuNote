@@ -1889,3 +1889,98 @@ it("does not revive an explicitly settled earlier operation or discard a newer g
     vi.unstubAllGlobals();
   }
 });
+
+it.each([false, true])(
+  "merges only changed device keys after a delayed library commit, overlapping font %s",
+  async (editFont) => {
+    const base = fetch;
+    const previous = (await server.loadServer()).preferences;
+    let release!: () => void;
+    let committed = false;
+    const confirm = vi.fn(() => true);
+    vi.stubGlobal("window", { confirm });
+    try {
+      vi.stubGlobal("fetch", async (url: string, o: RequestInit = {}) => {
+        if (url.endsWith("/bootstrap")) {
+          const data = (await (await base(url, o)).json()).data;
+          data.capabilities.settings_batch_v1 = true;
+          data.capabilities.feature_state.revision = committed ? "1" : "0";
+          return Response.json({ data });
+        }
+        if (url.endsWith("/settings") && committed) {
+          const data = (await (await base(url, o)).json()).data;
+          data.version_limit = { value: 5, revision: "1" };
+          return Response.json({ data });
+        }
+        if (url.endsWith("/preview"))
+          return Response.json({
+            data: {
+              previous: { version_limit: 20 },
+              history: {},
+              confirmed: ["settings", "history"],
+            },
+          });
+        if (url.endsWith("/batch")) {
+          await new Promise<void>((r) => {
+            release = r;
+          });
+          committed = true;
+          return Response.json({ data: { job_ids: [] } });
+        }
+        return base(url, o);
+      });
+      const a = server.executeServer({
+        type: "preferences",
+        form: "editor",
+        preferences: {
+          ...previous,
+          historyLimit: 5,
+          ...(editFont ? { fontSize: 20, footnotes: true } : {}),
+        },
+      });
+      await vi.waitFor(() => expect(release).toBeTypeOf("function"));
+      vi.resetModules();
+      const b = await import("../src/data/server");
+      const p = (await b.loadServer()).preferences;
+      const saved = await b.executeServer({
+        type: "preferences",
+        form: "appearance",
+        preferences: { ...p, fontSize: 23, readingWidth: 820 },
+      });
+      expect(saved.preferences.fontSize).toBe(23);
+      release();
+      const result = await a;
+      const expected = {
+        historyLimit: 5,
+        settingsRevision: "1",
+        fontSize: 23,
+        readingWidth: 820,
+        footnotes: editFont,
+      };
+      expect(result.preferences).toMatchObject(expected);
+      expect(confirm).toHaveBeenCalledTimes(2);
+      vi.resetModules();
+      const after = await import("../src/data/server");
+      expect((await after.loadServer()).preferences).toMatchObject(expected);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  },
+);
+
+it("does not overwrite a newer device version after the value returns to its original size", async () => {
+  const { readDevice, mergeDevice } = await import(
+    "../src/data/device-settings"
+  );
+  const first = (await server.loadServer()).preferences;
+  await mergeDevice({ ...first, fontSize: 23 }, first);
+  const second = { ...first, ...(await readDevice()) };
+  await mergeDevice({ ...second, fontSize: 16 }, second);
+  expect(await mergeDevice({ ...first, fontSize: 18 }, first)).toEqual([
+    "fontSize",
+  ]);
+  expect(await readDevice()).toMatchObject({
+    fontSize: 16,
+    deviceOrigin: { versions: { fontSize: 2 } },
+  });
+});
