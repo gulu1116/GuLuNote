@@ -1,5 +1,8 @@
+import { FirstSource, MoreTasks } from "../components/TaskSources";
+import { readTask, taskKey, sameScope, type TaskCommand } from "../data/tasks";
+import { api } from "../data/server";
 import { useEffect, useRef, useState } from "react";
-import { useSearchParams, useNavigate } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { type Task, today, uid } from "../data/types";
 import {
@@ -13,10 +16,10 @@ import { Icon, PageHead, ErrorMessage, Empty } from "../components/Primitives";
 import { TaskDialog } from "../components/TaskDialog";
 import { WeekPlanner } from "../components/WeekPlanner";
 export function Planner() {
-  const { data, run, notify } = useLibrary();
+  const { data, run, notify, mode } = useLibrary();
   const quickInput = useRef<HTMLInputElement>(null);
   const mutation = useRef(false);
-  const navigate = useNavigate();
+  const dragged = useRef<Task | null>(null);
   const [params, setParams] = useSearchParams();
   const views: Record<string, string> = {
     day: "今天",
@@ -48,8 +51,26 @@ export function Planner() {
     [busy, setBusy] = useState("");
   const taskId = params.get("task");
   useEffect(() => {
-    if (taskId) setEditing(data!.tasks.find((t) => t.id === taskId) || null);
-  }, [taskId, data]);
+    if (!taskId || editing?.id === taskId) return;
+    const task = data!.tasks.find((t) => t.id === taskId);
+    if (task) {
+      setEditing(task);
+      return;
+    }
+    if (mode === "demo") return;
+    let live = true;
+    void api("/tasks/" + encodeURIComponent(taskId))
+      .then((row) => {
+        if (live && sameScope(row, data!.taskScope)) setEditing(readTask(row));
+      })
+      .catch((e) => {
+        if (live) setError(e.message);
+      });
+    return () => {
+      live = false;
+    };
+  }, [taskId, data, editing, mode]);
+  const scope = useRef(data!.taskScope);
   const [title, setTitle] = useState(""),
     [quickDate, setQuickDate] = useState<string | null>(null),
     [showQuickDate, setShowQuickDate] = useState(false),
@@ -89,13 +110,13 @@ export function Planner() {
     );
   const todo = rows.filter((t) => !t.done),
     done = rows.filter((t) => t.done);
-  const save = async (task: Task) => {
+  const save = async (command: TaskCommand) => {
     if (mutation.current) return;
     mutation.current = true;
-    setBusy(task.id);
+    setBusy(command.task.id);
     setError("");
     try {
-      await run({ type: "task.save", task });
+      await run(command);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -110,7 +131,8 @@ export function Planner() {
     setError("");
     try {
       await run({
-        type: "task.save",
+        type: "task.create",
+        scope: scope.current,
         task: {
           id: uid(),
           title: title.trim(),
@@ -148,7 +170,7 @@ export function Planner() {
     setBusy(task.id);
     setError("");
     try {
-      await run({ type: "task.save", task });
+      await run({ type: "task.create", scope: scope.current, task });
       notify(
         `已添加“${task.title}” · ${displayPlanLabel(task.period, task.date)}`,
       );
@@ -165,10 +187,11 @@ export function Planner() {
   const row = (t: Task, day?: string) => (
     <div
       className={`planner-item ${t.done ? "done" : ""}`}
-      key={t.id}
+      key={taskKey(t)}
       draggable={view === "week" && calendar && !busy}
       onDragStart={(e) => {
-        e.dataTransfer.setData("application/x-gulunote-task", t.id);
+        dragged.current = t;
+        e.dataTransfer.setData("application/x-gulunote-task", taskKey(t));
         e.dataTransfer.effectAllowed = "move";
       }}
     >
@@ -177,7 +200,9 @@ export function Planner() {
         aria-label={`${t.done ? "撤销完成" : "完成"}${t.title}`}
         aria-pressed={t.done}
         disabled={!!busy}
-        onClick={() => void save({ ...t, done: !t.done })}
+        onClick={() =>
+          void save({ type: "task.complete", task: t, completed: !t.done })
+        }
       >
         {t.done && <Icon name="check" />}
       </button>
@@ -206,15 +231,7 @@ export function Planner() {
             <span className="overdue-label">今天到期</span>
           )}
         </p>
-        {t.noteId && (
-          <button
-            className="text-button"
-            disabled={!data!.notes.some((n) => n.id === t.noteId)}
-            onClick={() => navigate("/notes/" + t.noteId)}
-          >
-            关联笔记
-          </button>
-        )}
+        <FirstSource task={t} />
       </div>
       <button
         className="secondary task-details-button"
@@ -254,16 +271,17 @@ export function Planner() {
             >
               <span>{label}</span>
               <small>
-                {
-                  data!.tasks.filter(
-                    (t) => !t.done && taskInView(t, key, now, now),
-                  ).length
-                }
+                {data!.taskCursor
+                  ? "…"
+                  : data!.tasks.filter(
+                      (t) => !t.done && taskInView(t, key, now, now),
+                    ).length}
               </small>
             </button>
           ))}
         </nav>
         <div className="planner-content">
+          <MoreTasks />
           <div className="planner-toolbar">
             <h2>{view === "week" ? "周计划" : views[view]}</h2>
             {view === "week" && (
@@ -352,7 +370,7 @@ export function Planner() {
               </button>
             </div>
           )}
-          {overdueCount > 0 && view !== "overdue" && (
+          {!data!.taskCursor && overdueCount > 0 && view !== "overdue" && (
             <p className="overdue-notice" role="status">
               有 {overdueCount} 项已逾期，可打开任务详情重新安排。
               <button
@@ -443,7 +461,8 @@ export function Planner() {
           <ErrorMessage message={error} />
           <div className="planner-summary">
             <span>
-              {todo.length} 项待完成 · {done.length} 项已完成
+              {data!.taskCursor && "已加载 "} {todo.length} 项待完成 ·{" "}
+              {done.length} 项已完成
             </span>
             <label className="checkline">
               <input
@@ -463,7 +482,13 @@ export function Planner() {
               disabled={!!busy}
               onAdd={addDay}
               onMove={(task, day) =>
-                void save({ ...task, period: "day", date: day })
+                dragged.current &&
+                taskKey(dragged.current) === taskKey(task) &&
+                void save({
+                  type: "task.patch",
+                  task: dragged.current,
+                  fields: { period: "day", date: day },
+                })
               }
             />
           ) : (
@@ -474,7 +499,7 @@ export function Planner() {
                   {tasks.map((t) => row(t))}
                 </section>
               ))}
-              {!todo.length && (
+              {!data!.taskCursor && !todo.length && (
                 <Empty>
                   {query
                     ? "没有找到匹配的事项。"
@@ -492,7 +517,7 @@ export function Planner() {
       </div>
       {editing && (
         <TaskDialog
-          key={editing.id}
+          key={taskKey(editing)}
           task={editing}
           onClose={() => {
             setEditing(null);

@@ -1,3 +1,4 @@
+import { taskKey } from "../data/tasks";
 import { useState, type ReactNode } from "react";
 import type { Task } from "../data/types";
 import { normalizePlanDate, shiftPlanDate, taskWeekDay } from "../lib/domain";
@@ -64,7 +65,7 @@ export function WeekPlanner({
                   setDragDay("");
                   const t = tasks.find(
                     (t) =>
-                      t.id ===
+                      taskKey(t) ===
                       e.dataTransfer.getData("application/x-gulunote-task"),
                   );
                   if (t && !disabled) onMove(t, day);

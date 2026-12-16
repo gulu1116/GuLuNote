@@ -1,13 +1,17 @@
 import { type KnowledgeCard } from "./knowledge";
 import { type LibraryData } from "../data/types";
-type Visible = Pick<LibraryData, "notes" | "tasks" | "assets">;
+type Visible = Pick<LibraryData, "notes" | "tasks" | "assets" | "taskCursor">;
 export function sanitizeCards(cards: KnowledgeCard[], data: Visible) {
+  return redactCards(cards, data, false);
+}
+function redactCards(cards: KnowledgeCard[], data: Visible, persist = false) {
   const ids = new Set(data.notes.map((n) => n.id)),
     tasks = new Set(data.tasks.map((t) => t.id)),
     assets = new Set(data.assets.map((a) => a.id));
   const unavailable = (s: KnowledgeCard["sources"][number]) =>
     !!(s.note_id && !ids.has(s.note_id)) ||
-    (s.kind === "task" && !tasks.has(s.id)) ||
+    // 缺页时展示仍遮蔽未核实来源，避免把暂时缺页固化为永久删除。
+    (s.kind === "task" && !tasks.has(s.id) && !(persist && data.taskCursor)) ||
     (s.kind === "pdf" && !assets.has(s.id));
   const redact = (s: KnowledgeCard["sources"][number]) =>
     unavailable(s)
@@ -52,7 +56,11 @@ export function sanitizeKnowledgeCache(data: Visible, epoch: string) {
         localStorage.setItem(
           key,
           JSON.stringify(
-            sanitizeCards(JSON.parse(localStorage.getItem(key) || "[]"), data),
+            redactCards(
+              JSON.parse(localStorage.getItem(key) || "[]"),
+              data,
+              true,
+            ),
           ),
         );
     }

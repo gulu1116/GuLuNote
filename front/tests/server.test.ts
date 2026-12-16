@@ -439,3 +439,220 @@ it("does not classify malformed JSON as a disconnected server", async () => {
   );
   await expect(server.api("/notes")).rejects.toThrow("服务返回了无效响应");
 });
+
+function mockTasks() {
+  const original = globalThis.fetch;
+  const scope = { library_epoch: epoch, library_id: "library" };
+  const row = {
+    ...scope,
+    id: "T",
+    title: "T",
+    revision: "7",
+    description: "",
+    plan_kind: "day",
+    plan_start: new Date().toLocaleDateString("sv-SE", {
+      timeZone: "Asia/Shanghai",
+    }),
+    due_date: null,
+    note_ids: ["A", "B", "C"],
+    note_links: ["A", "B", "C"].map((note_id) => ({
+      note_id,
+      is_broken: note_id === "B",
+      reason: note_id === "B" ? "trashed" : null,
+    })),
+    edit_token: "original",
+  };
+  const writes: Array<{ method: string; url: string; body: any }> = [];
+  let lost = false,
+    unknown = false;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, options: RequestInit = {}) => {
+      if (url.endsWith("/bootstrap"))
+        return Response.json({
+          data: {
+            ...scope,
+            library_epoch: epoch,
+            csrf_token: "token",
+            tree_revision: "1",
+            sections: [
+              { id: "section-a", code: "inbox", root_folder_id: "root-a" },
+            ],
+            capabilities: { edit_token_v1: true },
+          },
+        });
+      if (url.includes("/tasks?"))
+        return Response.json({ data: { items: [row], total: 1 } });
+      const done = {
+        ...row,
+        revision: "8",
+        completed_at: "2026-12-16T00:00:00Z",
+        edit_token: "confirmed",
+      };
+      if (url.includes("/operations/"))
+        return Response.json({
+          data: unknown
+            ? { state: "unknown" }
+            : { state: "committed", result: done },
+        });
+      if (url.includes("/tasks/T")) {
+        const body = JSON.parse(String(options.body));
+        writes.push({ method: options.method!, url, body });
+        if (lost) throw new TypeError("offline");
+        return Response.json({
+          data:
+            body.completed === false
+              ? { ...row, revision: "9", completed_at: null }
+              : done,
+        });
+      }
+      return original(url, options);
+    }),
+  );
+  return {
+    writes,
+    scope,
+    lose: (value: boolean, missing = false) => {
+      lost = value;
+      unknown = missing;
+    },
+  };
+}
+
+it.each(["Home", "Planner"])(
+  "%s completion sends only the original row command and resolves a lost reply",
+  async (page) => {
+    const { writes, scope, lose } = mockTasks();
+    const data = await server.loadServer();
+    const task = data.tasks[0];
+    expect(task.links?.map((e) => e.note_id)).toEqual(["A", "B", "C"]);
+    expect(task.links?.[1].is_broken).toBe(true);
+    const React = await import("react");
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const { MemoryRouter } = await import("react-router-dom");
+    let action: ReturnType<typeof server.executeServer> | undefined;
+    vi.doMock("../src/data/context", () => ({
+      useLibrary: () => ({
+        data,
+        run: (cmd: import("../src/data/repository").Command) => {
+          action = server.executeServer(cmd);
+          return action;
+        },
+      }),
+    }));
+    const Page =
+      page === "Home"
+        ? (await import("../src/pages/Home")).Home
+        : (await import("../src/pages/Planner")).Planner;
+    const buttons: Array<() => void> = [];
+    function find(node: React.ReactNode) {
+      React.Children.forEach(node, (child) => {
+        if (
+          !React.isValidElement<{
+            children: React.ReactNode;
+            className: string;
+            onClick: () => void;
+          }>(child)
+        )
+          return;
+        if (child.type === "button" && child.props.className === "check")
+          buttons.push(child.props.onClick);
+        find(child.props.children);
+      });
+    }
+    function Capture() {
+      find(Page());
+      return null;
+    }
+    try {
+      renderToStaticMarkup(
+        React.createElement(MemoryRouter, null, React.createElement(Capture)),
+      );
+    } finally {
+      vi.doUnmock("../src/data/context");
+    }
+    expect(buttons).toHaveLength(1);
+    lose(true);
+    buttons[0]();
+    const done = (await action!)!.tasks[0];
+    expect(writes).toEqual([
+      {
+        method: "PUT",
+        url: "/api/v1/tasks/T/completion",
+        body: {
+          ...scope,
+          operation_id: expect.any(String),
+          expected_revision: "7",
+          edit_token: "original",
+          completed: true,
+        },
+      },
+    ]);
+    expect(done.completedAt).toBe("2026-12-16T00:00:00Z");
+    lose(false);
+    const reopened = (
+      await server.executeServer({
+        type: "task.complete",
+        task: done,
+        completed: false,
+      })
+    ).tasks[0];
+    expect(writes[1].body).toMatchObject({
+      edit_token: "confirmed",
+      expected_revision: "8",
+      completed: false,
+    });
+    expect(reopened.done).toBe(false);
+  },
+);
+
+it("retries identical unknown writes with the same id, never an entire task", async () => {
+  const { writes, lose } = mockTasks();
+  const task = (await server.loadServer()).tasks[0];
+  const cmd = {
+    type: "task.patch" as const,
+    task,
+    fields: { title: "new" },
+    remove: ["B"],
+  };
+  lose(true, true);
+  await expect(server.executeServer(cmd)).rejects.toThrow("结果未确认");
+  lose(false, true);
+  await server.executeServer(cmd);
+  expect(writes[0]).toEqual(writes[1]);
+  expect(writes[0].method).toBe("PATCH");
+  expect(writes[0].body.fields).toEqual({ title: "new" });
+  expect(writes[0].body.remove_note_ids).toEqual(["B"]);
+  expect(writes[0].body).not.toHaveProperty("note_ids");
+});
+
+it("never borrows a fresh credential or epoch for old intent", async () => {
+  const { writes } = mockTasks();
+  const task = (await server.loadServer()).tasks[0];
+  await expect(
+    server.executeServer({
+      type: "task.complete",
+      task: { ...task, editToken: undefined },
+      completed: true,
+    }),
+  ).rejects.toThrow();
+  epoch = "other";
+  await server.connect();
+  await expect(
+    server.executeServer({
+      type: "task.patch",
+      task,
+      fields: { period: "day", date: "2026-12-16" },
+    }),
+  ).rejects.toThrow();
+  expect(writes).toHaveLength(0);
+});
+
+it("does not accept an old receipt over a later revision", async () => {
+  const { mergeTask } = await import("../src/data/tasks");
+  const { scope } = mockTasks();
+  const data = await server.loadServer();
+  expect(() =>
+    mergeTask(data, { ...scope, id: "T", revision: "6", note_ids: [] }),
+  ).toThrow("更新版本");
+});

@@ -1,3 +1,5 @@
+import { rememberTaskSource } from "../data/tasks";
+import { NoteTasks } from "../components/NoteTasks";
 import { registerPendingEditor } from "../data/pending-editor";
 import { exportServer, uploadServer } from "../data/server";
 import { copyPastedAssets } from "../lib/asset-copy";
@@ -200,6 +202,10 @@ function NoteEditor({
     title: string;
     body: string;
   } | null>(null);
+  useEffect(() => {
+    if (note.libraryEpoch === data?.taskScope?.library_epoch)
+      rememberTaskSource("note", data?.taskScope, note.id);
+  }, [note.id, note.libraryEpoch, data?.taskScope]);
   const selectionLocked = useRef(false);
   useEffect(() => {
     selectionLocked.current = !!panel;
@@ -751,6 +757,9 @@ function NoteEditor({
             >
               导出 PDF
             </button>
+            <button role="menuitem" onClick={() => setPanel("tasks")}>
+              关联事项
+            </button>
             <button role="menuitem" onClick={() => setPanel("meta")}>
               移动、标签与删除
             </button>
@@ -938,6 +947,9 @@ function NoteEditor({
             onInsert={insert}
           />
         )}{" "}
+        {panel === "tasks" && (
+          <NoteTasks key={note.id} note={note} onClose={() => setPanel("")} />
+        )}
         {panel === "meta" && (
           <NoteActions note={note} onClose={() => setPanel("")} />
         )}

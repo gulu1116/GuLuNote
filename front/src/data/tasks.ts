@@ -1,0 +1,228 @@
+import {
+  uid,
+  type Task,
+  type TaskScope,
+  type LibraryData,
+  type NoteLink,
+} from "./types";
+
+type TaskFields = Partial<
+  Pick<Task, "title" | "description" | "period" | "date" | "due">
+>;
+export type TaskCommand =
+  | { type: "task.create"; task: Task; scope?: TaskScope }
+  | {
+      type: "task.patch";
+      task: Task;
+      fields?: TaskFields;
+      add?: string[];
+      remove?: string[];
+    }
+  | { type: "task.complete"; task: Task; completed: boolean };
+export const taskKey = (task: Task) =>
+  JSON.stringify([
+    task.scope?.library_id,
+    task.scope?.library_epoch,
+    task.id,
+    task.revision,
+  ]);
+export const taskLinks = (task: Task): NoteLink[] =>
+  task.links ??
+  (task.noteId
+    ? [{ note_id: task.noteId, is_broken: false, reason: null }]
+    : []);
+export const sameScope = (a?: TaskScope, b?: TaskScope) =>
+  a?.library_epoch === b?.library_epoch && a?.library_id === b?.library_id;
+
+export function readTask(t: any): Task {
+  const ids: string[] = t.note_ids;
+  const links: NoteLink[] | undefined = t.note_links;
+  const complete =
+    links?.length === ids.length &&
+    links?.every((link, i) => link.note_id === ids[i]);
+  return {
+    id: t.id,
+    title: t.title,
+    description: t.description,
+    period: t.plan_kind,
+    date: t.plan_start || "",
+    due: t.due_date || "",
+    done: !!t.completed_at,
+    completedAt: t.completed_at,
+    revision: String(t.revision),
+    scope: { library_id: t.library_id, library_epoch: t.library_epoch },
+    editToken: complete ? t.edit_token : undefined,
+    links: complete
+      ? links
+      : ids.map((note_id) => ({ note_id, is_broken: false, reason: null })),
+    noteId: ids[0] || "",
+  };
+}
+
+export function taskDiff(base: Task, draft: Task): TaskFields {
+  const fields: TaskFields = {};
+  if (draft.title !== base.title) fields.title = draft.title;
+  if (draft.description !== base.description)
+    fields.description = draft.description;
+  if (draft.period !== base.period || draft.date !== base.date) {
+    fields.period = draft.period;
+    fields.date = draft.date;
+  }
+  if (draft.due !== base.due) fields.due = draft.due;
+  return fields;
+}
+
+function serialize(fields: TaskFields) {
+  return {
+    title: fields.title,
+    description: fields.description,
+    plan_kind: fields.period,
+    plan_start: fields.date === "" ? null : fields.date,
+    due_date: fields.due === "" ? null : fields.due,
+  };
+}
+
+export function taskRequest(c: TaskCommand) {
+  const t = c.task;
+  const scope = c.type === "task.create" ? c.scope : t.scope;
+  if (!scope?.library_epoch || !scope.library_id)
+    throw Error("请保留输入，升级并重新打开事项。");
+  if (c.type === "task.create")
+    return {
+      path: "/tasks",
+      method: "POST",
+      body: {
+        ...scope,
+        ...serialize(t),
+        note_ids: t.links?.map((e) => e.note_id) ?? [],
+      },
+    };
+  if (!t.editToken || !t.revision)
+    throw Error("缺少原始版本，请保留输入并重新打开事项。");
+  const path = "/tasks/" + t.id;
+  const origin = {
+    ...scope,
+    expected_revision: t.revision,
+    edit_token: t.editToken,
+  };
+  if (c.type === "task.complete")
+    return {
+      path: path + "/completion",
+      method: "PUT",
+      body: { ...origin, completed: c.completed },
+    };
+  return {
+    path,
+    method: "PATCH",
+    body: {
+      ...origin,
+      fields: serialize(c.fields ?? {}),
+      add_note_ids: c.add,
+      remove_note_ids: c.remove,
+    },
+  };
+}
+
+type Request = (path: string, options?: RequestInit) => Promise<any>;
+const pending = new Map<string, string>();
+export async function submitTask(c: TaskCommand, api: Request) {
+  const req = taskRequest(c);
+  const key = JSON.stringify(req);
+  const previous = pending.get(key);
+  const operation_id = previous || uid();
+  const receipt = () =>
+    api(
+      "/operations/" +
+        operation_id +
+        "?library_epoch=" +
+        req.body.library_epoch,
+    );
+  if (previous) {
+    const saved = await receipt();
+    if (saved.result) {
+      pending.delete(key);
+      return saved.result;
+    }
+  }
+  pending.set(key, operation_id);
+  try {
+    const result = await api(req.path, {
+      method: req.method,
+      body: JSON.stringify({ ...req.body, operation_id }),
+    });
+    pending.delete(key);
+    return result;
+  } catch (e) {
+    const status = (e as { status?: number }).status;
+    if (status && status < 500) {
+      pending.delete(key);
+      throw e;
+    }
+    const saved = await receipt().catch(() => undefined);
+    if (saved?.result) {
+      pending.delete(key);
+      return saved.result;
+    }
+    throw Error("结果未确认，请保留输入，恢复连接后按原内容重试。");
+  }
+}
+
+export function mergeTask(data: LibraryData, row: any) {
+  const task = readTask(row);
+  if (!sameScope(task.scope, data.taskScope))
+    throw Error("知识库已变化，请保留输入并刷新。");
+  const existing = data.tasks.find((t) => t.id === task.id);
+  if (existing && BigInt(existing.revision!) > BigInt(task.revision!))
+    throw Error("已有更新版本，请重新核对。");
+  return {
+    ...data,
+    tasks: [task, ...data.tasks.filter((t) => t.id !== task.id)],
+    taskPageChanged: !!data.taskCursor,
+    taskCounts: { ...data.taskCounts, ...row.note_task_counts },
+  };
+}
+
+export function applyDemoTask(data: LibraryData, c: TaskCommand) {
+  if (c.type === "task.create") {
+    if (!c.task.title.trim()) throw Error("请输入事项标题");
+    data.tasks.push({ ...c.task, revision: "1" });
+    return;
+  }
+  const task = data.tasks.find((t) => t.id === c.task.id);
+  if (!task || task.revision !== c.task.revision)
+    throw Error("事项已变化，请重新核对。");
+  if (c.type === "task.complete") task.done = c.completed;
+  else {
+    Object.assign(task, c.fields);
+    const links = new Map(taskLinks(task).map((edge) => [edge.note_id, edge]));
+    for (const id of c.remove ?? []) links.delete(id);
+    for (const note_id of c.add ?? []) {
+      if (!data.notes.some((n) => n.id === note_id)) throw Error("笔记不可用");
+      links.set(note_id, { note_id, is_broken: false, reason: null });
+    }
+    task.links = [...links.values()];
+    task.noteId = task.links[0]?.note_id || "";
+  }
+  task.revision = String(BigInt(task.revision ?? "0") + 1n);
+}
+
+// 仅记录此标签页本次打开过的 ID，按库与世代隔离。
+const recent = new Map<string, string[]>();
+export function recentTaskSources(kind: "task" | "note", scope?: TaskScope) {
+  return (
+    recent.get(
+      JSON.stringify([kind, scope?.library_id, scope?.library_epoch]),
+    ) ?? []
+  );
+}
+export function rememberTaskSource(
+  kind: "task" | "note",
+  scope: TaskScope | undefined,
+  id: string,
+) {
+  const rows = recentTaskSources(kind, scope);
+  recent.set(
+    JSON.stringify([kind, scope?.library_id, scope?.library_epoch]),
+    [id, ...rows.filter((x) => x !== id)].slice(0, 30),
+  );
+}

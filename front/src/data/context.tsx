@@ -1,3 +1,4 @@
+import type { TaskCommand } from "./tasks";
 import { isNetworkError } from "../lib/network-errors";
 import { savePendingEditor, savePendingEditors } from "./pending-editor";
 import { synchronize, pending, exportLocalDrafts, listDrafts } from "./server";
@@ -20,6 +21,7 @@ type Context = {
   error: string;
   disconnected: boolean;
   reload: () => Promise<void>;
+  runTask: (c: TaskCommand) => Promise<LibraryData>;
   run: (c: Command) => Promise<void>;
   replace: (d: LibraryData) => void;
   notify: (s: string) => void;
@@ -57,7 +59,7 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       return () => clearTimeout(t);
     }
   }, [toast]);
-  const run = useCallback(async (c: Command) => {
+  const mutate = useCallback(async (c: Command) => {
     if (
       c.type === "note.meta" ||
       c.type === "note.delete" ||
@@ -76,6 +78,7 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
         setData(result);
         setProblem(null);
       }
+      return result;
     } catch (e) {
       setProblem(e as Error);
       throw e;
@@ -83,6 +86,12 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       mutations.current--;
     }
   }, []);
+  const run = useCallback(
+    async (c: Command) => {
+      await mutate(c);
+    },
+    [mutate],
+  );
   const [recovery, setRecovery] = useState(false);
   useEffect(() => {
     const show = () => setRecovery(true);
@@ -155,6 +164,7 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
         disconnected,
         reload,
         run,
+        runTask: mutate,
         replace: setData,
         notify: setToast,
         mode: demoMode ? "demo" : "api",

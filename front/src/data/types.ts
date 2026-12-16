@@ -31,7 +31,18 @@ export type Note = {
   summary?: string;
   archivedAt?: string | null;
 };
+export type TaskScope = { library_id: string; library_epoch: string };
+export type NoteLink = {
+  note_id: string;
+  is_broken: boolean;
+  reason: "trashed" | "deleted" | "missing" | null;
+  archived?: boolean;
+};
 export type Task = {
+  scope?: TaskScope;
+  editToken?: string;
+  links?: NoteLink[];
+  completedAt?: string | null;
   revision?: string;
   id: string;
   title: string;
@@ -74,6 +85,12 @@ export type LibraryData = {
   notes: Note[];
   folders: Folder[];
   tasks: Task[];
+  taskScope?: TaskScope;
+  taskCursor?: string | null;
+  taskTotal?: number;
+  taskListRevision?: string;
+  taskPageChanged?: boolean;
+  taskCounts?: Record<string, number>;
   versions: Version[];
   assets: Asset[];
   preferences: Preferences;
