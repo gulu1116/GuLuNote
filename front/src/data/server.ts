@@ -1,3 +1,4 @@
+import { saveSettings, settingsKey, pendingSettings } from "./settings";
 import { anchor, checksum, type UploadAnchor } from "./upload-anchor";
 import {
   persist,
@@ -42,6 +43,9 @@ let folderHeads = new Map<string, any>();
 let refreshing: Promise<LibraryData> | undefined;
 let syncNotice = "";
 let online = true;
+export const capabilities = () => boot?.capabilities;
+export const libraryScope = () =>
+  boot ? boot.library_id + "." + boot.library_epoch : "demo";
 export const getLibraryEpoch = () => boot?.library_epoch || "";
 export const getSyncNotice = () => syncNotice;
 const aliases = new Map<string, string>();
@@ -59,12 +63,28 @@ export async function api<T = any>(
     if (isNetworkError(error)) online = false;
     throw error;
   };
+  const featureVersion = boot?.capabilities?.feature_state?.version;
+  const outbound =
+    /^\/(ai\/(questions|analyses|organization\/(rules|batches))|providers\/[^/]+\/(test|models|codex\/(models|login)))/.test(
+      path,
+    ) &&
+    (options.method === "POST" || path.endsWith("/models"));
+  if (outbound && retrySession) {
+    const current = (await connect()).capabilities;
+    if (!featureVersion || featureVersion !== current?.feature_state?.version)
+      throw Error("权限已变化，请刷新并重新确认");
+    if (!current.ai && !path.endsWith("/organization/rules"))
+      throw Error("AI 调用已停用，输入仍保留");
+  }
   const res = await fetch("/api/v1" + path, {
     ...options,
     signal: options.signal || AbortSignal.timeout(15000),
     headers: {
       "Content-Type": "application/json",
       ...(boot ? { "X-CSRF-Token": boot.csrf_token } : {}),
+      ...(outbound && featureVersion
+        ? { "X-Feature-Version": featureVersion }
+        : {}),
       ...options.headers,
     },
   }).catch(fail);
@@ -79,7 +99,12 @@ export async function api<T = any>(
     retrySession &&
     path !== "/bootstrap"
   ) {
-    await connect();
+    const fresh = await connect();
+    if (
+      outbound &&
+      featureVersion !== fresh.capabilities?.feature_state?.version
+    )
+      throw Error("权限已变化，请重新确认");
     return api<T>(path, options, false);
   }
   if (!res.ok)
@@ -361,6 +386,11 @@ async function fetchServer(): Promise<LibraryData> {
     };
   });
   const nextSettings = await api("/settings");
+  const settingsRevision = Object.values(
+    nextSettings as Record<string, { revision: string }>,
+  )
+    .reduce((n, v) => n + BigInt(v.revision), 0n)
+    .toString();
   const nextState = {
     notes: ns,
     folders: fs,
@@ -370,6 +400,11 @@ async function fetchServer(): Promise<LibraryData> {
     preferences: {
       ...defaultPreferences,
       ...((await (await local).get("state", "preferences")) || {}),
+      settingsRevision,
+      settingsScope: libraryScope(),
+      retentionDays: nextSettings.trash_retention_days?.value ?? 0,
+      aiEnabled: nextSettings.ai_enabled?.effective ?? false,
+      automationEnabled: nextSettings.automation_enabled?.value ?? false,
       historyLimit: nextSettings.version_limit.value,
       attachmentLimit: nextSettings.attachment_max_bytes.value / 1048576,
       timezone: nextSettings.timezone?.value || "Asia/Shanghai",
@@ -958,35 +993,46 @@ async function applyServer(c: Exclude<Command, { type: "note.content" }>) {
         expected_revision: c.expectedRevision || taskHeads.get(id).revision,
       });
       break;
-    case "preferences":
-      for (const [key, value] of Object.entries({
-        version_limit: c.preferences.historyLimit,
-        attachment_max_bytes: c.preferences.attachmentLimit * 1048576,
-        timezone: c.preferences.timezone || "Asia/Shanghai",
-        video_extensions: c.preferences.videoExtensions || [".mp4", ".webm"],
-      })) {
-        if (JSON.stringify(settings[key]?.value) === JSON.stringify(value))
-          continue;
-        await write(
-          "/settings/" + key,
-          { expected_revision: settings[key]?.revision || "0", value },
-          "PUT",
-        );
-      }
-      await (
-        await local
-      ).put(
-        "state",
-        {
-          fontSize: c.preferences.fontSize,
-          readingWidth: c.preferences.readingWidth,
-          footnotes: c.preferences.footnotes,
-          html: c.preferences.html,
-          toc: c.preferences.toc || false,
-        },
-        "preferences",
+    case "preferences": {
+      const form = c.form || "editor";
+      const result = await saveSettings(
+        c.preferences,
+        state.preferences,
+        settings,
+        form,
       );
+      if (result === false) throw Error("已取消，输入已保留");
+      const key = settingsKey(c.preferences.settingsScope || "", form);
+      try {
+        await (
+          await local
+        ).put(
+          "state",
+          {
+            fontSize: c.preferences.fontSize,
+            readingWidth: c.preferences.readingWidth,
+            footnotes: c.preferences.footnotes,
+            html: c.preferences.html,
+            toc: c.preferences.toc || false,
+          },
+          "preferences",
+        );
+      } catch {
+        const reason = result
+          ? "库设置已保存，本机显示偏好未保存"
+          : "本机显示偏好未保存";
+        if (!pendingSettings(key)?.operation)
+          localStorage.setItem(
+            key,
+            JSON.stringify({ values: c.preferences, reason, deviceOnly: true }),
+          );
+        throw Error(reason);
+      }
+
+      if (result?.job_ids.length)
+        syncNotice = "设置已保存，历史清理请查看后台任务";
       break;
+    }
     default:
       throw Error("此功能尚未接入真实服务");
   }

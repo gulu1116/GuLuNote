@@ -66,6 +66,11 @@ export type Asset = {
   createdAt: string;
 };
 export type Preferences = {
+  retentionDays?: number;
+  aiEnabled?: boolean;
+  automationEnabled?: boolean;
+  settingsRevision?: string;
+  settingsScope?: string;
   fontSize: number;
   readingWidth: number;
   historyLimit: number;

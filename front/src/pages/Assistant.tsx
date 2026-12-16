@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ConnectionHint } from "../components/ConnectionHint";
 import { ProviderChoice } from "../components/ProviderChoice";
-import { api, write, resetConversation } from "../data/server";
+import { api, write, resetConversation, capabilities } from "../data/server";
 import { useLibrary } from "../data/context";
 import {
   type Evidence,
@@ -417,7 +417,9 @@ export function Assistant() {
     !sameConversationProvider(binding, provider);
   const locked = !!busy || waiting || historyLoading;
   const ready =
-    (demoMode || providerReady(provider, requestMode === "agent")) &&
+    (demoMode ||
+      (capabilities()?.ai &&
+        providerReady(provider, requestMode === "agent"))) &&
     !sessionReadOnly &&
     !historyLoading;
   const submit = async (retry?: string) => {
@@ -556,6 +558,9 @@ export function Assistant() {
         />
       )}
       <div className="assistant-main">
+        {!demoMode && !capabilities()?.ai && (
+          <p className="inline-note">AI 调用已停用。历史会话与来源仍可查看。</p>
+        )}
         <header className="assistant-head">
           <div className="assistant-heading">
             <button

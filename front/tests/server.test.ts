@@ -83,7 +83,12 @@ beforeEach(async () => {
           sections: [
             { id: "section-a", code: "inbox", root_folder_id: "root-a" },
           ],
-          capabilities: { management: true, note_recovery_v1: true },
+          capabilities: {
+            management: true,
+            note_recovery_v1: true,
+            ai: true,
+            feature_state: { version: "test-grant" },
+          },
         };
       else if (
         path.endsWith("/children") ||
@@ -324,6 +329,9 @@ it("sends with the visible account even if another tab changes the global select
       if (url.endsWith("/ai/questions")) {
         const body = JSON.parse(String(options?.body));
         expect(body.provider_id).toBe("visible");
+        expect(new Headers(options?.headers).get("X-Feature-Version")).toBe(
+          "test-grant",
+        );
         return Response.json({
           data: { request_id: "request", session_id: "session" },
         });
@@ -1243,4 +1251,119 @@ it("keeps unsaved input when draft and outbox writes fail", async () => {
   expect(await db.get("state", session.key)).toBeUndefined();
   expect(await db.get("drafts", session.key)).toBeUndefined();
   expect(calls.filter((c) => c.path.endsWith("/content"))).toHaveLength(0);
+});
+
+it("keeps rejected settings separate from confirmed values and never splits the batch", async () => {
+  const { saveSettings, pendingSettings, settingsKey } = await import(
+    "../src/data/settings"
+  );
+  const values = (await server.loadServer()).preferences;
+  const edited = { ...values, historyLimit: 1, timezone: "Invalid/Zone" };
+  const key = settingsKey(values.settingsScope!, "editor");
+  const sent: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string, options: RequestInit = {}) => {
+      sent.push(input);
+      if (input.endsWith("/bootstrap"))
+        return Response.json({
+          data: {
+            library_id: "lib",
+            library_epoch: epoch,
+            authorization_version: "1",
+            capabilities: {
+              management: true,
+              settings_batch_v1: true,
+              feature_state: { revision: "0" },
+            },
+          },
+        });
+      const body = JSON.parse(String(options.body));
+      expect(body.changes.map((c: any) => c.key)).toEqual([
+        "version_limit",
+        "timezone",
+      ]);
+      return Response.json(
+        { error: { message: "Invalid timezone" } },
+        { status: 422 },
+      );
+    }),
+  );
+  await expect(saveSettings(edited, values, {}, "editor")).rejects.toThrow(
+    "Invalid timezone",
+  );
+  expect(sent).toEqual(["/api/v1/bootstrap", "/api/v1/settings/preview"]);
+  expect(pendingSettings(key)?.values).toEqual(edited);
+  expect(values.historyLimit).toBe(20);
+  expect(pendingSettings(settingsKey("other", "editor"))).toBeUndefined();
+});
+
+it("keeps a lost settings response for receipt lookup only", async () => {
+  const { saveSettings, pendingSettings, settingsKey, checkSettings } =
+    await import("../src/data/settings");
+  const values = (await server.loadServer()).preferences;
+  const edited = { ...values, aiEnabled: true };
+  const key = settingsKey(values.settingsScope!, "features");
+  let posts = 0;
+  vi.stubGlobal("window", { confirm: () => true });
+  try {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string) => {
+        if (input.endsWith("/bootstrap"))
+          return Response.json({
+            data: {
+              library_id: "lib",
+              library_epoch: epoch,
+              authorization_version: "1",
+              capabilities: {
+                management: true,
+                settings_batch_v1: true,
+                feature_state: { revision: "0" },
+              },
+            },
+          });
+        if (input.endsWith("/preview"))
+          return Response.json({
+            data: { confirmed: ["settings"], history: {}, previous: {} },
+          });
+        if (input.includes("/operations/"))
+          return Response.json({ data: { state: "unknown" } });
+        posts++;
+        throw new TypeError("offline");
+      }),
+    );
+    await expect(saveSettings(edited, values, {}, "features")).rejects.toThrow(
+      "待核对",
+    );
+    const pending = pendingSettings(key)!;
+    expect(pending.operation).toBeTruthy();
+    expect(await checkSettings(values.settingsScope!, pending.operation!)).toBe(
+      false,
+    );
+    await expect(saveSettings(edited, values, {}, "features")).rejects.toThrow(
+      "核对",
+    );
+    expect(posts).toBe(1);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("does not reauthorize model requests after a stop and restart", async () => {
+  const fetcher = vi.fn(async () =>
+    Response.json({
+      data: {
+        library_id: "lib",
+        library_epoch: epoch,
+        capabilities: { ai: true, feature_state: { version: "new-grant" } },
+      },
+    }),
+  );
+  vi.stubGlobal("fetch", fetcher);
+  await expect(server.api("/providers/service/models")).rejects.toThrow(
+    "权限已变化",
+  );
+  expect(fetcher.mock.calls).toHaveLength(1);
+  expect(fetcher).toHaveBeenCalledWith("/api/v1/bootstrap", expect.anything());
 });
