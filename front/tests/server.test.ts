@@ -2197,8 +2197,11 @@ it.each([403, 410])(
   },
 );
 
-it.each([
-  "same",
+const restoreScenarios = [
+  "expired",
+  "header",
+  "empty",
+  "pending-csrf",
   "moved",
   "revision",
   "member",
@@ -2209,15 +2212,25 @@ it.each([
   "library",
   "management",
   "permission",
-])(
-  "binds a link restore to its confirmed scope and operation through renewal: %s",
-  async (mode) => {
+];
+it.each(
+  restoreScenarios.flatMap((mode) =>
+    (["note", "folder"] as const).map((kind) => ({ kind, mode })),
+  ),
+)(
+  "$kind restore requires fresh consent after a rejection and never replays an uncertain result: $mode",
+  async ({ mode, kind }) => {
     try {
       await server.connect();
       const { restoreFromLink } = await import("../src/pages/Trash");
       const base = fetch,
         scope = server.recoveryScope();
-      const group = { kind: "folder" as const, id: "folder-1" };
+      const group = { kind, id: kind === "folder" ? "folder-1" : note.id };
+      const db = await (await import("../src/data/note-cache")).local;
+      const key = ["restore-from-link", server.libraryScope(), note.id];
+      await db.put("drafts", { body: "independent" }, note.id);
+      const reads: string[] = [];
+      const lost = ["lost", "empty", "pending-csrf", "receipt"].includes(mode);
       const item = {
         ...group,
         library_id: "lib",
@@ -2231,8 +2244,10 @@ it.each([
       let committed = mode === "receipt";
       vi.stubGlobal("fetch", async (url: string, o: RequestInit = {}) => {
         const changed = posts.length > 0;
+        if (changed) reads.push(url.split("?")[0].split("/").at(-1)!);
         if (url.endsWith("/bootstrap")) {
           const b = (await (await base(url, o)).json()).data;
+          if (mode === "expired") b.csrf_token = "fresh";
           if (mode === "permission") b.authorization_version = "2";
           if (mode === "management") b.capabilities.management = false;
           if (mode === "library") b.library_id = "other";
@@ -2263,15 +2278,25 @@ it.each([
           });
         if (url.includes("/operations/")) {
           queries.push(url);
+          if (!committed && mode === "empty")
+            return Response.json({ data: {} });
+          if (!committed && mode === "pending-csrf")
+            return Response.json(
+              { error: { code: "CSRF_FAILED", message: "reject" } },
+              { status: 403 },
+            );
           return Response.json({
             data: committed
-              ? { state: "committed", result: { id: group.id, restored: true } }
+              ? {
+                  state: "committed",
+                  result: { id: group.id, restored: true },
+                }
               : { state: "unknown" },
           });
         }
         if (url.endsWith("/restore")) {
           posts.push(JSON.parse(String(o.body)));
-          if (mode === "lost") throw new TypeError("network");
+          if (lost) throw new TypeError("network");
           if (!changed)
             return Response.json(
               {
@@ -2286,7 +2311,7 @@ it.each([
         }
         throw Error("unexpected " + url);
       });
-      const attempt = () =>
+      const attempt = (destination = "selected") =>
         restoreFromLink(
           note.id,
           scope,
@@ -2294,26 +2319,49 @@ it.each([
           () => true,
           item,
           async (submit) => {
-            const result = await submit!("/trash/folder/folder-1/restore", {
-              expected_revision: "2",
-              target_folder_id: "selected",
-            });
+            const result = await submit!(
+              "/trash/" + kind + "/" + group.id + "/restore",
+              {
+                expected_revision: "2",
+                target_folder_id: destination,
+              },
+            );
             expect(result).toEqual({ id: group.id, restored: true });
           },
         );
-      if (mode === "same" || mode === "receipt")
-        expect(await attempt()).toBeNull();
+      const refused = mode === "expired" || mode === "header";
+      if (refused) {
+        expect(await attempt()).toEqual(item);
+        expect(posts).toHaveLength(1);
+        expect(reads).toEqual([
+          "bootstrap",
+          posts[0].operation_id,
+          "trash",
+          "trash",
+        ]);
+        expect(await db.get("state", key)).toBeUndefined();
+        // 用户再次确认才提交新的选项和操作号。
+        expect(await attempt("another")).toBeNull();
+        expect(posts[1].operation_id).not.toBe(posts[0].operation_id);
+        expect(posts[1].target_folder_id).toBe("another");
+      } else if (mode === "receipt") expect(await attempt()).toBeNull();
       else await expect(attempt()).rejects.toThrow();
-      if (mode === "lost") {
+      if (lost && mode !== "receipt") {
+        const saved = await db.get("state", key);
+        expect(saved.operation).toBe(posts[0].operation_id);
         await expect(attempt()).rejects.toThrow();
+        expect(await db.get("state", key)).toEqual(saved);
         committed = true;
         expect(await attempt()).toBeNull();
       }
-      expect(posts).toHaveLength(mode === "same" ? 2 : 1);
-      if (mode === "same") expect(posts[1]).toEqual(posts[0]);
+      expect(posts).toHaveLength(refused ? 2 : 1);
+      expect(await db.get("state", key)).toBeUndefined();
+      expect(await db.get("drafts", note.id)).toEqual({
+        body: "independent",
+      });
       expect(queries).toEqual(
         Array(
-          mode === "lost"
+          lost && mode !== "receipt"
             ? 3
             : [
                   "epoch",

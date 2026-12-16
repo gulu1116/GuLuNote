@@ -187,12 +187,14 @@ type Restore = (
 
 function RestoreDialog({
   recover,
+  reconfirm = false,
   busy,
   error,
   onClose,
   onConfirm,
 }: {
   recover: Item;
+  reconfirm?: boolean;
   busy: boolean;
   error: string;
   onClose: () => void;
@@ -218,6 +220,11 @@ function RestoreDialog({
   return (
     <Modal title={"恢复 " + recover.title} onClose={onClose}>
       <p>如原目录也在回收站，可先恢复父目录，或在下方另选位置。</p>
+      {reconfirm && (
+        <p role="alert">
+          上次恢复请求已被拒绝。已重新核对回收对象，请检查恢复选项后重新确认。
+        </p>
+      )}
       <ErrorMessage message={error} />
       <select
         className="form-input"
@@ -253,8 +260,13 @@ function RestoreDialog({
         className="primary"
         onClick={() => onConfirm(restore)}
       >
-        确认恢复
+        {reconfirm ? "重新确认恢复" : "确认恢复"}
       </button>
+      {reconfirm && (
+        <button className="secondary" disabled={busy} onClick={onClose}>
+          取消恢复
+        </button>
+      )}
     </Modal>
   );
 }
@@ -329,6 +341,8 @@ export async function restoreFromLink(
   const previous: PendingRestore | undefined = await db.get("state", key);
   if (previous) {
     try {
+      valid();
+      await connect();
       if (!(await receipt(previous))) throw new RestoreUnknown();
       await clear(previous);
       return null;
@@ -348,39 +362,34 @@ export async function restoreFromLink(
         method: "POST",
         body: JSON.stringify({ ...input, operation_id: pending.operation }),
       };
-      const post = async () => {
-        valid();
-        unknown = true;
-        try {
-          return await api(path, options, false);
-        } catch (e) {
-          const status = (e as { status?: number }).status;
-          if (status && status >= 400 && status < 500 && status !== 408)
-            unknown = false;
-          throw e;
-        }
-      };
-      try {
-        return await post();
-      } catch (e) {
-        const err = e as { code?: string; status?: number };
-        const csrf = err.status === 403 && err.code === "CSRF_FAILED";
-        if (!csrf && !unknown) throw e;
-        valid();
-        await connect();
-        const resolved = await receipt(pending);
-        if (resolved) return resolved;
-        // 只有服务在进入写事务前明确拒绝 CSRF，才可复核原确认并续用同一号。
-        if (!csrf) throw new RestoreUnknown();
-        await read();
-        return post();
-      }
+      valid();
+      unknown = true;
+      return api(path, options, false);
     });
     unknown = false;
     return null;
   } catch (e) {
+    if (!unknown) throw e;
+    const { status, code } = e as { status?: number; code?: string };
+    if (status && status >= 400 && status < 500 && status !== 408) {
+      unknown = false;
+      if (status !== 403 || code !== "CSRF_FAILED") throw e;
+    }
+    // 原号只查回执。签名过期与缺少 CSRF 头同码，续期同范围也不能沿用旧确认。
+    try {
+      valid();
+      await connect();
+      if (await receipt(pending)) {
+        unknown = false;
+        return null;
+      }
+    } catch (failure) {
+      if (unknown) throw new RestoreUnknown();
+      throw failure;
+    }
     if (unknown) throw new RestoreUnknown();
-    throw e;
+    // 只有首次请求在进入写事务前明确被拒绝，才重新读取并交给用户选择。
+    return await read();
   } finally {
     if (!unknown) await clear(pending);
   }
@@ -411,6 +420,7 @@ export function RecoverNote({
   }, []);
   const current = () => live.current && scope === recoveryScope();
   const [pending, setPending] = useState(false);
+  const [reconfirm, setReconfirm] = useState(false);
   async function review(restore?: Restore) {
     setBusy(true);
     try {
@@ -424,6 +434,7 @@ export function RecoverNote({
       );
       if (!current()) return;
       setItem(row);
+      setReconfirm(!!row && !!restore);
       setPending(false);
       if (!row) {
         await reload();
@@ -468,6 +479,7 @@ export function RecoverNote({
       {item && (
         <RestoreDialog
           recover={item}
+          reconfirm={reconfirm}
           busy={busy}
           error=""
           onClose={() => {
