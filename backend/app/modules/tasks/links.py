@@ -1,0 +1,80 @@
+"""任务关联按目标当前可用性投影，保留原始位供 01 原行签名验证。"""
+from collections import defaultdict
+
+from sqlalchemy import func, select
+
+from app.core.errors import require
+from app.infrastructure.edit import proof
+from app.infrastructure.schema import tombstones
+from app.modules.catalog.schema import closure, folders
+from app.modules.notes.schema import notes
+from .schema import task_links as edges, tasks
+from .service import public
+
+
+def projected(conn, lid, condition):
+    blocked = (
+        select(closure.c.descendant_id)
+        .join(folders, folders.c.id == closure.c.ancestor_id)
+        .where(closure.c.library_id == lid, folders.c.state != "active")
+    )
+    deleted = select(tombstones.c.entity_id).where(
+        tombstones.c.library_id == lid, tombstones.c.entity_type == "note"
+    )
+    query = (
+        select(edges, notes.c.library_id, notes.c.state, notes.c.archived_at,
+               notes.c.folder_id.in_(blocked).label("blocked"),
+               edges.c.note_id.in_(deleted).label("deleted"))
+        .join(tasks, tasks.c.id == edges.c.task_id)
+        .outerjoin(notes, notes.c.id == edges.c.note_id)
+        .where(tasks.c.library_id == lid, condition)
+        .order_by(edges.c.task_id, edges.c.note_id)
+    )
+    for row in conn.execute(query):
+        if row.library_id is None:
+            reason = "deleted" if row.deleted else "missing"
+        else:
+            require(row.library_id == lid and row.state in {"active", "trashed", "deleting"},
+                    "INVALID_LINK", "Check linked note identity and state")
+            if row.state == "deleting":
+                reason = "deleted"
+            elif row.state == "trashed" or row.blocked:
+                reason = "trashed"
+            else:
+                reason = None
+        yield row.task_id, row.is_broken, {
+            "note_id": row.note_id, "is_broken": bool(reason), "reason": reason,
+            "archived": not reason and bool(row.archived_at),
+        }
+
+
+def signed_rows(db, conn, library, rows):
+    if not rows:
+        return []
+    grouped = defaultdict(list)
+    state = defaultdict(list)
+    ids = [row["id"] for row in rows]
+    for tid, raw, edge in projected(conn, library["id"], edges.c.task_id.in_(ids)):
+        grouped[tid].append(edge)
+        # 与 infrastructure.edit.task_proof 的 [ID, 原值, 实际有效性] 完全一致。
+        state[tid].append([edge["note_id"], raw, not edge["is_broken"]])
+    result = []
+    for row in rows:
+        tid = row["id"]
+        item = public(row)
+        item.update(proof(db, conn, library, "task", row, {**item, "links": state[tid]}))
+        item.update(note_ids=[e["note_id"] for e in grouped[tid]], note_links=grouped[tid])
+        result.append(item)
+    return result
+
+
+def counts(tx, ids):
+    values = dict.fromkeys(ids, 0)
+    if values:
+        values.update(tx.conn.execute(
+            select(edges.c.note_id, func.count())
+            .join(tasks, tasks.c.id == edges.c.task_id)
+            .where(tasks.c.library_id == tx.lid, edges.c.note_id.in_(ids))
+            .group_by(edges.c.note_id)
+        ).all())
+    return values

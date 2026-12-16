@@ -78,9 +78,15 @@ def test_task_rescheduling_completion_undo_and_deletion(client):
         due_date="2026-12-31",
         note_ids=[note],
     ).json()["data"]["id"]
+
+    def proof():
+        row = client.get(f"/api/v1/tasks/{task}").json()["data"]
+        return {"edit_token": row["edit_token"], "library_id": row["library_id"]}
+
     put(
         client,
         f"/tasks/{task}",
+        **proof(),
         expected_revision="1",
         title="本周事项",
         description="检索词",
@@ -102,6 +108,7 @@ def test_task_rescheduling_completion_undo_and_deletion(client):
     put(
         client,
         f"/tasks/{task}",
+        **proof(),
         expected_revision="2",
         title="具体一天",
         plan_kind="day",
@@ -113,12 +120,12 @@ def test_task_rescheduling_completion_undo_and_deletion(client):
         "/api/v1/tasks", params={"view": "day", "anchor_date": "2026-10-23"}
     ).json()["data"]["items"]
     assert [item["id"] for item in scheduled] == [task] and scheduled[0]["due_date"] == "2026-12-31"
-    put(client, f"/tasks/{task}/completion", expected_revision="3", completed=True)
+    put(client, f"/tasks/{task}/completion", **proof(), expected_revision="3", completed=True)
     assert client.get("/api/v1/tasks", params={"completed": False}).json()["data"]["items"] == []
-    put(client, f"/tasks/{task}/completion", expected_revision="4", completed=False)
+    put(client, f"/tasks/{task}/completion", **proof(), expected_revision="4", completed=False)
     assert (
         len(client.get("/api/v1/tasks", params={"completed": False}).json()["data"]["items"]) == 1
     )
-    assert post(client, f"/tasks/{task}/delete", expected_revision="5").status_code == 200
-    assert client.get("/api/v1/tasks").json()["data"]["items"] == []
+    assert post(client, f"/tasks/{task}/delete", expected_revision="5").status_code == 409
+    assert client.get(f"/api/v1/tasks/{task}").json()["data"]["note_ids"] == [note]
     assert client.get(f"/api/v1/notes/{note}").status_code == 200

@@ -223,7 +223,7 @@ def test_weekly_reads_recent_notes_and_confirmed_task_scope(client, db, monkeypa
     assert "/planner?task=" in body and "note:None" not in body
 
 
-def test_task_version_changes_block_use_and_delete_invalidates(client, db):
+def test_task_version_changes_block_use_and_delete_is_disabled(client, db):
     task = post(client, "/tasks", title="Review logs").json()["data"]
     p = post(client, "/providers", display_name="模拟", kind="mock").json()["data"]
     r = post(
@@ -241,6 +241,8 @@ def test_task_version_changes_block_use_and_delete_invalidates(client, db):
             "library_epoch": client.epoch,
             "expected_revision": "1",
             "completed": True,
+            "library_id": task["library_id"],
+            "edit_token": task["edit_token"],
         },
     )
     assert changed.status_code == 200
@@ -250,13 +252,11 @@ def test_task_version_changes_block_use_and_delete_invalidates(client, db):
         ).status_code
         == 409
     )
-    post(client, f"/tasks/{task['id']}/delete", expected_revision="2")
-    result = client.get("/api/v1/ai/requests/" + r["request_id"]).json()["data"]
-    assert (
-        result["state"] == "sources_deleted"
-        and result["result_json"] is None
-        and not result["evidence"][0]["excerpt"]
-    )
+    url = "/api/v1/ai/requests/" + r["request_id"]
+    before = client.get(url).json()["data"]
+    assert post(client, f"/tasks/{task['id']}/delete", expected_revision="2").status_code == 409
+    assert client.get(url).json()["data"] == before
+    assert client.get("/api/v1/tasks/" + task["id"]).json()["data"]["revision"] == "2"
 
 
 def test_related_explains_duplicates_and_rejects_legacy_hidden_archive(client):
