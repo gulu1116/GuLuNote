@@ -5,6 +5,7 @@ from typing import Literal
 from fastapi import Request, Query
 from fastapi.responses import StreamingResponse
 from pydantic import Field
+from app.modules import features
 from sqlalchemy import select, update, delete
 from app.core.types import Command, Expected, Empty, Counter, uid
 from app.core.errors import require
@@ -292,6 +293,7 @@ def register(app):
 
     @app.get("/api/v1/providers/{id}/models")
     def provider_models(id: str, request: Request):
+        features.check_probe(db)
         require(app.state.management, "LOCAL_ONLY", "请在本机读取模型列表", 403)
         with db.engine.connect() as conn:
             library = db.identity(conn)

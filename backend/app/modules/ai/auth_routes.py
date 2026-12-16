@@ -2,6 +2,7 @@
 
 from fastapi import Request
 from typing import Literal
+from app.modules import features
 from sqlalchemy import select, update
 from app.core.errors import require
 from app.core.types import Expected
@@ -43,6 +44,7 @@ def register(app):
 
     @app.get("/api/v1/providers/{id}/codex/models")
     def models(id: str, request: Request):
+        features.check_probe(db)
         library, _ = lookup(id)
         return response(
             request,
@@ -53,6 +55,8 @@ def register(app):
         lookup(id)
 
         def reserve(tx):
+            if action in {"login", "browser_login"}:
+                features.authorize(tx)
             p = service.provider(tx, id)
             require(p["kind"] == "codex", "NOT_FOUND", "Codex 配置不存在", 404)
             require(
@@ -91,6 +95,8 @@ def register(app):
             "REVISION_CONFLICT",
             "这项授权操作已过期，请刷新",
         )
+        if action in {"login", "browser_login"}:
+            features.check_probe(db)
         data = codex.call(
             db.config,
             library["id"],

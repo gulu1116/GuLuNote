@@ -3,12 +3,20 @@ from sqlalchemy import select, update
 from app.core.errors import Problem, require
 from app.core.types import uid, now
 from app.infrastructure.schema import jobs
+from app.modules import features
 from app.infrastructure.uow import internal, locked_tx
 
 TERMINAL = {"succeeded", "failed", "cancelled", "needs_confirmation"}
 
 
 def enqueue(tx, kind, payload, dedupe, max_attempts=3):
+    if features.outbound(kind):
+        if tx.source == "api" and not payload.get("rule_id"):
+            state = features.authorize(tx)
+        else:
+            state = features.read(tx.conn, tx.library)[1]
+            require(state["automation"], "FEATURE_DISABLED", "Review automation", 403)
+        payload = {**payload, "feature_version": state["version"]}
     old = tx.conn.execute(
         select(jobs.c.id).where(
             jobs.c.library_id == tx.lid, jobs.c.epoch == tx.epoch, jobs.c.dedupe_key == dedupe
@@ -89,6 +97,12 @@ def claim(db):
                 .mappings()
                 .first()
             )
+            if j and not features.authorized_job(tx, j):
+                c.execute(update(jobs).where(jobs.c.id == j["id"]).values(
+                    state="needs_confirmation", last_error="AUTHORIZATION_CHANGED"
+                ))
+                tx.flush_head()
+                return None
             if j:
                 j = dict(j)
                 j.update(
@@ -158,6 +172,7 @@ def fenced(tx, job):
         "LEASE_LOST",
         "任务已取消或被接管，旧执行结果不可发布",
     )
+    require(features.authorized_job(tx, j), "AUTHORIZATION_CHANGED", "Review permissions", 403)
     return j
 
 

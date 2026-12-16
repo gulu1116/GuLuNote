@@ -1,5 +1,6 @@
 from app.worker.registry import handlers
 import json
+from app.modules import features
 from sqlalchemy import select, update, delete
 from app.core.types import uid, now, digest, iso
 from app.core.errors import require, Problem
@@ -29,6 +30,8 @@ def provider(tx, id):
 
 
 def create(tx, cmd, kind):
+    if tx.source == "api":
+        features.authorize(tx)
     p = provider(tx, cmd.provider_id)
     if kind == "question" and cmd.expected_provider_revision is not None:
         require(p["revision"] == int(cmd.expected_provider_revision), "REVISION_CONFLICT",
