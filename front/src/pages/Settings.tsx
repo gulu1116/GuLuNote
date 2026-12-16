@@ -1,7 +1,15 @@
 import { AutoRules } from "../components/AutoRules";
 import { ClassificationPreferences } from "../components/ClassificationPreferences";
 import { FeatureSettings } from "../components/FeatureSettings";
-import { settingsKey, pendingSettings, checkSettings } from "../data/settings";
+import {
+  settingsKey,
+  pendingSettings,
+  checkSettings,
+  settingsHistory,
+  editSettings,
+  SupersededSettings,
+  settleSettings,
+} from "../data/settings";
 import { api, capabilities } from "../data/server";
 import { ProviderSettings, RuntimeAccess } from "../components/ServerSettings";
 import { resolveCreated } from "../data/repository";
@@ -94,6 +102,16 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
   const scope = data!.preferences.settingsScope || "";
   const key = settingsKey(scope, tab);
   const [pending, setPending] = useState(() => pendingSettings(key));
+  const [history, setHistory] = useState(() => settingsHistory(key));
+  useEffect(() => {
+    const refresh = () => {
+      setPending(pendingSettings(key));
+      setHistory(settingsHistory(key));
+    };
+    refresh();
+    window.addEventListener("storage", refresh);
+    return () => window.removeEventListener("storage", refresh);
+  }, [key]);
   const [usage, setUsage] = useState<{
     attachment_bytes: number;
     other_file_bytes: number;
@@ -134,6 +152,15 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
   const setPrefs = (v: Preferences) => {
     setDirty(true);
     assignPrefs(v);
+    try {
+      const draft = editSettings(key, v);
+      if (draft) {
+        setPending(draft);
+        setHistory(settingsHistory(key));
+      }
+    } catch {
+      setError("本机暂存失败，离开前请先复制输入");
+    }
   };
   useEffect(() => {
     if (!busy && !dirty) restoreValues(data!.preferences);
@@ -149,6 +176,10 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
         notify("设置已保存");
         onClose();
       } catch (e) {
+        if (e instanceof SupersededSettings) {
+          notify(e.message);
+          return;
+        }
         if (pendingSettings(key)) {
           setDirty(false);
           restoreValues(data!.preferences);
@@ -157,6 +188,7 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
         throw e;
       } finally {
         setPending(pendingSettings(key));
+        setHistory(settingsHistory(key));
       }
     });
   const title = cards.find((c) => c[0] === tab)?.[1] || "设置";
@@ -175,6 +207,35 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
     <div className="settings-content">
       <h2>{title}</h2>
       <ErrorMessage message={error} />
+      {history.map((row) => (
+        <details key={row.attempt}>
+          <summary>此前的操作 · {row.reason}</summary>
+          <p>操作号 {row.attempt}</p>
+          <pre style={{ whiteSpace: "pre-wrap" }}>
+            {JSON.stringify(row.values, null, 2)}
+          </pre>
+          {row.operation && (
+            <button
+              className="secondary"
+              disabled={busy}
+              onClick={() =>
+                void action(async () => {
+                  const operation = row.operation!;
+                  const committed = await checkSettings(scope, operation);
+                  if (!committed) {
+                    setError("暂未查到原回执，没有重发。");
+                    return;
+                  }
+                  settleSettings(key, row, "已查到提交回执");
+                  setHistory(settingsHistory(key));
+                })
+              }
+            >
+              查询此前的回执
+            </button>
+          )}
+        </details>
+      ))}
       {pending && (
         <section role="alert">
           <strong>
@@ -197,11 +258,10 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
                     pending.operation!,
                   );
                   await reload();
-                  if (pendingSettings(key)?.operation !== pending.operation)
-                    return;
                   if (committed) {
-                    localStorage.removeItem(key);
-                    setPending(undefined);
+                    settleSettings(key, pending, "已查到提交回执");
+                    setPending(pendingSettings(key));
+                    setHistory(settingsHistory(key));
                     notify("已查到提交回执，已刷新设置");
                   } else setError("暂未查到回执，没有重发。请稍后再核对。");
                 })
@@ -250,7 +310,11 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
             className="secondary"
             onClick={() => {
               if (confirm("放弃这份未确认输入？")) {
-                localStorage.removeItem(key);
+                if (!settleSettings(key, pending, "已放弃原输入")) {
+                  setPending(pendingSettings(key));
+                  return;
+                }
+                setHistory(settingsHistory(key));
                 setPending(undefined);
                 restoreValues(data!.preferences);
                 setDirty(false);

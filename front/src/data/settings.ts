@@ -16,6 +16,9 @@ export function targets(p: Preferences) {
 export type PendingSettings = {
   values: Preferences;
   operation?: string;
+  attempt?: string;
+  generation?: string;
+  settled?: boolean;
   deviceOnly?: boolean;
   reason: string;
 };
@@ -30,6 +33,69 @@ export function pendingSettings(key: string): PendingSettings | undefined {
   } catch {
     return undefined;
   }
+}
+
+export class SupersededSettings extends Error {}
+
+export const settingsResultKey = (key: string, operation: string) =>
+  key + ".result." + operation;
+
+export function settingsHistory(key: string) {
+  try {
+    return Object.keys(localStorage)
+      .filter((k) => k.startsWith(settingsResultKey(key, "")))
+      .flatMap((k) => pendingSettings(k) ?? []);
+  } catch {
+    return [];
+  }
+}
+
+function archive(key: string, previous: PendingSettings) {
+  const id = previous.attempt || previous.operation;
+  if (id && !pendingSettings(settingsResultKey(key, id))?.settled)
+    localStorage.setItem(
+      settingsResultKey(key, id),
+      JSON.stringify({ ...previous, attempt: id }),
+    );
+}
+
+// 查询回执或放弃只处理用户看到的那一份。查询期间它可能已移到历史中。
+export function settleSettings(
+  key: string,
+  row: PendingSettings,
+  reason: string,
+) {
+  const id = row.attempt || row.operation;
+  const current = JSON.stringify(pendingSettings(key)) === JSON.stringify(row);
+  const stored = id && pendingSettings(settingsResultKey(key, id));
+  if (
+    !current &&
+    (!stored ||
+      stored.operation !== row.operation ||
+      stored.generation !== row.generation ||
+      stored.settled)
+  )
+    return false;
+  if (id)
+    archive(key, {
+      ...row,
+      attempt: id,
+      operation: undefined,
+      settled: true,
+      reason,
+    });
+  if (current) localStorage.removeItem(key);
+  return current;
+}
+
+// 用户修正仍在核对的表单时先分离旧操作，刷新后仍可分别取回。
+export function editSettings(key: string, values: Preferences) {
+  const old = pendingSettings(key);
+  if (!old || old.deviceOnly) return;
+  archive(key, old);
+  const draft = { values, generation: uid(), reason: "输入已修改，尚未保存" };
+  localStorage.setItem(key, JSON.stringify(draft));
+  return draft;
 }
 
 export async function checkSettings(scope: string, operation: string) {
@@ -62,21 +128,60 @@ export async function saveSettings(
   if (!changes.length || form === "appearance") return;
   const scope = input.settingsScope || "";
   const key = settingsKey(scope, form);
-  if (pendingSettings(key)?.operation) throw Error("请先核对原操作回执");
-  const persist = (reason: string, operation?: string) => {
+  const prior = pendingSettings(key);
+  if (prior?.operation) {
+    if (
+      JSON.stringify(targets(prior.values)) === JSON.stringify(targets(input))
+    )
+      throw Error("请先核对原操作回执");
+    archive(key, prior);
+  }
+  const operation = uid();
+  const generation = uid();
+  const original = {
+    values: structuredClone(input),
+    attempt: operation,
+    generation,
+  };
+  let marker = "";
+  // 完整快照同时绑定本表单的输入代次、操作号和待查状态。
+  const owns = () => localStorage.getItem(key) === marker;
+  const persist = (reason: string, sent = false) => {
+    const next = JSON.stringify({
+      ...original,
+      reason,
+      operation: sent ? operation : undefined,
+    });
     try {
-      localStorage.setItem(
-        key,
-        JSON.stringify({ values: input, reason, operation }),
-      );
+      localStorage.setItem(key, next);
+      marker = next;
     } catch {
       throw Error("无法保存本机输入，请先复制设置再重试");
     }
   };
-  const operation = uid();
+  const late = (reason: string, unknown = false): never => {
+    archive(key, {
+      ...original,
+      reason,
+      operation: unknown ? operation : undefined,
+    });
+    throw new SupersededSettings("已保留更新的输入，原操作结果请单独核对");
+  };
+  const checkPreview = () => {
+    if (!owns()) late("原预览已失效，未提交");
+  };
+  const cancel = () => {
+    checkPreview();
+    if (prior && !prior.operation)
+      localStorage.setItem(key, JSON.stringify(prior));
+    else localStorage.removeItem(key);
+    return false as const;
+  };
+  persist("预览尚未确认，未提交");
   let submitted = false;
   try {
     const current = await connect();
+    checkPreview();
     if (
       !current.capabilities?.settings_batch_v1 ||
       !current.capabilities.management
@@ -102,6 +207,7 @@ export async function saveSettings(
         false,
       );
     const impact = await post("preview", body);
+    checkPreview();
     const history = Object.values(impact.history) as {
       remove: string[];
       protected: string[];
@@ -118,7 +224,7 @@ export async function saveSettings(
           " 个作业。已发请求无法撤回。",
       );
     summary.push("断连设备可能仍有输入。可取消并从同步与草稿导出。");
-    if (!window.confirm(summary.join("\n"))) return false;
+    if (!window.confirm(summary.join("\n"))) return cancel();
     if (
       impact.confirmed.includes("history") &&
       !window.confirm(
@@ -129,13 +235,14 @@ export async function saveSettings(
           " 个。确认调整上限？",
       )
     )
-      return false;
+      return cancel();
     if (
       impact.confirmed.includes("expiry") &&
       !window.confirm("到期后将永久删除回收组，无法撤销。确认保留天数？")
     )
-      return false;
-    persist("待核对", operation);
+      return cancel();
+    checkPreview();
+    persist("待核对", true);
     submitted = true;
     const result = await post("batch", {
       ...body,
@@ -143,14 +250,19 @@ export async function saveSettings(
       edit_token: impact.edit_token,
       confirmed: impact.confirmed,
     });
-    if (pendingSettings(key)?.operation === operation)
-      localStorage.removeItem(key);
+    if (!owns()) late("原批次已提交，请以刷新后的当前修订为准");
+    localStorage.removeItem(key);
     return result;
   } catch (e) {
     const status = (e as { status?: number }).status;
-    if (submitted && (!status || status >= 500))
-      throw Error("设置待核对，请查询原操作回执，未自动重发");
-    persist((e as Error).message);
+    if (e instanceof SupersededSettings) throw e;
+    const unknown = submitted && (!status || status >= 500 || status === 408);
+    const reason = unknown
+      ? "设置待核对，请查询原操作回执，未自动重发"
+      : (e as Error).message;
+    if (!owns()) late(reason, unknown);
+    if (unknown) throw Error(reason);
+    persist(reason);
     throw e;
   }
 }

@@ -1573,3 +1573,319 @@ it("does not automatically replay questions after CSRF renewal or a permission c
   await expect(send()).rejects.toThrow("权限已变化");
   expect(posts).toHaveLength(1);
 });
+
+async function settingRace(stage: "preview" | "batch", loseSecond = false) {
+  const settings = await import("../src/data/settings");
+  const previous = (await server.loadServer()).preferences;
+  const key = settings.settingsKey(previous.settingsScope!, "editor");
+  const values = { ...previous, historyLimit: 5 };
+  const persisted: Record<string, string> = {};
+  vi.stubGlobal(
+    "localStorage",
+    Object.defineProperties(persisted, {
+      getItem: { value: (k: string) => persisted[k] ?? null },
+      setItem: {
+        value: (k: string, v: string) => {
+          persisted[k] = v;
+        },
+      },
+      removeItem: {
+        value: (k: string) => {
+          delete persisted[k];
+        },
+      },
+    }),
+  );
+  const confirm = vi.fn(() => true);
+  vi.stubGlobal("window", { confirm });
+  let rev = "0";
+  const requests: { path: string; id: string; limit: number }[] = [];
+  const preview = {
+    previous: { version_limit: 20 },
+    history: {},
+    confirmed: ["settings", "history"],
+    expires: 123,
+    edit_token: "private",
+  };
+  let release!: (status: number) => void;
+  const base = globalThis.fetch;
+  vi.stubGlobal("fetch", async (url: string, options: RequestInit = {}) => {
+    if (url.endsWith("/bootstrap"))
+      return Response.json({
+        data: {
+          library_id: "lib",
+          library_epoch: epoch,
+          authorization_version: "1",
+          capabilities: {
+            management: true,
+            settings_batch_v1: true,
+            feature_state: { revision: rev },
+          },
+        },
+      });
+    if (url.includes("/operations/")) return base(url, options);
+    const body = JSON.parse(String(options.body));
+    const path = url.split("/").at(-1)!;
+    const limit = body.changes[0].value;
+    requests.push({ path, id: body.operation_id, limit });
+    if (loseSecond && limit === 8 && path === "batch")
+      throw new TypeError("lost");
+    if (path === stage && limit === 5)
+      return new Promise<Response>((resolve) => {
+        release = (status) =>
+          resolve(
+            Response.json(
+              status === 200
+                ? { data: stage === "preview" ? preview : { job_ids: [] } }
+                : { error: { message: "old " + status } },
+              { status },
+            ),
+          );
+      });
+    return Response.json({
+      data: path === "preview" ? preview : { job_ids: [] },
+    });
+  });
+  const result = settings.saveSettings(values, previous, {}, "editor");
+  await vi.waitFor(() => expect(release).toBeTypeOf("function"));
+  const id = requests[0].id;
+  const newer = async () => {
+    rev = "2";
+    await server.connect();
+    const current = { ...previous, settingsRevision: rev, historyLimit: 12 };
+    const input = { ...current, historyLimit: 8 };
+    const draft = settings.editSettings(key, input);
+    return { current, input, draft };
+  };
+  return {
+    settings,
+    previous,
+    values,
+    key,
+    confirm,
+    requests,
+    result,
+    release,
+    id,
+    newer,
+  };
+}
+
+it.each([422, 200, 503])(
+  "separates a late settings %i from a newer form even after reload",
+  async (status) => {
+    try {
+      const { settings, key, confirm, requests, result, release, id, newer } =
+        await settingRace("batch");
+      const original = settings.pendingSettings(key)!;
+      const { current, input, draft } = await newer();
+      expect(original.operation).toBe(id);
+      expect(draft?.generation).not.toBe(original.generation);
+      release(status);
+      await expect(result).rejects.toBeInstanceOf(settings.SupersededSettings);
+      vi.resetModules();
+      const reloaded = await import("../src/data/settings");
+      expect(reloaded.pendingSettings(key)).toEqual(draft);
+      expect(draft?.values).toEqual(input);
+      expect(current).toMatchObject({
+        settingsRevision: "2",
+        historyLimit: 12,
+      });
+      const [archive] = reloaded.settingsHistory(key);
+      expect(archive.attempt).toBe(id);
+      expect(archive.values.historyLimit).toBe(5);
+      expect(archive.reason).toContain(
+        status === 200 ? "已提交" : status === 422 ? "old 422" : "待核对",
+      );
+      expect(archive.operation).toBe(status === 503 ? id : undefined);
+      expect(JSON.stringify(localStorage)).not.toContain("private");
+      expect(confirm).toHaveBeenCalledTimes(2);
+      expect(requests).toEqual(
+        ["preview", "batch"].map((path) => ({ path, id, limit: 5 })),
+      );
+      if (status === 503) {
+        expect(await reloaded.checkSettings(current.settingsScope!, id)).toBe(
+          false,
+        );
+        expect(calls.at(-1)?.path).toBe("/operations/" + id);
+        expect(reloaded.pendingSettings(key)).toEqual(draft);
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  },
+);
+
+it.each([200, 422, 503])(
+  "discards a stale preview %i without confirming or issuing the old batch",
+  async (status) => {
+    try {
+      const { settings, key, confirm, requests, result, release, id, newer } =
+        await settingRace("preview");
+      const { draft } = await newer();
+      release(status);
+      await expect(result).rejects.toBeInstanceOf(settings.SupersededSettings);
+      expect(settings.pendingSettings(key)).toEqual(draft);
+      expect(settings.settingsHistory(key)[0].attempt).toBe(id);
+      expect(confirm).not.toHaveBeenCalled();
+      expect(requests).toEqual([{ path: "preview", id, limit: 5 }]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  },
+);
+
+it.each([200, 422, 503])(
+  "handles a current batch %i using the original operation",
+  async (status) => {
+    try {
+      const { settings, key, confirm, requests, result, release, id, values } =
+        await settingRace("batch");
+      release(status);
+      if (status === 200)
+        await expect(result).resolves.toEqual({ job_ids: [] });
+      else
+        await expect(result).rejects.toThrow(
+          status === 422 ? "old 422" : "待核对",
+        );
+      const stored = settings.pendingSettings(key);
+      if (status === 200) expect(stored).toBeUndefined();
+      else {
+        expect(stored?.values).toEqual(values);
+        expect(stored?.attempt).toBe(id);
+        expect(stored?.operation).toBe(status === 503 ? id : undefined);
+      }
+      expect(settings.settingsHistory(key)).toHaveLength(0);
+      expect(confirm).toHaveBeenCalledTimes(2);
+      expect(requests).toEqual(
+        ["preview", "batch"].map((path) => ({ path, id, limit: 5 })),
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  },
+);
+
+it("cannot replace a newer completed save with the late rejection of an older operation", async () => {
+  try {
+    const { settings, key, confirm, requests, result, release, id, newer } =
+      await settingRace("batch");
+    const { current, input } = await newer();
+    await settings.saveSettings(
+      input,
+      current,
+      { version_limit: { revision: "2" } },
+      "editor",
+    );
+    const newerId = requests[2].id;
+    expect(newerId).not.toBe(id);
+    release(422);
+    await expect(result).rejects.toBeInstanceOf(settings.SupersededSettings);
+    expect(settings.pendingSettings(key)).toBeUndefined();
+    expect(settings.settingsHistory(key)[0]).toMatchObject({
+      attempt: id,
+      reason: "old 422",
+    });
+    expect(confirm).toHaveBeenCalledTimes(4);
+    expect(requests.slice(2)).toEqual(
+      ["preview", "batch"].map((path) => ({ path, id: newerId, limit: 8 })),
+    );
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each([409, 422, 200, 503])(
+  "retains the second unresolved batch when the first returns %i at the same revision",
+  async (status) => {
+    try {
+      const {
+        settings,
+        key,
+        confirm,
+        requests,
+        result,
+        release,
+        id,
+        previous,
+      } = await settingRace("batch", true);
+      const first = settings.pendingSettings(key)!;
+      await expect(
+        settings.saveSettings(
+          { ...previous, historyLimit: 8 },
+          previous,
+          {},
+          "editor",
+        ),
+      ).rejects.toThrow("待核对");
+      const second = settings.pendingSettings(key)!;
+      expect(second.operation).toBe(requests[3].id);
+      expect(second.operation).not.toBe(id);
+      expect(second.values.historyLimit).toBe(8);
+      release(status);
+      await expect(result).rejects.toBeInstanceOf(settings.SupersededSettings);
+      vi.resetModules();
+      const saved = await import("../src/data/settings");
+      expect(saved.pendingSettings(key)).toEqual(second);
+      const old = saved.settingsHistory(key)[0];
+      expect(old.attempt).toBe(first.operation);
+      expect(old.operation).toBe(status === 503 ? id : undefined);
+      expect(confirm).toHaveBeenCalledTimes(4);
+      expect(requests.map((x) => [x.path, x.limit])).toEqual([
+        ["preview", 5],
+        ["batch", 5],
+        ["preview", 8],
+        ["batch", 8],
+      ]);
+      if (status === 503) {
+        const scope = previous.settingsScope!;
+        const paths: string[] = [];
+        const base = fetch;
+        vi.stubGlobal("fetch", async (url: string, o?: RequestInit) => {
+          if (!url.includes("/operations/")) return base(url, o);
+          paths.push(url);
+          return Response.json({ data: { state: "committed" } });
+        });
+        for (const row of [old, second]) {
+          expect(await saved.checkSettings(scope, row.operation!)).toBe(true);
+          saved.settleSettings(key, row, "已查到提交回执");
+          if (row === old) expect(saved.pendingSettings(key)).toEqual(second);
+        }
+        expect(paths).toEqual(
+          [id, second.operation].map(
+            (op) => "/api/v1/operations/" + op + "?library_epoch=" + epoch,
+          ),
+        );
+        expect(saved.pendingSettings(key)).toBeUndefined();
+        expect(
+          saved.settingsHistory(key).every((x) => x.settled && !x.operation),
+        ).toBe(true);
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  },
+);
+it("does not revive an explicitly settled earlier operation or discard a newer generation", async () => {
+  try {
+    const { settings, key, result, release, newer } =
+      await settingRace("batch");
+    const first = settings.pendingSettings(key)!;
+    const { draft } = await newer();
+    expect(settings.settleSettings(key, first, "已查到提交回执")).toBe(false);
+    release(503);
+    await expect(result).rejects.toBeInstanceOf(settings.SupersededSettings);
+    expect(settings.settingsHistory(key)[0].operation).toBeUndefined();
+    expect(settings.pendingSettings(key)).toEqual(draft);
+    expect(
+      settings.settleSettings(
+        key,
+        { ...draft!, generation: "outdated" },
+        "放弃",
+      ),
+    ).toBe(false);
+    expect(settings.pendingSettings(key)).toEqual(draft);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
