@@ -44,6 +44,10 @@ class Rename(Expected):
 
 
 class Flag(Expected):
+    value: bool
+
+
+class FlagTarget(Expected):
     value: StrictBool
 
 
@@ -317,11 +321,11 @@ def register(app):
         )
 
     @app.put("/api/v1/notes/{id}/favorite")
-    def favorite(id: str, cmd: Flag, request: Request):
+    def favorite(id: str, cmd: FlagTarget, request: Request):
         return flag(request, id, cmd, "favorite", "is_favorite")
 
     @app.put("/api/v1/notes/{id}/pin")
-    def pin(id: str, cmd: Flag, request: Request):
+    def pin(id: str, cmd: FlagTarget, request: Request):
         return flag(request, id, cmd, "pin", "is_pinned")
 
     @app.put("/api/v1/notes/{id}/tags")
