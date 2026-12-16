@@ -1,0 +1,73 @@
+import { uid } from "./types";
+
+export type UploadAnchor = {
+  id: string;
+  name: string;
+  size: number;
+  mime: string;
+  blob: Blob;
+  epoch: string;
+  noteId: string;
+  session: string;
+  order: number;
+  completion: string;
+  uploadId?: string;
+  hash?: string;
+};
+export function anchor(
+  file: File,
+  epoch: string,
+  noteId: string,
+  session: string,
+  order: number,
+): UploadAnchor {
+  return {
+    id: uid(),
+    name: file.name,
+    size: file.size,
+    mime: file.type,
+    blob: file,
+    epoch,
+    noteId,
+    session,
+    order,
+    completion: uid(),
+  };
+}
+export const marker = (id: string) => "⟦upload:" + id + "⟧";
+export const placeholders = (source: string) =>
+  Array.from(source.matchAll(/⟦upload:([0-9a-f-]{36})⟧/g), (m) => m[1]);
+export function replaceAnchor(
+  source: string,
+  slot: UploadAnchor,
+  noteId: string,
+  epoch: string,
+  assetId: string | null,
+) {
+  const text = marker(slot.id);
+  if (
+    slot.noteId !== noteId ||
+    slot.epoch !== epoch ||
+    source.indexOf(text) < 0 ||
+    source.indexOf(text) !== source.lastIndexOf(text)
+  )
+    throw Error("上传位置已改变，请在原笔记重新选择位置");
+  const name = slot.name.replace(/[\[\]\\\n\r]/g, "");
+  const link =
+    (slot.mime.startsWith("image/") ? "!" : "") +
+    "[" +
+    name +
+    "](asset:" +
+    assetId +
+    ")";
+  return source.replace(text, () => (assetId ? link : ""));
+}
+export async function checksum(file: Blob) {
+  return [
+    ...new Uint8Array(
+      await crypto.subtle.digest("SHA-256", await file.arrayBuffer()),
+    ),
+  ]
+    .map((n) => n.toString(16).padStart(2, "0"))
+    .join("");
+}

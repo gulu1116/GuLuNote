@@ -25,6 +25,8 @@ class New(Command):
 
 
 def register(app):
+    from . import protection
+    protection.register(app)
     db = app.state.db
     app.state.assets_ready = True
 
@@ -39,6 +41,25 @@ def register(app):
         return respond(
             request, transact(db, cmd, "POST /uploads", lambda tx: service.create(tx, cmd))
         )
+
+    @app.get("/api/v1/uploads/{id}")
+    def status(id: str, request: Request, library_id: str, library_epoch: str, note_id: str):
+        from app.infrastructure.uow import locked_tx
+        with db.gate.shared(), db.engine.begin() as conn:
+            tx = locked_tx(db, conn)
+            require(tx.lid == library_id and tx.epoch == library_epoch,
+                    "LIBRARY_EPOCH_CHANGED", "Check the upload source")
+            upload = service.get_upload(tx, id)
+            require(upload["note_id"] == note_id, "NOT_FOUND", "Check the upload owner", 404)
+            data = {k: upload[k] for k in ("state","received_bytes","sha256","expected_bytes","note_id")}
+            if upload["state"] == "finalized":
+                aid = conn.scalar(select(assets.c.id).where(
+                    assets.c.id == upload["reserved_asset_id"], assets.c.library_id == tx.lid,
+                    assets.c.owner_note_id == note_id, assets.c.state == "ready",
+                    assets.c.sha256 == upload["sha256"]))
+                require(aid, "ASSET_NOT_READY", "Check the original file")
+                data["asset_id"] = aid
+        return response(request, data)
 
     @app.put("/api/v1/uploads/{id}/body")
     async def body(id: str, request: Request):
@@ -205,9 +226,9 @@ def register(app):
                 "ASSET_IN_USE",
                 "请先从正文移除引用",
             )
-            from app.modules.ai.documents import cleanup_asset
-
-            cleanup_asset(tx, aid)
+            require(not tx.conn.scalar(select(refs.c.asset_id).where(
+                refs.c.asset_id == aid, refs.c.ref_kind.in_(["draft","version","export","pending_insert"])
+            )), "ASSET_IN_USE", "Draft, upload, history or export still needs the file")
             tx.conn.execute(
                 delete(refs).where(
                     refs.c.asset_id == aid, refs.c.ref_kind.in_(["explicit", "pending_insert"])
@@ -234,7 +255,12 @@ def register(app):
                 select(links.c.source_id).where(links.c.target_id == id, links.c.library_id == lid)
             ).scalars():
                 try:
-                    rows.append(notes.public(notes.get(c, lid, nid), False))
+                    from app.modules.notes.document_parser import locations
+                    source = notes.get(c, lid, nid)
+                    matches = locations(source["markdown"], id)
+                    if matches:
+                        rows.append({**notes.public(source, False), "locations":matches,
+                                     "count":sum(m["count"] for m in matches)})
                 except Problem as exc:
                     if exc.status in {404, 410}:
                         continue

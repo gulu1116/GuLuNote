@@ -114,6 +114,8 @@ def complete(db, tx, id):
             )
         else:
             require(src.exists(), "UPLOAD_NOT_READY", "暂存文件缺失，请重新上传", 422)
+            require(hashlib.sha256(src.read_bytes()).hexdigest() == u["sha256"],
+                    "FILE_CORRUPT", "Check the staged file", 422)
             durable_replace(src, dest)
         tx.conn.execute(
             assets.insert().values(
@@ -184,6 +186,9 @@ def version(tx, n, vid):
 
 def deleted(tx, id):
     ids = list(tx.conn.execute(select(assets.c.id).where(assets.c.owner_note_id == id)).scalars())
+    require(not tx.conn.scalar(select(refs.c.asset_id).where(
+        refs.c.asset_id.in_(ids), refs.c.ref_kind.in_(["draft", "pending_insert", "export"])
+    )), "ASSET_IN_USE", "Resolve pending drafts or exports before permanent deletion")
     tx.conn.execute(update(assets).where(assets.c.id.in_(ids)).values(state="delete_pending"))
     tx.conn.execute(delete(refs).where(refs.c.asset_id.in_(ids), refs.c.ref_kind != "export"))
     tx.conn.execute(delete(links).where(links.c.source_id == id))
@@ -250,6 +255,15 @@ def remove(db, job):
             "ASSET_IN_USE",
             "附件仍被引用",
         )
+        from app.modules.notes.schema import notes as nt
+        from .protection import dependencies
+
+        owner = tx.conn.scalar(select(nt.c.state).where(nt.c.id == a["owner_note_id"]))
+        if owner and owner != "deleting":
+            protected, signature = dependencies(tx, a)
+            if protected or signature != job["payload_json"].get("review"):
+                tx.conn.execute(update(assets).where(assets.c.id == aid).values(state="ready"))
+                return {"deleted": False}
         (db.asset_root / a["storage_key"]).unlink(missing_ok=True)
         (db.config.root / "thumbnails" / f"{aid}.png").unlink(missing_ok=True)
         from app.modules.ai.documents import cleanup_asset

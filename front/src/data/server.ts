@@ -1,3 +1,4 @@
+import { anchor, checksum, type UploadAnchor } from "./upload-anchor";
 import {
   persist,
   proof,
@@ -888,8 +889,11 @@ async function applyServer(c: Exclude<Command, { type: "note.content" }>) {
     }
     case "asset.delete": {
       const a = state.assets.find((a) => a.id === id)!;
-      const n = await api("/notes/" + a.noteId);
+      const n = c.note;
+      if (!n.origin || n.id !== a.noteId) throw Error("请重新打开原笔记");
+      checkScope(boot, n.origin);
       await write(`/notes/${a.noteId}/assets/${id}/detach`, {
+        ...identity(n.origin),
         expected_revision: n.revision,
       });
       break;
@@ -1174,6 +1178,7 @@ export function synchronize() {
 }
 
 export type UploadOptions = {
+  slot?: UploadAnchor;
   signal?: AbortSignal;
   onProgress?: (sent: number, total: number) => void;
 };
@@ -1226,32 +1231,97 @@ export async function uploadServer(
   if (options.signal?.aborted)
     throw new DOMException("上传已取消", "AbortError");
   const libraryEpoch = epoch || boot.library_epoch;
-  const u = await write("/uploads", {
+  const slot = options.slot || anchor(file, libraryEpoch, noteId, uid(), 0);
+  if (
+    slot.epoch !== libraryEpoch ||
+    slot.noteId !== noteId ||
+    slot.size !== file.size ||
+    slot.name !== file.name
+  )
+    throw Error("文件与原上传位置不匹配");
+  const { library_id, authorization_version } = boot;
+  const scope = {
+    library_id,
     library_epoch: libraryEpoch,
-    note_id: noteId,
-    category: file.type.startsWith("image/") ? "image" : "attachment",
-    file_name: file.name,
-    declared_mime: file.type || "application/octet-stream",
-    expected_bytes: file.size,
-  });
-  let completed;
-  try {
-    await uploadBody(u.upload_id, file, libraryEpoch, options);
-    if (options.signal?.aborted)
-      throw new DOMException("上传已取消", "AbortError");
-    completed = await write(`/uploads/${u.upload_id}/complete`, {
-      library_epoch: libraryEpoch,
-    });
-  } catch (error) {
-    await write(`/uploads/${u.upload_id}/cancel`, {
-      library_epoch: libraryEpoch,
-    }).catch(() => {});
-    throw error;
-  }
-  return {
-    ...(await loadServer()),
-    uploadedAssetId: completed.asset_id as string,
+    authorization_version,
   };
+  checkScope(await connect(), scope as Origin);
+  const hash = await checksum(file);
+  if (slot.hash && slot.hash !== hash) throw Error("原文件摘要不匹配");
+  slot.hash = hash;
+  if (!slot.uploadId) {
+    const u = await submit("/uploads", "POST", {
+      ...scope,
+      operation_id: slot.id,
+      note_id: noteId,
+      category: file.type.startsWith("image/") ? "image" : "attachment",
+      file_name: file.name,
+      declared_mime: file.type || "application/octet-stream",
+      expected_bytes: file.size,
+    });
+    slot.uploadId = u.upload_id;
+    if (options.slot)
+      await (await local).put("state", slot, "upload:" + slot.id);
+  }
+  const path = "/uploads/" + slot.uploadId;
+  const status = () =>
+    api(
+      path +
+        "?" +
+        new URLSearchParams({
+          library_id,
+          library_epoch: libraryEpoch,
+          note_id: noteId,
+        }),
+    );
+  let current = await status();
+  if (["created", "failed"].includes(current.state)) {
+    try {
+      await uploadBody(slot.uploadId!, file, libraryEpoch, options);
+    } catch (e) {
+      current = await status();
+      if (!["received", "finalized"].includes(current.state)) throw e;
+    }
+    current = await status();
+  }
+  if (options.signal?.aborted)
+    throw new DOMException("上传已取消", "AbortError");
+  if (
+    !["received", "finalized"].includes(current.state) ||
+    current.received_bytes !== file.size ||
+    current.sha256 !== hash ||
+    current.note_id !== noteId
+  )
+    throw Error("文件仍在接收或摘要不匹配，请稍后核对");
+  const result =
+    current.state === "finalized"
+      ? current
+      : await submit(path + "/complete", "POST", {
+          ...scope,
+          operation_id: slot.completion,
+        });
+  if (!result.asset_id) throw Error("原件尚未确认");
+  return {
+    ...(await refreshNotes([noteId])),
+    uploadedAssetId: result.asset_id as string,
+  };
+}
+
+export async function protectAssets(
+  id: string,
+  session: import("./edit-session").EditSession,
+  body: string,
+) {
+  if (!session.origin) return;
+  const ids = [
+    ...new Set([...body.matchAll(/asset:([a-f0-9-]{36})/g)].map((m) => m[1])),
+  ];
+  checkScope(boot, session.origin);
+  await write(
+    "/notes/" + id + "/draft-assets",
+    { ...identity(session.origin), writer_id: session.writer, asset_ids: ids },
+    "PUT",
+  );
 }
 
 export async function searchServer(
@@ -1504,3 +1574,5 @@ export async function noteBatch(
     await downloadExport(await waitExport(result), "GuLuNote-export.zip");
   return result;
 }
+
+export const canReviewOriginals = () => !!boot?.capabilities?.management;

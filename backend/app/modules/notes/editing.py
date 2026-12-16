@@ -96,9 +96,19 @@ def recovery(db, tx, nid, cmd, confirm=False):
     require(version and content_hash(version["title"], version["markdown"]) == version["content_hash"],
             "NOT_FOUND", "Invalid history version", 404)
     ids = set(parse(current["markdown"])[1]) | set(parse(version["markdown"])[1])
-    originals = dict(tx.conn.execute(select(assets.c.id, assets.c.sha256).where(
-        assets.c.owner_note_id == nid, assets.c.library_id == tx.lid,
-        assets.c.id.in_(ids), assets.c.state == "ready")).all())
+    from hashlib import file_digest
+
+    originals = {}
+    for aid, key, expected in tx.conn.execute(select(
+        assets.c.id, assets.c.storage_key, assets.c.sha256
+    ).where(assets.c.owner_note_id == nid, assets.c.library_id == tx.lid,
+            assets.c.id.in_(ids), assets.c.state == "ready")):
+        try:
+            with (db.asset_root / key).open("rb") as source:
+                if file_digest(source, "sha256").hexdigest() == expected:
+                    originals[aid] = expected
+        except OSError:
+            continue
     missing = sorted(ids - originals.keys())
     signature = digest([current["edit_token"], version["id"], version["content_hash"], originals])
     if not confirm:

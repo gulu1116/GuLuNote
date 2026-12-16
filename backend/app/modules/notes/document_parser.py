@@ -41,3 +41,21 @@ def parse(markdown):
                 except ValueError:
                     pass
     return note_ids, asset_ids, blocks
+
+
+def locations(markdown, target):
+    """以 Markdown 解析位置回源，不搜索代码、转义或未使用的定义。"""
+    heading = ""
+    result = []
+    tokens = parser.parse(markdown)
+    for i, token in enumerate(tokens):
+        if token.type != "inline" or not token.map:
+            continue
+        if i and tokens[i-1].type == "heading_open":
+            heading = token.content
+        count = sum(child.type == "link_open" and child.attrGet("href") == "note:"+target
+                    for child in token.children or [])
+        if count:
+            result.append(dict(line=token.map[0]+1, heading=heading, count=count,
+                               excerpt=token.content[:240]))
+    return result

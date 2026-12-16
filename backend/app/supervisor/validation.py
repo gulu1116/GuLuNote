@@ -38,6 +38,8 @@ def validate_relationships(tables):
         valid(a is not None, "资源引用指向不存在的附件")
         if kind in {"current", "explicit", "pending_insert"}:
             valid(owner in notes and owner == a["owner_note_id"], "资源引用所属笔记不一致")
+        elif kind == "draft":
+            valid(a["owner_note_id"] in notes, "Missing draft owner")
         elif kind == "version":
             valid(
                 owner in versions and versions[owner]["note_id"] == a["owner_note_id"],

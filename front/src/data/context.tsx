@@ -65,7 +65,7 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       c.type === "note.rename"
     )
       await savePendingEditor(c.id);
-    if (c.type === "folder.delete" || c.type === "note.create")
+    if (c.type === "folder.delete" || (c.type === "note.create" && !c.recover))
       await savePendingEditors();
     const version = ++generation.current;
     mutations.current++;

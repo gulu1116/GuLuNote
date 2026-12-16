@@ -35,7 +35,7 @@ const db = openDB("gulunote-front-v1", 1, {
   },
 });
 export type Command =
-  | { type: "note.create"; note: Note }
+  | { type: "note.create"; note: Note; recover?: boolean }
   | {
       type: "note.content";
       session?: import("./edit-session").EditSession;
@@ -70,7 +70,7 @@ export type Command =
       versionId: string;
     }
   | { type: "preferences"; preferences: Preferences }
-  | { type: "asset.delete"; id: string };
+  | { type: "asset.delete"; id: string; note: Note };
 export async function request<T>(
   path: string,
   options: RequestInit = {},

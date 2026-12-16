@@ -7,11 +7,11 @@ from sqlalchemy import select, update
 from app.infrastructure.runtime_gate import atomic_json
 from app.infrastructure.uow import internal
 from app.infrastructure.schema import jobs
-from app.modules.assets.schema import assets, refs, uploads
+from app.modules.assets.schema import uploads
 from app.modules.ai.schema import providers, requests
 from app.modules.transfer.schema import transfers
 from app.modules.transfer.service import release_pins
-from app.worker.queue import enqueue, TERMINAL
+from app.worker.queue import TERMINAL
 
 GRACE = 86400
 
@@ -27,7 +27,7 @@ def collect(db, at=None):
         epoch = db.identity(c)["epoch"]
     if observed.get("epoch") != epoch:
         observed = {"epoch": epoch}
-    asset_since, upload_since = observed.get("assets", {}), observed.get("uploads", {})
+    upload_since = observed.get("uploads", {})
     next_assets, next_uploads = {}, {}
 
     def action(tx):
@@ -47,29 +47,12 @@ def collect(db, at=None):
         ):
             release_pins(tx, tid)
             tx.conn.execute(update(transfers).where(transfers.c.id == tid).values(state=state))
-        # A pending image can still belong to an offline draft on another device.
-        # Only saving its reference, explicitly detaching it, or deleting its owner
-        # may release this protection; elapsed time cannot prove abandonment.
-        protected = set(tx.conn.execute(select(refs.c.asset_id)).scalars())
-        for a in tx.conn.execute(
-            select(assets).where(assets.c.library_id == tx.lid, assets.c.state == "ready")
-        ).mappings():
-            if a["id"] in protected:
-                continue
-            since = asset_since.get(a["id"], at)
-            if at - since < GRACE:
-                next_assets[a["id"]] = since
-                continue
-            tx.conn.execute(
-                update(assets).where(assets.c.id == a["id"]).values(state="delete_pending")
-            )
-            enqueue(tx, "asset_delete", {"asset_id": a["id"]}, "asset_delete:" + a["id"])
-            tx.change("asset", a["id"], 0, "delete")
+        # 离线草稿可能尚未上报。原件仅按部署机逐项确认清理。
         for u in tx.conn.execute(
             select(uploads).where(
                 uploads.c.library_id == tx.lid,
                 uploads.c.epoch == tx.epoch,
-                uploads.c.state != "finalized",
+                uploads.c.state.in_(["cancelled", "failed"]),
             )
         ).mappings():
             since = upload_since.get(u["id"], at)

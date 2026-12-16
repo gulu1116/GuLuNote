@@ -1,13 +1,13 @@
-import { api } from "../data/server";
+import { api, write, canReviewOriginals } from "../data/server";
 import { Inspector } from "./Inspector";
 import { ServerAnalysis } from "./ServerAI";
-import { useState, useRef, useEffect } from "react";
+import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { type Note, type Asset } from "../data/types";
 import { Modal, ErrorMessage, Empty } from "./Primitives";
 import { MarkdownView, useAssetUrl } from "./MarkdownView";
-import { uploadAsset, demoMode, request } from "../data/repository";
+import { demoMode, request } from "../data/repository";
 import { canPreviewText, decodeText } from "../lib/text-preview";
 import { referencedNotes } from "../lib/note-links";
 export function AssetRow({
@@ -40,7 +40,7 @@ export function AssetRow({
     }
   };
   return (
-    <div className="file-row">
+    <div className="file-row" id={"asset-" + asset.id}>
       <strong>{asset.name}</strong>
       <small>
         {asset.type.startsWith("image/") ? "图片" : "附件"} ·{" "}
@@ -69,7 +69,7 @@ export function AssetRow({
           className="text-button danger"
           onClick={() => setConfirm(!confirm)}
         >
-          删除
+          {demoMode ? "删除" : "解除关系"}
         </button>
       </div>
       <ErrorMessage message={previewError} />
@@ -93,9 +93,11 @@ export function AssetRow({
       )}
       {confirm && (
         <div className="error-message">
-          删除后，本地正文及历史中的此资源链接将无法打开。
+          {demoMode
+            ? "删除后此资源链接将无法打开。"
+            : "只解除本笔记的附件关系，原件另行审核清理。"}
           <button className="danger-button" onClick={onDelete}>
-            确认删除
+            {demoMode ? "确认删除" : "确认解除"}
           </button>{" "}
           <button className="secondary" onClick={() => setConfirm(false)}>
             取消
@@ -109,48 +111,67 @@ export function Attachments({
   note,
   onClose,
   onInsert,
+  onFiles,
 }: {
   note: Note;
   onClose: () => void;
   onInsert: (s: string) => void;
+  onFiles: (files: File[]) => Promise<void>;
 }) {
-  const { data, replace, run } = useLibrary();
+  const { data, run } = useLibrary();
   const [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
+  const [files, setFiles] = useState<
+    { id: string; original_name: string }[] | null
+  >(null);
   const assets = data!.assets.filter((a) => a.noteId === note.id);
-  const controller = useRef<AbortController | undefined>(undefined);
-  const [progress, setProgress] = useState("");
-  useEffect(() => () => controller.current?.abort(), []);
-  const upload = async (files: FileList | null) => {
-    if (!files) return;
+  useEffect(() => {
+    const id = new URLSearchParams(location.search).get("asset");
+    if (!id) return;
+    const row = document.getElementById("asset-" + id);
+    if (row) row.scrollIntoView({ block: "center" });
+    else setError("附件位置已变化，请重新核对");
+  }, []);
+  async function review(id?: string) {
     setBusy(true);
     setError("");
-    const request = new AbortController();
-    controller.current = request;
-    for (const file of Array.from(files)) {
-      try {
-        setProgress(`${file.name}：准备上传`);
-        replace(
-          await uploadAsset(
-            note.id,
-            file,
-            {
-              signal: request.signal,
-              onProgress: (sent, total) =>
-                setProgress(
-                  `${file.name}：${Math.round((sent / Math.max(1, total)) * 100)}%`,
-                ),
-            },
-            note.libraryEpoch,
-          ),
-        );
-      } catch (e) {
-        setError(`${file.name}：${(e as Error).message}`);
-        if (request.signal.aborted) break;
+    try {
+      if (!note.origin) throw Error("请重新打开原笔记");
+      const { library_id, library_epoch, authorization_version } = note.origin;
+      if (id) {
+        const body = {
+          library_id,
+          library_epoch,
+          authorization_version,
+          asset_id: id,
+        };
+        const r = await write("/deletion-previews/originals", body);
+        if (r.protected.length)
+          throw Error("仍有占用：" + r.protected.join("、"));
+        if (
+          !confirm(
+            "永久清理原件 " +
+              r.file_name +
+              " · " +
+              r.bytes +
+              " 字节\nSHA-256 " +
+              r.sha256 +
+              "\n请确认所有设备的离线草稿均已同步。清理后无法恢复。",
+          )
+        )
+          return;
+        await write("/deletions/originals", {
+          ...body,
+          preview_token: r.preview_token,
+        });
       }
+      setFiles((await api("/deletion-previews/originals/" + note.id)).items);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
     }
-    setBusy(false);
-  };
+  }
   return (
     <Modal side title="附件" onClose={onClose}>
       <ErrorMessage message={error} />
@@ -161,16 +182,33 @@ export function Attachments({
           multiple
           disabled={busy}
           onChange={(e) => {
-            void upload(e.target.files);
+            const selected = Array.from(e.target.files || []);
+            onClose();
+            void onFiles(selected);
             e.target.value = "";
           }}
         />
       </label>
-      {busy && (
-        <p role="status">
-          {progress}{" "}
-          <button onClick={() => controller.current?.abort()}>取消上传</button>
-        </p>
+      {!demoMode && canReviewOriginals() && (
+        <div>
+          <button
+            className="secondary"
+            disabled={busy}
+            onClick={() => void review()}
+          >
+            核对无引用原件
+          </button>
+          {files?.length === 0 && <p>暂无可清理原件</p>}
+          {files?.map((f) => (
+            <button
+              key={f.id}
+              disabled={busy}
+              onClick={() => void review(f.id)}
+            >
+              预览清理 · {f.original_name} · {f.id.slice(-6)}
+            </button>
+          ))}
+        </div>
       )}
       {assets.map((a) => (
         <AssetRow
@@ -189,7 +227,7 @@ export function Attachments({
               return;
             }
             try {
-              await run({ type: "asset.delete", id: a.id });
+              await run({ type: "asset.delete", id: a.id, note });
             } catch (e) {
               setError((e as Error).message);
             }
@@ -304,7 +342,14 @@ export function References({
   const { data } = useLibrary();
   const navigate = useNavigate();
   const [id, setId] = useState("");
-  const [backlinks, setBacklinks] = useState<string[]>([]),
+  const [backlinks, setBacklinks] = useState<
+      {
+        id: string;
+        title: string;
+        count: number;
+        locations: { line: number; heading: string; excerpt: string }[];
+      }[]
+    >([]),
     [referenceError, setReferenceError] = useState("");
   useEffect(() => {
     let active = true;
@@ -312,7 +357,7 @@ export function References({
     if (!demoMode)
       void api("/notes/" + note.id + "/backlinks")
         .then((r) => {
-          if (active) setBacklinks(r.items.map((n: { id: string }) => n.id));
+          if (active) setBacklinks(r.items);
         })
         .catch((e) => {
           if (active) setReferenceError(e.message);
@@ -354,24 +399,40 @@ export function References({
       <hr />
       <h3>引用这篇笔记</h3>
       <ErrorMessage message={referenceError} />
-      {data!.notes
-        .filter((n) =>
-          demoMode
-            ? referencedNotes(n.body).has(note.id)
-            : backlinks.includes(n.id),
-        )
-        .map((n) => (
-          <button
-            key={n.id}
-            className="file-row history-row"
-            onClick={() => {
-              onClose();
-              navigate("/notes/" + n.id);
-            }}
-          >
-            {n.title}
-          </button>
-        ))}
+      {demoMode
+        ? data!.notes
+            .filter((n) => referencedNotes(n.body).has(note.id))
+            .map((n) => (
+              <button key={n.id} onClick={() => navigate("/notes/" + n.id)}>
+                {n.title}
+              </button>
+            ))
+        : backlinks.map((n) => (
+            <section key={n.id}>
+              <strong>
+                {n.title} · {n.count} 处
+              </strong>
+              {n.locations.map((m) => (
+                <button
+                  key={m.line}
+                  className="file-row history-row"
+                  onClick={() => {
+                    onClose();
+                    navigate(
+                      "/notes/" +
+                        n.id +
+                        "?line=" +
+                        m.line +
+                        "&highlight=" +
+                        encodeURIComponent(m.excerpt),
+                    );
+                  }}
+                >
+                  {m.heading} · 第 {m.line} 行 · {m.excerpt}
+                </button>
+              ))}
+            </section>
+          ))}
     </Modal>
   );
 }

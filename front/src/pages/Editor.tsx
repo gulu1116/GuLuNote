@@ -1,4 +1,13 @@
 import {
+  anchor,
+  marker,
+  placeholders,
+  replaceAnchor,
+  type UploadAnchor,
+} from "../data/upload-anchor";
+import { protectAssets } from "../data/server";
+import { local } from "../data/note-cache";
+import {
   openEditor,
   persist,
   discardDraft,
@@ -191,7 +200,8 @@ function NoteEditor({
   const [title, setTitle] = useState(note.title),
     [body, setBody] = useState(note.body),
     [mode, setMode] = useState<"source" | "read" | "split" | "rich">("source"),
-    [panel, setPanel] = useState(""),
+    [panel, setPanel] = useState(params.has("asset") ? "attachments" : ""),
+    [mergeText, setMergeText] = useState<string | null>(null),
     [status, setStatus] = useState(
       demoMode ? "已保存在此浏览器 · 演示数据" : "已保存到本地服务",
     ),
@@ -243,12 +253,18 @@ function NoteEditor({
   const durable = useRef(Promise.resolve(true));
   const [unsafe, setUnsafe] = useState(false);
   const [conflict, setConflict] = useState(false);
+  const pinQueue = useRef(Promise.resolve());
+  const lastPins = useRef("");
   const saveRef = useRef<(manual: boolean) => Promise<void>>(null!);
   const save = async (manual: boolean) => {
     clearTimeout(timer.current);
     clearTimeout(draftTimer.current);
     if (composing) return;
     if (!manual && !dirty.current) return;
+    if (placeholders(current.current.body).length) {
+      setStatus("附件尚未完成，草稿仅在本机");
+      return;
+    }
     const payload = { ...current.current };
     const activeSession = session.current;
     const version = seq.current;
@@ -265,6 +281,12 @@ function NoteEditor({
       });
       if (seq.current === version) {
         dirty.current = false;
+        if (!demoMode && lastPins.current) {
+          lastPins.current = "";
+          pinQueue.current = pinQueue.current
+            .then(() => protectAssets(note.id, activeSession, ""))
+            .catch(() => {});
+        }
         if (demoMode) await clearDraft(note.id, note.libraryEpoch);
         setUnsafe(false);
         setConflict(false);
@@ -383,6 +405,17 @@ function NoteEditor({
     setTitle(next.title);
     setBody(next.body);
     dirty.current = true;
+    const pins = (next.body.match(/asset:[0-9a-f-]{36}/g) || []).join(",");
+    if (!demoMode && lastPins.current !== pins) {
+      lastPins.current = pins;
+      const active = session.current;
+      pinQueue.current = pinQueue.current
+        .then(() => protectAssets(note.id, active, next.body))
+        .catch(() => {
+          lastPins.current = "";
+          if (mounted.current) setError("离线原件占用尚未确认，请勿清理原件");
+        });
+    }
     seq.current++;
     setStatus("有未保存更改");
     clearTimeout(draftTimer.current);
@@ -481,38 +514,100 @@ function NoteEditor({
       setRichKey((k) => k + 1);
     }
   };
-  const files = async (files: File[]) => {
-    uploadController.current?.abort();
+  const uploadSlot = async (slot: UploadAnchor, signal: AbortSignal) => {
+    const file = new File([slot.blob], slot.name, { type: slot.mime });
+    const next = await uploadAsset(
+      note.id,
+      file,
+      {
+        slot,
+        signal,
+        onProgress: (sent) =>
+          setUploadProgress(slot.name + " · " + sent + "/" + slot.size),
+      },
+      note.libraryEpoch,
+    );
+    if (!mounted.current || signal.aborted) return;
+    const replacement = replaceAnchor(
+      current.current.body,
+      slot,
+      note.id,
+      note.libraryEpoch || "demo",
+      next.uploadedAssetId,
+    );
+    replace(next);
+    edit({ ...current.current, body: replacement });
+    setRichKey((k) => k + 1);
+    if (await durable.current)
+      await (await local).delete("state", "upload:" + slot.id);
+  };
+  const repair = async (id: string, cancel = false) => {
+    const slot: UploadAnchor | undefined = await (
+      await local
+    ).get("state", "upload:" + id);
+    if (!slot) throw Error("本机没有此文件，请重新选择原件");
+    if (cancel) {
+      edit({
+        ...current.current,
+        body: replaceAnchor(
+          current.current.body,
+          slot,
+          note.id,
+          note.libraryEpoch || "demo",
+          null,
+        ),
+      });
+      if (await durable.current)
+        await (await local).delete("state", "upload:" + id);
+      setRichKey((k) => k + 1);
+      return;
+    }
     const request = new AbortController();
     uploadController.current = request;
-    for (const file of files) {
-      setStatus(`正在保存 ${file.name}`);
-      try {
-        setUploadProgress(`${file.name}：准备上传`);
-        const next = await uploadAsset(
-          note.id,
-          file,
-          {
-            signal: request.signal,
-            onProgress: (sent, total) =>
-              setUploadProgress(
-                `${file.name}：${Math.round((sent / Math.max(1, total)) * 100)}%`,
-              ),
-          },
-          note.libraryEpoch,
-        );
-        replace(next);
-        const a = next.assets.find((a) => a.id === next.uploadedAssetId);
-        if (!a) throw Error("服务未返回新附件，请刷新后检查");
-        if (a.type.startsWith("image/"))
-          insert(`![${a.name.replace(/[[\]]/g, "")}](asset:${a.id})`);
-        setStatus("文件已保存");
-      } catch (e) {
-        setError(`${file.name}：${(e as Error).message}`);
-        if (request.signal.aborted) break;
-      }
+    try {
+      await uploadSlot(slot, request.signal);
+    } finally {
+      setUploadProgress("");
     }
-    if (uploadController.current === request) setUploadProgress("");
+  };
+  const files = async (files: File[]) => {
+    if (!files.length) return;
+    const slots = files.map((f, i) =>
+      anchor(
+        f,
+        note.libraryEpoch || "demo",
+        note.id,
+        session.current.writer,
+        i,
+      ),
+    );
+    insert(slots.map((slot) => marker(slot.id)).join("\n"));
+    const request = new AbortController();
+    uploadController.current = request;
+    const failures: string[] = [];
+    try {
+      const db = await local;
+      const tx = db.transaction("state", "readwrite");
+      for (const slot of slots) await tx.store.put(slot, "upload:" + slot.id);
+      await tx.done;
+      for (const slot of slots) {
+        if (!mounted.current || request.signal.aborted) break;
+        setUploadProgress(slot.name);
+        try {
+          await uploadSlot(slot, request.signal);
+        } catch (e) {
+          failures.push(
+            slot.name + " #" + (slot.order + 1) + " " + (e as Error).message,
+          );
+        }
+      }
+    } catch (e) {
+      failures.push((e as Error).message);
+    }
+    if (mounted.current) {
+      if (failures.length) setError(failures.join(" · "));
+      if (uploadController.current === request) setUploadProgress("");
+    }
   };
   useEffect(() => {
     const grid = document.querySelector(".writing-grid");
@@ -646,26 +741,27 @@ function NoteEditor({
       comparison.origin.library_epoch === note.libraryEpoch);
   async function resolve(choice: "merge" | "remote" | "copy") {
     if (choice === "copy") {
+      if (placeholders(comparison.body).length) throw Error("请先处理上传占位");
       const id = uid();
       await run({
         type: "note.create",
+        recover: true,
         note: { ...note, id, title: comparison.title, body: comparison.body },
       });
       navigate("/notes/" + resolveCreated(id));
       return;
     }
     if (recoveredDraft && dirty.current) throw Error("请先处理正在编辑的内容");
-    const merged =
-      choice === "merge"
-        ? prompt(
-            "核对当前修订 " + note.revision + " 后输入合并正文",
-            comparison.body,
-          )
-        : null;
+    if (choice === "merge" && mergeText === null) {
+      setMergeText(comparison.body);
+      return;
+    }
+    const merged = choice === "merge" ? mergeText : null;
     if (choice === "merge" && (merged === null || !sameScope)) return;
     if (!confirm("确认处理本机草稿并采用所选内容？")) return;
     if (comparison.key && comparison.seq)
       await discardDraft(comparison.key, comparison.seq);
+    setMergeText(null);
     session.current = openEditor(note);
     setConflict(false);
     setRecoveredDraft(null);
@@ -903,6 +999,25 @@ function NoteEditor({
           <p className="inline-note">这篇笔记已归档，仍可阅读和编辑。</p>
         )}
         <ErrorMessage message={error} />
+        {placeholders(body).map((id, i) => (
+          <div key={id} className="inline-note">
+            待上传 {i + 1}
+            <button
+              disabled={!!uploadProgress}
+              onClick={() => void repair(id).catch((e) => setError(e.message))}
+            >
+              重试原件
+            </button>
+            <button
+              disabled={!!uploadProgress}
+              onClick={() =>
+                void repair(id, true).catch((e) => setError(e.message))
+              }
+            >
+              取消占位
+            </button>
+          </div>
+        ))}
         {uploadProgress && (
           <p role="status">
             {uploadProgress}{" "}
@@ -950,13 +1065,21 @@ function NoteEditor({
             >
               另存新笔记
             </button>
+            {sameScope && mergeText !== null && (
+              <textarea
+                rows={12}
+                aria-label="核对并编辑合并正文"
+                value={mergeText}
+                onChange={(e) => setMergeText(e.target.value)}
+              />
+            )}
             {sameScope && (
               <button
                 onClick={() =>
                   void resolve("merge").catch((e) => setError(e.message))
                 }
               >
-                核对并手工合并
+                {mergeText === null ? "核对并手工合并" : "采用合并正文"}
               </button>
             )}
             <button
@@ -1083,6 +1206,7 @@ function NoteEditor({
         {panel === "attachments" && (
           <Attachments
             note={{ ...note, body }}
+            onFiles={files}
             onClose={() => setPanel("")}
             onInsert={insert}
           />
