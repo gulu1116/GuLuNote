@@ -17,7 +17,11 @@ def validate_relationships(tables):
     def valid(condition, message):
         require(condition, "INVALID_BACKUP", message, 422)
 
+    batches = {b["id"] for b in tables["note_batches"]}
+    for item in tables["note_batch_items"]:
+        valid(item["batch_id"] in batches, "Missing note batch")
     for v in versions.values():
+        valid(v.get("kind") in ("manual", "protected", "before_restore"), "Invalid version kind")
         valid(
             v["note_id"] in notes and content_hash(v["title"], v["markdown"]) == v["content_hash"],
             "历史版本所属笔记或正文校验不一致",
