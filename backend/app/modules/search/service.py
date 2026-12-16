@@ -1,5 +1,6 @@
 import unicodedata
 import shlex
+import re
 from sqlalchemy import select, delete, or_, func, case, and_
 from app.core.errors import require
 from app.modules.notes import service as notes
@@ -112,7 +113,15 @@ def search(
     *, after=None, limit=None, title_only=False,
 ):
     try:
-        words = [norm(w) for w in shlex.split(query)]
+        # Preserve quoted phrases while treating apostrophes inside words
+        # and separators in a path as literal text.
+        marker = "\uE000"
+        while marker in query:
+            marker += "\uE001"
+        phrase = re.sub(r"(?<=\w)'(?=\w)", marker + "a", query)
+        phrase = re.sub(r"""\\(?!["'\s])""", marker + "b", phrase)
+        words = [norm(w.replace(marker + "a", "'").replace(marker + "b", "\\"))
+                 for w in shlex.split(phrase)]
     except ValueError:
         require(False, "INVALID_INPUT", "搜索引号未闭合", 422)
     q = scope_query(c, lid, scope)

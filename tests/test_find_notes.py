@@ -125,3 +125,25 @@ def test_time_and_filter_seek(client, db):
             page = search(**mode, cursor=page["next_cursor"]).json()["data"]
         truth = rows[::2] if mode.get("favorite") else [] if mode.get("q")=="missing" else rows
         assert found == sorted(row["id"] for row in truth)
+
+
+def test_literal_paths(client):
+    from test_note_recovery import scope
+    root = next(s["root_folder_id"] for s in client.get("/api/v1/sections").json()["data"]["items"] if s["code"]=="work")
+    samples = [("orion's", "orions"), (r"D:\alpha\memo.md", "D:alphamemo.md")]
+    results = []
+    for term, plain in samples:
+        match, decoy = [post(client,"/notes",title=value+" sample",folder_id=root).json()["data"] for value in (term,plain)]
+        assert client.put("/api/v1/notes/"+match["id"]+"/favorite",
+                          json=dict(scope(match),operation_id=uid(),expected_revision="1",value=True)).status_code == 200
+        for q, expected in [(term,match),(plain,decoy)]:
+            r = client.get("/api/v1/search",params={"q":q})
+            ids = [item["id"] for item in r.json().get("data",{}).get("items",[])]
+            print("literal", repr(q), "expected", expected["id"], "actual", r.status_code, ids)
+            results.append(r.request.url.params["q"]==q and r.status_code==200 and ids==[expected["id"]])
+        r = client.get("/api/v1/search",params={"q":term, "favorite":True,"sort":"updated_desc","title_only":True})
+        results.append(r.status_code==200 and [i["id"] for i in r.json()["data"]["items"]]==[match["id"]])
+    assert all(results)
+    assert client.get("/api/v1/search",params={"q":'"sample'}).status_code==422
+    for q in ['"orions sample"', "'orions sample'"]:
+        assert len(client.get("/api/v1/search",params={"q":q}).json()["data"]["items"])==1
