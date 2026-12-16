@@ -83,7 +83,12 @@ beforeEach(async () => {
           sections: [
             { id: "section-a", code: "inbox", root_folder_id: "root-a" },
           ],
-          capabilities: { management: true, note_recovery_v1: true },
+          capabilities: {
+            management: true,
+            note_recovery_v1: true,
+            ai: true,
+            feature_state: { version: "test-grant" },
+          },
         };
       else if (
         path.endsWith("/children") ||
@@ -324,6 +329,9 @@ it("sends with the visible account even if another tab changes the global select
       if (url.endsWith("/ai/questions")) {
         const body = JSON.parse(String(options?.body));
         expect(body.provider_id).toBe("visible");
+        expect(new Headers(options?.headers).get("X-Feature-Version")).toBe(
+          "test-grant",
+        );
         return Response.json({
           data: { request_id: "request", session_id: "session" },
         });
@@ -3715,3 +3723,1661 @@ it.each([
       });
   }
 });
+
+it("keeps rejected settings separate from confirmed values and never splits the batch", async () => {
+  const { saveSettings, pendingSettings, settingsKey } = await import(
+    "../src/data/settings"
+  );
+  const values = (await server.loadServer()).preferences;
+  const edited = { ...values, historyLimit: 1, timezone: "Invalid/Zone" };
+  const key = settingsKey(values.settingsScope!, "editor");
+  const sent: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string, options: RequestInit = {}) => {
+      sent.push(input);
+      if (input.endsWith("/bootstrap"))
+        return Response.json({
+          data: {
+            library_id: "lib",
+            library_epoch: epoch,
+            authorization_version: "1",
+            capabilities: {
+              management: true,
+              settings_batch_v1: true,
+              feature_state: { revision: "0" },
+            },
+          },
+        });
+      const body = JSON.parse(String(options.body));
+      expect(body.changes.map((c: any) => c.key)).toEqual([
+        "version_limit",
+        "timezone",
+      ]);
+      return Response.json(
+        { error: { message: "Invalid timezone" } },
+        { status: 422 },
+      );
+    }),
+  );
+  await expect(saveSettings(edited, values, {}, "editor")).rejects.toThrow(
+    "Invalid timezone",
+  );
+  expect(sent).toEqual(["/api/v1/bootstrap", "/api/v1/settings/preview"]);
+  expect(pendingSettings(key)?.values).toEqual(edited);
+  expect(values.historyLimit).toBe(20);
+  expect(pendingSettings(settingsKey("other", "editor"))).toBeUndefined();
+});
+
+it("keeps a lost settings response for receipt lookup only", async () => {
+  const { saveSettings, pendingSettings, settingsKey, checkSettings } =
+    await import("../src/data/settings");
+  const values = (await server.loadServer()).preferences;
+  const edited = { ...values, aiEnabled: true };
+  const key = settingsKey(values.settingsScope!, "features");
+  let posts = 0;
+  vi.stubGlobal("window", { confirm: () => true });
+  try {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string) => {
+        if (input.endsWith("/bootstrap"))
+          return Response.json({
+            data: {
+              library_id: "lib",
+              library_epoch: epoch,
+              authorization_version: "1",
+              capabilities: {
+                management: true,
+                settings_batch_v1: true,
+                feature_state: { revision: "0" },
+              },
+            },
+          });
+        if (input.endsWith("/preview"))
+          return Response.json({
+            data: { confirmed: ["settings"], history: {}, previous: {} },
+          });
+        if (input.includes("/operations/"))
+          return Response.json({ data: { state: "unknown" } });
+        posts++;
+        throw new TypeError("offline");
+      }),
+    );
+    await expect(saveSettings(edited, values, {}, "features")).rejects.toThrow(
+      "待核对",
+    );
+    const pending = pendingSettings(key)!;
+    expect(pending.operation).toBeTruthy();
+    expect(await checkSettings(values.settingsScope!, pending.operation!)).toBe(
+      false,
+    );
+    await expect(saveSettings(edited, values, {}, "features")).rejects.toThrow(
+      "核对",
+    );
+    expect(posts).toBe(1);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("does not reauthorize model requests after a stop and restart", async () => {
+  const fetcher = vi.fn(async () =>
+    Response.json({
+      data: {
+        library_id: "lib",
+        library_epoch: epoch,
+        capabilities: { ai: true, feature_state: { version: "new-grant" } },
+      },
+    }),
+  );
+  vi.stubGlobal("fetch", fetcher);
+  await expect(server.api("/providers/service/models")).rejects.toThrow(
+    "权限已变化",
+  );
+  expect(fetcher.mock.calls).toHaveLength(1);
+  expect(fetcher).toHaveBeenCalledWith("/api/v1/bootstrap", expect.anything());
+});
+
+it("uses only a scoped, explicit recovery group, never a listing or a namesake", async () => {
+  await server.connect();
+  const scope = server.recoveryScope();
+  const folder = { kind: "folder", id: "group-1" };
+  const original = { kind: "note", id: note.id };
+  const fetchGroup = vi.fn(async (url: string) => {
+    const path = new URL(url, "http://localhost");
+    expect(path.pathname).toBe("/api/v1/trash");
+    expect(Object.fromEntries(path.searchParams)).toEqual({
+      library_id: "lib",
+      library_epoch: epoch,
+      note_id: note.id,
+    });
+    return Response.json({ data: { group: folder } });
+  });
+  vi.stubGlobal("fetch", fetchGroup);
+  expect(await server.recoveryGroup(note.id, "lib.previous")).toBeNull();
+  expect(fetchGroup).not.toHaveBeenCalled();
+  expect(await server.recoveryGroup(note.id, scope)).toEqual(folder);
+  fetchGroup.mockResolvedValueOnce(
+    Response.json({ data: { group: original } }),
+  );
+  expect(await server.recoveryGroup(note.id, scope)).toEqual(original);
+  for (const result of [
+    { items: [original] },
+    {},
+    { group: null },
+    { group: { kind: "note", id: "same-title" } },
+    { group: { kind: "folder", id: "../other" } },
+    { group: { kind: "unknown", id: note.id } },
+  ]) {
+    fetchGroup.mockResolvedValueOnce(Response.json({ data: result }));
+    expect(await server.recoveryGroup(note.id, scope)).toBeNull();
+  }
+  fetchGroup.mockRejectedValueOnce(new TypeError("offline"));
+  expect(await server.recoveryGroup(note.id, scope)).toBeNull();
+});
+
+it.each(["epoch", "permission"])(
+  "drops a delayed recovery answer after a change of %s",
+  async (change) => {
+    await server.connect();
+    const original = fetch;
+    let release!: (result: Response) => void;
+    vi.stubGlobal(
+      "fetch",
+      () =>
+        new Promise<Response>((resolve) => {
+          release = resolve;
+        }),
+    );
+    const pending = server.recoveryGroup(note.id, server.recoveryScope());
+    vi.stubGlobal("fetch", original);
+    if (change === "epoch") epoch = "epoch-b";
+    else
+      vi.stubGlobal("fetch", async () =>
+        Response.json({
+          data: {
+            library_id: "lib",
+            library_epoch: epoch,
+            authorization_version: "2",
+            capabilities: { management: true },
+          },
+        }),
+      );
+    await server.connect();
+    release(Response.json({ data: { group: { kind: "note", id: note.id } } }));
+    expect(await pending).toBeNull();
+  },
+);
+
+it("checks an uncertain question by original receipt across renewal and reload, and requires confirmation for a new intent", async () => {
+  const path = "/ai/questions",
+    context = "original-chat",
+    body = { question: "same", provider_id: "one" };
+  const key =
+    "gulunote.request." + JSON.stringify([epoch, path, context, body]);
+  const posts: { operation: string; grant: string | null }[] = [],
+    reads: string[] = [];
+  let grant = "test-grant",
+    committed = false;
+  const confirm = vi.fn(() => false);
+  vi.stubGlobal("window", { confirm });
+  vi.stubGlobal("fetch", async (url: string, options: RequestInit = {}) => {
+    if (url.endsWith("/bootstrap"))
+      return Response.json({
+        data: {
+          library_id: "lib",
+          library_epoch: epoch,
+          authorization_version: "1",
+          csrf_token: "renewed",
+          capabilities: { ai: true, feature_state: { version: grant } },
+        },
+      });
+    if (url.includes("/operations/")) {
+      reads.push(url);
+      return Response.json({
+        data: committed
+          ? { state: "committed", result: { request_id: "known" } }
+          : { state: "unknown" },
+      });
+    }
+    if (url.endsWith("/ai/requests/known"))
+      return Response.json({ data: { id: "known", state: "completed" } });
+    if (!url.endsWith(path)) throw Error(url);
+    posts.push({
+      operation: JSON.parse(String(options.body)).operation_id,
+      grant: new Headers(options.headers).get("X-Feature-Version"),
+    });
+    if (posts.length === 1) throw TypeError("lost");
+    return Response.json({ data: { request_id: "new-job" } });
+  });
+  try {
+    const send = (offer = false) =>
+      server.writeRecoverable(path, body, context, offer);
+    await expect(send()).rejects.toThrow("待核对");
+    const original = posts[0].operation;
+    const saved = sessionStorage.getItem(key)!;
+    expect(JSON.parse(saved)[0]).toMatchObject({
+      operation: original,
+      version: "test-grant",
+      library: "lib." + epoch,
+    });
+    grant = "renewed";
+    vi.resetModules();
+    server = await import("../src/data/server");
+    await server.connect();
+    await expect(send()).rejects.toThrow("待核对");
+    await expect(send(true)).rejects.toThrow("待核对");
+    expect(posts).toEqual([{ operation: original, grant: "test-grant" }]);
+    expect(reads).toEqual(
+      Array(2).fill(
+        "/api/v1/operations/" + original + "?library_epoch=" + epoch,
+      ),
+    );
+    expect(sessionStorage.getItem(key)).toBe(saved);
+    expect(confirm).toHaveBeenCalledTimes(1);
+    confirm.mockReturnValueOnce(true);
+    expect(await send(true)).toEqual({ request_id: "new-job" });
+    expect(posts).toHaveLength(2);
+    expect(posts[1].operation).not.toBe(original);
+    expect(posts[1].grant).toBe("renewed");
+    expect(sessionStorage.getItem(key)).toBe(saved);
+    committed = true;
+    const result = await send();
+    expect((await server.waitAI(result.request_id)).id).toBe("known");
+    expect(sessionStorage.getItem(key)).toBeNull();
+    expect(posts).toHaveLength(2);
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(reads).toEqual(
+      Array(4).fill(
+        "/api/v1/operations/" + original + "?library_epoch=" + epoch,
+      ),
+    );
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("keeps legacy bare question IDs query-only even with a renewed session", async () => {
+  const path = "/ai/questions",
+    body = { question: "legacy" };
+  const key = "gulunote.request." + JSON.stringify([epoch, path, "old", body]);
+  sessionStorage.setItem(key, "original-id");
+  calls = [];
+  await expect(server.writeRecoverable(path, body, "old")).rejects.toThrow(
+    "待核对",
+  );
+  expect(calls.map((c) => c.path)).toEqual([
+    "/bootstrap",
+    "/operations/original-id",
+  ]);
+  expect(sessionStorage.getItem(key)).toBe("original-id");
+});
+
+it("does not automatically replay questions after CSRF renewal or a permission change at dispatch", async () => {
+  const send = () =>
+    server.writeRecoverable("/ai/questions", { question: "renew" }, "chat");
+  const base = fetch;
+  const posts: string[] = [];
+  let renew = false;
+  vi.stubGlobal("fetch", async (url: string, options: RequestInit = {}) => {
+    if (url.endsWith("/ai/questions")) {
+      posts.push(JSON.parse(String(options.body)).operation_id);
+      return Response.json(
+        { error: { code: "CSRF_FAILED", message: "expired" } },
+        { status: 403 },
+      );
+    }
+    if (renew && url.endsWith("/bootstrap"))
+      return Response.json({
+        data: {
+          library_id: "lib",
+          library_epoch: epoch,
+          authorization_version: "1",
+          capabilities: { ai: true, feature_state: { version: "next" } },
+        },
+      });
+    return base(url, options);
+  });
+  await expect(send()).rejects.toThrow("expired");
+  renew = true;
+  await expect(send()).rejects.toThrow("权限已变化");
+  expect(posts).toHaveLength(1);
+});
+
+async function settingRace(stage: "preview" | "batch", loseSecond = false) {
+  const settings = await import("../src/data/settings");
+  const previous = (await server.loadServer()).preferences;
+  const key = settings.settingsKey(previous.settingsScope!, "editor");
+  const values = { ...previous, historyLimit: 5 };
+  const persisted: Record<string, string> = {};
+  vi.stubGlobal(
+    "localStorage",
+    Object.defineProperties(persisted, {
+      getItem: { value: (k: string) => persisted[k] ?? null },
+      setItem: {
+        value: (k: string, v: string) => {
+          persisted[k] = v;
+        },
+      },
+      removeItem: {
+        value: (k: string) => {
+          delete persisted[k];
+        },
+      },
+    }),
+  );
+  const confirm = vi.fn(() => true);
+  vi.stubGlobal("window", { confirm });
+  let rev = "0";
+  const requests: { path: string; id: string; limit: number }[] = [];
+  const preview = {
+    previous: { version_limit: 20 },
+    history: {},
+    confirmed: ["settings", "history"],
+    expires: 123,
+    edit_token: "private",
+  };
+  let release!: (status: number) => void;
+  const base = globalThis.fetch;
+  vi.stubGlobal("fetch", async (url: string, options: RequestInit = {}) => {
+    if (url.endsWith("/bootstrap"))
+      return Response.json({
+        data: {
+          library_id: "lib",
+          library_epoch: epoch,
+          authorization_version: "1",
+          capabilities: {
+            management: true,
+            settings_batch_v1: true,
+            feature_state: { revision: rev },
+          },
+        },
+      });
+    if (url.includes("/operations/")) return base(url, options);
+    const body = JSON.parse(String(options.body));
+    const path = url.split("/").at(-1)!;
+    const limit = body.changes[0].value;
+    requests.push({ path, id: body.operation_id, limit });
+    if (loseSecond && limit === 8 && path === "batch")
+      throw new TypeError("lost");
+    if (path === stage && limit === 5)
+      return new Promise<Response>((resolve) => {
+        release = (status) =>
+          resolve(
+            Response.json(
+              status === 200
+                ? { data: stage === "preview" ? preview : { job_ids: [] } }
+                : { error: { message: "old " + status } },
+              { status },
+            ),
+          );
+      });
+    return Response.json({
+      data: path === "preview" ? preview : { job_ids: [] },
+    });
+  });
+  const result = settings.saveSettings(values, previous, {}, "editor");
+  await vi.waitFor(() => expect(release).toBeTypeOf("function"));
+  const id = requests[0].id;
+  const newer = async () => {
+    rev = "2";
+    await server.connect();
+    const current = { ...previous, settingsRevision: rev, historyLimit: 12 };
+    const input = { ...current, historyLimit: 8 };
+    const draft = settings.editSettings(key, input);
+    return { current, input, draft };
+  };
+  return {
+    settings,
+    previous,
+    values,
+    key,
+    confirm,
+    requests,
+    result,
+    release,
+    id,
+    newer,
+  };
+}
+
+it.each([422, 200, 503])(
+  "separates a late settings %i from a newer form even after reload",
+  async (status) => {
+    try {
+      const { settings, key, confirm, requests, result, release, id, newer } =
+        await settingRace("batch");
+      const original = settings.pendingSettings(key)!;
+      const { current, input, draft } = await newer();
+      expect(original.operation).toBe(id);
+      expect(draft?.generation).not.toBe(original.generation);
+      release(status);
+      await expect(result).rejects.toBeInstanceOf(settings.SupersededSettings);
+      vi.resetModules();
+      const reloaded = await import("../src/data/settings");
+      expect(reloaded.pendingSettings(key)).toEqual(draft);
+      expect(draft?.values).toEqual(input);
+      expect(current).toMatchObject({
+        settingsRevision: "2",
+        historyLimit: 12,
+      });
+      const [archive] = reloaded.settingsHistory(key);
+      expect(archive.attempt).toBe(id);
+      expect(archive.values.historyLimit).toBe(5);
+      expect(archive.reason).toContain(
+        status === 200 ? "已提交" : status === 422 ? "old 422" : "待核对",
+      );
+      expect(archive.operation).toBe(status === 503 ? id : undefined);
+      expect(JSON.stringify(localStorage)).not.toContain("private");
+      expect(confirm).toHaveBeenCalledTimes(2);
+      expect(requests).toEqual(
+        ["preview", "batch"].map((path) => ({ path, id, limit: 5 })),
+      );
+      if (status === 503) {
+        expect(await reloaded.checkSettings(current.settingsScope!, id)).toBe(
+          false,
+        );
+        expect(calls.at(-1)?.path).toBe("/operations/" + id);
+        expect(reloaded.pendingSettings(key)).toEqual(draft);
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  },
+);
+
+it.each([200, 409, 422, 503])(
+  "discards a stale preview %i without confirming or issuing the old batch",
+  async (status) => {
+    try {
+      const { settings, key, confirm, requests, result, release, id, newer } =
+        await settingRace("preview");
+      const { draft } = await newer();
+      release(status);
+      await expect(result).rejects.toBeInstanceOf(settings.SupersededSettings);
+      expect(settings.pendingSettings(key)).toEqual(draft);
+      expect(settings.settingsHistory(key)[0].attempt).toBe(id);
+      expect(confirm).not.toHaveBeenCalled();
+      expect(requests).toEqual([{ path: "preview", id, limit: 5 }]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  },
+);
+
+it.each([200, 422, 503])(
+  "handles a current batch %i using the original operation",
+  async (status) => {
+    try {
+      const { settings, key, confirm, requests, result, release, id, values } =
+        await settingRace("batch");
+      release(status);
+      if (status === 200)
+        await expect(result).resolves.toEqual({ job_ids: [] });
+      else
+        await expect(result).rejects.toThrow(
+          status === 422 ? "old 422" : "待核对",
+        );
+      const stored = settings.pendingSettings(key);
+      if (status === 200) expect(stored).toBeUndefined();
+      else {
+        expect(stored?.values).toEqual(values);
+        expect(stored?.attempt).toBe(id);
+        expect(stored?.operation).toBe(status === 503 ? id : undefined);
+      }
+      expect(settings.settingsHistory(key)).toHaveLength(0);
+      expect(confirm).toHaveBeenCalledTimes(2);
+      expect(requests).toEqual(
+        ["preview", "batch"].map((path) => ({ path, id, limit: 5 })),
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  },
+);
+
+it("cannot replace a newer completed save with the late rejection of an older operation", async () => {
+  try {
+    const { settings, key, confirm, requests, result, release, id, newer } =
+      await settingRace("batch");
+    const { current, input } = await newer();
+    await settings.saveSettings(
+      input,
+      current,
+      { version_limit: { revision: "2" } },
+      "editor",
+    );
+    const newerId = requests[2].id;
+    expect(newerId).not.toBe(id);
+    release(422);
+    await expect(result).rejects.toBeInstanceOf(settings.SupersededSettings);
+    expect(settings.pendingSettings(key)).toBeUndefined();
+    expect(settings.settingsHistory(key)[0]).toMatchObject({
+      attempt: id,
+      reason: "old 422",
+    });
+    expect(confirm).toHaveBeenCalledTimes(4);
+    expect(requests.slice(2)).toEqual(
+      ["preview", "batch"].map((path) => ({ path, id: newerId, limit: 8 })),
+    );
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each([409, 422, 200, 503])(
+  "retains the second unresolved batch when the first returns %i at the same revision",
+  async (status) => {
+    try {
+      const {
+        settings,
+        key,
+        confirm,
+        requests,
+        result,
+        release,
+        id,
+        previous,
+      } = await settingRace("batch", true);
+      const first = settings.pendingSettings(key)!;
+      await expect(
+        settings.saveSettings(
+          { ...previous, historyLimit: 8 },
+          previous,
+          {},
+          "editor",
+        ),
+      ).rejects.toThrow("待核对");
+      const second = settings.pendingSettings(key)!;
+      expect(second.operation).toBe(requests[3].id);
+      expect(second.operation).not.toBe(id);
+      expect(second.values.historyLimit).toBe(8);
+      release(status);
+      await expect(result).rejects.toBeInstanceOf(settings.SupersededSettings);
+      vi.resetModules();
+      const saved = await import("../src/data/settings");
+      expect(saved.pendingSettings(key)).toEqual(second);
+      const old = saved.settingsHistory(key)[0];
+      expect(old.attempt).toBe(first.operation);
+      expect(old.operation).toBe(status === 503 ? id : undefined);
+      expect(confirm).toHaveBeenCalledTimes(4);
+      expect(requests.map((x) => [x.path, x.limit])).toEqual([
+        ["preview", 5],
+        ["batch", 5],
+        ["preview", 8],
+        ["batch", 8],
+      ]);
+      if (status === 503) {
+        const scope = previous.settingsScope!;
+        const paths: string[] = [];
+        const base = fetch;
+        vi.stubGlobal("fetch", async (url: string, o?: RequestInit) => {
+          if (!url.includes("/operations/")) return base(url, o);
+          paths.push(url);
+          return Response.json({ data: { state: "committed" } });
+        });
+        for (const row of [old, second]) {
+          expect(await saved.checkSettings(scope, row.operation!)).toBe(true);
+          saved.settleSettings(key, row, "已查到提交回执");
+          if (row === old) expect(saved.pendingSettings(key)).toEqual(second);
+        }
+        expect(paths).toEqual(
+          [id, second.operation].map(
+            (op) => "/api/v1/operations/" + op + "?library_epoch=" + epoch,
+          ),
+        );
+        expect(saved.pendingSettings(key)).toBeUndefined();
+        expect(
+          saved.settingsHistory(key).every((x) => x.settled && !x.operation),
+        ).toBe(true);
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  },
+);
+it("does not revive an explicitly settled earlier operation or discard a newer generation", async () => {
+  try {
+    const { settings, key, result, release, newer } =
+      await settingRace("batch");
+    const first = settings.pendingSettings(key)!;
+    const { draft } = await newer();
+    expect(settings.settleSettings(key, first, "已查到提交回执")).toBe(false);
+    release(503);
+    await expect(result).rejects.toBeInstanceOf(settings.SupersededSettings);
+    expect(settings.settingsHistory(key)[0].operation).toBeUndefined();
+    expect(settings.pendingSettings(key)).toEqual(draft);
+    expect(
+      settings.settleSettings(
+        key,
+        { ...draft!, generation: "outdated" },
+        "放弃",
+      ),
+    ).toBe(false);
+    expect(settings.pendingSettings(key)).toEqual(draft);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each([false, true])(
+  "merges only changed device keys after a delayed library commit, overlapping font %s",
+  async (editFont) => {
+    const base = fetch;
+    const previous = (await server.loadServer()).preferences;
+    let release!: () => void;
+    let committed = false;
+    const confirm = vi.fn(() => true);
+    vi.stubGlobal("window", { confirm });
+    try {
+      vi.stubGlobal("fetch", async (url: string, o: RequestInit = {}) => {
+        if (url.endsWith("/bootstrap")) {
+          const data = (await (await base(url, o)).json()).data;
+          data.capabilities.settings_batch_v1 = true;
+          data.capabilities.feature_state.revision = committed ? "1" : "0";
+          return Response.json({ data });
+        }
+        if (url.endsWith("/settings") && committed) {
+          const data = (await (await base(url, o)).json()).data;
+          data.version_limit = { value: 5, revision: "1" };
+          return Response.json({ data });
+        }
+        if (url.endsWith("/preview"))
+          return Response.json({
+            data: {
+              previous: { version_limit: 20 },
+              history: {},
+              confirmed: ["settings", "history"],
+            },
+          });
+        if (url.endsWith("/batch")) {
+          await new Promise<void>((r) => {
+            release = r;
+          });
+          committed = true;
+          return Response.json({ data: { job_ids: [] } });
+        }
+        return base(url, o);
+      });
+      const a = server.executeServer({
+        type: "preferences",
+        form: "editor",
+        preferences: {
+          ...previous,
+          historyLimit: 5,
+          ...(editFont ? { fontSize: 20, footnotes: true } : {}),
+        },
+      });
+      await vi.waitFor(() => expect(release).toBeTypeOf("function"));
+      vi.resetModules();
+      const b = await import("../src/data/server");
+      const p = (await b.loadServer()).preferences;
+      const saved = await b.executeServer({
+        type: "preferences",
+        form: "appearance",
+        preferences: { ...p, fontSize: 23, readingWidth: 820 },
+      });
+      expect(saved.preferences.fontSize).toBe(23);
+      release();
+      const result = await a;
+      const expected = {
+        historyLimit: 5,
+        settingsRevision: "1",
+        fontSize: 23,
+        readingWidth: 820,
+        footnotes: editFont,
+      };
+      expect(result.preferences).toMatchObject(expected);
+      expect(confirm).toHaveBeenCalledTimes(2);
+      vi.resetModules();
+      const after = await import("../src/data/server");
+      expect((await after.loadServer()).preferences).toMatchObject(expected);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  },
+);
+
+it("does not overwrite a newer device version after the value returns to its original size", async () => {
+  const { readDevice, mergeDevice } = await import(
+    "../src/data/device-settings"
+  );
+  const first = (await server.loadServer()).preferences;
+  await mergeDevice({ ...first, fontSize: 23 }, first);
+  const second = { ...first, ...(await readDevice()) };
+  await mergeDevice({ ...second, fontSize: 16 }, second);
+  expect(await mergeDevice({ ...first, fontSize: 18 }, first)).toEqual([
+    "fontSize",
+  ]);
+  expect(await readDevice()).toMatchObject({
+    fontSize: 16,
+    deviceOrigin: { versions: { fontSize: 2 } },
+  });
+});
+
+it("keeps the second unknown operation when the first preview conflicts", async () => {
+  try {
+    const { settings, key, previous, confirm, requests, result, release, id } =
+      await settingRace("preview", true);
+    await expect(
+      settings.saveSettings(
+        { ...previous, historyLimit: 8 },
+        previous,
+        {},
+        "editor",
+      ),
+    ).rejects.toThrow("待核对");
+    const second = settings.pendingSettings(key)!;
+    release(409);
+    await expect(result).rejects.toBeInstanceOf(settings.SupersededSettings);
+    vi.resetModules();
+    const reloaded = await import("../src/data/settings");
+    expect(reloaded.pendingSettings(key)).toEqual(second);
+    expect(second.operation).toBe(requests[2].id);
+    expect(second.values.historyLimit).toBe(8);
+    expect(reloaded.settingsHistory(key)[0].attempt).toBe(id);
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(requests.map((x) => [x.path, x.limit])).toEqual([
+      ["preview", 5],
+      ["preview", 8],
+      ["batch", 8],
+    ]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each(["cancel", "submit", "empty", "unsupported", "unknown"])(
+  "previews current quota separately and submits only after explicit confirmation: %s",
+  async (mode) => {
+    try {
+      const x = await import("../src/data/settings");
+      const p = (await server.loadServer()).preferences;
+      const scope = p.settingsScope!;
+      const editor = x.settingsKey(scope, "editor");
+      const key = x.settingsKey(scope, "history");
+      localStorage.setItem(
+        editor,
+        JSON.stringify({ values: { ...p, historyLimit: 8 }, reason: "draft" }),
+      );
+      const confirm = vi.fn(() => mode !== "cancel");
+      vi.stubGlobal("window", { confirm });
+      const requests: any[] = [];
+      let query = "";
+      vi.stubGlobal("fetch", async (url: string, o: RequestInit = {}) => {
+        if (url.endsWith("/bootstrap"))
+          return Response.json({
+            data: {
+              library_id: "lib",
+              library_epoch: epoch,
+              authorization_version: "1",
+              capabilities: {
+                management: true,
+                settings_batch_v1: true,
+                feature_state: { revision: "7" },
+              },
+            },
+          });
+        if (url.endsWith("/settings"))
+          return Response.json({
+            data: { version_limit: { value: 1, revision: "3" } },
+          });
+        if (url.includes("/operations/")) {
+          query = url;
+          return Response.json({ data: { state: "committed" } });
+        }
+        const body = JSON.parse(String(o.body));
+        requests.push([url.split("/").at(-1), body]);
+        if (url.endsWith("/preview"))
+          return Response.json({
+            data: {
+              history_only: mode === "unsupported" ? undefined : true,
+              previous: { version_limit: 1 },
+              confirmed: ["settings", "history"],
+              history: {
+                n: {
+                  protected: ["p"],
+                  remove: mode === "empty" ? [] : ["a", "b"],
+                },
+              },
+              edit_token: "fresh",
+              expires: 123,
+            },
+          });
+        expect(confirm).toHaveBeenCalledTimes(1);
+        if (mode === "unknown") throw Error("lost");
+        return Response.json({ data: { job_ids: ["prune"] } });
+      });
+      if (mode === "unsupported")
+        await expect(x.reviewHistory(scope)).rejects.toThrow("无法确认");
+      else if (mode === "unknown") {
+        await expect(x.reviewHistory(scope)).rejects.toThrow("待核对");
+        expect(x.pendingSettings(key)?.operation).toBe(
+          requests[0][1].operation_id,
+        );
+        expect(await x.reviewHistory(scope)).toContain("回执");
+        expect(query).toContain(requests[0][1].operation_id);
+      } else
+        expect(await x.reviewHistory(scope)).toContain(
+          mode === "cancel" ? "已取消" : mode === "empty" ? "没有" : "已提交",
+        );
+      const submit = mode === "submit" || mode === "unknown";
+      expect(requests.map((r) => r[0])).toEqual(
+        submit ? ["preview", "batch"] : ["preview"],
+      );
+      const preview = requests[0][1];
+      expect(preview.expected_revision).toBe("7");
+      expect(preview.changes).toEqual([
+        { key: "version_limit", value: 1, expected_revision: "3" },
+      ]);
+      expect(confirm).toHaveBeenCalledTimes(
+        mode === "empty" || mode === "unsupported" ? 0 : 1,
+      );
+      if (submit) {
+        expect(confirm).toHaveBeenCalledWith(
+          expect.stringContaining("永久清理 2 个历史版本，保护 1 个"),
+        );
+        expect(requests[1][1]).toEqual({
+          ...preview,
+          edit_token: "fresh",
+          expires: 123,
+          confirmed: ["settings", "history"],
+        });
+      }
+      expect(x.pendingSettings(key)?.operation).toBeUndefined();
+      expect(x.pendingSettings(editor)?.values.historyLimit).toBe(8);
+      localStorage.removeItem(editor);
+      localStorage.removeItem(key);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  },
+);
+
+it.each([403, 410])(
+  "blocks cached opens after %i until a fresh online read of this ID and scope",
+  async (status) => {
+    try {
+      const data = await server.loadServer();
+      const n = data.notes[0];
+      n.cached = true;
+      const { checkNote } = await import("../src/components/WorkspaceRoute");
+      const db = await (await import("../src/data/note-cache")).local;
+      await db.put("drafts", { body: "independent" }, n.id);
+      const detail = {
+        ...note,
+        library_id: "lib",
+        library_epoch: epoch,
+        authorization_version: "1",
+        edit_token: "ok",
+      };
+      const base = fetch;
+      let read = async (): Promise<Response> => {
+        throw new TypeError("offline");
+      };
+      vi.stubGlobal("fetch", (url: string, o?: RequestInit) =>
+        url.endsWith("/notes/" + n.id) ? read() : base(url, o),
+      );
+      const open = () => checkNote(n.id, data, false);
+      const unavailable = read;
+      await open();
+      let release!: (r: Response) => void;
+      read = () =>
+        new Promise<Response>((r) => {
+          release = r;
+        });
+      const late = open();
+      await vi.waitFor(() => expect(release).toBeTypeOf("function"));
+      read = async () =>
+        Response.json({ error: { message: "no" } }, { status });
+      await expect(open()).rejects.toThrow("no");
+      // 另一页写回迟到的正文和目录快照，重载沿用同一份 IndexedDB。
+      vi.resetModules();
+      const other = await import("../src/data/note-cache");
+      await other.rememberBodies(data, epoch);
+      await other.cacheHeaders(data, epoch);
+      const reloaded = await import("../src/data/server");
+      await reloaded.connect();
+      const retry = await import("../src/components/WorkspaceRoute");
+      release(Response.json({ data: detail }));
+      await expect(late).rejects.toThrow("重新核对");
+      read = unavailable;
+      await expect(open()).rejects.toThrow();
+      await expect(
+        retry.checkNote(n.id, (await other.migrateCache()).data, false),
+      ).rejects.toThrow();
+      epoch = "epoch-b";
+      await server.connect();
+      await open();
+      epoch = "epoch-a";
+      await server.connect();
+      read = async () =>
+        Response.json({ data: { ...detail, authorization_version: "2" } });
+      await expect(open()).rejects.toThrow();
+      read = unavailable;
+      await expect(open()).rejects.toThrow();
+      read = async () => Response.json({ data: detail });
+      await open();
+      read = unavailable;
+      await open();
+      expect(await db.get("drafts", n.id)).toEqual({ body: "independent" });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  },
+);
+
+const restoreScenarios = [
+  "expired",
+  "header",
+  "empty",
+  "pending-csrf",
+  "moved",
+  "revision",
+  "member",
+  "denied",
+  "receipt",
+  "lost",
+  "epoch",
+  "library",
+  "management",
+  "permission",
+];
+it.each(
+  restoreScenarios.flatMap((mode) =>
+    (["note", "folder"] as const).flatMap((kind) =>
+      [true, false].map((fromLink) => ({ kind, mode, fromLink })),
+    ),
+  ),
+)(
+  "$kind restore (link $fromLink) requires fresh consent after a rejection and never replays an uncertain result: $mode",
+  async ({ mode, kind, fromLink }) => {
+    try {
+      await server.connect();
+      const { restoreFromLink } = await import("../src/pages/Trash");
+      const base = fetch,
+        scope = server.recoveryScope();
+      const group = { kind, id: kind === "folder" ? "folder-1" : note.id };
+      const db = await (await import("../src/data/note-cache")).local;
+      const member = fromLink ? note.id : null;
+      const key = [
+        "restore-from-link",
+        server.libraryScope(),
+        member ?? "root:" + kind + ":" + group.id,
+      ];
+      let lookups = 0;
+      await db.put("drafts", { body: "independent" }, note.id);
+      const reads: string[] = [];
+      const lost = ["lost", "empty", "pending-csrf", "receipt"].includes(mode);
+      const item = {
+        ...group,
+        library_id: "lib",
+        library_epoch: epoch,
+        title: "name",
+        revision: "2",
+        trashed_at: "",
+      };
+      const posts: any[] = [],
+        queries: string[] = [];
+      let committed = mode === "receipt";
+      vi.stubGlobal("fetch", async (url: string, o: RequestInit = {}) => {
+        const changed = posts.length > 0;
+        if (changed) reads.push(url.split("?")[0].split("/").at(-1)!);
+        if (url.endsWith("/bootstrap")) {
+          const b = (await (await base(url, o)).json()).data;
+          if (mode === "expired") b.csrf_token = "fresh";
+          if (mode === "permission") b.authorization_version = "2";
+          if (mode === "management") b.capabilities.management = false;
+          if (mode === "library") b.library_id = "other";
+          if (mode === "epoch") b.library_epoch = "new";
+          return Response.json({ data: b });
+        }
+        if (url.includes("/trash?")) lookups++;
+        if (url.includes("/trash?"))
+          return Response.json({
+            data: {
+              group:
+                changed && mode === "member"
+                  ? null
+                  : changed && mode === "moved"
+                    ? { ...group, id: "other" }
+                    : group,
+            },
+          });
+        if (url.endsWith("/trash"))
+          return Response.json({
+            data: {
+              items:
+                changed && mode === "member"
+                  ? []
+                  : [
+                      {
+                        ...item,
+                        id: changed && mode === "moved" ? "moved" : item.id,
+                        revision: changed && mode === "revision" ? "3" : "2",
+                      },
+                    ],
+            },
+          });
+        if (url.includes("/operations/")) {
+          queries.push(url);
+          if (!committed && mode === "empty")
+            return Response.json({ data: {} });
+          if (!committed && mode === "pending-csrf")
+            return Response.json(
+              { error: { code: "CSRF_FAILED", message: "reject" } },
+              { status: 403 },
+            );
+          return Response.json({
+            data: committed
+              ? {
+                  state: "committed",
+                  result: { id: group.id, restored: true },
+                }
+              : { state: "unknown" },
+          });
+        }
+        if (url.endsWith("/restore")) {
+          posts.push(JSON.parse(String(o.body)));
+          if (lost) throw new TypeError("network");
+          if (!changed)
+            return Response.json(
+              {
+                error: {
+                  code: mode === "denied" ? "FORBIDDEN" : "CSRF_FAILED",
+                  message: "reject",
+                },
+              },
+              { status: 403 },
+            );
+          return Response.json({ data: { id: group.id, restored: true } });
+        }
+        throw Error("unexpected " + url);
+      });
+      const reviewed = await restoreFromLink(
+        member,
+        scope,
+        group,
+        () => true,
+        null,
+      );
+      expect(reviewed).toMatchObject({
+        authorizationVersion: "1",
+        noteId: member,
+      });
+      const attempt = (destination = "selected") =>
+        restoreFromLink(
+          member,
+          scope,
+          group,
+          () => true,
+          reviewed,
+          async (submit) => {
+            const result = await submit!(
+              "/trash/" + kind + "/" + group.id + "/restore",
+              {
+                expected_revision: "2",
+                target_folder_id: destination,
+              },
+            );
+            expect(result).toEqual({ id: group.id, restored: true });
+          },
+        );
+      const refused = mode === "expired" || mode === "header";
+      if (refused) {
+        expect(await attempt()).toEqual(reviewed);
+        expect(posts).toHaveLength(1);
+        expect(reads).toEqual([
+          "bootstrap",
+          posts[0].operation_id,
+          ...(fromLink ? ["trash"] : []),
+          "trash",
+        ]);
+        expect(await db.get("state", key)).toBeUndefined();
+        // 用户再次确认才提交新的选项和操作号。
+        expect(await attempt("another")).toBeNull();
+        expect(posts[1].operation_id).not.toBe(posts[0].operation_id);
+        expect(posts[1].target_folder_id).toBe("another");
+      } else if (mode === "receipt") expect(await attempt()).toBeNull();
+      else await expect(attempt()).rejects.toThrow();
+      if (lost && mode !== "receipt") {
+        const saved = await db.get("state", key);
+        expect(saved.operation).toBe(posts[0].operation_id);
+        // 换入口也只能查原号。
+        await expect(
+          restoreFromLink(
+            fromLink ? null : note.id,
+            scope,
+            group,
+            () => true,
+            null,
+          ),
+        ).rejects.toThrow();
+        expect(await db.get("state", key)).toEqual(saved);
+        committed = true;
+        expect(await attempt()).toBeNull();
+      }
+      if (!fromLink) expect(lookups).toBe(0);
+      expect(posts).toHaveLength(refused ? 2 : 1);
+      for (const post of posts) expect(post.authorization_version).toBe("1");
+      expect(await db.get("state", key)).toBeUndefined();
+      expect(await db.get("drafts", note.id)).toEqual({
+        body: "independent",
+      });
+      expect(queries).toEqual(
+        Array(
+          lost && mode !== "receipt"
+            ? 3
+            : [
+                  "epoch",
+                  "library",
+                  "permission",
+                  "management",
+                  "denied",
+                ].includes(mode)
+              ? 0
+              : 1,
+        ).fill(
+          "/api/v1/operations/" +
+            posts[0].operation_id +
+            "?library_epoch=" +
+            epoch,
+        ),
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  },
+);
+
+it.each(["note", "folder"] as const)(
+  "uses the %s restore dialog's verified grant, including zero, only on new commands",
+  async (kind) => {
+    try {
+      const { restoreFromLink } = await import("../src/pages/Trash");
+      const group = { kind, id: kind === "note" ? note.id : "folder-1" };
+      const row = {
+        ...group,
+        library_id: "lib",
+        library_epoch: epoch,
+        title: "name",
+        revision: "2",
+        trashed_at: "",
+      };
+      let version: unknown;
+      const base = fetch;
+      const posts: any[] = [],
+        receipts: string[] = [];
+      vi.stubGlobal("fetch", async (url: string, o: RequestInit = {}) => {
+        if (url.endsWith("/bootstrap")) {
+          const data = (await (await base(url, o)).json()).data;
+          data.authorization_version = version;
+          return Response.json({ data });
+        }
+        if (url.includes("/trash?")) return Response.json({ data: { group } });
+        if (url.endsWith("/trash"))
+          return Response.json({ data: { items: [row] } });
+        if (url.includes("/operations/")) {
+          receipts.push(url);
+          return Response.json({ data: { state: "unknown" } });
+        }
+        if (url.endsWith("/restore")) {
+          const b = JSON.parse(String(o.body));
+          posts.push(b);
+          if (b.authorization_version === "0")
+            return Response.json(
+              { error: { code: "AUTHORIZATION_CHANGED", message: "review" } },
+              { status: 403 },
+            );
+          return Response.json({ data: { id: group.id, restored: true } });
+        }
+        throw Error(url);
+      });
+      const open = () =>
+        restoreFromLink(
+          note.id,
+          server.recoveryScope(),
+          group,
+          () => true,
+          null,
+        );
+      const submit = (item: Awaited<ReturnType<typeof open>>) =>
+        restoreFromLink(
+          note.id,
+          server.recoveryScope(),
+          group,
+          () => true,
+          item,
+          async (send) => {
+            await send!("/trash/" + kind + "/" + group.id + "/restore", {
+              expected_revision: "2",
+            });
+          },
+        );
+      for (version of [undefined, null, "", 0, "-1", "18446744073709551616"]) {
+        await server.connect();
+        await expect(open()).rejects.toThrow();
+      }
+      version = "0";
+      await server.connect();
+      const old = await open();
+      expect(posts).toHaveLength(0);
+      version = "1";
+      await expect(submit(old)).rejects.toMatchObject({
+        status: 403,
+        code: "AUTHORIZATION_CHANGED",
+      });
+      expect(posts[0].authorization_version).toBe("0");
+      expect(server.getAuthorizationVersion()).toBe("1");
+      await expect(submit(old)).rejects.toThrow();
+      expect(posts).toHaveLength(1);
+      const fresh = await open();
+      expect(await submit(fresh)).toBeNull();
+      expect(posts[1].authorization_version).toBe("1");
+      expect(posts[1].operation_id).not.toBe(posts[0].operation_id);
+      const db = await (await import("../src/data/note-cache")).local;
+      const key = ["restore-from-link", server.libraryScope(), note.id];
+      const previous = { operation: "legacy", groupId: group.id };
+      await db.put("state", previous, key);
+      await expect(submit(fresh)).rejects.toThrow();
+      expect(receipts).toEqual([
+        "/api/v1/operations/legacy?library_epoch=" + epoch,
+      ]);
+      expect(await db.get("state", key)).toEqual(previous);
+      expect(posts).toHaveLength(2);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  },
+);
+
+it.each(["browser", "device"] as const)(
+  "requires a fresh explicit local confirmation for %s login",
+  async (method) => {
+    try {
+      await server.connect();
+      const base = fetch;
+      const requests: any[] = [];
+      const confirm = vi.fn(() => false);
+      vi.stubGlobal("window", { confirm });
+      let changed = false;
+      vi.stubGlobal("fetch", async (url: string, o: RequestInit = {}) => {
+        if (url.endsWith("/bootstrap")) {
+          const b = (await (await base(url, o)).json()).data;
+          if (changed) b.capabilities.feature_state.version = "renewed";
+          return Response.json({ data: b });
+        }
+        requests.push({
+          url,
+          method: o.method,
+          headers: new Headers(o.headers),
+          body: JSON.parse(String(o.body)),
+        });
+        return Response.json({ data: { state: "pending" } });
+      });
+      const provider = { id: "mock", revision: "1" };
+      expect(server.confirmCodexLogin(method)).toBeNull();
+      expect(requests).toHaveLength(0);
+      confirm.mockReturnValue(true);
+      const login = server.confirmCodexLogin(method)!;
+      expect(await login(provider)).toEqual({ state: "pending" });
+      await expect(login(provider)).rejects.toThrow("重新确认");
+      const stale = server.confirmCodexLogin(method)!;
+      changed = true;
+      await expect(stale(provider)).rejects.toThrow("权限");
+      expect(requests).toHaveLength(1);
+      const [r] = requests;
+      expect(r.url).toBe("/api/v1/providers/mock/codex/login");
+      expect(r.method).toBe("POST");
+      expect(r.headers.get("X-Confirm-Login")).toBe("mock");
+      expect(r.headers.get("X-Feature-Version")).toBe("test-grant");
+      expect(r.headers.get("X-CSRF-Token")).toBe("token");
+      expect(r.body).toEqual({
+        method,
+        expected_revision: "1",
+        library_epoch: epoch,
+        operation_id: expect.any(String),
+      });
+      expect(confirm).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  },
+);
+
+it.each(["note", "folder"] as const)(
+  "checks the exact legacy %s receipt after its root leaves the trash without submitting anything",
+  async (kind) => {
+    try {
+      await server.connect();
+      const { unlistedRestores, checkStoredRestore } = await import(
+        "../src/pages/Trash"
+      );
+      const db = await (await import("../src/data/note-cache")).local;
+      const library = server.libraryScope();
+      const key = ["restore-from-link", library, note.id];
+      const groupId = kind === "note" ? note.id : "folder-1";
+      const pending = { operation: "legacy", groupId };
+      const otherKey = ["restore-from-link", library, "another"];
+      const differentEpoch = ["restore-from-link", "lib.epoch-b", note.id];
+      const other = { ...pending, operation: "other" };
+      await db.put("state", pending, key);
+      await db.put("state", other, otherKey);
+      await db.put("state", pending, differentEpoch);
+      const row = {
+        id: groupId,
+        kind,
+        revision: "2",
+        title: "private",
+        trashed_at: "",
+        library_id: "lib",
+        library_epoch: epoch,
+      };
+      expect(await unlistedRestores([row])).toEqual([]);
+      const entries = await unlistedRestores([]);
+      expect(entries).toHaveLength(2);
+      const selected = entries.find(
+        (e) => e.pending.operation === pending.operation,
+      )!;
+      expect(selected.key).toEqual(key);
+      expect(selected.pending).toEqual(pending);
+      const committed = {
+        state: "committed",
+        status: 200,
+        result: { restored: true, id: groupId },
+      };
+      const base = fetch,
+        gets: string[] = [];
+      let reply: unknown = committed,
+        live = true;
+      let duringGet = async () => {};
+      vi.stubGlobal("fetch", async (url: string, o: RequestInit = {}) => {
+        if (url.endsWith("/bootstrap")) return base(url, o);
+        gets.push((o.method ?? "GET") + " " + url);
+        await duringGet();
+        if (reply === 403)
+          return Response.json(
+            { error: { code: "FORBIDDEN" } },
+            { status: 403 },
+          );
+        return Response.json({ data: reply });
+      });
+      const check = () => checkStoredRestore(selected, () => live);
+      for (reply of [
+        { state: "unknown" },
+        {},
+        403,
+        { ...committed, status: 410 },
+        { ...committed, result: { restored: false, id: groupId } },
+        { ...committed, result: { restored: true, id: "other" } },
+      ]) {
+        await expect(check()).rejects.toThrow();
+        expect(await db.get("state", key)).toEqual(pending);
+      }
+      reply = committed;
+      duringGet = async () => {
+        live = false;
+      };
+      await expect(check()).rejects.toThrow();
+      expect(await db.get("state", key)).toEqual(pending);
+      live = true;
+      for (const replacement of [
+        other,
+        { ...pending, groupId: "replaced" },
+        { ...pending, kind },
+      ]) {
+        duringGet = async () => {
+          await db.put("state", replacement, key);
+        };
+        await expect(check()).rejects.toThrow();
+        expect(await db.get("state", key)).toEqual(replacement);
+        await db.put("state", pending, key);
+      }
+      duringGet = async () => {
+        epoch = "epoch-b";
+        await server.connect();
+      };
+      await expect(check()).rejects.toThrow();
+      expect(await db.get("state", key)).toEqual(pending);
+      await expect(check()).rejects.toThrow();
+      epoch = "epoch-a";
+      await server.connect();
+      duringGet = async () => {};
+      await check();
+      expect(await db.get("state", key)).toBeUndefined();
+      expect(await db.get("state", otherKey)).toEqual(other);
+      expect(await db.get("state", differentEpoch)).toEqual(pending);
+      await expect(check()).rejects.toThrow();
+      expect(gets).toEqual(
+        Array(12).fill("GET /api/v1/operations/legacy?library_epoch=epoch-a"),
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  },
+);
+
+it.each(
+  (["note", "folder"] as const).flatMap((kind) => [
+    { kind, prior: "2", next: "4" },
+    { kind, prior: "8", next: "10" },
+    { kind, prior: "9007199254740992", next: "9007199254740993" },
+  ]),
+)(
+  "separates $kind recovery rounds $prior to $next only after a strictly newer root read and explicit confirmation",
+  async ({ kind, prior, next }) => {
+    try {
+      await server.connect();
+      const { restoreFromLink, checkStoredRestore, unlistedRestores } =
+        await import("../src/pages/Trash");
+      const db = await (await import("../src/data/note-cache")).local;
+      const base = fetch;
+      const group = { kind, id: kind === "note" ? note.id : "folder-1" };
+      const key = ["restore-from-link", server.libraryScope(), note.id];
+      let revision = prior,
+        grant = "1",
+        member = true,
+        answer = "unknown";
+      let delayed: (() => Promise<void>) | undefined,
+        holdList: (() => Promise<void>) | undefined;
+      const persisted: string[] = [];
+      const sent: any[] = [],
+        queried: string[] = [];
+      vi.stubGlobal("fetch", async (url: string, o: RequestInit = {}) => {
+        if (url.endsWith("/bootstrap")) {
+          const data = (await (await base(url, o)).json()).data;
+          return Response.json({
+            data: { ...data, authorization_version: grant },
+          });
+        }
+        if (url.includes("/trash?"))
+          return Response.json({ data: { group: member ? group : null } });
+        if (url.endsWith("/trash")) {
+          if (holdList) await holdList();
+          return Response.json({
+            data: {
+              items: [
+                { ...group, revision, library_id: "lib", library_epoch: epoch },
+              ],
+            },
+          });
+        }
+        if (url.includes("/operations/")) {
+          queried.push(url);
+          if (delayed) await delayed();
+          if (answer === "410" || answer === "403")
+            return Response.json(
+              { error: { code: "hidden" } },
+              { status: Number(answer) },
+            );
+          return Response.json({
+            data: { state: answer, result: { id: group.id, restored: true } },
+          });
+        }
+        if (url.endsWith("/restore")) {
+          const payload = JSON.parse(String(o.body));
+          const stored = (await unlistedRestores([])).find(
+            (e) => e.pending.operation === payload.operation_id,
+          );
+          if (stored?.pending.revision === payload.expected_revision)
+            persisted.push(payload.expected_revision);
+          sent.push(payload);
+          throw new TypeError("lost");
+        }
+        throw Error(url);
+      });
+      const open = (link: boolean, list?: string) =>
+        restoreFromLink(
+          link ? note.id : null,
+          server.recoveryScope(),
+          group,
+          () => true,
+          null,
+          undefined,
+          list,
+        );
+      const submit = (item: NonNullable<Awaited<ReturnType<typeof open>>>) =>
+        restoreFromLink(
+          item.noteId,
+          server.recoveryScope(),
+          group,
+          () => true,
+          item,
+          async (send) => {
+            await send("/trash/" + kind + "/" + group.id + "/restore", {
+              expected_revision: item.revision,
+            });
+          },
+        );
+      const first = (await open(true))!;
+      await expect(submit(first)).rejects.toThrow();
+      const original = await db.get("state", key);
+      expect(original).toMatchObject({
+        revision: prior,
+        libraryId: "lib",
+        libraryEpoch: epoch,
+        operation: sent[0].operation_id,
+      });
+      // 成员缓存前进，只有按组根返回的修订能证明新一轮。
+      await db.put(
+        "state",
+        { [note.id]: { revision: next } },
+        "body_index:" + epoch,
+      );
+      await expect(open(false)).rejects.toThrow();
+      await expect(open(true)).rejects.toThrow();
+      for (const [stored, current] of [
+        ["10", "8"],
+        ["10", "10"],
+        ["", "10"],
+        ["08", "10"],
+        ["9007199254740993", "9007199254740992"],
+      ]) {
+        await db.put("state", { ...original, revision: stored }, key);
+        revision = current;
+        await expect(open(true)).rejects.toThrow();
+      }
+      revision = next;
+      await db.put(
+        "state",
+        { kind, groupId: group.id, operation: original.operation },
+        key,
+      );
+      await expect(open(false)).rejects.toThrow();
+      await db.put("state", original, key);
+      member = false;
+      await expect(open(true)).rejects.toThrow();
+      member = true;
+      await expect(open(false, String(BigInt(next) + 1n))).rejects.toThrow();
+      answer = "403";
+      await expect(open(false)).rejects.toThrow();
+      grant = "2";
+      await server.connect();
+      answer = "410";
+      const fromLink = (await open(true))!;
+      answer = "unknown";
+      const fromRoot = (await open(false))!;
+      for (const candidate of [fromLink, fromRoot])
+        expect(candidate).toMatchObject({
+          newRound: true,
+          revision: next,
+          authorizationVersion: "2",
+        });
+      expect(sent).toHaveLength(1);
+      revision = prior;
+      await expect(submit(fromLink)).rejects.toThrow();
+      expect(sent).toHaveLength(1);
+      revision = next;
+      const [old] = await unlistedRestores([]);
+      let release!: () => void, started!: () => void;
+      const waiting = new Promise<void>((r) => {
+        started = r;
+      });
+      delayed = () =>
+        new Promise<void>((r) => {
+          release = r;
+          delayed = undefined;
+          started();
+        });
+      const late = checkStoredRestore(old, () => true);
+      await waiting;
+      if (prior === "2") {
+        // 旧号 GET 和新一轮确认的最后列表都在途，另一入口不能抢先发同一修订。
+        let resume!: () => void, reading!: () => void;
+        const paused = new Promise<void>((r) => {
+          reading = r;
+        });
+        holdList = () =>
+          new Promise<void>((r) => {
+            resume = r;
+            holdList = undefined;
+            reading();
+          });
+        const submitting = expect(submit(fromLink)).rejects.toThrow();
+        await paused;
+        await expect(submit(fromRoot)).rejects.toThrow();
+        expect(sent).toHaveLength(1);
+        resume();
+        await submitting;
+      } else {
+        await Promise.all([
+          expect(submit(fromLink)).rejects.toThrow(),
+          expect(submit(fromRoot)).rejects.toThrow(),
+        ]);
+      }
+      expect(sent).toHaveLength(2);
+      expect(sent[1]).toMatchObject({
+        expected_revision: next,
+        authorization_version: "2",
+      });
+      expect(sent[1].operation_id).not.toBe(sent[0].operation_id);
+      const both = await unlistedRestores([]);
+      expect(both).toHaveLength(2);
+      const latest = both.find((r) => r.pending.revision === next)!;
+      expect(latest.pending.operation).toBe(sent[1].operation_id);
+      await expect(open(false)).rejects.toThrow();
+      expect(queried.at(-1)).toContain(sent[1].operation_id);
+      if (prior === "2") {
+        answer = "410";
+        const result = expect(late).rejects.toThrow();
+        release();
+        await result;
+        expect(await unlistedRestores([])).toEqual(both);
+        answer = "committed";
+        await checkStoredRestore(old, () => true);
+      } else {
+        answer = "committed";
+        release();
+        await late;
+      }
+      expect(persisted).toEqual([prior, next]);
+      expect(await unlistedRestores([])).toEqual([latest]);
+      await checkStoredRestore(latest, () => true);
+      expect(await unlistedRestores([])).toEqual([]);
+      expect(sent).toHaveLength(2);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  },
+);

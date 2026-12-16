@@ -1,6 +1,7 @@
 from typing import Literal
 from pydantic import Field
 from fastapi import Request
+from app.modules import features
 from sqlalchemy import select, update
 from app.core.types import Command, Empty, Counter, uid, now, iso, name_parts
 from app.core.errors import require
@@ -48,6 +49,9 @@ def register(app):
         require(app.state.management, "LOCAL_ONLY", "请在服务电脑管理自动整理规则", 403)
 
         def action(tx):
+            if cmd.enabled:
+                state = features.authorize(tx, automatic=True)
+                require(cmd.provider_id in state["verified"], "UNVERIFIED", "Verify this provider", 403)
             service.provider(tx, cmd.provider_id)
             folder(tx.conn, tx.lid, cmd.source_folder_id)
             require(
@@ -119,6 +123,7 @@ def register(app):
         require(app.state.management, "LOCAL_ONLY", "请在服务电脑管理自动整理规则", 403)
 
         def action(tx):
+            features.authorize(tx, automatic=True)
             rule = automation.get_rule(tx, id)
             require(rule["enabled"], "RULE_PAUSED", "请先启用规则", 422)
             queued = []

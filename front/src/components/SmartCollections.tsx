@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { api, write } from "../data/server";
 import { sectionNames, type Section } from "../data/types";
@@ -24,9 +24,27 @@ export function SmartCollections({ onCardSaved }: { onCardSaved: () => void }) {
     [busy, setBusy] = useState(false),
     [project, setProject] = useState(false);
   const load = () => api("/ai/collections").then((r) => setItems(r.items));
+  const [params] = useSearchParams();
+  const target = params.get("collection");
   useEffect(() => {
-    void load().catch((e) => setError(e.message));
-  }, []);
+    let live = true;
+    void api("/ai/collections")
+      .then((r) => {
+        if (!live) return;
+        setItems(r.items);
+        if (target) {
+          const item = r.items.find((c: Collection) => c.id === target);
+          if (item) choose(item);
+          else setError("原合集已失效，请重新选择");
+        }
+      })
+      .catch((e) => {
+        if (live) setError(e.message);
+      });
+    return () => {
+      live = false;
+    };
+  }, [target]);
   const choose = (c?: Collection) => {
     setId(c?.id || "");
     setName(c?.name || "");

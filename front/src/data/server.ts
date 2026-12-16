@@ -1,4 +1,6 @@
 import { mergeTask, readTask, sameScope, submitTask } from "./tasks";
+import { readDevice, mergeDevice } from "./device-settings";
+import { saveSettings, settingsKey, pendingSettings } from "./settings";
 import { anchor, checksum, type UploadAnchor } from "./upload-anchor";
 import {
   persist,
@@ -49,6 +51,10 @@ let folderHeads = new Map<string, any>();
 let refreshing: Promise<LibraryData> | undefined;
 let syncNotice = "";
 let online = true;
+export const capabilities = () => boot?.capabilities;
+export const libraryScope = () =>
+  boot ? boot.library_id + "." + boot.library_epoch : "demo";
+export const getAuthorizationVersion = () => boot?.authorization_version;
 export const getLibraryEpoch = () => boot?.library_epoch || "";
 export const getSyncNotice = () => syncNotice;
 const aliases = new Map<string, string>();
@@ -66,12 +72,28 @@ export async function api<T = any>(
     if (isNetworkError(error)) online = false;
     throw error;
   };
+  const featureVersion = boot?.capabilities?.feature_state?.version;
+  const outbound =
+    /^\/(ai\/(questions|analyses|organization\/(rules|batches))|providers\/[^/]+\/(test|models|codex\/(models|login)))/.test(
+      path,
+    ) &&
+    (options.method === "POST" || path.endsWith("/models"));
+  if (outbound && retrySession) {
+    const current = (await connect()).capabilities;
+    if (!featureVersion || featureVersion !== current?.feature_state?.version)
+      throw Error("权限已变化，请刷新并重新确认");
+    if (!current.ai && !path.endsWith("/organization/rules"))
+      throw Error("AI 调用已停用，输入仍保留");
+  }
   const res = await fetch("/api/v1" + path, {
     ...options,
     signal: options.signal || AbortSignal.timeout(15000),
     headers: {
       "Content-Type": "application/json",
       ...(boot ? { "X-CSRF-Token": boot.csrf_token } : {}),
+      ...(outbound && featureVersion
+        ? { "X-Feature-Version": featureVersion }
+        : {}),
       ...options.headers,
     },
   }).catch(fail);
@@ -86,7 +108,12 @@ export async function api<T = any>(
     retrySession &&
     path !== "/bootstrap"
   ) {
-    await connect();
+    const fresh = await connect();
+    if (
+      outbound &&
+      featureVersion !== fresh.capabilities?.feature_state?.version
+    )
+      throw Error("权限已变化，请重新确认");
     return api<T>(path, options, false);
   }
   if (!res.ok)
@@ -98,6 +125,53 @@ export async function api<T = any>(
     throw Error("服务返回了无效响应，请重试");
   return body.data;
 }
+export const recoveryScope = () =>
+  JSON.stringify([
+    libraryScope(),
+    boot?.authorization_version,
+    boot?.capabilities?.management,
+  ]);
+export type RecoveryGroup = { kind: "note" | "folder"; id: string };
+
+// 只接受按原库、世代和笔记定点授权的组。旧服务忽略参数返回的列表没有此含义。
+export async function recoveryGroup(
+  noteId: string,
+  scope: string,
+): Promise<RecoveryGroup | null> {
+  if (
+    !boot?.library_id ||
+    !boot.library_epoch ||
+    recoveryScope() !== scope ||
+    !noteId
+  )
+    return null;
+  const query = new URLSearchParams({
+    note_id: noteId,
+    library_id: boot.library_id,
+    library_epoch: boot.library_epoch,
+  });
+  try {
+    const result = await api("/trash?" + query, { cache: "no-store" }, false);
+    const group = result?.group;
+    if (
+      scope !== recoveryScope() ||
+      !group ||
+      Object.keys(result).length !== 1 ||
+      Object.keys(group).length !== 2 ||
+      typeof group?.id !== "string" ||
+      !/^[a-zA-Z0-9_-]+$/.test(group.id) ||
+      !(
+        group.kind === "folder" ||
+        (group.kind === "note" && group.id === noteId)
+      )
+    )
+      return null;
+    return { id: group.id, kind: group.kind };
+  } catch {
+    return null;
+  }
+}
+
 let connecting: Promise<any> | undefined;
 export function connect(): Promise<any> {
   if (!connecting)
@@ -131,14 +205,150 @@ export async function write(
     }),
   });
 }
+// 只为这次用户确认生成登录请求。新增服务要等本地记录落库后才有服务 ID。
+export function confirmCodexLogin(method: "browser" | "device") {
+  if (!window.confirm("确认连接官方服务并开始本次 Codex 账号登录？"))
+    return null;
+  const scope = recoveryScope(),
+    version = capabilities()?.feature_state?.version;
+  let used = false;
+  return async ({ id, revision }: { id: string; revision: string }) => {
+    if (used) throw Error("请重新确认登录");
+    used = true;
+    await connect();
+    if (
+      !version ||
+      scope !== recoveryScope() ||
+      !capabilities()?.management ||
+      !capabilities()?.ai ||
+      version !== capabilities()?.feature_state?.version
+    )
+      throw Error("请检查本机 AI 权限并重新确认登录");
+    return api(
+      "/providers/" + encodeURIComponent(id) + "/codex/login",
+      {
+        method: "POST",
+        headers: { "X-Confirm-Login": id },
+        signal: AbortSignal.timeout(60000),
+        body: JSON.stringify({
+          operation_id: uid(),
+          library_epoch: getLibraryEpoch(),
+          expected_revision: revision,
+          method,
+        }),
+      },
+      false,
+    );
+  };
+}
+
+type QuestionIntent = {
+  operation: string;
+  library: string;
+  version: string;
+  authorization: string;
+};
+
+// 问题可能已经外发。原上下文和输入沿用旧存储键，旧版的裸操作号也只能查回执。
+async function submitQuestion(key: string, data: object, offerNew: boolean) {
+  const raw = sessionStorage.getItem(key);
+  const library = libraryScope();
+  const version = boot.capabilities?.feature_state?.version;
+  const authorization = boot.authorization_version;
+  const epoch = boot.library_epoch;
+  const pending: QuestionIntent[] = !raw
+    ? []
+    : raw.startsWith("[")
+      ? JSON.parse(raw)
+      : [{ operation: raw, library, version: "", authorization: "" }];
+  const current = () =>
+    libraryScope() === library && sessionStorage.getItem(key) === raw;
+  const save = (rows: QuestionIntent[]) => {
+    if (rows.length) sessionStorage.setItem(key, JSON.stringify(rows));
+    else sessionStorage.removeItem(key);
+  };
+  await connect();
+  if (!current()) throw Error("原请求已变化，请重新核对");
+  for (const entry of pending) {
+    if (entry.library !== library) throw Error("请回到原库核对问题");
+    const receipt = await api(
+      "/operations/" +
+        encodeURIComponent(entry.operation) +
+        "?library_epoch=" +
+        encodeURIComponent(epoch),
+      { cache: "no-store" },
+      false,
+    );
+    if (!current()) throw Error("原请求已变化，请重新核对");
+    if (receipt.state === "committed" && receipt.result?.request_id) {
+      save(pending.filter((p) => p.operation !== entry.operation));
+      return receipt.result;
+    }
+    if (receipt.state !== "unknown") throw Error("问题回执待核对，未重发");
+  }
+  const allowed = () =>
+    current() &&
+    version &&
+    boot.capabilities?.ai &&
+    boot.capabilities.feature_state?.version === version &&
+    boot.authorization_version === authorization;
+  if (!allowed())
+    throw Error(
+      pending.length ? "原问题待核对，未重发" : "权限已变化，请刷新并重新确认",
+    );
+  if (
+    pending.length &&
+    (!offerNew ||
+      !window.confirm(
+        "原问题尚未查到回执，可能已发送。保留原操作待核对，并按当前授权另发一次独立提问？可能产生额外费用。",
+      ))
+  )
+    throw Error("原问题待核对，未重发");
+  if (!allowed()) throw Error("权限已变化，请重新确认");
+  const operation = uid();
+  const rows = [{ operation, library, version, authorization }, ...pending];
+  save(rows);
+  const clear = () => {
+    if (sessionStorage.getItem(key) === JSON.stringify(rows)) save(pending);
+  };
+  try {
+    // 已刷新过授权，禁用通用的 CSRF 自动重试，避免在换证后重送原号。
+    const result = await api(
+      "/ai/questions",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          ...data,
+          library_epoch: epoch,
+          operation_id: operation,
+        }),
+      },
+      false,
+    );
+    if (!result?.request_id || libraryScope() !== library) throw Error();
+    clear();
+    return result;
+  } catch (error) {
+    const status = (error as { status?: number }).status;
+    if (status && status < 500 && status !== 408) {
+      clear();
+      throw error;
+    }
+    throw Error("原问题待核对，再次提交相同输入时会先查原回执。");
+  }
+}
+
 // Keep the same operation after an uncertain response; a retry recovers its receipt.
 export async function writeRecoverable(
   path: string,
   data: object,
   context: string,
+  offerNewQuestion = false,
 ) {
   if (!boot) await connect();
   const key = `gulunote.request.${JSON.stringify([boot.library_epoch, path, context, data])}`;
+  if (path === "/ai/questions")
+    return submitQuestion(key, data, offerNewQuestion);
   const operation = sessionStorage.getItem(key) || uid();
   sessionStorage.setItem(key, operation);
   try {
@@ -444,6 +654,11 @@ async function fetchServer(): Promise<LibraryData> {
   const tasks = taskPage.items.map(readTask);
   const taskScope = { library_id: boot.library_id, library_epoch: epoch };
   const nextSettings = await api("/settings");
+  const settingsRevision = Object.values(
+    nextSettings as Record<string, { revision: string }>,
+  )
+    .reduce((n, v) => n + BigInt(v.revision), 0n)
+    .toString();
   const nextState = {
     listingGeneration: partial ? ++listingGeneration : undefined,
     openedBranches: catalog?.opened,
@@ -458,7 +673,12 @@ async function fetchServer(): Promise<LibraryData> {
     versions: vs,
     preferences: {
       ...defaultPreferences,
-      ...((await (await local).get("state", "preferences")) || {}),
+      ...(await readDevice()),
+      settingsRevision,
+      settingsScope: libraryScope(),
+      retentionDays: nextSettings.trash_retention_days?.value ?? 0,
+      aiEnabled: nextSettings.ai_enabled?.effective ?? false,
+      automationEnabled: nextSettings.automation_enabled?.value ?? false,
       historyLimit: nextSettings.version_limit.value,
       attachmentLimit: nextSettings.attachment_max_bytes.value / 1048576,
       timezone: nextSettings.timezone?.value || "Asia/Shanghai",
@@ -1245,35 +1465,37 @@ async function applyServer(c: Exclude<Command, { type: "note.content" }>) {
       });
       return state;
     }
-    case "preferences":
-      for (const [key, value] of Object.entries({
-        version_limit: c.preferences.historyLimit,
-        attachment_max_bytes: c.preferences.attachmentLimit * 1048576,
-        timezone: c.preferences.timezone || "Asia/Shanghai",
-        video_extensions: c.preferences.videoExtensions || [".mp4", ".webm"],
-      })) {
-        if (JSON.stringify(settings[key]?.value) === JSON.stringify(value))
-          continue;
-        await write(
-          "/settings/" + key,
-          { expected_revision: settings[key]?.revision || "0", value },
-          "PUT",
-        );
-      }
-      await (
-        await local
-      ).put(
-        "state",
-        {
-          fontSize: c.preferences.fontSize,
-          readingWidth: c.preferences.readingWidth,
-          footnotes: c.preferences.footnotes,
-          html: c.preferences.html,
-          toc: c.preferences.toc || false,
-        },
-        "preferences",
+    case "preferences": {
+      const form = c.form || "editor";
+      const previous = state.preferences;
+      const result = await saveSettings(
+        c.preferences,
+        previous,
+        settings,
+        form,
       );
+      if (result === false) throw Error("已取消，输入已保留");
+      const key = settingsKey(c.preferences.settingsScope || "", form);
+      try {
+        const skipped = await mergeDevice(c.preferences, previous);
+        if (skipped.length)
+          syncNotice = "其他页面已修改相同的设备偏好，已保留较新值。";
+      } catch {
+        const reason = result
+          ? "库设置已保存，本机显示偏好未保存"
+          : "本机显示偏好未保存";
+        if (!pendingSettings(key))
+          localStorage.setItem(
+            key,
+            JSON.stringify({ values: c.preferences, reason, deviceOnly: true }),
+          );
+        throw Error(reason);
+      }
+
+      if (result?.job_ids.length)
+        syncNotice = "设置已保存，历史清理请查看后台任务";
       break;
+    }
     default:
       throw Error("此功能尚未接入真实服务");
   }
@@ -2148,6 +2370,7 @@ export async function askServer(
           : {}),
     },
     key,
+    true,
   );
   conversation = { key, id: r.session_id };
   try {

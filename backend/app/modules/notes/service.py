@@ -87,22 +87,6 @@ def create(tx, cmd, id=None):
     return {"id": id, "revision": "1"}
 
 
-def prune(tx, id, limit):
-    old = list(
-        tx.conn.execute(
-            select(versions.c.id)
-            .where(versions.c.note_id == id, versions.c.kind == "manual")
-            .order_by(versions.c.created_at.desc(), versions.c.id.desc())
-            .offset(limit)
-        ).scalars()
-    )
-    for vid in old:
-        for hook in version_hooks:
-            hook(tx, None, vid)
-    if old:
-        tx.conn.execute(delete(versions).where(versions.c.id.in_(old)))
-
-
 def save(tx, id, cmd):
     n = get(tx.conn, tx.lid, id)
     key = (
@@ -146,7 +130,9 @@ def save(tx, id, cmd):
         )
         if latest != n["content_hash"]:
             snapshot = snapshot_version(tx, n, cmd.operation_id, "manual")
-            prune(tx, id, setting(tx.conn, tx.lid, "version_limit", 20))
+            from .history_limit import rotate
+
+            rotate(tx, id, setting(tx.conn, tx.lid, "version_limit", 20))
     if last is None:
         tx.conn.execute(
             cursors.insert().values(

@@ -1,6 +1,11 @@
+import { WorkspaceTools, ToolSlot } from "./WorkspaceTools";
+import { ConflictNotice } from "./WorkspaceRoute";
+import { workspace, shortcut } from "../data/workspace";
+import { capabilities } from "../data/server";
+import { prepareLeave } from "../data/pending-editor";
 import { routeLabel } from "../lib/routes";
 import { resolveCreated } from "../data/repository";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, useLayoutEffect, useRef } from "react";
 import { useLocation, useNavigate, Outlet } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { useAppearance } from "../hooks/appearance";
@@ -25,14 +30,98 @@ export function AppShell() {
     180,
     Math.max(180, Math.min(360, viewport - 520)),
   );
+  const [tools, setTools] = useState(false);
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
+  const [toolWidth, setToolWidth] = usePanelWidth(
+    "workspace.tools",
+    320,
+    280,
+    440,
+  );
+  const [, redraw] = useState(0);
+  const local = workspace();
+  const assistant = mode === "demo" || capabilities()?.ai;
+  const folded = collapsed || viewport - navWidth - 54 < 600;
+  const docked =
+    tools &&
+    viewport >= 1280 &&
+    viewport - (folded ? 0 : navWidth + 6) - toolWidth - 54 >= 600;
+  const toolsTrigger = useRef<HTMLButtonElement | null>(null);
+  const closeTools = () => {
+    setTools(false);
+    const button = toolsTrigger.current;
+    if (button?.getClientRects().length) button.focus();
+    else
+      Array.from(document.querySelectorAll<HTMLElement>("[data-tools]"))
+        .find((e) => e.getClientRects().length)
+        ?.focus();
+  };
+  const toggleTools = (
+    <button
+      className="secondary"
+      data-tools
+      aria-expanded={tools}
+      onClick={(e) => {
+        toolsTrigger.current = e.currentTarget;
+        setTools(!tools);
+      }}
+    >
+      工具
+    </button>
+  );
+  useEffect(() => {
+    const refresh = () => redraw((n) => n + 1);
+    window.addEventListener("gulunote:layout", refresh);
+    window.addEventListener("storage", refresh);
+    return () => {
+      window.removeEventListener("gulunote:layout", refresh);
+      window.removeEventListener("storage", refresh);
+    };
+  }, []);
+  const scroll = useRef(new Map<string, number>());
+  useLayoutEffect(() => {
+    const node = document.querySelector<HTMLElement>(".workspace")!;
+    const top = scroll.current.get(location.key) || 0;
+    node.scrollTop = top;
+    const frame = requestAnimationFrame(() => {
+      node.scrollTop = top;
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      scroll.current.set(location.key, node.scrollTop);
+    };
+  }, [location.key]);
   const label = routeLabel(path);
   useEffect(() => {
     setMenu(false);
+    setTools(false);
     window.scrollTo(0, 0);
     document.title = `${label} · GuLuNote`;
   }, [path, label]);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
+      if (
+        e.defaultPrevented ||
+        e.isComposing ||
+        document.querySelector("dialog[open],[role=menu]")
+      )
+        return;
+      if (e.key === "Escape" && tools) {
+        closeTools();
+        e.preventDefault();
+        return;
+      }
+      if (
+        local.shortcut &&
+        shortcut(e) === local.shortcut &&
+        !(e.target as Element).closest?.(
+          "input,textarea,[contenteditable=true]",
+        )
+      ) {
+        e.preventDefault();
+        void create();
+        return;
+      }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         const input =
@@ -41,9 +130,33 @@ export function AppShell() {
         else navigate("/search");
       }
     };
+    // 手机先退出输入焦点，再关闭工具。顶层对话框和菜单保留自己的 Esc。
+    const mobileBack = (e: KeyboardEvent) => {
+      if (
+        e.key !== "Escape" ||
+        !tools ||
+        viewport >= 768 ||
+        e.isComposing ||
+        document.querySelector(
+          "dialog[open],[role=menu],.cm-tooltip-autocomplete",
+        )
+      )
+        return;
+      e.preventDefault();
+      e.stopPropagation();
+      const editor = (e.target as HTMLElement).closest<HTMLElement>(
+        "input,textarea,[contenteditable=true]",
+      );
+      if (editor) editor.blur();
+      else closeTools();
+    };
+    document.addEventListener("keydown", mobileBack, true);
     document.addEventListener("keydown", key);
-    return () => document.removeEventListener("keydown", key);
-  }, [navigate]);
+    return () => {
+      document.removeEventListener("keydown", mobileBack, true);
+      document.removeEventListener("keydown", key);
+    };
+  });
   const create = async () => {
     if (creating) return;
     setCreating(true);
@@ -61,6 +174,10 @@ export function AppShell() {
         : null);
     const id = uid();
     try {
+      if (
+        (await prepareLeave("create")).some((r) => r.status === "needs-action")
+      )
+        return;
       await run({
         type: "note.create",
         note: {
@@ -127,11 +244,12 @@ export function AppShell() {
         跳到主要内容
       </a>
       <div
-        className={`shell ${collapsed ? "nav-collapsed" : ""}`}
+        className={`shell ${folded ? "nav-collapsed" : ""} ${docked ? "tools-docked" : ""}`}
         style={{
-          gridTemplateColumns: collapsed
-            ? "0px 0px minmax(0,1fr)"
-            : `${navWidth}px 6px minmax(0,1fr)`,
+          gridTemplateColumns:
+            (folded ? "0px 0px" : navWidth + "px 6px") +
+            " minmax(0,1fr)" +
+            (docked ? " 6px " + toolWidth + "px" : ""),
         }}
       >
         <aside className="sidebar glass" aria-label="主导航">
@@ -140,6 +258,10 @@ export function AppShell() {
             GuLuNote
           </button>
           <form
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && e.nativeEvent.isComposing)
+                e.preventDefault();
+            }}
             onSubmit={(e) => {
               e.preventDefault();
               navigate("/search?q=" + encodeURIComponent(query));
@@ -157,15 +279,18 @@ export function AppShell() {
             </label>
           </form>
           {nav("工作台", "home", "/home", path === "/home")}
-          {nav(
-            "计划与待办",
-            "calendar",
-            "/planner?view=day",
-            path === "/planner",
-          )}
-          {nav("AI 助手", "spark", "/assistant", path === "/assistant")}
+          {local.planner !== false &&
+            nav(
+              "计划与待办",
+              "calendar",
+              "/planner?view=day",
+              path === "/planner",
+            )}
+          {assistant &&
+            nav("AI 助手", "spark", "/assistant", path === "/assistant")}
           {nav("全部笔记", "book", "/library", path === "/library")}
-          {nav("知识与回顾", "study", "/knowledge", path === "/knowledge")}
+          {local.knowledge !== false &&
+            nav("知识与回顾", "study", "/knowledge", path === "/knowledge")}
           <div className="nav-title">我的知识库</div>
           {sections()}
           <div className="nav-tail">
@@ -241,6 +366,7 @@ export function AppShell() {
               GuLuNote
             </button>
             <div>
+              {toggleTools}
               <button
                 className="icon-btn"
                 aria-label="新建笔记"
@@ -270,6 +396,7 @@ export function AppShell() {
               <span className="breadcrumb">{label}</span>
             </div>
             <div className="top-actions">
+              {toggleTools}
               {newButton}
               <button
                 className="icon-btn"
@@ -280,6 +407,18 @@ export function AppShell() {
               </button>
             </div>
           </div>
+          <ConflictNotice />
+          {location.state?.startupFailed && (
+            <p role="alert">
+              启动目标不可用，已保留原选择。
+              <button
+                className="text-button"
+                onClick={() => navigate("/settings/features")}
+              >
+                重新选择启动页
+              </button>
+            </p>
+          )}
           {storageError && <ErrorMessage message={storageError} />}
           <ErrorMessage message={error} retry={() => void reload()} />
           {loading && !data ? (
@@ -293,7 +432,9 @@ export function AppShell() {
               <p>正在读取内容…</p>
             </div>
           ) : data ? (
-            <Outlet />
+            <ToolSlot.Provider value={slot}>
+              <Outlet />
+            </ToolSlot.Provider>
           ) : (
             <div className="content-panel glass">
               <h1>暂时没有读到内容</h1>
@@ -310,13 +451,42 @@ export function AppShell() {
             <span>风月不言说</span>
           </footer>
         </main>
+        {docked && (
+          <ResizeHandle
+            label="调整工具宽度"
+            value={toolWidth}
+            min={280}
+            max={440}
+            reverse
+            onChange={setToolWidth}
+            reset={320}
+          />
+        )}
+        {tools && data && (
+          <aside
+            className={
+              "workspace-tools glass " +
+              (docked ? "dock" : viewport < 768 ? "bottom" : "drawer")
+            }
+            style={{ width: viewport < 768 ? "100%" : toolWidth }}
+            aria-label="上下文工具"
+          >
+            <WorkspaceTools
+              close={closeTools}
+              create={() => void create()}
+              slot={setSlot}
+            />
+          </aside>
+        )}
       </div>
       <nav className="bottom-nav" aria-label="手机导航">
         {[
           ["笔记", "book", "/home"],
           ["搜索", "search", "/search"],
           ["计划", "calendar", "/planner"],
-          ["助手", "spark", "/assistant"],
+          assistant
+            ? ["助手", "spark", "/assistant"]
+            : ["更多", "menu", "more"],
         ].map(([t, i, url]) => (
           <button
             key={url}
@@ -329,7 +499,7 @@ export function AppShell() {
                 ? "active"
                 : ""
             }
-            onClick={() => navigate(url)}
+            onClick={() => (url === "more" ? setMenu(true) : navigate(url))}
           >
             <Icon name={i} />
             {t}
@@ -340,6 +510,11 @@ export function AppShell() {
       {menu && (
         <Modal title="我的知识库" onClose={() => setMenu(false)}>
           <div onClick={() => setMenu(false)}>
+            {nav("工作台", "home", "/home", path === "/home")}
+            {nav("全部笔记", "book", "/library", path === "/library")}
+            {nav("计划与待办", "calendar", "/planner", path === "/planner")}
+            {nav("知识与回顾", "study", "/knowledge", path === "/knowledge")}
+            {nav("助手历史", "spark", "/assistant", path === "/assistant")}
             {sections()}
             {nav("设置与数据", "settings", "/settings", false)}
             {nav("整理记录", "history", "/organize", path === "/organize")}

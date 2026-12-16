@@ -1,6 +1,17 @@
 import { AutoRules } from "../components/AutoRules";
 import { ClassificationPreferences } from "../components/ClassificationPreferences";
-import { api } from "../data/server";
+import { FeatureSettings } from "../components/FeatureSettings";
+import {
+  settingsKey,
+  pendingSettings,
+  checkSettings,
+  reviewHistory,
+  settingsHistory,
+  editSettings,
+  SupersededSettings,
+  settleSettings,
+} from "../data/settings";
+import { api, capabilities } from "../data/server";
 import { ProviderSettings, RuntimeAccess } from "../components/ServerSettings";
 import { resolveCreated } from "../data/repository";
 import { useEffect, useState } from "react";
@@ -21,6 +32,7 @@ import {
 import { useUnsavedChanges } from "../hooks/unsaved";
 import { backupBrowser, inspectBackup } from "../lib/backup";
 const cards = [
+  ["features", "功能管理", "启动页、工作管理与授权"],
   ["appearance", "阅读与显示", "明暗、字号与阅读宽度"],
   ["editor", "编辑与保存", "默认源码编辑、阅读字号与手动版本保留"],
   ["ai", "AI 服务", "服务商、模型、调用范围与连接状态"],
@@ -84,10 +96,23 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
     reload,
     error: connectionError,
   } = useLibrary();
-  const [prefs, setPrefs] = useState<Preferences>(data!.preferences),
+  const [prefs, assignPrefs] = useState<Preferences>(data!.preferences),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
     [restore, setRestore] = useState<LibraryData | null>(null);
+  const scope = data!.preferences.settingsScope || "";
+  const key = settingsKey(scope, tab);
+  const [pending, setPending] = useState(() => pendingSettings(key));
+  const [history, setHistory] = useState(() => settingsHistory(key));
+  useEffect(() => {
+    const refresh = () => {
+      setPending(pendingSettings(key));
+      setHistory(settingsHistory(key));
+    };
+    refresh();
+    window.addEventListener("storage", refresh);
+    return () => window.removeEventListener("storage", refresh);
+  }, [key]);
   const [usage, setUsage] = useState<{
     attachment_bytes: number;
     other_file_bytes: number;
@@ -117,6 +142,55 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
     };
   }, [tab]);
 
+  const readOnly =
+    !demoMode &&
+    !(capabilities()?.management && capabilities()?.settings_batch_v1);
+  const restoreValues = (values: Preferences) => {
+    assignPrefs(values);
+    setVideoInput((values.videoExtensions || []).join(", "));
+  };
+  const [dirty, setDirty] = useState(false);
+  const setPrefs = (v: Preferences) => {
+    setDirty(true);
+    assignPrefs(v);
+    try {
+      const draft = editSettings(key, v);
+      if (draft) {
+        setPending(draft);
+        setHistory(settingsHistory(key));
+      }
+    } catch {
+      setError("本机暂存失败，离开前请先复制输入");
+    }
+  };
+  useEffect(() => {
+    if (!busy && !dirty) restoreValues(data!.preferences);
+  }, [data!.preferences, busy]);
+
+  const save = () =>
+    void action(async () => {
+      try {
+        await run({ type: "preferences", preferences: prefs, form: tab });
+        if (pending?.deviceOnly) settleSettings(key, pending, "本机设置已保存");
+        setDirty(false);
+        notify("设置已保存");
+        onClose();
+      } catch (e) {
+        if (e instanceof SupersededSettings) {
+          notify(e.message);
+          return;
+        }
+        if (pendingSettings(key)) {
+          setDirty(false);
+          restoreValues(data!.preferences);
+          await reload();
+        }
+        throw e;
+      } finally {
+        setPending(pendingSettings(key));
+        setHistory(settingsHistory(key));
+      }
+    });
   const title = cards.find((c) => c[0] === tab)?.[1] || "设置";
   const action = async (fn: () => Promise<unknown>) => {
     setBusy(true);
@@ -133,6 +207,132 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
     <div className="settings-content">
       <h2>{title}</h2>
       <ErrorMessage message={error} />
+      {history.map((row) => (
+        <details key={row.attempt}>
+          <summary>此前的操作 · {row.reason}</summary>
+          <p>操作号 {row.attempt}</p>
+          <pre style={{ whiteSpace: "pre-wrap" }}>
+            {JSON.stringify(row.values, null, 2)}
+          </pre>
+          {row.operation && (
+            <button
+              className="secondary"
+              disabled={busy}
+              onClick={() =>
+                void action(async () => {
+                  const operation = row.operation!;
+                  const committed = await checkSettings(scope, operation);
+                  if (!committed) {
+                    setError("暂未查到原回执，没有重发。");
+                    return;
+                  }
+                  settleSettings(key, row, "已查到提交回执");
+                  setHistory(settingsHistory(key));
+                })
+              }
+            >
+              查询此前的回执
+            </button>
+          )}
+        </details>
+      ))}
+      {pending && (
+        <section role="alert">
+          <strong>
+            {pending.operation ? "待核对" : "未保存"} · {pending.reason}
+          </strong>
+          <details>
+            <summary>查看未确认输入</summary>
+            <pre style={{ whiteSpace: "pre-wrap" }}>
+              {JSON.stringify(pending.values, null, 2)}
+            </pre>
+          </details>
+          {pending.operation ? (
+            <button
+              className="secondary"
+              disabled={busy}
+              onClick={() =>
+                void action(async () => {
+                  const committed = await checkSettings(
+                    scope,
+                    pending.operation!,
+                  );
+                  await reload();
+                  if (committed) {
+                    settleSettings(key, pending, "已查到提交回执");
+                    setPending(pendingSettings(key));
+                    setHistory(settingsHistory(key));
+                    notify("已查到提交回执，已刷新设置");
+                  } else setError("暂未查到回执，没有重发。请稍后再核对。");
+                })
+              }
+            >
+              查询原回执
+            </button>
+          ) : (
+            <button
+              className="secondary"
+              onClick={() => {
+                const p = pending.values;
+                const device = {
+                  fontSize: p.fontSize,
+                  readingWidth: p.readingWidth,
+                  footnotes: p.footnotes,
+                  toc: p.toc,
+                  html: p.html,
+                };
+                const fields = pending.deviceOnly
+                  ? device
+                  : tab === "features"
+                    ? {
+                        aiEnabled: p.aiEnabled,
+                        automationEnabled: p.automationEnabled,
+                      }
+                    : tab === "storage"
+                      ? {
+                          attachmentLimit: p.attachmentLimit,
+                          videoExtensions: p.videoExtensions,
+                        }
+                      : {
+                          ...device,
+                          historyLimit: p.historyLimit,
+                          retentionDays: p.retentionDays,
+                          timezone: p.timezone,
+                        };
+                restoreValues({ ...data!.preferences, ...fields });
+                setDirty(true);
+              }}
+            >
+              取回输入并修正
+            </button>
+          )}
+          <button
+            className="secondary"
+            onClick={() => {
+              if (confirm("放弃这份未确认输入？")) {
+                if (!settleSettings(key, pending, "已放弃原输入")) {
+                  setPending(pendingSettings(key));
+                  return;
+                }
+                setHistory(settingsHistory(key));
+                setPending(undefined);
+                restoreValues(data!.preferences);
+                setDirty(false);
+              }
+            }}
+          >
+            放弃
+          </button>
+        </section>
+      )}
+      {tab === "features" && (
+        <FeatureSettings
+          prefs={prefs}
+          update={setPrefs}
+          save={save}
+          busy={busy}
+        />
+      )}
       {tab === "editor" && (
         <>
           <p>默认模式：Markdown 源码</p>
@@ -144,7 +344,8 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
                 知识库时区
                 <input
                   className="form-input"
-                  value={prefs.timezone || "Asia/Shanghai"}
+                  disabled={readOnly || busy}
+                  value={prefs.timezone ?? "Asia/Shanghai"}
                   onChange={(e) =>
                     setPrefs({ ...prefs, timezone: e.target.value })
                   }
@@ -180,6 +381,28 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
             </fieldset>
             <fieldset>
               <legend>阅读与历史</legend>
+              {!demoMode && (
+                <label>
+                  回收站保留天数
+                  <select
+                    className="form-input"
+                    disabled={readOnly || busy}
+                    value={prefs.retentionDays ?? 0}
+                    onChange={(e) =>
+                      setPrefs({
+                        ...prefs,
+                        retentionDays: Number(e.target.value),
+                      })
+                    }
+                  >
+                    {[0, 30, 90, 365].map((d) => (
+                      <option key={d} value={d}>
+                        {d || "永不自动清理"}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
               <label>
                 阅读字号：{prefs.fontSize}px
                 <input
@@ -214,6 +437,7 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
                   type="number"
                   min="1"
                   max="200"
+                  disabled={readOnly || busy}
                   value={prefs.historyLimit}
                   onChange={(e) =>
                     setPrefs({
@@ -225,17 +449,7 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
               </label>
             </fieldset>
           </div>
-          <button
-            className="primary"
-            disabled={busy}
-            onClick={() =>
-              void action(async () => {
-                await run({ type: "preferences", preferences: prefs });
-                notify("编辑设置已保存");
-                onClose();
-              })
-            }
-          >
+          <button className="primary" disabled={busy} onClick={save}>
             保存设置
           </button>
         </>
@@ -249,6 +463,7 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
               type="number"
               min="1"
               max="1024"
+              disabled={readOnly || busy}
               value={prefs.attachmentLimit}
               onChange={(e) =>
                 setPrefs({
@@ -263,6 +478,7 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
             允许的视频扩展名（用逗号分隔，留空表示不限）
             <input
               className="form-input"
+              disabled={readOnly || busy}
               value={videoInput}
               onChange={(e) => {
                 setVideoInput(e.target.value);
@@ -318,17 +534,7 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
               </p>
             </div>
           )}
-          <button
-            className="primary"
-            disabled={busy}
-            onClick={() =>
-              void action(async () => {
-                await run({ type: "preferences", preferences: prefs });
-                notify("附件设置已保存");
-                onClose();
-              })
-            }
-          >
+          <button className="primary" disabled={busy} onClick={save}>
             保存设置
           </button>
         </>
@@ -440,7 +646,29 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
   );
 }
 export function Activity() {
-  const { mode } = useLibrary();
+  const { mode, data } = useLibrary();
+  const scope = data?.preferences.settingsScope || "";
+  const [reviewing, setReviewing] = useState(false);
+  const [notice, setNotice] = useState("");
+  const historyPending = pendingSettings(
+    settingsKey(scope, "history"),
+  )?.operation;
+  const paused = (job: any) =>
+    job.type === "history_prune" &&
+    job.state === "failed" &&
+    job.last_error === "PREVIEW_CHANGED";
+  const review = async () => {
+    setReviewing(true);
+    setNotice("");
+    try {
+      setNotice(await reviewHistory(scope));
+      await load();
+    } catch (e) {
+      setNotice((e as Error).message);
+    } finally {
+      setReviewing(false);
+    }
+  };
   const [jobs, setJobs] = useState<any[]>([]),
     [error, setError] = useState(""),
     [loading, setLoading] = useState(true);
@@ -481,6 +709,7 @@ export function Activity() {
     needs_confirmation: "需要你确认后重试",
   };
   const names: Record<string, string> = {
+    history_prune: "版本清理",
     provider_test: "AI 服务测试",
     ai_question: "知识库问答",
     ai_analysis: "笔记分析",
@@ -505,6 +734,22 @@ export function Activity() {
         刷新任务
       </button>
       <ErrorMessage message={error} retry={() => void load()} />
+      {mode !== "demo" &&
+        capabilities()?.management &&
+        capabilities()?.settings_batch_v1 &&
+        (jobs.some(paused) || historyPending) && (
+          <div>
+            <p>库设置已保存。版本、依赖或上限发生变化时，相关清理会暂停。</p>
+            <button
+              className="secondary"
+              disabled={reviewing}
+              onClick={() => void review()}
+            >
+              {historyPending ? "核对清理回执" : "按当前上限重新预览清理"}
+            </button>
+          </div>
+        )}
+      {notice && <p role="status">{notice}</p>}
       {loading && <p role="status">正在读取任务…</p>}
       {!loading && !jobs.length && <p>暂无后台任务。</p>}
       {jobs.map((j) => (
@@ -520,8 +765,14 @@ export function Activity() {
               已跳过：{aiErrorMessage(j.result_json.skipped)}
             </p>
           )}
-          {j.last_error && (
-            <ErrorMessage message={aiErrorMessage(j.last_error)} />
+          {paused(j) ? (
+            <p>
+              库设置已保存，此批清理因版本、依赖或上限变化暂停。请在部署机重新预览。
+            </p>
+          ) : (
+            j.last_error && (
+              <ErrorMessage message={aiErrorMessage(j.last_error)} />
+            )
           )}
           <div className="action-row">
             {j.result_url && (
@@ -551,20 +802,21 @@ export function Activity() {
                 下载导出文件
               </a>
             )}
-            {["failed", "cancelled", "needs_confirmation"].includes(
-              j.state,
-            ) && (
-              <p>
-                已保存的数据仍保留。
-                {j.type === "provider_test" ? (
-                  <a href="/settings/ai">检查 AI 配置并重新测试</a>
-                ) : j.type === "ai_question" ? (
-                  <a href="/assistant">回到问答记录重试</a>
-                ) : (
-                  <a href="/library">回到笔记并重新发起操作</a>
-                )}
-              </p>
-            )}
+            {!paused(j) &&
+              ["failed", "cancelled", "needs_confirmation"].includes(
+                j.state,
+              ) && (
+                <p>
+                  已保存的数据仍保留。
+                  {j.type === "provider_test" ? (
+                    <a href="/settings/ai">检查 AI 配置并重新测试</a>
+                  ) : j.type === "ai_question" ? (
+                    <a href="/assistant">回到问答记录重试</a>
+                  ) : (
+                    <a href="/library">回到笔记并重新发起操作</a>
+                  )}
+                </p>
+              )}
           </div>
         </article>
       ))}

@@ -1,6 +1,6 @@
 import { copyText } from "../lib/clipboard";
-import { useEffect, useRef, useState } from "react";
-import { api, write } from "../data/server";
+import { useEffect, useState } from "react";
+import { api, write, confirmCodexLogin } from "../data/server";
 import { ErrorMessage } from "./Primitives";
 
 type Status = {
@@ -43,10 +43,8 @@ export function CodexAccount({
         (r.items.find((m) => m.isDefault) || r.items[0]).model,
       );
   };
-  const latest = useRef(loadModels);
-  latest.current = loadModels;
   useEffect(() => {
-    if (!local) return;
+    if (!local || !refresh) return;
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
     const tick = async () => {
@@ -69,14 +67,13 @@ export function CodexAccount({
     };
   }, [provider.id, provider.revision, local, refresh]);
   useEffect(() => {
-    if (status?.authenticated)
-      void latest.current().catch((e) => setError(e.message));
-    else {
-      setModels([]);
-      setModelsLoaded(false);
-    }
-  }, [status?.authenticated]);
+    setModels([]);
+    setModelsLoaded(false);
+  }, [provider.id, provider.revision, status?.authenticated]);
   const control = async (action: string, method?: "browser" | "device") => {
+    const login =
+      action === "login" && method ? confirmCodexLogin(method) : null;
+    if (action === "login" && !login) return;
     const popup =
       action === "login" && method === "browser"
         ? window.open("about:blank", "_blank")
@@ -85,12 +82,14 @@ export function CodexAccount({
     setBusy(true);
     setError("");
     try {
-      const r = await write(
-        `/providers/${provider.id}/codex/${action}`,
-        { expected_revision: provider.revision, ...(method ? { method } : {}) },
-        "POST",
-        AbortSignal.timeout(60000),
-      );
+      const r = login
+        ? await login(provider)
+        : await write(
+            `/providers/${provider.id}/codex/${action}`,
+            { expected_revision: provider.revision },
+            "POST",
+            AbortSignal.timeout(60000),
+          );
       if (popup && r.authUrl) popup.location.href = r.authUrl;
       else if (popup) popup.close();
     } catch (e) {
@@ -105,13 +104,20 @@ export function CodexAccount({
   return (
     <div className="codex-account">
       <p>
-        {status?.authenticated
-          ? `已登录 ${status.account?.email || "官方账号"}`
-          : status
-            ? "尚未登录"
-            : local
-              ? "正在读取账号状态…"
-              : "请在本机查看账号登录状态"}
+        {status?.authenticated ? (
+          `已登录 ${status.account?.email || "官方账号"}`
+        ) : status ? (
+          "尚未登录"
+        ) : local ? (
+          <button
+            className="secondary"
+            onClick={() => setRefresh((v) => v + 1)}
+          >
+            查看账号状态
+          </button>
+        ) : (
+          "请在本机查看账号登录状态"
+        )}
       </p>
       <ErrorMessage message={error} retry={() => setRefresh((v) => v + 1)} />
       {status?.login?.state === "pending" && (

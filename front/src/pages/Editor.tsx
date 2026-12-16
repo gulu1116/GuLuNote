@@ -3,6 +3,7 @@ import { NoteTasks } from "../components/NoteTasks";
 import { backlinkRange } from "../lib/backlink";
 import { StructureHistory } from "../components/StructureHistory";
 import { BodyHistory } from "../lib/body-history";
+import { NoteTools } from "../components/WorkspaceTools";
 import { WritingMenu } from "../components/WritingMenu";
 import { type WritingCommand } from "../lib/writing-commands";
 import {
@@ -12,7 +13,7 @@ import {
   replaceAnchor,
   type UploadAnchor,
 } from "../data/upload-anchor";
-import { protectAssets, resolveUploadSlot } from "../data/server";
+import { protectAssets, resolveUploadSlot, capabilities } from "../data/server";
 import { local } from "../data/note-cache";
 import {
   openEditor,
@@ -193,7 +194,7 @@ export function Editor() {
     </>
   ) : (
     <section className="content-panel glass">
-      <Empty>这篇笔记不存在或已经被删除。</Empty>
+      <Empty>当前无法读取原笔记，请刷新或从同步与草稿取回输入。</Empty>
     </section>
   );
 }
@@ -768,10 +769,6 @@ function NoteEditor({
       setWritingWidth(entries[0].contentRect.width);
       const narrow = entries[0].contentRect.width < 720;
       setCompact(narrow);
-      if (narrow && mode === "split") {
-        setMode("source");
-        notify("窗口较窄，已切换为编辑");
-      }
     });
     observer.observe(grid);
     return () => observer.disconnect();
@@ -819,12 +816,15 @@ function NoteEditor({
   const editorRegion = useAvailableWidth(".note-editor-with-assistant");
   const [assistantWidth, setAssistantWidth] = usePanelWidth(
     "note.assistant",
-    380,
     320,
-    Math.min(560, Math.max(320, editorRegion - 568)),
+    280,
+    440,
   );
   const assistantOpen = panel === "analysis" || panel === "rewrite";
-  const assistantPage = assistantOpen && editorRegion < 900;
+  const viewport = useAvailableWidth("body");
+  const assistantPage =
+    assistantOpen &&
+    (viewport < 1280 || editorRegion - assistantWidth - 6 < 600);
   const assistantCallback = useRef(onAssistantChange);
   assistantCallback.current = onAssistantChange;
   useEffect(() => {
@@ -976,6 +976,11 @@ function NoteEditor({
             : "minmax(0,1fr)",
       }}
     >
+      <NoteTools
+        save={() => void save(true)}
+        link={() => setPanel("references")}
+        disabled={busy || composing}
+      />
       <article
         className="content-panel editor-detail glass"
         onPointerDownCapture={(e) => {
@@ -1077,7 +1082,7 @@ function NoteEditor({
           <div className="action-row">
             <button
               className="secondary"
-              disabled={busy || composing}
+              disabled={busy || composing || (!demoMode && !capabilities()?.ai)}
               onClick={analyze}
             >
               AI 归类
@@ -1144,7 +1149,7 @@ function NoteEditor({
             </button>
             <button
               role="menuitem"
-              disabled={busy || composing}
+              disabled={busy || composing || (!demoMode && !capabilities()?.ai)}
               onClick={analyze}
             >
               AI 归类
@@ -1321,14 +1326,14 @@ function NoteEditor({
           }}
           onCompositionStart={() => setComposing(true)}
           onCompositionEnd={() => setComposing(false)}
-          data-mode={mode}
+          data-mode={compact && mode === "split" ? "source" : mode}
           style={
             {
               gridTemplateColumns:
-                mode === "split"
+                mode === "split" && !compact
                   ? `minmax(0,1fr) 6px ${previewWidth}px`
                   : undefined,
-              columnGap: mode === "split" ? 0 : undefined,
+              columnGap: mode === "split" && !compact ? 0 : undefined,
               "--reading-size": `${data!.preferences.fontSize}px`,
               "--reading-width": `${data!.preferences.readingWidth}px`,
             } as React.CSSProperties
@@ -1419,7 +1424,7 @@ function NoteEditor({
                 }}
                 onError={setError}
               />
-              {mode === "split" && (
+              {mode === "split" && !compact && (
                 <ResizeHandle
                   label="调整编辑与预览宽度"
                   value={previewWidth}
@@ -1427,7 +1432,7 @@ function NoteEditor({
                   min={240}
                   max={Math.max(240, writingWidth - 280)}
                   reverse
-                  reset={380}
+                  reset={320}
                 />
               )}
               <div className="reading-block">
@@ -1542,10 +1547,10 @@ function NoteEditor({
           label="调整笔记助手宽度"
           value={assistantWidth}
           onChange={setAssistantWidth}
-          min={320}
-          max={Math.min(560, Math.max(320, editorRegion - 568))}
+          min={280}
+          max={440}
           reverse
-          reset={380}
+          reset={320}
         />
       )}
       {panel === "rewrite" && (

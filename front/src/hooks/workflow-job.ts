@@ -75,7 +75,7 @@ export function useWorkflowJob(context: string) {
     setSubmitting(true);
     setError("");
     try {
-      const r = await writeRecoverable("/ai/questions", body, context);
+      const r = await writeRecoverable("/ai/questions", body, context, true);
       setJob(undefined);
       setId(r.request_id);
       try {

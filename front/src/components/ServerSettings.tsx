@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { api, connect, write } from "../data/server";
+import { api, connect, write, confirmCodexLogin } from "../data/server";
 import { useLibrary } from "../data/context";
 import { ErrorMessage, Modal } from "./Primitives";
 import { CodexAccount } from "./CodexAccount";
@@ -176,6 +176,8 @@ export function ProviderSettings() {
               className="primary"
               disabled={busy || !local}
               onClick={() => {
+                const startLogin = confirmCodexLogin("browser");
+                if (!startLogin) return;
                 const popup = window.open("about:blank", "_blank");
                 if (popup) popup.opener = null;
                 void act(async () => {
@@ -190,12 +192,7 @@ export function ProviderSettings() {
                     localStorage.setItem("gulunote.provider", p.id);
                     setSelected(p.id);
                     setAdding(false);
-                    const login = await write(
-                      `/providers/${p.id}/codex/login`,
-                      { expected_revision: p.revision, method: "browser" },
-                      "POST",
-                      AbortSignal.timeout(60000),
-                    );
+                    const login = await startLogin(p);
                     if (popup && login.authUrl)
                       popup.location.href = login.authUrl;
                     else popup?.close();

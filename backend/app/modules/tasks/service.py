@@ -5,7 +5,6 @@ from sqlalchemy import delete, select, update
 from app.core.types import uid, now, iso
 from app.core.errors import require
 from app.modules.notes import service as notes
-from app.modules.notes.schema import notes as nt
 from app.worker.queue import publish
 from .schema import tasks, task_links
 
@@ -145,13 +144,9 @@ def apply(tx, old, values, add, remove, existing=frozenset()):
 
 
 def prune(db, job):
-    def action(tx):
-        limit = notes.setting(tx.conn, tx.lid, "version_limit", 20)
-        for id in tx.conn.execute(select(nt.c.id).where(nt.c.library_id == tx.lid)).scalars():
-            notes.prune(tx, id, limit)
-        return {"limit": limit}
+    from app.modules.notes.history_limit import execute
 
-    publish(db, job, action)
+    publish(db, job, lambda tx: execute(tx, job))
 
 
 @contextmanager

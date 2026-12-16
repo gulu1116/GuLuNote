@@ -2,6 +2,8 @@ from datetime import date
 from typing import Literal, Any
 from fastapi import Request
 from pydantic import Field
+from app.modules import features
+from app.modules.features import DEFAULTS
 from sqlalchemy import select, update, func
 from app.core.types import Command, Expected, Input, now
 from app.core.errors import Problem, require
@@ -49,16 +51,10 @@ class Setting(Expected):
     value: Any
 
 
-DEFAULTS = {
-    "version_limit": 20,
-    "trash_retention_days": 0,
-    "attachment_max_bytes": 5242880,
-    "timezone": "Asia/Shanghai",
-    "video_extensions": [".mp4", ".webm"],
-}
-
-
 def register(app):
+    from app.modules import workspace_settings
+
+    workspace_settings.register(app)
     db = app.state.db
 
     @app.get("/api/v1/tasks")
@@ -174,16 +170,7 @@ def register(app):
     @app.get("/api/v1/settings")
     def get_settings(request: Request):
         with db.engine.connect() as c:
-            lid = db.identity(c)["id"]
-            values = {
-                k: {"value": v, "revision": "0", "source": "default"} for k, v in DEFAULTS.items()
-            }
-            for r in c.execute(select(settings).where(settings.c.library_id == lid)).mappings():
-                values[r["key"]] = {
-                    "value": r["value_json"],
-                    "revision": str(r["revision"]),
-                    "source": "saved",
-                }
+            values, _ = features.read(c, db.identity(c))
         return response(request, values)
 
     @app.put("/api/v1/settings/{key}")

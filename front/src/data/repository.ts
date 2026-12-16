@@ -69,7 +69,7 @@ export type Command =
       id: string;
       versionId: string;
     }
-  | { type: "preferences"; preferences: Preferences }
+  | { type: "preferences"; preferences: Preferences; form?: string }
   | { type: "asset.delete"; id: string; note: Note };
 export async function request<T>(
   path: string,

@@ -2,6 +2,7 @@
 
 from datetime import timedelta, timezone
 from zoneinfo import ZoneInfo
+from app.modules import features
 from sqlalchemy import select, update, func
 from app.core.errors import require, Problem
 from app.core.types import now, uid
@@ -45,6 +46,9 @@ def matches(tx, rule, note):
 
 
 def schedule(tx, rule, note, nonce=None):
+    state = features.read(tx.conn, tx.library)[1]
+    if not state["automation"] or rule["provider_id"] not in state["verified"]:
+        return None
     if not rule["enabled"] or not matches(tx, rule, note):
         return None
     if rule["mode"] == "organize" and note.get("manual_folder"):

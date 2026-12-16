@@ -79,7 +79,11 @@ export function ReadingSettings() {
           setBusy(true);
           setError("");
           try {
-            await run({ type: "preferences", preferences: draft });
+            await run({
+              type: "preferences",
+              preferences: draft,
+              form: "appearance",
+            });
             notify("阅读设置已保存");
           } catch (e) {
             setError((e as Error).message);

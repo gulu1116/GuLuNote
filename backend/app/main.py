@@ -7,6 +7,7 @@ import time
 import os
 from logging.handlers import RotatingFileHandler
 from urllib.parse import urlparse
+from app.modules import features
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -168,10 +169,12 @@ def create_app(config=None, management=False, lan=False):
                 binding = access.set(
                     (lib["id"], lib["epoch"], management, request.method + " " + path, local)
                 )
+            version = features.requested_version.set(request.headers.get("X-Feature-Version"))
             context = lan_scope.opening.set(scope)
             try:
                 result = await call_next(request)
             finally:
+                features.requested_version.reset(version)
                 lan_scope.opening.reset(context)
                 if writing or path.startswith("/operations/"):
                     access.reset(binding)
@@ -270,6 +273,7 @@ def create_app(config=None, management=False, lan=False):
             lib = db.identity(c)
             schema = c.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
             head = c.execute(select(heads).where(heads.c.library_id == lib["id"])).mappings().one()
+            feature_state = features.read(c, lib)[1]
             sections = []
             if (
                 "sections"
@@ -309,7 +313,9 @@ def create_app(config=None, management=False, lan=False):
                     "lifecycle": True,
                     "lazy_notes": True,
                     "assets": hasattr(app.state, "assets_ready"),
-                    "ai": hasattr(app.state, "ai_ready"),
+                    "ai": hasattr(app.state, "ai_ready") and feature_state["ai"],
+                    "feature_state": feature_state,
+                    "settings_batch_v1": True,
                     "management": management,
                     "desktop_management": management and bool(os.getenv("GULUNOTE_DESKTOP_ROOT")),
                 },
