@@ -23,7 +23,25 @@ export const cacheMatches = (
   h.hash === n.contentHash;
 
 type CacheData = Pick<LibraryData, "notes" | "versions" | "assets">;
+export class SnapshotChanged extends Error {}
+export async function sharedCursor(epoch: string) {
+  const saved = await (await local).get("state", "sync_cursor");
+  return saved?.epoch === epoch ? String(saved.cursor) : "";
+}
+export async function invalidateCursor(epoch: string, expected: string) {
+  const tx = (await local).transaction("state", "readwrite");
+  const saved = await tx.store.get("sync_cursor");
+  if (saved?.epoch === epoch && saved.cursor === expected)
+    await tx.store.delete("sync_cursor");
+  await tx.done;
+}
+
 type Snapshot = {
+  patch?: boolean;
+  tree?: boolean;
+  covered?: Note[];
+  partial?: boolean;
+  prune?: boolean;
   data: LibraryData;
   cursor?: string;
   library?: string;
@@ -50,19 +68,39 @@ export async function rememberBodies(
       (boot.library_epoch !== epoch ||
         (snapshot?.library && boot.library_id !== snapshot.library))
     )
-      throw Error("缓存知识库已切换，请重新读取");
-    if (snapshot?.cursor) {
-      const old = await store.get("sync_cursor");
+      throw new SnapshotChanged("缓存知识库已切换，请重新读取");
+    const old = await store.get("sync_cursor");
+    const cursor = old?.epoch === epoch ? old.cursor : "";
+    if (snapshot?.prior !== undefined && cursor !== snapshot.prior)
+      throw new SnapshotChanged("其他页面已推进同步，请重新读取");
+    const cached = snapshot && (await store.get("cache"));
+    const previous: LibraryData | undefined =
+      cached?.epoch === epoch ? cached.data : undefined;
+    const priorNotes = new Map(previous?.notes.map((n) => [n.id, n]));
+    for (const n of snapshot?.covered || []) {
+      const stored = priorNotes.get(n.id);
       if (
-        snapshot.prior !== undefined &&
-        (old?.epoch === epoch ? old.cursor : "") !== snapshot.prior
+        !stored ||
+        !cacheMatches(n, index[n.id]) ||
+        !cacheMatches(stored, index[n.id]) ||
+        !(await bodies.getKey(epoch + ":" + n.id))
       )
-        throw Error("其他页面已推进同步，请重新读取");
+        throw new SnapshotChanged("已有修订未完整落盘，请重新同步");
+    }
+    const removed = new Set(snapshot?.removed);
+    if (snapshot?.prune) {
+      const visible = new Set(snapshot.data.notes.map((n) => n.id));
+      for (const id of Object.keys(index))
+        if (!visible.has(id)) removed.add(id);
     }
     for (const n of data.notes) {
       if (n.bodyLoaded === false) continue;
-      if (index[n.id] && BigInt(index[n.id].revision) > BigInt(n.revision))
-        throw Error("本机已有较新版本，请重新读取");
+      if (
+        [index[n.id], priorNotes.get(n.id)].some(
+          (item) => item && BigInt(item.revision) > BigInt(n.revision),
+        )
+      )
+        throw new SnapshotChanged("本机已有较新版本，请重新读取");
       await bodies.put(
         {
           note: { ...n, bodyLoaded: true, cached: true },
@@ -73,23 +111,54 @@ export async function rememberBodies(
       );
       index[n.id] = { revision: String(n.revision), hash: n.contentHash };
     }
-    for (const id of snapshot?.removed || []) {
+    for (const id of removed) {
       delete index[id];
       await bodies.delete(epoch + ":" + id);
     }
     await store.put(index, key);
     if (snapshot) {
-      const slim = {
-        ...snapshot.data,
-        notes: snapshot.data.notes.map((n) => ({
+      // A page owns only the IDs in this patch. Merge under the same
+      // transaction that validated the watermark and updated body records.
+      const patch = snapshot.patch && (previous || snapshot.data);
+      const incoming = patch ? data : snapshot.data;
+      const touched = new Set([...removed, ...incoming.notes.map((n) => n.id)]);
+      const keep = snapshot.partial || patch;
+      const base = previous || patch || undefined;
+      const notes = keep
+        ? (base?.notes || []).filter((n) => !touched.has(n.id))
+        : [];
+      for (const n of incoming.notes) {
+        const existing = priorNotes.get(n.id);
+        if (existing && BigInt(existing.revision) > BigInt(n.revision))
+          throw new SnapshotChanged("缓存目录已有较新版本");
+        notes.push({
           ...n,
           body: "",
           bodyLoaded: false,
           cached: cacheMatches(n, index[n.id]),
-        })),
+        });
+      }
+      const slim = {
+        ...(patch || snapshot.data),
+        ...(snapshot.tree
+          ? {
+              folders: snapshot.data.folders,
+              openedBranches: snapshot.data.openedBranches,
+            }
+          : {}),
+        notes,
         versions: [],
+        assets: keep
+          ? [
+              ...(base?.assets || []).filter((a) => !touched.has(a.noteId)),
+              ...incoming.assets,
+            ]
+          : incoming.assets,
       };
-      await store.put({ epoch, data: slim, lazy: true }, "cache");
+      await store.put(
+        { epoch, data: slim, lazy: true, cursor: snapshot.cursor || cursor },
+        "cache",
+      );
       if (snapshot.cursor)
         await store.put({ epoch, cursor: snapshot.cursor }, "sync_cursor");
     }
@@ -131,18 +200,4 @@ export async function cachedBody(epoch: string, id: string) {
       }
     | undefined
   >;
-}
-export async function pruneCachedBodies(epoch: string, visible: Set<string>) {
-  const db = await local,
-    tx = db.transaction(["state", "bodies"], "readwrite");
-  const index: BodyIndex =
-    (await tx.objectStore("state").get("body_index:" + epoch)) || {};
-  for (const id of Object.keys(index)) {
-    if (!visible.has(id)) {
-      await tx.objectStore("bodies").delete(epoch + ":" + id);
-      delete index[id];
-    }
-  }
-  await tx.objectStore("state").put(index, "body_index:" + epoch);
-  await tx.done;
 }

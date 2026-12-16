@@ -14,10 +14,11 @@ import {
   local,
   migrateCache,
   rememberBodies,
-  cacheHeaders,
+  SnapshotChanged,
+  sharedCursor,
+  invalidateCursor,
   cachedBody,
   cacheMatches,
-  pruneCachedBodies,
   type BodyIndex,
   type OfflinePin,
 } from "./note-cache";
@@ -38,6 +39,8 @@ let taskHeads = new Map<string, any>();
 let settings: any = {};
 let boot: any;
 let state: LibraryData;
+// A different document can commit its cursor without updating this module.
+let applied: { library: string; epoch: string; cursor: string } | undefined;
 let listingGeneration = 0;
 let tags: any[] = [];
 let folderHeads = new Map<string, any>();
@@ -169,6 +172,11 @@ export function loadServer(): Promise<LibraryData> {
         const cached = isNetworkError(error) ? await migrateCache() : undefined;
         if (!cached || cached.epoch !== boot?.library_epoch) throw error;
         state = { ...cached.data, listingGeneration: undefined };
+        applied = {
+          library: boot.library_id,
+          epoch: cached.epoch,
+          cursor: cached.cursor || "",
+        };
         online = false;
         syncNotice = "当前使用浏览器缓存，修改将在连接恢复后同步";
         return state;
@@ -190,12 +198,24 @@ async function fetchServer(): Promise<LibraryData> {
       library_epoch: cached.epoch,
     };
     state = { ...cached.data, listingGeneration: undefined };
+    applied = {
+      library: boot.library_id,
+      epoch: cached.epoch,
+      cursor: cached.cursor || "",
+    };
     online = false;
     syncNotice = "当前使用浏览器缓存，修改将在连接恢复后同步";
     return state;
   }
   const roots = boot.sections;
-  const epoch = boot.library_epoch;
+  const epoch = boot.library_epoch,
+    library = boot.library_id;
+  const prior = await sharedCursor(epoch);
+  const bodies: Pick<LibraryData, "notes" | "assets" | "versions"> = {
+    notes: [],
+    assets: [],
+    versions: [],
+  };
   const partial =
     boot.capabilities.lazy_notes && boot.capabilities.note_recovery_v1;
   const nextFolders = new Map();
@@ -386,7 +406,9 @@ async function fetchServer(): Promise<LibraryData> {
       })
     )
       throw Error("未取回全部同修订正文，请重新固定离线缓存");
-    await rememberBodies({ notes: loaded, versions, assets: aa }, epoch);
+    bodies.notes.push(...loaded);
+    bodies.assets.push(...aa);
+    bodies.versions.push(...versions);
     for (const n of loaded) {
       const at = ns.findIndex((h) => h.id === n.id);
       if (at >= 0) {
@@ -437,16 +459,25 @@ async function fetchServer(): Promise<LibraryData> {
   };
   if ((await connect()).library_epoch !== epoch)
     throw Error("知识库已切换，请重新加载");
-  if (!boot.capabilities.lazy_notes) await rememberBodies(nextState, epoch);
-  if (!partial) await pruneCachedBodies(epoch, new Set(ns.map((n) => n.id)));
-  if (catalog?.library_epoch && catalog.library_epoch !== epoch)
+  if (
+    boot.library_id !== library ||
+    (catalog?.library_epoch && catalog.library_epoch !== epoch)
+  )
     throw Error("目录世代已改变");
-  const savedCursor = await (await local).get("state", "sync_cursor");
-  await cacheHeaders(
-    nextState,
+  const start = prior || catalog?.start_cursor || "";
+  await rememberBodies(
+    boot.capabilities.lazy_notes ? bodies : nextState,
     epoch,
-    savedCursor?.epoch === epoch ? undefined : catalog?.start_cursor,
+    {
+      library,
+      prior,
+      cursor: !prior ? start : undefined,
+      data: nextState,
+      partial,
+      prune: !partial,
+    },
   );
+  applied = { epoch, library, cursor: start };
   folderHeads = nextFolders;
   taskHeads = nextTasks;
   tags = nextTags;
@@ -517,6 +548,7 @@ function appendBundle(
   }
 }
 type WindowCommit = {
+  tree?: boolean;
   cursor: string;
   prior: string;
   library: string;
@@ -526,6 +558,17 @@ async function refreshNotes(ids: string[], window?: WindowCommit) {
   if (!state) return loadServer();
   const epoch = boot.library_epoch;
   const library = boot.library_id;
+  let expected = window?.prior ?? (await sharedCursor(epoch));
+  if (!window && !synchronizing && applied?.cursor !== expected) {
+    await synchronize();
+    expected = await sharedCursor(epoch);
+    if (
+      applied?.cursor !== expected ||
+      boot.library_epoch !== epoch ||
+      boot.library_id !== library
+    )
+      throw new SnapshotChanged("同步水位已变化，请重试");
+  }
   const previous = new Map(state.notes.map((n) => [n.id, n]));
   const unique = [...new Set(ids)];
   const notes: Note[] = [],
@@ -599,49 +642,54 @@ async function refreshNotes(ids: string[], window?: WindowCommit) {
     }
     selected.add(id);
   }
-  const merged: LibraryData = {
+  const patch = {
+    notes: notes.filter((n) => selected.has(n.id)),
+    versions: versions.filter((v) => selected.has(v.noteId)),
+    assets: assets.filter((a) => selected.has(a.noteId)),
+  };
+  let cached = true;
+  try {
+    await rememberBodies(patch, epoch, {
+      data: state,
+      removed,
+      library,
+      cursor: window?.cursor,
+      prior: expected,
+      patch: true,
+      covered: window
+        ? unique.filter((id) => !selected.has(id)).map((id) => visible.get(id)!)
+        : [],
+      tree: window?.tree,
+    });
+  } catch (e) {
+    if (e instanceof SnapshotChanged) throw e;
+    syncNotice =
+      "正文已从服务读取，但浏览器缓存写入失败；请先不要离线，检查可用存储空间。";
+    if (window) throw e;
+    cached = false;
+  }
+  if (boot.library_epoch !== epoch || boot.library_id !== library)
+    throw Error("知识库已切换，请重新读取");
+  // No uncommitted window may become the module's visible state.
+  state = {
     ...state,
     listingGeneration: state.listingGeneration
       ? ++listingGeneration
       : undefined,
     notes: [
       ...state.notes.filter((n) => !selected.has(n.id)),
-      ...notes.filter((n) => selected.has(n.id)),
+      ...patch.notes.map((n) => ({ ...n, cached })),
     ],
     versions: [
       ...state.versions.filter((v) => !selected.has(v.noteId)),
-      ...versions.filter((v) => selected.has(v.noteId)),
+      ...patch.versions,
     ],
     assets: [
       ...state.assets.filter((a) => !selected.has(a.noteId)),
-      ...assets.filter((a) => selected.has(a.noteId)),
+      ...patch.assets,
     ],
   };
-  state = merged;
-  try {
-    await rememberBodies(
-      { ...merged, notes: merged.notes.filter((n) => received.has(n.id)) },
-      epoch,
-      {
-        data: merged,
-        removed,
-        library,
-        cursor: window?.cursor,
-        prior: window?.prior,
-      },
-    );
-  } catch (e) {
-    syncNotice =
-      "正文已从服务读取，但浏览器缓存写入失败；请先不要离线，检查可用存储空间。";
-    if (state === merged)
-      state = {
-        ...merged,
-        notes: merged.notes.map((n) =>
-          received.has(n.id) ? { ...n, cached: false } : n,
-        ),
-      };
-    if (window) throw e;
-  }
+  if (window) applied = { library, epoch, cursor: window.cursor };
   return state;
 }
 export async function ensureServerNote(
@@ -666,7 +714,11 @@ export async function ensureServerNote(
   }
   if (!force && note && note.bodyLoaded !== false && note.origin) return state;
   try {
-    const result = await refreshNotes([id]);
+    const result = await refreshNotes([id]).catch(async (error) => {
+      if (!(error instanceof SnapshotChanged)) throw error;
+      if (!synchronizing) await synchronize();
+      return refreshNotes([id]);
+    });
     if (!result.notes.some((n) => n.id === id && n.bodyLoaded !== false))
       throw Error("正文当前无法读取，请刷新目录核对");
     return result;
@@ -1337,98 +1389,110 @@ let synchronizing:
   | undefined;
 export function synchronize() {
   if (synchronizing) return synchronizing;
-  synchronizing = (async () => {
-    await connect();
-    const epoch = boot.library_epoch;
-    const db = await local;
-    const library = boot.library_id;
-    if (!state || refreshing) await loadServer();
-    const saved = await db.get("state", "sync_cursor");
-    let cursor = saved?.epoch === boot.library_epoch ? saved.cursor : "";
-    const prior = cursor;
-    let window = "";
-    let changed = !state || !saved || saved.epoch !== boot.library_epoch;
-    let full = changed,
-      tree = false;
-    const affected = new Set<string>();
-    for (;;) {
-      const p = new URLSearchParams({ limit: "100" });
-      if (cursor) p.set("cursor", cursor);
-      if (window) p.set("window_token", window);
-      let page;
-      try {
-        page = await api("/sync/changes?" + p);
-      } catch (error) {
-        if (
-          ![
-            "RESYNC_REQUIRED",
-            "INVALID_CURSOR",
-            "LIBRARY_EPOCH_CHANGED",
-          ].includes((error as any).code)
-        )
-          throw error;
-        await db.delete("state", "sync_cursor");
-        const data = await loadServer();
-        if (!online) throw error;
-        if (!boot.capabilities.lazy_notes)
-          await db.delete("state", "sync_cursor");
-        return {
-          data,
-          pending: await pending(),
-          message: "同步窗口已更新，已重新读取目录并保留本机草稿",
-        };
-      }
-      changed ||= page.items.length > 0;
-      for (const change of page.items) {
-        if (change.entity_type === "note") affected.add(change.entity_id);
-        else if (change.entity_type === "folder" && state.listingGeneration) {
-          tree = true;
-          if (change.action === "scope_invalidated") {
-            const subtree = descendants(state.folders, change.entity_id);
-            for (const n of state.notes)
-              if (
-                n.folderId &&
-                subtree.has(n.folderId) &&
-                n.bodyLoaded !== false
-              )
-                affected.add(n.id);
-          }
-        } else full = true;
-      }
-      cursor = page.next_cursor;
-      window = page.window_token;
-      if (!page.has_more) break;
-    }
-    for (const op of await db.getAll("outbox"))
-      if (op.library_epoch === epoch) affected.add(op.note_id);
-    const sent = await flush();
-    if (!online || epoch !== boot.library_epoch || library !== boot.library_id)
-      throw Error("连接或知识库已改变，稍后重新同步");
-    if (changed || sent) {
-      if (full) await loadServer();
-      else if (tree) await openBranch("");
-      if (
-        !online ||
-        epoch !== boot.library_epoch ||
-        library !== boot.library_id
-      )
-        throw Error("知识库已切换，请重新同步");
-      const savedNow = await db.get("state", "sync_cursor");
-      if (!prior && savedNow?.epoch === epoch && savedNow.cursor)
-        return { data: state, pending: await pending(), message: syncNotice };
-      await refreshNotes([...affected], { cursor, prior, library, epoch });
-    }
-    const data = state;
-    const count = await pending();
-    return {
-      data: data || state,
-      pending: count,
-      message: count ? "存在待同步或已隔离的内容，请检查本机草稿" : syncNotice,
-    };
-  })().finally(() => {
-    synchronizing = undefined;
-  });
+  synchronizing = synchronizeOnce()
+    .catch((error) => {
+      if (!(error instanceof SnapshotChanged)) throw error;
+      return synchronizeOnce();
+    })
+    .finally(() => {
+      synchronizing = undefined;
+    });
   return synchronizing;
+}
+async function synchronizeOnce() {
+  await connect();
+  const epoch = boot.library_epoch;
+  const db = await local;
+  const library = boot.library_id;
+  if (!state || refreshing) await loadServer();
+  if (!applied || applied.library !== library || applied.epoch !== epoch)
+    await loadServer();
+  if (
+    !applied ||
+    applied.library !== library ||
+    applied.epoch !== epoch ||
+    !online
+  )
+    throw Error("知识库已切换，请重新读取");
+  const prior = await sharedCursor(epoch);
+  // prior is only the transaction compare-and-set guard. Always query
+  // from this document's last applied window, even after another tab won.
+  const initial = applied.cursor;
+  let cursor = initial;
+  let window = "";
+  let changed = !cursor;
+  let full = changed,
+    tree = false;
+  const affected = new Set<string>();
+  for (;;) {
+    const p = new URLSearchParams({ limit: "100" });
+    if (cursor) p.set("cursor", cursor);
+    if (window) p.set("window_token", window);
+    let page;
+    try {
+      page = await api("/sync/changes?" + p);
+    } catch (error) {
+      if (
+        ![
+          "RESYNC_REQUIRED",
+          "INVALID_CURSOR",
+          "LIBRARY_EPOCH_CHANGED",
+        ].includes((error as any).code)
+      )
+        throw error;
+      await invalidateCursor(epoch, initial);
+      const data = await loadServer();
+      if (!online) throw error;
+
+      return {
+        data,
+        pending: await pending(),
+        message: "同步窗口已更新，已重新读取目录并保留本机草稿",
+      };
+    }
+    changed ||= page.items.length > 0;
+    for (const change of page.items) {
+      if (change.entity_type === "note") affected.add(change.entity_id);
+      else if (change.entity_type === "folder" && state.listingGeneration) {
+        tree = true;
+        if (change.action === "scope_invalidated") {
+          const subtree = descendants(state.folders, change.entity_id);
+          for (const n of state.notes)
+            if (n.folderId && subtree.has(n.folderId) && n.bodyLoaded !== false)
+              affected.add(n.id);
+        }
+      } else full = true;
+    }
+    cursor = page.next_cursor;
+    window = page.window_token;
+    if (!page.has_more) break;
+  }
+  for (const op of await db.getAll("outbox"))
+    if (op.library_epoch === epoch) affected.add(op.note_id);
+  const sent = await flush();
+  if (!online || epoch !== boot.library_epoch || library !== boot.library_id)
+    throw Error("连接或知识库已改变，稍后重新同步");
+  if (changed || sent) {
+    if (full) await loadServer();
+    else if (tree) await openBranch("");
+    if (!online || epoch !== boot.library_epoch || library !== boot.library_id)
+      throw Error("知识库已切换，请重新同步");
+    const savedNow = await db.get("state", "sync_cursor");
+    if (!prior && savedNow?.epoch === epoch && savedNow.cursor) {
+      if (applied.cursor !== savedNow.cursor)
+        throw new SnapshotChanged("同步水位已变化");
+      return { data: state, pending: await pending(), message: syncNotice };
+    }
+    await refreshNotes([...affected], { cursor, prior, library, epoch, tree });
+  } else if ((await sharedCursor(epoch)) !== prior)
+    throw new SnapshotChanged("同步水位已变化");
+  const data = state;
+  const count = await pending();
+  return {
+    data: data || state,
+    pending: count,
+    message: count ? "存在待同步或已隔离的内容，请检查本机草稿" : syncNotice,
+  };
 }
 
 export type UploadOptions = {

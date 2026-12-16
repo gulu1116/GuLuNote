@@ -1514,125 +1514,144 @@ it("atomically commits B when a late A+B sync races an equal or newer A and surv
   });
 });
 
-it("mounts the LibraryProvider focus callback and merges a competing single refresh with the two-note window", async () => {
-  const base = fetch;
-  const { local } = await import("../src/data/note-cache");
-  const db = await local;
-  const eventWindow = Object.assign(new EventTarget(), {
-    HTMLIFrameElement: class {},
-  });
-  const document = Object.assign(new EventTarget(), {
-    nodeType: 9,
-    defaultView: eventWindow,
-    activeElement: null,
-    body: null,
-  });
-  const host = Object.assign(new EventTarget(), {
-    nodeType: 1,
-    tagName: "DIV",
-    nodeName: "DIV",
-    ownerDocument: document,
-    namespaceURI: "http://www.w3.org/1999/xhtml",
-    textContent: "",
-  });
-  const React = await import("react");
-  const { createRoot } = await import("react-dom/client");
-  const { demoMode } = await import("../src/data/repository");
-  if (demoMode)
-    vi.doMock("../src/data/repository", async (importOriginal) => ({
-      ...(await importOriginal<typeof import("../src/data/repository")>()),
-      demoMode: false,
-      loadLibrary: server.loadServer,
-    }));
-  const { LibraryProvider, useLibrary } = await import("../src/data/context");
-  vi.stubGlobal("window", eventWindow);
-  vi.stubGlobal("document", document);
-  const root = createRoot(host as unknown as HTMLElement);
-  const b = "note-b";
-  let r = 1,
-    a = 1,
-    entered!: () => void,
-    resume!: () => void;
-  const started = new Promise<void>((f) => (entered = f)),
-    pause = new Promise<void>((f) => (resume = f));
-  const bundle = (id: string) => ({
-    ...note,
-    id,
-    revision: String(id === b ? r : a),
-    markdown: id + (id === b ? r : a),
-    library_id: "lib",
-    library_epoch: epoch,
-    authorization_version: "1",
-    edit_token: "proof" + r,
-    content_hash: "hash" + r,
-  });
-  vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
-    const u = new URL(url, "http://localhost"),
-      params = u.searchParams;
-    if (u.pathname.endsWith("/notes"))
-      return Response.json({ data: { items: [bundle(note.id), bundle(b)] } });
-    if (u.pathname.endsWith("/note-bundles")) {
-      const notes = params.get("note_ids")!.split(",").map(bundle);
-      if (notes.length === 2 && r === 2) {
-        entered();
-        await pause;
+it.each(["same", "late", "advanced"])(
+  "mounts the LibraryProvider focus callback for competing refreshes (%s)",
+  async (mode) => {
+    const base = fetch;
+    const { local } = await import("../src/data/note-cache");
+    const db = await local;
+    const eventWindow = Object.assign(new EventTarget(), {
+      HTMLIFrameElement: class {},
+    });
+    const document = Object.assign(new EventTarget(), {
+      nodeType: 9,
+      defaultView: eventWindow,
+      activeElement: null,
+      body: null,
+    });
+    const host = Object.assign(new EventTarget(), {
+      nodeType: 1,
+      tagName: "DIV",
+      nodeName: "DIV",
+      ownerDocument: document,
+      namespaceURI: "http://www.w3.org/1999/xhtml",
+      textContent: "",
+    });
+    const React = await import("react");
+    const { createRoot } = await import("react-dom/client");
+    const { demoMode } = await import("../src/data/repository");
+    if (demoMode)
+      vi.doMock("../src/data/repository", async (importOriginal) => ({
+        ...(await importOriginal<typeof import("../src/data/repository")>()),
+        demoMode: false,
+        loadLibrary: server.loadServer,
+      }));
+    const { LibraryProvider, useLibrary } = await import("../src/data/context");
+    vi.stubGlobal("window", eventWindow);
+    vi.stubGlobal("document", document);
+    const root = createRoot(host as unknown as HTMLElement);
+    const b = "note-b";
+    let r = 1,
+      a = 1,
+      entered!: () => void,
+      resume!: () => void;
+    const started = new Promise<void>((f) => (entered = f)),
+      pause = new Promise<void>((f) => (resume = f));
+    const bundle = (id: string) => ({
+      ...note,
+      id,
+      revision: String(id === b ? r : a),
+      markdown: id + (id === b ? r : a),
+      library_id: "lib",
+      library_epoch: epoch,
+      authorization_version: "1",
+      edit_token: "proof" + r,
+      content_hash: "hash" + r,
+    });
+    vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+      const u = new URL(url, "http://localhost"),
+        params = u.searchParams;
+      if (u.pathname.endsWith("/notes"))
+        return Response.json({ data: { items: [bundle(note.id), bundle(b)] } });
+      if (u.pathname.endsWith("/note-bundles")) {
+        const notes = params.get("note_ids")!.split(",").map(bundle);
+        if (notes.length === 2 && r === 2 && mode !== "advanced") {
+          entered();
+          await pause;
+        }
+        return Response.json({ data: { notes, versions: [], assets: [] } });
       }
-      return Response.json({ data: { notes, versions: [], assets: [] } });
+      if (u.pathname.endsWith("/changes")) {
+        const cursor = "p" + r;
+        return Response.json({
+          data: {
+            items:
+              params.get("cursor") === cursor
+                ? []
+                : [note.id, b].map((entity_id) => ({
+                    entity_id,
+                    entity_type: "note",
+                  })),
+            next_cursor: cursor,
+            window_token: "window",
+            has_more: false,
+          },
+        });
+      }
+      return base(url, options);
+    });
+    let latest: ReturnType<typeof useLibrary>;
+    function Observe() {
+      latest = useLibrary();
+      return null;
     }
-    if (u.pathname.endsWith("/changes")) {
-      const cursor = "p" + r;
-      return Response.json({
-        data: {
-          items:
-            params.get("cursor") === cursor
-              ? []
-              : [note.id, b].map((entity_id) => ({
-                  entity_id,
-                  entity_type: "note",
-                })),
-          next_cursor: cursor,
-          window_token: "window",
-          has_more: false,
-        },
-      });
+    try {
+      root.render(
+        React.createElement(LibraryProvider, {
+          children: React.createElement(Observe),
+        }),
+      );
+      await vi.waitFor(async () =>
+        expect((await db.get("state", "sync_cursor"))?.cursor).toBe("p1"),
+      );
+      vi.resetModules();
+      const second = await import("../src/data/server");
+      await second.loadServer();
+      if (mode === "advanced") {
+        r = a = 3;
+        await second.synchronize();
+        eventWindow.dispatchEvent(new Event("focus"));
+      } else {
+        r = a = 2;
+        eventWindow.dispatchEvent(new Event("focus"));
+        await started;
+        a = 3;
+        if (mode === "same")
+          latest!.replace(await server.ensureServerNote(note.id, true));
+        else {
+          r = 3;
+          await second.synchronize();
+        }
+        resume();
+      }
+      await vi.waitFor(() =>
+        expect(latest!.data!.notes.map((n) => [n.id, n.revision])).toEqual([
+          [note.id, "3"],
+          [b, String(r)],
+        ]),
+      );
+      expect((await db.get("state", "sync_cursor")).cursor).toBe("p" + r);
+      expect((await db.get("bodies", epoch + ":" + b)).note.revision).toBe(
+        String(r),
+      );
+    } finally {
+      resume();
+      root.unmount();
+      vi.doUnmock("../src/data/repository");
+      vi.unstubAllGlobals();
     }
-    return base(url, options);
-  });
-  let latest: ReturnType<typeof useLibrary>;
-  function Observe() {
-    latest = useLibrary();
-    return null;
-  }
-  try {
-    root.render(
-      React.createElement(LibraryProvider, {
-        children: React.createElement(Observe),
-      }),
-    );
-    await vi.waitFor(async () =>
-      expect((await db.get("state", "sync_cursor"))?.cursor).toBe("p1"),
-    );
-    r = a = 2;
-    eventWindow.dispatchEvent(new Event("focus"));
-    await started;
-    a = 3;
-    latest!.replace(await server.ensureServerNote(note.id, true));
-    resume();
-    await vi.waitFor(() =>
-      expect(latest!.data!.notes.map((n) => [n.id, n.revision])).toEqual([
-        [note.id, "3"],
-        [b, "2"],
-      ]),
-    );
-    expect((await db.get("state", "sync_cursor")).cursor).toBe("p2");
-    expect((await db.get("bodies", epoch + ":" + b)).note.revision).toBe("2");
-  } finally {
-    resume();
-    root.unmount();
-    vi.doUnmock("../src/data/repository");
-    vi.unstubAllGlobals();
-  }
-});
+  },
+);
 
 it("repins the exact revision even if a pin-only change preserves the content hash", async () => {
   const base = fetch;
@@ -1853,5 +1872,157 @@ it.each(["committed", "unknown", "changed"])(
     expect(server.resolveCreated("double")).toBe(note.id);
     await server.createOnce({ ...original, id: "new" });
     expect(requests.at(-1).operation_id).not.toBe(requests[0].operation_id);
+  },
+);
+
+it.each(["late", "empty", "reverse", "single", "local"])(
+  "keeps a page's applied window distinct from the shared cache (%s)",
+  async (mode) => {
+    const base = fetch,
+      ids = [note.id, "note-b"];
+    const { local } = await import("../src/data/note-cache");
+    const { persist } = await import("../src/data/edit-session");
+    const db = await local;
+    let r = 1,
+      pause = false,
+      enter!: () => void,
+      resume!: () => void;
+    const entered = new Promise<void>((f) => (enter = f)),
+      released = new Promise<void>((f) => (resume = f));
+    const log: string[] = [];
+    const row = (id: string) => ({
+      ...note,
+      id,
+      revision: String(r),
+      markdown: id + "-" + r,
+      library_id: "lib",
+      library_epoch: epoch,
+      authorization_version: "1",
+      edit_token: "t" + r,
+      content_hash: "h" + r,
+    });
+    vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+      if (offline) throw new TypeError("offline");
+      const u = new URL(url, "http://localhost"),
+        params = u.searchParams;
+      if (u.pathname.endsWith("/notes"))
+        return Response.json({ data: { items: ids.map(row) } });
+      if (u.pathname.endsWith("/changes")) {
+        const cursor = "c" + r;
+        log.push("changes " + params.get("cursor") + "->" + cursor);
+        return Response.json({
+          data: {
+            items:
+              params.get("cursor") === cursor
+                ? []
+                : ids.map((entity_id) => ({ entity_type: "note", entity_id })),
+            next_cursor: cursor,
+            window_token: "window",
+            has_more: false,
+          },
+        });
+      }
+      if (u.pathname.endsWith("/note-bundles")) {
+        const notes = params.get("note_ids")!.split(",").map(row);
+        log.push("bundle " + notes.length + " r" + r);
+        if (pause) {
+          pause = false;
+          enter();
+          await released;
+        }
+        return Response.json({ data: { notes, assets: [], versions: [] } });
+      }
+      return base(url, options);
+    });
+    const original = (await server.synchronize()).data!;
+    const editor = openEditor(original.notes.find((n) => n.id === ids[1])!);
+    await persist(editor, { title: "local", body: "D" });
+    const draft = await db.get("drafts", editor.key);
+    vi.resetModules();
+    const another = await import("../src/data/server");
+    await another.loadServer();
+    const [first, second] =
+      mode === "reverse" ? [another, server] : [server, another];
+    log.length = 0;
+    r = 2;
+    let old;
+    if (mode === "local") {
+      await second.ensureServerNote(ids[1], true);
+      await first.ensureServerNote(ids[0], true);
+      const cache = await db.get("state", "cache");
+      expect(cache.data.notes.map((n: any) => n.revision)).toEqual(["2", "2"]);
+      expect(cache.cursor).toBe("c1");
+      expect(log).toEqual(["bundle 1 r2", "bundle 1 r2"]);
+    } else if (mode !== "empty") {
+      pause = true;
+      old = (
+        mode === "single"
+          ? first.ensureServerNote(note.id, true)
+          : first.synchronize().then((x) => x.data!)
+      ).catch((e) => String(e));
+      await entered;
+      r = 3;
+    }
+    const versions = (x: typeof original | string) =>
+      typeof x === "string"
+        ? x
+        : x.notes
+            .map((n) => n.revision)
+            .sort()
+            .join("");
+    const newer = versions((await second.synchronize()).data!);
+    resume();
+    const late = old ? versions(await old) : "-";
+    const empty = versions((await first.synchronize()).data!);
+    const again = versions((await first.synchronize()).data!);
+    const forced = versions(await first.ensureServerNote(note.id, true));
+    const snapshot = await db.get("state", "cache"),
+      cursor = (await db.get("state", "sync_cursor")).cursor;
+    const index = await db.get("state", "body_index:" + epoch);
+    const disk = await Promise.all(
+      ids.map(async (id) =>
+        [
+          snapshot.data.notes.find((n: any) => n.id === id).revision,
+          index[id].revision,
+          (await db.get("bodies", epoch + ":" + id)).note.revision,
+        ].join(""),
+      ),
+    );
+    offline = true;
+    vi.resetModules();
+    const reloaded = await import("../src/data/server");
+    await reloaded.loadServer();
+    const bodies = [];
+    for (const id of ids)
+      bodies.push(
+        await reloaded
+          .ensureServerNote(id)
+          .then((data) => data.notes.find((n) => n.id === id)?.body)
+          .catch(() => "unreadable"),
+      );
+    console.log(
+      "shared",
+      mode,
+      JSON.stringify({
+        newer,
+        late,
+        empty,
+        again,
+        forced,
+        disk,
+        cursor,
+        bodies,
+        log,
+      }),
+    );
+    const expected = String(r).repeat(2);
+    expect(newer).toBe(expected);
+    if (old) expect(late).toBe(expected);
+    expect(snapshot.cursor).toBe(cursor);
+    expect([empty, again, forced]).toEqual([expected, expected, expected]);
+    expect(cursor).toBe("c" + r);
+    expect(disk).toEqual(ids.map(() => String(r).repeat(3)));
+    expect(bodies).toEqual(ids.map((id) => id + "-" + r));
+    expect(await db.get("drafts", editor.key)).toEqual(draft);
   },
 );
