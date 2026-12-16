@@ -999,6 +999,9 @@ function NoteEditor({
           <p className="inline-note">这篇笔记已归档，仍可阅读和编辑。</p>
         )}
         <ErrorMessage message={error} />
+        {params.has("rev") && params.get("rev") !== String(note.revision) && (
+          <p role="status">原命中位置已变化，请核对当前详情。</p>
+        )}
         {placeholders(body).map((id, i) => (
           <div key={id} className="inline-note">
             待上传 {i + 1}
@@ -1154,6 +1157,7 @@ function NoteEditor({
                 onComposition={setComposing}
                 onSave={() => void save(true)}
                 highlight={params.get("highlight") || undefined}
+                line={Number(params.get("line"))}
                 onFiles={(f) => void files(f)}
                 onPaste={paste}
                 onReady={(fn) => {

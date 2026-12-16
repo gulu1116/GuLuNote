@@ -1,6 +1,6 @@
 import { demoMode } from "../data/repository";
 import { searchServer } from "../data/server";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { sectionNames } from "../data/types";
@@ -39,6 +39,14 @@ export function Search() {
         return [];
       }
     });
+  const [record, setRecord] = useState(() => {
+    try {
+      return localStorage.getItem("gulunote.searches.off") !== "1";
+    } catch {
+      return false;
+    }
+  });
+  const titleOnly = params.get("title") === "1";
   const scope = params.get("scope") || "all",
     tag = params.get("tag") || "",
     favorite = params.get("favorite") === "1",
@@ -80,7 +88,7 @@ export function Search() {
     return () => clearTimeout(t);
   }, [input, q, composing, setParams]);
   const saveRecent = (text: string) => {
-    if (!text.trim()) return;
+    if (!text.trim() || !record) return;
     const next = [
       text.trim(),
       ...recent.filter((x) => x !== text.trim()),
@@ -90,21 +98,44 @@ export function Search() {
       localStorage.setItem("gulunote.searches", JSON.stringify(next));
     } catch {}
   };
-  const [serverMatches, setServerMatches] = useState<
-      { id: string; excerpt: string }[]
-    >([]),
+  type Page = Awaited<ReturnType<typeof searchServer>>;
+  const [serverMatches, setServerMatches] = useState<Page["items"]>([]),
+    [next, setNext] = useState<string>(),
     [searchError, setSearchError] = useState("");
   const [searching, setSearching] = useState(!demoMode);
-  useEffect(() => {
-    setLimit(30);
-    if (demoMode) return;
+  const request = useRef<AbortController | null>(null);
+  function load(cursor?: string) {
+    request.current?.abort();
     const ctrl = new AbortController();
-    setSearchError("");
-    setServerMatches([]);
+    request.current = ctrl;
     setSearching(true);
-    searchServer(q, scope, tag, favorite, sort, ctrl.signal, days, createdDays)
-      .then((matches) => {
-        if (!ctrl.signal.aborted) setServerMatches(matches);
+    setSearchError("");
+    if (!cursor) {
+      setServerMatches([]);
+      setNext(undefined);
+    }
+    searchServer(
+      q,
+      scope,
+      tag,
+      favorite,
+      sort,
+      ctrl.signal,
+      days,
+      createdDays,
+      cursor,
+      titleOnly,
+    )
+      .then((page) => {
+        if (ctrl.signal.aborted) return;
+        setServerMatches((prev) =>
+          Array.from(
+            new Map(
+              [...(cursor ? prev : []), ...page.items].map((n) => [n.id, n]),
+            ).values(),
+          ),
+        );
+        setNext(page.next);
       })
       .catch((e) => {
         if (!ctrl.signal.aborted) setSearchError(e.message);
@@ -112,8 +143,32 @@ export function Search() {
       .finally(() => {
         if (!ctrl.signal.aborted) setSearching(false);
       });
-    return () => ctrl.abort();
-  }, [q, scope, tag, favorite, sort, days, createdDays, data]);
+  }
+  useEffect(() => {
+    setLimit(30);
+    if (demoMode || composing || input !== q) return;
+    load();
+    return () => request.current?.abort();
+  }, [
+    q,
+    scope,
+    tag,
+    favorite,
+    sort,
+    days,
+    createdDays,
+    titleOnly,
+    composing,
+    input,
+  ]);
+  useEffect(() => {
+    if (serverMatches.length && serverMatches.length <= 30)
+      try {
+        const area = document.querySelector<HTMLElement>(".workspace");
+        if (area)
+          area.scrollTop = Number(sessionStorage.getItem(scrollKey) || 0);
+      } catch {}
+  }, [serverMatches, scrollKey]);
   const scoped = data!.notes
     .filter(
       (n) =>
@@ -139,16 +194,12 @@ export function Search() {
       )
       .map((a) => a.noteId),
   );
-  let results = demoMode
-    ? searchNotes(scoped, q)
-    : serverMatches.flatMap((match) => {
-        const n = scoped.find((n) => n.id === match.id);
-        return n ? [{ ...n, excerpt: match.excerpt }] : [];
-      });
+  let results = demoMode ? searchNotes(scoped, q) : [...serverMatches];
+  const byId = new Map(serverMatches.map((n) => [n.id, n]));
   for (const n of demoMode ? scoped : [])
     if (assetIds.has(n.id) && !results.some((x) => x.id === n.id))
       results.push(n);
-  if (sort === "time")
+  if (demoMode && sort === "time")
     results.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   return (
     <section className="content-panel glass">
@@ -157,7 +208,11 @@ export function Search() {
         title="从一个词，找回一段思路"
         description="关键词查找只使用知识库内容，不会自动发起 AI 调用。"
       />
-      {searchError && <p role="alert">{searchError}</p>}
+      {searchError && (
+        <p role="alert">
+          {searchError} <button onClick={() => load()}>重新查询</button>
+        </p>
+      )}
       <form
         className="search-form"
         onSubmit={(e) => {
@@ -244,6 +299,32 @@ export function Search() {
           <option value="time">排序：修改时间</option>
         </select>
       </div>
+      {!demoMode && (
+        <label>
+          <input
+            type="checkbox"
+            checked={titleOnly}
+            onChange={(e) => filter("title", e.target.checked ? "1" : "0")}
+          />
+          只查标题
+        </label>
+      )}
+      <label>
+        <input
+          type="checkbox"
+          checked={record}
+          onChange={(e) => {
+            setRecord(e.target.checked);
+            try {
+              localStorage.setItem(
+                "gulunote.searches.off",
+                e.target.checked ? "0" : "1",
+              );
+            } catch {}
+          }}
+        />
+        记录最近搜索
+      </label>
       {!q && recent.length > 0 && (
         <div className="recent-searches">
           <span>最近搜索</span>
@@ -270,11 +351,14 @@ export function Search() {
           ? "正在查找…"
           : searchError
             ? "查询未完成，请重试。"
-            : `找到 ${results.length} 篇笔记。`}
+            : `已加载 ${results.length} 篇笔记。`}
         附件只搜索文件名，不检索文件内容。
       </p>
       <div className="search-results">
-        {results.slice(0, limit).map((n) => {
+        {results.slice(0, demoMode ? limit : undefined).map((n) => {
+          const match = byId.get(n.id),
+            file =
+              match?.reason === "attachment" ? match.attachments[0] : undefined;
           const text = (n.bodyLoaded === false ? n.excerpt || "" : n.body)
             .replace(/[#>*`]/g, "")
             .replace(/\s+/g, " ")
@@ -289,15 +373,21 @@ export function Search() {
               key={n.id}
               onClick={() => {
                 saveRecent(q);
-                navigate(`/notes/${n.id}?highlight=${encodeURIComponent(q)}`);
+                const dest = new URLSearchParams({
+                  highlight: match?.highlight || (match ? "" : q),
+                  rev: String(n.revision),
+                });
+                if (file) dest.set("asset", file.asset_id);
+                navigate("/notes/" + n.id + "?" + dest);
               }}
             >
               <h2>
                 <Highlight text={n.title} query={q} />
               </h2>
               <small>
-                {folderPath(data!.folders, n.folderId, n.section)} ·{" "}
-                {relativeTime(n.updatedAt)}
+                {match?.path ||
+                  folderPath(data!.folders, n.folderId, n.section)}{" "}
+                · {relativeTime(n.updatedAt)}
               </small>
               <small>
                 {n.favorite ? "★ 收藏 · " : ""}
@@ -306,7 +396,22 @@ export function Search() {
               <p>
                 <Highlight text={snippet} query={q} />
               </p>
-              {assetIds.has(n.id) && <small>匹配附件文件名</small>}
+              {match ? (
+                <small>
+                  {
+                    (
+                      {
+                        title: "标题匹配",
+                        body: "正文匹配",
+                        attachment: "附件名称匹配",
+                        filter: "符合筛选条件",
+                      } as Record<string, string>
+                    )[match.reason]
+                  }
+                </small>
+              ) : (
+                assetIds.has(n.id) && <small>匹配附件文件名</small>
+              )}
             </button>
           );
         })}
@@ -331,7 +436,16 @@ export function Search() {
           </Empty>
         )}
       </div>
-      {results.length > limit && (
+      {next && !searchError && (
+        <button
+          className="text-button"
+          disabled={searching}
+          onClick={() => load(next)}
+        >
+          加载更多
+        </button>
+      )}
+      {demoMode && results.length > limit && (
         <button className="text-button" onClick={() => setLimit(limit + 30)}>
           加载更多
         </button>

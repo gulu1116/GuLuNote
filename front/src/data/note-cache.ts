@@ -30,22 +30,24 @@ export async function rememberBodies(
     (await tx.objectStore("state").get("body_index:" + epoch)) || {};
   for (const n of data.notes) {
     if (n.bodyLoaded === false) continue;
-    await tx
-      .objectStore("bodies")
-      .put(
-        {
-          note: { ...n, bodyLoaded: true, cached: true },
-          versions: data.versions.filter((v) => v.noteId === n.id),
-          assets: data.assets.filter((a) => a.noteId === n.id),
-        },
-        epoch + ":" + n.id,
-      );
+    await tx.objectStore("bodies").put(
+      {
+        note: { ...n, bodyLoaded: true, cached: true },
+        versions: data.versions.filter((v) => v.noteId === n.id),
+        assets: data.assets.filter((a) => a.noteId === n.id),
+      },
+      epoch + ":" + n.id,
+    );
     index[n.id] = { revision: String(n.revision), hash: n.contentHash };
   }
   await tx.objectStore("state").put(index, "body_index:" + epoch);
   await tx.done;
 }
-export async function cacheHeaders(data: LibraryData, epoch: string) {
+export async function cacheHeaders(
+  data: LibraryData,
+  epoch: string,
+  cursor?: string,
+) {
   const slim = {
     ...data,
     notes: data.notes.map((n) => ({
@@ -56,7 +58,10 @@ export async function cacheHeaders(data: LibraryData, epoch: string) {
     })),
     versions: [],
   };
-  await (await local).put("state", { epoch, data: slim, lazy: true }, "cache");
+  const tx = (await local).transaction("state", "readwrite");
+  await tx.store.put({ epoch, data: slim, lazy: true }, "cache");
+  if (cursor) await tx.store.put({ epoch, cursor }, "sync_cursor");
+  await tx.done;
 }
 export async function migrateCache() {
   const cached = await (await local).get("state", "cache");

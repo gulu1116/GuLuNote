@@ -19,6 +19,7 @@ export function SourceEditor({
   onComposition,
   onSave,
   highlight,
+  line,
   onFiles,
   onPaste,
   onError,
@@ -30,6 +31,7 @@ export function SourceEditor({
   onComposition: (b: boolean) => void;
   onSave: () => void;
   highlight?: string;
+  line?: number;
   onFiles: (files: File[]) => void;
   onPaste?: (text: string) => Promise<string>;
   onError?: (message: string) => void;
@@ -188,7 +190,13 @@ export function SourceEditor({
       editor.focus();
     });
     if (highlight) {
-      const i = value.toLowerCase().indexOf(highlight.toLowerCase());
+      const doc = editor.state.doc;
+      const start =
+        line && line > 0 && line <= doc.lines ? doc.line(line).from : 0;
+      const i = doc
+        .toString()
+        .toLowerCase()
+        .indexOf(highlight.toLowerCase(), start);
       if (i >= 0)
         editor.dispatch({
           selection: { anchor: i, head: i + highlight.length },

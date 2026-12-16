@@ -703,3 +703,82 @@ it("queries a lost flag receipt, retries only the original operation and leaves 
   );
   expect(calls.some((c) => c.path.endsWith("/content"))).toBe(false);
 });
+
+it("keeps the original time bounds, requests one page and exposes uncached attachment hits", async () => {
+  await server.loadServer();
+  const queries: URLSearchParams[] = [];
+  const mock = vi.mocked(fetch);
+  mock.mockImplementation(async (input) => {
+    const query = new URL(String(input), "http://localhost").searchParams;
+    queries.push(query);
+    return Response.json({
+      data: {
+        items: [
+          {
+            ...note,
+            id: "uncached",
+            note_id: "uncached",
+            path: ["收集"],
+            reason: "attachment",
+            attachments: [{ asset_id: "a", name: "S3.txt" }],
+          },
+        ],
+        next_cursor: query.has("cursor") ? null : "fixed",
+      },
+    });
+  });
+  const page = () => new AbortController().signal;
+  const first = await server.searchServer(
+    "S3",
+    "all",
+    "",
+    false,
+    "time",
+    page(),
+    "7",
+    "30",
+  );
+  expect(queries).toHaveLength(1);
+  expect(first.items[0].origin).toBeUndefined();
+  expect(first.items[0].attachments[0].asset_id).toBe("a");
+  await server.searchServer(
+    "S3",
+    "all",
+    "",
+    false,
+    "time",
+    page(),
+    "7",
+    "30",
+    first.next,
+  );
+  expect(queries[1].get("cursor")).toBe("fixed");
+  for (const key of ["updated_since", "created_since"])
+    expect(queries[1].get(key)).toBe(queries[0].get(key));
+  await expect(
+    server.searchServer("", "all", "gone", false, "time", page()),
+  ).rejects.toThrow("标签");
+  expect(queries).toHaveLength(2);
+});
+
+it("rebuilds after a rejected sync cursor without losing a draft", async () => {
+  const original = (await server.loadServer()).notes[0];
+  const { local, cacheHeaders } = await import("../src/data/note-cache");
+  const { persist } = await import("../src/data/edit-session");
+  const session = openEditor(original);
+  await persist(session, { title: "本机", body: "B" });
+  await cacheHeaders(await server.loadServer(), epoch, "invalid");
+  const mock = vi.mocked(fetch),
+    base = mock.getMockImplementation()!;
+  mock.mockImplementation(async (input, options) => {
+    if (String(input).includes("sync/changes"))
+      return Response.json(
+        { error: { code: "INVALID_CURSOR" } },
+        { status: 422 },
+      );
+    return base(input, options);
+  });
+  const result = await server.synchronize();
+  expect(result.message).toContain("重新读取");
+  expect((await (await local).get("drafts", session.key)).body).toBe("B");
+});

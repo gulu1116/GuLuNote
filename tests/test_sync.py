@@ -27,3 +27,14 @@ def test_bulk_snapshot_excludes_deleted(client):
     p = post(c, "/deletion-previews", target_type="note", target_id=n).json()["data"]
     assert post(c, "/deletions", preview_token=p["preview_token"]).status_code == 200
     assert c.get("/api/v1/sync/note-bundles", params={"note_ids": n}).json()["data"]["notes"] == []
+
+
+def test_catalog_watermark(client):
+    post(client, "/notes", title="before")
+    start = client.get("/api/v1/sync/catalog").json()["data"]["start_cursor"]
+    added = post(client, "/notes", title="after").json()["data"]["id"]
+    path = "/api/v1/sync/changes"
+    window = client.get(path, params={"cursor": start}).json()["data"]
+    assert [row["entity_id"] for row in window["items"]] == [added]
+    assert client.get(path, params={"cursor": window["window_token"]}).status_code == 422
+    assert client.get(path, params={"window_token": start}).status_code == 409

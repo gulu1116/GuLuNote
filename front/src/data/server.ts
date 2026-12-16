@@ -382,7 +382,9 @@ async function fetchServer(): Promise<LibraryData> {
     throw Error("知识库已切换，请重新加载");
   if (!boot.capabilities.lazy_notes) await rememberBodies(nextState, epoch);
   await pruneCachedBodies(epoch, new Set(ns.map((n) => n.id)));
-  await cacheHeaders(nextState, epoch);
+  if (catalog?.library_epoch && catalog.library_epoch !== epoch)
+    throw Error("目录世代已改变");
+  await cacheHeaders(nextState, epoch, catalog?.start_cursor);
   folderHeads = nextFolders;
   taskHeads = nextTasks;
   tags = nextTags;
@@ -1141,7 +1143,28 @@ export function synchronize() {
       const p = new URLSearchParams({ limit: "100" });
       if (cursor) p.set("cursor", cursor);
       if (window) p.set("window_token", window);
-      const page = await api("/sync/changes?" + p);
+      let page;
+      try {
+        page = await api("/sync/changes?" + p);
+      } catch (error) {
+        if (
+          ![
+            "RESYNC_REQUIRED",
+            "INVALID_CURSOR",
+            "LIBRARY_EPOCH_CHANGED",
+          ].includes((error as any).code)
+        )
+          throw error;
+        const data = await loadServer();
+        if (!online) throw error;
+        if (!boot.capabilities.lazy_notes)
+          await db.delete("state", "sync_cursor");
+        return {
+          data,
+          pending: await pending(),
+          message: "同步窗口已更新，已重新读取目录并保留本机草稿",
+        };
+      }
       changed ||= page.items.length > 0;
       for (const change of page.items) {
         if (change.entity_type === "note") affected.add(change.entity_id);
@@ -1156,15 +1179,13 @@ export function synchronize() {
     const sent = await flush();
     const data =
       changed || sent
-        ? full
+        ? full || affected.size > 50 || !affected.size
           ? await loadServer()
-          : boot.capabilities.lazy_notes
-            ? await loadServer()
-            : await refreshNotes([...affected])
+          : await refreshNotes([...affected])
         : undefined;
     if (!online || epoch !== boot.library_epoch)
       throw Error("连接或知识库已改变，稍后重新同步");
-    await db.put("state", { epoch, cursor }, "sync_cursor");
+    if (changed || sent) await cacheHeaders(state, epoch, cursor);
     const count = await pending();
     return {
       data: data || state,
@@ -1333,10 +1354,13 @@ export async function searchServer(
   signal: AbortSignal,
   days = "all",
   createdDays = "all",
+  next?: string,
+  titleOnly = false,
 ) {
   const params = new URLSearchParams({
     q,
-    limit: "100",
+    limit: "30",
+    title_only: String(titleOnly),
     sort: sort === "time" ? "updated_desc" : "relevance",
   });
   if (scope !== "all") {
@@ -1346,7 +1370,8 @@ export async function searchServer(
   }
   if (tag) {
     const t = tags.find((t) => t.name === tag);
-    if (t) params.set("tag_ids", t.id);
+    if (!t) throw Error("所选标签已变化，请重新选择");
+    params.set("tag_ids", t.id);
   }
   if (favorite) params.set("favorite", "true");
   if (days !== "all")
@@ -1359,21 +1384,42 @@ export async function searchServer(
       "created_since",
       new Date(Date.now() - Number(createdDays) * 86400000).toISOString(),
     );
-  const rows: any[] = [];
-  let cursor = "";
-  do {
-    if (cursor) params.set("cursor", cursor);
-    const r = await api("/search?" + params, { signal });
-    rows.push(...r.items);
-    cursor = r.next_cursor || "";
-  } while (cursor);
-  return rows.map((r) => ({
-    id: r.note_id as string,
-    excerpt: (r.snippets || [])
-      .flatMap((s: any) => s.segments || [])
-      .map((s: any) => s.text || "")
-      .join("\n") as string,
-  }));
+  const query = next ? new URLSearchParams(next) : params;
+  const page = await api("/search?" + query, { signal });
+  const items: Note[] = [];
+  appendBundle(
+    { notes: page.items, assets: [], versions: [] },
+    boot.sections,
+    items,
+    [],
+    [],
+  );
+  const results = items.map((note, index) => {
+    const r = page.items[index];
+    return {
+      ...note,
+      body: "",
+      bodyLoaded: false,
+      cached: false,
+      origin: undefined,
+      path: (r.path as string[]).join(" / "),
+      reason: r.reason as string,
+      highlight: r.highlight as string | undefined,
+      attachments: (r.attachments || []) as {
+        asset_id: string;
+        name: string;
+      }[],
+      excerpt: (r.snippets || [])
+        .flatMap((s: any) => s.segments || [])
+        .map((s: any) => s.text || "")
+        .join("\n") as string,
+    };
+  });
+  if (page.next_cursor) query.set("cursor", page.next_cursor);
+  return {
+    items: results,
+    next: page.next_cursor ? query.toString() : undefined,
+  };
 }
 export async function selectedProvider() {
   const id = localStorage.getItem("gulunote.provider");

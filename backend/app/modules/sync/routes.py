@@ -26,7 +26,6 @@ class DesktopAction(Command):
 
 def register(app):
     from .catalog import register as register_catalog
-    register_catalog(app)
     db = app.state.db
     secret = (db.config.root / "secrets/session.key").read_bytes()
 
@@ -59,6 +58,8 @@ def register(app):
         except (ValueError, KeyError):
             require(False, "INVALID_CURSOR", "游标无效", 422)
 
+    register_catalog(app, encode)
+
     @app.get("/api/v1/sync/changes")
     def pull(
         request: Request,
@@ -71,10 +72,11 @@ def register(app):
             lib = db.identity(c)
             head = c.scalar(select(heads.c.last_change_seq).where(heads.c.library_id == lib["id"]))
             previous = decode(cursor) if cursor else {"epoch": lib["epoch"], "seq": 0}
+            require("seq" in previous and "epoch" in previous, "INVALID_CURSOR", "同步游标无效", 422)
             require(previous["epoch"] == lib["epoch"], "LIBRARY_EPOCH_CHANGED", "旧同步游标已隔离")
             w = decode(window_token) if window_token else {"epoch": lib["epoch"], "upper": head}
             require(
-                w["epoch"] == lib["epoch"] and w["upper"] <= head,
+                w.get("epoch") == lib["epoch"] and previous["seq"] <= w.get("upper", -1) <= head,
                 "RESYNC_REQUIRED",
                 "同步窗口已失效",
             )

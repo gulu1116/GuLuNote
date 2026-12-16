@@ -1,11 +1,11 @@
 import unicodedata
 import shlex
-from sqlalchemy import select, delete, or_, func
-from app.core.errors import require, Problem
+from sqlalchemy import select, delete, or_, func, literal, case, and_
+from app.core.errors import require
 from app.modules.notes import service as notes
 from app.modules.notes.schema import notes as nt
 from app.modules.notes.document_parser import parse
-from app.modules.catalog.schema import folders, closure, note_tags
+from app.modules.catalog.schema import folders, closure, note_tags, tags, sections
 from app.modules.catalog.service import path, folder
 from app.modules.assets.schema import assets, refs
 from .schema import documents, blocks
@@ -109,6 +109,7 @@ def search(
     sort="relevance",
     updated_since=None,
     created_since=None,
+    *, after=None, limit=None, title_only=False,
 ):
     try:
         words = [norm(w) for w in shlex.split(query)]
@@ -121,62 +122,92 @@ def search(
         q = q.where(nt.c.created_at >= created_since)
     if favorite is not None:
         q = q.where(nt.c.is_favorite == favorite)
+    if scope.get("kind") == "section":
+        require(c.scalar(select(sections.c.id).where(
+            sections.c.library_id == lid, sections.c.id == scope["section_id"])),
+            "INVALID_INPUT", "所选分区已变化，请重新选择", 422)
+    if tag_ids:
+        found = set(c.scalars(select(tags.c.id).where(
+            tags.c.library_id == lid, tags.c.id.in_(tag_ids))))
+        require(found == set(tag_ids), "INVALID_INPUT", "标签已变化，请重新选择", 422)
     for tid in tag_ids or []:
         q = q.where(nt.c.id.in_(select(note_tags.c.note_id).where(note_tags.c.tag_id == tid)))
-    # Exact scope-wide branch protects punctuation, one-character and old documents.
-    q = q.join(documents, documents.c.note_id == nt.c.id)
+    blocked = select(closure.c.descendant_id).join(
+        folders, closure.c.ancestor_id == folders.c.id
+    ).where(closure.c.library_id == lid, folders.c.state != "active")
+    q = q.where(nt.c.folder_id.not_in(blocked))
+    if not title_only:
+        q = q.outerjoin(documents, documents.c.note_id == nt.c.id)
+        missing = q.where(or_(documents.c.note_id.is_(None),
+                              documents.c.content_hash != nt.c.content_hash))
+        require(not c.scalar(missing.with_only_columns(nt.c.id).limit(1)),
+                "INDEX_INCOMPLETE", "索引尚未就绪，可选择只查标题", 503)
+    title = func.lower(nt.c.title) if title_only else documents.c.title_search
+    linked = select(assets.c.owner_note_id, assets.c.id, assets.c.original_name).where(
+        assets.c.library_id == lid, assets.c.state == "ready",
+        assets.c.id.in_(select(refs.c.asset_id).where(
+            refs.c.ref_kind.in_(["current", "explicit", "pending_insert"]))))
+    titles, texts, filenames = [], [], []
     for word in words:
         escaped = "%" + word.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"
-        q = q.where(
-            or_(
-                documents.c.title_search.like(escaped, escape="!"),
-                documents.c.body_search.like(escaped, escape="!"),
-                select(assets.c.id)
-                .where(
-                    assets.c.owner_note_id == nt.c.id,
-                    assets.c.library_id == lid,
-                    assets.c.state == "ready",
-                    func.lower(assets.c.original_name).like(escaped, escape="!"),
-                    assets.c.id.in_(
-                        select(refs.c.asset_id).where(
-                            refs.c.ref_kind.in_(["current", "explicit", "pending_insert"])
-                        )
-                    ),
-                )
-                .exists(),
-            )
-        )
-    rows = list(c.execute(q.order_by(nt.c.updated_at.desc(), nt.c.id)).mappings())
-    if sort == "relevance":
-        rows.sort(
-            key=lambda n: 0
-            if norm(n["title"]) == norm(query)
-            else 1
-            if all(w in norm(n["title"]) for w in words)
-            else 2
-        )
+        titles.append(title.like(escaped, escape="!"))
+        if title_only:
+            q = q.where(titles[-1])
+            continue
+        texts.append(documents.c.body_search.like(escaped, escape="!"))
+        filenames.append(func.lower(assets.c.original_name).like(escaped, escape="!"))
+        q = q.where(or_(titles[-1], texts[-1], linked.where(
+            assets.c.owner_note_id == nt.c.id, filenames[-1]).exists()))
+    rank = literal(0)
+    if words and sort == "relevance":
+        rank = case((title == norm(query), 0), (and_(*titles), 1),
+                    (and_(*(texts or titles)), 2), else_=3)
+    if after:
+        previous, stamp, nid = after
+        q = q.where(or_(rank > previous,
+                        and_(rank == previous, nt.c.updated_at < stamp),
+                        and_(rank == previous, nt.c.updated_at == stamp, nt.c.id > nid)))
+    q = q.add_columns(rank.label("rank")).order_by(rank, nt.c.updated_at.desc(), nt.c.id)
+    if limit is not None:
+        q = q.limit(limit)
+    rows = list(c.execute(q).mappings())
+    note_ids = [n["id"] for n in rows]
+    folder_ids = {n["folder_id"] for n in rows}
+    paths = {fid: [] for fid in folder_ids}
+    if len(folder_ids) == 1:
+        fid = next(iter(folder_ids))
+        paths[fid] = [f["name"] for f in path(c, lid, fid)]
+    elif paths:
+        for fid, name in c.execute(select(closure.c.descendant_id, folders.c.name)
+                .join(folders, folders.c.id == closure.c.ancestor_id)
+                .where(closure.c.library_id == lid, closure.c.descendant_id.in_(folder_ids))
+                .order_by(closure.c.depth.desc())):
+            paths[fid].append(name)
+    matches = {nid: [] for nid in note_ids}
+    labels = {nid: [] for nid in note_ids}
+    if filenames and note_ids:
+        for nid, aid, name in c.execute(linked.where(
+                assets.c.owner_note_id.in_(note_ids), or_(*filenames)).order_by(assets.c.id)):
+            matches[nid].append({"asset_id": aid, "name": name})
+    if note_ids:
+        for nid, name in c.execute(select(note_tags.c.note_id, tags.c.name)
+                .join(tags, tags.c.id == note_tags.c.tag_id)
+                .where(note_tags.c.note_id.in_(note_ids)).order_by(tags.c.name)):
+            labels[nid].append(name)
     out = []
-    paths = {}
     for n in rows:
-        try:
-            fid = n["folder_id"]
-            if fid not in paths:
-                paths[fid] = path(c, lid, fid)
-            p = paths[fid]
-        except Problem as exc:
-            if exc.status in {404, 410}:
-                continue
-            raise
         text = n["markdown"]
-        position = next((norm(text).find(w) for w in words if w in norm(text)), 0)
-        excerpt = text[max(0, position - 60) : position + 300]
-        out.append(
-            {
-                **notes.public(n, False),
-                "kind": "note",
-                "note_id": n["id"],
-                "path": [f["name"] for f in p],
-                "snippets": [{"segments": [{"text": excerpt}]}],
-            }
-        )
+        title_text, body = norm(n["title"]), norm(text)
+        hit = next((w for w in words if w in body), None)
+        position = body.index(hit) if hit else 0
+        files = matches[n["id"]]
+        reason = ("filter" if not words else "title" if all(w in title_text for w in words)
+                  else "attachment" if files and not all(w in body for w in words) else "body")
+        excerpt = files[0]["name"] if reason == "attachment" else text[max(0, position-60):position+300]
+        out.append({
+            **notes.public(n, False), "kind": "note", "note_id": n["id"],
+            "path": paths[n["folder_id"]], "tags": labels[n["id"]], "reason": reason,
+            "position": position if hit else None, "highlight": hit,
+            "attachments": files, "snippets": [{"segments": [{"text": excerpt}]}],
+        })
     return out
