@@ -1,3 +1,4 @@
+import { applyDemoTask, taskRequest, type TaskCommand } from "./tasks";
 import {
   loadServer,
   executeServer,
@@ -14,7 +15,6 @@ import {
   type LibraryData,
   type Note,
   type Folder,
-  type Task,
   type Preferences,
   type Answer,
   uid,
@@ -58,8 +58,8 @@ export type Command =
   | { type: "note.delete"; id: string }
   | { type: "folder.save"; folder: Folder }
   | { type: "folder.delete"; id: string }
-  | { type: "task.save"; task: Task }
-  | { type: "task.delete"; id: string; expectedRevision?: string }
+  | TaskCommand
+  | { type: "task.page"; cursor: string }
   | { type: "history.restore"; id: string; versionId: string }
   | { type: "preferences"; preferences: Preferences }
   | { type: "asset.delete"; id: string };
@@ -193,15 +193,12 @@ export function applyCommand(data: LibraryData, c: Command): LibraryData {
       d.assets = d.assets.filter((a) => !notes.has(a.noteId));
       break;
     }
-    case "task.save": {
-      if (!c.task.title.trim()) throw Error("请输入事项标题");
-      const index = d.tasks.findIndex((t) => t.id === c.task.id);
-      if (index < 0) d.tasks.push(c.task);
-      else d.tasks[index] = c.task;
+    case "task.create":
+    case "task.patch":
+    case "task.complete":
+      applyDemoTask(d, c);
       break;
-    }
-    case "task.delete":
-      d.tasks = d.tasks.filter((t) => t.id !== c.id);
+    case "task.page":
       break;
     case "history.restore": {
       const v = d.versions.find(
@@ -248,10 +245,14 @@ function apiCommand(c: Command): [string, string, unknown] {
       return [`/folders/${c.folder.id}`, "PUT", c.folder];
     case "folder.delete":
       return [`/folders/${c.id}`, "DELETE", {}];
-    case "task.save":
-      return [`/tasks/${c.task.id}`, "PUT", c.task];
-    case "task.delete":
-      return [`/tasks/${c.id}`, "DELETE", {}];
+    case "task.create":
+    case "task.patch":
+    case "task.complete": {
+      const request = taskRequest(c);
+      return [request.path, request.method, request.body];
+    }
+    case "task.page":
+      return ["/tasks?cursor=" + encodeURIComponent(c.cursor), "GET", {}];
     case "history.restore":
       return [`/notes/${c.id}/versions/${c.versionId}/restore`, "POST", {}];
     case "preferences":

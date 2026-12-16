@@ -1,6 +1,7 @@
+from contextlib import contextmanager
 from app.worker.registry import handlers
 from datetime import date, timedelta
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from app.core.types import uid, now, iso
 from app.core.errors import require
 from app.modules.notes import service as notes
@@ -71,76 +72,76 @@ def public(t):
     return d
 
 
-def save(tx, cmd, id=None):
-    old = None
-    if id:
-        old = (
-            tx.conn.execute(select(tasks).where(tasks.c.id == id, tasks.c.library_id == tx.lid))
-            .mappings()
-            .first()
-        )
-        require(old, "NOT_FOUND", "事项不存在", 404)
-        require(old["revision"] == int(cmd.expected_revision), "REVISION_CONFLICT", "事项已变化")
-        keep = {
-            key: old[key]
-            for key in ("description", "plan_kind", "plan_start", "due_date")
-            if key not in cmd.model_fields_set
-        }
-        cmd = cmd.model_copy(update=keep)
-    period(cmd.plan_kind, cmd.plan_start)
-    require(
-        bool(cmd.title.strip()) and (cmd.plan_kind != "none" or cmd.plan_start is None),
-        "INVALID_INPUT",
-        "事项标题或计划日期不正确",
-        422,
+EDITABLE = ("title", "description", "plan_kind", "plan_start", "due_date")
+
+
+def find(conn, lid, id):
+    row = (
+        conn.execute(select(tasks).where(tasks.c.id == id, tasks.c.library_id == lid))
+        .mappings()
+        .first()
     )
-    id = id or uid()
-    v = dict(
-        title=cmd.title,
-        description=cmd.description,
-        plan_kind=cmd.plan_kind,
-        plan_start=cmd.plan_start,
-        due_date=cmd.due_date,
-        revision=old["revision"] + 1 if old else 1,
-        updated_at=now(),
-    )
-    old_links = (
-        set(
-            tx.conn.execute(
-                select(task_links.c.note_id).where(task_links.c.task_id == id)
-            ).scalars()
-        )
-        if old
-        else set()
-    )
-    submitted = set(cmd.note_ids) if "note_ids" in cmd.model_fields_set else old_links
-    require(not old_links - submitted, "REVISION_CONFLICT", "Keep all links and refresh")
-    for nid in sorted(submitted - old_links):
+    require(row, "NOT_FOUND", "Task not found", 404)
+    return row
+
+
+def save(tx, cmd):
+    """普通入口和 AI 共用的新建路径。"""
+    fields = {k: getattr(cmd, k) for k in EDITABLE}
+    return apply(tx, None, fields, set(cmd.note_ids), set())
+
+
+def edit(tx, old, cmd, *, patch):
+    existing = set(tx.conn.scalars(
+        select(task_links.c.note_id).where(task_links.c.task_id == old["id"])
+    ))
+    if patch:
+        add, remove = set(cmd.add_note_ids), set(cmd.remove_note_ids)
+        require(not add & remove, "INVALID_INPUT", "Conflicting link changes", 422)
+        require(remove <= existing, "REVISION_CONFLICT", "Check removed links and refresh")
+        fields = cmd.fields
+    else:
+        submitted = set(cmd.note_ids) if "note_ids" in cmd.model_fields_set else existing
+        require(existing <= submitted, "REVISION_CONFLICT", "Keep all links and refresh")
+        add, remove, fields = submitted - existing, set(), cmd
+    values = {k: getattr(fields, k) if k in fields.model_fields_set else old[k] for k in EDITABLE}
+    if old["plan_kind"] != "none" and values["plan_kind"] == "none":
+        require("plan_start" in fields.model_fields_set, "INVALID_INPUT", "Clear plan start", 422)
+    return apply(tx, old, values, add, remove, existing)
+
+
+def apply(tx, old, values, add, remove, existing=frozenset()):
+    kind, start = values["plan_kind"], values["plan_start"]
+    require(values["title"] and values["title"].strip() and values["description"] is not None
+            and kind and (kind != "none" or start is None),
+            "INVALID_INPUT", "Check task fields", 422)
+    period(kind, start)
+    for nid in sorted(add):
         notes.get(tx.conn, tx.lid, nid)
+    added = sorted(add - existing)
+    fields = {k: v for k, v in values.items() if not old or old[k] != v}
+    if old and not (fields or added or remove):
+        return {"id": old["id"], "revision": str(old["revision"])}
+    id = old["id"] if old else uid()
+    rev = old["revision"] + 1 if old else 1
+    stamp = now()
     if old:
-        tx.conn.execute(update(tasks).where(tasks.c.id == id).values(**v))
+        tx.conn.execute(update(tasks).where(tasks.c.id == id)
+                        .values(**fields, updated_at=stamp, revision=rev))
     else:
-        tx.conn.execute(tasks.insert().values(id=id, library_id=tx.lid, created_at=now(), **v))
-    for nid in sorted(submitted - old_links):
-        tx.conn.execute(task_links.insert().values(task_id=id, note_id=nid, is_broken=False))
-    if old:
-        tx.event(
-            "task",
-            id,
-            "edit",
-            old["revision"],
-            v["revision"],
-            delta={
-                "fields": sorted(
-                    k for k in v if k not in {"updated_at", "revision"} and v[k] != old[k]
-                ),
-                "added": sorted(submitted - old_links),
-            },
-        )
-    else:
-        tx.event("task", id, "create", None, 1)
-    tx.change("task", id, v["revision"])
-    return {"id": id, "revision": str(v["revision"])}
+        tx.conn.execute(tasks.insert().values(id=id, library_id=tx.lid, created_at=stamp,
+                                              updated_at=stamp, revision=rev, **fields))
+    if remove:
+        tx.conn.execute(delete(task_links).where(task_links.c.task_id == id,
+                                                task_links.c.note_id.in_(remove)))
+    if added:
+        tx.conn.execute(task_links.insert(), [
+            dict(task_id=id, note_id=nid, is_broken=False) for nid in added
+        ])
+    tx.event("task", id, "edit" if old else "create", old["revision"] if old else None, rev,
+             delta={"fields": sorted(fields), "added": added, "removed": sorted(remove)}, at=stamp)
+    tx.change("task", id, rev)
+    return {"id": id, "revision": str(rev)}
 
 
 def prune(db, job):
@@ -153,19 +154,53 @@ def prune(db, job):
     publish(db, job, action)
 
 
+@contextmanager
+def set_note_availability(tx, note_ids, available):
+    """03 在此上下文内一次更新本批成员与目录，退出时只推进仍在的关系。"""
+    from .links import projected, update_availability
+
+    ids = frozenset(note_ids)
+    if hasattr(tx, "task_note_batch"):
+        require(ids <= tx.task_note_batch, "INVALID_LINK", "Missing batch members")
+        yield
+        return
+    condition = task_links.c.note_id.in_(ids)
+    before = {(tid, edge["note_id"]): edge["reason"]
+              for tid, _, edge in projected(tx.conn, tx.lid, condition)}
+    tx.task_note_batch = ids
+    try:
+        yield
+    finally:
+        del tx.task_note_batch
+    after = {(tid, edge["note_id"]): (raw, edge["reason"])
+             for tid, raw, edge in projected(tx.conn, tx.lid, condition)}
+    require(after.keys() <= before.keys(), "INVALID_LINK", "Unexpected new links")
+    update_availability(tx, before, after, available)
+
+
 def note_deleted(tx, nid):
-    ids = list(
-        tx.conn.execute(
-            select(task_links.c.task_id).where(
-                task_links.c.note_id == nid, task_links.c.is_broken.is_(False)
-            )
-        ).scalars()
+    # 旧入口在改状态之后才通知，无法从原始位反推删除前的实际失效原因。
+    if nid in getattr(tx, "task_note_batch", ()):
+        return
+    from app.infrastructure.schema import changes, tombstones
+
+    linked = tx.conn.scalar(
+        select(task_links.c.task_id).join(tasks, tasks.c.id == task_links.c.task_id)
+        .where(tasks.c.library_id == tx.lid, task_links.c.note_id == nid).limit(1)
     )
-    tx.conn.execute(update(task_links).where(task_links.c.note_id == nid).values(is_broken=True))
-    for id in ids:
-        tx.conn.execute(update(tasks).where(tasks.c.id == id).values(revision=tasks.c.revision + 1))
-        revision = tx.conn.scalar(select(tasks.c.revision).where(tasks.c.id == id))
-        tx.change("task", id, revision)
+    if not linked:
+        return
+    # 确认后清理可重复通知。回收也写 delete，只有永久删除确认写 revision=0。
+    confirmed = tx.conn.scalar(select(changes.c.seq).where(
+        changes.c.library_id == tx.lid, changes.c.entity_type == "note",
+        changes.c.entity_id == nid, changes.c.action == "delete", changes.c.revision == 0,
+    ).limit(1))
+    if not confirmed:
+        confirmed = tx.conn.scalar(select(tombstones.c.entity_id).where(
+            tombstones.c.library_id == tx.lid, tombstones.c.entity_type == "note",
+            tombstones.c.entity_id == nid,
+        ).limit(1))
+    require(confirmed, "UPGRADE_REQUIRED", "请使用支持批量关联更新的删除入口", 409)
 
 
 notes.delete_hooks.append(note_deleted)

@@ -1,3 +1,5 @@
+import { FirstSource, MoreTasks } from "../components/TaskSources";
+import { taskKey } from "../data/tasks";
 import { useState, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { useLibrary } from "../data/context";
@@ -126,19 +128,20 @@ export function Home() {
                 daily.slice(0, 3).map((t) => (
                   <div
                     className={`task-item ${t.done ? "done" : ""}`}
-                    key={t.id}
+                    key={taskKey(t)}
                   >
                     <button
                       className="check"
-                      disabled={busy === t.id}
+                      disabled={!!busy}
                       aria-label={`${t.done ? "撤销完成" : "完成"}：${t.title}`}
                       aria-pressed={t.done}
                       onClick={async () => {
                         setBusy(t.id);
                         try {
                           await run({
-                            type: "task.save",
-                            task: { ...t, done: !t.done },
+                            type: "task.complete",
+                            task: t,
+                            completed: !t.done,
                           });
                         } catch {
                         } finally {
@@ -149,7 +152,13 @@ export function Home() {
                       {t.done && <Icon name="check" />}
                     </button>
                     <div className="task-body">
-                      <p>{t.title}</p>
+                      <button
+                        className="text-button"
+                        onClick={() => navigate("/planner?task=" + t.id)}
+                      >
+                        {t.title}
+                      </button>
+                      <FirstSource task={t} />
                       <small>
                         今天{t.description && ` · ${t.description}`}
                       </small>
@@ -158,7 +167,9 @@ export function Home() {
                 ))
               ) : (
                 <p className="pending-copy" style={{ paddingTop: 12 }}>
-                  今天还没有安排。
+                  {d.taskCursor
+                    ? "已加载的事项中没有今日安排。"
+                    : "今天还没有安排。"}
                 </p>
               )}
             </div>
@@ -168,13 +179,17 @@ export function Home() {
             >
               查看今天 <Icon name="arrow" />
             </button>
+            <MoreTasks />
           </section>
           <section className="task-card glass">
             {pending.length > 0 ? (
               <>
                 <div className="card-title">
                   <h2>待办事项</h2>
-                  <small>{long.length || pending.length} 件</small>
+                  <small>
+                    {d.taskCursor && "已加载 "}
+                    {long.length || pending.length} 件
+                  </small>
                 </div>
                 <p className="pending-copy">
                   {long.length ? (
@@ -188,9 +203,10 @@ export function Home() {
                   )}
                 </p>
                 {long.slice(0, 2).map((t) => (
-                  <div className="pending-row" key={t.id}>
+                  <div className="pending-row" key={taskKey(t)}>
                     {t.title}
                     <small>{taskPeriod(t)}</small>
+                    <FirstSource task={t} />
                   </div>
                 ))}
                 <button

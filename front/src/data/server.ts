@@ -1,3 +1,4 @@
+import { mergeTask, readTask, sameScope, submitTask } from "./tasks";
 import { isNetworkError, requestError } from "../lib/network-errors";
 import { sanitizeKnowledgeCache } from "../lib/knowledge-cache";
 import {
@@ -16,6 +17,7 @@ import { aiErrorMessage } from "../lib/ai-errors";
 import {
   defaultPreferences,
   type LibraryData,
+  type Task,
   type Note,
   type Folder,
   type Section,
@@ -23,7 +25,6 @@ import {
 } from "./types";
 import type { Command } from "./repository";
 const hydrated = new Set<string>();
-let taskHeads = new Map<string, any>();
 let settings: any = {};
 let boot: any;
 let state: LibraryData;
@@ -324,26 +325,18 @@ async function fetchServer(): Promise<LibraryData> {
       }
     }
   }
-  const nextTasks = new Map();
-  const tasks = (await all("/tasks")).map((t: any) => {
-    nextTasks.set(t.id, t);
-    return {
-      id: t.id,
-      title: t.title,
-      revision: String(t.revision),
-      description: t.description,
-      period: t.plan_kind,
-      date: t.plan_start || "",
-      due: t.due_date || "",
-      noteId: t.note_ids[0] || "",
-      done: !!t.completed_at,
-    };
-  });
+  const taskPage = await api("/tasks?limit=100");
+  const tasks = taskPage.items.map(readTask);
+  const taskScope = { library_id: boot.library_id, library_epoch: epoch };
   const nextSettings = await api("/settings");
   const nextState = {
     notes: ns,
     folders: fs,
     tasks,
+    taskScope,
+    taskCursor: taskPage.next_cursor,
+    taskTotal: taskPage.total,
+    taskListRevision: taskPage.list_revision,
     assets,
     versions: vs,
     preferences: {
@@ -364,7 +357,6 @@ async function fetchServer(): Promise<LibraryData> {
   await pruneCachedBodies(epoch, new Set(ns.map((n) => n.id)));
   await cacheHeaders(nextState, epoch);
   folderHeads = nextFolders;
-  taskHeads = nextTasks;
   tags = nextTags;
   settings = nextSettings;
   state = nextState;
@@ -731,37 +723,54 @@ async function applyServer(c: Command) {
       });
       break;
     }
-    case "task.save": {
-      const t = c.task;
-      const old = taskHeads.get(t.id);
-      if (t.revision && !old) throw Error("事项已删除，请刷新清单。");
-      const expected = t.revision || old?.revision;
-      const fields = {
-        title: t.title,
-        description: t.description,
-        plan_kind: t.period,
-        plan_start: t.date || null,
-        due_date: t.due || null,
-        note_ids: t.noteId ? [t.noteId] : [],
-      };
-      const r = await write(
-        old ? `/tasks/${t.id}` : "/tasks",
-        old ? { ...fields, expected_revision: expected } : fields,
-        old ? "PUT" : "POST",
+    case "task.page": {
+      if (state.taskPageChanged || state.taskCursor !== c.cursor)
+        throw Error("列表已变化，请刷新后继续。");
+      const page = await api(
+        "/tasks?limit=100&cursor=" + encodeURIComponent(c.cursor),
       );
-      if (t.done !== !!old?.completed_at)
-        await write(
-          `/tasks/${r.id}/completion`,
-          { expected_revision: r.revision, completed: t.done },
-          "PUT",
-        );
-      break;
+      if (
+        state.taskPageChanged ||
+        state.taskCursor !== c.cursor ||
+        page.list_revision !== state.taskListRevision
+      )
+        throw Error("列表已变化，请刷新后继续。");
+      const tasks = page.items.map(readTask);
+      if (tasks.some((t: Task) => !sameScope(t.scope, state.taskScope)))
+        throw Error("知识库已变化，请刷新。");
+      const ids = new Set(state.tasks.map((t) => t.id));
+      state = {
+        ...state,
+        tasks: [...state.tasks, ...tasks.filter((t: Task) => !ids.has(t.id))],
+        taskCursor: page.next_cursor,
+      };
+      return state;
     }
-    case "task.delete":
-      await write(`/tasks/${id}/delete`, {
-        expected_revision: c.expectedRevision || taskHeads.get(id).revision,
+    case "task.create":
+    case "task.patch":
+    case "task.complete": {
+      const scope = c.type === "task.create" ? c.scope : c.task.scope;
+      if (
+        !sameScope(scope, boot) ||
+        !sameScope(scope, state.taskScope) ||
+        !boot.capabilities.edit_token_v1
+      )
+        throw Error("知识库或写入能力已变化，请保留输入并重新打开。");
+      const row = await submitTask(c, api, () => {
+        if (c.type === "task.patch") c.verifySelection?.(state);
       });
-      break;
+      if (refreshing) await refreshing;
+      if (c.type === "task.create") aliases.set(c.task.id, row.id);
+      if (!sameScope(scope, boot))
+        throw Error("知识库已变化，请先核对原库回执。");
+      state = mergeTask(state, row);
+      if (c.type === "task.create" && state.taskTotal !== undefined)
+        state.taskTotal++;
+      await cacheHeaders(state, scope!.library_epoch).catch(() => {
+        syncNotice = "事项写入已确认，本机缓存未更新。";
+      });
+      return state;
+    }
     case "preferences":
       for (const [key, value] of Object.entries({
         version_limit: c.preferences.historyLimit,
@@ -982,6 +991,7 @@ export function synchronize() {
     let changed = !state || !saved || saved.epoch !== boot.library_epoch;
     let full = changed;
     const affected = new Set<string>();
+    const affectedTasks = new Set<string>();
     for (;;) {
       const p = new URLSearchParams({ limit: "100" });
       if (cursor) p.set("cursor", cursor);
@@ -989,7 +999,9 @@ export function synchronize() {
       const page = await api("/sync/changes?" + p);
       changed ||= page.items.length > 0;
       for (const change of page.items) {
-        if (change.entity_type === "note") affected.add(change.entity_id);
+        if (change.entity_type === "task" && boot.capabilities.edit_token_v1)
+          affectedTasks.add(change.entity_id);
+        else if (change.entity_type === "note") affected.add(change.entity_id);
         else full = true;
       }
       cursor = page.next_cursor;
@@ -999,6 +1011,20 @@ export function synchronize() {
     for (const op of await db.getAll("outbox"))
       if (op.library_epoch === epoch) affected.add(op.note_id);
     const sent = await flush();
+    if (affectedTasks.size && (affected.size || sent)) full = true;
+    if (!full && affectedTasks.size) {
+      for (const id of affectedTasks) {
+        const row = await api("/tasks/" + encodeURIComponent(id));
+        if (epoch !== boot.library_epoch || !sameScope(row, state.taskScope))
+          throw Error("知识库已变化，请重新加载。");
+        const current = state.tasks.find((t) => t.id === id);
+        if (current && BigInt(current.revision!) >= BigInt(row.revision))
+          continue;
+        state = { ...mergeTask(state, row), taskCounts: undefined };
+      }
+      await cacheHeaders(state, epoch);
+      changed = false;
+    }
     const data =
       changed || sent
         ? full

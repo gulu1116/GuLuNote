@@ -23,6 +23,8 @@ def test_deleted_note_does_not_prevent_editing_linked_task(client, db):
             "operation_id": uid(),
             "library_epoch": client.epoch,
             "expected_revision": task["revision"],
+            "edit_token": task["edit_token"],
+            "library_id": task["library_id"],
             "title": "资料删除后仍能编辑",
             "note_ids": [nid],
         },

@@ -1,4 +1,14 @@
-import { useState } from "react";
+import { TaskSources } from "./TaskSources";
+import {
+  rememberTaskSource,
+  taskDiff,
+  taskLinks,
+  sameScope,
+  readTask,
+  type TaskCommand,
+} from "../data/tasks";
+import { api } from "../data/server";
+import { useState, useEffect } from "react";
 import { useLibrary } from "../data/context";
 import { type Task, today } from "../data/types";
 import { normalizePlanDate, displayPlanLabel } from "../lib/domain";
@@ -10,59 +20,109 @@ export function TaskDialog({
   task: Task;
   onClose: () => void;
 }) {
-  const { data, run } = useLibrary();
-  const [draft, setDraft] = useState(task),
-    [error, setError] = useState(""),
-    [busy, setBusy] = useState(false),
-    [deleting, setDeleting] = useState(false);
+  const { data, runTask, mode } = useLibrary();
+  useEffect(() => {
+    rememberTaskSource("task", task.scope, task.id);
+  }, [task]);
+  const [base, setBase] = useState(task),
+    [draft, setDraft] = useState(task);
+  const [add, setAdd] = useState<string[]>([]),
+    [remove, setRemove] = useState<string[]>([]);
+  const [undo, setUndo] = useState<string[]>([]);
+  const [error, setError] = useState(""),
+    [busy, setBusy] = useState(false);
+  const [choice, setChoice] = useState(false),
+    [confirm, setConfirm] = useState(false);
+  const [latest, setLatest] = useState<Task>();
   const current = data!.tasks.find((t) => t.id === task.id);
+  const wrongScope = !sameScope(base.scope, data!.taskScope);
+  const comparison =
+    latest ??
+    (current && BigInt(current.revision ?? 0) >= BigInt(base.revision ?? 0)
+      ? current
+      : undefined);
   const stale =
-    !!draft.revision && (!current || current.revision !== draft.revision);
+    wrongScope ||
+    !!(
+      comparison &&
+      (comparison.revision !== base.revision ||
+        comparison.editToken !== base.editToken)
+    );
+  const fields = taskDiff(base, {
+    ...draft,
+    title: draft.title === base.title ? base.title : draft.title.trim(),
+    date: normalizePlanDate(draft.period, draft.date),
+  });
+  const dirty = !!(add.length || remove.length || Object.keys(fields).length);
+  const invalid =
+    !draft.title.trim() ||
+    add.some((id) => !data!.notes.some((n) => n.id === id)) ||
+    (draft.period !== "none" && !normalizePlanDate(draft.period, draft.date));
+  function reset(row: Task) {
+    setBase(row);
+    setDraft(row);
+    setLatest(undefined);
+    setAdd([]);
+    setRemove([]);
+    setError("");
+    setChoice(false);
+    setConfirm(false);
+    setUndo([]);
+  }
+  async function submit(command: TaskCommand, follow = false) {
+    if (busy || stale) return;
+    setBusy(true);
+    setError("");
+    try {
+      const next = await runTask(command);
+      const saved = next.tasks.find((t) => t.id === base.id)!;
+      reset(saved);
+      if (command.type === "task.patch" && command.remove?.length)
+        setUndo(command.remove);
+      if (follow) setConfirm(true);
+      else if (
+        command.type === "task.complete" ||
+        (command.type === "task.patch" && !command.remove?.length)
+      )
+        onClose();
+    } catch (e) {
+      setError((e as Error).message + " 请保留当前输入，核对最新版本。");
+      setChoice(false);
+      if (mode === "api") {
+        const row = await api("/tasks/" + base.id).catch(() => null);
+        if (row && sameScope(row, base.scope)) setLatest(readTask(row));
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+  const save = (follow = false) =>
+    submit({ type: "task.patch", task: base, fields, add, remove }, follow);
+  const complete = () =>
+    submit({ type: "task.complete", task: base, completed: !base.done });
+  const action = base.done ? "重开" : "完成";
   return (
     <Modal
       side
-      confirmDiscard
       title="任务详情"
-      onClose={onClose}
+      onClose={() => {
+        if (!busy && (!dirty || window.confirm("放弃尚未保存的更改？")))
+          onClose();
+      }}
       footer={
         <>
           <button
-            className="text-button danger"
-            disabled={
-              !data!.tasks.some((t) => t.id === task.id) || busy || stale
-            }
-            onClick={() => setDeleting(true)}
+            className="secondary"
+            disabled={busy || stale || choice}
+            onClick={() => (dirty ? setChoice(true) : void complete())}
           >
-            删除事项
+            {confirm ? "确认" : ""}
+            {action}事项
           </button>
           <button
             className="primary"
-            disabled={
-              busy ||
-              stale ||
-              deleting ||
-              !draft.title.trim() ||
-              (draft.period !== "none" &&
-                !normalizePlanDate(draft.period, draft.date))
-            }
-            onClick={async () => {
-              setBusy(true);
-              try {
-                await run({
-                  type: "task.save",
-                  task: {
-                    ...draft,
-                    title: draft.title.trim(),
-                    date: normalizePlanDate(draft.period, draft.date),
-                  },
-                });
-                onClose();
-              } catch (e) {
-                setError((e as Error).message);
-              } finally {
-                setBusy(false);
-              }
-            }}
+            disabled={busy || stale || choice || invalid || !dirty}
+            onClick={() => void save()}
           >
             保存事项
           </button>
@@ -71,165 +131,162 @@ export function TaskDialog({
     >
       <ErrorMessage message={error} />
       {stale && (
-        <p role="alert">
-          {current
-            ? "此事项已在其他窗口更新。请重新读取后再修改，当前草稿尚未保存。"
-            : "此事项已删除，不能保存旧草稿。"}
-          {current && (
-            <button
-              className="text-button"
-              onClick={() => {
-                setDraft(current);
-                setError("");
-                setDeleting(false);
-              }}
-            >
-              重新读取事项
-            </button>
+        <div role="alert">
+          事项或知识库已变化，草稿仍在。
+          {!wrongScope && comparison && (
+            <>
+              最新版本 {comparison.revision} · {comparison.title} ·{" "}
+              {comparison.description}
+              <p>
+                {displayPlanLabel(comparison.period, comparison.date)} · 截止{" "}
+                {comparison.due || "无"} ·{" "}
+                {comparison.done ? "已完成" : "未完成"} · 关联{" "}
+                {taskLinks(comparison)
+                  .map((e) => e.note_id)
+                  .join("、")}
+              </p>
+              <button onClick={() => reset(comparison)}>
+                放弃输入并读取此版本
+              </button>
+            </>
           )}
+        </div>
+      )}
+      {choice && (
+        <div role="group" aria-label="处理未保存修改">
+          <p>请先处理修改，再{action}事项。</p>
+          <button
+            disabled={busy || stale || invalid}
+            onClick={() => void save(true)}
+          >
+            先保存并核对
+          </button>
+          <button disabled={busy || stale} onClick={() => void complete()}>
+            放弃修改并{action}
+          </button>
+          <button disabled={busy} onClick={() => setChoice(false)}>
+            取消
+          </button>
+        </div>
+      )}
+      {confirm && (
+        <p role="status">
+          已保存「{base.title}」版本 {base.revision}，请核对后确认{action}。
         </p>
       )}
-      {deleting ? (
-        <>
-          <p>删除“{task.title}”？关联的笔记会保留。</p>
-          <button className="secondary" onClick={() => setDeleting(false)}>
-            取消
-          </button>{" "}
-          <button
-            className="danger-button"
-            disabled={busy || stale}
-            onClick={async () => {
-              if (busy) return;
-              setBusy(true);
-              try {
-                await run({
-                  type: "task.delete",
-                  id: task.id,
-                  expectedRevision: draft.revision,
-                });
-                onClose();
-              } catch (e) {
-                setError((e as Error).message);
-              } finally {
-                setBusy(false);
-              }
-            }}
-          >
-            确认删除
-          </button>
-        </>
-      ) : (
-        <>
+      {!!undo.length && (
+        <button
+          disabled={busy || stale || dirty}
+          onClick={() =>
+            void submit({ type: "task.patch", task: base, add: undo })
+          }
+        >
+          撤销解除 {undo.length} 项关联
+        </button>
+      )}
+      <fieldset
+        disabled={busy || choice}
+        style={{ border: 0, minWidth: 0, padding: 0 }}
+      >
+        <label>
+          标题
+          <input
+            className="form-input"
+            maxLength={512}
+            value={draft.title}
+            placeholder="想做的一件小事"
+            onChange={(e) => setDraft({ ...draft, title: e.target.value })}
+          />
+        </label>
+        <label>
+          说明
+          <textarea
+            className="form-input"
+            value={draft.description}
+            placeholder="补充一点信息（可选）"
+            onChange={(e) =>
+              setDraft({ ...draft, description: e.target.value })
+            }
+          />
+        </label>
+        <div className="field-pair">
           <label>
-            标题
-            <input
-              className="form-input"
-              maxLength={512}
-              value={draft.title}
-              placeholder="想做的一件小事"
-              onChange={(e) => setDraft({ ...draft, title: e.target.value })}
-            />
-          </label>
-          <label>
-            说明
-            <textarea
-              className="form-input"
-              value={draft.description}
-              placeholder="补充一点信息（可选）"
-              onChange={(e) =>
-                setDraft({ ...draft, description: e.target.value })
-              }
-            />
-          </label>
-          <div className="field-pair">
-            <label>
-              计划
-              <select
-                className="form-input"
-                aria-label="计划"
-                value={draft.period}
-                onChange={(e) =>
-                  setDraft({
-                    ...draft,
-                    period: e.target.value as Task["period"],
-                    date: normalizePlanDate(
-                      e.target.value,
-                      draft.date || today(data!.preferences.timezone),
-                    ),
-                  })
-                }
-              >
-                {[
-                  ["none", "尚未安排"],
-                  ["day", "某一天"],
-                  ["week", "某一周的目标"],
-                  ["month", "某个月的目标"],
-                  ["year", "某一年的目标"],
-                ].map(([k, t]) => (
-                  <option value={k} key={k}>
-                    {t}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              截止日期
-              <input
-                className="form-input"
-                min="0001-01-01"
-                max="9998-12-31"
-                type="date"
-                value={draft.due}
-                onChange={(e) => setDraft({ ...draft, due: e.target.value })}
-              />
-            </label>
-          </div>
-          {draft.period !== "none" && (
-            <label>
-              {draft.period === "day" ? "安排日期" : "选择目标所属的时间"}
-              <input
-                className="form-input"
-                min="0001-01-01"
-                max="9998-12-31"
-                type="date"
-                value={draft.date}
-                onChange={(e) =>
-                  setDraft({
-                    ...draft,
-                    date: normalizePlanDate(draft.period, e.target.value),
-                  })
-                }
-              />
-            </label>
-          )}
-          <label>
-            关联笔记（可选）
+            计划
             <select
               className="form-input"
-              aria-label="关联笔记"
-              value={draft.noteId}
-              onChange={(e) => setDraft({ ...draft, noteId: e.target.value })}
+              aria-label="计划"
+              value={draft.period}
+              onChange={(e) =>
+                setDraft({
+                  ...draft,
+                  period: e.target.value as Task["period"],
+                  date: normalizePlanDate(
+                    e.target.value,
+                    draft.date || today(data!.preferences.timezone),
+                  ),
+                })
+              }
             >
-              <option value="">不关联</option>
-              {draft.noteId &&
-                !data!.notes.some((n) => n.id === draft.noteId) && (
-                  <option value={draft.noteId}>
-                    关联笔记已删除（可重新选择）
-                  </option>
-                )}
-              {data!.notes.map((n) => (
-                <option key={n.id} value={n.id}>
-                  {n.title}
+              {[
+                ["none", "尚未安排"],
+                ["day", "某一天"],
+                ["week", "某一周的目标"],
+                ["month", "某个月的目标"],
+                ["year", "某一年的目标"],
+              ].map(([k, t]) => (
+                <option value={k} key={k}>
+                  {t}
                 </option>
               ))}
             </select>
           </label>
-          <p className="inline-note">
-            安排：{displayPlanLabel(draft.period, draft.date)}
-            。截止日期表示最晚完成时间，改期不会自动修改截止日期。
-          </p>
-        </>
-      )}
+          <label>
+            截止日期
+            <input
+              className="form-input"
+              min="0001-01-01"
+              max="9998-12-31"
+              type="date"
+              value={draft.due}
+              onChange={(e) => setDraft({ ...draft, due: e.target.value })}
+            />
+          </label>
+        </div>
+        {draft.period !== "none" && (
+          <label>
+            {draft.period === "day" ? "安排日期" : "选择目标所属的时间"}
+            <input
+              className="form-input"
+              min="0001-01-01"
+              max="9998-12-31"
+              type="date"
+              value={draft.date}
+              onChange={(e) =>
+                setDraft({
+                  ...draft,
+                  date: normalizePlanDate(draft.period, e.target.value),
+                })
+              }
+            />
+          </label>
+        )}
+        {!wrongScope && (
+          <TaskSources
+            task={base}
+            add={add}
+            remove={remove}
+            toggle={(id, exists) => {
+              const set = exists ? setRemove : setAdd;
+              set((ids) =>
+                ids.includes(id) ? ids.filter((i) => i !== id) : [...ids, id],
+              );
+            }}
+          />
+        )}
+        <p className="inline-note">
+          {displayPlanLabel(draft.period, draft.date)} · 改期不会修改截止日期。
+        </p>
+      </fieldset>
     </Modal>
   );
 }

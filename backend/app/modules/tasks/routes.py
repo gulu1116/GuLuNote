@@ -1,18 +1,17 @@
-from datetime import date, datetime
+from datetime import date
 from typing import Literal, Any
-from zoneinfo import ZoneInfo
 from fastapi import Request
 from pydantic import Field
 from sqlalchemy import select, update, func
-from app.core.types import Command, Expected, Counter, now
-from app.core.errors import require
+from app.core.types import Command, Expected, Input, now
+from app.core.errors import Problem, require
 from app.infrastructure.uow import transact
 from app.infrastructure.schema import settings
 from app.main import response, respond
-from app.core.errors import Problem
 from .schema import tasks
 from app.infrastructure.edit import task_proof, check
-from . import service
+from . import links, service
+from .listing import page
 
 
 class New(Command):
@@ -24,8 +23,22 @@ class New(Command):
     note_ids: list[str] = []
 
 
-class Edit(New):
-    expected_revision: Counter
+class Fields(Input):
+    title: str | None = Field(default=None, max_length=512)
+    description: str | None = None
+    plan_kind: Literal["none", "day", "week", "month", "year"] | None = None
+    plan_start: date | None = None
+    due_date: date | None = None
+
+
+class Edit(Fields, Expected):
+    note_ids: list[str] = []
+
+
+class Patch(Expected):
+    fields: Fields = Field(default_factory=Fields)
+    add_note_ids: list[str] = []
+    remove_note_ids: list[str] = []
 
 
 class Complete(Expected):
@@ -55,56 +68,26 @@ def register(app):
         anchor_date: date | None = None,
         completed: bool | None = None,
         q: str = "",
+        note_id: str | None = None,
         cursor: str | None = None,
         limit: int = 30,
     ):
-        from app.infrastructure.pagination import page
-
         with db.engine.connect().execution_options(isolation_level="REPEATABLE READ") as c:
-            library = db.identity(c)
-            lid = library["id"]
-            timezone = (
-                c.scalar(
-                    select(settings.c.value_json).where(
-                        settings.c.library_id == lid, settings.c.key == "timezone"
-                    )
-                )
-                or DEFAULTS["timezone"]
-            )
-            anchor = anchor_date or datetime.now(ZoneInfo(timezone)).date()
-            rows = []
-            for t in c.execute(
-                select(tasks)
-                .where(tasks.c.library_id == lid)
-                .order_by(tasks.c.updated_at.desc(), tasks.c.id)
-            ).mappings():
-                if completed is not None and bool(t["completed_at"]) != completed:
-                    continue
-                if q.casefold() not in (t["title"] + " " + t["description"]).casefold():
-                    continue
-                if service.in_view(t, view, anchor):
-                    item = service.public(t)
-                    item.update(task_proof(db, c, library, t))
-                    rows.append(item)
-        return response(
-            request,
-            page(
-                rows,
-                cursor,
-                limit,
-                [view, str(anchor_date), completed, q, [(r["id"], r["revision"]) for r in rows]],
-                (db.config.root / "secrets/session.key").read_bytes(),
-            ),
-        )
+            return response(request, page(db, c, view, anchor_date, completed, q, note_id,
+                                          cursor, limit))
 
-    def signed(tx, id):
-        row = (
-            tx.conn.execute(select(tasks).where(tasks.c.id == id, tasks.c.library_id == tx.lid))
-            .mappings()
-            .first()
-        )
-        require(row, "NOT_FOUND", "Task not found", 404)
-        return task_proof(db, tx.conn, tx.library, row)
+    @app.get("/api/v1/tasks/{id}")
+    def detail(id: str, request: Request):
+        with db.engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
+            library = db.identity(conn)
+            row = service.find(conn, library["id"], id)
+            return response(request, links.signed_rows(db, conn, library, [row])[0])
+
+    def signed(tx, id, removed=()):
+        row = service.find(tx.conn, tx.lid, id)
+        result = links.signed_rows(db, tx.conn, tx.library, [row])[0]
+        result["note_task_counts"] = links.counts(tx, set(result["note_ids"]).union(removed))
+        return result
 
     @app.post("/api/v1/tasks")
     def create(cmd: New, request: Request):
@@ -120,23 +103,26 @@ def register(app):
             details={"recovery": "refresh"},
         )
 
+    def modify(id, cmd, request, *, patch):
+        def execute(tx):
+            old = service.find(tx.conn, tx.lid, id)
+            check(cmd, task_proof(db, tx.conn, tx.library, old), cmd.expected_revision)
+            service.edit(tx, old, cmd, patch=patch)
+            return signed(tx, id, cmd.remove_note_ids if patch else ())
+
+        route = ("PATCH" if patch else "PUT") + " /tasks/" + id
+        return respond(request, transact(db, cmd, route, execute))
+
     @app.put("/api/v1/tasks/{id}")
     def edit(id: str, cmd: Edit, request: Request):
-        def execute(tx):
-            current = signed(tx, id)
-            check(cmd, current, cmd.expected_revision)
-            service.save(tx, cmd, id)
-            return signed(tx, id)
+        return modify(id, cmd, request, patch=False)
 
-        return respond(request, transact(db, cmd, "PUT /tasks/" + id, execute))
+    @app.patch("/api/v1/tasks/{id}")
+    def patch_task(id: str, cmd: Patch, request: Request):
+        return modify(id, cmd, request, patch=True)
 
     def change(tx, id, cmd):
-        t = (
-            tx.conn.execute(select(tasks).where(tasks.c.id == id, tasks.c.library_id == tx.lid))
-            .mappings()
-            .first()
-        )
-        require(t, "NOT_FOUND", "Task not found", 404)
+        t = service.find(tx.conn, tx.lid, id)
         rev = t["revision"]
         check(cmd, task_proof(db, tx.conn, tx.library, t), cmd.expected_revision)
         if bool(t["completed_at"]) != cmd.completed:
@@ -173,9 +159,16 @@ def register(app):
 
     @app.post("/api/v1/tasks/{id}/delete")
     def remove(id: str, cmd: Expected, request: Request):
+        def disabled(tx):
+            raise Problem(
+                "REVISION_CONFLICT",
+                "Task deletion is unavailable. Refresh the task list.",
+                details={"recovery": "refresh"},
+            )
+
         return respond(
             request,
-            transact(db, cmd, "POST /tasks/" + id + "/delete", refresh),
+            transact(db, cmd, "POST /tasks/" + id + "/delete", disabled),
         )
 
     @app.get("/api/v1/settings")

@@ -117,3 +117,33 @@ test("unavailable notes, tasks and PDFs redact generated answers and older proje
     expect(sanitizeCards([card], visible)[0].body).toBe("");
   }
 });
+
+test("a partial task page masks unknown sources without destroying their saved card", async () => {
+  const { sanitizeKnowledgeCache } = await import("../src/lib/knowledge-cache");
+  const { vi } = await import("vitest");
+  const card = {
+    kind: "study",
+    sources: [{ kind: "task", id: "other" }],
+    body: "saved",
+    payload: {},
+  } as unknown as KnowledgeCard;
+  const partial = { notes: [], assets: [], tasks: [], taskCursor: "next" };
+  let json = JSON.stringify([card]);
+  vi.stubGlobal("localStorage", {
+    length: 1,
+    key: () => "gulunote.cards.epoch.list",
+    getItem: () => json,
+    setItem: (_: string, v: string) => {
+      json = v;
+    },
+  });
+  try {
+    sanitizeKnowledgeCache(partial, "epoch");
+    expect(JSON.parse(json)[0].body).toBe("saved");
+    expect(sanitizeCards([card], partial)[0].body).toBe("");
+    sanitizeKnowledgeCache({ ...partial, taskCursor: null }, "epoch");
+    expect(JSON.parse(json)[0].body).toBe("");
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

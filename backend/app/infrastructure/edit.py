@@ -9,22 +9,40 @@ from .schema import heads
 
 
 def proof(db, conn, library, kind, row, state):
-    version = conn.scalar(
-        select(heads.c.authorization_version).where(heads.c.library_id == library["id"])
-    )
-    fields = {
-        "library_id": library["id"],
-        "library_epoch": library["epoch"],
-        "authorization_version": str(version),
-        "revision": str(row["revision"]),
-        "id": row["id"],
-        "state_hash": digest(state),
-    }
-    key = (db.config.root / "secrets/session.key").read_bytes()
-    require(len(key) == 32, "MAINTENANCE", "Invalid signing key", 423)
-    key = lan_scope.scoped(key, lan_scope.opening.get())
-    payload = canonical(["gulunote/edit/v1", kind, fields]).encode()
-    return {**fields, "edit_token": "v1." + hmac.digest(key, payload, "sha256").hex()}
+    return proof_factory(db, conn, library)(kind, row, state)
+
+
+def proof_factory(db, conn, library):
+    """只在当前读事务内复用授权版本。单项写入仍在锁内重新创建。"""
+    lid, epoch = library["id"], library["epoch"]
+    version = conn.scalar(select(heads.c.authorization_version).where(heads.c.library_id == lid))
+    require(version is not None, "LIBRARY_EPOCH_CHANGED", "Refresh the library")
+    transaction = conn.get_transaction()
+
+    def sign(kind, row, state):
+        require(
+            transaction is not None
+            and transaction.is_active
+            and conn.get_transaction() is transaction
+            and (library["id"], library["epoch"]) == (lid, epoch),
+            "LIBRARY_EPOCH_CHANGED",
+            "Refresh the library",
+        )
+        fields = {
+            "library_id": library["id"],
+            "library_epoch": library["epoch"],
+            "authorization_version": str(version),
+            "revision": str(row["revision"]),
+            "id": row["id"],
+            "state_hash": digest(state),
+        }
+        key = (db.config.root / "secrets/session.key").read_bytes()
+        require(len(key) == 32, "MAINTENANCE", "Invalid signing key", 423)
+        key = lan_scope.scoped(key, lan_scope.opening.get())
+        payload = canonical(["gulunote/edit/v1", kind, fields]).encode()
+        return {**fields, "edit_token": "v1." + hmac.digest(key, payload, "sha256").hex()}
+
+    return sign
 
 
 def check(command, current, revision):
