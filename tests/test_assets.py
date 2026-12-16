@@ -187,3 +187,88 @@ def test_same_name_retry(client):
         assert client.get("/api/v1/assets/"+aid+"/download").content==body
         ids.append(aid)
     assert len(set(ids))==3
+
+
+def test_lost_device_release_rescans_and_preserves_unknown(client, db):
+    from sqlalchemy import delete, select
+    from app.modules.assets.schema import refs
+    from test_note_recovery import scope
+
+    row = post(client, "/notes").json()["data"]
+    nid = row["id"]
+    url = "/api/v1/notes/"+nid+"/draft-assets"
+
+    def attachment(owner):
+        upload = post(client, "/uploads", note_id=owner, category="attachment",
+                      file_name="offline.txt", expected_bytes=4).json()["data"]["upload_id"]
+        assert client.put("/api/v1/uploads/"+upload+"/body", content=b"file",
+                          headers={"x-library-epoch":client.epoch,
+                                   "content-type":"application/octet-stream"}).status_code == 200
+        aid = post(client, "/uploads/"+upload+"/complete").json()["data"]["asset_id"]
+        assert post(client, "/notes/"+owner+"/assets/"+aid+"/detach",expected_revision="1").status_code == 200
+        return aid
+
+    first, second = attachment(nid), attachment(nid)
+    other = attachment(post(client,"/notes").json()["data"]["id"])
+    writer, d1, d2 = uid(), uid(), uid()
+
+    def body(device, action="hold", **fields):
+        return dict(scope(row), action=action, operation_id=uid(), device_id=device, writer_id=writer,
+                    expected_revision=row["revision"], asset_ids=[], **fields)
+
+    def send(payload):
+        return client.put(url, json=payload)
+
+    def preview(device):
+        data = send(body(device,"preview_release")).json()["data"]
+        assert {a["id"] for a in data["files"]} == {first, second}
+        return body(device, "release", preview_token=data["preview_token"])
+
+    assert send(dict(body(d1), library_epoch=uid())).status_code == 409
+    assert send(dict(body(d1), asset_ids=[other])).status_code == 409
+    assert send(body(d1)).json()["data"]["protected"] == 2
+    assert send(body(d1)).status_code == 200
+    assert post(client, "/deletion-previews/originals", asset_id=first).json()["data"]["protected"] == ["draft"]
+    assert not post(client, "/deletion-previews/originals", asset_id=other).json()["data"]["protected"]
+    stale = preview(d1)
+    assert send(body(d2)).status_code == 200
+    assert send(stale).status_code == 409
+    cmd = preview(d1)
+    assert send(dict(cmd, device_id=d2)).status_code == 409
+    assert send(dict(cmd, writer_id=uid())).status_code == 409
+    result = send(cmd).json()["data"]
+    assert result["released"] == 2 and all(a["protected"] == ["draft"] for a in result["files"])
+    assert send(cmd).json()["data"] == result
+    assert send(dict(cmd,operation_id=uid())).status_code == 409
+    with db.engine.begin() as conn:
+        conn.execute(refs.insert().values(asset_id=first, ref_kind="unknown", ref_owner_id=uid()))
+    result = send(preview(d2)).json()["data"]
+    assert {a["id"]:a["protected"] for a in result["files"]} == {first:["unknown"],second:[]}
+    preview_file = post(client, "/deletion-previews/originals", asset_id=first).json()["data"]
+    assert post(client,"/deletions/originals",asset_id=first,preview_token=preview_file["preview_token"]).status_code == 409
+    assert post(client,"/notes/"+nid+"/assets/"+first+"/detach",expected_revision="1").status_code == 409
+    deletion = post(client,"/deletion-previews",target_type="note",target_id=nid).json()["data"]
+    assert post(client,"/deletions",preview_token=deletion["preview_token"]).status_code == 409
+    with db.engine.begin() as conn:
+        assert conn.scalar(select(refs.c.ref_kind).where(refs.c.asset_id==first)) == "unknown"
+        conn.execute(delete(refs).where(refs.c.asset_id==first,refs.c.ref_kind=="unknown"))
+    from app.worker.main import run_once
+
+    def schedule():
+        token = post(client, "/deletion-previews/originals", asset_id=second).json()["data"]["preview_token"]
+        return post(client,"/deletions/originals",asset_id=second,preview_token=token).json()["data"]["job_id"]
+
+    def drain():
+        for _ in range(15):
+            if not run_once(db):
+                break
+
+    job = schedule()
+    assert send(body(d1)).json()["data"]["protected"] == 2
+    drain()
+    assert client.get(f"/api/v1/assets/{second}/download").content == b"file"
+    assert send(preview(d1)).status_code == 200
+    assert schedule() != job
+    drain()
+    assert client.get(f"/api/v1/assets/{second}/download").status_code == 410
+    assert client.get(f"/api/v1/assets/{other}/download").content == b"file"

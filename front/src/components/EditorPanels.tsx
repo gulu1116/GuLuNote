@@ -1,5 +1,11 @@
+import { savePendingEditor } from "../data/pending-editor";
 import { downloadBlob, safeName } from "../lib/export";
-import { api, write, canReviewOriginals } from "../data/server";
+import {
+  api,
+  write,
+  canReviewOriginals,
+  reviewDeviceAssets,
+} from "../data/server";
 import { Inspector } from "./Inspector";
 import { ServerAnalysis } from "./ServerAI";
 import { useState, useEffect } from "react";
@@ -133,6 +139,26 @@ export function Attachments({
     if (row) row.scrollIntoView({ block: "center" });
     else setError("附件位置已变化，请重新核对");
   }, []);
+  const [scan, setScan] = useState<string[]>([]);
+  async function releaseDevice() {
+    setBusy(true);
+    setError("");
+    setScan([]);
+    setFiles(null);
+    try {
+      await savePendingEditor(note.id);
+      const rows = await reviewDeviceAssets(note, (message) =>
+        confirm(message),
+      );
+      setScan(
+        rows.length ? rows : ["本次未解除任何占用，其他设备和未知依赖仍保留。"],
+      );
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
   async function review(id?: string) {
     setBusy(true);
     setError("");
@@ -192,6 +218,16 @@ export function Attachments({
       </label>
       {!demoMode && canReviewOriginals() && (
         <div>
+          <button
+            className="secondary"
+            disabled={busy}
+            onClick={() => void releaseDevice()}
+          >
+            核对本设备离线占用
+          </button>
+          {scan.map((line) => (
+            <p key={line}>{line}</p>
+          ))}
           <button
             className="secondary"
             disabled={busy}

@@ -1341,3 +1341,54 @@ it("reads one scoped page and only requested branches without pruning unloaded b
   origin.tree_revision = "2";
   await expect(server.readNotePage(filter)).rejects.toThrow("目录或知识库");
 });
+
+it("previews only this device's owner guard, keeps cancelled holds and rescans after confirmation", async () => {
+  const row = (await server.loadServer()).notes[0],
+    session = openEditor(row);
+  const original = fetch,
+    actions: any[] = [];
+  vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+    if (!url.endsWith("/draft-assets")) return original(url, options);
+    const body = JSON.parse(String(options.body));
+    actions.push(body);
+    if (body.action === "hold")
+      return Response.json({ data: { protected: 1 } });
+    return Response.json({
+      data: {
+        preview_token: "token",
+        files: [
+          {
+            id: "f",
+            name: "offline.txt",
+            bytes: 5,
+            sha256: "hash",
+            protected: ["draft", "unknown"],
+          },
+        ],
+      },
+    });
+  });
+  await server.protectAssets(note.id, session);
+  expect(actions[0]).toMatchObject({
+    library_id: "lib",
+    library_epoch: epoch,
+    expected_revision: "1",
+    writer_id: session.writer,
+    action: "hold",
+  });
+  expect(await server.reviewDeviceAssets(row, () => false)).toEqual([]);
+  expect(actions.map((a) => a.action)).toEqual(["hold", "preview_release"]);
+  const result = await server.reviewDeviceAssets(
+    row,
+    (message) => message.includes("offline.txt") && message.includes("hash"),
+  );
+  expect(result).toEqual(["f · draft、unknown"]);
+  expect(actions[3]).toMatchObject({
+    action: "release",
+    preview_token: "token",
+    device_id: actions[0].device_id,
+    writer_id: session.writer,
+  });
+  expect(await server.reviewDeviceAssets(row, () => true)).toEqual([]);
+  expect(actions).toHaveLength(4);
+});

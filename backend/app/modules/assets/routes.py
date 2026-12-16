@@ -227,7 +227,7 @@ def register(app):
                 "请先从正文移除引用",
             )
             require(not tx.conn.scalar(select(refs.c.asset_id).where(
-                refs.c.asset_id == aid, refs.c.ref_kind.in_(["draft","version","export","pending_insert"])
+                refs.c.asset_id == aid, refs.c.ref_kind != "explicit"
             )), "ASSET_IN_USE", "Draft, upload, history or export still needs the file")
             tx.conn.execute(
                 delete(refs).where(

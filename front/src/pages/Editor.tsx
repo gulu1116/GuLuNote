@@ -267,6 +267,32 @@ function NoteEditor({
   const [conflict, setConflict] = useState(false);
   const pinQueue = useRef(Promise.resolve());
   const lastPins = useRef("");
+  const holdOriginals = (text: string) => {
+    if (demoMode) return;
+    const active = session.current;
+    const pins = [
+      active.writer,
+      ...(text.match(/asset:[0-9a-f-]{36}/gi) || []),
+    ].join(",");
+    if (lastPins.current === pins) return;
+    lastPins.current = pins;
+    pinQueue.current = pinQueue.current
+      .then(() => protectAssets(note.id, active))
+      .catch(() => {
+        lastPins.current = "";
+        if (mounted.current && session.current === active)
+          setError("离线原件占用尚未确认，请勿清理原件");
+      });
+  };
+  useEffect(() => {
+    const hold = () => holdOriginals(current.current.body);
+    hold();
+    window.addEventListener("online", hold);
+    return () => window.removeEventListener("online", hold);
+  }, [note.id]);
+  useEffect(() => {
+    if (panel === "attachments") lastPins.current = "";
+  }, [panel]);
   const saveRef = useRef<(manual: boolean) => Promise<void>>(null!);
   const verifyLocal = async () => {
     if (demoMode) return true;
@@ -312,12 +338,7 @@ function NoteEditor({
       });
       if (seq.current === version && activeSession === session.current) {
         dirty.current = false;
-        if (!demoMode && lastPins.current) {
-          lastPins.current = "";
-          pinQueue.current = pinQueue.current
-            .then(() => protectAssets(note.id, activeSession, ""))
-            .catch(() => {});
-        }
+        lastPins.current = "";
         if (demoMode) await clearDraft(note.id, note.libraryEpoch);
         setUnsafe(false);
         setConflict(false);
@@ -466,17 +487,7 @@ function NoteEditor({
     setTitle(next.title);
     setBody(next.body);
     dirty.current = true;
-    const pins = (next.body.match(/asset:[0-9a-f-]{36}/g) || []).join(",");
-    if (!demoMode && lastPins.current !== pins) {
-      lastPins.current = pins;
-      const active = session.current;
-      pinQueue.current = pinQueue.current
-        .then(() => protectAssets(note.id, active, next.body))
-        .catch(() => {
-          lastPins.current = "";
-          if (mounted.current) setError("离线原件占用尚未确认，请勿清理原件");
-        });
-    }
+    holdOriginals(next.body);
     seq.current++;
     setStatus("有未保存更改");
     clearTimeout(draftTimer.current);

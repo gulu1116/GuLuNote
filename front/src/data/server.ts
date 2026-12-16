@@ -1430,20 +1430,129 @@ export async function uploadServer(
   };
 }
 
+type GuardFile = {
+  id: string;
+  name: string;
+  bytes: number;
+  sha256: string;
+  protected: string[];
+};
+function guardPrefix(id: string, origin: Origin) {
+  return ["ownerHold", origin.library_id, origin.library_epoch, id, ""].join(
+    ":",
+  );
+}
 export async function protectAssets(
   id: string,
   session: import("./edit-session").EditSession,
-  body: string,
 ) {
-  if (!session.origin) return;
-  const ids = [
-    ...new Set([...body.matchAll(/asset:([a-f0-9-]{36})/g)].map((m) => m[1])),
-  ];
-  checkScope(boot, session.origin);
-  await write(
+  if (!session.origin || session.noteId !== id) return;
+  const db = await local;
+  const tx = db.transaction("state", "readwrite");
+  const head = await tx.store.get(session.key);
+  const origin: Origin = head?.origin || session.origin;
+  if (
+    origin.library_id !== session.origin.library_id ||
+    origin.library_epoch !== session.epoch
+  )
+    throw Error("知识库已变化，不能登记离线占用");
+  const device = (await tx.store.get("device")) || uid();
+  await tx.store.put(device, "device");
+  const key = guardPrefix(id, origin) + session.writer;
+  const attempt = uid();
+  await tx.store.put(attempt, key);
+  await tx.done;
+  checkScope(boot, origin);
+  const result = await write(
     "/notes/" + id + "/draft-assets",
-    { ...identity(session.origin), writer_id: session.writer, asset_ids: ids },
+    {
+      ...identity(origin),
+      action: "hold",
+      expected_revision: origin.base_revision,
+      device_id: device,
+      writer_id: session.writer,
+      asset_ids: [],
+    },
     "PUT",
+  );
+  if (!result.protected) await forgetGuard(key, attempt);
+}
+async function forgetGuard(key: string, attempt: string) {
+  const tx = (await local).transaction("state", "readwrite");
+  if ((await tx.store.get(key)) === attempt) await tx.store.delete(key);
+  await tx.done;
+}
+export async function reviewDeviceAssets(
+  note: Note,
+  ask: (message: string) => boolean,
+) {
+  const origin = originalNote(note),
+    db = await local;
+  await assertSettled(note.id, origin);
+  checkScope(await connect(), origin);
+  const device = await db.get("state", "device");
+  if (!device) throw Error("没有本设备标识，保留所有占用");
+  const prefix = guardPrefix(note.id, origin);
+  const keys = await db.getAllKeys(
+    "state",
+    IDBKeyRange.bound(prefix, prefix + "\uffff"),
+  );
+  const rescanned = new Map<string, string[]>();
+  for (const k of keys) {
+    const key = String(k),
+      attempt = await db.get("state", key);
+    if (!attempt) continue;
+    const writer = key.slice(prefix.length);
+    const path = "/notes/" + note.id + "/draft-assets";
+    const body = {
+      ...identity(origin),
+      expected_revision: origin.base_revision,
+      device_id: device,
+      writer_id: writer,
+      asset_ids: [],
+    };
+    const preview: { files: GuardFile[]; preview_token: string } = await write(
+      path,
+      { ...body, action: "preview_release" },
+      "PUT",
+    );
+    if (!preview.files.length) {
+      await forgetGuard(key, attempt);
+      continue;
+    }
+    const impact = preview.files
+      .map((f) =>
+        [
+          f.name,
+          f.id,
+          f.bytes + " 字节",
+          f.sha256,
+          f.protected.join("、"),
+        ].join(" · "),
+      )
+      .join("\n");
+    if (
+      !ask(
+        "解除本设备会话 " +
+          writer.slice(-8) +
+          " 对以下原件的离线占用？请先确认对应页面和草稿均已同步。解除后会重新检查引用，原件保留。\n" +
+          impact,
+      )
+    )
+      continue;
+    await assertSettled(note.id, origin);
+    if ((await db.get("state", key)) !== attempt)
+      throw Error("占用已更新，请重新核对");
+    const result = await write(
+      path,
+      { ...body, action: "release", preview_token: preview.preview_token },
+      "PUT",
+    );
+    for (const file of result.files) rescanned.set(file.id, file.protected);
+    await forgetGuard(key, attempt);
+  }
+  return [...rescanned].map(
+    ([id, reasons]) => id + " · " + (reasons.join("、") || "未发现占用"),
   );
 }
 
