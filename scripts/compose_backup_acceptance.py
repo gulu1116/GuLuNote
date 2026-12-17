@@ -56,10 +56,19 @@ def rehearse(trial, preview_id=None, confirm=None):
         valid(tables["notes"] and tables["tasks"] and files, "Seed notes, tasks and originals")
         expected = inventory(tables, files)
         valid(digest(expected) == report["target_manifest"], "Backup changed")
+        work = directory / report["preview_id"]
+        # Keep the signed cutover plan intact. Rehearsal uses its own preservation copy.
+        locations = dict(
+            source_database=db.engine.url.database,
+            source_originals=db.asset_root.relative_to(config.root).as_posix(),
+            preservation_path=package.relative_to(config.root).as_posix(),
+            sha256=report["package"],
+            trial_originals=(work / "originals").relative_to(config.root).as_posix(),
+            planned_cutover_recovery=report["recovery"],
+        )
         if not preview_id:
-            return {"phase": "preview", "trial": trial, "report": report}
+            return dict(phase="preview", trial=trial, report=report, **locations)
 
-        work = directory / preview_id
         valid(work.resolve() == work and not work.exists(), "Choose a fresh preview")
         with maintenance(db, "backup"):
             before = current(db)
@@ -76,7 +85,7 @@ def rehearse(trial, preview_id=None, confirm=None):
             valid(describe(db, current(db), "restore", package, preview_id) == report,
                   "Source changed during rehearsal")
         return dict(phase="trial_verified", trial=trial, preview_id=preview_id,
-                    version=__version__, schema=revision, sha256=report["package"],
+                    version=__version__, schema=revision, **locations,
                     manifest=digest(expected), counts=report["counts"], pointer_unchanged=True)
     finally:
         db.engine.dispose()

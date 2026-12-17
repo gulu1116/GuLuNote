@@ -182,9 +182,11 @@ PYTHON
 args=(--env-file "$TEST_ENV" --override "$TEST_OVERRIDE" --project gulunote-acceptance-local
       --evidence "$TEST_EVIDENCE" --trial "$EMPTY_TRIAL")
 python3 scripts/compose_backup_acceptance.py "${args[@]}"
-# 人工核对 preview 文件中的 trial、report、包摘要与保全位置后，再带回同次的两项值
+# 人工核对 preview 文件中的 源库、试库、report、保全包位置与实测摘要后，再带回同次的两项值
 python3 scripts/compose_backup_acceptance.py "${args[@]}" --preview-id "$PREVIEW_ID" --confirm "$CONFIRMATION"
 ```
+
+两轮 JSON 中的路径均相对本次数据根。按 source_database 和 source_originals 核实实际源库及原件根（有活动指针时可能与初始配置不同）。首轮后打开 preservation_path 指向的 `backups/<trial>.zip`，用 sha256sum 核对 sha256 及 report.package，并用配套版本验包。trial_originals 指向 `backups/<preview_id>/originals`，首轮仅规划位置，第二轮成功后按该路径回读原件并再次核包。planned_cutover_recovery 和 report.recovery 的 `backups/<preview_id>/before.zip` 仅为正式切换计划，试装不生成该文件。
 
 首轮创建专用备份并预览。第二轮仅装入空试库和独立原件目录，核对全量主键与行摘要、目录结构、原件、版本及活动指针。trial_verified 只表明试装可回读。脚本不授予权限、不切换或启动应用。保留试库和证据，下一轮使用新库名。
 
