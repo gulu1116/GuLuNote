@@ -215,6 +215,15 @@ def _file_stamp(info):
     return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
 
+def _original_stat(path: Path):
+    # Windows Python 3.12 的 stat 和 fstat 对 ctime 含义不同。
+    # 重新打开当前路径，既核对是否换件，也与读原件时的句柄使用同一时间来源。
+    if os.name == "nt":
+        with path.open("rb") as current:
+            return os.fstat(current.fileno())
+    return path.stat()
+
+
 def _verify_original(root, asset, snapshot=None):
     path = root / asset["storage_key"]
     require(
@@ -318,7 +327,7 @@ def thumbnail(db, job):
         )
         notes.get(tx.conn, tx.lid, source["owner_note_id"])
         require(
-            original.resolve() == original and _file_stamp(original.stat()) == stamp,
+            original.resolve() == original and _file_stamp(_original_stat(original)) == stamp,
             "ASSET_CHANGED", "Original changed before publication",
         )
         if status == "ready":
