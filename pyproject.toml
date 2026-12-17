@@ -1,6 +1,6 @@
 [project]
 name = "gulunote-system"
-version = "0.4.1"
+version = "0.5.0"
 requires-python = ">=3.12,<3.13"
 dependencies = ["fastapi==0.161.1", "pydantic==2.10.4", "pypdf==6.21.4", "SQLAlchemy==2.0.36", "alembic==1.14.0", "PyMySQL==1.1.1", "cryptography==50.0.2", "httpx==0.28.1", "uvicorn==0.34.0", "markdown-it-py==3.0.0", "Pillow==13.0.0", "python-multipart==0.0.32", "playwright==1.49.1"]
 [project.optional-dependencies]

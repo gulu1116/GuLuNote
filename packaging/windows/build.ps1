@@ -11,6 +11,8 @@ param(
 Set-Location -LiteralPath $RepoRoot
 if ($env:OS -ne 'Windows_NT' -or -not [Environment]::Is64BitOperatingSystem) { throw 'Windows x64 build environment required' }
 if ($Version -notmatch '^\d+\.\d+\.\d+(-[A-Za-z0-9.-]+)?$') { throw 'Invalid version' }
+$Product = (Get-Content -Raw -LiteralPath "$RepoRoot\front\package.json" | ConvertFrom-Json).version
+if ($Version -cne $Product) { throw "Build version must match the frontend package" }
 $Source = Get-SourceInfo
 $Dirty = $Source.dirty
 if ($Dirty -and -not $AllowDirty) { throw 'Use a clean source checkout; internal test builds require -AllowDirty' }
@@ -30,6 +32,7 @@ $Wheelhouse = Join-Path $CachePath 'wheelhouse'
 $PipArgs = @('-m','pip','install','--no-index','--find-links',$Wheelhouse,'-r',"$RepoRoot\requirements.lock",'-r',"$PSScriptRoot\requirements-windows.lock",'-r',"$PSScriptRoot\requirements-build.lock")
 Invoke-Checked $Python $PipArgs
 Invoke-Checked $Python @('-m','pip','install','--no-index','--no-build-isolation','--no-deps',$RepoRoot)
+Invoke-Checked $Python @("-c", "import app, importlib.metadata as m; assert app.__version__ == m.version('gulunote-system') == '$Version'")
 $env:VITE_DATA_MODE = 'api'
 $NpmArgs = @('--prefix',"$RepoRoot\front",'ci','--cache',"$CachePath\npm")
 if ($Offline) { $NpmArgs += '--offline' }
