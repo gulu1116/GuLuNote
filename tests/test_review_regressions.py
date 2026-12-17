@@ -109,7 +109,8 @@ def test_export_pins_survive_note_deletion_and_release_on_cancel(client, db):
     aid = upload(client, nid)
     export = post(client, "/exports", kind="note_markdown", target_ids=[nid]).json()["data"]
     preview = post(client, "/deletion-previews", target_type="note", target_id=nid).json()["data"]
-    post(client, "/deletions", preview_token=preview["preview_token"])
+    denied = post(client, "/deletions", preview_token=preview["preview_token"])
+    assert denied.status_code == 409 and denied.json()["error"]["code"] == "ASSET_IN_USE"
     with db.engine.connect() as c:
         a = c.execute(select(assets).where(assets.c.id == aid)).mappings().one()
         assert c.scalar(
@@ -117,6 +118,16 @@ def test_export_pins_survive_note_deletion_and_release_on_cancel(client, db):
         )
         assert (db.asset_root / a["storage_key"]).read_bytes() == b"data"
     assert post(client, "/jobs/" + export["job_id"] + "/cancel").status_code == 200
+    for _ in range(8):
+        if not run_once(db):
+            break
+    assert (db.asset_root / a["storage_key"]).read_bytes() == b"data"
+    with db.engine.connect() as c:
+        assert not c.scalar(
+            select(refs.c.asset_id).where(refs.c.asset_id == aid, refs.c.ref_kind == "export")
+        )
+    preview = post(client, "/deletion-previews", target_type="note", target_id=nid).json()["data"]
+    assert post(client, "/deletions", preview_token=preview["preview_token"]).status_code == 200
     for _ in range(8):
         if not run_once(db):
             break
@@ -240,6 +251,13 @@ def test_detached_assets_observe_grace_period_and_gc_preserves_active_refs(clien
     for _ in range(5):
         if not run_once(db):
             break
+    assert client.get(f"/api/v1/assets/{removed}/download").content == b"data"
+    info = post(client, "/deletion-previews/originals", asset_id=removed).json()["data"]
+    assert not info["protected"]
+    assert post(
+        client, "/deletions/originals", asset_id=removed, preview_token=info["preview_token"]
+    ).status_code == 200
+    assert run_once(db)
     assert client.get(f"/api/v1/assets/{removed}/download").status_code == 410
     assert client.get(f"/api/v1/assets/{retained}/download").content == b"data"
 
@@ -275,23 +293,24 @@ def test_invalid_task_dates_and_views_return_validation_errors(client):
     )
 
 
-def test_restore_restarts_pending_local_cleanup_in_new_epoch(client, db, tmp_path):
+def test_restore_quarantines_pending_local_cleanup_in_new_epoch(client, db, tmp_path):
     from app.modules.notes.schema import notes
 
     nid = post(client, "/notes", title="删除中的笔记").json()["data"]["id"]
     preview = post(client, "/deletion-previews", target_type="note", target_id=nid).json()["data"]
-    post(client, "/deletions", preview_token=preview["preview_token"])
+    assert post(client, "/deletions", preview_token=preview["preview_token"]).status_code == 200
     target = tmp_path / "pending-cleanup.zip"
     maintenance.backup(db, target)
-    maintenance.restore(db, target, True)
-    fresh = Database(db.config)
-    try:
-        assert run_once(fresh)
+    from restore_trial import restore_trial
+
+    with restore_trial(db, target, tmp_path) as fresh:
+        # An old-epoch delete must never resume automatically in the restored copy.
+        assert not run_once(fresh)
         with fresh.engine.connect() as c:
-            assert not c.scalar(select(notes.c.id).where(notes.c.id == nid))
-    finally:
-        fresh.engine.dispose()
-        db.gate.active.unlink(missing_ok=True)
+            assert c.scalar(select(notes.c.state).where(notes.c.id == nid)) == "deleting"
+            job = c.execute(select(jobs).where(jobs.c.type == "delete")).mappings().one()
+            assert job["epoch"] == client.epoch and job["cancel_requested"]
+            assert job["state"] == "needs_confirmation" and job["attempt"] == 0
 
 
 def test_restore_rejects_storage_paths_even_for_deleted_assets(client, db, tmp_path):
@@ -309,8 +328,12 @@ def test_restore_rejects_storage_paths_even_for_deleted_assets(client, db, tmp_p
     files.pop("manifest.json")
     malicious = tmp_path / "malicious.zip"
     pack(malicious, files, manifest)
+    from app.supervisor.cutover import current, preview
+
+    before = current(db)
     with pytest.raises(Problem) as error:
-        maintenance.restore(db, malicious, True)
+        preview(db, "restore", malicious)
+    assert current(db) == before and not db.gate.active.exists()
     assert error.value.code == "INVALID_BACKUP"
     assert not db.gate.intent.exists()
 

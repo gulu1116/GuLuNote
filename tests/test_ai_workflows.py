@@ -6,14 +6,24 @@ from app.modules.ai.schema import rules
 from app.modules.ai import service
 from app.worker.main import run_once
 from test_notes import post
+from test_readable_history import enable, send
+from test_object_fields import command
+from test_workspace import batch, preview
 
 
-def rule_setup(client, mode="suggest", limit=20):
+def rule_setup(client, db, mode="suggest", limit=20):
+    enable(client)
     roots = {
         s["code"]: s["root_folder_id"]
         for s in client.get("/api/v1/sections").json()["data"]["items"]
     }
     provider = post(client, "/providers", display_name="模拟", kind="mock").json()["data"]
+    check = post(client, f"/providers/{provider['id']}/test", expected_revision="1")
+    assert check.status_code == 200
+    drain(db)
+    state = batch(client, preview(client, {"automation_enabled": True}))["feature_state"]
+    assert state["automation"]
+    client.headers["X-Feature-Version"] = state["version"]
     values = dict(
         name="数据库整理",
         source_folder_id=roots["inbox"],
@@ -49,7 +59,7 @@ def drain(db):
 
 
 def test_automatic_rule_debounces_and_user_move_is_protected(client, db):
-    rule, values, roots = rule_setup(client, "organize")
+    rule, values, roots = rule_setup(client, db, "organize")
     note = post(client, "/notes", title="MySQL 排查", markdown="正文保持").json()["data"]
     with db.engine.connect() as conn:
         job = conn.execute(select(jobs).where(jobs.c.type == "ai_auto_prepare")).mappings().one()
@@ -65,18 +75,18 @@ def test_automatic_rule_debounces_and_user_move_is_protected(client, db):
     assert actual["markdown"] == "正文保持"
     op = client.get("/api/v1/ai/organization/operations").json()["data"]["items"][0]
     assert op["payload_json"]["automatic"]
-    post(
-        client,
-        f"/notes/{note['id']}/move",
-        expected_revision=actual["revision"],
-        target_folder_id=roots["inbox"],
+    moved = client.patch(
+        f"/api/v1/notes/{note['id']}/metadata",
+        json=command(actual, expected_tree_revision=actual["tree_revision"],
+                     target_folder_id=roots["inbox"]),
     )
+    assert moved.status_code == 200 and moved.json()["data"]["manual_folder"]
     again = post(client, f"/ai/organization/rules/{rule['id']}/run").json()["data"]
     assert again["queued"] == 0
 
 
 def test_pause_cancels_pending_work_and_daily_limit_is_per_rule(client, db):
-    rule, values, roots = rule_setup(client, limit=1)
+    rule, values, roots = rule_setup(client, db, limit=1)
     post(client, "/notes", title="MySQL 一", markdown="资料")
     post(client, "/notes", title="MySQL 二", markdown="资料")
     release(db)
@@ -103,7 +113,7 @@ def test_pause_cancels_pending_work_and_daily_limit_is_per_rule(client, db):
 
 
 def test_automatic_rules_cannot_classify_back_into_inbox(client, db):
-    _, values, roots = rule_setup(client)
+    _, values, roots = rule_setup(client, db)
     response = post(
         client,
         "/ai/organization/rules",
@@ -119,6 +129,7 @@ def test_automatic_rules_cannot_classify_back_into_inbox(client, db):
 
 
 def test_actions_are_source_checked_and_not_duplicated(client, db, monkeypatch):
+    enable(client)
     note = post(client, "/notes", title="会议", markdown="需要核对日志，截止 2026-11-01。").json()[
         "data"
     ]
@@ -140,9 +151,9 @@ def test_actions_are_source_checked_and_not_duplicated(client, db, monkeypatch):
             ],
         },
     )
-    rid = post(
+    rid = send(
         client, "/ai/analyses", note_id=note["id"], source_revision="1", provider_id=provider["id"]
-    ).json()["data"]["request_id"]
+    )["request_id"]
     assert run_once(db)
     action = post(client, f"/ai/requests/{rid}/actions", kind="task", due_date="2026-11-01").json()[
         "data"
@@ -151,9 +162,9 @@ def test_actions_are_source_checked_and_not_duplicated(client, db, monkeypatch):
         "data"
     ]
     assert action["id"] == repeat["id"] and repeat["already_created"]
-    another = post(
+    another = send(
         client, "/ai/analyses", note_id=note["id"], source_revision="1", provider_id=provider["id"]
-    ).json()["data"]["request_id"]
+    )["request_id"]
     assert run_once(db)
     same_action = post(client, f"/ai/requests/{another}/actions", kind="task").json()["data"]
     assert same_action["id"] == action["id"] and same_action["already_created"]
@@ -175,15 +186,13 @@ def test_actions_are_source_checked_and_not_duplicated(client, db, monkeypatch):
 
 
 def test_sessions_remember_titles_and_history_is_scoped(client, db):
-    post(client, "/notes", title="MySQL", markdown="日志资料")
+    enable(client)
+    note = post(client, "/notes", title="MySQL", markdown="日志资料").json()["data"]
     provider = post(client, "/providers", display_name="模拟", kind="mock").json()["data"]
-    first = post(client, "/ai/questions", question="MySQL", provider_id=provider["id"]).json()[
-        "data"
-    ]
+    scope = {"kind": "selected_notes", "note_ids": [note["id"]]}
+    first = send(client, "/ai/questions", question="MySQL", provider_id=provider["id"], scope=scope)
     assert run_once(db)
-    second = post(client, "/ai/questions", question="日志", provider_id=provider["id"]).json()[
-        "data"
-    ]
+    second = send(client, "/ai/questions", question="日志", provider_id=provider["id"], scope=scope)
     assert run_once(db)
     rows = client.get("/api/v1/ai/sessions").json()["data"]["items"]
     assert len(rows) == 2
@@ -241,17 +250,37 @@ def test_action_dates_and_forged_quotes_are_rejected():
 
 
 def test_restore_pauses_automation_even_when_backed_up_enabled(client, db, tmp_path):
-    from app.supervisor.backup import backup, restore
-    from app.infrastructure.db import Database
+    from app.supervisor.backup import backup
+    from restore_trial import restore_trial
 
-    rule_setup(client)
+    original, _, _ = rule_setup(client, db)
+    with db.engine.connect() as conn:
+        assert conn.scalar(select(rules.c.enabled).where(rules.c.id == original["id"])) is True
     path = tmp_path / "rules.zip"
     backup(db, path)
-    restore(db, path, True)
-    restored = Database(db.config)
-    try:
+    with restore_trial(db, path, tmp_path) as restored:
         with restored.engine.connect() as conn:
             rule = conn.execute(select(rules)).mappings().one()
             assert not rule["enabled"] and rule["revision"] == 2
-    finally:
-        restored.engine.dispose()
+            assert rule["id"] == original["id"]
+
+
+def test_unconfirmed_ai_writes_never_enqueue(client, db):
+    note = post(client, "/notes", title="范围", markdown="只读").json()["data"]
+    provider = post(client, "/providers", display_name="模拟", kind="mock").json()["data"]
+    calls = [
+        ("/ai/analyses", dict(note_id=note["id"], source_revision=note["revision"])),
+        ("/ai/organization/batches", dict(note_ids=[note["id"]])),
+        ("/ai/questions", dict(question="问题", scope={"kind": "selected_notes",
+                                                    "note_ids": [note["id"]]})),
+    ]
+    for status, code in [(403, "FEATURE_DISABLED"), (409, "UPGRADE_REQUIRED")]:
+        if status == 409:
+            enable(client)
+        for route, fields in calls:
+            denied = post(client, route, provider_id=provider["id"], **fields)
+            assert denied.status_code == status and denied.json()["error"]["code"] == code
+        with db.engine.connect() as conn:
+            assert not conn.scalar(select(jobs.c.id).where(
+                jobs.c.type.in_(["ai_question", "ai_analysis"])
+            ))
