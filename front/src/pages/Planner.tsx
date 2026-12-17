@@ -18,6 +18,12 @@ import { WeekPlanner } from "../components/WeekPlanner";
 export function Planner() {
   const { data, run, notify, mode } = useLibrary();
   const quickInput = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const doneToggle = useRef<HTMLInputElement>(null);
+  const returnTo = useRef<{
+    task: Task;
+    control: "check" | "task-title" | "task-details-button";
+  } | null>(null);
   const mutation = useRef(false);
   const dragged = useRef<Task | null>(null);
   const [params, setParams] = useSearchParams();
@@ -49,6 +55,22 @@ export function Planner() {
     [editing, setEditing] = useState<Task | null>(null),
     [showDone, setShowDone] = useState(false),
     [busy, setBusy] = useState("");
+  // 写回会按新修订重建整行，弹窗保存的旧按钮可能已不在文档中。
+  useEffect(() => {
+    if (busy || editing || !returnTo.current) return;
+    const { task, control } = returnTo.current;
+    returnTo.current = null;
+    if (
+      document.activeElement !== document.body ||
+      !sameScope(task.scope, data!.taskScope)
+    )
+      return;
+    const button = list.current?.querySelector<HTMLButtonElement>(
+      `[data-task-id="${CSS.escape(task.id)}"] .${control}`,
+    );
+    if (button?.getClientRects().length) button.focus();
+    else doneToggle.current?.focus();
+  }, [busy, editing, data!.taskScope]);
   const taskId = params.get("task");
   useEffect(() => {
     if (!taskId || editing?.id === taskId) return;
@@ -188,6 +210,7 @@ export function Planner() {
     <div
       className={`planner-item ${t.done ? "done" : ""}`}
       key={taskKey(t)}
+      data-task-id={t.id}
       draggable={view === "week" && calendar && !busy}
       onDragStart={(e) => {
         dragged.current = t;
@@ -200,16 +223,20 @@ export function Planner() {
         aria-label={`${t.done ? "撤销完成" : "完成"}${t.title}`}
         aria-pressed={t.done}
         disabled={!!busy}
-        onClick={() =>
-          void save({ type: "task.complete", task: t, completed: !t.done })
-        }
+        onClick={() => {
+          returnTo.current = { task: t, control: "check" };
+          void save({ type: "task.complete", task: t, completed: !t.done });
+        }}
       >
         {t.done && <Icon name="check" />}
       </button>
       <div className="task-main">
         <button
           className="text-button task-title"
-          onClick={() => setEditing(t)}
+          onClick={() => {
+            returnTo.current = { task: t, control: "task-title" };
+            setEditing(t);
+          }}
         >
           {t.title}
         </button>
@@ -236,7 +263,10 @@ export function Planner() {
       <button
         className="secondary task-details-button"
         aria-label={`编辑${t.title}`}
-        onClick={() => setEditing(t)}
+        onClick={() => {
+          returnTo.current = { task: t, control: "task-details-button" };
+          setEditing(t);
+        }}
       >
         详情 / 改期
       </button>
@@ -280,7 +310,7 @@ export function Planner() {
             </button>
           ))}
         </nav>
-        <div className="planner-content">
+        <div className="planner-content" ref={list}>
           <MoreTasks />
           <div className="planner-toolbar">
             <h2>{view === "week" ? "周计划" : views[view]}</h2>
@@ -467,6 +497,7 @@ export function Planner() {
             <label className="checkline">
               <input
                 type="checkbox"
+                ref={doneToggle}
                 checked={showDone}
                 onChange={(e) => setShowDone(e.target.checked)}
               />
