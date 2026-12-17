@@ -837,6 +837,9 @@ export function Assistant() {
                       </button>
                     </div>
                   ))}
+                  <p className="inline-note">
+                    这里只列出当前范围内已加载的 PDF。找不到附件时，请先打开所属笔记，再从侧栏返回助手。
+                  </p>
                   <PdfSources
                     assets={allowedAssets}
                     selected={pdfIds}
