@@ -1,6 +1,7 @@
 """原件下载。每次请求前固定专库的登记和文件样本。"""
 
 from hashlib import sha256
+import os
 from unittest.mock import patch
 
 import pytest
@@ -75,3 +76,28 @@ def test_download_checks_owner_before_opening_original(client, db):
         assert refused.status_code == 410 and refused.json()["error"]["code"] == "NOTE_DELETED"
         copy.assert_not_called()
     assert snapshot(db) == before
+
+
+def test_download_rechecks_current_path_after_copy(client, db):
+    original = b"same bytes"
+    aid = upload_image(client, original)
+    path = db.asset_root / aid / "original"
+    url = f"/api/v1/assets/{aid}/download"
+    # 改元数据后仍是原件。换成同内容、同长度、同修改时间的新文件则必须拒绝。
+    os.utime(path, (1700000000, 1700000000))
+    assert client.get(url).content == original
+    verify = routes.service._verify_original
+
+    def replace_after_copy(*args):
+        stamp = verify(*args)
+        other = path.with_name("replacement")
+        other.write_bytes(original)
+        os.utime(other, (1700000000, 1700000000))
+        other.replace(path)
+        return stamp
+
+    with patch.object(routes.service, "_verify_original", replace_after_copy):
+        refused = client.get(url)
+    assert refused.status_code == 503
+    assert refused.json()["error"]["code"] == "STORAGE_UNAVAILABLE"
+    assert "content-disposition" not in refused.headers

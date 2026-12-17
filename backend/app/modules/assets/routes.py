@@ -61,7 +61,7 @@ def _copy_download(root, asset, snapshot):
         if exc.code != "ASSET_CHANGED":
             raise
         raise OSError("Original unavailable") from None
-    info = (root / asset["storage_key"]).stat()
+    info = service._original_stat(root / asset["storage_key"])
     if service._file_stamp(info) != stamp or snapshot.tell() != asset["bytes"]:
         raise OSError("Original changed")
     snapshot.seek(0)
