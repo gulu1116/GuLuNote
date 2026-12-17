@@ -1,3 +1,4 @@
+import { sha256 } from "./sha256";
 import { uid } from "./types";
 
 export type UploadAnchor = {
@@ -75,11 +76,11 @@ export function replaceAnchor(
   return source.replace(text, () => (assetId ? link : ""));
 }
 export async function checksum(file: Blob) {
-  return [
-    ...new Uint8Array(
-      await crypto.subtle.digest("SHA-256", await file.arrayBuffer()),
-    ),
-  ]
+  const bytes = await file.arrayBuffer();
+  const digest = crypto.subtle
+    ? await crypto.subtle.digest("SHA-256", bytes)
+    : sha256(bytes);
+  return [...new Uint8Array(digest)]
     .map((n) => n.toString(16).padStart(2, "0"))
     .join("");
 }
