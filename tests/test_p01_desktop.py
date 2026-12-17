@@ -325,11 +325,24 @@ def source_process(command, *, cwd, env, **kwargs):
     print("OK trial", source["schema_revision"], command[2], "test socket only", file=sys.stderr)
 
 
-def exercise_desktop(db, schemas, credentials, mode="upgrade"):
+def exercise_desktop(db, schemas, credentials, mode="upgrade", *, with_receipt=True):
     from app.desktop.build_identity import fingerprint
 
     root = db.config.root.parent / "desktop"
     assert "test" in root.parts and not root.exists()
+    # A used source has operation receipts. They are intentionally absent from trial packages.
+    from app.infrastructure.schema import receipts
+    from app.core.types import uid
+
+    used = with_receipt and mode in ("upgrade", "restore")
+    if used:
+        assert db.config.mode == "test" and db.engine.url.database.startswith("gulunote_test_")
+        lib = current(db)[1]["libraries"][0]
+        with db.engine.begin() as conn:
+            conn.execute(receipts.insert().values(
+                library_id=lib["id"], epoch=lib["epoch"], operation_id=uid(),
+                http_status=200, request_hash="a" * 64, response_json={"applied": True},
+            ))
     bundle = installation(root)
     (root / "runtime").mkdir()
     old = "0.4.1"
@@ -517,11 +530,27 @@ def exercise_desktop(db, schemas, credentials, mode="upgrade"):
         assert current(active) == before and gate.read_active() == result["new"]
         assert read(gate.journal) == result and not gate.intent.exists()
         args = ("release", "--preview-id", identity)
+        assert not before[1]["operation_receipts"] and not protected[1]["operation_receipts"]
+        if used:
+            assert result["trial_readback"] != result["source"]
+            print("OK source retains receipts, trial matches sanitized backup")
         with patch("app.desktop.trial.disconnected", return_value=False), pytest.raises(SystemExit):
             invoke(*args)
         with offline.exclusive(config.library / "runtime/write.lock"), pytest.raises(SystemExit):
             invoke(*args)
         permission = invoke(*args)
+        if mode in ("upgrade", "restore"):
+            assert bool(current(db)[1]["operation_receipts"]) == used
+            for file in (directory / "before.zip", next(db.asset_root.glob("*/original")),
+                         next((directory / "trial-originals").glob("*/original"))):
+                raw = file.read_bytes()
+                try:
+                    file.write_bytes(raw + b"changed")
+                    with pytest.raises(SystemExit):
+                        invoke(*args, "--confirm", permission["confirmation"])
+                finally:
+                    file.write_bytes(raw)
+            print("OK original file, package and trial damage refused", used)
         assert permission["confirmation"] not in (checked["confirmation"], report["confirmation"])
         with pytest.raises(SystemExit):
             invoke(*args, "--confirm", checked["confirmation"])

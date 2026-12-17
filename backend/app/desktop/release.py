@@ -36,7 +36,7 @@ def release(config, db, identity, confirmation, request_path):
         return receipt
 
     # 取回预检核对活动库首写、水位、基线、原套、保全包和试恢复，不执行导出。
-    checked = retrieve(db, identity, None)
+    checked = retrieve(db, identity, None, for_release=True)
     before = read(directory / "preview.json")
     request = read(request_path)
     report = request["preview"]
@@ -65,8 +65,8 @@ def release(config, db, identity, confirmation, request_path):
           and before["target_build"] == slot.name, "Target build changed")
     previous = slot.parent / name
     actual, approved = trial_identity(previous, read(payload).get("trial_builds", []))
-    valid((approved or previous == slot) and actual == source == before["source_build"]
-          and record["trial_readback"] == record["source"], "Original build or trial changed")
+    valid((approved or previous == slot) and actual == source == before["source_build"],
+          "Original build changed")
     preview = dict(id=identity, phase="verified", mode=record["mode"], new=target,
                    source_build=actual, target_build=target_build, protected=record["protected"],
                    baseline=record["baseline"])

@@ -13,7 +13,7 @@ from app.supervisor.cutover import current, read
 from app.supervisor.inventory import capture, inventory, read_package, valid
 
 
-def retrieve(db, identity, confirmation):
+def retrieve(db, identity, confirmation, *, for_release=False):
     # Caller holds launcher, instance and write locks.
     gate = db.gate
     root = db.config.root
@@ -62,6 +62,9 @@ def retrieve(db, identity, confirmation):
     with isolated(db, record["trial"]) as trial, trial.connect() as conn:
         actual = capture(conn, trial_root)
         valid(actual == protected, "Trial changed")
+        if for_release:
+            # 原库含有回执等授权信息，试恢复回读应匹配已剥离授权的保全包。
+            valid(record["trial_readback"] == digest(inventory(*actual[1:])), "Trial readback changed")
     result = dict(
         id=identity, phase="verified", mode=record["mode"], confirmation=digest(record),
         candidate_notes=[{k: r[k] for k in ("id", "title", "markdown")} for r in data["notes"]],
