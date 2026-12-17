@@ -12,6 +12,7 @@ const messages: Record<string, string> = {
   PDF_NOT_READY: "请先在附件区域读取 PDF 文字，再勾选提问。",
   RULE_PAUSED: "规则已暂停或修改，旧任务已停止",
   RULE_CHANGED: "规则目标或用户位置已变化，请重新核对",
+  ASSET_DELETED: "附件已解绑或删除，无法继续使用这份资料。",
   NOTE_DELETED: "资料已移入回收站或已删除",
   NO_EVIDENCE: "没有可使用的资料依据",
   sources_deleted: "原始资料已删除，本次结果已失效",

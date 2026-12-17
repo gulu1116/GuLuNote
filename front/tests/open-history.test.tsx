@@ -1062,3 +1062,42 @@ for (const sample of transitions)
       expect(cached().history.at(-1).body).toBe(sample.body);
     },
   );
+
+it.each(["history", "live"])(
+  "requires a fresh selection for a detached PDF (%s) without sending the draft",
+  async (path) => {
+    await open();
+    const pending = {
+      ...turn,
+      state: "needs_confirmation",
+      error: "ASSET_DELETED",
+      result_json: null,
+    };
+    if (path === "history") {
+      page.api.mockResolvedValueOnce({ items: [pending], next_before: null });
+      await focus();
+    } else {
+      page.ask.mockImplementationOnce(async (_q, _scope, _data, _signal, progress) => {
+        progress(pending);
+        throw Error(pending.error);
+      });
+      await act(async () => messages().submit("original"));
+    }
+    const props = messages();
+    const blocked = props.entries.find((e: any) => e.status === pending.state);
+    expect(blocked.error).toContain("附件已解绑或删除");
+    const render = (locked: boolean) =>
+      walk(ConversationMessages({ ...props, entries: [blocked], locked }));
+    const button = (locked: boolean) =>
+      render(locked).find((e) => e.props?.children === "重新选择资料").props;
+    expect(render(false)).toContain("需要重新确认。请重新选择资料，核对发送预览后再确认发送。");
+    expect(render(false)).not.toContain("用当前配置重试");
+    expect(button(true).disabled).toBe(true);
+    expect(button(false).disabled).toBe(false);
+    const before = page.ask.mock.calls.length;
+    await act(async () => button(false).onClick());
+    expect(slot("textarea").value).toBe("local input");
+    expect(nodes.find((e) => e.props?.children === "确认范围").props.disabled).toBe(true);
+    expect(page.ask.mock.calls).toHaveLength(before);
+  },
+);

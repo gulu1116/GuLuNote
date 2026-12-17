@@ -144,6 +144,7 @@ export function Assistant() {
     [scope, setScope] = useState(initial?.scope || "all"),
     [selected, setSelected] = useState<string[]>(initial?.selected || []),
     [scopeOpen, setScopeOpen] = useState(false);
+  const [reselecting, setReselecting] = useState(false);
   const [draftScope, setDraftScope] = useState("all");
   const [draftSelected, setDraftSelected] = useState<string[]>([]);
   const [provider, setProvider] = useState<Provider>(),
@@ -543,7 +544,14 @@ export function Assistant() {
           });
           setEntries((items) =>
             items.map((e) =>
-              e.id === id ? { ...e, phase: r.phase, serverId: r.id } : e,
+              e.id === id
+                ? {
+                    ...e,
+                    phase: r.phase,
+                    serverId: r.id,
+                    status: r.state === "needs_confirmation" ? r.state : e.status,
+                  }
+                : e,
             ),
           );
         },
@@ -583,7 +591,11 @@ export function Assistant() {
                   (e as Error).name === "AbortError"
                     ? "已停止，本次未得到完整回答。"
                     : aiErrorMessage((e as Error).message),
-                status: abort.signal.aborted ? "cancelled" : "failed",
+                status: abort.signal.aborted
+                  ? "cancelled"
+                  : item.status === "needs_confirmation"
+                    ? item.status
+                    : "failed",
               }
             : item,
         ),
@@ -744,6 +756,7 @@ export function Assistant() {
                 className="text-button"
                 disabled={locked}
                 onClick={() => {
+                  setReselecting(false);
                   setDraftScope(scope);
                   setDraftSelected(selected);
                   setSettingsOpen(false);
@@ -916,6 +929,14 @@ export function Assistant() {
               if (row) setCitation({ request: row.id, id: e.id });
             }}
             setError={setError}
+            reselect={(text) => {
+              setQuestion((current) => current || text);
+              setReselecting(true);
+              setDraftScope("selected");
+              setDraftSelected([]);
+              setSettingsOpen(false);
+              setScopeOpen(true);
+            }}
             submit={submit}
           />
         </div>
@@ -1008,6 +1029,12 @@ export function Assistant() {
             className="primary"
             disabled={draftScope === "selected" && !draftSelected.length}
             onClick={() => {
+              if (reselecting) {
+                setPdfIds([]);
+                setPageInputs({});
+                setTaskIds([]);
+                setIncludeTasks(false);
+              }
               setCollectionId(undefined);
               setScope(draftScope);
               setSelected(draftSelected);

@@ -75,6 +75,7 @@ export function ConversationMessages({
   timezone,
   setEvidence,
   setError,
+  reselect,
   submit,
 }: {
   entries: Entry[];
@@ -85,6 +86,7 @@ export function ConversationMessages({
   timezone?: string;
   setEvidence: (e: Evidence) => void;
   setError: (message: string) => void;
+  reselect: (question: string) => void;
   submit: (question: string) => Promise<void>;
 }) {
   const navigate = useNavigate();
@@ -179,9 +181,21 @@ export function ConversationMessages({
               </button>
             </p>
           )}
-          {["failed", "cancelled", "needs_confirmation"].includes(
-            item.status,
-          ) && (
+          {item.status === "needs_confirmation" && (
+            <>
+              <p role="status">
+                需要重新确认。请重新选择资料，核对发送预览后再确认发送。
+              </p>
+              <button
+                className="secondary"
+                disabled={!ready || locked}
+                onClick={() => reselect(item.question)}
+              >
+                重新选择资料
+              </button>
+            </>
+          )}
+          {["failed", "cancelled"].includes(item.status) && (
             <button
               className="secondary"
               disabled={!ready || locked}
