@@ -3,15 +3,29 @@
 import os
 import runpy
 import sys
+from pathlib import Path
 
 from app.platform.processes import MODULES, resource_root
 
 
 def alembic_config():
     from alembic.config import Config
+    from alembic.script import ScriptDirectory
+    from app.supervisor.inventory import HEAD
 
+    # Wheels and source installs place migrations alongside app. PyInstaller
+    # stages the same tree under the bundle's backend directory.
+    backend = (
+        resource_root() / "backend" if hasattr(sys, "_MEIPASS")
+        else Path(__file__).resolve().parents[2]
+    )
+    migrations = backend / "migrations"
+    if not all((migrations / name).is_file() for name in ("env.py", "script.py.mako")):
+        raise RuntimeError("Missing migration resources")
     config = Config()
-    config.set_main_option("script_location", str(resource_root() / "backend/migrations"))
+    config.set_main_option("script_location", str(migrations).replace("%", "%%"))
+    if ScriptDirectory.from_config(config).get_heads() != [HEAD]:
+        raise RuntimeError("Migration head does not match this build")
     return config
 
 
@@ -26,6 +40,7 @@ def migrate(*, initialize_empty=False, cfg=None):
     from app.platform import locks
     from app.supervisor.backup import recover_maintenance
 
+    alembic_config()  # Fail before creating directories or recovering maintenance.
     cfg = cfg or Config.load()
     cfg.prepare()
     with open(cfg.root / "runtime/instance.lock", "a") as lock:
@@ -59,7 +74,6 @@ def main(argv=None):
     sys.argv = [role, *values]
     if role in {"api-admin", "api-lan"}:
         import uvicorn
-        from pathlib import Path
         import threading
         import time
 
