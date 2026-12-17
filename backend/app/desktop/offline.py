@@ -154,7 +154,7 @@ def execute(action, *, identity=None, confirmation=None, source=None):
         # Read-only progress remains visible while the owner copies batches.
         return records(config)
     with offline_owner(runtime, action):
-        manifest = verify(config)
+        manifest = verify(config, fresh=action == "release")
         valid(manifest["version"] == __version__ and manifest["schema_revision"] == HEAD,
               "Build and migration version mismatch")
         new = action == "initialize"
@@ -178,13 +178,16 @@ def execute(action, *, identity=None, confirmation=None, source=None):
                 with exclusive(cfg.root / "runtime/instance.lock"):
                     recover_maintenance(cfg, source_factory=original)
                 return records(config)
-            db = Database(cfg) if action == "retrieve" else original(cfg)
+            db = Database(cfg) if action in ("retrieve", "release") else original(cfg)
             try:
-                if action == "retrieve":
+                if action in ("retrieve", "release"):
+                    from .release import release
                     from .retrieval import retrieve
 
                     with (exclusive(cfg.root / "runtime/instance.lock"),
                           exclusive(cfg.root / "runtime/write.lock")):
+                        if action == "release":
+                            return release(config, db, identity, confirmation, request_file(config, identity))
                         return retrieve(db, identity, confirmation)
                 return perform(config, owner.mysql, db, action, identity, confirmation, source)
             finally:
@@ -209,12 +212,12 @@ def explain(error):
 def menu():
     choices = {"1": "initialize", "2": "upgrade", "3": "restore", "4": "rollback",
                "5": "records", "6": "recover", "7": "resume", "8": "confirm-rollback",
-               "9": "prepare", "10": "retrieve"}
+               "9": "prepare", "10": "retrieve", "11": "release"}
     print("请退出应用，先同步或导出所有草稿并记录离线设备。未同步草稿不在备份中。")
-    print("请断开外部网络。保留原套和保全包。verified 仅表示验真，合流验收前保持停写。")
+    print("请断开外部网络。保留原套和保全包。verified 仅表示验真，未确认放写前保持停写。")
     while True:
         print("1 新建空库  2 升级预览  3 恢复预览  4 回退预览  5 记录及保全位置")
-        print("6 中断后核验  7 续作  8 回退二次确认  9 重新打开预览并执行  10 只读核对及取回  0 退出")
+        print("6 中断后核验  7 续作  8 回退二次确认  9 重新打开预览并执行  10 只读核对及取回  11 核验并许可写入  0 退出")
         try:
             choice = input("选择编号，留空返回：").strip()
             if choice in ("", "0"):
@@ -230,14 +233,17 @@ def menu():
                 show(execute(action))
                 print("中断后先核验，can_resume 为 true 才能续作。其他失败请保留现场并重新预览。")
                 continue
-            if action == "retrieve":
+            if action in ("retrieve", "release"):
                 record = execute("records").get("restore-journal", {})
                 valid(record.get("phase") == "verified", "No verified activation")
                 identity = record["id"]
                 checked = execute(action, identity=identity)
                 show(checked)
                 confirmation = checked["confirmation"]
-                print("确认后另存原套正文、原件及完整保全包。留空返回，保持停写。")
+                if action == "release":
+                    print("确认后允许前台及后台写入。下一次启动可能立即产生增量，回退须先保全。留空保持停写。")
+                else:
+                    print("确认后另存原套正文、原件及完整保全包。留空返回，保持停写。")
             elif action in ("upgrade", "restore", "rollback"):
                 source = input("本机备份 ZIP 完整路径：").strip('" ') if action == "restore" else None
                 if action == "restore" and not source:
@@ -279,9 +285,10 @@ def main(argv):
     commands = parser.add_subparsers(dest="action")
     for action in ("upgrade", "rollback", "recover", "records"):
         commands.add_parser(action)
-    retrieve = commands.add_parser("retrieve")
-    retrieve.add_argument("--preview-id", dest="identity", required=True)
-    retrieve.add_argument("--confirm", dest="confirmation")
+    for action in ("retrieve", "release"):
+        command = commands.add_parser(action)
+        command.add_argument("--preview-id", dest="identity", required=True)
+        command.add_argument("--confirm", dest="confirmation")
     commands.add_parser("restore").add_argument("--input", dest="source", required=True)
     commands.add_parser("initialize").add_argument("--confirm", dest="confirmation", required=True)
     for action in ("prepare", "resume", "confirm-rollback"):

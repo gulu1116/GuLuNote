@@ -349,6 +349,10 @@ def exercise_desktop(db, schemas, credentials, mode="upgrade"):
         pins.append(fingerprint(folder))
     atomic_json(bundle / "payload-manifest.json", dict(version=__version__, schema_revision=HEAD,
                 files=[], dirty=False, source_commit="e" * 40, trial_builds=pins))
+    # Use the slot of the actual fixture manifest, including its trial pins.
+    manifest = hashlib.sha256((bundle / "payload-manifest.json").read_bytes()).hexdigest()
+    slot_name = __version__ + "-b" + fingerprint(bundle.parent)["cli"][:16] + manifest[:16]
+    bundle = bundle.parent.rename(bundle.parent.with_name(slot_name)) / "_internal"
     config = SimpleNamespace(root=root, bundle=bundle, library=db.config.root, path=root / "config/runtime.json",
                              values={"active_version": __version__}, save=Mock(), environment=Mock(return_value={}))
     owner = Lifecycle(config)
@@ -512,6 +516,53 @@ def exercise_desktop(db, schemas, credentials, mode="upgrade"):
         exercise_retrieval_failure(active, directory, checked, copies[0])
         assert current(active) == before and gate.read_active() == result["new"]
         assert read(gate.journal) == result and not gate.intent.exists()
+        args = ("release", "--preview-id", identity)
+        with patch("app.desktop.trial.disconnected", return_value=False), pytest.raises(SystemExit):
+            invoke(*args)
+        with offline.exclusive(config.library / "runtime/write.lock"), pytest.raises(SystemExit):
+            invoke(*args)
+        permission = invoke(*args)
+        assert permission["confirmation"] not in (checked["confirmation"], report["confirmation"])
+        with pytest.raises(SystemExit):
+            invoke(*args, "--confirm", checked["confirmation"])
+        extra = bundle / "unexpected"
+        extra.touch()
+        with pytest.raises(SystemExit):
+            invoke(*args, "--confirm", permission["confirmation"])
+        extra.unlink()
+        raw = exact.read_bytes()
+        exact.write_bytes(b"source changed")
+        with pytest.raises(SystemExit):
+            invoke(*args, "--confirm", permission["confirmation"])
+        exact.write_bytes(raw)
+        with patch("builtins.input", side_effect=["11", "", "0"]), redirect_stdout(StringIO()):
+            offline.menu()
+        assert read(gate.journal) == result and not gate.intent.exists()
+        if mode == "rollback":
+            def interrupt_release(path, data):
+                if path == directory / "journal.json":
+                    raise RuntimeError("release interrupted")
+                atomic_json(path, data)
+
+            with patch("app.desktop.release.atomic_json", interrupt_release), pytest.raises(SystemExit):
+                invoke(*args, "--confirm", permission["confirmation"])
+            assert gate.intent.exists()
+            with pytest.raises(Problem):
+                gate.check()
+            invoke("recover")
+            assert not gate.intent.exists()
+        else:
+            with (patch("builtins.input", side_effect=["11", permission["confirmation"][-10:], "0"]),
+                  redirect_stdout(StringIO())):
+                offline.menu()
+        gate.check()
+        issued = read(gate.journal)
+        assert issued["phase"] == "released" and issued == read(directory / "journal.json")
+        assert invoke(*args, "--confirm", permission["confirmation"])["phase"] == "released"
+        with pytest.raises(SystemExit):
+            invoke(*args, "--confirm", "wrong")
+        assert current(active) == before and read(gate.journal) == issued
+        print("OK release only after explicit fresh approval, replay unchanged")
         active.engine.dispose()
         print("OK", mode, "two starts 423, conflict held, keyboard cancel/retrieve, original bytes match")
         spawn.assert_not_called()
