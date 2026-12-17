@@ -102,6 +102,46 @@ function applyChanges(
   return result + raw.slice(cursor);
 }
 
+function watchMobileCaret(editor: EditorView) {
+  const win = editor.dom.ownerDocument?.defaultView;
+  if (!win) return;
+  // Android WebView 可能同时缩小布局和可视视口。只滚动工作区，不重置 IME 或选区。
+  const workspace = editor.dom.closest<HTMLElement>(".workspace");
+  const article = editor.dom.closest("article");
+  const viewport = win.visualViewport;
+  let frame = 0;
+  const reveal = () => {
+    win.cancelAnimationFrame(frame);
+    frame = win.requestAnimationFrame(() => {
+      if (!workspace || !editor.hasFocus || win.innerWidth > 767) return;
+      const caret = editor.coordsAtPos(editor.state.selection.main.head);
+      if (!caret) return;
+      const bounds = workspace.getBoundingClientRect();
+      const offset = viewport?.offsetTop ?? 0;
+      const top = Math.max(bounds.top, offset);
+      const bottom = Math.min(
+        bounds.bottom,
+        offset + (viewport?.height ?? win.innerHeight),
+      );
+      const margin = Math.min(24, (bottom - top) / 4);
+      if (bottom > top && (caret.top < top + margin || caret.bottom > bottom - margin)) {
+        workspace.scrollTop += (caret.top + caret.bottom - top - bottom) / 2;
+      }
+    });
+  };
+  const observer = new ResizeObserver(reveal);
+  if (workspace) observer.observe(workspace);
+  if (article) observer.observe(article);
+  viewport?.addEventListener("resize", reveal);
+  editor.contentDOM.addEventListener("focus", reveal);
+  return () => {
+    observer.disconnect();
+    viewport?.removeEventListener("resize", reveal);
+    editor.contentDOM.removeEventListener("focus", reveal);
+    win.cancelAnimationFrame(frame);
+  };
+}
+
 export function SourceEditor({
   value,
   onChange,
@@ -417,7 +457,9 @@ export function SourceEditor({
           effects: EditorView.scrollIntoView(i, { y: "center" }),
         });
     }
+    const stopWatching = watchMobileCaret(editor);
     return () => {
+      stopWatching?.();
       onReady?.(null);
       editor.destroy();
       view.current = null;
