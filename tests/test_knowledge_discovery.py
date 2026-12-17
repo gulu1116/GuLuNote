@@ -145,23 +145,35 @@ def test_pdf_failure_states_and_partial_coverage(client, db):
 
 
 def test_pdf_scope_and_detach_invalidate_results_and_cache(client, db):
+    from app.worker.queue import claim
+    from test_readable_history import enable
+    from test_scope_preview import review, submit
+    from test_workspace import bootstrap
+
     note, aid, p = setup_pdf(client, db)
     outside = post(client, "/notes", title="outside").json()["data"]
+    scope = dict(kind="selected_notes", note_ids=[outside["id"]], pdf_asset_ids=[aid])
+    values = dict(question="timeout", provider_id=p["id"], scope=scope)
+    for status, code in [(403, "FEATURE_DISABLED"), (409, "UPGRADE_REQUIRED")]:
+        if status == 409:
+            enable(client)
+        legacy = post(client, "/ai/questions", **values)
+        assert legacy.status_code == status and legacy.json()["error"]["code"] == code
+        assert claim(db) is None
+
+    boot = bootstrap(client)
+    scope["pdf_pages"] = {aid: [2]}
     denied = post(
-        client,
-        "/ai/questions",
-        question="timeout",
-        provider_id=p["id"],
-        scope={"kind": "selected_notes", "note_ids": [outside["id"]], "pdf_asset_ids": [aid]},
+        client, "/ai/scope-preview", library_id=boot["library_id"],
+        authorization_version=boot["authorization_version"], expected_provider_revision="1",
+        **values,
     )
     assert denied.status_code == 422 and denied.json()["error"]["code"] == "AGENT_SCOPE_VIOLATION"
-    r = post(
-        client,
-        "/ai/questions",
-        question="timeout",
-        provider_id=p["id"],
-        scope={"kind": "all", "pdf_asset_ids": [aid]},
-    ).json()["data"]
+    assert claim(db) is None
+    scope["note_ids"] = [note["id"]]
+    body, view = review(client, **values)
+    assert view["context"]["pdf"][0]["selected_pages"] == [2]
+    r = submit(client, body)
     drain(db)
     request_url = "/api/v1/ai/requests/" + r["request_id"]
     download = f"/api/v1/assets/{aid}/download"

@@ -1,3 +1,4 @@
+import pytest
 from app.core.types import uid
 
 
@@ -59,3 +60,56 @@ def test_structure(client, db):
     assert client.post(url,json=dict(move,expected_tree_revision="99999")).status_code == 409
     result = client.post(url,json=move).json()["data"]
     assert result["folder_id"] == root and result["manual_folder"] == original_manual
+
+
+@pytest.mark.parametrize("rename", [False, True])
+def test_undo_batch_tag_preserves_later_edits_and_task_links(client, db, rename):
+    from app.core.types import content_hash
+    from test_notes import post
+    from test_object_fields import command, create
+    from test_trash_restore_auth import snapshot
+
+    def read(path):
+        return client.get(path).json()["data"]
+
+    path, other, task = create(client)
+    first = read(path)
+    nid = first["id"]
+    other_path = "/api/v1/notes/" + other
+    selected = {nid: first["revision"], other: read(other_path)["revision"]}
+    library = first["library_id"]
+    batch = post(
+        client, "/notes/batch-preview", action="add", selected=selected,
+        target="batch", library_id=library,
+    ).json()["data"]
+    assert set(batch["ready"]) == set(selected)
+    assert post(client, "/notes/batch", library_id=library, batch_id=batch["batch_id"],
+                note_ids=batch["ready"]).status_code == 200
+    change = read(path + "/structure")["items"][0]
+    assert change["batch_id"] == batch["batch_id"] and change["field"] == "tag_ids"
+    title = "renamed" if rename else first["title"]
+    later = client.patch(
+        path + "/metadata", json=command(read(path), title=title, remark="later")
+    ).json()["data"]
+    undo = command(later, event_id=change["event_id"], field="tag_ids",
+                   expected_tree_revision=later["tree_revision"])
+    url = path + "/structure/undo"
+    restored = client.post(url, json=undo).json()["data"]
+    saved = snapshot(db)
+    assert client.post(url, json=undo).json()["data"] == restored and snapshot(db) == saved
+    assert restored["remark"] == "later" and restored["title"] == title
+    assert restored["markdown"] == first["markdown"] == "original"
+    assert restored["content_hash"] == later["content_hash"] == content_hash(title, "original")
+    if not rename:
+        assert restored["content_hash"] == first["content_hash"]
+    assert not restored["tags"] and read(other_path)["tags"] == ["batch"]
+    shared = read(task)
+    assert shared["note_ids"] == sorted(selected)
+    for note in selected:
+        assert read("/api/v1/tasks?note_id=" + note)["items"][0]["id"] == shared["id"]
+    with db.engine.connect() as conn:
+        delta = conn.execute(
+            select(events.c.delta).where(events.c.operation_id == undo["operation_id"])
+        ).scalar_one()
+    for key in ("event_id", "batch_id", "operation_id"):
+        assert delta["undo_of"][key] == change[key]

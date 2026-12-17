@@ -76,12 +76,22 @@ def test_exact_scope(client, db):
     assert payload["context_summary"]["pdf"][0]["selected_pages"] == [2]
     pending, _ = review(client, **data)
     queued, _ = review(client, **data)
-    submit(client, queued)
+    waiting = submit(client, queued)
     detached = post(client, f"/notes/{n['id']}/assets/{aid}/detach", expected_revision=n["revision"])
     assert detached.status_code == 200, detached.text
-    assert client.post(API+"questions", json=pending).status_code in (409, 410)
+    assert client.post(API+"questions", json=pending).status_code == 410
     with patch("app.modules.ai.service.invoke") as spy:
         assert claim(db) is None and not spy.called
+    with db.engine.connect() as conn:
+        dispatch, attempt, state = conn.execute(
+            select(requests.c.dispatch_state, jobs.c.attempt, jobs.c.state)
+            .join(jobs, jobs.c.id == requests.c.job_id)
+            .where(requests.c.id == waiting["request_id"])
+        ).one()
+        assert state == "needs_confirmation"
+        assert attempt == 0 and dispatch not in ("intent", "handed_off")
+    blocked = client.get(API+"requests/"+waiting["request_id"]).json()["data"]
+    assert blocked["state"] == "needs_confirmation"
     old = client.get(API+"requests/"+result["request_id"]).json()["data"]
     assert old["state"] == "completed" and old["result_json"]["answer"] == "old answer"
     pdf, = [e for e in old["evidence"] if e["source_kind"] == "pdf"]
@@ -207,9 +217,19 @@ def test_transport_boundary(client, db):
             result = dict(answer="response", citations=["E2"])
             return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(result)}}]})
 
+        observed = []
+
         def boundary(*args):
             authorize = original(*args)
             if window == "detach":
+                # A separate connection must see the committed intent before detachment.
+                with db.engine.connect() as conn:
+                    dispatch, attempt = conn.execute(
+                        select(requests.c.dispatch_state, jobs.c.attempt)
+                        .join(jobs, jobs.c.id == requests.c.job_id)
+                        .where(requests.c.id == sent["request_id"])
+                    ).one()
+                    observed.append((dispatch, attempt))
                 response = post(client, f"/notes/{n['id']}/assets/{aid}/detach", expected_revision=n["revision"])
                 assert response.status_code == 200, response.text
             return authorize
@@ -223,6 +243,14 @@ def test_transport_boundary(client, db):
             drain(db)
             assert claim(db) is None
         item = client.get(API+"requests/"+sent["request_id"]).json()["data"]
+        if window == "detach":
+            assert observed == [("intent", 1)]
+            with db.engine.connect() as conn:
+                state = conn.execute(
+                    select(jobs.c.state).join(requests, requests.c.job_id == jobs.c.id)
+                    .where(requests.c.id == sent["request_id"])
+                ).scalar_one()
+                assert state == "needs_confirmation"
         assert len(received) == int(window in ("success", "unknown")), item["state"]
         if received:
             wire, = received
