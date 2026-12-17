@@ -14,7 +14,7 @@ import {
 import { api, capabilities } from "../data/server";
 import { ProviderSettings, RuntimeAccess } from "../components/ServerSettings";
 import { resolveCreated } from "../data/repository";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { type LibraryData, type Preferences } from "../data/types";
@@ -102,6 +102,19 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
     [restore, setRestore] = useState<LibraryData | null>(null);
   const scope = data!.preferences.settingsScope || "";
   const key = settingsKey(scope, tab);
+  const featureSave = useRef<HTMLButtonElement>(null);
+  const receipt = useRef<HTMLButtonElement>(null);
+  const returnKey = useRef<string | null>(null);
+  useEffect(() => {
+    if (busy || !returnKey.current) return;
+    const origin = returnKey.current;
+    returnKey.current = null;
+    if (key !== origin || document.activeElement !== document.body) return;
+    const target = receipt.current ?? featureSave.current;
+    // 回执消失后，避免底部的结果提示遮住刚恢复焦点的保存按钮。
+    target?.scrollIntoView({ block: "center", inline: "nearest" });
+    target?.focus();
+  }, [busy, key]);
   const [pending, setPending] = useState(() => pendingSettings(key));
   const [history, setHistory] = useState(() => settingsHistory(key));
   useEffect(() => {
@@ -193,6 +206,12 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
     });
   const title = cards.find((c) => c[0] === tab)?.[1] || "设置";
   const action = async (fn: () => Promise<unknown>) => {
+    if (
+      tab === "features" &&
+      (document.activeElement === featureSave.current ||
+        document.activeElement === receipt.current)
+    )
+      returnKey.current = key;
     setBusy(true);
     setError("");
     try {
@@ -249,6 +268,7 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
           </details>
           {pending.operation ? (
             <button
+              ref={receipt}
               className="secondary"
               disabled={busy}
               onClick={() =>
@@ -318,6 +338,7 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
                 setPending(undefined);
                 restoreValues(data!.preferences);
                 setDirty(false);
+                featureSave.current?.focus();
               }
             }}
           >
@@ -330,6 +351,7 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
           prefs={prefs}
           update={setPrefs}
           save={save}
+          saveRef={featureSave}
           busy={busy}
         />
       )}

@@ -14,11 +14,13 @@ export function FeatureSettings({
   prefs,
   update,
   save,
+  saveRef,
   busy,
 }: {
   prefs: Preferences;
   update: (v: Preferences) => void;
   save: () => void;
+  saveRef: React.Ref<HTMLButtonElement>;
   busy: boolean;
 }) {
   const { mode } = useLibrary();
@@ -271,7 +273,12 @@ export function FeatureSettings({
             配置服务与规则 · 已验证 {cap?.feature_state?.verified?.length ?? 0}{" "}
             项
           </Link>
-          <button className="primary" disabled={!edit || busy} onClick={save}>
+          <button
+            ref={saveRef}
+            className="primary"
+            disabled={!edit || busy}
+            onClick={save}
+          >
             预览并保存库设置
           </button>
         </fieldset>
