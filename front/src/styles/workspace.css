@@ -1179,3 +1179,25 @@
     .note-editor-with-assistant.inspector-page > .note-inspector { height: auto; max-height: 60dvh; width: 100%; }
   }
 }
+
+/* 短视口内为编辑行留出独立滚动空间，待同步操作仍可滚动到达。 */
+@media screen and (max-width: 767px) and (max-height: 360px) {
+  #root:has(.source-editor):has(.cm-content:focus, .sync-status:focus-within) {
+    display: flex;
+    flex-direction: column;
+  }
+  #root:has(.source-editor):has(.cm-content:focus, .sync-status:focus-within) .workspace {
+    padding-bottom: 6px;
+  }
+  #root:has(.source-editor):has(.cm-content:focus, .sync-status:focus-within) .bottom-nav {
+    display: none;
+  }
+  #root:has(.source-editor):has(.cm-content:focus, .sync-status:focus-within) .sync-status {
+    position: static;
+    max-height: 35dvh;
+    max-width: none;
+    overflow: auto;
+    padding-block: 0;
+    flex-shrink: 0;
+  }
+}
