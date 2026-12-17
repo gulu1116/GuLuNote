@@ -2,7 +2,7 @@
 
 GuLuNote 是一个部署在自己电脑上、通过浏览器使用的个人笔记系统。它把笔记、资料整理、计划待办和 AI 问答放在一起，正文和附件保存在自己的电脑中。
 
-当前版本为 **0.4.1**。Windows 使用安装包，Linux 推荐使用 Docker Compose。AI 按需开启，日常记笔记、搜索和导出可以独立使用。
+本分支为 **0.5.0 隔离候选**，尚未发布。Windows 安装包和 Linux 部署需按构建来源分别核验。AI 按需开启，日常记笔记、搜索和导出可以独立使用。
 
 ## 选择部署方式
 
@@ -14,7 +14,7 @@ GuLuNote 是一个部署在自己电脑上、通过浏览器使用的个人笔�
 
 ## Windows 安装
 
-1. 双击 **`GuLuNote-0.4.1-windows-x64-setup.exe`**，按安装向导完成安装。
+1. 取得并核验对应介质后，双击 **`GuLuNote-0.5.0-windows-x64-setup.exe`**，按安装向导完成安装。
 2. 使用包含离线维护入口的候选安装包时，全新安装请从开始菜单打开 **GuLuNote Maintenance**，选 1 并输入 `NEW`。已有资料请勿新建。退出维护后从桌面打开 **GuLuNote**。
 3. 进入笔记页面即可使用。需要 AI 时，再到“设置与数据 → AI 服务”登录账号或添加 API 服务。
 
@@ -28,7 +28,7 @@ GuLuNote 是一个部署在自己电脑上、通过浏览器使用的个人笔�
 
 ## Linux：Docker Compose 部署
 
-以下操作在完整源码的项目根目录执行。首次构建会下载镜像和依赖，之后直接启动即可。
+以下操作在完整源码的项目根目录执行。以下仅适用于全新空库和空数据根。已有数据先看[离线维护](deploy/README.md#更新版本)。构建会下载镜像和依赖。若迁移入口找不到 backend/migrations，保持停机并核对镜像安装路径。
 
 ### 1. 准备 Docker
 
@@ -66,9 +66,9 @@ bash scripts/bootstrap.sh --mode compose
 bash scripts/start.sh --mode compose
 ```
 
-在部署电脑的浏览器打开 **http://127.0.0.1:8000/**。启动过程会自动初始化数据库、执行迁移，并准备后台服务。
+在部署电脑的浏览器打开 **http://127.0.0.1:8000/**。首次 bootstrap 显式初始化空库。启动时 migrate 先校验现有库，结构不匹配时停止。
 
-需要查看启动状态时，执行 `bash scripts/doctor.sh --mode compose`。`app` 和 `mysql` 正常运行后即可使用；`migrate` 是一次性初始化任务，完成后显示 `Exited (0)`。
+需要查看启动状态时，执行 `bash scripts/doctor.sh --mode compose`。`app` 和 `mysql` 正常运行后即可使用；`migrate` 是一次性核验任务，完成后显示 `Exited (0)`。
 
 ### 日常维护
 
@@ -79,7 +79,7 @@ bash scripts/start.sh --mode compose
 | 查看最近日志 | `python3 deploy/run.py logs --tail=100 app` |
 | 停止并保留数据 | `bash scripts/stop.sh --mode compose` |
 
-更新源码前先创建完整备份。更新后依次停止服务、重新构建、启动，继续使用原 `.env` 和数据目录。详细步骤见 [Linux 部署与维护](deploy/README.md)。
+升级前先取出浏览器草稿，停止写入，用原程序保全并独立试恢复。核准升级预览前不要在旧库运行新版初始化或启动。详细步骤见 [Linux 部署与维护](deploy/README.md)。
 
 ## 用另一台电脑或手机访问
 
@@ -123,7 +123,7 @@ bash scripts/start.sh --mode compose
 
 Windows 在“设置与数据 → 备份与恢复”点击“创建完整备份”，选择保存位置。换机后先明确新建空库，再从 **GuLuNote Maintenance** 选择恢复预览。核对差异和保全位置后才能确认。
 
-Linux 的完整备份与恢复通过维护命令完成，操作步骤见 [备份与恢复](deploy/README.md#备份与恢复)。Windows 与 Linux 可以交换完整备份。
+Linux 的完整备份与恢复通过维护命令完成，操作步骤见 [备份与恢复](deploy/README.md#备份与恢复)。跨平台使用前须单独验证来源、结构和原件。
 
 完整备份包含笔记、目录、标签、待办、历史和附件。备份前等待当前编辑保存，并同步浏览器草稿；换机后重新登录 AI 账号或填写 API 密钥。
 
