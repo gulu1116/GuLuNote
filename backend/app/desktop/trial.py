@@ -12,7 +12,7 @@ from app.core.types import digest
 from app.infrastructure.db import Database
 from app.supervisor.cutover import read
 from app.supervisor.inventory import HEAD, OLD, SAFETY, inventory, read_package, valid
-from .build_identity import fingerprint
+from .build_identity import trial_identity
 
 
 def disconnected():
@@ -99,7 +99,8 @@ class Trial:
         directory = activated_directory(self.config, self.gate, self.revision)
         version = self.config.values["active_version"]
         valid(directory.is_dir(), "Missing historical source directory")
-        source = fingerprint(directory)
+        pins = read(self.config.bundle / "payload-manifest.json").get("trial_builds", [])
+        source, approved = trial_identity(directory, pins)
         valid(source["version"] == version and source["schema"] == self.revision,
               "Source version or schema mismatch")
         payload = directory / "_internal/payload-manifest.json"
@@ -109,9 +110,8 @@ class Trial:
             manifest = hashlib.sha256(payload.read_bytes()).hexdigest()
             valid(directory.name == version + "-b" + source["cli"][:16] + manifest[:16],
                   "Source build slot mismatch")
-        pins = read(self.config.bundle / "payload-manifest.json").get("trial_builds", [])
         current = directory == self.config.bundle.parent and "active_build" in self.config.values
-        valid(source in pins or current, "Original build not approved")
+        valid(approved or current, "Original build not approved")
         return directory, source
 
     def verify(self):

@@ -199,6 +199,78 @@ def test_approved_slot_cannot_replace_missing_activation(tmp_path):
         Trial(config, gate, None, HEAD, "test")
 
 
+def test_legacy_playwright_marker_preserves_preview_identity(tmp_path):
+    from app.desktop.build_identity import fingerprint
+    from app.desktop.trial import Trial
+    from app.infrastructure.runtime_gate import RuntimeGate
+
+    bundle = installation(tmp_path)
+    config = SimpleNamespace(bundle=bundle, values={"active_version": "0.4.1"}, path=tmp_path / "runtime.json")
+    atomic_json(config.path, config.values)
+    gate = RuntimeGate(tmp_path)
+    source = bundle.parent.parent / "0.4.1"
+    manifest = source / "_internal/payload-manifest.json"
+    target = bundle / "payload-manifest.json"
+    marker = source / "_internal/playwright/chromium-1148/DEPENDENCIES_VALIDATED"
+    marker.parent.mkdir(parents=True)
+    cli = source / "GuLuNote.Cli.exe"
+    cli.write_bytes(b"legacy")
+    original = dict(version="0.4.1", schema_revision=OLD, dirty=False,
+                    source_commit="377c7d78525538f39a483de94f93af3a9777d2c7")
+    atomic_json(manifest, original)
+    pin = fingerprint(source)
+    atomic_json(target, dict(trial_builds=[pin]))
+
+    def trial():
+        return Trial(config, gate, None, OLD, "test")
+
+    before = trial()
+    assert before.identity == pin
+    marker.touch()
+    marked = trial()
+    assert marked.identity == fingerprint(source) and marked.identity["bundle"] != pin["bundle"]
+    with patch("app.desktop.trial.disconnected", return_value=True):
+        with pytest.raises(Problem, match="Source build changed"):
+            before.verify()
+        marker.unlink()
+        with pytest.raises(Problem, match="Source build changed"):
+            marked.verify()
+
+    def refused():
+        with pytest.raises(Problem, match="Original build not approved"):
+            trial()
+
+    marker.write_bytes(b"x")
+    refused()
+    marker.write_bytes(b"")
+    other = marker.with_name("other")
+    marker.rename(other)
+    refused()
+    marker.touch()
+    refused()
+    other.unlink()
+    cli.write_bytes(b"changed")
+    refused()
+    cli.write_bytes(b"legacy")
+    atomic_json(target, dict(trial_builds=[]))
+    refused()
+    marker.unlink()
+    external = tmp_path / "external"
+    external.touch()
+    atomic_json(target, dict(trial_builds=[pin]))
+    marker.hardlink_to(external)
+    refused()
+    marker.unlink()
+    marker.symlink_to(external)
+    with pytest.raises(ValueError, match="Unexpected build link"):
+        trial()
+    marker.unlink()
+    atomic_json(manifest, {**original, "source_commit": "e" * 40})
+    atomic_json(target, dict(trial_builds=[fingerprint(source)]))
+    marker.touch()
+    refused()
+
+
 def historical_suite(db, name, version, slot=None):
     """独立生成既有 0017 历史输入，不变更已验真套件或调用放写。"""
     from app.core.types import uid, digest, now
