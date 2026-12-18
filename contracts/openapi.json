@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "GuLuNote",
-    "version": "0.8.0"
+    "version": "0.8.1"
   },
   "paths": {
     "/api/v1/health/live": {
@@ -8165,12 +8165,40 @@
       "get": {
         "summary": "Listing",
         "operationId": "listing_api_v1_ai_organization_rules_get",
+        "parameters": [
+          {
+            "name": "preview",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Preview"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
               }
             }
           }
@@ -8180,14 +8208,14 @@
         "summary": "Save",
         "operationId": "save_api_v1_ai_organization_rules_post",
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/app__modules__ai__automation_routes__Rule"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "200": {

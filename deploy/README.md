@@ -134,7 +134,7 @@ PYTHON
 3. 用匹配原版本校验包清单、表计数和原件摘要，并在独立空库、独立原件根试装，逐项比对原 ID、正文、历史、任务边和文件字节。旧 0.4.1 没有独立试恢复 CLI。缺匹配程序、可信试装方式或核验不一致时，保留原件并停止。
 4. 用候选在静止点执行只读预览。核对 program、schema、target_program、target_revision、库和代、active、空间、差异、权限失效项及保全路径。版本相同仍要核结构。以下示例只做核验和预览，不启动业务。
 
-原生方式先进入配套的 0.8.0 候选根目录，核对该目录的 .env 指向预期的停机库和数据根。下面的 Bash 函数使用候选自己的 .venv 和绝对路径。源码方式须先按安装步骤做 editable 安装。独立 wheel 安装将 CANDIDATE_LAYOUT 改成 wheel，并保留配套的 scripts。每次动作都在隔离解释器中核对实际导入位置及版本，身份不符立即停止。诊断输出走标准错误，预览 JSON 留在标准输出。
+原生方式先进入配套的 0.8.1 候选根目录，核对该目录的 .env 指向预期的停机库和数据根。下面的 Bash 函数使用候选自己的 .venv 和绝对路径。源码方式须先按安装步骤做 editable 安装。独立 wheel 安装将 CANDIDATE_LAYOUT 改成 wheel，并保留配套的 scripts。每次动作都在隔离解释器中核对实际导入位置及版本，身份不符立即停止。诊断输出走标准错误，预览 JSON 留在标准输出。
 
 ```bash
 CANDIDATE=$(pwd -P)
@@ -157,7 +157,7 @@ installed = version("gulunote-system")
 print(sys.executable, app.__file__, app.__version__, installed, file=sys.stderr)
 if (Path(sys.prefix) != root / ".venv" or
     Path(app.__file__).resolve() != (expected / "app/__init__.py").resolve() or
-    app.__version__ != installed or installed != "0.8.0"):
+    app.__version__ != installed or installed != "0.8.1"):
     raise SystemExit("候选程序和安装信息不匹配")
 PYTHON
   "$python_bin" -I "$@"
