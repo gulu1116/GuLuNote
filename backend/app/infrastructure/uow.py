@@ -86,6 +86,9 @@ def lookup(tx, operation_id):
         parts = path.split("/")
         if row["route"].startswith("POST "):
             _check_restore_result(tx, parts)
+        if parts[1] in ("captures", "day-records", "conversions"):
+            from app.modules.captures.access import check_receipt
+            check_receipt(tx, path, row["response_json"])
         if path == "/notes":
             from app.modules.notes.service import get
 

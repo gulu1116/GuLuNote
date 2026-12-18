@@ -17,6 +17,31 @@ def validate_relationships(tables):
     def valid(condition, message):
         require(condition, "INVALID_BACKUP", message, 422)
 
+    captures = {r["capture_id"]: r for r in tables.get("captures", [])}
+    conversions = {r["id"]: r for r in tables.get("conversions", [])}
+    bindings = {row["note_id"]: row for row in tables.get("period_bindings", [])}
+    for row in tables.get("period_bindings", []):
+        valid(row["kind"] == "day" and row["note_id"] in notes, "Missing day record")
+    for row in tables.get("capture_entries", []):
+        source = captures.get(row["capture_id"])
+        bound = bindings.get(row["note_id"])
+        valid(source and bound and source["day_key"] == bound["day_key"], "Broken day projection")
+    for row in tables["tasks"]:
+        if "status" in row:
+            valid(row["status"] in ("Doing", "Todo", "Done")
+                  and (row["status"] == "Done") == bool(row["completed_at"])
+                  and not (row["due_date"] and row["end_utc"])
+                  and not (row["start_date"] and row["start_utc"])
+                  and bool(row["start_utc"]) == bool(row["start_timezone"])
+                  and bool(row["end_utc"]) == bool(row["end_timezone"]), "Invalid task facts")
+    for row in tables.get("uploads", []):
+        valid(bool(row["note_id"]) != bool(row.get("capture_id")), "Invalid upload owner")
+    for row in assets.values():
+        valid(bool(row["owner_note_id"]) != bool(row.get("capture_id")), "Invalid asset owner")
+        if row.get("capture_id") and row["state"] == "ready":
+            cid = row["capture_id"]
+            valid((row["id"], "pending_insert", cid) in refs
+                  or (row["id"], "capture", cid) in refs, "Missing capture asset reference")
     batches = {b["id"] for b in tables["note_batches"]}
     for item in tables["note_batch_items"]:
         valid(item["batch_id"] in batches, "Missing note batch")
@@ -34,7 +59,14 @@ def validate_relationships(tables):
     for aid, kind, owner in refs:
         a = assets.get(aid)
         valid(a is not None, "资源引用指向不存在的附件")
-        if kind in {"current", "explicit", "pending_insert"}:
+        if kind == "pending_insert" and a.get("capture_id"):
+            valid(owner == a["capture_id"], "Unexpected pending owner")
+        elif kind == "capture":
+            valid(owner in captures and owner == a.get("capture_id"), "Missing capture owner")
+        elif kind == "conversion":
+            target = conversions.get(owner)
+            valid(target and target["source_id"] == a.get("capture_id"), "Invalid conversion asset")
+        elif kind in {"current", "explicit", "pending_insert"}:
             valid(owner in notes and owner == a["owner_note_id"], "资源引用所属笔记不一致")
         elif kind == "draft":
             valid(a["owner_note_id"] in notes, "Missing draft owner")

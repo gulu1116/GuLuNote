@@ -1,5 +1,6 @@
 """Portable export import with deterministic IDs fixed in a persisted preview."""
 
+from app.modules.captures.diary import import_markdown
 import base64
 import posixpath
 import hashlib
@@ -207,7 +208,7 @@ def commit(db, tx, id, cmd):
             ),
             id=n["id"],
         )
-        body = n["markdown"]
+        body = import_markdown(tx.conn, tx.lid, n["markdown"])
         from markdown_it import MarkdownIt
 
         urls = set()

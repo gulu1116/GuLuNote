@@ -78,7 +78,8 @@ class Cancel(Command):
 
 class New(Command):
     writer_id: str | None = None
-    note_id: str
+    note_id: str | None = None
+    capture_id: str | None = None
     category: Literal["image", "attachment"]
     file_name: str = Field(min_length=1, max_length=255)
     declared_mime: str = Field(default="application/octet-stream", max_length=255)
@@ -139,19 +140,21 @@ def register(app):
         return respond(request, transact(db, cmd, "POST /uploads", action))
 
     @app.get("/api/v1/uploads/{id}")
-    def status(id: str, request: Request, library_id: str, library_epoch: str, note_id: str):
+    def status(id: str, request: Request, library_id: str, library_epoch: str, note_id: str | None = None, capture_id: str | None = None):
         from app.infrastructure.uow import locked_tx
         with db.gate.shared(), db.engine.begin() as conn:
             tx = locked_tx(db, conn)
             require(tx.lid == library_id and tx.epoch == library_epoch,
                     "LIBRARY_EPOCH_CHANGED", "Check the upload source")
             upload = service.get_upload(tx, id)
-            require(upload["note_id"] == note_id, "NOT_FOUND", "Check the upload owner", 404)
+            require(upload["note_id"] == note_id and upload["capture_id"] == capture_id, "NOT_FOUND", "Check the upload owner", 404)
             data = {k: upload[k] for k in ("state","received_bytes","sha256","expected_bytes","note_id")}
+            if capture_id:
+                data["capture_id"] = capture_id
             if upload["state"] == "finalized":
                 aid = conn.scalar(select(assets.c.id).where(
                     assets.c.id == upload["reserved_asset_id"], assets.c.library_id == tx.lid,
-                    assets.c.owner_note_id == note_id, assets.c.state == "ready",
+                    assets.c.owner_note_id == note_id, assets.c.capture_id == capture_id, assets.c.state == "ready",
                     assets.c.sha256 == upload["sha256"]))
                 require(aid, "ASSET_NOT_READY", "Check the original file")
                 data["asset_id"] = aid
@@ -285,7 +288,7 @@ def register(app):
                 .first()
             )
             require(a and a["state"] == "ready", "ASSET_DELETED", "附件不可用", 410)
-            notes.get(c, lid, a["owner_note_id"])
+            service.check_owner(c, lid, a)
             return dict(a)
 
     def verified_download(id: str):
@@ -298,7 +301,7 @@ def register(app):
                 # 核验失败时也先复核可见性，失权后不返回原件的存储状态。
                 db.gate.check()
                 current = downloadable(id)
-                fields = ("library_id", "owner_note_id", "storage_key", "bytes", "sha256", "original_name")
+                fields = ("library_id", "owner_note_id", "capture_id", "storage_key", "bytes", "sha256", "original_name")
                 require(all(current[k] == a[k] for k in fields), "ASSET_DELETED", "附件不可用", 410)
             yield _DownloadResponse(snapshot, info, Path(a["original_name"]).name)
 

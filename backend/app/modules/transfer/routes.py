@@ -1,3 +1,4 @@
+from app.modules.captures.diary import import_markdown
 from typing import Literal
 from fastapi import Request
 from fastapi.responses import FileResponse
@@ -162,7 +163,7 @@ def register(app):
                     library_epoch=tx.epoch,
                     folder_id=cmd.target_folder_id,
                     title=cmd.title[:508] + "（导入）" if existing else cmd.title,
-                    markdown=cmd.markdown.removeprefix("\ufeff"),
+                    markdown=import_markdown(tx.conn, tx.lid, cmd.markdown.removeprefix("\ufeff")),
                 ),
             )
 

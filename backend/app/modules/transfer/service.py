@@ -39,12 +39,14 @@ def create_export(tx, cmd):
             ).scalars()
         )
     require(ids, "INVALID_INPUT", "没有可导出的笔记", 422)
+    from app.modules.captures.diary import export_markdown
     snapshots = []
     for id in sorted(ids):
         n = notes.get(tx.conn, tx.lid, id)
         snapshots.append(
             {
                 **notes.public(n),
+                "markdown": export_markdown(tx.conn, tx.lid, id, n["markdown"]),
                 "path": [f["name"] for f in path(tx.conn, tx.lid, n["folder_id"])][base_depth:]
                 if cmd.kind == "folder_zip"
                 else [],

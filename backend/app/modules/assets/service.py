@@ -16,6 +16,14 @@ from app.worker.queue import enqueue, publish
 from .schema import uploads, assets, refs, links
 
 
+def check_owner(conn, lid, asset):
+    if asset["capture_id"]:
+        from app.modules.captures.access import readable
+        require(readable(conn, lid, asset["capture_id"]), "NOT_FOUND", "Capture unavailable", 404)
+    else:
+        notes.get(conn, lid, asset["owner_note_id"])
+
+
 def get_upload(tx, id):
     u = (
         tx.conn.execute(
@@ -27,7 +35,13 @@ def get_upload(tx, id):
         .first()
     )
     require(u, "NOT_FOUND", "上传会话不存在", 404)
-    notes.get(tx.conn, tx.lid, u["note_id"])
+    if u["capture_id"]:
+        from app.modules.captures.access import permit
+        permit(tx, "capture")
+        require(u["capture_authorization"] == tx.head["authorization_version"],
+                "AUTHORIZATION_CHANGED", "Check capture permissions", 403)
+    else:
+        notes.get(tx.conn, tx.lid, u["note_id"])
     return dict(u)
 
 
@@ -56,7 +70,22 @@ def video_allowed(tx, name, mime):
 
 
 def create(tx, cmd):
-    notes.get(tx.conn, tx.lid, cmd.note_id)
+    cid = getattr(cmd, "capture_id", None)
+    require((cid is None) != (cmd.note_id is None), "INVALID_INPUT", "Choose one owner", 422)
+    if cid is not None:
+        from app.modules.captures import access, models
+        from app.modules.captures.schema import captures
+        access.permit(tx, "capture")
+        try:
+            models.uuid4(cid)
+        except ValueError:
+            require(False, "INVALID_INPUT", "Invalid capture ID", 422)
+        require(cmd.library_id == tx.lid and cmd.authorization_version == str(tx.head["authorization_version"]),
+                "AUTHORIZATION_CHANGED", "Check capture permissions", 403)
+        require(not tx.conn.scalar(select(captures.c.capture_id).where(captures.c.capture_id == cid)),
+                "REVISION_CONFLICT", "Capture already exists")
+    else:
+        notes.get(tx.conn, tx.lid, cmd.note_id)
     if cmd.category == "attachment":
         video_allowed(tx, cmd.file_name, cmd.declared_mime)
         require(
@@ -72,6 +101,8 @@ def create(tx, cmd):
             library_id=tx.lid,
             epoch=tx.epoch,
             note_id=cmd.note_id,
+            capture_id=cid,
+            capture_authorization=tx.head["authorization_version"] if cid else None,
             category=cmd.category,
             original_name=cmd.file_name,
             declared_mime=cmd.declared_mime,
@@ -123,7 +154,7 @@ def complete(db, tx, id):
             assets.insert().values(
                 id=aid,
                 library_id=tx.lid,
-                owner_note_id=u["note_id"],
+                owner_note_id=u["note_id"], capture_id=u["capture_id"],
                 upload_id=id,
                 storage_key=u["final_key"],
                 original_name=u["original_name"],
@@ -138,12 +169,12 @@ def complete(db, tx, id):
         tx.conn.execute(
             refs.insert().values(
                 asset_id=aid,
-                ref_kind="pending_insert" if u["category"] == "image" else "explicit",
-                ref_owner_id=u["note_id"],
+                ref_kind="pending_insert" if u["capture_id"] or u["category"] == "image" else "explicit",
+                ref_owner_id=u["capture_id"] or u["note_id"],
             )
         )
         tx.conn.execute(update(uploads).where(uploads.c.id == id).values(state="finalized"))
-        if u["category"] == "image":
+        if u["category"] == "image" and not u["capture_id"]:
             enqueue(tx, "thumbnail", {"asset_id": aid}, "thumbnail:" + aid)
         tx.change("asset", aid, 1)
         tx.head["search_revision"] += 1
@@ -264,7 +295,7 @@ def _thumbnail_source(conn, job):
     aid = payload["asset_id"]
     row = conn.execute(
         select(
-            assets.c.id, assets.c.owner_note_id, assets.c.storage_key,
+            assets.c.id, assets.c.owner_note_id, assets.c.capture_id, assets.c.storage_key,
             assets.c.sha256, assets.c.bytes, heads.c.authorization_version, jobs.c.payload_json,
         )
         .join(heads, heads.c.library_id == assets.c.library_id)
@@ -325,7 +356,7 @@ def thumbnail(db, job):
             tx.lid == job["library_id"] and _thumbnail_source(tx.conn, job) == source,
             "ASSET_CHANGED", "Recheck the image and permissions",
         )
-        notes.get(tx.conn, tx.lid, source["owner_note_id"])
+        check_owner(tx.conn, tx.lid, source)
         require(
             original.resolve() == original and _file_stamp(_original_stat(original)) == stamp,
             "ASSET_CHANGED", "Original changed before publication",
@@ -362,6 +393,7 @@ def remove(db, job):
         from app.modules.notes.schema import notes as nt
         from .protection import dependencies
 
+        require(not a["capture_id"], "ASSET_IN_USE", "Check capture ownership")
         owner = tx.conn.scalar(select(nt.c.state).where(nt.c.id == a["owner_note_id"]))
         if owner in ("deleting", None):
             payload = job["payload_json"]

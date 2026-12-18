@@ -8,7 +8,9 @@ from app.infrastructure.schema import settings, jobs
 from app.infrastructure.uow import locked_tx
 from app.modules.ai.schema import providers, rules
 
+ACTIONS = ("period_enabled", "capture_enabled", "inline_todos_enabled")
 DEFAULTS = {
+    **dict.fromkeys(ACTIONS, False),
     "version_limit": 20,
     "trash_retention_days": 0,
     "attachment_max_bytes": 5242880,
@@ -27,6 +29,8 @@ def read(conn, library):
         k: {"value": v, "revision": "0", "source": "default"} for k, v in DEFAULTS.items()
     }
     values["timezone"]["value"] = library["timezone"]
+    for key in ACTIONS:
+        values[key]["value"] = bool(library.get("action_defaults"))
     epoch = None
     for row in conn.execute(select(settings).where(settings.c.library_id == lid)).mappings():
         key = row["key"]

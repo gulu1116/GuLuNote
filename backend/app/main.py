@@ -273,7 +273,7 @@ def create_app(config=None, management=False, lan=False):
             lib = db.identity(c)
             schema = c.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
             head = c.execute(select(heads).where(heads.c.library_id == lib["id"])).mappings().one()
-            feature_state = features.read(c, lib)[1]
+            config_values, feature_state = features.read(c, lib)
             sections = []
             if (
                 "sections"
@@ -307,6 +307,8 @@ def create_app(config=None, management=False, lan=False):
                 "authorization_version": str(head["authorization_version"]),
                 "tree_revision": str(head["tree_revision"]),
                 "capabilities": {
+                    **{k: config_values[k]["value"] for k in features.ACTIONS},
+                    "task_actions_v1": True,
                     "edit_token_v1": True,
                     "note_recovery_v1": True,
                     "notes": bool(sections),
@@ -489,7 +491,7 @@ def create_app(config=None, management=False, lan=False):
     # Explicit module registration; imports do not create databases or make external calls.
     import importlib.util
 
-    for name in ["catalog", "notes", "assets", "search", "tasks", "sync", "ai", "transfer"]:
+    for name in ["catalog", "notes", "assets", "search", "tasks", "captures", "sync", "ai", "transfer"]:
         module = f"app.modules.{name}.routes"
         try:
             spec = importlib.util.find_spec(module)
@@ -497,6 +499,10 @@ def create_app(config=None, management=False, lan=False):
             continue
         if spec:
             importlib.import_module(module).register(app)
+    from app.modules.captures import inline
+    from app.modules.notes import service as notes
+    if inline.saved not in notes.save_hooks:
+        notes.save_hooks.append(inline.saved)
     if config.front.exists():
         from fastapi.responses import FileResponse
 

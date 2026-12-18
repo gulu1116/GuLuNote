@@ -36,6 +36,10 @@ class Remove(Review):
 def dependencies(tx, asset):
     aid = asset["id"]
     owner = asset["owner_note_id"]
+    if asset.get("capture_id"):
+        from app.modules.captures.access import readable
+        reason = "capture" if readable(tx.conn, tx.lid, asset["capture_id"]) else "pending_or_trashed"
+        return [reason], digest([aid, reason, asset["capture_id"]])
     n = notes.get(tx.conn, tx.lid, owner)
     reasons = set(tx.conn.scalars(select(refs.c.ref_kind).where(refs.c.asset_id == aid)))
     if aid in parse(n["markdown"])[1]:

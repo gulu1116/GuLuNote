@@ -140,7 +140,7 @@ def check(tables, files, revision):
         if asset["state"] == "ready":
             key = "assets/" + asset["storage_key"]
             valid(
-                asset["owner_note_id"] in owners
+                (asset["owner_note_id"] in owners or bool(asset.get("capture_id")))
                 and key in files
                 and len(files[key]) == asset["bytes"]
                 and sha(files[key]) == asset["sha256"],

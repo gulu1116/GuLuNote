@@ -40,7 +40,7 @@ class Batch(Preview):
 
 
 def valid(key, value):
-    if key in features.SCOPES:
+    if key in features.SCOPES or key in features.ACTIONS:
         return type(value) is bool
     if key in {"version_limit", "attachment_max_bytes"}:
         return type(value) is int and 0 < value <= 2**53 - 1
@@ -107,6 +107,8 @@ def review(db, tx, cmd, expires):
         or any(v["remove"] for v in history.values())
     ):
         confirm.append("history")
+    if changes.keys() & set(features.ACTIONS):
+        confirm.append("workflows")
     if changes.get("trash_retention_days"):
         confirm.append("expiry")
     impact = dict(
@@ -147,6 +149,8 @@ def commit(db, tx, cmd):
     if "timezone" in changes:
         tx.conn.execute(update(libraries).where(libraries.c.id == tx.lid)
                         .values(timezone=changes["timezone"]))
+    if "workflows" in cmd.confirmed:
+        tx.head["authorization_version"] += 1
     if "permissions" in cmd.confirmed:
         store(tx, "feature_epoch", tx.epoch)
         # 旧规则须逐条重审，不从停用状态自动恢复。
@@ -172,7 +176,9 @@ def commit(db, tx, cmd):
     else:
         tx.change("settings", tx.lid, rev, "settings_changed")
         tx.event("settings", tx.lid, "update", int(cmd.expected_revision), rev,
-                 delta={"keys": sorted(changes)})
+                 delta={"keys": sorted(changes), **(
+                     {"timezone_before": impact["previous"]["timezone"],
+                      "timezone_after": changes["timezone"]} if "timezone" in changes else {})})
     return dict(values=values, feature_state=state, job_ids=job_ids)
 
 
