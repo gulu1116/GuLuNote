@@ -117,10 +117,12 @@ def lookup(tx, operation_id):
             from app.modules.notes.service import get
 
             get(tx.conn, tx.lid, parts[2])
-        if len(parts) == 4 and parts[1] == "uploads" and parts[3] == "complete":
+        if path == "/uploads" or (
+            len(parts) == 4 and parts[1] == "uploads" and parts[3] in {"complete", "cancel"}
+        ):
             from app.modules.assets.service import get_upload
 
-            get_upload(tx, parts[2])
+            get_upload(tx, row["response_json"]["upload_id"] if path == "/uploads" else parts[2])
     return row
 
 

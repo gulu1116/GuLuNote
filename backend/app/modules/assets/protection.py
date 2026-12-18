@@ -37,7 +37,16 @@ def dependencies(tx, asset):
     aid = asset["id"]
     owner = asset["owner_note_id"]
     if asset.get("capture_id"):
+        from .schema import uploads
         from app.modules.captures.access import readable
+
+        if (not tx.conn.scalar(select(refs.c.asset_id).where(refs.c.asset_id == aid).limit(1))
+                and tx.conn.scalar(select(uploads.c.id).where(
+                    uploads.c.id == asset["upload_id"], uploads.c.library_id == tx.lid,
+                    uploads.c.capture_id == asset["capture_id"], uploads.c.note_id.is_(None),
+                    uploads.c.reserved_asset_id == aid, uploads.c.state == "cancelled",
+                    uploads.c.sha256 == asset["sha256"], uploads.c.received_bytes == asset["bytes"]))):
+            return [], digest(["released", aid, asset["upload_id"], asset["capture_id"], asset["sha256"]])
         reason = "capture" if readable(tx.conn, tx.lid, asset["capture_id"]) else "pending_or_trashed"
         return [reason], digest([aid, reason, asset["capture_id"]])
     n = notes.get(tx.conn, tx.lid, owner)

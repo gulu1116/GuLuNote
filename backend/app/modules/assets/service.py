@@ -19,7 +19,9 @@ from .schema import uploads, assets, refs, links
 def check_owner(conn, lid, asset):
     if asset["capture_id"]:
         from app.modules.captures.access import readable
-        require(readable(conn, lid, asset["capture_id"]), "NOT_FOUND", "Capture unavailable", 404)
+        require(readable(conn, lid, asset["capture_id"]) and conn.scalar(select(refs.c.asset_id).where(
+            refs.c.asset_id == asset["id"], refs.c.ref_kind == "capture",
+            refs.c.ref_owner_id == asset["capture_id"])), "NOT_FOUND", "Capture unavailable", 404)
     else:
         notes.get(conn, lid, asset["owner_note_id"])
 
@@ -37,7 +39,12 @@ def get_upload(tx, id):
     require(u, "NOT_FOUND", "上传会话不存在", 404)
     if u["capture_id"]:
         from app.modules.captures.access import permit
+        from app.modules.captures.schema import captures
+
         permit(tx, "capture")
+        require(not tx.conn.scalar(select(captures.c.capture_id).where(
+            captures.c.library_id == tx.lid, captures.c.capture_id == u["capture_id"],
+            captures.c.trashed_at.is_not(None))), "NOT_FOUND", "Capture unavailable", 404)
         require(u["capture_authorization"] == tx.head["authorization_version"],
                 "AUTHORIZATION_CHANGED", "Check capture permissions", 403)
     else:
@@ -393,9 +400,8 @@ def remove(db, job):
         from app.modules.notes.schema import notes as nt
         from .protection import dependencies
 
-        require(not a["capture_id"], "ASSET_IN_USE", "Check capture ownership")
         owner = tx.conn.scalar(select(nt.c.state).where(nt.c.id == a["owner_note_id"]))
-        if owner in ("deleting", None):
+        if not a["capture_id"] and owner in ("deleting", None):
             payload = job["payload_json"]
             require(payload.get("owner") == a["owner_note_id"] and payload.get("sha256") == a["sha256"]
                     and a["library_id"] == tx.lid, "ASSET_IN_USE", "Unknown deletion scope")

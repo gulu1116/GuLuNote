@@ -69,6 +69,7 @@ def _copy_download(root, asset, snapshot):
 
 
 class Cancel(Command):
+    capture_id: str | None = None
     note_id: str | None = None
     asset_id: str | None = None
     sha256: str | None = None
@@ -84,6 +85,32 @@ class New(Command):
     file_name: str = Field(min_length=1, max_length=255)
     declared_mime: str = Field(default="application/octet-stream", max_length=255)
     expected_bytes: int = Field(ge=0)
+
+
+def release_capture(tx, upload, cmd):
+    source = lookup(tx, cmd.upload_operation_id)
+    require(source and source["route"] == "POST /uploads" and
+            source["response_json"].get("upload_id") == upload["id"]
+            and cmd.library_id == tx.lid and cmd.authorization_version == str(upload["capture_authorization"])
+            and upload["state"] == "finalized" and upload["capture_id"] == cmd.capture_id
+            and upload["note_id"] is None and upload["reserved_asset_id"] == cmd.asset_id
+            and upload["sha256"] == cmd.sha256 and upload["expected_bytes"] == upload["received_bytes"],
+            "ASSET_IN_USE", "请核对速记和原上传回执")
+    require(tx.conn.scalar(select(assets.c.id).where(
+        assets.c.id == cmd.asset_id, assets.c.library_id == tx.lid,
+        assets.c.upload_id == upload["id"], assets.c.owner_note_id.is_(None),
+        assets.c.capture_id == cmd.capture_id, assets.c.bytes == upload["received_bytes"],
+        assets.c.sha256 == cmd.sha256, assets.c.state == "ready")),
+        "ASSET_IN_USE", "无法核对速记原件")
+    held = tx.conn.execute(select(refs.c.ref_kind, refs.c.ref_owner_id).where(
+        refs.c.asset_id == cmd.asset_id)).all()
+    require(held == [("pending_insert", cmd.capture_id)], "ASSET_IN_USE", "原件已引用或暂存关系已变化")
+    tx.conn.execute(delete(refs).where(refs.c.asset_id == cmd.asset_id,
+        refs.c.ref_kind == "pending_insert", refs.c.ref_owner_id == cmd.capture_id))
+    # 仅解除暂存保护，磁盘原件仍须经过预览、确认和清理任务的再次核对。
+    tx.conn.execute(update(uploads).where(uploads.c.id == upload["id"]).values(state="cancelled"))
+    tx.change("asset", cmd.asset_id, 1, "detached")
+    return {"state": "finalized", "released": True, "asset_id": cmd.asset_id}
 
 
 def release_pending(tx, upload, cmd):
@@ -245,6 +272,11 @@ def register(app):
     def cancel(id: str, cmd: Cancel, request: Request):
         def action(tx):
             u = service.get_upload(tx, id)
+            if cmd.capture_id is not None:
+                require(cmd.writer_id is None and cmd.note_id is None and cmd.capture_id
+                        and cmd.asset_id and cmd.sha256 and cmd.upload_operation_id,
+                        "INVALID_INPUT", "请提供完整的速记原上传信息", 422)
+                return release_capture(tx, u, cmd)
             proof = (cmd.note_id, cmd.asset_id, cmd.sha256, cmd.writer_id, cmd.upload_operation_id)
             if any(x is not None for x in proof):
                 require(all(proof), "INVALID_INPUT", "请提供完整的原上传信息", 422)

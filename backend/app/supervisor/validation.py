@@ -34,12 +34,20 @@ def validate_relationships(tables):
                   and not (row["start_date"] and row["start_utc"])
                   and bool(row["start_utc"]) == bool(row["start_timezone"])
                   and bool(row["end_utc"]) == bool(row["end_timezone"]), "Invalid task facts")
-    for row in tables.get("uploads", []):
+    uploads = {u["id"]: u for u in tables.get("uploads", [])}
+    for row in uploads.values():
         valid(bool(row["note_id"]) != bool(row.get("capture_id")), "Invalid upload owner")
     for row in assets.values():
         valid(bool(row["owner_note_id"]) != bool(row.get("capture_id")), "Invalid asset owner")
         if row.get("capture_id") and row["state"] == "ready":
             cid = row["capture_id"]
+            upload = uploads.get(row["upload_id"])
+            if upload and upload["state"] == "cancelled":
+                valid(upload["capture_id"] == cid and upload["library_id"] == row["library_id"]
+                      and upload["reserved_asset_id"] == row["id"] and upload["sha256"] == row["sha256"]
+                      and upload["received_bytes"] == row["bytes"]
+                      and not any(ref[0] == row["id"] for ref in refs), "Invalid detached original")
+                continue
             valid((row["id"], "pending_insert", cid) in refs
                   or (row["id"], "capture", cid) in refs, "Missing capture asset reference")
     batches = {b["id"] for b in tables["note_batches"]}
