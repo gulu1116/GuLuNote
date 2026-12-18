@@ -9,11 +9,11 @@ from app.modules.assets.schema import refs
 from test_capture_records import API, command, data, scope
 
 
-def upload_image(client, origin, cid, color):
+def upload_image(client, origin, cid, color, *, note_id=None):
     image = BytesIO()
     Image.new("RGB", (4, 4), color).save(image, "PNG")
     body = image.getvalue()
-    owner = {**origin, "capture_id": cid}
+    owner = {**origin, "note_id": note_id} if note_id else {**origin, "capture_id": cid}
     operation = uid()
     upload = data(client.post(API + "/uploads", json={
         **owner, "operation_id": operation, "file_name": color + ".png", "category": "image",

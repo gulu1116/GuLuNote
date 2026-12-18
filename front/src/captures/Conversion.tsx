@@ -34,6 +34,7 @@ type Selection = Props & { lines: Line[]; another: boolean };
 type Preview = {
   title: string;
   markdown: string;
+  assets: Source["assets"];
   existing?: Target;
   preview_token: string;
 };
@@ -177,12 +178,14 @@ function ConversionDialog({
   const capture = kind === "capture" ? (origin as Capture) : null;
   const [line, choose] = useState(selection.line);
   const suggestion = (item?: Line) =>
-    item?.excerpt ||
-    origin.markdown
+    item?.excerpt ??
+    (origin.markdown
       .split(/\r?\n/)
       .find((s) => s.trim())
       ?.trim() ||
-    (capture ? "图片记录 · " + capture.day_key + " " + timeLabel(capture) : "");
+      (capture
+        ? "图片记录 · " + capture.day_key + " " + timeLabel(capture)
+        : ""));
   const [title, setTitle] = useState(() => suggestion(line));
   const [type, target] = useState<"note" | "task">("task");
   const [section, setSection] = useState<Section>("inbox");
@@ -457,11 +460,19 @@ function ConversionDialog({
             </label>
           )}
         </fieldset>
-        <strong>{preview ? "已核对全文" : "原文"}</strong>
+        <strong>
+          {line
+            ? preview
+              ? "已核对选中行"
+              : "选中行"
+            : preview
+              ? "已核对全文"
+              : "原文"}
+        </strong>
         <div className="capture-text">
-          {preview?.view.markdown || origin.markdown}
+          {preview?.view.markdown ?? line?.excerpt ?? origin.markdown}
         </div>
-        {origin.assets.map((file) => (
+        {(preview?.view.assets ?? (line ? [] : origin.assets)).map((file) => (
           <p key={file.id}>{file.name} · 引用原附件</p>
         ))}
         <p>保留原文并添加目标链接 · 项目功能未启用</p>
