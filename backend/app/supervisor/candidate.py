@@ -115,6 +115,13 @@ def rebuild(conn, data):
         ]
 
 
+def primary_key(table, row):
+    # 日记复合主键的 day_key 在包内为 {"$date": ...}。排序、哈希与 SQL 条件均用列的原生类型。
+    raw = {c.name: row[c.name] for c in table.primary_key}
+    typed = decode(table, raw)
+    return tuple(typed[k] for k in raw)
+
+
 def load(engine, snapshot, root: Path, checkpoints: Path, *, resume=False, program=None):
     revision, tables, files = snapshot
     if not resume:
@@ -138,19 +145,15 @@ def load(engine, snapshot, root: Path, checkpoints: Path, *, resume=False, progr
     for name, rows in tables.items():
         table = metadata.tables[name]
         keys = [c.name for c in table.primary_key]
-
-        def key(row):
-            return tuple(row[k] for k in keys)
-
-        ordered = sorted(rows, key=key)
+        ordered = sorted(rows, key=lambda row: primary_key(table, row))
         for offset in range(0, len(rows), 500):
             batch = ordered[offset : offset + 500]
             path = checkpoints / f"{name}-{offset}.json"
             expected = dict(
                 revision=revision,
                 table=name,
-                start=list(key(batch[0])),
-                end=list(key(batch[-1])),
+                start=[batch[0][k] for k in keys],
+                end=[batch[-1][k] for k in keys],
                 count=len(batch),
                 source=digest(batch),
             )
@@ -231,7 +234,7 @@ def apply_changes(conn, before, after):
         table = metadata.tables[name]
 
         def keyed(items):
-            return {tuple(r[c.name] for c in table.primary_key): r for r in items}
+            return {primary_key(table, r): r for r in items}
 
         old, new = keyed(rows), keyed(after[name])
         for key, row in old.items():

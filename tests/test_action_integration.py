@@ -113,3 +113,50 @@ def test_purge_day_keeps_capture_and_original(client, db, tmp_path):
     repaired = data(client.post(url, json=payload))
     assert data(client.post(url, json=payload)) == repaired
     assert repaired["note_id"] != nid and len(data(client.get(day))["items"]) == 1
+
+
+def test_p02_trial_restore_with_capture_and_history(client, db, tmp_path):
+    from restore_trial import restore_trial
+    from app.supervisor.backup import backup
+    from app.supervisor.inventory import read_package
+    from test_capture_conversions import prepare
+
+    row, item, _ = original_attachment(client, db)
+    source = data(client.get(API + "/captures?manage=true"))["items"][0]
+    payload = prepare(
+        client,
+        source,
+        fields={
+            "note_ids": [row["note_id"]],
+            "start_at": "2026-12-23T09:30+08:00",
+            "end_at": "2026-12-25",
+        },
+    )
+    converted = data(client.post(API + "/conversions", json=payload))
+    task = API + "/tasks/" + converted["target_id"]
+    current = data(client.get(task))
+    data(client.put(task + "/completion", json={**expected(current), "completed": True}))
+    data(client.post(API + "/captures", json=command(scope(client), days=3)))
+    archive = tmp_path / "p02.zip"
+    backup(db, archive)
+    _, original, bytes_before = read_package(archive)
+    with restore_trial(db, archive, tmp_path) as restored:
+        with restored.engine.connect() as conn:
+            _, result, files = capture(conn, restored.asset_root)
+        assert files == bytes_before and len(files) == 1
+        assert item["capture_id"] in {r["capture_id"] for r in result["captures"]}
+        assert len(result["period_bindings"]) == 2
+        assert item["day_key"] in {r["day_key"]["$date"] for r in result["period_bindings"]}
+        assert result["tasks"][0]["status"] == "Done" and result["tasks"][0]["completed_at"]
+        for table in (
+            "notes",
+            "tasks",
+            "task_note_links",
+            "captures",
+            "period_bindings",
+            "capture_entries",
+            "conversions",
+            "asset_refs",
+            "business_events",
+        ):
+            assert original[table] and original[table] == result[table]
