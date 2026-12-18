@@ -8,7 +8,7 @@ from typing import Literal
 
 from fastapi import Request
 from fastapi.encoders import jsonable_encoder
-from sqlalchemy import func, select
+from sqlalchemy import func, select, or_
 
 from app.core.errors import require
 from app.core.types import canonical, digest
@@ -76,13 +76,20 @@ def sort_key(t, group, clock):
     return [*order, int(t["status"] != "Doing"), t["created_at"].isoformat(), t["id"]]
 
 
-def collect(conn, lid):
+def collect(conn, lid, text=""):
     query = select(*(tasks.c[k] for k in COLUMNS)).where(
         tasks.c.library_id == lid,
         tasks.c.completed_at.is_(None),
         tasks.c.cancelled_at.is_(None),
         tasks.c.trashed_at.is_(None),
     )
+    if text:
+        query = query.where(
+            or_(
+                tasks.c.title.contains(text, autoescape=True),
+                tasks.c.description.contains(text, autoescape=True),
+            )
+        )
     return conn.execute(query).mappings()
 
 
@@ -95,7 +102,10 @@ def materialize(db, conn, lib, ids, clock):
         .all()
     )
     signed = links.signed_rows(db, conn, lib, rows)
-    return {t["id"]: dict(item, **jsonable_encoder(dates.facts(t, clock))) for t, item in zip(rows, signed)}
+    return {
+        t["id"]: dict(item, **jsonable_encoder(dates.facts(t, clock)))
+        for t, item in zip(rows, signed)
+    }
 
 
 def today(db, conn, states="Doing,Todo", group=None, cursor=None, limit=10, summary=False):
@@ -167,6 +177,9 @@ def today(db, conn, states="Doing,Todo", group=None, cursor=None, limit=10, summ
 
 
 def register(app):
+    from . import planning
+
+    planning.register(app)
     db = app.state.db
 
     @app.get("/api/v1/actions/today")

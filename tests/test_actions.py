@@ -153,3 +153,72 @@ def test_gap_and_fold():
     assert dates.parse("2026-11-01T01:30-05:00", zone) != dates.parse(
         "2026-11-01T01:30-04:00", zone
     )
+
+
+def test_plan_positions_and_move_undo(client, actions):
+    url = "/api/v1/actions/plan"
+
+    def plan(view="future", date="2026-12-16", **params):
+        response = client.get(url, params=dict(view=view, anchor_date=date, **params))
+        assert response.status_code == 200, response.text
+        return response.json()["data"]
+
+    def at(p, day):
+        return {item["id"]: item for item in p["days"][day]["items"]}
+
+    wed, fri = "2026-12-16", "2026-12-18"
+    old = actions(title="move", plan_kind="day", plan_start=wed, due_date=fri)
+    original = plan("week")
+    assert at(original, wed)[old["id"]]["placement"] == "arrangement" and not at(original, fri)
+    moved = actions("", old, "PATCH", fields={"plan_start": "2026-12-23"})
+    assert moved["end_at"] == fri
+    w = at(plan("week"), fri)[old["id"]]
+    assert w["placement"] == "deadline" and w["conflict"]
+    assert at(plan("week", "2026-12-23"), "2026-12-23")[old["id"]]["conflict"]
+    restored = actions("/undo", moved, event_id=moved["event_id"])
+    assert restored["plan_start"] == wed and restored["end_at"] == fri
+    assert client.get(url, params=dict(view="future", anchor_date="2026-11-30")).status_code == 422
+    actions(title="expired", plan_kind="day", plan_start=fri, due_date="2026-12-15")
+    long = actions(
+        title="across", task_type="schedule", start_at="2026-12-30", end_at="2027-01-02T00:00+08:00"
+    )
+    current = actions(title="already", start_at="2026-12-13", end_at=fri)
+    now = plan()
+    assert now["total"] == 3 and at(now, fri)[current["id"]]["ongoing"]
+    assert long["id"] in at(now, "2026-12-30")
+    assert plan(date="2027-01-01")["total"] == 0
+    assert plan("schedule", "2027-01-01")["total"] == 1
+    assert not at(plan("schedule", "2027-01-01"), "2027-01-02")
+
+
+def test_calendar_selection_and_cursor(client, actions):
+    api = "/api/v1/actions/plan"
+    day = "2026-12-25"
+
+    def get(view="future", **p):
+        r = client.get(api, params=dict(view=view, **p))
+        assert r.status_code == 200, r.text
+        return r.json()["data"]
+
+    start = day + "T14:30+08:00"
+    a = actions(title="same", start_at=start)
+    b = actions(title="same", task_type="schedule", start_at=start)
+    c = actions(title="same", task_type="schedule", end_at=day)
+    assert get()["total"] == 3 and get()["conflicts"] == 2
+    assert {t["id"] for t in get("schedule")["days"][day]["items"]} == {b["id"], c["id"]}
+    assert all(t["id"] != a["id"] for t in get("schedule")["days"][day]["items"])
+    for _ in range(8):
+        actions(title="more", start_at=day)
+    snapshot = get()
+    first = snapshot["days"][day]
+    assert first["total"] == 11 and len(first["items"]) == 10
+    cursor = first["next_cursor"]
+    following = get(day=day, cursor=cursor)["days"][day]["items"]
+    assert len({t["id"] for t in first["items"] + following}) == 11
+    assert (
+        client.get(api, params=dict(view="future", day="2026-12-24", cursor=cursor)).status_code
+        == 409
+    )
+    actions(title="more", start_at=day)
+    assert client.get(api, params=dict(view="future", day=day, cursor=cursor)).status_code == 409
+    assert get(q="same")["total"] == 3
