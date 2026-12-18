@@ -217,14 +217,25 @@ export function HomeContent({
         <div>
           <h1>工作台</h1>
         </div>
-        <button
-          type="button"
-          className="text-button"
-          onClick={() => adjust(true)}
-        >
-          <Icon name="settings" />
-          调整工作台
-        </button>
+        <div className="action-row">
+          {capabilities()?.reports_enabled && (
+            <button
+              className="text-button"
+              onClick={() => navigate("/reports")}
+            >
+              <Icon name="chart" />
+              报表
+            </button>
+          )}
+          <button
+            type="button"
+            className="text-button"
+            onClick={() => adjust(true)}
+          >
+            <Icon name="settings" />
+            调整工作台
+          </button>
+        </div>
       </div>
       <div className="home-grid dashboard-cards">
         {visible.length ? (

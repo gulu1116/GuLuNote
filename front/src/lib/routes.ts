@@ -1,5 +1,6 @@
 const exact: Record<string, string> = {
   "/captures": "日记录与速记",
+  "/reports": "报表与复盘",
   "/home": "工作台",
   "/library": "全部笔记",
   "/inbox": "我的知识库",
@@ -9,6 +10,8 @@ const exact: Record<string, string> = {
   "/trash": "回收站",
 };
 const sections = [
+  ["/projects", "项目与领域"],
+  ["/resources", "剪藏与资料"],
   ["/sections/", "我的知识库"],
   ["/notes/", "笔记"],
   ["/search", "搜索"],

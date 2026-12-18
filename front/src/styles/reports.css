@@ -1,0 +1,129 @@
+.reports {
+  max-width: 1220px;
+  margin: auto;
+  padding: 10px 0;
+}
+.reports nav,
+.reports form,
+.report-plot > div {
+  display: flex;
+  gap: 8px;
+  overflow: auto;
+  padding: 6px 2px;
+  align-items: center;
+}
+.reports nav {
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 12px;
+}
+.reports nav button {
+  background: none;
+  border: none;
+  flex: none;
+  font-size: 15px;
+  padding: 8px 13px;
+  border-radius: 8px;
+}
+.reports form {
+  flex-wrap: wrap;
+}
+.reports form :is(input, select) {
+  font: inherit;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: rgb(var(--paper));
+  color: inherit;
+  padding: 7px;
+  min-width: 0;
+}
+.reports p,
+.reports small {
+  color: var(--sub);
+  font-size: 13px;
+}
+.report-cards {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr));
+}
+.report-cards button,
+.report-plot,
+.report-details {
+  border: 1px solid var(--line);
+  background: rgb(var(--paper));
+  border-radius: 12px;
+  text-align: left;
+  padding: 16px;
+  overflow-wrap: anywhere;
+}
+.report-cards button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+.report-cards strong {
+  font-size: 24px;
+}
+.reports button[aria-pressed="true"],
+.report-plot button:hover,
+.report-details a:hover {
+  background: color-mix(in srgb, var(--accent) 9%, rgb(var(--paper)));
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.reports h2 {
+  font-size: 16px;
+  margin: 0 0 8px;
+}
+.report-plot,
+.report-details {
+  margin-top: 16px;
+}
+.report-plot > div {
+  align-items: end;
+  min-height: 144px;
+}
+.report-plot button {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  flex: 1;
+  background: transparent;
+  border: none;
+  white-space: nowrap;
+  font-size: 13px;
+}
+.report-plot span {
+  background: var(--accent);
+  width: min(70%, 48px);
+  border-radius: 5px 5px 0 0;
+}
+.report-details a {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  min-height: 44px;
+  border-top: 1px solid var(--line);
+  text-decoration: none;
+  color: var(--ink);
+}
+.report-details small {
+  flex: none;
+}
+@media (max-width: 480px) {
+  .reports form input {
+    max-width: 42%;
+    font-size: 13px;
+  }
+  .reports form select {
+    width: 100%;
+  }
+  .report-cards {
+    grid-template-columns: 1fr 1fr;
+  }
+  .reports .page-head {
+    flex-wrap: wrap;
+  }
+}

@@ -260,7 +260,18 @@ export function AppShell() {
         nav("计划与待办", "calendar", "/planner", path === "/planner")}
       {(capabilities()?.capture_enabled || capabilities()?.period_enabled) &&
         nav("日记录与速记", "journal", "/captures", path === "/captures")}
+      {capabilities()?.projects_enabled &&
+        nav("项目与领域", "layers", "/projects", path.startsWith("/projects"))}
       {nav("全部笔记", "book", "/library", path === "/library")}
+      {mode === "api" &&
+        nav(
+          capabilities()?.clips_enabled ? "剪藏与资料" : "资料与成果",
+          "archive",
+          "/resources",
+          path.startsWith("/resources"),
+        )}
+      {capabilities()?.reports_enabled &&
+        nav("报表与复盘", "chart", "/reports", path === "/reports")}
       {local.knowledge !== false &&
         nav("知识与回顾", "study", "/knowledge", path === "/knowledge")}
       {assistant &&

@@ -32,3 +32,9 @@ def register(app):
                 lambda tx: periods.change(db, tx, cmd, kind, day),
             ),
         )
+
+    @app.get("/api/v1/reports")
+    def reports(request: Request, start: date | None = None, end: date | None = None):
+        from .reports import snapshot
+
+        return read(request, lambda conn, lib: snapshot(conn, lib, start, end))

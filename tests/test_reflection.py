@@ -46,3 +46,21 @@ def test_one_iso_week_and_protected_updates(client):
     assert client.get(url).json()["data"]["state"] == "current"
     cmd.update(action="unbind", operation_id=uid())
     assert client.post(url, json=cmd).status_code == 409
+
+
+def test_report_period_and_detail_use_identical_task_events(client):
+    from test_projects import send
+    pid = send(client, "create", title="阅读")["id"]
+    target = send(client, "link", id=pid, title="第二章")["target_id"]
+    for _ in range(3):
+        send(client, "complete", id=target)
+    response = client.get("/api/v1/reports")
+    assert response.status_code == 200, response.text
+    report = response.json()["data"]
+    groups = report["groups"]
+    assert len(groups["task"]) == 1
+    assert groups["task"][0]["complete"] == [report["end"]] * 2
+    assert groups["project"][0]["done"] == groups["project"][0]["total"] == 1
+    summary = client.get("/api/v1/periods/month/" + report["end"]).json()["data"]
+    assert summary["items"] == [["完成", target, "第二章"]]
+    assert client.get("/api/v1/reports?end=9999-12-31").status_code == 422
