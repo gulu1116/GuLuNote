@@ -13,7 +13,7 @@ import {
   offsets,
   timingError,
 } from "../lib/task-time";
-import { confirmSchedule } from "./Timing";
+import { CreateTask, newTask, confirmSchedule } from "./Timing";
 import { FirstSource } from "./TaskSources";
 
 const groups = {
@@ -137,6 +137,7 @@ export function Actions({
   query?: string;
 }) {
   const { data, mode, accessDenied } = useLibrary();
+  const [split, setSplit] = useState<Task>();
   const [states, setStates] = useState(
     () => localStorage.getItem(stateKey()) ?? defaults,
   );
@@ -333,6 +334,15 @@ export function Actions({
             >
               开始设为今天
             </button>
+            {review === "reschedule" && (
+              <button
+                className="secondary"
+                disabled={disabled}
+                onClick={() => setSplit(newTask(t.title, date))}
+              >
+                拆出日任务，保留目标
+              </button>
+            )}
             <button className="secondary" onClick={() => open?.(t)}>
               详情 / 改期
             </button>
@@ -446,6 +456,9 @@ export function Actions({
             ? "状态条件为空，请恢复默认。"
             : "今天没有安排。"}
         </p>
+      )}
+      {split && (
+        <CreateTask initial={split} close={() => setSplit(undefined)} />
       )}
       {notice}
       {snap && !review && (

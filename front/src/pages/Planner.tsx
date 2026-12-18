@@ -20,6 +20,7 @@ import {
 } from "../lib/domain";
 import { Icon, PageHead, ErrorMessage, Empty } from "../components/Primitives";
 import { TaskDialog } from "../components/TaskDialog";
+import { Planning } from "../components/Planning";
 import { WeekPlanner } from "../components/WeekPlanner";
 export function Planner() {
   const { data, run, notify, mode } = useLibrary();
@@ -37,6 +38,7 @@ export function Planner() {
     today: "今天",
     day: "指定日",
     week: "本周",
+    ...(mode === "api" ? { future: "未来规划", schedule: "日程日历" } : {}),
     month: "本月",
     year: "今年",
     long: "未安排",
@@ -48,19 +50,22 @@ export function Planner() {
     ...(capabilities()?.inline_todos_enabled ? { inline: "文内待办" } : {}),
   };
   const calendar = params.get("layout") !== "list";
-  const requestedView = params.get("view") || "today";
+  // 旧启动项 /planner?view=day 指向今天。指定日总是携带明确日期。
+  const requestedView =
+    params.get("view") === "day" && !params.has("date")
+      ? "today"
+      : params.get("view") || "today";
   const view = requestedView in views ? requestedView : "day";
   const dialogAction = useTaskAction();
   const [creating, create] = useState<Task>();
   const [priority, filterPriority] = useState("");
   const zone = data!.preferences.timezone || "Asia/Shanghai";
-  const custom = [
-    "today",
-    "missed",
-    "reschedule",
-    "cancelled",
-    "inline",
-  ].includes(view);
+  const planned =
+    mode === "api" &&
+    ((view === "week" && calendar) || view === "future" || view === "schedule");
+  const custom =
+    planned ||
+    ["today", "missed", "reschedule", "cancelled", "inline"].includes(view);
   const [clock, setClock] = useState(() => new Date());
   useEffect(() => {
     const timer = setInterval(() => setClock(new Date()), 60000);
@@ -329,6 +334,8 @@ export function Planner() {
               <span>{label}</span>
               <small>
                 {[
+                  "future",
+                  "schedule",
                   "missed",
                   "reschedule",
                   "today",
@@ -391,7 +398,7 @@ export function Planner() {
               onChange={(e) => setQuery(e.target.value)}
             />
           </div>
-          {timeView && (
+          {timeView && !planned && (
             <div className="plan-date-nav">
               <button
                 className="icon-btn plan-nav-button"
@@ -462,86 +469,101 @@ export function Planner() {
               </button>
             </p>
           )}
-          <form
-            className="quick-task"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void add();
-            }}
-          >
-            <input
-              ref={quickInput}
-              maxLength={512}
-              autoComplete="off"
-              className="form-input"
-              aria-label="新任务标题"
-              placeholder="添加任务，输入后回车"
-              value={title}
-              required
-              onChange={(e) => setTitle(e.target.value)}
-            />
-            <select
-              className="secondary"
-              aria-label="新任务日期快捷选项"
-              value={
-                showQuickDate
-                  ? "custom"
-                  : quickDate === null
-                    ? "current"
-                    : quickDate === now
-                      ? "today"
-                      : quickDate === tomorrow
-                        ? "tomorrow"
-                        : "none"
-              }
-              onChange={(e) => {
-                const value = e.target.value;
-                setShowQuickDate(value === "custom");
-                setQuickDate(
-                  value === "current"
-                    ? null
-                    : value === "today"
-                      ? now
-                      : value === "tomorrow"
-                        ? tomorrow
-                        : value === "custom"
-                          ? plannedDate || now
-                          : "",
-                );
-              }}
-            >
-              <option value="current">
-                {view === "week"
-                  ? "本周目标"
-                  : timeView
-                    ? "当前安排"
-                    : "未安排"}
-              </option>
-              <option value="today">今天</option>
-              <option value="tomorrow">明天</option>
-              <option value="none">不安排日期</option>
-              <option value="custom">选择日期…</option>
-            </select>
-            {showQuickDate && (
-              <input
-                type="date"
-                className="secondary"
-                aria-label="新任务安排日期"
-                value={plannedDate}
-                onChange={(e) => setQuickDate(e.target.value)}
-              />
-            )}
-            <button className="primary" disabled={!title.trim() || !!busy}>
-              添加
-            </button>
-          </form>
-          <p className="inline-note">
-            添加到：{displayPlanLabel(plannedPeriod, plannedDate)}
-            。截止日期、说明和关联笔记可在任务详情中补充。
-          </p>
+          {!planned && (
+            <>
+              {" "}
+              <form
+                className="quick-task"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void add();
+                }}
+              >
+                <input
+                  ref={quickInput}
+                  maxLength={512}
+                  autoComplete="off"
+                  className="form-input"
+                  aria-label="新任务标题"
+                  placeholder="添加任务，输入后回车"
+                  value={title}
+                  required
+                  onChange={(e) => setTitle(e.target.value)}
+                />
+                <select
+                  className="secondary"
+                  aria-label="新任务日期快捷选项"
+                  value={
+                    showQuickDate
+                      ? "custom"
+                      : quickDate === null
+                        ? "current"
+                        : quickDate === now
+                          ? "today"
+                          : quickDate === tomorrow
+                            ? "tomorrow"
+                            : "none"
+                  }
+                  onChange={(e) => {
+                    const value = e.target.value;
+                    setShowQuickDate(value === "custom");
+                    setQuickDate(
+                      value === "current"
+                        ? null
+                        : value === "today"
+                          ? now
+                          : value === "tomorrow"
+                            ? tomorrow
+                            : value === "custom"
+                              ? plannedDate || now
+                              : "",
+                    );
+                  }}
+                >
+                  <option value="current">
+                    {view === "week"
+                      ? "本周目标"
+                      : timeView
+                        ? "当前安排"
+                        : "未安排"}
+                  </option>
+                  <option value="today">今天</option>
+                  <option value="tomorrow">明天</option>
+                  <option value="none">不安排日期</option>
+                  <option value="custom">选择日期…</option>
+                </select>
+                {showQuickDate && (
+                  <input
+                    type="date"
+                    className="secondary"
+                    aria-label="新任务安排日期"
+                    value={plannedDate}
+                    onChange={(e) => setQuickDate(e.target.value)}
+                  />
+                )}
+                <button className="primary" disabled={!title.trim() || !!busy}>
+                  添加
+                </button>
+              </form>
+              <p className="inline-note">
+                添加到：{displayPlanLabel(plannedPeriod, plannedDate)}
+                。截止日期、说明和关联笔记可在任务详情中补充。
+              </p>
+            </>
+          )}
           <ErrorMessage message={error} />
           {dialogAction.notice}
-          {view === "today" ? (
+          {planned ? (
+            <Planning
+              key={view}
+              view={view as "week" | "future" | "schedule"}
+              date={date}
+              now={now}
+              query={query}
+              open={setEditing}
+              navigate={(d) => setParams({ view, date: d })}
+            />
+          ) : view === "today" ? (
             <Actions open={setEditing} query={query} />
           ) : view === "missed" || view === "reschedule" ? (
             <Actions key={view} review={view} open={setEditing} query={query} />

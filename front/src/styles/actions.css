@@ -100,3 +100,134 @@
     padding: 12px 4px;
   }
 }
+.plan-view {
+  position: relative;
+  min-width: 0;
+}
+.plan-nav {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding-block: 8px;
+  background: rgb(var(--paper));
+}
+.plan-view .plan-day > header,
+.plan-tools,
+.plan-add {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.plan-day > header {
+  justify-content: space-between;
+}
+.plan-list .plan-day {
+  border-top: 1px solid var(--line);
+  padding: 14px 12px;
+}
+.plan-day.weekend {
+  background: var(--soft);
+}
+.plan-day.is-today {
+  box-shadow: inset 3px 0 var(--accent);
+}
+.plan-day.drop-ready {
+  outline: 2px dashed var(--accent);
+  outline-offset: -2px;
+}
+.plan-add {
+  margin: 10px 0;
+}
+.plan-add .form-input {
+  min-width: 95px;
+  flex: 1 1 156px;
+}
+.plan-card,
+.plan-move {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px;
+  margin: 8px 0;
+  display: grid;
+  gap: 8px;
+  background: rgb(var(--paper));
+  overflow-wrap: anywhere;
+}
+.plan-card[draggable="true"] {
+  cursor: grab;
+}
+.plan-card.deadline {
+  border: 1px dashed var(--sub);
+  background: transparent;
+}
+.plan-move {
+  position: sticky;
+  top: 58px;
+  z-index: 2;
+  border-color: var(--accent);
+}
+.plan-card .task-title {
+  text-align: left;
+  justify-content: flex-start;
+  white-space: normal;
+  word-break: break-word;
+}
+.plan-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 8px;
+}
+.plan-columns > div {
+  min-width: 0;
+}
+.plan-day small:not(.action-warning),
+.plan-view .action-toolbar small {
+  color: var(--sub);
+  line-height: 1.65;
+}
+.plan-held {
+  position: fixed;
+  left: -200vw;
+  top: 0;
+  pointer-events: none;
+}
+.plan-view .week-day {
+  overflow-wrap: anywhere;
+}
+.plan-view .week-grid {
+  grid-template-columns: repeat(7, minmax(156px, 1fr));
+}
+.plan-view .week-day .plan-card {
+  padding: 8px;
+  font-size: 13px;
+}
+.plan-view .plan-tools button {
+  font-size: 12px;
+}
+.plan-view .action-undo {
+  position: sticky;
+  bottom: 16px;
+  box-shadow: 0 3px 18px #0002;
+}
+@media (max-width: 720px) {
+  .plan-columns {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+  .plan-view .week-grid {
+    grid-template-columns: 1fr;
+  }
+  .plan-view .week-day {
+    border-right: 0;
+    border-block-end: 1px solid var(--line);
+    padding: 12px;
+  }
+  .plan-nav {
+    position: static;
+  }
+  .plan-move {
+    top: 0;
+  }
+}

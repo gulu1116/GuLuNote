@@ -136,11 +136,15 @@ export function Timing({
             disabled={draft.done}
             value={draft.status || "Doing"}
             onChange={(e) =>
-              set({ ...draft, status: e.target.value as Task["status"] })
+              set({
+                ...draft,
+                status: (e.target.value || "Doing") as Task["status"],
+              })
             }
           >
             <option value="Doing">进行中</option>
             <option value="Todo">待处理</option>
+            {!draft.done && <option value="">清空，恢复进行中</option>}
             {draft.done && <option value="Done">已完成</option>}
           </select>
         </label>
@@ -196,7 +200,8 @@ export function Timing({
         <p>按结束定位</p>
       )}
       <small>
-        {zone} · 日期截止含当天，手填 00:00 为精确零点。本次不提醒。
+        {zone} · 日期截止含当天，手填 00:00 为精确零点。切换类型保留排期和关联。
+        <strong>本次不提醒。</strong>
       </small>
     </div>
   );

@@ -1,5 +1,11 @@
 import { Timing, confirmSchedule } from "./Timing";
-import { normalizeTask, timingError } from "../lib/task-time";
+import {
+  dayOf,
+  endOf,
+  labelTime,
+  normalizeTask,
+  timingError,
+} from "../lib/task-time";
 import { PropertiesPanel } from "./PropertiesPanel";
 import { TaskSources } from "./TaskSources";
 import {
@@ -53,6 +59,7 @@ function TaskEditor({
     rememberTaskSource("task", task.scope, task.id);
   }, [task]);
   const zone = data!.preferences?.timezone || "Asia/Shanghai";
+  const currentDay = today(zone);
   const [base, setBase] = useState<Task>(() => normalizeTask(task, zone)),
     [draft, setDraft] = useState<Task>(base);
   const [add, setAdd] = useState<string[]>([]),
@@ -161,6 +168,15 @@ function TaskEditor({
       ) {
         if (!(await confirmSchedule(command))) return;
       }
+      if (
+        command.type === "task.patch" &&
+        command.fields?.period === "day" &&
+        ["week", "month", "year"].includes(base.period) &&
+        !window.confirm(
+          "将原周期目标改为日计划？保留原任务及关联，不另建任务。",
+        )
+      )
+        return;
       const next = await runTask(command);
       if (command.type === "task.transition") {
         onClose();
@@ -246,13 +262,34 @@ function TaskEditor({
               最新版本 {comparison.revision} · {comparison.title} ·{" "}
               {comparison.description}
               <p>
-                {displayPlanLabel(comparison.period, comparison.date)} · 截止{" "}
-                {comparison.due || "无"} ·{" "}
+                {displayPlanLabel(comparison.period, comparison.date)} · 开始{" "}
+                {labelTime(comparison.startAt) || "无"} · 截止{" "}
+                {labelTime(endOf(comparison)) || "无"} ·{" "}
                 {comparison.done ? "已完成" : "未完成"} · 关联{" "}
                 {taskLinks(comparison)
                   .map((e) => e.note_id)
                   .join("、")}
               </p>
+              {dirty &&
+                !comparison.trashedAt &&
+                !comparison.cancelledAt &&
+                !comparison.done && (
+                  <button
+                    onClick={() => {
+                      if (
+                        window.confirm(
+                          "核对服务器日期后，将本次编辑的字段重新应用到最新版本？仍需点击保存。",
+                        )
+                      ) {
+                        const next = normalizeTask(comparison, zone);
+                        reset(next);
+                        setDraft({ ...next, ...fields });
+                      }
+                    }}
+                  >
+                    重新应用字段
+                  </button>
+                )}
               <button onClick={() => reset(comparison)}>
                 放弃输入并读取此版本
               </button>
@@ -342,6 +379,31 @@ function TaskEditor({
             }
           />
         </label>
+        {!base.done && mode === "api" && (
+          <div className="task-tools">
+            <button
+              className="secondary"
+              disabled={
+                stale || busy || dirty || dayOf(endOf(base)) === currentDay
+              }
+              onClick={() =>
+                void submit({
+                  type: "task.patch",
+                  task: base,
+                  fields: {
+                    endAt: currentDay,
+                    ...(dayOf(base.startAt) > currentDay
+                      ? { startAt: "" }
+                      : {}),
+                  },
+                })
+              }
+            >
+              今天
+            </button>
+            <small>截止设为今天，保留独立安排。</small>
+          </div>
+        )}
         <Timing draft={draft} set={setDraft} />
         {base.done && <p>完成时间 {base.completedAt}</p>}
         <div className="field-pair">

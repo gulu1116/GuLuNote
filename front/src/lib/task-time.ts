@@ -31,7 +31,7 @@ export function inZone(value: string, zone: string) {
     p.hour +
     ":" +
     p.minute +
-    (p.timeZoneName.slice(3) || "+00:00")
+    (p.timeZoneName.slice(3).replace("−", "-") || "+00:00")
   );
 }
 

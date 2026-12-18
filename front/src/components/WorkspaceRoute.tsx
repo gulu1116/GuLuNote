@@ -126,7 +126,7 @@ export async function startup(data: LibraryData, demo: boolean) {
   const blocked = !demo && (await conflict());
   if (blocked) return "/notes/" + encodeURIComponent(blocked);
   if (!prefs.start || prefs.start === "home") return "/home";
-  if (prefs.start === "planner") return "/planner";
+  if (prefs.start === "planner") return "/planner?view=day";
   if (prefs.start === "last" && prefs.last) {
     await checkNote(prefs.last, data, demo);
     return "/notes/" + encodeURIComponent(prefs.last);
