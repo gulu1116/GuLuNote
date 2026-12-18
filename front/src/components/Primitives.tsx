@@ -11,6 +11,10 @@ import { createPortal } from "react-dom";
 import { ResizeHandle, usePanelWidth, useAvailableWidth } from "./ResizeHandle";
 
 const paths: Record<string, string> = {
+  journal: "M5 3h15v18H5z M3 7h4 M3 12h4 M3 17h4 M10 8h6 M10 12h4",
+  activity: "M2 12h5l3-8 4 16 3-8h5",
+  layers: "M2 7l10-5 10 5-10 5z M2 12l10 5 10-5 M2 17l10 5 10-5",
+  chart: "M3 3v18h18 M8 16v-4 M13 16V6 M18 16v-6",
   work: "M3 7h18v14H3z M8 7V3h8v4 M3 12h18 M10 12v3h4v-3",
   study: "M3 4h7l2 2 2-2h7v16h-7l-2 2-2-2H3z M12 6v16",
   life: "M3 11l9-8 9 8 M5 10v11h14V10 M10 21v-7h4v7",

@@ -19,7 +19,13 @@ export function AppShell() {
   const { prefs, setPrefs, storageError } = useAppearance();
   const navigate = useNavigate(),
     location = useLocation();
-  const [collapsed, setCollapsed] = useState(false),
+  const [collapsed, setCollapsed] = useState(() => {
+      try {
+        return localStorage.getItem("gulunote.navCollapsed") === "true";
+      } catch {
+        return false;
+      }
+    }),
     [menu, setMenu] = useState(false),
     [creating, setCreating] = useState(false),
     [query, setQuery] = useState("");
@@ -212,7 +218,10 @@ export function AppShell() {
       key={text}
       className={`nav ${active ? "active" : ""}`}
       aria-current={active ? "page" : undefined}
-      onClick={() => navigate(to)}
+      onClick={() => {
+        setMenu(false);
+        navigate(to);
+      }}
     >
       <Icon name={icon} />
       <span>{text}</span>
@@ -238,6 +247,37 @@ export function AppShell() {
       <Icon name="plus" />
       {creating ? "正在新建" : "新建笔记"}
     </button>
+  );
+  const quick = capabilities()?.capture_enabled && (
+    <CaptureButton
+      sourceId={path.startsWith("/notes/") ? path.split("/")[2] : undefined}
+    />
+  );
+  const navigation = (
+    <>
+      {nav("工作台", "home", "/home", path === "/home")}
+      {local.planner !== false &&
+        nav("计划与待办", "calendar", "/planner", path === "/planner")}
+      {(capabilities()?.capture_enabled || capabilities()?.period_enabled) &&
+        nav("日记录与速记", "journal", "/captures", path === "/captures")}
+      {nav("全部笔记", "book", "/library", path === "/library")}
+      {local.knowledge !== false &&
+        nav("知识与回顾", "study", "/knowledge", path === "/knowledge")}
+      {assistant &&
+        nav("AI 助手", "spark", "/assistant", path === "/assistant")}
+      <div className="nav-title">我的知识库</div>
+      {sections()}
+      <div className="nav-title">管理</div>
+      {nav("整理记录", "history", "/organize", path === "/organize")}
+      {nav("回收站", "trash", "/trash", path === "/trash")}
+      {nav("后台任务", "activity", "/activity", path === "/activity")}
+    </>
+  );
+  const settings = nav(
+    "设置与数据",
+    "settings",
+    "/settings",
+    path.startsWith("/settings"),
   );
   return (
     <>
@@ -279,36 +319,9 @@ export function AppShell() {
               <kbd>{navigator.platform.includes("Mac") ? "⌘" : "Ctrl"} K</kbd>
             </label>
           </form>
-          {(capabilities()?.capture_enabled ||
-            capabilities()?.period_enabled) &&
-            nav("日记录与速记", "calendar", "/captures", path === "/captures")}
-          {capabilities()?.capture_enabled && (
-            <CaptureButton
-              sourceId={
-                path.startsWith("/notes/") ? path.split("/")[2] : undefined
-              }
-            />
-          )}
-          {nav("工作台", "home", "/home", path === "/home")}
-          {local.planner !== false &&
-            nav("计划与待办", "calendar", "/planner", path === "/planner")}
-          {assistant &&
-            nav("AI 助手", "spark", "/assistant", path === "/assistant")}
-          {nav("全部笔记", "book", "/library", path === "/library")}
-          {local.knowledge !== false &&
-            nav("知识与回顾", "study", "/knowledge", path === "/knowledge")}
-          <div className="nav-title">我的知识库</div>
-          {sections()}
+          <div className="nav-scroll">{navigation}</div>
           <div className="nav-tail">
-            {nav("整理记录", "history", "/organize", path === "/organize")}
-            {nav("回收站", "trash", "/trash", path === "/trash")}
-            {nav("后台任务", "calendar", "/activity", path === "/activity")}
-            {nav(
-              "设置与数据",
-              "settings",
-              "/settings",
-              path.startsWith("/settings"),
-            )}
+            {settings}
             <label className="theme-choice">
               <Icon name="half" />
               <select
@@ -368,10 +381,11 @@ export function AppShell() {
               aria-label="GuLuNote 知识库导航"
               onClick={() => setMenu(true)}
             >
-              <Icon name="book" />
+              <Icon name="menu" />
               GuLuNote
             </button>
             <div>
+              {quick}
               {toggleTools}
               <button
                 className="icon-btn"
@@ -395,13 +409,25 @@ export function AppShell() {
               <button
                 className="icon-btn"
                 aria-label={collapsed ? "展开导航" : "收起导航"}
-                onClick={() => setCollapsed(!collapsed)}
+                aria-expanded={!collapsed}
+                onClick={() => {
+                  setCollapsed(!collapsed);
+                  try {
+                    localStorage.setItem(
+                      "gulunote.navCollapsed",
+                      String(!collapsed),
+                    );
+                  } catch {
+                    /* 当前窗口仍可折叠 */
+                  }
+                }}
               >
                 <Icon name="menu" />
               </button>
               <span className="breadcrumb">{label}</span>
             </div>
             <div className="top-actions">
+              {quick}
               {toggleTools}
               {newButton}
               <button
@@ -485,78 +511,25 @@ export function AppShell() {
           </aside>
         )}
       </div>
-      <nav
-        className="bottom-nav"
-        aria-label="手机导航"
-        style={
-          capabilities()?.capture_enabled
-            ? { gridTemplateColumns: "repeat(5,1fr)" }
-            : undefined
-        }
-      >
-        {capabilities()?.capture_enabled && (
-          <CaptureButton
-            sourceId={
-              path.startsWith("/notes/") ? path.split("/")[2] : undefined
-            }
-          />
-        )}
-        {[
-          ["笔记", "book", "/home"],
-          ["搜索", "search", "/search"],
-          ["计划", "calendar", "/planner"],
-          assistant
-            ? ["助手", "spark", "/assistant"]
-            : ["更多", "menu", "more"],
-        ].map(([t, i, url]) => (
-          <button
-            key={url}
-            className={
-              (
-                url === "/home"
-                  ? !["/search", "/planner", "/assistant"].includes(path)
-                  : path === url
-              )
-                ? "active"
-                : ""
-            }
-            onClick={() => (url === "more" ? setMenu(true) : navigate(url))}
-          >
-            <Icon name={i} />
-            {t}
-          </button>
-        ))}
+      <nav className="bottom-nav" aria-label="手机导航">
+        {nav("工作台", "home", "/home", path === "/home")}
+        {nav("搜索", "search", "/search", path === "/search")}
+        {quick}
+        {local.planner !== false
+          ? nav("计划", "calendar", "/planner", path === "/planner")
+          : nav("笔记", "book", "/library", path === "/library")}
+        <button aria-expanded={menu} onClick={() => setMenu(true)}>
+          <Icon name="menu" />
+          更多
+        </button>
       </nav>
 
       {menu && (
         <Modal title="我的知识库" onClose={() => setMenu(false)}>
-          <div onClick={() => setMenu(false)}>
-            {(capabilities()?.capture_enabled ||
-              capabilities()?.period_enabled) &&
-              nav(
-                "日记录与速记",
-                "calendar",
-                "/captures",
-                path === "/captures",
-              )}
-            {capabilities()?.capture_enabled && (
-              <CaptureButton
-                sourceId={
-                  path.startsWith("/notes/") ? path.split("/")[2] : undefined
-                }
-              />
-            )}
-            {nav("工作台", "home", "/home", path === "/home")}
-            {nav("全部笔记", "book", "/library", path === "/library")}
-            {nav("计划与待办", "calendar", "/planner", path === "/planner")}
-            {nav("知识与回顾", "study", "/knowledge", path === "/knowledge")}
-            {nav("助手历史", "spark", "/assistant", path === "/assistant")}
-            {sections()}
-            {nav("设置与数据", "settings", "/settings", false)}
-            {nav("整理记录", "history", "/organize", path === "/organize")}
-            {nav("回收站", "trash", "/trash", path === "/trash")}
-            {nav("后台任务", "calendar", "/activity", false)}
-          </div>
+          <nav aria-label="知识库导航">
+            {navigation}
+            {settings}
+          </nav>
         </Modal>
       )}
     </>

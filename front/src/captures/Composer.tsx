@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Modal } from "../components/Primitives";
+import { Icon, Modal } from "../components/Primitives";
 import { useLibrary } from "../data/context";
 import { libraryScope } from "../data/server";
 import { copyText } from "../lib/clipboard";
@@ -373,7 +373,7 @@ export function CaptureButton({ sourceId }: { sourceId?: string }) {
         className="text-button"
         onClick={() => setOpen(true)}
       >
-        速记
+        <Icon name="edit" />速记
       </button>
       {open && (
         <Modal title="快速记录" onClose={() => setOpen(false)}>
