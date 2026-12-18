@@ -343,23 +343,6 @@
 .planner-page .planner-item small.action-warning {
   color: var(--danger, #b63f25);
 }
-.task-shortcuts {
-  align-self: center;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-.action-board .task-shortcuts .secondary {
-  min-height: 34px;
-  border-color: transparent;
-  background: transparent;
-  padding: 5px 8px;
-  color: var(--sub);
-}
-.action-board .task-shortcuts .secondary:enabled:hover {
-  background: var(--soft);
-  color: var(--accent);
-}
 .task-fields,
 .task-options fieldset {
   border: none;
@@ -413,13 +396,6 @@
     width: 22px;
     height: 22px;
     margin-top: 0;
-  }
-  .task-shortcuts {
-    flex-basis: 100%;
-    margin-left: 26px;
-  }
-  .action-board .task-shortcuts .secondary {
-    min-height: 40px;
   }
   .timing {
     padding: 10px;

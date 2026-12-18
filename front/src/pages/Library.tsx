@@ -528,8 +528,8 @@ export function Library() {
               value={sort}
               onChange={(e) => setSort(e.target.value)}
             >
-              <option value="time">修改时间 ↓</option>
-              <option value="created">创建时间 ↓</option>
+              <option value="time">最近修改</option>
+              <option value="created">最近创建</option>
               <option value="title">标题 A–Z</option>
             </select>
           </div>

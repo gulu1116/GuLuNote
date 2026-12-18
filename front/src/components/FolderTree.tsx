@@ -428,23 +428,35 @@ export function FolderTree({
           </button>
         ),
       );
+  const sectionFolders = data!.folders.filter((f) => f.section === section);
+  const populated = new Set<string>();
+  for (const folder of sectionFolders)
+    if (folder.parentId) populated.add(folder.parentId);
+  for (const note of data!.notes)
+    if (note.section === section && note.folderId) populated.add(note.folderId);
+  const foldable = [...populated].filter(
+    (id) => !data!.listingGeneration || data!.openedBranches?.includes(id),
+  );
+  const fold = !!search || foldable.some((id) => !closed.includes(id));
   const tree = (parent: string | null, depth = 0): React.ReactNode =>
-    data!.folders
+    sectionFolders
       .filter(
-        (f) =>
-          f.section === section &&
-          f.parentId === parent &&
-          (!search || matchingFolders.has(f.id)),
+        (f) => f.parentId === parent && (!search || matchingFolders.has(f.id)),
       )
       .sort((a, b) => a.name.localeCompare(b.name, "zh"))
       .map((f) => {
         const unread =
           data!.listingGeneration && !data!.openedBranches?.includes(f.id);
-        const hasChildren =
-          !!unread ||
-          data!.folders.some((c) => c.parentId === f.id) ||
-          data!.notes.some((n) => n.section === section && n.folderId === f.id);
-        const expanded = !unread && (!!search || !closed.includes(f.id));
+        const hasChildren = !!unread || populated.has(f.id);
+        const expanded =
+          hasChildren && !unread && (!!search || !closed.includes(f.id));
+        const toggleName = !hasChildren
+          ? "空文件夹"
+          : search && expanded
+            ? "正在显示搜索结果"
+            : expanded
+              ? "折叠"
+              : "展开";
         return (
           <div key={f.id} className="folder-tree-node">
             <div
@@ -461,15 +473,16 @@ export function FolderTree({
             >
               <button
                 className="tree-toggle"
-                aria-label={`${expanded ? "折叠" : "展开"}${f.name}`}
-                aria-expanded={expanded}
-                disabled={!hasChildren}
+                aria-label={toggleName + f.name}
+                title={toggleName + " · " + f.name}
+                aria-expanded={hasChildren ? expanded : undefined}
+                disabled={!hasChildren || (!!search && expanded)}
                 type="button"
                 onClick={() =>
                   expanded ? setClosed([...closed, f.id]) : expand(f.id)
                 }
               >
-                {hasChildren && <Icon name="chevron-right" />}
+                <Icon name={expanded ? "folder-open" : "folder"} />
               </button>
               {edit?.id === f.id && !isNew ? (
                 input
@@ -486,7 +499,10 @@ export function FolderTree({
                   onDragEnd={() => setDropTarget(null)}
                   title={folderPath(data!.folders, f.id, section)}
                   type="button"
-                  onClick={() => open(f.id)}
+                  onClick={() => {
+                    if (hasChildren && !expanded && !unread) expand(f.id);
+                    open(f.id);
+                  }}
                   onKeyDown={(e) => {
                     if (e.key === "F2") {
                       e.preventDefault();
@@ -516,7 +532,6 @@ export function FolderTree({
                     }
                   }}
                 >
-                  <Icon name="folder" />
                   <span className="tree-label">{f.name}</span>
                 </button>
               )}
@@ -638,32 +653,19 @@ export function FolderTree({
         >
           <Icon name="plus" />
         </button>
-        <button
-          className="tree-tool"
-          title="展开全部"
-          aria-label="展开全部"
-          onClick={() => {
-            setClosed([]);
-            setQuery("");
-          }}
-        >
-          <Icon name="expand" />
-        </button>
-        <button
-          className="tree-tool"
-          title="折叠全部"
-          aria-label="折叠全部"
-          onClick={() => {
-            setClosed(
-              data!.folders
-                .filter((f) => f.section === section)
-                .map((f) => f.id),
-            );
-            setQuery("");
-          }}
-        >
-          <Icon name="collapse" />
-        </button>
+        {foldable.length > 0 && (
+          <button
+            className="tree-tool tree-fold"
+            aria-label={fold ? "折叠全部" : "展开全部"}
+            title={fold ? "折叠全部" : "展开已载入的文件夹"}
+            onClick={() => {
+              setClosed(fold ? foldable : []);
+              setQuery("");
+            }}
+          >
+            {fold ? "收起" : "展开"}
+          </button>
+        )}
         {currentNoteId && (
           <button
             className="tree-tool"

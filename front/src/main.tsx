@@ -16,3 +16,4 @@ if (import.meta.env.PROD && "serviceWorker" in navigator)
 import "./styles/actions.css";
 import "./styles/navigation.css";
 import "./styles/features.css";
+import "./styles/disclosure.css";

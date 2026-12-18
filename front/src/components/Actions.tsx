@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { AnchoredMenu, Icon } from "./Primitives";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { api, libraryScope, capabilities } from "../data/server";
@@ -131,6 +132,33 @@ export function useTaskAction() {
     </>
   );
   return { busy, perform, notice, setUndo };
+}
+
+function DateMenu({ title, children }: { title: string; children: ReactNode }) {
+  const [anchor, setAnchor] = useState<HTMLButtonElement>();
+  return (
+    <>
+      <button
+        className="text-button task-date-menu"
+        aria-label={"改期 · " + title}
+        aria-expanded={!!anchor}
+        aria-haspopup="menu"
+        onClick={(event) => setAnchor(anchor ? undefined : event.currentTarget)}
+      >
+        <Icon name="calendar" />
+        改期
+      </button>
+      {anchor && (
+        <AnchoredMenu
+          anchor={anchor}
+          label={"改期 · " + title}
+          onClose={() => setAnchor(undefined)}
+        >
+          {children}
+        </AnchoredMenu>
+      )}
+    </>
+  );
 }
 
 export function Actions({
@@ -311,65 +339,62 @@ export function Actions({
           <FirstSource task={t} />
         </div>
         {!compact && (
-          <details className="task-shortcuts">
-            <summary aria-label={"调整" + t.title}>改期</summary>
-            <div>
-              <button
-                className="secondary"
-                title="截止日期改为今天"
-                disabled={disabled || todayEnd}
-                onClick={() =>
-                  void perform({
-                    type: "task.patch",
-                    task: t,
-                    fields: {
-                      endAt: date,
-                      ...(dayOf(t.startAt) > date ? { startAt: "" } : {}),
-                    },
-                  })
-                }
-              >
-                今天截止
-              </button>
-              <button
-                className="secondary"
-                disabled={disabled || !start}
-                onClick={() => {
-                  const invalid = timingError({ ...t, startAt: start }, zone);
-                  if (
-                    invalid &&
-                    !window.confirm(
-                      "开始晚于截止，确认同时清空结束？取消后可从详情改期。",
-                    )
+          <DateMenu title={t.title}>
+            <button
+              role="menuitem"
+              title="截止日期改为今天"
+              disabled={disabled || todayEnd}
+              onClick={() =>
+                void perform({
+                  type: "task.patch",
+                  task: t,
+                  fields: {
+                    endAt: date,
+                    ...(dayOf(t.startAt) > date ? { startAt: "" } : {}),
+                  },
+                })
+              }
+            >
+              今天截止
+            </button>
+            <button
+              role="menuitem"
+              disabled={disabled || !start}
+              onClick={() => {
+                const invalid = timingError({ ...t, startAt: start }, zone);
+                if (
+                  invalid &&
+                  !window.confirm(
+                    "开始晚于截止，确认同时清空结束？取消后可从详情改期。",
                   )
-                    return;
-                  void perform({
-                    type: "task.patch",
-                    task: t,
-                    fields: {
-                      startAt: start,
-                      ...(invalid ? { endAt: "" } : {}),
-                    },
-                    archive: t.period === "day" || undefined,
-                  });
-                }}
+                )
+                  return;
+                void perform({
+                  type: "task.patch",
+                  task: t,
+                  fields: {
+                    startAt: start,
+                    ...(invalid ? { endAt: "" } : {}),
+                  },
+                  archive: t.period === "day" || undefined,
+                });
+              }}
+            >
+              开始设为今天
+            </button>
+            {review === "reschedule" && (
+              <button
+                role="menuitem"
+                disabled={disabled}
+                onClick={() => setSplit(newTask(t.title, date))}
               >
-                开始设为今天
+                拆出日任务，保留目标
               </button>
-              {review === "reschedule" && (
-                <button
-                  className="secondary"
-                  disabled={disabled}
-                  onClick={() => setSplit(newTask(t.title, date))}
-                >
-                  拆出日任务，保留目标
-                </button>
-              )}
-              <button className="secondary" onClick={() => open?.(t)}>
-                详情 / 改期
-              </button>
-            </div>
-          </details>
+            )}
+            <button role="menuitem" onClick={() => open?.(t)}>
+              详情 / 改期
+            </button>
+          </DateMenu>
         )}
       </div>
     );
@@ -402,7 +427,8 @@ export function Actions({
             aria-expanded={filters}
             onClick={() => showFilters(!filters)}
           >
-            {states === defaults ? "筛选" : "已筛选"} {filters ? "▴" : "▾"}
+            <Icon name="filter" />
+            {filters ? "收起筛选" : states === defaults ? "筛选" : "已筛选"}
           </button>
         )}
         <button className="text-button" onClick={reload} disabled={loading}>
@@ -496,7 +522,8 @@ export function Actions({
               return (
                 <details key={name} open={!!page.total}>
                   <summary>
-                    {groups[name]} · {page.items.length} / {page.total}
+                    {groups[name]} · {page.items.length}
+                    {page.next_cursor && " / " + page.total}
                   </summary>
                   {page.items.filter(matches).map(row)}
                   {page.next_cursor && (

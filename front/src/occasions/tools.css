@@ -63,14 +63,6 @@
   gap: 12px;
   list-style: none;
 }
-.oc-card summary::after {
-  content: "›";
-  color: var(--sub);
-  font-size: 20px;
-}
-.oc-card[open] summary::after {
-  transform: rotate(90deg);
-}
 .oc-card summary span {
   flex: 1;
   min-width: 0;

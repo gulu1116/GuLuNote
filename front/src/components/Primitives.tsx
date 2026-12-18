@@ -30,6 +30,8 @@ const paths: Record<string, string> = {
   trash: "M4 6h16 M9 6V3h6v3 M6 6l1 15h10l1-15 M10 10v7 M14 10v7",
   archive: "M3 4h18v5H3z M5 9v11h14V9 M9 13h6",
   folder: "M3 6h7l2 3h9v11H3z",
+  "folder-open": "M3 19V5h7l2 3h8v3M3 19l3-8h16l-3 8H3z",
+  filter: "M4 6h16M7 12h10M10 18h4",
   settings:
     "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8 M9 3h6l1 3 3 1 2 5-2 5-3 1-1 3H9l-1-3-3-1-2-5 2-5 3-1z",
   search: "M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14 M15 15l6 6",
@@ -37,8 +39,6 @@ const paths: Record<string, string> = {
   arrow: "M4 12h15 M14 7l5 5-5 5",
   "chevron-left": "M14 5l-7 7 7 7",
   "chevron-right": "M10 5l7 7-7 7",
-  expand: "M7 9l5-5 5 5 M7 15l5 5 5-5",
-  collapse: "M7 4l5 5 5-5 M7 20l5-5 5 5",
   locate: "M12 3v4 M12 17v4 M3 12h4 M17 12h4 M8 8h8v8H8z",
   pin: "M9 3h6 M10 3v6l-4 5h12l-4-5V3 M12 14v7",
   close: "M6 6l12 12 M18 6L6 18",
@@ -272,9 +272,14 @@ export function Modal({
       if (e.key !== "Tab") return;
       const list = Array.from(
         d.querySelectorAll<HTMLElement>(
-          'button:not(:disabled),input:not(:disabled),textarea:not(:disabled),select:not(:disabled),a[href],[tabindex="0"]',
+          'button:not(:disabled),input:not(:disabled),textarea:not(:disabled),select:not(:disabled),summary,a[href],[tabindex="0"]',
         ),
-      ).filter((x) => x.getClientRects().length);
+      ).filter(
+        // Chromium 折叠 details 后仍可能保留内部表单的布局尺寸。
+        (x) =>
+          x.getClientRects().length &&
+          !x.closest("details:not([open]) > :not(summary)"),
+      );
       const first = list[0],
         last = list.at(-1);
       if (e.shiftKey && document.activeElement === first) {

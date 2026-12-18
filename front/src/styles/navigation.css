@@ -55,10 +55,6 @@
     padding: 6px 10px;
     border-top: 1px solid var(--line);
   }
-  .sidebar .theme-choice {
-    margin: 0;
-    padding: 2px 10px;
-  }
   .sidebar .sidebar-foot {
     padding: 6px 10px;
     border: 0;
@@ -368,11 +364,6 @@
   }
   .sidebar .nav-scroll .nav-title {
     margin-top: 12px;
-  }
-  .sidebar .nav-tail .theme-choice select {
-    border: 0;
-    background: none;
-    cursor: pointer;
   }
   .workspace .topbar,
   .workspace .mobile-head {

@@ -363,30 +363,30 @@
   border-radius: 10px;
   padding: 4px 12px;
 }
-.planner-page .planner-item details.task-shortcuts {
-  border: none;
-  display: block;
-  flex: none;
-  margin: 0;
-  max-width: 100%;
+.planner-page :is(.task-date-menu, .action-filter-toggle),
+.planner-page .planner-switch span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
 }
-.planner-page .planner-item .task-shortcuts summary {
+.planner-page :is(.task-date-menu, .action-filter-toggle) {
   color: var(--sub);
-  font-size: 13px;
-  font-weight: 400;
-  padding: 10px;
   border-radius: 8px;
+  font-size: 13px;
+  min-height: 38px;
+  padding: 6px 8px;
 }
-.planner-page .task-shortcuts summary:hover {
+.planner-page :is(.task-date-menu, .action-filter-toggle) svg {
+  width: 16px;
+  height: 16px;
+}
+.planner-page
+  :is(.task-date-menu, .action-filter-toggle):is(
+    :hover,
+    [aria-expanded="true"]
+  ) {
   background: var(--soft);
-}
-.planner-page .task-shortcuts[open] summary {
   color: var(--accent);
-}
-.planner-page .task-shortcuts > div {
-  display: flex;
-  gap: 4px;
-  flex-wrap: wrap;
 }
 .task-fields > .task-tools a {
   color: var(--accent);
@@ -429,13 +429,6 @@
     inset: 0;
     width: 100%;
     opacity: 0;
-  }
-  .planner-page .planner-item details.task-shortcuts[open] {
-    flex-basis: 100%;
-    padding-left: 28px;
-  }
-  .planner-page .planner-item .task-shortcuts summary {
-    min-height: 40px;
   }
   .planner-page .action-filters .task-tools {
     margin: 0;

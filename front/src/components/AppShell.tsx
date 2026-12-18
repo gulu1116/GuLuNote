@@ -8,7 +8,7 @@ import { api, capabilities } from "../data/server";
 import { prepareLeave } from "../data/pending-editor";
 import { routeLabel } from "../lib/routes";
 import { resolveCreated } from "../data/repository";
-import { useEffect, useState, useLayoutEffect, useRef } from "react";
+import { useEffect, useId, useState, useLayoutEffect, useRef } from "react";
 import { useLocation, useNavigate, Outlet } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { useAppearance } from "../hooks/appearance";
@@ -19,6 +19,7 @@ export function AppShell() {
   const { data, loading, error, disconnected, reload, run, mode, notify } =
     useLibrary();
   const { prefs, setPrefs, storageError } = useAppearance();
+  const themeGroup = useId();
   const navigate = useNavigate(),
     location = useLocation();
   const [collapsed, setCollapsed] = useState(() => {
@@ -364,23 +365,30 @@ export function AppShell() {
           <div className="nav-scroll">{navigation}</div>
           <div className="nav-tail">
             {settings}
-            <label className="theme-choice">
-              <Icon name="half" />
-              <select
-                aria-label="外观模式"
-                value={prefs.colorMode}
-                onChange={(e) =>
-                  setPrefs({
-                    ...prefs,
-                    colorMode: e.target.value as typeof prefs.colorMode,
-                  })
-                }
-              >
-                <option value="system">跟随系统</option>
-                <option value="light">浅色</option>
-                <option value="dark">深色</option>
-              </select>
-            </label>
+            <div
+              className="theme-options"
+              role="radiogroup"
+              aria-label="外观模式"
+            >
+              {(
+                [
+                  ["system", "跟随系统"],
+                  ["light", "浅色"],
+                  ["dark", "深色"],
+                ] as const
+              ).map(([value, label]) => (
+                <label key={value}>
+                  <input
+                    type="radio"
+                    name={themeGroup}
+                    value={value}
+                    checked={prefs.colorMode === value}
+                    onChange={() => setPrefs({ ...prefs, colorMode: value })}
+                  />
+                  <span>{label}</span>
+                </label>
+              ))}
+            </div>
             <div className="sidebar-foot">
               <span
                 className={`status-dot ${mode === "demo" ? "demo-dot" : disconnected ? "error-dot" : ""}`}

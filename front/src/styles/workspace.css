@@ -579,9 +579,6 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .tree-toggle[aria-expanded="true"] > svg {
-    transform: rotate(90deg);
-  }
   .drop-target {
     background: var(--soft);
     outline: 1px solid var(--accent);
@@ -1115,32 +1112,11 @@
   cursor: pointer;
   padding: 0.6rem 0;
 }
-.theme-choice {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 9px 12px;
-}
-.theme-choice select {
-  min-width: 0;
-  flex: 1;
-  padding: 6px;
-  color: var(--ink);
-  background: rgb(var(--paper));
-  border: 1px solid var(--control-line);
-  border-radius: 4px;
-}
 .form-input,
 .secondary,
 .icon-btn {
   border-color: var(--control-line);
 }
-@media (max-width: 767px) {
-  .theme-choice select {
-    min-height: 44px;
-  }
-}
-
 @media screen {
   .workspace-tools {
     z-index: 30;

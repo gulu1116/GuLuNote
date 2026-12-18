@@ -431,7 +431,12 @@ export function Planner() {
               ))}
           </div>
           <label className="planner-switch">
-            {shortcuts.includes(view) && <span>更多视图 ▾</span>}
+            {shortcuts.includes(view) && (
+              <span>
+                更多视图
+                <Icon name="more" />
+              </span>
+            )}
             <select
               aria-label="切换清单"
               className={`secondary ${shortcuts.includes(view) ? "" : "chosen"}`}

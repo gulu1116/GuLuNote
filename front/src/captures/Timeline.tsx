@@ -1,7 +1,7 @@
 import { PeriodButton } from "./Periods";
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { AnchoredMenu, Modal } from "../components/Primitives";
+import { AnchoredMenu, Icon, Modal } from "../components/Primitives";
 import { useLibrary } from "../data/context";
 import {
   api,
@@ -292,7 +292,7 @@ export function CaptureEntry({
                 aria-expanded={!!menu}
                 onClick={(e) => setMenu(menu ? undefined : e.currentTarget)}
               >
-                更多 ▾
+                <Icon name="more" />
               </button>
               {menu && (
                 <AnchoredMenu
