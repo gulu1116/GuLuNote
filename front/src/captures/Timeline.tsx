@@ -15,6 +15,7 @@ import {
   type Capture,
   type Timeline,
 } from "./client";
+import { Convert } from "./Conversion";
 import { Composer, preferences } from "./Composer";
 
 function useTimeline({ trash = false, compact = false } = {}) {
@@ -235,6 +236,7 @@ export function CaptureEntry({
               >
                 复制
               </button>
+              <Convert origin={row} kind="capture" />
               <button onClick={openTime}>更正时间</button>
               {!attached && flags().period_enabled && (
                 <>

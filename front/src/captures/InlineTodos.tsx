@@ -10,10 +10,10 @@ import {
   flags,
   message,
   updated,
-  targetUrl,
   type Source,
   type Capture,
 } from "./client";
+import { Convert } from "./Conversion";
 import { CaptureEntry } from "./Timeline";
 
 export type Line = {
@@ -172,7 +172,11 @@ export function TodoGroup({
                 {line.excerpt || "空白待办"}
               </Link>
             </span>
-            {promoted && <Link to={targetUrl(promoted)}>已转任务</Link>}
+            <Convert
+              origin={group.origin}
+              kind={group.source_type}
+              line={line}
+            />
           </div>
         );
       })}
