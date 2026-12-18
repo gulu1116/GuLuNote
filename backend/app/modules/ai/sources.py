@@ -7,7 +7,7 @@ from app.modules.search.service import scope_query
 from app.modules.assets.schema import assets, refs
 from app.modules.tasks.schema import tasks, task_links
 
-EXTRA_FIELDS = {"pdf_asset_ids", "pdf_pages", "include_tasks", "task_ids", "collection_id"}
+EXTRA_FIELDS = {"include_global", "pdf_asset_ids", "pdf_pages", "include_tasks", "task_ids", "collection_id"}
 
 
 def explicit_scope(scope):
@@ -41,6 +41,10 @@ def eligible(tx, scope):
     blocked = select(closure.c.descendant_id).join(
         folders, folders.c.id == closure.c.ancestor_id
     ).where(closure.c.library_id == tx.lid, folders.c.state != "active")
+    if "include_global" in scope:
+        require(scope["include_global"] is True and scope.get("kind") == "all"
+                and set(scope) <= {"kind", "include_global", "include_archived"},
+                "INVALID_INPUT", "全局依据不能与手选范围同时启用", 422)
     if explicit_scope(scope):
         ids = scope.get("note_ids", [])
         if not ids:
@@ -109,7 +113,7 @@ def validate(tx, request, evidence):
     allowed = {
         n["id"]: n
         for n in tx.conn.execute(eligible(tx, scope)).mappings()
-    }
+    } if scope["kind"] != "all" or any(e["note_id"] for e in evidence) else {}
     for e in evidence:
         require(e["state"] == "active", "SOURCES_CHANGED", "来源已不可用")
         kind = e.get("source_kind", "note")
@@ -119,12 +123,12 @@ def validate(tx, request, evidence):
                 .mappings()
                 .first()
             )
-            valid = (scope.get("include_tasks") and row and task_hash(row) == e["content_hash"]
+            valid = ((scope.get("include_global") or scope.get("include_tasks")) and row and task_hash(row) == e["content_hash"]
                      and ("task_ids" not in scope or row["id"] in scope["task_ids"]))
         elif kind == "project":
             from .materials import project_evidence
-            valid = (scope["kind"] == "selected_objects"
-                     and e["source_id"] in scope.get("project_ids", [])
+            valid = ((scope.get("include_global") or (scope["kind"] == "selected_objects"
+                     and e["source_id"] in scope.get("project_ids", [])))
                      and project_evidence(tx, [e["source_id"]])[0]["content_hash"] == e["content_hash"])
         elif kind == "pdf":
             row = asset(tx, e["source_id"])
@@ -134,6 +138,9 @@ def validate(tx, request, evidence):
                 and row["owner_note_id"] in allowed
                 and row["sha256"] == e["content_hash"]
             )
+        elif kind != "note":
+            from . import global_extras
+            valid = scope.get("include_global") and kind in global_extras.SOURCE_KINDS and global_extras.valid(tx, e)
         else:
             row = allowed.get(e["note_id"])
             valid = row and row["content_hash"] == e["content_hash"]
@@ -154,25 +161,24 @@ def task_evidence(tx, scope, allowed):
             task_query(tx, scope, allowed).where(tasks.c.id.in_(ids)).order_by(tasks.c.id)
         ).mappings()
     )
-    evidence = []
     require(len(rows) == len(ids), "SOURCES_CHANGED", "所选任务已变化")
-    for t in rows:
-        evidence.append(
-            dict(
-                note_id=None,
-                source_kind="task",
-                source_id=t["id"],
-                source_revision=t["revision"],
-                content_hash=task_hash(t),
-                title=t["title"],
-                path_json=["计划与待办"],
-                metadata_json={"partial": len(t["description"]) > 2000},
-                anchor="",
-                state="active",
-                excerpt=f"事项：{t['title']}\n状态：{'已完成' if t['completed_at'] else '未完成'}\n计划类型：{t['plan_kind']}\n计划起始：{t['plan_start'] or '未安排'}\n截止：{t['due_date'] or '未设置'}\n最近修改：{t['updated_at']}\n说明：{t['description'][:2000]}",
-            )
-        )
-    return evidence, len(rows)
+    return [task_source(t) for t in rows], len(rows)
+
+
+def task_source(t, limit=2000):
+    return dict(
+        note_id=None,
+        source_kind="task",
+        source_id=t["id"],
+        source_revision=t["revision"],
+        content_hash=task_hash(t),
+        title=t["title"],
+        path_json=["计划与待办"],
+        metadata_json={"partial": len(t["description"]) > limit},
+        anchor="",
+        state="active",
+        excerpt=f"事项：{t['title']}\n状态：{'已完成' if t['completed_at'] else '未完成'}\n计划类型：{t['plan_kind']}\n计划起始：{t['plan_start'] or '未安排'}\n截止：{t['due_date'] or '未设置'}\n最近修改：{t['updated_at']}\n说明：{t['description'][:limit]}",
+    )
 
 
 def redact_jobs(tx, ids):

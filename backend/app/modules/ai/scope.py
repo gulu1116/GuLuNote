@@ -66,7 +66,7 @@ def describe(tx, prepared):
         parts, covered = split_document(evidence[0]["excerpt"], 4 if payload.get("rule_id") else MAX_PARTS)
         calls = [(2*i, part_messages(messages, text, i, len(parts))) for i, text in enumerate(parts)]
     else:
-        calls = [(0, messages)] if evidence or enhanced or payload["workflow"] == "collection" else []
+        calls = [(0, messages)] if evidence or (enhanced and not r["scope_json"].get("include_global")) or payload["workflow"] == "collection" else []
     if enhanced:
         calls = [(16*i, [m[0], {"role": "system", "content": agent.INSTRUCTIONS}, *m[1:]])
                  for i, m in calls]
@@ -84,7 +84,8 @@ def describe(tx, prepared):
         sources=[dict(e, source_revision=str(e["source_revision"])) for e in evidence],
         context=payload["context_summary"], history_ids=turns, history=messages[1:-1],
         folders=folders, tree_revision=str(tx.head["tree_revision"]), covered_characters=covered,
-        limits=dict(history_turns=3, question_characters=4000, answer_characters=6000, sources=8,
+        limits=dict(history_turns=3, question_characters=4000, answer_characters=6000,
+                    sources=service.global_context.SOURCE_LIMIT if r["scope_json"].get("include_global") else 8,
                     folders=100, task_description=2000, pdf_pages=4),
         excluded=skipped + [dict(id=m["id"], reason="未命中或超过本次来源上限") for m in members_view if not m["included"]],
         members_digest=digest(members_view), payloads=[envelope(r, p, m, i) for i, m in calls],
@@ -233,6 +234,8 @@ def recheck(tx, job, db):
     originals(db, ev)
     stored = [dict(e) for e in tx.conn.execute(select(citations).where(
         citations.c.request_id == row["id"]).order_by(citations.c.evidence_id)).mappings()]
+    if row["scope_json"].get("include_global"):
+        stored.sort(key=lambda e: int(e["evidence_id"][1:]))
     require(frozen["digest"] == digest(view) and frozen["payloads"] == view["payloads"] and ev == stored
             and frozen["config"] == digest([p["kind"], p["endpoint"], p["parameters_json"]])
             and all(r[k] == row[k] for k in r if k not in ("state", "dispatch_state"))

@@ -458,6 +458,8 @@ def register(app):
             if selection and not any(e["state"] == "active" and e["note_id"] == selection.get("note_id")
                                      for e in ev):
                 data["selection"] = None
+            if r["scope_json"].get("include_global"):
+                ev.sort(key=lambda e: int(e["evidence_id"][1:]))
             data["evidence"] = ev
             a = c.execute(select(analyses).where(analyses.c.id == id)).mappings().first()
             if a:

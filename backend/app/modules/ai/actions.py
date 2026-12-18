@@ -162,7 +162,8 @@ def create(tx, id, cmd):
                 if kind == "pdf"
                 else f"note:{e['note_id']}"
             )
-            entry = f"- [{label}]({target})（来源版本 {e['source_revision']}）"
+            reference = f"[{label}]({target})" if e["note_id"] or kind in {"task", "project"} else label
+            entry = f"- {reference}（来源版本 {e['source_revision']}）"
             if entry not in sources:
                 sources.append(entry)
         body = (

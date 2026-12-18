@@ -32,7 +32,7 @@ def compare(tx, request_id, old, *, card=False):
     )).mappings().first()
     _check(request)
     scope = request["scope_json"]
-    _check(scope.get("include_tasks") is True and
+    _check((scope.get("include_tasks") is True or scope.get("include_global") is True) and
            ("task_ids" not in scope or task_id in scope["task_ids"]))
     matches = tx.conn.execute(select(citations).where(
         citations.c.request_id == request_id, citations.c.source_kind == "task",
@@ -48,6 +48,8 @@ def compare(tx, request_id, old, *, card=False):
         tasks.c.id == task_id)).mappings().first()
     revision = source["source_revision"]
     _check(row and row["id"] == task_id and 0 < revision <= row["revision"])
+    if scope.get("include_global"):
+        return row, sources.task_hash(row) == source["content_hash"]
     prefix = "事项：" + source["title"] + "\n"
     text = source["excerpt"]
     fields = _FIELDS.fullmatch(text[len(prefix):]) if text.startswith(prefix) else None

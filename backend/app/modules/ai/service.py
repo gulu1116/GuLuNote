@@ -14,7 +14,7 @@ from .analysis_context import directory_context, analyze_parts, MAX_PARTS
 from .schema import providers, requests, citations, analyses, events, operations, batches, sessions
 from .history import readable
 from .provider import invoke
-from . import automation, retrieval, sources, documents, workflow_generation
+from . import automation, retrieval, sources, documents, workflow_generation, global_context
 
 
 def provider(tx, id):
@@ -56,7 +56,8 @@ def plan(tx, cmd, kind):
     )
     scoped = {n["id"]: n for n in candidates}
     exact = scope["kind"] == "selected_objects"
-    if exact:
+    global_search = scope.get("include_global", False)
+    if exact or global_search:
         require(cmd.workflow in {"general", "weekly", "compare", "decisions"},
                 "INVALID_INPUT", "请使用问答方式核对所选资料", 422)
     if exact or scope["kind"] == "selected_notes":
@@ -92,7 +93,10 @@ def plan(tx, cmd, kind):
         require(n["revision"] == int(cmd.source_revision), "STALE_ANALYSIS", "笔记已变化")
     question = cmd.question if kind == "question" else "分析摘要、关键词、目录及标签候选"
     terms = retrieval.terms(question)
-    if kind == "question":
+    coverage, metadata = {}, {}
+    if global_search:
+        candidates, extra_evidence, coverage, metadata = global_context.collect(tx, cmd, candidates, terms)
+    elif kind == "question":
         if cmd.workflow == "weekly":
             from datetime import timedelta, timezone
             from zoneinfo import ZoneInfo
@@ -165,11 +169,12 @@ def plan(tx, cmd, kind):
             ).order_by(citations.c.evidence_id)
         ).mappings():
             n = scoped.get(e["note_id"]) if e["source_kind"] == "note" else None
-            if n and n["id"] not in existing and n["content_hash"] == e["content_hash"]:
+            if not global_search and n and n["id"] not in existing and n["content_hash"] == e["content_hash"]:
                 candidates.append(n)
                 existing.add(n["id"])
-        candidates = candidates[: max(0, 8 - len(extra_evidence))]
-    scope_label = "全知识库"
+        if not global_search:
+            candidates = candidates[: max(0, 8 - len(extra_evidence))]
+    scope_label = "全局依据" if global_search else "全知识库"
     if scope["kind"] == "folder":
         scope_label = " / ".join(f["name"] for f in path(tx.conn, tx.lid, scope["folder_id"]))
     elif scope["kind"] == "section":
@@ -194,6 +199,7 @@ def plan(tx, cmd, kind):
             "tasks_read": len(task_evidence),
             "tasks_available": task_count,
             "notes_read": len(candidates),
+            **coverage,
             **({"projects_read": len(scope.get("project_ids", []))} if exact else {}),
         },
         "workflow": cmd.workflow if kind == "question" else "analysis",
@@ -230,7 +236,8 @@ def plan(tx, cmd, kind):
         if selected_text:
             excerpt = workflow_generation.excerpt(n, selected_text)
         else:
-            excerpt = n["markdown"] if kind == "analysis" else retrieval.excerpt(n["markdown"], terms)
+            excerpt = n["markdown"] if kind == "analysis" else retrieval.excerpt(
+                n["markdown"], terms, limit=min(6000, 48000 // len(candidates)) if global_search else 6000)
         ev.append(dict(source_kind="note", source_id=None,
                 request_id=rid,
                 evidence_id="E" + str(i + 1),
@@ -240,6 +247,7 @@ def plan(tx, cmd, kind):
                 title=n["title"],
                 path_json=[f["name"] for f in path(tx.conn, tx.lid, n["folder_id"])],
                 metadata_json={
+                    **metadata.get(n["id"], {}),
                     "created_at": iso(n["created_at"]),
                     "updated_at": iso(n["updated_at"]),
                     "partial": kind == "question" and len(excerpt) < len(n["markdown"]),
@@ -378,6 +386,8 @@ def context(tx, r, payload, ev):
             else "answer字符串、citations引用ID字符串数组；只允许引用提供的E编号。比较时列出各方原句、时间和适用条件，只提示可能冲突；新记录不一定更正确。决策回顾区分原文事件时间与记录修改时间，不推测因果。周回顾只总结实际提供的资料和待办，不声称涵盖未读资料。"
         )
     )
+    if r["scope_json"].get("include_global"):
+        instructions += global_context.INSTRUCTIONS
     instructions += workflow_generation.INSTRUCTIONS.get(payload.get("workflow"), "")
     messages = [
         {"role": "system", "content": instructions},
@@ -434,7 +444,7 @@ def run(db, job):
         if r["kind"] == "analysis"
         else job["payload_json"]["provider_snapshot"]["agent_mode"]
     )
-    if not ev and r["kind"] == "question" and not agent_mode and job["payload_json"].get("workflow") != "collection":
+    if not ev and r["kind"] == "question" and (not agent_mode or r["scope_json"].get("include_global")) and job["payload_json"].get("workflow") != "collection":
         result = {
             "answer": "本次检索未找到足够依据，请补充关键词或调整范围。",
             "citations": [],
@@ -558,11 +568,15 @@ def run(db, job):
                 "模型引用了不存在的来源",
                 422,
             )
+            empty = None
+            if r["scope_json"].get("include_global"):
+                empty = global_context.complete_list(
+                    r["question"], job["payload_json"]["context_summary"], current_evidence, result)
             if not result["citations"] and job["payload_json"].get("workflow") != "collection":
                 # A model's unsupported conclusion must not be presented as an
                 # evidence-based answer or exposed to downstream write actions.
                 result.clear()
-                result.update(answer="本次资料未提供足够依据，请补充资料或调整范围。",
+                result.update(answer=empty or "本次资料未提供足够依据，请补充资料或调整范围。",
                               citations=[], no_evidence=True)
         else:
             from .analysis_context import validate_analysis
