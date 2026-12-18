@@ -7,6 +7,8 @@ import { api, draftGet, flush, libraryScope, write } from "../data/server";
 import { type Note, uid } from "../data/types";
 import {
   expected,
+  toggleLine,
+  type Check,
   flags,
   message,
   updated,
@@ -16,14 +18,11 @@ import {
 import { Convert } from "./Conversion";
 import { CaptureEntry } from "./Timeline";
 
-export type Line = {
-  position: number;
+export type Line = Check & {
   line_id: string;
   block_id: string;
   heading: string;
   line_hash: string;
-  checked: boolean;
-  excerpt: string;
 };
 export type Group = {
   source_type: "note" | "capture";
@@ -41,25 +40,6 @@ type Editor = {
   saveBody: (original: string, next: string) => Promise<void>;
 };
 
-export function toggleLine(body: string, item: Line) {
-  const lines = body.split(/(\r\n|\n|\r)/);
-  const i = item.position * 2;
-  const match = lines[i]?.match(
-    /^((?:[ \t]*>[ \t]*)*[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+)?)\[([ xX])\](?:[ \t]+|$)(.*)$/,
-  );
-  if (
-    !match ||
-    match[3] !== item.excerpt ||
-    (match[2] !== " ") !== item.checked
-  )
-    throw Error("原行已变化，请打开正文核对");
-  const pos = match[1].length + 1;
-  lines[i] =
-    lines[i].slice(0, pos) +
-    (item.checked ? " " : "x") +
-    lines[i].slice(pos + 1);
-  return lines.join("");
-}
 async function toggle(group: Group, line: Line, editor?: Editor) {
   const { source_id: id, origin: row } = group;
   const next = toggleLine(row.markdown, line);
@@ -336,8 +316,13 @@ export function EditorActions(editor: Editor) {
       : "line-" + params.get("line");
     const node = document.getElementById(target);
     if (node) {
-      node.scrollIntoView({ block: "center" });
-      node.focus();
+      const panel = node.closest<HTMLElement>(".capture-editor");
+      if (panel)
+        panel.scrollTop +=
+          node.getBoundingClientRect().top -
+          panel.getBoundingClientRect().top -
+          panel.clientHeight / 3;
+      node.focus({ preventScroll: true });
     }
   }, [params, items, group]);
   if (!items.length && !group?.items.length && !error) return null;

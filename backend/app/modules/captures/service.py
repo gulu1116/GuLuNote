@@ -96,6 +96,23 @@ def detail(db, conn, lib, row):
     return {**state, **proof(db, conn, lib, "capture", {"id": cid, "revision": row["revision"]}, state)}
 
 
+def display(db, conn, lib, row, workflows):
+    state = detail(db, conn, lib, row)
+    if (workflows["inline_todos_enabled"]["value"] and workflows["capture_enabled"]["value"]
+            and not row["trashed_at"] and "[" in row["body"]):
+        from . import inline
+
+        indexed = inline.rows(conn, lib["id"], "capture", row["capture_id"])
+        # 禁用扫描时写入的条目没有定位凭据，显示需先按原文解析，转化另取已核行。
+        if not indexed or indexed[0]["source_revision"] != row["revision"]:
+            indexed = inline.parse(row["body"])
+        state["checkboxes"] = [
+            dict(position=item["position"], checked=item["checked"], excerpt=item["excerpt"],
+                 line_id=item.get("line_id")) for item in indexed
+        ]
+    return state
+
+
 def original(db, tx, cid, cmd, *, trash=False):
     row = access.capture(tx, cid, trash=trash)
     state = detail(db, tx.conn, tx.library, row)
@@ -118,9 +135,14 @@ def change(tx, row, action, **values):
                     .values(**values, revision=row["revision"]))
     tx.change("capture", cid, row["revision"])
     tx.event("capture", cid, action, before, row["revision"], delta={"fields": sorted(values)})
-    if "body" in values:
+    if "body" in values or "day_key" in values:
         from .inline import saved_capture
         saved_capture(tx, row)
+    else:
+        from .inline import scope, t
+
+        tx.conn.execute(update(t).where(scope(tx.lid, "capture", cid),
+                        t.c.source_revision == before).values(source_revision=row["revision"]))
 
 
 def create(db, tx, cmd):
@@ -206,7 +228,7 @@ def mutate(db, tx, cid, cmd, action):
     return receipt(db, tx, row)
 
 
-def timeline(db, conn, lib, before, days, limit, q, unprocessed, manage, trash):
+def timeline(db, conn, lib, workflows, before, days, limit, q, unprocessed, manage, trash):
     today = day_key(now(), lib["timezone"])
     query = select(c).where(c.c.library_id == lib["id"],
                             c.c.trashed_at.is_not(None) if trash else c.c.trashed_at.is_(None))
@@ -225,4 +247,4 @@ def timeline(db, conn, lib, before, days, limit, q, unprocessed, manage, trash):
             start = None
     query = query.order_by(c.c.day_key.desc(), c.c.captured_at.desc(), c.c.capture_id.desc())
     return dict(today=str(today), timezone=lib["timezone"], next_before=str(start) if start else None,
-                items=[detail(db, conn, lib, r) for r in conn.execute(query).mappings()])
+                items=[display(db, conn, lib, r, workflows) for r in conn.execute(query).mappings()])
