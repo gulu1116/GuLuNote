@@ -65,6 +65,16 @@ def validate_relationships(tables):
     for row in tables["task_note_links"]:
         valid(row["task_id"] in tasks, "待办关联所属事项缺失")
         valid(row["note_id"] in notes or row["is_broken"], "Unmarked missing task link")
+    protected = set()
+    for clip in tables.get("clips", []):
+        if clip["asset_id"]:
+            protected.add((clip["asset_id"], "clip", clip["id"]))
+    for delivery in tables.get("outcomes", []):
+        if delivery["kind"] == "fixed":
+            valid(set(delivery["asset_ids"]) == parse(delivery["content"])[1], "Missing snapshot files")
+        for aid in delivery["asset_ids"]:
+            protected.add((aid, "delivery", delivery["id"]))
+    valid(protected <= refs, "Missing protected file reference")
     for aid, kind, owner in refs:
         a = assets.get(aid)
         valid(a is not None, "资源引用指向不存在的附件")
@@ -72,6 +82,9 @@ def validate_relationships(tables):
             valid(owner == a["capture_id"], "Unexpected pending owner")
         elif kind == "capture":
             valid(owner in captures and owner == a.get("capture_id"), "Missing capture owner")
+        elif kind in {"delivery", "clip"}:
+            valid((aid, kind, owner) in protected and a["state"] == "ready"
+                  and a["owner_note_id"] in notes, "Invalid protected file")
         elif kind == "conversion":
             conversion = conversions.get(owner)
             valid(conversion and conversion["library_id"] == a["library_id"]
