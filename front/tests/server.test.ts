@@ -5321,6 +5321,24 @@ it.each(["note", "folder"] as const)(
   },
 );
 
+it("binds local Codex status polling to the current AI permission without replaying login", async () => {
+  await server.connect();
+  const transport = vi.fn(async (_url: string, _options: RequestInit) =>
+    Response.json({ data: { authenticated: false } }),
+  );
+  vi.stubGlobal("fetch", transport);
+  try {
+    await server.api("/providers/mock/codex/status");
+    expect(transport).toHaveBeenCalledTimes(1);
+    const [, options] = transport.mock.calls[0];
+    const headers = new Headers(options.headers);
+    expect(headers.get("X-Feature-Version")).toBe("test-grant");
+    expect(headers.has("X-Confirm-Login")).toBe(false);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it.each(["browser", "device"] as const)(
   "requires a fresh explicit local confirmation for %s login",
   async (method) => {

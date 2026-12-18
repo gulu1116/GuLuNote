@@ -37,6 +37,16 @@ def validate_endpoint(endpoint, mode):
 MAX_RESPONSE_BYTES = 2_000_000
 
 
+def _check_status(status, fallback):
+    if status in (401, 403):
+        raise Problem("PROVIDER_AUTH_REQUIRED", "API Key 无效或没有权限，请编辑服务配置后重试", 422)
+    if status == 429:
+        raise Problem("PROVIDER_RATE_LIMIT", "调用频率或额度已达上限，请稍后重试", 422)
+    if status >= 500:
+        raise Problem("PROVIDER_UNAVAILABLE", "模型服务暂时不可用，请稍后重试", 503)
+    require(status == 200, "PROVIDER_ERROR", fallback, 422)
+
+
 def _request_json(client, method, url, **values):
     with client.stream(method, url, **values) as response:
         if response.status_code != 200:
@@ -101,12 +111,7 @@ def invoke(provider, secret, messages, kind, transport=None):
                         delay = 2
                     time.sleep(delay)
                     continue
-            require(
-                status == 200,
-                "PROVIDER_AUTH_REQUIRED" if status in {401, 403} else "PROVIDER_ERROR",
-                "模型服务调用失败，请检查配置",
-                422,
-            )
+            _check_status(status, "模型调用失败，请检查 API 地址和模型名称")
             try:
                 text = payload["choices"][0]["message"]["content"]
                 result = object_json(text)
@@ -118,8 +123,10 @@ def invoke(provider, secret, messages, kind, transport=None):
 
 def normalize_endpoint(endpoint):
     value = endpoint.strip().rstrip("/")
-    suffix = "/chat/completions"
-    return value[: -len(suffix)] if value.endswith(suffix) else value
+    for suffix in ("/chat/completions", "/models"):
+        if value.endswith(suffix):
+            return value[: -len(suffix)]
+    return value
 
 
 def list_models(provider, secret, transport=None):
@@ -131,12 +138,7 @@ def list_models(provider, secret, transport=None):
                 provider["endpoint"].rstrip("/") + "/models",
                 headers={"Authorization": "Bearer " + secret},
             )
-            require(
-                status == 200,
-                "PROVIDER_ERROR",
-                "无法读取模型列表，可手动填写模型名称",
-                422,
-            )
+            _check_status(status, "此服务没有提供模型列表，可手动填写模型名称")
             data = payload["data"]
             require(isinstance(data, list), "PROVIDER_FORMAT", "模型列表格式不正确", 422)
             return {

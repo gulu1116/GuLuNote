@@ -77,8 +77,8 @@ def test_http_simulated_failures_and_bounded_retries(monkeypatch):
     }
     for code, expected_count, error in [
         (401, 1, "PROVIDER_AUTH_REQUIRED"),
-        (429, 3, "PROVIDER_ERROR"),
-        (503, 3, "PROVIDER_ERROR"),
+        (429, 3, "PROVIDER_RATE_LIMIT"),
+        (503, 3, "PROVIDER_UNAVAILABLE"),
         (200, 1, "PROVIDER_FORMAT"),
     ]:
         seen = []

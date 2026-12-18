@@ -110,6 +110,20 @@ def test_api_full_endpoint_normalization_and_model_listing():
         {"endpoint": "https://example.invalid/v1"}, "test-only", httpx.MockTransport(handle)
     ) == {"items": [{"model": "model-a"}]}
     assert seen[0].url.path == "/v1/models"
+    assert normalize_endpoint("https://example.invalid/v1/models/") == "https://example.invalid/v1"
+
+
+@pytest.mark.parametrize("status,code", [
+    (401, "PROVIDER_AUTH_REQUIRED"), (403, "PROVIDER_AUTH_REQUIRED"),
+    (429, "PROVIDER_RATE_LIMIT"), (503, "PROVIDER_UNAVAILABLE"),
+])
+def test_api_listing_reports_recoverable_errors(status, code):
+    from app.core.errors import Problem
+
+    transport = httpx.MockTransport(lambda _: httpx.Response(status, json={}))
+    with pytest.raises(Problem) as raised:
+        list_models({"endpoint": "https://example.invalid/v1"}, "test-only", transport)
+    assert raised.value.code == code
 
 
 def test_browser_login_uses_managed_flow_and_rejects_untrusted_urls(tmp_path, monkeypatch):

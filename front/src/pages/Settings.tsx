@@ -18,7 +18,12 @@ import { api, capabilities } from "../data/server";
 import { ProviderSettings, RuntimeAccess } from "../components/ServerSettings";
 import { resolveCreated } from "../data/repository";
 import { useEffect, useRef, useState } from "react";
-import { useBlocker, useNavigate, useParams } from "react-router-dom";
+import {
+  useBlocker,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { type LibraryData, type Preferences } from "../data/types";
 import { demoMode, restoreDemo } from "../data/repository";
@@ -113,6 +118,8 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
     [restore, setRestore] = useState<LibraryData | null>(null);
+  const [params, setParams] = useSearchParams();
+  const rules = params.get("tab") === "rules";
   const scope = data!.preferences.settingsScope || "";
   const key = settingsKey(scope, tab);
   const featureSave = useRef<HTMLButtonElement>(null);
@@ -265,6 +272,25 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
       setBusy(false);
     }
   };
+  const enableAI = (feature: "ai" | "automation") =>
+    void action(async () => {
+      try {
+        await run({
+          type: "preferences",
+          form: tab,
+          review,
+          preferences: {
+            ...data!.preferences,
+            [feature === "ai" ? "aiEnabled" : "automationEnabled"]: true,
+          },
+        });
+        window.dispatchEvent(new Event("gulunote:providers"));
+      } catch (e) {
+        if (!(e instanceof CancelledSettings)) throw e;
+      } finally {
+        setPending(pendingSettings(key));
+      }
+    });
   return (
     <div className="settings-content">
       <h2>{title}</h2>
@@ -650,12 +676,36 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
           <p>Mock 模式 · 未调用真实模型</p>
         ) : (
           <>
-            <ProviderSettings />
-            <details className="provider-more">
-              <summary>归类偏好与自动规则</summary>
-              <ClassificationPreferences />
-              <AutoRules />
-            </details>
+            <nav className="ai-settings-tabs" aria-label="AI 设置">
+              {["服务连接", "自动整理"].map((label, index) => (
+                <button
+                  className="service-tab"
+                  key={label}
+                  aria-current={rules === !!index ? "page" : undefined}
+                  onClick={() => {
+                    const next = new URLSearchParams(params);
+                    next.delete("add");
+                    if (index) next.set("tab", "rules");
+                    else next.delete("tab");
+                    setParams(next);
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
+            </nav>
+            {rules ? (
+              <>
+                <AutoRules onEnable={enableAI} saving={busy} />
+                <ClassificationPreferences />
+              </>
+            ) : (
+              <ProviderSettings
+                enabled={!!data!.preferences.aiEnabled}
+                saving={busy}
+                onEnable={() => enableAI("ai")}
+              />
+            )}
           </>
         ))}
       {tab === "data" && (

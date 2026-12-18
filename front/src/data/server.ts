@@ -80,6 +80,7 @@ export async function api<T = any>(
     throw error;
   };
   const featureVersion = boot?.capabilities?.feature_state?.version;
+  const accountStatus = /^\/providers\/[^/]+\/codex\/status$/.test(path);
   const outbound =
     /^\/(ai\/(scope-preview|questions|analyses|selection\/apply|organization\/(rules|batches))|providers\/[^/]+\/(test|models|codex\/(models|login)))/.test(
       path,
@@ -98,7 +99,7 @@ export async function api<T = any>(
     headers: {
       "Content-Type": "application/json",
       ...(boot ? { "X-CSRF-Token": boot.csrf_token } : {}),
-      ...(outbound && featureVersion
+      ...((outbound || accountStatus) && featureVersion
         ? { "X-Feature-Version": featureVersion }
         : {}),
       ...options.headers,
@@ -223,14 +224,15 @@ export function confirmCodexLogin(method: "browser" | "device") {
     if (used) throw Error("请重新确认登录");
     used = true;
     await connect();
+    const current = capabilities();
+    if (!current?.management) throw Error("请在运行 GuLuNote 的电脑上登录");
+    if (!current.ai) throw Error("AI 调用已关闭，请开启后再登录");
     if (
       !version ||
       scope !== recoveryScope() ||
-      !capabilities()?.management ||
-      !capabilities()?.ai ||
-      version !== capabilities()?.feature_state?.version
+      version !== current.feature_state?.version
     )
-      throw Error("请检查本机 AI 权限并重新确认登录");
+      throw Error("知识库或权限已变化，请核对后重新登录");
     return api(
       "/providers/" + encodeURIComponent(id) + "/codex/login",
       {

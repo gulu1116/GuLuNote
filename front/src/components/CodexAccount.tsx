@@ -1,61 +1,54 @@
-import { copyText } from "../lib/clipboard";
 import { useEffect, useState } from "react";
+import { copyText } from "../lib/clipboard";
 import { api, write, confirmCodexLogin } from "../data/server";
 import { ErrorMessage } from "./Primitives";
+import type { Provider } from "../lib/providers";
 
 type Status = {
   authenticated: boolean;
   account: { email?: string } | null;
   login: {
     state: string;
-    type?: string;
     authUrl?: string;
     userCode?: string;
   } | null;
 };
+
 export function CodexAccount({
   provider,
-  local,
-  disabled = false,
-  onChange,
+  disabled,
+  act,
+  create,
   onModelSelect,
+  children,
 }: {
-  provider: { id: string; revision: string; model?: string };
-  local: boolean;
-  disabled?: boolean;
-  onChange: () => Promise<void>;
-  onModelSelect?: (model: string) => Promise<void>;
+  provider?: Provider;
+  disabled: boolean;
+  act: (fn: () => Promise<void>) => Promise<void>;
+  create: () => Promise<{ id: string; revision: string }>;
+  onModelSelect: (p: Provider, model: string) => Promise<void>;
+  children?: React.ReactNode;
 }) {
-  const [status, setStatus] = useState<Status>(),
-    [error, setError] = useState(""),
-    [busy, setBusy] = useState(false),
-    [models, setModels] = useState<string[]>([]),
-    [modelsLoaded, setModelsLoaded] = useState(false),
-    [refresh, setRefresh] = useState(0);
-  const loadModels = async () => {
-    const r = await api<{ items: { model: string; isDefault?: boolean }[] }>(
-      `/providers/${provider.id}/codex/models`,
-    );
-    setModels(r.items.map((m) => m.model));
-    setModelsLoaded(true);
-    if (!provider.model && r.items.length && onModelSelect)
-      await onModelSelect(
-        (r.items.find((m) => m.isDefault) || r.items[0]).model,
-      );
-  };
+  const [status, setStatus] = useState<Status>();
+  const [error, setError] = useState("");
+  const [models, setModels] = useState<string[]>([]);
+  const [refresh, setRefresh] = useState(0);
+  const [loadingModels, setLoadingModels] = useState(false);
+  const id = provider?.id;
+  const base = `/providers/${id}/codex`;
+  const pending = status?.login?.state === "pending" ? status.login : null;
+
   useEffect(() => {
-    if (!local || !refresh) return;
+    if (!id) return;
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
     const tick = async () => {
       try {
-        const next = await api<Status>(
-          `/providers/${provider.id}/codex/status`,
-        );
+        const next = await api<Status>(base + "/status");
         if (!active) return;
         setStatus(next);
         setError("");
-        if (next.login?.state === "pending") timer = setTimeout(tick, 1500);
+        if (next.login?.state === "pending") timer = setTimeout(tick, 1600);
       } catch (e) {
         if (active) setError((e as Error).message);
       }
@@ -65,191 +58,199 @@ export function CodexAccount({
       active = false;
       clearTimeout(timer);
     };
-  }, [provider.id, provider.revision, local, refresh]);
+  }, [base, id, provider?.revision, refresh]);
+
+  const authenticated = !!status?.authenticated;
   useEffect(() => {
-    setModels([]);
-    setModelsLoaded(false);
-  }, [provider.id, provider.revision, status?.authenticated]);
-  const control = async (action: string, method?: "browser" | "device") => {
-    const login =
-      action === "login" && method ? confirmCodexLogin(method) : null;
-    if (action === "login" && !login) return;
+    if (!authenticated || !provider) return;
+    let active = true;
+    setLoadingModels(true);
+    api<{ items: { model: string; isDefault?: boolean }[] }>(base + "/models")
+      .then(async ({ items }) => {
+        if (!active) return;
+        setModels(items.map((m) => m.model));
+        if (!items.length) throw Error("此账号暂无可用模型，请检查账号权限。");
+        if (!provider.model) {
+          const model = (items.find((m) => m.isDefault) || items[0]).model;
+          await onModelSelect(provider, model);
+        }
+      })
+      .catch((e) => {
+        if (active) setError(e.message);
+      })
+      .finally(() => {
+        if (active) setLoadingModels(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [authenticated, base, refresh]);
+
+  const login = (method: "browser" | "device") => {
+    const start = confirmCodexLogin(method);
+    if (!start) return;
     const popup =
-      action === "login" && method === "browser"
-        ? window.open("about:blank", "_blank")
-        : null;
+      method === "browser" ? window.open("about:blank", "_blank") : null;
     if (popup) popup.opener = null;
-    setBusy(true);
     setError("");
-    try {
-      const r = login
-        ? await login(provider)
-        : await write(
-            `/providers/${provider.id}/codex/${action}`,
-            { expected_revision: provider.revision },
-            "POST",
-            AbortSignal.timeout(60000),
-          );
-      if (popup && r.authUrl) popup.location.href = r.authUrl;
-      else if (popup) popup.close();
-    } catch (e) {
-      popup?.close();
-      setError((e as Error).message);
-    } finally {
-      await onChange().catch((e) => setError(e.message));
-      setRefresh((v) => v + 1);
-      setBusy(false);
-    }
+    void act(async () => {
+      try {
+        const result = await start(provider || (await create()));
+        if (popup && result.authUrl) popup.location.href = result.authUrl;
+        else popup?.close();
+        setStatus({ authenticated: false, account: null, login: result });
+      } catch (e) {
+        popup?.close();
+        throw e;
+      }
+    });
   };
+  const control = (action: "cancel-login" | "logout") => {
+    if (
+      !provider ||
+      (action === "logout" && !confirm("退出此账号？仅影响 GuLuNote。"))
+    )
+      return;
+    void act(async () => {
+      await write(
+        base + "/" + action,
+        { expected_revision: provider.revision },
+        "POST",
+        AbortSignal.timeout(60000),
+      );
+      setStatus(undefined);
+      setModels([]);
+    });
+  };
+  const retry = () => setRefresh((v) => v + 1);
   return (
     <div className="codex-account">
-      <p>
-        {status?.authenticated ? (
-          `已登录 ${status.account?.email || "官方账号"}`
-        ) : status ? (
-          "尚未登录"
-        ) : local ? (
-          <button
-            className="secondary"
-            onClick={() => setRefresh((v) => v + 1)}
-          >
-            查看账号状态
-          </button>
-        ) : (
-          "请在本机查看账号登录状态"
-        )}
-      </p>
-      <ErrorMessage message={error} retry={() => setRefresh((v) => v + 1)} />
-      {status?.login?.state === "pending" && (
-        <div role="status">
-          {status.login.authUrl ? (
-            <p>
-              在官方页面完成登录后，此处会自动更新。
+      <ErrorMessage message={error} retry={retry} />
+      {pending ? (
+        <div className="login-wait" role="status">
+          <p>等待官方授权，完成后这里会自动更新。</p>
+          <div className="action-row">
+            {pending.authUrl ? (
               <a
-                href={status.login.authUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                重新打开官方登录页
-              </a>
-            </p>
-          ) : (
-            <p>
-              打开{" "}
-              <a
-                href="https://auth.openai.com/codex/device"
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                官方设备授权页
-              </a>
-              ，输入设备码 <strong>{status.login.userCode}</strong>{" "}
-              <button
                 className="secondary"
-                onClick={() =>
-                  copyText(status.login!.userCode || "").catch(() =>
-                    setError("复制失败，请手动复制设备码"),
-                  )
-                }
+                href={pending.authUrl}
+                target="_blank"
+                rel="noopener noreferrer"
               >
-                复制设备码
-              </button>
-              。若页面提示未启用设备授权，请在账号安全设置中启用。
-            </p>
-          )}
-          <button
-            className="secondary"
-            disabled={busy || disabled}
-            onClick={() => void control("cancel-login")}
-          >
-            取消登录
-          </button>
-        </div>
-      )}
-      {status?.login?.state === "failed" && (
-        <p role="alert">登录未完成或已过期，请重新登录。</p>
-      )}
-      {!status?.authenticated && status?.login?.state !== "pending" && (
-        <div className="action-row">
-          <button
-            className="primary"
-            disabled={!local || busy || disabled}
-            onClick={() => void control("login", "browser")}
-          >
-            {busy ? "正在打开登录…" : "登录官方账号"}
-          </button>
-          <button
-            className="secondary"
-            disabled={!local || busy || disabled}
-            onClick={() => void control("login", "device")}
-          >
-            使用设备码登录
-          </button>
-        </div>
-      )}
-      {status?.authenticated && (
-        <>
-          <label>
-            账号模型
-            <select
-              className="form-input"
-              aria-label="账号模型"
-              disabled={busy || disabled}
-              value={provider.model || ""}
-              onChange={(e) => {
-                setBusy(true);
-                onModelSelect?.(e.target.value)
-                  .catch((err) => setError(err.message))
-                  .finally(() => setBusy(false));
-              }}
-            >
-              <option value="">选择模型</option>
-              {models.map((m) => (
-                <option value={m} key={m}>
-                  {m}
-                </option>
-              ))}
-              {provider.model && !models.includes(provider.model) && (
-                <option value={provider.model}>{provider.model}</option>
-              )}
-            </select>
-          </label>
-          {modelsLoaded &&
-            provider.model &&
-            !models.includes(provider.model) && (
-              <p className="inline-note" role="status">
-                当前配置的模型未出现在账号模型列表中。请选择列表中的可用模型，再测试连接和知识库能力。
-              </p>
+                打开登录页
+              </a>
+            ) : (
+              <>
+                <a
+                  className="secondary"
+                  href="https://auth.openai.com/codex/device"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  打开设备授权页
+                </a>
+                <strong>{pending.userCode}</strong>
+                <button
+                  className="text-button"
+                  onClick={() =>
+                    copyText(pending.userCode || "").catch(() =>
+                      setError("请手动复制设备码"),
+                    )
+                  }
+                >
+                  复制设备码
+                </button>
+              </>
             )}
-          <details className="account-more">
-            <summary>账号操作</summary>{" "}
-            <div className="action-row">
-              <button
-                className="secondary"
-                disabled={busy || disabled}
-                onClick={() =>
-                  void loadModels().catch((e) => setError(e.message))
-                }
-              >
-                刷新模型列表
-              </button>
-              <button
-                className="text-button danger"
-                disabled={busy || disabled}
-                onClick={() => {
-                  if (confirm("退出 GuLuNote 中的官方账号？"))
-                    void control("logout");
+            <button
+              className="text-button"
+              disabled={disabled}
+              onClick={() => control("cancel-login")}
+            >
+              取消登录
+            </button>
+          </div>
+        </div>
+      ) : authenticated ? (
+        <>
+          <div className="account-address">
+            <span>已登录 · {status?.account?.email || "ChatGPT 账号"}</span>
+            <button
+              className="text-button"
+              disabled={disabled}
+              onClick={() => control("logout")}
+            >
+              退出账号
+            </button>
+          </div>
+          <div className="action-row">
+            <label>
+              模型
+              <select
+                className="form-input"
+                aria-label="账号模型"
+                disabled={disabled || loadingModels}
+                value={provider?.model || ""}
+                onChange={(e) => {
+                  const model = e.target.value;
+                  if (provider && model)
+                    void act(() => onModelSelect(provider, model));
                 }}
               >
-                退出账号
-              </button>
-            </div>
-          </details>
+                <option value="" disabled>
+                  {loadingModels ? "正在读取模型…" : "选择模型"}
+                </option>
+                {models.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+                {provider?.model && !models.includes(provider.model) && (
+                  <option value={provider.model}>{provider.model}</option>
+                )}
+              </select>
+            </label>
+            <button
+              className="text-button"
+              disabled={loadingModels || disabled}
+              onClick={retry}
+            >
+              刷新模型
+            </button>
+          </div>
+          {provider?.model &&
+            models.length > 0 &&
+            !models.includes(provider.model) && (
+              <p role="status">当前模型已不在列表中，请重新选择。</p>
+            )}
+          {children}
+        </>
+      ) : id && !status && !error ? (
+        <p role="status">正在检查登录状态…</p>
+      ) : (
+        <>
+          {status?.login?.state === "failed" && (
+            <p role="alert">登录未完成或已过期，请重试。</p>
+          )}
+          <p>用 ChatGPT 账号在官方页面授权，无需 API Key。</p>
+          <div className="action-row">
+            <button
+              className="primary"
+              disabled={disabled}
+              onClick={() => login("browser")}
+            >
+              登录 Codex
+            </button>
+            <button
+              className="secondary"
+              disabled={disabled}
+              onClick={() => login("device")}
+            >
+              使用设备码
+            </button>
+          </div>
         </>
       )}
-      <p className="inline-note">
-        由官方页面处理账号密码和验证码。登录后选择模型，再测试连接与知识库能力。
-      </p>
     </div>
   );
 }

@@ -185,12 +185,18 @@ def register(app):
             )
             ref = uid() if cmd.action == "set" else None
             if ref:
-                require(bool(cmd.secret), "INVALID_INPUT", "密钥不能为空", 422)
+                secret = cmd.secret.strip()
+                require(
+                    bool(secret) and secret.isascii() and secret.isprintable() and " " not in secret,
+                    "INVALID_INPUT",
+                    "请仅粘贴 API Key，不要包含空格、前缀或换行。",
+                    422,
+                )
                 fd = os.open(
                     db.config.root / "secrets" / ref, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600
                 )
                 with os.fdopen(fd, "w", encoding="utf-8") as f:
-                    f.write(cmd.secret)
+                    f.write(secret)
                     f.flush()
                     os.fsync(f.fileno())
             tx.conn.execute(

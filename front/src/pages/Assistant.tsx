@@ -803,7 +803,7 @@ export function Assistant() {
             <span>AI 问答已关闭，历史对话仍可查看。</span>
             <button
               className="text-button"
-              onClick={() => navigate("/settings/features?feature=ai")}
+              onClick={() => navigate("/settings/ai?returnTo=/assistant")}
             >
               去开启
             </button>
