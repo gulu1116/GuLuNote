@@ -20,7 +20,7 @@ from .inventory import capture, encode as encode, read_package, OLD, strip_autho
 def models():
     import importlib
 
-    for module in ["catalog", "notes", "assets", "search", "tasks", "captures", "ai", "transfer"]:
+    for module in ["catalog", "notes", "assets", "search", "tasks", "projects", "resources", "captures", "ai", "transfer"]:
         importlib.import_module("app.modules." + module + ".schema")
 
 

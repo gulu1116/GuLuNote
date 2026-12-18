@@ -80,6 +80,7 @@ def collect(conn, lid, text=""):
     query = select(*(tasks.c[k] for k in COLUMNS)).where(
         tasks.c.library_id == lid,
         tasks.c.completed_at.is_(None),
+        tasks.c.promoted_project_id.is_(None),
         tasks.c.cancelled_at.is_(None),
         tasks.c.trashed_at.is_(None),
     )

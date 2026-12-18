@@ -8,7 +8,10 @@ from app.infrastructure.schema import settings, jobs
 from app.infrastructure.uow import locked_tx
 from app.modules.ai.schema import providers, rules
 
-ACTIONS = ("period_enabled", "capture_enabled", "inline_todos_enabled")
+ACTIONS = (
+    "period_enabled", "capture_enabled", "inline_todos_enabled",
+    "projects_enabled", "templates_enabled", "clips_enabled", "views_enabled", "reports_enabled", "reminders_enabled",
+)
 DEFAULTS = {
     **dict.fromkeys(ACTIONS, False),
     "version_limit": 20,

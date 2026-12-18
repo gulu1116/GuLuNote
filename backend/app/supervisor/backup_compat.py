@@ -18,7 +18,9 @@ REVISIONS = [
     "0019_object_fields",
     "0020_event_history",
     "0021_actions",
+    "0022_projects",
 ]
+PROJECT_TABLES = ("areas", "projects", "project_links", "task_relations", "object_fields", "object_values", "clips", "outcomes", "saved_views", "favorite_groups", "favorite_members")
 ACTION_TABLES = ("captures", "capture_entries", "period_bindings", "inline_todos", "conversions")
 ACTION_FIELDS = {
     "libraries": dict(action_defaults=False),
@@ -196,6 +198,13 @@ def upgrade_snapshot(tables, manifest, target):
                     row["status"] = "Done"
                 if name == "notes":
                     row["content_updated_at"] = row["updated_at"]
+    if REVISIONS.index(source) < REVISIONS.index("0022_projects") <= REVISIONS.index(target):
+        for name in PROJECT_TABLES:
+            require(name not in tables, "INVALID_BACKUP", "Unexpected project table", 422)
+            tables[name] = []
+        for row in tables["tasks"]:
+            require("promoted_project_id" not in row, "INVALID_BACKUP", "Unexpected promotion", 422)
+            row["promoted_project_id"] = None
     return tables, {
         **manifest,
         "schema_revision": target,

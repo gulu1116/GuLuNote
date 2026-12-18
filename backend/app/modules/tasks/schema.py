@@ -21,6 +21,7 @@ tasks = table(
     C("end_utc", TIME),
     C("end_timezone", String(64)),
     C("previous_status", String(16)),
+    C("promoted_project_id", ID),
     C("cancelled_at", TIME),
     C("cancel_reason", TEXT),
     C("trashed_at", TIME),

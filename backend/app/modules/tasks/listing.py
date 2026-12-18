@@ -79,7 +79,7 @@ def page(db, conn, view, anchor_date, completed, q, note_id, cursor, limit, stat
     binding = digest([lid, library["epoch"], str(today), timezone, str(revision), view,
                       str(anchor_date), completed, q, note_id, state, priority])
     key = (db.config.root / "secrets/session.key").read_bytes()
-    query = select(tasks).where(tasks.c.library_id == lid)
+    query = select(tasks).where(tasks.c.library_id == lid, tasks.c.promoted_project_id.is_(None))
     if state == "trash":
         query = query.where(tasks.c.trashed_at.is_not(None))
     else:

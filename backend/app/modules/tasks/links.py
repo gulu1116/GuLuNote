@@ -79,7 +79,7 @@ def counts(tx, ids):
             select(edges.c.note_id, func.count())
             .join(tasks, tasks.c.id == edges.c.task_id)
             .where(tasks.c.library_id == tx.lid, tasks.c.trashed_at.is_(None),
-                   tasks.c.cancelled_at.is_(None), edges.c.note_id.in_(ids))
+                   tasks.c.cancelled_at.is_(None), tasks.c.promoted_project_id.is_(None), edges.c.note_id.in_(ids))
             .group_by(edges.c.note_id)
         ).all())
     return values

@@ -10,7 +10,7 @@ from app.core.errors import require
 from app.core.types import canonical, digest
 from app.infrastructure.schema import metadata, CHAR
 from app.modules.transfer.archive import sha, unpack, verify
-from .backup_compat import upgrade_snapshot, REVISIONS, ACTION_FIELDS, ACTION_TABLES
+from .backup_compat import upgrade_snapshot, REVISIONS, ACTION_FIELDS, ACTION_TABLES, PROJECT_TABLES
 from .validation import validate_history, validate_relationships, validate_tree
 
 EVENTS = "0020_event_history"
@@ -59,14 +59,17 @@ def decode(table, row):
 
 
 def columns(revision):
-    valid(revision in (OLD, SAFETY, RECOVERY, FIELDS, EVENTS, HEAD), "Unsupported database revision")
+    valid(revision in (OLD, SAFETY, RECOVERY, FIELDS, EVENTS, "0021_actions", HEAD), "Unsupported database revision")
     omitted = {"note_batches", "note_batch_items"} if revision in (OLD, SAFETY) else set()
     fields = {"note_versions": {"kind"}} if revision in (OLD, SAFETY) else {}
-    if revision not in (EVENTS, HEAD):
+    if revision not in (EVENTS, "0021_actions", HEAD):
         fields["business_events"] = {"timezone", "occurred_at"}
     if revision in (OLD, SAFETY, RECOVERY):
         fields.update(notes={"note_type", "remark", "next_step"}, tasks={"remark", "next_step"})
     if revision != HEAD:
+        omitted.update(PROJECT_TABLES)
+        fields.setdefault("tasks", set()).add("promoted_project_id")
+    if revision not in ("0021_actions", HEAD):
         omitted.update(ACTION_TABLES)
         for name, added in ACTION_FIELDS.items():
             fields.setdefault(name, set()).update(added)

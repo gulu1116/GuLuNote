@@ -76,6 +76,9 @@ def edit(tx, old, cmd, *, patch, db=None):
         if k in fields.model_fields_set:
             values[k] = getattr(fields, k)
     if "status" in fields.model_fields_set:
+        if fields.status != "Todo" and old["status"] == "Todo":
+            from app.modules.projects.relations import check_blockers
+            check_blockers(tx, old["id"], False)
         require(not old["completed_at"], "REVISION_CONFLICT", "Reopen the task first")
         values["status"] = fields.status or "Doing"
     if old["plan_kind"] != "none" and values["plan_kind"] == "none":
@@ -88,6 +91,10 @@ def edit(tx, old, cmd, *, patch, db=None):
 
 def transition(tx, old, action, reason=None):
     """在原凭据或转化撤销依赖已核验的同一事务内变更。"""
+    from app.modules.projects.relations import check_blockers
+    require(not old["promoted_project_id"], "TASK_PROMOTED", "Task converted to project")
+    if action == "complete" and not old["completed_at"]:
+        check_blockers(tx, old["id"], True, reason)
     stamp = now()
     tid, rev = old["id"], old["revision"]
     done = bool(old["completed_at"])
@@ -104,6 +111,8 @@ def transition(tx, old, action, reason=None):
                       completed_at=stamp if target else None,
                       previous_status=old["status"] if target else None)
         end = dates.bounds(old, tx.library["timezone"])[1]
+        if reason:
+            delta["override"] = reason
         delta.update(completed=target, previous_status=old["status"], end_at=dates.endpoint(old,"end"),
                      on_time=(stamp < end if old["due_date"] else stamp <= end) if end and target else None)
     elif action == "cancel":
@@ -143,6 +152,7 @@ def undo(tx, old, event_id):
 
 
 def apply(tx, old, values, add, remove, existing=frozenset(), *, archive=False):
+    require(not old or not old["promoted_project_id"], "TASK_PROMOTED", "Task converted to project")
     kind, start = values["plan_kind"], values["plan_start"]
     require(values["title"] and values["title"].strip() and values["description"] is not None
             and kind and (kind != "none" or start is None),
