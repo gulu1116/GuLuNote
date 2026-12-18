@@ -1,0 +1,127 @@
+from datetime import date
+
+from sqlalchemy import select
+
+from app.core.types import uid
+from app.infrastructure.uow import locked_tx
+from app.modules.ai import global_extras as extras, knowledge_sources
+from app.modules.ai.schema import citations
+from test_projects import send
+from test_readable_history import enable, drain, send as ask
+from test_resources import submit
+from test_routines import F, H, change, clock, get, goal, post  # noqa: F401
+from test_workspace import batch, preview
+
+TODAY = date(2026, 11, 24)
+
+
+def lookup(db, question, limit=8):
+    with db.engine.begin() as conn:
+        tx = locked_tx(db, conn)
+        results = extras.evidence(tx, question, TODAY, limit)
+        assert len(results) <= limit and all(extras.valid(tx, e) for e in results)
+        snapshots = knowledge_sources.snapshot(tx, results)
+        assert all(r["status"] == "current" for r in knowledge_sources.inspect(tx, snapshots))
+        return results
+
+
+def invalid(db, item):
+    with db.engine.begin() as conn:
+        assert not extras.valid(locked_tx(db, conn), item)
+
+
+def test_relevant_sources_only_and_disabled_area(client, db):
+    first = send(client, "create", owner_type="area", title="个人成长", next_step="阅读")
+    send(client, "create", owner_type="area", title="家庭")
+    post(
+        client, "/api/v1/occasions", title="入职周年", target_date="2020-11-24", recurrence="yearly"
+    )
+    assert not lookup(db, "我的计划是什么")
+    (area,) = lookup(db, "分析个人成长领域")
+    assert area["source_id"] == first["id"] and "阅读" in area["excerpt"]
+    (occasion,) = lookup(db, "今天有哪些纪念日")
+    assert "2026-11-24" in occasion["excerpt"]
+    assert not lookup(db, "明天有哪些纪念日")
+    invalid(db, dict(occasion, content_hash="0" * 64))
+    batch(client, preview(client, {"projects_enabled": False, "occasions_enabled": False}))
+    assert not lookup(db, "汇总纪念日和领域")
+    invalid(db, area)
+    invalid(db, occasion)
+
+
+def test_clippings_and_text_only_outcomes(client, db):
+    note = post(client, "/api/v1/notes", title="独立笔记", markdown="内部原文")
+    task = post(client, "/api/v1/tasks", title="交付")
+    submit(client, "clips", note_id=note["id"])
+    clip = submit(
+        client,
+        "clips",
+        title="产品设计",
+        excerpt="引导",
+        annotation="批注",
+        url="https://example.test/token",
+    )
+    options = dict(task_id=task["id"], delivered="2026-11-24")
+    submit(
+        client,
+        "outcomes",
+        title="副本",
+        kind="fixed",
+        note_id=note["id"],
+        note_revision="1",
+        **options,
+    )
+    submit(client, "outcomes", title="文案", kind="text", content="已校对", **options)
+    article, outcome = lookup(db, "列出我的剪藏和成果")
+    assert article["source_id"] == clip["id"] and "引导" in article["excerpt"]
+    assert "已校对" in outcome["excerpt"] and outcome["source_kind"] == "outcome"
+    assert all(
+        word not in str((article, outcome)) for word in ("批注", "token", "内部原文", "独立笔记")
+    )
+    submit(client, "clips/" + clip["id"], action="archive", expected_revision="1")
+    invalid(db, article)
+    assert not lookup(db, "我的剪藏")
+    submit(client, "clips", url="https://example.test/private-path?access=secrets")
+    (plain,) = lookup(db, "未读文章")
+    assert plain["title"] == "example.test" and "private-path" not in str(plain)
+    assert not lookup(db, "2021-02-10 的剪藏")
+
+
+def test_focus_and_habits_recent_review_and_purge(client, db, clock):  # noqa: F811
+    clock("2026-11-23T23:50")
+    key = post(client, F, action="start")["id"]
+    clock("2026-11-24T00:15")
+    post(client, F, action="finish", id=key)
+    post(client, H, action="create", title="散步")
+    change(client, "check", day=str(TODAY), done=True, remark="不发送打卡备注")
+    recent = lookup(db, "分析最近状态")
+    assert {e["source_kind"] for e in recent} == {"focus", "habit"}
+    assert "不发送" not in str(recent)
+    habit, session = lookup(db, "今天的打卡和专注")
+    assert "已打卡 1 天" in habit["excerpt"]
+    assert "15 分 0 秒" in session["excerpt"]
+    invalid(db, dict(session, source_id=uid()))
+    enable(client)
+    provider = post(client, "/api/v1/providers", display_name="模拟", kind="mock")
+    question = ask(
+        client,
+        "/ai/questions",
+        provider_id=provider["id"],
+        scope={"kind": "all", "include_global": True},
+        question="今天打卡了吗",
+    )
+    drain(db)
+    path = "/api/v1/ai/requests/" + question["request_id"]
+    result = get(client, path)
+    assert result["state"] == "completed" and result["evidence"][0]["title"] == "散步"
+    change(client, "check", day=str(TODAY), done=False)
+    invalid(db, habit)
+    assert not get(client, path)["evidence"][0]["excerpt"]
+    change(client, "archive")
+    assert not lookup(db, "今天打卡")
+    change(client, "purge", preview=goal(client)["impact"]["preview"])
+    assert not get(client, H)["targets"]
+    assert get(client, path)["state"] == "sources_deleted"
+    with db.engine.connect() as conn:
+        old = conn.execute(select(citations)).mappings().one()
+        assert old["state"] == "deleted" and not old["title"] and not old["excerpt"]

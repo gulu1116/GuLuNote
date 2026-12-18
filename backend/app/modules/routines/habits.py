@@ -323,6 +323,9 @@ def change(tx, cmd, clock, flags):
             "PREVIEW_REQUIRED",
             "请先归档并核对清除范围。",
         )
+        from app.modules.ai.sources import invalidate
+
+        invalidate(tx, "habit", cmd.id)
         tx.conn.execute(delete(c).where(c.c.library_id == tx.lid, c.c.habit_id == cmd.id))
         tx.conn.execute(delete(h).where(h.c.library_id == tx.lid, h.c.id == cmd.id))
     elif cmd.action == "check":

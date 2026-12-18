@@ -6,7 +6,7 @@ from app.core.errors import Problem
 from app.modules.notes import service as notes
 from app.modules.catalog.service import path
 from . import task_history
-from . import retrieval, sources
+from . import global_extras, retrieval, sources
 from .schema import knowledge_cards
 
 
@@ -16,6 +16,8 @@ def snapshot(tx, evidence):
         kind = e.get("source_kind", "note")
         item = {k: e[k] for k in ["note_id", "content_hash", "excerpt", "title", "source_revision"]}
         item.update(kind=kind, id=e.get("source_id") or e["note_id"], path=e["path_json"])
+        if kind in global_extras.SOURCE_KINDS:
+            item["metadata_json"] = e.get("metadata_json")
         if kind == "note":
             item["body_hash"] = digest(notes.get(tx.conn, tx.lid, e["note_id"])["markdown"])
         rows.append(item)
@@ -38,6 +40,9 @@ def inspect(tx, snapshots, request_id=None):
                     item["current_excerpt"] = retrieval.excerpt(
                         n["markdown"], retrieval.terms(old["excerpt"][:300])
                     )
+            elif old["kind"] in global_extras.SOURCE_KINDS:
+                if not global_extras.valid(tx, dict(old, source_kind=old["kind"], source_id=old["id"])):
+                    raise Problem("NOT_FOUND", "来源已变化", 410)
             elif old["kind"] == "project":
                 from .materials import project_evidence
                 project = project_evidence(tx, [old["id"]])[0]
