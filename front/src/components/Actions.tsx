@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { api, libraryScope, capabilities } from "../data/server";
-import { readTask, sameScope, taskKey, type TaskCommand } from "../data/tasks";
+import { readTask, sameScope, type TaskCommand } from "../data/tasks";
 import { type Task, today } from "../data/types";
 import {
   dayOf,
@@ -147,6 +147,7 @@ export function Actions({
   const { data, mode, accessDenied } = useLibrary();
   const [split, setSplit] = useState<Task>();
   const [states, setStates] = useState(storedStates);
+  const [filters, showFilters] = useState(false);
   const selected = new Set(states.split(",").map((s) => s.trim()));
   const [limit, size] = useState(10),
     [version, refresh] = useState(0);
@@ -267,7 +268,8 @@ export function Actions({
     const disabled = busy || !!error || loading || accessDenied;
     return (
       <div
-        key={taskKey(t)}
+        // 修订更新时保留 DOM，详情关闭后键盘焦点仍在原事项。
+        key={scope + ":" + t.id}
         className={compact ? "task-item" : "planner-item"}
         data-task-id={t.id}
       >
@@ -309,59 +311,65 @@ export function Actions({
           <FirstSource task={t} />
         </div>
         {!compact && (
-          <div className="task-shortcuts">
-            <button
-              className="secondary"
-              title="截止日期改为今天"
-              disabled={disabled || todayEnd}
-              onClick={() =>
-                void perform({
-                  type: "task.patch",
-                  task: t,
-                  fields: {
-                    endAt: date,
-                    ...(dayOf(t.startAt) > date ? { startAt: "" } : {}),
-                  },
-                })
-              }
-            >
-              今天
-            </button>
-            <button
-              className="secondary"
-              disabled={disabled || !start}
-              onClick={() => {
-                const invalid = timingError({ ...t, startAt: start }, zone);
-                if (
-                  invalid &&
-                  !window.confirm(
-                    "开始晚于截止，确认同时清空结束？取消后可从详情改期。",
-                  )
-                )
-                  return;
-                void perform({
-                  type: "task.patch",
-                  task: t,
-                  fields: { startAt: start, ...(invalid ? { endAt: "" } : {}) },
-                  archive: t.period === "day" || undefined,
-                });
-              }}
-            >
-              开始设为今天
-            </button>
-            {review === "reschedule" && (
+          <details className="task-shortcuts">
+            <summary aria-label={"调整" + t.title}>改期</summary>
+            <div>
               <button
                 className="secondary"
-                disabled={disabled}
-                onClick={() => setSplit(newTask(t.title, date))}
+                title="截止日期改为今天"
+                disabled={disabled || todayEnd}
+                onClick={() =>
+                  void perform({
+                    type: "task.patch",
+                    task: t,
+                    fields: {
+                      endAt: date,
+                      ...(dayOf(t.startAt) > date ? { startAt: "" } : {}),
+                    },
+                  })
+                }
               >
-                拆出日任务，保留目标
+                今天截止
               </button>
-            )}
-            <button className="secondary" onClick={() => open?.(t)}>
-              详情 / 改期
-            </button>
-          </div>
+              <button
+                className="secondary"
+                disabled={disabled || !start}
+                onClick={() => {
+                  const invalid = timingError({ ...t, startAt: start }, zone);
+                  if (
+                    invalid &&
+                    !window.confirm(
+                      "开始晚于截止，确认同时清空结束？取消后可从详情改期。",
+                    )
+                  )
+                    return;
+                  void perform({
+                    type: "task.patch",
+                    task: t,
+                    fields: {
+                      startAt: start,
+                      ...(invalid ? { endAt: "" } : {}),
+                    },
+                    archive: t.period === "day" || undefined,
+                  });
+                }}
+              >
+                开始设为今天
+              </button>
+              {review === "reschedule" && (
+                <button
+                  className="secondary"
+                  disabled={disabled}
+                  onClick={() => setSplit(newTask(t.title, date))}
+                >
+                  拆出日任务，保留目标
+                </button>
+              )}
+              <button className="secondary" onClick={() => open?.(t)}>
+                详情 / 改期
+              </button>
+            </div>
+          </details>
         )}
       </div>
     );
@@ -379,18 +387,29 @@ export function Actions({
         </strong>
         {!review && snap && (
           <small>
-            {!compact && "已展示 " + visible + " / " + snap.total + " · "}逾期{" "}
-            {snap.overdue}
+            {!compact &&
+              visible < snap.total &&
+              "已展示 " + visible + " / " + snap.total + " · "}
+            逾期 {snap.overdue}
           </small>
         )}
         {compact && capabilities()?.projects_enabled && (
           <Link to="/projects?view=today">今日项目</Link>
         )}
+        {!compact && !review && (
+          <button
+            className="text-button action-filter-toggle"
+            aria-expanded={filters}
+            onClick={() => showFilters(!filters)}
+          >
+            {states === defaults ? "筛选" : "已筛选"} {filters ? "▴" : "▾"}
+          </button>
+        )}
         <button className="text-button" onClick={reload} disabled={loading}>
           刷新
         </button>
       </div>
-      {!compact && !review && (
+      {!compact && !review && filters && (
         <div className="action-toolbar action-filters">
           <div role="group" aria-label="纳入状态" className="task-tools">
             {Object.entries(stateLabels).map(([value, label]) => (
@@ -473,7 +492,7 @@ export function Actions({
           ? snap.items?.map(row)
           : names.map((name) => {
               const page = snap.groups[name];
-              if (!page || (!review && !snap.total)) return null;
+              if (!page || (!review && !page.total)) return null;
               return (
                 <details key={name} open={!!page.total}>
                   <summary>

@@ -1,3 +1,4 @@
+import { taskPlan } from "../components/task-plan";
 import { ReminderPanel } from "../components/Reminders";
 import { Actions, TaskTime, useTaskAction } from "../components/Actions";
 import { CreateTask, newTask } from "../components/Timing";
@@ -37,6 +38,8 @@ export function Planner() {
   const { data, run, notify, mode } = useLibrary();
   const quickInput = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
+  const tabs = useRef<HTMLDivElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
   const doneToggle = useRef<HTMLInputElement>(null);
   const returnTo = useRef<{
     task: Task;
@@ -158,12 +161,54 @@ export function Planner() {
   const timeView = ["day", "week", "month", "year"].includes(view);
   const period = (timeView ? view : "none") as Task["period"];
   const dateLabel = timeView ? displayPlanLabel(view, date) : views[view];
-  const plannedDate = quickDate === null ? (timeView ? date : "") : quickDate;
-  const plannedPeriod = plannedDate
-    ? quickDate === null && timeView
-      ? period
-      : "day"
-    : "none";
+  const { date: plannedDate, period: plannedPeriod } = taskPlan(
+    view,
+    date,
+    now,
+    quickDate,
+  );
+  const openCreate = () => {
+    const initial = newTask(title);
+    if (!planned && view !== "inline") {
+      if (plannedPeriod === "day") initial.startAt = plannedDate;
+      else Object.assign(initial, { period: plannedPeriod, date: plannedDate });
+    }
+    create(initial);
+  };
+  useEffect(() => {
+    const tab = tabs.current?.querySelector<HTMLElement>(
+      '[aria-pressed="true"]',
+    );
+    tab?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [view]);
+  useEffect(() => {
+    const focus = (e: KeyboardEvent) => {
+      if (
+        e.defaultPrevented ||
+        e.ctrlKey ||
+        e.altKey ||
+        e.metaKey ||
+        e.shiftKey ||
+        e.isComposing ||
+        document.querySelector("dialog[open]") ||
+        (e.target instanceof Element &&
+          e.target.closest("input,textarea,select,[contenteditable]"))
+      )
+        return;
+      const target =
+        e.key === "/"
+          ? searchInput.current
+          : e.key === "n"
+            ? quickInput.current
+            : null;
+      if (target) {
+        e.preventDefault();
+        target.focus();
+      }
+    };
+    window.addEventListener("keydown", focus);
+    return () => window.removeEventListener("keydown", focus);
+  }, []);
   const tomorrow = shiftPlanDate("day", now, 1);
   const counts = useMemo(() => {
     if (data!.taskCursor) return {};
@@ -354,20 +399,23 @@ export function Planner() {
           <input
             type="search"
             className="form-input task-search"
+            ref={searchInput}
+            aria-keyshortcuts="/"
+            title="搜索事项（/）"
             aria-label="搜索事项"
             placeholder="搜索事项"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
         )}
-        <button className="primary" onClick={() => create(newTask(title))}>
+        <button className="primary" onClick={openCreate} disabled={!!busy}>
           <Icon name="plus" />
           新建事项
         </button>
       </div>
       <div className="planner-workspace">
         <nav className="planner-nav" aria-label="待办清单">
-          <div className="planner-tabs">
+          <div className="planner-tabs" ref={tabs}>
             {shortcuts
               .filter((key) => views[key])
               .map((key) => (
@@ -517,6 +565,8 @@ export function Planner() {
                 className="form-input"
                 aria-label="新任务标题"
                 placeholder="添加任务"
+                aria-keyshortcuts="N"
+                title="按 N 快速添加，回车保存"
                 value={title}
                 required
                 onChange={(e) => setTitle(e.target.value)}
@@ -553,15 +603,19 @@ export function Planner() {
                 }}
               >
                 <option value="current">
-                  {view === "week"
-                    ? "本周目标"
-                    : timeView
-                      ? displayPlanLabel(period, date)
-                      : "未安排"}
+                  {view === "today"
+                    ? "今天"
+                    : view === "week"
+                      ? "周目标"
+                      : timeView
+                        ? displayPlanLabel(period, date)
+                        : "未安排"}
                 </option>
-                <option value="today">今天</option>
+                {view !== "today" && <option value="today">今天</option>}
                 <option value="tomorrow">明天</option>
-                {timeView && <option value="none">不安排日期</option>}
+                {(timeView || view === "today") && (
+                  <option value="none">不安排日期</option>
+                )}
                 <option value="custom">选择日期…</option>
               </select>
               {showQuickDate && (
@@ -682,7 +736,11 @@ export function Planner() {
           initial={creating}
           close={(ok) => {
             create(undefined);
-            if (ok) setTitle("");
+            if (ok) {
+              setTitle("");
+              setQuickDate(null);
+              setShowQuickDate(false);
+            }
           }}
         />
       )}

@@ -1,6 +1,7 @@
 import { ReminderEditor, reminderError } from "./Reminders";
 import { useState } from "react";
 import { type Task, today, uid } from "../data/types";
+import { displayPlanLabel } from "../lib/domain";
 import { taskRequest, type TaskCommand } from "../data/tasks";
 import { write } from "../data/server";
 import { useLibrary } from "../data/context";
@@ -295,6 +296,18 @@ export function CreateTask({
           onChange={(e) => set({ ...draft, title: e.target.value })}
         />
       </label>
+      {draft.period !== "none" && (
+        <p>
+          {displayPlanLabel(draft.period, draft.date)}目标{" "}
+          <button
+            className="text-button"
+            disabled={busy}
+            onClick={() => set({ ...draft, period: "none", date: "" })}
+          >
+            移除目标日期
+          </button>
+        </p>
+      )}
       <details
         className="task-options"
         open={!!(initial.startAt || endOf(initial) || initial.description)}

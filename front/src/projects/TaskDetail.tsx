@@ -1,9 +1,13 @@
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useState } from "react";
 import { active, href, type Board, type Run } from "./model";
 export function TaskDetail({ b, run }: { b: Board; run: Run }) {
   const go = useNavigate(),
     t = b.task!;
+  const source = useLocation().state;
+  const parent = (source?.area ? b.areas : b.projects).find(
+    (p) => p.id === source?.project,
+  );
   const [selected, set] = useState<Record<string, string>>({});
   const [reason, explain] = useState("");
   const [choices, choose] = useState<Record<string, string>>({});
@@ -27,7 +31,32 @@ export function TaskDetail({ b, run }: { b: Board; run: Run }) {
   return (
     <>
       <div className="pj-row">
-        <Link to={"/planner?task=" + t.id}>返回计划</Link>
+        {parent && (
+          <Link
+            to={
+              (source.area ? "/projects/areas/" : "/projects/") +
+              parent.id +
+              "?tab=task"
+            }
+          >
+            ‹ {parent.title}
+          </Link>
+        )}
+        <Link to={"/planner?task=" + t.id}>
+          {parent ? "编辑任务" : "返回计划"}
+        </Link>
+        <Link
+          to={"/assistant?task=" + encodeURIComponent(t.id)}
+          onClick={(e) => {
+            if (
+              (title.trim() || reason.trim()) &&
+              !confirm("放弃尚未保存的更改，进入问答？")
+            )
+              e.preventDefault();
+          }}
+        >
+          任务问答
+        </Link>
         {dest && <Link to={href("project", dest)}>已转项目 · 打开项目</Link>}
       </div>
       <h1>{t.title}</h1>
@@ -92,7 +121,10 @@ export function TaskDetail({ b, run }: { b: Board; run: Run }) {
                       },
                       () => {
                         set({ ...selected, [kind]: "" });
-                        rename("");
+                        if (kind === "parent" && !pick)
+                          rename((current) =>
+                            current === title ? "" : current,
+                          );
                       },
                     );
                   }}

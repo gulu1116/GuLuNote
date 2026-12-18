@@ -8,7 +8,7 @@ import {
 import { useLibrary } from "../data/context";
 import { api, writeRecoverable, capabilities } from "../data/server";
 import { expected } from "../captures/client";
-import { Modal, PageHead } from "../components/Primitives";
+import { Icon, Modal, PageHead } from "../components/Primitives";
 import { Detail } from "../projects/Detail";
 import { TaskDetail } from "../projects/TaskDetail";
 import {
@@ -109,7 +109,10 @@ function Workspace({ path }: { path: string }) {
     month = params.get("month") || b.today.slice(0, 7);
   const visible = list
     .filter((x) => {
-      if (!x.title.includes(query)) return false;
+      if (
+        !x.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())
+      )
+        return false;
       if (view === "closed") return !open(x);
       if (!open(x)) return false;
       const start = x.start_date || x.end_date || "",
@@ -132,6 +135,10 @@ function Workspace({ path }: { path: string }) {
     );
   const current = form === "edit" ? p : undefined;
   const editingArea = area && form !== "project";
+  const parents = b.projects.filter(
+    (x) => x.id !== current?.id && (open(x) || x.id === current?.parent_id),
+  );
+  const canBindCard = !current && b.cards.length > 0;
   return (
     <section className="content-panel pj" aria-busy={busy}>
       {!form && alert}
@@ -167,47 +174,41 @@ function Workspace({ path }: { path: string }) {
               )
             }
           />
-          <div className="pj-row">
-            <nav className="pj-tabs">
-              <Link
-                aria-current={!area && view === "open" ? "page" : undefined}
-                to="/projects"
-              >
-                进行中的项目
-              </Link>
-              <Link
-                aria-current={area && view === "open" ? "page" : undefined}
-                to="/projects/areas"
-              >
-                领域
-              </Link>
-              {!area &&
-                Object.entries({
-                  today: "今日",
-                  plan: "项目规划",
-                  month: "月历",
-                }).map(([k, v]) => (
-                  <button
-                    key={k}
-                    aria-pressed={view === k}
-                    onClick={() => set({ view: k, month })}
-                  >
-                    {v}
-                  </button>
-                ))}
-              <button
-                aria-pressed={view === "closed"}
-                onClick={() => set({ view: "closed" })}
-              >
-                {area ? "已归档" : "已结项"}
-              </button>
-            </nav>
-            <span className="pj-grow" />
-            {capabilities()?.templates_enabled && (
-              <Link to="/templates">使用模板</Link>
-            )}
-          </div>
-          <div className="pj-row">
+          <nav className="pj-tabs" aria-label="项目视图">
+            <Link
+              aria-current={!area && view === "open" ? "page" : undefined}
+              to="/projects"
+            >
+              进行中
+            </Link>
+            <Link
+              aria-current={area && view === "open" ? "page" : undefined}
+              to="/projects/areas"
+            >
+              领域
+            </Link>
+            {!area &&
+              Object.entries({
+                today: "今日",
+                plan: "规划",
+                month: "月历",
+              }).map(([k, v]) => (
+                <button
+                  key={k}
+                  aria-pressed={view === k}
+                  onClick={() => set({ view: k, month })}
+                >
+                  {v}
+                </button>
+              ))}
+            <button
+              aria-pressed={view === "closed"}
+              onClick={() => set({ view: "closed" })}
+            >
+              {area ? "已归档" : "已结项"}
+            </button>
+          </nav>
+          <div className="pj-row pj-find">
             {["month", "plan"].includes(view) && (
               <input
                 aria-label="选择月份"
@@ -218,11 +219,15 @@ function Workspace({ path }: { path: string }) {
             )}
             <input
               type="search"
+              aria-label={area ? "查找领域" : "查找项目"}
               value={query}
               placeholder={area ? "查找领域" : "查找项目"}
               onChange={(e) => search(e.target.value)}
             />
             <small>{visible.length} 项</small>
+            {!area && capabilities()?.templates_enabled && (
+              <Link to="/templates">使用模板</Link>
+            )}
           </div>
           {!visible.length && (
             <div className="pj-empty">
@@ -243,9 +248,33 @@ function Workspace({ path }: { path: string }) {
       {form && (
         <Modal
           title={(current ? "编辑" : "新建") + (editingArea ? "领域" : "项目")}
-          onClose={() => edit("")}
+          confirmDiscard
+          onClose={() => {
+            if (!busy) edit("");
+          }}
+          footer={
+            <>
+              <button
+                type="button"
+                className="secondary"
+                disabled={busy}
+                onClick={() => edit("")}
+              >
+                取消
+              </button>
+              <button
+                type="submit"
+                form="project-editor"
+                className="primary"
+                disabled={busy}
+              >
+                {current ? "保存" : "创建"}
+              </button>
+            </>
+          }
         >
           <form
+            id="project-editor"
             className="pj-form"
             onSubmit={(e) => {
               e.preventDefault();
@@ -276,6 +305,13 @@ function Workspace({ path }: { path: string }) {
                 required
                 maxLength={512}
                 name="title"
+                placeholder={
+                  current
+                    ? undefined
+                    : editingArea
+                      ? "为领域命名"
+                      : "为项目命名，回车创建"
+                }
                 defaultValue={current?.title}
               />
             </label>
@@ -315,51 +351,45 @@ function Workspace({ path }: { path: string }) {
                 />
               </label>
             </div>
-            {!editingArea &&
-              b.projects.some((x) => open(x) && x.id !== current?.id) && (
-                <label>
-                  父项目
-                  <select
-                    name="parent_id"
-                    defaultValue={current?.parent_id || ""}
-                  >
-                    <option value="">无</option>
-                    {b.projects
-                      .filter((x) => open(x) && x.id !== current?.id)
-                      .map((x) => (
+            {!editingArea && (parents.length > 0 || canBindCard) && (
+              <details open={!!current?.parent_id}>
+                <summary>
+                  {[parents.length > 0 && "父项目", canBindCard && "接续卡"]
+                    .filter(Boolean)
+                    .join("与")}
+                </summary>
+                {parents.length > 0 && (
+                  <label>
+                    父项目
+                    <select
+                      name="parent_id"
+                      defaultValue={current?.parent_id || ""}
+                    >
+                      <option value="">无</option>
+                      {parents.map((x) => (
                         <option key={x.id} value={x.id}>
                           {x.title}
                         </option>
                       ))}
-                  </select>
-                </label>
-              )}
-            {!editingArea && !current && b.cards.length > 0 && (
-              <label>
-                绑定接续卡
-                <select name="card_id">
-                  <option value="">无</option>
-                  {b.cards.map((x) => (
-                    <option key={x.id} value={x.id}>
-                      {x.title} · {x.id.slice(0, 5)}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                    </select>
+                  </label>
+                )}
+                {canBindCard && (
+                  <label>
+                    绑定接续卡
+                    <select name="card_id">
+                      <option value="">无</option>
+                      {b.cards.map((x) => (
+                        <option key={x.id} value={x.id}>
+                          {x.title} · {x.id.slice(0, 5)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+              </details>
             )}
             {alert}
-            <div className="pj-row">
-              <button className="primary" disabled={busy}>
-                {current ? "保存" : "创建"}
-              </button>
-              <button
-                type="button"
-                className="secondary"
-                onClick={() => edit("")}
-              >
-                取消
-              </button>
-            </div>
           </form>
         </Modal>
       )}
@@ -370,21 +400,32 @@ function Summary({ b, p, area }: { b: Board; p: Project; area: boolean }) {
   const count = progress(b, p.id);
   return (
     <Link
-      className="pj-row pj-item"
+      className="pj-item pj-summary"
       to={(area ? "/projects/areas/" : "/projects/") + p.id}
     >
       <div className="pj-grow">
         <strong>{p.title}</strong>
         {p.next_step && <small>{p.next_step}</small>}
+        {(p.start_date || p.end_date) && (
+          <small>
+            {[p.start_date, p.end_date].filter(Boolean).join(" — ")}
+          </small>
+        )}
       </div>
-      <small>{[p.start_date, p.end_date].filter(Boolean).join(" — ")}</small>
       {!area && (
-        <>
-          <progress value={count.done} max={count.all.length || 1} />
-          <small>{count.label}</small>
-        </>
+        <div className="pj-progress">
+          {count.all.length > 0 && (
+            <progress
+              aria-label="行动进度"
+              value={count.done}
+              max={count.all.length}
+            />
+          )}
+          <small>{count.all.length ? count.label : "暂无行动"}</small>
+        </div>
       )}
-      <span>{states[p.status]} ›</span>
+      <span className="pj-state">{states[p.status]}</span>
+      <Icon name="chevron-right" />
     </Link>
   );
 }

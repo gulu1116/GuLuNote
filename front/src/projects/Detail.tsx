@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Modal } from "../components/Primitives";
 import { capabilities, exportProject } from "../data/server";
@@ -205,6 +205,7 @@ export function Detail({
   const [target, pick] = useState(""),
     [query, search] = useState(""),
     [all, rollup] = useState(false);
+  const entry = useRef<HTMLInputElement>(null);
   const [archive, ask] = useState(params.has("finish"));
   const own = area ? "area" : "project",
     id = p.id;
@@ -223,13 +224,16 @@ export function Detail({
     ...(capabilities()?.clips_enabled ? ["clip"] : []),
     ...(area ? [] : ["milestone", "delivery", "card"]),
   ] as Kind[];
-  const tab = params.get("tab") || tabs[0],
+  const tab: string = tabs.find((k) => k === params.get("tab")) || tabs[0],
     kind = tab as Kind;
   const data = matches(b, id, kind),
     items = options[kind] || [];
   const selected = items.filter(
-    (x) => data.has(x.id) && x.title.includes(query),
+    (x) =>
+      data.has(x.id) &&
+      x.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()),
   );
+  const available = items.filter((x) => !data.get(x.id)?.direct);
   const summary = progress(b, id, all),
     direct = progress(b, id);
   const children = b.projects.filter((c) => c.parent_id === id);
@@ -245,16 +249,12 @@ export function Detail({
   const origin = p.origin;
   return (
     <>
-      <div className="pj-row">
+      <div className="pj-row pj-head">
         <Link to={area ? "/projects/areas" : "/projects"}>
           ‹ {area ? "全部领域" : "全部项目"}
         </Link>
         <span className="pj-grow" />
-        <small>{states[p.status]}</small>
-        {!area && b.enabled && <ProjectExport id={id} />}
-        {!area && can && capabilities()?.focus_enabled && (
-          <Link to={"/tools/focus?project=" + id}>开始专注</Link>
-        )}
+        <span className="pj-state">{states[p.status]}</span>
         {can && (
           <button className="secondary" onClick={edit}>
             编辑
@@ -290,7 +290,7 @@ export function Detail({
           ))}
       </div>
       <h1>{p.title}</h1>
-      <div className="pj-row">
+      <div className="pj-row pj-meta">
         {p.start_date && <small>开始 {p.start_date}</small>}
         {p.end_date && (
           <small>
@@ -299,8 +299,16 @@ export function Detail({
         )}
         {!area && (
           <>
-            <strong>{summary.label}</strong>
-            <progress value={summary.done} max={summary.all.length || 1} />
+            {summary.all.length > 0 && (
+              <>
+                <strong>{summary.label}</strong>
+                <progress
+                  aria-label="行动进度"
+                  value={summary.done}
+                  max={summary.all.length}
+                />
+              </>
+            )}
             {children.length > 0 && (
               <label>
                 <input
@@ -310,6 +318,22 @@ export function Detail({
                 />{" "}
                 含子项目
               </label>
+            )}
+            <Link
+              to={"/assistant?project=" + encodeURIComponent(id)}
+              onClick={(e) => {
+                if (
+                  entry.current?.value.trim() &&
+                  !confirm("放弃尚未添加的内容，进入问答？")
+                )
+                  e.preventDefault();
+              }}
+            >
+              项目问答
+            </Link>
+            {b.enabled && <ProjectExport id={id} />}
+            {can && capabilities()?.focus_enabled && (
+              <Link to={"/tools/focus?project=" + id}>开始专注</Link>
             )}
             {can && capabilities()?.reminders_enabled && (
               <Link to={"/planner?remindProject=" + id}>提醒</Link>
@@ -388,12 +412,18 @@ export function Detail({
           </button>
         </section>
       )}
-      <nav className="pj-tabs">
+      <nav className="pj-tabs" aria-label="关联内容">
         {tabs.map((k) => (
           <button
             key={k}
             aria-pressed={tab === k}
             onClick={() => {
+              if (
+                tab === k ||
+                (entry.current?.value.trim() &&
+                  !confirm("放弃尚未添加的内容，切换标签？"))
+              )
+                return;
               set({ tab: k }, { replace: true });
               pick("");
               search("");
@@ -412,11 +442,15 @@ export function Detail({
           )}
           {["task", "note", "milestone"].includes(tab) && (
             <form
-              className="pj-row"
+              className="pj-row pj-add"
               onSubmit={(e) => {
                 e.preventDefault();
                 const form = e.currentTarget,
                   values = new FormData(form);
+                if (!entry.current?.value.trim()) {
+                  entry.current?.focus();
+                  return;
+                }
                 run(
                   tab === "milestone"
                     ? {
@@ -427,15 +461,37 @@ export function Detail({
                       }
                     : { ...link, title: values.get("title") },
                   (r) => {
+                    if (!form.isConnected) return;
+                    const current = new FormData(form);
+                    if (
+                      current.get("title") !== values.get("title") ||
+                      current.get("end_date") !== values.get("end_date")
+                    )
+                      return;
                     form.reset();
                     if (tab === "note" && r.target_id)
                       go(href("note", r.target_id));
+                    else if (
+                      document.activeElement === document.body ||
+                      form.contains(document.activeElement)
+                    )
+                      entry.current?.focus();
                   },
                 );
               }}
             >
               <input
+                ref={entry}
                 name="title"
+                aria-label={"新建" + (labels[kind] || "里程碑")}
+                autoComplete="off"
+                onKeyDown={(e) => {
+                  if (
+                    e.key === "Enter" &&
+                    (e.nativeEvent.isComposing || e.keyCode === 229)
+                  )
+                    e.preventDefault();
+                }}
                 className="pj-grow"
                 placeholder={
                   "新建" + (labels[kind] || "里程碑") + "，按回车添加"
@@ -449,66 +505,72 @@ export function Detail({
               <button className="primary">添加</button>
             </form>
           )}
-          {tab !== "milestone" && (
-            <div className="pj-row">
-              <select
-                value={target}
-                onChange={(e) => pick(e.target.value)}
-                aria-label="关联已有"
-              >
-                <option value="">选已有{labels[kind]}</option>
-                {items
-                  .filter((x) => !data.get(x.id)?.direct)
-                  .map((x) => (
+          {tab !== "milestone" && available.length > 0 && (
+            <details
+              className="pj-linker"
+              open={!["task", "note"].includes(tab)}
+            >
+              <summary>关联已有{labels[kind]}</summary>
+              <div className="pj-row">
+                <select
+                  value={target}
+                  onChange={(e) => pick(e.target.value)}
+                  aria-label="关联已有"
+                >
+                  <option value="">选已有{labels[kind]}</option>
+                  {available.map((x) => (
                     <option key={x.id} value={x.id}>
                       {x.title} · {x.id.slice(0, 5)}
                     </option>
                   ))}
-              </select>
-              <button
-                disabled={!target}
-                className="secondary"
-                onClick={() => {
-                  const prev =
-                    tab === "task" &&
-                    !area &&
-                    b.links.find(
-                      (l) =>
-                        l.owner_type === "project" &&
-                        l.kind === "task" &&
-                        l.target_id === target &&
-                        l.role === "member",
-                    );
-                  if (
-                    prev &&
-                    !confirm(
-                      "从「" +
-                        b.projects.find((x) => x.id === prev.owner_id)?.title +
-                        "」移交主任务？子任务仍留在原项目。",
-                    )
-                  )
-                    return;
-                  run({ ...link, target_id: target, transfer: !!prev }, () =>
-                    pick(""),
-                  );
-                }}
-              >
-                关联
-              </button>
-              {!area && kind === "task" && (
+                </select>
                 <button
-                  className="text-button"
                   disabled={!target}
-                  onClick={() =>
-                    run({ ...link, target_id: target, role: "reference" }, () =>
-                      pick(""),
+                  className="secondary"
+                  onClick={() => {
+                    const prev =
+                      tab === "task" &&
+                      !area &&
+                      b.links.find(
+                        (l) =>
+                          l.owner_type === "project" &&
+                          l.kind === "task" &&
+                          l.target_id === target &&
+                          l.role === "member",
+                      );
+                    if (
+                      prev &&
+                      !confirm(
+                        "从「" +
+                          b.projects.find((x) => x.id === prev.owner_id)
+                            ?.title +
+                          "」移交主任务？子任务仍留在原项目。",
+                      )
                     )
-                  }
+                      return;
+                    run({ ...link, target_id: target, transfer: !!prev }, () =>
+                      pick(""),
+                    );
+                  }}
                 >
-                  仅引用
+                  关联
                 </button>
-              )}
-            </div>
+                {!area && kind === "task" && (
+                  <button
+                    className="text-button"
+                    disabled={!target}
+                    onClick={() =>
+                      run(
+                        { ...link, target_id: target, role: "reference" },
+                        () => pick(""),
+                      )
+                    }
+                  >
+                    仅引用
+                  </button>
+                )}
+              </div>
+            </details>
           )}
         </div>
       )}
@@ -533,7 +595,11 @@ export function Detail({
               onChange={(e) => search(e.target.value)}
             />
           )}
-          {!selected.length && <p className="pj-empty">暂无{labels[kind]}</p>}
+          {!selected.length && (
+            <p className="pj-empty">
+              {query ? "未找到匹配的内容" : "暂无" + labels[kind]}
+            </p>
+          )}
           {selected.map((x) => {
             const hit = data.get(x.id)!,
               t = kind === "task" ? b.tasks.find((t) => x.id === t.id) : null;
@@ -548,10 +614,19 @@ export function Detail({
                     onChange={() => run({ action: "complete", id: x.id })}
                   />
                 )}
-                <Link className="pj-grow" to={href(kind, x.id)}>
+                <Link
+                  className={
+                    "pj-grow" + (t?.status === "Done" ? " pj-done" : "")
+                  }
+                  to={href(kind, x.id)}
+                  state={t ? { project: id, area } : undefined}
+                >
                   {x.title}
                 </Link>
-                <small>{hit.reasons.join(" · ")}</small>
+                {(hit.reasons.length !== 1 ||
+                  hit.reasons[0] !== "直接关联") && (
+                  <small>{hit.reasons.join(" · ")}</small>
+                )}
                 {can && hit.direct && (
                   <button
                     className="text-button"

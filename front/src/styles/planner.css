@@ -229,29 +229,6 @@
     padding-inline: 8px;
     min-height: 44px;
   }
-  .planner-nav .planner-tabs {
-    display: none;
-  }
-  .planner-nav {
-    padding: 0;
-    margin: 0;
-    border: 0;
-  }
-  .planner-switch {
-    width: 100%;
-  }
-  .planner-switch span {
-    display: none;
-  }
-  .planner-switch .secondary {
-    position: static;
-    opacity: 1;
-    width: 100%;
-    border-color: var(--line);
-    background: rgb(var(--paper));
-    color: var(--ink);
-    min-height: 44px;
-  }
   .planner-page .quick-task {
     gap: 6px;
   }
@@ -344,4 +321,123 @@
 .week-scroll::-webkit-scrollbar-thumb {
   background: var(--line);
   border-radius: 8px;
+}
+
+.planner-page .quick-task {
+  background: rgb(var(--paper));
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 5px;
+  margin: 12px 0;
+}
+.planner-page .quick-task:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.planner-page .quick-task .form-input,
+.planner-page .quick-task select {
+  border-color: transparent;
+  background: transparent;
+}
+.planner-page .quick-task .form-input:focus {
+  box-shadow: none;
+  outline: none;
+}
+.planner-page .quick-task select {
+  color: var(--accent);
+  font-weight: 500;
+  cursor: pointer;
+}
+.planner-page .quick-task select:hover {
+  background: var(--soft);
+}
+.planner-page .planner-tabs > button {
+  white-space: nowrap;
+  flex: none;
+}
+.planner-page .action-board .action-toolbar .action-filter-toggle + button {
+  margin-left: 0;
+}
+.planner-page .action-filters {
+  background: var(--soft);
+  border-radius: 10px;
+  padding: 4px 12px;
+}
+.planner-page .planner-item details.task-shortcuts {
+  border: none;
+  display: block;
+  flex: none;
+  margin: 0;
+  max-width: 100%;
+}
+.planner-page .planner-item .task-shortcuts summary {
+  color: var(--sub);
+  font-size: 13px;
+  font-weight: 400;
+  padding: 10px;
+  border-radius: 8px;
+}
+.planner-page .task-shortcuts summary:hover {
+  background: var(--soft);
+}
+.planner-page .task-shortcuts[open] summary {
+  color: var(--accent);
+}
+.planner-page .task-shortcuts > div {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.task-fields > .task-tools a {
+  color: var(--accent);
+  text-decoration: none;
+  padding: 8px 4px;
+}
+.task-fields > .task-tools a:hover {
+  text-decoration: underline;
+}
+@media (max-width: 767px) {
+  .planner-page .planner-nav {
+    margin: 0;
+    padding: 0;
+  }
+  .planner-page .planner-tabs {
+    display: flex;
+    scrollbar-width: none;
+    flex: 1;
+    min-width: 0;
+    padding-inline: 0;
+  }
+  .planner-page .planner-switch {
+    width: auto;
+    flex: none;
+    border-left: 1px solid var(--line);
+    border-radius: 0;
+  }
+  .planner-page .planner-switch span {
+    display: inline-flex;
+    padding-inline: 9px 2px;
+  }
+  .planner-page .planner-switch .secondary {
+    width: auto;
+    border: 0;
+    font-size: 13px;
+    background: transparent;
+  }
+  .planner-page .planner-switch span + select {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    opacity: 0;
+  }
+  .planner-page .planner-item details.task-shortcuts[open] {
+    flex-basis: 100%;
+    padding-left: 28px;
+  }
+  .planner-page .planner-item .task-shortcuts summary {
+    min-height: 40px;
+  }
+  .planner-page .action-filters .task-tools {
+    margin: 0;
+  }
 }

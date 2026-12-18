@@ -340,34 +340,74 @@ function TaskEditor({
             maxLength={512}
             value={draft.title}
             placeholder="想做的一件小事"
+            onKeyDown={(e) => {
+              if (
+                e.key === "Enter" &&
+                !e.nativeEvent.isComposing &&
+                e.keyCode !== 229 &&
+                dirty &&
+                !invalid &&
+                !stale &&
+                !busy &&
+                !choice
+              ) {
+                e.preventDefault();
+                void save();
+              }
+            }}
             onChange={(e) => setDraft({ ...draft, title: e.target.value })}
           />
         </label>
-        {base.editToken && (
-          <PropertiesPanel
-            row={base}
-            current={comparison ?? null}
-            reselect={reset}
-            disabled={dirty || stale || busy}
-            save={async (task, fields) => {
-              setBusy(true);
-              try {
-                const next = await runTask({
-                  type: "task.patch",
-                  task,
-                  fields,
-                });
-                const saved = next.tasks.find((t) => t.id === base.id);
-                if (saved) reset(saved);
-              } catch (e) {
-                await readConflict();
-                throw e;
-              } finally {
-                setBusy(false);
-              }
-            }}
-          />
-        )}
+        <div className="task-tools">
+          {base.editToken && (
+            <PropertiesPanel
+              row={base}
+              current={comparison ?? null}
+              reselect={reset}
+              disabled={dirty || stale || busy}
+              save={async (task, fields) => {
+                setBusy(true);
+                try {
+                  const next = await runTask({
+                    type: "task.patch",
+                    task,
+                    fields,
+                  });
+                  const saved = next.tasks.find((t) => t.id === base.id);
+                  if (saved) reset(saved);
+                } catch (e) {
+                  await readConflict();
+                  throw e;
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            />
+          )}
+          {mode === "api" &&
+            !stale &&
+            !busy &&
+            !choice &&
+            (dirty ? (
+              <small>保存后可问答、拆分与关联</small>
+            ) : (
+              <>
+                <Link to={"/assistant?task=" + encodeURIComponent(base.id)}>
+                  任务问答
+                </Link>
+                {capabilities()?.projects_enabled !== undefined && (
+                  <Link to={"/projects/tasks/" + encodeURIComponent(base.id)}>
+                    拆分与关联
+                  </Link>
+                )}
+                {capabilities()?.focus_enabled && (
+                  <Link to={"/tools/focus?task=" + encodeURIComponent(base.id)}>
+                    开始专注
+                  </Link>
+                )}
+              </>
+            ))}
+        </div>
         <label>
           说明
           <textarea
@@ -528,21 +568,6 @@ function TaskEditor({
             </button>
           )}
         </div>
-        {mode === "api" &&
-          capabilities()?.projects_enabled !== undefined &&
-          !wrongScope &&
-          (dirty || busy ? (
-            <small>保存后可拆分与关联</small>
-          ) : (
-            <Link to={"/projects/tasks/" + encodeURIComponent(task.id)}>
-              拆分与关联
-            </Link>
-          ))}
-        {mode === "api" &&
-          capabilities()?.focus_enabled &&
-          !wrongScope &&
-          !dirty &&
-          !busy && <Link to={"/tools/focus?task=" + task.id}>开始专注</Link>}
         {!wrongScope && (
           <TaskSources
             task={base}
