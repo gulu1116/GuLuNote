@@ -4,20 +4,27 @@ from fastapi import Request
 from pydantic import Field
 from app.modules.properties import TextFields
 from app.modules import features
-from app.modules.features import DEFAULTS
-from sqlalchemy import select, update, func
-from app.core.types import Command, Expected, Input, now
+
+from app.core.types import Command, Expected, Input
 from app.core.errors import Problem, require
 from app.infrastructure.uow import transact
-from app.infrastructure.schema import settings
+from app.infrastructure.uow import locked_tx
 from app.main import response, respond
-from .schema import tasks
+
 from app.infrastructure.edit import task_proof, check
-from . import links, service
+from . import actions, dates, links, schedule, service
 from .listing import page
 
 
-class New(Command):
+class Timing(Input):
+    start_at: str | None = None
+    end_at: str | None = None
+    status: Literal["Todo", "Doing"] | None = None
+    task_type: Literal["todo", "schedule"] = "todo"
+    priority: Literal["low", "normal", "high"] = "normal"
+
+
+class New(Timing, Command):
     title: str = Field(max_length=512)
     description: str = ""
     plan_kind: Literal["none", "day", "week", "month", "year"] = "none"
@@ -26,7 +33,7 @@ class New(Command):
     note_ids: list[str] = []
 
 
-class Fields(Input):
+class Fields(Timing):
     title: str | None = Field(default=None, max_length=512)
     description: str | None = None
     plan_kind: Literal["none", "day", "week", "month", "year"] | None = None
@@ -46,6 +53,17 @@ class Patch(Expected):
     fields: PatchFields = Field(default_factory=PatchFields)
     add_note_ids: list[str] = []
     remove_note_ids: list[str] = []
+    archive_day_a: bool = False
+    restore_day_a_event_id: str | None = None
+    preview_token: str | None = None
+
+
+class Cancel(Expected):
+    reason: str | None = Field(None, max_length=4096)
+
+
+class Undo(Expected):
+    event_id: str
 
 
 class Complete(Expected):
@@ -60,6 +78,7 @@ def register(app):
     from app.modules import workspace_settings
 
     workspace_settings.register(app)
+    actions.register(app)
     db = app.state.db
 
     @app.get("/api/v1/tasks")
@@ -69,38 +88,29 @@ def register(app):
         anchor_date: date | None = None,
         completed: bool | None = None,
         q: str = "",
+        state: Literal["active", "cancelled", "trash"] = "active",
+        priority: Literal["low", "normal", "high"] | None = None,
         note_id: str | None = None,
         cursor: str | None = None,
         limit: int = 30,
     ):
         with db.engine.connect().execution_options(isolation_level="REPEATABLE READ") as c:
             return response(request, page(db, c, view, anchor_date, completed, q, note_id,
-                                          cursor, limit))
+                                          cursor, limit, state, priority))
 
     @app.get("/api/v1/tasks/{id}")
     def detail(id: str, request: Request):
         with db.engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
             library = db.identity(conn)
             row = service.find(conn, library["id"], id)
-            return response(request, links.signed_rows(db, conn, library, [row])[0])
-
-    def signed(tx, id, removed=()):
-        row = service.find(tx.conn, tx.lid, id)
-        result = links.signed_rows(db, tx.conn, tx.library, [row])[0]
-        from app.infrastructure.schema import events
-
-        result["event_id"] = tx.conn.scalar(select(events.c.id).where(
-            events.c.library_id == tx.lid, events.c.epoch == tx.epoch,
-            events.c.entity_type == "task", events.c.entity_id == id,
-            events.c.after_revision == row["revision"]))
-        result["note_task_counts"] = links.counts(tx, set(result["note_ids"]).union(removed))
-        return result
+            return response(request, {**links.signed_rows(db, conn, library, [row])[0],
+                                      **dates.Clock.read(conn, library).public()})
 
     @app.post("/api/v1/tasks")
     def create(cmd: New, request: Request):
         return respond(
             request,
-            transact(db, cmd, "POST /tasks", lambda tx: signed(tx, service.save(tx, cmd)["id"])),
+            transact(db, cmd, "POST /tasks", lambda tx: links.signed(db, tx, service.save(tx, cmd)["id"])),
         )
 
     def refresh(tx):
@@ -114,8 +124,8 @@ def register(app):
         def execute(tx):
             old = service.find(tx.conn, tx.lid, id)
             check(cmd, task_proof(db, tx.conn, tx.library, old), cmd.expected_revision)
-            service.edit(tx, old, cmd, patch=patch)
-            return signed(tx, id, cmd.remove_note_ids if patch else ())
+            service.edit(tx, old, cmd, patch=patch, db=db)
+            return links.signed(db, tx, id, cmd.remove_note_ids if patch else ())
 
         route = ("PATCH" if patch else "PUT") + " /tasks/" + id
         return respond(request, transact(db, cmd, route, execute))
@@ -128,55 +138,52 @@ def register(app):
     def patch_task(id: str, cmd: Patch, request: Request):
         return modify(id, cmd, request, patch=True)
 
-    def change(tx, id, cmd):
-        t = service.find(tx.conn, tx.lid, id)
-        rev = t["revision"]
-        check(cmd, task_proof(db, tx.conn, tx.library, t), cmd.expected_revision)
-        if bool(t["completed_at"]) != cmd.completed:
-            stamp = now()
-            tx.conn.execute(
-                update(tasks)
-                .where(tasks.c.id == id)
-                .values(
-                    completed_at=stamp if cmd.completed else None,
-                    revision=rev + 1,
-                    updated_at=stamp,
-                )
-            )
-            tx.event(
-                "task",
-                id,
-                "complete" if cmd.completed else "reopen",
-                rev,
-                rev + 1,
-                delta={"completed": cmd.completed},
-                due_date=t["due_date"],
-                at=stamp,
-            )
-            rev += 1
-            tx.change("task", id, rev)
-        return signed(tx, id)
+    @app.post("/api/v1/tasks/{id}/schedule-preview")
+    def schedule_preview(id: str, cmd: Patch, request: Request):
+        with db.gate.shared(), db.engine.begin() as conn:
+            tx = locked_tx(db, conn)
+            old = service.find(conn, tx.lid, id)
+            require(cmd.library_epoch == tx.epoch and not old["cancelled_at"] and not old["trashed_at"],
+                    "REVISION_CONFLICT", "Refresh the task")
+            check(cmd, task_proof(db, conn, tx.library, old), cmd.expected_revision)
+            return response(request, schedule.preview(db, tx, old, cmd), tx.epoch)
+
+    def transition(request, id, cmd, action):
+        def execute(tx):
+            old = service.find(tx.conn, tx.lid, id)
+            check(cmd, task_proof(db, tx.conn, tx.library, old), cmd.expected_revision)
+            if action == "undo":
+                service.undo(tx, old, cmd.event_id)
+            else:
+                service.transition(tx, old, action, getattr(cmd, "reason", None))
+            return links.signed(db, tx, id)
+
+        route = request.method + " " + request.url.path.removeprefix("/api/v1")
+        return respond(request, transact(db, cmd, route, execute))
 
     @app.put("/api/v1/tasks/{id}/completion")
     def completion(id: str, cmd: Complete, request: Request):
-        return respond(
-            request,
-            transact(db, cmd, "PUT /tasks/" + id + "/completion", lambda tx: change(tx, id, cmd)),
-        )
+        return transition(request, id, cmd, "complete" if cmd.completed else "reopen")
+
+    @app.post("/api/v1/tasks/{id}/cancel")
+    def cancel(id: str, cmd: Cancel, request: Request):
+        return transition(request, id, cmd, "cancel")
+
+    @app.post("/api/v1/tasks/{id}/reopen")
+    def reopen(id: str, cmd: Expected, request: Request):
+        return transition(request, id, cmd, "reopen_cancelled")
+
+    @app.post("/api/v1/tasks/{id}/undo")
+    def undo(id: str, cmd: Undo, request: Request):
+        return transition(request, id, cmd, "undo")
 
     @app.post("/api/v1/tasks/{id}/delete")
     def remove(id: str, cmd: Expected, request: Request):
-        def disabled(tx):
-            raise Problem(
-                "REVISION_CONFLICT",
-                "Task deletion is unavailable. Refresh the task list.",
-                details={"recovery": "refresh"},
-            )
+        return transition(request, id, cmd, "delete")
 
-        return respond(
-            request,
-            transact(db, cmd, "POST /tasks/" + id + "/delete", disabled),
-        )
+    @app.post("/api/v1/tasks/{id}/restore")
+    def restore(id: str, cmd: Expected, request: Request):
+        return transition(request, id, cmd, "restore")
 
     @app.get("/api/v1/settings")
     def get_settings(request: Request):
@@ -186,15 +193,6 @@ def register(app):
 
     @app.put("/api/v1/settings/{key}")
     def put_setting(key: str, cmd: Setting, request: Request):
+        if key == "timezone":
+            require(workspace_settings.valid(key, cmd.value), "INVALID_INPUT", "Invalid timezone", 422)
         return respond(request, transact(db, cmd, "PUT /settings/" + key, refresh))
-
-    @app.get("/api/v1/dashboard/summary")
-    def dashboard(request: Request):
-        with db.engine.connect() as c:
-            lid = db.identity(c)["id"]
-            count = c.scalar(
-                select(func.count())
-                .select_from(tasks)
-                .where(tasks.c.library_id == lid, tasks.c.completed_at.is_(None))
-            )
-        return response(request, {"incomplete_tasks": count})

@@ -1,6 +1,5 @@
 from contextlib import contextmanager
 from app.worker.registry import handlers
-from datetime import date, timedelta
 from sqlalchemy import delete, select, update
 from app.core.types import uid, now, iso
 from app.core.errors import require
@@ -9,70 +8,27 @@ from app.worker.queue import publish
 from app.modules.properties import TASK_FIELDS
 from .schema import tasks, task_links
 
+
+from . import dates
+from .dates import in_view as in_view, period as period
+
+
 delete_hooks = []
-
-
-def period(kind, start):
-    try:
-        return _period(kind, start)
-    except (ValueError, OverflowError):
-        require(False, "INVALID_INPUT", "计划日期超出可表示范围", 422)
-
-
-def _period(kind, start):
-    if kind == "none":
-        return None, None
-    require(start is not None, "INVALID_INPUT", "计划日期不能为空", 422)
-    if kind == "day":
-        return start, start + timedelta(days=1)
-    if kind == "week":
-        require(start.weekday() == 0, "INVALID_INPUT", "周计划必须从周一开始", 422)
-        return start, start + timedelta(days=7)
-    if kind == "month":
-        require(start.day == 1, "INVALID_INPUT", "月计划必须从月首开始", 422)
-        return start, date(start.year + (start.month == 12), start.month % 12 + 1, 1)
-    require(
-        kind == "year" and start.month == start.day == 1,
-        "INVALID_INPUT",
-        "年计划必须从年首开始",
-        422,
-    )
-    return start, date(start.year + 1, 1, 1)
-
-
-def in_view(t, view, anchor):
-    if view == "all":
-        return True
-    if view == "none":
-        return t["plan_kind"] == "none"
-    rank = {"day": 0, "week": 1, "month": 2, "year": 3}
-    require(view in rank, "INVALID_INPUT", "时间视图无效", 422)
-    starts = {
-        "day": anchor,
-        "week": anchor - timedelta(days=anchor.weekday()),
-        "month": anchor.replace(day=1),
-        "year": anchor.replace(month=1, day=1),
-    }
-    a, b = period(view, starts[view])
-    if t.get("due_date") and a <= t["due_date"] < b:
-        return True
-    if t["plan_kind"] == "none" or rank[t["plan_kind"]] > rank[view]:
-        return False
-    x, y = period(t["plan_kind"], t["plan_start"])
-    return x < b and a < y
 
 
 def public(t):
     d = dict(t)
     d["revision"] = str(d["revision"])
-    for k in ["created_at", "updated_at", "completed_at"]:
+    for k in ["created_at", "updated_at", "completed_at", "cancelled_at", "trashed_at", "start_utc", "end_utc"]:
         d[k] = iso(d[k])
-    for k in ["plan_start", "due_date"]:
+    for k in ["plan_start", "due_date", "start_date"]:
         d[k] = d[k].isoformat() if d[k] else None
+    d.update(dates.stamp(t))
     return d
 
 
 EDITABLE = ("title", "description", "plan_kind", "plan_start", "due_date")
+SCHEDULE = {"plan_kind", "plan_start", "due_date", "start_date", "start_utc", "end_utc"}
 
 
 def find(conn, lid, id):
@@ -86,12 +42,19 @@ def find(conn, lid, id):
 
 
 def save(tx, cmd):
-    """普通入口和 AI 共用的新建路径。"""
-    fields = {k: getattr(cmd, k) for k in EDITABLE}
+    """普通入口、转化和 AI 共用的新建路径。"""
+    fields = {k: getattr(cmd, k) for k in EDITABLE if k != "due_date"}
+    fields.update(status=cmd.status or "Doing", priority=cmd.priority, task_type=cmd.task_type)
+    zone = dates.Clock.read(tx.conn, tx.library).timezone
+    fields.update(dates.apply_endpoints({}, cmd.model_dump(exclude_unset=True), zone))
+    dates.validate(fields, zone)
     return apply(tx, None, fields, set(cmd.note_ids), set())
 
 
-def edit(tx, old, cmd, *, patch):
+def edit(tx, old, cmd, *, patch, db=None):
+    from . import schedule
+
+    require(not old["trashed_at"] and not old["cancelled_at"], "REVISION_CONFLICT", "Inactive task")
     existing = set(tx.conn.scalars(
         select(task_links.c.note_id).where(task_links.c.task_id == old["id"])
     ))
@@ -100,24 +63,92 @@ def edit(tx, old, cmd, *, patch):
         require(not add & remove, "INVALID_INPUT", "Conflicting link changes", 422)
         require(remove <= existing, "REVISION_CONFLICT", "Check removed links and refresh")
         fields = cmd.fields
+        updates = schedule.preview(db, tx, old, cmd, confirm=True)
     else:
         submitted = set(cmd.note_ids) if "note_ids" in cmd.model_fields_set else existing
         require(existing <= submitted, "REVISION_CONFLICT", "Keep all links and refresh")
         add, remove, fields = submitted - existing, set(), cmd
-    values = {k: getattr(fields, k) if k in fields.model_fields_set else old[k] for k in EDITABLE}
-    if patch:
-        values.update({k: getattr(fields, k) for k in TASK_FIELDS if k in fields.model_fields_set})
+        updates, required, _ = schedule.prepare(tx, old, fields.model_dump(exclude_unset=True))
+        require(not required, "PREVIEW_REQUIRED", "Review schedule first")
+    values = {k: old[k] for k in EDITABLE}
+    values.update(updates)
+    for k in ("title", "description", "priority", "task_type", *TASK_FIELDS):
+        if k in fields.model_fields_set:
+            values[k] = getattr(fields, k)
+    if "status" in fields.model_fields_set:
+        require(not old["completed_at"], "REVISION_CONFLICT", "Reopen the task first")
+        values["status"] = fields.status or "Doing"
     if old["plan_kind"] != "none" and values["plan_kind"] == "none":
-        require("plan_start" in fields.model_fields_set, "INVALID_INPUT", "Clear plan start", 422)
-    return apply(tx, old, values, add, remove, existing)
+        require("plan_start" in updates, "INVALID_INPUT", "Clear plan start", 422)
+    merged = {**old, **values}
+    require(merged["priority"] and merged["task_type"], "INVALID_INPUT", "Choose task type", 422)
+    dates.validate(merged, tx.library["timezone"])
+    return apply(tx, old, values, add, remove, existing, archive=patch and cmd.archive_day_a)
 
 
-def apply(tx, old, values, add, remove, existing=frozenset()):
+def transition(tx, old, action, reason=None):
+    """在原凭据或转化撤销依赖已核验的同一事务内变更。"""
+    stamp = now()
+    tid, rev = old["id"], old["revision"]
+    done = bool(old["completed_at"])
+    cancelled = bool(old["cancelled_at"])
+    require(bool(old["trashed_at"]) == (action == "restore"),
+            "REVISION_CONFLICT", "Check trash state")
+    delta = {}
+    if action in ("complete", "reopen"):
+        require(not cancelled, "REVISION_CONFLICT", "Reopen cancelled task first")
+        target = action == "complete"
+        if target == done:
+            return
+        values = dict(status="Done" if target else old["previous_status"] or "Todo",
+                      completed_at=stamp if target else None,
+                      previous_status=old["status"] if target else None)
+        end = dates.bounds(old, tx.library["timezone"])[1]
+        delta.update(completed=target, previous_status=old["status"], end_at=dates.endpoint(old,"end"),
+                     on_time=(stamp < end if old["due_date"] else stamp <= end) if end and target else None)
+    elif action == "cancel":
+        require(not done and not cancelled, "REVISION_CONFLICT", "Check task status")
+        values = dict(cancelled_at=stamp, cancel_reason=reason)
+        delta["reason"] = reason
+    elif action == "reopen_cancelled":
+        require(cancelled, "REVISION_CONFLICT", "Task is not cancelled")
+        values = dict(cancelled_at=None, cancel_reason=None, status="Todo")
+    else:
+        require(action in ("delete", "restore"), "INVALID_INPUT", "Unknown action", 422)
+        values = dict(trashed_at=stamp if action == "delete" else None)
+    tx.conn.execute(update(tasks).where(tasks.c.id == tid).values(
+        **values, revision=rev + 1, updated_at=stamp))
+    tx.event("task", tid, action, rev, rev + 1, delta=delta, due_date=old["due_date"], at=stamp)
+    tx.change("task", tid, rev + 1)
+
+
+def undo(tx, old, event_id):
+    from .schedule import event
+    row = event(tx, old, event_id)
+    require(row["after_revision"] == old["revision"] and row["epoch"] == tx.epoch,
+            "REVISION_CONFLICT", "Task changed since the operation")
+    if row["action"] == "complete":
+        return transition(tx, old, "reopen")
+    delta = row["delta"]
+    require(row["action"] == "edit" and delta.get("before_schedule")
+            and not old["trashed_at"] and not old["cancelled_at"],
+            "REVISION_CONFLICT", "Schedule cannot be undone")
+    values = dict(delta["before_schedule"])
+    from datetime import date, datetime
+    for key in ("plan_start", "start_date", "due_date", "start_utc", "end_utc"):
+        if values[key]:
+            values[key] = (datetime if key.endswith("_utc") else date).fromisoformat(values[key])
+    dates.validate({**old, **values}, tx.library["timezone"])
+    apply(tx, old, {**{k: old[k] for k in EDITABLE}, **values}, set(), set())
+
+
+def apply(tx, old, values, add, remove, existing=frozenset(), *, archive=False):
     kind, start = values["plan_kind"], values["plan_start"]
     require(values["title"] and values["title"].strip() and values["description"] is not None
             and kind and (kind != "none" or start is None),
             "INVALID_INPUT", "Check task fields", 422)
     period(kind, start)
+    values["title"] = values["title"].strip()
     for nid in sorted(add):
         notes.get(tx.conn, tx.lid, nid)
     added = sorted(add - existing)
@@ -142,6 +173,14 @@ def apply(tx, old, values, add, remove, existing=frozenset()):
         ])
     changes = {key: [old[key] if old else None, fields[key]]
                for key in TASK_FIELDS if key in fields}
+    if old and SCHEDULE.intersection(fields):
+        changes["before_schedule"] = {
+            key: value.isoformat() if hasattr(value, "isoformat") else value
+            for key, value in old.items() if key in SCHEDULE | {"start_timezone", "end_timezone"}
+        }
+        changes["after_schedule"] = dates.stamp({**old, **fields})
+    if archive:
+        changes["archived_day_a"] = {"plan_kind":"day", "plan_start":str(old["plan_start"])}
     tx.event("task", id, "edit" if old else "create", old["revision"] if old else None, rev,
              delta={"fields": sorted(fields), "added": added, "removed": sorted(remove),
                     **changes}, at=stamp)

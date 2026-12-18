@@ -5,39 +5,25 @@ import hmac
 import json
 import re
 from unicodedata import unidata_version
-from zoneinfo import ZoneInfo
+
 
 from sqlalchemy import and_, func, or_, select
 
 from app.core.errors import require
 from app.core.types import canonical, digest
-from app.infrastructure.schema import settings
+from . import dates
 from .links import signed_rows
 from .schema import task_links, tasks
-from .service import period
-
-
-def date_filter(view, anchor):
+def date_filter(conn, query, view, anchor, zone):
+    # 按库区逐项判交集，只读时间列，避免全量加载说明正文或依赖 MySQL 时区表。
     if view == "none":
-        return tasks.c.plan_kind == "none"
-    from datetime import timedelta
-
-    start = {
-        "day": anchor,
-        "week": anchor - timedelta(days=anchor.weekday()),
-        "month": anchor.replace(day=1),
-        "year": anchor.replace(month=1, day=1),
-    }[view]
-    _, end = period(view, start)
-    options = [and_(tasks.c.due_date >= start, tasks.c.due_date < end)]
-    # 月、年首日可能与上一周期的周计划重叠。
-    for kind in ("day", "week", "month", "year"):
-        lower = start - timedelta(days=start.weekday()) if kind == "week" else start
-        options.append(and_(tasks.c.plan_kind == kind, tasks.c.plan_start >= lower,
-                            tasks.c.plan_start < end))
-        if kind == view:
-            break
-    return or_(*options)
+        return and_(tasks.c.plan_kind == "none", tasks.c.start_date.is_(None),
+                    tasks.c.due_date.is_(None), tasks.c.start_utc.is_(None), tasks.c.end_utc.is_(None))
+    keys = ("id","plan_kind","plan_start","start_date","start_utc","due_date","end_utc")
+    projection = query.with_only_columns(*(tasks.c[k] for k in keys))
+    with conn.execute(projection.execution_options(yield_per=128)) as stream:
+        ids = [r["id"] for r in stream.mappings() if dates.in_view(r, view, anchor, zone)]
+    return tasks.c.id.in_(ids)
 
 
 def signature(key, raw):
@@ -82,25 +68,30 @@ def keyword_page(conn, query, q, boundary, limit):
     return total, rows
 
 
-def page(db, conn, view, anchor_date, completed, q, note_id, cursor, limit):
+def page(db, conn, view, anchor_date, completed, q, note_id, cursor, limit, state="active", priority=None):
     require(1 <= limit <= 100, "INVALID_INPUT", "Choose a limit between 1 and 100", 422)
     library = db.identity(conn)
     lid = library["id"]
-    timezone = conn.scalar(select(settings.c.value_json).where(
-        settings.c.library_id == lid, settings.c.key == "timezone"
-    )) or library["timezone"]
-    today = datetime.now(ZoneInfo(timezone)).date()
+    clock = dates.Clock.read(conn, library)
+    today, timezone = clock.today, clock.timezone
     # 02 禁硬删，新增及每次有效修改均递增，旧库无需新增计数列。
     revision = conn.scalar(select(func.sum(tasks.c.revision)).where(tasks.c.library_id == lid)) or 0
     binding = digest([lid, library["epoch"], str(today), timezone, str(revision), view,
-                      str(anchor_date), completed, q, note_id])
+                      str(anchor_date), completed, q, note_id, state, priority])
     key = (db.config.root / "secrets/session.key").read_bytes()
     query = select(tasks).where(tasks.c.library_id == lid)
+    if state == "trash":
+        query = query.where(tasks.c.trashed_at.is_not(None))
+    else:
+        query = query.where(tasks.c.trashed_at.is_(None), tasks.c.cancelled_at.is_not(None)
+                            if state == "cancelled" else tasks.c.cancelled_at.is_(None))
+    if priority:
+        query = query.where(tasks.c.priority == priority)
     if completed is not None:
         query = query.where(tasks.c.completed_at.is_not(None) if completed
                             else tasks.c.completed_at.is_(None))
     if view != "all":
-        query = query.where(date_filter(view, anchor_date or today))
+        query = query.where(date_filter(conn, query, view, anchor_date or today, timezone))
     if note_id:
         query = query.where(tasks.c.id.in_(select(task_links.c.task_id)
                                           .where(task_links.c.note_id == note_id)))
@@ -118,5 +109,5 @@ def page(db, conn, view, anchor_date, completed, q, note_id, cursor, limit):
             [binding, last["updated_at"].isoformat(), last["id"]]
         ).encode()).decode()
         token = raw + "." + signature(key, raw)
-    return {"items": signed_rows(db, conn, library, rows[:limit]), "total": total,
+    return {**clock.public(), "items": signed_rows(db, conn, library, rows[:limit]), "total": total,
             "next_cursor": token, "has_more": bool(token), "list_revision": str(revision)}

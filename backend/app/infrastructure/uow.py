@@ -38,6 +38,10 @@ def _check_restore_result(tx, parts):
             from app.modules.notes.service import get
 
             get(tx.conn, tx.lid, note_id)
+        case ["", "trash", "task", task_id, "restore"]:
+            from app.modules.tasks.service import find
+
+            find(tx.conn, tx.lid, task_id)
         case ["", "trash", "folder", folder_id, "restore"]:
             from app.modules.catalog.service import folder
 
@@ -86,7 +90,7 @@ def lookup(tx, operation_id):
             from app.modules.notes.service import get
 
             get(tx.conn, tx.lid, row["response_json"]["id"])
-        if parts[1] == "tasks" and not path.endswith("/delete"):
+        if parts[1] == "tasks":
             from app.modules.tasks.schema import tasks
 
             task_id = parts[2] if len(parts) > 2 else row["response_json"]["id"]

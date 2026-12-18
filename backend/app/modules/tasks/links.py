@@ -78,7 +78,8 @@ def counts(tx, ids):
         values.update(tx.conn.execute(
             select(edges.c.note_id, func.count())
             .join(tasks, tasks.c.id == edges.c.task_id)
-            .where(tasks.c.library_id == tx.lid, edges.c.note_id.in_(ids))
+            .where(tasks.c.library_id == tx.lid, tasks.c.trashed_at.is_(None),
+                   tasks.c.cancelled_at.is_(None), edges.c.note_id.in_(ids))
             .group_by(edges.c.note_id)
         ).all())
     return values
@@ -121,3 +122,17 @@ def update_availability(tx, before, after, available):
                         .values(revision=rev + 1, updated_at=stamp))
         tx.event("task", tid, "edit", rev, rev + 1, delta={"availability": delta}, at=stamp)
         tx.change("task", tid, rev + 1)
+
+
+def signed(db, tx, id, removed=()):
+    from .service import find
+    row = find(tx.conn, tx.lid, id)
+    result = signed_rows(db, tx.conn, tx.library, [row])[0]
+    from app.infrastructure.schema import events
+
+    result["event_id"] = tx.conn.scalar(select(events.c.id).where(
+        events.c.library_id == tx.lid, events.c.epoch == tx.epoch,
+        events.c.entity_type == "task", events.c.entity_id == id,
+        events.c.after_revision == row["revision"]))
+    result["note_task_counts"] = counts(tx, set(result["note_ids"]).union(removed))
+    return result

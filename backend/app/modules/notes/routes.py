@@ -255,15 +255,27 @@ def register(app):
             return None
 
     @app.get("/api/v1/trash")
-    def trash_listing(request: Request, note_id: str | None = None, library_id: str | None = None,
+    def trash_listing(request: Request, kind: Literal["task", "note", "folder"] | None = None, note_id: str | None = None, library_id: str | None = None,
                       library_epoch: str | None = None):
+        if kind == "task":
+            from app.modules.tasks import links
+            from app.modules.tasks.schema import tasks
+            with db.engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
+                lib = db.identity(conn)
+                rows = conn.execute(select(tasks).where(
+                    tasks.c.library_id == lib["id"], tasks.c.trashed_at.is_not(None)
+                ).order_by(tasks.c.trashed_at.desc(), tasks.c.id)).mappings().all()
+                items = [dict(t, kind="task") for t in links.signed_rows(db, conn, lib, rows)]
+                return response(request, {"items": items})
         if any(value is not None for value in (note_id, library_id, library_epoch)):
             group = visible_group(request, note_id, library_id, library_epoch)
             return response(request, {"group": group})
         with db.engine.connect() as conn:
             lid = db.identity(conn)["id"]
             items = []
-            for table, kind in [(notes, "note"), (folders, "folder")]:
+            for table, label in [(notes, "note"), (folders, "folder")]:
+                if kind and kind != label:
+                    continue
                 for item in conn.execute(
                     select(table).where(
                         table.c.library_id == lid,
@@ -274,7 +286,7 @@ def register(app):
                     items.append(
                         {
                             "id": item["id"],
-                            "kind": kind,
+                            "kind": label,
                             "title": item.get("title", item.get("name")),
                             "revision": str(item["revision"]),
                             "library_epoch":db.identity(conn)["epoch"], "library_id":lid,
@@ -286,8 +298,15 @@ def register(app):
         )
 
     @app.post("/api/v1/trash/{kind}/{id}/restore")
-    def restore_trash(kind: Literal["note", "folder"], id: str, cmd: RecoverGroup, request: Request):
+    def restore_trash(kind: Literal["note", "folder", "task"], id: str, cmd: RecoverGroup, request: Request):
         def action(tx):
+            if kind == "task":
+                from app.modules.tasks import links, service as task_service
+                from app.infrastructure.edit import task_proof
+                old = task_service.find(tx.conn, tx.lid, id)
+                check(cmd, task_proof(db, tx.conn, tx.library, old), cmd.expected_revision)
+                task_service.transition(tx, old, "restore")
+                return links.signed(db, tx, id)
             # transact has already checked any supplied version against the locked head.
             # Older requests may omit it only when replaying a committed result.
             require(cmd.authorization_version is not None, "AUTHORIZATION_CHANGED",
