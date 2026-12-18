@@ -2,6 +2,7 @@ import { NoteBatch } from "../components/NoteBatch";
 import { DirectoryTransfer } from "../components/DirectoryTransfer";
 import {
   api,
+  capabilities,
   readNotePage,
   openBranch,
   tagOptions,
@@ -221,6 +222,19 @@ export function Library() {
   const create = async () => {
     const id = uid();
     try {
+      if (current && capabilities()?.templates_enabled) {
+        const folder = encodeURIComponent(current.id);
+        const { nearest } = await api(
+          "/templates?binding_only=true&folder_id=" + folder,
+        ).catch(() => {
+          notify("未能读取目录模板，将使用空白笔记。");
+          return { nearest: null };
+        });
+        if (nearest) {
+          navigate("/templates?folder=" + folder);
+          return;
+        }
+      }
       await run({
         type: "note.create",
         note: {
