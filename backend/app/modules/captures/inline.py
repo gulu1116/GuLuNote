@@ -79,21 +79,32 @@ def rebuild(tx, kind, sid, revision, body, path, *, trusted_toggle=False):
     before = rows(tx.conn, tx.lid, kind, sid)
     after = list(parse(body))
     counts = Counter(r["line_hash"] for r in after)
+    by_state = Counter((r["line_hash"], r["checked"]) for r in after)
     previous = defaultdict(list)
+    states = defaultdict(list)
     for r in before:
         previous[r["line_hash"]].append(r)
+        states[r["line_hash"], r["checked"]].append(r)
     same_shape = [(r["line_hash"], r["position"]) for r in before] == [
         (r["line_hash"], r["position"]) for r in after]
+    unchanged = same_shape and (trusted_toggle or all(
+        a["checked"] == b["checked"] for a, b in zip(before, after, strict=True)))
     for i, row in enumerate(after):
         key = row["line_hash"]
         old = None
-        if same_shape and (trusted_toggle or before[i]["checked"] == row["checked"]):
+        pair = key, row["checked"]
+        if unchanged:
             old = before[i]
         elif len(previous[key]) == counts[key] == 1:
             old = previous[key][0]
+        elif len(states[pair]) == by_state[pair] == 1:
+            old = states[pair][0]
+        # 文本唯一时保留任务链接；手改勾选或缺少中间版本后不再允许旧转换反写。
+        continuous = old and (trusted_toggle or old["checked"] == row["checked"]) and (
+            revision <= old["source_revision"] + 1)
         row.update(library_id=tx.lid, source_type=kind, source_id=sid, source_revision=revision,
                    path=path, line_id=old["line_id"] if old else uid(),
-                   block_id=old["block_id"] if old else uid())
+                   block_id=old["block_id"] if continuous else uid())
     if before:
         tx.conn.execute(delete(t).where(scope(tx.lid, kind, sid)))
     if after:
@@ -131,11 +142,13 @@ def verified_line(conn, lid, kind, sid, revision, body, cmd):
 
 
 def toggle(body, line, checked):
-    lines = body.splitlines(keepends=True)
-    pos = line["position"]
+    # 与 Markdown 解析器同用 CR/LF；splitlines 会把 U+2028 等正文字符误作换行。
+    lines = re.split(r"(\r\n?|\n)", body)
+    pos = line["position"] * 2
+    require(pos < len(lines), "REVISION_CONFLICT", "Check the original checkbox")
     raw = lines[pos]
     match = BOX.match(raw)
-    require(match and (match[2] != " ") == line["checked"],
+    require(match and match[3] == line["excerpt"] and (match[2] != " ") == line["checked"],
             "REVISION_CONFLICT", "Check the original checkbox")
     at = match.start(2)
     lines[pos] = raw[:at] + ("x" if checked else " ") + raw[at + 1:]

@@ -12,6 +12,7 @@ from sqlalchemy import select, update
 from app.core.errors import Problem, require
 from app.core.types import Input, digest, iso, now, uid
 from app.infrastructure.edit import check, note_proof, proof, task_proof
+from app.infrastructure.schema import events
 from app.infrastructure.uow import locked_tx, transact
 from app.main import respond, response
 from app.modules.assets.schema import refs
@@ -230,19 +231,34 @@ def undo_state(db, tx, cid):
             row, source_row, relationships)
 
 
+def processed_unchanged(tx, row, revision):
+    previous = row["source_revision"]
+    if previous == revision:
+        return True
+    history = tx.conn.execute(select(events.c.after_revision, events.c.delta).where(
+        events.c.library_id == tx.lid, events.c.epoch == tx.epoch,
+        events.c.entity_type == "capture", events.c.entity_id == row["source_id"],
+        events.c.after_revision > previous).order_by(events.c.after_revision))
+    for current, delta in history:
+        if current != previous + 1 or "fields" not in delta or "processed" in delta["fields"]:
+            return False
+        previous = current
+    return previous == revision
+
+
 def undo(db, tx, cid, cmd):
     snapshot, row, origin, related = undo_state(db, tx, cid)
     check(cmd, snapshot, cmd.expected_revision)
     sid, kind = row["source_id"], row["source_type"]
     other = [item for item in related if item["conversion_id"] != cid]
     line, values = None, {}
-    if origin["revision"] == row["source_revision"]:
-        if kind == "capture" and not other:
-            values["processed"] = row["processed_before"]
-        if row["check_source"] and not any(item["line_id"] == row["line_id"] for item in other):
-            line = next((item for item in inline.rows(tx.conn, tx.lid, kind, sid)
-                         if item["line_id"] == row["line_id"] and item["block_id"] == row["block_id"]
-                         and item["source_revision"] == origin["revision"]), None)
+    if kind == "capture" and not other and processed_unchanged(tx, row, origin["revision"]):
+        values["processed"] = row["processed_before"]
+    if (row["check_source"] and not row["checked_before"]
+            and not any(item["line_id"] == row["line_id"] for item in other)):
+        line = next((item for item in inline.rows(tx.conn, tx.lid, kind, sid)
+                     if item["line_id"] == row["line_id"] and item["block_id"] == row["block_id"]
+                     and item["source_revision"] == origin["revision"] and item["checked"]), None)
     after = apply_source(tx, kind, sid, origin, line, values, row["checked_before"], "undo_conversion")
     tid = row["target_id"]
     if snapshot["can_recycle"]:

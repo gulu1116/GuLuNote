@@ -117,6 +117,7 @@ def test_concurrent_line_change_and_document_reorder(client):
     data(client.put(task_url + "/completion", json={**expected(task), "completed": True}))
     assert data(client.get(task_url))["status"] == "Done"
     assert not undo(client, result)["recycled"]
+    assert data(client.get(path))["markdown"] == "- [ ] A\n- [ ] B\n- [ ] A\n- [ ] 已改"
 
 
 def test_inline_document_groups_and_tool_scope(client):
@@ -136,3 +137,48 @@ def test_inline_document_groups_and_tool_scope(client):
     data(client.post(API + "/conversions", json=cmd))
     assert data(client.get(API + "/inline-todos"))["total"] == 10
     assert len(data(client.get(API + "/tasks"))["items"]) == 1
+
+
+def test_moved_same_text_does_not_resurrect_promotion_or_lose_undo(client):
+    source = capture(client, "- [ ] 同名\n- [ ] 同名")
+    doc = group(client, source["id"])
+    line = doc["items"][0]
+    created = data(client.post(API + "/conversions", json=prepare(client, source, line=line)))
+    current = group(client, source["id"])["origin"]
+    reordered = "补一段说明\n\n- [ ] 同名\n- [x] 同名"
+    data(client.patch(API + "/captures/" + source["id"],
+                      json={**expected(current), "markdown": reordered}))
+    active = data(client.get(API + "/inline-todos"))
+    assert active["total"] == 1 and not active["items"][0]["items"][0]["checked"]
+    assert undo(client, created)["recycled"]
+    state = group(client, source["id"])["origin"]
+    assert not state["processed"]
+    assert state["markdown"] == reordered.replace("[x]", "[ ]")
+
+
+def test_undo_keeps_explicit_later_checkbox_and_processed_edits(client):
+    source = capture(client, "- [ ] 完成")
+    doc = group(client, source["id"])
+    cmd = prepare(client, source, line=doc["items"][0])
+    created = data(client.post(API + "/conversions", json=cmd))
+    for checked in (False, True):
+        current = group(client, source["id"])["origin"]
+        markdown = "- [x] 完成" if checked else "- [ ] 完成"
+        data(client.patch(API + "/captures/" + source["id"],
+                          json={**expected(current), "processed": checked, "markdown": markdown}))
+    assert data(client.get(API + "/inline-todos"))["total"] == 0
+    assert undo(client, created)["recycled"]
+    state = group(client, source["id"])["origin"]
+    assert state["processed"] and state["markdown"] == "- [x] 完成"
+
+
+def test_unicode_separator_in_text_is_not_a_markdown_line_break(client):
+    text = "说明\u2028- [ ] 甲\r\n- [ ] 乙"
+    source = capture(client, text)
+    doc = group(client, source["id"])
+    assert [r["excerpt"] for r in doc["items"]] == ["乙"]
+    cmd = prepare(client, source, line=doc["items"][0])
+    result = data(client.post(API + "/conversions", json=cmd))
+    assert group(client, source["id"])["origin"]["markdown"] == text.replace("[ ] 乙", "[x] 乙")
+    assert undo(client, result)["recycled"]
+    assert group(client, source["id"])["origin"]["markdown"] == text
