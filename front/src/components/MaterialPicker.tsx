@@ -1,3 +1,4 @@
+import { previewText } from "../lib/domain";
 import { useEffect, useState } from "react";
 import { api, recoveryScope } from "../data/server";
 import {
@@ -183,6 +184,10 @@ export function MaterialPicker({
           </p>
         )}
         {page?.items.map((m) => {
+          const description =
+            m.kind === "note"
+              ? previewText(m.excerpt).replace(/^#{1,6}\s+/gm, "")
+              : m.excerpt;
           const checked = picked.some((i) => key(i) === key(m));
           return (
             <label key={key(m)}>
@@ -202,7 +207,7 @@ export function MaterialPicker({
               />
               <span>
                 <strong>{m.title || "无标题"}</strong>
-                {!!m.excerpt.trim() && <small>{m.excerpt}</small>}
+                {!!description.trim() && <small>{description}</small>}
               </span>
               <small>{materialNames[m.kind]}</small>
             </label>
