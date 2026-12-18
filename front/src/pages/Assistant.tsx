@@ -582,7 +582,7 @@ export function Assistant() {
     setNotice("");
     setBusy(id);
     setError("");
-    if (!retry) setQuestion("");
+    if (!retry || question.trim() === text) setQuestion("");
     const current: Entry = {
       id,
       question: text,
@@ -593,7 +593,19 @@ export function Assistant() {
       scope: scopeName,
       createdAt: new Date().toISOString(),
     };
-    setEntries((items) => [...items, current]);
+    // 本地离线失败没有服务端轮次。重发时替换提示，保留已入库的历史。
+    setEntries((items) => [
+      ...items.filter(
+        (e) =>
+          !(
+            e.id.startsWith("draft-") &&
+            !e.serverId &&
+            e.status === "failed" &&
+            e.question === text
+          ),
+      ),
+      current,
+    ]);
     try {
       const answer = await askLibrary(
         text,
