@@ -1,0 +1,86 @@
+from app.modules.ai import service
+from test_ai_workflows import drain, rule_setup
+from test_notes import post
+from test_organization import application
+
+RULES = "/ai/organization/rules"
+
+
+def preview(client, id):
+    result = client.get("/api/v1" + RULES, params={"preview": id})
+    assert result.status_code == 200, result.text
+    return result.json()["data"]
+
+
+def test_rule_preview_is_local_and_bound_to_the_match_set(client, db):
+    a = post(client, "/notes", title="MySQL 1").json()["data"]
+    post(client, "/notes", title="other")
+    b = post(client, "/notes", title="MySQL 2").json()["data"]
+    rule, _, roots = rule_setup(client, db, "organize")
+    id = rule["id"]
+    endpoint = RULES + "/" + id + "/run"
+    first = preview(client, id)
+    assert {r["id"] for r in first["items"]} == {a["id"], b["id"]}
+    assert post(client, endpoint).status_code == 409
+    result = post(client, endpoint, edit_token=first["edit_token"])
+    assert result.json()["data"]["queued"] == 2
+    assert post(client, endpoint, edit_token=first["edit_token"]).status_code == 409
+    drain(db)
+    for note in (a, b):
+        current = client.get("/api/v1/notes/" + note["id"]).json()["data"]
+        assert current["folder_id"] == roots["work"] and current["tags"] == ["数据库"]
+    assert not preview(client, id)["items"]
+
+
+def test_rule_retry_requires_fresh_review_and_enforces_quota(client, db, monkeypatch):
+    post(client, "/notes", title="MySQL", markdown="长连接")
+    rule, _, _ = rule_setup(client, db, limit=2)
+    id = rule["id"]
+    endpoint = RULES + "/" + id + "/run"
+    first = preview(client, id)
+    with monkeypatch.context() as stub:
+        stub.setattr(service, "invoke", lambda *_: {"bad": True})
+        assert post(client, endpoint, edit_token=first["edit_token"]).status_code == 200
+        drain(db)
+    retry = preview(client, id)
+    assert retry["remaining"] == 1 and len(retry["items"]) == 1
+    assert post(client, endpoint, edit_token=first["edit_token"]).status_code == 409
+    assert post(client, endpoint, edit_token=retry["edit_token"]).status_code == 200
+    drain(db)
+    assert preview(client, id)["remaining"] == 0
+    current = client.get("/api/v1/notes/" + first["items"][0]["id"] + "/ai-state").json()["data"]
+    result = current["latest_success"]
+    assert result["state"] == "completed"
+    applied = post(
+        client, f"/ai/analyses/{result['id']}/apply", tag_names=["模拟"], **application(result)
+    )
+    assert applied.status_code == 200, applied.text
+
+
+def test_removed_service_can_still_be_paused(client, db):
+    rule, values, _ = rule_setup(client, db)
+    path = "/api/v1" + RULES
+    assert client.get(path).json()["data"]["items"][0]["approved"]
+    assert post(
+        client, f"/providers/{values['provider_id']}/delete", expected_revision="1"
+    ).is_success
+    assert not client.get(path).json()["data"]["items"][0]["approved"]
+    values.update(enabled=False, id=rule["id"], expected_revision=rule["revision"])
+    result = post(client, RULES, **values)
+    assert result.status_code == 200, result.text
+    assert not client.get(path).json()["data"]["items"][0]["enabled"]
+
+
+def test_an_authorized_move_in_progress_is_not_proposed_again(client, db):
+    from app.worker.main import run_once
+
+    note = post(client, "/notes", title="MySQL 文档").json()["data"]
+    rule, _, roots = rule_setup(client, db, "organize")
+    id = rule["id"]
+    view = preview(client, id)
+    ack = post(client, RULES + "/" + id + "/run", edit_token=view["edit_token"])
+    assert ack.json()["data"]["queued"] == 1
+    for step in ("prepare", "analysis", "apply"):
+        assert not preview(client, id)["items"], step
+        assert run_once(db)
+    assert client.get("/api/v1/notes/" + note["id"]).json()["data"]["folder_id"] == roots["work"]

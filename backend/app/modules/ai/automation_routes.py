@@ -6,10 +6,9 @@ from sqlalchemy import select, update
 from app.core.types import Command, Empty, Counter, uid, now, iso, name_parts
 from app.core.errors import require
 from app.main import response, respond
-from app.infrastructure.uow import transact
-from app.infrastructure.schema import jobs
+from app.infrastructure.uow import transact, Tx
+from app.infrastructure.schema import jobs, heads
 from app.modules.catalog.service import folder
-from app.modules.notes.schema import notes
 from .schema import rules
 from . import automation, service
 
@@ -32,17 +31,41 @@ def register(app):
     db = app.state.db
 
     @app.get("/api/v1/ai/organization/rules")
-    def listing(request: Request):
+    def listing(request: Request, preview: str | None = None):
         with db.engine.connect() as conn:
-            lid = db.identity(conn)["id"]
+            library = db.identity(conn)
+            lid = library["id"]
+            head = conn.execute(select(heads).where(heads.c.library_id == lid)).mappings().one()
+            tx = Tx(conn, library, head)
+            state = features.read(conn, library)[1]
+            if preview:
+                require(app.state.management, "LOCAL_ONLY", "请在服务电脑管理自动整理规则", 403)
+                features.authorize(tx, automatic=True)
+                result, _ = automation.preview(db, tx, automation.get_rule(tx, preview))
+                return response(request, result)
             rows = [
                 dict(r)
                 for r in conn.execute(select(rules).where(rules.c.library_id == lid)).mappings()
             ]
-        for r in rows:
-            r["revision"] = str(r["revision"])
-            r["created_at"] = iso(r["created_at"])
-        return response(request, {"items": rows, "can_manage": app.state.management})
+            for r in rows:
+                r["approved"] = bool(
+                    r["enabled"]
+                    and state["automation"]
+                    and r["provider_id"] in state["verified"]
+                    and automation.approved(tx, r)
+                )
+                r["revision"] = str(r["revision"])
+                r["created_at"] = iso(r["created_at"])
+        return response(
+            request,
+            {
+                "items": rows,
+                "can_manage": app.state.management,
+                "ai": state["ai"],
+                "automation": state["automation"],
+                "verified": state["verified"],
+            },
+        )
 
     @app.post("/api/v1/ai/organization/rules")
     def save(cmd: Rule, request: Request):
@@ -51,9 +74,35 @@ def register(app):
         def action(tx):
             if cmd.enabled:
                 state = features.authorize(tx, automatic=True)
-                require(cmd.provider_id in state["verified"], "UNVERIFIED", "Verify this provider", 403)
-            service.provider(tx, cmd.provider_id)
-            folder(tx.conn, tx.lid, cmd.source_folder_id)
+                require(
+                    cmd.provider_id in state["verified"],
+                    "UNVERIFIED",
+                    "请先测试当前服务的连接",
+                    403,
+                )
+            old = automation.get_rule(tx, cmd.id) if cmd.id else None
+            # It must remain possible to pause a rule after removing its service or folder.
+            pausing = (
+                old
+                and not cmd.enabled
+                and old["enabled"]
+                and all(
+                    old[key] == getattr(cmd, key)
+                    for key in (
+                        "name",
+                        "provider_id",
+                        "source_folder_id",
+                        "mode",
+                        "target_folder_id",
+                        "daily_limit",
+                    )
+                )
+                and cmd.keywords == old["keywords_json"]
+                and cmd.tag_names == old["tag_names_json"]
+            )
+            if not pausing:
+                service.provider(tx, cmd.provider_id)
+                folder(tx.conn, tx.lid, cmd.source_folder_id)
             require(
                 all(isinstance(w, str) and 0 < len(w.strip()) <= 128 for w in cmd.keywords),
                 "INVALID_INPUT",
@@ -72,12 +121,13 @@ def register(app):
                     422,
                 )
                 from .classification import destination
-                destination(tx, cmd.target_folder_id)
+
+                if not pausing:
+                    destination(tx, cmd.target_folder_id)
             else:
                 require(
                     not cmd.target_folder_id, "INVALID_INPUT", "建议模式不设置自动移动目标", 422
                 )
-            old = automation.get_rule(tx, cmd.id) if cmd.id else None
             require(
                 (old["revision"] if old else 0) == int(cmd.expected_revision),
                 "REVISION_CONFLICT",
@@ -116,8 +166,11 @@ def register(app):
                 )
             from app.modules.workspace_settings import store
 
-            store(tx, "rule_scope_" + id,
-                  automation.grant(tx, dict(id=id, **values)) if cmd.enabled else "")
+            store(
+                tx,
+                "rule_scope_" + id,
+                automation.grant(tx, dict(id=id, **values)) if cmd.enabled else "",
+            )
             return {"id": id, "revision": str(values["revision"])}
 
         return respond(request, transact(db, cmd, "POST /ai/organization/rules", action))
@@ -130,17 +183,14 @@ def register(app):
             features.authorize(tx, automatic=True)
             rule = automation.get_rule(tx, id)
             require(rule["enabled"], "RULE_PAUSED", "请先启用规则", 422)
-            queued = []
-            for note in tx.conn.execute(
-                select(notes)
-                .where(notes.c.library_id == tx.lid, notes.c.state == "active")
-                .order_by(notes.c.updated_at.desc())
-            ).mappings():
-                job = automation.schedule(tx, rule, note, cmd.operation_id)
-                if job:
-                    queued.append(job)
-                if len(queued) >= 20:
-                    break
+            view, selected = automation.preview(db, tx, rule)
+            require(
+                (not selected and not cmd.edit_token) or cmd.edit_token == view["edit_token"],
+                "PREVIEW_CHANGED",
+                "匹配笔记或规则已变化，请重新预览",
+            )
+            queued = [automation.schedule(tx, rule, note, cmd.operation_id) for note in selected]
+            require(all(queued), "RULE_CHANGED", "规则已变化，请重新确认")
             return {"queued": len(queued)}
 
         return respond(

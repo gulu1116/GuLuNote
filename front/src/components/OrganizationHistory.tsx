@@ -12,6 +12,7 @@ type Change = {
   payload_json: {
     title: string;
     added_tag_ids: string[];
+    automatic?: boolean;
     before: { folder_id: string; path?: string[] };
     after: { folder_id: string; path?: string[] };
   };
@@ -52,6 +53,7 @@ export function OrganizationHistory({ noteId }: { noteId?: string }) {
             )}
             <p className="inline-note">
               {new Date(item.created_at).toLocaleString("zh-CN")} ·{" "}
+              {item.payload_json.automatic ? "自动整理" : "手动确认"} ·{" "}
               {item.state === "reverted" ? "已撤销" : "已应用"} · 追加{" "}
               {item.payload_json.added_tag_ids.length} 个标签
             </p>

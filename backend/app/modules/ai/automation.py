@@ -25,6 +25,11 @@ def get_rule(tx, id):
     return dict(rule)
 
 
+def keywords_match(rule, note):
+    text = (note["title"] + "\n" + note["markdown"]).casefold()
+    return all(isinstance(word, str) and word.casefold() in text for word in rule["keywords_json"])
+
+
 def matches(tx, rule, note):
     in_scope = (
         tx.conn.scalar(
@@ -36,12 +41,11 @@ def matches(tx, rule, note):
         )
         is not None
     )
-    text = (note["title"] + "\n" + note["markdown"]).casefold()
     return (
         in_scope
         and note["state"] == "active"
         and not note.get("archived_at")
-        and all(isinstance(word, str) and word.casefold() in text for word in rule["keywords_json"])
+        and keywords_match(rule, note)
     )
 
 
@@ -49,12 +53,28 @@ def grant(tx, rule):
     from .service import provider
 
     p = provider(tx, rule["provider_id"])
-    paths = [[(f["id"], f["name"]) for f in path(tx.conn, tx.lid, folder_id)]
-             for folder_id in (rule["source_folder_id"], rule["target_folder_id"]) if folder_id]
-    return digest([tx.lid, tx.epoch, rule["id"], rule["revision"], p["id"], p["revision"],
-                   rule["mode"], rule["keywords_json"], rule["tag_names_json"], paths,
-                   rule["daily_limit"], str(tx.head["authorization_version"]),
-                   features.read(tx.conn, tx.library)[1]["version"]])
+    paths = [
+        [(f["id"], f["name"]) for f in path(tx.conn, tx.lid, folder_id)]
+        for folder_id in (rule["source_folder_id"], rule["target_folder_id"])
+        if folder_id
+    ]
+    return digest(
+        [
+            tx.lid,
+            tx.epoch,
+            rule["id"],
+            rule["revision"],
+            p["id"],
+            p["revision"],
+            rule["mode"],
+            rule["keywords_json"],
+            rule["tag_names_json"],
+            paths,
+            rule["daily_limit"],
+            str(tx.head["authorization_version"]),
+            features.read(tx.conn, tx.library)[1]["version"],
+        ]
+    )
 
 
 def approved(tx, rule):
@@ -73,7 +93,16 @@ def schedule(tx, rule, note, nonce=None):
         return None
     if rule["mode"] == "organize" and note.get("manual_folder"):
         return None
-    key = f"auto:{rule['id']}:{rule['revision']}:{note['id']}:{note['content_hash']}:{note['folder_id']}"
+    key = "auto:" + digest(
+        [
+            rule["id"],
+            rule["revision"],
+            note["id"],
+            note["revision"],
+            note["content_hash"],
+            note["folder_id"],
+        ]
+    )
     if nonce:
         key += ":" + nonce
     jid = enqueue(
@@ -102,6 +131,7 @@ def schedule(tx, rule, note, nonce=None):
 
 def on_save(tx, note):
     from app.infrastructure.uow import access
+
     session = access.get()
     if not session or not (session[3] == "POST /notes" or session[3].endswith("/content")):
         return
@@ -130,7 +160,112 @@ def validate_job(tx, payload):
     return rule
 
 
-def prepare(tx, job):
+def remaining(tx, rule):
+    zone = ZoneInfo(notes.setting(tx.conn, tx.lid, "timezone", tx.library["timezone"]))
+    start = (
+        now()
+        .replace(tzinfo=timezone.utc)
+        .astimezone(zone)
+        .replace(hour=0, minute=0, second=0, microsecond=0)
+        .astimezone(timezone.utc)
+        .replace(tzinfo=None)
+    )
+    used = tx.conn.scalar(
+        select(func.count())
+        .select_from(requests)
+        .join(jobs, jobs.c.id == requests.c.job_id)
+        .where(
+            requests.c.library_id == tx.lid,
+            requests.c.created_at >= start,
+            jobs.c.payload_json["rule_id"].as_string() == rule["id"],
+        )
+    )
+    return max(0, rule["daily_limit"] - used)
+
+
+def preview(db, tx, rule):
+    """Bind manual runs to the displayed revisions, skipping in-flight or finished work."""
+    from app.infrastructure.edit import proof
+    from .sources import eligible
+
+    require(
+        rule["enabled"] and approved(tx, rule),
+        "RULE_CHANGED",
+        "规则已暂停或授权已变化，请重新确认规则",
+    )
+    available = remaining(tx, rule)
+    active = ["pending", "running", "retry_wait"]
+    scoped = (
+        jobs.c.library_id == tx.lid,
+        jobs.c.epoch == tx.epoch,
+        jobs.c.payload_json["rule_id"].as_string() == rule["id"],
+        jobs.c.payload_json["rule_revision"].as_integer() == rule["revision"],
+    )
+    pending = tx.conn.scalars(
+        select(jobs.c.payload_json).where(
+            *scoped, jobs.c.type.in_(["ai_auto_prepare", "ai_auto_apply"]), jobs.c.state.in_(active)
+        )
+    )
+    seen = set()
+    for payload in pending:
+        origin = payload.get("apply_origin")
+        if origin:
+            seen.add((origin["id"], int(origin["revision"])))
+        elif payload.get("note_id"):
+            seen.add((payload["note_id"], payload.get("note_revision")))
+    done = (
+        analyses.c.state == "applied"
+        if rule["mode"] == "organize"
+        else requests.c.state == "completed"
+    )
+    seen.update(
+        tx.conn.execute(
+            select(analyses.c.note_id, analyses.c.source_revision)
+            .join(requests, requests.c.id == analyses.c.id)
+            .join(jobs, jobs.c.id == requests.c.job_id)
+            .where(*scoped, jobs.c.state.in_(active) | done)
+        ).tuples()
+    )
+    from app.modules.notes.schema import notes as rows
+
+    selected = []
+    if available:
+        query = eligible(
+            tx, dict(kind="folder", folder_id=rule["source_folder_id"], include_archived=False)
+        )
+        if rule["mode"] == "organize":
+            query = query.where(rows.c.manual_folder.is_(False))
+        for note in tx.conn.execute(query.order_by(rows.c.updated_at.desc(), rows.c.id)).mappings():
+            if (note["id"], note["revision"]) in seen:
+                continue
+            if not keywords_match(rule, note):
+                continue
+            selected.append(note)
+            if len(selected) == min(20, available):
+                break
+    items = [dict(id=n["id"], revision=str(n["revision"]), title=n["title"]) for n in selected]
+    signed = proof(
+        db,
+        tx.conn,
+        tx.library,
+        "run-rule",
+        rule,
+        [
+            grant(tx, rule),
+            items,
+            tx.head["tree_revision"],
+            available,
+        ],
+    )
+    return dict(
+        items=items,
+        remaining=available,
+        revision=str(rule["revision"]),
+        edit_token=signed["edit_token"],
+    ), selected
+
+
+def prepare(db, tx, job):
     from . import service
     from .routes import Analysis
 
@@ -170,30 +305,12 @@ def prepare(tx, job):
             "自动分析前请完成当前模型的连接测试",
             422,
         )
-    zone = ZoneInfo(notes.setting(tx.conn, tx.lid, "timezone", tx.library["timezone"]))
-    start = (
-        now()
-        .replace(tzinfo=timezone.utc)
-        .astimezone(zone)
-        .replace(hour=0, minute=0, second=0, microsecond=0)
-        .astimezone(timezone.utc)
-        .replace(tzinfo=None)
-    )
-    used = tx.conn.scalar(
-        select(func.count())
-        .select_from(requests)
-        .join(jobs, jobs.c.id == requests.c.job_id)
-        .where(
-            requests.c.library_id == tx.lid,
-            requests.c.created_at >= start,
-            jobs.c.payload_json["rule_id"].as_string() == rule["id"],
-        )
-    )
-    if used >= rule["daily_limit"]:
+    if not remaining(tx, rule):
         return {"skipped": "已达到本规则每日篇数上限"}
     if rule["target_folder_id"]:
         folder(tx.conn, tx.lid, rule["target_folder_id"])
     from .scope import freeze
+
     plan, _ = freeze(
         tx,
         Analysis(
@@ -203,8 +320,26 @@ def prepare(tx, job):
             source_revision=str(note["revision"]),
             provider_id=provider["id"],
         ),
-        "analysis", rule=rule,
+        "analysis",
+        rule=rule,
     )
+    # Suggestions may be applied manually later. Bind approval to the original revision.
+    from app.modules.notes import editing
+
+    original = editing.detail(db, tx.conn, tx.library, note["id"])
+    plan[1]["apply_origin"] = {
+        k: original[k]
+        for k in (
+            "id",
+            "library_id",
+            "library_epoch",
+            "revision",
+            "content_hash",
+            "tree_revision",
+            "edit_token",
+            "authorization_version",
+        )
+    }
     created = service.persist(tx, plan)
     if created.get("reused"):
         return {"skipped": "这篇笔记已有分析任务", "request_id": created["request_id"]}
@@ -280,7 +415,7 @@ def apply_rule(tx, job):
 
 
 def run_prepare(db, job):
-    return publish(db, job, lambda tx: prepare(tx, job))
+    return publish(db, job, lambda tx: prepare(db, tx, job))
 
 
 def run_apply(db, job):

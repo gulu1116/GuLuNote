@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, write } from "../data/server";
+import { api, write, capabilities } from "../data/server";
 import { useLibrary } from "../data/context";
 import { folderPath } from "../lib/domain";
 import { ErrorMessage } from "./Primitives";
@@ -19,11 +19,12 @@ export function ClassificationPreferences() {
     [editing, setEditing] = useState<Preference>(),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
+  const local = capabilities()?.management;
   const load = () =>
     api("/ai/classification/preferences").then((r) => setItems(r.items));
   useEffect(() => {
-    void load().catch((e) => setError(e.message));
-  }, []);
+    if (local) void load().catch((e) => setError(e.message));
+  }, [local]);
   const act = async (path: string, payload = {}, method = "POST") => {
     setBusy(true);
     try {
@@ -38,6 +39,7 @@ export function ClassificationPreferences() {
       setBusy(false);
     }
   };
+  if (!local) return null;
   return (
     <details className="classification-preferences">
       <summary>分类偏好</summary>
@@ -54,7 +56,10 @@ export function ClassificationPreferences() {
                 : "目标已删除"}{" "}
               · {p.enabled ? "已启用" : "已暂停"}
               {p.updated_at && (
-                <small> · {new Date(p.updated_at).toLocaleString()}</small>
+                <small>
+                  {" "}
+                  · {new Date(p.updated_at).toLocaleString("zh-CN")}
+                </small>
               )}
             </span>
             <button
@@ -84,9 +89,18 @@ export function ClassificationPreferences() {
             <button
               className="text-button"
               disabled={busy}
-              onClick={() =>
-                void act(`/ai/classification/preferences/${p.id}/delete`)
-              }
+              onClick={() => {
+                if (window.confirm("删除关键词“" + p.keyword + "”的分类偏好？"))
+                  void act(
+                    `/ai/classification/preferences/${p.id}/delete`,
+                  ).then((ok) => {
+                    if (ok && editing?.id === p.id) {
+                      setEditing(undefined);
+                      setKeyword("");
+                      setFolder("");
+                    }
+                  });
+              }}
             >
               删除偏好
             </button>
@@ -106,6 +120,7 @@ export function ClassificationPreferences() {
         优先建议的目录
         <select
           className="form-input"
+          aria-label="优先建议的目录"
           value={folder}
           onChange={(e) => setFolder(e.target.value)}
         >
@@ -119,6 +134,11 @@ export function ClassificationPreferences() {
             ))}
         </select>
       </label>
+      {!data!.folders.some((f) => f.section !== "inbox") && (
+        <p className="inline-note">
+          请先在工作、学习或生活分区新建一个文件夹。
+        </p>
+      )}
       <button
         className="secondary"
         disabled={busy || !keyword.trim() || !folder}
@@ -171,7 +191,12 @@ export function RememberClassification({
   const [keyword, setKeyword] = useState(initial),
     [busy, setBusy] = useState(false),
     [message, setMessage] = useState("");
-  if (!note?.folderId || note.section === "inbox") return null;
+  if (
+    !capabilities()?.management ||
+    !note?.folderId ||
+    note.section === "inbox"
+  )
+    return null;
   return (
     <details>
       <summary>以后这类笔记优先建议这里</summary>

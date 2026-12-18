@@ -1,0 +1,42 @@
+.automation-settings,
+.classification-preferences {
+  margin-top: 18px;
+  max-width: 760px;
+  overflow-wrap: anywhere;
+}
+.automation-settings header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.automation-settings article,
+.classification-preferences {
+  border-top: 1px solid var(--line);
+  padding: 16px 0;
+}
+.automation-settings article .inline-note {
+  margin: 6px 0;
+}
+.automation-settings .action-row {
+  flex-wrap: wrap;
+}
+.automation-settings .rule-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.automation-settings .form-input,
+.classification-preferences .form-input {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+}
+.classification-preferences summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.classification-preferences > label {
+  display: block;
+  margin-bottom: 12px;
+}
