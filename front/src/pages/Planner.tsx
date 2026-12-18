@@ -1,3 +1,9 @@
+import { Actions, TaskTime, useTaskAction } from "../components/Actions";
+import { CreateTask, newTask } from "../components/Timing";
+import { InactiveTasks } from "../components/InactiveTasks";
+import { InlineTodos } from "../captures";
+import { capabilities } from "../data/server";
+import { normalizeTask } from "../lib/task-time";
 import { FirstSource, MoreTasks } from "../components/TaskSources";
 import { readTask, taskKey, sameScope, type TaskCommand } from "../data/tasks";
 import { api } from "../data/server";
@@ -28,17 +34,33 @@ export function Planner() {
   const dragged = useRef<Task | null>(null);
   const [params, setParams] = useSearchParams();
   const views: Record<string, string> = {
-    day: "今天",
+    today: "今天",
+    day: "指定日",
     week: "本周",
     month: "本月",
     year: "今年",
     long: "未安排",
     overdue: "逾期",
     all: "全部",
+    missed: "错过安排",
+    reschedule: "待重排目标",
+    cancelled: "已取消",
+    ...(capabilities()?.inline_todos_enabled ? { inline: "文内待办" } : {}),
   };
   const calendar = params.get("layout") !== "list";
-  const requestedView = params.get("view") || "day";
+  const requestedView = params.get("view") || "today";
   const view = requestedView in views ? requestedView : "day";
+  const dialogAction = useTaskAction();
+  const [creating, create] = useState<Task>();
+  const [priority, filterPriority] = useState("");
+  const zone = data!.preferences.timezone || "Asia/Shanghai";
+  const custom = [
+    "today",
+    "missed",
+    "reschedule",
+    "cancelled",
+    "inline",
+  ].includes(view);
   const [clock, setClock] = useState(() => new Date());
   useEffect(() => {
     const timer = setInterval(() => setClock(new Date()), 60000);
@@ -118,6 +140,8 @@ export function Planner() {
   const tomorrow = shiftPlanDate("day", now, 1);
   const overdueCount = data!.tasks.filter((t) => taskOverdue(t, now)).length;
   const rows = data!.tasks
+    .map((t) => normalizeTask(t, zone))
+    .filter((t) => !priority || t.priority === priority)
     .filter(
       (t) =>
         taskInView(t, view, view === "overdue" ? now : date, now) &&
@@ -240,6 +264,7 @@ export function Planner() {
         >
           {t.title}
         </button>
+        <TaskTime task={t} base={now} />
         <p>
           {day ? (
             t.due ? (
@@ -277,7 +302,9 @@ export function Planner() {
     const key = taskOverdue(t, now)
       ? "逾期"
       : t.period === "none"
-        ? "未安排"
+        ? t.startAt || t.endAt
+          ? "已排期"
+          : "未安排"
         : displayPlanLabel(t.period, t.date);
     grouped.set(key, [...(grouped.get(key) || []), t]);
   }
@@ -301,19 +328,43 @@ export function Planner() {
             >
               <span>{label}</span>
               <small>
-                {data!.taskCursor
-                  ? "…"
-                  : data!.tasks.filter(
-                      (t) => !t.done && taskInView(t, key, now, now),
-                    ).length}
+                {[
+                  "missed",
+                  "reschedule",
+                  "today",
+                  "inline",
+                  "cancelled",
+                ].includes(key)
+                  ? ""
+                  : data!.taskCursor
+                    ? "…"
+                    : data!.tasks.filter(
+                        (t) => !t.done && taskInView(t, key, now, now),
+                      ).length}
               </small>
             </button>
           ))}
         </nav>
         <div className="planner-content" ref={list}>
-          <MoreTasks />
+          {!custom && <MoreTasks />}
           <div className="planner-toolbar">
             <h2>{view === "week" ? "周计划" : views[view]}</h2>
+            <button className="primary" onClick={() => create(newTask(title))}>
+              新建事项
+            </button>
+            {!custom && (
+              <select
+                className="secondary"
+                aria-label="筛选优先级"
+                value={priority}
+                onChange={(e) => filterPriority(e.target.value)}
+              >
+                <option value="">全部优先级</option>
+                <option value="high">高</option>
+                <option value="normal">普通</option>
+                <option value="low">低</option>
+              </select>
+            )}
             {view === "week" && (
               <div className="view-switch" aria-label="计划显示方式">
                 <button
@@ -489,67 +540,101 @@ export function Planner() {
             。截止日期、说明和关联笔记可在任务详情中补充。
           </p>
           <ErrorMessage message={error} />
-          <div className="planner-summary">
-            <span>
-              {data!.taskCursor && "已加载 "} {todo.length} 项待完成 ·{" "}
-              {done.length} 项已完成
-            </span>
-            <label className="checkline">
-              <input
-                type="checkbox"
-                ref={doneToggle}
-                checked={showDone}
-                onChange={(e) => setShowDone(e.target.checked)}
-              />
-              显示已完成
-            </label>
-          </div>
-          {view === "week" && calendar ? (
-            <WeekPlanner
-              tasks={rows.filter((t) => !t.done || showDone)}
-              date={date}
-              now={now}
-              row={row}
-              disabled={!!busy}
-              onAdd={addDay}
-              onMove={(task, day) =>
-                dragged.current &&
-                taskKey(dragged.current) === taskKey(task) &&
-                void save({
-                  type: "task.patch",
-                  task: dragged.current,
-                  fields: { period: "day", date: day },
-                })
-              }
-            />
+          {dialogAction.notice}
+          {view === "today" ? (
+            <Actions open={setEditing} query={query} />
+          ) : view === "missed" || view === "reschedule" ? (
+            <Actions key={view} review={view} open={setEditing} query={query} />
+          ) : view === "cancelled" ? (
+            <InactiveTasks query={query} />
+          ) : view === "inline" ? (
+            <InlineTodos />
           ) : (
             <>
-              {[...grouped].map(([label, tasks]) => (
-                <section className="task-group" key={label}>
-                  <h3>{label}</h3>
-                  {tasks.map((t) => row(t))}
-                </section>
-              ))}
-              {!data!.taskCursor && !todo.length && (
-                <Empty>
-                  {query
-                    ? "没有找到匹配的事项。"
-                    : "当前清单没有待完成事项，可以在上方添加。"}
-                </Empty>
+              {view === "overdue" && (
+                <button
+                  className="text-button"
+                  onClick={() => changeView("missed")}
+                >
+                  查看错过安排
+                </button>
               )}
-              {showDone && (
-                <section className="completed-tasks" aria-label="已完成事项">
-                  {done.map((t) => row(t))}
-                </section>
+              <div className="planner-summary">
+                <span>
+                  {data!.taskCursor && "已加载 "} {todo.length} 项待完成 ·{" "}
+                  {done.length} 项已完成
+                </span>
+                <label className="checkline">
+                  <input
+                    type="checkbox"
+                    ref={doneToggle}
+                    checked={showDone}
+                    onChange={(e) => setShowDone(e.target.checked)}
+                  />
+                  显示已完成
+                </label>
+              </div>
+              {view === "week" && calendar ? (
+                <WeekPlanner
+                  tasks={rows.filter((t) => !t.done || showDone)}
+                  date={date}
+                  now={now}
+                  row={row}
+                  disabled={!!busy}
+                  onAdd={addDay}
+                  onMove={(task, day) =>
+                    dragged.current &&
+                    taskKey(dragged.current) === taskKey(task) &&
+                    void save({
+                      type: "task.patch",
+                      task: dragged.current,
+                      fields: { period: "day", date: day },
+                    })
+                  }
+                />
+              ) : (
+                <>
+                  {[...grouped].map(([label, tasks]) => (
+                    <section className="task-group" key={label}>
+                      <h3>{label}</h3>
+                      {tasks.map((t) => row(t))}
+                    </section>
+                  ))}
+                  {!data!.taskCursor && !todo.length && (
+                    <Empty>
+                      {query
+                        ? "没有找到匹配的事项。"
+                        : "当前清单没有待完成事项，可以在上方添加。"}
+                    </Empty>
+                  )}
+                  {showDone && (
+                    <section
+                      className="completed-tasks"
+                      aria-label="已完成事项"
+                    >
+                      {done.map((t) => row(t))}
+                    </section>
+                  )}
+                </>
               )}
             </>
           )}
         </div>
       </div>
+      {creating && (
+        <CreateTask
+          initial={creating}
+          close={(ok) => {
+            create(undefined);
+            if (ok) setTitle("");
+          }}
+        />
+      )}
       {editing && (
         <TaskDialog
           key={taskKey(editing)}
           task={editing}
+          onUndo={dialogAction.setUndo}
           onClose={() => {
             setEditing(null);
             if (taskId) {

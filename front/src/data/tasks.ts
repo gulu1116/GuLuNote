@@ -9,7 +9,18 @@ import {
 type TaskFields = Partial<
   Pick<
     Task,
-    "title" | "description" | "period" | "date" | "due" | "remark" | "next_step"
+    | "title"
+    | "description"
+    | "period"
+    | "date"
+    | "due"
+    | "startAt"
+    | "endAt"
+    | "priority"
+    | "status"
+    | "taskType"
+    | "remark"
+    | "next_step"
   >
 >;
 export type TaskCommand =
@@ -18,11 +29,21 @@ export type TaskCommand =
       type: "task.patch";
       task: Task;
       fields?: TaskFields;
+      archive?: boolean;
+      restoreEvent?: string;
+      previewToken?: string;
       add?: string[];
       remove?: string[];
       // 面板逐项写入前的本地检查，不进入请求体或回执键。
       verifySelection?: (latest: LibraryData, stale?: boolean) => void;
       batch?: ReturnType<typeof taskSelectionBatch>;
+    }
+  | {
+      type: "task.transition";
+      task: Task;
+      action: "delete" | "restore" | "cancel" | "reopen" | "undo";
+      reason?: string;
+      eventId?: string;
     }
   | { type: "task.complete"; task: Task; completed: boolean };
 export const taskKey = (task: Task) =>
@@ -57,6 +78,17 @@ export function readTask(t: any): Task {
     due: t.due_date || "",
     done: !!t.completed_at,
     completedAt: t.completed_at,
+    status: t.status ?? (t.completed_at ? "Done" : "Todo"),
+    taskType: t.task_type ?? "todo",
+    priority: t.priority ?? "normal",
+    startAt: t.start_at || "",
+    endAt: t.end_at ?? t.due_date ?? "",
+    eventId: t.event_id,
+    cancelledAt: t.cancelled_at,
+    cancelReason: t.cancel_reason,
+    trashedAt: t.trashed_at,
+    createdAt: t.created_at,
+    authorizationVersion: t.authorization_version,
     revision: String(t.revision),
     scope: { library_id: t.library_id, library_epoch: t.library_epoch },
     editToken: complete ? t.edit_token : undefined,
@@ -76,7 +108,12 @@ export function taskDiff(base: Task, draft: Task): TaskFields {
     fields.period = draft.period;
     fields.date = draft.date;
   }
-  if (draft.due !== base.due) fields.due = draft.due;
+  if (draft.endAt !== base.endAt) fields.endAt = draft.endAt;
+  else if (draft.due !== base.due) fields.due = draft.due;
+  if (draft.startAt !== base.startAt) fields.startAt = draft.startAt;
+  if (draft.status !== base.status) fields.status = draft.status;
+  if (draft.taskType !== base.taskType) fields.taskType = draft.taskType;
+  if (draft.priority !== base.priority) fields.priority = draft.priority;
   return fields;
 }
 
@@ -86,7 +123,17 @@ function serialize(fields: TaskFields) {
     description: fields.description,
     plan_kind: fields.period,
     plan_start: fields.date === "" ? null : fields.date,
-    due_date: fields.due === "" ? null : fields.due,
+    due_date:
+      fields.endAt !== undefined
+        ? undefined
+        : fields.due === ""
+          ? null
+          : fields.due,
+    start_at: fields.startAt === "" ? null : fields.startAt,
+    end_at: fields.endAt === "" ? null : fields.endAt,
+    status: fields.status,
+    task_type: fields.taskType,
+    priority: fields.priority,
   };
 }
 
@@ -112,7 +159,14 @@ export function taskRequest(c: TaskCommand) {
     ...scope,
     expected_revision: t.revision,
     edit_token: t.editToken,
+    authorization_version: t.authorizationVersion,
   };
+  if (c.type === "task.transition")
+    return {
+      path: path + "/" + c.action,
+      method: "POST",
+      body: { ...origin, reason: c.reason, event_id: c.eventId },
+    };
   if (c.type === "task.complete")
     return {
       path: path + "/completion",
@@ -129,6 +183,9 @@ export function taskRequest(c: TaskCommand) {
         remark: c.fields?.remark,
         next_step: c.fields?.next_step,
       },
+      archive_day_a: c.archive,
+      restore_day_a_event_id: c.restoreEvent,
+      preview_token: c.previewToken,
       add_note_ids: c.add,
       remove_note_ids: c.remove,
     },
@@ -292,7 +349,10 @@ export function mergeTask(data: LibraryData, row: any, keepNewer = false) {
   }
   return {
     ...data,
-    tasks: [task, ...data.tasks.filter((t) => t.id !== task.id)],
+    tasks: [
+      ...(task.trashedAt || task.cancelledAt ? [] : [task]),
+      ...data.tasks.filter((t) => t.id !== task.id),
+    ],
     taskPageChanged: !!data.taskCursor,
     // 回执中的计数只反映提交时刻，其他任务也可能已改变同一笔记。
     taskCounts: undefined,
@@ -511,7 +571,12 @@ export function applyDemoTask(data: LibraryData, c: TaskCommand) {
   const task = data.tasks.find((t) => t.id === c.task.id);
   if (!task || task.revision !== c.task.revision)
     throw Error("事项已变化，请重新核对。");
-  if (c.type === "task.complete") task.done = c.completed;
+  if (c.type === "task.transition") {
+    if (c.action === "delete") task.trashedAt = new Date().toISOString();
+    if (c.action === "cancel") task.cancelledAt = new Date().toISOString();
+    if (c.action === "restore") task.trashedAt = null;
+    if (c.action === "reopen") task.cancelledAt = null;
+  } else if (c.type === "task.complete") task.done = c.completed;
   else {
     Object.assign(task, c.fields);
     const links = new Map(taskLinks(task).map((edge) => [edge.note_id, edge]));

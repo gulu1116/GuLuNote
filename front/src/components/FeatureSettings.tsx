@@ -236,6 +236,32 @@ export function FeatureSettings({
           )}
         </fieldset>
         <fieldset>
+          <legend>日记录与行动 · 本库</legend>
+          {(
+            [
+              ["periodEnabled", "日记录"],
+              ["captureEnabled", "速记"],
+              ["inlineTodosEnabled", "文内待办"],
+            ] as const
+          ).map(
+            ([key, label]) =>
+              show(label, !!prefs[key]) && (
+                <label key={key}>
+                  <input
+                    type="checkbox"
+                    checked={!!prefs[key]}
+                    disabled={!edit || busy}
+                    onChange={(e) =>
+                      update({ ...prefs, [key]: e.target.checked })
+                    }
+                  />
+                  {label}
+                </label>
+              ),
+          )}
+          <p>关闭后保留原文。重新开启不会自动补写旧日记。</p>
+        </fieldset>
+        <fieldset>
           <legend>AI 与自动化 · 本库</legend>
           <p>{edit ? "由部署机管理" : "只读，请在支持整批设置的部署机管理"}</p>
           {show("AI 调用", !!cap?.ai) && (

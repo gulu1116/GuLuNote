@@ -211,6 +211,7 @@ export function applyCommand(data: LibraryData, c: Command): LibraryData {
     }
     case "task.create":
     case "task.patch":
+    case "task.transition":
     case "task.complete":
       applyDemoTask(d, c);
       break;
@@ -263,6 +264,7 @@ function apiCommand(c: Command): [string, string, unknown] {
       return [`/folders/${c.id}`, "DELETE", {}];
     case "task.create":
     case "task.patch":
+    case "task.transition":
     case "task.complete": {
       const request = taskRequest(c);
       return [request.path, request.method, request.body];

@@ -1,3 +1,4 @@
+import { CaptureButton } from "../captures";
 import { WorkspaceTools, ToolSlot } from "./WorkspaceTools";
 import { ConflictNotice } from "./WorkspaceRoute";
 import { workspace, shortcut } from "../data/workspace";
@@ -278,14 +279,19 @@ export function AppShell() {
               <kbd>{navigator.platform.includes("Mac") ? "⌘" : "Ctrl"} K</kbd>
             </label>
           </form>
+          {(capabilities()?.capture_enabled ||
+            capabilities()?.period_enabled) &&
+            nav("日记录与速记", "calendar", "/captures", path === "/captures")}
+          {capabilities()?.capture_enabled && (
+            <CaptureButton
+              sourceId={
+                path.startsWith("/notes/") ? path.split("/")[2] : undefined
+              }
+            />
+          )}
           {nav("工作台", "home", "/home", path === "/home")}
           {local.planner !== false &&
-            nav(
-              "计划与待办",
-              "calendar",
-              "/planner?view=day",
-              path === "/planner",
-            )}
+            nav("计划与待办", "calendar", "/planner", path === "/planner")}
           {assistant &&
             nav("AI 助手", "spark", "/assistant", path === "/assistant")}
           {nav("全部笔记", "book", "/library", path === "/library")}
@@ -479,7 +485,22 @@ export function AppShell() {
           </aside>
         )}
       </div>
-      <nav className="bottom-nav" aria-label="手机导航">
+      <nav
+        className="bottom-nav"
+        aria-label="手机导航"
+        style={
+          capabilities()?.capture_enabled
+            ? { gridTemplateColumns: "repeat(5,1fr)" }
+            : undefined
+        }
+      >
+        {capabilities()?.capture_enabled && (
+          <CaptureButton
+            sourceId={
+              path.startsWith("/notes/") ? path.split("/")[2] : undefined
+            }
+          />
+        )}
         {[
           ["笔记", "book", "/home"],
           ["搜索", "search", "/search"],
@@ -510,6 +531,21 @@ export function AppShell() {
       {menu && (
         <Modal title="我的知识库" onClose={() => setMenu(false)}>
           <div onClick={() => setMenu(false)}>
+            {(capabilities()?.capture_enabled ||
+              capabilities()?.period_enabled) &&
+              nav(
+                "日记录与速记",
+                "calendar",
+                "/captures",
+                path === "/captures",
+              )}
+            {capabilities()?.capture_enabled && (
+              <CaptureButton
+                sourceId={
+                  path.startsWith("/notes/") ? path.split("/")[2] : undefined
+                }
+              />
+            )}
             {nav("工作台", "home", "/home", path === "/home")}
             {nav("全部笔记", "book", "/library", path === "/library")}
             {nav("计划与待办", "calendar", "/planner", path === "/planner")}

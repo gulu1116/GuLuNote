@@ -707,6 +707,9 @@ async function fetchServer(): Promise<LibraryData> {
       settingsRevision,
       settingsScope: libraryScope(),
       retentionDays: nextSettings.trash_retention_days?.value ?? 0,
+      captureEnabled:nextSettings.capture_enabled?.value??false,
+      periodEnabled:nextSettings.period_enabled?.value??false,
+      inlineTodosEnabled:nextSettings.inline_todos_enabled?.value??false,
       aiEnabled: nextSettings.ai_enabled?.effective ?? false,
       automationEnabled: nextSettings.automation_enabled?.value ?? false,
       historyLimit: nextSettings.version_limit.value,
@@ -1489,6 +1492,7 @@ async function applyServer(c: Exclude<Command, { type: "note.content" }>) {
     }
     case "task.create":
     case "task.patch":
+    case "task.transition":
     case "task.complete": {
       const scope = c.type === "task.create" ? c.scope : c.task.scope;
       if (

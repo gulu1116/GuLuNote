@@ -1,3 +1,5 @@
+import { Timing, confirmSchedule } from "./Timing";
+import { normalizeTask, timingError } from "../lib/task-time";
 import { PropertiesPanel } from "./PropertiesPanel";
 import { TaskSources } from "./TaskSources";
 import {
@@ -17,9 +19,11 @@ import { Modal, ErrorMessage } from "./Primitives";
 export function TaskDialog({
   task,
   onClose,
+  onUndo,
 }: {
   task: Task;
   onClose: () => void;
+  onUndo?: (t: Task) => void;
 }) {
   return (
     <TaskEditor
@@ -29,18 +33,28 @@ export function TaskDialog({
         task.id,
       ])}
       task={task}
+      onUndo={onUndo}
       onClose={onClose}
     />
   );
 }
 
-function TaskEditor({ task, onClose }: { task: Task; onClose: () => void }) {
+function TaskEditor({
+  task,
+  onClose,
+  onUndo,
+}: {
+  task: Task;
+  onClose: () => void;
+  onUndo?: (t: Task) => void;
+}) {
   const { data, runTask, mode, disconnected, accessDenied } = useLibrary();
   useEffect(() => {
     rememberTaskSource("task", task.scope, task.id);
   }, [task]);
-  const [base, setBase] = useState(task),
-    [draft, setDraft] = useState(task);
+  const zone = data!.preferences?.timezone || "Asia/Shanghai";
+  const [base, setBase] = useState<Task>(() => normalizeTask(task, zone)),
+    [draft, setDraft] = useState<Task>(base);
   const [add, setAdd] = useState<string[]>([]),
     [remove, setRemove] = useState<string[]>([]);
   const [undo, setUndo] = useState<string[]>([]);
@@ -117,10 +131,12 @@ function TaskEditor({ task, onClose }: { task: Task; onClose: () => void }) {
   });
   const dirty = !!(add.length || remove.length || Object.keys(fields).length);
   const invalid =
+    !!timingError(draft, zone) ||
     !draft.title.trim() ||
     add.some((id) => !data!.notes.some((n) => n.id === id)) ||
     (draft.period !== "none" && !normalizePlanDate(draft.period, draft.date));
   function reset(row: Task) {
+    row = normalizeTask(row, zone);
     setBase(row);
     setDraft(row);
     setLatest(undefined);
@@ -136,8 +152,31 @@ function TaskEditor({ task, onClose }: { task: Task; onClose: () => void }) {
     setBusy(true);
     setError("");
     try {
+      if (
+        command.type === "task.patch" &&
+        mode === "api" &&
+        (command.archive ||
+          command.restoreEvent ||
+          command.fields?.startAt === "")
+      ) {
+        if (!(await confirmSchedule(command))) return;
+      }
       const next = await runTask(command);
+      if (command.type === "task.transition") {
+        onClose();
+        return;
+      }
       const saved = next.tasks.find((t) => t.id === base.id)!;
+      if (
+        saved?.eventId &&
+        ((command.type === "task.complete" && command.completed) ||
+          (command.type === "task.patch" &&
+            (command.restoreEvent ||
+              Object.keys(command.fields ?? {}).some((k) =>
+                ["period", "date", "due", "startAt", "endAt"].includes(k),
+              ))))
+      )
+        onUndo?.(saved);
       reset(saved);
       if (command.type === "task.patch" && command.remove?.length)
         setUndo(command.remove);
@@ -156,7 +195,17 @@ function TaskEditor({ task, onClose }: { task: Task; onClose: () => void }) {
     }
   }
   const save = (follow = false) =>
-    submit({ type: "task.patch", task: base, fields, add, remove }, follow);
+    submit(
+      {
+        type: "task.patch",
+        task: base,
+        fields,
+        add,
+        remove,
+        archive: (base.period === "day" && !!draft.startAt) || undefined,
+      },
+      follow,
+    );
   const complete = () =>
     submit({ type: "task.complete", task: base, completed: !base.done });
   const action = base.done ? "重开" : "完成";
@@ -293,6 +342,8 @@ function TaskEditor({ task, onClose }: { task: Task; onClose: () => void }) {
             }
           />
         </label>
+        <Timing draft={draft} set={setDraft} />
+        {base.done && <p>完成时间 {base.completedAt}</p>}
         <div className="field-pair">
           <label>
             计划
@@ -306,7 +357,7 @@ function TaskEditor({ task, onClose }: { task: Task; onClose: () => void }) {
                   period: e.target.value as Task["period"],
                   date: normalizePlanDate(
                     e.target.value,
-                    draft.date || today(data!.preferences.timezone),
+                    draft.date || today(data!.preferences?.timezone),
                   ),
                 })
               }
@@ -323,17 +374,6 @@ function TaskEditor({ task, onClose }: { task: Task; onClose: () => void }) {
                 </option>
               ))}
             </select>
-          </label>
-          <label>
-            截止日期
-            <input
-              className="form-input"
-              min="0001-01-01"
-              max="9998-12-31"
-              type="date"
-              value={draft.due}
-              onChange={(e) => setDraft({ ...draft, due: e.target.value })}
-            />
           </label>
         </div>
         {draft.period !== "none" && (
@@ -354,6 +394,78 @@ function TaskEditor({ task, onClose }: { task: Task; onClose: () => void }) {
             />
           </label>
         )}
+        <div className="task-tools">
+          {!base.done && (
+            <button
+              className="secondary"
+              disabled={stale || dirty}
+              onClick={() => {
+                const reason = window.prompt("取消事项，可填写原因");
+                if (reason !== null)
+                  void submit({
+                    type: "task.transition",
+                    task: base,
+                    action: "cancel",
+                    reason,
+                  });
+              }}
+            >
+              取消事项
+            </button>
+          )}
+          <button
+            className="secondary"
+            disabled={stale || dirty}
+            onClick={() => {
+              if (window.confirm("移到回收站并保留全部关联？"))
+                void submit({
+                  type: "task.transition",
+                  task: base,
+                  action: "delete",
+                });
+            }}
+          >
+            移到回收站
+          </button>
+          {base.period === "none" && mode === "api" && (
+            <button
+              className="text-button"
+              disabled={stale || dirty}
+              onClick={async () => {
+                try {
+                  let cursor = "",
+                    event;
+                  do {
+                    const page = await api(
+                      "/tasks/" +
+                        base.id +
+                        "/events" +
+                        (cursor ? "?cursor=" + encodeURIComponent(cursor) : ""),
+                    );
+                    event = page.items.find(
+                      (item: any) => item.delta?.archived_day_a,
+                    );
+                    cursor = page.next_cursor;
+                  } while (!event && cursor);
+                  if (!event) {
+                    setError("没有可恢复的旧安排日。");
+                    return;
+                  }
+                  await submit({
+                    type: "task.patch",
+                    task: base,
+                    restoreEvent: event.id,
+                    fields: { startAt: "" },
+                  });
+                } catch (e) {
+                  setError((e as Error).message);
+                }
+              }}
+            >
+              恢复原安排日
+            </button>
+          )}
+        </div>
         {!wrongScope && (
           <TaskSources
             task={base}

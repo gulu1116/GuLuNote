@@ -305,6 +305,9 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
                   ? device
                   : tab === "features"
                     ? {
+                        captureEnabled: p.captureEnabled,
+                        periodEnabled: p.periodEnabled,
+                        inlineTodosEnabled: p.inlineTodosEnabled,
                         aiEnabled: p.aiEnabled,
                         automationEnabled: p.automationEnabled,
                       }

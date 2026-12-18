@@ -1,3 +1,4 @@
+import { CapturePage } from "./captures";
 import { ArchiveRedirect, Startup, Target } from "./components/WorkspaceRoute";
 import { PrintTransfer } from "./pages/PrintTransfer";
 import { Component, type ErrorInfo, type ReactNode } from "react";
@@ -79,6 +80,7 @@ const router = createBrowserRouter(
           }
         />
         <Route path="search" element={<Search />} />
+        <Route path="captures" element={<CapturePage />} />
         <Route path="planner" element={<Planner />} />
         <Route path="assistant" element={<Assistant />} />
         <Route path="settings" element={<Settings />} />

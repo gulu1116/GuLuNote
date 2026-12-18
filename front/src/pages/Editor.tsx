@@ -1,3 +1,4 @@
+import { EditorActions } from "../captures";
 import { PropertiesPanel } from "../components/PropertiesPanel";
 import { rememberTaskSource } from "../data/tasks";
 import { NoteTasks } from "../components/NoteTasks";
@@ -1456,6 +1457,26 @@ function NoteEditor({
             </>
           )}
         </div>
+        {!demoMode && (
+          <EditorActions
+            note={note}
+            body={body}
+            saveBody={async (original, next) => {
+              if (
+                conflict ||
+                busy ||
+                leaveState.current.composing ||
+                current.current.body !== original
+              )
+                throw Error("正文已变化，请核对原文。");
+              edit({ ...current.current, body: next });
+              setRichKey((k) => k + 1);
+              await saveRef.current(false);
+              if (dirty.current || current.current.body !== next)
+                throw Error("正文尚未确认，已保留草稿。");
+            }}
+          />
+        )}
         <div className="savebar">
           <span role="status">{status}</span>
           <div className="action-row">

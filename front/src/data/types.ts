@@ -55,6 +55,17 @@ export type Task = Properties & {
   editToken?: string;
   links?: NoteLink[];
   completedAt?: string | null;
+  status?: "Todo" | "Doing" | "Done";
+  taskType?: "todo" | "schedule";
+  priority?: "low" | "normal" | "high";
+  startAt?: string;
+  endAt?: string;
+  cancelledAt?: string | null;
+  cancelReason?: string;
+  trashedAt?: string | null;
+  eventId?: string;
+  createdAt?: string;
+  authorizationVersion?: string;
   revision?: string;
   id: string;
   title: string;
@@ -85,6 +96,9 @@ export type Asset = {
 export type Preferences = {
   deviceOrigin?: import("./device-settings").DeviceOrigin;
   retentionDays?: number;
+  captureEnabled?: boolean;
+  periodEnabled?: boolean;
+  inlineTodosEnabled?: boolean;
   aiEnabled?: boolean;
   automationEnabled?: boolean;
   settingsRevision?: string;

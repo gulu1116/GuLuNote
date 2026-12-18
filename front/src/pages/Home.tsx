@@ -1,12 +1,11 @@
-import { FirstSource, MoreTasks } from "../components/TaskSources";
-import { taskKey } from "../data/tasks";
+import { Actions } from "../components/Actions";
+import { CaptureCard, InlineTodos } from "../captures";
+import { capabilities } from "../data/server";
 import { readHome, type HomeData } from "../data/server";
 import { demoMode } from "../data/repository";
 import { useState, useRef, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useLibrary } from "../data/context";
-import { today } from "../data/types";
-import { taskPeriod, taskInView } from "../lib/domain";
 
 import { NoteList } from "../components/NoteList";
 import { Icon } from "../components/Primitives";
@@ -20,7 +19,7 @@ export function Home() {
     if (demoMode || !version) return;
     let active = true;
     setError("");
-    setResult(undefined);
+
     void readHome()
       .then((r) => {
         if (active) setResult(r);
@@ -78,24 +77,25 @@ export function HomeContent({
   dashboard?: HomeData;
   notice: string;
 }) {
-  const { data, run } = useLibrary();
+  const { data } = useLibrary();
   const navigate = useNavigate();
   const [tab, setTab] = useState<"recent" | "pinned">("recent");
   const tabs = useRef<HTMLDivElement>(null);
-  const [busy, setBusy] = useState<string | null>(null);
-  const d = data!;
-  const pending = d.tasks.filter((t) => !t.done),
-    daily = d.tasks.filter(
-      (t) =>
-        !t.done &&
-        taskInView(
-          t,
-          "day",
-          today(d.preferences.timezone),
-          today(d.preferences.timezone),
-        ),
-    ),
-    long = pending.filter((t) => t.period === "none");
+  const cards = {
+    actions: "今日行动",
+    inbox: "待整理笔记",
+    ...(capabilities()?.capture_enabled ? { capture: "未处理速记" } : {}),
+    ...(capabilities()?.inline_todos_enabled ? { inline: "文内待办" } : {}),
+  };
+  const [layout, arrange] = useState<string[]>(
+    () =>
+      JSON.parse(localStorage.getItem("home-layout") || "null") ??
+      Object.keys(cards),
+  );
+  function update(items: string[]) {
+    arrange(items);
+    localStorage.setItem("home-layout", JSON.stringify(items));
+  }
   const totals = dashboard?.totals;
   return (
     <>
@@ -183,131 +183,69 @@ export function HomeContent({
           </div>
         </section>
         <div className="side-stack">
-          <section className="task-card glass">
-            <div className="card-title">
-              <h2>今日小事</h2>
-              <small>
-                {new Date().toLocaleDateString("zh-CN", {
-                  month: "long",
-                  day: "numeric",
-                })}
-              </small>
-            </div>
-            <div className="task-inner">
-              {daily.length ? (
-                daily.slice(0, 3).map((t) => (
-                  <div
-                    className={`task-item ${t.done ? "done" : ""}`}
-                    key={taskKey(t)}
-                  >
-                    <button
-                      className="check"
-                      disabled={!!busy}
-                      aria-label={`${t.done ? "撤销完成" : "完成"}：${t.title}`}
-                      aria-pressed={t.done}
-                      onClick={async () => {
-                        setBusy(t.id);
-                        try {
-                          await run({
-                            type: "task.complete",
-                            task: t,
-                            completed: !t.done,
-                          });
-                        } catch {
-                        } finally {
-                          setBusy(null);
-                        }
-                      }}
-                    >
-                      {t.done && <Icon name="check" />}
-                    </button>
-                    <div className="task-body">
-                      <button
-                        className="text-button"
-                        onClick={() => navigate("/planner?task=" + t.id)}
-                      >
-                        {t.title}
-                      </button>
-                      <FirstSource task={t} />
-                      <small>
-                        今天{t.description && ` · ${t.description}`}
-                      </small>
-                    </div>
-                  </div>
-                ))
-              ) : (
-                <p className="pending-copy" style={{ paddingTop: 12 }}>
-                  {d.taskCursor
-                    ? "已加载的事项中没有今日安排。"
-                    : "今天还没有安排。"}
-                </p>
-              )}
-            </div>
+          <details className="action-summary glass">
+            <summary>调整工作台</summary>
+            {Object.entries(cards).map(([id, label]) => (
+              <div key={id} className="action-toolbar">
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={layout.includes(id)}
+                    onChange={() =>
+                      update(
+                        layout.includes(id)
+                          ? layout.filter((k) => k !== id)
+                          : [...layout, id],
+                      )
+                    }
+                  />
+                  {label}
+                </label>
+                <button
+                  className="text-button"
+                  disabled={layout.indexOf(id) <= 0}
+                  onClick={() => {
+                    const next = layout.filter((k) => k !== id);
+                    next.splice(layout.indexOf(id) - 1, 0, id);
+                    update(next);
+                  }}
+                >
+                  上移
+                </button>
+              </div>
+            ))}
             <button
-              className="task-footer"
-              onClick={() => navigate("/planner?view=day")}
+              className="secondary"
+              onClick={() => update(Object.keys(cards))}
             >
-              查看今天 <Icon name="arrow" />
+              恢复默认布局
             </button>
-            <MoreTasks />
-          </section>
-          <section className="task-card glass">
-            {pending.length > 0 ? (
-              <>
-                <div className="card-title">
-                  <h2>待办事项</h2>
-                  <small>
-                    {d.taskCursor && "已加载 "}
-                    {long.length || pending.length} 件
-                  </small>
-                </div>
-                <p className="pending-copy">
-                  {long.length ? (
-                    <>
-                      有些事还没有定下日子，
-                      <br />
-                      可以慢慢安排。
-                    </>
-                  ) : (
-                    "还有未完成事项，可以进入全部查看。"
-                  )}
-                </p>
-                {long.slice(0, 2).map((t) => (
-                  <div className="pending-row" key={taskKey(t)}>
-                    {t.title}
-                    <small>{taskPeriod(t)}</small>
-                    <FirstSource task={t} />
+          </details>
+          {layout
+            .filter((id) => id in cards)
+            .map((id) =>
+              id === "actions" ? (
+                <Actions key={id} compact />
+              ) : id === "capture" ? (
+                <CaptureCard key={id} />
+              ) : id === "inline" ? (
+                <InlineTodos key={id} compact />
+              ) : (
+                <section key={id} className="task-card glass action-summary">
+                  <div className="card-title">
+                    <h2>待整理笔记</h2>
+                    <small>{totals?.inbox ?? "—"} 篇</small>
                   </div>
-                ))}
-                <button
-                  className="task-footer"
-                  onClick={() => navigate("/planner?view=all")}
-                >
-                  查看待办 <Icon name="arrow" />
-                </button>
-              </>
-            ) : (
-              <>
-                <div className="card-title">
-                  <h2>待整理</h2>
-                  <small>{totals?.inbox ?? "—"} 篇</small>
-                </div>
-                <p className="pending-copy">
-                  {!totals
-                    ? notice
-                    : totals.inbox
-                      ? "这些笔记还未归类。"
-                      : "暂时没有待整理笔记。"}
-                </p>
-                <button
-                  className="task-footer"
-                  onClick={() => navigate("/inbox")}
-                >
-                  进入待整理 <Icon name="arrow" />
-                </button>
-              </>
+                  {!totals && <p>{notice}</p>}
+                  <button
+                    className="task-footer"
+                    onClick={() => navigate("/inbox")}
+                  >
+                    进入待整理 <Icon name="arrow" />
+                  </button>
+                </section>
+              ),
             )}
-          </section>
         </div>
       </div>
     </>

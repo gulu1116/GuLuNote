@@ -13,3 +13,4 @@ if (import.meta.env.PROD && "serviceWorker" in navigator)
       /* 普通 HTTP 环境不支持离线壳；在线功能继续可用。 */
     });
   });
+import "./styles/actions.css";

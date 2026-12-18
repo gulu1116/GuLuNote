@@ -1,3 +1,4 @@
+import { localFacts, occupies } from "./task-time";
 import {
   type Folder,
   type Note,
@@ -121,20 +122,17 @@ export function taskInView(
   base = today(),
   current = today(),
 ) {
+  if (t.trashedAt || t.cancelledAt) return false;
   if (view === "all") return true;
+  if (view === "today") return !!localFacts(t, current).group;
+  if (view === "missed") return localFacts(t, current).missed;
   if (view === "overdue") return taskOverdue(t, base);
-  if (view === "long") return t.period === "none";
-  if (view === "day")
-    return (
-      (t.period === "day" && t.date === base) ||
-      t.due === base ||
-      (base === current && taskOverdue(t, base))
-    );
+  if (view === "long") return localFacts(t, current).unplanned;
   const rank: Record<string, number> = { day: 0, week: 1, month: 2, year: 3 };
   if (!(view in rank)) return false;
   const start = normalizePlanDate(view, base);
   const end = shiftPlanDate(view, base, 1);
-  if (t.due && t.due >= start && t.due < end) return true;
+  if (occupies(t, start, end)) return true;
   if (!t.date || !(t.period in rank) || rank[t.period] > rank[view])
     return false;
   return t.date < end && start < shiftPlanDate(t.period, t.date, 1);
@@ -163,13 +161,7 @@ export const taskPeriod = (t: Task) =>
       ];
 
 export function taskOverdue(t: Task, base = today()) {
-  return (
-    !t.done &&
-    !!(
-      (t.due && t.due < base) ||
-      (t.period === "day" && t.date && t.date < base)
-    )
-  );
+  return localFacts(t, base).group === "overdue";
 }
 export function shiftPlanDate(kind: string, value: string, delta: number) {
   const normalized = normalizePlanDate(kind, value);

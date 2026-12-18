@@ -8,6 +8,9 @@ export function targets(p: Preferences) {
     attachment_max_bytes: p.attachmentLimit * 1048576,
     timezone: p.timezone ?? "Asia/Shanghai",
     video_extensions: p.videoExtensions ?? [".mp4", ".webm"],
+    capture_enabled: p.captureEnabled ?? false,
+    period_enabled: p.periodEnabled ?? false,
+    inline_todos_enabled: p.inlineTodosEnabled ?? false,
     ai_enabled: p.aiEnabled ?? false,
     automation_enabled: p.automationEnabled ?? false,
   };
@@ -262,6 +265,16 @@ export async function saveSettings(
     const summary = changes.map(
       ({ key, value }) => key + " · " + impact.previous[key] + " → " + value,
     );
+    if (impact.confirmed.includes("workflows")) {
+      const queued = await (await import("../captures/client")).pending();
+      summary.push(
+        "未同步速记 " +
+          queued.length +
+          " 条。开关变更后需重新确认待发内容，原日记和任务保留。",
+      );
+    }
+    if (changes.some((x) => x.key === "timezone"))
+      summary.push("精确时刻按新时区显示，日期和历史库日不变。本次不提醒。");
     if (impact.confirmed.includes("permissions"))
       summary.push(
         "需重新复核 " +

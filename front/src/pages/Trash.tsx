@@ -1,3 +1,6 @@
+import { CaptureTrash } from "../captures";
+import { capabilities } from "../data/server";
+import { InactiveTasks } from "../components/InactiveTasks";
 import { Link } from "react-router-dom";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { uid, sectionNames } from "../data/types";
@@ -118,11 +121,13 @@ export function Trash() {
         message={error}
         retry={() => void load().catch((e) => setError(e.message))}
       />
+      {capabilities()?.capture_enabled && <CaptureTrash />}
+      <InactiveTasks trash query={query} />
       {loaded && <Link to="/settings/editor">查看和修改回收站保留期限</Link>}
       {retention.value > 0 && (
         <p className="inline-note">
           已启用自动清理：超过 {retention.value}{" "}
-          天的回收资料会永久删除。含有较新回收内容的文件夹会继续保留。
+          天的笔记与目录会永久删除。含有较新回收内容的文件夹会继续保留。
         </p>
       )}
       {!loaded && <p role="status">正在读取回收站…</p>}
@@ -140,7 +145,7 @@ export function Trash() {
           )}
         </button>
       ))}
-      {loaded && !items.length && <p>回收站为空。</p>}
+      {loaded && !items.length && <p>没有回收的笔记或目录。</p>}
       <input
         className="form-input"
         placeholder="搜索回收站"
