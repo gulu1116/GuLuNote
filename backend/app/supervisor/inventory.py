@@ -46,7 +46,11 @@ def decode(table, row):
             parsed[name] = cls.fromisoformat(value["$date"])
             valid(encode(parsed[name]) == value, "Invalid date precision")
         elif isinstance(column.type, CHAR) and column.type.length == 36 and name != "writer_id":
-            valid(str(UUID(value)) == value and UUID(value).version == 4, "Invalid UUID")
+            # 设备隔离的草稿占用使用 UUIDv5，旧 writer 占用仍为 UUIDv4。
+            draft = table.name == "asset_refs" and name == "ref_owner_id" and row.get("ref_kind") == "draft"
+            parsed_id = UUID(value)
+            valid(str(parsed_id) == value and parsed_id.version in ((4, 5) if draft else (4,)),
+                  "Invalid UUID")
     return parsed
 
 

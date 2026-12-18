@@ -52,3 +52,18 @@ def test_recovery_schema(db):
     rows = json.loads(files["database.json"])
     assert set(rows) == set(metadata.tables)
     assert all(v["kind"] in ("manual", "protected", "before_restore") for v in rows["note_versions"])
+
+
+def test_draft_holders_accept_scoped_uuid_only_for_drafts():
+    from uuid import UUID, uuid5
+    import pytest
+    from app.modules.assets.schema import refs
+    from app.supervisor.inventory import decode
+
+    holder = str(uuid5(UUID(uid()), "device-owner"))
+    row = dict(asset_id=uid(), ref_owner_id=holder, ref_kind="draft")
+    assert decode(refs, row) == row
+    with pytest.raises(Problem):
+        decode(refs, dict(row, ref_kind="current"))
+    with pytest.raises(Problem):
+        decode(refs, dict(row, asset_id=holder))
