@@ -2,11 +2,18 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Modal } from "../components/Primitives";
 import { useLibrary } from "../data/context";
-import { api, libraryScope, write, writeRecoverable } from "../data/server";
+import {
+  api,
+  ensureServerNote,
+  libraryScope,
+  write,
+  writeRecoverable,
+} from "../data/server";
 import { today } from "../data/types";
 import { copyText } from "../lib/clipboard";
 import {
   expected,
+  toggleLine,
   flags,
   scope,
   timeLabel,
@@ -97,7 +104,9 @@ export function CaptureEntry({
   row: Capture;
   diary?: boolean;
 }) {
-  const { notify } = useLibrary();
+  const { notify, replace } = useLibrary();
+  const navigate = useNavigate();
+  const boxes = new Map(row.checkboxes?.map((item) => [item.position, item]));
   const [editing, edit] = useState(false);
   const [text, setText] = useState(row.markdown);
   const [error, setError] = useState("");
@@ -166,7 +175,26 @@ export function CaptureEntry({
     <article className="capture-entry" id={"entry-" + row.id} tabIndex={-1}>
       <header>
         {!diary && attached ? (
-          <Link to={"/notes/" + row.note_id + "?capture=" + row.id}>
+          <Link
+            to={"/notes/" + row.note_id + "?capture=" + row.id}
+            onClick={(e) => {
+              if (
+                e.ctrlKey ||
+                e.metaKey ||
+                e.shiftKey ||
+                e.altKey ||
+                !row.note_id
+              )
+                return;
+              e.preventDefault();
+              void ensureServerNote(row.note_id, true)
+                .then((data) => {
+                  replace(data);
+                  navigate("/notes/" + row.note_id + "?capture=" + row.id);
+                })
+                .catch((e) => setError(message(e)));
+            }}
+          >
             {stamp} · 原日记
           </Link>
         ) : (
@@ -183,7 +211,35 @@ export function CaptureEntry({
           </small>
         )}
       </header>
-      <div className="capture-text">{row.markdown}</div>
+      <div className="capture-text">
+        {boxes.size
+          ? row.markdown.split(/\r\n|\r|\n/).map((text, index) => {
+              const box = boxes.get(index);
+              if (!box) return <div key={index}>{text || "\u00a0"}</div>;
+              const promoted =
+                box.line_id &&
+                row.targets.some(
+                  (t) => t.line_id === box.line_id && t.target_type === "task",
+                );
+              return (
+                <label key={index} className="capture-check">
+                  <input
+                    type="checkbox"
+                    aria-label={box.excerpt}
+                    checked={box.checked}
+                    disabled={busy || !!promoted || !flags().capture_enabled}
+                    onChange={() => {
+                      original.current = row;
+                      void patch({ markdown: toggleLine(row.markdown, box) });
+                    }}
+                  />
+                  <span>{box.excerpt}</span>
+                  {promoted && <small>已转任务</small>}
+                </label>
+              );
+            })
+          : row.markdown}
+      </div>
       {!!row.assets.length && (
         <div className="capture-files">
           {row.assets.map((a) => (
@@ -402,7 +458,7 @@ export function CaptureEntry({
 }
 
 export function CapturePage() {
-  const { data, notify } = useLibrary();
+  const { data, notify, replace } = useLibrary();
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const {
@@ -435,6 +491,7 @@ export function CapturePage() {
       const result = existing.note_id
         ? existing
         : await writeRecoverable("/day-records/" + day + "/open", scope(), day);
+      replace(await ensureServerNote(result.note_id, true));
       navigate("/notes/" + result.note_id);
     } catch (e) {
       notify(message(e));
@@ -451,6 +508,12 @@ export function CapturePage() {
     target.scrollIntoView({ block: "center" });
     target.focus();
   }
+  useEffect(() => {
+    if (page && location.hash.startsWith("#entry-")) {
+      const target = document.getElementById(location.hash.slice(1));
+      if (target) locate(target.id);
+    }
+  }, [page]);
   if (!capture && !period) return <p>速记与日记录已关闭。</p>;
   if (params.has("quick") && capture)
     return (

@@ -63,6 +63,8 @@ def test_selected_line_undo_and_second_target(client):
     for index in (0, 1):
         doc = group(client, source["id"])
         item = doc["items"][index]
+        bound = data(client.get(API + "/day-records/" + source["day_key"]))["items"][0]
+        assert bound["checkboxes"][index]["line_id"] == item["line_id"]
         cmd = prepare(client, doc["origin"], line=item)
         result = data(client.post(url, json=cmd))
         assert result["checked_before"] is bool(index)

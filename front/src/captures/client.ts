@@ -33,7 +33,14 @@ export type Source = Proof & {
   targets: Target[];
   assets: { id: string; name: string; mime: string }[];
 };
+export type Check = {
+  position: number;
+  checked: boolean;
+  excerpt: string;
+  line_id?: string | null;
+};
 export type Capture = Source & {
+  checkboxes?: Check[];
   day_key: string;
   captured_at: string;
   timezone: string;
@@ -324,4 +331,24 @@ export async function removePendingFile(row: Pending, item: PendingFile) {
   return navigator.locks
     ? navigator.locks.request("capture:" + capture_id, action)
     : action();
+}
+
+export function toggleLine(body: string, item: Check) {
+  const lines = body.split(/(\r\n|\n|\r)/);
+  const i = item.position * 2;
+  const match = lines[i]?.match(
+    /^((?:[ \t]*>[ \t]*)*[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+)?)\[([ xX])\](?:[ \t]+|$)(.*)$/,
+  );
+  if (
+    !match ||
+    match[3] !== item.excerpt ||
+    (match[2] !== " ") !== item.checked
+  )
+    throw Error("原行已变化，请打开正文核对");
+  const pos = match[1].length + 1;
+  lines[i] =
+    lines[i].slice(0, pos) +
+    (item.checked ? " " : "x") +
+    lines[i].slice(pos + 1);
+  return lines.join("");
 }

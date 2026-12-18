@@ -31,9 +31,10 @@ def register(app):
                 limit: int = 365, q: str = "", unprocessed: bool = False,
                 manage: bool = False, trash: bool = False):
         def query(conn, lib):
-            require(features.read(conn, lib)[0]["capture_enabled"]["value"],
+            workflows = features.read(conn, lib)[0]
+            require(workflows["capture_enabled"]["value"],
                     "FEATURE_DISABLED", "Enable capture first", 403)
-            return service.timeline(db, conn, lib, before, days, limit, q, unprocessed, manage, trash)
+            return service.timeline(db, conn, lib, workflows, before, days, limit, q, unprocessed, manage, trash)
         return read(request, query)
 
     @app.post("/api/v1/captures")
@@ -66,8 +67,9 @@ def register(app):
         return write(request, cmd, lambda tx: service.mutate(db, tx, id, cmd, "restore"))
 
     def day_record(conn, lib, condition, *, existing=False):
+        workflows = features.read(conn, lib)[0]
         if not existing:
-            require(features.read(conn, lib)[0]["period_enabled"]["value"],
+            require(workflows["period_enabled"]["value"],
                     "FEATURE_DISABLED", "Enable day records first", 403)
         bound = conn.execute(select(p).where(p.c.library_id == lib["id"], p.c.kind == "day",
                                               condition)).mappings().first()
@@ -80,7 +82,7 @@ def register(app):
             return dict(note_id=None, items=[], projection_state="trashed")
         rows = diary.entries(conn, lib["id"], nid)
         return dict(note_id=nid, day_key=str(bound["day_key"]), revision=str(note["revision"]),
-                    items=[service.detail(db, conn, lib, row) for row in rows])
+                    items=[service.display(db, conn, lib, row, workflows) for row in rows])
 
     @app.get("/api/v1/day-records/by-note/{id}")
     def by_note(request: Request, id: str):
