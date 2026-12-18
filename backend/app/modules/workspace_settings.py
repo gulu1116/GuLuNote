@@ -153,6 +153,13 @@ def commit(db, tx, cmd):
         from app.modules.reminders.service import disable
 
         disable(tx, changes)
+        if changes.get("focus_enabled") is False:
+            from app.modules.routines.focus import guard_disable
+            guard_disable(tx)
+        for key in features.RECORDING:
+            if key in changes and changes[key] != impact["previous"][key]:
+                tx.event("recording", tx.lid, key, None, None, delta={"enabled": changes[key]})
+
         tx.head["authorization_version"] += 1
     if "permissions" in cmd.confirmed:
         store(tx, "feature_epoch", tx.epoch)

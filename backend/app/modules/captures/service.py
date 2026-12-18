@@ -173,6 +173,8 @@ def create(db, tx, cmd):
         try:
             with tx.conn.begin_nested():
                 diary.attach(tx, row)
+                from app.modules.reflection.activity import record
+                record(tx, cid, "", row["body"], edited_at=cmd.captured_at)
         except (Problem, IntegrityError):
             tx.head = head
     return receipt(db, tx, row)
@@ -224,7 +226,15 @@ def mutate(db, tx, cid, cmd, action):
                 diary.remove_link(tx, row)
                 diary.attach(tx, {**row, **values})
         require(values, "INVALID_INPUT", "Specify the change", 422)
+    from app.modules.reflection.activity import record
+
+    attached = state["projection_state"] == "attached"
+    previous = row["body"] if attached and not row["trashed_at"] else ""
     change(tx, row, action, **values)
+    if action in {"attach-day", "restore", "trash"} or "body" in values:
+        attached = diary.projection(tx.conn, tx.lid, row)["projection_state"] == "attached"
+        new_body = row["body"] if attached and not row["trashed_at"] else ""
+        record(tx, cid, previous, new_body, active="body" in values)
     return receipt(db, tx, row)
 
 

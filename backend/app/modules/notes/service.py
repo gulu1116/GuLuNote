@@ -89,7 +89,7 @@ def create(tx, cmd, id=None):
     return {"id": id, "revision": "1"}
 
 
-def save(tx, id, cmd):
+def save(tx, id, cmd, *, user_edit=False):
     n = get(tx.conn, tx.lid, id)
     key = (
         (cursors.c.library_id == tx.lid)
@@ -108,6 +108,7 @@ def save(tx, id, cmd):
     )
     title_changed = n["title"] != (cmd.title.strip() or "未命名笔记")
     changed = n["markdown"] != cmd.markdown
+    previous = n["markdown"]
     n.update(
         title=cmd.title.strip() or "未命名笔记",
         markdown=cmd.markdown,
@@ -117,6 +118,11 @@ def save(tx, id, cmd):
     n["content_hash"] = content_hash(n["title"], n["markdown"])
     if changed:
         n.update(content_updated_at=n["updated_at"], content_inferred=False)
+        if user_edit:
+            from app.modules.reflection.activity import record
+            from app.modules.writing.service import achieve
+            record(tx, id, previous, n["markdown"], edited_at=cmd.edited_at)
+            achieve(tx, n)
         for hook in save_hooks:
             hook(tx, n)
     else:

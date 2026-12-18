@@ -8,7 +8,9 @@ from app.infrastructure.schema import settings, jobs
 from app.infrastructure.uow import locked_tx
 from app.modules.ai.schema import providers, rules
 
+RECORDING = ("word_history_enabled", "activity_history_enabled")
 ACTIONS = (
+    "focus_enabled", "habits_enabled", "writing_enabled", "occasions_enabled", "handoff_enabled", *RECORDING,
     "period_enabled", "capture_enabled", "inline_todos_enabled",
     "projects_enabled", "templates_enabled", "clips_enabled", "views_enabled", "reports_enabled", "reminders_enabled",
 )
@@ -33,7 +35,7 @@ def read(conn, library):
     }
     values["timezone"]["value"] = library["timezone"]
     for key in ACTIONS:
-        values[key]["value"] = bool(library.get("action_defaults"))
+        values[key]["value"] = key not in RECORDING and bool(library.get("action_defaults"))
     epoch = None
     for row in conn.execute(select(settings).where(settings.c.library_id == lid)).mappings():
         key = row["key"]

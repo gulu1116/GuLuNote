@@ -1,5 +1,5 @@
 from typing import Literal
-from pydantic import Field, StrictBool
+from pydantic import Field, StrictBool, AwareDatetime
 from fastapi import Request
 from sqlalchemy import select, delete, update, func
 from app.core.types import Command, Expected, Counter, name_parts, uid
@@ -24,6 +24,7 @@ class New(Command):
 
 
 class Save(Command):
+    edited_at: AwareDatetime | None = None
     writer_id: str
     client_seq: Counter
     base_revision: Counter
@@ -346,7 +347,7 @@ def register(app):
             check(cmd, original, cmd.base_revision)
             require(cmd.base_content_hash == original["content_hash"], "REVISION_CONFLICT",
                     "Export your input and compare the original content")
-            result = service.save(tx, id, cmd)
+            result = service.save(tx, id, cmd, user_edit=True)
             return {**result, **current()}
 
         return write(

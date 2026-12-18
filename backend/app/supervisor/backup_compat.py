@@ -20,8 +20,10 @@ REVISIONS = [
     "0021_actions",
     "0022_projects",
     "0023_workspace",
+    "0024_tools",
 ]
 WORKSPACE_TABLES = ("templates", "reminders")
+TOOLS_TABLES = ("focus_sessions", "habits", "habit_checks", "routine_preferences", "writing_drafts", "writing_goals", "occasions")
 PROJECT_TABLES = ("areas", "projects", "project_links", "task_relations", "object_fields", "object_values", "clips", "outcomes", "saved_views", "favorite_groups", "favorite_members")
 ACTION_TABLES = ("captures", "capture_entries", "period_bindings", "inline_todos", "conversions")
 ACTION_FIELDS = {
@@ -210,6 +212,10 @@ def upgrade_snapshot(tables, manifest, target):
     if REVISIONS.index(source) < REVISIONS.index("0023_workspace") <= REVISIONS.index(target):
         for name in WORKSPACE_TABLES:
             require(name not in tables, "INVALID_BACKUP", "Unexpected workspace table", 422)
+            tables[name] = []
+    if REVISIONS.index(source) < REVISIONS.index("0024_tools") <= REVISIONS.index(target):
+        for name in TOOLS_TABLES:
+            require(name not in tables, "INVALID_BACKUP", "Unexpected tool table", 422)
             tables[name] = []
     return tables, {
         **manifest,

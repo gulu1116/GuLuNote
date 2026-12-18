@@ -42,7 +42,8 @@ def span(kind, day):
     return start, date(day.year + year, month + 1, 1), label
 
 
-def facts(conn, lid, start, end, flags):
+def facts(conn, lib, start, end, flags):
+    lid = lib["id"]
     completed = select(events.c.entity_id).where(
         events.c.library_id == lid,
         events.c.entity_type == "task",
@@ -81,6 +82,19 @@ def facts(conn, lid, start, end, flags):
             .order_by(outcomes.c.delivered, outcomes.c.id)
         )
         result.extend(("成果", i, title) for i, title in rows)
+    last = end - timedelta(days=1)
+    if flags["habits_enabled"]["value"]:
+        from app.modules.routines import habits
+
+        checks = habits.summary(conn, lib, start, last)
+        if checks["due"]:
+            result.append(("打卡", lid, f'{checks["done"]}/{checks["due"]} · 全勤 {checks["full_days"]} 天'))
+    if flags["focus_enabled"]["value"]:
+        from app.modules.routines import focus
+
+        timer = focus.summary(conn, lib, start, last)
+        if timer["starts"] or timer["seconds"]:
+            result.append(("专注", lid, f'{timer["seconds"] // 60} 分钟 · 完成 {timer["completed"]} 轮'))
     return result
 
 
@@ -137,7 +151,7 @@ def preview(db, conn, lib, kind, day):
         .mappings()
         .first()
     )
-    rows = facts(conn, lid, start, end, flags)
+    rows = facts(conn, lib, start, end, flags)
     info = dict(
         label=label,
         start=str(start),

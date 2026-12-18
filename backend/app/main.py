@@ -491,7 +491,7 @@ def create_app(config=None, management=False, lan=False):
     # Explicit module registration; imports do not create databases or make external calls.
     import importlib.util
 
-    for name in ["catalog", "notes", "assets", "search", "tasks", "projects", "resources", "templates", "reminders", "captures", "sync", "ai", "transfer"]:
+    for name in ["catalog", "notes", "assets", "search", "tasks", "projects", "resources", "templates", "reminders", "routines", "writing", "occasions", "captures", "sync", "ai", "transfer"]:
         module = f"app.modules.{name}.routes"
         try:
             spec = importlib.util.find_spec(module)

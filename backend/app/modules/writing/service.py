@@ -219,6 +219,7 @@ def submit(db, tx, nid, cmd):
                     title=n["title"],
                     markdown=changed,
                 ),
+                user_edit=True,
             )
             result["note_revision"] = saved["revision"]
     tx.change(

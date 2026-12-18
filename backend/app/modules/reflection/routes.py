@@ -38,3 +38,9 @@ def register(app):
         from .reports import snapshot
 
         return read(request, lambda conn, lib: snapshot(conn, lib, start, end))
+
+    @app.get("/api/v1/reports/time")
+    def time_stats(request: Request, start: date, end: date):
+        from .activity import stats
+
+        return read(request, lambda conn, lib: stats(conn, lib, start, end))
