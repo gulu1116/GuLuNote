@@ -26,11 +26,13 @@ export function SourceDetails({ sources }: { sources: KnowledgeSource[] }) {
             <>
               <Link
                 to={
-                  s.kind === "task"
-                    ? `/planner?task=${s.id}`
-                    : s.kind === "pdf"
-                      ? `/api/v1/assets/${s.id}/pdf`
-                      : `/notes/${s.note_id}`
+                  s.kind === "project"
+                    ? `/projects/${s.id}`
+                    : s.kind === "task"
+                      ? `/planner?task=${s.id}`
+                      : s.kind === "pdf"
+                        ? `/api/v1/assets/${s.id}/pdf`
+                        : `/notes/${s.note_id}`
                 }
               >
                 {s.current_title || s.title}

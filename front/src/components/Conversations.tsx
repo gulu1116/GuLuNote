@@ -19,6 +19,7 @@ export type Conversation = {
     include_tasks?: boolean;
     pdf_asset_ids?: string[];
     task_ids?: string[];
+    project_ids?: string[];
     pdf_pages?: Record<string, number[]>;
     collection_id?: string;
   };

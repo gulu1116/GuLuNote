@@ -1,3 +1,4 @@
+import { answerSources, exactScope } from "../lib/question-materials";
 import { confirmScope, type SendPreview } from "../lib/scope-preview";
 import { mergeTask, readTask, sameScope, submitTask } from "./tasks";
 import { readDevice, mergeDevice } from "./device-settings";
@@ -329,7 +330,7 @@ export async function submitAI(
   if (!preview.confirmation || !preview.expires || !preview.previews?.length)
     throw Error("预览不可用，已保留输入");
   if (!(await confirmScope(preview)))
-    throw Error("已取消发送，请核对范围后重新预览");
+    throw new DOMException("已取消发送，请核对范围后重新预览", "PreviewCancelled");
   if (!allowed() || !isOnline()) throw Error("连接或权限已变化，请重新确认");
   const rows = [{ operation, library, version, authorization }, ...pending];
   save(rows);
@@ -2415,17 +2416,28 @@ export async function askServer(
         : state.notes.some((n) => n.id === scope)
           ? { kind: "selected_notes", note_ids: [scope] }
           : { kind: "folder", folder_id: scope };
-  const scopeValue = {
-    ...selected,
-    include_archived: includeArchived,
-    ...(options.collectionId ? { collection_id: options.collectionId } : {}),
-    ...(options.includeTasks
-      ? { include_tasks: true, task_ids: options.taskIds }
-      : {}),
-    ...(options.pdfIds?.length
-      ? { pdf_asset_ids: options.pdfIds, pdf_pages: options.pdfPages }
-      : {}),
-  };
+  const scopeValue = options.exactMaterials
+    ? {
+        ...exactScope(
+          Array.isArray(scope) ? scope : [],
+          options.taskIds,
+          options.projectIds,
+        ),
+        include_archived: includeArchived,
+      }
+    : {
+        ...selected,
+        include_archived: includeArchived,
+        ...(options.collectionId
+          ? { collection_id: options.collectionId }
+          : {}),
+        ...(options.includeTasks
+          ? { include_tasks: true, task_ids: options.taskIds }
+          : {}),
+        ...(options.pdfIds?.length
+          ? { pdf_asset_ids: options.pdfIds, pdf_pages: options.pdfPages }
+          : {}),
+      };
   const providerId = options.providerId || (await selectedProvider());
   const provider = (await api("/providers")).items.find(
     (p: any) => p.id === providerId,
@@ -2485,21 +2497,7 @@ export async function askServer(
     text: result.result_json.answer,
     mock: result.result_json.mock,
     agentSteps: result.result_json.agent_steps?.length,
-    evidence: result.evidence
-      .filter((e: any) => result.result_json.citations.includes(e.evidence_id))
-      .map((e: any) => ({
-        id: e.evidence_id,
-        noteId: e.note_id || "",
-        sourceKind: e.source_kind,
-        metadata: e.metadata_json || undefined,
-        assetId: e.source_kind === "pdf" ? e.source_id : undefined,
-        taskId: e.source_kind === "task" ? e.source_id : undefined,
-        page: e.source_kind === "pdf" ? Number(e.anchor) : undefined,
-        title: e.title,
-        path: e.path_json.join(" / "),
-        quote: e.excerpt,
-        revision: e.source_revision,
-      })),
+    evidence: answerSources(result),
   };
 }
 let conversation: { key: string; id: string } | undefined;

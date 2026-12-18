@@ -5,7 +5,6 @@ from app.core.types import digest
 from app.core.errors import Problem
 from app.modules.notes import service as notes
 from app.modules.catalog.service import path
-from app.modules.assets.schema import assets
 from . import task_history
 from . import retrieval, sources
 from .schema import knowledge_cards
@@ -39,6 +38,12 @@ def inspect(tx, snapshots, request_id=None):
                     item["current_excerpt"] = retrieval.excerpt(
                         n["markdown"], retrieval.terms(old["excerpt"][:300])
                     )
+            elif old["kind"] == "project":
+                from .materials import project_evidence
+                project = project_evidence(tx, [old["id"]])[0]
+                if project["content_hash"] != old["content_hash"]:
+                    item.update(status="changed", current_title=project["title"],
+                                current_excerpt=project["excerpt"])
             elif old["kind"] == "task":
                 t, unchanged = task_history.compare(tx, request_id, old, card=True)
                 if not unchanged:

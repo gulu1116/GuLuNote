@@ -109,7 +109,7 @@ function identity(
       : !present(card.request_id)
   )
     return;
-  if (source.kind === "task") {
+  if (source.kind === "task" || source.kind === "project") {
     if (source.note_id !== null) return;
   } else if (source.kind === "note") {
     if (source.note_id !== source.id) return;

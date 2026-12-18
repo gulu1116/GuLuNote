@@ -163,6 +163,7 @@ export type Appearance = {
   nextPhraseIndex: number;
 };
 export type AIContext = {
+  projects_read?: number;
   notes_read: number;
   tasks_read: number;
   tasks_available: number;
@@ -183,12 +184,16 @@ export type QuestionOptions = {
   includeTasks?: boolean;
   pdfIds?: string[];
   taskIds?: string[];
+  projectIds?: string[];
+  exactMaterials?: boolean;
   pdfPages?: Record<string, number[]>;
   collectionId?: string;
 };
 export type Evidence = {
   metadata?: { created_at?: string; updated_at?: string; partial?: boolean };
-  sourceKind?: "note" | "pdf" | "task";
+  sourceKind?: "note" | "pdf" | "task" | "project";
+  projectId?: string;
+  unavailable?: boolean;
   assetId?: string;
   taskId?: string;
   page?: number;

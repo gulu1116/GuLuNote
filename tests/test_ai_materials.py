@@ -1,0 +1,114 @@
+import json
+
+from ai_commands import enable, confirmed_post
+from app.modules.ai import service
+from test_knowledge_discovery import drain
+from test_notes import post
+from test_projects import send as project
+from test_scope_preview import review, submit
+
+API = "/api/v1/ai/"
+
+
+def prepare(client):
+    enable(client)
+    provider = post(client, "/providers", display_name="本地测试", kind="mock").json()["data"]
+    pid = project(client, "create", title="春季发布", next_step="核对封面")["id"]
+    project(client, "link", id=pid, title="未勾选的成员")
+    task = post(client, "/tasks", title="修订", description="核对正文").json()["data"]
+    note = post(client, "/notes", title="版式", markdown="核对段落").json()["data"]
+    return dict(provider_id=provider["id"], question="对比进度"), pid, task["id"], note["id"]
+
+
+def test_material_search_is_local_and_scoped(client, monkeypatch):
+    calls = []
+    monkeypatch.setattr(service, "invoke", lambda *_: calls.append(1))
+    assert client.get(API + "materials").status_code == 403
+    _, pid, tid, nid = prepare(client)
+    hits = client.get(API + "materials", params={"q": "核对"}).json()["data"]["items"]
+    assert {(h["kind"], h["id"]) for h in hits} == {("note", nid), ("task", tid), ("project", pid)}
+    assert not client.get(API + "materials", params={"q": "%"}).json()["data"]["items"]
+    selected = client.get(API + "materials", params={"ids": [tid, pid]}).json()["data"]["items"]
+    assert {h["id"] for h in selected} == {tid, pid}
+    assert not calls
+
+
+def test_exact_sources_do_not_follow_links_or_include_other_notes(client, db, monkeypatch):
+    data, pid, tid, nid = prepare(client)
+    calls = []
+
+    def model(_config, _secret, messages, _kind):
+        calls.append(json.loads(messages[-1]["content"]))
+        return {"answer": "已核对", "citations": [e["evidence_id"] for e in calls[-1]["evidence"]]}
+
+    monkeypatch.setattr(service, "invoke", model)
+    selected = dict(kind="selected_objects", project_ids=[pid], task_ids=[tid], include_tasks=True)
+    body, view = review(client, scope=selected, **data)
+    assert view["context"]["notes_read"] == 0
+    assert {e["source_id"] for e in view["sources"]} == {pid, tid}
+    assert "未勾选的成员" not in json.dumps(view, ensure_ascii=False)
+    changed = dict(body, scope=dict(selected, note_ids=[nid]))
+    assert client.post(API + "questions", json=changed).status_code == 409
+    ack = submit(client, body)
+    drain(db)
+    assert len(calls) == 1
+    assert {e["source_id"] for e in calls[0]["evidence"]} == {pid, tid}
+    assert "核对段落" not in json.dumps(calls, ensure_ascii=False)
+    path = "/ai/requests/" + ack["request_id"]
+    answer = client.get("/api/v1" + path).json()["data"]
+    assert all(e["state"] == "active" for e in answer["evidence"])
+    saved = post(client, path + "/actions", kind="note", title="整理结果").json()["data"]
+    markdown = client.get("/api/v1/notes/" + saved["id"]).json()["data"]["markdown"]
+    assert f"/projects/{pid}" in markdown and f"/planner?task={tid}" in markdown
+    assert "note:None" not in markdown
+    mixed = dict(selected, note_ids=[nid])
+    resp = confirmed_post(
+        client, "/ai/questions", scope=mixed, session_id=ack["session_id"], **data
+    )
+    assert resp.status_code == 409
+    _, mixed_view = review(client, scope=mixed, **data)
+    assert {s["source_kind"] for s in mixed_view["sources"]} == {"note", "task", "project"}
+
+
+def test_project_revision_is_fenced_at_preview_dispatch_and_save(client, db, monkeypatch):
+    data, pid, tid, _ = prepare(client)
+    scope = dict(kind="selected_objects", project_ids=[pid])
+    for bad in (
+        dict(kind="selected_objects"),
+        dict(scope, kind="all"),
+        dict(scope, project_ids=[pid, pid]),
+        dict(scope, task_ids=[tid]),
+    ):
+        assert confirmed_post(client, "/ai/questions", scope=bad, **data).status_code == 422
+    body, _ = review(client, scope=scope, **data)
+    first = submit(client, body)
+    drain(db)
+    path = "/ai/requests/" + first["request_id"]
+    assert client.get("/api/v1" + path).json()["data"]["state"] == "completed"
+    calls = []
+    monkeypatch.setattr(service, "invoke", lambda *_: calls.append(1))
+    pending, _ = review(client, scope=scope, **data)
+    submitted, _ = review(client, scope=scope, **data)
+    submit(client, submitted)
+    project(client, "edit", id=pid, title="下一季度", next_step="暂缓发布")
+    assert client.post(API + "questions", json=pending).status_code == 409
+    drain(db)
+    assert calls == []
+    assert post(client, path + "/actions", kind="note").status_code == 409
+    source = client.get("/api/v1" + path).json()["data"]["evidence"][0]
+    assert source["state"] == "unavailable" and not source["excerpt"]
+
+
+def test_disabled_projects_and_promoted_tasks_cannot_be_selected(client):
+    from test_workspace import batch, preview
+
+    data, pid, tid, _ = prepare(client)
+    project(client, "upgrade", id=tid)
+    stale_task = dict(kind="selected_objects", include_tasks=True, task_ids=[tid])
+    assert confirmed_post(client, "/ai/questions", scope=stale_task, **data).status_code == 409
+    settings = batch(client, preview(client, {"projects_enabled": False}))
+    client.headers["X-Feature-Version"] = settings["feature_state"]["version"]
+    page = client.get(API + "materials", params={"ids": [pid, tid]}).json()["data"]
+    assert not page["projects"] and not page["items"]
+    blocked = dict(kind="selected_objects", project_ids=[pid])
+    assert confirmed_post(client, "/ai/questions", scope=blocked, **data).status_code == 403

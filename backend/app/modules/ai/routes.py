@@ -97,8 +97,9 @@ class Apply(Command):
 
 
 def register(app):
-    from . import auth_routes, connections, classification
+    from . import auth_routes, connections, classification, materials
 
+    materials.register(app)
     auth_routes.register(app)
     connections.register(app)
     classification.register(app)

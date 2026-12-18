@@ -1,3 +1,14 @@
+import { conversationPurposes } from "./conversations";
+
+const purposes: Record<string, string> = {
+  ...conversationPurposes,
+  analysis: "笔记分析",
+  project: "项目接续",
+  study: "学习卡片",
+  rewrite: "改写选段",
+  collection: "筛选合集",
+};
+
 export type ApplyOrigin = {
   library_id: string;
   library_epoch: string;
@@ -55,16 +66,22 @@ export function confirmScope(preview: SendPreview) {
     body,
     "p",
     "确认有效至 " +
-      new Date(preview.expires * 1000).toLocaleTimeString() +
+      new Date(preview.expires * 1000).toLocaleTimeString("zh-CN") +
       "。提交后可停止后续发送，已交付的内容无法撤回。",
   );
   for (const view of preview.previews) {
     const p = view.provider;
-    add(body, "h3", p.display_name + " r" + p.revision + " · " + p.model);
+    add(
+      body,
+      "h3",
+      [p.display_name, p.model, "版本 " + p.revision]
+        .filter(Boolean)
+        .join(" · "),
+    );
     add(
       body,
       "p",
-      view.purpose +
+      (purposes[view.purpose] || view.purpose) +
         " · " +
         view.scope_label +
         " · 历史 " +
@@ -87,9 +104,11 @@ export function confirmScope(preview: SendPreview) {
       add(item, "p", source.source_id || source.note_id);
       add(item, "p", source.excerpt).style.whiteSpace = "pre-wrap";
     }
+    const detail = add(body, "details");
+    add(detail, "summary", "查看发送步骤、完整清单、页码与排除原因");
     for (const call of view.payloads)
       add(
-        body,
+        detail,
         "p",
         "步骤 " +
           call.step +
@@ -102,8 +121,6 @@ export function confirmScope(preview: SendPreview) {
     if (!view.payloads.length) add(body, "p", "本次没有可发送的资料。");
     if (view.derived_steps)
       add(body, "p", "后续分段汇总或工具步骤只可使用本次资料和本次返回内容。");
-    const detail = add(body, "details");
-    add(detail, "summary", "查看完整清单、选段、页码、上下文和排除原因");
     add(detail, "pre", JSON.stringify(view, null, 2)).style.whiteSpace =
       "pre-wrap";
   }

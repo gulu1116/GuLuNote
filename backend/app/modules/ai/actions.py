@@ -156,6 +156,8 @@ def create(tx, id, cmd):
             target = (
                 f"/planner?task={e['source_id']}"
                 if kind == "task"
+                else f"/projects/{e['source_id']}"
+                if kind == "project"
                 else f"/api/v1/assets/{e['source_id']}/pdf#page={e['anchor']}"
                 if kind == "pdf"
                 else f"note:{e['note_id']}"

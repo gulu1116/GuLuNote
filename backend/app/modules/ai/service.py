@@ -2,7 +2,7 @@ from app.worker.registry import handlers
 import json
 from app.modules import features
 from sqlalchemy import select, update, delete
-from app.core.types import uid, now, digest, iso
+from app.core.types import now, digest, iso
 from app.core.errors import require, Problem
 from app.infrastructure.uow import internal
 from app.modules.notes import service as notes
@@ -55,8 +55,13 @@ def plan(tx, cmd, kind):
         else list(tx.conn.execute(sources.eligible(tx, scope)).mappings())
     )
     scoped = {n["id"]: n for n in candidates}
-    if scope["kind"] == "selected_notes":
-        require(len(set(scope["note_ids"])) == len(scope["note_ids"]) == len(scoped),
+    exact = scope["kind"] == "selected_objects"
+    if exact:
+        require(cmd.workflow in {"general", "weekly", "compare", "decisions"},
+                "INVALID_INPUT", "请使用问答方式核对所选资料", 422)
+    if exact or scope["kind"] == "selected_notes":
+        ids = scope.get("note_ids", [])
+        require(len(set(ids)) == len(ids) == len(scoped),
                 "SCOPE_CHANGED", "所选笔记不可用，请重新选择")
     from .scope import validate_collection
     collection = validate_collection(tx, scope)
@@ -73,6 +78,9 @@ def plan(tx, cmd, kind):
         sources.task_evidence(tx, scope, scoped) if kind == "question" else ([], 0)
     )
     extra_evidence += task_evidence
+    if exact:
+        from .materials import project_evidence
+        extra_evidence += project_evidence(tx, scope.get("project_ids", []))
     require(len(extra_evidence) < 8 or not candidates, "INVALID_INPUT", "请为笔记预留来源位置", 422)
     if kind == "question":
         if not scope.get("include_tasks"):
@@ -108,7 +116,7 @@ def plan(tx, cmd, kind):
                 n
                 for n in candidates
                 if agent_mode or cmd.workflow != "general"
-                or scope["kind"] == "selected_notes"
+                or exact or scope["kind"] == "selected_notes"
                 or retrieval.rank(n, terms)
             ),
             key=lambda n: (-retrieval.rank(n, terms), -n["updated_at"].timestamp(), n["id"]),
@@ -174,6 +182,10 @@ def plan(tx, cmd, kind):
         )
     elif scope["kind"] == "selected_notes":
         scope_label = f"已选 {len(scope['note_ids'])} 篇笔记"
+    elif exact:
+        counts = [(len(scoped), "篇笔记"), (task_count, "项任务"),
+                  (len(scope.get("project_ids", [])), "个项目")]
+        scope_label = " · ".join(f"{n} {label}" for n, label in counts if n)
     if scope.get("include_archived"):
         scope_label += "（含已归档）"
     payload = {
@@ -182,6 +194,7 @@ def plan(tx, cmd, kind):
             "tasks_read": len(task_evidence),
             "tasks_available": task_count,
             "notes_read": len(candidates),
+            **({"projects_read": len(scope.get("project_ids", []))} if exact else {}),
         },
         "workflow": cmd.workflow if kind == "question" else "analysis",
         "scope_policy": 2,

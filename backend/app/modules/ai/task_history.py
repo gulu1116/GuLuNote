@@ -4,10 +4,8 @@ import re
 from sqlalchemy import select
 
 from app.core.errors import require
-from app.modules.catalog.schema import closure, folders
 from app.modules.notes.schema import notes
 from app.modules.tasks.schema import tasks
-from app.modules.search.service import scope_query
 from . import sources
 from .history import readable
 from .schema import requests, citations
@@ -45,11 +43,7 @@ def compare(tx, request_id, old, *, card=False):
            all(old.get(k) == source[k] for k in ("title", "excerpt", "source_revision", "content_hash")))
     if card:
         _check(source["evidence_id"] in (request["result_json"] or {}).get("citations", []))
-    blocked = select(closure.c.descendant_id).join(
-        folders, folders.c.id == closure.c.ancestor_id
-    ).where(closure.c.library_id == tx.lid, folders.c.state != "active")
-    allowed = tx.conn.scalars(scope_query(tx.conn, tx.lid, sources.note_scope(scope))
-                              .where(notes.c.folder_id.not_in(blocked)).with_only_columns(notes.c.id))
+    allowed = tx.conn.scalars(sources.eligible(tx, scope).with_only_columns(notes.c.id))
     row = tx.conn.execute(sources.task_query(tx, scope, allowed).where(
         tasks.c.id == task_id)).mappings().first()
     revision = source["source_revision"]

@@ -1,3 +1,4 @@
+import { answerSources, materialNames } from "../lib/question-materials";
 import { copyText } from "../lib/clipboard";
 import { demoMode } from "../data/repository";
 import { useNavigate } from "react-router-dom";
@@ -44,23 +45,7 @@ export function entry(r: any): Entry {
             text: result.answer,
             mock: !!result.mock,
             agentSteps: result.agent_steps?.length,
-            evidence: (r.evidence || [])
-              .filter((e: any) =>
-                (result.citations || []).includes(e.evidence_id),
-              )
-              .map((e: any) => ({
-                id: e.evidence_id,
-                noteId: e.note_id || "",
-                sourceKind: e.source_kind,
-                metadata: e.metadata_json || undefined,
-                assetId: e.source_kind === "pdf" ? e.source_id : undefined,
-                taskId: e.source_kind === "task" ? e.source_id : undefined,
-                page: e.source_kind === "pdf" ? Number(e.anchor) : undefined,
-                title: e.title,
-                path: e.path_json.join(" / "),
-                quote: e.excerpt,
-                revision: e.source_revision,
-              })),
+            evidence: answerSources(r),
           }
         : undefined,
   };
@@ -119,15 +104,21 @@ export function ConversationMessages({
                   <button
                     className="citation"
                     key={e.id}
+                    disabled={e.unavailable}
                     onClick={() => setEvidence(e)}
                   >
-                    {e.id} · {e.title}
+                    {e.id} ·{" "}
+                    {e.sourceKind === "pdf"
+                      ? "PDF"
+                      : materialNames[e.sourceKind || "note"]}{" "}
+                    · {e.unavailable ? "来源已变化或不可用" : e.title}
                   </button>
                 ))}
               </div>
               {!demoMode &&
                 item.answer.requestId &&
-                item.answer.evidence.length > 0 && (
+                item.answer.evidence.length > 0 &&
+                !item.answer.evidence.some((e) => e.unavailable) && (
                   <AnalysisActions
                     key={item.answer.requestId}
                     requestId={item.answer.requestId}
@@ -136,6 +127,12 @@ export function ConversationMessages({
                 )}
               {item.answer.context && (
                 <div className="inline-note">
+                  {!!item.answer.context.projects_read && (
+                    <p>
+                      本次读取 {item.answer.context.projects_read}{" "}
+                      个项目的基本信息，未展开关联资料。
+                    </p>
+                  )}
                   {!!item.answer.context.tasks_available && (
                     <p>
                       本次提供待办 {item.answer.context.tasks_read} /{" "}

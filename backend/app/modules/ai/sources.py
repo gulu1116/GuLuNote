@@ -10,6 +10,26 @@ from app.modules.tasks.schema import tasks, task_links
 EXTRA_FIELDS = {"pdf_asset_ids", "pdf_pages", "include_tasks", "task_ids", "collection_id"}
 
 
+def explicit_scope(scope):
+    """An exact set, independent of note links. Empty note_ids means no notes."""
+    if scope.get("kind") != "selected_objects":
+        require("project_ids" not in scope, "INVALID_INPUT", "请逐项选择项目", 422)
+        return False
+    require(set(scope) <= {"kind", "note_ids", "task_ids", "project_ids",
+                           "include_tasks", "include_archived"}
+            and type(scope.get("include_archived", False)) is bool,
+            "INVALID_INPUT", "请重新选择资料", 422)
+    count = 0
+    for key, limit in (("note_ids", 8), ("task_ids", 4), ("project_ids", 4)):
+        ids = scope.get(key, [])
+        require(isinstance(ids, list) and len(ids) <= limit
+                and all(isinstance(i, str) and len(i) == 36 for i in ids)
+                and len(set(ids)) == len(ids), "INVALID_INPUT", "资料选择无效", 422)
+        count += len(ids)
+    require(0 < count <= 8, "INVALID_INPUT", "请逐项选择一至八份资料", 422)
+    return True
+
+
 def note_scope(scope):
     return {k: v for k, v in scope.items() if k not in EXTRA_FIELDS}
 
@@ -21,6 +41,11 @@ def eligible(tx, scope):
     blocked = select(closure.c.descendant_id).join(
         folders, folders.c.id == closure.c.ancestor_id
     ).where(closure.c.library_id == tx.lid, folders.c.state != "active")
+    if explicit_scope(scope):
+        ids = scope.get("note_ids", [])
+        if not ids:
+            return select(notes).where(False)
+        scope = dict(kind="selected_notes", note_ids=ids, include_archived=scope.get("include_archived", False))
     return scope_query(tx.conn, tx.lid, note_scope(scope)).where(notes.c.folder_id.not_in(blocked))
 
 
@@ -31,14 +56,17 @@ def canonical_scope(scope):
         value.pop("include_tasks", None)
     if not value.get("pdf_asset_ids"):
         value.pop("pdf_asset_ids", None)
-    for key in ["note_ids", "pdf_asset_ids", "task_ids"]:
+    for key in ["note_ids", "pdf_asset_ids", "task_ids", "project_ids"]:
         if isinstance(value.get(key), list):
             value[key] = sorted(value[key])
     return value
 
 
 def task_query(tx, scope, allowed):
-    query = select(tasks).where(tasks.c.library_id == tx.lid)
+    query = select(tasks).where(tasks.c.library_id == tx.lid, tasks.c.trashed_at.is_(None),
+                                tasks.c.promoted_project_id.is_(None))
+    if scope["kind"] == "selected_objects":
+        return query.where(tasks.c.id.in_(scope.get("task_ids", [])))
     if scope["kind"] != "all":
         query = query.where(
             tasks.c.id.in_(
@@ -93,6 +121,11 @@ def validate(tx, request, evidence):
             )
             valid = (scope.get("include_tasks") and row and task_hash(row) == e["content_hash"]
                      and ("task_ids" not in scope or row["id"] in scope["task_ids"]))
+        elif kind == "project":
+            from .materials import project_evidence
+            valid = (scope["kind"] == "selected_objects"
+                     and e["source_id"] in scope.get("project_ids", [])
+                     and project_evidence(tx, [e["source_id"]])[0]["content_hash"] == e["content_hash"])
         elif kind == "pdf":
             row = asset(tx, e["source_id"])
             valid = (
