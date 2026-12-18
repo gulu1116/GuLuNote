@@ -73,6 +73,12 @@ const router = createBrowserRouter(
             Component: (await import("./pages/Reports")).default,
           })}
         />
+        <Route
+          path="tools/:tool?"
+          lazy={async () => ({
+            Component: (await import("./pages/Tools")).default,
+          })}
+        />
         <Route path="home" element={<Home />} />
         <Route path="library" element={<Library />} />
         <Route path="archive" element={<ArchiveRedirect />} />

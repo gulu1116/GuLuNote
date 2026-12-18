@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import {
+  excerpt,
   taskInView,
   taskWeekDay,
   taskOverdue,
@@ -106,4 +107,12 @@ it("week placement is unique and planned date wins over deadline", () => {
   expect(
     taskWeekDay({ ...t, date: "2026-12-31", due: "2027-01-02" }, "2026-12-30"),
   ).toBe("2026-12-31");
+});
+
+it("日记摘要优先显示手写内容，截断的速记链接也不显示内部编号", () => {
+  const day = "## [快速捕捉](#day-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee)\n\n";
+  const tag = "[速记](#capture-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee)";
+  expect(excerpt(day + tag + "\n\n开会记录")).toBe("开会记录");
+  expect(excerpt(day + tag.slice(0, 20))).toBe("速记");
+  expect(excerpt("写下速记和计划")).toBe("写下速记和计划");
 });

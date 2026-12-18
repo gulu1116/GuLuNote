@@ -538,6 +538,11 @@ function TaskEditor({
               拆分与关联
             </Link>
           ))}
+        {mode === "api" &&
+          capabilities()?.focus_enabled &&
+          !wrongScope &&
+          !dirty &&
+          !busy && <Link to={"/tools/focus?task=" + task.id}>开始专注</Link>}
         {!wrongScope && (
           <TaskSources
             task={base}

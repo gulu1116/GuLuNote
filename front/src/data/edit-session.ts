@@ -1,3 +1,4 @@
+import { capabilities } from "./server";
 import { local } from "./note-cache";
 import { uid, type Note } from "./types";
 
@@ -142,6 +143,10 @@ export async function persist(
       title: input.title,
       markdown: input.body,
       save_kind: manual ? "manual" : "auto",
+      ...(capabilities()?.activity_history_enabled ||
+      capabilities()?.word_history_enabled
+        ? { edited_at: new Date(draft.updatedAt).toISOString() }
+        : {}),
     };
     await tx.objectStore("outbox").put({
       operation_id: operation,

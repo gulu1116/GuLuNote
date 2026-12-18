@@ -315,6 +315,13 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
                         viewsEnabled: p.viewsEnabled,
                         reportsEnabled: p.reportsEnabled,
                         remindersEnabled: p.remindersEnabled,
+                        focusEnabled: p.focusEnabled,
+                        habitsEnabled: p.habitsEnabled,
+                        writingEnabled: p.writingEnabled,
+                        occasionsEnabled: p.occasionsEnabled,
+                        handoffEnabled: p.handoffEnabled,
+                        wordHistoryEnabled: p.wordHistoryEnabled,
+                        activityHistoryEnabled: p.activityHistoryEnabled,
                         aiEnabled: p.aiEnabled,
                         automationEnabled: p.automationEnabled,
                       }

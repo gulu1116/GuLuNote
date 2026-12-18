@@ -114,6 +114,13 @@ export type Preferences = {
   viewsEnabled?: boolean;
   reportsEnabled?: boolean;
   remindersEnabled?: boolean;
+  focusEnabled?: boolean;
+  habitsEnabled?: boolean;
+  writingEnabled?: boolean;
+  occasionsEnabled?: boolean;
+  handoffEnabled?: boolean;
+  wordHistoryEnabled?: boolean;
+  activityHistoryEnabled?: boolean;
   aiEnabled?: boolean;
   automationEnabled?: boolean;
   settingsRevision?: string;

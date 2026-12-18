@@ -1,0 +1,70 @@
+.tools-page {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding-bottom: 48px;
+}
+.tools-page > .page-head {
+  align-items: center;
+  margin-bottom: 12px;
+}
+.tools-page > .page-head .action-row {
+  flex: none;
+  gap: 18px;
+  margin: 0;
+}
+.tools-page > .page-head a {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  color: var(--sub);
+  text-decoration: none;
+  min-height: 40px;
+}
+.tools-page > .page-head a:hover {
+  color: var(--accent);
+}
+.tool-tabs {
+  display: flex;
+  gap: 5px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 20px;
+  overflow-x: auto;
+}
+.tool-tabs a {
+  padding: 10px 16px;
+  border-bottom: 2px solid transparent;
+  color: var(--sub);
+  white-space: nowrap;
+  text-decoration: none;
+}
+.tool-tabs a.active {
+  border-bottom-color: currentColor;
+  color: var(--accent);
+  font-weight: 600;
+}
+.tool-tabs a:hover {
+  background: var(--soft);
+  border-radius: 8px 8px 0 0;
+}
+@media (max-width: 480px) {
+  .tool-tabs {
+    gap: 0;
+  }
+  .tool-tabs a {
+    flex: auto;
+    padding-inline: 4px;
+    font-size: 14px;
+    text-align: center;
+  }
+  .tools-page > .page-head .action-row {
+    gap: 10px;
+  }
+}
+.tools-page > .page-head {
+  display: flex;
+  flex-wrap: nowrap;
+  justify-content: space-between;
+}
+.tools-page > .page-head h1 {
+  flex: 0 1 auto;
+}

@@ -75,13 +75,23 @@ export function validateFolder(folders: Folder[], folder: Folder) {
   )
     throw Error("此位置已有同名目录，请使用其他名称");
 }
-export const excerpt = (body: string) =>
-  body
+export function excerpt(body: string) {
+  // A list response may stop halfway through a managed diary marker.
+  let hasCapture = false;
+  const text = body
+    .replace(/^## \[快速捕捉\]\(#day-[a-f0-9-]+(?:\)|$)/gm, "")
+    .replace(/^\[速记\]\(#capture-[a-f0-9-]+(?:\)|$)/gm, () => {
+      hasCapture = true;
+      return "";
+    })
+    .trimStart()
     .replace(/^#[^\n]*\n+/, "")
     .split(/\n\s*\n/)[0]
     .replace(/[#>*`\[\]]/g, "")
     .replace(/\n+/g, "")
     .trim();
+  return text || (hasCapture ? "速记" : "");
+}
 export function relativeTime(value: string) {
   const d = (Date.now() - new Date(value).getTime()) / 3600000;
   if (d < 0.017) return "刚刚";

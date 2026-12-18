@@ -236,7 +236,7 @@ export function FeatureSettings({
           )}
         </fieldset>
         <fieldset>
-          <legend>日记录与行动 · 本库</legend>
+          <legend>记录、行动与工具 · 本库</legend>
           {(
             [
               ["periodEnabled", "日记录"],
@@ -248,6 +248,13 @@ export function FeatureSettings({
               ["viewsEnabled", "进阶视图"],
               ["reportsEnabled", "报表"],
               ["remindersEnabled", "提醒"],
+              ["focusEnabled", "专注计时"],
+              ["habitsEnabled", "习惯打卡"],
+              ["writingEnabled", "写作草稿与冲刺"],
+              ["occasionsEnabled", "倒数与纪念日"],
+              ["handoffEnabled", "提议与离线交接"],
+              ["wordHistoryEnabled", "记录字数变化"],
+              ["activityHistoryEnabled", "记录活跃分钟"],
             ] as const
           ).map(
             ([key, label]) =>
@@ -265,7 +272,7 @@ export function FeatureSettings({
                 </label>
               ),
           )}
-          <p>关闭后保留原文。重新开启不会自动补写旧日记。</p>
+          <p>关闭后保留原文和历史。字数与活跃分钟默认不记录，开启后只统计新编辑。</p>
         </fieldset>
         <fieldset>
           <legend>AI 与自动化 · 本库</legend>

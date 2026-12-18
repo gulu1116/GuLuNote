@@ -17,6 +17,13 @@ export function targets(p: Preferences) {
     views_enabled: p.viewsEnabled ?? false,
     reports_enabled: p.reportsEnabled ?? false,
     reminders_enabled: p.remindersEnabled ?? false,
+    focus_enabled: p.focusEnabled ?? false,
+    habits_enabled: p.habitsEnabled ?? false,
+    writing_enabled: p.writingEnabled ?? false,
+    occasions_enabled: p.occasionsEnabled ?? false,
+    handoff_enabled: p.handoffEnabled ?? false,
+    word_history_enabled: p.wordHistoryEnabled ?? false,
+    activity_history_enabled: p.activityHistoryEnabled ?? false,
     ai_enabled: p.aiEnabled ?? false,
     automation_enabled: p.automationEnabled ?? false,
   };

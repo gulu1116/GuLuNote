@@ -1,7 +1,8 @@
+import { availableTools } from "../lib/tools";
 import { capabilities } from "../data/server";
 import { createContext, useContext, useState } from "react";
 import { createPortal } from "react-dom";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { remember, workspace } from "../data/workspace";
 
@@ -17,6 +18,7 @@ export function NoteTools({
   disabled: boolean;
 }) {
   const slot = useContext(ToolSlot);
+  const { pathname } = useLocation();
   if (!slot) return null;
   return createPortal(
     <div className="action-row">
@@ -26,6 +28,9 @@ export function NoteTools({
       <button className="secondary" onClick={link}>
         关联笔记
       </button>
+      {capabilities()?.focus_enabled && pathname.startsWith("/notes/") && (
+        <Link to={"/tools/focus?note=" + pathname.split("/")[2]}>开始专注</Link>
+      )}
       <button
         className="secondary"
         onClick={() =>
@@ -65,6 +70,8 @@ export function WorkspaceTools({
     ["/settings/features", "功能管理"],
   ]);
   const cap = capabilities();
+  for (const [path, label] of availableTools(cap))
+    tools.set("/tools/" + path, label);
   if (cap?.projects_enabled) tools.set("/projects", "项目与领域");
   if (cap?.reports_enabled) tools.set("/reports", "报表与复盘");
   if (cap?.templates_enabled) tools.set("/templates", "模板");

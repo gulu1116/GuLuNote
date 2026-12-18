@@ -2,7 +2,12 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { today } from "../data/types";
 import { useLibrary } from "../data/context";
-import { api, ensureServerNote, writeRecoverable } from "../data/server";
+import {
+  api,
+  capabilities,
+  ensureServerNote,
+  writeRecoverable,
+} from "../data/server";
 import { workspace } from "../data/workspace";
 import { normalizePlanDate, shiftPlanDate } from "../lib/domain";
 import { scope, message } from "../captures/client";
@@ -96,6 +101,11 @@ export function WeekStrip() {
         {workspace().planner !== false && (
           <button onClick={() => navigate("/planner?view=day&date=" + day)}>
             当日计划
+          </button>
+        )}
+        {capabilities()?.habits_enabled && day <= now && (
+          <button onClick={() => navigate("/tools/habits?day=" + day)}>
+            打卡
           </button>
         )}
         <PeriodButton day={day} />

@@ -1,3 +1,4 @@
+import { availableTools } from "../lib/tools";
 import { ReminderCenter } from "./Reminders";
 import { CaptureButton } from "../captures";
 import { WorkspaceTools, ToolSlot } from "./WorkspaceTools";
@@ -271,6 +272,8 @@ export function AppShell() {
           "/resources",
           path.startsWith("/resources"),
         )}
+      {availableTools(capabilities()).length > 0 &&
+        nav("效率工具", "timer", "/tools", path.startsWith("/tools"))}
       {capabilities()?.reports_enabled &&
         nav("报表与复盘", "chart", "/reports", path === "/reports")}
       {local.knowledge !== false &&

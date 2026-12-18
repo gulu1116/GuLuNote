@@ -252,6 +252,9 @@ export function Detail({
         <span className="pj-grow" />
         <small>{states[p.status]}</small>
         {!area && b.enabled && <ProjectExport id={id} />}
+        {!area && can && capabilities()?.focus_enabled && (
+          <Link to={"/tools/focus?project=" + id}>开始专注</Link>
+        )}
         {can && (
           <button className="secondary" onClick={edit}>
             编辑

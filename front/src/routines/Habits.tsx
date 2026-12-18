@@ -1,3 +1,4 @@
+import { useSearchParams } from "react-router-dom";
 import { useState } from "react";
 import { Icon, Modal } from "../components/Primitives";
 import { type Clock, useRoutine, percent, moveDay } from "./shared";
@@ -39,7 +40,8 @@ const identity = (r: Habit) => ({ id: r.id, revision: r.revision });
 const done = (row: Habit, day: string) => typeof row.cells[day] === "string";
 
 export default function Habits() {
-  const [week, setWeek] = useState("");
+  const [params] = useSearchParams();
+  const [week, setWeek] = useState(params.get("day") || "");
   const [month, setMonth] = useState("");
   const [view, setView] = useState<"grid" | "list" | "manage">("grid");
   const [selected, setSelected] = useState("");

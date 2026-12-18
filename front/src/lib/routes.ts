@@ -11,6 +11,7 @@ const exact: Record<string, string> = {
   "/trash": "回收站",
 };
 const sections = [
+  ["/tools", "效率工具"],
   ["/projects", "项目与领域"],
   ["/resources", "剪藏与资料"],
   ["/sections/", "我的知识库"],

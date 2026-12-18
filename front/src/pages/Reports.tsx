@@ -6,6 +6,7 @@ import { today } from "../data/types";
 import { normalizePlanDate, shiftPlanDate } from "../lib/domain";
 import { PeriodButton } from "../captures/Periods";
 import "../styles/reports.css";
+import TimeReport, { type TimeData } from "./TimeReport";
 
 const sections = {
   all: "总览",
@@ -48,6 +49,7 @@ type Report = {
   start: string;
   end: string;
   version: string;
+  time?: TimeData;
   timezone: string;
   as_of: string;
   history_since?: string;
@@ -234,6 +236,7 @@ export default function Reports() {
   const [params, setParams] = useSearchParams();
   const now = today(data?.preferences.timezone);
   const kind = params.get("tab") || "all";
+  const time = kind === "time";
   const end = params.get("end") || now,
     start = params.get("start") || shiftPlanDate("day", now, -6);
   const [report, set] = useState<Report>();
@@ -251,9 +254,13 @@ export default function Reports() {
     const controller = new AbortController();
     fail("");
     set(undefined);
-    api<Report>("/reports?" + new URLSearchParams({ start, end }), {
-      signal: controller.signal,
-    })
+    api<Report>(
+      (time ? "/reports/time?" : "/reports?") +
+        new URLSearchParams({ start, end }),
+      {
+        signal: controller.signal,
+      },
+    )
       .then((r) => {
         if (!controller.signal.aborted) set(r);
       })
@@ -262,13 +269,13 @@ export default function Reports() {
           fail("无法读取报表，请检查时间范围和连接。");
       });
     return () => controller.abort();
-  }, [start, end, attempt, enabled]);
+  }, [start, end, attempt, enabled, time]);
   useEffect(() => {
     select(undefined);
     show(30);
   }, [kind, report]);
   function range(start: string, end: string) {
-    setParams({ tab: kind, start, end });
+    setParams({ ...Object.fromEntries(params), tab: kind, start, end });
   }
   if (!enabled)
     return (
@@ -291,7 +298,13 @@ export default function Reports() {
       </div>
       <nav aria-label="报表分类">
         {Object.entries(sections).map(([key, label]) =>
-          !report || report.groups[key] || key === "all" || key === "time" ? (
+          (
+            key === "clip"
+              ? capabilities()?.clips_enabled
+              : key === "area" || key === "project"
+                ? capabilities()?.projects_enabled
+                : true
+          ) ? (
             <button
               key={key}
               aria-pressed={key === kind}
@@ -322,7 +335,7 @@ export default function Reports() {
               range(normalizePlanDate("month", last), last);
             } else
               range(
-                value === "week" || value === "month"
+                value === "week" || value === "month" || value === "year"
                   ? normalizePlanDate(value, now)
                   : shiftPlanDate("day", now, 1 - Number(value)),
                 now,
@@ -338,6 +351,8 @@ export default function Reports() {
             </option>
           ))}
           <option value="week">本周</option>
+          <option value="year">今年</option>
+          <option value="1">今天</option>
           <option value="month">本月</option>
           <option value="last">上月</option>
         </select>
@@ -375,7 +390,14 @@ export default function Reports() {
             · 快照 {report.version}
           </p>
           {kind === "time" ? (
-            <p>尚未采集专注与计时数据。</p>
+            report.time && (
+              <TimeReport
+                data={report.time}
+                today={now}
+                start={start}
+                end={end}
+              />
+            )
           ) : (
             <>
               {kind !== "all" &&
