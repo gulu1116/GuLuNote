@@ -41,6 +41,13 @@ type Snapshot = {
 const defaults = "Doing,Todo";
 const cache = new Map<string, Snapshot>();
 const stateKey = () => "gulunote.action-states." + libraryScope();
+function storedStates() {
+  try {
+    return localStorage.getItem(stateKey()) ?? defaults;
+  } catch {
+    return defaults;
+  }
+}
 
 export function TaskTime({ task: t, base }: { task: Task; base: string }) {
   const f = localFacts(t, base);
@@ -138,9 +145,7 @@ export function Actions({
 }) {
   const { data, mode, accessDenied } = useLibrary();
   const [split, setSplit] = useState<Task>();
-  const [states, setStates] = useState(
-    () => localStorage.getItem(stateKey()) ?? defaults,
-  );
+  const [states, setStates] = useState(storedStates);
   const [limit, size] = useState(10),
     [version, refresh] = useState(0);
   const [error, fail] = useState(""),
@@ -153,13 +158,17 @@ export function Actions({
   const { perform, busy, notice } = useTaskAction();
   const reload = () => refresh((n) => n + 1);
   function toggle(value: string) {
-    localStorage.setItem(stateKey(), value);
+    try {
+      localStorage.setItem(stateKey(), value);
+    } catch {
+      /* 本次筛选仍可用 */
+    }
     setStates(value);
   }
   useEffect(() => {
     const focus = () => {
       if (!document.hidden) {
-        setStates(localStorage.getItem(stateKey()) ?? defaults);
+        setStates(storedStates());
         reload();
       }
     };

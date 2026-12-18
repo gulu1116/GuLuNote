@@ -99,6 +99,9 @@ export function NoteList({
                     {t}
                   </span>
                 ))}
+                {n.contentInferred && (
+                  <span className="tag">按历史更新时间回填</span>
+                )}
                 <time dateTime={n.updatedAt}>{relativeTime(n.updatedAt)}</time>
               </span>
             </button>

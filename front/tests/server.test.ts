@@ -583,7 +583,9 @@ it.each(["Home", "Planner"])(
     vi.doMock("../src/data/context", () => ({
       useLibrary: () => ({
         data,
-        run: (cmd: import("../src/data/repository").Command) => {
+        // SSR 没有 effect，取本地已读原行。写入仍走真实服务及回执路径。
+        mode: "demo",
+        runTask: (cmd: import("../src/data/repository").Command) => {
           action = server.executeServer(cmd);
           return action;
         },
@@ -593,6 +595,7 @@ it.each(["Home", "Planner"])(
       page === "Home"
         ? (await import("../src/pages/Home")).Home
         : (await import("../src/pages/Planner")).Planner;
+    const { Actions } = await import("../src/components/Actions");
     const buttons: Array<() => void> = [];
     function find(node: React.ReactNode) {
       React.Children.forEach(node, (child) => {
@@ -604,6 +607,8 @@ it.each(["Home", "Planner"])(
           }>(child)
         )
           return;
+        if (child.type === Actions)
+          find(Actions(child.props as React.ComponentProps<typeof Actions>));
         if (child.type === "button" && child.props.className === "check")
           buttons.push(child.props.onClick);
         find(child.props.children);

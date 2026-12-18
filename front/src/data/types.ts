@@ -21,6 +21,7 @@ export type Properties = {
 export type Note = Properties & {
   note_type?: string | null;
   displayPath?: string;
+  contentInferred?: boolean;
   origin?: import("./edit-session").Origin;
   treeRevision?: string;
   tagIds?: string[];

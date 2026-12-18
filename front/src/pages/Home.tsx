@@ -1,10 +1,10 @@
 import { Actions } from "../components/Actions";
 import { CaptureCard, InlineTodos } from "../captures";
-import { capabilities } from "../data/server";
+import { capabilities, libraryScope } from "../data/server";
 import { readHome, type HomeData } from "../data/server";
 import { demoMode } from "../data/repository";
 import { useState, useRef, useEffect } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useOutletContext } from "react-router-dom";
 import { useLibrary } from "../data/context";
 
 import { NoteList } from "../components/NoteList";
@@ -13,6 +13,7 @@ export function Home() {
   const { data } = useLibrary();
   const [result, setResult] = useState<HomeData>();
   const [error, setError] = useState("");
+  const [stamp, setStamp] = useState("");
   const [attempt, retry] = useState(0);
   const version = data!.listingGeneration;
   useEffect(() => {
@@ -22,7 +23,10 @@ export function Home() {
 
     void readHome()
       .then((r) => {
-        if (active) setResult(r);
+        if (active) {
+          setResult(r);
+          setStamp(new Date().toLocaleString("zh-CN"));
+        }
       })
       .catch((e) => {
         if (active) setError(e.message);
@@ -36,7 +40,7 @@ export function Home() {
       <>
         {error && (
           <p role="alert">
-            {error}{" "}
+            {error} {stamp && "显示上次读取结果 " + stamp}{" "}
             <button onClick={() => retry((a) => a + 1)}>重新读取</button>
           </p>
         )}
@@ -77,26 +81,134 @@ export function HomeContent({
   dashboard?: HomeData;
   notice: string;
 }) {
-  const { data } = useLibrary();
+  const shell = useOutletContext<{
+    createNote: () => Promise<void>;
+    creating: boolean;
+  }>();
   const navigate = useNavigate();
   const [tab, setTab] = useState<"recent" | "pinned">("recent");
   const tabs = useRef<HTMLDivElement>(null);
   const cards = {
+    notes: "最近写下和置顶",
     actions: "今日行动",
     inbox: "待整理笔记",
     ...(capabilities()?.capture_enabled ? { capture: "未处理速记" } : {}),
     ...(capabilities()?.inline_todos_enabled ? { inline: "文内待办" } : {}),
   };
-  const [layout, arrange] = useState<string[]>(
-    () =>
-      JSON.parse(localStorage.getItem("home-layout") || "null") ??
-      Object.keys(cards),
-  );
+  const layoutKey = "home-layout." + libraryScope();
+  const [layout, arrange] = useState<string[]>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(layoutKey) || "null");
+      if (Array.isArray(saved))
+        return [...new Set(saved.filter((k) => typeof k === "string"))];
+    } catch {
+      /* 存储不可用时采用默认布局 */
+    }
+    return Object.keys(cards);
+  });
+  const visible = layout.filter((id) => Object.hasOwn(cards, id));
   function update(items: string[]) {
     arrange(items);
-    localStorage.setItem("home-layout", JSON.stringify(items));
+    try {
+      localStorage.setItem(layoutKey, JSON.stringify(items));
+    } catch {
+      /* 仅当前页有效 */
+    }
   }
   const totals = dashboard?.totals;
+  const notes = (
+    <section className="notes-panel glass">
+      <div className="panel-head">
+        <div
+          className="tabs"
+          role="tablist"
+          aria-label="首页笔记视图"
+          ref={tabs}
+          onKeyDown={(e) => {
+            if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) {
+              e.preventDefault();
+              const buttons =
+                tabs.current!.querySelectorAll<HTMLButtonElement>("[role=tab]");
+              const i =
+                e.key === "Home"
+                  ? 0
+                  : e.key === "End"
+                    ? 1
+                    : document.activeElement === buttons[0]
+                      ? 1
+                      : 0;
+              buttons[i].focus();
+            }
+          }}
+        >
+          {(["recent", "pinned"] as const).map((t, i) => (
+            <button
+              className="tab"
+              key={t}
+              id={`tab-${t}`}
+              role="tab"
+              aria-selected={tab === t}
+              aria-controls="notes-body"
+              tabIndex={tab === t ? 0 : -1}
+              onClick={() => setTab(t)}
+            >
+              {i ? "置顶" : "最近写下"}
+              <small>{totals?.[t] ?? "—"}</small>
+            </button>
+          ))}
+        </div>
+        <button className="text-button" onClick={() => navigate("/library")}>
+          查看全部 <Icon name="arrow" />
+        </button>
+      </div>
+      <div
+        id="notes-body"
+        className="note-list"
+        role="tabpanel"
+        tabIndex={0}
+        aria-labelledby={`tab-${tab}`}
+      >
+        {!totals && <p role="status">{notice}</p>}
+        {dashboard &&
+          (["recent", "pinned"] as const).map((key) => (
+            <div hidden={tab !== key} key={key} data-home-list={key}>
+              <NoteList
+                notes={dashboard[key]}
+                empty={
+                  !totals
+                    ? notice
+                    : key === "pinned"
+                      ? "还没有置顶笔记"
+                      : "还没有笔记。先写一篇，再慢慢归类。"
+                }
+              />
+            </div>
+          ))}
+      </div>
+    </section>
+  );
+  function card(id: string) {
+    return id === "notes" ? (
+      notes
+    ) : id === "actions" ? (
+      <Actions key={id} compact />
+    ) : id === "capture" ? (
+      <CaptureCard key={id} />
+    ) : id === "inline" ? (
+      <InlineTodos key={id} compact />
+    ) : (
+      <section key={id} className="task-card glass action-summary">
+        <div className="card-title">
+          <h2>待整理笔记</h2>
+          <small>{totals?.inbox ?? "—"} 篇</small>
+        </div>
+        {!totals && <p>{notice}</p>}
+        <button className="task-footer" onClick={() => navigate("/inbox")}>
+          进入待整理 <Icon name="arrow" />
+        </button>
+      </section>
+    );
+  }
   return (
     <>
       <div className="page-head">
@@ -106,82 +218,36 @@ export function HomeContent({
         </div>
       </div>
       <div className="home-grid">
-        <section className="notes-panel glass">
-          <div className="panel-head">
-            <div
-              className="tabs"
-              role="tablist"
-              aria-label="首页笔记视图"
-              ref={tabs}
-              onKeyDown={(e) => {
-                if (
-                  ["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)
-                ) {
-                  e.preventDefault();
-                  const buttons =
-                    tabs.current!.querySelectorAll<HTMLButtonElement>(
-                      "[role=tab]",
-                    );
-                  const i =
-                    e.key === "Home"
-                      ? 0
-                      : e.key === "End"
-                        ? 1
-                        : document.activeElement === buttons[0]
-                          ? 1
-                          : 0;
-                  buttons[i].focus();
-                }
-              }}
-            >
-              {(["recent", "pinned"] as const).map((t, i) => (
+        <div>
+          {visible.length ? (
+            card(visible[0])
+          ) : (
+            <section className="glass action-summary">
+              <h2>工作台已清空</h2>
+              <div className="task-tools">
                 <button
-                  className="tab"
-                  key={t}
-                  id={`tab-${t}`}
-                  role="tab"
-                  aria-selected={tab === t}
-                  aria-controls="notes-body"
-                  tabIndex={tab === t ? 0 : -1}
-                  onClick={() => setTab(t)}
+                  className="secondary"
+                  onClick={() => navigate("/search")}
                 >
-                  {i ? "置顶" : "最近写下"}
-                  <small>{totals?.[t] ?? "—"}</small>
+                  搜索
                 </button>
-              ))}
-            </div>
-            <button
-              className="text-button"
-              onClick={() => navigate("/library")}
-            >
-              查看全部 <Icon name="arrow" />
-            </button>
-          </div>
-          <div
-            id="notes-body"
-            className="note-list"
-            role="tabpanel"
-            tabIndex={0}
-            aria-labelledby={`tab-${tab}`}
-          >
-            {!totals && <p role="status">{notice}</p>}
-            {dashboard &&
-              (["recent", "pinned"] as const).map((key) => (
-                <div hidden={tab !== key} key={key} data-home-list={key}>
-                  <NoteList
-                    notes={dashboard[key]}
-                    empty={
-                      !totals
-                        ? notice
-                        : key === "pinned"
-                          ? "还没有置顶笔记"
-                          : "还没有笔记。先写一篇，再慢慢归类。"
-                    }
-                  />
-                </div>
-              ))}
-          </div>
-        </section>
+                <button
+                  className="primary"
+                  disabled={shell?.creating}
+                  onClick={() => void shell?.createNote()}
+                >
+                  新建笔记
+                </button>
+                <button
+                  className="text-button"
+                  onClick={() => update(Object.keys(cards))}
+                >
+                  恢复默认布局
+                </button>
+              </div>
+            </section>
+          )}
+        </div>
         <div className="side-stack">
           <details className="action-summary glass">
             <summary>调整工作台</summary>
@@ -221,31 +287,9 @@ export function HomeContent({
               恢复默认布局
             </button>
           </details>
-          {layout
-            .filter((id) => id in cards)
-            .map((id) =>
-              id === "actions" ? (
-                <Actions key={id} compact />
-              ) : id === "capture" ? (
-                <CaptureCard key={id} />
-              ) : id === "inline" ? (
-                <InlineTodos key={id} compact />
-              ) : (
-                <section key={id} className="task-card glass action-summary">
-                  <div className="card-title">
-                    <h2>待整理笔记</h2>
-                    <small>{totals?.inbox ?? "—"} 篇</small>
-                  </div>
-                  {!totals && <p>{notice}</p>}
-                  <button
-                    className="task-footer"
-                    onClick={() => navigate("/inbox")}
-                  >
-                    进入待整理 <Icon name="arrow" />
-                  </button>
-                </section>
-              ),
-            )}
+          {visible.slice(1).map((id) => (
+            <div key={id}>{card(id)}</div>
+          ))}
         </div>
       </div>
     </>

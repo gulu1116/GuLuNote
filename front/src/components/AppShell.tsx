@@ -439,7 +439,7 @@ export function AppShell() {
             </div>
           ) : data ? (
             <ToolSlot.Provider value={slot}>
-              <Outlet />
+              <Outlet context={{ createNote: create, creating }} />
             </ToolSlot.Provider>
           ) : (
             <div className="content-panel glass">

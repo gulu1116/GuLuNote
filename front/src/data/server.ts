@@ -707,9 +707,9 @@ async function fetchServer(): Promise<LibraryData> {
       settingsRevision,
       settingsScope: libraryScope(),
       retentionDays: nextSettings.trash_retention_days?.value ?? 0,
-      captureEnabled:nextSettings.capture_enabled?.value??false,
-      periodEnabled:nextSettings.period_enabled?.value??false,
-      inlineTodosEnabled:nextSettings.inline_todos_enabled?.value??false,
+      captureEnabled: nextSettings.capture_enabled?.value ?? false,
+      periodEnabled: nextSettings.period_enabled?.value ?? false,
+      inlineTodosEnabled: nextSettings.inline_todos_enabled?.value ?? false,
       aiEnabled: nextSettings.ai_enabled?.effective ?? false,
       automationEnabled: nextSettings.automation_enabled?.value ?? false,
       historyLimit: nextSettings.version_limit.value,
@@ -1862,20 +1862,28 @@ async function synchronizeOnce() {
     const updates: { id: string; revision: string }[] = [];
     for (const id of affectedTasks) {
       const row = await api("/tasks/" + encodeURIComponent(id));
-      if (row.id !== id || !sameScope(row, { library_id: library, library_epoch: epoch }))
+      if (
+        row.id !== id ||
+        !sameScope(row, { library_id: library, library_epoch: epoch })
+      )
         throw Error("知识库已变化，请重新加载。");
       updates.push(row);
     }
     const mergeTasks = (data: LibraryData) => {
       for (const row of updates) {
         const current = data.tasks.find((t) => t.id === row.id);
-        if (current && BigInt(current.revision!) >= BigInt(row.revision)) continue;
+        if (current && BigInt(current.revision!) >= BigInt(row.revision))
+          continue;
         data = mergeTask(data, row);
       }
       return data;
     };
     await refreshNotes([...affected], {
-      cursor, prior, library, epoch, tree,
+      cursor,
+      prior,
+      library,
+      epoch,
+      tree,
       mergeTasks: updates.length ? mergeTasks : undefined,
     });
   } else if ((await sharedCursor(epoch)) !== prior)
@@ -2811,6 +2819,11 @@ export async function readHome(): Promise<HomeData> {
         bodyLoaded: false,
         origin: undefined,
         cached: false,
+        updatedAt:
+          key === "recent"
+            ? rows[i].content_updated_at || n.updatedAt
+            : n.updatedAt,
+        contentInferred: key === "recent" && rows[i].content_inferred === true,
         displayPath: [sectionNames[n.section], ...rows[i].folder_path].join(
           " / ",
         ),

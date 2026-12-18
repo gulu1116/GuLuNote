@@ -20,6 +20,7 @@ import {
 } from "../lib/domain";
 import { Icon, PageHead, ErrorMessage, Empty } from "../components/Primitives";
 import { TaskDialog } from "../components/TaskDialog";
+import { useTaskWindow } from "../components/TaskWindow";
 import { Planning } from "../components/Planning";
 import { WeekPlanner } from "../components/WeekPlanner";
 export function Planner() {
@@ -65,6 +66,7 @@ export function Planner() {
     ((view === "week" && calendar) || view === "future" || view === "schedule");
   const custom =
     planned ||
+    (view === "overdue" && mode === "api") ||
     ["today", "missed", "reschedule", "cancelled", "inline"].includes(view);
   const [clock, setClock] = useState(() => new Date());
   useEffect(() => {
@@ -144,15 +146,24 @@ export function Planner() {
     : "none";
   const tomorrow = shiftPlanDate("day", now, 1);
   const overdueCount = data!.tasks.filter((t) => taskOverdue(t, now)).length;
-  const rows = data!.tasks
+  const listed = useTaskWindow(
+    view,
+    date,
+    query,
+    priority,
+    !custom && view !== "overdue",
+  );
+  const hasMore = listed.active ? !!listed.result?.next : !!data!.taskCursor;
+  const rows = (listed.result?.items ?? data!.tasks)
     .map((t) => normalizeTask(t, zone))
     .filter((t) => !priority || t.priority === priority)
     .filter(
       (t) =>
-        taskInView(t, view, view === "overdue" ? now : date, now) &&
-        `${t.title} ${t.description}`
-          .toLocaleLowerCase()
-          .includes(query.trim().toLocaleLowerCase()),
+        listed.result ||
+        (taskInView(t, view, view === "overdue" ? now : date, now) &&
+          `${t.title} ${t.description}`
+            .toLocaleLowerCase()
+            .includes(query.trim().toLocaleLowerCase())),
     )
     .sort(
       (a, b) =>
@@ -353,7 +364,7 @@ export function Planner() {
           ))}
         </nav>
         <div className="planner-content" ref={list}>
-          {!custom && <MoreTasks />}
+          {listed.active ? listed.controls : !custom && <MoreTasks />}
           <div className="planner-toolbar">
             <h2>{view === "week" ? "周计划" : views[view]}</h2>
             <button className="primary" onClick={() => create(newTask(title))}>
@@ -565,7 +576,9 @@ export function Planner() {
             />
           ) : view === "today" ? (
             <Actions open={setEditing} query={query} />
-          ) : view === "missed" || view === "reschedule" ? (
+          ) : view === "missed" ||
+            view === "reschedule" ||
+            (view === "overdue" && mode === "api") ? (
             <Actions key={view} review={view} open={setEditing} query={query} />
           ) : view === "cancelled" ? (
             <InactiveTasks query={query} />
@@ -583,8 +596,8 @@ export function Planner() {
               )}
               <div className="planner-summary">
                 <span>
-                  {data!.taskCursor && "已加载 "} {todo.length} 项待完成 ·{" "}
-                  {done.length} 项已完成
+                  {hasMore && "已加载 "} {todo.length} 项待完成 · {done.length}{" "}
+                  项已完成
                 </span>
                 <label className="checkline">
                   <input
@@ -622,13 +635,15 @@ export function Planner() {
                       {tasks.map((t) => row(t))}
                     </section>
                   ))}
-                  {!data!.taskCursor && !todo.length && (
-                    <Empty>
-                      {query
-                        ? "没有找到匹配的事项。"
-                        : "当前清单没有待完成事项，可以在上方添加。"}
-                    </Empty>
-                  )}
+                  {!hasMore &&
+                    !todo.length &&
+                    (!listed.active || listed.result) && (
+                      <Empty>
+                        {query
+                          ? "没有找到匹配的事项。"
+                          : "当前清单没有待完成事项，可以在上方添加。"}
+                      </Empty>
+                    )}
                   {showDone && (
                     <section
                       className="completed-tasks"

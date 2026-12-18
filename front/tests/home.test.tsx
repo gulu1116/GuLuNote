@@ -16,6 +16,8 @@ function sample() {
       section_id: "work",
       revision: "2",
       updated_at: "2026-01-01T00:00:00Z",
+      content_updated_at: "2025-12-15T00:00:00Z",
+      content_inferred: i === 0,
       created_at: "2026-01-01T00:00:00Z",
     }));
   return {
@@ -79,6 +81,9 @@ it("renders both six-ID panels and complete counts without relying on cached row
   expect(ids).toEqual([...page.recent, ...page.pinned].map((r) => r.id));
   expect(ids).toHaveLength(12);
   expect(html).toContain("parent / hidden");
+  expect(result.recent[0].updatedAt).toBe("2025-12-15T00:00:00Z");
+  expect(result.pinned[0].updatedAt).toBe("2026-01-01T00:00:00Z");
+  expect(html.match(/按历史更新时间回填/g)).toHaveLength(1);
   expect(html).toContain("<small>46</small>");
   expect(html).toContain("<small>9</small>");
   expect(html).toContain("35 篇");
