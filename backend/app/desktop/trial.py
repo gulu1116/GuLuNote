@@ -169,4 +169,4 @@ class SourceDatabase(Database):
             raise
 
     def identity(self, conn):
-        return self._identity(conn, self.trial_program.identity["version"])
+        return self._identity(conn, self.trial_program.identity["version"], identity_only=True)

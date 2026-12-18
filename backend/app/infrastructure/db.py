@@ -76,8 +76,10 @@ class Database:
 
         return self._identity(conn, __version__)
 
-    def _identity(self, conn, program):
-        lib = conn.execute(select(libraries)).mappings().one()
+    def _identity(self, conn, program, *, identity_only=False):
+        # 离线维护读取的旧库可能还没有新版业务列。
+        query = select(libraries.c.id, libraries.c.epoch) if identity_only else select(libraries)
+        lib = conn.execute(query).mappings().one()
         target = self.gate.original
         if target:
             require(

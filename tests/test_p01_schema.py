@@ -97,3 +97,20 @@ def test_nested_legacy_receipt_copy():
         upgrade_snapshot(rows, meta, "0017_library_safety")
     assert (failure.value.code, failure.value.status) == ("INVALID_BACKUP", 422)
     assert json.dumps([rows, meta]) == original
+
+
+def test_offline_source_identity_before_action_defaults():
+    from types import SimpleNamespace
+    from sqlalchemy import create_engine
+    from app.desktop.trial import SourceDatabase
+
+    source = SourceDatabase.__new__(SourceDatabase)
+    source.trial_program = SimpleNamespace(identity={"version": "0.4.1"})
+    source.gate = SimpleNamespace(original={"library_id": "prior", "epoch": "original"})
+    with create_engine("sqlite://").begin() as conn:
+        conn.exec_driver_sql("CREATE TABLE libraries (id TEXT, epoch TEXT)")
+        conn.exec_driver_sql("INSERT INTO libraries VALUES ('prior', 'original')")
+        assert source.identity(conn)["id"] == "prior"
+        source.gate.original["epoch"] = "changed"
+        with pytest.raises(Problem):
+            source.identity(conn)
