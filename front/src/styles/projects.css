@@ -94,7 +94,7 @@
   display: grid;
   gap: 5px;
 }
-.pj-form :is(input, textarea, select) {
+.pj-form label :is(input:not([type="checkbox"]), textarea, select) {
   width: 100%;
   min-width: 0;
 }
@@ -114,4 +114,74 @@
 .pj summary {
   cursor: pointer;
   color: var(--accent);
+}
+
+:is(.pj, .pj-form) :is(input:not([type="checkbox"]), textarea, select) {
+  background: rgb(var(--paper));
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  min-height: 40px;
+  color: var(--ink);
+  padding: 8px 10px;
+  font: inherit;
+}
+:is(.pj, .pj-form) input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  flex: none;
+  accent-color: var(--accent);
+}
+.pj-form .pj-row :is(input[type="number"], input[type="date"]) {
+  max-width: 165px;
+}
+.pj-form .pj-row input:disabled {
+  opacity: 0.6;
+}
+.pj .pj-tabs {
+  gap: 8px;
+}
+.pj .pj-tabs :is(a, button) {
+  border: 0;
+  background: transparent;
+  padding: 9px 12px;
+  border-radius: 8px 8px 0 0;
+}
+.pj .pj-tabs :is([aria-pressed="true"], [aria-current="page"]) {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  box-shadow: inset 0 -2px var(--accent);
+}
+.pj .pj-tabs :is(a, button):hover {
+  background: var(--soft);
+}
+@media (max-width: 600px) {
+  .pj-form .pj-row:has(input[aria-label="任务名称"]) {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    gap: 6px;
+    border-bottom: 1px solid var(--line);
+    padding-bottom: 10px;
+  }
+  .pj-form .pj-row input[aria-label="任务名称"] {
+    grid-column: 2 / 4;
+  }
+  .pj-form .pj-row input:is([type="date"], [type="number"]) {
+    grid-column: 2;
+  }
+  .pj-row > span.pj-grow:empty {
+    flex-basis: 0;
+  }
+  .pj .pj-row {
+    gap: 8px;
+  }
+  .pj .pj-tabs {
+    gap: 3px;
+  }
+  .pj .pj-tabs :is(a, button) {
+    padding: 9px;
+  }
+}
+.pj-form .pj-row label:has(input[type="date"]) {
+  display:grid;
+  grid-template-columns: minmax(0,1fr);
 }

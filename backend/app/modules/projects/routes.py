@@ -78,7 +78,9 @@ def snapshot(db, c, task_id):
         return [
             dict(r)
             for r in c.execute(
-                select(*(cols or [table])).where(table.c.library_id == lid, where)
+                select(*(cols or [table]))
+                .where(table.c.library_id == lid, where)
+                .order_by(*([tasks.c.created_at, tasks.c.id] if table is tasks else []))
             ).mappings()
         ]
 
