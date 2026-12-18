@@ -135,7 +135,8 @@ def verified_line(conn, lid, kind, sid, revision, body, cmd):
     )).mappings().first()
     current = next((r for r in parse(body) if row and r["position"] == row["position"]), None)
     require(row and current and current["line_hash"] == row["line_hash"]
-            and current["checked"] == row["checked"], "REVISION_CONFLICT",
+            and current["excerpt"] == row["excerpt"] and current["checked"] == row["checked"],
+            "REVISION_CONFLICT",
             "Reopen the source and check the original line")
     return row
 

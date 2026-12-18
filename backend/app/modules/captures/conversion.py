@@ -6,6 +6,7 @@ from typing import Literal
 from zoneinfo import ZoneInfo
 
 from fastapi import Request
+from markdown_it import MarkdownIt
 from pydantic import Field, StrictBool, model_validator
 from sqlalchemy import select, update
 
@@ -15,14 +16,17 @@ from app.infrastructure.edit import check, note_proof, proof, task_proof
 from app.infrastructure.schema import events
 from app.infrastructure.uow import locked_tx, transact
 from app.main import respond, response
-from app.modules.assets.schema import refs
+from app.modules.assets.schema import assets, refs
+from app.modules.assets.service import intact_original
 from app.modules.catalog import service as catalog
 from app.modules.catalog.schema import tags
 from app.modules.notes import editing, lifecycle, service as notes
+from app.modules.notes.document_parser import parse
 from app.modules.notes.routes import Metadata, New as NewNote
 from app.modules.properties import NoteType
 from app.modules.tasks import service as tasks
 from app.modules.tasks.routes import New as NewTask
+from app.modules.transfer.links import rewrite
 
 from . import access, diary, inline, service
 from .models import Id, Modify
@@ -83,6 +87,50 @@ def source(db, tx, kind, sid):
     return row, state
 
 
+def line_markdown(text, markdown):
+    # 引用式图片的定义可在行外，仅解析本行实际使用的原件地址，不拷贝定义段。
+    if "[" not in text or "]:" not in markdown or "asset:" not in markdown:
+        return text
+    parser = MarkdownIt("commonmark", {"html": False, "store_labels": True})
+    env = {}
+    parser.parse(markdown, env)
+    definitions = {}
+    for child in parser.parseInline(text, env)[0].children or []:
+        label = child.meta.get("label")
+        href = child.attrGet("src") or child.attrGet("href") or ""
+        if label and href.startswith("asset:"):
+            definitions[label] = href
+    return text + "".join(f"\n\n[{label}]: {href}" for label, href in definitions.items())
+
+
+def selected_content(db, tx, cmd, state, line):
+    if not line:
+        return state["markdown"], state["assets"]
+    # 摘录来自已核对的原行。整篇附件清单不能充当这行的引用清单。
+    body = line_markdown(line["excerpt"], state["markdown"])
+    ids = parse(body)[1]
+    if not ids:
+        return body, []
+    if cmd.source_type == "note":
+        owner = (assets.c.owner_note_id == cmd.source_id) & assets.c.capture_id.is_(None)
+        kind = "current"
+    else:
+        owner = (assets.c.capture_id == cmd.source_id) & assets.c.owner_note_id.is_(None)
+        kind = "capture"
+    originals = tx.conn.execute(select(assets).join(refs, refs.c.asset_id == assets.c.id).where(
+        assets.c.library_id == tx.lid, assets.c.id.in_(ids), assets.c.state == "ready", owner,
+        refs.c.ref_kind == kind, refs.c.ref_owner_id == cmd.source_id,
+    ).order_by(assets.c.id)).mappings().all()
+    require(len(originals) == len(ids) and all(intact_original(db.asset_root, a) for a in originals),
+            "ASSET_NOT_READY", "Check the selected line's original attachments", 422)
+    linked = [dict(id=a["id"], name=a["original_name"], mime=a["mime"], sha256=a["sha256"],
+                   size=a["bytes"]) for a in originals]
+    # 目标使用需复核原属主读取权限的下载链接，不能将原件登记为目标自有。
+    body = rewrite(body, {"asset:" + aid: f"/api/v1/assets/{aid}/download" for aid in ids})
+    require(not parse(body)[1], "ASSET_NOT_READY", "Check the attachment link", 422)
+    return body, linked
+
+
 def preview(db, tx, cmd):
     from .routes import verify
 
@@ -99,11 +147,11 @@ def preview(db, tx, cmd):
     if existing and not cmd.another:
         access.target(tx, existing["target_type"], existing["target_id"])
     fields = cmd.fields
-    body = state["markdown"]
+    body, linked = selected_content(db, tx, cmd, state, line)
     title = fields.title
     if title is None:
         title = line["excerpt"] if line else next((s for s in body.splitlines() if s.strip()), "")
-        if not title.strip() and state["assets"]:
+        if not title.strip() and not line and linked:
             at = row["captured_at"].replace(tzinfo=UTC).astimezone(ZoneInfo(row["timezone"]))
             title = f"图片记录 · {at:%Y-%m-%d %H:%M}"
     require(0 < len(title.strip()) <= 512, "INVALID_INPUT", "Check the title length", 422)
@@ -125,8 +173,8 @@ def preview(db, tx, cmd):
         require(len(dependencies["tags"]) == len(fields.tag_ids), "INVALID_INPUT", "Check tags", 422)
     inputs = cmd.model_dump(mode="json", exclude={"operation_id", "preview_token"}, exclude_unset=True)
     sign = proof(db, tx.conn, tx.library, "conversion_preview", state,
-                 [inputs, dependencies, state["targets"], state["assets"], title])
-    result = dict(title=title.strip(), markdown=body, assets=state["assets"],
+                 [inputs, dependencies, state["targets"], body, linked, title])
+    result = dict(title=title.strip(), markdown=body, assets=linked,
                   existing=existing if not cmd.another else None, preview_token=sign["edit_token"])
     return result, row, line
 
@@ -134,8 +182,9 @@ def preview(db, tx, cmd):
 def new_target(db, tx, cmd, view):
     common = dict(operation_id=tx.operation_id, library_id=tx.lid, library_epoch=tx.epoch)
     body = view["markdown"]
-    for asset in view["assets"]:
-        body += f"\n\n[附件 · {asset['name']}](/api/v1/assets/{asset['id']}/download)"
+    if not cmd.line_id:
+        for asset in view["assets"]:
+            body += f"\n\n[附件 · {asset['name']}](/api/v1/assets/{asset['id']}/download)"
     f = cmd.fields
     if cmd.target_type == "task":
         return tasks.save(tx, NewTask(
@@ -207,8 +256,8 @@ def confirm(db, tx, cmd):
         True if cmd.check_source else None, "convert")
     converted["target_hash"] = target_hash(db, tx, cmd.target_type, target["id"])
     tx.conn.execute(v.insert().values(**converted))
-    for aid in cmd.asset_ids:
-        tx.conn.execute(refs.insert().values(asset_id=aid, ref_kind="conversion", ref_owner_id=cid))
+    for asset in view["assets"]:
+        tx.conn.execute(refs.insert().values(asset_id=asset["id"], ref_kind="conversion", ref_owner_id=cid))
     tx.change("conversion", cid, 1)
     tx.event("conversion", cid, "create", None, 1, delta=result(converted))
     return result(converted)
