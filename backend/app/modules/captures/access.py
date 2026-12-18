@@ -32,6 +32,9 @@ def capture(tx, cid, *, trash=False):
 
 
 def target(tx, kind, tid):
+    if kind == "project":
+        from app.modules.projects.relations import subject
+        return subject(tx, kind, tid)
     if kind == "note":
         return notes.get(tx.conn, tx.lid, tid)
     row = tasks.find(tx.conn, tx.lid, tid)

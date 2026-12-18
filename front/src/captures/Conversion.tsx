@@ -39,7 +39,7 @@ type Preview = {
   preview_token: string;
 };
 const targetLabel = (target: Target) =>
-  target.target_type === "task" ? "任务" : "笔记";
+  ({ task: "任务", note: "笔记", project: "项目" })[target.target_type];
 
 async function guardNote(id: string, epoch: string) {
   await savePendingEditor(id);
@@ -103,9 +103,12 @@ export function Convert({ origin, kind, line }: Props) {
         await guardNote(target.target_id, origin.library_epoch);
       const path = "/conversions/" + target.conversion_id;
       const state = await api(path);
-      const warning = state.can_recycle
-        ? "目标未改动，将移入回收站。"
-        : "目标已变更、有其他引用或不可用，将保留目标。";
+      const warning =
+        target.target_type === "project"
+          ? "仅解除关联，保留项目。"
+          : state.can_recycle
+            ? "目标未改动，将移入回收站。"
+            : "目标已变更、有其他引用或不可用，将保留目标。";
       if (!confirm(warning + "是否撤销本次转化？")) return;
       const result = await writeRecoverable(
         path + "/undo",
@@ -187,7 +190,7 @@ function ConversionDialog({
         ? "图片记录 · " + capture.day_key + " " + timeLabel(capture)
         : ""));
   const [title, setTitle] = useState(() => suggestion(line));
-  const [type, target] = useState<"note" | "task">("task");
+  const [type, target] = useState<Target["target_type"]>("task");
   const [section, setSection] = useState<Section>("inbox");
   const [folder, setFolder] = useState("");
   const [noteType, setType] = useState("");
@@ -214,22 +217,24 @@ function ConversionDialog({
     try {
       if (kind === "note") await guardNote(origin.id, origin.library_epoch);
       const fields =
-        type === "task"
-          ? {
-              title: title.trim(),
-              note_ids: source && keep ? [source] : [],
-              plan_kind: plan ? "day" : "none",
-              plan_start: plan || null,
-              start_at: start || null,
-              end_at: end || null,
-            }
-          : {
-              title: title.trim(),
-              folder_id:
-                folder || rootOptions().find((s) => s.code === section)?.id,
-              note_type: noteType || null,
-              tag_ids: tags,
-            };
+        type === "project"
+          ? { title: title.trim() }
+          : type === "task"
+            ? {
+                title: title.trim(),
+                note_ids: source && keep ? [source] : [],
+                plan_kind: plan ? "day" : "none",
+                plan_start: plan || null,
+                start_at: start || null,
+                end_at: end || null,
+              }
+            : {
+                title: title.trim(),
+                folder_id:
+                  folder || rootOptions().find((s) => s.code === section)?.id,
+                note_type: noteType || null,
+                tag_ids: tags,
+              };
       const input = {
         ...expected(origin),
         source_id: origin.id,
@@ -293,7 +298,13 @@ function ConversionDialog({
   }
   return (
     <Modal
-      title={another ? "再转一份" : "转为笔记或任务"}
+      title={
+        another
+          ? "再转一份"
+          : kind === "capture" && flags().projects_enabled
+            ? "转化速记"
+            : "转为笔记或任务"
+      }
       onClose={() => {
         if (
           !busy &&
@@ -308,13 +319,16 @@ function ConversionDialog({
             目标
             <select
               value={type}
-              onChange={(e) => target(e.target.value as "note" | "task")}
+              onChange={(e) => target(e.target.value as Target["target_type"])}
             >
               <option value="task">任务</option>
               <option value="note">笔记</option>
+              {kind === "capture" && !line && flags().projects_enabled && (
+                <option value="project">项目</option>
+              )}
             </select>
           </label>
-          {!!lines.length && (
+          {type !== "project" && !!lines.length && (
             <label>
               转化范围
               <select
@@ -343,7 +357,9 @@ function ConversionDialog({
           {title.length > 512 && (
             <small>标题最多 512 字，请缩短标题，全文仍保留</small>
           )}
-          {type === "task" ? (
+          {type === "project" ? (
+            <p>速记全文将成为项目说明。</p>
+          ) : type === "task" ? (
             <>
               <label>
                 安排日
@@ -475,7 +491,7 @@ function ConversionDialog({
         {(preview?.view.assets ?? (line ? [] : origin.assets)).map((file) => (
           <p key={file.id}>{file.name} · 引用原附件</p>
         ))}
-        <p>保留原文并添加目标链接 · 项目功能未启用</p>
+        <p>保留原文并添加目标链接</p>
         {issue && <p role="alert">{issue}</p>}
         <div className="capture-bar">
           {preview ? (

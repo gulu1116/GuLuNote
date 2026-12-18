@@ -24,7 +24,7 @@ export type Proof = Scope & {
 export type Target = {
   conversion_id: string;
   target_id: string;
-  target_type: "note" | "task";
+  target_type: "note" | "task" | "project";
   line_id: string | null;
   created_at: string;
 };
@@ -92,7 +92,9 @@ export function timeLabel(row: Capture) {
 export const targetUrl = (t: Target) =>
   t.target_type === "note"
     ? "/notes/" + t.target_id
-    : "/planner?task=" + t.target_id;
+    : t.target_type === "project"
+      ? "/projects/" + t.target_id
+      : "/planner?task=" + t.target_id;
 export const updated = () =>
   window.dispatchEvent(new Event("gulunote:captures"));
 export const message = (error: unknown) =>

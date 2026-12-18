@@ -301,3 +301,15 @@ def test_capture_attachment_only_follows_whole_record(client):
     whole = data(client.post(API + "/conversions", json=prepare(client, current, target="note")))
     note = data(client.get(API + "/notes/" + whole["target_id"]))
     assert note["markdown"] == current["markdown"] + f"\n\n[附件 · red.png](/api/v1/assets/{aid}/download)"
+
+
+def test_capture_project_retry_and_unlink(client):
+    from test_projects import view
+    source = capture(client, "开题准备\n整理大纲")
+    cmd = prepare(client, source, target="project")
+    result = data(client.post(API + "/conversions", json=cmd))
+    assert data(client.post(API + "/conversions", json=cmd)) == result
+    project, = view(client)["projects"]
+    assert project["id"] == result["target_id"] and project["description"] == source["markdown"]
+    assert not undo(client, result)["recycled"]
+    assert view(client)["projects"][0]["id"] == project["id"]

@@ -1,4 +1,4 @@
-"""转化只调用现有笔记和任务写服务。预览与撤销均绑定当次源和关系。"""
+"""转化只调用现有笔记、任务和项目写服务。预览与撤销均绑定当次源和关系。"""
 
 from datetime import UTC, date
 import hmac
@@ -52,7 +52,7 @@ class Preview(Modify):
     line_id: Id | None = None
     line_hash: str | None = None
     checked_before: StrictBool | None = None
-    target_type: Literal["task", "note"]
+    target_type: Literal["task", "note", "project"]
     fields: Fields
     asset_ids: list[Id] = []
     check_source: StrictBool = True
@@ -156,7 +156,12 @@ def preview(db, tx, cmd):
             title = f"图片记录 · {at:%Y-%m-%d %H:%M}"
     require(0 < len(title.strip()) <= 512, "INVALID_INPUT", "Check the title length", 422)
     dependencies = {"tree": tx.head["tree_revision"], "timezone": tx.library["timezone"]}
-    if cmd.target_type == "task":
+    if cmd.target_type == "project":
+        access.permit(tx, "projects")
+        require(cmd.source_type=="capture" and not line and len(body)<=60000
+                and fields.model_fields_set <= {"title"},
+                "INVALID_INPUT", "请选择整条速记并核对标题", 422)
+    elif cmd.target_type == "task":
         require(not fields.folder_id and not fields.note_type and not fields.tag_ids,
                 "INVALID_INPUT", "Check task fields", 422)
         dependencies["linked"] = [notes.get(tx.conn, tx.lid, nid)["revision"]
@@ -186,6 +191,13 @@ def new_target(db, tx, cmd, view):
         for asset in view["assets"]:
             body += f"\n\n[附件 · {asset['name']}](/api/v1/assets/{asset['id']}/download)"
     f = cmd.fields
+    if cmd.target_type == "project":
+        from app.modules.projects.routes import Edit
+        from app.modules.projects.service import create
+        require(len(body)<=65536, "INVALID_INPUT", "项目说明过长",422)
+        pid = create(tx, Edit(**common, expected_revision="0", action="create",
+                              title=view["title"], description=body))
+        return {"id":pid, "revision":"1"}
     if cmd.target_type == "task":
         return tasks.save(tx, NewTask(
             **common, title=view["title"], description=body, note_ids=f.note_ids,
@@ -202,6 +214,8 @@ def new_target(db, tx, cmd, view):
 
 def target_hash(db, tx, kind, tid):
     row = access.target(tx, kind, tid)
+    if kind == "project":
+        return digest([tid, row["revision"]])
     if kind == "task":
         return task_proof(db, tx.conn, tx.library, row)["state_hash"]
     # 引用方可独立修改，目标修订相同不足以证明仍可回收。
@@ -276,7 +290,7 @@ def undo_state(db, tx, cid):
     relationships = service.targets(tx.conn, tx.lid, row["source_type"], row["source_id"])
     signed = proof(db, tx.conn, tx.library, "conversion_undo", {"id": cid, "revision": 1},
                    [result(row), state["edit_token"], relationships, current])
-    return ({**signed, "can_recycle": current == row["target_hash"], "available": current is not None},
+    return ({**signed, "can_recycle": row["target_type"] != "project" and current == row["target_hash"], "available": current is not None},
             row, source_row, relationships)
 
 
