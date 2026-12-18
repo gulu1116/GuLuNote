@@ -1070,7 +1070,7 @@ function NoteEditor({
                 </button>
               )}
               <button
-                className="primary"
+                className="secondary save-version"
                 disabled={busy || composing}
                 onClick={() => void save(true)}
                 title="当前内容会自动保存；点击另留一个可恢复的版本"
@@ -1096,13 +1096,6 @@ function NoteEditor({
             ))}
           </div>
           <div className="action-row">
-            <button
-              className="secondary"
-              disabled={busy || composing || (!demoMode && !capabilities()?.ai)}
-              onClick={analyze}
-            >
-              AI 归类
-            </button>
             {!demoMode && (
               <button
                 className="secondary"
@@ -1138,7 +1131,7 @@ function NoteEditor({
               aria-expanded={toolsOpen}
               onClick={() => setToolsOpen(!toolsOpen)}
             >
-              导出与更多 <Icon name="more" />
+              <span className="export-label">导出与更多 </span><Icon name="more" />
             </button>
           </div>
         </div>

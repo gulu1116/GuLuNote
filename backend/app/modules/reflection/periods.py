@@ -84,34 +84,41 @@ def facts(conn, lid, start, end, flags):
     return result
 
 
-def block_text(block, rows):
+def block_text(rows):
     # 绝不把标题当成 Markdown 命令、链接或待办执行。
     lines = []
     for kind, _, title in rows:
         title = re.sub(r"([^\w\s])", r"\\\1", " ".join(title.split()))
         lines.append(f"- {kind} · {title}")
     text = "\n".join(lines) or "暂无记录"
-    return f"## [周期汇总](#summary-{block}-{digest(text)})\n\n{text}\n\n[汇总结束](#end-{block})"
+    return f"## 周期汇总\n\n{text}\n\n---"
 
 
-def locate(body, block):
-    start, end = f"#summary-{block}-", f"#end-{block}"
-    if start not in body and end not in body:
+def locate(body, previous_hash):
+    # 只覆盖独立、唯一、未经手改的 Markdown 段落，散列不混入可编辑正文。
+    from app.modules.notes.document_parser import parser
+
+    if not re.search(r"^## 周期汇总$", body, re.M):
         return "missing", None
-    match = re.search(
-        rf"^## \[周期汇总\]\({start}([0-9a-f]{{64}})\)\n\n(.*?)\n\n\[汇总结束\]\({end}\)$",
-        body,
-        re.M | re.S,
-    )
-    if (
-        body.count(start) != 1
-        or body.count(end) != 1
-        or not match
-        or digest(match[2]) != match[1]
-        or not diary.located(body, block, "end")
-    ):
+    match = re.search(r"^## 周期汇总\n\n.*?\n\n---$", body, re.M | re.S)
+    if not match or body.count("## 周期汇总") != 1 or digest(match[0]) != previous_hash:
+        return "edited", None
+    line = body.count("\n", 0, match.start())
+    if not any(t.type == "heading_open" and t.map[0] == line for t in parser.parse(body)):
         return "edited", None
     return "intact", match
+
+
+def managed_block(conn, b, body):
+    previous = conn.scalar(
+        select(events.c.delta).where(
+            events.c.library_id == b["library_id"],
+            events.c.entity_type == "period",
+            events.c.entity_id == b["block_id"],
+            events.c.after_revision == b["revision"],
+        )
+    )
+    return locate(body, (previous or {}).get("summary_hash"))
 
 
 def preview(db, conn, lib, kind, day):
@@ -148,8 +155,8 @@ def preview(db, conn, lib, kind, day):
     )
     info.update(note_id=n["id"], state="trashed")
     if n["state"] == "active":
-        status, match = locate(n["markdown"], b["block_id"])
-        if match and match[0] == block_text(b["block_id"], rows):
+        status, match = managed_block(conn, b, n["markdown"])
+        if match and match[0] == block_text(rows):
             status = "current"
         info.update(state=status, title=n["title"])
     info.update(proof(db, conn, lib, "period", n, [kind, str(start), b["block_id"], info]))
@@ -175,7 +182,7 @@ def change(db, tx, cmd, kind, day):
         body = (
             ""
             if cmd.action == "blank"
-            else (block_text(block, info["items"]) + "\n\n## 回顾\n\n\n## 下一步\n")
+            else (block_text(info["items"]) + "\n\n## 回顾\n\n\n## 下一步\n")
         )
         nid = service.create(
             tx,
@@ -208,8 +215,8 @@ def change(db, tx, cmd, kind, day):
         else:
             n = service.get(tx.conn, tx.lid, nid)
             body = n["markdown"]
-            state, match = locate(body, block)
-            text = block_text(block, info["items"])
+            state, match = managed_block(tx.conn, b, body)
+            text = block_text(info["items"])
             if cmd.action == "insert":
                 require(state == "missing", "CHECK_SOURCE", "请先核对汇总位置")
                 body += "\n\n" + text + "\n"
@@ -226,6 +233,13 @@ def change(db, tx, cmd, kind, day):
         cmd.action,
         rev - 1 or None,
         rev,
-        delta=dict(note_id=nid, kind=kind, start=str(start)),
+        delta=dict(
+            note_id=nid,
+            kind=kind,
+            start=str(start),
+            summary_hash=digest(block_text(info["items"]))
+            if cmd.action not in ("blank", "unbind")
+            else None,
+        ),
     )
     return dict(note_id=None if cmd.action == "unbind" else nid)

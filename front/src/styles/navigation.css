@@ -146,3 +146,32 @@
     }
   }
 }
+@media screen {
+  .editor-detail .save-version,
+  .editor-detail .editor-toolbar .action-row button {
+    background: transparent;
+    color: var(--sub);
+    border-color: transparent;
+    min-height: 36px;
+    padding: 4px 8px;
+  }
+  .editor-detail .save-version:hover,
+  .editor-detail .editor-toolbar .action-row button:hover {
+    color: var(--accent);
+    background: var(--soft);
+  }
+  .editor-detail .editor-toolbar .segmented button:not(.selected) {
+    border-color: transparent;
+    background: transparent;
+  }
+  @media (max-width: 767px) {
+    .editor-detail .page-head { margin-bottom: 8px; gap: 4px; }
+    .editor-detail .page-head > div:first-child { min-width: 0; flex: 1; }
+    .editor-detail .page-head .action-row { margin: 0; flex-shrink: 0; }
+    .editor-toolbar .export-label { display: none; }
+    .editor-detail .editor-toolbar { gap: 4px; margin-bottom: 8px; }
+    .editor-detail .editor-toolbar .action-row { margin-left: auto; }
+    .editor-detail .editor-toolbar .segmented { flex: 1 1 230px; max-width: none; }
+    .editor-detail .editor-toolbar .segmented button { padding: 6px 3px; }
+  }
+}

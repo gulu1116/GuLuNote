@@ -1,13 +1,13 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 
-from app.core.types import uid
+from app.core.types import uid, digest
 from app.modules.reflection.periods import block_text, locate, span
 
 
 def test_summary_anchors_are_content_checked():
-    block = uid()
-    text = block_text(block, [("完成", uid(), "正文\n[插入](note:foo)")])
+    text = block_text([("完成", uid(), "正文\n[插入](note:foo)")])
+    block = digest(text)
     assert locate("上文\n" + text + "\n手写", block)[0] == "intact"
     assert locate(text + "\n" + text, block)[0] == "edited"
     assert locate(text.replace("正文", "手写"), block)[0] == "edited"
