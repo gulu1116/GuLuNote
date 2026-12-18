@@ -242,6 +242,12 @@ export function FeatureSettings({
               ["periodEnabled", "日记录"],
               ["captureEnabled", "速记"],
               ["inlineTodosEnabled", "文内待办"],
+              ["projectsEnabled", "项目与领域"],
+              ["templatesEnabled", "模板"],
+              ["clipsEnabled", "剪藏"],
+              ["viewsEnabled", "进阶视图"],
+              ["reportsEnabled", "报表"],
+              ["remindersEnabled", "提醒"],
             ] as const
           ).map(
             ([key, label]) =>

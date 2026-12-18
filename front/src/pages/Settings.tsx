@@ -308,6 +308,12 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
                         captureEnabled: p.captureEnabled,
                         periodEnabled: p.periodEnabled,
                         inlineTodosEnabled: p.inlineTodosEnabled,
+                        projectsEnabled: p.projectsEnabled,
+                        templatesEnabled: p.templatesEnabled,
+                        clipsEnabled: p.clipsEnabled,
+                        viewsEnabled: p.viewsEnabled,
+                        reportsEnabled: p.reportsEnabled,
+                        remindersEnabled: p.remindersEnabled,
                         aiEnabled: p.aiEnabled,
                         automationEnabled: p.automationEnabled,
                       }

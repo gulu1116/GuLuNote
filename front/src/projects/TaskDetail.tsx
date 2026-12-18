@@ -1,0 +1,196 @@
+import { Link, useNavigate } from "react-router-dom";
+import { useState } from "react";
+import { active, href, type Board, type Run } from "./model";
+export function TaskDetail({ b, run }: { b: Board; run: Run }) {
+  const go = useNavigate(),
+    t = b.task!;
+  const [selected, set] = useState<Record<string, string>>({});
+  const [reason, explain] = useState("");
+  const [choices, choose] = useState<Record<string, string>>({});
+  const [title, rename] = useState("");
+  const dest = t.promoted_project_id;
+  const linked = b.notes.filter((n) => t.note_ids.includes(n.id));
+  const children = b.tasks.filter(
+    (x) =>
+      active(x) &&
+      b.relations.some(
+        (r) =>
+          r.kind === "parent" && r.target_id === t.id && r.task_id === x.id,
+      ),
+  );
+  const waiting = b.tasks.filter((x) =>
+    b.relations.some(
+      (r) => r.kind === "wait" && r.task_id === t.id && r.target_id === x.id,
+    ),
+  );
+  const blocked = waiting.some((x) => x.status !== "Done");
+  return (
+    <>
+      <div className="pj-row">
+        <Link to={"/planner?task=" + t.id}>返回计划</Link>
+        {dest && <Link to={href("project", dest)}>已转项目 · 打开项目</Link>}
+      </div>
+      <h1>{t.title}</h1>
+      {t.description && <p className="pj-copy">{t.description}</p>}
+      <div className="pj-row">
+        {linked.map((n) => (
+          <Link key={n.id} to={href("note", n.id)}>
+            {n.title}
+          </Link>
+        ))}
+      </div>
+      {!dest && active(t) && (
+        <>
+          {(["parent", "wait"] as const).map((kind) => {
+            const list = kind === "parent" ? children : waiting;
+            const label = kind === "parent" ? "子任务" : "等待完成";
+            const pick = selected[kind] || "";
+            return (
+              <section key={kind}>
+                <h3>
+                  {label} · {list.filter((x) => x.status === "Done").length} /{" "}
+                  {list.length}
+                </h3>
+                {list.map((x) => (
+                  <div key={x.id} className="pj-row pj-item">
+                    <Link className="pj-grow" to={href("task", x.id)}>
+                      {x.title}
+                    </Link>
+                    <small>
+                      {active(x)
+                        ? x.status === "Done"
+                          ? "已完成"
+                          : "进行中"
+                        : "需重新确认"}
+                    </small>
+                    <button
+                      className="text-button"
+                      onClick={() =>
+                        run({
+                          action: "relation",
+                          id: t.id,
+                          target_id: x.id,
+                          relation: kind,
+                          remove: true,
+                        })
+                      }
+                    >
+                      解除
+                    </button>
+                  </div>
+                ))}
+                <form
+                  className="pj-row"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    run(
+                      {
+                        action: "relation",
+                        id: t.id,
+                        relation: kind,
+                        ...(pick ? { target_id: pick } : { title }),
+                      },
+                      () => {
+                        set({ ...selected, [kind]: "" });
+                        rename("");
+                      },
+                    );
+                  }}
+                >
+                  <select
+                    aria-label={"选择" + label}
+                    value={pick}
+                    onChange={(e) =>
+                      set({ ...selected, [kind]: e.target.value })
+                    }
+                    required={kind === "wait"}
+                  >
+                    <option value="">
+                      {kind === "parent" ? "新建子任务" : "选择前置任务"}
+                    </option>
+                    {b.tasks
+                      .filter(
+                        (x) => active(x) && x.id !== t.id && !list.includes(x),
+                      )
+                      .map((x) => (
+                        <option key={x.id} value={x.id}>
+                          {x.title}
+                        </option>
+                      ))}
+                  </select>
+                  {kind === "parent" && !pick && (
+                    <input
+                      required
+                      value={title}
+                      onChange={(e) => rename(e.target.value)}
+                      placeholder="子任务名称"
+                    />
+                  )}
+                  <button className="secondary">添加</button>
+                </form>
+              </section>
+            );
+          })}
+          <div className="pj-row">
+            {blocked && t.status !== "Done" && (
+              <input
+                placeholder="仍要完成？请说明原因"
+                value={reason}
+                onChange={(e) => explain(e.target.value)}
+              />
+            )}
+            <button
+              className="primary"
+              onClick={() => run({ action: "complete", id: t.id, reason })}
+            >
+              {t.status === "Done" ? "重开任务" : "完成任务"}
+            </button>
+          </div>
+          {b.enabled && t.status !== "Done" && (
+            <details>
+              <summary>改为项目</summary>
+              <p>
+                保留原任务、排期和关联笔记作为依据。原任务退出计划，不记为完成。新项目可单独排期。
+              </p>
+              {children
+                .filter((x) => x.status !== "Done")
+                .map((x) => (
+                  <label key={x.id}>
+                    {x.title}
+                    <select
+                      value={choices[x.id] || "move"}
+                      onChange={(e) =>
+                        choose({ ...choices, [x.id]: e.target.value })
+                      }
+                    >
+                      <option value="move">移入新项目</option>
+                      <option value="detach">仅解除父子关系</option>
+                    </select>
+                  </label>
+                ))}
+              <button
+                className="primary"
+                onClick={() =>
+                  run(
+                    {
+                      action: "upgrade",
+                      id: t.id,
+                      child_actions: Object.fromEntries(
+                        children
+                          .filter((x) => x.status !== "Done")
+                          .map((x) => [x.id, choices[x.id] || "move"]),
+                      ),
+                    },
+                    (r) => go(href("project", r.id)),
+                  )
+                }
+              >
+                确认改为项目
+              </button>
+            </details>
+          )}
+        </>
+      )}
+    </>
+  );
+}

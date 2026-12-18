@@ -100,6 +100,12 @@ export type Preferences = {
   captureEnabled?: boolean;
   periodEnabled?: boolean;
   inlineTodosEnabled?: boolean;
+  projectsEnabled?: boolean;
+  templatesEnabled?: boolean;
+  clipsEnabled?: boolean;
+  viewsEnabled?: boolean;
+  reportsEnabled?: boolean;
+  remindersEnabled?: boolean;
   aiEnabled?: boolean;
   automationEnabled?: boolean;
   settingsRevision?: string;

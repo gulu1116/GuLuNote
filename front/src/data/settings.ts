@@ -11,6 +11,12 @@ export function targets(p: Preferences) {
     capture_enabled: p.captureEnabled ?? false,
     period_enabled: p.periodEnabled ?? false,
     inline_todos_enabled: p.inlineTodosEnabled ?? false,
+    projects_enabled: p.projectsEnabled ?? false,
+    templates_enabled: p.templatesEnabled ?? false,
+    clips_enabled: p.clipsEnabled ?? false,
+    views_enabled: p.viewsEnabled ?? false,
+    reports_enabled: p.reportsEnabled ?? false,
+    reminders_enabled: p.remindersEnabled ?? false,
     ai_enabled: p.aiEnabled ?? false,
     automation_enabled: p.automationEnabled ?? false,
   };
