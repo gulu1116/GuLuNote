@@ -383,12 +383,20 @@ def delete_confirm(tx, cmd):
 
 
 def cleanup(db, job):
+    from app.modules.captures.schema import capture_entries, period_bindings, inline_todos
+
     def action(tx):
         # 逻辑删除时已经通知，清理不得重复推进任务，也不能重建已解绑的边。
         for id in job["payload_json"]["notes"]:
             require(tx.conn.scalar(select(notes.c.id).where(
                 notes.c.library_id == tx.lid, notes.c.id == id, notes.c.state == "deleting"
             )), "NOTE_CHANGED", "Recheck the deletion job")
+            # 永久清理只解除此日记的投影。原速记和附件按捕捉 ID 独立保留。
+            for table in (capture_entries, period_bindings):
+                tx.conn.execute(delete(table).where(table.c.library_id == tx.lid, table.c.note_id == id))
+            tx.conn.execute(delete(inline_todos).where(
+                inline_todos.c.library_id == tx.lid, inline_todos.c.source_type == "note",
+                inline_todos.c.source_id == id))
             tx.conn.execute(delete(versions).where(versions.c.note_id == id))
             tx.conn.execute(delete(note_tags).where(note_tags.c.note_id == id))
             tx.conn.execute(delete(notes).where(notes.c.id == id))

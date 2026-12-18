@@ -33,6 +33,7 @@ def availability(tx, ids, available):
 def impact(tx, kind, target, *, recycling=False):
     from app.modules.assets.schema import links, assets, refs, uploads
     from app.modules.tasks.schema import task_links, tasks
+    from app.modules.captures.schema import period_bindings as p, capture_entries as e
     from app.modules.ai.schema import rules
 
     fs, ids, base = service.dependencies(tx, kind, target, recycling=recycling)
@@ -41,6 +42,10 @@ def impact(tx, kind, target, *, recycling=False):
         return sorted(tuple(row) for row in tx.conn.execute(select(*columns).where(where)))
 
     dep = {
+        "day_records": rows(p.c.note_id, p.c.block_id, p.c.revision,
+                            where=(p.c.library_id == tx.lid) & p.c.note_id.in_(ids)),
+        "capture_entries": rows(e.c.note_id, e.c.capture_id, e.c.block_id, e.c.revision,
+                                where=(e.c.library_id == tx.lid) & e.c.note_id.in_(ids)),
         "folders": rows(folders.c.id, folders.c.revision, where=folders.c.id.in_(fs)),
         "backlinks": rows(links.c.source_id, links.c.target_id, notes.c.revision,
                           where=(links.c.target_id.in_(ids) & (links.c.source_id == notes.c.id))),
