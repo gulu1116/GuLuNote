@@ -1,3 +1,4 @@
+import { featureValues } from "../data/features";
 import { Diagnostics } from "../components/Diagnostics";
 import { AutoRules } from "../components/AutoRules";
 import { ClassificationPreferences } from "../components/ClassificationPreferences";
@@ -9,6 +10,7 @@ import {
   reviewHistory,
   settingsHistory,
   editSettings,
+  CancelledSettings,
   SupersededSettings,
   settleSettings,
 } from "../data/settings";
@@ -16,11 +18,11 @@ import { api, capabilities } from "../data/server";
 import { ProviderSettings, RuntimeAccess } from "../components/ServerSettings";
 import { resolveCreated } from "../data/repository";
 import { useEffect, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useBlocker, useNavigate, useParams } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { type LibraryData, type Preferences } from "../data/types";
 import { demoMode, restoreDemo } from "../data/repository";
-import { PageHead, ErrorMessage } from "../components/Primitives";
+import { PageHead, ErrorMessage, Modal } from "../components/Primitives";
 import { DesktopTools } from "../components/DesktopTools";
 import { aiErrorMessage } from "../lib/ai-errors";
 import { aiPhase } from "../lib/providers";
@@ -44,7 +46,17 @@ const cards = [
 export function Settings() {
   const navigate = useNavigate();
   const { tab } = useParams();
-  const current = cards.some((c) => c[0] === tab) ? tab! : "editor";
+  const current = cards.some((c) => c[0] === tab) ? tab! : "features";
+  const category = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const nav = category.current;
+    const active = nav?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (nav && active && nav.scrollWidth > nav.clientWidth)
+      nav.scrollLeft +=
+        active.getBoundingClientRect().left -
+        nav.getBoundingClientRect().left -
+        (nav.clientWidth - active.offsetWidth) / 2;
+  }, [current]);
   const availableWidth = useAvailableWidth(".workspace");
   const [width, setWidth] = usePanelWidth(
     "settings",
@@ -59,7 +71,7 @@ export function Settings() {
         className="settings-layout"
         style={{ gridTemplateColumns: `${width}px 6px minmax(0,1fr)` }}
       >
-        <nav className="settings-nav" aria-label="设置分类">
+        <nav ref={category} className="settings-nav" aria-label="设置分类">
           {cards.map(([id, title]) => (
             <button
               key={id}
@@ -134,9 +146,33 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
     total_estimated_bytes: number;
   } | null>(null);
   const [usageError, setUsageError] = useState("");
-  useUnsavedChanges(
-    JSON.stringify(prefs) !== JSON.stringify(data!.preferences) || !!restore,
+  const changed =
+    JSON.stringify(prefs) !== JSON.stringify(data!.preferences) || !!restore;
+  useUnsavedChanges(changed, tab !== "features");
+  const blocker = useBlocker(
+    ({ currentLocation, nextLocation }) =>
+      tab === "features" &&
+      (busy || changed) &&
+      currentLocation.pathname !== nextLocation.pathname,
   );
+  useEffect(() => {
+    if (blocker.state !== "blocked") return;
+    if (!busy && confirm("离开并放弃尚未保存的功能设置？")) blocker.proceed();
+    else blocker.reset();
+  }, [blocker, busy]);
+  const [preview, setPreview] = useState<string[]>([]);
+  const resolve = useRef<((accepted: boolean) => void) | undefined>(undefined);
+  useEffect(() => () => resolve.current?.(false), []);
+  const review = (lines: string[]) =>
+    new Promise<boolean>((done) => {
+      resolve.current = done;
+      setPreview(lines);
+    });
+  const finishReview = (accepted: boolean) => {
+    resolve.current?.(accepted);
+    resolve.current = undefined;
+    setPreview([]);
+  };
   const [videoInput, setVideoInput] = useState(
     (prefs.videoExtensions || [".mp4", ".webm"]).join(", "),
   );
@@ -184,12 +220,18 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
   const save = () =>
     void action(async () => {
       try {
-        await run({ type: "preferences", preferences: prefs, form: tab });
+        await run({
+          type: "preferences",
+          preferences: prefs,
+          form: tab,
+          review: tab === "features" ? review : undefined,
+        });
         if (pending?.deviceOnly) settleSettings(key, pending, "本机设置已保存");
         setDirty(false);
         notify("设置已保存");
         onClose();
       } catch (e) {
+        if (e instanceof CancelledSettings) return;
         if (e instanceof SupersededSettings) {
           notify(e.message);
           return;
@@ -226,6 +268,31 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
   return (
     <div className="settings-content">
       <h2>{title}</h2>
+      {!!preview.length && (
+        <Modal
+          title="确认功能变更"
+          onClose={() => finishReview(false)}
+          footer={
+            <>
+              <button className="secondary" onClick={() => finishReview(false)}>
+                继续编辑
+              </button>
+              <button className="primary" onClick={() => finishReview(true)}>
+                确认保存
+              </button>
+            </>
+          }
+        >
+          {preview.map((line, i) => (
+            <p
+              key={i}
+              className={line.includes("→") ? "feature-change" : "inline-note"}
+            >
+              {line}
+            </p>
+          ))}
+        </Modal>
+      )}
       <ErrorMessage message={error} />
       {history.map((row) => (
         <details key={row.attempt}>
@@ -305,26 +372,7 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
                 const fields = pending.deviceOnly
                   ? device
                   : tab === "features"
-                    ? {
-                        captureEnabled: p.captureEnabled,
-                        periodEnabled: p.periodEnabled,
-                        inlineTodosEnabled: p.inlineTodosEnabled,
-                        projectsEnabled: p.projectsEnabled,
-                        templatesEnabled: p.templatesEnabled,
-                        clipsEnabled: p.clipsEnabled,
-                        viewsEnabled: p.viewsEnabled,
-                        reportsEnabled: p.reportsEnabled,
-                        remindersEnabled: p.remindersEnabled,
-                        focusEnabled: p.focusEnabled,
-                        habitsEnabled: p.habitsEnabled,
-                        writingEnabled: p.writingEnabled,
-                        occasionsEnabled: p.occasionsEnabled,
-                        handoffEnabled: p.handoffEnabled,
-                        wordHistoryEnabled: p.wordHistoryEnabled,
-                        activityHistoryEnabled: p.activityHistoryEnabled,
-                        aiEnabled: p.aiEnabled,
-                        automationEnabled: p.automationEnabled,
-                      }
+                    ? featureValues(p)
                     : tab === "storage"
                       ? {
                           attachmentLimit: p.attachmentLimit,
@@ -367,6 +415,11 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
         <FeatureSettings
           prefs={prefs}
           update={setPrefs}
+          reset={() => {
+            restoreValues(data!.preferences);
+            setDirty(false);
+            setError("");
+          }}
           save={save}
           saveRef={featureSave}
           busy={busy}

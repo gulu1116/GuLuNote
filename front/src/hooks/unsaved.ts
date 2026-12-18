@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-export function useUnsavedChanges(dirty: boolean) {
+export function useUnsavedChanges(dirty: boolean, watchClicks = true) {
   useEffect(() => {
     if (!dirty) return;
     const leave = (e: BeforeUnloadEvent) => {
@@ -18,10 +18,10 @@ export function useUnsavedChanges(dirty: boolean) {
       }
     };
     window.addEventListener("beforeunload", leave);
-    document.addEventListener("click", navigate, true);
+    if (watchClicks) document.addEventListener("click", navigate, true);
     return () => {
       window.removeEventListener("beforeunload", leave);
       document.removeEventListener("click", navigate, true);
     };
-  }, [dirty]);
+  }, [dirty, watchClicks]);
 }

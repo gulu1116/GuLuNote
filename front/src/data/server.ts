@@ -2,7 +2,12 @@ import { answerSources, exactScope } from "../lib/question-materials";
 import { confirmScope, type SendPreview } from "../lib/scope-preview";
 import { mergeTask, readTask, sameScope, submitTask } from "./tasks";
 import { readDevice, mergeDevice } from "./device-settings";
-import { saveSettings, settingsKey, pendingSettings } from "./settings";
+import {
+  CancelledSettings,
+  saveSettings,
+  settingsKey,
+  pendingSettings,
+} from "./settings";
 import { anchor, checksum, type UploadAnchor } from "./upload-anchor";
 import {
   persist,
@@ -1559,8 +1564,9 @@ async function applyServer(c: Exclude<Command, { type: "note.content" }>) {
         previous,
         settings,
         form,
+        c.review,
       );
-      if (result === false) throw Error("已取消，输入已保留");
+      if (result === false) throw new CancelledSettings("已取消，输入已保留");
       const key = settingsKey(c.preferences.settingsScope || "", form);
       try {
         const skipped = await mergeDevice(c.preferences, previous);

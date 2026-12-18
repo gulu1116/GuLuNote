@@ -83,7 +83,8 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       }
       return result;
     } catch (e) {
-      setProblem(e as Error);
+      // Settings display their own errors beside the form.
+      if (c.type !== "preferences") setProblem(e as Error);
       throw e;
     } finally {
       mutations.current--;

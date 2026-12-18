@@ -77,7 +77,12 @@ export type Command =
       id: string;
       versionId: string;
     }
-  | { type: "preferences"; preferences: Preferences; form?: string }
+  | {
+      type: "preferences";
+      preferences: Preferences;
+      form?: string;
+      review?: (lines: string[]) => Promise<boolean>;
+    }
   | { type: "asset.delete"; id: string; note: Note };
 export async function request<T>(
   path: string,

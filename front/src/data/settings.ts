@@ -1,3 +1,4 @@
+import { featureSummary, features } from "./features";
 import { defaultPreferences, type Preferences, uid } from "./types";
 import { api, connect } from "./server";
 
@@ -8,24 +9,9 @@ export function targets(p: Preferences) {
     attachment_max_bytes: p.attachmentLimit * 1048576,
     timezone: p.timezone ?? "Asia/Shanghai",
     video_extensions: p.videoExtensions ?? [".mp4", ".webm"],
-    capture_enabled: p.captureEnabled ?? false,
-    period_enabled: p.periodEnabled ?? false,
-    inline_todos_enabled: p.inlineTodosEnabled ?? false,
-    projects_enabled: p.projectsEnabled ?? false,
-    templates_enabled: p.templatesEnabled ?? false,
-    clips_enabled: p.clipsEnabled ?? false,
-    views_enabled: p.viewsEnabled ?? false,
-    reports_enabled: p.reportsEnabled ?? false,
-    reminders_enabled: p.remindersEnabled ?? false,
-    focus_enabled: p.focusEnabled ?? false,
-    habits_enabled: p.habitsEnabled ?? false,
-    writing_enabled: p.writingEnabled ?? false,
-    occasions_enabled: p.occasionsEnabled ?? false,
-    handoff_enabled: p.handoffEnabled ?? false,
-    word_history_enabled: p.wordHistoryEnabled ?? false,
-    activity_history_enabled: p.activityHistoryEnabled ?? false,
-    ai_enabled: p.aiEnabled ?? false,
-    automation_enabled: p.automationEnabled ?? false,
+    ...Object.fromEntries(
+      features.map(([key, field]) => [field, p[key] ?? false]),
+    ),
   };
 }
 
@@ -51,6 +37,7 @@ export function pendingSettings(key: string): PendingSettings | undefined {
   }
 }
 
+export class CancelledSettings extends Error {}
 export class SupersededSettings extends Error {}
 
 export const settingsResultKey = (key: string, operation: string) =>
@@ -161,6 +148,7 @@ export async function saveSettings(
   previous: Preferences,
   settings: Record<string, { revision: string }>,
   form: string,
+  review?: (lines: string[]) => Promise<boolean>,
 ) {
   const historyOnly = form === "history";
   const before = targets(previous);
@@ -275,8 +263,8 @@ export async function saveSettings(
         return { job_ids: [] };
       }
     }
-    const summary = changes.map(
-      ({ key, value }) => key + " · " + impact.previous[key] + " → " + value,
+    const summary = changes.map(({ key, value }) =>
+      featureSummary(key, impact.previous[key], value),
     );
     if (impact.confirmed.includes("workflows")) {
       const queued = await (await import("../captures/client")).pending();
@@ -297,7 +285,12 @@ export async function saveSettings(
           " 个作业。已发请求无法撤回。",
       );
     summary.push("断连设备可能仍有输入。可取消并从同步与草稿导出。");
-    if (!historyOnly && !window.confirm(summary.join("\n"))) return cancel();
+    if (!historyOnly) {
+      const accepted = review
+        ? await review(summary)
+        : window.confirm(summary.join("\n"));
+      if (!accepted) return cancel();
+    }
     if (
       impact.confirmed.includes("history") &&
       !window.confirm(
