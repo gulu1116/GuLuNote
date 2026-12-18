@@ -42,3 +42,44 @@ def client(db):
         c.headers["x-csrf-token"] = b["csrf_token"]
         c.epoch = b["library_epoch"]
         yield c
+
+
+@pytest.fixture
+def restore_copy(db):
+    """Use two fresh disposable schemas, as required by the offline restore flow."""
+    from app.core.types import uid
+    from app.supervisor.backup import restore
+    from app.supervisor.cutover import preview, release
+
+    assert db.config.mode == "test" and "test" in db.config.root.parts
+    assert db.engine.url.database.startswith("gulunote_test_")
+    assert not db.gate.read_active()
+    created = []
+
+    def apply(source, *, account=None):
+        report = preview(db, "restore", source)
+        with db.engine.begin() as conn:
+            for _ in range(2):
+                name = "gulunote_test_" + uid().replace("-", "")
+                conn.exec_driver_sql(f"CREATE DATABASE `{name}` CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin")
+                created.append(name)
+                if account:
+                    conn.exec_driver_sql(f"GRANT ALL ON `{name}`.* TO %s@'%%'", (account,))
+        active = restore(db, source, report["confirmation"], report=report,
+                         candidate=created[0], trial=created[1])
+        fresh = Database(db.config)
+        try:
+            release(fresh, active["id"])
+        finally:
+            fresh.engine.dispose()
+        return active["new"]
+
+    try:
+        yield apply
+    finally:
+        # Only the schemas successfully created by this fixture can be removed.
+        db.gate.active.unlink(missing_ok=True)
+        db.gate.journal.unlink(missing_ok=True)
+        with db.engine.begin() as conn:
+            for name in created:
+                conn.exec_driver_sql(f"DROP DATABASE `{name}`")

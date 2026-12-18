@@ -62,12 +62,13 @@ def test_protection(db):
             mismatch = client.post("/api/v1/notes", json={**req, **change})
             assert mismatch.json()["error"]["code"] == "IDEMPOTENCY_PAYLOAD_MISMATCH"
         assert counts() == (before[0] + 1, before[1], before[2] + 1)
+        task = client.post("/api/v1/tasks", json={**req, "operation_id": uid()}).json()["data"]
         before = counts()
         for method, path, data in [
             ("PUT", f"notes/{note}/title", {"title": "stale"}),
             ("POST", f"notes/{note}/move", {"target_folder_id": uid()}),
             ("PUT", f"notes/{note}/tags", {"tag_ids": []}),
-            ("POST", f"tasks/{uid()}/delete", {}),
+            ("POST", f"tasks/{task['id']}/delete", {}),
             ("PUT", "settings/version_limit", {"value": 1}),
         ]:
             result = client.request(

@@ -41,7 +41,8 @@ def test_desktop_action_is_local_csrf_protected_and_idempotent(db, tmp_path, mon
                 data.update(operation_id=str(uuid4()), action="arbitrary_command")
                 assert client.post("/api/v1/runtime/desktop-action", json=data).status_code == 422
             else:
-                assert response.status_code in {404, 405}
+                assert response.status_code == 403 and response.json()["error"]["code"] == "LOCAL_ONLY"
+                assert len(list(tmp_path.glob("runtime/request-*.json"))) == 1
 
 
 def test_lan_certificate_validation_and_private_key_pair(tmp_path):

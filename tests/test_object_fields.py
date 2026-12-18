@@ -127,6 +127,12 @@ def test_event_backup(client, db):
     assert data["library_history_epochs"] == [dict(library_id=old["library_id"], epoch=client.epoch)]
 
 
+def assert_same_task(original, latest):
+    # The response includes the observation time, even when no write occurred.
+    assert latest["as_of"] >= original["as_of"]
+    assert latest == {**original, "as_of": latest["as_of"]}
+
+
 def test_task_property_conflict(client, db):
     path, b, task = create(client)
     read = lambda url: client.get(url).json()["data"]
@@ -139,7 +145,8 @@ def test_task_property_conflict(client, db):
         current = read(task)
         history = read(task + "/events")["items"]
         assert client.patch(task, json=request).status_code == 409
-        assert read(task) == current and read(task + "/events")["items"] == history
+        assert_same_task(current, read(task))
+        assert read(task + "/events")["items"] == history
         confirmed = command(current, fields=request["fields"])
         assert confirmed["operation_id"] != request["operation_id"]
         saved = client.patch(task, json=confirmed).json()["data"]
@@ -163,4 +170,4 @@ def test_task_detail_shape(client):
     assert row["edit_token"] and row["note_links"] == row["note_ids"] == []
     for fields in ({"title": " "}, {"description": None}):
         assert client.patch(path, json=command(row, fields=fields)).status_code == 422
-    assert client.get(path).json()["data"] == row
+    assert_same_task(row, client.get(path).json()["data"])

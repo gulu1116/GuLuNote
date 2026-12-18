@@ -12,7 +12,7 @@ from app.modules.assets.schema import assets, refs
 from app.modules.transfer.archive import pack, verify
 from app.modules.transfer import service as transfer
 from app.modules.transfer.importer import recover_imports
-from app.supervisor import backup as maintenance
+from app.supervisor import backup as maintenance, cutover
 from app.worker.main import run_once
 from app.worker.queue import claim
 from test_notes import post
@@ -149,11 +149,12 @@ def test_stale_export_worker_cannot_delete_successful_output(client, db):
     assert path.read_bytes() == content
 
 
-@pytest.mark.parametrize("phase", ["switched", "completed"])
-def test_restore_interruption_recovers_valid_generation(client, db, tmp_path, monkeypatch, phase):
+@pytest.mark.parametrize("phase", ["switching", "switched", "verified"])
+def test_restore_interruption_recovers_valid_generation(restore_copy, client, db, tmp_path, monkeypatch, phase):
     nid = post(client, "/notes", title="恢复前", markdown="备份正文").json()["data"]["id"]
     target = tmp_path / "backup.zip"
     maintenance.backup(db, target)
+    original = client.get(f"/api/v1/notes/{nid}").json()["data"]
     assert (
         client.put(
             f"/api/v1/notes/{nid}/content",
@@ -166,6 +167,9 @@ def test_restore_interruption_recovers_valid_generation(client, db, tmp_path, mo
                 "save_kind": "auto",
                 "title": "恢复前",
                 "markdown": "当前正文",
+                "library_id": original["library_id"],
+                "base_content_hash": original["content_hash"],
+                "edit_token": original["edit_token"],
             },
         ).status_code
         == 200
@@ -174,17 +178,15 @@ def test_restore_interruption_recovers_valid_generation(client, db, tmp_path, mo
     def interrupt(path, value):
         atomic_json(path, value)
         if (phase == "switched" and path == db.gate.active) or (
-            phase == "completed"
-            and path.name == "restore-journal.json"
-            and value.get("phase") == "completed"
+            path == db.gate.journal and value.get("phase") == phase
         ):
             raise SystemExit("simulated process crash")
 
-    monkeypatch.setattr(maintenance, "atomic_json", interrupt)
+    monkeypatch.setattr(cutover, "atomic_json", interrupt)
     with pytest.raises(SystemExit):
-        maintenance.restore(db, target, True)
+        restore_copy(target)
     assert db.gate.intent.exists()
-    monkeypatch.setattr(maintenance, "atomic_json", atomic_json)
+    monkeypatch.setattr(cutover, "atomic_json", atomic_json)
     maintenance.recover_maintenance(db.config)
     assert not db.gate.intent.exists()
     fresh = Database(db.config)
@@ -193,7 +195,7 @@ def test_restore_interruption_recovers_valid_generation(client, db, tmp_path, mo
 
         with fresh.engine.connect() as c:
             assert c.scalar(select(notes.c.markdown).where(notes.c.id == nid)) == (
-                "备份正文" if phase == "completed" else "当前正文"
+                "当前正文" if phase == "switching" else "备份正文"
             )
     finally:
         fresh.engine.dispose()
@@ -350,6 +352,7 @@ def test_portable_reference_links_unicode_spaces_and_escaped_paths_preserve_sour
 
 
 def test_restore_uses_separate_admin_and_preserves_application_access(
+    restore_copy,
     client, db, tmp_path, monkeypatch
 ):
     from dataclasses import replace
@@ -373,7 +376,7 @@ def test_restore_uses_separate_admin_and_preserves_application_access(
     target = tmp_path / "application-backup.zip"
     try:
         maintenance.backup(app_db, target)
-        maintenance.restore(app_db, target, True)
+        restore_copy(target, account=username)
         fresh = Database(app_db.config)
         try:
             from app.modules.notes.schema import notes
@@ -385,6 +388,8 @@ def test_restore_uses_separate_admin_and_preserves_application_access(
     finally:
         db.gate.active.unlink(missing_ok=True)
         app_db.engine.dispose()
+        with db.engine.begin() as c:
+            c.exec_driver_sql("DROP USER %s@'%%'", (username,))
 
 
 @pytest.mark.parametrize("valid", [True, False])

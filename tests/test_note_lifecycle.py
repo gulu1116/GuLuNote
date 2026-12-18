@@ -1,3 +1,4 @@
+from ai_commands import confirmed_post, enable
 from sqlalchemy import select
 from app.core.types import uid
 from app.modules.notes.schema import notes
@@ -24,12 +25,13 @@ def test_old_archive_client_is_rejected_and_note_remains_in_question_scope(clien
     listed = client.get("/api/v1/notes").json()["data"]["items"]
     assert listed[0]["id"] == note["id"] and listed[0]["archived_at"] is None
     assert client.get("/api/v1/search?q=连接池").json()["data"]["items"]
+    enable(client)
     p = post(client, "/providers", display_name="模拟", kind="mock").json()["data"]
-    request = post(client, "/ai/questions", question="连接池", provider_id=p["id"]).json()["data"]
+    request = confirmed_post(client, "/ai/questions", question="连接池", scope={"kind":"all"}, provider_id=p["id"]).json()["data"]
     assert run_once(db)
     result = client.get(f"/api/v1/ai/requests/{request['request_id']}").json()["data"]
     assert result["evidence"][0]["note_id"] == note["id"] and not result["result_json"].get("no_evidence")
-    request = post(
+    request = confirmed_post(
         client,
         "/ai/questions",
         question="连接池",
@@ -110,7 +112,7 @@ def test_old_backup_upgrade_only_adds_known_nullable_fields():
     assert meta["migrated_from"] == "6f8bae938482"
 
 
-def test_legacy_backup_restores_into_migrated_schema(client, db, tmp_path):
+def test_legacy_backup_restores_into_migrated_schema(restore_copy, client, db, tmp_path):
     import json
     from app.supervisor import backup
     from app.modules.transfer.archive import unpack, pack
@@ -122,6 +124,14 @@ def test_legacy_backup_restores_into_migrated_schema(client, db, tmp_path):
     files = unpack(target)
     manifest = json.loads(files.pop("manifest.json"))
     tables = json.loads(files["database.json"])
+    from app.supervisor.inventory import OLD, columns
+
+    # Reconstruct the actual old table layout before removing lifecycle fields.
+    tables = {
+        key: [{col.name: row[col.name] for col in cols} for row in tables[key]]
+        for key, cols in columns(OLD).items()
+    }
+    manifest["counts"] = {key: len(values) for key, values in tables.items()}
     for table, fields in [
         ("notes", ["archived_at", "trashed_at", "trash_group_id", "manual_folder"]),
         ("folders", ["trashed_at", "trash_group_id"]),
@@ -150,7 +160,7 @@ def test_legacy_backup_restores_into_migrated_schema(client, db, tmp_path):
     manifest["schema_revision"] = "6f8bae938482"
     files["database.json"] = json.dumps(tables).encode()
     pack(target, files, manifest)
-    backup.restore(db, target, True)
+    restore_copy(target)
     restored = Database(db.config)
     try:
         with restored.engine.connect() as conn:

@@ -1,3 +1,4 @@
+from ai_commands import confirmed_post, enable
 """Deterministic barriers for commit ordering and delayed worker publication."""
 
 from concurrent.futures import ThreadPoolExecutor
@@ -85,8 +86,9 @@ def test_ai_late_response_cannot_republish_deleted_source(client, db, monkeypatc
     nid = post(client, "/notes", title="延迟来源", markdown="仅用于模拟模型的合成资料").json()[
         "data"
     ]["id"]
+    enable(client)
     provider = post(client, "/providers", display_name="模拟竞态", kind="mock").json()["data"]["id"]
-    request = post(
+    request = confirmed_post(
         client,
         "/ai/questions",
         provider_id=provider,
@@ -95,7 +97,7 @@ def test_ai_late_response_cannot_republish_deleted_source(client, db, monkeypatc
     ).json()["data"]["request_id"]
     entered, release = Event(), Event()
 
-    def delayed(*args):
+    def delayed(*args, **kwargs):
         entered.set()
         assert release.wait(5)
         return {"answer": "迟到的合成回答", "citations": ["E1"]}

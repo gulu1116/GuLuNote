@@ -125,9 +125,10 @@ def home_snapshot(client,db):
     truth=listing(limit=100,count=True)
     data=listing(home=True)
     assert child not in {f["id"] for f in client.get("/api/v1/sync/catalog?partial=true").json()["data"]["folders"]}
-    items = sorted(truth["items"], key=lambda n:n["id"])
+    items = sorted(truth["items"], key=lambda n:n["id"], reverse=True)
     items.sort(key=lambda n:n["updated_at"],reverse=True)
     pins = [n for n in items if n["is_pinned"]]
+    items.sort(key=lambda n:(n["content_updated_at"] or n["updated_at"],n["id"]),reverse=True)
     assert data["totals"] == {"recent":truth["total"],"pinned":len(pins),"inbox":35}
     for key, expected in [("recent",items),("pinned",pins)]:
         ids = [n["id"] for n in data[key]]

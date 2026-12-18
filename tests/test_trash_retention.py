@@ -122,8 +122,8 @@ def test_newer_trash_protects_parent_without_starving_other_groups(client, db):
     assert client.get("/api/v1/trash").json()["data"]["items"] == []
 
 
-def test_setting_validation_and_restore_disable_retention(client, db, tmp_path):
-    from app.supervisor.backup import backup, restore
+def test_setting_validation_and_restore_disable_retention(restore_copy, client, db, tmp_path):
+    from app.supervisor.backup import backup
     from app.infrastructure.db import Database
 
     for invalid in [-1, 1, True, "30"]:
@@ -132,7 +132,7 @@ def test_setting_validation_and_restore_disable_retention(client, db, tmp_path):
     assert configure(client, 0).status_code == 409
     package = tmp_path / "retention.zip"
     backup(db, package)
-    restore(db, package, True)
+    restore_copy(package)
     restored = Database(db.config)
     try:
         with restored.engine.connect() as conn:

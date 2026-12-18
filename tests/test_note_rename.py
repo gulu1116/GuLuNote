@@ -6,10 +6,12 @@ def test_rename_preserves_body_links_and_checks_revision(client):
     note = post(client, "/notes", title="原名", markdown="原文必须保留").json()["data"]
 
     def rename(revision, title):
-        return client.put(
-            f"/api/v1/notes/{note['id']}/title",
+        return client.patch(
+            f"/api/v1/notes/{note['id']}/metadata",
             json={
                 "operation_id": uid(),
+                "edit_token": note["edit_token"],
+                "library_id": note["library_id"],
                 "library_epoch": client.epoch,
                 "expected_revision": revision,
                 "title": title,

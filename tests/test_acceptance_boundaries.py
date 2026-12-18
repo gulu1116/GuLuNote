@@ -5,6 +5,7 @@ from app.core.types import uid
 from app.modules.tasks.schema import task_links
 from app.worker.main import run_once
 from test_notes import post
+from test_capture_records import configure
 
 
 def test_deleted_note_does_not_prevent_editing_linked_task(client, db):
@@ -35,8 +36,10 @@ def test_deleted_note_does_not_prevent_editing_linked_task(client, db):
 
 
 def test_replayed_metadata_cannot_report_success_for_deleted_note(client):
-    nid = post(client, "/notes").json()["data"]["id"]
+    note = post(client, "/notes").json()["data"]
+    nid = note["id"]
     command = dict(
+        library_id=note["library_id"], edit_token=note["edit_token"],
         operation_id=uid(), library_epoch=client.epoch, expected_revision="1", value=True
     )
     assert client.put(f"/api/v1/notes/{nid}/pin", json=command).status_code == 200
@@ -67,33 +70,11 @@ def test_attachment_limit_is_rechecked_before_finalization(client):
         ).status_code
         == 200
     )
-    assert (
-        client.put(
-            "/api/v1/settings/attachment_max_bytes",
-            json={
-                "operation_id": uid(),
-                "library_epoch": client.epoch,
-                "expected_revision": "0",
-                "value": 1,
-            },
-        ).status_code
-        == 200
-    )
+    configure(client, attachment_max_bytes=1)
     result = post(client, f"/uploads/{upload}/complete")
     assert result.status_code == 413
     assert client.get(f"/api/v1/notes/{nid}/assets").json()["data"]["items"] == []
-    assert (
-        client.put(
-            "/api/v1/settings/attachment_max_bytes",
-            json={
-                "operation_id": uid(),
-                "library_epoch": client.epoch,
-                "expected_revision": "1",
-                "value": 4,
-            },
-        ).status_code
-        == 200
-    )
+    configure(client, attachment_max_bytes=4)
     aid = post(client, f"/uploads/{upload}/complete").json()["data"]["asset_id"]
     assert client.get(f"/api/v1/assets/{aid}/download").content == b"data"
 
@@ -109,18 +90,7 @@ def test_video_policy_is_enforced_and_configurable(client):
     )
     result = post(client, "/uploads", **command)
     assert result.status_code == 422 and result.json()["error"]["code"] == "VIDEO_FORMAT_DISABLED"
-    assert (
-        client.put(
-            "/api/v1/settings/video_extensions",
-            json=dict(
-                operation_id=uid(),
-                library_epoch=client.epoch,
-                expected_revision="0",
-                value=[".mp4", ".webm", ".mov"],
-            ),
-        ).status_code
-        == 200
-    )
+    configure(client, video_extensions=[".mp4", ".webm", ".mov"])
     upload = post(client, "/uploads", **command).json()["data"]["upload_id"]
     assert (
         client.put(
@@ -133,18 +103,7 @@ def test_video_policy_is_enforced_and_configurable(client):
         ).status_code
         == 200
     )
-    assert (
-        client.put(
-            "/api/v1/settings/video_extensions",
-            json=dict(
-                operation_id=uid(),
-                library_epoch=client.epoch,
-                expected_revision="1",
-                value=[".mp4"],
-            ),
-        ).status_code
-        == 200
-    )
+    configure(client, video_extensions=[".mp4"])
     assert post(client, f"/uploads/{upload}/complete").status_code == 422
     assert client.get(f"/api/v1/notes/{nid}/assets").json()["data"]["items"] == []
     assert (
