@@ -8,7 +8,7 @@ import { useNavigate, useOutletContext } from "react-router-dom";
 import { useLibrary } from "../data/context";
 
 import { NoteList } from "../components/NoteList";
-import { Icon } from "../components/Primitives";
+import { Icon, Modal } from "../components/Primitives";
 export function Home() {
   const { data } = useLibrary();
   const [result, setResult] = useState<HomeData>();
@@ -86,9 +86,10 @@ export function HomeContent({
     creating: boolean;
   }>();
   const navigate = useNavigate();
+  const [adjusting, adjust] = useState(false);
   const [tab, setTab] = useState<"recent" | "pinned">("recent");
   const tabs = useRef<HTMLDivElement>(null);
-  const cards = {
+  const cards: Record<string, string> = {
     notes: "最近写下和置顶",
     actions: "今日行动",
     inbox: "待整理笔记",
@@ -138,6 +139,7 @@ export function HomeContent({
                       ? 1
                       : 0;
               buttons[i].focus();
+              setTab(i === 0 ? "recent" : "pinned");
             }
           }}
         >
@@ -211,87 +213,93 @@ export function HomeContent({
   }
   return (
     <>
-      <div className="page-head">
+      <div className="page-head home-head">
         <div>
           <h1>工作台</h1>
-          <p>最近编辑的笔记和今天的安排</p>
         </div>
+        <button
+          type="button"
+          className="text-button"
+          onClick={() => adjust(true)}
+        >
+          <Icon name="settings" />
+          调整工作台
+        </button>
       </div>
-      <div className="home-grid">
-        <div>
-          {visible.length ? (
-            card(visible[0])
-          ) : (
-            <section className="glass action-summary">
-              <h2>工作台已清空</h2>
-              <div className="task-tools">
-                <button
-                  className="secondary"
-                  onClick={() => navigate("/search")}
-                >
-                  搜索
-                </button>
-                <button
-                  className="primary"
-                  disabled={shell?.creating}
-                  onClick={() => void shell?.createNote()}
-                >
-                  新建笔记
-                </button>
-                <button
-                  className="text-button"
-                  onClick={() => update(Object.keys(cards))}
-                >
-                  恢复默认布局
-                </button>
-              </div>
-            </section>
-          )}
-        </div>
-        <div className="side-stack">
-          <details className="action-summary glass">
-            <summary>调整工作台</summary>
-            {Object.entries(cards).map(([id, label]) => (
-              <div key={id} className="action-toolbar">
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={layout.includes(id)}
-                    onChange={() =>
-                      update(
-                        layout.includes(id)
-                          ? layout.filter((k) => k !== id)
-                          : [...layout, id],
-                      )
-                    }
-                  />
-                  {label}
-                </label>
-                <button
-                  className="text-button"
-                  disabled={layout.indexOf(id) <= 0}
-                  onClick={() => {
-                    const next = layout.filter((k) => k !== id);
-                    next.splice(layout.indexOf(id) - 1, 0, id);
-                    update(next);
-                  }}
-                >
-                  上移
-                </button>
-              </div>
-            ))}
-            <button
-              className="secondary"
-              onClick={() => update(Object.keys(cards))}
-            >
-              恢复默认布局
-            </button>
-          </details>
-          {visible.slice(1).map((id) => (
-            <div key={id}>{card(id)}</div>
+      <div className="home-grid dashboard-cards">
+        {visible.length ? (
+          visible.map((id) => <div key={id}>{card(id)}</div>)
+        ) : (
+          <section className="glass action-summary">
+            <h2>工作台已清空</h2>
+            <div className="task-tools">
+              <button className="secondary" onClick={() => navigate("/search")}>
+                搜索
+              </button>
+              <button
+                className="primary"
+                disabled={shell?.creating}
+                onClick={() => void shell?.createNote()}
+              >
+                新建笔记
+              </button>
+              <button
+                className="text-button"
+                onClick={() => update(Object.keys(cards))}
+              >
+                恢复默认布局
+              </button>
+            </div>
+          </section>
+        )}
+      </div>
+      {adjusting && (
+        <Modal title="调整工作台" onClose={() => adjust(false)}>
+          {[
+            ...visible,
+            ...Object.keys(cards).filter((id) => !visible.includes(id)),
+          ].map((id) => (
+            <div key={id} className="action-toolbar">
+              <label className="checkline">
+                <input
+                  type="checkbox"
+                  checked={layout.includes(id)}
+                  onChange={() =>
+                    update(
+                      layout.includes(id)
+                        ? layout.filter((k) => k !== id)
+                        : [...layout, id],
+                    )
+                  }
+                />
+                {cards[id]}
+              </label>
+              <button
+                className="text-button"
+                aria-label={"上移" + cards[id]}
+                disabled={visible.indexOf(id) <= 0}
+                onClick={() => {
+                  const next = layout.filter((k) => k !== id);
+                  next.splice(
+                    next.indexOf(visible[visible.indexOf(id) - 1]),
+                    0,
+                    id,
+                  );
+                  update(next);
+                }}
+              >
+                上移
+              </button>
+            </div>
           ))}
-        </div>
-      </div>
+          <button
+            className="secondary"
+            onClick={() => update(Object.keys(cards))}
+          >
+            恢复默认布局
+          </button>
+        </Modal>
+      )}
     </>
   );
 }

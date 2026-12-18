@@ -227,13 +227,18 @@ export function Composer({
         </button>
       ))}
       <div className="capture-bar">
-        <button className="text-button" onClick={insert}>
+        <button
+          className="text-button"
+          disabled={!ready || busy}
+          onClick={insert}
+        >
           插入待办
         </button>
         <label className="capture-file">
           添加附件
           <input
             type="file"
+            disabled={!ready || busy}
             multiple
             onChange={(e) => {
               files(e.target.files);
@@ -245,7 +250,16 @@ export function Composer({
           {count.toLocaleString()} / 20,000
           {count > 20000 ? " · 请拆分记录" : ""}
         </small>
-        <button className="primary" disabled={invalid} onClick={submit}>
+        <button
+          className="primary"
+          title={
+            prefs.combo
+              ? "Ctrl / ⌘ + Enter 记录"
+              : "Enter 记录，Shift + Enter 换行"
+          }
+          disabled={invalid}
+          onClick={submit}
+        >
           记录
         </button>
       </div>
@@ -287,7 +301,9 @@ export function Composer({
           />
         </label>
       </details>
-      <small role="status">{issue || notice}</small>
+      <small role="status" className={issue ? "capture-alert" : undefined}>
+        {issue || notice}
+      </small>
       {!!rows.length && (
         <details open>
           <summary>仅存本机 · {rows.length} 条待发送</summary>

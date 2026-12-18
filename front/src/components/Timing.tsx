@@ -220,7 +220,12 @@ export function CreateTask({
     [error, fail] = useState("");
   const [scope] = useState(data!.taskScope);
   async function save() {
-    if (busy) return;
+    if (
+      busy ||
+      !draft.title.trim() ||
+      timingError(draft, data!.preferences?.timezone || "Asia/Shanghai")
+    )
+      return;
     wait(true);
     try {
       await runTask({
@@ -238,7 +243,10 @@ export function CreateTask({
   return (
     <Modal
       title="新建事项"
-      onClose={() => close(false)}
+      onClose={() => {
+        if (!busy) close(false);
+      }}
+      confirmDiscard
       footer={
         <button
           className="primary"
@@ -257,21 +265,40 @@ export function CreateTask({
         标题
         <input
           autoFocus
+          disabled={busy}
           className="form-input"
+          onKeyDown={(e) => {
+            if (
+              e.key === "Enter" &&
+              !e.nativeEvent.isComposing &&
+              e.keyCode !== 229
+            ) {
+              e.preventDefault();
+              void save();
+            }
+          }}
           maxLength={512}
           value={draft.title}
           onChange={(e) => set({ ...draft, title: e.target.value })}
         />
       </label>
-      <Timing draft={draft} set={set} />
-      <label>
-        说明
-        <textarea
-          className="form-input"
-          value={draft.description}
-          onChange={(e) => set({ ...draft, description: e.target.value })}
-        />
-      </label>
+      <details
+        className="task-options"
+        open={!!(initial.startAt || endOf(initial) || initial.description)}
+      >
+        <summary>排期、状态与说明</summary>
+        <fieldset disabled={busy}>
+          <Timing draft={draft} set={set} />
+          <label>
+            说明
+            <textarea
+              className="form-input"
+              value={draft.description}
+              onChange={(e) => set({ ...draft, description: e.target.value })}
+            />
+          </label>
+        </fieldset>
+      </details>
       <ErrorMessage message={error} />
     </Modal>
   );

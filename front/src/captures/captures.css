@@ -258,3 +258,63 @@
 .capture-target button {
   font-size: 13px;
 }
+.capture-page .capture-entry .capture-bar > button {
+  border: none;
+  background: transparent;
+  color: var(--accent);
+  padding: 6px 0;
+}
+.capture-page .capture-panel {
+  position: relative;
+  border-radius: 12px;
+}
+.capture-page .day-link {
+  position: absolute;
+  right: 16px;
+  top: 16px;
+}
+.capture-page .capture-search {
+  font-size: 14px;
+}
+.capture-search input[type="checkbox"] {
+  accent-color: var(--accent);
+}
+.capture-search label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.capture-page .capture-panel > summary {
+  padding: 4px 6em 8px 0;
+}
+.capture-empty {
+  color: var(--sub);
+  padding-block: 18px;
+}
+@media (max-width: 660px) {
+  .capture-page .page-head {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    margin-bottom: 12px;
+  }
+  .capture-page .page-head h1 {
+    grid-column: 1/-1;
+    margin: 0;
+  }
+  .capture-page .page-head input {
+    width: 100%;
+    min-height: 44px;
+  }
+  .capture-page .capture-entry .capture-bar > button,
+  .capture-bar .text-button,
+  .capture-file,
+  .capture-search button {
+    min-height: 40px;
+    display: inline-flex;
+    align-items: center;
+  }
+  .capture-page .capture-entry .capture-bar,
+  .capture-bar.capture-search {
+    gap: 2px 16px;
+  }
+}

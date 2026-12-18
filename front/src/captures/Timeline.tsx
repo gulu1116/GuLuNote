@@ -1,7 +1,7 @@
 import { PeriodButton } from "./Periods";
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { Modal } from "../components/Primitives";
+import { AnchoredMenu, Modal } from "../components/Primitives";
 import { useLibrary } from "../data/context";
 import {
   api,
@@ -109,6 +109,7 @@ export function CaptureEntry({
   const navigate = useNavigate();
   const boxes = new Map(row.checkboxes?.map((item) => [item.position, item]));
   const [editing, edit] = useState(false);
+  const [menu, setMenu] = useState<HTMLButtonElement>();
   const [text, setText] = useState(row.markdown);
   const [error, setError] = useState("");
   const [correction, setCorrection] = useState(false);
@@ -284,17 +285,42 @@ export function CaptureEntry({
               >
                 编辑
               </button>
-              <button
-                onClick={() =>
-                  void copyText(row.markdown)
-                    .then(() => notify("已复制"))
-                    .catch((e) => setError(message(e)))
-                }
-              >
-                复制
-              </button>
               <Convert origin={row} kind="capture" />
-              <button onClick={openTime}>更正时间</button>
+              <button
+                aria-label="更多速记操作"
+                aria-haspopup="menu"
+                aria-expanded={!!menu}
+                onClick={(e) => setMenu(menu ? undefined : e.currentTarget)}
+              >
+                更多 ▾
+              </button>
+              {menu && (
+                <AnchoredMenu
+                  anchor={menu}
+                  label="更多速记操作"
+                  onClose={() => setMenu(undefined)}
+                >
+                  <button
+                    onClick={() =>
+                      void copyText(row.markdown)
+                        .then(() => notify("已复制"))
+                        .catch((e) => setError(message(e)))
+                    }
+                  >
+                    复制
+                  </button>
+                  <button onClick={openTime}>更正时间</button>
+                  <button
+                    disabled={busy}
+                    onClick={() => {
+                      if (!prefs.confirmTrash || confirm("移入速记回收站？"))
+                        void change("/trash");
+                    }}
+                  >
+                    移入回收站
+                  </button>
+                </AnchoredMenu>
+              )}
               {!attached && flags().period_enabled && (
                 <>
                   {row.projection_state === "trashed" && (
@@ -340,15 +366,6 @@ export function CaptureEntry({
                   )}
                 </>
               )}
-              <button
-                disabled={busy}
-                onClick={() => {
-                  if (!prefs.confirmTrash || confirm("移入速记回收站？"))
-                    void change("/trash");
-                }}
-              >
-                移入回收站
-              </button>
             </>
           )}
         </div>
@@ -553,6 +570,7 @@ export function CapturePage() {
           <div className="capture-bar capture-search">
             <input
               type="search"
+              aria-label="搜索速记"
               placeholder="搜索速记"
               value={q}
               onChange={(e) => query(e.target.value)}
@@ -591,7 +609,9 @@ export function CapturePage() {
                 management(false);
                 query("");
                 filter(false);
-                document.querySelector(".capture-page")?.scrollIntoView();
+                const container = document.querySelector(".capture-page");
+                container?.scrollTo(0, 0);
+                container?.scrollIntoView({ block: "nearest" });
               }}
             >
               回到今天
@@ -629,7 +649,10 @@ export function CapturePage() {
                 {day} · {items.length} 条
               </summary>
               {period && (
-                <button className="text-button" onClick={() => void open(day)}>
+                <button
+                  className="text-button day-link"
+                  onClick={() => void open(day)}
+                >
                   打开日记
                 </button>
               )}
@@ -639,7 +662,11 @@ export function CapturePage() {
             </details>
           ))}
           {!busy && !error && !groups.size && (
-            <p>这个时间范围内没有匹配记录。</p>
+            <p className="capture-empty">
+              {q || unprocessed
+                ? "没有匹配的记录，试试修改筛选条件。"
+                : "暂无记录，在上方写下第一条速记。"}
+            </p>
           )}
           {page?.next_before && (
             <button

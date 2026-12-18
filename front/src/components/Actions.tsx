@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useLibrary } from "../data/context";
-import { api, libraryScope } from "../data/server";
+import { api, libraryScope, capabilities } from "../data/server";
 import { readTask, sameScope, taskKey, type TaskCommand } from "../data/tasks";
 import { type Task, today } from "../data/types";
 import {
@@ -246,7 +246,7 @@ export function Actions({
   const names = review
     ? [review]
     : (["overdue", "ending", "starting"] as Group[]);
-  const fallback = data!.tasks
+  const fallback = (snap || accessDenied ? [] : data!.tasks)
     .map((t) => normalizeTask(t, zone))
     .filter((t) => selected.has(t.status || "Todo"));
   const local = names.flatMap((name) =>
@@ -256,11 +256,14 @@ export function Actions({
     (n, g) => n + g.items.length,
     0,
   );
+  const start = offsets(date + "T09:00", zone)[0];
+  const term = query.trim().toLocaleLowerCase();
+  const matches = (task: Task) =>
+    (task.title + " " + task.description).toLocaleLowerCase().includes(term);
   function row(t: Task) {
     const end = endOf(t);
     const overdue = localFacts(t, date).group === "overdue";
     const todayEnd = dayOf(end) === date;
-    const start = offsets(date + "T09:00", zone)[0];
     const disabled = busy || !!error || loading || accessDenied;
     return (
       <div
@@ -306,9 +309,10 @@ export function Actions({
           <FirstSource task={t} />
         </div>
         {!compact && (
-          <>
+          <div className="task-shortcuts">
             <button
               className="secondary"
+              title="截止日期改为今天"
               disabled={disabled || todayEnd}
               onClick={() =>
                 void perform({
@@ -357,7 +361,7 @@ export function Actions({
             <button className="secondary" onClick={() => open?.(t)}>
               详情 / 改期
             </button>
-          </>
+          </div>
         )}
       </div>
     );
@@ -379,14 +383,16 @@ export function Actions({
             {snap.overdue}
           </small>
         )}
+        {compact && capabilities()?.projects_enabled && (
+          <Link to="/projects?view=today">今日项目</Link>
+        )}
         <button className="text-button" onClick={reload} disabled={loading}>
           刷新
         </button>
       </div>
       {!compact && !review && (
-        <div className="action-toolbar">
+        <div className="action-toolbar action-filters">
           <div role="group" aria-label="纳入状态" className="task-tools">
-            纳入状态
             {Object.entries(stateLabels).map(([value, label]) => (
               <label key={value}>
                 <input
@@ -408,7 +414,11 @@ export function Actions({
               </label>
             ))}
           </div>
-          <button className="text-button" onClick={() => toggle(defaults)}>
+          <button
+            className="text-button"
+            disabled={states === defaults}
+            onClick={() => toggle(defaults)}
+          >
             恢复默认
           </button>
           <label>
@@ -441,28 +451,35 @@ export function Actions({
       {!snap &&
         !accessDenied &&
         (error || mode === "demo" ? (
-          local.slice(0, compact ? 5 : local.length).map(row)
+          local
+            .filter(matches)
+            .slice(0, compact ? 5 : local.length)
+            .map(row)
         ) : (
           <p>正在读取…</p>
         ))}
+      {snap && term && (
+        <small role="status" className="action-muted">
+          当前已加载事项中匹配{" "}
+          {Object.values(snap.groups).reduce(
+            (n, group) => n + group.items.filter(matches).length,
+            0,
+          )}{" "}
+          项
+        </small>
+      )}
       {snap &&
         (compact
           ? snap.items?.map(row)
           : names.map((name) => {
               const page = snap.groups[name];
-              if (!page) return null;
+              if (!page || (!review && !snap.total)) return null;
               return (
                 <details key={name} open={!!page.total}>
                   <summary>
                     {groups[name]} · {page.items.length} / {page.total}
                   </summary>
-                  {page.items
-                    .filter((t) =>
-                      (t.title + " " + t.description)
-                        .toLocaleLowerCase()
-                        .includes(query.trim().toLocaleLowerCase()),
-                    )
-                    .map(row)}
+                  {page.items.filter(matches).map(row)}
                   {page.next_cursor && (
                     <button
                       className="secondary"
@@ -476,7 +493,7 @@ export function Actions({
               );
             }))}
       {snap && !review && !snap.total && (
-        <p>
+        <p className="action-empty">
           {!selected.has("Todo") && !selected.has("Doing")
             ? "状态条件为空，请恢复默认。"
             : "今天没有安排。"}
@@ -487,7 +504,7 @@ export function Actions({
       )}
       {notice}
       {snap && !review && (
-        <div className="action-toolbar">
+        <div className="action-toolbar action-links">
           {compact && <Link to="/planner">完整清单</Link>}
           <Link to="/planner?view=missed">错过安排 {snap.missed}</Link>
           <Link to="/planner?view=reschedule">

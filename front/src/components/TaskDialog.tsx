@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import { Timing, confirmSchedule } from "./Timing";
 import {
   dayOf,
@@ -16,7 +17,7 @@ import {
   readTask,
   type TaskCommand,
 } from "../data/tasks";
-import { api } from "../data/server";
+import { api, capabilities } from "../data/server";
 import { useState, useEffect } from "react";
 import { useLibrary } from "../data/context";
 import { type Task, today } from "../data/types";
@@ -329,10 +330,7 @@ function TaskEditor({
           撤销解除 {undo.length} 项关联
         </button>
       )}
-      <fieldset
-        disabled={busy || choice}
-        style={{ border: 0, minWidth: 0, padding: 0 }}
-      >
+      <fieldset disabled={busy || choice} className="task-fields">
         <label>
           标题
           <input
@@ -528,6 +526,16 @@ function TaskEditor({
             </button>
           )}
         </div>
+        {mode === "api" &&
+          capabilities()?.projects_enabled !== undefined &&
+          !wrongScope &&
+          (dirty || busy ? (
+            <small>保存后可拆分与关联</small>
+          ) : (
+            <Link to={"/projects/tasks/" + encodeURIComponent(task.id)}>
+              拆分与关联
+            </Link>
+          ))}
         {!wrongScope && (
           <TaskSources
             task={base}

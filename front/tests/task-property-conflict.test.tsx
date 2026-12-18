@@ -14,7 +14,10 @@ const lib = vi.hoisted(() => ({
   data: {} as any,
 }));
 vi.mock("../src/data/context", () => ({ useLibrary: () => lib }));
-vi.mock("../src/data/server", () => ({ api: lib.api }));
+vi.mock("../src/data/server", () => ({
+  api: lib.api,
+  capabilities: () => ({ projects_enabled: true }),
+}));
 vi.mock("../src/components/ResizeHandle", () => ({
   usePanelWidth: () => [400, vi.fn()],
   useAvailableWidth: () => 1200,
