@@ -157,9 +157,11 @@ export function SourceEditor({
   onReady,
   onSelectionChange,
   initialRange,
+  onDraftDrop,
   onRange,
 }: {
   initialRange?: { from: number; to: number };
+  onDraftDrop?: (id: string, pos: number) => void;
   onRange?: (from: number, to: number) => void;
   value: string;
   onChange: (s: string, replay?: "undo" | "redo", steps?: number) => void;
@@ -196,6 +198,7 @@ export function SourceEditor({
     onPaste,
     onError,
     onSelectionChange,
+    onDraftDrop,
     onRange,
   });
   latest.current = {
@@ -208,6 +211,7 @@ export function SourceEditor({
     onPaste,
     onError,
     onSelectionChange,
+    onDraftDrop,
     onRange,
   };
   useEffect(() => {
@@ -397,6 +401,13 @@ export function SourceEditor({
               return false;
             },
             drop: (e) => {
+              const draft = e.dataTransfer?.getData("application/gulunote-writing");
+              if (draft && latest.current.onDraftDrop) {
+                const pos = editor.posAtCoords({ x: e.clientX, y: e.clientY });
+                if (pos !== null)
+                  latest.current.onDraftDrop(draft, orderedOffsets(source.current)(pos));
+                return true;
+              }
               const files = Array.from(e.dataTransfer?.files || []);
               if (files.length) {
                 latest.current.onFiles(files);

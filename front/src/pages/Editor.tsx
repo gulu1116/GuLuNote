@@ -1,3 +1,4 @@
+import { WritingPanel, useSprint } from "../writing/Panel";
 import { rememberNote } from "../resources/model";
 import { EditorActions } from "../captures";
 import { PropertiesPanel } from "../components/PropertiesPanel";
@@ -272,9 +273,12 @@ function NoteEditor({
     if (note.libraryEpoch === data?.taskScope?.library_epoch)
       rememberTaskSource("note", data?.taskScope, note.id);
   }, [note.id, note.libraryEpoch, data?.taskScope]);
+  const writing = !demoMode && !!data?.preferences.writingEnabled;
+  const sprint = useSprint(note.id, writing, body);
+  const draftDrop = useRef<((draft: string, pos: number) => void) | null>(null);
   const selectionLocked = useRef(false);
   useEffect(() => {
-    selectionLocked.current = !!panel;
+    selectionLocked.current = !!panel && panel !== "writing";
   }, [panel]);
   const sourceInsert = useRef<((text: string) => void) | null>(null);
   const richInsert = useRef<((text: string) => void) | null>(null);
@@ -533,6 +537,8 @@ function NoteEditor({
     if (replay && next.body === current.current.body) return;
     if (!replay && next.body !== current.current.body)
       history.current.record(frame(), leaveState.current.composing);
+    if (!replay && !leaveState.current.composing)
+      sprint.edit(current.current.body, next.body);
     current.current = next;
     setTitle(next.title);
     setBody(next.body);
@@ -826,7 +832,8 @@ function NoteEditor({
     280,
     440,
   );
-  const assistantOpen = panel === "analysis" || panel === "rewrite";
+  const assistantOpen =
+    panel === "analysis" || panel === "rewrite" || (writing && panel === "writing");
   const viewport = useAvailableWidth("body");
   const assistantPage =
     assistantOpen &&
@@ -846,7 +853,14 @@ function NoteEditor({
   );
   const leaveState = useRef({ composing, conflict });
   leaveState.current.conflict = conflict;
+  const beforeComposition = useRef<string | undefined>(undefined);
   const setComposing = (active: boolean) => {
+    if (active && !leaveState.current.composing)
+      beforeComposition.current = current.current.body;
+    if (!active && beforeComposition.current !== undefined) {
+      sprint.edit(beforeComposition.current, current.current.body);
+      beforeComposition.current = undefined;
+    }
     leaveState.current.composing = active;
     if (!active) history.current.finishComposition();
     if (active) clearTimeout(timer.current);
@@ -1100,6 +1114,15 @@ function NoteEditor({
             ))}
           </div>
           <div className="action-row">
+            {writing && (
+              <button
+                className="secondary"
+                aria-pressed={panel === "writing"}
+                onClick={() => setPanel(panel === "writing" ? "" : "writing")}
+              >
+                {sprint.sprint?.status === "写作中" ? "冲刺 +" + sprint.sprint.added : "创作"}
+              </button>
+            )}
             {!demoMode && (
               <button
                 className="secondary"
@@ -1402,6 +1425,7 @@ function NoteEditor({
                       ? richSelection.current
                       : undefined
                 }
+                onDraftDrop={(id, pos) => draftDrop.current?.(id, pos)}
                 onRange={(from, to) => {
                   if (!selectionLocked.current) {
                     hasRange.current = true;
@@ -1585,6 +1609,10 @@ function NoteEditor({
           reverse
           reset={320}
         />
+      )}
+      {writing && panel === "writing" && (
+        <WritingPanel id={note.id} body={body} frame={frame} drop={draftDrop}
+          sprint={sprint} close={() => setPanel("")} />
       )}
       {panel === "rewrite" && (
         <SelectionRewrite
