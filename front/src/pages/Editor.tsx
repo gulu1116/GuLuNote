@@ -1,3 +1,4 @@
+import { rememberNote } from "../resources/model";
 import { EditorActions } from "../captures";
 import { PropertiesPanel } from "../components/PropertiesPanel";
 import { rememberTaskSource } from "../data/tasks";
@@ -115,6 +116,9 @@ export function Editor() {
   const [loadError, setLoadError] = useState("");
   const note = data!.notes.find((n) => n.id === id);
   const missing = !!id && !note && !!data!.listingGeneration;
+  useEffect(() => {
+    if (!demoMode && note && note.bodyLoaded !== false) rememberNote(note.id);
+  }, [note?.id, note?.bodyLoaded]);
   useEffect(() => {
     if (!demoMode && (missing || note?.bodyLoaded === false)) {
       let active = true;

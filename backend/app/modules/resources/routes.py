@@ -7,6 +7,7 @@ from app.core.types import Expected, iso
 from app.infrastructure.uow import transact
 from app.main import respond, response
 from app.modules.ai.collections import query
+from app.modules import features
 from app.modules.ai.schema import collections
 from app.modules.assets.schema import assets, refs
 from app.modules.notes.schema import notes
@@ -16,7 +17,12 @@ from .schema import clips, outcomes, saved_views, favorite_groups, favorite_memb
 from . import service, views
 
 
-def overview(conn, lid):
+def switches(conn, library):
+    settings = features.read(conn, library)[0]
+    return {k: settings[k + "_enabled"]["value"] for k in ("projects", "clips", "views")}
+
+
+def overview(conn, lid, enabled):
     def rows(q):
         return [dict(r) for r in conn.execute(q).mappings()]
 
@@ -91,15 +97,16 @@ def overview(conn, lid):
     for file in files:
         file["references"] = dependencies[file["id"]]
     return dict(
-        clips=clip_rows,
+        enabled=enabled,
+        clips=clip_rows if enabled["clips"] else [],
         outcomes=delivery_rows,
         notes=note_rows,
         tasks=task_rows,
-        projects=summaries(projects, projects.c.status),
-        areas=summaries(areas, areas.c.status),
+        projects=summaries(projects, projects.c.status) if enabled["projects"] else [],
+        areas=summaries(areas, areas.c.status) if enabled["projects"] else [],
         links=rows(select(project_links).where(project_links.c.library_id == lid)),
         collections=rows(select(collections).where(collections.c.library_id == lid)),
-        views=summaries(saved_views, saved_views.c.filters),
+        views=summaries(saved_views, saved_views.c.filters) if enabled["views"] else [],
         groups=summaries(favorite_groups),
         stars=rows(select(favorite_members).where(favorite_members.c.library_id == lid)),
         files=files,
@@ -115,11 +122,26 @@ def register(app):
             db.engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn,
         ):
             lib = db.identity(conn)
-            return response(request, jsonable_encoder(fn(conn, lib["id"])), lib["epoch"])
+            return response(
+                request, jsonable_encoder(fn(conn, lib["id"], switches(conn, lib))), lib["epoch"]
+            )
 
     def write(request, cmd, fn, *args):
+        def check(tx):
+            enabled = switches(tx.conn, tx.library)
+            kind = request.url.path.split("/")[4]
+            if kind == "stars":
+                kind = {"view": "views", "project": "projects", "clip": "clips"}.get(cmd.kind)
+            if kind in enabled:
+                require(enabled[kind], "FEATURE_DISABLED", "Feature disabled", 403)
+            if getattr(cmd, "project_id", None) or getattr(cmd, "area_id", None):
+                require(enabled["projects"], "FEATURE_DISABLED", "Projects disabled", 403)
+
         return respond(
-            request, transact(db, cmd, "POST " + request.url.path, lambda tx: fn(tx, *args, cmd))
+            request,
+            transact(
+                db, cmd, "POST " + request.url.path, lambda tx: fn(tx, *args, cmd), read_guard=check
+            ),
         )
 
     @app.get("/api/v1/resources")
@@ -128,7 +150,10 @@ def register(app):
 
     @app.get("/api/v1/resources/{kind}/{id}")
     def detail(request: Request, kind: str, id: str):
-        def get(conn, lid):
+        def get(conn, lid, enabled):
+            require(
+                kind != "clips" or enabled["clips"], "FEATURE_DISABLED", "Clippings disabled", 403
+            )
             table = clips if kind == "clips" else outcomes
             require(kind in ("clips", "outcomes"), "NOT_FOUND", "Unknown type", 404)
             row = (

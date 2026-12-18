@@ -120,3 +120,26 @@ def test_group_removal_preserves_object_and_star(client):
     assert result["stars"][0]["group_id"] is None and result["views"][0]["id"] == view["id"]
     submit(client, "views/" + view["id"] + "/delete", expected_revision="1")
     assert not listing(client)["stars"]
+
+
+def test_disabled_clip_preserves_data_and_blocks_writes(client, db):
+    from app.infrastructure.schema import settings
+
+    c = submit(client, "clips", excerpt="保留")
+    with db.engine.begin() as conn:
+        lib = db.identity(conn)
+        conn.execute(
+            settings.insert().values(
+                library_id=lib["id"], key="clips_enabled", value_json=False, revision=1
+            )
+        )
+    assert not listing(client)["clips"]
+    assert client.get("/api/v1/resources/clips/" + c["id"]).status_code == 403
+    assert post(client, "/resources/clips", excerpt="拒绝").status_code == 403
+    with db.engine.begin() as conn:
+        conn.execute(
+            settings.update()
+            .where(settings.c.key == "clips_enabled")
+            .values(value_json=True, revision=2)
+        )
+    assert listing(client)["clips"][0]["id"] == c["id"]
