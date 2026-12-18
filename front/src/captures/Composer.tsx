@@ -10,6 +10,7 @@ import {
   freeze,
   message,
   pending,
+  removePendingFile,
   saveDraft,
   send,
   type Input,
@@ -294,7 +295,24 @@ export function Composer({
             <div key={row.capture_id} className="capture-pending">
               {row.day_key} · {row.markdown.slice(0, 120)}{" "}
               {row.files.map((f) => (
-                <FileLink key={f.create} file={f.file} />
+                <span key={f.create}>
+                  <FileLink file={f.file} />
+                  <button
+                    className="text-button"
+                    aria-label={"移除 " + f.file.name}
+                    onClick={() => {
+                      if (confirm("取消上传并移除 " + f.file.name + "？"))
+                        void removePendingFile(row, f)
+                          .then(() => {
+                            setIssue("");
+                            setNotice("已移除附件，可重试同步剩余内容");
+                          })
+                          .catch((e) => setIssue(message(e)));
+                    }}
+                  >
+                    移除
+                  </button>
+                </span>
               ))}
               <button className="text-button" onClick={() => void sync(row)}>
                 重试同步

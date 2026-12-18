@@ -91,7 +91,12 @@ export const updated = () =>
 export const message = (error: unknown) =>
   error instanceof Error ? error.message : "请重新连接并核对原记录";
 
-type PendingFile = { create: string; complete: string; file: File };
+type PendingFile = {
+  cancel: string;
+  create: string;
+  complete: string;
+  file: File;
+};
 export type Input = { markdown: string; files: File[]; source?: string };
 export type Pending = {
   origin: Scope;
@@ -125,6 +130,7 @@ export function freeze(
       file,
       create: uid(),
       complete: uid(),
+      cancel: uid(),
     })),
   };
 }
@@ -200,7 +206,16 @@ async function upload(row: Pending, item: PendingFile) {
   ).asset_id;
 }
 
+async function current(row: Pending) {
+  const latest: Pending | undefined = await (
+    await store()
+  ).get("pending", row.capture_id);
+  if (latest?.operation_id !== row.operation_id)
+    throw Error("待发记录已变化，请重新核对");
+}
+
 async function deliver(row: Pending) {
+  await current(row);
   const { origin, files, ...payload } = row;
   const boot = await connect();
   if (
@@ -243,4 +258,70 @@ export function send(row: Pending) {
   ).finally(() => sending.delete(id));
   sending.set(id, attempt);
   return attempt;
+}
+
+export async function removePendingFile(row: Pending, item: PendingFile) {
+  const { origin, capture_id } = row;
+  const action = async () => {
+    await current(row);
+    const boot = await connect();
+    if (
+      boot.library_id !== origin.library_id ||
+      boot.library_epoch !== origin.library_epoch ||
+      boot.authorization_version !== origin.authorization_version ||
+      !boot.capabilities.capture_enabled
+    )
+      throw Error("授权或笔记库已变化，请取回原文件");
+    const lookup = (id: string) =>
+      api("/operations/" + id + "?library_epoch=" + origin.library_epoch);
+    if ((await lookup(row.operation_id)).state === "committed")
+      throw Error("记录已提交，请重试同步以取回原回执");
+    const create = await lookup(item.create);
+    if (create.state === "committed") {
+      const url = "/uploads/" + create.result.upload_id;
+      const params = new URLSearchParams({
+        library_id: origin.library_id,
+        library_epoch: origin.library_epoch,
+        capture_id,
+      });
+      const status = await api(url + "?" + params);
+      if (status.state === "receiving") throw Error("附件仍在接收，请稍后重试");
+      if (status.asset_id && status.sha256 !== (await checksum(item.file)))
+        throw Error("附件摘要不一致，请核对原件");
+      const payload = {
+        ...origin,
+        operation_id: item.cancel,
+        capture_id,
+        upload_operation_id: item.create,
+        asset_id: status.asset_id,
+        sha256: status.sha256,
+      };
+      if (status.state !== "cancelled") {
+        const result = await write(
+          url + "/cancel",
+          status.asset_id ? payload : { ...origin, operation_id: item.cancel },
+        );
+        if (
+          status.asset_id
+            ? !result.released || result.asset_id !== status.asset_id
+            : result.state !== "cancelled"
+        )
+          throw Error("暂存附件未解除，保留待发送文件");
+      }
+    }
+    const db = await store();
+    const remaining = row.files.filter((x) => x.create !== item.create);
+    if (remaining.length || row.markdown.trim())
+      await db.put("pending", {
+        ...row,
+        operation_id: uid(),
+        files: remaining,
+      });
+    else await db.delete("pending", capture_id);
+    updated();
+  };
+  if (sending.has(capture_id)) throw Error("上传处理中，请稍后重试");
+  return navigator.locks
+    ? navigator.locks.request("capture:" + capture_id, action)
+    : action();
 }

@@ -3,7 +3,7 @@
 import hmac
 from datetime import UTC, timedelta
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
 from app.core.errors import Problem, require
@@ -44,22 +44,34 @@ def attachments(conn, lid, cid):
 
 
 def claim(tx, cmd):
-    found = dict(tx.conn.execute(select(assets.c.id, assets.c.thumbnail_status).join(uploads, uploads.c.id == assets.c.upload_id)
-        .where(assets.c.library_id == tx.lid, assets.c.capture_id == cmd.capture_id,
-               assets.c.state == "ready", uploads.c.state == "finalized",
-               uploads.c.epoch == tx.epoch, uploads.c.library_id == tx.lid,
-               uploads.c.capture_id == cmd.capture_id,
-               uploads.c.capture_authorization == tx.head["authorization_version"],
-               assets.c.sha256 == uploads.c.sha256,
-               assets.c.bytes == uploads.c.received_bytes)).all())
-    require(len(found) == len(cmd.asset_ids) and set(found) == set(cmd.asset_ids),
-            "ASSET_NOT_READY", "Wait for the original attachments", 422)
-    for aid in found:
-        tx.conn.execute(delete(refs).where(refs.c.asset_id == aid,
-                        refs.c.ref_owner_id == cmd.capture_id, refs.c.ref_kind == "pending_insert"))
-        tx.conn.execute(refs.insert().values(asset_id=aid, ref_owner_id=cmd.capture_id,
-                                             ref_kind="capture"))
-        if found[aid] == "pending":
+    if not cmd.asset_ids:
+        return
+    # 仅认领此次选择的完整原件。同一输入的其他暂存件保留各自取消凭据。
+    found = dict(tx.conn.execute(
+        select(assets.c.id, assets.c.thumbnail_status)
+        .join(uploads, uploads.c.id == assets.c.upload_id)
+        .where(
+            assets.c.id.in_(cmd.asset_ids),
+            assets.c.library_id == tx.lid, assets.c.capture_id == cmd.capture_id,
+            assets.c.owner_note_id.is_(None), uploads.c.note_id.is_(None),
+            assets.c.state == "ready", uploads.c.state == "finalized",
+            uploads.c.reserved_asset_id == assets.c.id,
+            uploads.c.epoch == tx.epoch, uploads.c.library_id == tx.lid,
+            uploads.c.capture_id == cmd.capture_id,
+            uploads.c.capture_authorization == tx.head["authorization_version"],
+            assets.c.sha256 == uploads.c.sha256, assets.c.bytes == uploads.c.expected_bytes,
+            assets.c.bytes == uploads.c.received_bytes,
+        )
+    ).all())
+    pending = set(tx.conn.execute(select(refs).where(refs.c.asset_id.in_(cmd.asset_ids))))
+    require(len(found) == len(cmd.asset_ids)
+            and pending == {(aid, "pending_insert", cmd.capture_id) for aid in cmd.asset_ids},
+            "ASSET_NOT_READY", "Wait for the selected attachments", 422)
+    for aid, thumbnail in found.items():
+        tx.conn.execute(update(refs).where(
+            refs.c.asset_id == aid, refs.c.ref_owner_id == cmd.capture_id,
+            refs.c.ref_kind == "pending_insert").values(ref_kind="capture"))
+        if thumbnail == "pending":
             enqueue(tx, "thumbnail", {"asset_id": aid}, "thumbnail:" + aid)
 
 
