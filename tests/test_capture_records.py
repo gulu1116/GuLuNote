@@ -89,3 +89,97 @@ def test_capture_windows_and_untrusted_zone(client):
     assert [x["markdown"] for x in second["items"]] == ["31", "60"]
     assert not second["next_before"]
     assert len(data(client.get(url, params={"manage": True}))["items"]) == 4
+
+
+def configure(client, **changes):
+    boot = data(client.get(API + "/bootstrap"))
+    settings = data(client.get(API + "/settings"))
+    payload = dict(**scope(client), operation_id=uid(),
+                   expected_revision=boot["capabilities"]["feature_state"]["revision"],
+                   changes=[dict(key=k, value=v, expected_revision=settings[k]["revision"])
+                            for k, v in changes.items()])
+    preview = data(client.post(API + "/settings/preview", json=payload))
+    payload.update({k: preview[k] for k in ("edit_token", "confirmed", "expires")})
+    data(client.post(API + "/settings/batch", json=payload))
+
+
+def test_capture_workflows_and_current_readability(client):
+    url = API + "/captures"
+    configure(client, period_enabled=False)
+    pending = command(scope(client))
+    result = data(client.post(url, json=pending))
+    assert result["note_id"] is None
+    configure(client, period_enabled=True)
+    path = API + "/day-records/" + result["day_key"]
+    assert data(client.get(path))["note_id"] is None
+    row = data(client.get(url))["items"][0]
+    base = url + "/" + row["id"]
+    cmd = expected(row)
+    for _ in range(2):
+        assert data(client.post(base + "/attach-day", json=cmd))["projection_state"] == "attached"
+    note_id = data(client.get(path))["note_id"]
+    assert len(data(client.get(path))["items"]) == 1
+    stale = command(scope(client))
+    configure(client, capture_enabled=False)
+    assert data(client.get(path))["items"][0]["id"] == row["id"]
+    assert client.get(url).status_code == 403
+    assert client.post(url, json=command(scope(client))).status_code == 403
+    configure(client, period_enabled=False)
+    note = data(client.get(API + "/day-records/by-note/" + note_id))
+    assert note["items"][0]["markdown"] == row["markdown"]
+    configure(client, capture_enabled=True, period_enabled=True)
+    assert client.post(url, json=stale).status_code == 403
+    item = data(client.get(url))["items"][0]
+    data(client.post(base + "/trash", json=expected(item)))
+    operation = API + "/operations/" + pending["operation_id"]
+    assert client.get(operation, params={"library_epoch": pending["library_epoch"]}).status_code == 404
+    assert client.post(url, json=pending).status_code == 404
+    trashed = data(client.get(url + "?trash=true"))["items"][0]
+    data(client.post(base + "/restore", json=expected(trashed)))
+    assert data(client.post(url, json=pending)) == result
+
+
+def test_original_zone_used_after_switch(client):
+    payload = command(scope(client))
+    at = datetime.fromisoformat(payload["captured_at"]).replace(hour=1)
+    payload["captured_at"] = at.isoformat()
+    configure(client, timezone="America/Los_Angeles")
+    changed = {**payload, "timezone": "America/Los_Angeles", "day_key": str(at.astimezone(UTC).date())}
+    assert client.post(API + "/captures", json=changed).status_code == 409
+    assert data(client.post(API + "/captures", json=payload))["day_key"] == payload["day_key"]
+
+
+def test_capture_image_only(client, db):
+    from hashlib import sha256
+    from io import BytesIO
+    from PIL import Image
+    from sqlalchemy import select
+    from app.infrastructure.schema import jobs
+    from app.modules.assets.schema import refs
+    from app.modules.notes.schema import notes
+
+    out = BytesIO()
+    Image.new("RGB", (8, 8), "blue").save(out, "PNG")
+    body = out.getvalue()
+    origin = scope(client)
+    payload = command(origin, body="")
+    owner = {**origin, "capture_id": payload["capture_id"]}
+    upload = data(client.post(API + "/uploads", json={
+        **owner, "operation_id": uid(), "file_name": "image.png", "category": "image",
+        "declared_mime": "image/png", "expected_bytes": len(body)}))
+    url = API + "/uploads/" + upload["upload_id"]
+    data(client.put(url + "/body", content=body, headers={
+        "content-type": "application/octet-stream", "x-library-epoch": origin["library_epoch"]}))
+    assert data(client.get(url, params=owner))["sha256"] == sha256(body).hexdigest()
+    aid = data(client.post(url + "/complete", json={**origin, "operation_id": uid()}))["asset_id"]
+    download = API + "/assets/" + aid + "/download"
+    assert client.get(download).status_code == 404
+    payload["asset_ids"] = [aid]
+    result = data(client.post(API + "/captures", json=payload))
+    assert data(client.post(API + "/captures", json=payload)) == result
+    assert client.get(download).content == body
+    with db.engine.connect() as conn:
+        assert conn.scalars(select(refs.c.ref_kind).where(refs.c.asset_id == aid)).all() == ["capture"]
+        assert conn.scalars(select(jobs.c.type).where(jobs.c.type == "thumbnail")).all() == ["thumbnail"]
+        note = conn.execute(select(notes).where(notes.c.id == result["note_id"])).mappings().one()
+        assert note["content_updated_at"] and not note["content_inferred"]

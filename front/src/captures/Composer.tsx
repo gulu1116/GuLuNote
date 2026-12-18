@@ -1,0 +1,380 @@
+import { useEffect, useRef, useState } from "react";
+import { Modal } from "../components/Primitives";
+import { useLibrary } from "../data/context";
+import { libraryScope } from "../data/server";
+import { copyText } from "../lib/clipboard";
+import {
+  draft,
+  enqueue,
+  flags,
+  freeze,
+  message,
+  pending,
+  saveDraft,
+  send,
+  type Input,
+  type Pending,
+} from "./client";
+
+const defaults = {
+  combo: false,
+  focus: false,
+  timestamps: true,
+  lock: true,
+  continue: true,
+  highlight: true,
+  confirmTrash: false,
+  hotkey: "J",
+};
+export const preferences = (): typeof defaults => {
+  try {
+    return {
+      ...defaults,
+      ...JSON.parse(localStorage.getItem("captures." + libraryScope()) || "{}"),
+    };
+  } catch {
+    return defaults;
+  }
+};
+const options = {
+  combo: "Ctrl / ⌘ + Enter 记录",
+  focus: "打开速记页时聚焦",
+  confirmTrash: "移入回收站前确认",
+  timestamps: "时间戳增强",
+  lock: "锁定原时间标记",
+  continue: "条目末尾回车续写时间",
+  highlight: "阅读时突出时间",
+};
+export function Composer({
+  sourceId,
+  modal = false,
+}: {
+  sourceId?: string;
+  modal?: boolean;
+}) {
+  const { data } = useLibrary();
+  const zone = data?.preferences.timezone;
+  const key = libraryScope() + "." + (sourceId || "quick");
+  const field = useRef<HTMLTextAreaElement>(null);
+  const [input, setInput] = useState<Input>({
+    markdown: "",
+    files: [],
+    source: sourceId,
+  });
+  const [ready, setReady] = useState(false);
+  const [prefs, setPrefs] = useState(preferences);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [rows, setRows] = useState<Pending[]>([]);
+  const [alone, setAlone] = useState(false);
+  const [issue, setIssue] = useState("");
+  const composing = useRef(false);
+  const active = useRef(false);
+  const count = Array.from(input.markdown).length;
+  const invalid =
+    !ready ||
+    busy ||
+    (!input.markdown.trim() && !input.files.length) ||
+    count > 20000;
+  function change(next: Input) {
+    setInput(next);
+    void saveDraft(key, next).catch(() =>
+      setIssue("本机保存失败，请先复制输入"),
+    );
+  }
+  function files(list: FileList | null) {
+    if (list?.length)
+      change({ ...input, files: [...input.files, ...Array.from(list)] });
+  }
+  async function sync(row: Pending) {
+    try {
+      const result = await send(row);
+      setNotice(
+        result.projection_state === "attached"
+          ? "已记录到 " + result.day_key
+          : row.timeline_only || !flags().period_enabled
+            ? "已记录到时间线，未写日记"
+            : "记录已保存，日记待写入",
+      );
+      setIssue("");
+    } catch (error) {
+      setIssue("仅存本机 · " + message(error));
+    }
+  }
+  useEffect(() => {
+    let valid = true;
+    draft(key)
+      .then((d) => {
+        if (!valid) return;
+        if (d) setInput(d);
+        setReady(true);
+        if (modal || (!d && prefs.focus && !location.search && !location.hash))
+          requestAnimationFrame(() => field.current?.focus());
+      })
+      .catch(() => setIssue("无法读取本机草稿，请检查存储权限"));
+    const refresh = () =>
+      pending()
+        .then((items) => {
+          if (valid) setRows(items);
+        })
+        .catch((e) => setIssue(message(e)));
+    const resume = async () => {
+      for (const row of await pending()) if (valid) await sync(row);
+    };
+    void refresh();
+    if (navigator.onLine) void resume().catch((e) => setIssue(message(e)));
+    window.addEventListener("online", resume);
+    window.addEventListener("gulunote:captures", refresh);
+    return () => {
+      valid = false;
+      window.removeEventListener("online", resume);
+      window.removeEventListener("gulunote:captures", refresh);
+    };
+  }, [key]);
+  async function submit() {
+    if (invalid || active.current || composing.current) return;
+    active.current = true;
+    setBusy(true);
+    try {
+      if (!zone) throw Error("缺少库时区，输入已保留");
+      const row = freeze(input, zone, alone || !flags().period_enabled);
+      await enqueue(row, key);
+      setInput({ markdown: "", files: [], source: sourceId });
+      setNotice("仅存本机 · 等待同步");
+      if (navigator.onLine) void sync(row);
+    } catch (e) {
+      setIssue(message(e));
+    } finally {
+      active.current = false;
+      setBusy(false);
+      requestAnimationFrame(() => field.current?.focus());
+    }
+  }
+  function prefer(next: typeof defaults) {
+    localStorage.setItem("captures." + libraryScope(), JSON.stringify(next));
+    setPrefs(next);
+  }
+  function insert() {
+    const area = field.current;
+    if (!area) return;
+    const pos = area.selectionStart;
+    const before = input.markdown.slice(0, pos);
+    const lead = before && !before.endsWith("\n") ? "\n- [ ] " : "- [ ] ";
+    change({ ...input, markdown: before + lead + input.markdown.slice(pos) });
+    requestAnimationFrame(() => {
+      area.focus();
+      area.setSelectionRange(pos + lead.length, pos + lead.length);
+    });
+  }
+  return (
+    <div className="capture-compose">
+      {input.source && (
+        <button
+          className="text-button"
+          onClick={() => change({ ...input, source: undefined })}
+        >
+          来源 ·{" "}
+          {data?.notes.find((n) => n.id === input.source)?.title || "当前笔记"}{" "}
+          ×
+        </button>
+      )}
+      <textarea
+        aria-label="速记内容"
+        data-autofocus=""
+        ref={field}
+        disabled={!ready || busy}
+        rows={3}
+        placeholder="记下一句话，或粘贴图片…"
+        value={input.markdown}
+        onCompositionStart={() => {
+          composing.current = true;
+        }}
+        onCompositionEnd={() => {
+          composing.current = false;
+        }}
+        onChange={(e) => change({ ...input, markdown: e.target.value })}
+        onPaste={(e) => {
+          if (e.clipboardData.files.length) {
+            e.preventDefault();
+            files(e.clipboardData.files);
+          }
+        }}
+        onKeyDown={(e) => {
+          if (
+            e.key !== "Enter" ||
+            e.shiftKey ||
+            e.nativeEvent.isComposing ||
+            e.keyCode === 229 ||
+            composing.current ||
+            matchMedia("(pointer:coarse)").matches
+          )
+            return;
+          if ((e.metaKey || e.ctrlKey) !== prefs.combo) return;
+          e.preventDefault();
+          void submit();
+        }}
+      />
+      {input.files.map((file, i) => (
+        <button
+          className="text-button"
+          key={i}
+          onClick={() =>
+            change({ ...input, files: input.files.filter((_, j) => i !== j) })
+          }
+        >
+          {file.name} ×
+        </button>
+      ))}
+      <div className="capture-bar">
+        <button className="text-button" onClick={insert}>
+          插入待办
+        </button>
+        <label className="capture-file">
+          添加附件
+          <input
+            type="file"
+            multiple
+            onChange={(e) => {
+              files(e.target.files);
+              e.target.value = "";
+            }}
+          />
+        </label>
+        <small>
+          {count.toLocaleString()} / 20,000
+          {count > 20000 ? " · 请拆分记录" : ""}
+        </small>
+        <button className="primary" disabled={invalid} onClick={submit}>
+          记录
+        </button>
+      </div>
+      <details>
+        <summary>记录偏好</summary>
+        {flags().period_enabled && (
+          <label>
+            <input
+              type="checkbox"
+              checked={alone}
+              onChange={(e) => setAlone(e.target.checked)}
+            />
+            只存时间线
+          </label>
+        )}
+        {(Object.keys(options) as (keyof typeof options)[]).map((k) => (
+          <label key={k}>
+            <input
+              type="checkbox"
+              disabled={
+                ["lock", "continue", "highlight"].includes(k) &&
+                !prefs.timestamps
+              }
+              checked={prefs[k]}
+              onChange={(e) => prefer({ ...prefs, [k]: e.target.checked })}
+            />
+            {options[k]}
+          </label>
+        ))}
+        <label>
+          快速打开 · Alt + Shift +{" "}
+          <input
+            size={1}
+            maxLength={1}
+            value={prefs.hotkey}
+            onChange={(e) =>
+              prefer({ ...prefs, hotkey: e.target.value.toUpperCase() })
+            }
+          />
+        </label>
+      </details>
+      <small role="status">{issue || notice}</small>
+      {!!rows.length && (
+        <details open>
+          <summary>仅存本机 · {rows.length} 条待发送</summary>
+          {rows.map((row) => (
+            <div key={row.capture_id} className="capture-pending">
+              {row.day_key} · {row.markdown.slice(0, 120)}{" "}
+              {row.files.map((f) => (
+                <FileLink key={f.create} file={f.file} />
+              ))}
+              <button className="text-button" onClick={() => void sync(row)}>
+                重试同步
+              </button>
+              <button
+                className="text-button"
+                onClick={() => void copyText(row.markdown)}
+              >
+                复制原文
+              </button>
+            </div>
+          ))}
+        </details>
+      )}
+    </div>
+  );
+}
+function FileLink({ file }: { file: File }) {
+  const [url, setUrl] = useState("");
+  useEffect(() => {
+    const value = URL.createObjectURL(file);
+    setUrl(value);
+    return () => URL.revokeObjectURL(value);
+  }, [file]);
+  return (
+    <a download={file.name} href={url}>
+      {file.name} · 待上传
+    </a>
+  );
+}
+export function CaptureButton({ sourceId }: { sourceId?: string }) {
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    function shortcut(e: KeyboardEvent) {
+      if (
+        !flags().capture_enabled ||
+        e.isComposing ||
+        !e.altKey ||
+        !e.shiftKey ||
+        e.key.toUpperCase() !== preferences().hotkey ||
+        document.querySelector("dialog[open]")
+      )
+        return;
+      if (!trigger.current?.getClientRects().length || e.defaultPrevented)
+        return;
+      e.preventDefault();
+      setOpen(true);
+    }
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
+  }, []);
+  if (!flags().capture_enabled) return null;
+  return (
+    <>
+      <button
+        ref={trigger}
+        className="text-button"
+        onClick={() => setOpen(true)}
+      >
+        速记
+      </button>
+      {open && (
+        <Modal title="快速记录" onClose={() => setOpen(false)}>
+          <Composer sourceId={sourceId} modal />
+          <button
+            className="text-button"
+            onClick={() => {
+              const popup = window.open(
+                "/captures?quick=1" + (sourceId ? "&source=" + sourceId : ""),
+                "gulunote-capture",
+                "popup,width=480,height=680",
+              );
+              if (popup) setOpen(false);
+            }}
+          >
+            独立小窗
+          </button>
+        </Modal>
+      )}
+    </>
+  );
+}

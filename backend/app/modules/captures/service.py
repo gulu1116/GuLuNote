@@ -13,6 +13,8 @@ from app.infrastructure.schema import events
 from app.modules.assets.schema import assets, refs, uploads
 from app.modules.notes import service as notes
 
+from app.worker.queue import enqueue
+
 from . import access, diary
 from .calendar import CaptureTime, day_key
 from .schema import captures as c, conversions as v
@@ -42,21 +44,23 @@ def attachments(conn, lid, cid):
 
 
 def claim(tx, cmd):
-    found = set(tx.conn.scalars(select(assets.c.id).join(uploads, uploads.c.id == assets.c.upload_id)
+    found = dict(tx.conn.execute(select(assets.c.id, assets.c.thumbnail_status).join(uploads, uploads.c.id == assets.c.upload_id)
         .where(assets.c.library_id == tx.lid, assets.c.capture_id == cmd.capture_id,
                assets.c.state == "ready", uploads.c.state == "finalized",
                uploads.c.epoch == tx.epoch, uploads.c.library_id == tx.lid,
                uploads.c.capture_id == cmd.capture_id,
                uploads.c.capture_authorization == tx.head["authorization_version"],
                assets.c.sha256 == uploads.c.sha256,
-               assets.c.bytes == uploads.c.received_bytes)))
-    require(len(found) == len(cmd.asset_ids) and found == set(cmd.asset_ids),
+               assets.c.bytes == uploads.c.received_bytes)).all())
+    require(len(found) == len(cmd.asset_ids) and set(found) == set(cmd.asset_ids),
             "ASSET_NOT_READY", "Wait for the original attachments", 422)
     for aid in found:
         tx.conn.execute(delete(refs).where(refs.c.asset_id == aid,
                         refs.c.ref_owner_id == cmd.capture_id, refs.c.ref_kind == "pending_insert"))
         tx.conn.execute(refs.insert().values(asset_id=aid, ref_owner_id=cmd.capture_id,
                                              ref_kind="capture"))
+        if found[aid] == "pending":
+            enqueue(tx, "thumbnail", {"asset_id": aid}, "thumbnail:" + aid)
 
 
 def targets(conn, lid, kind, sid):
