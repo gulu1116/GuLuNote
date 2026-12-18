@@ -39,6 +39,7 @@ type Snapshot = {
   groups: Partial<Record<Group, Page>>;
 };
 const defaults = "Doing,Todo";
+const stateLabels = { Doing: "进行中", Todo: "待处理", Done: "已完成" };
 const cache = new Map<string, Snapshot>();
 const stateKey = () => "gulunote.action-states." + libraryScope();
 function storedStates() {
@@ -53,7 +54,7 @@ export function TaskTime({ task: t, base }: { task: Task; base: string }) {
   const f = localFacts(t, base);
   const detail = [
     t.taskType === "schedule" ? "日程" : "待办",
-    t.done ? "已完成" : t.status === "Todo" ? "待处理" : "进行中",
+    stateLabels[t.done ? "Done" : (t.status ?? "Doing")],
     t.priority === "high" ? "高优先级" : t.priority === "low" ? "低优先级" : "",
     t.startAt && "开始 " + labelTime(t.startAt),
     t.period !== "none" && "安排 " + t.date,
@@ -146,6 +147,7 @@ export function Actions({
   const { data, mode, accessDenied } = useLibrary();
   const [split, setSplit] = useState<Task>();
   const [states, setStates] = useState(storedStates);
+  const selected = new Set(states.split(",").map((s) => s.trim()));
   const [limit, size] = useState(10),
     [version, refresh] = useState(0);
   const [error, fail] = useState(""),
@@ -246,7 +248,7 @@ export function Actions({
     : (["overdue", "ending", "starting"] as Group[]);
   const fallback = data!.tasks
     .map((t) => normalizeTask(t, zone))
-    .filter((t) => states.split(",").includes(t.status || "Todo"));
+    .filter((t) => selected.has(t.status || "Todo"));
   const local = names.flatMap((name) =>
     fallback.filter((t) => localFacts(t, date).group === name),
   );
@@ -383,15 +385,29 @@ export function Actions({
       </div>
       {!compact && !review && (
         <div className="action-toolbar">
-          <label>
-            纳入状态{" "}
-            <input
-              className="secondary"
-              aria-label="纳入状态"
-              value={states}
-              onChange={(e) => toggle(e.target.value)}
-            />
-          </label>
+          <div role="group" aria-label="纳入状态" className="task-tools">
+            纳入状态
+            {Object.entries(stateLabels).map(([value, label]) => (
+              <label key={value}>
+                <input
+                  type="checkbox"
+                  value={value}
+                  checked={selected.has(value)}
+                  onChange={(e) =>
+                    toggle(
+                      Object.keys(stateLabels)
+                        .filter((s) =>
+                          s === value ? e.target.checked : selected.has(s),
+                        )
+                        .join(","),
+                    )
+                  }
+                />
+                {label}
+                {value === "Done" && "（不计入今日）"}
+              </label>
+            ))}
+          </div>
           <button className="text-button" onClick={() => toggle(defaults)}>
             恢复默认
           </button>
@@ -461,7 +477,7 @@ export function Actions({
             }))}
       {snap && !review && !snap.total && (
         <p>
-          {!states.split(",").some((s) => ["Todo", "Doing"].includes(s.trim()))
+          {!selected.has("Todo") && !selected.has("Doing")
             ? "状态条件为空，请恢复默认。"
             : "今天没有安排。"}
         </p>
