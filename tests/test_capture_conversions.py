@@ -139,7 +139,7 @@ def test_inline_document_groups_and_tool_scope(client):
     assert len(data(client.get(API + "/tasks"))["items"]) == 1
 
 
-def test_moved_same_text_does_not_resurrect_promotion_or_lose_undo(client):
+def test_moved_same_text_keeps_link_without_authorizing_undo_write(client):
     source = capture(client, "- [ ] 同名\n- [ ] 同名")
     doc = group(client, source["id"])
     line = doc["items"][0]
@@ -153,6 +153,22 @@ def test_moved_same_text_does_not_resurrect_promotion_or_lose_undo(client):
     assert undo(client, created)["recycled"]
     state = group(client, source["id"])["origin"]
     assert not state["processed"]
+    assert state["markdown"] == reordered
+    assert not state["targets"]
+
+
+def test_reordered_same_text_under_distinct_headings_keeps_undo_anchor(client):
+    source = capture(client, "# 甲\n- [ ] 同名\n# 乙\n- [ ] 同名")
+    line = group(client, source["id"])["items"][0]
+    created = data(client.post(API + "/conversions", json=prepare(client, source, line=line)))
+    current = group(client, source["id"])["origin"]
+    reordered = "# 乙\n- [ ] 同名\n# 甲\n- [x] 同名"
+    data(client.patch(API + "/captures/" + source["id"],
+                      json={**expected(current), "markdown": reordered}))
+    moved = group(client, source["id"])["items"][1]
+    assert (moved["line_id"], moved["block_id"]) == (line["line_id"], line["block_id"])
+    assert undo(client, created)["recycled"]
+    state = group(client, source["id"])["origin"]
     assert state["markdown"] == reordered.replace("[x]", "[ ]")
 
 
@@ -182,3 +198,35 @@ def test_unicode_separator_in_text_is_not_a_markdown_line_break(client):
     assert group(client, source["id"])["origin"]["markdown"] == text.replace("[ ] 乙", "[x] 乙")
     assert undo(client, result)["recycled"]
     assert group(client, source["id"])["origin"]["markdown"] == text
+
+
+def test_undo_cannot_follow_swapped_checks_between_identical_note_lines(client):
+    original = "# 清单\n第一段说明\n\n- [ ] 同名\n\n第二段说明\n\n- [ ] 同名"
+    note = data(client.post(API + "/notes", json={**scope(client), "operation_id": uid(),
+        "title": "重名行", "markdown": original}))
+    path = API + "/notes/" + note["id"]
+    doc = group(client, note["id"], "note")
+    line = doc["items"][1]
+    cmd = prepare(client, doc["origin"], kind="note", line=line)
+    result = data(client.post(API + "/conversions", json=cmd))
+    current = data(client.get(path))
+    assert current["markdown"] == original.removesuffix("[ ] 同名") + "[x] 同名"
+    promoted = group(client, note["id"], "note")["items"][1]
+    assert (promoted["line_id"], promoted["block_id"]) == (line["line_id"], line["block_id"])
+
+    conversion = API + "/conversions/" + result["conversion_id"]
+    stale = expected(data(client.get(conversion)))
+    edited = original.replace("[ ]", "[x]", 1)
+    data(client.put(path + "/content", json={**scope(client), "operation_id": uid(),
+        "writer_id": uid(), "client_seq": "1", "base_revision": current["revision"],
+        "base_content_hash": current["content_hash"], "edit_token": current["edit_token"],
+        "title": current["title"], "markdown": edited, "save_kind": "auto"}))
+    after = group(client, note["id"], "note")
+    assert after["origin"]["markdown"] == edited
+    assert after["origin"]["targets"][0]["target_id"] == result["target_id"]
+    assert client.post(conversion + "/undo", json=stale).status_code == 409
+    assert data(client.get(conversion))["available"]
+    assert undo(client, result)["recycled"]
+    assert data(client.get(path))["markdown"] == edited
+    assert after["items"][1]["line_id"] == line["line_id"]
+    assert line["block_id"] not in {item["block_id"] for item in after["items"]}
