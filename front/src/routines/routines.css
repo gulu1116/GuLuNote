@@ -1,0 +1,385 @@
+.rt {
+  container-type: inline-size;
+  --rt-tint: color-mix(in srgb, var(--accent) 9%, rgb(var(--paper)));
+  font-variant-numeric: tabular-nums;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.rt :is(h2, h3, p) {
+  margin: 0;
+}
+.rt h2 {
+  font-size: 19px;
+}
+.rt h3 {
+  font-size: 15px;
+}
+.rt small {
+  font-weight: 400;
+  font-size: 13px;
+  color: var(--sub);
+}
+.rt header {
+  margin-bottom: 12px;
+}
+.rt :where(button, input:not([type="checkbox"]), select, fieldset) {
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  min-height: 36px;
+  color: var(--ink);
+  padding: 6px 10px;
+  background: rgb(var(--paper));
+  min-width: 0;
+  max-width: 100%;
+  font: inherit;
+}
+.rt button {
+  transition:
+    background 0.14s,
+    color 0.14s;
+}
+.rt .rt-plain {
+  border-color: transparent;
+  background: transparent;
+  color: var(--sub);
+  padding-inline: 5px;
+}
+.rt button[aria-pressed="true"],
+.rt button:hover:not(:disabled) {
+  color: var(--accent);
+  background: var(--rt-tint);
+  border-color: transparent;
+}
+.rt button.primary,
+.rt button.primary:hover:not(:disabled) {
+  background: var(--accent);
+  color: rgb(var(--paper));
+  padding-inline: 18px;
+}
+.rt button.primary:hover:not(:disabled) {
+  filter: brightness(1.09);
+}
+.rt-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.rt-row > * {
+  min-width: 0;
+}
+.rt-center {
+  justify-content: center;
+}
+.rt-card {
+  background: rgb(var(--paper));
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: clamp(14px, 2.1cqi, 24px);
+  margin: 14px 0;
+  min-width: 0;
+}
+.rt-focus-layout,
+.rt-grid-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
+  gap: 18px;
+}
+.rt-grid-layout {
+  grid-template-columns: minmax(0, 1fr) minmax(295px, 0.62fr);
+  align-items: start;
+}
+.rt-form,
+.rt-options {
+  display: grid;
+  gap: 14px;
+}
+.rt-form .rt-row > label {
+  flex: 1 1 124px;
+}
+.rt-form :is(input:not([type="checkbox"]), select) {
+  width: 100%;
+  display: block;
+  margin-top: 5px;
+}
+.rt-form input[type="checkbox"] {
+  accent-color: var(--accent);
+  width: 16px;
+  height: 16px;
+  vertical-align: middle;
+}
+.rt-options {
+  gap: 4px;
+}
+.rt-options button {
+  text-align: left;
+}
+.rt-error {
+  color: var(--ink);
+  background: var(--soft);
+  padding: 10px;
+  border-radius: 10px;
+  margin-bottom: 8px;
+}
+.rt-timer {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+  justify-content: center;
+}
+.rt-timer .primary {
+  min-width: 115px;
+}
+.rt-ring {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  width: min(242px, 90%);
+  aspect-ratio: 1;
+  position: relative;
+}
+.rt-ring svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+  stroke-width: 7;
+  stroke: var(--soft);
+}
+.rt-ring circle + circle {
+  stroke: var(--accent);
+  transition: stroke-dasharray 0.6s linear;
+}
+.rt-ring strong {
+  font:
+    600 clamp(38px, 6cqi, 53px) / 1.45 Ui,
+    system-ui;
+  letter-spacing: -1px;
+  font-variant-numeric: tabular-nums;
+}
+.rt-duration label {
+  flex: none !important;
+}
+.rt .rt-duration input {
+  display: inline-block;
+  width: 72px;
+  margin: 0;
+}
+.rt-metrics {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 16px 0 8px;
+}
+.rt-metrics > div {
+  flex: 1 1 70px;
+}
+.rt-metrics strong {
+  display: block;
+  font-weight: 600;
+  font-size: clamp(16px, 2.5cqi, 23px);
+}
+.rt-trend,
+.rt-hours {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 5px;
+  align-items: end;
+  margin: 24px 0 12px;
+}
+.rt-trend button {
+  background: transparent;
+  border: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  height: 114px;
+  color: var(--sub);
+  font-size: 13px;
+}
+.rt-hours {
+  grid-template-columns: repeat(24, 1fr);
+  margin: 16px 0 4px;
+  height: 36px;
+  gap: 3px;
+}
+.rt-trend span,
+.rt-hours span {
+  width: 100%;
+  max-width: 18px;
+  border-radius: 4px;
+  background: var(--accent);
+}
+.rt-card > small + header {
+  margin-top: 25px;
+}
+.rt-line {
+  padding: 13px 0;
+  border-top: 1px solid var(--line);
+}
+.rt-line > div {
+  flex: 1;
+}
+.rt-tabs {
+  border-radius: 11px;
+  padding: 3px;
+  background: var(--soft);
+  gap: 3px;
+}
+.rt-tabs button {
+  background: transparent;
+  border: 0;
+}
+.rt-tabs button[aria-pressed="true"] {
+  background: rgb(var(--paper));
+  box-shadow: 0 1px 4px #0001;
+}
+.rt-week {
+  margin: 14px 0;
+  justify-content: flex-start;
+}
+.rt-week button:last-child {
+  margin-left: auto;
+}
+.rt-goal {
+  padding: 12px 15px 15px;
+}
+.rt-goal.selected {
+  border-color: color-mix(in srgb, var(--accent) 58%, var(--line));
+}
+.rt-goal-title {
+  flex: 1;
+}
+.rt-goal-title button.rt-plain {
+  padding: 1px 0;
+  display: block;
+  font-weight: 600;
+  color: var(--ink);
+  text-align: left;
+  min-height: 25px;
+  font-size: 15px;
+}
+.rt-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 5px;
+  text-align: center;
+  margin-top: 12px;
+}
+.rt-grid button.rt-cell {
+  padding: 6px 0;
+  display: grid;
+  place-items: center;
+  gap: 5px;
+  min-height: 63px;
+  border-color: transparent;
+  background: var(--soft);
+}
+.rt-cell span {
+  font-size: 18px;
+  display: grid;
+  place-items: center;
+  height: 22px;
+  line-height: 1;
+  color: var(--sub);
+}
+.rt-grid button.rt-cell.rt-today {
+  border-color: var(--accent);
+}
+.rt-grid button.rt-cell:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+.rt-grid button.rt-cell[aria-pressed="true"],
+.rt-month .rt-grid span.hit {
+  background: var(--accent);
+  color: rgb(var(--paper));
+}
+.rt-cell[aria-pressed="true"] :is(span, small) {
+  color: inherit;
+}
+.rt-grid label {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+.rt-month .rt-grid span {
+  line-height: 32px;
+  border-radius: 9px;
+}
+.rt-month .rt-grid span.pending {
+  background: var(--soft);
+}
+.rt-month > small {
+  display: block;
+  margin-top: 12px;
+}
+.rt-manage {
+  margin-top: 10px;
+  justify-content: flex-start;
+}
+@container (max-width:770px) {
+  .rt-focus-layout,
+  .rt-grid-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1px;
+  }
+  .rt-month {
+    display: none;
+  }
+  .rt-ring {
+    width: min(225px, 87%);
+  }
+}
+@container (max-width:420px) {
+  .rt-goal {
+    padding: 10px;
+  }
+  .rt-grid {
+    gap: 3px;
+  }
+  .rt-grid small {
+    font-size: 12px;
+  }
+  .rt-duration {
+    gap: 4px;
+  }
+  .rt-duration button {
+    padding-inline: 6px;
+  }
+  .rt-trend {
+    gap: 2px;
+  }
+  .rt-trend button {
+    padding-inline: 6px;
+  }
+  .rt-goal-title {
+    min-width: 85px;
+  }
+  .rt-row {
+    gap: 5px;
+  }
+  .rt-goal .rt-row {
+    gap: 3px;
+  }
+}
+@container (max-width:340px) {
+  .rt-grid button.rt-cell small {
+    max-width: 22px;
+  }
+  .rt-grid button.rt-cell {
+    min-height: 73px;
+  }
+  .rt-card.rt-goal {
+    padding-inline: 6px;
+  }
+  .rt-week button {
+    padding-inline: 6px;
+  }
+}
