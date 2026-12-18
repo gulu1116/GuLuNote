@@ -2,13 +2,15 @@ import httpx
 from app.worker.main import run_once
 from app.modules.ai.provider import invoke
 from test_notes import post
+from ai_commands import confirmed_post, enable
 
 
 def test_mock_sources_and_deletion(client, db):
+    enable(client)
     c = client
     n = post(c, "/notes", title="上传失败", markdown="上传失败后每小时重试。").json()["data"]["id"]
     p = post(c, "/providers", display_name="模拟验收", kind="mock").json()["data"]["id"]
-    r = post(
+    r = confirmed_post(
         c,
         "/ai/questions",
         question="上传失败",

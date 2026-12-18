@@ -1,14 +1,28 @@
 from datetime import timedelta
 from sqlalchemy import select
 from app.core.types import uid
+from app.infrastructure.schema import jobs
 from app.modules.ai.schema import requests, sessions
 from test_notes import post
+from ai_commands import confirmed_post, enable
+
+
+def add_history(conn, rows):
+    template = conn.execute(select(jobs).where(jobs.c.id == rows[0]["job_id"])).mappings().one()
+    owners = []
+    for row in rows:
+        row["job_id"] = uid()
+        owners.append(dict(template, id=row["job_id"], dedupe_key=uid(), state="succeeded",
+                           payload_json={"request_id": row["id"]}))
+    conn.execute(jobs.insert(), owners)
+    conn.execute(requests.insert(), rows)
 
 
 def test_sessions_paginate_all_history_and_filter_accounts(client, db):
+    enable(client)
     p = post(client, "/providers", display_name="账号甲", kind="mock").json()["data"]
     p2 = post(client, "/providers", display_name="账号乙", kind="mock").json()["data"]
-    first = post(client, "/ai/questions", question="早期话题", provider_id=p["id"]).json()["data"]
+    first = confirmed_post(client, "/ai/questions", scope={"kind": "all"}, question="早期话题", provider_id=p["id"]).json()["data"]
     with db.engine.begin() as c:
         template = dict(c.execute(select(requests)).mappings().one())
         additions = []
@@ -41,8 +55,8 @@ def test_sessions_paginate_all_history_and_filter_accounts(client, db):
             }
             for i in range(1001)
         ]
-        c.execute(requests.insert(), additions)
-    second = post(client, "/ai/questions", question="独立账号", provider_id=p2["id"]).json()["data"]
+        add_history(c, additions)
+    second = confirmed_post(client, "/ai/questions", scope={"kind": "all"}, question="独立账号", provider_id=p2["id"]).json()["data"]
     rows, offset = [], 0
     while offset is not None:
         page = client.get(f"/api/v1/ai/sessions?limit=20&offset={offset}").json()["data"]
@@ -65,13 +79,14 @@ def test_sessions_paginate_all_history_and_filter_accounts(client, db):
 
 
 def test_history_pagination_and_provider_scope_fences(client, db):
+    enable(client)
     p = post(client, "/providers", display_name="账号甲", kind="mock").json()["data"]
     p2 = post(client, "/providers", display_name="账号乙", kind="mock").json()["data"]
-    first = post(client, "/ai/questions", question="问题", provider_id=p["id"]).json()["data"]
+    first = confirmed_post(client, "/ai/questions", scope={"kind": "all"}, question="问题", provider_id=p["id"]).json()["data"]
     with db.engine.begin() as c:
         template = dict(c.execute(select(requests)).mappings().one())
-        c.execute(
-            requests.insert(),
+        add_history(
+            c,
             [
                 {
                     **template,
@@ -90,15 +105,15 @@ def test_history_pagination_and_provider_scope_fences(client, db):
     assert len(older["items"]) == 11 and older["items"][0]["question"] == "问题"
     assert older["next_before"] is None
     assert not ({r["id"] for r in page["items"]} & {r["id"] for r in older["items"]})
-    mismatch = post(
+    mismatch = confirmed_post(
         client,
-        "/ai/questions",
+        "/ai/questions", scope={"kind": "all"},
         question="追问",
         provider_id=p2["id"],
         session_id=first["session_id"],
     )
     assert mismatch.status_code == 409 and mismatch.json()["error"]["code"] == "SCOPE_CHANGED"
-    second = post(client, "/ai/questions", question="新账号问答", provider_id=p2["id"]).json()[
+    second = confirmed_post(client, "/ai/questions", scope={"kind": "all"}, question="新账号问答", provider_id=p2["id"]).json()[
         "data"
     ]
     assert second["session_id"] != first["session_id"]
@@ -111,21 +126,22 @@ def test_history_pagination_and_provider_scope_fences(client, db):
 
 
 def test_question_submission_fences_the_visible_configuration(client):
+    enable(client)
     p = post(client, "/providers", display_name="模型版本", kind="mock").json()["data"]
-    response = post(
+    response = confirmed_post(
         client,
-        "/ai/questions",
+        "/ai/questions", scope={"kind": "all"},
         question="不可静默更换配置",
         provider_id=p["id"],
         expected_provider_revision="2",
     )
     assert response.status_code == 409
-    assert response.json()["error"]["code"] == "REVISION_CONFLICT"
+    assert response.json()["error"]["code"] == "PROVIDER_CHANGED"
     assert not client.get("/api/v1/ai/sessions").json()["data"]["items"]
     assert (
-        post(
+        confirmed_post(
             client,
-            "/ai/questions",
+            "/ai/questions", scope={"kind": "all"},
             question="正确配置",
             provider_id=p["id"],
             expected_provider_revision="1",

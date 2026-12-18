@@ -6,9 +6,11 @@ from app.main import create_app
 from app.modules.ai import codex
 from app.core.types import uid
 from test_notes import post
+from ai_commands import confirmed_post, enable
 
 
 def test_official_auth_controls_revision_replay_and_no_codes_in_receipts(client, db, monkeypatch):
+    enable(client)
     seen = []
 
     def bridge(config, library_id, provider_id, action, **kwargs):
@@ -27,11 +29,16 @@ def test_official_auth_controls_revision_replay_and_no_codes_in_receipts(client,
     ).json()["data"]
     operation = uid()
     body = {"operation_id": operation, "library_epoch": client.epoch, "expected_revision": "1"}
-    login = client.post(f"/api/v1/providers/{p['id']}/codex/login", json=body)
+    endpoint = f"/api/v1/providers/{p['id']}/codex/login"
+    assert client.post(endpoint, json=body).status_code == 409
+    assert not seen
+    client.headers["X-Confirm-Login"] = p["id"]
+    login = client.post(endpoint, json=body)
     assert login.status_code == 200 and login.json()["data"]["revision"] == "2"
-    replay = client.post(f"/api/v1/providers/{p['id']}/codex/login", json=body)
+    replay = client.post(endpoint, json=body)
     assert replay.status_code == 200 and replay.headers["x-operation-replayed"] == "true"
-    assert seen[0][3]["operation_id"] == seen[1][3]["operation_id"]
+    assert len(seen) == 1 and seen[0][3]["operation_id"] == operation
+    assert "SYNTHETIC-DEVICE-CODE" not in replay.text
     assert seen[0][3]["library_epoch"] == client.epoch
     with db.engine.connect() as conn:
         stored = list(conn.execute(select(receipts.c.response_json)).scalars())
@@ -39,7 +46,11 @@ def test_official_auth_controls_revision_replay_and_no_codes_in_receipts(client,
     logout = post(client, f"/providers/{p['id']}/codex/logout", expected_revision="2")
     assert logout.status_code == 200 and logout.json()["data"]["revision"] == "3"
     count = len(seen)
-    assert client.post(f"/api/v1/providers/{p['id']}/codex/login", json=body).status_code == 409
+    replay = client.post(endpoint, json=body)
+    assert replay.headers["x-operation-replayed"] == "true"
+    assert "SYNTHETIC-DEVICE-CODE" not in replay.text
+    stale = client.post(endpoint, json=dict(body, operation_id=uid()))
+    assert stale.status_code == 409 and stale.json()["error"]["code"] == "REVISION_CONFLICT"
     assert len(seen) == count
     assert (
         post(
@@ -76,12 +87,13 @@ def test_codex_account_controls_are_local_only(client, db, monkeypatch):
 
 
 def test_codex_logout_cancels_queued_note_requests(client, monkeypatch):
+    enable(client)
     monkeypatch.setattr(codex, "call", lambda *args, **kwargs: {"authenticated": False})
     p = post(
         client, "/providers", display_name="官方账号", kind="codex", model="account-selected"
     ).json()["data"]
     note = post(client, "/notes", title="资料", markdown="只读资料").json()["data"]["id"]
-    request = post(
+    request = confirmed_post(
         client,
         "/ai/questions",
         provider_id=p["id"],

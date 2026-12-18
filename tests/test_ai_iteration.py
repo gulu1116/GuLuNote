@@ -4,6 +4,8 @@ from app.modules.ai import service
 from app.modules.ai.analysis_context import split_document
 from app.worker.main import run_once
 from test_notes import post
+from ai_commands import confirmed_post, enable
+from test_organization import application
 
 
 def setup_analysis(client, text="正文"):
@@ -14,9 +16,10 @@ def setup_analysis(client, text="正文"):
 
 
 def test_analysis_recovery_and_deduplication(client, db):
+    enable(client)
     note, fields = setup_analysis(client)
-    first = post(client, "/ai/analyses", **fields).json()["data"]
-    duplicate = post(client, "/ai/analyses", **fields).json()["data"]
+    first = confirmed_post(client, "/ai/analyses", **fields).json()["data"]
+    duplicate = confirmed_post(client, "/ai/analyses", **fields).json()["data"]
     assert duplicate["request_id"] == first["request_id"] and duplicate["reused"]
     state = client.get(f"/api/v1/notes/{note['id']}/ai-state").json()["data"]
     assert state["active"]["id"] == first["request_id"] and state["latest_success"] is None
@@ -29,18 +32,22 @@ def test_analysis_recovery_and_deduplication(client, db):
     assert job["result_url"] == f"/notes/{note['id']}?analysis=1"
 
 
-def test_empty_apply_preserves_result_and_unrelated_tree_edit_is_allowed(client, db):
+def test_empty_apply_preserves_result_and_tree_edit_requires_fresh_review(client, db):
+    enable(client)
     note, fields = setup_analysis(client)
-    request = post(client, "/ai/analyses", **fields).json()["data"]
+    request = confirmed_post(client, "/ai/analyses", **fields).json()["data"]
     root = next(r["root_folder_id"] for r in client.get("/api/v1/sections").json()["data"]["items"] if r["code"] == "work")
-    post(client, "/folders", parent_id=root, name="无关目录")
     assert run_once(db)
     result = client.get(f"/api/v1/ai/requests/{request['request_id']}").json()["data"]
-    payload = {
-        k: result["analysis"][k] for k in ["source_revision", "tree_revision", "content_hash"]
-    }
+    payload = application(result)
     assert post(client, f"/ai/analyses/{result['id']}/apply", **payload).status_code == 422
-    post(client, "/folders", parent_id=root, name="另一个无关目录")
+    post(client, "/folders", parent_id=root, name="无关目录")
+    stale = post(client, f"/ai/analyses/{result['id']}/apply", tag_names=["模拟"], **payload)
+    assert stale.status_code == 409
+    request = confirmed_post(client, "/ai/analyses", **fields).json()["data"]
+    assert run_once(db)
+    result = client.get(f"/api/v1/ai/requests/{request['request_id']}").json()["data"]
+    payload = application(result)
     assert (
         post(
             client, f"/ai/analyses/{result['id']}/apply", tag_names=["模拟"], **payload
@@ -58,6 +65,7 @@ def test_empty_apply_preserves_result_and_unrelated_tree_edit_is_allowed(client,
 
 
 def test_analysis_covers_document_tail_and_reports_partial_budget(client, db, monkeypatch):
+    enable(client)
     original = "开始\n\n" + ("一段正文\n\n" * 4500) + "最终结论：必须保留。"
     note, fields = setup_analysis(client, original)
     seen = []
@@ -67,7 +75,7 @@ def test_analysis_covers_document_tail_and_reports_partial_budget(client, db, mo
         return {"summary": "结论", "keywords": [], "tag_suggestions": [], "folder_candidates": []}
 
     monkeypatch.setattr(service, "invoke", invoke)
-    rid = post(client, "/ai/analyses", **fields).json()["data"]["request_id"]
+    rid = confirmed_post(client, "/ai/analyses", **fields).json()["data"]["request_id"]
     assert run_once(db)
     result = client.get(f"/api/v1/ai/requests/{rid}").json()["data"]
     assert result["state"] == "completed"

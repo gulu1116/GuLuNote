@@ -2,10 +2,13 @@ import pytest
 from app.core.types import uid
 from app.worker.main import run_once
 from test_notes import post
+from ai_commands import confirmed_post, enable
+from test_organization import application
 
 
 @pytest.mark.parametrize("separator", ["\n\n", ""])
 def test_question_evidence_contains_late_matching_paragraph(client, db, separator):
+    enable(client)
     nid = post(
         client,
         "/notes",
@@ -13,7 +16,7 @@ def test_question_evidence_contains_late_matching_paragraph(client, db, separato
         markdown="背景资料。" * 2000 + separator + "关键结论：上传失败后需要人工核对。",
     ).json()["data"]["id"]
     pid = post(client, "/providers", display_name="摘录测试", kind="mock").json()["data"]["id"]
-    request = post(
+    request = confirmed_post(
         client,
         "/ai/questions",
         provider_id=pid,
@@ -28,6 +31,7 @@ def test_question_evidence_contains_late_matching_paragraph(client, db, separato
 
 
 def test_ai_followup_uses_validated_history_and_generic_cancel_is_terminal(client, db, monkeypatch):
+    enable(client)
     from app.modules.ai import service
 
     captured = []
@@ -39,7 +43,7 @@ def test_ai_followup_uses_validated_history_and_generic_cancel_is_terminal(clien
     monkeypatch.setattr(service, "invoke", invoke)
     nid = post(client, "/notes", title="上传", markdown="每小时重试").json()["data"]["id"]
     pid = post(client, "/providers", display_name="测试", kind="mock").json()["data"]["id"]
-    first = post(
+    first = confirmed_post(
         client,
         "/ai/questions",
         provider_id=pid,
@@ -47,7 +51,7 @@ def test_ai_followup_uses_validated_history_and_generic_cancel_is_terminal(clien
         scope={"kind": "selected_notes", "note_ids": [nid]},
     ).json()["data"]
     run_once(db)
-    second = post(
+    second = confirmed_post(
         client,
         "/ai/questions",
         provider_id=pid,
@@ -62,7 +66,7 @@ def test_ai_followup_uses_validated_history_and_generic_cancel_is_terminal(clien
     )
     assert len(captured) == 2 and any(m["role"] == "assistant" for m in captured[1])
     assert (
-        post(
+        confirmed_post(
             client,
             "/ai/questions",
             provider_id=pid,
@@ -72,7 +76,7 @@ def test_ai_followup_uses_validated_history_and_generic_cancel_is_terminal(clien
         ).status_code
         == 409
     )
-    third = post(client, "/ai/questions", provider_id=pid, question="上传").json()["data"]
+    third = confirmed_post(client, "/ai/questions", scope={"kind": "all"}, provider_id=pid, question="上传").json()["data"]
     post(client, "/jobs/" + third["job_id"] + "/cancel")
     assert (
         client.get("/api/v1/ai/requests/" + third["request_id"]).json()["data"]["state"]
@@ -81,6 +85,7 @@ def test_ai_followup_uses_validated_history_and_generic_cancel_is_terminal(clien
 
 
 def test_provider_edit_test_delete_and_job_listing(client, db):
+    enable(client)
     p = post(client, "/providers", display_name="测试", kind="mock").json()["data"]
     edited = client.put(
         "/api/v1/providers/" + p["id"],
@@ -112,6 +117,7 @@ def test_provider_edit_test_delete_and_job_listing(client, db):
 def test_ai_new_folder_and_tags_apply_atomically_and_invalid_result_is_terminal(
     client, db, monkeypatch
 ):
+    enable(client)
     from app.modules.ai import service
 
     root = next(
@@ -133,18 +139,15 @@ def test_ai_new_folder_and_tags_apply_atomically_and_invalid_result_is_terminal(
             "tag_suggestions": ["标签"],
         },
     )
-    request = post(
+    request = confirmed_post(
         client, "/ai/analyses", note_id=nid, source_revision="1", provider_id=pid
     ).json()["data"]
     assert run_once(db)
     result = client.get("/api/v1/ai/requests/" + request["request_id"]).json()["data"]
-    analysis = result["analysis"]
     applied = post(
         client,
         f"/ai/analyses/{request['request_id']}/apply",
-        source_revision=analysis["source_revision"],
-        tree_revision=analysis["tree_revision"],
-        content_hash=analysis["content_hash"],
+        **application(result),
         new_folder_proposal=proposal,
         tag_names=["标签"],
     )
@@ -156,7 +159,7 @@ def test_ai_new_folder_and_tags_apply_atomically_and_invalid_result_is_terminal(
         == "新路径"
     )
     monkeypatch.setattr(service, "invoke", lambda *args: {"answer": "错误结构", "citations": [{}]})
-    bad = post(client, "/ai/questions", provider_id=pid, question="原文").json()["data"]
+    bad = confirmed_post(client, "/ai/questions", scope={"kind": "all"}, provider_id=pid, question="原文").json()["data"]
     assert run_once(db)
     assert (
         client.get("/api/v1/ai/requests/" + bad["request_id"]).json()["data"]["state"]
@@ -226,9 +229,10 @@ def test_invalid_provider_endpoint_returns_validation_error(client, endpoint):
     ],
 )
 def test_invalid_ai_scope_returns_validation_error(client, scope):
+    enable(client)
     p = post(client, "/providers", display_name="范围校验", kind="mock").json()["data"]
     assert (
-        post(
+        confirmed_post(
             client, "/ai/questions", provider_id=p["id"], question="有效问题", scope=scope
         ).status_code
         == 422

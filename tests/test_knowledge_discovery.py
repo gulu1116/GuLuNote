@@ -11,6 +11,7 @@ from app.modules.ai.schema import citations, documents, providers
 from app.modules.notes.schema import notes
 from app.worker.main import run_once
 from test_notes import post
+from ai_commands import confirmed_post, enable
 
 
 def pdf_bytes(texts, encrypted=False):
@@ -92,18 +93,19 @@ def setup_pdf(client, db):
 
 
 def test_real_pdf_extraction_page_citations_and_saved_sources(client, db, monkeypatch):
+    enable(client)
     note, aid, p = setup_pdf(client, db)
     monkeypatch.setattr(
         service,
         "invoke",
         lambda *args: {"answer": "Check the PDF timeout guidance [E2]", "citations": ["E2"]},
     )
-    r = post(
+    r = confirmed_post(
         client,
         "/ai/questions",
         question="timeout checking logs",
         provider_id=p["id"],
-        scope={"kind": "selected_notes", "note_ids": [note["id"]], "pdf_asset_ids": [aid]},
+        scope={"kind": "selected_notes", "note_ids": [note["id"]], "pdf_asset_ids": [aid], "pdf_pages": {aid: [2, 1]}},
     ).json()["data"]
     drain(db)
     result = client.get("/api/v1/ai/requests/" + r["request_id"]).json()["data"]
@@ -146,7 +148,6 @@ def test_pdf_failure_states_and_partial_coverage(client, db):
 
 def test_pdf_scope_and_detach_invalidate_results_and_cache(client, db):
     from app.worker.queue import claim
-    from test_readable_history import enable
     from test_scope_preview import review, submit
     from test_workspace import bootstrap
 
@@ -226,6 +227,7 @@ def test_pdf_scope_and_detach_invalidate_results_and_cache(client, db):
 
 
 def test_weekly_reads_recent_notes_and_confirmed_task_scope(client, db, monkeypatch):
+    enable(client)
     old = post(client, "/notes", title="old", markdown="older history").json()["data"]
     fresh = post(client, "/notes", title="new", markdown="Current decision: retain logs.").json()[
         "data"
@@ -236,8 +238,8 @@ def test_weekly_reads_recent_notes_and_confirmed_task_scope(client, db, monkeypa
             .where(notes.c.id == old["id"])
             .values(updated_at=now() - timedelta(days=10))
         )
-    for i in range(6):
-        post(client, "/tasks", title=f"Follow up {i}", note_ids=[fresh["id"]])
+    task_ids = [post(client, "/tasks", title=f"Follow up {i}", note_ids=[fresh["id"]]).json()["data"]["id"]
+                for i in range(6)]
     p = post(client, "/providers", display_name="模拟", kind="mock").json()["data"]
     seen = []
 
@@ -248,23 +250,23 @@ def test_weekly_reads_recent_notes_and_confirmed_task_scope(client, db, monkeypa
         return {"answer": "Recent decision and pending action [E1] [E2]", "citations": ["E1", "E2"]}
 
     monkeypatch.setattr(service, "invoke", invoke)
-    r = post(
+    r = confirmed_post(
         client,
         "/ai/questions",
         question="weekly review",
         workflow="weekly",
         provider_id=p["id"],
-        scope={"kind": "all", "include_tasks": True},
+        scope={"kind": "all", "include_tasks": True, "task_ids": task_ids[:4]},
     ).json()["data"]
     drain(db)
     result = client.get("/api/v1/ai/requests/" + r["request_id"]).json()["data"]
     assert result["state"] == "completed"
     assert (
-        result["context_summary"]["tasks_available"] == 6
+        result["context_summary"]["tasks_available"] == 4
         and result["context_summary"]["tasks_read"] == 4
     )
     assert {e["note_id"] for e in result["evidence"] if e["source_kind"] == "note"} == {fresh["id"]}
-    assert any(e["source_kind"] == "task" for e in result["evidence"])
+    assert {e["source_id"] for e in result["evidence"] if e["source_kind"] == "task"} == set(task_ids[:4])
     assert any("未完成" in e["excerpt"] for e in seen[0]["evidence"])
     saved = post(
         client, f"/ai/requests/{r['request_id']}/actions", kind="note", title="weekly recap"
@@ -275,14 +277,15 @@ def test_weekly_reads_recent_notes_and_confirmed_task_scope(client, db, monkeypa
 
 
 def test_task_version_changes_block_use_and_delete_is_disabled(client, db):
+    enable(client)
     task = post(client, "/tasks", title="Review logs").json()["data"]
     p = post(client, "/providers", display_name="模拟", kind="mock").json()["data"]
-    r = post(
+    r = confirmed_post(
         client,
         "/ai/questions",
         question="review logs",
         provider_id=p["id"],
-        scope={"kind": "all", "include_tasks": True},
+        scope={"kind": "all", "include_tasks": True, "task_ids": [task["id"]]},
     ).json()["data"]
     drain(db)
     changed = client.put(
@@ -382,6 +385,7 @@ def test_related_explains_duplicates_and_rejects_legacy_hidden_archive(client, d
 
 
 def test_agent_adds_note_evidence_without_overwriting_pdf_pages(client, db, monkeypatch):
+    enable(client)
     note, aid, p = setup_pdf(client, db)
     with db.engine.begin() as conn:
         conn.execute(
@@ -403,24 +407,25 @@ def test_agent_adds_note_evidence_without_overwriting_pdf_pages(client, db, monk
         ]
     )
     monkeypatch.setattr(service, "invoke", lambda *args: next(answers))
-    r = post(
+    r = confirmed_post(
         client,
         "/ai/questions",
         question="MySQL timeout",
         provider_id=p["id"],
-        scope={"kind": "selected_notes", "note_ids": [note["id"]], "pdf_asset_ids": [aid]},
+        scope={"kind": "selected_notes", "note_ids": [note["id"]], "pdf_asset_ids": [aid], "pdf_pages": {aid: [2, 1]}},
     ).json()["data"]
     drain(db)
     result = client.get("/api/v1/ai/requests/" + r["request_id"]).json()["data"]
     assert result["state"] == "completed"
     assert [(e["evidence_id"], e["source_kind"]) for e in result["evidence"]] == [
-        ("E1", "pdf"),
+        ("E1", "note"),
         ("E2", "pdf"),
-        ("E3", "note"),
+        ("E3", "pdf"),
     ]
 
 
 def test_selected_notes_are_read_for_general_summary_and_keep_record_dates(client, db, monkeypatch):
+    enable(client)
     first = post(client, "/notes", title="第一份", markdown="只保留当前方案，不扩大范围。").json()[
         "data"
     ]
@@ -437,7 +442,7 @@ def test_selected_notes_are_read_for_general_summary_and_keep_record_dates(clien
         return {"answer": "两份资料的方案不同 [E1] [E2]", "citations": ["E1", "E2"]}
 
     monkeypatch.setattr(service, "invoke", invoke)
-    r = post(
+    r = confirmed_post(
         client,
         "/ai/questions",
         question="总结这些资料",
@@ -453,6 +458,7 @@ def test_selected_notes_are_read_for_general_summary_and_keep_record_dates(clien
 
 
 def test_distinct_actions_from_same_sentence_are_not_collapsed(client, db, monkeypatch):
+    enable(client)
     quote = "需要核对日志，并整理排查结果。"
     note = post(client, "/notes", title="行动", markdown=quote).json()["data"]
     p = post(client, "/providers", display_name="模拟", kind="mock").json()["data"]
@@ -470,7 +476,7 @@ def test_distinct_actions_from_same_sentence_are_not_collapsed(client, db, monke
             ],
         },
     )
-    r = post(
+    r = confirmed_post(
         client, "/ai/analyses", note_id=note["id"], source_revision="1", provider_id=p["id"]
     ).json()["data"]
     drain(db)
@@ -485,12 +491,13 @@ def test_distinct_actions_from_same_sentence_are_not_collapsed(client, db, monke
 
 
 def test_uncited_answer_cannot_be_saved_as_sourced_note(client, db, monkeypatch):
+    enable(client)
     note = post(client, "/notes", title="资料", markdown="真实资料").json()["data"]
     p = post(client, "/providers", display_name="模拟", kind="mock").json()["data"]
     monkeypatch.setattr(
         service, "invoke", lambda *args: {"answer": "没有可引用结论", "citations": []}
     )
-    r = post(
+    r = confirmed_post(
         client,
         "/ai/questions",
         question="总结",
@@ -511,12 +518,13 @@ def test_pdf_glyph_spacing_does_not_hide_chinese_search_terms():
 
 
 def test_legacy_conversation_can_resume_without_widening_current_scope(client, db, monkeypatch):
+    enable(client)
     from app.modules.ai.schema import requests
 
     note = post(client, "/notes", title="历史资料", markdown="用户已经保存的正文").json()["data"]
     p = post(client, "/providers", display_name="模拟", kind="mock").json()["data"]
     scope = {"kind": "selected_notes", "note_ids": [note["id"]]}
-    first = post(client, "/ai/questions", question="总结", provider_id=p["id"], scope=scope).json()[
+    first = confirmed_post(client, "/ai/questions", question="总结", provider_id=p["id"], scope=scope).json()[
         "data"
     ]
     drain(db)
@@ -533,7 +541,7 @@ def test_legacy_conversation_can_resume_without_widening_current_scope(client, d
         return {"answer": "继续回答 [E1]", "citations": ["E1"]}
 
     monkeypatch.setattr(service, "invoke", invoke)
-    second = post(
+    second = confirmed_post(
         client,
         "/ai/questions",
         question="继续",
@@ -545,7 +553,7 @@ def test_legacy_conversation_can_resume_without_widening_current_scope(client, d
     drain(db)
     assert any(m["role"] == "assistant" and "模拟回答" in m["content"] for m in seen)
     # A different data scope still needs an explicit new topic.
-    denied = post(
+    denied = confirmed_post(
         client,
         "/ai/questions",
         question="扩大范围",

@@ -10,13 +10,9 @@ from app.supervisor.candidate import quarantine, apply_changes
 from app.supervisor.inventory import capture
 from app.worker.queue import claim
 from test_notes import post
-from test_workspace import bootstrap, batch, preview
+from test_workspace import bootstrap
+from ai_commands import confirmed_post, enable
 from test_knowledge_discovery import drain
-
-
-def enable(client, value=True):
-    result = batch(client, preview(client, {"ai_enabled": value}))
-    client.headers["X-Feature-Version"] = result["feature_state"]["version"]
 
 
 def rotate(db):
@@ -31,14 +27,7 @@ def rotate(db):
 
 
 def send(client, route, **body):
-    boot = bootstrap(client)
-    body.update(operation_id=uid(), library_id=boot["library_id"], library_epoch=client.epoch,
-                authorization_version=boot["authorization_version"], expected_provider_revision="1")
-    response = client.post("/api/v1/ai/scope-preview", json=body)
-    assert response.status_code == 200, response.text
-    confirmation = response.json()["data"]
-    result = post(client, route, **body, expires=confirmation["expires"],
-                  confirmation=confirmation["confirmation"])
+    result = confirmed_post(client, route, **body)
     assert result.status_code == 202, result.text
     return result.json()["data"]
 
