@@ -11,10 +11,6 @@ import {
 import { LibraryProvider } from "./data/context";
 import { AppearanceProvider } from "./hooks/appearance";
 import { AppShell } from "./components/AppShell";
-import Templates from "./pages/Templates";
-import Resources from "./pages/Resources";
-import Projects from "./pages/Projects";
-import Reports from "./pages/Reports";
 import { Home } from "./pages/Home";
 import { Knowledge } from "./pages/Knowledge";
 import { Organize } from "./pages/Organize";
@@ -53,10 +49,30 @@ const router = createBrowserRouter(
       <Route path="print/transfer/:id" element={<PrintTransfer />} />
       <Route element={<AppShell />}>
         <Route index element={<Startup />} />
-        <Route path="templates" element={<Templates />} />
-        <Route path="projects/*" element={<Projects />} />
-        <Route path="resources/*" element={<Resources />} />
-        <Route path="reports" element={<Reports />} />
+        <Route
+          path="templates"
+          lazy={async () => ({
+            Component: (await import("./pages/Templates")).default,
+          })}
+        />
+        <Route
+          path="projects/*"
+          lazy={async () => ({
+            Component: (await import("./pages/Projects")).default,
+          })}
+        />
+        <Route
+          path="resources/*"
+          lazy={async () => ({
+            Component: (await import("./pages/Resources")).default,
+          })}
+        />
+        <Route
+          path="reports"
+          lazy={async () => ({
+            Component: (await import("./pages/Reports")).default,
+          })}
+        />
         <Route path="home" element={<Home />} />
         <Route path="library" element={<Library />} />
         <Route path="archive" element={<ArchiveRedirect />} />

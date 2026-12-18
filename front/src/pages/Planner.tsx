@@ -9,7 +9,7 @@ import { FirstSource, MoreTasks } from "../components/TaskSources";
 import { readTask, taskKey, sameScope, type TaskCommand } from "../data/tasks";
 import { api } from "../data/server";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { type Task, today, uid } from "../data/types";
 import {
@@ -44,6 +44,7 @@ export function Planner() {
   } | null>(null);
   const mutation = useRef(false);
   const dragged = useRef<Task | null>(null);
+  const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const views: Record<string, string> = {
     today: "今天",
@@ -122,7 +123,16 @@ export function Planner() {
     let live = true;
     void api("/tasks/" + encodeURIComponent(taskId))
       .then((row) => {
-        if (live && sameScope(row, data!.taskScope)) setEditing(readTask(row));
+        if (!live || !sameScope(row, data!.taskScope)) return;
+        if (row.promoted_project_id) {
+          if (capabilities()?.projects_enabled) {
+            navigate("/projects/" + row.promoted_project_id, { replace: true });
+          } else {
+            setError("该任务已升级为项目，请先在设置中启用项目。");
+          }
+          return;
+        }
+        setEditing(readTask(row));
       })
       .catch((e) => {
         if (live) setError(e.message);
@@ -130,7 +140,7 @@ export function Planner() {
     return () => {
       live = false;
     };
-  }, [taskId, data, editing, mode]);
+  }, [taskId, data, editing, mode, navigate]);
   const scope = useRef(data!.taskScope);
   const [title, setTitle] = useState(""),
     [quickDate, setQuickDate] = useState<string | null>(null),

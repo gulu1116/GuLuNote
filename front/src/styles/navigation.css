@@ -165,13 +165,163 @@
     background: transparent;
   }
   @media (max-width: 767px) {
-    .editor-detail .page-head { margin-bottom: 8px; gap: 4px; }
-    .editor-detail .page-head > div:first-child { min-width: 0; flex: 1; }
-    .editor-detail .page-head .action-row { margin: 0; flex-shrink: 0; }
-    .editor-toolbar .export-label { display: none; }
-    .editor-detail .editor-toolbar { gap: 4px; margin-bottom: 8px; }
-    .editor-detail .editor-toolbar .action-row { margin-left: auto; }
-    .editor-detail .editor-toolbar .segmented { flex: 1 1 230px; max-width: none; }
-    .editor-detail .editor-toolbar .segmented button { padding: 6px 3px; }
+    .editor-detail .page-head {
+      margin-bottom: 8px;
+      gap: 4px;
+    }
+    .editor-detail .page-head > div:first-child {
+      min-width: 0;
+      flex: 1;
+    }
+    .editor-detail .page-head .action-row {
+      margin: 0;
+      flex-shrink: 0;
+    }
+    .editor-toolbar .export-label {
+      display: none;
+    }
+    .editor-detail .editor-toolbar {
+      gap: 4px;
+      margin-bottom: 8px;
+    }
+    .editor-detail .editor-toolbar .action-row {
+      margin-left: auto;
+    }
+    .editor-detail .editor-toolbar .segmented {
+      flex: 1 1 230px;
+      max-width: none;
+    }
+    .editor-detail .editor-toolbar .segmented button {
+      padding: 6px 3px;
+    }
+  }
+}
+@media screen {
+  .page-head.home-head > .action-row {
+    flex: 0 0 auto;
+    margin: 0;
+    gap: 14px;
+  }
+  .week-strip,
+  .week-controls,
+  .week-links {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .week-strip {
+    justify-content: space-between;
+    gap: 18px;
+    padding: 10px 16px;
+    margin-bottom: 16px;
+    background: rgb(var(--paper));
+    border: 1px solid var(--line);
+    border-radius: 12px;
+  }
+  .week-strip :is(.week-days, .week-controls, .week-links) > button {
+    background: none;
+    border: 0;
+    min-height: 38px;
+    min-width: 0;
+    padding: 5px 8px;
+    border-radius: 8px;
+    font: inherit;
+    white-space: nowrap;
+  }
+  .week-days {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    flex: 1;
+    max-width: 600px;
+  }
+  .week-days button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+  }
+  .week-days small {
+    color: var(--sub);
+  }
+  .week-strip .week-links > button,
+  .week-days button[aria-current="date"] {
+    color: var(--accent);
+  }
+  .week-strip :is(.week-days, .week-controls, .week-links) > button:hover {
+    background: var(--soft);
+  }
+  .week-strip .week-days button[aria-pressed="true"] {
+    background: var(--accent);
+    color: rgb(var(--paper));
+  }
+  .week-strip .week-days [aria-pressed="true"] small {
+    color: inherit;
+  }
+  .week-strip {
+    container-type: inline-size;
+  }
+  @container (max-width: 850px) {
+    .week-days button {
+      flex-direction: column;
+      gap: 0;
+    }
+    .week-links,
+    .week-controls {
+      gap: 1px;
+    }
+  }
+  @media (max-width: 1080px) {
+    .week-strip {
+      flex-wrap: wrap;
+      padding: 8px;
+      gap: 4px;
+    }
+    .week-days {
+      order: 3;
+      flex-basis: 100%;
+      max-width: none;
+    }
+    .week-strip .week-links > button,
+    .week-strip .week-controls > button {
+      padding-inline: 4px;
+      font-size: 13px;
+    }
+  }
+  @media (max-width: 414px) {
+    .week-strip .week-controls {
+      width: 100%;
+      justify-content: space-between;
+    }
+    .week-strip .week-links {
+      order: 4;
+      width: 100%;
+      justify-content: space-around;
+    }
+    .week-strip .week-controls > button {
+      min-height: 32px;
+      padding-block: 2px;
+    }
+    .home-head .text-button svg {
+      display: none;
+    }
+  }
+  .reports .page-head > .action-row {
+    flex: 0 1 auto;
+    margin: 0;
+  }
+  .reports .page-head {
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 12px;
+    display: flex;
+    justify-content: space-between;
+  }
+  .pj h1 {
+    font-family: inherit;
+    font-weight: 650;
+  }
+  .pj .pj-row input:not([type="checkbox"]),
+  .pj .pj-row select {
+    min-width: 0;
   }
 }

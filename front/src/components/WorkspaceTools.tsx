@@ -1,3 +1,4 @@
+import { capabilities } from "../data/server";
 import { createContext, useContext, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
@@ -63,6 +64,14 @@ export function WorkspaceTools({
     ["/activity", "后台任务"],
     ["/settings/features", "功能管理"],
   ]);
+  const cap = capabilities();
+  if (cap?.projects_enabled) tools.set("/projects", "项目与领域");
+  if (cap?.reports_enabled) tools.set("/reports", "报表与复盘");
+  if (cap?.templates_enabled) tools.set("/templates", "模板");
+  if (cap?.clips_enabled || cap?.views_enabled)
+    tools.set("/resources", "剪藏与资料");
+  if (cap?.period_enabled || cap?.capture_enabled)
+    tools.set("/captures", "日记录与速记");
   function save(items: string[]) {
     try {
       remember({ actions: items });

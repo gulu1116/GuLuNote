@@ -1,3 +1,4 @@
+import { WeekStrip } from "../components/WeekStrip";
 import { Actions } from "../components/Actions";
 import { CaptureCard, InlineTodos } from "../captures";
 import { capabilities, libraryScope } from "../data/server";
@@ -237,6 +238,7 @@ export function HomeContent({
           </button>
         </div>
       </div>
+      {capabilities()?.period_enabled && visible.length > 0 && <WeekStrip />}
       <div className="home-grid dashboard-cards">
         {visible.length ? (
           visible.map((id) => <div key={id}>{card(id)}</div>)
