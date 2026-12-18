@@ -11,11 +11,12 @@ import "../resources/resources.css";
 export default function Resources() {
   const { pathname, search } = useLocation();
   const [, , selected, id] = pathname.split("/");
+  const clip = new URLSearchParams(search).get("clip");
 
   const [data, set] = useState<Snapshot>(),
     [error, fail] = useState(""),
     [busy, setBusy] = useState(false);
-  const tab = selected || (data?.enabled.clips ? "clips" : "outcomes");
+  const tab = selected || (clip || data?.enabled.clips ? "clips" : "outcomes");
   const sequence = useRef(0),
     lock = useRef(false),
     key = libraryScope();
@@ -98,7 +99,7 @@ export default function Resources() {
             此功能已关闭。<Link to="/settings">前往设置</Link>
           </p>
         ) : tab === "clips" ? (
-          <Clippings c={c} id={id} />
+          <Clippings c={c} id={id || clip || undefined} />
         ) : tab === "outcomes" ? (
           <Deliveries c={c} id={id} />
         ) : tab === "views" ? (
