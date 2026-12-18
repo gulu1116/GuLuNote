@@ -100,6 +100,8 @@ def register(app):
             return dict(note_id=bound["note_id"], day_key=str(day_key))
         return write(request, cmd, action)
 
+    from app.modules.reflection import routes as reflection
+    reflection.register(app)
     inline.register(app)
     conversion.register(app)
 

@@ -21,11 +21,12 @@ def validate_relationships(tables):
     conversions = {r["id"]: r for r in tables.get("conversions", [])}
     bindings = {row["note_id"]: row for row in tables.get("period_bindings", [])}
     for row in tables.get("period_bindings", []):
-        valid(row["kind"] == "day" and row["note_id"] in notes, "Missing day record")
+        valid(row["kind"] in ("day", "week", "month", "quarter", "year")
+              and row["note_id"] in notes, "Missing period record")
     for row in tables.get("capture_entries", []):
         source = captures.get(row["capture_id"])
         bound = bindings.get(row["note_id"])
-        valid(source and bound and source["day_key"] == bound["day_key"], "Broken day projection")
+        valid(source and bound and bound["kind"] == "day" and source["day_key"] == bound["day_key"], "Broken day projection")
     for row in tables["tasks"]:
         if "status" in row:
             valid(row["status"] in ("Doing", "Todo", "Done")

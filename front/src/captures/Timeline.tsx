@@ -1,3 +1,4 @@
+import { PeriodButton } from "./Periods";
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Modal } from "../components/Primitives";
@@ -542,6 +543,7 @@ export function CapturePage() {
             打开日记
           </button>
         )}
+        {period && <PeriodButton day={picked || date} />}
       </div>
       {capture && (
         <>
