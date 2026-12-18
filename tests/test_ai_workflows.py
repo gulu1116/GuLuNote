@@ -209,6 +209,7 @@ def test_sessions_remember_titles_and_history_is_scoped(client, db):
         "items"
     ]
     assert len(history) == 1 and history[0]["question"] == "日志"
+    assert history[0]["created_at"].endswith("Z")
 
 
 def test_lexical_retrieval_explains_synonyms_and_multiple_parts():

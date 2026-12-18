@@ -7,7 +7,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import Field
 from app.modules import features
 from sqlalchemy import select, update, delete
-from app.core.types import Command, Expected, Empty, Counter, uid
+from app.core.types import Command, Expected, Empty, Counter, uid, iso
 from app.core.errors import require
 from app.main import response, respond
 from app.infrastructure.uow import transact
@@ -387,7 +387,7 @@ def register(app):
                     "provider_revision",
                 ]
             }
-            data["created_at"] = r["created_at"].isoformat()
+            data["created_at"] = iso(r["created_at"])
             data["provider_revision"] = str(r["provider_revision"])
             job = (
                 c.execute(
