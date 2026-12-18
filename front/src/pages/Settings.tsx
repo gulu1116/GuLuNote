@@ -1,3 +1,4 @@
+import { Diagnostics } from "../components/Diagnostics";
 import { AutoRules } from "../components/AutoRules";
 import { ClassificationPreferences } from "../components/ClassificationPreferences";
 import { FeatureSettings } from "../components/FeatureSettings";
@@ -763,7 +764,8 @@ export function Activity() {
       />
       <button className="secondary" onClick={() => void load()}>
         刷新任务
-      </button>
+      </button>{" "}
+      {capabilities()?.management && <Diagnostics />}
       <ErrorMessage message={error} retry={() => void load()} />
       {mode !== "demo" &&
         capabilities()?.management &&

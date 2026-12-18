@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { capabilities } from "../data/server";
+import { Modal } from "../components/Primitives";
+import { capabilities, exportProject } from "../data/server";
 import {
   active,
   open,
@@ -15,6 +16,60 @@ import {
   type Kind,
   type Run,
 } from "./model";
+
+function ProjectExport({ id }: { id: string }) {
+  const [open, setOpen] = useState(false),
+    [assets, include] = useState(false),
+    [busy, lock] = useState(false),
+    [error, fail] = useState("");
+  return (
+    <>
+      <button
+        className="text-button"
+        disabled={busy}
+        onClick={() => setOpen(true)}
+      >
+        {busy ? "导出中…" : "导出项目"}
+      </button>
+      {open && (
+        <Modal title="导出项目" onClose={() => setOpen(false)}>
+          <p>
+            包含项目说明、直属任务和成员笔记。引用、子项目、成果和提醒不随包导出。
+          </p>
+          <label>
+            <input
+              type="checkbox"
+              checked={assets}
+              onChange={(e) => include(e.target.checked)}
+            />{" "}
+            包含成员笔记附件
+          </label>
+          {error && <p role="alert">{error}</p>}
+          <div className="action-row">
+            <button
+              className="primary"
+              disabled={busy}
+              onClick={async () => {
+                lock(true);
+                fail("");
+                try {
+                  await exportProject(id, assets);
+                  setOpen(false);
+                } catch (e) {
+                  fail((e as Error).message);
+                } finally {
+                  lock(false);
+                }
+              }}
+            >
+              {busy ? "正在打包…" : "下载 ZIP"}
+            </button>
+          </div>
+        </Modal>
+      )}
+    </>
+  );
+}
 
 function Attributes({
   b,
@@ -196,6 +251,7 @@ export function Detail({
         </Link>
         <span className="pj-grow" />
         <small>{states[p.status]}</small>
+        {!area && b.enabled && <ProjectExport id={id} />}
         {can && (
           <button className="secondary" onClick={edit}>
             编辑

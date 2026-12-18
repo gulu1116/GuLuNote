@@ -36,8 +36,9 @@ def prepare(db, tx, cmd):
     files = unpack(io.BytesIO(data), max_bytes=256 * 1024 * 1024)
     manifest = verify(files, "gulunote-export")
     entries = manifest.get("notes")
+    project = manifest.get("project") == "project.json"
     require(
-        isinstance(entries, list) and 0 < len(entries) <= 10000,
+        isinstance(entries, list) and (entries or project) and len(entries) <= 10000,
         "INVALID_ARCHIVE",
         "笔记清单无效",
         422,
@@ -89,6 +90,26 @@ def prepare(db, tx, cmd):
         "token": uid(),
         "asset_ids": {},
     }
+    additional = {}
+    if project:
+        import json
+        from .project_package import validate, can_update
+
+        try:
+            raw = json.loads(files["project.json"])
+            ids = [n["source_id"] for n in entries]
+            require(all(isinstance(n, str) for n in ids), "INVALID_ARCHIVE", "笔记标识无效", 422)
+        except (KeyError, ValueError, RecursionError):
+            require(False, "INVALID_ARCHIVE", "项目清单缺失或损坏", 422)
+        bundle = validate(raw, ids)
+        payload.update(project=bundle.model_dump(), sources=ids)
+        additional["project"] = dict(
+            title=bundle.title,
+            tasks=len(bundle.tasks),
+            can_update=can_update(db, tx, bundle),
+            description=bundle.description,
+            next_step=bundle.next_step,
+        )
     from markdown_it import MarkdownIt
 
     for n in plan:
@@ -121,6 +142,7 @@ def prepare(db, tx, cmd):
         )
     )
     return {
+        **additional,
         "transfer_id": id,
         "preview_token": payload["token"],
         "notes": [{"title": n["title"], "path": n["path"]} for n in plan],
@@ -156,6 +178,18 @@ def commit(db, tx, id, cmd):
         422,
     )
     files = unpack(source)
+    from . import project_package
+
+    mode = cmd.project_mode
+    if mode != "notes":
+        require(p.get("project"), "INVALID_ARCHIVE", "未找到项目清单", 422)
+        if mode == "update":
+            pid = project_package.apply(db, tx, p["project"], dict.fromkeys(p["sources"]), mode)
+            tx.conn.execute(update(transfers).where(transfers.c.id == id).values(state="succeeded"))
+            return {"imported": [], "skipped": [], "project_id": pid}
+        require(cmd.conflict_policy == "rename", "INVALID_INPUT", "项目副本需独立导入笔记", 422)
+    elif not p["notes"]:
+        require(False, "INVALID_ARCHIVE", "此包没有笔记，请选择导入项目", 422)
     root = p["target_folder_id"] or tx.conn.scalar(
         select(sections.c.root_folder_id).where(
             sections.c.library_id == tx.lid, sections.c.code == "inbox"
@@ -268,7 +302,12 @@ def commit(db, tx, id, cmd):
         )
         made.append(n["id"])
     tx.conn.execute(update(transfers).where(transfers.c.id == id).values(state="succeeded"))
-    return {"imported": made, "skipped": skipped}
+    result = {"imported": made, "skipped": skipped}
+    if mode == "copy":
+        result["project_id"] = project_package.apply(
+            db, tx, p["project"], dict(zip(p["sources"], made, strict=True)), mode
+        )
+    return result
 
 
 def recover_imports(db):
@@ -278,8 +317,15 @@ def recover_imports(db):
         return
     with db.engine.connect() as c:
         lib = db.identity(c)
-        rows = list(c.execute(select(transfers).where(transfers.c.kind == "import",
-                    transfers.c.library_id == lib["id"], transfers.c.epoch == lib["epoch"])).mappings())
+        rows = list(
+            c.execute(
+                select(transfers).where(
+                    transfers.c.kind == "import",
+                    transfers.c.library_id == lib["id"],
+                    transfers.c.epoch == lib["epoch"],
+                )
+            ).mappings()
+        )
         known = {r["payload_json"]["file"] for r in rows}
         for row in rows:
             if row["state"] != "preview":

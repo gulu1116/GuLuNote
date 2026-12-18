@@ -10,8 +10,16 @@ export function ArchiveImport({
   onBusy: (value: boolean) => void;
 }) {
   const { reload, notify } = useLibrary();
+  const [projectMode, setMode] = useState("notes");
   const [policy, setPolicy] = useState("rename"),
     [preview, setPreview] = useState<{
+      project?: {
+        title: string;
+        tasks: number;
+        can_update: boolean;
+        description: string;
+        next_step: string;
+      };
       transfer_id: string;
       preview_token: string;
       notes: Array<{ title: string; path: string }>;
@@ -49,6 +57,7 @@ export function ArchiveImport({
           setBusy(true);
           setError("");
           setPreview(undefined);
+          setMode("notes");
           void (async () => {
             if (file.size > 64 * 1024 * 1024)
               throw Error("便携笔记包不能超过64MiB");
@@ -72,14 +81,56 @@ export function ArchiveImport({
       />
       {preview && (
         <>
-          <p>预检通过：{preview.notes.length} 篇笔记</p>
+          <p>已核对 {preview.notes.length} 篇笔记</p>
+          {preview.project && (
+            <>
+              <label>
+                项目 · {preview.project.title}
+                <select
+                  className="form-input"
+                  disabled={busy}
+                  value={projectMode}
+                  onChange={(e) => setMode(e.target.value)}
+                >
+                  <option value="notes">仅导入笔记</option>
+                  <option value="copy">
+                    新建项目副本及 {preview.project.tasks} 项任务
+                  </option>
+                  {preview.project.can_update && (
+                    <option value="update">
+                      仅更新原项目的标题、说明和下一步
+                    </option>
+                  )}
+                </select>
+              </label>
+              {projectMode === "copy" && (
+                <p>
+                  同名笔记将重命名。已完成任务转为待处理，不复制排期、提醒和历史。
+                </p>
+              )}
+              {projectMode === "update" && (
+                <p>
+                  将覆盖项目说明和下一步，保留已有成员。
+                  <br />
+                  说明 · {preview.project.description || "空"}
+                  <br />
+                  下一步 · {preview.project.next_step || "空"}
+                </p>
+              )}
+              {projectMode === "notes" && !preview.notes.length && (
+                <p>此包没有笔记，请选择项目导入方式。</p>
+              )}
+            </>
+          )}
           {preview.notes.slice(0, 50).map((n) => (
             <p key={n.path}>
               {n.title} · {n.path}
             </p>
           ))}
           <button
-            disabled={busy}
+            disabled={
+              busy || (!preview.notes.length && projectMode === "notes")
+            }
             onClick={() => {
               setBusy(true);
               setError("");
@@ -87,7 +138,8 @@ export function ArchiveImport({
                 `/imports/${preview.transfer_id}/commit`,
                 {
                   preview_token: preview.preview_token,
-                  conflict_policy: policy,
+                  conflict_policy: projectMode === "copy" ? "rename" : policy,
+                  project_mode: projectMode,
                 },
                 preview.transfer_id,
               )
@@ -95,7 +147,9 @@ export function ArchiveImport({
                   setPreview(undefined);
                   await reload();
                   notify(
-                    `已导入 ${r.imported.length} 篇，跳过 ${r.skipped.length} 篇`,
+                    r.project_id
+                      ? "项目已保存，可在项目与领域中打开"
+                      : `已导入 ${r.imported.length} 篇，跳过 ${r.skipped.length} 篇`,
                   );
                 })
                 .catch((e) => setError(e.message))

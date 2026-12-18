@@ -20,8 +20,15 @@ from .archive import pack
 from .links import rewrite
 
 
-def create_export(tx, cmd):
+def create_export(tx, cmd, db=None):
     ids = set(cmd.target_ids)
+    project = None
+    if cmd.kind == "project_zip":
+        from .project_package import snapshot
+
+        require(len(ids) == 1, "INVALID_INPUT", "请选择一个项目", 422)
+        project = snapshot(db, tx, next(iter(ids)))
+        ids = set(project["notes"])
     base_depth = 0
     if cmd.kind == "folder_zip":
         for fid in ids:
@@ -38,8 +45,9 @@ def create_export(tx, cmd):
                 )
             ).scalars()
         )
-    require(ids, "INVALID_INPUT", "没有可导出的笔记", 422)
+    require(ids or project, "INVALID_INPUT", "没有可导出的笔记", 422)
     from app.modules.captures.diary import export_markdown
+
     snapshots = []
     for id in sorted(ids):
         n = notes.get(tx.conn, tx.lid, id)
@@ -74,7 +82,12 @@ def create_export(tx, cmd):
             epoch=tx.epoch,
             kind=cmd.kind,
             state="pending",
-            payload_json={"notes": snapshots, "assets": aa, "include_assets": cmd.include_assets},
+            payload_json={
+                "project": project,
+                "notes": snapshots,
+                "assets": aa,
+                "include_assets": cmd.include_assets,
+            },
             job_id=jid,
             created_at=now(),
         )
@@ -158,6 +171,10 @@ def export(db, job):
         objects.append(
             {"source_id": n["id"], "path": output, "title": n["title"], "folder": n["path"]}
         )
+    if project := t["payload_json"].get("project"):
+        from app.core.types import canonical
+
+        files["project.json"] = canonical(project).encode()
     key = tid + (".pdf" if t["kind"] == "note_pdf" else ".zip")
     out = (
         db.config.root
@@ -181,6 +198,7 @@ def export(db, job):
                 "app_version": __version__,
                 "schema_revision": schema,
                 "notes": objects,
+                **({"project": "project.json"} if t["payload_json"].get("project") else {}),
             },
         )
 

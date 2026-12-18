@@ -2502,6 +2502,10 @@ export const resetConversation = () => {
     sessionStorage.removeItem("gulunote.conversation");
   } catch {}
 };
+export async function exportProject(id:string,withAssets:boolean){
+  const result=await write("/exports",{kind:"project_zip",target_ids:[id],include_assets:withAssets});
+  return downloadExport(await waitExport(result), "GuLuNote-project.zip");
+}
 export async function exportFolderServer(id: string) {
   const r = await write("/exports", {
     kind: "folder_zip",
