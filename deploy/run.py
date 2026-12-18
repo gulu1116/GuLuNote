@@ -32,7 +32,7 @@ def main():
         services["app"]["volumes"] = ["lan-network-state:/data/runtime/lan-network:ro"]
         override_data["volumes"] = {"lan-network-state": {}}
         services["lan-network"] = {
-            "image": "gulunote-lan-network:0.6.0",
+            "image": "gulunote-lan-network:0.7.0",
             "build": {"context": "..", "dockerfile": "deploy/LanNetwork.Dockerfile"},
             "network_mode": "host", "cap_drop": ["ALL"], "cap_add": ["NET_ADMIN", "NET_RAW"],
             "security_opt": ["no-new-privileges:true"], "read_only": True,
