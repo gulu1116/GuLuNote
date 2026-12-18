@@ -17,6 +17,7 @@ export type Conversation = {
     note_ids?: string[];
     include_archived?: boolean;
     include_tasks?: boolean;
+    include_global?: boolean;
     pdf_asset_ids?: string[];
     task_ids?: string[];
     project_ids?: string[];
@@ -186,6 +187,7 @@ export function Conversations({
                 >
                   <span>{c.title}</span>
                   <small>
+                    {c.scope?.include_global && "全局依据 · "}
                     {conversationPurposes[c.workflow || "general"]} · {c.count}{" "}
                     轮
                   </small>

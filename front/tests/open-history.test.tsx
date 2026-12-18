@@ -1101,3 +1101,92 @@ it.each(["history", "live"])(
     expect(page.ask.mock.calls).toHaveLength(before);
   },
 );
+
+it("全局依据仅对本轮生效，取消预览保留输入，确认后恢复原选择且隔离历史", async () => {
+  setup();
+  page.ask.mockReset();
+  sessionStorage.setItem(
+    "gulunote.assistant.view",
+    JSON.stringify({
+      id: "s",
+      question: "列出本周所有待办",
+      scope: "objects",
+      selected: ["n"],
+      taskIds: ["t"],
+      projectIds: ["p"],
+      includeTasks: true,
+      pdfIds: ["pdf"],
+      pageInputs: { pdf: "1" },
+      archived: true,
+    }),
+  );
+  page.api.mockResolvedValue(history);
+  await act(async () => root.render(<Chat />));
+  const basis = () => nodes.find((n) => n.props?.role === "switch").props;
+  const send = () => act(async () => messages().submit());
+  const toggle = () => act(async () => basis().onClick());
+  expect(basis()["aria-checked"]).toBe(false);
+  await toggle();
+  expect(basis()["aria-checked"]).toBe(true);
+  await toggle();
+  expect(nodes).toContain("1 篇笔记 · 1 项任务 · 1 个项目");
+  await toggle();
+  page.ask.mockRejectedValueOnce(
+    new DOMException("cancel", "PreviewCancelled"),
+  );
+  await send();
+  const args = page.ask.mock.calls[0];
+  expect(args[1]).toBe("all");
+  expect(args[5]).toBe(false);
+  expect(args[6]).toBeUndefined();
+  expect(args[7].includeGlobal).toBe(true);
+  for (const prop of [
+    "includeTasks",
+    "taskIds",
+    "projectIds",
+    "pdfIds",
+    "collectionId",
+  ])
+    expect(args[7]).not.toHaveProperty(prop);
+  expect(slot("textarea").value).toBe("列出本周所有待办");
+  expect(messages().entries.map((e: any) => e.id)).toEqual(["one"]);
+  expect(basis()["aria-checked"]).toBe(true);
+  const response = {
+    requestId: "second",
+    sessionId: "global",
+    text: "本周有三项待办",
+    evidence: [],
+  };
+  page.ask.mockResolvedValueOnce(response);
+  page.api.mockResolvedValue({
+    items: [
+      {
+        ...turn,
+        id: "second",
+        session_id: "global",
+        scope_json: { kind: "all", include_global: true },
+      },
+    ],
+    next_before: null,
+  });
+  await send();
+  expect(messages().entries.map((e: any) => e.id)).toEqual(["second"]);
+  expect(basis()["aria-checked"]).toBe(false);
+  expect(
+    JSON.parse(sessionStorage.getItem("gulunote.assistant.view")!),
+  ).not.toHaveProperty("includeGlobal");
+  page.ask.mockRejectedValueOnce(
+    new DOMException("cancel", "PreviewCancelled"),
+  );
+  await act(async () => messages().submit("原范围"));
+  const next = page.ask.mock.calls.at(-1)!;
+  expect(next[1]).toEqual(["n"]);
+  expect(next[5]).toBe(true);
+  expect(next[6]).toBeUndefined();
+  expect(next[7]).not.toHaveProperty("includeGlobal");
+  expect(next[7]).toMatchObject({
+    taskIds: ["t"],
+    projectIds: ["p"],
+    pdfIds: ["pdf"],
+  });
+});

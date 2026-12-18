@@ -1,3 +1,5 @@
+import type { AIContext } from "../data/types";
+import { globalCoverage, materialNames } from "./question-materials";
 import { conversationPurposes } from "./conversations";
 
 const purposes: Record<string, string> = {
@@ -28,6 +30,8 @@ export type SendPreview = {
   previews: Array<{
     provider: { display_name: string; model: string; revision: string };
     scope_label: string;
+    scope?: { include_global?: boolean };
+    context?: Partial<AIContext>;
     purpose: string;
     question: string;
     derived_steps: boolean;
@@ -38,6 +42,7 @@ export type SendPreview = {
       title: string;
       path_json: string[];
       source_revision: string;
+      source_kind?: keyof typeof materialNames;
       source_id?: string;
       note_id?: string;
       excerpt: string;
@@ -91,12 +96,25 @@ export function confirmScope(preview: SendPreview) {
         " 项",
     );
     add(body, "blockquote", view.question);
+    if (view.scope?.include_global) {
+      add(body, "strong", "本次选取 " + view.sources.length + " 份资料");
+      for (const line of globalCoverage(view.context ?? {}))
+        add(body, "p", line, "inline-note");
+    }
     for (const source of view.sources) {
       const item = add(body, "details");
       add(
         item,
         "summary",
-        [...source.path_json, source.title].join(" / ") +
+        [
+          source.source_kind &&
+            !source.path_json.includes(materialNames[source.source_kind]) &&
+            materialNames[source.source_kind],
+          ...source.path_json,
+          source.title,
+        ]
+          .filter(Boolean)
+          .join(" / ") +
           " r" +
           source.source_revision +
           (source.metadata_json?.partial ? "（部分内容）" : ""),

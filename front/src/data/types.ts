@@ -163,7 +163,14 @@ export type Appearance = {
   nextPhraseIndex: number;
 };
 export type AIContext = {
+  today?: string;
+  timezone?: string;
+  range_start?: string;
+  range_end?: string;
+  notes_available?: number;
+  projects_available?: number;
   projects_read?: number;
+  extras_read?: number;
   notes_read: number;
   tasks_read: number;
   tasks_available: number;
@@ -181,6 +188,7 @@ export type QuestionOptions = {
   providerRevision?: string;
   mode?: "basic" | "agent";
   workflow?: "general" | "compare" | "decisions" | "weekly";
+  includeGlobal?: boolean;
   includeTasks?: boolean;
   pdfIds?: string[];
   taskIds?: string[];
@@ -191,7 +199,17 @@ export type QuestionOptions = {
 };
 export type Evidence = {
   metadata?: { created_at?: string; updated_at?: string; partial?: boolean };
-  sourceKind?: "note" | "pdf" | "task" | "project";
+  sourceKind?:
+    | "note"
+    | "pdf"
+    | "task"
+    | "project"
+    | "occasion"
+    | "habit"
+    | "focus"
+    | "clip"
+    | "outcome"
+    | "area";
   projectId?: string;
   unavailable?: boolean;
   assetId?: string;

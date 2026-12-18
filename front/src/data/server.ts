@@ -2424,28 +2424,30 @@ export async function askServer(
         : state.notes.some((n) => n.id === scope)
           ? { kind: "selected_notes", note_ids: [scope] }
           : { kind: "folder", folder_id: scope };
-  const scopeValue = options.exactMaterials
-    ? {
-        ...exactScope(
-          Array.isArray(scope) ? scope : [],
-          options.taskIds,
-          options.projectIds,
-        ),
-        include_archived: includeArchived,
-      }
-    : {
-        ...selected,
-        include_archived: includeArchived,
-        ...(options.collectionId
-          ? { collection_id: options.collectionId }
-          : {}),
-        ...(options.includeTasks
-          ? { include_tasks: true, task_ids: options.taskIds }
-          : {}),
-        ...(options.pdfIds?.length
-          ? { pdf_asset_ids: options.pdfIds, pdf_pages: options.pdfPages }
-          : {}),
-      };
+  const scopeValue = options.includeGlobal
+    ? { kind: "all", include_global: true }
+    : options.exactMaterials
+      ? {
+          ...exactScope(
+            Array.isArray(scope) ? scope : [],
+            options.taskIds,
+            options.projectIds,
+          ),
+          include_archived: includeArchived,
+        }
+      : {
+          ...selected,
+          include_archived: includeArchived,
+          ...(options.collectionId
+            ? { collection_id: options.collectionId }
+            : {}),
+          ...(options.includeTasks
+            ? { include_tasks: true, task_ids: options.taskIds }
+            : {}),
+          ...(options.pdfIds?.length
+            ? { pdf_asset_ids: options.pdfIds, pdf_pages: options.pdfPages }
+            : {}),
+        };
   const providerId = options.providerId || (await selectedProvider());
   const provider = (await api("/providers")).items.find(
     (p: any) => p.id === providerId,

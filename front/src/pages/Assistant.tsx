@@ -61,6 +61,7 @@ type SavedView = {
   projectIds?: string[];
   pageInputs?: Record<string, string>;
   includeTasks?: boolean;
+  globalSession?: boolean;
   id: string;
   scope: string;
   selected: string[];
@@ -129,6 +130,9 @@ export function Assistant() {
       navigate("/assistant", { replace: true });
   }, [navigate]);
   const [sessionId, setSessionId] = useState(initial?.id || "");
+  // 仅记录历史会话绑定的范围，不恢复下一轮的全局授权。
+  const [globalSession, setGlobalSession] = useState(!!initial?.globalSession);
+  const [includeGlobal, setIncludeGlobal] = useState(false);
   const [requestMode, setRequestMode] = useState<"basic" | "agent">(
     initial?.mode || "basic",
   );
@@ -316,6 +320,7 @@ export function Assistant() {
       "gulunote.assistant.view",
       JSON.stringify({
         id: sessionId,
+        globalSession,
         title: sessionTitle,
         scope,
         selected,
@@ -335,6 +340,7 @@ export function Assistant() {
     );
   }, [
     sessionId,
+    globalSession,
     sessionTitle,
     scope,
     selected.join(","),
@@ -379,6 +385,7 @@ export function Assistant() {
     setCitation(undefined);
     resetConversation();
     setSessionId("");
+    setGlobalSession(false);
     setSessionTitle("");
     setBinding({ providerId: undefined, providerRevision: undefined });
     setEntries([]);
@@ -399,6 +406,7 @@ export function Assistant() {
   }
   const startNew = () => {
     newTopic();
+    setIncludeGlobal(false);
     setQuestion("");
     setNotice("");
     if (window.innerWidth < 1100) setHistoryOpen(false);
@@ -442,6 +450,8 @@ export function Assistant() {
       setOlder(null);
       cursorInitialized.current = false;
       setNotice("已保留输入，请核对原服务、资料和历史轮次后再发送。");
+      setIncludeGlobal(false);
+      setGlobalSession(!!c.scope.include_global);
       setScope(nextScope);
       setSelected(c.scope.note_ids || []);
       setIncludeArchived(!!c.scope.include_archived);
@@ -540,27 +550,29 @@ export function Assistant() {
     })),
     ...projectIds.map((id) => ({ kind: "project" as const, id })),
   ];
-  const empty = exact
-    ? !materials.length
-    : scope === "selected" && !selected.length;
+  const empty =
+    !includeGlobal &&
+    (exact ? !materials.length : scope === "selected" && !selected.length);
   const enabled = demoMode || !!capabilities()?.ai;
-  const scopeName = exact
-    ? [
-        selected.length ? selected.length + " 篇笔记" : "",
-        taskIds.length ? taskIds.length + " 项任务" : "",
-        projectIds.length ? projectIds.length + " 个项目" : "",
-      ]
-        .filter(Boolean)
-        .join(" · ") || "请选择资料"
-    : scope === "selected"
-      ? `已选 ${selected.length} 篇笔记`
-      : scope === "all"
-        ? "全知识库"
-        : (sectionNames as Record<string, string>)[scope] ||
-          data!.notes.find((n) => n.id === scope)?.title ||
-          (folder
-            ? folderPath(data!.folders, folder.id, folder.section)
-            : "请选择范围");
+  const scopeName = includeGlobal
+    ? "全局依据"
+    : exact
+      ? [
+          selected.length ? selected.length + " 篇笔记" : "",
+          taskIds.length ? taskIds.length + " 项任务" : "",
+          projectIds.length ? projectIds.length + " 个项目" : "",
+        ]
+          .filter(Boolean)
+          .join(" · ") || "请选择资料"
+      : scope === "selected"
+        ? `已选 ${selected.length} 篇笔记`
+        : scope === "all"
+          ? "全部笔记"
+          : (sectionNames as Record<string, string>)[scope] ||
+            data!.notes.find((n) => n.id === scope)?.title ||
+            (folder
+              ? folderPath(data!.folders, folder.id, folder.section)
+              : "请选择范围");
   const sessionReadOnly =
     !!sessionId &&
     !!binding.providerId &&
@@ -572,6 +584,7 @@ export function Assistant() {
         providerReady(provider, requestMode === "agent"))) &&
     !sessionReadOnly &&
     !historyLoading;
+  const changesSession = !!sessionId && includeGlobal !== globalSession;
   const submit = async (retry?: string) => {
     const text = retry || question.trim();
     if (!text || locked || !ready || empty) return;
@@ -591,6 +604,7 @@ export function Assistant() {
         ? `${provider.display_name} · ${provider.model}`
         : "演示服务",
       scope: scopeName,
+      global: includeGlobal,
       createdAt: new Date().toISOString(),
     };
     // 本地离线失败没有服务端轮次。重发时替换提示，保留已入库的历史。
@@ -606,14 +620,31 @@ export function Assistant() {
       ),
       current,
     ]);
+    // 预览取消时仍留在原会话。收到服务端新会话后才切换历史。
+    let attached = false;
+    const attachSession = (sid?: string) => {
+      if (!sid || attached) return;
+      attached = true;
+      if (sid !== sessionId) {
+        invalidateHistoryReads();
+        setCitation(undefined);
+        setOlder(null);
+        cursorInitialized.current = false;
+        setEntries((items) => items.filter((e) => e.id === id));
+        setSessionTitle(text.slice(0, 128));
+      }
+      setGlobalSession(includeGlobal);
+      setSessionId(sid);
+    };
     try {
+      if (changesSession) resetConversation();
       const answer = await askLibrary(
         text,
-        manual ? selected : scope,
+        includeGlobal ? "all" : manual ? selected : scope,
         data!,
         abort.signal,
         (r) => {
-          if (r.session_id) setSessionId(r.session_id);
+          attachSession(r.session_id);
           setBinding({
             providerId: provider?.id,
             providerRevision: provider?.revision,
@@ -632,25 +663,30 @@ export function Assistant() {
             ),
           );
         },
-        includeArchived,
-        sessionId || undefined,
+        !includeGlobal && includeArchived,
+        changesSession ? undefined : sessionId || undefined,
         {
           workflow,
-          pdfIds,
-          taskIds,
-          projectIds,
-          exactMaterials: exact,
-          collectionId,
-          pdfPages: Object.fromEntries(
-            pdfIds.map((id) => [id, pageNumbers(pageInputs[id] || "")]),
-          ),
-          includeTasks,
+          ...(includeGlobal
+            ? { includeGlobal: true }
+            : {
+                pdfIds,
+                taskIds,
+                projectIds,
+                exactMaterials: exact,
+                collectionId,
+                pdfPages: Object.fromEntries(
+                  pdfIds.map((id) => [id, pageNumbers(pageInputs[id] || "")]),
+                ),
+                includeTasks,
+              }),
           mode: requestMode,
           providerId: provider?.id,
           providerRevision: provider?.revision,
         },
       );
-      if (answer.sessionId) setSessionId(answer.sessionId);
+      attachSession(answer.sessionId);
+      setIncludeGlobal(false);
       setSessionTitle((old) => old || text.slice(0, 128));
       setEntries((items) =>
         items.map((e) =>
@@ -780,9 +816,11 @@ export function Assistant() {
           </button>
         </div>
         <p className="assistant-scope">
+          {changesSession && "下一问 · "}
           {scopeName}
           {enabled &&
             !demoMode &&
+            !includeGlobal &&
             manual &&
             !!materials.length &&
             materials.length <= 8 && (
@@ -894,14 +932,17 @@ export function Assistant() {
                 className="text-button"
                 disabled={locked}
                 onClick={() => {
-                  newTopic();
-                  setQuestion("");
+                  startNew();
                 }}
               >
                 新话题
               </button>
             </div>
-            {exact ? (
+            {includeGlobal ? (
+              <p className="inline-note">
+                本轮按问题查找笔记、任务、计划和项目等资料。调整范围或改选资料会关闭全局依据。
+              </p>
+            ) : exact ? (
               <p className="inline-note">
                 仅使用逐项勾选的资料。调整为笔记范围后可另选附件或待办。
               </p>
@@ -1032,12 +1073,18 @@ export function Assistant() {
             <div className="assistant-welcome">
               <Icon name="spark" />
               <h2>
-                {exact ? "想了解这些资料的哪些内容？" : "想从资料中找到什么？"}
+                {includeGlobal
+                  ? "想跨资料查找什么？"
+                  : exact
+                    ? "想了解这些资料的哪些内容？"
+                    : "想从资料中找到什么？"}
               </h2>
               <p>
-                {exact
-                  ? "只使用你选中的资料，回答会标明引用来源。"
-                  : "直接提问会检索笔记，也可以选择任务和项目。发送前可核对原文。"}
+                {includeGlobal
+                  ? "例如，列出本周所有待办，按项目分组。发送前可核对实际选取的资料。"
+                  : exact
+                    ? "只使用你选中的资料，回答会标明引用来源。"
+                    : "直接提问会检索笔记，也可以选择任务和项目。发送前可核对原文。"}
               </p>
               <div className="prompt-suggestions">
                 {(["compare", "decisions", "weekly"] as const).map((key) => (
@@ -1079,9 +1126,48 @@ export function Assistant() {
               setSettingsOpen(false);
               setScopeOpen(true);
             }}
+            retryGlobal={
+              !demoMode && enabled
+                ? (text) => {
+                    if (
+                      question.trim() &&
+                      question.trim() !== text &&
+                      !window.confirm("用原问题替换正在输入的内容？")
+                    )
+                      return;
+                    setIncludeGlobal(true);
+                    setQuestion(text);
+                    input.current?.focus();
+                  }
+                : undefined
+            }
             submit={submit}
           />
         </div>
+        {!demoMode && enabled && (
+          <div className="question-scope">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={includeGlobal}
+              aria-describedby="global-help"
+              disabled={locked || sessionReadOnly}
+              onClick={() => setIncludeGlobal(!includeGlobal)}
+            >
+              <span aria-hidden="true" />
+              全局依据
+            </button>
+            <small id="global-help" aria-live="polite">
+              {includeGlobal
+                ? changesSession
+                  ? "本轮跨资料检索，发送时另开对话"
+                  : "仅本轮检索笔记、任务、计划和项目等资料"
+                : globalSession
+                  ? "重新开启可继续本对话，关闭时另开对话"
+                  : "开启后可跨笔记、任务和项目提问"}
+            </small>
+          </div>
+        )}
         <form
           className="question-input"
           onSubmit={(e) => {
@@ -1109,7 +1195,9 @@ export function Assistant() {
             placeholder={
               sessionReadOnly
                 ? "请先新建对话，再使用当前账号提问"
-                : "输入问题，发送前核对资料…"
+                : includeGlobal
+                  ? "例如，列出本周所有待办"
+                  : "输入问题，发送前核对资料…"
             }
           />
           {busy || waiting ? (
@@ -1161,6 +1249,7 @@ export function Assistant() {
             const ids = (kind: Choice["kind"]) =>
               rows.filter((r) => r.kind === kind).map((r) => r.id);
             newTopic();
+            setIncludeGlobal(false);
             setScope("objects");
             setSelected(ids("note"));
             setTaskIds(ids("task"));
@@ -1197,6 +1286,7 @@ export function Assistant() {
                 setIncludeTasks(false);
               }
               setCollectionId(undefined);
+              setIncludeGlobal(false);
               setScope(draftScope);
               setSelected(draftSelected);
               newTopic();
@@ -1246,7 +1336,8 @@ export function Assistant() {
             >
               打开来源待办
             </button>
-          ) : (
+          ) : evidence.noteId &&
+            (!evidence.sourceKind || evidence.sourceKind === "note") ? (
             <>
               <p className="inline-note">显示回答时引用的资料快照。</p>
               <button
@@ -1260,6 +1351,8 @@ export function Assistant() {
                 打开来源笔记
               </button>
             </>
+          ) : (
+            <p className="inline-note">这是本次回答引用的只读资料快照。</p>
           )}
         </Modal>
       )}

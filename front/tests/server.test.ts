@@ -5825,3 +5825,69 @@ it("keeps inverse, mixed and unbatched requests out of original removal checks",
     expect(pendingRemovals(scope, "A")).toEqual([]);
   }
 });
+
+it("全局提问的预览与确认仅发送全局标识，不沿用原资料或附件，普通提问省略该标识", async () => {
+  const original = globalThis.fetch;
+  const sent: object[] = [];
+  vi.stubGlobal("window", { confirm: () => true });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, options?: RequestInit) => {
+      if (url.endsWith("/providers"))
+        return Response.json({
+          data: { items: [{ id: "one", revision: "3" }] },
+        });
+      if (url.endsWith("/ai/scope-preview") || url.endsWith("/ai/questions")) {
+        const body = JSON.parse(String(options?.body));
+        sent.push(body.scope);
+        expect(body.session_id).toBeUndefined();
+        return Response.json({
+          data: url.endsWith("/ai/scope-preview")
+            ? { confirmation: "proof", expires: 123, previews: [{}] }
+            : { request_id: "request", session_id: "session" },
+        });
+      }
+      if (url.endsWith("/ai/requests/request"))
+        return Response.json({
+          data: {
+            id: "request",
+            session_id: "session",
+            state: "completed",
+            evidence: [],
+            result_json: { answer: "完成", citations: [] },
+          },
+        });
+      return original(url, options);
+    }),
+  );
+  await server.askServer(
+    "问题",
+    ["n"],
+    new AbortController().signal,
+    undefined,
+    true,
+    undefined,
+    {
+      providerId: "one",
+      includeGlobal: true,
+      exactMaterials: true,
+      includeTasks: true,
+      taskIds: ["t"],
+      projectIds: ["p"],
+      pdfIds: ["f"],
+      collectionId: "c",
+    },
+  );
+  await server.askServer(
+    "问题",
+    "all",
+    new AbortController().signal,
+    undefined,
+    false,
+    undefined,
+    { providerId: "one" },
+  );
+  const global = { kind: "all", include_global: true };
+  const local = { kind: "all", include_archived: false };
+  expect(sent).toEqual([global, global, local, local]);
+});

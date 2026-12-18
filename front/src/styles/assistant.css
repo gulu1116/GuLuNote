@@ -423,6 +423,7 @@
   }
   .assistant-head .provider-choice select {
     flex: 1;
+    min-width: 0;
     max-width: 100%;
   }
   .assistant-page .conversation {
@@ -443,5 +444,89 @@
   }
   .composer-help {
     font-size: 10px;
+  }
+}
+
+.question-scope {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-block: 4px;
+}
+.question-scope button {
+  border: 1px solid var(--line);
+  background: rgb(var(--paper));
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 5px 11px;
+  border-radius: 9px;
+  white-space: nowrap;
+  font-size: 14px;
+  font-weight: 500;
+}
+.question-scope button span {
+  position: relative;
+  height: 18px;
+  width: 32px;
+  border-radius: 12px;
+  background: var(--sub);
+}
+.question-scope button span::after {
+  content: "";
+  position: absolute;
+  left: 3px;
+  top: 3px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: rgb(var(--paper));
+}
+.question-scope [aria-checked="true"],
+.question-scope button:hover:not(:disabled) {
+  color: var(--accent);
+  border-color: currentColor;
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+}
+.question-scope [aria-checked="true"] span {
+  background: var(--accent);
+}
+.question-scope [aria-checked="true"] span::after {
+  transform: translateX(14px);
+}
+.question-scope small {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--sub);
+}
+@media (max-width: 767px) {
+  .question-scope button {
+    min-height: 44px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  body:not(.reduce-motion) .question-scope button span::after {
+    transition: transform 0.15s ease;
+  }
+}
+@media (max-width: 767px) and (max-height: 680px) {
+  .assistant-welcome {
+    margin: 0;
+    font-size: 13px;
+  }
+  .assistant-welcome h2,
+  .assistant-welcome > svg {
+    display: none;
+  }
+  .assistant-page .prompt-suggestions {
+    gap: 6px;
+    margin-bottom: 0;
+  }
+  .assistant-page .prompt-suggestions button {
+    padding-inline: 9px;
+  }
+  .assistant-context {
+    padding-top: 6px;
   }
 }

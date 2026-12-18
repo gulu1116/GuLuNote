@@ -1,8 +1,49 @@
-import type { Evidence } from "../data/types";
+import type { AIContext, Evidence } from "../data/types";
 
 export type MaterialKind = "note" | "task" | "project";
 export type Choice = { id: string; kind: MaterialKind };
-export const materialNames = { note: "笔记", task: "任务", project: "项目" };
+export const materialNames = {
+  note: "笔记",
+  task: "任务",
+  project: "项目",
+  pdf: "PDF",
+  occasion: "倒数与纪念",
+  habit: "习惯",
+  focus: "专注",
+  clip: "剪藏",
+  outcome: "成果",
+  area: "领域",
+};
+
+// 可用数是本次匹配的候选数，不能解释成全库数量。
+export function globalCoverage(context: Partial<AIContext>) {
+  const { today, timezone, range_start, range_end } = context;
+  const range =
+    range_start && range_end
+      ? range_start === range_end
+        ? range_start
+        : range_start + " 至 " + range_end
+      : "";
+  const counts = [
+    ["待办", context.tasks_read, context.tasks_available],
+    ["项目", context.projects_read, context.projects_available],
+    ["笔记", context.notes_read, context.notes_available],
+    ["其他", context.extras_read, undefined],
+  ] as const;
+  const read = counts.flatMap(([name, n, total]) =>
+    n === undefined
+      ? []
+      : [name + " " + n + (total === undefined ? "" : " / " + total)],
+  );
+  const omitted = counts.flatMap(([name, n, total]) =>
+    total !== undefined && n !== undefined && n < total ? [name] : [],
+  );
+  return [
+    [range, today && "今天 " + today, timezone].filter(Boolean).join(" · "),
+    read.length ? "读取范围（已读 / 匹配） · " + read.join(" · ") : "",
+    omitted.length ? omitted.join("、") + "仅包含部分匹配结果。" : "",
+  ].filter(Boolean);
+}
 
 export function initialMaterials(params: URLSearchParams) {
   const ids = (key: string) => [

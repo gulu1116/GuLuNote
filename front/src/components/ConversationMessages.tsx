@@ -1,4 +1,8 @@
-import { answerSources, materialNames } from "../lib/question-materials";
+import {
+  answerSources,
+  globalCoverage,
+  materialNames,
+} from "../lib/question-materials";
 import { copyText } from "../lib/clipboard";
 import { demoMode } from "../data/repository";
 import { useNavigate } from "react-router-dom";
@@ -17,6 +21,7 @@ export type Entry = {
   status: string;
   provider: string;
   scope: string;
+  global?: boolean;
   createdAt: string;
   phase?: string;
 };
@@ -34,6 +39,7 @@ export function entry(r: any): Entry {
       ? `${r.provider_snapshot.display_name} · ${r.provider_snapshot.model}`
       : "之前的服务（未记录原模型）",
     scope: r.scope_label,
+    global: !!r.scope_json?.include_global,
     createdAt: r.created_at,
     phase: r.phase,
     answer:
@@ -61,6 +67,7 @@ export function ConversationMessages({
   setEvidence,
   setError,
   reselect,
+  retryGlobal,
   submit,
 }: {
   entries: Entry[];
@@ -72,6 +79,7 @@ export function ConversationMessages({
   setEvidence: (e: Evidence) => void;
   setError: (message: string) => void;
   reselect: (question: string) => void;
+  retryGlobal?: (question: string) => void;
   submit: (question: string) => Promise<void>;
 }) {
   const navigate = useNavigate();
@@ -107,14 +115,20 @@ export function ConversationMessages({
                     disabled={e.unavailable}
                     onClick={() => setEvidence(e)}
                   >
-                    {e.id} ·{" "}
-                    {e.sourceKind === "pdf"
-                      ? "PDF"
-                      : materialNames[e.sourceKind || "note"]}{" "}
-                    · {e.unavailable ? "来源已变化或不可用" : e.title}
+                    {e.id} · {materialNames[e.sourceKind || "note"] || "资料"} ·{" "}
+                    {e.unavailable ? "来源已变化或不可用" : e.title}
                   </button>
                 ))}
               </div>
+              {retryGlobal && !item.global && !item.answer.evidence.length && (
+                <button
+                  className="text-button"
+                  disabled={locked || !ready}
+                  onClick={() => retryGlobal(item.question)}
+                >
+                  用全局依据重试
+                </button>
+              )}
               {!demoMode &&
                 item.answer.requestId &&
                 item.answer.evidence.length > 0 &&
@@ -127,20 +141,26 @@ export function ConversationMessages({
                 )}
               {item.answer.context && (
                 <div className="inline-note">
-                  {!!item.answer.context.projects_read && (
+                  {item.global &&
+                    globalCoverage(item.answer.context).map((line) => (
+                      <p key={line}>{line}</p>
+                    ))}
+                  {!item.global && !!item.answer.context.projects_read && (
                     <p>
                       本次读取 {item.answer.context.projects_read}{" "}
                       个项目的基本信息，未展开关联资料。
                     </p>
                   )}
-                  {!!item.answer.context.tasks_available && (
+                  {!item.global && !!item.answer.context.tasks_available && (
                     <p>
                       本次提供待办 {item.answer.context.tasks_read} /{" "}
-                      {item.answer.context.tasks_available}{" "}
-                      项。其余待办未包含在本次回答中。
+                      {item.answer.context.tasks_available} 项。
+                      {item.answer.context.tasks_read <
+                        item.answer.context.tasks_available &&
+                        "其余待办未包含在本次回答中。"}
                     </p>
                   )}
-                  {item.answer.context.pdf.map((d) => (
+                  {item.answer.context.pdf?.map((d) => (
                     <p key={d.asset_id}>
                       {d.name}：本机处理 {d.processed_pages} / {d.total_pages}{" "}
                       页；本次仅提供第 {d.selected_pages.join("、")} 页片段
