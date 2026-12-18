@@ -36,6 +36,7 @@ libraries = table(
     C("id", ID, primary_key=True),
     C("epoch", ID, nullable=False),
     C("timezone", String(64), nullable=False),
+    C("action_defaults", Boolean, nullable=False, server_default="0"),
     C("created_at", TIME, nullable=False),
 )
 heads = table(

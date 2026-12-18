@@ -34,6 +34,8 @@ notes = table(
     C("manual_folder", Boolean, nullable=False, server_default="0"),
     C("created_at", TIME, nullable=False),
     C("updated_at", TIME, nullable=False),
+    C("content_updated_at", TIME),
+    C("content_inferred", Boolean, nullable=False, server_default="0"),
     Index("ix_notes_folder", "library_id", "folder_id", "state", "updated_at", "id"),
 )
 versions = table(

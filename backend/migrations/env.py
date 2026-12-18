@@ -5,7 +5,7 @@ from app.infrastructure.schema import metadata
 import importlib
 import importlib.util
 
-for module in ["catalog", "notes", "assets", "search", "tasks", "ai", "transfer"]:
+for module in ["catalog", "notes", "assets", "search", "tasks", "captures", "ai", "transfer"]:
     try:
         spec = importlib.util.find_spec(f"app.modules.{module}.schema")
     except ModuleNotFoundError:

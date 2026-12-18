@@ -10,9 +10,10 @@ from app.core.errors import require
 from app.core.types import canonical, digest
 from app.infrastructure.schema import metadata, CHAR
 from app.modules.transfer.archive import sha, unpack, verify
-from .backup_compat import upgrade_snapshot, REVISIONS
+from .backup_compat import upgrade_snapshot, REVISIONS, ACTION_FIELDS, ACTION_TABLES
 from .validation import validate_history, validate_relationships, validate_tree
 
+EVENTS = "0020_event_history"
 FIELDS = "0019_object_fields"
 RECOVERY = "0018_note_recovery"
 HEAD = REVISIONS[-1]
@@ -48,20 +49,27 @@ def decode(table, row):
         elif isinstance(column.type, CHAR) and column.type.length == 36 and name != "writer_id":
             # 设备隔离的草稿占用使用 UUIDv5，旧 writer 占用仍为 UUIDv4。
             draft = table.name == "asset_refs" and name == "ref_owner_id" and row.get("ref_kind") == "draft"
-            parsed_id = UUID(value)
+            try:
+                parsed_id = UUID(value)
+            except (ValueError, AttributeError, TypeError):
+                valid(False, "Invalid UUID")
             valid(str(parsed_id) == value and parsed_id.version in ((4, 5) if draft else (4,)),
                   "Invalid UUID")
     return parsed
 
 
 def columns(revision):
-    valid(revision in (OLD, SAFETY, RECOVERY, FIELDS, HEAD), "Unsupported database revision")
+    valid(revision in (OLD, SAFETY, RECOVERY, FIELDS, EVENTS, HEAD), "Unsupported database revision")
     omitted = {"note_batches", "note_batch_items"} if revision in (OLD, SAFETY) else set()
     fields = {"note_versions": {"kind"}} if revision in (OLD, SAFETY) else {}
-    if revision != HEAD:
+    if revision not in (EVENTS, HEAD):
         fields["business_events"] = {"timezone", "occurred_at"}
     if revision in (OLD, SAFETY, RECOVERY):
         fields.update(notes={"note_type", "remark", "next_step"}, tasks={"remark", "next_step"})
+    if revision != HEAD:
+        omitted.update(ACTION_TABLES)
+        for name, added in ACTION_FIELDS.items():
+            fields.setdefault(name, set()).update(added)
     if revision == OLD:
         omitted.update({"business_events", "library_history_epochs"})
         fields.update(ADDED)
@@ -205,7 +213,7 @@ def read_package(path):
         valid(
             all(type(value) is int for value in manifest["counts"].values()), "Invalid table count"
         )
-        if revision not in {HEAD, FIELDS, RECOVERY, SAFETY, OLD}:
+        if revision not in {HEAD, EVENTS, FIELDS, RECOVERY, SAFETY, OLD}:
             data, manifest = upgrade_snapshot(data, manifest, OLD)
             revision = OLD
         check(data, files, revision)

@@ -48,7 +48,7 @@ def test_recovery_schema(db):
     archive = db.config.root / "backups" / "recovery.zip"
     backup(db, archive)
     files = unpack(archive)
-    assert verify(files, "gulunote-backup")["schema_revision"] == "0020_event_history"
+    assert verify(files, "gulunote-backup")["schema_revision"] == "0021_actions"
     rows = json.loads(files["database.json"])
     assert set(rows) == set(metadata.tables)
     assert all(v["kind"] in ("manual", "protected", "before_restore") for v in rows["note_versions"])
@@ -67,3 +67,6 @@ def test_draft_holders_accept_scoped_uuid_only_for_drafts():
         decode(refs, dict(row, ref_kind="current"))
     with pytest.raises(Problem):
         decode(refs, dict(row, asset_id=holder))
+    for invalid in (holder.upper(), holder.replace("-", ""), "not-a-uuid"):
+        with pytest.raises(Problem):
+            decode(refs, dict(row, ref_owner_id=invalid))

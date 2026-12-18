@@ -41,6 +41,7 @@ def public(n, body=True):
     d["revision"] = str(d["revision"])
     for k in ["created_at", "updated_at", "archived_at", "trashed_at"]:
         d[k] = iso(d[k])
+    d["content_updated_at"] = iso(d.get("content_updated_at"))
     if not body:
         d.pop("markdown", None)
     return d
@@ -78,6 +79,7 @@ def create(tx, cmd, id=None):
         created_at=now(),
         updated_at=now(),
     )
+    n["content_updated_at"] = n["updated_at"]
     tx.conn.execute(notes.insert().values(**n))
     for hook in save_hooks:
         hook(tx, n)
@@ -114,6 +116,7 @@ def save(tx, id, cmd):
     )
     n["content_hash"] = content_hash(n["title"], n["markdown"])
     if changed:
+        n.update(content_updated_at=n["updated_at"], content_inferred=False)
         for hook in save_hooks:
             hook(tx, n)
     else:
@@ -203,6 +206,7 @@ def restore(tx, id, cmd):
         revision=n["revision"] + 1,
         updated_at=now(),
     )
+    n.update(content_updated_at=n["updated_at"], content_inferred=False)
     saved(tx, n)
     index(tx, n)
     tx.conn.execute(update(notes).where(notes.c.id == id).values(**n))

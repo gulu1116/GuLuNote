@@ -17,7 +17,18 @@ REVISIONS = [
     "0018_note_recovery",
     "0019_object_fields",
     "0020_event_history",
+    "0021_actions",
 ]
+ACTION_TABLES = ("captures", "capture_entries", "period_bindings", "inline_todos", "conversions")
+ACTION_FIELDS = {
+    "libraries": dict(action_defaults=False),
+    "notes": dict(content_updated_at=None, content_inferred=True),
+    "assets": dict(capture_id=None),
+    "uploads": dict(capture_id=None, capture_authorization=None),
+    "tasks": dict(status="Todo", task_type="todo", priority="normal", start_date=None,
+                  start_utc=None, start_timezone=None, end_utc=None, end_timezone=None,
+                  previous_status=None, cancelled_at=None, cancel_reason=None, trashed_at=None),
+}
 
 
 def upgrade_snapshot(tables, manifest, target):
@@ -166,12 +177,25 @@ def upgrade_snapshot(tables, manifest, target):
                 require(isinstance(row, dict) and fields.keys().isdisjoint(row),
                         "INVALID_BACKUP", "Unexpected object fields", 422)
                 row.update(fields)
-    if target == "0020_event_history":
+    if REVISIONS.index(source) < REVISIONS.index("0020_event_history") <= REVISIONS.index(target):
         require("business_events" in tables, "INVALID_BACKUP", "Missing events", 422)
         for event in tables["business_events"]:
             require(isinstance(event, dict) and not {"timezone", "occurred_at"}.intersection(event),
                     "INVALID_BACKUP", "Unexpected event fields", 422)
             event.update(timezone=None, occurred_at=None)
+    if REVISIONS.index(source) < REVISIONS.index("0021_actions") <= REVISIONS.index(target):
+        for name in ACTION_TABLES:
+            require(name not in tables, "INVALID_BACKUP", "Unexpected action table", 422)
+            tables[name] = []
+        for name, fields in ACTION_FIELDS.items():
+            require(name in tables, "INVALID_BACKUP", "Missing source table", 422)
+            for row in tables[name]:
+                require(fields.keys().isdisjoint(row), "INVALID_BACKUP", "Unexpected fields", 422)
+                row.update(fields)
+                if name == "tasks" and row["completed_at"]:
+                    row["status"] = "Done"
+                if name == "notes":
+                    row["content_updated_at"] = row["updated_at"]
     return tables, {
         **manifest,
         "schema_revision": target,

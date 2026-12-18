@@ -19,12 +19,12 @@ def home(conn, query, library, tree):
         if section == "inbox":
             totals["inbox"] += count
 
-    def six(statement):
+    def six(statement, stamp):
         return [service.public(row, False) for row in conn.execute(statement.order_by(
-            notes.c.updated_at.desc(), notes.c.id).limit(6)).mappings()]
+            stamp.desc(), notes.c.id.desc()).limit(6)).mappings()]
 
-    recent = six(query)
-    pinned = six(query.where(notes.c.is_pinned.is_(True)))
+    recent = six(query, func.coalesce(notes.c.content_updated_at, notes.c.updated_at))
+    pinned = six(query.where(notes.c.is_pinned.is_(True)), notes.c.updated_at)
     rows = recent + pinned
     paths, labels = {}, {}
     for fid, name in conn.execute(

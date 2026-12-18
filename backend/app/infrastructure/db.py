@@ -62,7 +62,7 @@ class Database:
                 lid, epoch = uid(), uid()
                 conn.execute(
                     libraries.insert().values(
-                        id=lid, epoch=epoch, timezone="Asia/Shanghai", created_at=now()
+                        id=lid, epoch=epoch, action_defaults=True, timezone="Asia/Shanghai", created_at=now()
                     )
                 )
                 conn.execute(
