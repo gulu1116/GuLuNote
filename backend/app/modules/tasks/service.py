@@ -6,6 +6,7 @@ from app.core.errors import require
 from app.modules.notes import service as notes
 from app.worker.queue import publish
 from app.modules.properties import TASK_FIELDS
+from app.modules.reminders import service as reminders
 from .schema import tasks, task_links
 
 
@@ -48,7 +49,7 @@ def save(tx, cmd):
     zone = dates.Clock.read(tx.conn, tx.library).timezone
     fields.update(dates.apply_endpoints({}, cmd.model_dump(exclude_unset=True), zone))
     dates.validate(fields, zone)
-    return apply(tx, None, fields, set(cmd.note_ids), set())
+    return apply(tx, None, fields, set(cmd.note_ids), set(), rules=getattr(cmd, "reminders", None))
 
 
 def edit(tx, old, cmd, *, patch, db=None):
@@ -86,7 +87,8 @@ def edit(tx, old, cmd, *, patch, db=None):
     merged = {**old, **values}
     require(merged["priority"] and merged["task_type"], "INVALID_INPUT", "Choose task type", 422)
     dates.validate(merged, tx.library["timezone"])
-    return apply(tx, old, values, add, remove, existing, archive=patch and cmd.archive_day_a)
+    return apply(tx, old, values, add, remove, existing, archive=patch and cmd.archive_day_a,
+                 rules=fields.reminders, reminder_ids=fields.reminder_ids)
 
 
 def transition(tx, old, action, reason=None):
@@ -128,6 +130,7 @@ def transition(tx, old, action, reason=None):
     tx.conn.execute(update(tasks).where(tasks.c.id == tid).values(
         **values, revision=rev + 1, updated_at=stamp))
     tx.event("task", tid, action, rev, rev + 1, delta=delta, due_date=old["due_date"], at=stamp)
+    reminders.sync(tx, "task", {**old, **values})
     tx.change("task", tid, rev + 1)
 
 
@@ -151,7 +154,8 @@ def undo(tx, old, event_id):
     apply(tx, old, {**{k: old[k] for k in EDITABLE}, **values}, set(), set())
 
 
-def apply(tx, old, values, add, remove, existing=frozenset(), *, archive=False):
+def apply(tx, old, values, add, remove, existing=frozenset(), *, archive=False,
+          rules=None, reminder_ids=None):
     require(not old or not old["promoted_project_id"], "TASK_PROMOTED", "Task converted to project")
     kind, start = values["plan_kind"], values["plan_start"]
     require(values["title"] and values["title"].strip() and values["description"] is not None
@@ -163,7 +167,7 @@ def apply(tx, old, values, add, remove, existing=frozenset(), *, archive=False):
         notes.get(tx.conn, tx.lid, nid)
     added = sorted(add - existing)
     fields = {k: v for k, v in values.items() if not old or old[k] != v}
-    if old and not (fields or added or remove):
+    if old and rules is None and not (fields or added or remove):
         return {"id": old["id"], "revision": str(old["revision"])}
     id = old["id"] if old else uid()
     rev = old["revision"] + 1 if old else 1
@@ -189,6 +193,10 @@ def apply(tx, old, values, add, remove, existing=frozenset(), *, archive=False):
             for key, value in old.items() if key in SCHEDULE | {"start_timezone", "end_timezone"}
         }
         changes["after_schedule"] = dates.stamp({**old, **fields})
+    if rules is not None or (old and SCHEDULE.intersection(fields)):
+        reminders.sync(tx, "task", {**(old or {}), **values, "id": id}, rules, reminder_ids)
+    if rules is not None:
+        changes["reminder_count"] = len(rules)
     if archive:
         changes["archived_day_a"] = {"plan_kind":"day", "plan_start":str(old["plan_start"])}
     tx.event("task", id, "edit" if old else "create", old["revision"] if old else None, rev,

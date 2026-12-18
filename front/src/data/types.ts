@@ -51,7 +51,15 @@ export type NoteLink = {
   reason: "trashed" | "deleted" | "missing" | null;
   archived?: boolean;
 };
+export type ReminderRule = {
+  anchor: "start" | "end" | "fixed";
+  minutes: number;
+  clock?: string;
+  at?: string;
+};
 export type Task = Properties & {
+  reminders?: ReminderRule[];
+  reminderIds?: string[];
   scope?: TaskScope;
   editToken?: string;
   links?: NoteLink[];

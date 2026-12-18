@@ -4,6 +4,7 @@ from fastapi import Request
 from pydantic import Field
 from app.modules.properties import TextFields
 from app.modules import features
+from app.modules.reminders.service import Rule
 
 from app.core.types import Command, Expected, Input
 from app.core.errors import Problem, require
@@ -17,6 +18,8 @@ from .listing import page
 
 
 class Timing(Input):
+    reminders: list[Rule] | None = Field(default=None, max_length=12)
+    reminder_ids: list[str] = Field(default_factory=list, max_length=12)
     start_at: str | None = None
     end_at: str | None = None
     status: Literal["Todo", "Doing"] | None = None

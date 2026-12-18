@@ -1,3 +1,4 @@
+import { ReminderCenter } from "./Reminders";
 import { CaptureButton } from "../captures";
 import { WorkspaceTools, ToolSlot } from "./WorkspaceTools";
 import { ConflictNotice } from "./WorkspaceRoute";
@@ -279,6 +280,8 @@ export function AppShell() {
       <div className="nav-title">我的知识库</div>
       {sections()}
       <div className="nav-title">管理</div>
+      {capabilities()?.templates_enabled &&
+        nav("模板", "edit", "/templates", path === "/templates")}
       {nav("整理记录", "history", "/organize", path === "/organize")}
       {nav("回收站", "trash", "/trash", path === "/trash")}
       {nav("后台任务", "activity", "/activity", path === "/activity")}
@@ -292,6 +295,7 @@ export function AppShell() {
   );
   return (
     <>
+      <ReminderCenter />
       <a className="skip-link" href="#main-content">
         跳到主要内容
       </a>

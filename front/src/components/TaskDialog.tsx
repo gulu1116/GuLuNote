@@ -1,3 +1,4 @@
+import { reminderError } from "./Reminders";
 import { Link } from "react-router-dom";
 import { Timing, confirmSchedule } from "./Timing";
 import {
@@ -140,6 +141,7 @@ function TaskEditor({
   const dirty = !!(add.length || remove.length || Object.keys(fields).length);
   const invalid =
     !!timingError(draft, zone) ||
+    !!reminderError(draft, zone) ||
     !draft.title.trim() ||
     add.some((id) => !data!.notes.some((n) => n.id === id)) ||
     (draft.period !== "none" && !normalizePlanDate(draft.period, draft.date));

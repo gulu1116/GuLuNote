@@ -19,6 +19,8 @@ type TaskFields = Partial<
     | "priority"
     | "status"
     | "taskType"
+    | "reminders"
+    | "reminderIds"
     | "remark"
     | "next_step"
   >
@@ -69,6 +71,8 @@ export function readTask(t: any): Task {
     links?.every((link, i) => link.note_id === ids[i]);
   return {
     id: t.id,
+    reminders: t.reminders,
+    reminderIds: t.reminder_ids,
     title: t.title,
     remark: t.remark,
     next_step: t.next_step,
@@ -114,6 +118,10 @@ export function taskDiff(base: Task, draft: Task): TaskFields {
   if (draft.status !== base.status) fields.status = draft.status;
   if (draft.taskType !== base.taskType) fields.taskType = draft.taskType;
   if (draft.priority !== base.priority) fields.priority = draft.priority;
+  if (JSON.stringify(draft.reminders) !== JSON.stringify(base.reminders)) {
+    fields.reminders = draft.reminders;
+    fields.reminderIds = base.reminderIds;
+  }
   return fields;
 }
 
@@ -133,6 +141,8 @@ function serialize(fields: TaskFields) {
     end_at: fields.endAt === "" ? null : fields.endAt,
     status: fields.status,
     task_type: fields.taskType,
+    reminders: fields.reminders,
+    reminder_ids: fields.reminderIds,
     priority: fields.priority,
   };
 }

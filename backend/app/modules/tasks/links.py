@@ -8,6 +8,7 @@ from app.infrastructure.edit import proof_factory
 from app.infrastructure.schema import tombstones
 from app.modules.catalog.schema import closure, folders
 from app.modules.notes.schema import notes
+from app.modules.reminders import service as reminders
 from .schema import task_links as edges, tasks
 from .service import public
 from app.modules.properties import TASK_FIELDS
@@ -61,6 +62,7 @@ def signed_rows(db, conn, library, rows):
         grouped[tid].append(edge)
         # 与 infrastructure.edit.task_proof 的 [ID, 原值, 实际有效性] 完全一致。
         state[tid].append([edge["note_id"], raw, not edge["is_broken"]])
+    scheduled = reminders.rows(conn, library, "task", ids)
     sign = proof_factory(db, conn, library)
     result = []
     for row in rows:
@@ -68,6 +70,7 @@ def signed_rows(db, conn, library, rows):
         item = public(row)
         item.update(sign("task", row, {**item, "links": state[tid]}))
         item.update(property_fields=TASK_FIELDS, note_ids=[e["note_id"] for e in grouped[tid]], note_links=grouped[tid])
+        item.update(reminders.fields(scheduled[tid]))
         result.append(item)
     return result
 

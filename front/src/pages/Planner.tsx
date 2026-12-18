@@ -1,3 +1,4 @@
+import { ReminderPanel } from "../components/Reminders";
 import { Actions, TaskTime, useTaskAction } from "../components/Actions";
 import { CreateTask, newTask } from "../components/Timing";
 import { InactiveTasks } from "../components/InactiveTasks";
@@ -570,6 +571,7 @@ export function Planner() {
             </form>
           )}
           <ErrorMessage message={error} />
+          {mode === "api" && <ReminderPanel />}
           {dialogAction.notice}
           {planned ? (
             <Planning

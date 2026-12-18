@@ -537,7 +537,7 @@ export function Planning({
             <Link to="/planner?view=reschedule">
               待重排 {snapshot.reschedule} 项
             </Link>
-            <small>{snapshot.timezone} · 本次不提醒</small>
+            <small>{snapshot.timezone}</small>
           </div>
           <p className="inline-note">
             点日期添加，拖至上方翻页按钮可跨{week ? "周" : "月"}

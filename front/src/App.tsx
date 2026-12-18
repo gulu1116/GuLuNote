@@ -11,6 +11,7 @@ import {
 import { LibraryProvider } from "./data/context";
 import { AppearanceProvider } from "./hooks/appearance";
 import { AppShell } from "./components/AppShell";
+import Templates from "./pages/Templates";
 import Resources from "./pages/Resources";
 import Projects from "./pages/Projects";
 import Reports from "./pages/Reports";
@@ -52,6 +53,7 @@ const router = createBrowserRouter(
       <Route path="print/transfer/:id" element={<PrintTransfer />} />
       <Route element={<AppShell />}>
         <Route index element={<Startup />} />
+        <Route path="templates" element={<Templates />} />
         <Route path="projects/*" element={<Projects />} />
         <Route path="resources/*" element={<Resources />} />
         <Route path="reports" element={<Reports />} />

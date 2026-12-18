@@ -78,6 +78,10 @@ def bump_task(tx, old, action, **fields):
         .where(tasks.c.id == old["id"])
         .values(**fields, revision=rev, updated_at=now())
     )
+    if fields.get("promoted_project_id"):
+        from app.modules.reminders.service import sync
+
+        sync(tx, "task", {**old, **fields})
     tx.change("task", old["id"], rev)
     tx.event("task", old["id"], action, rev - 1, rev, item=rev, delta=fields)
 

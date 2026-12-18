@@ -19,7 +19,9 @@ REVISIONS = [
     "0020_event_history",
     "0021_actions",
     "0022_projects",
+    "0023_workspace",
 ]
+WORKSPACE_TABLES = ("templates", "reminders")
 PROJECT_TABLES = ("areas", "projects", "project_links", "task_relations", "object_fields", "object_values", "clips", "outcomes", "saved_views", "favorite_groups", "favorite_members")
 ACTION_TABLES = ("captures", "capture_entries", "period_bindings", "inline_todos", "conversions")
 ACTION_FIELDS = {
@@ -205,6 +207,10 @@ def upgrade_snapshot(tables, manifest, target):
         for row in tables["tasks"]:
             require("promoted_project_id" not in row, "INVALID_BACKUP", "Unexpected promotion", 422)
             row["promoted_project_id"] = None
+    if REVISIONS.index(source) < REVISIONS.index("0023_workspace") <= REVISIONS.index(target):
+        for name in WORKSPACE_TABLES:
+            require(name not in tables, "INVALID_BACKUP", "Unexpected workspace table", 422)
+            tables[name] = []
     return tables, {
         **manifest,
         "schema_revision": target,

@@ -512,3 +512,47 @@
     gap: 12px;
   }
 }
+.reminder-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+.reminder-editor {
+  min-width: 0;
+}
+.reminder-tools .form-input {
+  flex: 1 1 110px;
+  min-width: 0;
+  margin: 0;
+}
+.reminder-tools label {
+  flex: 1 1 110px;
+  min-width: 0;
+}
+.reminder-rule,
+.reminder-row {
+  border-top: 1px solid var(--line);
+  padding: 10px 0;
+}
+.reminder-rule {
+  display: grid;
+  gap: 6px;
+}
+.reminder-panel {
+  color: var(--sub);
+  font-size: 13px;
+  padding-block: 6px;
+}
+.reminder-panel summary,
+.reminder-panel a {
+  color: var(--accent);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.reminder-row a {
+  flex: 1 1 150px;
+}
+.reminder-tools button {
+  min-height: 34px;
+}

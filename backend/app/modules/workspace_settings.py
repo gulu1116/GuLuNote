@@ -150,6 +150,9 @@ def commit(db, tx, cmd):
         tx.conn.execute(update(libraries).where(libraries.c.id == tx.lid)
                         .values(timezone=changes["timezone"]))
     if "workflows" in cmd.confirmed:
+        from app.modules.reminders.service import disable
+
+        disable(tx, changes)
         tx.head["authorization_version"] += 1
     if "permissions" in cmd.confirmed:
         store(tx, "feature_epoch", tx.epoch)

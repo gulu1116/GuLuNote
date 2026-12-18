@@ -1,0 +1,160 @@
+"""提醒实例是持久化的站内队列。改期和投递认领都在库头锁内处理。"""
+
+from collections import defaultdict
+from datetime import UTC, datetime, timedelta
+from typing import Literal
+from zoneinfo import ZoneInfo
+from pydantic import Field, StrictInt
+from sqlalchemy import delete, select
+
+from app.core.errors import require
+from app.core.types import Input, now, uid
+from app.modules import features
+from app.modules.tasks import dates
+from .schema import reminders as r
+
+
+class Rule(Input):
+    anchor: Literal["start", "end", "fixed"]
+    minutes: StrictInt = Field(default=0, ge=-525600, le=0)
+    clock: str | None = Field(default=None, pattern="^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
+    at: str | None = Field(default=None, max_length=32)
+
+
+def scope(library):
+    return (r.c.library_id == library["id"]) & (r.c.epoch == library["epoch"])
+
+
+def rows(conn, library, kind, ids):
+    result = defaultdict(list)
+    query = (
+        select(r)
+        .where(scope(library), r.c.entity_type == kind, r.c.entity_id.in_(ids))
+        .order_by(r.c.due_at)
+    )
+    for row in conn.execute(query).mappings():
+        result[row["entity_id"]].append(row)
+    return result
+
+
+def fields(instances):
+    return dict(
+        reminder_ids=[i["id"] for i in instances],
+        reminders=[rule for i in instances for rule in i["rules"]],
+    )
+
+
+def allowed(conn, library, kind):
+    values, _ = features.read(conn, library)
+    return values["reminders_enabled"]["value"] and (
+        kind != "project" or values["projects_enabled"]["value"]
+    )
+
+
+def active(row):
+    return (
+        row
+        and row["status"] in ("Doing", "Todo")
+        and not any(
+            row.get(key)
+            for key in ("completed_at", "cancelled_at", "trashed_at", "promoted_project_id")
+        )
+    )
+
+
+def due(rule, row, zone):
+    if rule.anchor == "fixed":
+        require(rule.at and not rule.minutes, "INVALID_INPUT", "Choose a fixed reminder time", 422)
+        # 绝对时刻换区时仍是同一瞬间。
+        try:
+            stamp = datetime.fromisoformat(rule.at)
+            if stamp.tzinfo and not stamp.second and not stamp.microsecond:
+                return stamp.astimezone(UTC).replace(tzinfo=None)
+        except (ValueError, OverflowError):
+            pass
+        require(False, "INVALID_INPUT", "Check fixed reminder offset", 422)
+    instant = row.get(rule.anchor + "_utc")
+    if instant is None:
+        day = (
+            row.get("start_date")
+            if rule.anchor == "start"
+            else row.get("due_date") or row.get("end_date")
+        )
+        if not day:
+            return None
+        require(rule.clock, "INVALID_INPUT", "Confirm a reminder time for this date", 422)
+        wall = datetime.fromisoformat(f"{day}T{rule.clock}").replace(tzinfo=ZoneInfo(zone))
+        _, instant, _ = dates.parse(wall.isoformat(timespec="minutes"), zone)
+    return instant + timedelta(minutes=rule.minutes)
+
+
+def sync(tx, kind, row, rules=None, expected=None):
+    key = row["id"]
+    old = rows(tx.conn, tx.library, kind, [key])[key]
+    if not old and not rules:
+        return
+    if rules is not None:
+        require(
+            (expected or []) == fields(old)["reminder_ids"],
+            "REVISION_CONFLICT",
+            "Reminders have changed. Reopen this item",
+        )
+    if rules:
+        require(
+            allowed(tx.conn, tx.library, kind) and active(row),
+            "FEATURE_DISABLED",
+            "Reminders unavailable for this item",
+            422,
+        )
+    has_input = rules is not None
+    if not has_input:
+        rules = [Rule(**v) for v in fields(old)["reminders"]]
+    if not active(row):
+        rules = []
+    prior = {i["due_at"]: i for i in old}
+    grouped = defaultdict(list)
+    for rule in rules:
+        stamp = due(rule, row, tx.library["timezone"])
+        if stamp is None and not has_input:
+            continue
+        require(stamp is not None, "INVALID_INPUT", "Set the associated start or end time", 422)
+        data = rule.model_dump(exclude_none=True)
+        if stamp not in prior or data not in prior[stamp]["rules"]:
+            require(
+                stamp > now() and stamp.year < 9999,
+                "REMINDER_PAST",
+                "Choose a future reminder or remove it",
+                422,
+            )
+        if data not in grouped[stamp]:
+            grouped[stamp].append(data)
+    # 未变化的投递保持原 ID 和设备认领状态，编辑其它属性不重投。
+    for stamp, instance in prior.items():
+        if stamp in grouped and instance["rules"] == grouped[stamp]:
+            grouped.pop(stamp)
+        else:
+            tx.conn.execute(delete(r).where(r.c.id == instance["id"]))
+    for stamp, rules_at_time in grouped.items():
+        tx.conn.execute(
+            r.insert().values(
+                id=uid(),
+                library_id=tx.lid,
+                epoch=tx.epoch,
+                entity_type=kind,
+                entity_id=key,
+                due_at=stamp,
+                rules=rules_at_time,
+                devices=prior[stamp]["devices"] if stamp in prior else [],
+            )
+        )
+
+
+def sync_project(tx, row):
+    sync(tx, "project", row)
+
+
+def disable(tx, changes):
+    if changes.get("reminders_enabled") is False:
+        tx.conn.execute(delete(r).where(scope(tx.library)))
+    elif changes.get("projects_enabled") is False:
+        tx.conn.execute(delete(r).where(scope(tx.library), r.c.entity_type == "project"))

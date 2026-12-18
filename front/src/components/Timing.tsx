@@ -1,3 +1,4 @@
+import { ReminderEditor, reminderError } from "./Reminders";
 import { useState } from "react";
 import { type Task, today, uid } from "../data/types";
 import { taskRequest, type TaskCommand } from "../data/tasks";
@@ -31,7 +32,9 @@ export async function confirmSchedule(c: Patch) {
           (labelTime(after.start_at) || "无") +
           " · 结束 " +
           (labelTime(after.end_at) || "无"),
-        "本次不提醒。确认保存？",
+        c.task.reminders?.length
+          ? "相对提醒随排期更新，取消时间将移除对应提醒。固定提醒时间不变。确认保存？"
+          : "确认保存？",
       ].join("\n"),
     )
   )
@@ -201,8 +204,13 @@ export function Timing({
       )}
       <small>
         {zone} · 日期截止含当天，手填 00:00 为精确零点。切换类型保留排期和关联。
-        <strong>本次不提醒。</strong>
       </small>
+      {!draft.done && (
+        <ReminderEditor
+          target={draft}
+          change={(reminders) => set({ ...draft, reminders })}
+        />
+      )}
     </div>
   );
 }
@@ -223,6 +231,7 @@ export function CreateTask({
     if (
       busy ||
       !draft.title.trim() ||
+      reminderError(draft, data!.preferences?.timezone || "Asia/Shanghai") ||
       timingError(draft, data!.preferences?.timezone || "Asia/Shanghai")
     )
       return;
@@ -253,6 +262,10 @@ export function CreateTask({
           disabled={
             busy ||
             !draft.title.trim() ||
+            !!reminderError(
+              draft,
+              data!.preferences?.timezone || "Asia/Shanghai",
+            ) ||
             !!timingError(draft, data!.preferences?.timezone || "Asia/Shanghai")
           }
           onClick={() => void save()}
@@ -286,7 +299,7 @@ export function CreateTask({
         className="task-options"
         open={!!(initial.startAt || endOf(initial) || initial.description)}
       >
-        <summary>排期、状态与说明</summary>
+        <summary>排期、提醒与说明</summary>
         <fieldset disabled={busy}>
           <Timing draft={draft} set={set} />
           <label>

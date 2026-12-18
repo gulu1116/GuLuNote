@@ -1,5 +1,6 @@
 const exact: Record<string, string> = {
   "/captures": "日记录与速记",
+  "/templates": "模板",
   "/reports": "报表与复盘",
   "/home": "工作台",
   "/library": "全部笔记",
