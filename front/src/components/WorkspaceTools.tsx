@@ -36,7 +36,7 @@ export function NoteTools({
         onClick={() =>
           document
             .querySelector<HTMLElement>(
-              ".editor-detail [contenteditable=true],.editor-detail textarea",
+              ".editor-detail .cm-content,.editor-detail [contenteditable=true],.editor-detail textarea",
             )
             ?.focus()
         }
@@ -65,7 +65,7 @@ export function WorkspaceTools({
     ["/planner", "计划与待办"],
     ["/knowledge", "知识与回顾"],
     ["/organize", "整理记录"],
-    ["/assistant", "助手历史"],
+    ["/assistant", "AI 问答"],
     ["/activity", "后台任务"],
     ["/settings/features", "功能管理"],
   ]);
@@ -149,8 +149,7 @@ export function WorkspaceTools({
               onClick={() => {
                 const i = actions.indexOf(path);
                 if (i >= 0) document.getElementById("pin-" + i)?.focus();
-                else if (confirm("加入常用 · " + title + "？"))
-                  save([...actions, path]);
+                else save([...actions, path]);
               }}
             >
               {actions.includes(path) ? "定位常用" : "加入常用"}
@@ -160,6 +159,7 @@ export function WorkspaceTools({
       </div>
       {page === "收藏" && (
         <>
+          {!data!.notes.some((n) => n.favorite) && <p>还没有收藏的笔记</p>}
           {data!.notes
             .filter((n) => n.favorite)
             .map((n) => (

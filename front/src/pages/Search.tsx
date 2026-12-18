@@ -6,6 +6,7 @@ import { useLibrary } from "../data/context";
 import { sectionNames } from "../data/types";
 import {
   searchNotes,
+  previewText,
   folderPath,
   relativeTime,
   descendants,
@@ -54,6 +55,16 @@ export function Search() {
     sort = params.get("sort") || "relevance",
     days = params.get("days") || "all",
     createdDays = params.get("createdDays") || "all";
+  const filterCount = [
+    scope !== "all",
+    !!tag,
+    favorite,
+    sort !== "relevance",
+    days !== "all",
+    createdDays !== "all",
+    titleOnly,
+  ].filter(Boolean).length;
+  const [expanded, setExpanded] = useState(filterCount > 0);
   const invalid =
     Array.from(params.keys()).some(
       (k) =>
@@ -235,9 +246,23 @@ export function Search() {
   return (
     <section className="content-panel glass">
       <PageHead
-        kicker="FIND YOUR NOTES"
-        title="从一个词，找回一段思路"
-        description="关键词查找只使用知识库内容，不会自动发起 AI 调用。"
+        kicker=""
+        title="搜索笔记"
+        action={
+          <button
+            className="text-button"
+            onClick={() =>
+              navigate(
+                "/assistant" +
+                  (input.trim()
+                    ? "?q=" + encodeURIComponent(input.trim())
+                    : ""),
+              )
+            }
+          >
+            <Icon name="spark" /> AI 问答
+          </button>
+        }
       />
       {searchError && (
         <p role="alert">
@@ -256,6 +281,8 @@ export function Search() {
         <Icon name="search" />
         <input
           aria-label="关键词"
+          type="search"
+          autoFocus
           placeholder="搜索标题、正文或附件文件名"
           value={input}
           onCompositionStart={() => setComposing(true)}
@@ -264,99 +291,121 @@ export function Search() {
         />
         <button className="primary">搜索</button>
       </form>
-      <div className="filter-row">
-        <select
-          className="secondary"
-          aria-label="搜索范围"
-          value={scope}
-          onChange={(e) => setScope(e.target.value)}
-        >
-          <option value="all">范围：全部笔记</option>
-          {Object.entries(sectionNames).map(([id, t]) => (
-            <option key={id} value={id}>
-              {t}
-            </option>
-          ))}
-          {data!.folders.map((f) => (
-            <option key={f.id} value={f.id}>
-              {folderPath(data!.folders, f.id, f.section)}
-            </option>
-          ))}
-        </select>
-        <select
-          className="secondary"
-          aria-label="标签筛选"
-          value={tag}
-          onChange={(e) => setTag(e.target.value)}
-        >
-          <option value="">全部标签</option>
-          {[...new Set(data!.notes.flatMap((n) => n.tags))].map((t) => (
-            <option key={t}>{t}</option>
-          ))}
-        </select>
-        <select
-          className="secondary"
-          aria-label="修改时间"
-          value={days}
-          onChange={(e) => setDays(e.target.value)}
-        >
-          <option value="all">修改时间：全部</option>
-          <option value="7">最近 7 天</option>
-          <option value="30">最近 30 天</option>
-        </select>
-        <select
-          className="secondary"
-          aria-label="创建时间"
-          value={createdDays}
-          onChange={(e) => setCreatedDays(e.target.value)}
-        >
-          <option value="all">创建时间：全部</option>
-          <option value="7">最近 7 天创建</option>
-          <option value="30">最近 30 天创建</option>
-        </select>
+      <div className="search-options">
         <button
-          className={`secondary ${favorite ? "chosen" : ""}`}
-          aria-pressed={favorite}
-          onClick={() => setFavorite(!favorite)}
+          className="text-button"
+          aria-controls="search-filters"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
         >
-          仅收藏
+          {expanded ? "收起筛选" : "筛选与排序"}
+          {filterCount ? " · " + filterCount : ""}
+          <Icon name={expanded ? "collapse" : "expand"} />
         </button>
-        <select
-          className="secondary"
-          aria-label="排序"
-          value={sort}
-          onChange={(e) => setSort(e.target.value)}
-        >
-          <option value="relevance">排序：相关度</option>
-          <option value="time">排序：修改时间</option>
-        </select>
+        {filterCount > 0 && (
+          <button
+            className="text-button"
+            onClick={() => setParams({ q: input }, { replace: true })}
+          >
+            重置筛选
+          </button>
+        )}
       </div>
-      {!demoMode && (
+      <div id="search-filters" hidden={!expanded}>
+        <div className="filter-row">
+          <select
+            className="secondary"
+            aria-label="搜索范围"
+            value={scope}
+            onChange={(e) => setScope(e.target.value)}
+          >
+            <option value="all">范围：全部笔记</option>
+            {Object.entries(sectionNames).map(([id, t]) => (
+              <option key={id} value={id}>
+                {t}
+              </option>
+            ))}
+            {data!.folders.map((f) => (
+              <option key={f.id} value={f.id}>
+                {folderPath(data!.folders, f.id, f.section)}
+              </option>
+            ))}
+          </select>
+          <select
+            className="secondary"
+            aria-label="标签筛选"
+            value={tag}
+            onChange={(e) => setTag(e.target.value)}
+          >
+            <option value="">全部标签</option>
+            {[...new Set(data!.notes.flatMap((n) => n.tags))].map((t) => (
+              <option key={t}>{t}</option>
+            ))}
+          </select>
+          <select
+            className="secondary"
+            aria-label="修改时间"
+            value={days}
+            onChange={(e) => setDays(e.target.value)}
+          >
+            <option value="all">修改时间：全部</option>
+            <option value="7">最近 7 天</option>
+            <option value="30">最近 30 天</option>
+          </select>
+          <select
+            className="secondary"
+            aria-label="创建时间"
+            value={createdDays}
+            onChange={(e) => setCreatedDays(e.target.value)}
+          >
+            <option value="all">创建时间：全部</option>
+            <option value="7">最近 7 天创建</option>
+            <option value="30">最近 30 天创建</option>
+          </select>
+          <button
+            className={`secondary ${favorite ? "chosen" : ""}`}
+            aria-pressed={favorite}
+            onClick={() => setFavorite(!favorite)}
+          >
+            仅收藏
+          </button>
+          <select
+            className="secondary"
+            aria-label="排序"
+            value={sort}
+            onChange={(e) => setSort(e.target.value)}
+          >
+            <option value="relevance">排序：相关度</option>
+            <option value="time">排序：修改时间</option>
+          </select>
+        </div>
+        {!demoMode && (
+          <label>
+            <input
+              type="checkbox"
+              checked={titleOnly}
+              onChange={(e) => filter("title", e.target.checked ? "1" : "0")}
+            />
+            只查标题
+          </label>
+        )}
         <label>
           <input
             type="checkbox"
-            checked={titleOnly}
-            onChange={(e) => filter("title", e.target.checked ? "1" : "0")}
+            checked={record}
+            onChange={(e) => {
+              setRecord(e.target.checked);
+              try {
+                localStorage.setItem(
+                  "gulunote.searches.off",
+                  e.target.checked ? "0" : "1",
+                );
+              } catch {}
+            }}
           />
-          只查标题
+          记录最近搜索
         </label>
-      )}
-      <label>
-        <input
-          type="checkbox"
-          checked={record}
-          onChange={(e) => {
-            setRecord(e.target.checked);
-            try {
-              localStorage.setItem(
-                "gulunote.searches.off",
-                e.target.checked ? "0" : "1",
-              );
-            } catch {}
-          }}
-        />
-        记录最近搜索
-      </label>
+      </div>
       {!q && recent.length > 0 && (
         <div className="recent-searches">
           <span>最近搜索</span>
@@ -378,20 +427,21 @@ export function Search() {
           </button>
         </div>
       )}
-      <p className="inline-note">
+      <p className="inline-note" role="status">
         {searching
           ? "正在查找…"
           : searchError
             ? "查询未完成，请重试。"
             : `已加载 ${results.length} 篇笔记。`}
-        附件只搜索文件名，不检索文件内容。
       </p>
       <div className="search-results">
         {results.slice(0, demoMode ? limit : undefined).map((n) => {
           const match = byId.get(n.id),
             file =
               match?.reason === "attachment" ? match.attachments[0] : undefined;
-          const text = (n.bodyLoaded === false ? n.excerpt || "" : n.body)
+          const text = previewText(
+            n.bodyLoaded === false ? n.excerpt || "" : n.body,
+          )
             .replace(/[#>*`]/g, "")
             .replace(/\s+/g, " ")
             .trim();
@@ -428,7 +478,7 @@ export function Search() {
               <p>
                 <Highlight text={snippet} query={q} />
               </p>
-              {match ? (
+              {match && match.reason !== "filter" ? (
                 <small>
                   {
                     (
@@ -436,7 +486,6 @@ export function Search() {
                         title: "标题匹配",
                         body: "正文匹配",
                         attachment: "附件名称匹配",
-                        filter: "符合筛选条件",
                       } as Record<string, string>
                     )[match.reason]
                   }
@@ -453,14 +502,11 @@ export function Search() {
               <button
                 className="secondary"
                 onClick={() => {
-                  setScope("all");
-                  setTag("");
-                  setDays("all");
-                  setCreatedDays("all");
-                  setFavorite(false);
+                  if (!filterCount) setInput("");
+                  setParams({ q: filterCount ? input : "" }, { replace: true });
                 }}
               >
-                清空筛选
+                {filterCount ? "清空筛选" : "清空关键词"}
               </button>
             }
           >

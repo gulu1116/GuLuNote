@@ -305,12 +305,23 @@ export function HomeContent({
               </button>
             </div>
           ))}
-          <button
-            className="secondary"
-            onClick={() => update(Object.keys(cards))}
-          >
-            恢复默认布局
-          </button>
+          <div className="action-row">
+            <button
+              className="text-button"
+              onClick={() => navigate("/settings/features")}
+            >
+              按需开启功能 <Icon name="arrow" />
+            </button>
+            <button
+              className="secondary"
+              onClick={() => update(Object.keys(cards))}
+            >
+              恢复默认布局
+            </button>
+            <button className="primary" onClick={() => adjust(false)}>
+              完成
+            </button>
+          </div>
         </Modal>
       )}
     </>

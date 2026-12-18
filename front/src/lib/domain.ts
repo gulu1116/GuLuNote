@@ -75,15 +75,24 @@ export function validateFolder(folders: Folder[], folder: Folder) {
   )
     throw Error("此位置已有同名目录，请使用其他名称");
 }
+// Hide generated Markdown anchors even if a server excerpt ends mid-ID.
+export function previewText(body: string) {
+  return body.replace(
+    /\[([^\]\n]+)\]\(#(?:day|capture|summary|end|task|period)-[a-z0-9-]+(?:\)|$)/gi,
+    "$1",
+  );
+}
 export function excerpt(body: string) {
   // A list response may stop halfway through a managed diary marker.
   let hasCapture = false;
-  const text = body
-    .replace(/^## \[快速捕捉\]\(#day-[a-f0-9-]+(?:\)|$)/gm, "")
-    .replace(/^\[速记\]\(#capture-[a-f0-9-]+(?:\)|$)/gm, () => {
-      hasCapture = true;
-      return "";
-    })
+  const text = previewText(
+    body
+      .replace(/^## \[快速捕捉\]\(#day-[a-f0-9-]+(?:\)|$)/gm, "")
+      .replace(/^\[速记\]\(#capture-[a-f0-9-]+(?:\)|$)/gm, () => {
+        hasCapture = true;
+        return "";
+      }),
+  )
     .trimStart()
     .replace(/^#[^\n]*\n+/, "")
     .split(/\n\s*\n/)[0]

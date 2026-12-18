@@ -4,7 +4,7 @@ import { CaptureButton } from "../captures";
 import { WorkspaceTools, ToolSlot } from "./WorkspaceTools";
 import { ConflictNotice } from "./WorkspaceRoute";
 import { workspace, shortcut } from "../data/workspace";
-import { capabilities } from "../data/server";
+import { api, capabilities } from "../data/server";
 import { prepareLeave } from "../data/pending-editor";
 import { routeLabel } from "../lib/routes";
 import { resolveCreated } from "../data/repository";
@@ -16,7 +16,7 @@ import { sectionNames, type Section, uid } from "../data/types";
 import { Icon, ErrorMessage, Modal } from "./Primitives";
 import { ResizeHandle, usePanelWidth, useAvailableWidth } from "./ResizeHandle";
 export function AppShell() {
-  const { data, loading, error, disconnected, reload, run, mode } =
+  const { data, loading, error, disconnected, reload, run, mode, notify } =
     useLibrary();
   const { prefs, setPrefs, storageError } = useAppearance();
   const navigate = useNavigate(),
@@ -49,8 +49,7 @@ export function AppShell() {
   );
   const [, redraw] = useState(0);
   const local = workspace();
-  const assistant = mode === "demo" || capabilities()?.ai;
-  const folded = collapsed || viewport - navWidth - 54 < 600;
+  const folded = collapsed || viewport <= 1100;
   const docked =
     tools &&
     viewport >= 1280 &&
@@ -67,7 +66,7 @@ export function AppShell() {
   };
   const toggleTools = (
     <button
-      className="secondary"
+      className="secondary tools-toggle"
       data-tools
       aria-expanded={tools}
       onClick={(e) => {
@@ -134,9 +133,12 @@ export function AppShell() {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         const input =
+          document.querySelector<HTMLInputElement>(".search-form input") ??
           document.querySelector<HTMLInputElement>(".side-search input");
-        if (input && input.getClientRects().length) input.focus();
-        else navigate("/search");
+        if (input && input.getClientRects().length) {
+          input.focus();
+          input.select();
+        } else navigate("/search");
       }
     };
     // 手机先退出输入焦点，再关闭工具。顶层对话框和菜单保留自己的 Esc。
@@ -187,6 +189,23 @@ export function AppShell() {
         (await prepareLeave("create")).some((r) => r.status === "needs-action")
       )
         return;
+      if (
+        folderId &&
+        bits[1] === "sections" &&
+        capabilities()?.templates_enabled
+      ) {
+        const folder = encodeURIComponent(folderId);
+        const { nearest } = await api(
+          "/templates?binding_only=true&folder_id=" + folder,
+        ).catch(() => {
+          notify("未能读取目录模板，将使用空白笔记。");
+          return { nearest: null };
+        });
+        if (nearest) {
+          navigate("/templates?folder=" + folder);
+          return;
+        }
+      }
       await run({
         type: "note.create",
         note: {
@@ -258,6 +277,7 @@ export function AppShell() {
   const navigation = (
     <>
       {nav("工作台", "home", "/home", path === "/home")}
+      {nav("AI 问答", "spark", "/assistant", path === "/assistant")}
       {local.planner !== false &&
         nav("计划与待办", "calendar", "/planner", path === "/planner")}
       {(capabilities()?.capture_enabled || capabilities()?.period_enabled) &&
@@ -278,8 +298,6 @@ export function AppShell() {
         nav("报表与复盘", "chart", "/reports", path === "/reports")}
       {local.knowledge !== false &&
         nav("知识与回顾", "study", "/knowledge", path === "/knowledge")}
-      {assistant &&
-        nav("AI 助手", "spark", "/assistant", path === "/assistant")}
       <div className="nav-title">我的知识库</div>
       {sections()}
       <div className="nav-title">管理</div>
@@ -332,6 +350,12 @@ export function AppShell() {
                 placeholder="搜索你的知识"
                 aria-label="搜索你的知识"
                 value={query}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape" && !e.nativeEvent.isComposing) {
+                    if (query) setQuery("");
+                    else e.currentTarget.blur();
+                  }
+                }}
                 onChange={(e) => setQuery(e.target.value)}
               />
               <kbd>{navigator.platform.includes("Mac") ? "⌘" : "Ctrl"} K</kbd>
@@ -394,15 +418,33 @@ export function AppShell() {
         />
         <main className="workspace" id="main-content">
           <div className="mobile-head">
-            <button
-              className="brand"
-              aria-label="GuLuNote 知识库导航"
-              onClick={() => setMenu(true)}
-            >
-              <Icon name="menu" />
-              GuLuNote
-            </button>
+            <div className="mobile-brand">
+              <button
+                className="icon-btn"
+                aria-label="GuLuNote 知识库导航"
+                aria-expanded={menu}
+                onClick={() => setMenu(true)}
+              >
+                <Icon name="menu" />
+              </button>
+              <button
+                className="brand"
+                aria-label="返回工作台"
+                onClick={() => navigate("/home")}
+              >
+                GuLuNote
+              </button>
+            </div>
             <div>
+              {viewport >= 768 && (
+                <button
+                  className="icon-btn"
+                  aria-label="搜索笔记"
+                  onClick={() => navigate("/search")}
+                >
+                  <Icon name="search" />
+                </button>
+              )}
               {quick}
               {toggleTools}
               <button
@@ -445,6 +487,15 @@ export function AppShell() {
               <span className="breadcrumb">{label}</span>
             </div>
             <div className="top-actions">
+              {folded && (
+                <button
+                  className="icon-btn"
+                  aria-label="搜索笔记"
+                  onClick={() => navigate("/search")}
+                >
+                  <Icon name="search" />
+                </button>
+              )}
               {quick}
               {toggleTools}
               {newButton}
@@ -512,6 +563,15 @@ export function AppShell() {
             reset={320}
           />
         )}
+        {tools && data && !docked && (
+          <button
+            type="button"
+            className="tool-shade"
+            onClick={closeTools}
+            aria-label="关闭工具面板"
+            tabIndex={-1}
+          />
+        )}
         {tools && data && (
           <aside
             className={
@@ -530,21 +590,38 @@ export function AppShell() {
         )}
       </div>
       <nav className="bottom-nav" aria-label="手机导航">
-        {nav("工作台", "home", "/home", path === "/home")}
+        {nav(
+          "笔记",
+          "book",
+          "/library",
+          path === "/library" ||
+            path.startsWith("/notes/") ||
+            path.startsWith("/sections/") ||
+            path === "/inbox",
+        )}
         {nav("搜索", "search", "/search", path === "/search")}
         {quick}
         {local.planner !== false
           ? nav("计划", "calendar", "/planner", path === "/planner")
-          : nav("笔记", "book", "/library", path === "/library")}
-        <button aria-expanded={menu} onClick={() => setMenu(true)}>
-          <Icon name="menu" />
-          更多
-        </button>
+          : nav("工作台", "home", "/home", path === "/home")}
+        {capabilities()?.ai || mode === "demo" ? (
+          nav("AI 问答", "spark", "/assistant", path === "/assistant")
+        ) : (
+          <button
+            className="mobile-more"
+            aria-expanded={menu}
+            onClick={() => setMenu(true)}
+          >
+            <Icon name="menu" />
+            更多
+          </button>
+        )}
       </nav>
 
       {menu && (
         <Modal title="我的知识库" onClose={() => setMenu(false)}>
-          <nav aria-label="知识库导航">
+          <nav className="mobile-menu-grid" aria-label="知识库导航">
+            {nav("搜索", "search", "/search", path === "/search")}
             {navigation}
             {settings}
           </nav>

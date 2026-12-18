@@ -3750,13 +3750,25 @@ async function clickOfflinePin(
   vi.stubGlobal("window", eventWindow);
   vi.stubGlobal("document", document);
   const root = createRoot(host as unknown as HTMLElement);
+  let openMenu: (() => void) | undefined;
   function Observe() {
     const visit = (child: React.ReactNode) => {
       if (!React.isValidElement(child)) return;
-      const { children, onClick } = child.props as {
+      const { children, action, onClick, ...props } = child.props as {
         children?: React.ReactNode;
-        onClick?: () => void;
+        action?: React.ReactNode;
+        onClick?: (event?: { currentTarget: HTMLElement }) => void;
+        "aria-haspopup"?: string;
       };
+      if (action) visit(action);
+      if (
+        child.type === "button" &&
+        props["aria-haspopup"] === "menu" &&
+        onClick
+      ) {
+        openMenu = () =>
+          onClick({ currentTarget: host as unknown as HTMLElement });
+      }
       if (
         child.type === "button" &&
         typeof children === "string" &&
@@ -3772,6 +3784,8 @@ async function clickOfflinePin(
   }
   try {
     root.render(React.createElement(Observe));
+    await vi.waitFor(() => expect(openMenu).toBeDefined());
+    openMenu!();
     await vi.waitFor(() => expect(label).toBe("固定离线缓存"));
     click!();
     await vi.waitFor(() => {

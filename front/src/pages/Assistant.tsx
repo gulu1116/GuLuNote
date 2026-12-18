@@ -195,6 +195,12 @@ export function Assistant() {
   const [historyOpen, setHistoryOpen] = useState(
     () => window.matchMedia("(min-width: 1100px)").matches,
   );
+  useEffect(() => {
+    const wide = window.matchMedia("(min-width: 1100px)");
+    const resize = () => setHistoryOpen(wide.matches);
+    wide.addEventListener("change", resize);
+    return () => wide.removeEventListener("change", resize);
+  }, []);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [historyLoading, setHistoryLoading] = useState(!!initial?.id);
   const cursorInitialized = useRef(false);
@@ -721,14 +727,16 @@ export function Assistant() {
       <div className="assistant-main">
         <header className="assistant-head">
           <div className="assistant-heading">
-            <button
-              className="icon-btn"
-              aria-label={historyOpen ? "收起对话列表" : "展开对话列表"}
-              aria-expanded={historyOpen}
-              onClick={() => setHistoryOpen(!historyOpen)}
-            >
-              <Icon name="menu" />
-            </button>
+            {!demoMode && (
+              <button
+                className="icon-btn"
+                aria-label={historyOpen ? "收起对话列表" : "展开对话列表"}
+                aria-expanded={historyOpen}
+                onClick={() => setHistoryOpen(!historyOpen)}
+              >
+                <Icon name="menu" />
+              </button>
+            )}
             <h1>AI 问答</h1>
           </div>
           {!demoMode && enabled && (
@@ -795,7 +803,7 @@ export function Assistant() {
             </span>
             <button
               className="text-button"
-              onClick={() => navigate("/settings/ai")}
+              onClick={() => navigate("/settings/ai?returnTo=/assistant")}
             >
               配置 AI 服务
             </button>

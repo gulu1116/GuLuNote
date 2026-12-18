@@ -132,7 +132,7 @@ const setup = () => {
   vi.stubGlobal("localStorage", storage);
   const win = Object.assign(new EventTarget(), {
     HTMLIFrameElement: class {},
-    matchMedia: () => ({ matches: false }),
+    matchMedia: () => Object.assign(new EventTarget(), { matches: false }),
   });
   const doc = Object.assign(new EventTarget(), {
     nodeType: 9,

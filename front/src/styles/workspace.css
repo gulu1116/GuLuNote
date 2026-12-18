@@ -1144,13 +1144,13 @@
 @media screen {
   .workspace-tools {
     z-index: 30;
-    background: var(--paper, #fff);
+    background: rgb(var(--paper));
     color: var(--ink);
     padding: 18px;
     overflow: auto;
     border-left: 1px solid var(--line);
   }
-  body.dark .workspace-tools { background: #252628; }
+
   .workspace-tools .action-row { margin-bottom: 14px; }
   .workspace-tools a { display: block; padding: 6px 0; color: var(--ink); overflow-wrap: anywhere; }
   .workspace-tools button[aria-pressed=true] { box-shadow: inset 0 -2px var(--accent, #46715f); }
@@ -1173,7 +1173,7 @@
   .note-editor-with-assistant.inspector-page > article { display: block; }
   .note-editor-with-assistant.inspector-page > .note-inspector {
     width: min(100vw, 320px);
-    background: var(--paper, #fff);
+    background: rgb(var(--paper));
   }
   @media (max-width: 767px) {
     .note-editor-with-assistant.inspector-page > .note-inspector { height: auto; max-height: 60dvh; width: 100%; }

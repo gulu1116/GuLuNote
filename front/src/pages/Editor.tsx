@@ -1114,6 +1114,7 @@ function NoteEditor({
             ))}
           </div>
           <div className="action-row">
+            <button className="secondary ask-note" disabled={busy||composing} onClick={()=>navigate("/assistant?notes="+encodeURIComponent(note.id))} title="以本篇笔记为来源提问"><Icon name="spark"/>AI 问答</button>
             {writing && (
               <button
                 className="secondary"

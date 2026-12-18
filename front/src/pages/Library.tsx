@@ -12,11 +12,11 @@ import {
   unpinOfflineFolder,
   offlinePins,
 } from "../data/server";
-import { resolveCreated, demoMode } from "../data/repository";
+import { demoMode } from "../data/repository";
 import { useState, useEffect, useRef } from "react";
 import { useNavigate, useParams, useLocation } from "react-router-dom";
 import { useLibrary } from "../data/context";
-import { type Section, sectionNames, uid } from "../data/types";
+import { type Section, sectionNames } from "../data/types";
 import { folderPath } from "../lib/domain";
 import { FolderTree } from "../components/FolderTree";
 export { FolderSelect } from "../components/FolderPicker";
@@ -25,7 +25,7 @@ import {
   usePanelWidth,
   useAvailableWidth,
 } from "../components/ResizeHandle";
-import { PageHead, Icon } from "../components/Primitives";
+import { AnchoredMenu, PageHead, Icon } from "../components/Primitives";
 import { NoteList } from "../components/NoteList";
 export function Library() {
   const { data, run, notify, replace, reload } = useLibrary();
@@ -36,6 +36,8 @@ export function Library() {
     location.pathname === "/library" &&
     new URLSearchParams(location.search).get("archived") === "1";
   const all = location.pathname === "/library" || archivedOnly;
+  const [folderMenu, setFolderMenu] = useState<HTMLElement | null>(null);
+  const [selecting, setSelecting] = useState(false);
   const [batch, setBatch] = useState(false);
   const [tag, setTag] = useState("");
   const [compact, setCompact] = useState(false);
@@ -184,6 +186,8 @@ export function Library() {
     setTag("");
   }, [folderId, section, all, archivedOnly]);
   useEffect(() => {
+    setShowTree(false);
+    setSelecting(false);
     setSelected([]);
     setSelectionId(undefined);
     setRevisions({});
@@ -219,45 +223,8 @@ export function Library() {
     await write(path, { ...body, confirmation: preview.confirmation });
     await reload();
   }
-  const create = async () => {
-    const id = uid();
-    try {
-      if (current && capabilities()?.templates_enabled) {
-        const folder = encodeURIComponent(current.id);
-        const { nearest } = await api(
-          "/templates?binding_only=true&folder_id=" + folder,
-        ).catch(() => {
-          notify("未能读取目录模板，将使用空白笔记。");
-          return { nearest: null };
-        });
-        if (nearest) {
-          navigate("/templates?folder=" + folder);
-          return;
-        }
-      }
-      await run({
-        type: "note.create",
-        note: {
-          id,
-          title: "未命名笔记",
-          body: "",
-          section: all ? "inbox" : section,
-          folderId: current?.id || null,
-          tags: [],
-          favorite: false,
-          pinned: false,
-          revision: 1,
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-        },
-      });
-      navigate("/notes/" + resolveCreated(id));
-    } catch {
-      /* 全局保留错误。 */
-    }
-  };
   return (
-    <section className="content-panel">
+    <section className="content-panel library-page">
       {batch && (
         <NoteBatch
           selectionId={selectionId}
@@ -289,45 +256,85 @@ export function Library() {
               : `${demoMode ? "" : "本机缓存 "}${rows.length} 篇笔记`
         }
         action={
-          <div className="action-row">
-            {!all && folderId !== "favorites" && (
-              <>
-                <button
-                  className="secondary"
-                  onClick={() => setTransfer("import")}
-                >
-                  导入笔记
-                </button>
-                <button
-                  className="secondary"
-                  onClick={() => setTransfer("export")}
-                >
-                  导出目录
-                </button>
-              </>
-            )}
-            {!all && section !== "inbox" && folderId !== "favorites" && (
+          !all &&
+          folderId !== "favorites" && (
+            <div className="action-row">
               <button
                 className="secondary"
-                onClick={() =>
-                  void api("/sections")
-                    .then((r) => {
-                      const root = r.items.find(
-                        (s: any) => s.code === section,
-                      )?.root_folder_id;
-                      navigate("/knowledge?project=" + (current?.id || root));
-                    })
-                    .catch((e) => notify(e.message))
+                aria-haspopup="menu"
+                aria-expanded={!!folderMenu}
+                onClick={(e) =>
+                  setFolderMenu(folderMenu ? null : e.currentTarget)
                 }
               >
-                接续这个目录
+                目录操作 <Icon name="more" />
               </button>
-            )}
-            <button className="primary" onClick={() => void create()}>
-              <Icon name="plus" />
-              新建笔记
-            </button>
-          </div>
+              {folderMenu && (
+                <AnchoredMenu
+                  label="目录操作"
+                  anchor={folderMenu}
+                  onClose={() => setFolderMenu(null)}
+                >
+                  <button role="menuitem" onClick={() => setTransfer("import")}>
+                    导入笔记
+                  </button>
+                  <button role="menuitem" onClick={() => setTransfer("export")}>
+                    导出目录
+                  </button>
+                  {section !== "inbox" && (
+                    <button
+                      role="menuitem"
+                      onClick={() =>
+                        void api("/sections")
+                          .then((r) => {
+                            const root = r.items.find(
+                              (s: any) => s.code === section,
+                            )?.root_folder_id;
+                            navigate(
+                              "/knowledge?project=" + (current?.id || root),
+                            );
+                          })
+                          .catch((e) => notify(e.message))
+                      }
+                    >
+                      接续这个目录
+                    </button>
+                  )}
+                  <button
+                    role="menuitem"
+                    disabled={cacheBusy}
+                    onClick={() => {
+                      setCacheBusy(true);
+                      void (
+                        pinnedOffline
+                          ? unpinOfflineFolder(
+                              section,
+                              current?.id || null,
+                            ).then(() => setPinnedOffline(false))
+                          : pinOfflineFolder(section, current?.id || null).then(
+                              (d) => {
+                                replace(d);
+                                setPinnedOffline(true);
+                                notify(
+                                  "该目录已固定离线缓存，之后的内容变化会在联网时更新缓存",
+                                );
+                              },
+                            )
+                      )
+                        .catch((e) => notify(e.message))
+                        .finally(() => setCacheBusy(false));
+                    }}
+                  >
+                    {cacheBusy
+                      ? "正在缓存正文…"
+                      : pinnedOffline
+                        ? "取消离线固定"
+                        : "固定离线缓存"}
+                  </button>
+                </AnchoredMenu>
+              )}
+            </div>
+          )
         }
       />
       {transfer && (
@@ -343,9 +350,10 @@ export function Library() {
       {!all && (
         <button
           className="secondary mobile-folder-toggle"
+          aria-expanded={showTree}
           onClick={() => setShowTree(!showTree)}
         >
-          选择目录
+          {showTree ? "收起目录" : "选择目录"}
         </button>
       )}
       <div
@@ -378,56 +386,54 @@ export function Library() {
         <div className="library-content">
           <div className="list-toolbar">
             {" "}
-            {!all && folderId !== "favorites" && (
+            {!selecting && (
               <button
                 className="secondary"
-                disabled={cacheBusy}
-                onClick={() => {
-                  setCacheBusy(true);
-                  void (
-                    pinnedOffline
-                      ? unpinOfflineFolder(section, current?.id || null).then(
-                          () => setPinnedOffline(false),
-                        )
-                      : pinOfflineFolder(section, current?.id || null).then(
-                          (d) => {
-                            replace(d);
-                            setPinnedOffline(true);
-                            notify(
-                              "该目录已固定离线缓存，之后的内容变化会在联网时更新缓存",
-                            );
-                          },
-                        )
-                  )
-                    .catch((e) => notify(e.message))
-                    .finally(() => setCacheBusy(false));
-                }}
+                disabled={!rows.length}
+                onClick={() => setSelecting(true)}
               >
-                {cacheBusy
-                  ? "正在缓存正文…"
-                  : pinnedOffline
-                    ? "取消离线固定"
-                    : "固定离线缓存"}
+                多选
               </button>
             )}
-            <button
-              className="secondary"
-              onClick={() => {
-                request.current++;
-                setSelectionId(undefined);
-                setSelected(rows.slice(0, limit).map((n) => n.id));
-                setRevisions(
-                  Object.fromEntries(
-                    rows.slice(0, limit).map((n) => [n.id, String(n.revision)]),
-                  ),
-                );
-              }}
-            >
-              选择当前页
-            </button>
-            <button className="secondary" onClick={() => void selectMatching()}>
-              选择全部匹配
-            </button>
+            {selecting && (
+              <>
+                <button
+                  className="text-button"
+                  onClick={() => {
+                    request.current++;
+                    setSelected([]);
+                    setSelectionId(undefined);
+                    setAnchor(undefined);
+                    setSelecting(false);
+                  }}
+                >
+                  退出多选
+                </button>
+                <button
+                  className="secondary"
+                  onClick={() => {
+                    request.current++;
+                    setSelectionId(undefined);
+                    setSelected(rows.slice(0, limit).map((n) => n.id));
+                    setRevisions(
+                      Object.fromEntries(
+                        rows
+                          .slice(0, limit)
+                          .map((n) => [n.id, String(n.revision)]),
+                      ),
+                    );
+                  }}
+                >
+                  选择当前页
+                </button>
+                <button
+                  className="secondary"
+                  onClick={() => void selectMatching()}
+                >
+                  选择全部匹配
+                </button>
+              </>
+            )}
             <select
               className="secondary"
               value={tag}
@@ -463,12 +469,30 @@ export function Library() {
                 )}
               </>
             )}
-            <button onClick={() => setCompact(!compact)}>
+            <button
+              className="secondary"
+              aria-pressed={compact}
+              onClick={() => setCompact(!compact)}
+            >
               {compact ? "摘要" : "紧凑"}
             </button>
             {selected.length > 0 && (
               <>
                 <span>已选 {selected.length} 篇</span>
+                {!archivedOnly && selected.length <= 8 && (
+                  <button
+                    className="secondary"
+                    onClick={() =>
+                      navigate(
+                        "/assistant?notes=" +
+                          selected.map(encodeURIComponent).join(","),
+                      )
+                    }
+                  >
+                    <Icon name="spark" />
+                    AI 问答
+                  </button>
+                )}
                 <button className="secondary" onClick={() => setBatch(true)}>
                   批量管理
                 </button>
@@ -485,6 +509,7 @@ export function Library() {
                   onClick={() => {
                     request.current++;
                     setSelectionId(undefined);
+                    setAnchor(undefined);
                     setSelected([]);
                   }}
                 >
@@ -492,11 +517,11 @@ export function Library() {
                 </button>
               </>
             )}
-            <span>
-              {all
-                ? "所有分区"
-                : folderPath(d.folders, current?.id || null, section)}
-            </span>
+            {!all && current && (
+              <span className="folder-crumb">
+                {folderPath(d.folders, current.id, section)}
+              </span>
+            )}
             <select
               className="secondary"
               aria-label="笔记排序"
@@ -534,39 +559,47 @@ export function Library() {
             <NoteList
               compact={compact}
               selected={selected}
-              onSelect={(id, range) => {
-                request.current++;
-                if (selectionId && !selected.includes(id)) {
-                  notify("请先取消全部匹配，再重新选择新增项");
-                  return;
-                }
-                if (selectionId) range = false;
-                let ids = [id];
-                if (range && anchor) {
-                  const start = rows.findIndex((n) => n.id === anchor),
-                    end = rows.findIndex((n) => n.id === id);
-                  if (start >= 0 && end >= 0)
-                    ids = rows
-                      .slice(Math.min(start, end), Math.max(start, end) + 1)
-                      .map((n) => n.id);
-                }
-                setRevisions((prev) => ({
-                  ...prev,
-                  ...Object.fromEntries(
-                    rows
-                      .filter(
-                        (n) => ids.includes(n.id) && !selected.includes(n.id),
-                      )
-                      .map((n) => [n.id, String(n.revision)]),
-                  ),
-                }));
-                setSelected((old) => {
-                  return old.includes(id) && !range
-                    ? old.filter((n) => n !== id)
-                    : [...new Set([...old, ...ids])];
-                });
-                setAnchor(id);
-              }}
+              onSelect={
+                !selecting
+                  ? undefined
+                  : (id, range) => {
+                      request.current++;
+                      if (selectionId && !selected.includes(id)) {
+                        notify("请先取消全部匹配，再重新选择新增项");
+                        return;
+                      }
+                      if (selectionId) range = false;
+                      let ids = [id];
+                      if (range && anchor) {
+                        const start = rows.findIndex((n) => n.id === anchor),
+                          end = rows.findIndex((n) => n.id === id);
+                        if (start >= 0 && end >= 0)
+                          ids = rows
+                            .slice(
+                              Math.min(start, end),
+                              Math.max(start, end) + 1,
+                            )
+                            .map((n) => n.id);
+                      }
+                      setRevisions((prev) => ({
+                        ...prev,
+                        ...Object.fromEntries(
+                          rows
+                            .filter(
+                              (n) =>
+                                ids.includes(n.id) && !selected.includes(n.id),
+                            )
+                            .map((n) => [n.id, String(n.revision)]),
+                        ),
+                      }));
+                      setSelected((old) => {
+                        return old.includes(id) && !range
+                          ? old.filter((n) => n !== id)
+                          : [...new Set([...old, ...ids])];
+                      });
+                      setAnchor(id);
+                    }
+              }
               notes={rows.slice(0, limit)}
               showActions
               empty={

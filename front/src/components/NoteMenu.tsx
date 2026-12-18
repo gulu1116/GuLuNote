@@ -72,6 +72,16 @@ export function NoteMenu({
       </button>
       <button
         role="menuitem"
+        disabled={busy}
+        onClick={() => {
+          onClose();
+          navigate("/assistant?notes=" + encodeURIComponent(note.id));
+        }}
+      >
+        用这篇笔记提问
+      </button>
+      <button
+        role="menuitem"
         disabled={busy || (!demoMode && !current.origin)}
         onClick={() => {
           onRename(current);

@@ -18,7 +18,7 @@ const sections = [
   ["/notes/", "笔记"],
   ["/search", "搜索"],
   ["/planner", "计划与待办"],
-  ["/assistant", "AI 助手"],
+  ["/assistant", "AI 问答"],
   ["/activity", "后台任务"],
   ["/settings", "设置与数据"],
 ];

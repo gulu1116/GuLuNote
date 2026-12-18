@@ -57,7 +57,11 @@ export function NoteList({
                 );
                 e.dataTransfer.effectAllowed = "move";
               }}
-              onClick={() => navigate(`/notes/${n.id}`)}
+              onClick={(e) =>
+                onSelect
+                  ? onSelect(n.id, e.shiftKey)
+                  : navigate(`/notes/${n.id}`)
+              }
               onContextMenu={(e) => {
                 e.preventDefault();
                 setMenu({ note: n, anchor: e.currentTarget });

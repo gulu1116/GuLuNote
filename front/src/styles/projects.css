@@ -351,9 +351,12 @@
   }
   .pj .pj-tabs {
     scrollbar-width: none;
+    gap: 0;
+    justify-content: space-between;
   }
   .pj .pj-tabs :is(a, button) {
-    padding-inline: 8px;
+    padding-inline: clamp(4px, calc(8vw - 22px), 9px);
+    font-size:13px;
     min-height: 44px;
   }
   .pj .pj-head {
