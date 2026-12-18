@@ -8,7 +8,7 @@ from app.main import respond, response
 from app.modules import features
 from app.modules.notes import service as notes
 
-from . import diary, service, access, inline
+from . import diary, service, access, inline, conversion
 from .models import Attach, Create, Modify, Patch, Write
 from .schema import period_bindings as p
 
@@ -99,6 +99,7 @@ def register(app):
         return write(request, cmd, action)
 
     inline.register(app)
+    conversion.register(app)
 
 
 def verify(tx, cmd):
