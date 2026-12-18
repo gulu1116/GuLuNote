@@ -87,21 +87,20 @@ def rebuild(tx, kind, sid, revision, body, path, *, trusted_toggle=False):
         states[r["line_hash"], r["checked"]].append(r)
     same_shape = [(r["line_hash"], r["position"]) for r in before] == [
         (r["line_hash"], r["position"]) for r in after]
-    unchanged = same_shape and (trusted_toggle or all(
-        a["checked"] == b["checked"] for a, b in zip(before, after, strict=True)))
     for i, row in enumerate(after):
         key = row["line_hash"]
         old = None
         pair = key, row["checked"]
-        if unchanged:
+        unique = len(previous[key]) == counts[key] == 1
+        if same_shape:
             old = before[i]
-        elif len(previous[key]) == counts[key] == 1:
+        elif unique:
             old = previous[key][0]
         elif len(states[pair]) == by_state[pair] == 1:
             old = states[pair][0]
-        # 文本唯一时保留任务链接；手改勾选或缺少中间版本后不再允许旧转换反写。
-        continuous = old and (trusted_toggle or old["checked"] == row["checked"]) and (
-            revision <= old["source_revision"] + 1)
+        # 同文行的位置或勾选状态只用于保留可读链接，不能证明旧撤销仍可反写。
+        continuous = old and revision == old["source_revision"] + 1 and (
+            (trusted_toggle and same_shape) or (unique and old["checked"] == row["checked"]))
         row.update(library_id=tx.lid, source_type=kind, source_id=sid, source_revision=revision,
                    path=path, line_id=old["line_id"] if old else uid(),
                    block_id=old["block_id"] if continuous else uid())
