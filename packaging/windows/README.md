@@ -1,8 +1,8 @@
 # GuLuNote Windows 安装与构建
 
-下列文件名为 0.8.1 候选构建示例。已发布的 0.4.1 不含 GuLuNote Maintenance 入口。
+下列文件名为 0.8.2 候选构建示例。已发布的 0.4.1 不含 GuLuNote Maintenance 入口。
 
-**`GuLuNote-0.8.1-windows-x64-setup.exe`**
+**`GuLuNote-0.8.2-windows-x64-setup.exe`**
 
 安装器包含应用、Python 运行环境、MySQL、PDF 渲染组件及 Codex。安装后由桌面快捷方式启动服务并打开浏览器，终端电脑无需 Python、Node.js、Docker 或 WSL。
 
@@ -65,7 +65,7 @@ $BuildCache = 'C:\GuLuBuildCache'
 首次构建可联网安装前端依赖：
 
 ```powershell
-.\packaging\windows\build.ps1 -Version 0.8.1 -CachePath $BuildCache
+.\packaging\windows\build.ps1 -Version 0.8.2 -CachePath $BuildCache
 ```
 
 升级构建使用 `-TrialBuilds` 指定逐一独立核准的旧版完整冻结目录，可传路径数组。只使用已核对来源和发布摘要的副本。构建把软件版本、源码提交、迁移头、CLI 与完整目录摘要写入新清单。未提供匹配项时不能切换其他构建的旧库。安装目录按版本加 CLI 和清单摘要区分，同版安装也保留先前不同构建。不可手动移动旧目录或用其他程序改名代替。
@@ -75,8 +75,8 @@ $BuildCache = 'C:\GuLuBuildCache'
 脚本依次完成源码与依赖校验、前端构建、运行组件收集、冻结程序测试和安装器编译。产物位于：
 
 ```text
-dist/windows/0.8.1/candidate/
-├── GuLuNote-0.8.1-windows-x64-setup.exe
+dist/windows/0.8.2/candidate/
+├── GuLuNote-0.8.2-windows-x64-setup.exe
 ├── candidate.json
 └── payload-manifest.json
 ```
@@ -88,7 +88,7 @@ dist/windows/0.8.1/candidate/
 在独立 Windows 测试机上安装同一份安装包，检查首次启动、笔记、附件、PDF、AI、局域网、备份恢复及升级保留数据。基础安装与维护检查可运行：
 
 ```powershell
-.\packaging\windows\acceptance.ps1 -InstallerPath 'D:\GuLuNote-0.8.1-windows-x64-setup.exe' -EvidencePath 'D:\GuLuAcceptance'
+.\packaging\windows\acceptance.ps1 -InstallerPath 'D:\GuLuNote-0.8.2-windows-x64-setup.exe' -EvidencePath 'D:\GuLuAcceptance'
 ```
 
 `tests/` 中还提供服务、浏览器、真实 AI 和安装生命周期检查。测试记录与安装包 SHA-256 对应保存。完整发布矩阵通过后，使用 `release.ps1` 汇总同一份安装文件与报告；日常使用的安装文件本身不需要这些测试工具。
