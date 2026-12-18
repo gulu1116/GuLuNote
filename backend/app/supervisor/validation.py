@@ -72,8 +72,19 @@ def validate_relationships(tables):
         elif kind == "capture":
             valid(owner in captures and owner == a.get("capture_id"), "Missing capture owner")
         elif kind == "conversion":
-            target = conversions.get(owner)
-            valid(target and target["source_id"] == a.get("capture_id"), "Invalid conversion asset")
+            conversion = conversions.get(owner)
+            valid(conversion and conversion["library_id"] == a["library_id"]
+                  and a["state"] == "ready", "Invalid conversion asset")
+            sid = conversion["source_id"]
+            if conversion["source_type"] == "capture":
+                source = captures.get(sid)
+                valid(sid == a.get("capture_id"), "Invalid conversion capture")
+            elif conversion["source_type"] == "note":
+                source = notes.get(sid)
+                valid(sid == a["owner_note_id"], "Invalid conversion note")
+            else:
+                valid(False, "Unknown conversion source")
+            valid(source and source["library_id"] == a["library_id"], "Missing conversion source")
         elif kind in {"current", "explicit", "pending_insert"}:
             valid(owner in notes and owner == a["owner_note_id"], "资源引用所属笔记不一致")
         elif kind == "draft":

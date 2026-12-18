@@ -160,3 +160,133 @@ def test_p02_trial_restore_with_capture_and_history(client, db, tmp_path):
             "business_events",
         ):
             assert original[table] and original[table] == result[table]
+
+
+def _note_image(client, nid, color):
+    from io import BytesIO
+    from PIL import Image
+    from test_notes import post
+
+    stream = BytesIO()
+    Image.new("RGB", (12, 8), color).save(stream, format="PNG")
+    content = stream.getvalue()
+    session = data(
+        post(
+            client,
+            "/uploads",
+            note_id=nid,
+            category="image",
+            file_name=color + ".png",
+            declared_mime="image/png",
+            expected_bytes=len(content),
+        )
+    )
+    path = "/uploads/" + session["upload_id"]
+    data(
+        client.put(
+            API + path + "/body",
+            content=content,
+            headers={"content-type": "application/octet-stream", "x-library-epoch": client.epoch},
+        )
+    )
+    return data(post(client, path + "/complete"))["asset_id"], content
+
+
+def _convert_note_line(client):
+    from test_capture_conversions import group, prepare
+    from test_notes import post
+
+    note = data(post(client, "/notes", title="图文来源"))
+    nid = note["id"]
+    selected, png = _note_image(client, nid, "green")
+    other, extra = _note_image(client, nid, "orange")
+    path = API + "/notes/" + nid
+    head = data(client.get(path))
+    body = f"- [ ] 选中 ![绿](asset:{selected})\n- [ ] 无关行 ![橙](asset:{other})"
+    data(
+        client.put(
+            path + "/content",
+            json={
+                **scope(client),
+                "operation_id": uid(),
+                "writer_id": uid(),
+                "client_seq": "1",
+                "edit_token": head["edit_token"],
+                "base_revision": head["revision"],
+                "base_content_hash": head["content_hash"],
+                "title": head["title"],
+                "markdown": body,
+                "save_kind": "manual",
+            },
+        )
+    )
+    doc = group(client, nid, "note")
+    command = prepare(client, doc["origin"], kind="note", target="note", line=doc["items"][0])
+    result = data(client.post(API + "/conversions", json=command))
+    assert data(client.post(API + "/conversions", json=command)) == result
+    target = data(client.get(API + "/notes/" + result["target_id"]))
+    download = API + "/assets/" + selected + "/download"
+    assert (
+        download in target["markdown"]
+        and other not in target["markdown"]
+        and "无关行" not in target["markdown"]
+    )
+    assert client.get(download).content == png
+    return (
+        result,
+        nid,
+        selected,
+        {f"assets/{selected}/original": png, f"assets/{other}/original": extra},
+    )
+
+
+def test_conversion_note_images_trial(client, db, tmp_path):
+    from app.supervisor.backup import backup
+    from app.supervisor.inventory import read_package
+    from restore_trial import restore_trial
+
+    result, nid, selected, images = _convert_note_line(client)
+    archive = tmp_path / "note-images.zip"
+    backup(db, archive)
+    _, original, files = read_package(archive)
+    assert files == images
+    assert {r["owner_note_id"] for r in original["assets"]} == {nid}
+    assert [r for r in original["asset_refs"] if r["ref_kind"] == "conversion"] == [
+        dict(asset_id=selected, ref_kind="conversion", ref_owner_id=result["conversion_id"])
+    ]
+    with restore_trial(db, archive, tmp_path) as restored:
+        with restored.engine.connect() as conn:
+            _, actual, files = capture(conn, restored.asset_root)
+        assert files == images
+        for key in ("notes", "note_versions", "conversions", "asset_refs", "business_events"):
+            assert original[key] and original[key] == actual[key]
+
+
+def test_conversion_asset_source_identity(client, db):
+    from copy import deepcopy
+    import pytest
+    from app.core.errors import Problem
+    from app.supervisor.validation import validate_relationships
+
+    result, nid, selected, _ = _convert_note_line(client)
+    with db.engine.connect() as conn:
+        _, snapshot, _ = capture(conn, db.asset_root)
+    validate_relationships(snapshot)
+    for field, value in (
+        ("library_id", uid()),
+        ("source_id", result["target_id"]),
+        ("source_id", uid()),
+        ("source_type", "capture"),
+        ("source_type", "other"),
+    ):
+        invalid = deepcopy(snapshot)
+        invalid["conversions"][0][field] = value
+        with pytest.raises(Problem) as exc:
+            validate_relationships(invalid)
+        assert exc.value.code == "INVALID_BACKUP"
+    for table, identifier in (("notes", nid), ("assets", selected)):
+        invalid = deepcopy(snapshot)
+        next(r for r in invalid[table] if r["id"] == identifier)["library_id"] = uid()
+        with pytest.raises(Problem) as exc:
+            validate_relationships(invalid)
+        assert exc.value.code == "INVALID_BACKUP"
