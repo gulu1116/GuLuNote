@@ -25,3 +25,24 @@ def test_migration_resources_follow_the_loaded_program(tmp_path, monkeypatch):
     (staged / "env.py").unlink()
     with pytest.raises(RuntimeError, match="Missing migration resources"):
         roles.migrate()
+
+
+def test_trial_schema_sees_all_tables_without_importing_api(db):
+    """The installed CLI loads Alembic in a fresh process before any API imports."""
+    import subprocess
+    from app.supervisor.inventory import schema
+
+    with db.engine.connect() as conn:
+        assert schema(conn) == HEAD
+    subprocess.run(
+        [
+            sys.executable, "-c",
+            "from app.core.config import Config; "
+            "from app.infrastructure.db import Database; "
+            "from app.supervisor.candidate import upgrade; "
+            "from app.supervisor.inventory import HEAD; "
+            "upgrade(Database(Config.load()).engine, HEAD)",
+        ],
+        check=True,
+        timeout=60,
+    )

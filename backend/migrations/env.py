@@ -2,16 +2,13 @@ from alembic import context
 from app.core.config import Config
 from app.infrastructure.db import Database
 from app.infrastructure.schema import metadata
-import importlib
-import importlib.util
+from app.supervisor.backup import models
 
-for module in ["catalog", "notes", "assets", "search", "tasks", "projects", "resources", "templates", "reminders", "captures", "ai", "transfer"]:
-    try:
-        spec = importlib.util.find_spec(f"app.modules.{module}.schema")
-    except ModuleNotFoundError:
-        spec = None
-    if spec:
-        importlib.import_module(f"app.modules.{module}.schema")
+
+# The installed trial-schema CLI starts in a fresh process, without the API.
+models()
+
+
 def migrate(conn):
     context.configure(connection=conn, target_metadata=metadata, compare_type=True)
     with context.begin_transaction():
