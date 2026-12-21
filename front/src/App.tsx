@@ -1,6 +1,5 @@
 import { CapturePage } from "./captures";
 import { ArchiveRedirect, Startup, Target } from "./components/WorkspaceRoute";
-import { PrintTransfer } from "./pages/PrintTransfer";
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import {
   createBrowserRouter,
@@ -12,14 +11,11 @@ import { LibraryProvider } from "./data/context";
 import { AppearanceProvider } from "./hooks/appearance";
 import { AppShell } from "./components/AppShell";
 import { Home } from "./pages/Home";
-import { Knowledge } from "./pages/Knowledge";
 import { Organize } from "./pages/Organize";
 import { Trash } from "./pages/Trash";
 import { Library } from "./pages/Library";
-import { Editor } from "./pages/Editor";
 import { Search } from "./pages/Search";
 import { Planner } from "./pages/Planner";
-import { Assistant } from "./pages/Assistant";
 import { Settings, Activity } from "./pages/Settings";
 class Boundary extends Component<{ children: ReactNode }, { error: boolean }> {
   state = { error: false };
@@ -46,7 +42,12 @@ class Boundary extends Component<{ children: ReactNode }, { error: boolean }> {
 const router = createBrowserRouter(
   createRoutesFromElements(
     <>
-      <Route path="print/transfer/:id" element={<PrintTransfer />} />
+      <Route
+        path="print/transfer/:id"
+        lazy={async () => ({
+          Component: (await import("./pages/PrintTransfer")).PrintTransfer,
+        })}
+      />
       <Route element={<AppShell />}>
         <Route index element={<Startup />} />
         <Route
@@ -86,11 +87,16 @@ const router = createBrowserRouter(
         <Route path="organize" element={<Organize />} />
         <Route
           path="knowledge"
-          element={
-            <Target>
-              <Knowledge />
-            </Target>
-          }
+          lazy={async () => {
+            const { Knowledge } = await import("./pages/Knowledge");
+            return {
+              Component: () => (
+                <Target>
+                  <Knowledge />
+                </Target>
+              ),
+            };
+          }}
         />
         <Route
           path="sections/:section/folders/:folderId"
@@ -103,16 +109,26 @@ const router = createBrowserRouter(
         <Route path="inbox" element={<Library />} />
         <Route
           path="notes/:id"
-          element={
-            <Target>
-              <Editor />
-            </Target>
-          }
+          lazy={async () => {
+            const { Editor } = await import("./pages/Editor");
+            return {
+              Component: () => (
+                <Target>
+                  <Editor />
+                </Target>
+              ),
+            };
+          }}
         />
         <Route path="search" element={<Search />} />
         <Route path="captures" element={<CapturePage />} />
         <Route path="planner" element={<Planner />} />
-        <Route path="assistant" element={<Assistant />} />
+        <Route
+          path="assistant"
+          lazy={async () => ({
+            Component: (await import("./pages/Assistant")).Assistant,
+          })}
+        />
         <Route path="settings" element={<Settings />} />
         <Route path="settings/:tab" element={<Settings />} />
         <Route path="activity" element={<Activity />} />
