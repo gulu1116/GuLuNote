@@ -249,13 +249,18 @@ export function ProviderSettings({
           onClose={() => setMenu(null)}
         >
           {p.kind !== "mock" && (
-            <button onClick={() => edit(p)}>编辑配置</button>
+            <button role="menuitem" onClick={() => edit(p)}>
+              编辑配置
+            </button>
           )}
           {enabled && !!p.model && p.kind !== "mock" && (
             <>
-              <button onClick={() => void test(p)}>测试连接</button>
+              <button role="menuitem" onClick={() => void test(p)}>
+                测试连接
+              </button>
               {!!p.parameters_json.agent_mode && (
                 <button
+                  role="menuitem"
                   disabled={!p.verified}
                   onClick={() => void test(p, true)}
                 >
@@ -266,6 +271,7 @@ export function ProviderSettings({
           )}
           {p.key_configured && (
             <button
+              role="menuitem"
               className="danger"
               onClick={() => {
                 if (confirm("清除此服务的 API Key？之后需要重新填写。"))
@@ -281,6 +287,7 @@ export function ProviderSettings({
             </button>
           )}
           <button
+            role="menuitem"
             className="danger"
             onClick={() => {
               if (confirm("删除此服务配置？相关请求会停止。"))

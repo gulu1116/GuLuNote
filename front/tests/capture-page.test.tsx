@@ -1,4 +1,5 @@
 import "fake-indexeddb/auto";
+import { asChecklist } from "../src/captures/checklist";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -117,4 +118,27 @@ it("keeps just-checked inline rows in place with fresh data until leaving the da
   expect(current.map((g) => g.source_id)).toEqual(["a", "b", "c"]);
   expect(current[0].items[0].checked).toBe(true);
   expect(firstPending(after).map((g) => g.source_id)).toEqual(["b", "c", "d"]);
+});
+
+
+it("adds a task at the caret without splitting a line or duplicating markers", () => {
+  expect(asChecklist("", 0, 0)).toEqual({ text: "- [ ] ", start: 6, end: 6 });
+  expect(asChecklist("开会\n取件", 4, 4)).toEqual({
+    text: "开会\n- [ ] 取件",
+    start: 10,
+    end: 10,
+  });
+  expect(asChecklist("- [x] 完成", 2, 2).text).toBe("- [x] 完成");
+  expect(asChecklist("\n记录", 0, 0).text).toBe("- [ ] \n记录");
+});
+it("formats selected lines as tasks and preserves surrounding text and blockquotes", () => {
+  const raw = "笔记\n> 验收\n1. 发布\n\n* [x] 已办\n后文";
+  const r = asChecklist(raw, 4, raw.indexOf("后文"));
+  expect(r.text).toBe("笔记\n> - [ ] 验收\n1. [ ] 发布\n\n* [x] 已办\n后文");
+  expect(asChecklist(r.text, r.start, r.end)).toEqual(r);
+});
+
+it("preserves pasted Unicode separators in a checklist line", () => {
+  const text = "访谈\u2028录音\u2029校对";
+  expect(asChecklist(text, 0, text.length).text).toBe("- [ ] " + text);
 });

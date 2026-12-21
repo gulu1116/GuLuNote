@@ -715,3 +715,20 @@
 .plan-jump strong {
   white-space: nowrap;
 }
+.plan-view section > header .day-record-link {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  min-width: 36px;
+  margin-left: 0;
+  color: var(--sub);
+  border-radius: 7px;
+}
+.day-record-link svg {
+  width: 17px;
+  height: 17px;
+}
+.plan-view section > header .day-record-link:hover {
+  color: var(--accent);
+  background: var(--soft);
+}

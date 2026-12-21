@@ -720,17 +720,37 @@ export function CapturePage() {
             anchor={menu}
             onClose={() => setMenu(undefined)}
           >
+            <button
+              role="menuitem"
+              onClick={() => navigate("/planner?view=day&date=" + day)}
+            >
+              当日计划
+            </button>
+            {flags().habits_enabled && day <= current && (
+              <button
+                role="menuitem"
+                onClick={() => navigate("/tools/habits?day=" + day)}
+              >
+                当日打卡
+              </button>
+            )}
             {period && (
-              <button onClick={() => setPeriods(true)}>周期笔记</button>
+              <button role="menuitem" onClick={() => setPeriods(true)}>
+                周期笔记
+              </button>
             )}
             {capture && (
               <>
                 {flags().inline_todos_enabled && (
-                  <button onClick={() => navigate("/planner?view=inline")}>
+                  <button
+                    role="menuitem"
+                    onClick={() => navigate("/planner?view=inline")}
+                  >
                     文内待办
                   </button>
                 )}
                 <button
+                  role="menuitem"
                   onClick={() => {
                     pick(current);
                     management(!manage);
@@ -740,6 +760,7 @@ export function CapturePage() {
                 </button>
                 {rows.length > 0 && (
                   <button
+                    role="menuitem"
                     onClick={() =>
                       locate(
                         "entry-" +
@@ -750,7 +771,9 @@ export function CapturePage() {
                     随机回看
                   </button>
                 )}
-                <button onClick={() => navigate("/trash")}>回收站</button>
+                <button role="menuitem" onClick={() => navigate("/trash")}>
+                  回收站
+                </button>
               </>
             )}
           </AnchoredMenu>

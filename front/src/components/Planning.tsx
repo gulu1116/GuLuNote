@@ -7,7 +7,7 @@ import {
 } from "react";
 import { Link } from "react-router-dom";
 import { useLibrary } from "../data/context";
-import { api } from "../data/server";
+import { api, capabilities } from "../data/server";
 import { readTask, sameScope, taskKey } from "../data/tasks";
 import type { Task } from "../data/types";
 import {
@@ -432,6 +432,18 @@ export function Planning({
             {day === now && !year ? " · 今天" : ""}
           </strong>
           <small>{cell.total} 项</small>
+          {!year &&
+            (capabilities()?.period_enabled ||
+              (capabilities()?.capture_enabled && day <= now)) && (
+              <Link
+                className="day-record-link"
+                aria-label={day + " 查看当日记录"}
+                title="查看当日记录"
+                to={"/captures?day=" + day}
+              >
+                <Icon name="journal" />
+              </Link>
+            )}
           {year ? (
             <Link to={"/planner?view=month&date=" + day}>查看月历</Link>
           ) : adding === day ? (

@@ -279,13 +279,17 @@ export function Detail({
             onClose={() => setMenu(undefined)}
           >
             {area ? (
-              <button onClick={() => status(open(p) ? "Archived" : "Doing")}>
+              <button
+                role="menuitem"
+                onClick={() => status(open(p) ? "Archived" : "Doing")}
+              >
                 {open(p) ? "归档" : "恢复"}
               </button>
             ) : (
               <>
                 {can && (
                   <button
+                    role="menuitem"
                     onClick={() =>
                       status(p.status === "Paused" ? "Doing" : "Paused")
                     }
@@ -293,11 +297,17 @@ export function Detail({
                     {p.status === "Paused" ? "继续" : "暂停"}
                   </button>
                 )}
-                <button onClick={() => (can ? ask(true) : status("Doing"))}>
+                <button
+                  role="menuitem"
+                  onClick={() => (can ? ask(true) : status("Doing"))}
+                >
                   {can ? "结项" : "重开项目"}
                 </button>
                 {can && capabilities()?.reminders_enabled && (
-                  <button onClick={() => go("/planner?remindProject=" + id)}>
+                  <button
+                    role="menuitem"
+                    onClick={() => go("/planner?remindProject=" + id)}
+                  >
                     提醒
                   </button>
                 )}

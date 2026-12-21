@@ -1,3 +1,4 @@
+import { asChecklist } from "./checklist";
 import { useEffect, useRef, useState } from "react";
 import { Icon, Modal } from "../components/Primitives";
 import { useLibrary } from "../data/context";
@@ -188,13 +189,15 @@ export function Composer({
   function insert() {
     const area = field.current;
     if (!area) return;
-    const pos = area.selectionStart;
-    const before = input.markdown.slice(0, pos);
-    const lead = before && !before.endsWith("\n") ? "\n- [ ] " : "- [ ] ";
-    change({ ...input, markdown: before + lead + input.markdown.slice(pos) });
+    const result = asChecklist(
+      input.markdown,
+      area.selectionStart,
+      area.selectionEnd,
+    );
+    change({ ...input, markdown: result.text });
     requestAnimationFrame(() => {
       area.focus();
-      area.setSelectionRange(pos + lead.length, pos + lead.length);
+      area.setSelectionRange(result.start, result.end);
     });
   }
   return (
@@ -232,11 +235,25 @@ export function Composer({
         }}
         onKeyDown={(e) => {
           if (
-            e.key !== "Enter" ||
-            e.shiftKey ||
             e.nativeEvent.isComposing ||
             e.keyCode === 229 ||
-            composing.current ||
+            composing.current
+          )
+            return;
+          if (
+            flags().inline_todos_enabled &&
+            (e.ctrlKey || e.metaKey) &&
+            !e.altKey &&
+            ((!e.shiftKey && e.key.toLowerCase() === "l") ||
+              (e.shiftKey && e.code === "Digit9"))
+          ) {
+            e.preventDefault();
+            insert();
+            return;
+          }
+          if (
+            e.key !== "Enter" ||
+            e.shiftKey ||
             matchMedia("(pointer:coarse)").matches
           )
             return;
@@ -275,7 +292,8 @@ export function Composer({
         {flags().inline_todos_enabled && (
           <button
             className="icon-btn"
-            title="插入待办"
+            title="插入待办，可选中多行（Ctrl / ⌘ + Shift + 9）"
+            aria-keyshortcuts="Control+Shift+9 Meta+Shift+9"
             aria-label="插入待办"
             disabled={!ready || busy}
             onClick={insert}
