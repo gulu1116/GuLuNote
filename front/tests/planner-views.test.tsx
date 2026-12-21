@@ -1,0 +1,83 @@
+import "fake-indexeddb/auto";
+import { afterEach, expect, it, vi } from "vitest";
+import { MemoryRouter } from "react-router-dom";
+import { renderToStaticMarkup } from "react-dom/server";
+import { today } from "../src/data/types";
+import { Planner } from "../src/pages/Planner";
+import { Actions } from "../src/components/Actions";
+
+const model = vi.hoisted(() => ({
+  mode: "demo",
+  state: null as string | null,
+}));
+vi.mock("../src/data/server", () => ({
+  capabilities: () => ({}),
+  libraryScope: () => "planner-test",
+}));
+vi.mock("../src/data/context", () => ({
+  useLibrary: () => ({
+    mode: model.mode,
+    data: {
+      preferences: { timezone: "Asia/Shanghai" },
+      tasks: [
+        {
+          id: "1",
+          title: "已核对日程",
+          description: "",
+          date: today("Asia/Shanghai"),
+          period: "day",
+          due: "",
+          noteId: "",
+          done: true,
+          status: "Done",
+        },
+      ],
+    },
+  }),
+}));
+afterEach(() => vi.unstubAllGlobals());
+
+function render(view: string, compact = false) {
+  vi.stubGlobal("localStorage", { getItem: () => model.state });
+  return renderToStaticMarkup(
+    <MemoryRouter initialEntries={["/planner?view=" + view]}>
+      {compact ? <Actions compact /> : <Planner />}
+    </MemoryRouter>,
+  );
+}
+
+it.each([
+  ["today", false],
+  ["today", true],
+  ["all", false],
+])("keeps completed tasks actionable in %s (compact=%s)", (view, compact) => {
+  model.mode = "demo";
+  model.state = null;
+  const page = render(view, compact);
+  expect(page).toContain('aria-label="撤销完成已核对日程"');
+  expect(page).toContain('aria-pressed="true"');
+  expect(page).toContain(
+    compact ? 'class="task-item done"' : 'class="planner-item done"',
+  );
+});
+
+it("respects an explicitly saved action filter", () => {
+  model.mode = "demo";
+  model.state = "Doing,Todo";
+  expect(render("today")).not.toContain("已核对日程");
+  expect(render("today", true)).not.toContain("已核对日程");
+});
+
+it.each(["month", "future", "schedule"])(
+  "opens %s as a single month calendar and keeps the requested filter",
+  (view) => {
+    model.mode = "api";
+    model.state = null;
+    const page = render(view);
+    expect(page).toContain('aria-label="月历内容"');
+    expect(page).toContain('value="' + view + '" selected=""');
+    expect(page).toContain("本年");
+    expect(page).not.toContain("未来规划");
+    expect(page).not.toContain("日程日历");
+  },
+);

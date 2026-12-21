@@ -9,7 +9,7 @@ import { normalizeTask } from "../lib/task-time";
 import { FirstSource, MoreTasks } from "../components/TaskSources";
 import { readTask, taskKey, sameScope, type TaskCommand } from "../data/tasks";
 import { api } from "../data/server";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { type Task, today, uid } from "../data/types";
@@ -25,15 +25,7 @@ import { TaskDialog } from "../components/TaskDialog";
 import { useTaskWindow } from "../components/TaskWindow";
 import { Planning } from "../components/Planning";
 import { WeekPlanner } from "../components/WeekPlanner";
-const shortcuts = [
-  "today",
-  "week",
-  "future",
-  "schedule",
-  "long",
-  "overdue",
-  "all",
-];
+const shortcuts = ["today", "week", "month", "year", "all"];
 export function Planner() {
   const { data, run, notify, mode } = useLibrary();
   const quickInput = useRef<HTMLInputElement>(null);
@@ -53,9 +45,8 @@ export function Planner() {
     today: "今天",
     day: "指定日",
     week: "本周",
-    ...(mode === "api" ? { future: "未来规划", schedule: "日程日历" } : {}),
     month: "本月",
-    year: "今年",
+    year: "本年",
     long: "未安排",
     overdue: "逾期",
     all: "全部",
@@ -70,14 +61,20 @@ export function Planner() {
     params.get("view") === "day" && !params.has("date")
       ? "today"
       : params.get("view") || "today";
-  const view = Object.hasOwn(views, requestedView) ? requestedView : "today";
+  const oldMonth = requestedView === "future" || requestedView === "schedule";
+  const view = oldMonth
+    ? "month"
+    : Object.hasOwn(views, requestedView)
+      ? requestedView
+      : "today";
+  const kind = oldMonth ? requestedView : params.get("kind");
+  const monthFilter = kind === "future" || kind === "schedule" ? kind : "month";
   const dialogAction = useTaskAction();
   const [creating, create] = useState<Task>();
   const [priority, filterPriority] = useState("");
   const zone = data!.preferences.timezone || "Asia/Shanghai";
   const planned =
-    mode === "api" &&
-    ((view === "week" && calendar) || view === "future" || view === "schedule");
+    mode === "api" && calendar && ["week", "month", "year"].includes(view);
   const custom =
     planned ||
     (view === "overdue" && mode === "api") ||
@@ -96,7 +93,7 @@ export function Planner() {
       : now;
   const [query, setQuery] = useState(""),
     [editing, setEditing] = useState<Task | null>(null),
-    [showDone, setShowDone] = useState(false),
+    [showDone, setShowDone] = useState(true),
     [busy, setBusy] = useState("");
   // 写回会按新修订重建整行，弹窗保存的旧按钮可能已不在文档中。
   useEffect(() => {
@@ -153,7 +150,6 @@ export function Planner() {
     setParams({
       view: next,
       date: now,
-      ...(next === "week" ? { layout: calendar ? "week" : "list" } : {}),
     });
     setQuickDate(null);
     setShowQuickDate(false);
@@ -169,7 +165,11 @@ export function Planner() {
   );
   const openCreate = () => {
     const initial = newTask(title);
-    if (!planned && view !== "inline") {
+    if (planned && view !== "year") {
+      initial.startAt = date;
+      if (view === "month" && monthFilter === "schedule")
+        initial.taskType = "schedule";
+    } else if (view !== "inline") {
       if (plannedPeriod === "day") initial.startAt = plannedDate;
       else Object.assign(initial, { period: plannedPeriod, date: plannedDate });
     }
@@ -199,33 +199,26 @@ export function Planner() {
         e.key === "/"
           ? searchInput.current
           : e.key === "n"
-            ? quickInput.current
+            ? quickInput.current ||
+              list.current?.querySelector<HTMLButtonElement>(".plan-create")
             : null;
       if (target) {
         e.preventDefault();
-        target.focus();
+        if (target instanceof HTMLButtonElement) target.click();
+        else target.focus();
       }
     };
     window.addEventListener("keydown", focus);
     return () => window.removeEventListener("keydown", focus);
   }, []);
   const tomorrow = shiftPlanDate("day", now, 1);
-  const counts = useMemo(() => {
-    if (data!.taskCursor) return {};
-    const tasks = data!.tasks.map((t) => normalizeTask(t, zone));
-    return Object.fromEntries(
-      ["day", "week", "month", "year", "long", "overdue", "all"].map((key) => [
-        key,
-        tasks.filter((t) => !t.done && taskInView(t, key, now, now)).length,
-      ]),
-    );
-  }, [data!.tasks, data!.taskCursor, now, zone, clock]);
   const listed = useTaskWindow(
     view,
     date,
     query,
     priority,
     !custom && view !== "overdue",
+    showDone,
   );
   const hasMore = listed.active ? !!listed.result?.next : !!data!.taskCursor;
   const rows = (custom ? [] : (listed.result?.items ?? data!.tasks))
@@ -328,7 +321,7 @@ export function Planner() {
   const row = (t: Task) => (
     <div
       className={`planner-item ${t.done ? "done" : ""}`}
-      key={taskKey(t)}
+      key={t.id}
       data-task-id={t.id}
       draggable={view === "week" && calendar && !busy}
       onDragStart={(e) => {
@@ -376,13 +369,13 @@ export function Planner() {
           setEditing(t);
         }}
       >
-        详情 / 改期
+        详情
       </button>
     </div>
   );
   const grouped = new Map<string, Task[]>();
-  for (const t of todo) {
-    const key = taskOverdue(t, now)
+  for (const t of showDone ? rows : todo) {
+    const key = taskOverdue({ ...t, done: false }, now)
       ? "逾期"
       : t.period === "none"
         ? t.startAt || t.endAt
@@ -426,34 +419,36 @@ export function Planner() {
                   onClick={() => changeView(key)}
                 >
                   <span>{views[key]}</span>
-                  {counts[key] != null && <small>{counts[key]}</small>}
                 </button>
               ))}
           </div>
           <label className="planner-switch">
             {shortcuts.includes(view) && (
               <span>
-                更多视图
+                更多
                 <Icon name="more" />
               </span>
             )}
             <select
               aria-label="切换清单"
               className={`secondary ${shortcuts.includes(view) ? "" : "chosen"}`}
-              value={view}
+              value={shortcuts.includes(view) ? "" : view}
               onChange={(e) => changeView(e.target.value)}
             >
-              {Object.entries(views).map(([key, label]) => (
-                <option key={key} value={key}>
-                  {label}
-                  {counts[key] != null ? " · " + counts[key] : ""}
-                </option>
-              ))}
+              <option disabled value="">
+                更多清单
+              </option>
+              {Object.entries(views)
+                .filter(([key]) => !shortcuts.includes(key))
+                .map(([key, label]) => (
+                  <option key={key} value={key}>
+                    {label}
+                  </option>
+                ))}
             </select>
           </label>
         </nav>
         <div className="planner-content" ref={list}>
-          {listed.active ? listed.controls : !custom && <MoreTasks />}
           <div className="planner-toolbar">
             {!custom && (
               <select
@@ -468,23 +463,58 @@ export function Planner() {
                 <option value="low">低</option>
               </select>
             )}
-            {view === "week" && (
-              <div className="view-switch" aria-label="计划显示方式">
-                <button
-                  className={`secondary ${!calendar ? "chosen" : ""}`}
-                  aria-pressed={!calendar}
-                  onClick={() => setParams({ view, date, layout: "list" })}
-                >
-                  列表
-                </button>
-                <button
-                  className={`secondary ${calendar ? "chosen" : ""}`}
-                  aria-pressed={calendar}
-                  onClick={() => setParams({ view, date, layout: "week" })}
-                >
-                  周视图
-                </button>
-              </div>
+            {timeView &&
+              view !== "day" &&
+              (view === "week" || mode === "api") && (
+                <div className="view-switch" aria-label="计划显示方式">
+                  <button
+                    className={calendar ? "chosen" : ""}
+                    aria-pressed={calendar}
+                    onClick={() => setParams({ view, date })}
+                  >
+                    {view === "week"
+                      ? "周历"
+                      : view === "year"
+                        ? "年历"
+                        : "月历"}
+                  </button>
+                  <button
+                    className={!calendar ? "chosen" : ""}
+                    aria-pressed={!calendar}
+                    onClick={() => setParams({ view, date, layout: "list" })}
+                  >
+                    列表
+                  </button>
+                </div>
+              )}
+            {planned && view === "month" && (
+              <select
+                className="secondary"
+                aria-label="月历内容"
+                value={monthFilter}
+                onChange={(e) =>
+                  setParams({
+                    view,
+                    date:
+                      e.target.value === "future" && date < now ? now : date,
+                    kind: e.target.value,
+                  })
+                }
+              >
+                <option value="month">全部事项</option>
+                <option value="schedule">只看日程</option>
+                <option value="future">未来事项</option>
+              </select>
+            )}
+            {planned && (
+              <label className="checkline">
+                <input
+                  type="checkbox"
+                  checked={showDone}
+                  onChange={(e) => setShowDone(e.target.checked)}
+                />
+                显示已完成
+              </label>
             )}
           </div>
           {timeView && !planned && (
@@ -640,17 +670,39 @@ export function Planner() {
             </form>
           )}
           <ErrorMessage message={error} />
-          {mode === "api" && <ReminderPanel />}
+
           {dialogAction.notice}
           {planned ? (
             <Planning
-              key={view}
-              view={view as "week" | "future" | "schedule"}
+              key={view === "month" ? monthFilter : view}
+              view={
+                view === "month"
+                  ? monthFilter
+                  : view === "week"
+                    ? "week"
+                    : "year"
+              }
+              showDone={showDone}
               date={date}
               now={now}
               query={query}
               open={setEditing}
-              navigate={(d) => setParams({ view, date: d })}
+              navigate={(d) =>
+                setParams({
+                  view,
+                  date: d,
+                  ...(view === "month" && monthFilter !== "month"
+                    ? { kind: monthFilter }
+                    : {}),
+                })
+              }
+              goal={() =>
+                create({
+                  ...newTask(),
+                  period,
+                  date: normalizePlanDate(period, date),
+                })
+              }
             />
           ) : view === "today" ? (
             <Actions open={setEditing} query={query} />
@@ -674,8 +726,8 @@ export function Planner() {
               )}
               <div className="planner-summary">
                 <span>
-                  {hasMore && "已加载 "} {todo.length} 项待完成 · {done.length}{" "}
-                  项已完成
+                  {hasMore && "已加载 "} {todo.length} 项待完成
+                  {showDone && " · " + done.length + " 项已完成"}
                 </span>
                 <label className="checkline">
                   <input
@@ -714,7 +766,7 @@ export function Planner() {
                     </section>
                   ))}
                   {!hasMore &&
-                    !todo.length &&
+                    !grouped.size &&
                     (!listed.active || listed.result) && (
                       <Empty>
                         {query
@@ -722,18 +774,12 @@ export function Planner() {
                           : "当前清单没有待完成事项，可以在上方添加。"}
                       </Empty>
                     )}
-                  {showDone && (
-                    <section
-                      className="completed-tasks"
-                      aria-label="已完成事项"
-                    >
-                      {done.map((t) => row(t))}
-                    </section>
-                  )}
                 </>
               )}
             </>
           )}
+          {listed.active ? listed.controls : !custom && <MoreTasks />}
+          {mode === "api" && <ReminderPanel />}
         </div>
       </div>
       {creating && (

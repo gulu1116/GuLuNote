@@ -8,27 +8,34 @@ import { type Task, today } from "../data/types";
 import {
   dayOf,
   endOf,
-  labelTime,
+  inZone,
   localFacts,
   normalizeTask,
   offsets,
   timingError,
 } from "../lib/task-time";
 import { CreateTask, newTask, confirmSchedule } from "./Timing";
+import { displayPlanLabel } from "../lib/domain";
 import { FirstSource } from "./TaskSources";
 
 const groups = {
   overdue: "已逾期",
-  ending: "有计划结束",
-  starting: "有计划开始",
+  ending: "今日到期或进行中",
+  starting: "今日安排",
   missed: "错过安排",
   reschedule: "待重排目标",
   unplanned: "未安排",
 };
 type Group = keyof typeof groups;
-type Page = { items: Task[]; total: number; next_cursor?: string };
+type Page = {
+  items: Task[];
+  total: number;
+  done: number;
+  next_cursor?: string;
+};
 type Snapshot = {
   total: number;
+  done: number;
   overdue: number;
   missed: number;
   unplanned: number;
@@ -39,7 +46,7 @@ type Snapshot = {
   items?: Task[];
   groups: Partial<Record<Group, Page>>;
 };
-const defaults = "Doing,Todo";
+const defaults = "Doing,Todo,Done";
 const stateLabels = { Doing: "进行中", Todo: "待处理", Done: "已完成" };
 const cache = new Map<string, Snapshot>();
 const stateKey = () => "gulunote.action-states." + libraryScope();
@@ -53,13 +60,33 @@ function storedStates() {
 
 export function TaskTime({ task: t, base }: { task: Task; base: string }) {
   const f = localFacts(t, base);
+  const format = (stamp: string) => {
+    const day = dayOf(stamp);
+    const label =
+      day === base
+        ? "今天"
+        : day.startsWith(base.slice(0, 4))
+          ? day.slice(5).replace("-", "/")
+          : day;
+    return [label, stamp.slice(11, 16)].filter(Boolean).join(" ");
+  };
+  const end = endOf(t);
   const detail = [
     t.taskType === "schedule" ? "日程" : "待办",
     stateLabels[t.done ? "Done" : (t.status ?? "Doing")],
     t.priority === "high" ? "高优先级" : t.priority === "low" ? "低优先级" : "",
-    t.startAt && "开始 " + labelTime(t.startAt),
-    t.period !== "none" && "安排 " + t.date,
-    endOf(t) && "截止 " + labelTime(endOf(t)),
+    t.startAt &&
+    end &&
+    dayOf(end) === dayOf(t.startAt) &&
+    end.length > 10 &&
+    t.startAt.length > 10
+      ? format(t.startAt) + " – " + end.slice(11, 16)
+      : [t.startAt && "开始 " + format(t.startAt), end && "截止 " + format(end)]
+          .filter(Boolean)
+          .join(" · "),
+    t.period === "day"
+      ? "安排 " + format(t.date)
+      : t.period !== "none" && displayPlanLabel(t.period, t.date),
     f.unplanned && "未安排",
   ]
     .filter(Boolean)
@@ -67,12 +94,14 @@ export function TaskTime({ task: t, base }: { task: Task; base: string }) {
   return (
     <small>
       {detail}{" "}
-      {f.conflict && <span className="action-warning">安排晚于截止</span>}
+      {!t.done && f.conflict && (
+        <span className="action-warning">安排晚于截止</span>
+      )}
     </small>
   );
 }
 
-export function useTaskAction() {
+export function useTaskAction(inlineCompletion = false) {
   const { runTask } = useLibrary();
   const [undo, setUndo] = useState<Task>(),
     [busy, wait] = useState(false),
@@ -95,7 +124,10 @@ export function useTaskAction() {
       )
         return false;
       const result = await runTask(cmd);
-      if (cmd.type === "task.complete" || cmd.type === "task.patch") {
+      if (
+        (cmd.type === "task.complete" && !inlineCompletion) ||
+        cmd.type === "task.patch"
+      ) {
         const current = result.tasks.find((t) => t.id === cmd.task.id);
         if (current?.eventId) setUndo(current);
       } else setUndo(undefined);
@@ -184,9 +216,18 @@ export function Actions({
   const [snapshot, show] = useState<Snapshot>();
   const scope = libraryScope(),
     zone = data!.preferences.timezone || "Asia/Shanghai";
-  const key = JSON.stringify([scope, zone, states, limit, compact, review]);
+  const term = query.trim().toLocaleLowerCase();
+  const key = JSON.stringify([
+    scope,
+    zone,
+    states,
+    limit,
+    compact,
+    review,
+    term,
+  ]);
   const request = useRef(0);
-  const { perform, busy, notice } = useTaskAction();
+  const { perform, busy, notice } = useTaskAction(states === defaults);
   const reload = () => refresh((n) => n + 1);
   function toggle(value: string) {
     try {
@@ -226,6 +267,7 @@ export function Actions({
     const gen = ++request.current;
     load(true);
     const p = new URLSearchParams({ states, limit: String(limit) });
+    if (term) p.set("q", term);
     if (group) p.set("group", group);
     if (cursor) p.set("cursor", cursor);
     try {
@@ -241,13 +283,26 @@ export function Actions({
       };
       for (const name of Object.keys(raw.groups || {}) as Group[]) {
         const page = raw.groups[name];
-        next.groups[name] = { ...page, items: page.items.map(read) };
+        const result = { ...page, items: page.items.map(read) };
+        // 勾选或刷新后还原先前已展开的页数，避免第二页的事项被折回。
+        const count = cache.get(key)?.groups[name]?.items.length ?? 0;
+        while (!cursor && result.next_cursor && result.items.length < count) {
+          p.set("group", name);
+          p.set("cursor", result.next_cursor);
+          const more = await api("/actions/today?" + p);
+          if (request.current !== gen || !sameScope(data!.taskScope, more))
+            return;
+          result.items.push(...more.groups[name].items.map(read));
+          result.next_cursor = more.groups[name].next_cursor;
+        }
+        next.groups[name] = result;
       }
       if (cursor && group && snapshot) {
         const page = next.groups[group]!;
         page.items = [...snapshot.groups[group]!.items, ...page.items];
         next.groups = { ...snapshot.groups, [group]: page };
       }
+      if (cache.size >= 10) cache.delete(cache.keys().next().value!);
       cache.set(key, next);
       show(next);
       fail("");
@@ -277,16 +332,26 @@ export function Actions({
     : (["overdue", "ending", "starting"] as Group[]);
   const fallback = (snap || accessDenied ? [] : data!.tasks)
     .map((t) => normalizeTask(t, zone))
-    .filter((t) => selected.has(t.status || "Todo"));
+    .filter((t) => selected.has(t.done ? "Done" : t.status || "Todo"));
   const local = names.flatMap((name) =>
-    fallback.filter((t) => localFacts(t, date).group === name),
+    fallback.filter((t) => {
+      const f = localFacts({ ...t, done: false }, date);
+      if (
+        t.done &&
+        t.completedAt &&
+        dayOf(inZone(t.completedAt, zone)) !== date &&
+        name === "overdue" &&
+        dayOf(endOf(t)) !== date
+      )
+        return false;
+      return name === "missed" ? f.missed : f.group === name;
+    }),
   );
   const visible = Object.values(snap?.groups || {}).reduce(
     (n, g) => n + g.items.length,
     0,
   );
   const start = offsets(date + "T09:00", zone)[0];
-  const term = query.trim().toLocaleLowerCase();
   const matches = (task: Task) =>
     (task.title + " " + task.description).toLocaleLowerCase().includes(term);
   function row(t: Task) {
@@ -298,17 +363,22 @@ export function Actions({
       <div
         // 修订更新时保留 DOM，详情关闭后键盘焦点仍在原事项。
         key={scope + ":" + t.id}
-        className={compact ? "task-item" : "planner-item"}
+        className={
+          (compact ? "task-item" : "planner-item") + (t.done ? " done" : "")
+        }
         data-task-id={t.id}
       >
         <button
           className="check"
           disabled={disabled}
-          aria-label={"完成" + t.title}
+          aria-label={(t.done ? "撤销完成" : "完成") + t.title}
+          aria-pressed={t.done}
           onClick={() =>
-            void perform({ type: "task.complete", task: t, completed: true })
+            void perform({ type: "task.complete", task: t, completed: !t.done })
           }
-        />
+        >
+          {t.done && <Icon name="check" />}
+        </button>
         <div className="action-title">
           {open ? (
             <button className="text-button task-title" onClick={() => open(t)}>
@@ -338,7 +408,7 @@ export function Actions({
           )}
           <FirstSource task={t} />
         </div>
-        {!compact && (
+        {!compact && !t.done && (
           <DateMenu title={t.title}>
             <button
               role="menuitem"
@@ -408,20 +478,28 @@ export function Actions({
       <div className="action-toolbar">
         <strong>
           {review ? groups[review] : "今日行动"} ·{" "}
-          {snap ? (review ? snap.groups[review]?.total : snap.total) : "—"}
+          {snap
+            ? review
+              ? (snap.groups[review]?.total || 0) -
+                (snap.groups[review]?.done || 0)
+              : snap.total
+            : "—"}
         </strong>
-        {!review && snap && (
+        {snap && (
           <small>
             {!compact &&
-              visible < snap.total &&
-              "已展示 " + visible + " / " + snap.total + " · "}
-            逾期 {snap.overdue}
+              !review &&
+              visible < snap.total + snap.done &&
+              "已展示 " + visible + " / " + (snap.total + snap.done) + " · "}
+            {!review && snap.overdue > 0 && (
+              <span className="action-warning">逾期 {snap.overdue}　</span>
+            )}
+            {selected.has("Done") && (!compact || !!snap.done) && (
+              <>已完成 {review ? snap.groups[review]?.done : snap.done}</>
+            )}
           </small>
         )}
-        {compact && capabilities()?.projects_enabled && (
-          <Link to="/projects?view=today">今日项目</Link>
-        )}
-        {!compact && !review && (
+        {!compact && (
           <button
             className="text-button action-filter-toggle"
             aria-expanded={filters}
@@ -431,11 +509,13 @@ export function Actions({
             {filters ? "收起筛选" : states === defaults ? "筛选" : "已筛选"}
           </button>
         )}
-        <button className="text-button" onClick={reload} disabled={loading}>
-          刷新
-        </button>
+        {(compact || filters || error) && (
+          <button className="text-button" onClick={reload} disabled={loading}>
+            刷新
+          </button>
+        )}
       </div>
-      {!compact && !review && filters && (
+      {!compact && filters && (
         <div className="action-toolbar action-filters">
           <div role="group" aria-label="纳入状态" className="task-tools">
             {Object.entries(stateLabels).map(([value, label]) => (
@@ -444,6 +524,7 @@ export function Actions({
                   type="checkbox"
                   value={value}
                   checked={selected.has(value)}
+                  disabled={selected.has(value) && selected.size === 1}
                   onChange={(e) =>
                     toggle(
                       Object.keys(stateLabels)
@@ -455,7 +536,6 @@ export function Actions({
                   }
                 />
                 {label}
-                {value === "Done" && "（不计入今日）"}
               </label>
             ))}
           </div>
@@ -478,17 +558,13 @@ export function Actions({
               ))}
             </select>
           </label>
-          <details>
-            <summary>显示规则</summary>
-            按库日先看逾期，再看截止或覆盖今天的事项，最后看今天开始且没有截止的事项。已完成和取消的事项不计入。
-          </details>
         </div>
       )}
       {error && (
         <p role="alert">
           加载失败。
           {snap
-            ? "保留上次结果 " + labelTime(inZoneStamp(snap))
+            ? "保留上次结果 " + inZoneStamp(snap)
             : "仅显示本机缓存，数量待核对。"}{" "}
           {error}
         </p>
@@ -503,48 +579,44 @@ export function Actions({
         ) : (
           <p>正在读取…</p>
         ))}
-      {snap && term && (
-        <small role="status" className="action-muted">
-          当前已加载事项中匹配{" "}
-          {Object.values(snap.groups).reduce(
-            (n, group) => n + group.items.filter(matches).length,
-            0,
-          )}{" "}
-          项
-        </small>
-      )}
       {snap &&
         (compact
           ? snap.items?.map(row)
           : names.map((name) => {
               const page = snap.groups[name];
-              if (!page || (!review && !page.total)) return null;
+              if (!page || !page.total) return null;
               return (
                 <details key={name} open={!!page.total}>
                   <summary>
-                    {groups[name]} · {page.items.length}
-                    {page.next_cursor && " / " + page.total}
+                    {groups[name]} · {page.total - page.done} 待办
+                    {page.done > 0 && " · " + page.done + " 已完成"}
                   </summary>
-                  {page.items.filter(matches).map(row)}
+                  {page.items.map(row)}
                   {page.next_cursor && (
                     <button
                       className="secondary"
                       disabled={loading}
                       onClick={() => void fetchPage(name, page.next_cursor)}
                     >
-                      加载更多{groups[name]}
+                      加载更多{groups[name]}（{page.items.length} / {page.total}
+                      ）
                     </button>
                   )}
                 </details>
               );
             }))}
-      {snap && !review && !snap.total && (
-        <p className="action-empty">
-          {!selected.has("Todo") && !selected.has("Doing")
-            ? "状态条件为空，请恢复默认。"
-            : "今天没有安排。"}
-        </p>
-      )}
+      {snap &&
+        (review ? !snap.groups[review]?.total : !snap.total && !snap.done) && (
+          <p className="action-empty">
+            {!states
+              ? "状态条件为空，请恢复默认。"
+              : term || states !== defaults
+                ? "没有符合筛选条件的事项。"
+                : review
+                  ? "暂无事项。"
+                  : "今天没有安排。"}
+          </p>
+        )}
       {split && (
         <CreateTask initial={split} close={() => setSplit(undefined)} />
       )}
@@ -552,10 +624,17 @@ export function Actions({
       {snap && !review && (
         <div className="action-toolbar action-links">
           {compact && <Link to="/planner">完整清单</Link>}
-          <Link to="/planner?view=missed">错过安排 {snap.missed}</Link>
-          <Link to="/planner?view=reschedule">
-            待重排目标 {snap.reschedule}
-          </Link>
+          {compact && capabilities()?.projects_enabled && (
+            <Link to="/projects?view=today">今日项目</Link>
+          )}
+          {!!snap.missed && (
+            <Link to="/planner?view=missed">错过安排 {snap.missed}</Link>
+          )}
+          {!!snap.reschedule && (
+            <Link to="/planner?view=reschedule">
+              待重排目标 {snap.reschedule}
+            </Link>
+          )}
           {!!snap.unplanned && (
             <Link to="/planner?view=long">安排待办 {snap.unplanned}</Link>
           )}

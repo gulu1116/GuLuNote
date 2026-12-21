@@ -11,16 +11,27 @@ import {
   normalizeTask,
   offsets,
 } from "../lib/task-time";
-import { displayPlanLabel, shiftPlanDate } from "../lib/domain";
+import {
+  displayPlanLabel,
+  normalizePlanDate,
+  shiftPlanDate,
+} from "../lib/domain";
 import { moveFields } from "../lib/plan-move";
+import { Icon } from "./Primitives";
 import { TaskTime, useTaskAction } from "./Actions";
 import { CreateTask, newTask } from "./Timing";
 
 type Entry = Task & { position: string; ongoing: boolean; conflict: boolean };
-type Cell = { items: Entry[]; total: number; next_cursor?: string };
+type Cell = {
+  items: Entry[];
+  total: number;
+  done: number;
+  next_cursor?: string;
+};
 type Snapshot = {
   days: Record<string, Cell>;
-  total: number;
+  visible: number;
+  done: number;
   start: string;
   stop: string;
   today: string;
@@ -75,10 +86,14 @@ export function Planning({
   date,
   now,
   query,
+  showDone,
+  goal,
   open,
   navigate,
 }: {
-  view: "week" | "schedule" | "future";
+  view: "week" | "schedule" | "future" | "month" | "year";
+  showDone: boolean;
+  goal: () => void;
   date: string;
   now: string;
   query: string;
@@ -86,12 +101,11 @@ export function Planning({
   navigate: (d: string) => void;
 }) {
   const { data, accessDenied } = useLibrary();
-  const { perform, busy, notice } = useTaskAction();
+  const { perform, busy, notice } = useTaskAction(showDone);
   const [snapshot, show] = useState<Snapshot>(),
     [error, fail] = useState(""),
     [loading, wait] = useState(false);
-  const [version, reload] = useState(0),
-    [limit, size] = useState(10);
+  const [version, reload] = useState(0);
   const [adding, add] = useState(""),
     [draft, type] = useState(""),
     [creating, create] = useState<Task>();
@@ -99,13 +113,16 @@ export function Planning({
     [changed, locate] = useState("");
   const [over, highlight] = useState(""),
     [held, hold] = useState<Snapshot>();
+  const reveal = useRef<HTMLElement | null>(null);
   const drag = useRef<Move | undefined>(undefined),
     edge = useRef<number | undefined>(undefined),
-    request = useRef(0),
-    focus = useRef("");
+    request = useRef(0);
   const week = view === "week";
-  const unit = week ? "week" : "month";
+  const year = view === "year";
+  const unit = year ? "year" : week ? "week" : "month";
   const anchor = view === "future" && date < now ? now : date;
+  const periodStart = normalizePlanDate(unit, anchor);
+  const selected = year ? normalizePlanDate("month", anchor) : anchor;
   const zone = data!.preferences.timezone || "Asia/Shanghai";
   const disabled = busy || accessDenied || loading;
   const previous = shiftPlanDate(unit, anchor, -1),
@@ -118,7 +135,7 @@ export function Planning({
     const p = new URLSearchParams({
       view,
       anchor_date: anchor,
-      limit: String(limit),
+      include_done: String(showDone),
       q: query,
     });
     if (day && cursor) {
@@ -140,6 +157,18 @@ export function Planning({
             ...cell.items.map((r: any) => read(r, result.timezone)),
           ],
         };
+        const count = snapshot?.days[d]?.items.length || 0;
+        while (!day && days[d].next_cursor && days[d].items.length < count) {
+          p.set("day", d);
+          p.set("cursor", days[d].next_cursor!);
+          const more = await api("/actions/plan?" + p);
+          if (id !== request.current || !sameScope(data!.taskScope, more))
+            return;
+          days[d].items.push(
+            ...more.days[d].items.map((r: any) => read(r, result.timezone)),
+          );
+          days[d].next_cursor = more.days[d].next_cursor;
+        }
       }
       show({ ...result, days });
       fail("");
@@ -160,7 +189,17 @@ export function Planning({
     return () => {
       request.current++;
     };
-  }, [anchor, view, query, limit, data?.tasks, zone, version, accessDenied]);
+  }, [
+    periodStart,
+    view,
+    now,
+    query,
+    showDone,
+    data?.tasks,
+    zone,
+    version,
+    accessDenied,
+  ]);
   useEffect(() => {
     const tick = () => {
       if (!document.hidden && !drag.current) refresh();
@@ -173,18 +212,36 @@ export function Planning({
       document.removeEventListener("visibilitychange", tick);
     };
   }, []);
-  useEffect(() => {
-    if (!snapshot || !focus.current || !snapshot.days[focus.current]) return;
-    document
-      .getElementById("day-" + focus.current)
-      ?.scrollIntoView({ block: "center", inline: "center" });
-    focus.current = "";
-  }, [snapshot]);
   function go(day: string) {
-    focus.current = day;
-    if (day === anchor) refresh();
-    else navigate(day);
+    if (!day) return;
+    if (adding && draft && !window.confirm("放弃尚未添加的事项，切换日期？"))
+      return;
+    add("");
+    type("");
+    edit(undefined);
+    locate("");
+    navigate(day);
+    return true;
   }
+  function revealDetail(grid: HTMLElement) {
+    const panel = grid.nextElementSibling;
+    if (panel && panel.getBoundingClientRect().top > window.innerHeight - 240) {
+      grid.scrollIntoView({
+        block: "start",
+        behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
+          ? "instant"
+          : "smooth",
+      });
+    }
+  }
+  useEffect(() => {
+    const grid = reveal.current;
+    reveal.current = null;
+    if (!grid) return;
+    // 外壳在路由切换的首帧还原滚动位置，之后再确保日期和明细一起可见。
+    const frame = requestAnimationFrame(() => revealDetail(grid));
+    return () => cancelAnimationFrame(frame);
+  }, [selected]);
   function stop() {
     clearTimeout(edge.current);
     edge.current = undefined;
@@ -275,17 +332,15 @@ export function Planning({
     }
   }
   function card(item: Entry, day: string) {
-    const goal = day === "goals",
-      due = dayOf(endOf(item));
+    const movable = !item.done && !year && day !== "goals";
     return (
       <article
-        className={
-          "plan-card" + (item.position === "deadline" ? " deadline" : "")
-        }
-        key={taskKey(item)}
+        className={"planner-item" + (item.done ? " done" : "")}
+        key={item.id}
         data-task-id={item.id}
-        draggable={!disabled && !goal}
+        draggable={movable && !disabled}
         onDragStart={(e) => {
+          if (!movable || disabled) return;
           drag.current = target(item, day);
           hold(snapshot);
           e.dataTransfer.effectAllowed = "move";
@@ -293,129 +348,90 @@ export function Planning({
         }}
         onDragEnd={cancel}
       >
-        <button className="text-button task-title" onClick={() => open(item)}>
-          {item.title}
+        <button
+          className="check"
+          disabled={disabled}
+          aria-pressed={item.done}
+          aria-label={(item.done ? "撤销完成" : "完成") + item.title}
+          onClick={() =>
+            void perform({
+              type: "task.complete",
+              task: item,
+              completed: !item.done,
+            })
+          }
+        >
+          {item.done && <Icon name="check" />}
         </button>
-        <TaskTime task={item} base={snapshot!.today} />
-        {goal && <small>{displayPlanLabel(item.period, item.date)}</small>}
-        {item.ongoing && <small>进行中 · 按截止定位</small>}
-        {item.position === "deadline" && (
-          <small>○ 独立截止 · 拖动仅改安排</small>
-        )}
-        {item.conflict && (
-          <small className="action-warning">日期或时刻冲突</small>
-        )}
-        {dayOf(item.startAt) < day && item.startAt && due >= day && !goal && (
-          <small>从 {dayOf(item.startAt)} 延续</small>
-        )}
-        <div className="plan-tools">
-          {!goal && (
-            <button
-              className="text-button"
-              disabled={disabled}
-              onClick={() => edit(target(item, day))}
-            >
-              改期
-            </button>
-          )}
-          {due && (item.period === "day" || item.position === "deadline") && (
-            <button
-              className="text-button"
-              disabled={disabled}
-              onClick={() =>
-                edit({ item, from: due, to: due, intent: "deadline" })
-              }
-            >
-              仅改截止
-            </button>
-          )}
-          <button
-            className="text-button"
-            disabled={disabled}
-            onClick={() =>
-              void perform({
-                type: "task.complete",
-                task: item,
-                completed: true,
-              })
-            }
-          >
-            完成
+        <div className="action-title">
+          <button className="text-button task-title" onClick={() => open(item)}>
+            {item.title}
           </button>
-          {!goal && (
-            <button
-              className="text-button"
-              disabled={disabled || due === now}
-              onClick={() =>
-                void perform({
-                  type: "task.patch",
-                  task: item,
-                  fields: {
-                    endAt: now,
-                    ...(dayOf(item.startAt) > now ? { startAt: "" } : {}),
-                  },
-                })
-              }
-            >
-              今天
-            </button>
+          <TaskTime task={item} base={snapshot!.today} />
+          {item.conflict && (
+            <small className="action-warning">日期或时刻冲突</small>
+          )}
+          {item.ongoing && !item.done && view === "future" && (
+            <small>按截止定位</small>
           )}
         </div>
+        {movable && (
+          <button
+            className="text-button task-date-menu"
+            disabled={disabled}
+            aria-label={"改期 · " + item.title}
+            onClick={() => edit(target(item, day))}
+          >
+            <Icon name="calendar" />
+            改期
+          </button>
+        )}
       </article>
     );
   }
-  function more(day: string, cell: Cell) {
+  function contents(day: string, cell: Cell) {
     return (
-      cell.next_cursor && (
-        <button
-          className="text-button"
-          disabled={disabled}
-          onClick={() => void fetchDay(day, cell.next_cursor)}
-        >
-          另 {cell.total - cell.items.length} 项
-        </button>
-      )
-    );
-  }
-  function cell(day: string, c: Cell) {
-    const weekday = new Date(day + "T12:00:00Z").getUTCDay(),
-      weekend = weekday === 0 || weekday === 6;
-    return (
-      <section
-        key={day}
-        id={"day-" + day}
-        className={[
-          "plan-day",
-          week ? "week-day" : "",
-          weekend ? "weekend" : "",
-          day === snapshot!.today ? "is-today" : "",
-          over === day ? "drop-ready" : "",
-        ].join(" ")}
-        aria-label={day}
-        onDragOver={(e) => {
-          if (drag.current) {
-            e.preventDefault();
-            e.dataTransfer.dropEffect = "move";
-            highlight(day);
-          }
-        }}
-        onDragLeave={(e) => {
-          if (!e.currentTarget.contains(e.relatedTarget as Node)) highlight("");
-        }}
-        onDrop={(e) => drop(e, day)}
-      >
-        <header>
+      <>
+        {cell.items.map((item) => card(item, day))}
+        {cell.next_cursor && (
           <button
             className="text-button"
-            aria-label={day + " 添加"}
-            onClick={() => add(day)}
+            disabled={disabled}
+            onClick={() => void fetchDay(day, cell.next_cursor)}
           >
-            <strong>{day.slice(5).replace("-", "/")}</strong> 周
-            {"日一二三四五六"[weekday]}
-            {weekend ? " · 周末" : ""}
-            {day === snapshot!.today ? " · 今天" : ""} ＋
+            另 {cell.total - cell.items.length} 项
           </button>
-          <small>{c.total} 项</small>
+        )}
+      </>
+    );
+  }
+  function detail(day: string, cell: Cell) {
+    return (
+      <section className="plan-detail" aria-label={day + " 事项"}>
+        <header>
+          <strong>
+            {displayPlanLabel(year ? "month" : "day", day)}
+            {day === now && !year ? " · 今天" : ""}
+          </strong>
+          <small>{cell.total} 项</small>
+          {year ? (
+            <Link
+              className="plan-create"
+              to={"/planner?view=month&date=" + day}
+            >
+              查看月历
+            </Link>
+          ) : (
+            <button
+              className="text-button plan-create"
+              disabled={disabled}
+              aria-label={day + " 添加"}
+              onClick={() => add(day)}
+            >
+              <Icon name="plus" />
+              添加
+            </button>
+          )}
         </header>
         {adding === day && (
           <form
@@ -426,14 +442,21 @@ export function Planning({
             }}
           >
             <input
-              className="form-input"
               autoFocus
               required
+              className="form-input"
               maxLength={512}
               placeholder="事项标题"
               aria-label={day + " 的新事项"}
               value={draft}
               onChange={(e) => type(e.target.value)}
+              onKeyDown={(e) => {
+                if (
+                  e.key === "Enter" &&
+                  (e.nativeEvent.isComposing || e.keyCode === 229)
+                )
+                  e.preventDefault();
+              }}
             />
             {view !== "schedule" && (
               <button className="primary" disabled={!draft.trim() || disabled}>
@@ -449,74 +472,203 @@ export function Planning({
               创建日程
             </button>
             <button
-              className="text-button"
               type="button"
-              onClick={() => add("")}
+              className="text-button"
+              onClick={() => {
+                type("");
+                add("");
+              }}
             >
               取消
             </button>
           </form>
         )}
-        <div className={view === "future" ? "plan-columns" : "plan-stack"}>
-          {view === "future"
-            ? ["schedule", "todo"].map((kind) => (
-                <div key={kind}>
-                  <small>{kind === "schedule" ? "日程" : "待办"}</small>
-                  {c.items
-                    .filter((i) => i.taskType === kind)
-                    .map((i) => card(i, day))}
-                </div>
-              ))
-            : c.items.map((i) => card(i, day))}
-        </div>
-        {more(day, c)}
+        {!cell.total && !adding && (
+          <p>
+            {query.trim()
+              ? "没有匹配的事项。"
+              : year
+                ? "本月还没有安排。"
+                : "当天没有安排。"}
+          </p>
+        )}
+        {contents(day, cell)}
       </section>
     );
   }
-  const goals = snapshot?.days.goals;
+  function calendar(s: Snapshot) {
+    const goals = s.days.goals;
+    const detailDay = s.days[selected]
+      ? selected
+      : drag.current?.from || selected;
+    const cell = s.days[detailDay];
+    const start = normalizePlanDate(unit, s.start);
+    const first = (new Date(start + "T12:00:00Z").getUTCDay() + 6) % 7;
+    const dates = Object.keys(s.days)
+      .filter((day) => day !== "goals")
+      .sort();
+    if (!year && !week && s.start > start) {
+      for (let d = s.start; d > start; ) {
+        d = shiftPlanDate("day", d, -1);
+        dates.unshift(d);
+      }
+    }
+    return (
+      <div
+        key={s.start}
+        className={"plan-layout " + unit + (s !== snapshot ? " plan-held" : "")}
+      >
+        <div
+          className="period-grid"
+          role="group"
+          aria-label={year ? "年度概览" : week ? "本周安排" : "月历"}
+        >
+          {!year &&
+            ["一", "二", "三", "四", "五", "六", "日"].map((day) => (
+              <span key={day}>周{day}</span>
+            ))}
+          {dates.map((day, index) => {
+            const c = s.days[day],
+              total = c?.total || 0,
+              done = c?.done || 0;
+            const current = year
+              ? now.slice(0, 7) === day.slice(0, 7)
+              : day === now;
+            const title = displayPlanLabel(year ? "month" : "day", day);
+            return (
+              <button
+                type="button"
+                key={day}
+                style={
+                  !year && !index ? { gridColumnStart: first + 1 } : undefined
+                }
+                aria-label={title + "，共" + total + "项，已完成" + done + "项"}
+                aria-pressed={day === selected}
+                aria-current={current ? "date" : undefined}
+                disabled={!c}
+                className={
+                  (over === day ? "drop-ready " : "") +
+                  (done && total === done ? "finished" : "")
+                }
+                onClick={(e) => {
+                  const grid = e.currentTarget.parentElement!;
+                  if (day === selected) revealDetail(grid);
+                  else if (go(day)) reveal.current = grid;
+                }}
+                onDrop={(e) => {
+                  if (!year) drop(e, day);
+                }}
+                onDragLeave={() => highlight("")}
+                onDragOver={(e) => {
+                  if (!drag.current || year || !c) return;
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = "move";
+                  highlight(day);
+                }}
+              >
+                <strong>
+                  {year
+                    ? Number(day.slice(5, 7)) + " 月"
+                    : Number(day.slice(8))}
+                </strong>
+                {year ? (
+                  <>
+                    <small>
+                      {total ? "已完成 " + done + " / " + total : "暂无安排"}
+                    </small>
+                    <progress
+                      max={total || 1}
+                      value={done}
+                      aria-label={title + " 完成进度"}
+                    />
+                  </>
+                ) : (
+                  <small>
+                    {total > 0 ? (
+                      done === total ? (
+                        <Icon name="check" />
+                      ) : (
+                        <>
+                          {total - done}
+                          <span> 项待办</span>
+                        </>
+                      )
+                    ) : null}
+                  </small>
+                )}
+              </button>
+            );
+          })}
+        </div>
+        {cell && detail(detailDay, cell)}
+        {goals && view !== "future" && (
+          <section className="plan-goals">
+            <header>
+              <strong>{year ? "年度" : week ? "本周" : "本月"}目标</strong>
+              <small>{goals.total} 项</small>
+              <button className="text-button" onClick={goal}>
+                <Icon name="plus" />
+                添加目标
+              </button>
+            </header>
+            {contents("goals", goals)}
+          </section>
+        )}
+        {view === "future" && !!goals?.total && (
+          <section className="plan-goals">
+            <header>
+              <strong>周期目标</strong>
+              <small>{goals.total} 项</small>
+            </header>
+            {contents("goals", goals)}
+          </section>
+        )}
+      </div>
+    );
+  }
+  const weekEnd = shiftPlanDate("day", periodStart, 6);
+  const rangeLabel = week
+    ? periodStart.replaceAll("-", "/") +
+      " – " +
+      weekEnd
+        .slice(periodStart.slice(0, 4) === weekEnd.slice(0, 4) ? 5 : 0)
+        .replaceAll("-", "/")
+    : displayPlanLabel(unit, anchor);
+  const periodName = week ? "周" : year ? "年" : "月";
   return (
-    <div className="plan-view">
-      <nav className="action-toolbar plan-nav" aria-label="规划日期">
-        {([previous, next] as string[]).map((d, i) => (
+    <div className="plan-view" aria-busy={loading}>
+      <nav className="plan-nav" aria-label="规划日期">
+        {[previous, next].map((d, i) => (
           <button
             key={i}
-            className="secondary"
-            disabled={!i && firstMonth}
-            onClick={() => navigate(d)}
+            className="icon-btn plan-nav-button"
+            aria-label={(i ? "下一" : "上一") + periodName}
+            disabled={(!i && firstMonth) || !d}
+            onClick={() => go(d)}
             onDragOver={(e) => flip(e, d)}
             onDragLeave={() => {
               clearTimeout(edge.current);
               edge.current = undefined;
             }}
           >
-            {i ? "下一" : "上一"}
-            {week ? "周" : "月"}
+            <Icon name={i ? "chevron-right" : "chevron-left"} />
           </button>
         ))}
-        <strong>{displayPlanLabel(unit, anchor)}</strong>
-        <input
-          aria-label="查看计划日期"
-          className="secondary"
-          type="date"
-          value={anchor}
-          min={view === "future" ? now : undefined}
-          onChange={(e) => e.target.value && go(e.target.value)}
-        />
+        <label className="plan-jump">
+          <strong>{rangeLabel}</strong>
+          <Icon name="calendar" />
+          <input
+            type="date"
+            value={anchor}
+            min={view === "future" ? now : undefined}
+            aria-label="查看计划日期"
+            onClick={(e) => e.currentTarget.showPicker?.()}
+            onChange={(e) => go(e.target.value)}
+          />
+        </label>
         <button className="text-button" onClick={() => go(now)}>
           回到今天
         </button>
-        <select
-          aria-label="每日展开数量"
-          className="secondary"
-          value={limit}
-          onChange={(e) => size(+e.target.value)}
-        >
-          {Array.from({ length: 9 }, (_, i) => 10 + 5 * i).map((n) => (
-            <option key={n} value={n}>
-              每日 {n} 项
-            </option>
-          ))}
-        </select>
       </nav>
       {error && (
         <p role="alert">
@@ -526,23 +678,25 @@ export function Planning({
           </button>
         </p>
       )}
-      {loading && <small role="status">正在更新…</small>}
+      {loading && !snapshot && <small role="status">正在更新…</small>}
       {snapshot && !accessDenied && (
         <>
-          <div className="action-toolbar">
-            <strong>
-              {week ? "本周" : "当月"} {snapshot.total} 项 · 冲突{" "}
-              {snapshot.conflicts} 项
-            </strong>
-            <Link to="/planner?view=reschedule">
-              待重排 {snapshot.reschedule} 项
-            </Link>
-            <small>{snapshot.timezone}</small>
+          <div className="plan-stats">
+            <span>
+              {snapshot.visible - snapshot.done} 项待完成
+              {showDone && " · " + snapshot.done + " 项已完成"}
+            </span>
+            {snapshot.conflicts > 0 && (
+              <span className="action-warning">
+                冲突 {snapshot.conflicts} 项
+              </span>
+            )}
+            {snapshot.reschedule > 0 && (
+              <Link to="/planner?view=reschedule">
+                待重排 {snapshot.reschedule} 项
+              </Link>
+            )}
           </div>
-          <p className="inline-note">
-            点日期添加，拖至上方翻页按钮可跨{week ? "周" : "月"}
-            移动。也可点“改期”选择新日期。
-          </p>
           {changed && (
             <button className="text-button" onClick={() => go(changed)}>
               前往新日期 {changed}
@@ -566,9 +720,30 @@ export function Planning({
                 </p>
               )}
               <div className="plan-tools">
+                {editing.item.period === "day" && !!endOf(editing.item) && (
+                  <button
+                    className="text-button"
+                    onClick={() => {
+                      const deadline = editing.intent !== "deadline";
+                      const from = deadline
+                        ? dayOf(endOf(editing.item))
+                        : editing.item.date;
+                      edit({
+                        ...editing,
+                        from,
+                        to: from,
+                        intent: deadline ? "deadline" : "arrange",
+                      });
+                    }}
+                  >
+                    {editing.intent === "deadline" ? "仅改安排" : "仅改截止"}
+                  </button>
+                )}
+
                 <input
                   type="date"
                   className="secondary"
+                  autoFocus
                   aria-label="改到日期"
                   value={editing.to}
                   onChange={(e) => edit({ ...editing, to: e.target.value })}
@@ -588,30 +763,8 @@ export function Planning({
               </div>
             </div>
           )}
-          {Array.from(new Set(held ? [held, snapshot] : [snapshot])).map(
-            (s) => (
-              <div
-                key={s.start}
-                className={
-                  (s !== snapshot ? "plan-held " : "") +
-                  (week ? "week-scroll" : "")
-                }
-              >
-                <div className={week ? "week-grid" : "plan-list"}>
-                  {Object.entries(s.days)
-                    .filter(([key]) => key !== "goals")
-                    .map(([day, c]) => cell(day, c))}
-                </div>
-              </div>
-            ),
-          )}
-          {!!goals?.total && (
-            <section className="plan-goals">
-              <h3>周期目标 · {goals.total}</h3>
-              {goals.items.map((i) => card(i, "goals"))}
-              {more("goals", goals)}
-            </section>
-          )}
+          {held && held.start !== snapshot.start && calendar(held)}
+          {calendar(snapshot)}
         </>
       )}
       {notice}
