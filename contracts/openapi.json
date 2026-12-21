@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "GuLuNote",
-    "version": "0.8.4"
+    "version": "0.8.5"
   },
   "paths": {
     "/api/v1/health/live": {
@@ -1073,6 +1073,16 @@
               "type": "boolean",
               "default": false,
               "title": "Count"
+            }
+          },
+          {
+            "name": "section_counts",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Section Counts"
             }
           }
         ],
