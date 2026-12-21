@@ -565,3 +565,12 @@
     padding-inline: 9px;
   }
 }
+
+.assistant-main .ai-welcome-off {
+  margin-block: clamp(24px, 13vh, 130px) 8px;
+  padding-inline: 12px;
+  max-width: 440px;
+}
+.assistant-main .ai-welcome-off h2 {
+  display: block;
+}

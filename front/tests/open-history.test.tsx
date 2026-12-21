@@ -14,6 +14,7 @@ import { SourceDetails } from "../src/components/SourceWatch";
 
 const page = vi.hoisted(() => ({
   tab: "project",
+  ai: true,
   epoch: "epoch",
   api: vi.fn(),
   write: vi.fn(),
@@ -38,7 +39,7 @@ vi.mock("../src/data/server", () => ({
   resetConversation: vi.fn(),
   recoveryScope: () => page.scope,
   getLibraryEpoch: () => page.epoch,
-  capabilities: () => ({ ai: true }),
+  capabilities: () => ({ ai: page.ai }),
 }));
 vi.mock("../src/data/repository", () => ({
   demoMode: false,
@@ -109,6 +110,7 @@ const focus = () =>
   });
 const setup = () => {
   page.scope = "lib.epoch.1";
+  page.ai = true;
   page.api.mockReset();
   page.tab = "project";
   page.epoch = "epoch";
@@ -1234,4 +1236,25 @@ it("新对话快捷入口保护尚未发送的问题，取消操作保留原对�
   expect(slot("textarea").value).toBe("");
   expect(messages().entries).toHaveLength(0);
   expect(confirm).toHaveBeenCalledTimes(2);
+});
+
+it("关闭问答时空白会话只引导连接服务，隐藏不可用的操作", async () => {
+  setup();
+  page.ai = false;
+  sessionStorage.removeItem("gulunote.assistant.view");
+  await act(async () => root.render(<Chat />));
+  expect(nodes).toContain("前往 AI 服务");
+  expect(nodes).not.toContain("发送问题");
+  expect(nodes).not.toContain("比较资料");
+  expect(nodes.some((e) => e.props?.["aria-label"] === "新对话")).toBe(false);
+});
+
+it("关闭问答不影响查看历史或保留未发送的问题", async () => {
+  setup();
+  page.ai = false;
+  page.api.mockResolvedValue(history);
+  await act(async () => root.render(<Chat />));
+  expect(messages().entries[0].answer.text).toBe("answer");
+  expect(messages().ready).toBeFalsy();
+  expect(slot("textarea").value).toBe("local input");
 });

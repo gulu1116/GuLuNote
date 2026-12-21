@@ -43,7 +43,7 @@ export function Conversations({
   busy: boolean;
   version: string;
   onSelect: (c: Conversation) => void;
-  onNew: () => void;
+  onNew?: () => void;
   onRename: (id: string, title: string) => void;
 }) {
   const { data } = useLibrary();
@@ -121,14 +121,16 @@ export function Conversations({
   }
   return (
     <div className="conversation-sidebar">
-      <button
-        className="primary new-conversation"
-        disabled={busy}
-        onClick={onNew}
-      >
-        <Icon name="plus" />
-        新对话
-      </button>
+      {onNew && (
+        <button
+          className="primary new-conversation"
+          disabled={busy}
+          onClick={onNew}
+        >
+          <Icon name="plus" />
+          新对话
+        </button>
+      )}
       <label className="conversation-search">
         <Icon name="search" />
         <input

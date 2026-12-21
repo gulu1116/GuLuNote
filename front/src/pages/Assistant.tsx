@@ -574,6 +574,7 @@ export function Assistant() {
     !includeGlobal &&
     (exact ? !materials.length : scope === "selected" && !selected.length);
   const enabled = demoMode || !!capabilities()?.ai;
+  const showSetup = !enabled && !entries.length && !historyLoading;
   const scopeName = includeGlobal
     ? "全局依据"
     : exact
@@ -774,7 +775,7 @@ export function Assistant() {
             busy={locked}
             version={entries.map((e) => e.status).join(",")}
             onSelect={(c) => void selectConversation(c)}
-            onNew={startNew}
+            onNew={enabled ? startNew : undefined}
             onRename={(id, title) => {
               if (id === sessionId) setSessionTitle(title);
             }}
@@ -805,7 +806,7 @@ export function Assistant() {
               </button>
             )}
             <h1 title={sessionTitle}>{sessionTitle || "AI 问答"}</h1>
-            {!demoMode && !historyOpen && (
+            {!demoMode && !historyOpen && enabled && (
               <button
                 className="icon-btn"
                 aria-label="新对话"
@@ -826,56 +827,73 @@ export function Assistant() {
             />
           )}
         </header>
-        <div className="assistant-context">
-          <p className="assistant-scope">
-            {changesSession && "下一问 · "}
-            {scopeName} · {requestMode === "agent" ? "增强检索" : "基础问答"}
-            {workflow &&
-              workflow !== "general" &&
-              " · " + conversationPurposes[workflow]}
-            {enabled &&
-              !demoMode &&
-              !includeGlobal &&
-              manual &&
-              !!materials.length &&
-              materials.length <= 8 && (
-                <>
-                  （
-                  <SelectedMaterials
-                    choices={materials}
-                    includeArchived={includeArchived}
-                  />
-                  ）
-                </>
-              )}
-          </p>
-          {!demoMode && enabled && (
+        {enabled && (
+          <div className="assistant-context">
+            <p className="assistant-scope">
+              {changesSession && "下一问 · "}
+              {scopeName} · {requestMode === "agent" ? "增强检索" : "基础问答"}
+              {workflow &&
+                workflow !== "general" &&
+                " · " + conversationPurposes[workflow]}
+              {!demoMode &&
+                !includeGlobal &&
+                manual &&
+                !!materials.length &&
+                materials.length <= 8 && (
+                  <>
+                    （
+                    <SelectedMaterials
+                      choices={materials}
+                      includeArchived={includeArchived}
+                    />
+                    ）
+                  </>
+                )}
+            </p>
+            {!demoMode && (
+              <button
+                className="text-button"
+                disabled={locked}
+                onClick={() => setMaterialOpen(true)}
+              >
+                选择资料
+              </button>
+            )}
             <button
-              className="text-button"
+              className="icon-btn"
+              aria-label="问答设置"
+              title="问答设置"
               disabled={locked}
-              onClick={() => setMaterialOpen(true)}
+              onClick={() => setSettingsOpen(true)}
             >
-              选择资料
+              <Icon name="sliders" />
             </button>
-          )}
-          <button
-            className="icon-btn"
-            aria-label="问答设置"
-            title="问答设置"
-            disabled={locked}
-            onClick={() => setSettingsOpen(true)}
-          >
-            <Icon name="sliders" />
-          </button>
-        </div>
+          </div>
+        )}
         {!enabled ? (
-          <div className="assistant-tip" role="status">
-            <span>AI 问答已关闭，历史对话仍可查看。</span>
+          <div
+            className={
+              showSetup ? "assistant-welcome ai-welcome-off" : "assistant-tip"
+            }
+            role="status"
+          >
+            {showSetup ? (
+              <>
+                <Icon name="spark" />
+                <h2>AI 问答已关闭</h2>
+                <p>
+                  历史对话仍可查看。开启后，登录 Codex 或添加 API
+                  服务，即可用笔记、任务和项目提问。
+                </p>
+              </>
+            ) : (
+              <span>AI 问答已关闭，历史对话仍可查看。</span>
+            )}
             <button
-              className="text-button"
+              className={showSetup ? "primary" : "text-button"}
               onClick={() => navigate("/settings/ai?returnTo=/assistant")}
             >
-              去开启
+              前往 AI 服务
             </button>
           </div>
         ) : !demoMode && !providerReady(provider, requestMode === "agent") ? (
@@ -890,7 +908,7 @@ export function Assistant() {
             {notice}
           </p>
         )}
-        {sessionReadOnly && (
+        {enabled && sessionReadOnly && (
           <p className="ai-input-hint" role="status">
             这段对话的账号配置已变化，可以继续阅读。
             <button className="text-button" onClick={startNew}>
@@ -1093,7 +1111,7 @@ export function Assistant() {
             </button>
           )}
           {historyLoading && <p role="status">正在读取对话…</p>}
-          {!entries.length && !historyLoading && (
+          {enabled && !entries.length && !historyLoading && (
             <div className="assistant-welcome">
               <Icon name="spark" />
               <h2>
@@ -1192,77 +1210,81 @@ export function Assistant() {
             </small>
           </div>
         )}
-        <form
-          className="question-input"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void submit();
-          }}
-        >
-          <textarea
-            ref={input}
-            aria-label="问题"
-            maxLength={8000}
-            onKeyDown={(e) => {
-              if (
-                e.key === "Enter" &&
-                !e.shiftKey &&
-                !e.nativeEvent.isComposing &&
-                e.keyCode !== 229
-              ) {
-                e.preventDefault();
-                void submit();
-              }
+        {(enabled || !!question || busy || waiting) && (
+          <form
+            className="question-input"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void submit();
             }}
-            value={question}
-            onChange={(e) => setQuestion(e.target.value)}
-            placeholder={
-              sessionReadOnly
-                ? "请先新建对话，再使用当前账号提问"
-                : includeGlobal
-                  ? "例如，列出本周所有待办"
-                  : "输入问题，发送前核对资料…"
-            }
-          />
-          {busy || waiting ? (
-            <button
-              type="button"
-              className="secondary"
-              onClick={() => {
-                if (busy) controller.current?.abort();
-                else {
-                  const pending = entries.find((e) =>
-                    ["queued", "generating"].includes(e.status),
-                  );
-                  if (pending)
-                    void write(`/ai/requests/${pending.id}/cancel`)
-                      .then(() =>
-                        setEntries((old) =>
-                          old.map((e) =>
-                            e.id === pending.id
-                              ? { ...e, status: "cancelled" }
-                              : e,
-                          ),
-                        ),
-                      )
-                      .catch((e) => setError(e.message));
+          >
+            <textarea
+              ref={input}
+              aria-label="问题"
+              maxLength={8000}
+              onKeyDown={(e) => {
+                if (
+                  e.key === "Enter" &&
+                  !e.shiftKey &&
+                  !e.nativeEvent.isComposing &&
+                  e.keyCode !== 229
+                ) {
+                  e.preventDefault();
+                  void submit();
                 }
               }}
-            >
-              停止回答
-            </button>
-          ) : (
-            <button
-              className="primary"
-              disabled={!question.trim() || locked || !ready || empty}
-            >
-              发送问题
-            </button>
-          )}
-        </form>
-        <p className="composer-help">
-          Enter 发送 · Shift + Enter 换行 · 重要结论请核对来源
-        </p>
+              value={question}
+              onChange={(e) => setQuestion(e.target.value)}
+              placeholder={
+                sessionReadOnly
+                  ? "请先新建对话，再使用当前账号提问"
+                  : includeGlobal
+                    ? "例如，列出本周所有待办"
+                    : "输入问题，发送前核对资料…"
+              }
+            />
+            {busy || waiting ? (
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => {
+                  if (busy) controller.current?.abort();
+                  else {
+                    const pending = entries.find((e) =>
+                      ["queued", "generating"].includes(e.status),
+                    );
+                    if (pending)
+                      void write(`/ai/requests/${pending.id}/cancel`)
+                        .then(() =>
+                          setEntries((old) =>
+                            old.map((e) =>
+                              e.id === pending.id
+                                ? { ...e, status: "cancelled" }
+                                : e,
+                            ),
+                          ),
+                        )
+                        .catch((e) => setError(e.message));
+                  }
+                }}
+              >
+                停止回答
+              </button>
+            ) : (
+              <button
+                className="primary"
+                disabled={!question.trim() || locked || !ready || empty}
+              >
+                发送问题
+              </button>
+            )}
+          </form>
+        )}
+        {enabled && (
+          <p className="composer-help">
+            Enter 发送 · Shift + Enter 换行 · 重要结论请核对来源
+          </p>
+        )}
       </div>
       {materialOpen && (
         <MaterialPicker
