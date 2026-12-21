@@ -68,3 +68,16 @@ it("keeps later choices out of preset undo and excludes IME and reserved shortcu
   expect(shortcut({ ...key, isComposing: true } as KeyboardEvent)).toBe("");
   expect(shortcut({ ...key, key: "K" } as KeyboardEvent)).toBe("");
 });
+
+it("retains navigation, tree and tools preferences when changing the startup page", () => {
+  const options = {
+    hiddenNav: ["/activity"],
+    hiddenTree: { work: ["chapter-2"] },
+    foldedTools: ["更多入口"],
+    toolTab: "收藏" as const,
+    actions: ["/reports"],
+  };
+  remember(options);
+  remember({ start: "home" });
+  expect(workspace()).toMatchObject(options);
+});

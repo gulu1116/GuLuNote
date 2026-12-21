@@ -232,3 +232,26 @@
     }
   }
 }
+.tree-hidden-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+}
+.tree-hidden-controls .text-button {
+  font-size: 12px;
+  padding: 6px 3px;
+  color: var(--sub);
+}
+.tree-hidden-controls .text-button[aria-pressed="true"] {
+  color: var(--accent);
+}
+.folder-tree-inner [data-tree-hidden="true"] {
+  color: var(--sub);
+  font-style: italic;
+}
+.context-menu .menu-divider {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 3px 7px;
+}

@@ -123,6 +123,8 @@ def home_snapshot(client,db):
         return client.get("/api/v1/notes",params=params).json()["data"]
     ordinary=listing(include_archived=True,limit=30)
     truth=listing(limit=100,count=True)
+    assert listing(section_counts=True)["counts"] == {"work": 11, "inbox": 35}
+    assert client.get("/api/v1/notes?section_counts=true&favorite=true").status_code == 422
     data=listing(home=True)
     assert child not in {f["id"] for f in client.get("/api/v1/sync/catalog?partial=true").json()["data"]["folders"]}
     items = sorted(truth["items"], key=lambda n:n["id"], reverse=True)

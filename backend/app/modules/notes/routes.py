@@ -135,6 +135,7 @@ def register(app):
         note_ids: str | None = None,
         home: bool = False,
         count: bool = False,
+        section_counts: bool = False,
     ):
         from app.infrastructure.pagination import query_page
 
@@ -155,6 +156,16 @@ def register(app):
                 q = q.where(notes.c.archived_at.is_not(None))
             elif not include_archived:
                 q = q.where(notes.c.archived_at.is_(None))
+            if section_counts:
+                from app.modules.catalog.schema import sections
+
+                require(not any([cursor, section_id, folder_id, favorite, tag_id, include_archived,
+                                 archived_only, under, note_ids, home]), "INVALID_INPUT", "Use library scope", 422)
+                counts = q.with_only_columns(sections.c.code, func.count()).join(
+                    sections, sections.c.id == folders.c.section_id
+                ).group_by(sections.c.code)
+                return response(request, dict(counts=dict(c.execute(counts).all()),
+                                               library_id=lid, library_epoch=library["epoch"]))
             if folder_id:
                 q = q.where(notes.c.folder_id == folder_id)
             if section_id:

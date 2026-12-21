@@ -38,6 +38,7 @@ const paths: Record<string, string> = {
   settings:
     "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8 M9 3h6l1 3 3 1 2 5-2 5-3 1-1 3H9l-1-3-3-1-2-5 2-5 3-1z",
   search: "M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14 M15 15l6 6",
+  minus: "M5 12h14",
   plus: "M12 5v14 M5 12h14",
   arrow: "M4 12h15 M14 7l5 5-5 5",
   up: "M12 20V4 M5 11l7-7 7 7",

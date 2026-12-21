@@ -1,3 +1,4 @@
+import { workspace, remember } from "../data/workspace";
 import { openBranch } from "../data/server";
 import { DirectoryTransfer } from "./DirectoryTransfer";
 import { NoteMenu } from "./NoteMenu";
@@ -57,6 +58,22 @@ export function FolderTree({
   const [deleting, setDeleting] = useState<Folder | null>(null),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
+  const [peek, showHidden] = useState(false);
+  const hidden = new Set(workspace().hiddenTree?.[section] || []);
+  function hide(id?: string) {
+    const next = new Set(hidden);
+    if (!id) next.clear();
+    else if (next.has(id)) next.delete(id);
+    else next.add(id);
+    try {
+      remember({
+        hiddenTree: { ...workspace().hiddenTree, [section]: [...next] },
+      });
+      if (!next.size) showHidden(false);
+    } catch {
+      setError("无法保存本机目录偏好");
+    }
+  }
   const treeRef = useRef<HTMLDivElement>(null);
   const menuAnchor = useRef<HTMLElement | null>(null);
   const [noteMenu, setNoteMenu] = useState<{
@@ -327,6 +344,8 @@ export function FolderTree({
       .filter(
         (n) =>
           n.section === section &&
+          !n.archivedAt &&
+          (peek || search || !hidden.has(n.id)) &&
           n.folderId === parent &&
           (!search ||
             `${folderPath(data!.folders, n.folderId, section)} / ${n.title}`
@@ -390,6 +409,7 @@ export function FolderTree({
             key={n.id}
             className={`tree-row tree-note-row ${currentNoteId === n.id ? "active" : ""}`}
             data-note-id={n.id}
+            data-tree-hidden={hidden.has(n.id) || undefined}
             style={{ paddingLeft: 26 + depth * 10 }}
             draggable={!busy}
             onDragStart={(e) => dragStart(e, "note", n.id)}
@@ -441,7 +461,10 @@ export function FolderTree({
   const tree = (parent: string | null, depth = 0): React.ReactNode =>
     sectionFolders
       .filter(
-        (f) => f.parentId === parent && (!search || matchingFolders.has(f.id)),
+        (f) =>
+          f.parentId === parent &&
+          (peek || search || !hidden.has(f.id)) &&
+          (!search || matchingFolders.has(f.id)),
       )
       .sort((a, b) => a.name.localeCompare(b.name, "zh"))
       .map((f) => {
@@ -491,6 +514,7 @@ export function FolderTree({
                   className={`tree-row ${!currentNoteId && selectedFolderId === f.id ? "active" : ""}`}
                   role="treeitem"
                   data-folder-id={f.id}
+                  data-tree-hidden={hidden.has(f.id) || undefined}
                   aria-level={depth + 1}
                   aria-expanded={hasChildren ? expanded : undefined}
                   aria-selected={!currentNoteId && selectedFolderId === f.id}
@@ -601,6 +625,9 @@ export function FolderTree({
                 >
                   移动到…
                 </button>
+                <button role="menuitem" onClick={() => hide(f.id)}>
+                  {hidden.has(f.id) ? "恢复在目录树显示" : "在目录树中隐藏"}
+                </button>
                 <button
                   className="text-button danger"
                   role="menuitem"
@@ -673,6 +700,7 @@ export function FolderTree({
             aria-label="定位当前笔记"
             onClick={() => {
               setQuery("");
+              if (hidden.size) showHidden(true);
               reveal();
               requestAnimationFrame(() =>
                 treeRef.current
@@ -685,6 +713,25 @@ export function FolderTree({
           </button>
         )}
       </div>
+      {hidden.size > 0 && (
+        <div className="tree-hidden-controls">
+          <button
+            className="text-button"
+            aria-pressed={peek}
+            onClick={() => {
+              setQuery("");
+              showHidden(!peek);
+            }}
+          >
+            {peek ? "收起隐藏项" : "显示隐藏项"} · {hidden.size}
+          </button>
+          {peek && (
+            <button className="text-button" onClick={() => hide()}>
+              全部恢复
+            </button>
+          )}
+        </div>
+      )}
       <input
         className="form-input tree-search"
         aria-label="筛选目录和笔记"
@@ -745,6 +792,10 @@ export function FolderTree({
           onClose={() => setNoteMenu(null)}
           onRename={rename}
           onDetails={setDetailNote}
+          treeAction={{
+            hidden: hidden.has(noteMenu.note.id),
+            toggle: () => hide(noteMenu.note.id),
+          }}
         />
       )}
       {detailNote && (

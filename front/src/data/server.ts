@@ -2696,6 +2696,18 @@ function checkListing(page: any, origin: any) {
   )
     throw Error("目录或知识库已变化，请刷新后重新选择");
 }
+export async function favoritePage(cursor?: string) {
+  const origin = boot;
+  const q = new URLSearchParams({ favorite: "true", limit: "30" });
+  if (cursor) q.set("cursor", cursor);
+  const page = await api("/notes?" + q);
+  checkListing(page, origin);
+  type Header = { id: string; title: string };
+  return {
+    items: page.items.map(({ id, title }: Header) => ({ id, title })) as Header[],
+    next: page.next_cursor as string | null,
+  };
+}
 export async function openBranch(id: string) {
   if (!state.listingGeneration || state.openedBranches?.includes(id))
     return state;

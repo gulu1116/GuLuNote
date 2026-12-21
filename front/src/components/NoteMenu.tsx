@@ -3,7 +3,8 @@ import { exportServer, ensureServerNote } from "../data/server";
 import { savePendingEditor } from "../data/pending-editor";
 import { demoMode } from "../data/repository";
 import { exportNote } from "../lib/export";
-import { useEffect, useState } from "react";
+import { ReferenceContext } from "./WorkspaceTools";
+import { useContext, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { type Note } from "../data/types";
 import { useLibrary } from "../data/context";
@@ -15,14 +16,17 @@ export function NoteMenu({
   onClose,
   onRename,
   onDetails,
+  treeAction,
 }: {
   note: Note;
   anchor: HTMLElement;
   onClose: () => void;
   onRename: (note: Note) => void;
   onDetails: (note: Note) => void;
+  treeAction?: { hidden: boolean; toggle: () => void };
 }) {
   const { data, run, notify, replace } = useLibrary();
+  const reference = useContext(ReferenceContext);
   const current = data!.notes.find((n) => n.id === note.id) || note;
   const navigate = useNavigate();
   const [busy, setBusy] = useState(false);
@@ -70,6 +74,18 @@ export function NoteMenu({
       >
         打开笔记
       </button>
+      {reference && (
+        <button
+          role="menuitem"
+          disabled={busy}
+          onClick={() => {
+            onClose();
+            reference(note.id, anchor);
+          }}
+        >
+          并排阅读
+        </button>
+      )}
       <button
         role="menuitem"
         disabled={busy}
@@ -80,6 +96,7 @@ export function NoteMenu({
       >
         用这篇笔记提问
       </button>
+      <hr className="menu-divider" />
       <button
         role="menuitem"
         disabled={busy || (!demoMode && !current.origin)}
@@ -134,6 +151,7 @@ export function NoteMenu({
           {current.favorite ? "取消收藏" : "收藏笔记"}
         </button>
       )}
+      <hr className="menu-divider" />
       <button
         role="menuitem"
         disabled={busy}
@@ -181,6 +199,18 @@ export function NoteMenu({
       >
         复制笔记链接
       </button>
+      {treeAction && (
+        <button
+          role="menuitem"
+          onClick={() => {
+            onClose();
+            treeAction.toggle();
+          }}
+        >
+          {treeAction.hidden ? "恢复在目录树显示" : "在目录树中隐藏"}
+        </button>
+      )}
+      <hr className="menu-divider" />
       <button
         role="menuitem"
         className="danger"

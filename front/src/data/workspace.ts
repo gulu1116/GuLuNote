@@ -18,6 +18,10 @@ export type Workspace = {
   planner?: boolean;
   knowledge?: boolean;
   actions?: string[];
+  hiddenNav?: string[];
+  hiddenTree?: Record<string, string[]>;
+  toolTab?: "动作" | "收藏";
+  foldedTools?: string[];
   recent?: boolean;
   opened?: string[];
   shortcut?: string;

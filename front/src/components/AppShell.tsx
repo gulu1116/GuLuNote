@@ -1,14 +1,16 @@
-import { availableTools } from "../lib/tools";
+import { Sidebar, useSectionCounts } from "./Sidebar";
 import { ReminderCenter } from "./Reminders";
 import { CaptureButton, useCaptureSync } from "../captures";
-import { WorkspaceTools, ToolSlot } from "./WorkspaceTools";
+import { WorkspaceTools, ToolSlot, ReferenceContext } from "./WorkspaceTools";
 import { ConflictNotice } from "./WorkspaceRoute";
 import { workspace, shortcut, type WorkspacePosition } from "../data/workspace";
-import { api, capabilities } from "../data/server";
+import { api, capabilities, recoveryScope } from "../data/server";
 import { prepareLeave } from "../data/pending-editor";
 import { routeLabel } from "../lib/routes";
 import { resolveCreated } from "../data/repository";
 import {
+  lazy,
+  Suspense,
   useEffect,
   useId,
   useState,
@@ -19,9 +21,10 @@ import {
 import { useLocation, useNavigate, Outlet } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { useAppearance } from "../hooks/appearance";
-import { sectionNames, type Section, uid } from "../data/types";
+import { type Section, uid } from "../data/types";
 import { Icon, ErrorMessage, Modal } from "./Primitives";
 import { ResizeHandle, usePanelWidth, useAvailableWidth } from "./ResizeHandle";
+const ReferencePane = lazy(() => import("./ReferencePane"));
 export function AppShell() {
   useCaptureSync();
   const { data, loading, error, disconnected, reload, run, mode, notify } =
@@ -48,6 +51,14 @@ export function AppShell() {
     180,
     Math.max(180, Math.min(360, viewport - 520)),
   );
+  const [refNote, reference] = useState<{ id: string; scope: string }>();
+  const activeReference =
+    refNote?.scope === recoveryScope() ? refNote.id : undefined;
+  function openReference(id: string, anchor?: HTMLElement) {
+    if (anchor) toolsTrigger.current = anchor;
+    reference({ id, scope: recoveryScope() });
+    setTools(true);
+  }
   const [tools, setTools] = useState(false);
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   const [toolWidth, setToolWidth] = usePanelWidth(
@@ -63,16 +74,33 @@ export function AppShell() {
     tools &&
     viewport >= 1280 &&
     viewport - (folded ? 0 : navWidth + 6) - toolWidth - 54 >= 600;
-  const toolsTrigger = useRef<HTMLButtonElement | null>(null);
+  const toolsTrigger = useRef<HTMLElement | null>(null);
+  const restoreFocus = useRef(false);
   const closeTools = () => {
+    reference(undefined);
     setTools(false);
+    restoreFocus.current = true;
+  };
+  useLayoutEffect(() => {
+    if (tools || !restoreFocus.current) return;
+    restoreFocus.current = false;
     const button = toolsTrigger.current;
-    if (button?.getClientRects().length) button.focus();
+    if (button?.getClientRects().length) button.focus({ preventScroll: true });
     else
       Array.from(document.querySelectorAll<HTMLElement>("[data-tools]"))
         .find((e) => e.getClientRects().length)
-        ?.focus();
-  };
+        ?.focus({ preventScroll: true });
+  }, [tools]);
+  const panelRef = useRef<HTMLElement>(null);
+  const overlay = tools && !!data && !docked;
+  useLayoutEffect(() => {
+    if (!tools) return;
+    const panel = panelRef.current;
+    if (panel) {
+      panel.scrollTop = 0;
+      panel.focus({ preventScroll: true });
+    }
+  }, [tools, activeReference, overlay]);
   const toggleTools = (
     <button
       className="secondary tools-toggle"
@@ -80,7 +108,8 @@ export function AppShell() {
       aria-expanded={tools}
       onClick={(e) => {
         toolsTrigger.current = e.currentTarget;
-        setTools(!tools);
+        if (tools) closeTools();
+        else setTools(true);
       }}
     >
       <Icon name="panel" />
@@ -124,7 +153,14 @@ export function AppShell() {
   const label = routeLabel(path);
   useEffect(() => {
     setMenu(false);
-    setTools(false);
+    if (
+      !activeReference ||
+      !docked ||
+      !/^\/(notes|sections|library|inbox|home|search)(\/|$)/.test(path)
+    ) {
+      reference(undefined);
+      setTools(false);
+    }
     window.scrollTo(0, 0);
     document.title = `${label} · GuLuNote`;
     document
@@ -274,16 +310,7 @@ export function AppShell() {
       {count !== undefined && <small>{count}</small>}
     </button>
   );
-  const sections = () =>
-    (Object.keys(sectionNames) as Section[]).map((s) =>
-      nav(
-        sectionNames[s],
-        s,
-        s === "inbox" ? "/inbox" : `/sections/${s}/folders/root`,
-        s === "inbox" ? path === "/inbox" : path.includes(`/sections/${s}`),
-        data?.notes.filter((n) => n.section === s && !n.archivedAt).length,
-      ),
-    );
+  const count = useSectionCounts();
   const newButton = (
     <button
       className="primary"
@@ -299,40 +326,7 @@ export function AppShell() {
       sourceId={path.startsWith("/notes/") ? path.split("/")[2] : undefined}
     />
   );
-  const navigation = (
-    <>
-      {nav("工作台", "home", "/home", path === "/home")}
-      {nav("AI 问答", "spark", "/assistant", path === "/assistant")}
-      {local.planner !== false &&
-        nav("计划与待办", "calendar", "/planner", path === "/planner")}
-      {(capabilities()?.capture_enabled || capabilities()?.period_enabled) &&
-        nav("日记录与速记", "journal", "/captures", path === "/captures")}
-      {capabilities()?.projects_enabled &&
-        nav("项目与领域", "layers", "/projects", path.startsWith("/projects"))}
-      {nav("全部笔记", "book", "/library", path === "/library")}
-      {mode === "api" &&
-        nav(
-          capabilities()?.clips_enabled ? "剪藏与资料" : "资料与成果",
-          "archive",
-          "/resources",
-          path.startsWith("/resources"),
-        )}
-      {availableTools(capabilities()).length > 0 &&
-        nav("效率工具", "timer", "/tools", path.startsWith("/tools"))}
-      {capabilities()?.reports_enabled &&
-        nav("报表与复盘", "chart", "/reports", path === "/reports")}
-      {local.knowledge !== false &&
-        nav("知识与回顾", "study", "/knowledge", path === "/knowledge")}
-      <div className="nav-title">我的知识库</div>
-      {sections()}
-      <div className="nav-title">管理</div>
-      {capabilities()?.templates_enabled &&
-        nav("模板", "edit", "/templates", path === "/templates")}
-      {nav("整理笔记", "history", "/organize", path === "/organize")}
-      {nav("回收站", "trash", "/trash", path === "/trash")}
-      {nav("后台任务", "activity", "/activity", path === "/activity")}
-    </>
-  );
+  const navigation = <Sidebar nav={nav} count={count} />;
   const settings = nav(
     "设置与数据",
     "settings",
@@ -354,7 +348,7 @@ export function AppShell() {
             (docked ? " 6px " + toolWidth + "px" : ""),
         }}
       >
-        <aside className="sidebar glass" aria-label="主导航">
+        <aside className="sidebar glass" inert={overlay} aria-label="主导航">
           <button className="brand" onClick={() => navigate("/home")}>
             <Icon name="book" />
             GuLuNote
@@ -448,7 +442,7 @@ export function AppShell() {
           max={360}
           reset={228}
         />
-        <main className="workspace" id="main-content">
+        <main className="workspace" inert={overlay} id="main-content">
           <div className="mobile-head">
             <div className="mobile-brand">
               <button
@@ -568,7 +562,9 @@ export function AppShell() {
             </div>
           ) : data ? (
             <ToolSlot.Provider value={slot}>
-              <Outlet context={{ createNote: create, creating, position }} />
+              <ReferenceContext.Provider value={openReference}>
+                <Outlet context={{ createNote: create, creating, position }} />
+              </ReferenceContext.Provider>
             </ToolSlot.Provider>
           ) : (
             <div className="content-panel glass">
@@ -613,17 +609,31 @@ export function AppShell() {
               (docked ? "dock" : viewport < 768 ? "bottom" : "drawer")
             }
             style={{ width: viewport < 768 ? "100%" : toolWidth }}
-            aria-label="上下文工具"
+            ref={panelRef}
+            tabIndex={-1}
+            aria-label={activeReference ? "参考笔记" : "上下文工具"}
           >
-            <WorkspaceTools
-              close={closeTools}
-              create={() => void create()}
-              slot={setSlot}
-            />
+            {activeReference ? (
+              <Suspense fallback={<p role="status">正在打开参考笔记…</p>}>
+                <ReferencePane
+                  key={activeReference}
+                  id={activeReference}
+                  close={closeTools}
+                  back={() => reference(undefined)}
+                />
+              </Suspense>
+            ) : (
+              <WorkspaceTools
+                close={closeTools}
+                create={() => void create()}
+                slot={setSlot}
+                reference={openReference}
+              />
+            )}
           </aside>
         )}
       </div>
-      <nav className="bottom-nav" aria-label="手机导航">
+      <nav className="bottom-nav" inert={overlay} aria-label="手机导航">
         {nav(
           "笔记",
           "book",

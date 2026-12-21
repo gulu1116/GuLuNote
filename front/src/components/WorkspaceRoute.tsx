@@ -76,7 +76,7 @@ export async function checkNote(
   const note = data.notes.find((n) => n.id === id);
   if (demo) {
     if (!note) throw Error("原文档已失效");
-    return;
+    return { title: note.title, body: note.body };
   }
   // 拒读只限制该库代和原 ID 的离线打开，不删除缓存或独立草稿。
   const scope = recoveryScope();
@@ -100,6 +100,8 @@ export async function checkNote(
       (await db.get("state", key))
     )
       throw e;
+    if (note.bodyLoaded !== false)
+      return { title: note.title, body: note.body };
     return;
   }
   if (
@@ -119,6 +121,7 @@ export async function checkNote(
     throw Error("请重新核对原文档");
   if (latest) await tx.store.delete(key);
   await tx.done;
+  return { title: String(item.title), body: item.markdown };
 }
 
 export async function startup(data: LibraryData, demo: boolean) {
