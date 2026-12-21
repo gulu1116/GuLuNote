@@ -2214,7 +2214,7 @@ it("reads one scoped page and only requested branches without pruning unloaded b
           items: [
             {
               ...note,
-              id: u.searchParams.has("cursor") ? "n2" : "n1",
+              id: u.searchParams.has("cursor") ? note.id : "n1",
               markdown: undefined,
             },
           ],
@@ -2247,13 +2247,15 @@ it("reads one scoped page and only requested branches without pruning unloaded b
     favorite: "true",
   });
   const next = await server.readNotePage(filter, page.cursor!);
-  expect(next.ids).toEqual(["n2"]);
+  expect(next.ids).toEqual([note.id]);
   expect(next.cursor).toBeNull();
   expect(next.data.notes[0].bodyLoaded).toBe(false);
-  expect(
-    (await server.ensureServerNote(note.id)).notes.find((n) => n.id === note.id)
-      ?.body,
-  ).toBe(note.markdown);
+  const opened = await server.ensureServerNote(note.id);
+  expect(opened.notes.find((n) => n.id === note.id)?.body).toBe(note.markdown);
+  expect(opened.listingGeneration).toBe(next.data.listingGeneration);
+  note.revision = "2";
+  const updated = await server.ensureServerNote(note.id, true);
+  expect(updated.listingGeneration).not.toBe(next.data.listingGeneration);
   await expect(
     server.readNotePage({ ...filter, tag: "missing" }),
   ).rejects.toThrow("标签已变化");

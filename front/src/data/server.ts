@@ -984,12 +984,18 @@ async function refreshNotes(
   }
   if (boot.library_epoch !== epoch || boot.library_id !== library)
     throw Error("知识库已切换，请重新读取");
+  // Loading the body of an unchanged row must not reset paging or scroll.
+  const listingChanged =
+    window?.tree ||
+    removed.length > 0 ||
+    patch.notes.some((n) => visible.get(n.id)?.revision !== n.revision);
   // No uncommitted window may become the module's visible state.
   state = {
     ...(window?.mergeTasks?.(state) ?? state),
-    listingGeneration: state.listingGeneration
-      ? ++listingGeneration
-      : undefined,
+    listingGeneration:
+      state.listingGeneration && listingChanged
+        ? ++listingGeneration
+        : state.listingGeneration,
     notes: [
       ...state.notes.filter((n) => !selected.has(n.id)),
       ...patch.notes.map((n) => ({ ...n, cached })),

@@ -106,7 +106,9 @@ export function AnchoredMenu({
         Math.min(rect.bottom + 4, window.innerHeight - menu.offsetHeight - 8),
       ),
     });
-    menu.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
+    menu
+      .querySelector<HTMLButtonElement>("button:not(:disabled)")
+      ?.focus({ preventScroll: true });
     const outside = (event: PointerEvent) => {
       if (
         !menu.contains(event.target as Node) &&
@@ -115,7 +117,15 @@ export function AnchoredMenu({
         closeRef.current();
     };
     const moved = (event: Event) => {
-      if (!menu.contains(event.target as Node)) closeRef.current();
+      // A click can be delivered before the scroll that revealed the trigger.
+      const current = anchor.getBoundingClientRect();
+      if (
+        event.type === "resize" ||
+        !anchor.isConnected ||
+        current.top !== rect.top ||
+        current.left !== rect.left
+      )
+        closeRef.current();
     };
     document.addEventListener("pointerdown", outside);
     window.addEventListener("resize", moved);
@@ -124,7 +134,8 @@ export function AnchoredMenu({
       document.removeEventListener("pointerdown", outside);
       window.removeEventListener("resize", moved);
       document.removeEventListener("scroll", moved, true);
-      if (menu.contains(document.activeElement)) anchor.focus();
+      if (menu.contains(document.activeElement))
+        anchor.focus({ preventScroll: true });
     };
   }, [anchor]);
   return createPortal(
@@ -144,7 +155,7 @@ export function AnchoredMenu({
       onKeyDown={(e) => {
         if (e.key === "Escape" || e.key === "Tab") {
           if (e.key === "Escape") e.preventDefault();
-          anchor.focus();
+          anchor.focus({ preventScroll: true });
           onClose();
         } else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) {
           e.preventDefault();
