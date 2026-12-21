@@ -4,7 +4,7 @@ import { api, write } from "../data/server";
 import { useLibrary } from "../data/context";
 import { readTask } from "../data/tasks";
 import { expected } from "../captures/client";
-import { Empty } from "../components/Primitives";
+import { Empty, Icon } from "../components/Primitives";
 import {
   type Controls,
   type Filter,
@@ -75,6 +75,9 @@ export function Views({ c, id }: { c: Controls; id?: string }) {
     [legacy, setLegacy] = useState<{ key: string; ids: string[] }>(),
     [undo, revert] = useState<{ id: string; revision: number }>();
   const { kind, project, area, query, status, layout, collection } = f;
+  const [advanced, expand] = useState(false);
+  const [name, setName] = useState<string>();
+  const filters = [project, area, collection, status].filter(Boolean).length;
   const update = (part: Partial<Filter>) => change({ ...f, ...part });
   const old = d.collections.find((x) => x.id === collection);
   const condition = JSON.stringify([old?.id, old?.filters_json]);
@@ -142,17 +145,10 @@ export function Views({ c, id }: { c: Controls; id?: string }) {
       navigate("/projects/" + row.id + "?finish=1");
       return;
     }
+    // 任务可直接重开，列表与看板共用同一套状态切换。
     if (
-      !undoing &&
-      !confirm(
-        "将「" +
-          row.title +
-          "」从" +
-          (labels[tag(row)] || tag(row)) +
-          "改为" +
-          labels[to] +
-          "？实体目录保持不变。",
-      )
+      kind !== "task" &&
+      !confirm("将「" + row.title + "」改为" + labels[to] + "？")
     )
       return;
     lock(true);
@@ -240,6 +236,7 @@ export function Views({ c, id }: { c: Controls; id?: string }) {
     <div
       key={x.id}
       className="resource-row"
+      data-done={kind === "task" && tag(x) === "Done"}
       draggable={layout === "board"}
       onDragStart={(e) =>
         e.dataTransfer.setData("application/gulunote-" + kind, x.id)
@@ -247,11 +244,7 @@ export function Views({ c, id }: { c: Controls; id?: string }) {
     >
       <div>
         <Link to={href(kind, x.id)}>{x.title}</Link>
-        {layout !== "board" && (
-          <small>
-            {[labels[tag(x)] || tag(x), when(x)].filter(Boolean).join(" · ")}
-          </small>
-        )}
+        {layout === "list" && when(x) && <small>{when(x)}</small>}
       </div>
       {["project", "clip"].includes(kind) && (
         <Star c={c} kind={kind} id={x.id} />
@@ -277,17 +270,43 @@ export function Views({ c, id }: { c: Controls; id?: string }) {
   );
   return (
     <>
-      <div className="resource-tools">
-        <select
-          aria-label="保存的视图"
-          value={id || ""}
-          onChange={(e) =>
-            navigate("/resources/views/" + e.target.value + "?" + params)
-          }
-        >
-          <option value="">对象总览</option>
-          <Options items={d.views} />
-        </select>
+      <div className="resource-tools view-options">
+        {!!d.views.length && (
+          <div className="view-preset">
+            <select
+              aria-label="保存的视图"
+              value={id || ""}
+              onChange={(e) =>
+                navigate("/resources/views/" + e.target.value + "?" + params)
+              }
+            >
+              <option value="">对象总览</option>
+              <Options items={d.views} />
+            </select>
+            {saved && (
+              <>
+                <Star c={c} kind="view" id={saved.id} />
+                <button
+                  className="icon-btn"
+                  disabled={c.busy}
+                  aria-label="删除视图"
+                  title="删除视图"
+                  onClick={() => {
+                    if (confirm("删除该视图？其中的内容将保留。"))
+                      void c
+                        .save("views/" + id + "/delete", {
+                          expected_revision: String(saved.revision),
+                        })
+                        .then(() => navigate("/resources/views?" + params))
+                        .catch(() => {});
+                  }}
+                >
+                  <Icon name="trash" />
+                </button>
+              </>
+            )}
+          </div>
+        )}
         <select
           aria-label="浏览对象"
           value={kind}
@@ -317,95 +336,151 @@ export function Views({ c, id }: { c: Controls; id?: string }) {
           {columns.length > 0 && <option value="board">分类看板</option>}
           {kind === "task" && <option value="calendar">按日期</option>}
         </select>
-        <button
-          className="secondary"
-          disabled={c.busy || !!restricted}
-          onClick={() => {
-            const title = prompt("视图名称")?.trim();
-            if (title)
-              void c
-                .save("views", { title, filters: f })
-                .then((r) =>
-                  navigate("/resources/views/" + r.id + "?" + params),
-                )
-                .catch(() => {});
-          }}
-        >
-          {id ? "另存为" : "保存视图"}
-        </button>
-        {saved && (
-          <>
-            <Star c={c} kind="view" id={saved.id} />
-            <button
-              className="text-button"
-              onClick={() => {
-                if (confirm("删除该视图？其中的内容将保留。"))
-                  void c
-                    .save("views/" + id + "/delete", {
-                      expected_revision: String(saved.revision),
-                    })
-                    .then(() => navigate("/resources/views?" + params))
-                    .catch(() => {});
-              }}
-            >
-              删除视图
-            </button>
-          </>
+        {name === undefined && (
+          <button
+            className="text-button view-save"
+            disabled={c.busy || !!restricted}
+            onClick={() => setName("")}
+          >
+            {id ? "另存为" : "保存视图"}
+          </button>
         )}
       </div>
-      <div className="resource-tools">
+      {name !== undefined && (
+        <form
+          className="resource-tools view-naming"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!name.trim() || c.busy || restricted) return;
+            void c
+              .save("views", { title: name.trim(), filters: f })
+              .then((r) => navigate("/resources/views/" + r.id + "?" + params))
+              .catch(() => {});
+          }}
+        >
+          <input
+            autoFocus
+            value={name}
+            placeholder="视图名称"
+            aria-label="视图名称"
+            disabled={c.busy}
+            onChange={(e) => setName(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape" && !e.nativeEvent.isComposing)
+                setName(undefined);
+            }}
+          />
+          <button
+            className="primary"
+            disabled={c.busy || !name.trim() || !!restricted}
+          >
+            保存
+          </button>
+          <button
+            type="button"
+            className="text-button"
+            disabled={c.busy}
+            onClick={() => setName(undefined)}
+          >
+            取消
+          </button>
+        </form>
+      )}
+      <div className="resource-controls view-controls">
+        <span>{rows.length} 项</span>
         <input
           type="search"
           value={query}
           aria-label="筛选标题"
-          placeholder="标题包含，多项用 | 分隔"
+          placeholder="搜索标题"
+          title="多个关键词用 | 分隔"
           onChange={(e) => update({ query: e.target.value })}
         />
-        {kind === "note" && (
-          <select
-            aria-label="兼容合集"
-            value={collection}
-            onChange={(e) => update({ collection: e.target.value })}
+        {(kind === "task" ||
+          d.enabled.projects ||
+          (kind === "note" && d.collections.length > 0) ||
+          !!filters) && (
+          <button
+            className="text-button"
+            aria-expanded={advanced}
+            aria-controls="view-filters"
+            onClick={() => expand(!advanced)}
           >
-            <option value="">全部笔记</option>
-            {d.collections.map((x) => (
-              <option key={x.id} value={x.id}>
-                {x.name}
-              </option>
-            ))}
-          </select>
+            <Icon name="filter" /> 筛选{filters > 0 && " · " + filters}
+          </button>
         )}
-        {kind === "task" && (
-          <select
-            aria-label="任务状态"
-            value={status}
-            onChange={(e) => update({ status: e.target.value })}
-          >
-            <option value="">全部状态</option>
-            <option value="open">未完成</option>
-            <option value="Done">已完成</option>
-          </select>
-        )}
-        <select
-          aria-label="限定项目"
-          value={project}
-          disabled={!!ownerProject}
-          onChange={(e) => update({ project: e.target.value })}
-        >
-          <option value="">所有项目</option>
-          <Options items={d.projects} />
-        </select>
-        <select
-          aria-label="限定领域"
-          value={area}
-          disabled={!!ownerArea}
-          onChange={(e) => update({ area: e.target.value })}
-        >
-          <option value="">所有领域</option>
-          <Options items={d.areas} />
-        </select>
-        <span>{rows.length} 项</span>
       </div>
+      {advanced && (
+        <div id="view-filters" className="resource-filters">
+          {kind === "note" && !!d.collections.length && (
+            <select
+              aria-label="限定合集"
+              value={collection}
+              onChange={(e) => update({ collection: e.target.value })}
+            >
+              <option value="">全部笔记</option>
+              {d.collections.map((x) => (
+                <option key={x.id} value={x.id}>
+                  {x.name}
+                </option>
+              ))}
+            </select>
+          )}
+          {kind === "task" && (
+            <select
+              aria-label="任务状态"
+              value={status}
+              onChange={(e) => update({ status: e.target.value })}
+            >
+              <option value="">全部状态</option>
+              <option value="open">未完成</option>
+              <option value="Done">已完成</option>
+            </select>
+          )}
+          {d.enabled.projects && (
+            <select
+              aria-label="限定项目"
+              value={project}
+              disabled={!!ownerProject}
+              onChange={(e) => update({ project: e.target.value })}
+            >
+              <option value="">所有项目</option>
+              <Options items={d.projects} />
+            </select>
+          )}
+          {d.enabled.projects && (
+            <select
+              aria-label="限定领域"
+              value={area}
+              disabled={!!ownerArea}
+              onChange={(e) => update({ area: e.target.value })}
+            >
+              <option value="">所有领域</option>
+              <Options items={d.areas} />
+            </select>
+          )}
+          {!!(
+            status ||
+            collection ||
+            (!ownerProject && project) ||
+            (!ownerArea && area)
+          ) && (
+            <button
+              className="text-button"
+              onClick={() =>
+                update({
+                  collection: "",
+                  status: "",
+                  project: ownerProject,
+                  area: ownerArea,
+                })
+              }
+            >
+              重置筛选
+            </button>
+          )}
+        </div>
+      )}
       {restricted && (
         <p role="alert">视图范围已失效，请核对项目、领域或合集。</p>
       )}
@@ -475,7 +550,7 @@ export function Views({ c, id }: { c: Controls; id?: string }) {
           </thead>
           <tbody>
             {rows.map((x) => (
-              <tr key={x.id}>
+              <tr key={x.id} data-done={kind === "task" && tag(x) === "Done"}>
                 <td>
                   <Link to={href(kind, x.id)}>{x.title}</Link>
                 </td>

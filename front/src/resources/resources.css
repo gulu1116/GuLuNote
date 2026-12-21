@@ -163,24 +163,24 @@
 }
 
 .resources .page-head .resource-head-actions,
-.clip-controls,
-.clip-filters {
+.resource-controls,
+.resource-filters {
   display: flex;
   align-items: center;
   gap: 10px;
   flex: none;
 }
-.clip-controls input {
+.resource-controls input {
   flex: 1;
   max-width: 360px;
   margin-left: auto;
 }
-.clip-controls small {
+.resource-controls small {
   color: var(--sub);
   white-space: nowrap;
 }
-.clip-controls .text-button,
-.clip-filters .text-button,
+.resource-controls .text-button,
+.resource-filters .text-button,
 .clip-row .clip-read {
   min-height: 40px;
   display: inline-flex;
@@ -191,17 +191,17 @@
   font-size: 14px;
   padding-inline: 6px;
 }
-.clip-controls .text-button[aria-expanded="true"],
-.clip-controls .text-button:hover,
-.clip-filters .text-button:hover,
+.resource-controls .text-button[aria-expanded="true"],
+.resource-controls .text-button:hover,
+.resource-filters .text-button:hover,
 .clip-row .clip-read:hover {
   color: var(--accent);
 }
-.clip-filters {
+.resource-filters {
   padding: 12px 0;
   flex-wrap: wrap;
 }
-.clip-filters select {
+.resource-filters select {
   flex: 1 1 130px;
   max-width: 224px;
 }
@@ -246,21 +246,21 @@
   .resources .resource-tabs a {
     white-space: nowrap;
   }
-  .clip-controls {
+  .resource-controls {
     gap: 6px;
   }
-  .clip-controls small,
+  .resource-controls small,
   .clip-read span {
     display: none;
   }
-  .clip-controls :is(input, select) {
+  .resource-controls :is(input, select) {
     min-height: 40px;
   }
-  .clip-filters {
+  .resource-filters {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .clip-filters select {
+  .resource-filters select {
     width: 100%;
     min-height: 40px;
     max-width: none;
@@ -296,4 +296,70 @@
 .resource-form :is(textarea, input)::placeholder {
   color: var(--sub);
   opacity: 1;
+}
+
+.view-preset {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 4px;
+}
+.view-preset .text-button {
+  min-width: 36px;
+  min-height: 38px;
+  font-size: 20px;
+}
+.view-options .view-save {
+  margin-left: auto;
+  min-height: 38px;
+  color: var(--accent);
+}
+.view-options .icon-btn {
+  color: var(--sub);
+  border-color: transparent;
+  background: none;
+}
+.view-controls span {
+  font-size: 13px;
+  color: var(--sub);
+  white-space: nowrap;
+}
+.view-controls button {
+  flex: none;
+}
+.view-controls input {
+  min-width: 0;
+}
+.view-naming input {
+  flex: 1;
+}
+.resources [data-done="true"] a {
+  color: var(--sub);
+  text-decoration: line-through;
+}
+@media (max-width: 600px) {
+  .view-options {
+    gap: 6px;
+    margin: 0 0 6px;
+  }
+  .view-options select {
+    flex: 1 1 80px;
+    min-height: 38px;
+    padding-inline: 6px;
+  }
+  .view-preset {
+    flex-basis: 100%;
+  }
+  .view-preset select {
+    max-width: none;
+  }
+  .view-naming button {
+    padding-inline: 8px;
+  }
+  .resources :is(td, th) {
+    padding: 10px 4px;
+  }
+  .resources table :not(:first-child):is(td, th) {
+    white-space: nowrap;
+  }
 }

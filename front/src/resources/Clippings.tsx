@@ -418,7 +418,7 @@ export function Clippings({ c, id }: { c: Controls; id?: string }) {
     <>
       {clips.length > 0 && (
         <>
-          <div className="clip-controls">
+          <div className="resource-controls">
             <select
               aria-label="阅读状态"
               title="未读包含待读和在读"
@@ -449,7 +449,7 @@ export function Clippings({ c, id }: { c: Controls; id?: string }) {
             </button>
           </div>
           {advanced && (
-            <div className="clip-filters" id="clip-filters">
+            <div className="resource-filters" id="clip-filters">
               <select
                 aria-label="载体"
                 value={type}
