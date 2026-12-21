@@ -36,6 +36,13 @@
 .oc-flex label {
   flex: 1 1 150px;
 }
+.oc-switch {
+  gap: 3px;
+  width: fit-content;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--soft);
+}
 .oc-switch button {
   padding: 7px 13px;
   background: transparent;
@@ -45,7 +52,8 @@
   cursor: pointer;
 }
 .oc-switch button[aria-pressed="true"] {
-  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  background: rgb(var(--paper));
+  box-shadow: 0 1px 4px #0002;
   color: var(--accent);
   font-weight: 600;
 }
@@ -116,4 +124,128 @@
   padding: 10px;
   background: var(--soft);
   border-radius: 8px;
+}
+
+.oc-dates,
+.oc-handoff {
+  container-type: inline-size;
+}
+.oc-date-actions {
+  margin-bottom: 0;
+  gap: 14px;
+}
+.oc-date-actions button {
+  font-size: 13px;
+  min-height: 36px;
+}
+.oc-date-actions .text-button:last-child {
+  margin-left: auto;
+  color: var(--sub);
+}
+.oc-results {
+  margin-top: 14px;
+}
+.oc-result {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  text-align: left;
+  color: var(--ink);
+  font-size: 15px;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  padding: 14px 8px;
+}
+.oc-result span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.oc-result svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  color: var(--sub);
+}
+.oc-result:hover {
+  background: var(--soft);
+  color: var(--accent);
+}
+.oc-source {
+  gap: 14px;
+  border-bottom: 1px solid var(--line);
+  padding-block: 4px 10px;
+}
+.oc-source .oc-grow {
+  flex: 1 1 140px;
+  text-decoration: none;
+}
+.oc-source button {
+  font-size: 13px;
+  min-height: 36px;
+}
+.oc-handoff .oc-card label:has(input[type="checkbox"]) {
+  display: block;
+  cursor: pointer;
+  line-height: 1.5;
+}
+.oc-handoff .oc-card label:has(input[type="checkbox"]) + small {
+  margin-left: 27px;
+}
+.oc-handoff .oc-card input[type="checkbox"] {
+  margin: 0 6px 0 0;
+}
+.oc-handoff .oc-card .oc-task-title {
+  flex-grow: 2;
+}
+.oc-handoff .oc-card .oc-flex {
+  margin-bottom: 0;
+}
+.oc-handoff .oc-selected {
+  border-color: var(--accent);
+}
+.oc-handoff h3 {
+  margin-top: 16px;
+}
+@container (max-width:480px) {
+  .oc-card {
+    padding: 10px;
+  }
+  .oc-date-actions {
+    gap: 4px;
+    justify-content: space-between;
+  }
+  .oc-date-actions button {
+    padding-inline: 4px;
+  }
+  .oc-date-actions .text-button:last-child {
+    margin-left: 0;
+  }
+  .oc-source {
+    gap: 6px;
+  }
+  .oc-source .oc-grow {
+    flex-basis: 110px;
+  }
+  .oc-source button {
+    padding-inline: 6px;
+  }
+  .oc-handoff .oc-card .oc-flex label {
+    flex-basis: 100%;
+  }
+}
+
+.oc-handoff .oc-decision {
+  justify-content: space-between;
+  gap: 5px;
+}
+.oc-handoff .oc-decision h3 {
+  margin: 0;
+}
+.oc-handoff .oc-decision .primary {
+  font-size: 13px;
+  padding-inline: 10px;
+  min-height: 36px;
 }

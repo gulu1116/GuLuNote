@@ -1,5 +1,5 @@
 import { useSearchParams } from "react-router-dom";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Icon, Modal } from "../components/Primitives";
 import { type Clock, useRoutine, percent, moveDay } from "./shared";
 
@@ -44,6 +44,7 @@ export default function Habits() {
   const [week, setWeek] = useState(params.get("day") || "");
   const [month, setMonth] = useState("");
   const [view, setView] = useState<"grid" | "list" | "manage">("grid");
+  const calendar = useRef<HTMLElement>(null);
   const [selected, setSelected] = useState("");
   const [editing, setEditing] = useState<Habit | null>();
   const [record, setRecord] = useState<{ row: Habit; day: string }>();
@@ -81,6 +82,15 @@ export default function Habits() {
   const planned = data.calendar.filter(
     (d) => chosen && d <= today && d in chosen.cells,
   ).length;
+  function showMonth(row: Habit) {
+    setSelected(row.id);
+    calendar.current?.scrollIntoView({
+      block: "nearest",
+      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
+        ? "instant"
+        : "smooth",
+    });
+  }
   const controls = (
     <button className="primary" onClick={() => setEditing(null)}>
       <Icon name="plus" />
@@ -175,41 +185,44 @@ export default function Habits() {
       <header className="rt-row">
         <h2>
           习惯打卡{" "}
-          <small>
-            今天 {hits}/{due}
-          </small>
+          {due > 0 && (
+            <small>
+              今天 {hits}/{due}
+            </small>
+          )}
         </h2>
         {controls}
       </header>
-      <div className="rt-row">
-        <div className="rt-row rt-tabs">
-          {(["grid", "list", "manage"] as const).map((v, i) => (
-            <button
-              key={v}
-              aria-pressed={view === v}
-              onClick={() => setView(v)}
+      {data.targets.length > 0 && (
+        <div className="rt-row rt-habit-bar">
+          <div className="rt-row rt-tabs">
+            {(["grid", "list", "manage"] as const).map((v, i) => (
+              <button
+                key={v}
+                aria-pressed={view === v}
+                onClick={() => setView(v)}
+              >
+                {["周历", "今天", "管理"][i]}
+              </button>
+            ))}
+          </div>
+          <label>
+            <select
+              aria-label="写入日记"
+              value={data.period ? data.diary : "off"}
+              disabled={!data.period || busy}
+              onChange={(e) =>
+                submit({ action: "settings", diary: e.target.value })
+              }
             >
-              {["周格", "今日清单", "管理"][i]}
-            </button>
-          ))}
+              <option value="off">不写日记</option>
+              <option value="existing">仅写已有日记</option>
+              <option value="ask">缺日记时询问</option>
+            </select>
+          </label>
+          {!data.period && <small>开启周期笔记后可用</small>}
         </div>
-        <label>
-          写入日记{" "}
-          <select
-            aria-label="写入日记"
-            value={data.period ? data.diary : "off"}
-            disabled={!data.period || busy}
-            onChange={(e) =>
-              submit({ action: "settings", diary: e.target.value })
-            }
-          >
-            <option value="off">关闭</option>
-            <option value="existing">仅写已有</option>
-            <option value="ask">缺失时询问</option>
-          </select>
-        </label>
-        {!data.period && <small>开启周期笔记后可用</small>}
-      </div>
+      )}
       {warning}
       {deferred && data.diary === "ask" && data.period && !ask && (
         <div className="rt-row">
@@ -232,7 +245,7 @@ export default function Habits() {
       </span>
       <div className={view === "grid" && chosen ? "rt-grid-layout" : ""}>
         <div>
-          {view === "grid" && (
+          {view === "grid" && goals.length > 0 && (
             <div className="rt-row rt-week">
               <button
                 aria-label="上一周"
@@ -250,12 +263,9 @@ export default function Habits() {
               >
                 <Icon name="chevron-right" />
               </button>
-              <button
-                disabled={data.days[6] >= today}
-                onClick={() => setWeek("")}
-              >
-                本周
-              </button>
+              {data.days[6] < today && (
+                <button onClick={() => setWeek("")}>回到本周</button>
+              )}
             </div>
           )}
           {!goals.length && (
@@ -276,11 +286,16 @@ export default function Habits() {
                 <div className="rt-goal-title">
                   <button
                     className="rt-plain"
+                    title={view === "grid" ? "查看月历" : "编辑目标"}
+                    aria-label={
+                      (view === "grid" ? "查看月历 · " : "编辑目标 · ") +
+                      row.title
+                    }
                     onClick={() =>
-                      view === "grid" ? setSelected(row.id) : setEditing(row)
+                      view === "grid" ? showMonth(row) : setEditing(row)
                     }
                   >
-                    {title(row)}
+                    {title(row)} {view === "grid" && <Icon name="calendar" />}
                   </button>
                   <small>
                     {row.status !== "active" || view === "manage"
@@ -404,10 +419,10 @@ export default function Habits() {
           {view === "grid" && goals.length > 0 && (
             <small>○ 待完成　✓ 已完成　— 未计划　… 未来</small>
           )}
-          {summary}
+          {goals.length > 0 && summary}
         </div>
         {view === "grid" && chosen && (
-          <aside className="rt-card rt-month">
+          <aside className="rt-card rt-month" ref={calendar}>
             <header className="rt-row">
               <button
                 aria-label="上一月"
@@ -455,7 +470,6 @@ export default function Habits() {
                 </span>
               ))}
             </div>
-            <small>点击目标名称查看对应月份。</small>
           </aside>
         )}
       </div>

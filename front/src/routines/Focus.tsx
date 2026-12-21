@@ -269,7 +269,11 @@ export default function Focus() {
   const disabled = busy || disconnected || active?.status === "completed";
   const compact = params.has("mini");
   const durationPicker = (
-    <div className="rt-row rt-center rt-duration">
+    <div
+      className="rt-row rt-center rt-duration"
+      role="group"
+      aria-label="专注时长"
+    >
       {[25, 45, 60].map((v) => (
         <button
           key={v}
@@ -280,8 +284,9 @@ export default function Focus() {
           {v} 分
         </button>
       ))}
-      <label>
+      <label title="自定义分钟">
         <input
+          onFocus={(e) => e.currentTarget.select()}
           aria-label="自定义分钟"
           type="number"
           value={minutes}
@@ -295,7 +300,7 @@ export default function Focus() {
     </div>
   );
   return (
-    <section className="rt">
+    <section className="rt rt-focus">
       {warning}
       <header className="rt-row">
         <h2>专注计时</h2>
@@ -359,7 +364,7 @@ export default function Focus() {
                 ? active.minutes + " 分钟 · 本轮"
                 : restSeconds
                   ? "放松片刻"
-                  : "保持专心"}
+                  : ""}
             </small>
           </div>
           {active ? (
@@ -369,7 +374,7 @@ export default function Focus() {
               <button className="rt-plain" onClick={() => setPicker(true)}>
                 {binding
                   ? types[binding.kind] + " · " + binding.title
-                  : "纯专注 · 选择绑定对象"}{" "}
+                  : "关联任务、项目或笔记"}{" "}
                 <Icon name="edit" />
               </button>
               {durationPicker}
@@ -477,29 +482,36 @@ export default function Focus() {
                 </button>
               ))}
             </div>
-            <small>
-              完成 {week.completed} 轮 · 提前结束 {week.stopped} 轮
-            </small>
+            {week.stopped > 0 && <small>提前结束 {week.stopped} 轮</small>}
             <header className="rt-row">
               <h3>开始时段</h3>
               <small>本周 · {timezone}</small>
             </header>
-            <div className="rt-hours">
-              {week.hours.map((n, i) => (
-                <span
-                  key={i}
-                  title={i + " 时 · " + n + " 轮"}
-                  style={{
-                    height: Math.max(3, (n * 36) / Math.max(...week.hours, 1)),
-                  }}
-                />
-              ))}
-            </div>
-            <div className="rt-row">
-              <small>00:00</small>
-              <small>12:00</small>
-              <small>24:00</small>
-            </div>
+            {week.hours.some((n) => n > 0) ? (
+              <>
+                <div className="rt-hours">
+                  {week.hours.map((n, i) => (
+                    <span
+                      key={i}
+                      title={i + " 时 · " + n + " 轮"}
+                      style={{
+                        height: Math.max(
+                          3,
+                          (n * 36) / Math.max(...week.hours, 1),
+                        ),
+                      }}
+                    />
+                  ))}
+                </div>
+                <div className="rt-row">
+                  <small>00:00</small>
+                  <small>12:00</small>
+                  <small>24:00</small>
+                </div>
+              </>
+            ) : (
+              <small>本周还没有专注记录。</small>
+            )}
           </div>
         )}
       </div>
@@ -515,7 +527,7 @@ export default function Focus() {
               onChange={(e) => setDay(e.target.value)}
             />
           </header>
-          {!details.items.length && <small>这一天还没有结束的专注记录。</small>}
+          {!details.items.length && <small>当天暂无已结束的专注记录。</small>}
           {details.items.map((item) => (
             <div className="rt-row rt-line" key={item.id}>
               <div>

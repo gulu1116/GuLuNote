@@ -86,6 +86,9 @@
   grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
   gap: 18px;
 }
+.rt-focus-layout > .rt-card {
+  margin-block: 0;
+}
 .rt-grid-layout {
   grid-template-columns: minmax(0, 1fr) minmax(295px, 0.62fr);
   align-items: start;
@@ -126,7 +129,7 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 18px;
+  gap: 14px;
   justify-content: center;
 }
 .rt-timer .primary {
@@ -244,7 +247,7 @@
   margin: 14px 0;
   justify-content: flex-start;
 }
-.rt-week button:last-child {
+.rt-week button:nth-child(4) {
   margin-left: auto;
 }
 .rt-goal {
@@ -328,13 +331,11 @@
   .rt-focus-layout,
   .rt-grid-layout {
     grid-template-columns: minmax(0, 1fr);
-    gap: 1px;
+    gap: 12px;
   }
-  .rt-month {
-    display: none;
-  }
+
   .rt-ring {
-    width: min(225px, 87%);
+    width: min(198px, 82%);
   }
 }
 @container (max-width:420px) {
@@ -371,15 +372,94 @@
 }
 @container (max-width:340px) {
   .rt-grid button.rt-cell small {
-    max-width: 22px;
-  }
-  .rt-grid button.rt-cell {
-    min-height: 73px;
+    font-size: 11px;
+    white-space: nowrap;
   }
   .rt-card.rt-goal {
     padding-inline: 6px;
   }
   .rt-week button {
     padding-inline: 6px;
+  }
+}
+
+.rt-month {
+  scroll-margin-block: 70px;
+}
+.rt-goal-title button svg {
+  width: 14px;
+  height: 14px;
+  color: var(--sub);
+}
+.rt-habit-bar select {
+  color: var(--sub);
+  font-size: 13px;
+  padding-right: 26px;
+}
+.rt-focus .rt-ring small:empty {
+  display: none;
+}
+.rt-focus .rt-trend + header {
+  margin-top: 26px;
+}
+.rt-focus .rt-duration,
+.rt-form .rt-duration {
+  padding: 4px;
+  background: var(--soft);
+  border-radius: 10px;
+  gap: 4px;
+}
+.rt .rt-duration button {
+  background: transparent;
+  border: 0;
+  font-size: 14px;
+}
+.rt .rt-duration button[aria-pressed="true"] {
+  background: rgb(var(--paper));
+  box-shadow: 0 1px 3px #0002;
+}
+.rt .rt-duration label {
+  font-size: 13px;
+  color: var(--sub);
+  padding-inline: 3px;
+}
+.rt .rt-duration input {
+  width: 60px;
+  padding-inline: 6px;
+}
+.rt-timer .rt-row button.primary {
+  min-height: 42px;
+}
+.rt-timer > .rt-plain {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+@container (max-width:420px) {
+  .rt-timer {
+    gap: 10px;
+  }
+  .rt-habit-bar .rt-tabs button {
+    font-size: 13px;
+    padding-inline: 7px;
+  }
+  .rt-habit-bar .rt-tabs {
+    gap: 2px;
+  }
+  .rt-habit-bar select {
+    padding-left: 6px;
+    max-width: 122px;
+  }
+  .rt-focus .rt-duration {
+    gap: 2px;
+  }
+  .rt .rt-duration input {
+    width: 52px;
+  }
+  .rt .rt-duration button {
+    padding-inline: 6px;
+    font-size: 13px;
+  }
+  .rt-goal .rt-cell {
+    min-height: 54px;
   }
 }

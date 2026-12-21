@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Icon } from "../components/Primitives";
 import { Link } from "react-router-dom";
 import { api, write } from "../data/server";
 import { expected, type Proof } from "../captures/client";
@@ -85,6 +86,8 @@ function download(source: Source, body: string) {
 }
 export default function Handoff() {
   const { reload } = useLibrary();
+  const [offline, setOffline] = useState(false);
+  const [searching, setSearching] = useState(true);
   const [query, search] = useState(""),
     [results, list] = useState<{ id: string; title: string }[]>([]);
   const [source, show] = useState<Source>(),
@@ -97,23 +100,34 @@ export default function Handoff() {
     [body, preview] = useState<string>();
   const request = useRef({ key: "", id: "" });
   useEffect(() => {
+    if (source) return;
     const ctl = new AbortController();
+    setSearching(true);
     const timer = setTimeout(() => {
       api("/handoff?q=" + encodeURIComponent(query), {
         signal: ctl.signal,
       })
         .then((data) => {
-          if (!ctl.signal.aborted) list(data.items);
+          if (!ctl.signal.aborted) {
+            list(data.items);
+            fail("");
+          }
         })
         .catch(() => {
-          if (!ctl.signal.aborted) fail("读取笔记列表失败。");
+          if (!ctl.signal.aborted) {
+            list([]);
+            fail("读取笔记列表失败，请重新搜索。");
+          }
+        })
+        .finally(() => {
+          if (!ctl.signal.aborted) setSearching(false);
         });
     }, 170);
     return () => {
       ctl.abort();
       clearTimeout(timer);
     };
-  }, [query]);
+  }, [query, source]);
   async function run(action: () => Promise<void>) {
     if (busy) return;
     lock(true);
@@ -221,11 +235,22 @@ export default function Handoff() {
     );
   }
   return (
-    <section className="occasion-tool">
-      <h2>提取行动与离线交接</h2>
-      <p className="oc-muted">
-        选择一篇笔记，核对未勾选事项及已有分析。不会调用新模型或自动外发。
-      </p>
+    <section className="occasion-tool oc-handoff">
+      <div className="oc-switch" role="group" aria-label="交接方式">
+        <button aria-pressed={!offline} onClick={() => setOffline(false)}>
+          提取任务
+        </button>
+        <button aria-pressed={offline} onClick={() => setOffline(true)}>
+          离线交接
+        </button>
+      </div>
+      {!source && (
+        <p className="oc-muted">
+          {offline
+            ? "选一篇笔记，预览只读副本或核对离线清单。"
+            : "从笔记的未勾选事项和已有分析中选取任务。不会调用新模型或自动外发。"}
+        </p>
+      )}
       {error && <p role="alert">{error}</p>}
       {!source ? (
         <>
@@ -236,23 +261,34 @@ export default function Handoff() {
             value={query}
             onChange={(e) => search(e.target.value)}
           />
-          {results.map((note) => (
-            <div className="oc-flex" key={note.id}>
-              <span className="oc-grow">{note.title}</span>
-              <button
-                className="secondary"
-                disabled={busy}
-                onClick={() => run(() => load(note.id))}
-              >
-                选用
-              </button>
+          {searching ? (
+            <p className="oc-muted" role="status">
+              正在查找…
+            </p>
+          ) : (
+            <div className="oc-results">
+              {results.map((note) => (
+                <button
+                  className="oc-result"
+                  key={note.id}
+                  disabled={busy}
+                  onClick={() => run(() => load(note.id))}
+                >
+                  <span>{note.title || "未命名笔记"}</span>
+                  <Icon name="chevron-right" />
+                </button>
+              ))}
+              {!results.length && !error && (
+                <p className="oc-muted">
+                  {query ? "未找到匹配的笔记。" : "暂无可用笔记。"}
+                </p>
+              )}
             </div>
-          ))}
-          {!results.length && <p>暂无匹配笔记</p>}
+          )}
         </>
       ) : (
         <>
-          <div className="oc-flex">
+          <div className="oc-flex oc-source">
             <Link className="oc-grow" to={"/notes/" + source.proof.id}>
               {source.title} · 版本 {source.proof.revision}
             </Link>
@@ -277,159 +313,176 @@ export default function Handoff() {
             </button>
           </div>
           {message && <p role="status">{message}</p>}
-          {created.map((r) => (
-            <div key={r.key}>
-              <Link to={"/planner?task=" + r.id}>
-                {r.existing ? "查看已有任务" : "打开任务"} · {r.title}
-              </Link>
-            </div>
-          ))}
-          <h3>待确认行动 · 已选 {selected.length}</h3>
-          {!source.items.length && (
-            <p className="oc-muted">
-              暂无候选。可在笔记中用「- [ ] 」记录行动，并启用文内待办。
-            </p>
-          )}
-          {source.items.map((r) => {
-            const value = choices[r.key];
-            return (
-              <div className="oc-card" key={r.key}>
-                <label>
-                  {!r.existing && (
-                    <input
-                      type="checkbox"
-                      disabled={
-                        busy || (!value.selected && selected.length >= 20)
-                      }
-                      checked={value.selected}
-                      onChange={(e) =>
-                        change(r.key, { selected: e.target.checked })
-                      }
-                    />
-                  )}{" "}
-                  {r.quote}
-                </label>
-                <small>
-                  {r.type === "analysis"
-                    ? "已有分析 · " + r.title
-                    : "原文第 " + ((r.position || 0) + 1) + " 行"}{" "}
-                  {r.due_date && "截止 " + r.due_date}{" "}
-                  {r.duplicate && " · 有同名任务，请核对"}
-                </small>
-                {r.existing && (
-                  <Link
-                    to={
-                      (r.existing.target_type === "task"
-                        ? "/planner?task="
-                        : "/notes/") + r.existing.target_id
-                    }
-                  >
-                    查看已转化内容
+          {!offline ? (
+            <>
+              {created.map((r) => (
+                <div key={r.key}>
+                  <Link to={"/planner?task=" + r.id}>
+                    {r.existing ? "查看已有任务" : "打开任务"} · {r.title}
                   </Link>
-                )}
-                {value.selected && (
-                  <div className="oc-flex">
-                    <label>
-                      任务标题
-                      <input
-                        value={value.title}
-                        maxLength={512}
-                        onChange={(e) =>
-                          change(r.key, { title: e.target.value })
-                        }
-                      />
-                    </label>
-                    <label>
-                      计划日
-                      <input
-                        type="date"
-                        value={value.plan_date}
-                        onChange={(e) =>
-                          change(r.key, { plan_date: e.target.value })
-                        }
-                      />
-                    </label>
-                    {source.projects.length > 0 && (
-                      <label>
-                        主项目
-                        <select
-                          value={value.project_id}
-                          onChange={(e) =>
-                            change(r.key, { project_id: e.target.value })
-                          }
-                        >
-                          <option value="">不关联</option>
-                          {source.projects.map((p) => (
-                            <option key={p.id} value={p.id}>
-                              {p.title}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                    )}
-                  </div>
+                </div>
+              ))}
+              <div className="oc-flex oc-decision">
+                <h3>待确认行动 · {source.items.length}</h3>
+                {source.items.some((x) => !x.existing) && (
+                  <button
+                    className="primary"
+                    disabled={
+                      !selected.length ||
+                      busy ||
+                      selected.some((x) => !choices[x.key].title.trim())
+                    }
+                    onClick={() => run(apply)}
+                  >
+                    创建选中任务
+                    {selected.length > 0 && "（" + selected.length + "）"}
+                  </button>
                 )}
               </div>
-            );
-          })}
-          {source.items.some((x) => !x.existing) && (
-            <button
-              className="primary"
-              disabled={
-                !selected.length ||
-                busy ||
-                selected.some((x) => !choices[x.key].title.trim())
-              }
-              onClick={() => run(apply)}
-            >
-              仅创建选中的任务
-            </button>
+              {!source.items.length && (
+                <p className="oc-muted">
+                  暂无候选。可在笔记中用「- [ ] 」记录行动，并启用文内待办。
+                </p>
+              )}
+              {source.items.map((r) => {
+                const value = choices[r.key];
+                return (
+                  <div
+                    className={
+                      "oc-card" + (value.selected ? " oc-selected" : "")
+                    }
+                    key={r.key}
+                  >
+                    <label>
+                      {!r.existing && (
+                        <input
+                          type="checkbox"
+                          disabled={
+                            busy || (!value.selected && selected.length >= 20)
+                          }
+                          checked={value.selected}
+                          onChange={(e) =>
+                            change(r.key, { selected: e.target.checked })
+                          }
+                        />
+                      )}{" "}
+                      {r.quote}
+                    </label>
+                    <small>
+                      {r.type === "analysis"
+                        ? "已有分析 · " + r.title
+                        : "原文第 " + ((r.position || 0) + 1) + " 行"}{" "}
+                      {r.due_date && "截止 " + r.due_date}{" "}
+                      {r.duplicate && " · 有同名任务，请核对"}
+                    </small>
+                    {r.existing && (
+                      <Link
+                        to={
+                          (r.existing.target_type === "task"
+                            ? "/planner?task="
+                            : "/notes/") + r.existing.target_id
+                        }
+                      >
+                        查看已转化内容
+                      </Link>
+                    )}
+                    {value.selected && (
+                      <div className="oc-flex">
+                        <label className="oc-task-title">
+                          任务标题
+                          <input
+                            value={value.title}
+                            maxLength={512}
+                            onChange={(e) =>
+                              change(r.key, { title: e.target.value })
+                            }
+                          />
+                        </label>
+                        <label>
+                          计划日
+                          <input
+                            type="date"
+                            value={value.plan_date}
+                            onChange={(e) =>
+                              change(r.key, { plan_date: e.target.value })
+                            }
+                          />
+                        </label>
+                        {source.projects.length > 0 && (
+                          <label>
+                            主项目
+                            <select
+                              value={value.project_id}
+                              onChange={(e) =>
+                                change(r.key, { project_id: e.target.value })
+                              }
+                            >
+                              <option value="">不关联</option>
+                              {source.projects.map((p) => (
+                                <option key={p.id} value={p.id}>
+                                  {p.title}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </>
+          ) : (
+            <>
+              <h3>只读副本</h3>
+              <p className="oc-muted">
+                仅包含选中笔记的 Markdown
+                正文、来源清单和阅读说明，不包含附件或服务设置。下载前请检查正文中的私人信息。
+              </p>
+              <div className="oc-flex">
+                <button
+                  className="secondary"
+                  disabled={busy}
+                  onClick={() =>
+                    run(async () => preview(await freshCopy(source)))
+                  }
+                >
+                  预览副本
+                </button>
+                {body !== undefined && (
+                  <button
+                    className="primary"
+                    disabled={busy}
+                    onClick={() =>
+                      run(async () => download(source, await freshCopy(source)))
+                    }
+                  >
+                    下载只读包
+                  </button>
+                )}
+              </div>
+              {body !== undefined && <pre>{body}</pre>}
+              <details>
+                <summary>核对离线清单</summary>
+                <p>
+                  选择解压得到的
+                  manifest.json。只比对来源与修订，不读取离线指令，不覆盖原稿。
+                </p>
+                <input
+                  aria-label="选择清单"
+                  type="file"
+                  accept=".json"
+                  disabled={busy}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) void run(() => check(file));
+                    e.target.value = "";
+                  }}
+                />
+                <p role="status">{compare}</p>
+              </details>
+            </>
           )}
-          <h3>只读副本</h3>
-          <p className="oc-muted">
-            仅包含选中笔记的 Markdown
-            正文、来源清单和阅读说明，不包含附件或服务设置。下载前请检查正文中的私人信息。
-          </p>
-          <div className="oc-flex">
-            <button
-              className="secondary"
-              disabled={busy}
-              onClick={() => run(async () => preview(await freshCopy(source)))}
-            >
-              预览副本
-            </button>
-            {body !== undefined && (
-              <button
-                className="primary"
-                disabled={busy}
-                onClick={() =>
-                  run(async () => download(source, await freshCopy(source)))
-                }
-              >
-                下载只读包
-              </button>
-            )}
-          </div>
-          {body !== undefined && <pre>{body}</pre>}
-          <details>
-            <summary>核对离线清单</summary>
-            <p>
-              选择解压得到的
-              manifest.json。只比对来源与修订，不读取离线指令，不覆盖原稿。
-            </p>
-            <input
-              aria-label="选择清单"
-              type="file"
-              accept=".json"
-              disabled={busy}
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (file) void run(() => check(file));
-                e.target.value = "";
-              }}
-            />
-            <p role="status">{compare}</p>
-          </details>
         </>
       )}
     </section>

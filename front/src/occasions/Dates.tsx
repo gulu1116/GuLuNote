@@ -4,7 +4,7 @@ import { api, write } from "../data/server";
 import { expected, scope, type Proof } from "../captures/client";
 import { uid } from "../data/types";
 import { useLibrary } from "../data/context";
-import { Modal } from "../components/Primitives";
+import { Modal, Icon } from "../components/Primitives";
 import "./tools.css";
 
 type Values = {
@@ -184,11 +184,11 @@ export default function Dates() {
     hour: "2-digit",
     minute: "2-digit",
   }).format(new Date(b.as_of));
-  const groups = ["今天", "将要", "已经"];
+  const groups = ["今天", "即将到来", "已过去"];
   return (
-    <section className="occasion-tool">
+    <section className="occasion-tool oc-dates">
       <div className="oc-flex">
-        <h2>倒数与纪念</h2>
+        <h2>重要日子</h2>
         <button
           className="primary"
           onClick={() => {
@@ -201,7 +201,7 @@ export default function Dates() {
             edit(null);
           }}
         >
-          ＋ 记一个重要日子
+          <Icon name="plus" /> 新增日期
         </button>
       </div>
       <div className="oc-switch">
@@ -265,7 +265,7 @@ export default function Dates() {
                         </Link>
                       </div>
                     ))}
-                    <div className="oc-flex">
+                    <div className="oc-flex oc-date-actions">
                       {filter === "active" ? (
                         <>
                           {!current && (
@@ -456,7 +456,9 @@ export default function Dates() {
             <strong>
               {schedule.title} · {schedule.day}
             </strong>
-            {b.reminders ? (
+            {schedule.day < b.today ? (
+              <small>日期已过，仅创建日程。</small>
+            ) : b.reminders ? (
               <>
                 <label>
                   提醒时间
@@ -464,14 +466,23 @@ export default function Dates() {
                     type="time"
                     required
                     value={clock}
-                    onChange={(e) => time(e.target.value)}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      time(next);
+                      if (next && next <= hour)
+                        choose(
+                          offsets.filter(
+                            (n) => before(schedule.day, n) !== b.today,
+                          ),
+                        );
+                    }}
                   />
                 </label>
-                <small>默认不提醒 · {b.timezone}</small>
+                <small>勾选日期后提醒 · {b.timezone}</small>
                 {[0, 1, 2, 3, 7].map((n) => {
                   const day = before(schedule.day, n);
-                  const missed =
-                    day < b.today || (day === b.today && clock <= hour);
+                  if (day < b.today) return null;
+                  const missed = day === b.today && clock <= hour;
                   return (
                     <label key={n}>
                       <input
@@ -486,8 +497,8 @@ export default function Dates() {
                           )
                         }
                       />{" "}
-                      {n ? "提前 " + n + " 天" : "当天"} · {day}{" "}
-                      {missed && "已过，跳过"}
+                      {n ? "提前 " + n + " 天" : "当天"} ·{" "}
+                      {missed ? "请选择稍晚时间" : day}
                     </label>
                   );
                 })}
