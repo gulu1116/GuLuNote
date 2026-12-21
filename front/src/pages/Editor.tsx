@@ -1,3 +1,4 @@
+import "../styles/note-workspace.css";
 import { WritingPanel, useSprint } from "../writing/Panel";
 import { rememberNote } from "../resources/model";
 import { EditorActions } from "../captures";
@@ -785,14 +786,11 @@ function NoteEditor({
     observer.observe(grid);
     return () => observer.disconnect();
   }, [mode]);
+  const activeMode = compact && mode === "split" ? "source" : mode;
   const changeMode = async (m: typeof mode) => {
+    if (m === mode) return;
     if ((await prepareLeave("mode")).some((r) => r.status === "needs-action"))
       return;
-    if (m === "split" && compact) {
-      setMode("source");
-      notify("窗口较窄，已切换为编辑；放大后可再次打开分栏");
-      return;
-    }
     if (m === "rich") setRichKey((k) => k + 1);
     setMode(m);
   };
@@ -1015,6 +1013,8 @@ function NoteEditor({
               className="title-input"
               aria-label="笔记标题"
               maxLength={512}
+              title={title}
+              placeholder="未命名笔记"
               onFocus={(e) => {
                 if (title === "未命名笔记") e.currentTarget.select();
               }}
@@ -1087,31 +1087,40 @@ function NoteEditor({
                   {note.favorite ? "★ 已收藏" : "☆ 收藏"}
                 </button>
               )}
-              <button
-                className="secondary save-version"
-                disabled={busy || composing}
-                onClick={() => void save(true)}
-                title="当前内容会自动保存；点击另留一个可恢复的版本"
-              >
-                {busy ? "正在保存" : "创建历史版本"}
-              </button>
             </div>
           }
         />
         {!demoMode && <SourceWatch note={note} />}
         <div className="editor-toolbar">
-          <div className="segmented" role="tablist" aria-label="编辑模式">
-            {(["rich", "source", "read", "split"] as const).map((m, i) => (
-              <button
-                key={m}
-                role="tab"
-                aria-selected={mode === m}
-                className={mode === m ? "selected" : ""}
-                onClick={() => changeMode(m)}
-              >
-                {["富文本", "Markdown", "预览", "分栏"][i]}
-              </button>
-            ))}
+          <div
+            className="segmented"
+            role="tablist"
+            aria-label="编辑模式"
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+              const tabs = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+              const index = tabs.indexOf(e.target as HTMLButtonElement);
+              if (index < 0) return;
+              e.preventDefault();
+              const next = e.key === "Home" ? 0 : e.key === "End" ? tabs.length - 1 :
+                (index + (e.key === "ArrowLeft" ? -1 : 1) + tabs.length) % tabs.length;
+              tabs[next].focus();
+            }}
+          >
+            {(["rich", "source", "read", "split"] as const).map((m, i) =>
+              m === "split" && compact ? null : (
+                <button
+                  key={m}
+                  role="tab"
+                  tabIndex={activeMode === m ? 0 : -1}
+                  aria-selected={activeMode === m}
+                  className={activeMode === m ? "selected" : ""}
+                  onClick={() => changeMode(m)}
+                >
+                  {["富文本", "Markdown", "预览", "分栏"][i]}
+                </button>
+              ),
+            )}
           </div>
           <div className="action-row">
             <button className="secondary ask-note" disabled={busy||composing} onClick={()=>navigate("/assistant?notes="+encodeURIComponent(note.id))} title="以本篇笔记为来源提问"><Icon name="spark"/>AI 问答</button>
@@ -1133,7 +1142,7 @@ function NoteEditor({
                 整理选段
               </button>
             )}
-            {writingWidth >= 840 && (
+            {writingWidth >= 860 && (
               <>
                 <button
                   className="secondary"
@@ -1169,21 +1178,33 @@ function NoteEditor({
             label="笔记工具"
             onClose={() => setToolsOpen(false)}
           >
-            <button
-              role="menuitem"
-              data-note-panel
-              onClick={() => setPanel("attachments")}
-            >
-              附件 {data!.assets.filter((a) => a.noteId === note.id).length}
-            </button>
+            {writingWidth < 860 && (
+              <button
+                role="menuitem"
+                data-note-panel
+                onClick={() => setPanel("attachments")}
+              >
+                附件 {data!.assets.filter((a) => a.noteId === note.id).length}
+              </button>
+            )}
             {!demoMode && (
               <button role="menuitem" onClick={() => setPanel("structure")}>
                 结构变更
               </button>
             )}
-            <button role="menuitem" onClick={() => setPanel("history")}>
-              版本历史
+            <button
+              role="menuitem"
+              disabled={busy || composing}
+              onClick={() => void save(true)}
+              title="保留一个可恢复的版本"
+            >
+              创建历史版本
             </button>
+            {writingWidth < 860 && (
+              <button role="menuitem" onClick={() => setPanel("history")}>
+                版本历史
+              </button>
+            )}
             <button
               role="menuitem"
               disabled={busy || composing || (!demoMode && !capabilities()?.ai)}
@@ -1363,7 +1384,7 @@ function NoteEditor({
           }}
           onCompositionStart={() => setComposing(true)}
           onCompositionEnd={() => setComposing(false)}
-          data-mode={compact && mode === "split" ? "source" : mode}
+          data-mode={activeMode}
           style={
             {
               gridTemplateColumns:

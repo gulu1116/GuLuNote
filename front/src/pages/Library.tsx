@@ -1,3 +1,5 @@
+import "../styles/note-workspace.css";
+import { moveNoteFocus, toggleSelection } from "./note-list";
 import { NoteBatch } from "../components/NoteBatch";
 import { DirectoryTransfer } from "../components/DirectoryTransfer";
 import {
@@ -64,8 +66,19 @@ export function Library() {
   const [selected, setSelected] = useState<string[]>([]);
   const [selectionId, setSelectionId] = useState<string>();
   const request = useRef(0);
+  const multiButton = useRef<HTMLButtonElement>(null);
+  const [matching, setMatching] = useState(false);
+  function clearSelection() {
+    request.current++;
+    setMatching(false);
+    setSelected([]);
+    setSelectionId(undefined);
+    setAnchor(undefined);
+    setRevisions({});
+  }
   async function selectMatching() {
     const version = ++request.current;
+    setMatching(true);
     try {
       const result = demoMode
         ? {
@@ -82,10 +95,13 @@ export function Library() {
           );
       if (request.current !== version) return;
       setSelectionId(result.batch_id);
+      setAnchor(undefined);
       setSelected(Object.keys(result.revisions));
       setRevisions(result.revisions);
     } catch (e) {
       if (request.current === version) notify((e as Error).message);
+    } finally {
+      if (request.current === version) setMatching(false);
     }
   }
   const [anchor, setAnchor] = useState<string>();
@@ -188,10 +204,7 @@ export function Library() {
   useEffect(() => {
     setShowTree(false);
     setSelecting(false);
-    setSelected([]);
-    setSelectionId(undefined);
-    setRevisions({});
-    setAnchor(undefined);
+    clearSelection();
     setLimit(30);
     return () => {
       request.current++;
@@ -223,8 +236,69 @@ export function Library() {
     await write(path, { ...body, confirmation: preview.confirmation });
     await reload();
   }
+  const visible = rows.slice(0, limit);
+  const more = !!page.cursor || rows.length > limit;
+  function selectPage() {
+    clearSelection();
+    setSelected(visible.map((n) => n.id));
+    setRevisions(
+      Object.fromEntries(visible.map((n) => [n.id, String(n.revision)])),
+    );
+  }
+  function toggleNote(id: string, range: boolean) {
+    request.current++;
+    setMatching(false);
+    const next = toggleSelection(
+      visible,
+      { ids: selected, anchor, selectionId, revisions },
+      id,
+      range,
+    );
+    if (!next) {
+      notify("匹配范围已变化，请重新全选");
+      return;
+    }
+    if (!next.ids.length) clearSelection();
+    else {
+      setSelected(next.ids);
+      setRevisions(next.revisions);
+      setAnchor(next.anchor);
+    }
+  }
   return (
-    <section className="content-panel library-page">
+    <section
+      className="content-panel library-page"
+      onKeyDown={(e) => {
+        if (
+          e.defaultPrevented ||
+          e.nativeEvent.isComposing ||
+          batch ||
+          document.querySelector("dialog[open],[role=menu]")
+        )
+          return;
+        const target = e.target as HTMLElement;
+        if (
+          target.closest(
+            "input:not([type=checkbox]),select,textarea,[contenteditable=true]",
+          )
+        )
+          return;
+        if (selecting && e.key === "Escape") {
+          e.preventDefault();
+          clearSelection();
+          setSelecting(false);
+          multiButton.current?.focus();
+        } else if (
+          selecting &&
+          (e.ctrlKey || e.metaKey) &&
+          e.key.toLowerCase() === "a" &&
+          target.closest(".library-content")
+        ) {
+          e.preventDefault();
+          selectPage();
+        }
+      }}
+    >
       {batch && (
         <NoteBatch
           selectionId={selectionId}
@@ -232,9 +306,14 @@ export function Library() {
             selected.map((id) => [id, revisions[id]]),
           )}
           onClose={() => setBatch(false)}
-          onComplete={(ids) =>
-            setSelected((old) => old.filter((id) => !ids.includes(id)))
-          }
+          onComplete={(ids) => {
+            const remaining = selected.filter((id) => !ids.includes(id));
+            if (remaining.length) setSelected(remaining);
+            else {
+              clearSelection();
+              setSelecting(false);
+            }
+          }}
         />
       )}
       <PageHead
@@ -384,154 +463,146 @@ export function Library() {
           </>
         )}
         <div className="library-content">
-          <div className="list-toolbar">
-            {" "}
-            {!selecting && (
-              <button
-                className="secondary"
-                disabled={!rows.length}
-                onClick={() => setSelecting(true)}
-              >
-                多选
-              </button>
-            )}
-            {selecting && (
+          <div
+            className={
+              selecting ? "list-toolbar selecting-notes" : "list-toolbar"
+            }
+          >
+            <button
+              ref={multiButton}
+              className={selecting ? "text-button" : "secondary"}
+              disabled={!selecting && !rows.length}
+              aria-pressed={selecting}
+              onClick={() => {
+                if (selecting) clearSelection();
+                setSelecting(!selecting);
+              }}
+            >
+              {selecting ? "退出多选" : "多选"}
+            </button>
+            {selecting ? (
               <>
+                <span role="status">已选 {selected.length} 篇</span>
+                {more && (
+                  <button className="text-button" onClick={selectPage}>
+                    选择当前页
+                  </button>
+                )}
                 <button
                   className="text-button"
-                  onClick={() => {
-                    request.current++;
-                    setSelected([]);
-                    setSelectionId(undefined);
-                    setAnchor(undefined);
-                    setSelecting(false);
-                  }}
-                >
-                  退出多选
-                </button>
-                <button
-                  className="secondary"
-                  onClick={() => {
-                    request.current++;
-                    setSelectionId(undefined);
-                    setSelected(rows.slice(0, limit).map((n) => n.id));
-                    setRevisions(
-                      Object.fromEntries(
-                        rows
-                          .slice(0, limit)
-                          .map((n) => [n.id, String(n.revision)]),
-                      ),
-                    );
-                  }}
-                >
-                  选择当前页
-                </button>
-                <button
-                  className="secondary"
+                  disabled={matching}
+                  title="选择全部匹配"
                   onClick={() => void selectMatching()}
                 >
-                  选择全部匹配
-                </button>
-              </>
-            )}
-            <select
-              className="secondary"
-              value={tag}
-              aria-label="标签筛选"
-              onChange={(e) => setTag(e.target.value)}
-            >
-              <option value="">所有标签</option>
-              {(d.listingGeneration
-                ? tagOptions().map((t) => t.name)
-                : [...new Set(d.notes.flatMap((n) => n.tags))]
-              ).map((t) => (
-                <option key={t}>{t}</option>
-              ))}
-            </select>
-            {tag && (
-              <>
-                {[
-                  ["rename", "改名"],
-                  ["merge", "合并"],
-                  ["delete", "删除标签"],
-                ].map(([action, label]) => (
-                  <button
-                    key={action}
-                    onClick={() =>
-                      void changeTag(action).catch((e) => notify(e.message))
-                    }
-                  >
-                    {label}
-                  </button>
-                ))}
-                {!tagOptions().some((t) => t.name === tag) && (
-                  <span role="alert">标签已失效，请重新选择筛选条件</span>
-                )}
-              </>
-            )}
-            <button
-              className="secondary"
-              aria-pressed={compact}
-              onClick={() => setCompact(!compact)}
-            >
-              {compact ? "摘要" : "紧凑"}
-            </button>
-            {selected.length > 0 && (
-              <>
-                <span>已选 {selected.length} 篇</span>
-                {!archivedOnly && selected.length <= 8 && (
-                  <button
-                    className="secondary"
-                    onClick={() =>
-                      navigate(
-                        "/assistant?notes=" +
-                          selected.map(encodeURIComponent).join(","),
-                      )
-                    }
-                  >
-                    <Icon name="spark" />
-                    AI 问答
-                  </button>
-                )}
-                <button className="secondary" onClick={() => setBatch(true)}>
-                  批量管理
-                </button>
-                <button
-                  className="primary"
-                  onClick={() =>
-                    navigate(`/organize?notes=${selected.join(",")}`)
-                  }
-                >
-                  整理选中笔记
+                  {matching ? "选择中…" : more ? "选择全部匹配" : "全选"}
                 </button>
                 <button
                   className="text-button"
+                  disabled={!selected.length && !matching}
                   onClick={() => {
-                    request.current++;
-                    setSelectionId(undefined);
-                    setAnchor(undefined);
-                    setSelected([]);
+                    clearSelection();
+                    multiButton.current?.focus();
                   }}
                 >
                   取消选择
                 </button>
+                <div className="note-batch-actions">
+                  {!archivedOnly && (
+                    <button
+                      className="secondary"
+                      disabled={
+                        matching || !selected.length || selected.length > 8
+                      }
+                      title="选择 1–8 篇笔记提问"
+                      onClick={() =>
+                        navigate(
+                          "/assistant?notes=" +
+                            selected.map(encodeURIComponent).join(","),
+                        )
+                      }
+                    >
+                      <Icon name="spark" /> AI 问答
+                    </button>
+                  )}
+                  <button
+                    className="secondary"
+                    disabled={matching || !selected.length}
+                    onClick={() =>
+                      navigate("/organize?notes=" + selected.join(","))
+                    }
+                  >
+                    整理选中笔记
+                  </button>
+                  <button
+                    className="primary"
+                    disabled={matching || !selected.length}
+                    onClick={() => setBatch(true)}
+                  >
+                    批量管理
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <select
+                  className="secondary"
+                  value={tag}
+                  aria-label="标签筛选"
+                  onChange={(e) => setTag(e.target.value)}
+                >
+                  <option value="">所有标签</option>
+                  {(d.listingGeneration
+                    ? tagOptions().map((t) => t.name)
+                    : [...new Set(d.notes.flatMap((n) => n.tags))]
+                  ).map((t) => (
+                    <option key={t}>{t}</option>
+                  ))}
+                </select>
+                {tag && (
+                  <>
+                    {[
+                      ["rename", "改名"],
+                      ["merge", "合并"],
+                      ["delete", "删除标签"],
+                    ].map(([action, label]) => (
+                      <button
+                        key={action}
+                        onClick={() =>
+                          void changeTag(action).catch((e) => notify(e.message))
+                        }
+                      >
+                        {label}
+                      </button>
+                    ))}
+                    {!tagOptions().some((t) => t.name === tag) && (
+                      <span role="alert">标签已失效，请重新选择筛选条件</span>
+                    )}
+                  </>
+                )}
+                <button
+                  className="secondary"
+                  aria-pressed={compact}
+                  onClick={() => setCompact(!compact)}
+                >
+                  {compact ? "摘要" : "紧凑"}
+                </button>
+                {!all && current && (
+                  <span className="folder-crumb">
+                    {folderPath(d.folders, current.id, section)}
+                  </span>
+                )}
+                <select
+                  className="secondary"
+                  aria-label="笔记排序"
+                  value={sort}
+                  onChange={(e) => setSort(e.target.value)}
+                >
+                  <option value="time">最近修改</option>
+                  <option value="created">最近创建</option>
+                  <option value="title">标题 A–Z</option>
+                </select>
               </>
             )}
-            {!all && current && (
-              <span className="folder-crumb">
-                {folderPath(d.folders, current.id, section)}
-              </span>
-            )}
-            <select
-              className="secondary"
-              aria-label="笔记排序"
-              value={sort}
-              onChange={(e) => setSort(e.target.value)}
-            >
-              <option value="time">最近修改</option>
-              <option value="created">最近创建</option>
-              <option value="title">标题 A–Z</option>
-            </select>
           </div>
           {pageError && (
             <p role="alert">
@@ -555,53 +626,45 @@ export function Library() {
               ))}
             </div>
           )}
-          <div className="note-list">
+          <div
+            className="note-list"
+            onKeyDown={(e) => {
+              const target = e.target as HTMLElement;
+              if (
+                selecting &&
+                e.key === "Enter" &&
+                target.matches(".note-select")
+              ) {
+                e.preventDefault();
+                target.click();
+              } else
+                moveNoteFocus(
+                  e,
+                  target.matches(".note-select") ? ".note-select" : ".note-row",
+                );
+            }}
+            onDragStartCapture={
+              selecting ? (e) => e.preventDefault() : undefined
+            }
+            onContextMenuCapture={
+              selecting ? (e) => e.stopPropagation() : undefined
+            }
+            onClick={(e) => {
+              const target = e.target as HTMLElement;
+              if (selecting && target.matches(".note-row-wrap")) {
+                const id =
+                  target.querySelector<HTMLElement>(".note-row")?.dataset
+                    .noteId;
+                if (id) toggleNote(id, e.shiftKey);
+              }
+            }}
+          >
             <NoteList
               compact={compact}
               selected={selected}
-              onSelect={
-                !selecting
-                  ? undefined
-                  : (id, range) => {
-                      request.current++;
-                      if (selectionId && !selected.includes(id)) {
-                        notify("请先取消全部匹配，再重新选择新增项");
-                        return;
-                      }
-                      if (selectionId) range = false;
-                      let ids = [id];
-                      if (range && anchor) {
-                        const start = rows.findIndex((n) => n.id === anchor),
-                          end = rows.findIndex((n) => n.id === id);
-                        if (start >= 0 && end >= 0)
-                          ids = rows
-                            .slice(
-                              Math.min(start, end),
-                              Math.max(start, end) + 1,
-                            )
-                            .map((n) => n.id);
-                      }
-                      setRevisions((prev) => ({
-                        ...prev,
-                        ...Object.fromEntries(
-                          rows
-                            .filter(
-                              (n) =>
-                                ids.includes(n.id) && !selected.includes(n.id),
-                            )
-                            .map((n) => [n.id, String(n.revision)]),
-                        ),
-                      }));
-                      setSelected((old) => {
-                        return old.includes(id) && !range
-                          ? old.filter((n) => n !== id)
-                          : [...new Set([...old, ...ids])];
-                      });
-                      setAnchor(id);
-                    }
-              }
-              notes={rows.slice(0, limit)}
-              showActions
+              onSelect={selecting ? toggleNote : undefined}
+              notes={visible}
+              showActions={!selecting}
               empty={
                 reading
                   ? "正在读取列表…"
@@ -622,7 +685,7 @@ export function Library() {
               加载更多
             </button>
           )}
-          {rows.length > limit && (
+          {!page.cursor && rows.length > limit && (
             <button
               className="text-button"
               onClick={() => setLimit(limit + 30)}

@@ -1,3 +1,5 @@
+import "../styles/note-workspace.css";
+import { moveNoteFocus } from "./note-list";
 import { demoMode } from "../data/repository";
 import { searchServer } from "../data/server";
 import { useEffect, useState, useRef } from "react";
@@ -29,6 +31,7 @@ export function Search() {
   const { data } = useLibrary();
   const navigate = useNavigate(),
     [params, setParams] = useSearchParams();
+  const keyword = useRef<HTMLInputElement>(null);
   const q = params.get("q") || "";
   const [input, setInput] = useState(q),
     [limit, setLimit] = useState(30),
@@ -235,7 +238,7 @@ export function Search() {
     results.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   if (invalid)
     return (
-      <section className="content-panel glass">
+      <section className="content-panel glass search-page">
         <p role="alert">原搜索条件暂不可用，未扩大范围。</p>
         <code>{params.toString()}</code>
         <button className="secondary" onClick={() => setParams({ q })}>
@@ -244,7 +247,7 @@ export function Search() {
       </section>
     );
   return (
-    <section className="content-panel glass">
+    <section className="content-panel glass search-page">
       <PageHead
         kicker=""
         title="搜索笔记"
@@ -281,6 +284,25 @@ export function Search() {
         <Icon name="search" />
         <input
           aria-label="关键词"
+          ref={keyword}
+          onKeyDown={(e) => {
+            if (
+              e.nativeEvent.isComposing ||
+              composing ||
+              searching ||
+              input !== q ||
+              e.key !== "ArrowDown"
+            )
+              return;
+            const first = e.currentTarget
+              .closest(".search-page")
+              ?.querySelector<HTMLButtonElement>(".result-row");
+            if (first) {
+              e.preventDefault();
+              first.focus({ preventScroll: true });
+              first.scrollIntoView({ block: "nearest" });
+            }
+          }}
           type="search"
           autoFocus
           placeholder="搜索标题、正文或附件文件名"
@@ -434,7 +456,10 @@ export function Search() {
             ? "查询未完成，请重试。"
             : `已加载 ${results.length} 篇笔记。`}
       </p>
-      <div className="search-results">
+      <div
+        className="search-results"
+        onKeyDown={(e) => moveNoteFocus(e, ".result-row", keyword.current)}
+      >
         {results.slice(0, demoMode ? limit : undefined).map((n) => {
           const match = byId.get(n.id),
             file =
