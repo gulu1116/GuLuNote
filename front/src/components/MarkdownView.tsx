@@ -1,5 +1,7 @@
+import { referenceTitles } from "../data/server";
+import { referencedNotes } from "../lib/note-links";
 import { copyText } from "../lib/clipboard";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
@@ -109,7 +111,40 @@ function Diagram({ code }: { code: string }) {
   );
 }
 export function MarkdownView({ body }: { body: string }) {
-  const { data, notify } = useLibrary();
+  const { data, notify, disconnected, mode } = useLibrary();
+  const [lookup, setLookup] = useState<{
+    key: string;
+    titles: Map<string, string | null>;
+  }>();
+  // A partially loaded catalog cannot establish that a link is broken.
+  const partial = !!data?.listingGeneration;
+  const known = useMemo(
+    () => new Map(data!.notes.map((n) => [n.id, n.title])),
+    [data!.notes],
+  );
+  const missing =
+    partial && !disconnected && body.includes("note:")
+      ? [...referencedNotes(body)].filter((id) => !known.has(id)).join(",")
+      : "";
+  const key = data?.listingGeneration + "/" + missing;
+  useEffect(() => {
+    if (!missing) return;
+    let active = true;
+    const timer = setTimeout(() => {
+      referenceTitles(missing.split(","))
+        .then((titles) => {
+          if (active) setLookup({ key, titles });
+        })
+        .catch(() => {
+          // Keep the link usable. Opening it verifies the target independently.
+          if (active) setLookup(undefined);
+        });
+    }, 120);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [key, missing]);
   const navigate = useNavigate();
   const preferences = data!.preferences;
   return (
@@ -151,18 +186,21 @@ export function MarkdownView({ body }: { body: string }) {
               </a>
             );
           if (href?.startsWith("note:")) {
-            const id = href.slice(5),
-              n = data!.notes.find((n) => n.id === id);
-            return n ? (
+            const id = href.slice(5);
+            const remote = lookup?.key === key ? lookup.titles : undefined;
+            const title = known.get(id) ?? remote?.get(id);
+            if (title === null || (title === undefined && mode === "demo"))
+              return <span title="原笔记已删除">{children}（已删除）</span>;
+            if (title == null && !/^[a-f0-9-]{36}$/.test(id))
+              return <span>{children}（无效引用）</span>;
+            return (
               <button
                 className="inline-link"
-                title={n.title}
-                onClick={() => navigate("/notes/" + id)}
+                title={title}
+                onClick={() => navigate("/notes/" + encodeURIComponent(id))}
               >
-                {props.title === "自动标题" ? n.title : children}
+                {props.title === "自动标题" && title ? title : children}
               </button>
-            ) : (
-              <span title="原笔记已删除">{children}（已删除）</span>
             );
           }
           if (href?.startsWith("asset:"))

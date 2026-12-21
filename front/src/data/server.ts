@@ -2696,6 +2696,20 @@ function checkListing(page: any, origin: any) {
   )
     throw Error("目录或知识库已变化，请刷新后重新选择");
 }
+export async function referenceTitles(ids: string[]) {
+  const origin = boot;
+  const titles = new Map<string, string | null>(ids.map((id) => [id, null]));
+  for (let i = 0; i < ids.length; i += 50) {
+    const page = await api(
+      "/notes?include_archived=true&limit=50&note_ids=" +
+        ids.slice(i, i + 50).join(","),
+    );
+    checkListing(page, origin);
+    for (const row of page.items) titles.set(row.id, row.title);
+  }
+  return titles;
+}
+
 export async function favoritePage(cursor?: string) {
   const origin = boot;
   const q = new URLSearchParams({ favorite: "true", limit: "30" });
