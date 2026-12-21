@@ -419,6 +419,9 @@ export function Assistant() {
     );
   }
   const startNew = () => {
+    if (question.trim() && !window.confirm("放弃未发送的问题并新建对话？"))
+      return;
+    setSettingsOpen(false);
     newTopic();
     if (scope === "all" && !pdfIds.length && !includeTasks)
       setIncludeGlobal(globalDefault());
@@ -464,7 +467,9 @@ export function Assistant() {
       setEntries([]);
       setOlder(null);
       cursorInitialized.current = false;
-      setNotice("已保留输入，请核对原服务、资料和历史轮次后再发送。");
+      setNotice(
+        question.trim() ? "已保留输入，请核对当前对话的服务和资料。" : "",
+      );
       setIncludeGlobal(!!c.scope.include_global);
       setGlobalSession(!!c.scope.include_global);
       setScope(nextScope);
@@ -789,17 +794,28 @@ export function Assistant() {
       <div className="assistant-main">
         <header className="assistant-head">
           <div className="assistant-heading">
-            {!demoMode && (
+            {!demoMode && !historyOpen && (
               <button
                 className="icon-btn"
-                aria-label={historyOpen ? "收起对话列表" : "展开对话列表"}
-                aria-expanded={historyOpen}
-                onClick={() => setHistoryOpen(!historyOpen)}
+                aria-label="展开对话列表"
+                title="展开对话列表"
+                onClick={() => setHistoryOpen(true)}
               >
-                <Icon name="menu" />
+                <Icon name="history" />
               </button>
             )}
-            <h1>AI 问答</h1>
+            <h1 title={sessionTitle}>{sessionTitle || "AI 问答"}</h1>
+            {!demoMode && !historyOpen && (
+              <button
+                className="icon-btn"
+                aria-label="新对话"
+                title="新对话"
+                disabled={locked}
+                onClick={startNew}
+              >
+                <Icon name="plus" />
+              </button>
+            )}
           </div>
           {!demoMode && enabled && (
             <ProviderChoice
@@ -811,10 +827,31 @@ export function Assistant() {
           )}
         </header>
         <div className="assistant-context">
-          <span title={sessionTitle}>{sessionTitle || "新对话"}</span>
+          <p className="assistant-scope">
+            {changesSession && "下一问 · "}
+            {scopeName} · {requestMode === "agent" ? "增强检索" : "基础问答"}
+            {workflow &&
+              workflow !== "general" &&
+              " · " + conversationPurposes[workflow]}
+            {enabled &&
+              !demoMode &&
+              !includeGlobal &&
+              manual &&
+              !!materials.length &&
+              materials.length <= 8 && (
+                <>
+                  （
+                  <SelectedMaterials
+                    choices={materials}
+                    includeArchived={includeArchived}
+                  />
+                  ）
+                </>
+              )}
+          </p>
           {!demoMode && enabled && (
             <button
-              className="secondary"
+              className="text-button"
               disabled={locked}
               onClick={() => setMaterialOpen(true)}
             >
@@ -822,34 +859,15 @@ export function Assistant() {
             </button>
           )}
           <button
-            className="secondary"
+            className="icon-btn"
+            aria-label="问答设置"
+            title="问答设置"
             disabled={locked}
             onClick={() => setSettingsOpen(true)}
           >
-            问答设置
+            <Icon name="sliders" />
           </button>
         </div>
-        <p className="assistant-scope">
-          {changesSession && "下一问 · "}
-          {scopeName}
-          {enabled &&
-            !demoMode &&
-            !includeGlobal &&
-            manual &&
-            !!materials.length &&
-            materials.length <= 8 && (
-              <>
-                （
-                <SelectedMaterials
-                  choices={materials}
-                  includeArchived={includeArchived}
-                />
-                ）
-              </>
-            )}{" "}
-          · {requestMode === "agent" ? "增强检索" : "基础问答"} ·{" "}
-          {conversationPurposes[workflow || "general"]}
-        </p>
         {!enabled ? (
           <div className="assistant-tip" role="status">
             <span>AI 问答已关闭，历史对话仍可查看。</span>
@@ -865,12 +883,6 @@ export function Assistant() {
             <span>
               {provider ? "当前模型尚未通过连接测试。" : "连接模型后即可提问。"}
             </span>
-            <button
-              className="text-button"
-              onClick={() => navigate("/settings/ai?returnTo=/assistant")}
-            >
-              配置 AI 服务
-            </button>
           </div>
         ) : null}
         {notice && (
@@ -945,9 +957,7 @@ export function Assistant() {
               <button
                 className="text-button"
                 disabled={locked}
-                onClick={() => {
-                  startNew();
-                }}
+                onClick={startNew}
               >
                 新话题
               </button>

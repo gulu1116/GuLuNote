@@ -453,30 +453,22 @@ export function ProviderSettings({
             </section>
           )}
           {local && enabled && (
-            <>
-              <div className="service-alt">
-                <span className="service-icon">
-                  <Icon name="layers" />
-                </span>
-                <div>
-                  <h3>自定义 API</h3>
-                  <p>使用兼容 OpenAI 的服务地址和密钥。</p>
-                </div>
-                <button
-                  className="secondary"
-                  disabled={busy}
-                  onClick={() => {
-                    setForm(empty);
-                    setError("");
-                    setShowForm(true);
-                  }}
-                >
-                  添加 API 服务
-                </button>
-              </div>
+            <div className="service-additions">
+              <button
+                className="secondary"
+                disabled={busy}
+                onClick={() => {
+                  setForm(empty);
+                  setError("");
+                  setShowForm(true);
+                }}
+              >
+                <Icon name="plus" />
+                添加 API 服务
+              </button>
               {p && (!codex || !!p.model) && (
                 <button
-                  className="text-button service-add"
+                  className="secondary"
                   disabled={busy}
                   onClick={() => choose("")}
                 >
@@ -484,7 +476,7 @@ export function ProviderSettings({
                   添加 Codex 账号
                 </button>
               )}
-            </>
+            </div>
           )}
         </>
       )}
@@ -581,7 +573,7 @@ export function ProviderSettings({
                   />
                 </label>
                 <p className="inline-note">
-                  支持粘贴完整的 /chat/completions 地址。
+                  支持兼容 OpenAI 的服务，可粘贴完整的 /chat/completions 地址。
                   {original?.key_configured && "更换地址后需重新填写密钥。"}
                 </p>
                 <label>

@@ -36,7 +36,9 @@ export function entry(r: any): Entry {
         ? aiErrorMessage(r.error || result?.error)
         : undefined,
     provider: r.provider_snapshot
-      ? `${r.provider_snapshot.display_name} · ${r.provider_snapshot.model}`
+      ? [r.provider_snapshot.display_name, r.provider_snapshot.model]
+          .filter(Boolean)
+          .join(" · ")
       : "之前的服务（未记录原模型）",
     scope: r.scope_label,
     global: !!r.scope_json?.include_global,

@@ -138,32 +138,39 @@ export function Conversations({
           onChange={(e) => setQuery(e.target.value)}
         />
       </label>
-      <div className="conversation-filters">
-        <select
-          aria-label="对话用途筛选"
-          value={purpose}
-          onChange={(e) => setPurpose(e.target.value)}
-        >
-          <option value="">所有用途</option>
-          {Object.entries(conversationPurposes).map(([key, label]) => (
-            <option value={key} key={key}>
-              {label}
-            </option>
-          ))}
-        </select>
-        <select
-          aria-label="对话账号筛选"
-          value={account}
-          onChange={(e) => setAccount(e.target.value)}
-        >
-          <option value="">所有账号</option>
-          {providers.map((p) => (
-            <option value={p.id} key={p.id}>
-              {p.display_name} · {p.model}
-            </option>
-          ))}
-        </select>
-      </div>
+      <details className="conversation-filter-panel">
+        <summary>
+          筛选对话
+          {(purpose || account) &&
+            " · " + [purpose, account].filter(Boolean).length}
+        </summary>
+        <div className="conversation-filters">
+          <select
+            aria-label="对话用途筛选"
+            value={purpose}
+            onChange={(e) => setPurpose(e.target.value)}
+          >
+            <option value="">所有用途</option>
+            {Object.entries(conversationPurposes).map(([key, label]) => (
+              <option value={key} key={key}>
+                {label}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="对话账号筛选"
+            value={account}
+            onChange={(e) => setAccount(e.target.value)}
+          >
+            <option value="">所有账号</option>
+            {providers.map((p) => (
+              <option value={p.id} key={p.id}>
+                {p.display_name} · {p.model}
+              </option>
+            ))}
+          </select>
+        </div>
+      </details>
       <ErrorMessage message={error} retry={() => setRefresh((v) => v + 1)} />
       <nav
         className="conversation-list"

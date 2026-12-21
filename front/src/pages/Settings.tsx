@@ -1,3 +1,4 @@
+import "../styles/settings.css";
 import { featureValues } from "../data/features";
 import { Diagnostics } from "../components/Diagnostics";
 import { AutoRules } from "../components/AutoRules";
@@ -39,45 +40,31 @@ import {
 } from "../components/ResizeHandle";
 import { useUnsavedChanges } from "../hooks/unsaved";
 import { backupBrowser, inspectBackup } from "../lib/backup";
-const cards = [
-  ["features", "功能管理", "启动页、工作管理与授权"],
-  ["appearance", "阅读与显示", "明暗、字号与阅读宽度"],
-  ["editor", "编辑与保存", "默认源码编辑、阅读字号与手动版本保留"],
-  ["ai", "AI 服务", "服务商、模型、调用范围与连接状态"],
-  ["storage", "文件与存储", "图片、普通附件及当前空间占用"],
-  ["data", "备份与恢复", "完整备份、恢复与数据维护"],
-  ["connection", "连接与访问", "本机服务、局域网地址及当前状态"],
+const categories = [
+  ["features", "功能管理"],
+  ["appearance", "阅读与显示"],
+  ["editor", "编辑与保存"],
+  ["ai", "AI 服务"],
+  ["storage", "文件与存储"],
+  ["data", "备份与恢复"],
+  ["connection", "连接与访问"],
 ];
 export function Settings() {
   const navigate = useNavigate();
   const { tab } = useParams();
-  const current = cards.some((c) => c[0] === tab) ? tab! : "features";
-  const category = useRef<HTMLElement>(null);
-  useEffect(() => {
-    const nav = category.current;
-    const active = nav?.querySelector<HTMLElement>('[aria-current="page"]');
-    if (nav && active && nav.scrollWidth > nav.clientWidth)
-      nav.scrollLeft +=
-        active.getBoundingClientRect().left -
-        nav.getBoundingClientRect().left -
-        (nav.clientWidth - active.offsetWidth) / 2;
-  }, [current]);
+  const current = categories.some(([id]) => id === tab) ? tab! : "features";
   const availableWidth = useAvailableWidth(".workspace");
-  const [width, setWidth] = usePanelWidth(
-    "settings",
-    180,
-    140,
-    Math.max(140, Math.min(300, availableWidth - 400)),
-  );
+  const maxWidth = Math.max(140, Math.min(300, availableWidth - 400));
+  const [width, setWidth] = usePanelWidth("settings", 180, 140, maxWidth);
   return (
-    <section className="content-panel">
+    <section className="content-panel settings-page">
       <PageHead kicker="" title="设置与数据" />
       <div
         className="settings-layout"
         style={{ gridTemplateColumns: `${width}px 6px minmax(0,1fr)` }}
       >
-        <nav ref={category} className="settings-nav" aria-label="设置分类">
-          {cards.map(([id, title]) => (
+        <nav className="settings-nav" aria-label="设置分类">
+          {categories.map(([id, title]) => (
             <button
               key={id}
               className={`nav ${current === id ? "active" : ""}`}
@@ -93,7 +80,7 @@ export function Settings() {
           value={width}
           onChange={setWidth}
           min={140}
-          max={300}
+          max={maxWidth}
           reset={180}
         />
         {current === "appearance" ? (
@@ -254,7 +241,7 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
         setHistory(settingsHistory(key));
       }
     });
-  const title = cards.find((c) => c[0] === tab)?.[1] || "设置";
+  const title = categories.find((c) => c[0] === tab)?.[1] || "设置";
   const action = async (fn: () => Promise<unknown>) => {
     if (
       tab === "features" &&
@@ -453,8 +440,10 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
       )}
       {tab === "editor" && (
         <>
-          <p>默认模式：Markdown 源码</p>
-          <p>停止输入 3 秒保存当前内容。主动手动保存才创建历史版本。</p>
+          <p className="inline-note">
+            默认使用 Markdown 源码。停止输入 3
+            秒后自动保存，手动保存时创建版本。
+          </p>
           <div className="settings-fields">
             <fieldset>
               <legend>时间与预览</legend>
@@ -498,7 +487,7 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
               </p>
             </fieldset>
             <fieldset>
-              <legend>阅读与历史</legend>
+              <legend>版本与回收站</legend>
               {!demoMode && (
                 <label>
                   回收站保留天数
@@ -521,33 +510,6 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
                   </select>
                 </label>
               )}
-              <label>
-                阅读字号：{prefs.fontSize}px
-                <input
-                  className="form-input"
-                  type="range"
-                  min="15"
-                  max="24"
-                  value={prefs.fontSize}
-                  onChange={(e) =>
-                    setPrefs({ ...prefs, fontSize: +e.target.value })
-                  }
-                />
-              </label>
-              <label>
-                阅读宽度
-                <select
-                  className="form-input"
-                  value={prefs.readingWidth}
-                  onChange={(e) =>
-                    setPrefs({ ...prefs, readingWidth: +e.target.value })
-                  }
-                >
-                  {[680, 760, 820].map((n) => (
-                    <option key={n}>{n}</option>
-                  ))}
-                </select>
-              </label>
               <label>
                 保留手动版本数量
                 <input
@@ -591,7 +553,9 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
               }
             />
           </label>
-          <p>正文图片不套用普通附件上限；无法解码的格式保留原文件。</p>
+          <p className="inline-note">
+            正文图片不受此限制，无法解码的图片保留原文件。
+          </p>
           <label>
             允许的视频扩展名（用逗号分隔，留空表示不限）
             <input
@@ -630,7 +594,11 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
           ) : !usage ? (
             <p role="status">正在计算存储占用…</p>
           ) : (
-            <div aria-label="服务端存储占用">
+            <details className="storage-breakdown">
+              <summary>
+                服务端占用约{" "}
+                {(usage.total_estimated_bytes / 1048576).toFixed(2)} MiB
+              </summary>
               <p>
                 当前原文件：{(usage.attachment_bytes / 1048576).toFixed(2)} MiB
               </p>
@@ -642,15 +610,12 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
                 数据库估算：
                 {(usage.database_estimated_bytes / 1048576).toFixed(2)} MiB
               </p>
-              <p>
-                合计约：{(usage.total_estimated_bytes / 1048576).toFixed(2)} MiB
-              </p>
               <p className="inline-note">
                 其他文件包含缩略图、临时文件、日志及放在数据目录内的备份。数据库按
                 MySQL 分配空间估算，不含 MySQL
                 共享日志；统计可能随后台任务变化。
               </p>
-            </div>
+            </details>
           )}
           <button className="primary" disabled={busy} onClick={save}>
             保存设置

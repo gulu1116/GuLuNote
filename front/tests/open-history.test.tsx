@@ -1218,3 +1218,20 @@ it("新对话记住全局偏好，指定项目入口优先使用原资料，关�
   await act(async () => basis().onClick());
   expect(await openFresh()).toBe(false);
 });
+
+it("新对话快捷入口保护尚未发送的问题，取消操作保留原对话", async () => {
+  await open();
+  const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
+  Object.assign(window, { confirm });
+  const start = () =>
+    act(async () =>
+      nodes.find((n) => n.props?.["aria-label"] === "新对话").props.onClick(),
+    );
+  await start();
+  expect(slot("textarea").value).toBe("local input");
+  expect(messages().entries[0].id).toBe("one");
+  await start();
+  expect(slot("textarea").value).toBe("");
+  expect(messages().entries).toHaveLength(0);
+  expect(confirm).toHaveBeenCalledTimes(2);
+});

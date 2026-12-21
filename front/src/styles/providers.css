@@ -2,9 +2,8 @@
 .service-picker,
 .service-title,
 .account-address,
-.service-alt,
-.service-return,
-.service-add {
+.service-additions,
+.service-return {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -37,12 +36,9 @@
   max-width: 760px;
   overflow-wrap: anywhere;
 }
-.service-return,
-.service-add {
+.service-return {
   gap: 5px;
   padding-inline: 0;
-}
-.service-return {
   margin: 0 0 14px;
 }
 .service-picker {
@@ -65,8 +61,7 @@
   color: var(--accent);
   background: color-mix(in srgb, var(--accent) 10%, transparent);
 }
-.service-block,
-.service-alt {
+.service-block {
   padding: 22px 24px;
   margin-bottom: 14px;
   background: rgb(var(--paper));
@@ -93,31 +88,26 @@
 .service-more {
   margin-left: auto;
 }
-.service-title h3,
-.service-alt h3 {
+.service-title h3 {
   margin: 0;
   font-size: 16px;
   line-height: 1.45;
 }
-.service-alt .service-icon {
-  color: var(--sub);
-  background: var(--soft);
+.service-additions {
+  flex-wrap: wrap;
+  gap: 8px;
 }
-.service-alt button {
-  margin-left: auto;
-  flex: none;
+.service-additions svg {
+  width: 16px;
+  height: 16px;
 }
 .service-block p,
-.service-alt p,
 .service-note,
 .account-address {
   font-size: 13px;
   color: var(--sub);
   margin: 12px 0 18px;
   line-height: 1.65;
-}
-.service-alt p {
-  margin: 3px 0 0;
 }
 .service-block .action-row {
   gap: 10px;
@@ -146,18 +136,12 @@
   text-decoration: none;
 }
 @media (max-width: 740px) {
-  .service-block,
-  .service-alt {
+  .service-block {
     padding: 16px;
   }
-  .service-alt {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-  }
-  .service-alt button {
-    grid-column: 1/-1;
-    margin: 0;
-    justify-self: start;
+  .service-additions button {
+    padding-inline: 8px;
+    font-size: 13px;
   }
   .service-block .action-row {
     gap: 8px;
