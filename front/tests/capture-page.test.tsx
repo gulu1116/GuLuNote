@@ -4,7 +4,11 @@ import { MemoryRouter } from "react-router-dom";
 import { renderToStaticMarkup } from "react-dom/server";
 import { calendarLabel, dayQuery } from "../src/captures/calendar";
 import { CapturePage } from "../src/captures/Timeline";
-import { firstPending, type Group } from "../src/captures/InlineTodos";
+import {
+  firstPending,
+  keepGroupOrder,
+  type Group,
+} from "../src/captures/InlineTodos";
 
 const flags = vi.hoisted(() => ({
   capture_enabled: true,
@@ -89,4 +93,28 @@ it("limits compact checklists across documents without truncating the underlying
     false,
   );
   expect(groups[1].items).toHaveLength(4);
+});
+
+it("keeps just-checked inline rows in place with fresh data until leaving the dashboard", () => {
+  const group = (id: string, checked: boolean) =>
+    ({
+      source_id: id,
+      pending: checked ? 0 : 1,
+      items: [{ line_id: id, checked }],
+    }) as Group;
+  const before = firstPending(
+    ["a", "b", "c", "d"].map((id) => group(id, false)),
+  );
+  const after = [
+    group("b", false),
+    group("c", false),
+    group("d", false),
+    group("a", true),
+  ];
+  const ordered = keepGroupOrder(after, before);
+  expect(ordered[0]).toBe(after[3]);
+  const current = firstPending(ordered, before);
+  expect(current.map((g) => g.source_id)).toEqual(["a", "b", "c"]);
+  expect(current[0].items[0].checked).toBe(true);
+  expect(firstPending(after).map((g) => g.source_id)).toEqual(["b", "c", "d"]);
 });

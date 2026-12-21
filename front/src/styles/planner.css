@@ -1,5 +1,23 @@
-.planner-page {
-  max-width: none;
+.workspace .planner-page {
+  max-width: 1400px;
+  margin-inline: auto;
+  padding-top: 14px;
+}
+.planner-page .task-search-toggle {
+  display: none;
+}
+.planner-page .quick-options {
+  flex: none;
+  border-color: transparent;
+  background: transparent;
+  color: var(--sub);
+}
+.planner-page .quick-options:hover {
+  background: var(--soft);
+  color: var(--accent);
+}
+.planner-page .task-title {
+  width: 100%;
 }
 .planner-page .page-head {
   align-items: center;
@@ -178,9 +196,6 @@
   font-size: 11px;
   margin: 4px 0;
 }
-.week-day .task-details-button {
-  display: none;
-}
 .week-day .task-main > .text-button:not(.task-title) {
   font-size: 11px;
 }
@@ -218,7 +233,19 @@
 }
 @media (max-width: 767px) {
   .planner-page .page-head {
-    gap: 10px;
+    gap: 6px;
+  }
+  .planner-page .task-search-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    min-height: 36px;
+    background: transparent;
+    border-color: transparent;
+  }
+  .planner-page .task-search[data-open="false"] {
+    display: none;
   }
   .planner-page .task-search {
     order: 1;
@@ -233,7 +260,13 @@
     gap: 6px;
   }
   .planner-page .quick-task .form-input {
-    min-width: 95px;
+    min-width: 72px;
+    padding-inline: 4px;
+  }
+  .planner-page .quick-task .quick-options {
+    width: 32px;
+    height: 36px;
+    min-width: 0;
   }
   .planner-page .quick-task select {
     max-width: 34%;
@@ -499,19 +532,6 @@
 .planner-page .task-main {
   min-width: 0;
   flex: 1;
-}
-.planner-page .planner-item > .task-details-button {
-  margin-left: auto;
-  border: 0;
-  box-shadow: none;
-  background: transparent;
-  color: var(--sub);
-  min-height: 32px;
-  font-size: 13px;
-}
-.planner-page .planner-item > .task-details-button:hover {
-  color: var(--accent);
-  background: var(--soft);
 }
 .planner-page .planner-item.done .task-title,
 .action-summary .task-item.done .action-title > :is(.task-title, a) {

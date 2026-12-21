@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState, type DragEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type DragEvent,
+  type ReactNode,
+} from "react";
 import { Link } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { api } from "../data/server";
@@ -82,6 +88,7 @@ function describe(t: Task) {
 }
 
 export function Planning({
+  toolbar,
   view,
   date,
   now,
@@ -91,6 +98,7 @@ export function Planning({
   open,
   navigate,
 }: {
+  toolbar: ReactNode;
   view: "week" | "schedule" | "future" | "month" | "year";
   showDone: boolean;
   goal: () => void;
@@ -114,6 +122,10 @@ export function Planning({
   const [over, highlight] = useState(""),
     [held, hold] = useState<Snapshot>();
   const reveal = useRef<HTMLElement | null>(null);
+  const entry = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    if (adding) entry.current?.scrollIntoView({ block: "nearest" });
+  }, [adding]);
   const drag = useRef<Move | undefined>(undefined),
     edge = useRef<number | undefined>(undefined),
     request = useRef(0);
@@ -311,7 +323,7 @@ export function Planning({
     void move({ ...m, to: day });
   }
   async function quick(day: string, schedule: boolean) {
-    if (disabled || !draft.trim()) return;
+    if (disabled) return;
     if (schedule) {
       const start = offsets(day + "T09:00", zone)[0] || day;
       create({
@@ -321,11 +333,12 @@ export function Planning({
         taskType: "schedule",
       });
     } else if (
-      await perform({
+      draft.trim() &&
+      (await perform({
         type: "task.create",
         task: newTask(draft.trim(), day),
         scope: data!.taskScope,
-      })
+      }))
     ) {
       add("");
       type("");
@@ -410,17 +423,28 @@ export function Planning({
       <section className="plan-detail" aria-label={day + " 事项"}>
         <header>
           <strong>
-            {displayPlanLabel(year ? "month" : "day", day)}
+            {year
+              ? displayPlanLabel("month", day)
+              : displayPlanLabel("day", day).replace(
+                  now.slice(0, 4) + "年",
+                  "",
+                )}
             {day === now && !year ? " · 今天" : ""}
           </strong>
           <small>{cell.total} 项</small>
           {year ? (
-            <Link
-              className="plan-create"
-              to={"/planner?view=month&date=" + day}
+            <Link to={"/planner?view=month&date=" + day}>查看月历</Link>
+          ) : adding === day ? (
+            <button
+              className="text-button"
+              disabled={disabled}
+              onClick={() => {
+                type("");
+                add("");
+              }}
             >
-              查看月历
-            </Link>
+              取消
+            </button>
           ) : (
             <button
               className="text-button plan-create"
@@ -429,13 +453,14 @@ export function Planning({
               onClick={() => add(day)}
             >
               <Icon name="plus" />
-              添加
+              添加事项
             </button>
           )}
         </header>
         {adding === day && (
           <form
             className="plan-add"
+            ref={entry}
             onSubmit={(e) => {
               e.preventDefault();
               void quick(day, view === "schedule");
@@ -456,31 +481,34 @@ export function Planning({
                   (e.nativeEvent.isComposing || e.keyCode === 229)
                 )
                   e.preventDefault();
+                if (e.key === "Escape" && !e.nativeEvent.isComposing) add("");
               }}
             />
             {view !== "schedule" && (
               <button className="primary" disabled={!draft.trim() || disabled}>
-                创建待办
+                添加
               </button>
             )}
             <button
-              className="secondary"
+              className={view === "schedule" ? "primary" : "secondary"}
               type="button"
-              disabled={!draft.trim() || disabled}
+              disabled={disabled}
               onClick={() => void quick(day, true)}
             >
-              创建日程
+              新建日程
             </button>
-            <button
-              type="button"
-              className="text-button"
-              onClick={() => {
-                type("");
-                add("");
-              }}
-            >
-              取消
-            </button>
+            {view !== "schedule" && (
+              <button
+                type="button"
+                className="icon-btn quick-options"
+                title="设置排期、提醒与说明"
+                aria-label="详细设置"
+                onClick={() => create(newTask(draft.trim(), day))}
+                disabled={disabled}
+              >
+                <Icon name="sliders" />
+              </button>
+            )}
           </form>
         )}
         {!cell.total && !adding && (
@@ -572,16 +600,26 @@ export function Planning({
                     : Number(day.slice(8))}
                 </strong>
                 {year ? (
-                  <>
-                    <small>
-                      {total ? "已完成 " + done + " / " + total : "暂无安排"}
-                    </small>
-                    <progress
-                      max={total || 1}
-                      value={done}
-                      aria-label={title + " 完成进度"}
-                    />
-                  </>
+                  total > 0 && (
+                    <>
+                      <small>
+                        {done === total ? (
+                          <>
+                            <Icon name="check" />
+                            已完成
+                          </>
+                        ) : (
+                          total - done + " 项待办"
+                        )}
+                      </small>
+                      <progress
+                        max={total}
+                        value={done}
+                        title={`已完成 ${done} / ${total}`}
+                        aria-label={title + " 完成进度"}
+                      />
+                    </>
+                  )
                 ) : (
                   <small>
                     {total > 0 ? (
@@ -601,15 +639,17 @@ export function Planning({
           })}
         </div>
         {cell && detail(detailDay, cell)}
-        {goals && view !== "future" && (
+        {goals && view !== "future" && (!year || !!goals.total) && (
           <section className="plan-goals">
             <header>
               <strong>{year ? "年度" : week ? "本周" : "本月"}目标</strong>
               <small>{goals.total} 项</small>
-              <button className="text-button" onClick={goal}>
-                <Icon name="plus" />
-                添加目标
-              </button>
+              {!year && (
+                <button className="text-button" onClick={goal}>
+                  <Icon name="plus" />
+                  添加目标
+                </button>
+              )}
             </header>
             {contents("goals", goals)}
           </section>
@@ -637,39 +677,44 @@ export function Planning({
   const periodName = week ? "周" : year ? "年" : "月";
   return (
     <div className="plan-view" aria-busy={loading}>
-      <nav className="plan-nav" aria-label="规划日期">
-        {[previous, next].map((d, i) => (
-          <button
-            key={i}
-            className="icon-btn plan-nav-button"
-            aria-label={(i ? "下一" : "上一") + periodName}
-            disabled={(!i && firstMonth) || !d}
-            onClick={() => go(d)}
-            onDragOver={(e) => flip(e, d)}
-            onDragLeave={() => {
-              clearTimeout(edge.current);
-              edge.current = undefined;
-            }}
-          >
-            <Icon name={i ? "chevron-right" : "chevron-left"} />
-          </button>
-        ))}
-        <label className="plan-jump">
-          <strong>{rangeLabel}</strong>
-          <Icon name="calendar" />
-          <input
-            type="date"
-            value={anchor}
-            min={view === "future" ? now : undefined}
-            aria-label="查看计划日期"
-            onClick={(e) => e.currentTarget.showPicker?.()}
-            onChange={(e) => go(e.target.value)}
-          />
-        </label>
-        <button className="text-button" onClick={() => go(now)}>
-          回到今天
-        </button>
-      </nav>
+      <div className="plan-controls">
+        <nav className="plan-nav" aria-label="规划日期">
+          {[previous, next].map((d, i) => (
+            <button
+              key={i}
+              className="icon-btn plan-nav-button"
+              aria-label={(i ? "下一" : "上一") + periodName}
+              disabled={(!i && firstMonth) || !d}
+              onClick={() => go(d)}
+              onDragOver={(e) => flip(e, d)}
+              onDragLeave={() => {
+                clearTimeout(edge.current);
+                edge.current = undefined;
+              }}
+            >
+              <Icon name={i ? "chevron-right" : "chevron-left"} />
+            </button>
+          ))}
+          <label className="plan-jump">
+            <strong>{rangeLabel}</strong>
+            <Icon name="calendar" />
+            <input
+              type="date"
+              value={anchor}
+              min={view === "future" ? now : undefined}
+              aria-label="查看计划日期"
+              onClick={(e) => e.currentTarget.showPicker?.()}
+              onChange={(e) => go(e.target.value)}
+            />
+          </label>
+          {selected !== (year ? normalizePlanDate("month", now) : now) && (
+            <button className="text-button" onClick={() => go(now)}>
+              {year ? "回到本月" : "回到今天"}
+            </button>
+          )}
+        </nav>
+        {toolbar}
+      </div>
       {error && (
         <p role="alert">
           {error}{" "}

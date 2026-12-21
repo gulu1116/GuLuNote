@@ -80,8 +80,8 @@ export function TaskTime({
   };
   const end = endOf(t);
   const detail = [
-    t.taskType === "schedule" ? "日程" : !compact && "待办",
-    !compact && stateLabels[t.done ? "Done" : (t.status ?? "Doing")],
+    t.taskType === "schedule" && "日程",
+    !compact && !t.done && t.status === "Todo" && stateLabels.Todo,
     t.priority === "high" ? "高优先级" : t.priority === "low" ? "低优先级" : "",
     t.startAt &&
     end &&

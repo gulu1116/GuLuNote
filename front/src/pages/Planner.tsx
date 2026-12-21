@@ -26,6 +26,11 @@ import { useTaskWindow } from "../components/TaskWindow";
 import { Planning } from "../components/Planning";
 import { WeekPlanner } from "../components/WeekPlanner";
 const shortcuts = ["today", "week", "month", "year", "all"];
+const goalLabels: Record<string, string> = {
+  week: "周目标",
+  month: "月目标",
+  year: "年目标",
+};
 export function Planner() {
   const { data, run, notify, mode } = useLibrary();
   const quickInput = useRef<HTMLInputElement>(null);
@@ -35,7 +40,7 @@ export function Planner() {
   const doneToggle = useRef<HTMLInputElement>(null);
   const returnTo = useRef<{
     task: Task;
-    control: "check" | "task-title" | "task-details-button";
+    control: "check" | "task-title";
   } | null>(null);
   const mutation = useRef(false);
   const dragged = useRef<Task | null>(null);
@@ -91,6 +96,8 @@ export function Planner() {
     normalizePlanDate("day", requestedDate) === requestedDate
       ? requestedDate
       : now;
+  const quick = !custom || view === "today";
+  const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState(""),
     [editing, setEditing] = useState<Task | null>(null),
     [showDone, setShowDone] = useState(true),
@@ -147,6 +154,10 @@ export function Planner() {
     [showQuickDate, setShowQuickDate] = useState(false),
     [error, setError] = useState("");
   const changeView = (next: string) => {
+    if (next === "inline") {
+      setSearching(false);
+      setQuery("");
+    }
     setParams({
       view: next,
       date: now,
@@ -157,6 +168,16 @@ export function Planner() {
   const timeView = ["day", "week", "month", "year"].includes(view);
   const period = (timeView ? view : "none") as Task["period"];
   const dateLabel = timeView ? displayPlanLabel(view, date) : views[view];
+  const tomorrow = shiftPlanDate("day", now, 1);
+  const defaultDay = view === "today" ? now : view === "day" ? date : "";
+  const quickLabel =
+    defaultDay === now
+      ? "今天"
+      : defaultDay === tomorrow
+        ? "明天"
+        : defaultDay
+          ? defaultDay.slice(5).replace("-", "/")
+          : goalLabels[view] || "未安排";
   const { date: plannedDate, period: plannedPeriod } = taskPlan(
     view,
     date,
@@ -165,14 +186,8 @@ export function Planner() {
   );
   const openCreate = () => {
     const initial = newTask(title);
-    if (planned && view !== "year") {
-      initial.startAt = date;
-      if (view === "month" && monthFilter === "schedule")
-        initial.taskType = "schedule";
-    } else if (view !== "inline") {
-      if (plannedPeriod === "day") initial.startAt = plannedDate;
-      else Object.assign(initial, { period: plannedPeriod, date: plannedDate });
-    }
+    if (plannedPeriod === "day") initial.startAt = plannedDate;
+    else Object.assign(initial, { period: plannedPeriod, date: plannedDate });
     create(initial);
   };
   useEffect(() => {
@@ -200,10 +215,19 @@ export function Planner() {
           ? searchInput.current
           : e.key === "n"
             ? quickInput.current ||
-              list.current?.querySelector<HTMLButtonElement>(".plan-create")
+              list.current?.querySelector<HTMLInputElement>(
+                ".plan-add input",
+              ) ||
+              list.current?.querySelector<HTMLButtonElement>(
+                "button.plan-create",
+              ) ||
+              list.current
+                ?.closest(".planner-page")
+                ?.querySelector<HTMLButtonElement>(".page-head .primary")
             : null;
       if (target) {
         e.preventDefault();
+        if (target === searchInput.current) setSearching(true);
         if (target instanceof HTMLButtonElement) target.click();
         else target.focus();
       }
@@ -211,7 +235,9 @@ export function Planner() {
     window.addEventListener("keydown", focus);
     return () => window.removeEventListener("keydown", focus);
   }, []);
-  const tomorrow = shiftPlanDate("day", now, 1);
+  useEffect(() => {
+    if (searching) searchInput.current?.focus();
+  }, [searching]);
   const listed = useTaskWindow(
     view,
     date,
@@ -353,24 +379,11 @@ export function Planner() {
           {t.title}
         </button>
         <TaskTime task={t} base={now} />
-        {taskOverdue(t, now) ? (
+        {taskOverdue(t, now) && (
           <small className="action-warning">已逾期</small>
-        ) : (
-          !t.done &&
-          t.due === now && <small className="action-warning">今天到期</small>
         )}
         <FirstSource task={t} />
       </div>
-      <button
-        className="secondary task-details-button"
-        aria-label={`编辑${t.title}`}
-        onClick={() => {
-          returnTo.current = { task: t, control: "task-details-button" };
-          setEditing(t);
-        }}
-      >
-        详情
-      </button>
     </div>
   );
   const grouped = new Map<string, Task[]>();
@@ -384,27 +397,121 @@ export function Planner() {
         : displayPlanLabel(t.period, t.date);
     grouped.set(key, [...(grouped.get(key) || []), t]);
   }
+  const toolbar = (
+    <div className="planner-toolbar">
+      {!custom && (
+        <select
+          className="secondary"
+          aria-label="筛选优先级"
+          value={priority}
+          onChange={(e) => filterPriority(e.target.value)}
+        >
+          <option value="">全部优先级</option>
+          <option value="high">高</option>
+          <option value="normal">普通</option>
+          <option value="low">低</option>
+        </select>
+      )}
+      {timeView && view !== "day" && (view === "week" || mode === "api") && (
+        <div className="view-switch" aria-label="计划显示方式">
+          <button
+            className={calendar ? "chosen" : ""}
+            aria-pressed={calendar}
+            onClick={() => setParams({ view, date })}
+          >
+            {view === "week" ? "周历" : view === "year" ? "年历" : "月历"}
+          </button>
+          <button
+            className={!calendar ? "chosen" : ""}
+            aria-pressed={!calendar}
+            onClick={() => setParams({ view, date, layout: "list" })}
+          >
+            列表
+          </button>
+        </div>
+      )}
+      {planned && view === "month" && (
+        <select
+          className="secondary"
+          aria-label="月历内容"
+          value={monthFilter}
+          onChange={(e) =>
+            setParams({
+              view,
+              date: e.target.value === "future" && date < now ? now : date,
+              kind: e.target.value,
+            })
+          }
+        >
+          <option value="month">全部事项</option>
+          <option value="schedule">只看日程</option>
+          <option value="future">未来事项</option>
+        </select>
+      )}
+      {planned && (
+        <label className="checkline">
+          <input
+            type="checkbox"
+            checked={showDone}
+            onChange={(e) => setShowDone(e.target.checked)}
+          />
+          显示已完成
+        </label>
+      )}
+    </div>
+  );
   return (
     <section className="content-panel planner-page">
       <div className="page-head">
         <h1>计划与待办</h1>
         {view !== "inline" && (
-          <input
-            type="search"
-            className="form-input task-search"
-            ref={searchInput}
-            aria-keyshortcuts="/"
-            title="搜索事项（/）"
-            aria-label="搜索事项"
-            placeholder="搜索事项"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
+          <>
+            <button
+              className="icon-btn task-search-toggle"
+              aria-label={searching ? "关闭搜索" : "搜索事项"}
+              aria-expanded={searching}
+              onClick={() => {
+                setSearching(!searching);
+                if (searching) setQuery("");
+              }}
+            >
+              <Icon name={searching ? "close" : "search"} />
+            </button>
+            <input
+              type="search"
+              className="form-input task-search"
+              data-open={searching || !!query}
+              ref={searchInput}
+              onKeyDown={(e) => {
+                if (e.key === "Escape" && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  setSearching(false);
+                  setQuery("");
+                  e.currentTarget.blur();
+                }
+              }}
+              aria-keyshortcuts="/"
+              title="搜索事项（/）"
+              aria-label="搜索事项"
+              placeholder="搜索事项"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </>
         )}
-        <button className="primary" onClick={openCreate} disabled={!!busy}>
-          <Icon name="plus" />
-          新建事项
-        </button>
+        {!quick && view !== "inline" && (!planned || view === "year") && (
+          <button
+            className="primary"
+            onClick={openCreate}
+            disabled={!!busy}
+            aria-label={
+              planned && view === "year" ? "添加年度目标" : "新建事项"
+            }
+          >
+            <Icon name="plus" />
+            {planned && view === "year" ? "年度目标" : "新建事项"}
+          </button>
+        )}
       </div>
       <div className="planner-workspace">
         <nav className="planner-nav" aria-label="待办清单">
@@ -449,74 +556,7 @@ export function Planner() {
           </label>
         </nav>
         <div className="planner-content" ref={list}>
-          <div className="planner-toolbar">
-            {!custom && (
-              <select
-                className="secondary"
-                aria-label="筛选优先级"
-                value={priority}
-                onChange={(e) => filterPriority(e.target.value)}
-              >
-                <option value="">全部优先级</option>
-                <option value="high">高</option>
-                <option value="normal">普通</option>
-                <option value="low">低</option>
-              </select>
-            )}
-            {timeView &&
-              view !== "day" &&
-              (view === "week" || mode === "api") && (
-                <div className="view-switch" aria-label="计划显示方式">
-                  <button
-                    className={calendar ? "chosen" : ""}
-                    aria-pressed={calendar}
-                    onClick={() => setParams({ view, date })}
-                  >
-                    {view === "week"
-                      ? "周历"
-                      : view === "year"
-                        ? "年历"
-                        : "月历"}
-                  </button>
-                  <button
-                    className={!calendar ? "chosen" : ""}
-                    aria-pressed={!calendar}
-                    onClick={() => setParams({ view, date, layout: "list" })}
-                  >
-                    列表
-                  </button>
-                </div>
-              )}
-            {planned && view === "month" && (
-              <select
-                className="secondary"
-                aria-label="月历内容"
-                value={monthFilter}
-                onChange={(e) =>
-                  setParams({
-                    view,
-                    date:
-                      e.target.value === "future" && date < now ? now : date,
-                    kind: e.target.value,
-                  })
-                }
-              >
-                <option value="month">全部事项</option>
-                <option value="schedule">只看日程</option>
-                <option value="future">未来事项</option>
-              </select>
-            )}
-            {planned && (
-              <label className="checkline">
-                <input
-                  type="checkbox"
-                  checked={showDone}
-                  onChange={(e) => setShowDone(e.target.checked)}
-                />
-                显示已完成
-              </label>
-            )}
-          </div>
+          {!planned && toolbar}
           {timeView && !planned && (
             <div className="plan-date-nav">
               <button
@@ -577,7 +617,7 @@ export function Planner() {
               </button>
             </div>
           )}
-          {!planned && view !== "inline" && (
+          {quick && (
             <form
               className="quick-task"
               onSubmit={(e) => {
@@ -599,7 +639,7 @@ export function Planner() {
                 autoComplete="off"
                 className="form-input"
                 aria-label="新任务标题"
-                placeholder="添加任务"
+                placeholder="添加事项"
                 aria-keyshortcuts="N"
                 title="按 N 快速添加，回车保存"
                 value={title}
@@ -613,7 +653,8 @@ export function Planner() {
                 value={
                   showQuickDate
                     ? "custom"
-                    : quickDate === null
+                    : quickDate === null ||
+                        (defaultDay && quickDate === defaultDay)
                       ? "current"
                       : quickDate === now
                         ? "today"
@@ -637,21 +678,15 @@ export function Planner() {
                   );
                 }}
               >
-                <option value="current">
-                  {view === "today"
-                    ? "今天"
-                    : view === "week"
-                      ? "周目标"
-                      : timeView
-                        ? displayPlanLabel(period, date)
-                        : "未安排"}
-                </option>
-                {view !== "today" && <option value="today">今天</option>}
-                <option value="tomorrow">明天</option>
-                {(timeView || view === "today") && (
-                  <option value="none">不安排日期</option>
+                <option value="current">{quickLabel}</option>
+                {defaultDay !== now && <option value="today">今天</option>}
+                {defaultDay !== tomorrow && (
+                  <option value="tomorrow">明天</option>
                 )}
-                <option value="custom">选择日期…</option>
+                {(timeView || view === "today") && (
+                  <option value="none">未安排</option>
+                )}
+                <option value="custom">指定日</option>
               </select>
               {showQuickDate && (
                 <input
@@ -664,6 +699,16 @@ export function Planner() {
                   onChange={(e) => setQuickDate(e.target.value)}
                 />
               )}
+              <button
+                type="button"
+                className="icon-btn quick-options"
+                title="设置排期、提醒与说明"
+                aria-label="详细设置"
+                onClick={openCreate}
+                disabled={!!busy}
+              >
+                <Icon name="sliders" />
+              </button>
               <button className="primary" disabled={!title.trim() || !!busy}>
                 添加
               </button>
@@ -674,6 +719,7 @@ export function Planner() {
           {dialogAction.notice}
           {planned ? (
             <Planning
+              toolbar={toolbar}
               key={view === "month" ? monthFilter : view}
               view={
                 view === "month"

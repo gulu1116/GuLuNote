@@ -120,16 +120,30 @@
   align-items: center;
   gap: 8px;
 }
+.plan-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
 .plan-nav {
   gap: 4px;
-  margin: 8px 0 4px;
+}
+.planner-page .plan-controls .planner-toolbar:not(:empty) {
+  padding: 0;
+  margin: 0;
+}
+.plan-nav button {
+  flex: none;
 }
 .plan-nav button:nth-child(2) {
   order: 2;
 }
 .plan-nav .text-button {
   order: 3;
-  margin-left: auto;
+  margin-left: 8px;
   font-size: 13px;
 }
 .plan-nav .icon-btn {
@@ -213,7 +227,7 @@
   place-items: center;
   align-content: center;
   gap: 3px;
-  min-height: 61px;
+  min-height: 57px;
   background: transparent;
   border: 1px solid transparent;
   color: var(--ink);
@@ -264,17 +278,25 @@
 }
 .year .period-grid button {
   justify-items: start;
-  padding: 12px;
-  gap: 7px;
-  background: var(--soft);
-  min-height: 94px;
+  padding: 10px 12px;
+  gap: 5px;
+  background: color-mix(in srgb, var(--soft) 55%, transparent);
+  min-height: 78px;
+}
+.year .period-grid button:not(:has(progress)) {
+  color: var(--sub);
+  background: transparent;
+  border-color: var(--line);
+  justify-items: center;
 }
 .year .period-grid button[aria-pressed="true"],
 .year .period-grid button:hover {
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border-color: var(--accent);
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
 }
 .year .period-grid button small {
-  color: var(--sub);
+  color: var(--accent);
   font-size: 12px;
 }
 .year progress {
@@ -332,13 +354,21 @@
   flex-wrap: wrap;
   margin: 8px 0;
 }
+.plan-add {
+  scroll-margin-block: 12px 84px;
+  gap: 6px;
+}
 .plan-add .form-input {
   flex: 1 0 100%;
   min-width: 0;
 }
 .plan-add button {
   font-size: 13px;
-  padding-inline: 10px;
+  padding-inline: 9px;
+}
+.plan-add .quick-options {
+  padding: 0;
+  min-height: 36px;
 }
 .plan-held {
   position: fixed;
@@ -363,6 +393,13 @@
   box-shadow: 0 3px 18px #0002;
 }
 @container calendar (max-width:780px) {
+  .plan-controls {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+  .plan-nav .text-button {
+    margin-left: auto;
+  }
   .plan-layout,
   .plan-layout.week {
     grid-template-columns: minmax(0, 1fr);
@@ -402,9 +439,9 @@
     gap: 5px;
   }
   .year .period-grid button {
-    min-height: 72px;
-    padding: 7px;
-    gap: 5px;
+    min-height: 60px;
+    padding: 6px;
+    gap: 3px;
   }
   .year .period-grid button small:not(:empty) {
     background: transparent;

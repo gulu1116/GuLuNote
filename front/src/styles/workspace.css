@@ -480,9 +480,6 @@
     width: 18px;
     height: 18px;
   }
-  .task-details-button {
-    flex-shrink: 0;
-  }
   .ai-input-hint {
     margin: 4px 0 0;
     text-align: left;

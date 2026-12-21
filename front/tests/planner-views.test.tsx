@@ -80,5 +80,30 @@ it.each(["month", "future", "schedule"])(
     expect(page).toContain("本年");
     expect(page).not.toContain("未来规划");
     expect(page).not.toContain("日程日历");
+    expect(page).not.toContain('aria-label="新建事项"');
   },
 );
+
+it.each([
+  "today",
+  "all",
+  "week&layout=list",
+  "month&layout=list",
+  "year&layout=list",
+])("exposes a single quick entry with details in %s", (view) => {
+  model.mode = "api";
+  model.state = null;
+  const page = render(view);
+  expect(page).toContain('aria-label="新任务标题"');
+  expect(page).toContain('aria-label="详细设置"');
+  expect(page).not.toContain('aria-label="新建事项"');
+  expect(page).not.toContain("待办 · 进行中");
+});
+
+it("puts the year goal action in the header without a duplicate entry", () => {
+  model.mode = "api";
+  model.state = null;
+  const page = render("year");
+  expect(page).toContain('aria-label="添加年度目标"');
+  expect(page).not.toContain('aria-label="新任务标题"');
+});

@@ -184,17 +184,34 @@ export function TodoGroup({
   );
 }
 
-export function firstPending(groups: Group[]) {
+// 工作台初次只展示未完成项。刷新仍用服务端的新修订，但保留眼前已勾选的行供撤销。
+export function firstPending(groups: Group[], visible: Group[] = []) {
+  const keep = new Set(
+    visible.flatMap((g) => g.items.map((line) => line.line_id)),
+  );
   const result: Group[] = [];
   let left = 3;
   for (const group of groups) {
-    if (!group.pending) continue;
-    const items = group.items.filter((line) => !line.checked).slice(0, left);
+    const items = group.items
+      .filter((line) => !line.checked || keep.has(line.line_id))
+      .slice(0, left);
+    if (!items.length) continue;
     result.push({ ...group, items });
     left -= items.length;
     if (!left) break;
   }
   return result;
+}
+
+// 勾完一篇的最后一行时，服务端会把整篇排到末尾。当前视图保持原位置。
+export function keepGroupOrder(groups: Group[], previous: Group[] = []) {
+  if (!previous.length) return groups;
+  const rank = new Map(previous.map((g, i) => [g.source_id, i]));
+  return [...groups].sort(
+    (a, b) =>
+      (rank.get(a.source_id) ?? previous.length) -
+      (rank.get(b.source_id) ?? previous.length),
+  );
 }
 
 function useRefresh() {
@@ -232,7 +249,13 @@ export function InlineTodos({ compact = false }: { compact?: boolean }) {
     api("/inline-todos?" + params)
       .then((result) => {
         if (valid) {
-          setList(result);
+          setList((previous) => {
+            const groups = keepGroupOrder(result.items, previous?.items);
+            return {
+              ...result,
+              items: compact ? firstPending(groups, previous?.items) : groups,
+            };
+          });
           setError("");
         }
       })
@@ -242,7 +265,7 @@ export function InlineTodos({ compact = false }: { compact?: boolean }) {
     return () => {
       valid = false;
     };
-  }, [revision, exclude, active]);
+  }, [revision, exclude, active, compact]);
   if (!active) return null;
   return (
     <section
@@ -309,10 +332,10 @@ export function InlineTodos({ compact = false }: { compact?: boolean }) {
       )}
       {list && !error && compact && (
         <div className="capture-mini">
-          {firstPending(list.items).map((g) => (
+          {list.items.map((g) => (
             <TodoGroup key={g.source_id} group={g} compact />
           ))}
-          {!list.pending && <p>没有未完成的文内待办</p>}
+          {!list.items.length && <p>没有未完成的文内待办</p>}
         </div>
       )}
       {!compact &&
