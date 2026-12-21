@@ -61,11 +61,12 @@ it.each([
   );
 });
 
-it("respects an explicitly saved action filter", () => {
+it("keeps the planner filter local to the planner, with all states visible at home", () => {
   model.mode = "demo";
   model.state = "Doing,Todo";
   expect(render("today")).not.toContain("已核对日程");
-  expect(render("today", true)).not.toContain("已核对日程");
+  expect(render("today", true)).toContain("已核对日程");
+  expect(render("today", true)).toContain("添加事项");
 });
 
 it.each(["month", "future", "schedule"])(

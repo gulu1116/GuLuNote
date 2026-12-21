@@ -20,6 +20,9 @@
 .task-boundary label:first-child {
   flex-basis: 148px;
 }
+.task-boundary label:nth-child(2) {
+  flex-basis: 122px;
+}
 .task-boundary .text-button {
   align-self: end;
   margin: 0 0 10px;
@@ -563,6 +566,12 @@
   cursor: pointer;
   color: var(--accent);
 }
+.task-options summary span {
+  white-space: nowrap;
+}
+.task-options[open] summary span {
+  display: none;
+}
 .timing {
   background: var(--soft);
   border-radius: 10px;
@@ -602,7 +611,6 @@
   .timing {
     padding: 10px;
   }
-  .timing .task-boundary,
   .timing .timing-options {
     display: grid;
     grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
@@ -614,82 +622,11 @@
     min-height: 34px;
   }
 }
-.page-head.home-head,
 .planner-page .page-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   margin-bottom: 14px;
-}
-.home-head h1 {
-  margin: 0;
-}
-.home-head .text-button {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 40px;
-}
-.home-grid.dashboard-cards {
-  display: grid;
-  gap: 16px;
-  grid-template-columns: minmax(0, 1.2fr) minmax(320px, 1fr);
-}
-.dashboard-cards > div:last-child:nth-child(odd),
-.dashboard-cards > section {
-  grid-column: 1/-1;
-}
-.dashboard-cards > div {
-  min-width: 0;
-}
-.dashboard-cards .glass {
-  margin: 0;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-}
-.dashboard-cards .task-card {
-  padding: 12px 18px;
-}
-.dashboard-cards .card-title {
-  padding: 0;
-}
-.dashboard-cards .card-title h2,
-.dashboard-cards .capture-bar > strong {
-  font:
-    600 16px/1.5 Ui,
-    sans-serif;
-  margin: 0;
-}
-.dashboard-cards .panel-head {
-  padding: 4px 18px 0;
-  flex-wrap: wrap;
-}
-.dashboard-cards .tab {
-  font:
-    500 16px/1.5 Ui,
-    sans-serif;
-  padding-block: 8px;
-}
-.dashboard-cards .tab[aria-selected="true"] {
-  color: var(--accent);
-}
-.dashboard-cards .capture-panel > .capture-text {
-  font-size: 14px;
-  padding-block: 8px;
-  border-top: 1px solid var(--line);
-}
-.dashboard-cards .capture-panel > .capture-text a {
-  color: var(--ink);
-  text-decoration: none;
-}
-.dashboard-cards .capture-panel > .capture-text a:hover {
-  text-decoration: underline;
-}
-@media (max-width: 850px) {
-  .home-grid.dashboard-cards {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 12px;
-  }
 }
 .reminder-tools {
   display: flex;

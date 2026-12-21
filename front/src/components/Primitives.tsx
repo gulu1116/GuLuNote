@@ -11,7 +11,8 @@ import { createPortal } from "react-dom";
 import { ResizeHandle, usePanelWidth, useAvailableWidth } from "./ResizeHandle";
 
 const paths: Record<string, string> = {
-  timer: "M5 13a8 8 0 1 0 16 0 8 8 0 1 0-16 0 M10 2h6 M13 5V2 M13 13l3-4 M19 7l2-2",
+  timer:
+    "M5 13a8 8 0 1 0 16 0 8 8 0 1 0-16 0 M10 2h6 M13 5V2 M13 13l3-4 M19 7l2-2",
   journal: "M5 3h15v18H5z M3 7h4 M3 12h4 M3 17h4 M10 8h6 M10 12h4",
   activity: "M2 12h5l3-8 4 16 3-8h5",
   layers: "M2 7l10-5 10 5-10 5z M2 12l10 5 10-5 M2 17l10 5 10-5",
@@ -37,6 +38,10 @@ const paths: Record<string, string> = {
   search: "M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14 M15 15l6 6",
   plus: "M12 5v14 M5 12h14",
   arrow: "M4 12h15 M14 7l5 5-5 5",
+  up: "M12 20V4 M5 11l7-7 7 7",
+  down: "M12 4v16 M5 13l7 7 7-7",
+  sliders:
+    "M3 7h6m4 0h8M3 17h10m4 0h4M9 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0M13 17a2 2 0 1 0 4 0 2 2 0 1 0-4 0",
   "chevron-left": "M14 5l-7 7 7 7",
   "chevron-right": "M10 5l7 7-7 7",
   locate: "M12 3v4 M12 17v4 M3 12h4 M17 12h4 M8 8h8v8H8z",
@@ -44,6 +49,7 @@ const paths: Record<string, string> = {
   close: "M6 6l12 12 M18 6L6 18",
   check: "M5 12l4 4L19 6",
   edit: "M15 4l5 5 M4 20l5-1L21 7l-5-5L4 14z",
+  panel: "M3 4h18v16H3z M14 4v16 M17 8h1 M17 12h1",
   menu: "M4 6h16 M4 12h16 M4 18h16",
 };
 export function Icon({ name }: { name: string }) {
@@ -178,9 +184,9 @@ export function PageHead({
   return (
     <div className="page-head">
       <div>
-        <span className="page-kicker">{kicker}</span>
+        {kicker && <span className="page-kicker">{kicker}</span>}
         <h1>{title}</h1>
-        <p>{description}</p>
+        {description && <p>{description}</p>}
       </div>
       {action}
     </div>

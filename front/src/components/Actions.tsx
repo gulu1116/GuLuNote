@@ -58,7 +58,15 @@ function storedStates() {
   }
 }
 
-export function TaskTime({ task: t, base }: { task: Task; base: string }) {
+export function TaskTime({
+  task: t,
+  base,
+  compact = false,
+}: {
+  task: Task;
+  base: string;
+  compact?: boolean;
+}) {
   const f = localFacts(t, base);
   const format = (stamp: string) => {
     const day = dayOf(stamp);
@@ -72,8 +80,8 @@ export function TaskTime({ task: t, base }: { task: Task; base: string }) {
   };
   const end = endOf(t);
   const detail = [
-    t.taskType === "schedule" ? "日程" : "待办",
-    stateLabels[t.done ? "Done" : (t.status ?? "Doing")],
+    t.taskType === "schedule" ? "日程" : !compact && "待办",
+    !compact && stateLabels[t.done ? "Done" : (t.status ?? "Doing")],
     t.priority === "high" ? "高优先级" : t.priority === "low" ? "低优先级" : "",
     t.startAt &&
     end &&
@@ -206,7 +214,9 @@ export function Actions({
 }) {
   const { data, mode, accessDenied } = useLibrary();
   const [split, setSplit] = useState<Task>();
-  const [states, setStates] = useState(storedStates);
+  const [states, setStates] = useState(() =>
+    compact ? defaults : storedStates(),
+  );
   const [filters, showFilters] = useState(false);
   const selected = new Set(states.split(",").map((s) => s.trim()));
   const [limit, size] = useState(10),
@@ -240,7 +250,7 @@ export function Actions({
   useEffect(() => {
     const focus = () => {
       if (!document.hidden) {
-        setStates(storedStates());
+        if (!compact) setStates(storedStates());
         reload();
       }
     };
@@ -262,7 +272,7 @@ export function Actions({
       window.removeEventListener("focus", focus);
       document.removeEventListener("visibilitychange", focus);
     };
-  }, []);
+  }, [compact]);
   async function fetchPage(group?: Group, cursor?: string) {
     const gen = ++request.current;
     load(true);
@@ -387,7 +397,9 @@ export function Actions({
           ) : (
             <Link to={"/planner?task=" + t.id}>{t.title}</Link>
           )}
-          <TaskTime task={t} base={date} />
+          {(!compact || !overdue) && (
+            <TaskTime task={t} base={date} compact={compact} />
+          )}
           {overdue && (
             <small className="action-warning">
               {end.length === 10
@@ -471,9 +483,7 @@ export function Actions({
   }
   return (
     <section
-      className={
-        "action-board " + (compact ? "task-card glass action-summary" : "")
-      }
+      className={"action-board " + (compact ? "glass action-summary" : "")}
     >
       <div className="action-toolbar">
         <strong>
@@ -509,7 +519,17 @@ export function Actions({
             {filters ? "收起筛选" : states === defaults ? "筛选" : "已筛选"}
           </button>
         )}
-        {(compact || filters || error) && (
+        {compact && !error && (
+          <button
+            className="text-button home-add"
+            disabled={busy || accessDenied}
+            onClick={() => setSplit(newTask("", date))}
+          >
+            <Icon name="plus" />
+            添加事项
+          </button>
+        )}
+        {(filters || error) && (
           <button className="text-button" onClick={reload} disabled={loading}>
             刷新
           </button>
@@ -623,7 +643,13 @@ export function Actions({
       {notice}
       {snap && !review && (
         <div className="action-toolbar action-links">
-          {compact && <Link to="/planner">完整清单</Link>}
+          {compact && (
+            <Link to="/planner">
+              完整清单
+              {snap.total + snap.done > (snap.items?.length || 0) &&
+                " · " + (snap.total + snap.done)}
+            </Link>
+          )}
           {compact && capabilities()?.projects_enabled && (
             <Link to="/projects?view=today">今日项目</Link>
           )}

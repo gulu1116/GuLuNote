@@ -17,3 +17,4 @@ import "./styles/actions.css";
 import "./styles/navigation.css";
 import "./styles/features.css";
 import "./styles/disclosure.css";
+import "./styles/home.css";

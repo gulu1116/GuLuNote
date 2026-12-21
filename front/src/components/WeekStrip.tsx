@@ -60,23 +60,25 @@ export function WeekStrip() {
   }
   return (
     <section className="week-strip" aria-label="本周日历">
-      <div className="week-controls">
+      {day === now ? (
+        <strong className="week-back">{Number(day.slice(5, 7))} 月</strong>
+      ) : (
         <button
-          aria-label="上一周"
-          onClick={() => pick(shiftPlanDate("day", day, -7))}
+          className="week-back"
+          title="回到今天"
+          aria-label="回到今天"
+          onClick={() => pick("")}
         >
-          <Icon name="chevron-left" />
+          今天
         </button>
-        <button title="回到今天" onClick={() => pick("")}>
-          {Number(day.slice(5, 7))} 月{day !== now && " · 今天"}
-        </button>
-        <button
-          aria-label="下一周"
-          onClick={() => pick(shiftPlanDate("day", day, 7))}
-        >
-          <Icon name="chevron-right" />
-        </button>
-      </div>
+      )}
+      <button
+        className="week-prev"
+        aria-label="上一周"
+        onClick={() => pick(shiftPlanDate("day", day, -7))}
+      >
+        <Icon name="chevron-left" />
+      </button>
       <div className="week-days">
         {[..."一二三四五六日"].map((name, i) => {
           const d = shiftPlanDate("day", monday, i);
@@ -86,7 +88,7 @@ export function WeekStrip() {
               aria-current={d === now ? "date" : undefined}
               aria-pressed={d === day}
               aria-label={d + " 星期" + name}
-              onClick={() => pick(d)}
+              onClick={() => pick(d === now ? "" : d)}
             >
               <small>{name}</small>
               <strong>{Number(d.slice(-2))}</strong>
@@ -94,9 +96,18 @@ export function WeekStrip() {
           );
         })}
       </div>
+      <button
+        className="week-next"
+        aria-label="下一周"
+        onClick={() => pick(shiftPlanDate("day", day, 7))}
+      >
+        <Icon name="chevron-right" />
+      </button>
       <div className="week-links">
         <button disabled={busy} onClick={() => void diary(day)}>
-          {day === now ? "今日日记" : Number(day.slice(-2)) + " 日的日记"}
+          {day === now
+            ? "今日日记"
+            : Number(day.slice(5, 7)) + "/" + Number(day.slice(-2)) + " 日记"}
         </button>
         {workspace().planner !== false && (
           <button onClick={() => navigate("/planner?view=day&date=" + day)}>

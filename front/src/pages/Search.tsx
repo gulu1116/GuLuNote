@@ -322,7 +322,7 @@ export function Search() {
         >
           {expanded ? "收起筛选" : "筛选与排序"}
           {filterCount ? " · " + filterCount : ""}
-          <Icon name={expanded ? "collapse" : "expand"} />
+          <Icon name={expanded ? "close" : "filter"} />
         </button>
         {filterCount > 0 && (
           <button

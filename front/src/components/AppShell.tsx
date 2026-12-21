@@ -75,6 +75,7 @@ export function AppShell() {
         setTools(!tools);
       }}
     >
+      <Icon name="panel" />
       工具
     </button>
   );
@@ -106,6 +107,8 @@ export function AppShell() {
     setTools(false);
     window.scrollTo(0, 0);
     document.title = `${label} · GuLuNote`;
+    document.querySelector<HTMLElement>(".nav-scroll [aria-current=page]")
+      ?.scrollIntoView({ block: "nearest" });
   }, [path, label]);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -453,7 +456,7 @@ export function AppShell() {
                   <Icon name="search" />
                 </button>
               )}
-              {quick}
+              {viewport >= 768 && quick}
               {toggleTools}
               <button
                 className="icon-btn"
@@ -507,13 +510,15 @@ export function AppShell() {
               {quick}
               {toggleTools}
               {newButton}
-              <button
-                className="icon-btn"
-                aria-label="打开设置"
-                onClick={() => navigate("/settings")}
-              >
-                <Icon name="settings" />
-              </button>
+              {folded && (
+                <button
+                  className="icon-btn"
+                  aria-label="打开设置"
+                  onClick={() => navigate("/settings")}
+                >
+                  <Icon name="settings" />
+                </button>
+              )}
             </div>
           </div>
           <ConflictNotice />

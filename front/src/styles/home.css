@@ -1,0 +1,395 @@
+.home-board {
+  width: 100%;
+  max-width: 1440px;
+  margin-inline: auto;
+  container: home / inline-size;
+  --home-gap: clamp(12px, 1.3vw, 20px);
+}
+.home-head.page-head,
+.home-head .action-row,
+.home-head .text-button,
+.home-add,
+.home-features,
+.home-board .panel-head a,
+.home-inbox,
+.home-arrange > div {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.home-head.page-head {
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+.home-head h1,
+.home-head.page-head > .action-row {
+  margin: 0;
+}
+.home-head .action-row {
+  flex: none;
+  gap: 16px;
+}
+.home-head .text-button,
+.home-features,
+.home-board :is(.panel-head a, .home-add) {
+  min-height: 36px;
+  font-size: var(--text-control);
+  text-decoration: none;
+  padding: 0;
+}
+.home-board :is(.panel-head a, .home-add),
+.home-features,
+.home-head .text-button:hover {
+  color: var(--accent);
+}
+.home-board :is(.panel-head a, .home-add):hover,
+.home-features:hover {
+  text-decoration: underline;
+}
+.week-strip {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  padding: 8px 12px;
+  margin-bottom: var(--home-gap);
+  background: rgb(var(--paper));
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.week-strip .week-back {
+  text-align: center;
+  margin-inline: 4px;
+  white-space: nowrap;
+  font-weight: 550;
+}
+.week-strip button {
+  background: none;
+  border: 0;
+  min-height: 36px;
+  min-width: 0;
+  padding: 4px 8px;
+  margin: 0;
+  border-radius: 8px;
+  white-space: nowrap;
+  font: inherit;
+}
+.week-strip button:hover:not(:disabled) {
+  background: var(--soft);
+}
+.week-days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 2px;
+}
+.week-days button,
+.week-links {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.week-days small {
+  color: var(--sub);
+}
+.week-days button[aria-current="date"],
+.week-links {
+  color: var(--accent);
+}
+.week-strip .week-days button[aria-pressed="true"] {
+  background: var(--accent);
+  color: rgb(var(--paper));
+}
+.week-days button[aria-pressed="true"] small {
+  color: inherit;
+}
+.week-links {
+  padding-left: 12px;
+  margin-left: 12px;
+  border-left: 1px solid var(--line);
+  font-size: var(--text-control);
+}
+.week-links .secondary {
+  border: 0;
+  color: inherit;
+}
+.home-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1.28fr) minmax(310px, 1fr);
+  gap: var(--home-gap);
+  align-items: start;
+}
+.home-stack {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--home-gap);
+  container: stack / inline-size;
+}
+.home-stack:only-child {
+  grid-column: 1/-1;
+}
+.home-board .glass {
+  padding: 10px 18px;
+  margin: 0;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: rgb(var(--paper));
+}
+.home-board .action-summary {
+  border-color: color-mix(in srgb, var(--accent) 24%, var(--line));
+}
+.home-board .action-toolbar,
+.home-board .capture-panel > .capture-bar,
+.home-board .panel-head {
+  min-height: 40px;
+  margin: 0;
+  padding: 0;
+  gap: 4px 10px;
+}
+.home-board .capture-panel > .capture-bar strong {
+  font-size: 16px;
+}
+.home-board .capture-panel > .capture-bar a {
+  text-decoration: none;
+}
+.home-board .capture-panel > .capture-bar a:hover {
+  text-decoration: underline;
+}
+.home-board .action-summary .task-item {
+  padding: 8px 0;
+  gap: 12px;
+  min-height: 44px;
+}
+.home-board .action-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 10px;
+}
+.home-board .action-title > a {
+  flex: 1 1 auto;
+  font-size: 14px;
+  padding-block: 2px;
+}
+.home-board .action-title small {
+  margin: 0;
+}
+.home-board .action-title small:has(a) {
+  flex-basis: 100%;
+}
+.home-board .capture-mini .capture-check a {
+  display: block;
+  line-height: 34px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.home-board .action-links {
+  padding-top: 5px;
+  column-gap: 16px;
+}
+.home-board .action-links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+}
+.home-board .panel-head {
+  flex-wrap: wrap;
+}
+.home-board .tabs {
+  gap: 18px;
+}
+.home-board .tab {
+  font:
+    500 16px/1.5 Ui,
+    sans-serif;
+  padding-block: 6px;
+  min-height: 38px;
+}
+.home-board .tab[aria-selected="true"] {
+  color: var(--accent);
+  font-weight: 600;
+}
+.home-board .note-list {
+  padding: 0;
+  margin: 0;
+}
+.home-board .note-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 10px 0;
+  min-height: 46px;
+}
+.home-board .note-row .row-title {
+  margin: 0;
+  display: block;
+  line-height: 1.55;
+  font-size: 14px;
+}
+.home-board .row-title svg {
+  vertical-align: middle;
+  margin-left: 6px;
+}
+.home-board .note-meta {
+  flex-wrap: nowrap;
+  font-size: 12px;
+  max-width: 38cqi;
+}
+.home-board .note-meta .tag {
+  display: none;
+}
+.home-board .note-meta time {
+  flex-shrink: 0;
+}
+.home-inbox {
+  text-decoration: none;
+  gap: 8px;
+  color: var(--ink);
+  min-height: 58px;
+}
+.home-inbox strong {
+  font-weight: 550;
+}
+.home-inbox > span {
+  margin-left: auto;
+  color: var(--sub);
+  font-size: 13px;
+}
+.home-inbox svg,
+.home-board .home-inbox:hover {
+  color: var(--accent);
+}
+.home-board .home-inbox:hover {
+  border-color: var(--accent);
+}
+.home-blank,
+.home-board [data-home-list] {
+  text-align: center;
+}
+.home-blank .task-tools {
+  justify-content: center;
+}
+.home-board .empty {
+  padding: 18px 8px;
+}
+.home-features {
+  margin-top: 12px;
+  width: fit-content;
+}
+.home-arrange > div {
+  border-bottom: 1px solid var(--line);
+  min-height: 48px;
+}
+.home-arrange .checkline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  margin: 0;
+  min-height: 42px;
+  cursor: pointer;
+}
+.home-arrange .icon-btn {
+  background: transparent;
+  border-color: transparent;
+}
+.home-arrange .icon-btn:hover:not(:disabled) {
+  color: var(--accent);
+  background: var(--soft);
+}
+@container home (max-width: 890px) {
+  .week-strip {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas: "prev days next" "back links links";
+    padding: 6px;
+    row-gap: 4px;
+  }
+  .week-back {
+    grid-area: back;
+    color: var(--accent);
+  }
+  .week-prev {
+    grid-area: prev;
+  }
+  .week-next {
+    grid-area: next;
+  }
+  .week-days {
+    grid-area: days;
+  }
+  .week-links {
+    grid-area: links;
+    border-left: 0;
+    padding: 0;
+    justify-content: space-around;
+    margin-left: 4px;
+    gap: 2px;
+  }
+  .week-strip button {
+    padding-inline: 4px;
+    margin: 0;
+  }
+  .week-strip .week-back {
+    font-size: 13px;
+  }
+}
+@container home (max-width: 695px) {
+  .home-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .home-head.page-head {
+    margin-bottom: 8px;
+  }
+}
+@container home (max-width: 480px) {
+  .week-days button {
+    flex-direction: column;
+    line-height: 1.45;
+    gap: 0;
+  }
+  .week-days small {
+    font-size: 12px;
+  }
+  .week-strip :is(.week-prev, .week-next) {
+    padding: 0;
+    width: 28px;
+    min-height: 44px;
+    margin-inline: auto;
+  }
+  .week-strip .week-links button {
+    padding-inline: 2px;
+  }
+}
+@container stack (max-width: 450px) {
+  .home-stack .glass {
+    padding-inline: 13px;
+  }
+  .home-stack .note-row {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 8px 0;
+    gap: 2px;
+  }
+  .home-stack .note-meta {
+    max-width: 100%;
+  }
+  .home-stack .tab {
+    font-size: 15px;
+  }
+}
+@container stack (max-width: 345px) {
+  .home-stack .tabs {
+    gap: 12px;
+  }
+  .home-stack .action-toolbar {
+    gap: 2px 7px;
+  }
+  .home-stack .action-toolbar small,
+  .home-stack .action-links {
+    font-size: 12px;
+  }
+  .home-stack .panel-head svg,
+  .home-stack .home-add svg {
+    display: none;
+  }
+}

@@ -88,13 +88,15 @@ function Boundary({
           onChange={(e) => update(day || today(zone), e.target.value)}
         />
       </label>
-      <button
-        type="button"
-        className="text-button"
-        onClick={() => update(day || today(zone), "")}
-      >
-        仅日期
-      </button>
+      {(!day || clock) && (
+        <button
+          type="button"
+          className="text-button"
+          onClick={() => update(day || today(zone), "")}
+        >
+          {day ? "仅日期" : "设为今天"}
+        </button>
+      )}
       {value && (
         <button
           type="button"
@@ -148,7 +150,6 @@ export function Timing({
           >
             <option value="Doing">进行中</option>
             <option value="Todo">待处理</option>
-            {!draft.done && <option value="">清空，恢复进行中</option>}
             {draft.done && <option value="Done">已完成</option>}
           </select>
         </label>
@@ -310,9 +311,25 @@ export function CreateTask({
       )}
       <details
         className="task-options"
-        open={!!(initial.startAt || endOf(initial) || initial.description)}
+        open={
+          !!(
+            initial.startAt?.includes("T") ||
+            initial.taskType === "schedule" ||
+            endOf(initial) ||
+            initial.description
+          )
+        }
       >
-        <summary>排期、提醒与说明</summary>
+        <summary>
+          {draft.startAt && (
+            <span>
+              {draft.startAt === today(data!.preferences.timezone)
+                ? "今天"
+                : labelTime(draft.startAt).slice(0, 16)}
+            </span>
+          )}
+          排期、提醒与说明
+        </summary>
         <fieldset disabled={busy}>
           <Timing draft={draft} set={set} />
           <label>
