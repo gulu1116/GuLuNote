@@ -222,3 +222,57 @@ def test_calendar_selection_and_cursor(client, actions):
     actions(title="more", start_at=day)
     assert client.get(api, params=dict(view="future", day=day, cursor=cursor)).status_code == 409
     assert get(q="same")["total"] == 3
+
+
+def test_checked_items_stay_in_today_and_summary(client, actions, monkeypatch):
+    monkeypatch.setattr("app.modules.tasks.service.now", dates.now)
+    first = actions(title="第一项", plan_kind="day", plan_start="2026-12-16")
+    actions(title="第二项", plan_kind="day", plan_start="2026-12-16", status="Todo")
+    done = actions("/completion", first, "PUT", completed=True)
+    late = actions(title="补交", end_at="2026-12-13")
+    actions("/completion", late, "PUT", completed=True)
+
+    def get(target="actions/today", states="Doing,Todo,Done", **kw):
+        return client.get("/api/v1/" + target, params=dict(states=states, **kw)).json()["data"]
+
+    active = get()
+    assert active["total"] == 1 and active["overdue"] == 0 and active["done"] == 2
+    start = active["groups"]["starting"]
+    assert start["total"] == 2 and start["done"] == 1
+    assert start["items"][0]["id"] == done["id"]
+    assert start["items"][0]["status"] == "Done"
+    assert get(states="Doing,Todo")["done"] == 0
+    assert get(q="第一")["total"] == 0 and get(q="第一")["done"] == 1
+    assert done["id"] in [row["id"] for row in get("dashboard/summary")["items"]]
+    actions("/completion", done, "PUT", completed=False)
+    assert get()["total"] == 2
+    monkeypatch.setattr(dates, "now", lambda: datetime(2026, 12, 17, 2))
+    assert get()["done"] == 0
+
+
+def test_month_year_include_goals_and_count_spans_once(client, actions):
+    actions(title="本年目标", plan_kind="year", plan_start="2026-01-01")
+    actions(title="本月目标", plan_kind="month", plan_start="2026-12-01")
+    actions(title="跨月日程", task_type="schedule", start_at="2026-11-29", end_at="2026-12-03")
+    single = actions(title="当天安排", plan_kind="day", plan_start="2026-12-04")
+    actions("/completion", single, "PUT", completed=True)
+
+    def get(view, **kw):
+        r = client.get("/api/v1/actions/plan", params=dict(view=view, include_done=True, **kw))
+        assert r.status_code == 200, r.text
+        return r.json()["data"]
+
+    year = get("year")
+    assert len(year["days"]) == 13
+    assert year["visible"] == 4 and year["done"] == 1
+    assert year["days"]["goals"]["total"] == 1
+    assert year["days"]["2026-11-01"]["total"] == 1
+    assert year["days"]["2026-12-01"]["total"] == 3
+    month = get("month")
+    assert month["days"]["goals"]["total"] == 1
+    assert month["visible"] == 3 and month["done"] == 1
+    assert month["days"]["2026-12-02"]["total"] == 1
+    assert month["days"]["2026-12-04"]["done"] == 1
+    assert get("week", anchor_date="2026-12-04")["visible"] == 2
+    assert get("week", anchor_date="2026-12-04")["days"]["2026-12-04"]["done"] == 1
+    assert get("month", q="当天")["visible"] == 1

@@ -23,6 +23,8 @@ REVIEW = ("missed", "reschedule", "unplanned")
 COLUMNS = (
     "id",
     "status",
+    "previous_status",
+    "completed_at",
     "task_type",
     "plan_kind",
     "plan_start",
@@ -73,17 +75,23 @@ def sort_key(t, group, clock):
         order = [-moment if group == "overdue" else moment, -int(bool(t["due_date"]))]
     else:
         order = [int(not t["start_utc"]), str(start or t["plan_start"] or "")]
-    return [*order, int(t["status"] != "Doing"), t["created_at"].isoformat(), t["id"]]
+    return [
+        *order,
+        int((t["previous_status"] if t["completed_at"] else t["status"]) != "Doing"),
+        t["created_at"].isoformat(),
+        t["id"],
+    ]
 
 
-def collect(conn, lid, text=""):
+def collect(conn, lid, text="", include_done=False):
     query = select(*(tasks.c[k] for k in COLUMNS)).where(
         tasks.c.library_id == lid,
-        tasks.c.completed_at.is_(None),
         tasks.c.promoted_project_id.is_(None),
         tasks.c.cancelled_at.is_(None),
         tasks.c.trashed_at.is_(None),
     )
+    if not include_done:
+        query = query.where(tasks.c.completed_at.is_(None))
     if text:
         query = query.where(
             or_(
@@ -109,11 +117,13 @@ def materialize(db, conn, lib, ids, clock):
     }
 
 
-def today(db, conn, states="Doing,Todo", group=None, cursor=None, limit=10, summary=False):
+def today(db, conn, states="Doing,Todo", group=None, cursor=None, limit=10, summary=False, q=""):
     require(10 <= limit <= 50 and limit % 5 == 0, "INVALID_INPUT", "Check group size", 422)
     require(not cursor or group, "SEARCH_CHANGED", "Choose a group")
     states = list(
-        dict.fromkeys(s.strip() for s in states.split(",") if s.strip() in ("Doing", "Todo"))
+        dict.fromkeys(
+            s.strip() for s in states.split(",") if s.strip() in ("Doing", "Todo", "Done")
+        )
     )
     lib = db.identity(conn)
     current = dates.Clock.read(conn, lib)
@@ -129,33 +139,46 @@ def today(db, conn, states="Doing,Todo", group=None, cursor=None, limit=10, summ
         str(current.today),
         current.timezone,
         states,
+        q,
         revision,
         limit,
     ]
     clock, last = resume(cursor, secret, current, [*binding, group])
     groups = {name: [] for name in MAIN + REVIEW}
     incomplete = 0
-    for t in collect(conn, lid):
-        incomplete += 1
+    done = set()
+    for t in collect(conn, lid, q.strip(), include_done="Done" in states):
+        completed = t["completed_at"]
+        incomplete += int(not completed)
         if t["status"] not in states:
             continue
-        f = dates.facts(t, clock)
+        # 完成仅改变展示和计数，保留原分组及排序。旧逾期、错过和待重排不跨日累积。
+        f = dates.facts(dict(t, completed_at=None) if completed else t, clock)
+        if completed:
+            done.add(t["id"])
+            if dates.day_key(completed, clock.timezone) != clock.today:
+                if f["group"] and (f["group"] != "overdue" or f["end_day"] == clock.today):
+                    groups[f["group"]].append(sort_key(t, f["group"], clock))
+                continue
         if f["group"]:
             groups[f["group"]].append(sort_key(t, f["group"], clock))
         for name in REVIEW:
             if f[name]:
                 groups[name].append(sort_key(t, name, clock))
-    total = sum(len(groups[name]) for name in MAIN)
+
+    finished = {n: sum(k[-1] in done for k in rows) for n, rows in groups.items()}
+    remaining = {n: len(rows) - finished[n] for n, rows in groups.items()}
     result = dict(
         **clock.public(),
         states=states,
-        total=total,
-        overdue=len(groups["overdue"]),
+        total=sum(remaining[name] for name in MAIN),
+        done=sum(finished[name] for name in MAIN),
+        overdue=remaining["overdue"],
         list_revision=revision,
         library_id=lid,
         library_epoch=lib["epoch"],
         incomplete_tasks=incomplete,
-        **{n: len(groups[n]) for n in REVIEW},
+        **{n: remaining[n] for n in REVIEW},
     )
     if summary:
         ids = [k[-1] for n in MAIN for k in sorted(groups[n])[:5]][:5]
@@ -170,7 +193,9 @@ def today(db, conn, states="Doing,Todo", group=None, cursor=None, limit=10, summ
         more = (
             token(secret, [*binding, name], clock, keys[limit - 1]) if len(keys) > limit else None
         )
-        pages[name] = dict(items=window, total=len(groups[name]), next_cursor=more)
+        pages[name] = dict(
+            items=window, total=len(groups[name]), done=finished[name], next_cursor=more
+        )
     rows = materialize(db, conn, lib, ids, clock)
     for page in pages.values():
         page["items"] = [rows[i] for i in page["items"]]
@@ -191,9 +216,10 @@ def register(app):
         | None = None,
         cursor: str | None = None,
         limit: int = 10,
+        q: str = "",
     ):
         with db.engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
-            return response(request, today(db, conn, states, group, cursor, limit))
+            return response(request, today(db, conn, states, group, cursor, limit, q=q))
 
     @app.get("/api/v1/dashboard/summary")
     def dashboard(request: Request, states: str = "Doing,Todo"):
