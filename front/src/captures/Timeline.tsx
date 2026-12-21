@@ -912,13 +912,27 @@ export function CapturePage() {
   );
 }
 
-export function CaptureTrash() {
-  const { page } = useTimeline({ trash: true });
-  if (!flags().capture_enabled || !page?.items.length) return null;
+export function CaptureTrash({ search = "" }: { search?: string }) {
+  const { page, error, load } = useTimeline({ trash: true });
+  if (!flags().capture_enabled) return null;
+  if (error)
+    return (
+      <p role="alert">
+        {error}{" "}
+        <button className="text-button" onClick={() => void load()}>
+          重试
+        </button>
+      </p>
+    );
+  if (!page) return <p role="status">正在读取速记…</p>;
+  const items = page.items.filter(
+    (item) => !search || item.markdown.toLocaleLowerCase().includes(search),
+  );
+  if (!items.length) return null;
   return (
-    <details className="capture-panel glass">
-      <summary>速记回收站 · {page.items.length}</summary>
-      {page.items.map((row) => (
+    <details className="capture-panel glass" open={!!search}>
+      <summary>回收的速记 · {items.length}</summary>
+      {items.map((row) => (
         <CaptureEntry key={row.id} row={row} />
       ))}
     </details>

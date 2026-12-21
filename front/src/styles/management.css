@@ -1,0 +1,230 @@
+.workspace .manage-page,
+.workspace .template-page {
+  padding-top: 0;
+  margin-inline: auto;
+  max-width: 1120px;
+}
+.manage-page > .page-head,
+.workspace .template-page > .page-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 16px;
+  padding-top: 12px;
+  gap: 8px;
+}
+.manage-page .page-head :is(h1, .action-row),
+.template-page .page-head h1 {
+  margin: 0;
+}
+.manage-page .page-head .action-row {
+  flex: none;
+  gap: 6px;
+}
+.manage-page .page-head .icon-btn {
+  background: none;
+  border-color: transparent;
+}
+.manage-page .page-head .icon-btn:hover {
+  background: var(--soft);
+}
+.manage-page .page-head .text-button,
+.template-body-head .text-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 38px;
+  text-decoration: none;
+  color: var(--accent);
+}
+.manage-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-inline: 12px;
+  width: min(100%, 420px);
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: rgb(var(--paper));
+  color: var(--sub);
+  margin-bottom: 18px;
+}
+.manage-search:focus-within {
+  outline: 2px solid var(--accent);
+}
+.workspace .manage-search input[type="search"] {
+  width: 100%;
+  min-width: 0;
+  outline: none;
+  padding: 8px 0;
+  margin: 0;
+  min-height: 40px;
+  border: none;
+  background: transparent;
+  font: inherit;
+  color: var(--ink);
+}
+.template-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr));
+  gap: 14px;
+}
+.template-card {
+  display: flex;
+  flex-direction: column;
+  border-radius: 12px;
+  background: rgb(var(--paper));
+  border: 1px solid var(--line);
+  padding: 16px;
+}
+.template-card > div,
+.template-body-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.template-card > div:first-child svg {
+  color: var(--accent);
+}
+.template-card h2,
+.manage-page :is(h2, .task-group h3) {
+  font:
+    600 16px/1.5 Ui,
+    system-ui,
+    sans-serif;
+  margin: 12px 0 4px;
+}
+.template-card p {
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--sub);
+  margin: 0 0 14px;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.template-card > div:last-child {
+  margin-top: auto;
+  justify-content: space-between;
+}
+.template-card button {
+  min-height: 36px;
+}
+.template-card .secondary {
+  padding: 6px 12px;
+  font-size: 14px;
+}
+.template-card .text-button {
+  padding: 0;
+}
+.template-card .text-button:hover {
+  color: var(--accent);
+}
+.template-page .pj-form {
+  max-width: 940px;
+}
+.template-body-head {
+  justify-content: space-between;
+}
+.template-page .template-preview {
+  background: rgb(var(--paper));
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  max-height: min(45vh, 400px);
+  overflow: auto;
+  padding: 16px;
+  font-size: 15px;
+}
+.template-preview > :first-child {
+  margin-top: 0;
+}
+.template-preview > :last-child {
+  margin-bottom: 0;
+}
+.template-preview h1 {
+  font-size: 20px;
+}
+.template-preview h2 {
+  font-size: 17px;
+}
+.template-page .pj-form .pj-row {
+  margin: 0;
+}
+.template-page .pj-form .template-step {
+  margin-bottom: 10px;
+}
+.template-page .pj-form .template-step > .text-button {
+  min-height: 36px;
+}
+.manage-empty {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 10px;
+  min-height: 160px;
+  color: var(--sub);
+}
+.manage-empty p {
+  margin: 0;
+}
+.manage-empty svg {
+  width: 30px;
+  height: 30px;
+}
+.trash-page:has(.task-group, .capture-panel, [role="status"], [role="alert"])
+  .manage-empty {
+  display: none;
+}
+.manage-page > .file-row,
+.trash-page .planner-item {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  justify-content: space-between;
+  padding: 12px 0;
+  overflow-wrap: anywhere;
+}
+.manage-page > .file-row > div:first-child,
+.trash-page .task-main {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+.manage-page .file-row .action-row {
+  gap: 12px;
+  margin: 0;
+  flex-wrap: wrap;
+}
+.manage-page .file-row .action-row:empty {
+  display: none;
+}
+.manage-page .file-row h3 {
+  font-size: 15px;
+  margin: 0;
+}
+.manage-page .file-row p {
+  font-size: 13px;
+  color: var(--sub);
+  margin: 4px 0 0;
+}
+.manage-page .file-row a.secondary {
+  text-decoration: none;
+}
+@media (max-width: 600px) {
+  .template-grid {
+    gap: 10px;
+  }
+  .template-card {
+    padding: 12px 14px;
+  }
+  .template-card h2 {
+    margin-top: 6px;
+  }
+  .template-card p {
+    margin-bottom: 8px;
+  }
+  .manage-page .file-row .action-row .text-button {
+    min-height: 38px;
+  }
+}

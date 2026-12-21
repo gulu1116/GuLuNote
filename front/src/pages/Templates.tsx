@@ -4,7 +4,8 @@ import { api, capabilities, writeRecoverable } from "../data/server";
 import { savePendingEditor } from "../data/pending-editor";
 import { expected, type Proof } from "../captures/client";
 import { useLibrary } from "../data/context";
-import { PageHead } from "../components/Primitives";
+import { PageHead, Icon } from "../components/Primitives";
+import { MarkdownView } from "../components/MarkdownView";
 import "../styles/projects.css";
 
 const kinds = { note: "笔记", project: "项目", task: "任务", area: "领域" };
@@ -85,6 +86,7 @@ export default function Templates() {
     [entry, select] = useState<Template>();
   const [term, search] = useState(""),
     [edit, mode] = useState(false),
+    [writing, writeBody] = useState(false),
     [error, fail] = useState("");
   const [busy, lock] = useState(false),
     [note, preview] = useState<Note>(),
@@ -106,6 +108,7 @@ export default function Templates() {
         (!modify && item.kind === "note" && folder) || item.folder_id || null,
     });
     mode(modify);
+    writeBody(modify);
     fail("");
     base(b.today);
     deadline("");
@@ -223,8 +226,19 @@ export default function Templates() {
   }
   const enabled = (kind: Kind) =>
     ["note", "task"].includes(kind) || capabilities()?.projects_enabled;
+  const termKey = term.trim().toLocaleLowerCase();
+  const templates =
+    board && !t
+      ? [...board.items, ...samples].filter(
+          (item) =>
+            enabled(item.kind) &&
+            (kinds[item.kind] + " " + item.title)
+              .toLocaleLowerCase()
+              .includes(termKey),
+        )
+      : [];
   return (
-    <section className="content-panel pj">
+    <section className="content-panel pj template-page">
       <PageHead
         kicker="工作空间"
         title={!t ? "模板库" : edit ? "编辑模板" : "使用模板"}
@@ -241,7 +255,8 @@ export default function Templates() {
                 )
               }
             >
-              ＋ 新建模板
+              <Icon name="plus" />
+              新建模板
             </button>
           ) : (
             <button
@@ -263,44 +278,67 @@ export default function Templates() {
       {error && <p role="alert">{error}</p>}
       {board && !t && (
         <>
-          <input
-            type="search"
-            placeholder="搜索模板"
-            value={term}
-            onChange={(e) => search(e.target.value)}
-          />
-          {(Object.keys(kinds) as Kind[]).filter(enabled).map((k) => (
-            <section key={k}>
-              <h3>{kinds[k]}</h3>
-              {[...board.items, ...samples]
-                .filter((x) => x.kind === k && x.title.includes(term))
-                .map((x) => (
-                  <div key={x.id || k} className="pj-row pj-item">
-                    <div className="pj-grow">
-                      <strong>{x.title}</strong>
-                      <small>
-                        {x.id ? "版本 " + x.revision : "内置"}
-                        {x.steps.length
-                          ? " · " + x.steps.length + " 项候选行动"
-                          : ""}
-                      </small>
-                    </div>
-                    <button
-                      className="text-button"
-                      onClick={() => open(x, true, board)}
-                    >
-                      {x.id ? "编辑" : "复制编辑"}
-                    </button>
-                    <button
-                      className="secondary"
-                      onClick={() => open(x, false, board)}
-                    >
-                      使用
-                    </button>
-                  </div>
-                ))}
-            </section>
-          ))}
+          <div className="manage-search">
+            <Icon name="search" />
+            <input
+              type="search"
+              aria-label="搜索模板"
+              placeholder="搜索模板名称或类型"
+              value={term}
+              onChange={(e) => search(e.target.value)}
+            />
+          </div>
+          {!templates.length && (
+            <p className="inline-note" role="status">
+              没有匹配的模板。
+            </p>
+          )}
+          <div className="template-grid">
+            {templates.map((item) => (
+              <article key={item.id || item.kind} className="template-card">
+                <div>
+                  <Icon
+                    name={
+                      {
+                        note: "book",
+                        task: "calendar",
+                        project: "work",
+                        area: "layers",
+                      }[item.kind]
+                    }
+                  />
+                  <small>
+                    {kinds[item.kind]} ·{" "}
+                    {item.id ? "版本 " + item.revision : "内置"}
+                  </small>
+                </div>
+                <h2>{item.title}</h2>
+                <p>
+                  {item.steps.length
+                    ? item.steps.map((s) => s.title).join(" · ")
+                    : item.body
+                        .replace(/\{\{[^}]+\}\}|^#+\s*/gm, "")
+                        .trim()
+                        .replace(/\s*\n+\s*/g, " · ")
+                        .slice(0, 120)}
+                </p>
+                <div>
+                  <button
+                    className="text-button"
+                    onClick={() => open(item, true, board)}
+                  >
+                    {item.id ? "编辑" : "复制编辑"}
+                  </button>
+                  <button
+                    className="secondary"
+                    onClick={() => open(item, false, board)}
+                  >
+                    使用 <Icon name="arrow" />
+                  </button>
+                </div>
+              </article>
+            ))}
+          </div>
         </>
       )}
       {board && t && (
@@ -317,7 +355,9 @@ export default function Templates() {
                 适用对象
                 <select
                   value={t.kind}
-                  onChange={(e) => update({ kind: e.target.value as Kind })}
+                  onChange={(e) =>
+                    update({ kind: e.target.value as Kind, folder_id: null })
+                  }
                 >
                   {(Object.keys(kinds) as Kind[]).filter(enabled).map((k) => (
                     <option value={k} key={k}>
@@ -376,19 +416,42 @@ export default function Templates() {
                 </label>
               )}
           </div>
-          <label>
-            Markdown 正文
-            <textarea
-              rows={6}
-              value={t.body}
-              onChange={(e) => update({ body: e.target.value })}
-            />
-          </label>
-          {edit ? (
-            <small>
-              {"可用变量 {{title}} 和 {{today}}。正文中的复选框不会创建任务。"}
-            </small>
+          <div className="template-body-head">
+            <strong>{writing ? "Markdown 正文" : "正文预览"}</strong>
+            <button
+              type="button"
+              className="text-button"
+              onClick={() => writeBody(!writing)}
+            >
+              <Icon name={writing ? "book" : "edit"} />
+              {writing ? "预览" : "编辑正文"}
+            </button>
+          </div>
+          {writing ? (
+            <>
+              <textarea
+                aria-label="Markdown 正文"
+                rows={7}
+                value={t.body}
+                onChange={(e) => update({ body: e.target.value })}
+              />
+              {edit && (
+                <small>
+                  {
+                    "可用变量 {{title}} 和 {{today}}。正文中的复选框不会创建任务。"
+                  }
+                </small>
+              )}
+            </>
           ) : (
+            <div className="template-preview reading-block">
+              <MarkdownView
+                body={(note && !replace ? note.markdown + "\n\n" : "") + text}
+              />
+              {!text && !note && <small>暂无正文</small>}
+            </div>
+          )}
+          {!edit && (
             <>
               {note && (
                 <>
@@ -408,13 +471,6 @@ export default function Templates() {
                   </details>
                 </>
               )}
-              <details open>
-                <summary>正文预览</summary>
-                <p className="pj-copy">
-                  {note && !replace ? note.markdown + "\n\n" : ""}
-                  {text}
-                </p>
-              </details>
               {["project", "task"].includes(t.kind) && (
                 <div className="pj-row">
                   <label>
@@ -451,7 +507,7 @@ export default function Templates() {
                     " 项"}
               </h3>
               {t.steps.map((s, i) => (
-                <div className="pj-row" key={i}>
+                <div className="pj-row template-step" key={i}>
                   {!edit && (
                     <input
                       type="checkbox"
@@ -507,7 +563,8 @@ export default function Templates() {
                   update({ steps: [...t.steps, { title: "", offset: 0 }] })
                 }
               >
-                ＋ 添加任务
+                <Icon name="plus" />
+                添加任务
               </button>
             </section>
           )}

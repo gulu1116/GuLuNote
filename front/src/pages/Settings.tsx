@@ -28,7 +28,7 @@ import {
 import { useLibrary } from "../data/context";
 import { type LibraryData, type Preferences } from "../data/types";
 import { demoMode, restoreDemo } from "../data/repository";
-import { PageHead, ErrorMessage, Modal } from "../components/Primitives";
+import { Icon, PageHead, ErrorMessage, Modal } from "../components/Primitives";
 import { DesktopTools } from "../components/DesktopTools";
 import { aiErrorMessage } from "../lib/ai-errors";
 import { aiPhase } from "../lib/providers";
@@ -831,16 +831,24 @@ export function Activity() {
     codex_auth_cleanup: "清理官方账号授权",
   };
   return (
-    <section className="content-panel">
+    <section className="content-panel manage-page activity-page">
       <PageHead
         kicker=""
         title="后台任务"
-        description="自动更新任务进度。停止不会删除已保存的笔记。"
+        action={
+          <div className="action-row">
+            {capabilities()?.management && <Diagnostics />}
+            <button
+              className="icon-btn"
+              aria-label="刷新任务"
+              title="刷新任务"
+              onClick={() => void load()}
+            >
+              <Icon name="refresh" />
+            </button>
+          </div>
+        }
       />
-      <button className="secondary" onClick={() => void load()}>
-        刷新任务
-      </button>{" "}
-      {capabilities()?.management && <Diagnostics />}
       <ErrorMessage message={error} retry={() => void load()} />
       {mode !== "demo" &&
         capabilities()?.management &&
@@ -859,29 +867,36 @@ export function Activity() {
         )}
       {notice && <p role="status">{notice}</p>}
       {loading && <p role="status">正在读取任务…</p>}
-      {!loading && !jobs.length && <p>暂无后台任务。</p>}
+      {!loading && !error && !jobs.length && (
+        <div className="manage-empty">
+          <Icon name="activity" />
+          <p>暂无后台任务</p>
+        </div>
+      )}
       {jobs.map((j) => (
         <article className="file-row" key={j.id}>
-          <h3>{j.summary || names[j.type] || "后台处理"}</h3>
-          <p>
-            {states[j.state] || "状态暂不可用"}
-            {j.state === "running" ? ` · ${aiPhase(j.phase)}` : ""} ·{" "}
-            {new Date(j.created_at).toLocaleString("zh-CN")}
-          </p>
-          {j.result_json?.skipped && (
-            <p className="inline-note">
-              已跳过：{aiErrorMessage(j.result_json.skipped)}
-            </p>
-          )}
-          {paused(j) ? (
+          <div>
+            <h3>{j.summary || names[j.type] || "后台处理"}</h3>
             <p>
-              库设置已保存，此批清理因版本、依赖或上限变化暂停。请在部署机重新预览。
+              {states[j.state] || "状态暂不可用"}
+              {j.state === "running" ? ` · ${aiPhase(j.phase)}` : ""} ·{" "}
+              {new Date(j.created_at).toLocaleString("zh-CN")}
             </p>
-          ) : (
-            j.last_error && (
-              <ErrorMessage message={aiErrorMessage(j.last_error)} />
-            )
-          )}
+            {j.result_json?.skipped && (
+              <p className="inline-note">
+                已跳过：{aiErrorMessage(j.result_json.skipped)}
+              </p>
+            )}
+            {paused(j) ? (
+              <p>
+                库设置已保存，此批清理因版本、依赖或上限变化暂停。请在部署机重新预览。
+              </p>
+            ) : (
+              j.last_error && (
+                <ErrorMessage message={aiErrorMessage(j.last_error)} />
+              )
+            )}
+          </div>
           <div className="action-row">
             {j.result_url && (
               <a className="secondary" href={j.result_url}>

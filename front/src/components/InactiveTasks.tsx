@@ -38,46 +38,53 @@ export function InactiveTasks({
       live = false;
     };
   }, [data?.tasks, trash]);
+  const matches = rows?.filter((t) =>
+    t.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()),
+  );
+  if (trash && matches && !matches.length && !error) return null;
   return (
     <section className="task-group">
       <h3>
-        {trash ? "回收的任务" : "已取消事项"} {rows?.length}
+        {trash ? "回收的任务" : "已取消事项"} · {matches?.length ?? "…"}
       </h3>
-      {trash && (
-        <small>笔记清理期限不适用于任务。按原 ID 恢复，不补发提醒。</small>
+      {trash && !!matches?.length && (
+        <small>任务不受笔记清理期限影响，恢复后不补发提醒。</small>
+      )}
+      {!trash && matches && !matches.length && !error && (
+        <p className="inline-note">
+          {query ? "没有匹配的事项" : "暂无已取消事项"}
+        </p>
       )}
       {error && <p role="alert">{error}</p>}
-      {rows
-        ?.filter((t) => t.title.includes(query))
-        .map((t) => (
-          <div key={taskKey(t)} className="planner-item">
-            <div className="task-main">
-              {t.title}
-              <small> {t.cancelReason || t.completedAt || ""}</small>
-            </div>
-            <button
-              className="secondary"
-              disabled={busy}
-              onClick={async () => {
-                wait(true);
-                try {
-                  await runTask({
-                    type: "task.transition",
-                    task: t,
-                    action: trash ? "restore" : "reopen",
-                  });
-                  show(rows.filter((x) => x.id !== t.id));
-                } catch (e) {
-                  fail((e as Error).message);
-                } finally {
-                  wait(false);
-                }
-              }}
-            >
-              {trash ? "恢复任务" : "重开为待处理"}
-            </button>
+      {matches?.map((t) => (
+        <div key={taskKey(t)} className="planner-item">
+          <div className="task-main">
+            {t.title}
+            <small> {t.cancelReason || t.completedAt || ""}</small>
           </div>
-        ))}
+          <button
+            className="secondary"
+            disabled={busy}
+            onClick={async () => {
+              wait(true);
+              try {
+                await runTask({
+                  type: "task.transition",
+                  task: t,
+                  action: trash ? "restore" : "reopen",
+                });
+                show((existing) => existing?.filter((x) => x.id !== t.id));
+              } catch (e) {
+                fail((e as Error).message);
+              } finally {
+                wait(false);
+              }
+            }}
+          >
+            {trash ? "恢复任务" : "重开为待处理"}
+          </button>
+        </div>
+      ))}
     </section>
   );
 }

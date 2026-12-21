@@ -19,7 +19,7 @@ import {
 } from "../data/server";
 import { local } from "../data/note-cache";
 import { useLibrary } from "../data/context";
-import { ErrorMessage, Modal, PageHead } from "../components/Primitives";
+import { ErrorMessage, Icon, Modal, PageHead } from "../components/Primitives";
 
 type Item = {
   id: string;
@@ -74,6 +74,7 @@ export function Trash() {
     };
     setRetention(setting);
     setLoaded(true);
+    setError("");
   };
   useEffect(() => {
     void load().catch((e) => setError(e.message));
@@ -110,20 +111,36 @@ export function Trash() {
       setBusy(false);
     }
   };
+  const term = query.trim().toLocaleLowerCase();
+  const matches = items.filter((item) =>
+    item.title.toLocaleLowerCase().includes(term),
+  );
   return (
-    <section className="content-panel">
+    <section className="content-panel manage-page trash-page">
       <PageHead
         title="回收站"
         kicker=""
-        description="笔记、附件和历史暂时保留。恢复后回到原目录；永久删除无法撤销。"
+        action={
+          <Link className="text-button" to="/settings/editor">
+            <Icon name="settings" />
+            保留设置
+          </Link>
+        }
       />
       <ErrorMessage
         message={error}
         retry={() => void load().catch((e) => setError(e.message))}
       />
-      {capabilities()?.capture_enabled && <CaptureTrash />}
-      <InactiveTasks trash query={query} />
-      {loaded && <Link to="/settings/editor">查看和修改回收站保留期限</Link>}
+      <div className="manage-search">
+        <Icon name="search" />
+        <input
+          type="search"
+          aria-label="搜索回收站"
+          placeholder="搜索回收站"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+      </div>
       {retention.value > 0 && (
         <p className="inline-note">
           已启用自动清理：超过 {retention.value}{" "}
@@ -145,68 +162,66 @@ export function Trash() {
           )}
         </button>
       ))}
-      {loaded && !items.length && <p>没有回收的笔记或目录。</p>}
-      <input
-        className="form-input"
-        placeholder="搜索回收站"
-        value={query}
-        onChange={(e) => setQuery(e.target.value)}
-      />
-      {items
-        .filter((item) =>
-          item.title.toLowerCase().includes(query.toLowerCase()),
-        )
-        .map((item) => (
-          <article className="file-row" key={item.id}>
-            <div>
-              <h3>{item.title}</h3>
-              <p>
-                {item.kind === "folder" ? "文件夹及其中资料" : "笔记"} ·{" "}
-                {new Date(item.trashed_at).toLocaleString("zh-CN")}
-              </p>
-            </div>
-            <div className="action-row">
-              <button
-                className="secondary"
-                disabled={busy || !!recover}
-                onClick={() => {
-                  if (
-                    item.library_id + "." + item.library_epoch !==
-                    libraryScope()
-                  ) {
-                    setError("知识库已变化，请重新读取回收站");
-                    return;
-                  }
-                  setError("");
-                  setRecover({
-                    group: { kind: item.kind, id: item.id },
-                    listedRevision: item.revision,
-                    scope: recoveryScope(),
-                  });
-                }}
-              >
-                恢复
-              </button>
-              <button
-                className="text-button danger"
-                disabled={busy}
-                onClick={() =>
-                  void act(async () => {
-                    const data = await write("/trash/previews", {
-                      library_id: item.library_id,
-                      library_epoch: item.library_epoch,
-                      target_type: item.kind,
-                      target_id: item.id,
-                    });
-                    setPreview({ ...data, item });
-                  })
+      {capabilities()?.capture_enabled && <CaptureTrash search={term} />}
+      <InactiveTasks trash query={term} />
+      {loaded && !error && !matches.length && (
+        <div className="manage-empty">
+          <Icon name={term ? "search" : "trash"} />
+          <p>{term ? "没有匹配的内容" : "回收站是空的"}</p>
+        </div>
+      )}
+      {!!matches.length && <h2>笔记与目录 · {matches.length}</h2>}
+      {matches.map((item) => (
+        <article className="file-row" key={item.id}>
+          <div>
+            <h3>{item.title}</h3>
+            <p>
+              {item.kind === "folder" ? "文件夹及其中资料" : "笔记"} ·{" "}
+              {new Date(item.trashed_at).toLocaleString("zh-CN")}
+            </p>
+          </div>
+          <div className="action-row">
+            <button
+              className="secondary"
+              disabled={busy || !!recover}
+              onClick={() => {
+                if (
+                  item.library_id + "." + item.library_epoch !==
+                  libraryScope()
+                ) {
+                  setError("知识库已变化，请重新读取回收站");
+                  return;
                 }
-              >
-                永久删除…
-              </button>
-            </div>
-          </article>
-        ))}
+                setError("");
+                setRecover({
+                  group: { kind: item.kind, id: item.id },
+                  listedRevision: item.revision,
+                  scope: recoveryScope(),
+                });
+              }}
+            >
+              恢复
+            </button>
+            <button
+              className="text-button danger"
+              disabled={busy}
+              onClick={() =>
+                void act(async () => {
+                  const data = await write("/trash/previews", {
+                    library_id: item.library_id,
+                    library_epoch: item.library_epoch,
+                    target_type: item.kind,
+                    target_id: item.id,
+                  });
+                  setPreview({ ...data, item });
+                })
+              }
+            >
+              永久删除…
+            </button>
+          </div>
+        </article>
+      ))}
       {recover && (
         <RecoverNote
           noteId={null}
