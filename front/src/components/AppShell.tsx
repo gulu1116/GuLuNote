@@ -1,6 +1,6 @@
 import { availableTools } from "../lib/tools";
 import { ReminderCenter } from "./Reminders";
-import { CaptureButton } from "../captures";
+import { CaptureButton, useCaptureSync } from "../captures";
 import { WorkspaceTools, ToolSlot } from "./WorkspaceTools";
 import { ConflictNotice } from "./WorkspaceRoute";
 import { workspace, shortcut } from "../data/workspace";
@@ -16,6 +16,7 @@ import { sectionNames, type Section, uid } from "../data/types";
 import { Icon, ErrorMessage, Modal } from "./Primitives";
 import { ResizeHandle, usePanelWidth, useAvailableWidth } from "./ResizeHandle";
 export function AppShell() {
+  useCaptureSync();
   const { data, loading, error, disconnected, reload, run, mode, notify } =
     useLibrary();
   const { prefs, setPrefs, storageError } = useAppearance();

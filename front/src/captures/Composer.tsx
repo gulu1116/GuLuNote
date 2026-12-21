@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Icon, Modal } from "../components/Primitives";
 import { useLibrary } from "../data/context";
 import { libraryScope } from "../data/server";
+import { isNetworkError } from "../lib/network-errors";
 import { copyText } from "../lib/clipboard";
 import {
   draft,
@@ -46,6 +47,39 @@ const options = {
   continue: "条目末尾回车续写时间",
   highlight: "阅读时突出时间",
 };
+// 以资料库的连接恢复为准。局域网服务重启时浏览器未必会触发 online。
+// 放在应用外壳上，让切换页面或关闭速记弹窗后的待发记录也能继续同步。
+export function useCaptureSync() {
+  const { data, disconnected, notify } = useLibrary();
+  const key =
+    data && flags().capture_enabled && !disconnected ? libraryScope() : "";
+  useEffect(() => {
+    if (!key) return;
+    let active = true;
+    const resume = async () => {
+      try {
+        for (const row of await pending()) {
+          if (!active) return;
+          try {
+            await send(row);
+          } catch (error) {
+            if (isNetworkError(error)) return;
+            if (active) notify("有速记仅存本机，请在速记页核对");
+          }
+        }
+      } catch (error) {
+        if (active) notify(message(error));
+      }
+    };
+    void resume();
+    window.addEventListener("online", resume);
+    return () => {
+      active = false;
+      window.removeEventListener("online", resume);
+    };
+  }, [key, notify]);
+}
+
 export function Composer({
   sourceId,
   modal = false,
@@ -53,7 +87,7 @@ export function Composer({
   sourceId?: string;
   modal?: boolean;
 }) {
-  const { data } = useLibrary();
+  const { data, disconnected } = useLibrary();
   const zone = data?.preferences.timezone;
   const key = libraryScope() + "." + (sourceId || "quick");
   const field = useRef<HTMLTextAreaElement>(null);
@@ -100,7 +134,7 @@ export function Composer({
       );
       setIssue("");
     } catch (error) {
-      setIssue("仅存本机 · " + message(error));
+      setIssue(isNetworkError(error) ? "" : "仅存本机 · " + message(error));
     }
   }
   useEffect(() => {
@@ -120,16 +154,10 @@ export function Composer({
           if (valid) setRows(items);
         })
         .catch((e) => setIssue(message(e)));
-    const resume = async () => {
-      for (const row of await pending()) if (valid) await sync(row);
-    };
     void refresh();
-    if (navigator.onLine) void resume().catch((e) => setIssue(message(e)));
-    window.addEventListener("online", resume);
     window.addEventListener("gulunote:captures", refresh);
     return () => {
       valid = false;
-      window.removeEventListener("online", resume);
       window.removeEventListener("gulunote:captures", refresh);
     };
   }, [key]);
@@ -142,8 +170,9 @@ export function Composer({
       const row = freeze(input, zone, alone || !flags().period_enabled);
       await enqueue(row, key);
       setInput({ markdown: "", files: [], source: sourceId });
-      setNotice("仅存本机 · 等待同步");
-      if (navigator.onLine) void sync(row);
+      setNotice("");
+      setIssue("");
+      if (!disconnected) void sync(row);
     } catch (e) {
       setIssue(message(e));
     } finally {

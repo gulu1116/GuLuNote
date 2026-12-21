@@ -155,6 +155,7 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
     };
   }, [acceptSync]);
   const disconnected = isNetworkError(problem) || isNetworkError(syncError);
+  const offlineNotice = !recovery && isNetworkError(syncError);
   const error =
     isNetworkError(problem) && data && syncMessage
       ? ""
@@ -180,9 +181,21 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       {!demoMode &&
         (recovery ||
           (data && !syncCollapsed && (pendingCount > 0 || syncMessage))) && (
-          <div className="sync-status" role="status">
+          <div className="sync-status" role="status" data-brief={offlineNotice}>
             {pendingCount > 0 && <>待同步或已隔离 {pendingCount} 项 </>}
-            {syncMessage || (pendingCount ? "等待同步" : "内容已同步")}
+            {offlineNotice ? (
+              <>
+                <span>连接中断，恢复后自动同步</span>
+                <button
+                  className="text-button"
+                  onClick={() => setRecovery(true)}
+                >
+                  同步与草稿
+                </button>
+              </>
+            ) : (
+              syncMessage || (pendingCount ? "等待同步" : "内容已同步")
+            )}
             <button
               className="text-button"
               onClick={() => {
@@ -193,50 +206,54 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
             >
               收起
             </button>
-            <button
-              disabled={syncBusy}
-              onClick={() => {
-                const version = generation.current;
-                setSyncBusy(true);
-                void synchronize()
-                  .then((result) => acceptSync(result, version))
-                  .catch((e) => {
-                    setSyncError(e);
-                    setSyncMessage(e.message);
-                  })
-                  .finally(() => setSyncBusy(false));
-              }}
-            >
-              {syncBusy ? "正在同步…" : "重试同步"}
-            </button>
-            <button
-              onClick={() =>
-                void listDrafts()
-                  .then(setDrafts)
-                  .catch((e) => setProblem(e))
-              }
-            >
-              本机草稿
-            </button>
-            <button
-              onClick={() =>
-                void exportLocalDrafts()
-                  .then((d) => {
-                    const a = document.createElement("a");
-                    a.href = URL.createObjectURL(
-                      new Blob([JSON.stringify(d)], {
-                        type: "application/json",
-                      }),
-                    );
-                    a.download = "GuLuNote-local-drafts.json";
-                    a.click();
-                    URL.revokeObjectURL(a.href);
-                  })
-                  .catch((e) => setProblem(e))
-              }
-            >
-              取出本机草稿
-            </button>
+            {!offlineNotice && (
+              <>
+                <button
+                  disabled={syncBusy}
+                  onClick={() => {
+                    const version = generation.current;
+                    setSyncBusy(true);
+                    void synchronize()
+                      .then((result) => acceptSync(result, version))
+                      .catch((e) => {
+                        setSyncError(e);
+                        setSyncMessage(e.message);
+                      })
+                      .finally(() => setSyncBusy(false));
+                  }}
+                >
+                  {syncBusy ? "正在同步…" : "重试同步"}
+                </button>
+                <button
+                  onClick={() =>
+                    void listDrafts()
+                      .then(setDrafts)
+                      .catch((e) => setProblem(e))
+                  }
+                >
+                  本机草稿
+                </button>
+                <button
+                  onClick={() =>
+                    void exportLocalDrafts()
+                      .then((d) => {
+                        const a = document.createElement("a");
+                        a.href = URL.createObjectURL(
+                          new Blob([JSON.stringify(d)], {
+                            type: "application/json",
+                          }),
+                        );
+                        a.download = "GuLuNote-local-drafts.json";
+                        a.click();
+                        URL.revokeObjectURL(a.href);
+                      })
+                      .catch((e) => setProblem(e))
+                  }
+                >
+                  取出本机草稿
+                </button>
+              </>
+            )}
           </div>
         )}
       {drafts && (

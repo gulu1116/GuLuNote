@@ -1,3 +1,4 @@
+import { isNetworkError } from "../lib/network-errors";
 import { Periods } from "./Periods";
 import { normalizePlanDate, shiftPlanDate } from "../lib/domain";
 import { calendarLabel, dayQuery } from "./calendar";
@@ -35,6 +36,7 @@ function useTimeline({
   picked = "",
   current = "",
 } = {}) {
+  const { disconnected } = useLibrary();
   const [page, setPage] = useState<Timeline>();
   const [q, query] = useState("");
   const [manage, management] = useState(false);
@@ -76,7 +78,15 @@ function useTimeline({
       );
       setError("");
     } catch (e) {
-      if (request === pending.current) setError(message(e));
+      if (request === pending.current) {
+        setError(
+          isNetworkError(e)
+            ? trash
+              ? "暂时无法读取已回收的速记。"
+              : "暂时无法读取速记，仍可在本机记录。"
+            : message(e),
+        );
+      }
     } finally {
       if (request === pending.current) setBusy(false);
     }
@@ -91,7 +101,17 @@ function useTimeline({
       clearTimeout(timer);
       pending.current++;
     };
-  }, [q, manage, unprocessed, limit, enabled, version, picked, current]);
+  }, [
+    q,
+    manage,
+    unprocessed,
+    limit,
+    enabled,
+    version,
+    picked,
+    current,
+    disconnected,
+  ]);
   useEffect(() => {
     const reload = () => refresh((x) => x + 1);
     window.addEventListener("gulunote:captures", reload);
