@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "GuLuNote",
-    "version": "0.8.3"
+    "version": "0.8.4"
   },
   "paths": {
     "/api/v1/health/live": {
@@ -3107,6 +3107,8 @@
             "schema": {
               "enum": [
                 "week",
+                "month",
+                "year",
                 "future",
                 "schedule"
               ],
@@ -3182,6 +3184,16 @@
               "type": "string",
               "default": "",
               "title": "Q"
+            }
+          },
+          {
+            "name": "include_done",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Include Done"
             }
           }
         ],
@@ -3270,6 +3282,16 @@
               "type": "integer",
               "default": 10,
               "title": "Limit"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Q"
             }
           }
         ],
