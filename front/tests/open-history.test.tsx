@@ -1102,7 +1102,7 @@ it.each(["history", "live"])(
   },
 );
 
-it("全局依据仅对本轮生效，取消预览保留输入，确认后恢复原选择且隔离历史", async () => {
+it("全局依据跨轮保留并沿用会话，取消预览保留输入，手动关闭后恢复原选择", async () => {
   setup();
   page.ask.mockReset();
   sessionStorage.setItem(
@@ -1171,10 +1171,18 @@ it("全局依据仅对本轮生效，取消预览保留输入，确认后恢复�
   });
   await send();
   expect(messages().entries.map((e: any) => e.id)).toEqual(["second"]);
-  expect(basis()["aria-checked"]).toBe(false);
+  expect(basis()["aria-checked"]).toBe(true);
   expect(
     JSON.parse(sessionStorage.getItem("gulunote.assistant.view")!),
-  ).not.toHaveProperty("includeGlobal");
+  ).toMatchObject({ includeGlobal: true, globalSession: true, id: "global" });
+  page.ask.mockResolvedValueOnce({ ...response, requestId: "third" });
+  await act(async () => messages().submit("按项目分组"));
+  const followUp = page.ask.mock.calls.at(-1)!;
+  expect(followUp[6]).toBe("global");
+  expect(followUp[7].includeGlobal).toBe(true);
+  expect(basis()["aria-checked"]).toBe(true);
+  await toggle();
+  expect(basis()["aria-checked"]).toBe(false);
   page.ask.mockRejectedValueOnce(
     new DOMException("cancel", "PreviewCancelled"),
   );
@@ -1189,4 +1197,24 @@ it("全局依据仅对本轮生效，取消预览保留输入，确认后恢复�
     projectIds: ["p"],
     pdfIds: ["pdf"],
   });
+});
+
+it("新对话记住全局偏好，指定项目入口优先使用原资料，关闭后不再默认开启", async () => {
+  setup();
+  page.api.mockResolvedValue(history);
+  const basis = () => nodes.find((n) => n.props?.role === "switch").props;
+  const openFresh = async (search = "") => {
+    await act(async () => root.render(null));
+    sessionStorage.removeItem("gulunote.assistant.view");
+    vi.stubGlobal("location", { search });
+    await act(async () => root.render(<Chat />));
+    return basis()["aria-checked"];
+  };
+  expect(await openFresh()).toBe(false);
+  await act(async () => basis().onClick());
+  expect(await openFresh()).toBe(true);
+  expect(await openFresh("?project=p")).toBe(false);
+  expect(await openFresh()).toBe(true);
+  await act(async () => basis().onClick());
+  expect(await openFresh()).toBe(false);
 });

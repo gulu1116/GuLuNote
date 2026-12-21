@@ -62,6 +62,7 @@ type SavedView = {
   pageInputs?: Record<string, string>;
   includeTasks?: boolean;
   globalSession?: boolean;
+  includeGlobal?: boolean;
   id: string;
   scope: string;
   selected: string[];
@@ -130,9 +131,20 @@ export function Assistant() {
       navigate("/assistant", { replace: true });
   }, [navigate]);
   const [sessionId, setSessionId] = useState(initial?.id || "");
-  // 仅记录历史会话绑定的范围，不恢复下一轮的全局授权。
+  // 会话绑定的范围与输入框当前选择分开，切换范围后首次发送才另开对话。
   const [globalSession, setGlobalSession] = useState(!!initial?.globalSession);
-  const [includeGlobal, setIncludeGlobal] = useState(false);
+  const globalKey = "gulunote.assistant.global." + recoveryScope();
+  const globalDefault = () => localStorage.getItem(globalKey) === "true";
+  const [includeGlobal, setIncludeGlobal] = useState(() => {
+    if (initial?.includeGlobal !== undefined) return initial.includeGlobal;
+    if (initial?.id) return !!initial.globalSession;
+    if (initial && initial.scope !== "all") return false;
+    return globalDefault();
+  });
+  function chooseGlobal(enabled: boolean) {
+    setIncludeGlobal(enabled);
+    localStorage.setItem(globalKey, String(enabled));
+  }
   const [requestMode, setRequestMode] = useState<"basic" | "agent">(
     initial?.mode || "basic",
   );
@@ -321,6 +333,7 @@ export function Assistant() {
       JSON.stringify({
         id: sessionId,
         globalSession,
+        includeGlobal,
         title: sessionTitle,
         scope,
         selected,
@@ -341,6 +354,7 @@ export function Assistant() {
   }, [
     sessionId,
     globalSession,
+    includeGlobal,
     sessionTitle,
     scope,
     selected.join(","),
@@ -406,7 +420,8 @@ export function Assistant() {
   }
   const startNew = () => {
     newTopic();
-    setIncludeGlobal(false);
+    if (scope === "all" && !pdfIds.length && !includeTasks)
+      setIncludeGlobal(globalDefault());
     setQuestion("");
     setNotice("");
     if (window.innerWidth < 1100) setHistoryOpen(false);
@@ -450,7 +465,7 @@ export function Assistant() {
       setOlder(null);
       cursorInitialized.current = false;
       setNotice("已保留输入，请核对原服务、资料和历史轮次后再发送。");
-      setIncludeGlobal(false);
+      setIncludeGlobal(!!c.scope.include_global);
       setGlobalSession(!!c.scope.include_global);
       setScope(nextScope);
       setSelected(c.scope.note_ids || []);
@@ -686,7 +701,6 @@ export function Assistant() {
         },
       );
       attachSession(answer.sessionId);
-      setIncludeGlobal(false);
       setSessionTitle((old) => old || text.slice(0, 128));
       setEntries((items) =>
         items.map((e) =>
@@ -940,7 +954,7 @@ export function Assistant() {
             </div>
             {includeGlobal ? (
               <p className="inline-note">
-                本轮按问题查找笔记、任务、计划和项目等资料。调整范围或改选资料会关闭全局依据。
+                每次提问都会检索笔记、任务、计划和项目等资料。调整范围或改选资料会关闭全局依据。
               </p>
             ) : exact ? (
               <p className="inline-note">
@@ -1135,7 +1149,7 @@ export function Assistant() {
                       !window.confirm("用原问题替换正在输入的内容？")
                     )
                       return;
-                    setIncludeGlobal(true);
+                    chooseGlobal(true);
                     setQuestion(text);
                     input.current?.focus();
                   }
@@ -1152,7 +1166,7 @@ export function Assistant() {
               aria-checked={includeGlobal}
               aria-describedby="global-help"
               disabled={locked || sessionReadOnly}
-              onClick={() => setIncludeGlobal(!includeGlobal)}
+              onClick={() => chooseGlobal(!includeGlobal)}
             >
               <span aria-hidden="true" />
               全局依据
@@ -1160,8 +1174,8 @@ export function Assistant() {
             <small id="global-help" aria-live="polite">
               {includeGlobal
                 ? changesSession
-                  ? "本轮跨资料检索，发送时另开对话"
-                  : "仅本轮检索笔记、任务、计划和项目等资料"
+                  ? "发送时另开全局对话，后续提问沿用此范围"
+                  : "持续检索笔记、任务、计划和项目等资料"
                 : globalSession
                   ? "重新开启可继续本对话，关闭时另开对话"
                   : "开启后可跨笔记、任务和项目提问"}
@@ -1249,7 +1263,7 @@ export function Assistant() {
             const ids = (kind: Choice["kind"]) =>
               rows.filter((r) => r.kind === kind).map((r) => r.id);
             newTopic();
-            setIncludeGlobal(false);
+            chooseGlobal(false);
             setScope("objects");
             setSelected(ids("note"));
             setTaskIds(ids("task"));
@@ -1286,7 +1300,7 @@ export function Assistant() {
                 setIncludeTasks(false);
               }
               setCollectionId(undefined);
-              setIncludeGlobal(false);
+              chooseGlobal(false);
               setScope(draftScope);
               setSelected(draftSelected);
               newTopic();
