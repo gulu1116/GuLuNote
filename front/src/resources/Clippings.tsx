@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Modal, Empty } from "../components/Primitives";
+import { Icon, Modal, Empty } from "../components/Primitives";
 import { api } from "../data/server";
 import { useLibrary } from "../data/context";
 import { type Controls, type Clip, scope } from "./model";
@@ -25,7 +25,7 @@ const state = (r: Clip) =>
       : r.status === "reading"
         ? "在读"
         : "待读";
-function Collect({ c, close }: { c: Controls; close: () => void }) {
+export function Collect({ c, close }: { c: Controls; close: () => void }) {
   const [method, set] = useState("链接"),
     [error, fail] = useState(""),
     [duplicate, found] = useState<Clip>();
@@ -152,26 +152,30 @@ function Collect({ c, close }: { c: Controls; close: () => void }) {
             标签
             <input name="tags" placeholder="用逗号或空格分隔" />
           </label>
-          <label>
-            项目
-            <select name="project_id">
-              <option value="">不关联</option>
-              <Options
-                items={c.data.projects.filter(
-                  (x) => !["Done", "Cancelled"].includes(x.status!),
-                )}
-              />
-            </select>
-          </label>
-          <label>
-            领域
-            <select name="area_id">
-              <option value="">不关联</option>
-              <Options
-                items={c.data.areas.filter((x) => x.status !== "Archived")}
-              />
-            </select>
-          </label>
+          {c.data.enabled.projects && (
+            <>
+              <label>
+                项目
+                <select name="project_id">
+                  <option value="">不关联</option>
+                  <Options
+                    items={c.data.projects.filter(
+                      (x) => !["Done", "Cancelled"].includes(x.status!),
+                    )}
+                  />
+                </select>
+              </label>
+              <label>
+                领域
+                <select name="area_id">
+                  <option value="">不关联</option>
+                  <Options
+                    items={c.data.areas.filter((x) => x.status !== "Archived")}
+                  />
+                </select>
+              </label>
+            </>
+          )}
         </details>
         {duplicate ? (
           <>
@@ -246,7 +250,7 @@ function Reader({ r, c, close }: { r: Clip; c: Controls; close: () => void }) {
   }
   return (
     <Modal title="阅读剪藏" onClose={close} confirmDiscard>
-      <div className="resource-form">
+      <div className="resource-form clip-reader">
         <b>{r.title}</b>
         <small>
           {[r.media, r.author, r.published, state(r), ...r.tags]
@@ -262,19 +266,31 @@ function Reader({ r, c, close }: { r: Clip; c: Controls; close: () => void }) {
         {r.asset_id && (
           <Attachment file={c.data.files.find((f) => f.id === r.asset_id)} />
         )}
+        {detail && (detail.excerpt || detail.annotation) && (
+          <div className="clip-body">
+            {detail.excerpt && <p>{detail.excerpt}</p>}
+            {detail.annotation && (
+              <p className="clip-annotation">批注 · {detail.annotation}</p>
+            )}
+          </div>
+        )}
+        {!detail && !error && <span role="status">正在读取…</span>}
         {r.status !== "read" && (
-          <form className="resource-tools" onSubmit={submit}>
-            <input
-              required
-              name="progress"
-              aria-label="阅读位置"
-              placeholder="百分比、页码或时间码"
-              defaultValue={r.progress}
-            />
-            <button disabled={c.busy} value="progress" className="secondary">
-              保存位置
-            </button>
-          </form>
+          <details>
+            <summary>阅读位置{r.progress && " · " + r.progress}</summary>
+            <form className="resource-tools" onSubmit={submit}>
+              <input
+                required
+                name="progress"
+                aria-label="阅读位置"
+                placeholder="百分比、页码或时间码"
+                defaultValue={r.progress}
+              />
+              <button disabled={c.busy} value="progress" className="secondary">
+                保存位置
+              </button>
+            </form>
+          </details>
         )}
         <form className="resource-tools" onSubmit={submit}>
           <button
@@ -285,7 +301,7 @@ function Reader({ r, c, close }: { r: Clip; c: Controls; close: () => void }) {
             {r.archived ? "取消归档" : "归档"}
           </button>
           <button
-            className="secondary"
+            className="primary"
             value={r.status === "read" ? "unread" : "read"}
             disabled={c.busy}
           >
@@ -294,41 +310,48 @@ function Reader({ r, c, close }: { r: Clip; c: Controls; close: () => void }) {
         </form>
         {error && <span role="alert">{error}</span>}
         {detail && (
-          <form className="resource-form" onSubmit={submit}>
-            <label>
-              标题
-              <input name="title" defaultValue={r.title} required />
-            </label>
-            <label>
-              摘录
-              <textarea rows={5} name="excerpt" defaultValue={detail.excerpt} />
-            </label>
-            <label>
-              我的批注
-              <textarea
-                rows={3}
-                name="annotation"
-                defaultValue={detail.annotation}
-              />
-            </label>
-            <button className="secondary" value="edit" disabled={c.busy}>
-              保存修改
-            </button>
-            <label>
-              提炼到
-              <select name="folder_id">
-                <option value="">待整理</option>
-                {data!.folders.map((f) => (
-                  <option key={f.id} value={f.id}>
-                    {f.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <button className="primary" value="extract" disabled={c.busy}>
-              提炼为笔记
-            </button>
-          </form>
+          <details className="clip-edit">
+            <summary>编辑与提炼</summary>
+            <form className="resource-form" onSubmit={submit}>
+              <label>
+                标题
+                <input name="title" defaultValue={r.title} required />
+              </label>
+              <label>
+                摘录
+                <textarea
+                  rows={5}
+                  name="excerpt"
+                  defaultValue={detail.excerpt}
+                />
+              </label>
+              <label>
+                我的批注
+                <textarea
+                  rows={3}
+                  name="annotation"
+                  defaultValue={detail.annotation}
+                />
+              </label>
+              <button className="secondary" value="edit" disabled={c.busy}>
+                保存修改
+              </button>
+              <label>
+                提炼到
+                <select name="folder_id">
+                  <option value="">待整理</option>
+                  {data!.folders.map((f) => (
+                    <option key={f.id} value={f.id}>
+                      {f.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button className="primary" value="extract" disabled={c.busy}>
+                提炼为笔记
+              </button>
+            </form>
+          </details>
         )}
         {r.derived.map((id) => (
           <Link key={id} to={"/notes/" + id}>
@@ -345,7 +368,7 @@ export function Clippings({ c, id }: { c: Controls; id?: string }) {
     [old, sort] = useState(false),
     [q, search] = useState(""),
     [type, choose] = useState(""),
-    [newClip, open] = useState(false),
+    [advanced, expand] = useState(false),
     [undo, remember] = useState<{ id: string; revision: string }>(),
     [project, pick] = useState(""),
     [area, selectArea] = useState("");
@@ -368,6 +391,13 @@ export function Clippings({ c, id }: { c: Controls; id?: string }) {
   if (old) rows.reverse();
   const unread = rows.filter((x) => x.status !== "read" && !x.archived);
   const active = clips.find((r) => r.id === id);
+  const filters = [project, area, type, old].filter(Boolean).length;
+  function reset() {
+    choose("");
+    pick("");
+    selectArea("");
+    sort(false);
+  }
   const read = async (r: Clip, i: number) => {
     const next = rows[i + 1] || rows[i - 1];
     try {
@@ -386,78 +416,100 @@ export function Clippings({ c, id }: { c: Controls; id?: string }) {
   };
   return (
     <>
-      <div className="resource-tools">
-        <button className="primary" onClick={() => open(true)}>
-          ＋ 新建剪藏
-        </button>
-        <select
-          aria-label="阅读状态"
-          value={filter}
-          onChange={(e) => set(e.target.value)}
-        >
-          {["未读", "待读", "在读", "已读", "已归档", "全部"].map((x) => (
-            <option key={x}>{x}</option>
-          ))}
-        </select>
-        <select
-          aria-label="载体"
-          value={type}
-          onChange={(e) => choose(e.target.value)}
-        >
-          <option value="">全部载体</option>
-          {media
-            .filter((m) => clips.some((x) => x.media === m))
-            .map((x) => (
-              <option key={x}>{x}</option>
-            ))}
-        </select>
-        <button className="secondary" onClick={() => sort(!old)}>
-          {old ? "最早优先" : "最新优先"}
-        </button>
-        <button
-          className="secondary"
-          disabled={!unread.length}
-          onClick={() =>
-            navigate(
-              "/resources/clips/" +
-                unread[Math.floor(Math.random() * unread.length)].id,
-            )
-          }
-        >
-          随机阅读
-        </button>
-        <span>{rows.length} 条</span>
-      </div>
       {clips.length > 0 && (
-        <div className="resource-tools">
-          <input
-            type="search"
-            aria-label="搜索剪藏"
-            placeholder="搜索标题、作者、标签或网址"
-            value={q}
-            onChange={(e) => search(e.target.value)}
-          />
-          {c.data.projects.length > 0 && (
+        <>
+          <div className="clip-controls">
             <select
-              aria-label="所属项目"
-              value={project}
-              onChange={(e) => pick(e.target.value)}
+              aria-label="阅读状态"
+              title="未读包含待读和在读"
+              value={filter}
+              onChange={(e) => set(e.target.value)}
             >
-              <option value="">所有项目</option>
-              <Options items={c.data.projects} />
+              {["未读", "待读", "在读", "已读", "已归档", "全部"].map((x) => (
+                <option key={x}>{x}</option>
+              ))}
             </select>
-          )}
-          {c.data.areas.length > 0 && (
-            <select
-              aria-label="所属领域"
-              value={area}
-              onChange={(e) => selectArea(e.target.value)}
+            <small>{rows.length} 条</small>
+            <input
+              type="search"
+              aria-label="搜索剪藏"
+              placeholder="搜索剪藏"
+              title="搜索标题、作者、标签或网址"
+              value={q}
+              onChange={(e) => search(e.target.value)}
+            />
+            <button
+              className="text-button"
+              aria-expanded={advanced}
+              aria-controls="clip-filters"
+              onClick={() => expand(!advanced)}
             >
-              <option value="">所有领域</option>
-              <Options items={c.data.areas} />
-            </select>
+              <Icon name="filter" />
+              筛选{filters > 0 && " · " + filters}
+            </button>
+          </div>
+          {advanced && (
+            <div className="clip-filters" id="clip-filters">
+              <select
+                aria-label="载体"
+                value={type}
+                onChange={(e) => choose(e.target.value)}
+              >
+                <option value="">全部载体</option>
+                {media
+                  .filter((m) => clips.some((x) => x.media === m))
+                  .map((m) => (
+                    <option key={m}>{m}</option>
+                  ))}
+              </select>
+              {c.data.projects.length > 0 && (
+                <select
+                  aria-label="所属项目"
+                  value={project}
+                  onChange={(e) => pick(e.target.value)}
+                >
+                  <option value="">所有项目</option>
+                  <Options items={c.data.projects} />
+                </select>
+              )}
+              {c.data.areas.length > 0 && (
+                <select
+                  aria-label="所属领域"
+                  value={area}
+                  onChange={(e) => selectArea(e.target.value)}
+                >
+                  <option value="">所有领域</option>
+                  <Options items={c.data.areas} />
+                </select>
+              )}
+              <select
+                aria-label="排序"
+                value={old ? "old" : "new"}
+                onChange={(e) => sort(e.target.value === "old")}
+              >
+                <option value="new">最新优先</option>
+                <option value="old">最早优先</option>
+              </select>
+              <button
+                className="text-button"
+                disabled={!unread.length}
+                onClick={() =>
+                  navigate(
+                    "/resources/clips/" +
+                      unread[Math.floor(Math.random() * unread.length)].id,
+                  )
+                }
+              >
+                随机阅读
+              </button>
+              {filters > 0 && (
+                <button className="text-button" onClick={reset}>
+                  重置筛选
+                </button>
+              )}
+            </div>
           )}
-        </div>
+        </>
       )}
       {undo && (
         <div role="status">
@@ -481,44 +533,63 @@ export function Clippings({ c, id }: { c: Controls; id?: string }) {
         </div>
       )}
       {rows.map((r, i) => (
-        <div key={r.id} className="resource-row">
-          <div>
-            <Link id={"open-" + r.id} to={"/resources/clips/" + r.id}>
-              {r.title}
-            </Link>
+        <div key={r.id} className="resource-row clip-row">
+          <Link
+            id={"open-" + r.id}
+            to={"/resources/clips/" + r.id}
+            title={r.title}
+          >
+            <strong>{r.title}</strong>
             <small>
               {[
-                r.media,
-                r.author,
                 state(r),
                 r.progress,
+                r.media,
+                r.author,
                 ...r.tags,
                 new Date(r.created_at).toLocaleDateString("zh-CN"),
               ]
                 .filter(Boolean)
                 .join(" · ")}
             </small>
-          </div>
+          </Link>
           <Star c={c} id={r.id} kind="clip" />
           {r.status !== "read" && (
             <button
               disabled={c.busy}
-              className="secondary"
+              className="text-button clip-read"
+              title="标为已读"
+              aria-label="标为已读"
               onClick={() => read(r, i)}
             >
-              已读
+              <Icon name="check" />
+              <span>标为已读</span>
             </button>
           )}
         </div>
       ))}
       {!rows.length && (
-        <Empty>
+        <Empty
+          action={
+            clips.length > 0 && (
+              <button
+                className="text-button"
+                onClick={() => {
+                  reset();
+                  set("全部");
+                  search("");
+                }}
+              >
+                查看全部剪藏
+              </button>
+            )
+          }
+        >
           {clips.length
             ? "当前筛选下没有剪藏"
             : "保存想读的链接、摘录、笔记或附件，稍后回来继续读。"}
         </Empty>
       )}
-      {newClip && <Collect c={c} close={() => open(false)} />}
       {active && (
         <Reader
           key={active.id}

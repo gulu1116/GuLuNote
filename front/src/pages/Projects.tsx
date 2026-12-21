@@ -53,7 +53,8 @@ function Workspace({ path }: { path: string }) {
     [error, fail] = useState(""),
     [form, edit] = useState(""),
     [busy, lock] = useState(false),
-    [query, search] = useState("");
+    [query, search] = useState(""),
+    [finding, find] = useState(false);
   const posting = useRef(false);
   const load = () =>
     api<Board>("/projects" + (task ? "?task_id=" + encodeURIComponent(id) : ""))
@@ -105,7 +106,17 @@ function Workspace({ path }: { path: string }) {
   const b = board,
     list = area ? b.areas : b.projects,
     p = list.find((x) => x.id === id);
-  const view = params.get("view") || "open",
+  const views = area
+    ? { open: "使用中", closed: "已归档" }
+    : {
+        open: "未结项",
+        today: "今日",
+        plan: "规划",
+        month: "月历",
+        closed: "已结项",
+      };
+  const selected = params.get("view") || "open";
+  const view = Object.hasOwn(views, selected) ? selected : "open",
     month = params.get("month") || b.today.slice(0, 7);
   const visible = list
     .filter((x) => {
@@ -145,7 +156,7 @@ function Workspace({ path }: { path: string }) {
       {!b.enabled && !task && (
         <p className="pj-banner">
           项目与领域已停用，历史内容仅供查阅。
-          <Link to="/settings">功能设置</Link>
+          <Link to="/settings/features">功能设置</Link>
         </p>
       )}
       {task ? (
@@ -164,76 +175,107 @@ function Workspace({ path }: { path: string }) {
       ) : (
         <>
           <PageHead
-            kicker="工作空间"
-            title={area ? "领域" : "项目"}
+            kicker=""
+            title="项目与领域"
             action={
               b.enabled && (
-                <button className="primary" onClick={() => edit("new")}>
-                  ＋ 新建{area ? "领域" : "项目"}
-                </button>
+                <div className="pj-list-actions">
+                  {!area && capabilities()?.templates_enabled && (
+                    <Link
+                      to="/templates"
+                      title="使用模板"
+                      aria-label="使用模板"
+                    >
+                      <Icon name="layers" />
+                      <span>使用模板</span>
+                    </Link>
+                  )}
+                  <button className="primary" onClick={() => edit("new")}>
+                    <Icon name="plus" />
+                    新建{area ? "领域" : "项目"}
+                  </button>
+                </div>
               )
             }
           />
-          <nav className="pj-tabs" aria-label="项目视图">
-            <Link
-              aria-current={!area && view === "open" ? "page" : undefined}
-              to="/projects"
+          <div className="pj-list-tools">
+            <nav className="pj-list-tabs" aria-label="切换项目与领域">
+              <Link aria-current={!area ? "page" : undefined} to="/projects">
+                项目{!area && <small>{visible.length}</small>}
+              </Link>
+              <Link
+                aria-current={area ? "page" : undefined}
+                to="/projects/areas"
+              >
+                领域{area && <small>{visible.length}</small>}
+              </Link>
+            </nav>
+            <select
+              aria-label={area ? "领域视图" : "项目视图"}
+              value={view}
+              onChange={(e) => {
+                const view = e.currentTarget.value;
+                set(
+                  view === "open"
+                    ? {}
+                    : ["plan", "month"].includes(view)
+                      ? { view, month }
+                      : { view },
+                );
+              }}
             >
-              进行中
-            </Link>
-            <Link
-              aria-current={area && view === "open" ? "page" : undefined}
-              to="/projects/areas"
-            >
-              领域
-            </Link>
-            {!area &&
-              Object.entries({
-                today: "今日",
-                plan: "规划",
-                month: "月历",
-              }).map(([k, v]) => (
-                <button
-                  key={k}
-                  aria-pressed={view === k}
-                  onClick={() => set({ view: k, month })}
-                >
-                  {v}
-                </button>
+              {Object.entries(views).map(([key, label]) => (
+                <option value={key} key={key}>
+                  {label}
+                </option>
               ))}
+            </select>
             <button
-              aria-pressed={view === "closed"}
-              onClick={() => set({ view: "closed" })}
+              className="icon-btn"
+              title={finding ? "清除查找" : "查找"}
+              aria-label={finding ? "清除查找" : area ? "查找领域" : "查找项目"}
+              aria-expanded={finding}
+              onClick={() => {
+                search("");
+                find(!finding);
+              }}
             >
-              {area ? "已归档" : "已结项"}
+              <Icon name={finding ? "close" : "search"} />
             </button>
-          </nav>
-          <div className="pj-row pj-find">
-            {["month", "plan"].includes(view) && (
-              <input
-                aria-label="选择月份"
-                type="month"
-                value={month}
-                onChange={(e) => set({ view, month: e.target.value })}
-              />
-            )}
-            <input
-              type="search"
-              aria-label={area ? "查找领域" : "查找项目"}
-              value={query}
-              placeholder={area ? "查找领域" : "查找项目"}
-              onChange={(e) => search(e.target.value)}
-            />
-            <small>{visible.length} 项</small>
-            {!area && capabilities()?.templates_enabled && (
-              <Link to="/templates">使用模板</Link>
-            )}
           </div>
+          {(finding || ["month", "plan"].includes(view)) && (
+            <div className="pj-row pj-find">
+              {["month", "plan"].includes(view) && (
+                <input
+                  aria-label="选择月份"
+                  type="month"
+                  value={month}
+                  onChange={(e) => set({ view, month: e.target.value })}
+                />
+              )}
+              {finding && (
+                <input
+                  autoFocus
+                  type="search"
+                  aria-label={area ? "查找领域" : "查找项目"}
+                  value={query}
+                  placeholder={area ? "查找领域" : "查找项目"}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") {
+                      search("");
+                      find(false);
+                    }
+                  }}
+                  onChange={(e) => search(e.target.value)}
+                />
+              )}
+            </div>
+          )}
           {!visible.length && (
             <div className="pj-empty">
               {query
                 ? "没有匹配结果"
-                : view === "open"
+                : view === "open" && b.enabled
                   ? area
                     ? "为长期关注的方向建立一个领域。"
                     : "新建项目，写下想达成的结果和第一步。"
@@ -404,27 +446,37 @@ function Summary({ b, p, area }: { b: Board; p: Project; area: boolean }) {
       to={(area ? "/projects/areas/" : "/projects/") + p.id}
     >
       <div className="pj-grow">
-        <strong>{p.title}</strong>
-        {p.next_step && <small>{p.next_step}</small>}
+        <strong title={p.title}>{p.title}</strong>
+        {(p.next_step || p.description) && (
+          <small>{p.next_step || p.description}</small>
+        )}
         {(p.start_date || p.end_date) && (
           <small>
-            {[p.start_date, p.end_date].filter(Boolean).join(" — ")}
+            {p.start_date && p.end_date
+              ? p.start_date + " — " + p.end_date
+              : area
+                ? "复核 " + p.end_date
+                : p.start_date
+                  ? "开始 " + p.start_date
+                  : "目标 " + p.end_date}
           </small>
         )}
       </div>
-      {!area && (
+      {!area && count.all.length > 0 && (
         <div className="pj-progress">
-          {count.all.length > 0 && (
-            <progress
-              aria-label="行动进度"
-              value={count.done}
-              max={count.all.length}
-            />
-          )}
-          <small>{count.all.length ? count.label : "暂无行动"}</small>
+          <progress
+            aria-label="行动进度"
+            value={count.done}
+            max={count.all.length}
+          />
+          <small>{count.label}</small>
         </div>
       )}
-      <span className="pj-state">{states[p.status]}</span>
+      {!area && (
+        <span className="pj-state" data-status={p.status}>
+          {states[p.status]}
+        </span>
+      )}
       <Icon name="chevron-right" />
     </Link>
   );

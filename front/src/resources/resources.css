@@ -12,8 +12,8 @@
 }
 .resource-tabs {
   border-bottom: 1px solid var(--line);
-  gap: 4px 20px;
-  margin-bottom: 22px;
+  gap: 4px 22px;
+  margin: 8px 0 14px;
 }
 .resource-tabs a,
 .resources a,
@@ -25,12 +25,12 @@
 .resource-form a:hover {
   text-decoration: underline;
 }
-.resource-tabs a {
+.resources .resource-tabs a {
   color: var(--sub);
   padding: 9px 0;
   border-bottom: 2px solid transparent;
 }
-.resource-tabs [aria-current] {
+.resources .resource-tabs a[aria-current] {
   color: var(--accent);
   font-weight: 600;
   border-color: var(--accent);
@@ -160,4 +160,140 @@
 }
 .resource-form .resource-tools {
   margin: 0;
+}
+
+.resources .page-head .resource-head-actions,
+.clip-controls,
+.clip-filters {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+.clip-controls input {
+  flex: 1;
+  max-width: 360px;
+  margin-left: auto;
+}
+.clip-controls small {
+  color: var(--sub);
+  white-space: nowrap;
+}
+.clip-controls .text-button,
+.clip-filters .text-button,
+.clip-row .clip-read {
+  min-height: 40px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  color: var(--sub);
+  font-size: 14px;
+  padding-inline: 6px;
+}
+.clip-controls .text-button[aria-expanded="true"],
+.clip-controls .text-button:hover,
+.clip-filters .text-button:hover,
+.clip-row .clip-read:hover {
+  color: var(--accent);
+}
+.clip-filters {
+  padding: 12px 0;
+  flex-wrap: wrap;
+}
+.clip-filters select {
+  flex: 1 1 130px;
+  max-width: 224px;
+}
+.clip-row {
+  gap: 4px;
+}
+.clip-row > a {
+  min-width: 0;
+  flex: 1;
+}
+.resources .clip-row > a:hover {
+  text-decoration: none;
+  color: var(--accent);
+}
+.clip-row strong {
+  font-size: 16px;
+  font-weight: 600;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.clip-row small {
+  font-weight: 400;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+@media (max-width: 600px) {
+  .resources .page-head .resource-head-actions {
+    gap: 4px;
+  }
+  .resources .resource-head-actions .primary {
+    padding-inline: 10px;
+  }
+  .resources .resource-tabs {
+    gap: 4px;
+    justify-content: space-between;
+    font-size: 13px;
+    margin-bottom: 10px;
+  }
+  .resources .resource-tabs a {
+    white-space: nowrap;
+  }
+  .clip-controls {
+    gap: 6px;
+  }
+  .clip-controls small,
+  .clip-read span {
+    display: none;
+  }
+  .clip-controls :is(input, select) {
+    min-height: 40px;
+  }
+  .clip-filters {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .clip-filters select {
+    width: 100%;
+    min-height: 40px;
+    max-width: none;
+  }
+  .clip-row .clip-read {
+    min-width: 38px;
+  }
+  .clip-row {
+    gap: 0;
+  }
+}
+.clip-reader > b {
+  font-size: 17px;
+}
+.clip-body {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 15px;
+  line-height: 1.8;
+}
+.clip-body p {
+  margin: 6px 0;
+}
+.clip-annotation {
+  color: var(--sub);
+  border-left: 3px solid var(--line);
+  padding-left: 12px;
+}
+.clip-reader:has(.clip-edit[open]) .clip-body {
+  display: none;
+}
+.resources input::placeholder,
+.resource-form :is(textarea, input)::placeholder {
+  color: var(--sub);
+  opacity: 1;
 }

@@ -211,14 +211,64 @@
 .pj .pj-tabs a:hover {
   text-decoration: none;
 }
-.pj .pj-find {
-  margin-block: 14px;
+.pj .page-head .pj-list-actions,
+.pj-list-actions a,
+.pj-list-tools,
+.pj-list-tabs {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+.pj-list-actions a {
+  padding: 6px;
+  font-size: 14px;
+  gap: 6px;
+}
+.pj-list-tools {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 6px;
+  gap: 6px;
+}
+.pj-list-tabs {
+  margin-right: auto;
+  margin-bottom: -6px;
+  gap: 22px;
+}
+.pj-list-tabs a {
+  color: var(--sub);
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  gap: 6px;
+  border-bottom: 2px solid transparent;
+  white-space: nowrap;
+}
+.pj-list-tabs a[aria-current] {
+  font-weight: 600;
+  color: var(--accent);
+  border-color: currentColor;
+}
+.pj-list-tabs a:hover {
+  text-decoration: none;
+  color: var(--accent);
+}
+.pj-list-tools .icon-btn {
+  border: none;
+  background: transparent;
+  color: var(--sub);
+}
+.pj-list-tools .icon-btn:is(:hover,[aria-expanded="true"]) {
+  background: var(--soft);
+  color: var(--accent);
+}
+.pj .pj-list-tools select {
+  font-size: 14px;
+  min-height: 36px;
+  padding-block: 5px;
 }
 .pj .pj-find input[type="search"] {
-  width: min(240px, 60%);
-}
-.pj .pj-find a {
-  margin-left: auto;
+  flex: 1 1 180px;
 }
 .pj .pj-summary {
   gap: 16px;
@@ -233,6 +283,16 @@
 }
 .pj-summary strong {
   font-size: 16px;
+}
+.pj .pj-summary strong {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.pj-summary .pj-state:not([data-status="Doing"]) {
+  background: var(--soft);
+  color: var(--sub);
 }
 .pj-summary .pj-grow {
   min-width: 0;
@@ -334,14 +394,38 @@
   margin-top: 10px;
 }
 @media (max-width: 600px) {
+  .pj-list-actions a span {
+    display: none;
+  }
+  .pj-list-actions a {
+    min-width: 36px;
+    min-height: 42px;
+    justify-content: center;
+  }
+  .pj .pj-list-actions .primary {
+    padding-inline: 10px;
+  }
+  .pj .page-head .pj-list-actions {
+    gap: 2px;
+  }
   .pj .pj-summary {
-    gap: 10px;
-    padding-inline: 2px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px 12px;
+    padding: 12px 2px;
+  }
+  .pj-summary .pj-state {
+    grid-area: 1 / 2;
+    align-self: start;
   }
   .pj-summary .pj-progress {
-    display: grid;
-    gap: 3px;
-    justify-items: end;
+    grid-column: 1 / -1;
+  }
+  .pj-list-tools {
+    gap: 2px;
+  }
+  .pj-list-tabs {
+    gap: 16px;
   }
   .pj-summary progress {
     width: 54px;
@@ -383,4 +467,15 @@
   .pj .pj-item > a.pj-grow {
     flex-basis: 94px;
   }
+}
+.pj .pj-item > a.pj-grow[title] {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.pj input::placeholder,
+.pj-form input::placeholder {
+  color: var(--sub);
+  opacity: 1;
 }

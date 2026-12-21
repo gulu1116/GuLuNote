@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { api, write, libraryScope } from "../data/server";
-import { PageHead, ErrorMessage } from "../components/Primitives";
+import { Icon, PageHead, ErrorMessage } from "../components/Primitives";
 import { type Snapshot } from "../resources/model";
-import { Clippings } from "../resources/Clippings";
+import { Clippings, Collect } from "../resources/Clippings";
 import { Deliveries, Files } from "../resources/Deliveries";
 import { Favorites, Views } from "../resources/Views";
 import "../resources/resources.css";
@@ -15,7 +15,8 @@ export default function Resources() {
 
   const [data, set] = useState<Snapshot>(),
     [error, fail] = useState(""),
-    [busy, setBusy] = useState(false);
+    [busy, setBusy] = useState(false),
+    [newClip, collect] = useState(false);
   const tab = selected || (clip || data?.enabled.clips ? "clips" : "outcomes");
   const sequence = useRef(0),
     lock = useRef(false),
@@ -34,6 +35,7 @@ export default function Resources() {
   }
   useEffect(() => {
     set(undefined);
+    collect(false);
     void refresh();
     return () => {
       sequence.current++;
@@ -63,11 +65,19 @@ export default function Resources() {
     <section className="content-panel resources">
       <PageHead
         kicker=""
-        title="资料库"
+        title="剪藏与资料"
         action={
-          <button className="secondary" disabled={busy} onClick={refresh}>
-            刷新
-          </button>
+          <div className="resource-head-actions">
+            <button className="text-button" disabled={busy} onClick={refresh}>
+              刷新
+            </button>
+            {tab === "clips" && data?.enabled.clips && (
+              <button className="primary" onClick={() => collect(true)}>
+                <Icon name="plus" />
+                新建剪藏
+              </button>
+            )}
+          </div>
         }
       />
       <nav className="resource-tabs" aria-label="资料库">
@@ -96,10 +106,13 @@ export default function Resources() {
       {c ? (
         (tab === "clips" || tab === "views") && !c.data.enabled[tab] ? (
           <p>
-            此功能已关闭。<Link to="/settings">前往设置</Link>
+            此功能已关闭。<Link to="/settings/features">前往设置</Link>
           </p>
         ) : tab === "clips" ? (
-          <Clippings c={c} id={id || clip || undefined} />
+          <>
+            <Clippings c={c} id={id || clip || undefined} />
+            {newClip && <Collect c={c} close={() => collect(false)} />}
+          </>
         ) : tab === "outcomes" ? (
           <Deliveries c={c} id={id} />
         ) : tab === "views" ? (

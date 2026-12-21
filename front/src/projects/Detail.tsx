@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { Modal } from "../components/Primitives";
+import { AnchoredMenu, Icon, Modal } from "../components/Primitives";
 import { capabilities, exportProject } from "../data/server";
 import {
   active,
@@ -207,6 +207,7 @@ export function Detail({
     [all, rollup] = useState(false);
   const entry = useRef<HTMLInputElement>(null);
   const [archive, ask] = useState(params.has("finish"));
+  const [menu, setMenu] = useState<HTMLButtonElement>();
   const own = area ? "area" : "project",
     id = p.id;
   const options: Record<string, Item[]> = {
@@ -260,34 +261,50 @@ export function Detail({
             编辑
           </button>
         )}
-        {b.enabled &&
-          (area ? (
-            <button
-              className="secondary"
-              onClick={() => status(open(p) ? "Archived" : "Doing")}
-            >
-              {open(p) ? "归档" : "恢复"}
-            </button>
-          ) : (
-            <>
-              {can && (
-                <button
-                  className="secondary"
-                  onClick={() =>
-                    status(p.status === "Paused" ? "Doing" : "Paused")
-                  }
-                >
-                  {p.status === "Paused" ? "继续" : "暂停"}
-                </button>
-              )}
-              <button
-                className="primary"
-                onClick={() => (can ? ask(true) : status("Doing"))}
-              >
-                {can ? "结项" : "重开项目"}
+        {b.enabled && (
+          <button
+            className="icon-btn"
+            aria-label={area ? "更多领域操作" : "更多项目操作"}
+            aria-expanded={!!menu}
+            aria-haspopup="menu"
+            onClick={(e) => setMenu(menu ? undefined : e.currentTarget)}
+          >
+            <Icon name="more" />
+          </button>
+        )}
+        {menu && b.enabled && (
+          <AnchoredMenu
+            label={area ? "更多领域操作" : "更多项目操作"}
+            anchor={menu}
+            onClose={() => setMenu(undefined)}
+          >
+            {area ? (
+              <button onClick={() => status(open(p) ? "Archived" : "Doing")}>
+                {open(p) ? "归档" : "恢复"}
               </button>
-            </>
-          ))}
+            ) : (
+              <>
+                {can && (
+                  <button
+                    onClick={() =>
+                      status(p.status === "Paused" ? "Doing" : "Paused")
+                    }
+                  >
+                    {p.status === "Paused" ? "继续" : "暂停"}
+                  </button>
+                )}
+                <button onClick={() => (can ? ask(true) : status("Doing"))}>
+                  {can ? "结项" : "重开项目"}
+                </button>
+                {can && capabilities()?.reminders_enabled && (
+                  <button onClick={() => go("/planner?remindProject=" + id)}>
+                    提醒
+                  </button>
+                )}
+              </>
+            )}
+          </AnchoredMenu>
+        )}
       </div>
       <h1>{p.title}</h1>
       <div className="pj-row pj-meta">
@@ -334,9 +351,6 @@ export function Detail({
             {b.enabled && <ProjectExport id={id} />}
             {can && capabilities()?.focus_enabled && (
               <Link to={"/tools/focus?project=" + id}>开始专注</Link>
-            )}
-            {can && capabilities()?.reminders_enabled && (
-              <Link to={"/planner?remindProject=" + id}>提醒</Link>
             )}
           </>
         )}
@@ -436,7 +450,7 @@ export function Detail({
       {can && (
         <div key={tab}>
           {tab === "project" && (
-            <button className="secondary" onClick={create}>
+            <button className="primary" onClick={create}>
               新建项目
             </button>
           )}
@@ -619,6 +633,7 @@ export function Detail({
                     "pj-grow" + (t?.status === "Done" ? " pj-done" : "")
                   }
                   to={href(kind, x.id)}
+                  title={x.title}
                   state={t ? { project: id, area } : undefined}
                 >
                   {x.title}
