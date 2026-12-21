@@ -953,21 +953,6 @@
 }
 
 /* Organization controls share the existing list and panel layout. */
-.note-row-wrap:has(.note-select) {
-  padding-left: 30px;
-  position: relative;
-}
-.note-select {
-  position: absolute;
-  left: 6px;
-  top: 24px;
-  width: 16px;
-  height: 16px;
-}
-.note-selected {
-  background: var(--active, #e7eee9);
-  border-radius: 6px;
-}
 .organization-item {
   border-bottom: 1px solid var(--line, #dce1dc);
   padding: 16px 0;
@@ -1040,9 +1025,6 @@
   position: static;
   border: 0;
   max-height: none;
-}
-.note-selected {
-  background: color-mix(in srgb, var(--accent, #46715f) 12%, transparent);
 }
 
 /* Confirmed AI outputs and conversation navigation use the existing document layout. */

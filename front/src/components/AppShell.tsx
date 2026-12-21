@@ -107,7 +107,8 @@ export function AppShell() {
     setTools(false);
     window.scrollTo(0, 0);
     document.title = `${label} · GuLuNote`;
-    document.querySelector<HTMLElement>(".nav-scroll [aria-current=page]")
+    document
+      .querySelector<HTMLElement>(".nav-scroll [aria-current=page]")
       ?.scrollIntoView({ block: "nearest" });
   }, [path, label]);
   useEffect(() => {
@@ -307,7 +308,7 @@ export function AppShell() {
       <div className="nav-title">管理</div>
       {capabilities()?.templates_enabled &&
         nav("模板", "edit", "/templates", path === "/templates")}
-      {nav("整理记录", "history", "/organize", path === "/organize")}
+      {nav("整理笔记", "history", "/organize", path === "/organize")}
       {nav("回收站", "trash", "/trash", path === "/trash")}
       {nav("后台任务", "activity", "/activity", path === "/activity")}
     </>

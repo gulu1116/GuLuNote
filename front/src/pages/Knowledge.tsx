@@ -1,6 +1,6 @@
 import { readDenied, isNetworkError } from "../lib/network-errors";
 import { useCallback, useEffect, useState, useRef } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { api, getLibraryEpoch, write, recoveryScope } from "../data/server";
 import { beginCardRead, cachedCards, saveCards } from "../lib/knowledge-cache";
@@ -138,11 +138,7 @@ export function Knowledge() {
   const projectId = params.get("project");
   return (
     <section className="content-panel knowledge-page">
-      <PageHead
-        kicker=""
-        title="知识与回顾"
-        description="按主题看资料，接续项目，复习已经学过的内容。"
-      />
+      <PageHead kicker="" title="知识与回顾" />
       <div className="action-row" aria-label="知识视图">
         {[
           ["collections", "智能合集"],
@@ -214,12 +210,35 @@ export function Knowledge() {
                   }}
                 />
               )}
-              {!filtered.length && (
-                <p>
-                  {tab === "review"
-                    ? "当前这一页没有待复核卡片。"
-                    : "这里还没有对应的卡片。可从笔记助手生成学习卡，或从目录创建项目接续卡。"}
-                </p>
+              {!filtered.length && !projectId && !error && (
+                <div className="knowledge-blank">
+                  {tab === "review" ? (
+                    <p>当前页面没有需要复核的卡片。</p>
+                  ) : tab === "study" ? (
+                    <>
+                      <p>
+                        {due
+                          ? "今天没有到期的学习卡。"
+                          : "可以从笔记助手生成学习卡。"}
+                      </p>
+                      {due ? (
+                        <button
+                          className="secondary"
+                          onClick={() => setDue(false)}
+                        >
+                          查看全部学习卡
+                        </button>
+                      ) : (
+                        <Link to="/library">选择笔记</Link>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <p>从项目目录或智能合集创建接续卡，记录进展和下一步。</p>
+                      <Link to="/knowledge">打开智能合集</Link>
+                    </>
+                  )}
+                </div>
               )}
               {filtered.map((c) => (
                 <KnowledgeCardView

@@ -39,7 +39,9 @@ export function Library() {
     new URLSearchParams(location.search).get("archived") === "1";
   const all = location.pathname === "/library" || archivedOnly;
   const [folderMenu, setFolderMenu] = useState<HTMLElement | null>(null);
-  const [selecting, setSelecting] = useState(false);
+  const organizing =
+    new URLSearchParams(location.search).get("select") === "organize";
+  const [selecting, setSelecting] = useState(organizing);
   const [batch, setBatch] = useState(false);
   const [tag, setTag] = useState("");
   const [compact, setCompact] = useState(false);
@@ -203,13 +205,13 @@ export function Library() {
   }, [folderId, section, all, archivedOnly]);
   useEffect(() => {
     setShowTree(false);
-    setSelecting(false);
+    setSelecting(organizing);
     clearSelection();
     setLimit(30);
     return () => {
       request.current++;
     };
-  }, [folderId, section, all, archivedOnly, tag]);
+  }, [folderId, section, all, archivedOnly, tag, organizing]);
   const children =
     all || folderId === "favorites"
       ? []
@@ -525,7 +527,7 @@ export function Library() {
                     </button>
                   )}
                   <button
-                    className="secondary"
+                    className={organizing ? "primary" : "secondary"}
                     disabled={matching || !selected.length}
                     onClick={() =>
                       navigate("/organize?notes=" + selected.join(","))
@@ -534,7 +536,7 @@ export function Library() {
                     整理选中笔记
                   </button>
                   <button
-                    className="primary"
+                    className={organizing ? "secondary" : "primary"}
                     disabled={matching || !selected.length}
                     onClick={() => setBatch(true)}
                   >

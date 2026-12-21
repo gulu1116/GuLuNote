@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { api, write } from "../data/server";
 import { useLibrary } from "../data/context";
 import { ErrorMessage } from "./Primitives";
@@ -44,7 +45,7 @@ export function OrganizationHistory({ noteId }: { noteId?: string }) {
       {items.map((item) => (
         <article className="file-row" key={item.id}>
           <div>
-            <a href={`/notes/${item.note_id}`}>{item.payload_json.title}</a>
+            <Link to={`/notes/${item.note_id}`}>{item.payload_json.title}</Link>
             {item.payload_json.before.path && (
               <p className="inline-note">
                 {item.payload_json.before.path.join(" / ")} →{" "}

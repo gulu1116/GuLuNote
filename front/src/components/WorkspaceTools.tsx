@@ -64,7 +64,7 @@ export function WorkspaceTools({
   const tools = new Map([
     ["/planner", "计划与待办"],
     ["/knowledge", "知识与回顾"],
-    ["/organize", "整理记录"],
+    ["/organize", "整理笔记"],
     ["/assistant", "AI 问答"],
     ["/activity", "后台任务"],
     ["/settings/features", "功能管理"],

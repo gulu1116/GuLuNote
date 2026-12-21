@@ -9,9 +9,6 @@
     padding: 0;
   }
   .library-page .note-list .note-row-wrap {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
     padding-inline: 14px 6px;
     scroll-margin-block: 76px 84px;
   }
@@ -23,7 +20,6 @@
   }
   .library-page .note-row-wrap .note-select,
   .library-page .note-row-wrap .note-more {
-    position: static;
     justify-self: center;
     cursor: pointer;
     scroll-margin-block: inherit;
@@ -44,7 +40,6 @@
     border-bottom: 1px solid var(--line);
   }
   .library-page .note-row-wrap .note-row .row-title {
-    padding-right: 0;
     margin-bottom: 5px;
   }
   .library-page .row-title:not(:has(*)) {
@@ -55,9 +50,6 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     min-width: 0;
-  }
-  .library-page .note-list .note-row-wrap:focus-within .note-more {
-    opacity: 1;
   }
   .library-page .note-row-wrap .note-row:focus-visible {
     outline: 2px solid var(--accent);

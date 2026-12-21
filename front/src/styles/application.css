@@ -121,15 +121,15 @@ select:focus-visible {
   margin-bottom: 25px;
 }
 .note-row-wrap {
-  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
 }
 .note-row-wrap .note-row {
   width: 100%;
+  min-width: 0;
 }
 .note-more {
-  position: absolute;
-  right: 5px;
-  top: 15px;
   min-width: 36px;
   min-height: 36px;
   border: 0;
@@ -137,12 +137,8 @@ select:focus-visible {
   background: rgb(var(--paper));
   opacity: 0;
 }
-.note-row-wrap:hover .note-more,
-.note-more:focus-visible {
+.note-row-wrap:is(:hover, :focus-within) .note-more {
   opacity: 1;
-}
-.note-row-wrap:has(.note-more) .row-title {
-  padding-right: 35px;
 }
 .note-row p {
   white-space: nowrap;
