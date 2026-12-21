@@ -4,6 +4,7 @@ import { api, capabilities } from "../data/server";
 import { useLibrary } from "../data/context";
 import { today } from "../data/types";
 import { normalizePlanDate, shiftPlanDate } from "../lib/domain";
+import { Icon } from "../components/Primitives";
 import { PeriodButton } from "../captures/Periods";
 import "../styles/reports.css";
 import TimeReport, { type TimeData } from "./TimeReport";
@@ -215,14 +216,25 @@ function Trend({
           return (
             <button
               key={key}
+              className="trend-bin"
               title={range}
+              aria-label={range + " " + label + " " + b.size}
               onClick={() =>
                 select({ kind, name: range + " · " + label, items: [...b] })
               }
             >
               {b.size}
               <span style={{ height: Math.max(2, (b.size * 85) / max) }} />
-              {unit === "month" ? key.slice(0, 7) : first.slice(5)}
+              {unit === "day" ? (
+                <time dateTime={key}>
+                  <small>{key.slice(5, 8)}</small>
+                  {key.slice(8)}
+                </time>
+              ) : unit === "month" ? (
+                key.slice(0, 7)
+              ) : (
+                first.slice(5)
+              )}
             </button>
           );
         })}
@@ -231,14 +243,64 @@ function Trend({
   );
 }
 
+export function reportRanges(now: string) {
+  const last = shiftPlanDate("day", normalizePlanDate("month", now), -1);
+  return [
+    { key: "1", label: "今天", start: now, end: now },
+    ...[7, 30, 90, 180, 365].map((days) => ({
+      key: String(days),
+      label: `近 ${days} 天`,
+      start: shiftPlanDate("day", now, 1 - days),
+      end: now,
+    })),
+    {
+      key: "week",
+      label: "本周",
+      start: normalizePlanDate("week", now),
+      end: now,
+    },
+    {
+      key: "month",
+      label: "本月",
+      start: normalizePlanDate("month", now),
+      end: now,
+    },
+    {
+      key: "last",
+      label: "上月",
+      start: normalizePlanDate("month", last),
+      end: last,
+    },
+    {
+      key: "year",
+      label: "今年",
+      start: normalizePlanDate("year", now),
+      end: now,
+    },
+  ];
+}
+
 export default function Reports() {
   const { data } = useLibrary();
   const [params, setParams] = useSearchParams();
   const now = today(data?.preferences.timezone);
-  const kind = params.get("tab") || "all";
+  const categories = Object.entries(sections).filter(([key]) =>
+    key === "clip"
+      ? capabilities()?.clips_enabled
+      : key === "area" || key === "project"
+        ? capabilities()?.projects_enabled
+        : true,
+  );
+  const kind =
+    categories.find(([key]) => key === params.get("tab"))?.[0] || "all";
   const time = kind === "time";
   const end = params.get("end") || now,
     start = params.get("start") || shiftPlanDate("day", now, -6);
+  const ranges = reportRanges(now);
+  const matching = ranges.filter((r) => r.start === start && r.end === end);
+  const preset =
+    matching.find((r) => r.key === params.get("range")) || matching[0];
+  const [custom, customize] = useState(false);
   const [report, set] = useState<Report>();
   const [error, fail] = useState("");
   const [attempt, retry] = useState(0);
@@ -274,8 +336,20 @@ export default function Reports() {
     select(undefined);
     show(30);
   }, [kind, report]);
-  function range(start: string, end: string) {
-    setParams({ ...Object.fromEntries(params), tab: kind, start, end });
+  function range(start: string, end: string, key = "custom") {
+    customize(false);
+    setParams({
+      ...Object.fromEntries(params),
+      tab: kind,
+      range: key,
+      start,
+      end,
+    });
+  }
+  function toggleDates(open: boolean) {
+    customize(open);
+    changeFrom(start);
+    changeUntil(end);
   }
   if (!enabled)
     return (
@@ -290,105 +364,143 @@ export default function Reports() {
       <div className="page-head">
         <h1>报表与复盘</h1>
         <div className="action-row">
-          {capabilities()?.period_enabled && <PeriodButton day={end} />}
-          <button className="secondary" onClick={() => retry((a) => a + 1)}>
-            刷新
+          {capabilities()?.period_enabled && (
+            <PeriodButton day={kind === "all" ? now : end} />
+          )}
+          <button
+            className="icon-btn"
+            title="刷新报表"
+            aria-label="刷新报表"
+            onClick={() => retry((a) => a + 1)}
+          >
+            <Icon name="refresh" />
           </button>
         </div>
       </div>
       <nav aria-label="报表分类">
-        {Object.entries(sections).map(([key, label]) =>
-          (
-            key === "clip"
-              ? capabilities()?.clips_enabled
-              : key === "area" || key === "project"
-                ? capabilities()?.projects_enabled
-                : true
-          ) ? (
-            <button
-              key={key}
-              aria-pressed={key === kind}
-              onClick={() => setParams({ tab: key, start, end })}
-            >
-              {label}
-            </button>
-          ) : null,
-        )}
+        {categories.map(([key, label]) => (
+          <button
+            className="report-tab"
+            key={key}
+            aria-pressed={key === kind}
+            onClick={() => {
+              toggleDates(false);
+              const next = new URLSearchParams(params);
+              next.set("tab", key);
+              if (key !== "time") next.delete("view");
+              setParams(next);
+            }}
+          >
+            {label}
+          </button>
+        ))}
       </nav>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          range(from, until);
-        }}
-      >
-        <select
-          aria-label="常用范围"
-          value=""
-          onChange={(e) => {
-            const value = e.target.value;
-            if (value === "last") {
-              const last = shiftPlanDate(
-                "day",
-                normalizePlanDate("month", now),
-                -1,
-              );
-              range(normalizePlanDate("month", last), last);
-            } else
-              range(
-                value === "week" || value === "month" || value === "year"
-                  ? normalizePlanDate(value, now)
-                  : shiftPlanDate("day", now, 1 - Number(value)),
-                now,
-              );
+      <div className="report-toolbar">
+        {kind === "all" ? (
+          <strong>当前概况</strong>
+        ) : (
+          <>
+            <select
+              className="form-input"
+              aria-label="统计范围"
+              value={
+                custom || params.get("range") === "custom"
+                  ? "custom"
+                  : (preset?.key ?? "custom")
+              }
+              onChange={(e) => {
+                const option = ranges.find((r) => r.key === e.target.value);
+                if (option) range(option.start, option.end, option.key);
+                else toggleDates(true);
+              }}
+            >
+              {ranges.map((r) => (
+                <option key={r.key} value={r.key}>
+                  {r.label}
+                </option>
+              ))}
+              <option value="custom">自定义</option>
+            </select>
+            <button
+              className="text-button"
+              aria-label="修改日期范围"
+              aria-expanded={custom}
+              onClick={() => toggleDates(!custom)}
+            >
+              <Icon name="calendar" />
+              {start.replaceAll("-", "/")}
+              {start !== end &&
+                " – " +
+                  (end.slice(0, 4) === start.slice(0, 4)
+                    ? end.slice(5)
+                    : end
+                  ).replaceAll("-", "/")}
+            </button>
+          </>
+        )}
+        {report && (
+          <small
+            title={report.timezone + " · 快照 " + report.version}
+            aria-label={report.timezone + " · 快照 " + report.version}
+          >
+            截至{" "}
+            {new Date(report.as_of).toLocaleString("zh-CN", {
+              timeZone: report.timezone,
+              month: "numeric",
+              day: "numeric",
+              hour: "2-digit",
+              minute: "2-digit",
+              hourCycle: "h23",
+            })}
+          </small>
+        )}
+      </div>
+      {kind !== "all" && custom && (
+        <form
+          className="report-range"
+          onSubmit={(e) => {
+            e.preventDefault();
+            range(from, until);
           }}
         >
-          <option value="" disabled>
-            常用范围
-          </option>
-          {[7, 30, 90, 180, 365].map((d) => (
-            <option key={d} value={d}>
-              近 {d} 天
-            </option>
-          ))}
-          <option value="week">本周</option>
-          <option value="year">今年</option>
-          <option value="1">今天</option>
-          <option value="month">本月</option>
-          <option value="last">上月</option>
-        </select>
-        <input
-          required
-          type="date"
-          aria-label="开始日期"
-          max={now}
-          value={from}
-          onChange={(e) => changeFrom(e.target.value)}
-        />
-        至
-        <input
-          required
-          type="date"
-          aria-label="结束日期"
-          min={from}
-          max={now}
-          value={until}
-          onChange={(e) => changeUntil(e.target.value)}
-        />
-        <button className="primary">查询</button>
-      </form>
+          <label>
+            开始日期
+            <input
+              required
+              type="date"
+              min="1000-01-01"
+              max={now}
+              value={from}
+              onChange={(e) => changeFrom(e.target.value)}
+            />
+          </label>
+          <label>
+            结束日期
+            <input
+              required
+              type="date"
+              min={from}
+              max={now}
+              value={until}
+              onChange={(e) => changeUntil(e.target.value)}
+            />
+          </label>
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => toggleDates(false)}
+          >
+            取消
+          </button>
+          <button className="primary">查询</button>
+        </form>
+      )}
       {error ? (
         <p role="alert">{error}</p>
       ) : !report ? (
         <p role="status">正在汇总…</p>
       ) : (
         <>
-          <p>
-            {report.timezone} · 截至{" "}
-            {new Date(report.as_of).toLocaleString("zh-CN", {
-              timeZone: report.timezone,
-            })}{" "}
-            · 快照 {report.version}
-          </p>
           {kind === "time" ? (
             report.time && (
               <TimeReport
@@ -432,10 +544,8 @@ export default function Reports() {
                 />
               )}
               {current && (
-                <section className="report-details">
-                  <h2>
-                    {current.name} · {current.items.length}
-                  </h2>
+                <section className="report-details" aria-label="统计明细">
+                  <h2>{current.name}</h2>
                   {current.items.length === 0 && <p>没有符合条件的记录</p>}
                   {current.items.slice(0, limit).map((i) => (
                     <Link key={i.id} to={url(current.kind, i.id)}>
@@ -448,7 +558,12 @@ export default function Reports() {
                           : current.kind === "area"
                             ? "直接 " + i.direct + " · 展开 " + i.total
                             : statuses[i.status] || i.status}
-                        {i.complete && " · 完成 " + i.complete.length + " 次"}
+                        {i.complete?.length
+                          ? " · " +
+                            (i.status === "Done" ? "完成 " : "曾完成 ") +
+                            i.complete.length +
+                            " 次"
+                          : null}
                       </small>
                     </Link>
                   ))}

@@ -1,10 +1,9 @@
 .reports {
   max-width: 1220px;
   margin: auto;
-  padding: 10px 0;
+  padding: 0 0 12px;
 }
 .reports nav,
-.reports form,
 .report-plot > div {
   display: flex;
   gap: 8px;
@@ -24,10 +23,62 @@
   padding: 8px 13px;
   border-radius: 8px;
 }
-.reports form {
-  flex-wrap: wrap;
+.reports .page-head h1 {
+  margin: 0;
 }
-.reports form :is(input, select) {
+.reports .page-head .icon-btn {
+  background: transparent;
+  border-color: transparent;
+}
+.reports .page-head .icon-btn:hover {
+  background: var(--soft);
+}
+.report-toolbar,
+.report-range,
+.report-toolbar button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.report-toolbar {
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.report-toolbar select.form-input {
+  font-size: 14px;
+  width: auto;
+  margin: 0;
+  padding-block: 6px;
+}
+.report-toolbar button {
+  gap: 6px;
+  min-height: 36px;
+  font-variant-numeric: tabular-nums;
+  padding: 0;
+}
+.report-toolbar button:hover,
+.report-toolbar button[aria-expanded="true"] {
+  color: var(--accent);
+}
+.report-toolbar small {
+  margin-left: auto;
+}
+.report-range {
+  align-items: flex-end;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+  padding: 12px;
+  border-radius: 10px;
+  background: rgb(var(--paper));
+  border: 1px solid var(--line);
+}
+.report-range label {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  min-width: 0;
+}
+.report-range input {
   font: inherit;
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -57,6 +108,7 @@
   overflow-wrap: anywhere;
 }
 .report-cards button {
+  margin: 0;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -65,6 +117,8 @@
 .report-cards strong {
   font-size: 24px;
 }
+.report-cards button:hover,
+.reports nav button:hover,
 .reports button[aria-pressed="true"],
 .report-plot button:hover,
 .report-details a:hover {
@@ -86,6 +140,8 @@
 }
 .report-plot button {
   display: grid;
+  padding: 5px 2px;
+  margin: 0;
   justify-items: center;
   gap: 4px;
   flex: 1;
@@ -93,6 +149,9 @@
   border: none;
   white-space: nowrap;
   font-size: 13px;
+}
+.trend-bin time small {
+  color: inherit;
 }
 .report-plot span {
   background: var(--accent);
@@ -111,20 +170,51 @@
 }
 .report-details small {
   flex: none;
+  max-width: 42%;
+  text-align: right;
 }
 @media (max-width: 480px) {
-  .reports form input {
-    max-width: 42%;
-    font-size: 13px;
+  .report-plot > div {
+    gap: 2px;
   }
-  .reports form select {
-    width: 100%;
+  .report-plot .trend-bin {
+    min-width: 32px;
+  }
+  .report-plot .trend-bin:has(time) {
+    min-width: 30px;
+  }
+  .trend-bin time small {
+    display: none;
   }
   .report-cards {
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
   }
-  .reports .page-head {
+  .reports .page-head .action-row {
+    gap: 3px;
+  }
+  .report-cards button {
+    padding: 12px;
+  }
+  .report-cards strong {
+    font-size: 21px;
+  }
+  .report-cards > button:last-child:nth-child(odd),
+  .time-kpis > div:last-child:nth-child(odd) {
+    grid-column: 1/-1;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
     flex-wrap: wrap;
+  }
+  .report-cards > button:last-child:nth-child(odd) strong,
+  .time-kpis > div:last-child:nth-child(odd) dd {
+    margin: 0 0 0 auto;
+  }
+  .report-details,
+  .report-plot {
+    padding: 12px;
   }
 }
 .time-report {
@@ -277,17 +367,29 @@
     padding-inline: 1px;
     min-height: 40px;
   }
-  .reports > form {
+  .report-range {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto;
-    gap: 5px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
   }
-  .reports > form select {
+  .report-range input {
+    padding-inline: 3px;
+    width: 100%;
+    min-height: 38px;
+  }
+}
+@media (max-width: 380px) {
+  .report-range label {
     grid-column: 1/-1;
   }
-  .reports > form input {
-    max-width: 100%;
-    width: 100%;
-    padding-inline: 3px;
+  .reports > nav button {
+    font-size: 13px;
+  }
+  .report-toolbar button {
+    font-size: 12px;
+  }
+  .report-toolbar select.form-input {
+    font-size: 13px;
+    padding-left: 6px;
   }
 }

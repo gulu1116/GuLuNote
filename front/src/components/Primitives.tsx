@@ -24,6 +24,8 @@ const paths: Record<string, string> = {
   calendar: "M3 5h18v16H3z M7 3v4 M17 3v4 M3 10h18 M7 14h2 M13 14h2 M7 18h2",
   spark: "M12 3l3 6 6 3-6 3-3 6-3-6-6-3 6-3z",
   half: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18 M12 3v18",
+  refresh:
+    "M3 10a9 9 0 0 1 15-5l3 3 M21 3v5h-5 M21 14a9 9 0 0 1-15 5l-3-3 M3 21v-5h5",
   history: "M3 3v6h6 M3 9a9 9 0 1 1 0 6 M12 7v5l3 2",
 
   book: "M4 4h6l2 2 2-2h6v15h-6l-2 2-2-2H4z M12 6v15",
