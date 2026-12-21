@@ -27,7 +27,13 @@ export function PeriodButton({ day }: { day: string }) {
     </>
   );
 }
-function Periods({ initial, close }: { initial: string; close: () => void }) {
+export function Periods({
+  initial,
+  close,
+}: {
+  initial: string;
+  close: () => void;
+}) {
   const [day, setDay] = useState(initial);
   const [kind, setKind] = useState("week");
   const [busy, setBusy] = useState(false);

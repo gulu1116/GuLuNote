@@ -68,6 +68,7 @@ export function Composer({
   const [notice, setNotice] = useState("");
   const [rows, setRows] = useState<Pending[]>([]);
   const [alone, setAlone] = useState(false);
+  const [optionsOpen, showOptions] = useState(false);
   const [issue, setIssue] = useState("");
   const composing = useRef(false);
   const active = useRef(false);
@@ -185,7 +186,7 @@ export function Composer({
         ref={field}
         disabled={!ready || busy}
         rows={3}
-        placeholder="记下一句话，或粘贴图片…"
+        placeholder="写下此刻的想法，或粘贴图片…"
         value={input.markdown}
         onCompositionStart={() => {
           composing.current = true;
@@ -226,18 +227,14 @@ export function Composer({
           {file.name} ×
         </button>
       ))}
-      <div className="capture-bar">
-        <button
-          className="text-button"
-          disabled={!ready || busy}
-          onClick={insert}
-        >
-          插入待办
-        </button>
-        <label className="capture-file">
-          添加附件
+      <div className="capture-tools">
+        <label className="capture-file" title="添加附件">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M20 12 11 21a6 6 0 0 1-8-9l10-10a4 4 0 1 1 6 6L9 18a2 2 0 0 1-3-3l9-9" />
+          </svg>
           <input
             type="file"
+            aria-label="添加附件"
             disabled={!ready || busy}
             multiple
             onChange={(e) => {
@@ -246,10 +243,41 @@ export function Composer({
             }}
           />
         </label>
-        <small>
-          {count.toLocaleString()} / 20,000
-          {count > 20000 ? " · 请拆分记录" : ""}
-        </small>
+        {flags().inline_todos_enabled && (
+          <button
+            className="icon-btn"
+            title="插入待办"
+            aria-label="插入待办"
+            disabled={!ready || busy}
+            onClick={insert}
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="3" y="3" width="18" height="18" rx="4" />
+              <path d="M7 12l3 3 7-7" />
+            </svg>
+          </button>
+        )}
+        <button
+          className="icon-btn"
+          aria-label="记录偏好"
+          title="记录偏好"
+          onClick={() => showOptions(true)}
+        >
+          <Icon name="settings" />
+        </button>
+        {alone && flags().period_enabled && <small>只存时间线</small>}
+        {count > 18000 ? (
+          <small className={count > 20000 ? "capture-alert" : ""}>
+            {count.toLocaleString()} / 20,000
+            {count > 20000 ? " · 请拆分记录" : ""}
+          </small>
+        ) : (
+          <small className="capture-key">
+            {prefs.combo
+              ? "Ctrl / ⌘ + Enter 记录"
+              : "Enter 记录 · Shift + Enter 换行"}
+          </small>
+        )}
         <button
           className="primary"
           title={
@@ -263,47 +291,52 @@ export function Composer({
           记录
         </button>
       </div>
-      <details>
-        <summary>记录偏好</summary>
-        {flags().period_enabled && (
-          <label>
-            <input
-              type="checkbox"
-              checked={alone}
-              onChange={(e) => setAlone(e.target.checked)}
-            />
-            只存时间线
-          </label>
-        )}
-        {(Object.keys(options) as (keyof typeof options)[]).map((k) => (
-          <label key={k}>
-            <input
-              type="checkbox"
-              disabled={
-                ["lock", "continue", "highlight"].includes(k) &&
-                !prefs.timestamps
-              }
-              checked={prefs[k]}
-              onChange={(e) => prefer({ ...prefs, [k]: e.target.checked })}
-            />
-            {options[k]}
-          </label>
-        ))}
-        <label>
-          快速打开 · Alt + Shift +{" "}
-          <input
-            size={1}
-            maxLength={1}
-            value={prefs.hotkey}
-            onChange={(e) =>
-              prefer({ ...prefs, hotkey: e.target.value.toUpperCase() })
-            }
-          />
-        </label>
-      </details>
-      <small role="status" className={issue ? "capture-alert" : undefined}>
-        {issue || notice}
-      </small>
+      {optionsOpen && (
+        <Modal title="记录偏好" onClose={() => showOptions(false)}>
+          <div className="capture-options">
+            {flags().period_enabled && (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={alone}
+                  onChange={(e) => setAlone(e.target.checked)}
+                />
+                只存时间线
+              </label>
+            )}
+            {(Object.keys(options) as (keyof typeof options)[]).map((k) => (
+              <label key={k}>
+                <input
+                  type="checkbox"
+                  disabled={
+                    ["lock", "continue", "highlight"].includes(k) &&
+                    !prefs.timestamps
+                  }
+                  checked={prefs[k]}
+                  onChange={(e) => prefer({ ...prefs, [k]: e.target.checked })}
+                />
+                {options[k]}
+              </label>
+            ))}
+            <label>
+              快速打开 · Alt + Shift +{" "}
+              <input
+                size={1}
+                maxLength={1}
+                value={prefs.hotkey}
+                onChange={(e) =>
+                  prefer({ ...prefs, hotkey: e.target.value.toUpperCase() })
+                }
+              />
+            </label>
+          </div>
+        </Modal>
+      )}
+      {(issue || notice) && (
+        <small role="status" className={issue ? "capture-alert" : undefined}>
+          {issue || notice}
+        </small>
+      )}
       {!!rows.length && (
         <details open>
           <summary>仅存本机 · {rows.length} 条待发送</summary>
@@ -389,7 +422,8 @@ export function CaptureButton({ sourceId }: { sourceId?: string }) {
         className="text-button"
         onClick={() => setOpen(true)}
       >
-        <Icon name="edit" />速记
+        <Icon name="edit" />
+        速记
       </button>
       {open && (
         <Modal title="快速记录" onClose={() => setOpen(false)}>

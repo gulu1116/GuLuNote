@@ -269,6 +269,17 @@ export function send(row: Pending) {
   return attempt;
 }
 
+// A just-submitted capture may still be creating its journal on the server.
+export async function settleDay(day: string) {
+  if (!sending.size) return;
+  const rows = await pending();
+  await Promise.allSettled(
+    rows
+      .filter((row) => row.day_key === day && !row.timeline_only)
+      .map((row) => sending.get(row.capture_id)),
+  );
+}
+
 export async function removePendingFile(row: Pending, item: PendingFile) {
   const { origin, capture_id } = row;
   const action = async () => {

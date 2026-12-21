@@ -1,4 +1,6 @@
-import { PeriodButton } from "./Periods";
+import { Periods } from "./Periods";
+import { normalizePlanDate, shiftPlanDate } from "../lib/domain";
+import { calendarLabel, dayQuery } from "./calendar";
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { AnchoredMenu, Icon, Modal } from "../components/Primitives";
@@ -14,6 +16,7 @@ import { today } from "../data/types";
 import { copyText } from "../lib/clipboard";
 import {
   expected,
+  settleDay,
   toggleLine,
   flags,
   scope,
@@ -26,7 +29,12 @@ import {
 import { Convert } from "./Conversion";
 import { Composer, preferences } from "./Composer";
 
-function useTimeline({ trash = false, compact = false } = {}) {
+function useTimeline({
+  trash = false,
+  compact = false,
+  picked = "",
+  current = "",
+} = {}) {
   const [page, setPage] = useState<Timeline>();
   const [q, query] = useState("");
   const [manage, management] = useState(false);
@@ -51,9 +59,16 @@ function useTimeline({ trash = false, compact = false } = {}) {
         manage: String(manage),
         trash: String(trash),
       });
-      if (before) params.set("before", before);
+      if (picked) {
+        for (const [key, value] of Object.entries(dayQuery(picked, current)))
+          params.set(key, value);
+      } else if (before) params.set("before", before);
       const next = await api<Timeline>("/captures?" + params);
       if (request !== pending.current) return;
+      if (picked) {
+        next.items = next.items.filter((item) => item.day_key === picked);
+        next.next_before = undefined;
+      }
       setPage((previous) =>
         before && previous
           ? { ...next, items: previous.items.concat(next.items) }
@@ -76,7 +91,7 @@ function useTimeline({ trash = false, compact = false } = {}) {
       clearTimeout(timer);
       pending.current++;
     };
-  }, [q, manage, unprocessed, limit, enabled, version]);
+  }, [q, manage, unprocessed, limit, enabled, version, picked, current]);
   useEffect(() => {
     const reload = () => refresh((x) => x + 1);
     window.addEventListener("gulunote:captures", reload);
@@ -118,6 +133,7 @@ export function CaptureEntry({
   const [busy, setBusy] = useState(false);
   const base = "/captures/" + row.id;
   const attached = row.projection_state === "attached";
+  const period = flags().period_enabled;
   const prefs = preferences();
   const original = useRef(row);
   async function change(action = "", payload: object = {}, source = row) {
@@ -176,8 +192,9 @@ export function CaptureEntry({
   return (
     <article className="capture-entry" id={"entry-" + row.id} tabIndex={-1}>
       <header>
-        {!diary && attached ? (
+        {!diary && attached && period && !row.trashed_at ? (
           <Link
+            title="在日记中查看这条速记"
             to={"/notes/" + row.note_id + "?capture=" + row.id}
             onClick={(e) => {
               if (
@@ -197,13 +214,13 @@ export function CaptureEntry({
                 .catch((e) => setError(message(e)));
             }}
           >
-            {stamp} · 原日记
+            {stamp} <Icon name="journal" />
           </Link>
         ) : (
           stamp
         )}
         {row.processed && <small>已处理</small>}
-        {!attached && !row.trashed_at && (
+        {period && !attached && !row.trashed_at && (
           <small>
             {row.projection_state === "pending"
               ? "未写日记"
@@ -212,6 +229,27 @@ export function CaptureEntry({
                 : "原位置待核对"}
           </small>
         )}
+        {flags().capture_enabled &&
+          (row.trashed_at ? (
+            <button
+              className="text-button capture-entry-action"
+              disabled={busy}
+              onClick={() => void change("/restore")}
+            >
+              恢复速记
+            </button>
+          ) : (
+            <button
+              className="icon-btn capture-entry-action"
+              aria-label="更多速记操作"
+              aria-haspopup="menu"
+              aria-expanded={!!menu}
+              disabled={busy}
+              onClick={(e) => setMenu(menu ? undefined : e.currentTarget)}
+            >
+              <Icon name="more" />
+            </button>
+          ))}
       </header>
       <div className="capture-text">
         {boxes.size
@@ -262,113 +300,106 @@ export function CaptureEntry({
           ))}
         </div>
       )}
-      {flags().capture_enabled && (
-        <div className="capture-bar">
-          {row.trashed_at ? (
-            <button onClick={() => void change("/restore")}>恢复速记</button>
-          ) : (
-            <>
-              <button
-                onClick={() => {
-                  original.current = row;
-                  void patch({ processed: !row.processed });
-                }}
+      {flags().capture_enabled && !row.trashed_at && (
+        <Convert
+          origin={row}
+          kind="capture"
+          renderTrigger={(openConversion, label) =>
+            menu && (
+              <AnchoredMenu
+                anchor={menu}
+                label="更多速记操作"
+                onClose={() => setMenu(undefined)}
               >
-                {row.processed ? "标为未处理" : "标为已处理"}
-              </button>
-              <button
-                onClick={() => {
-                  original.current = row;
-                  setText(row.markdown);
-                  edit(true);
-                }}
-              >
-                编辑
-              </button>
-              <Convert origin={row} kind="capture" />
-              <button
-                aria-label="更多速记操作"
-                aria-haspopup="menu"
-                aria-expanded={!!menu}
-                onClick={(e) => setMenu(menu ? undefined : e.currentTarget)}
-              >
-                <Icon name="more" />
-              </button>
-              {menu && (
-                <AnchoredMenu
-                  anchor={menu}
-                  label="更多速记操作"
-                  onClose={() => setMenu(undefined)}
+                <button
+                  onClick={() => {
+                    original.current = row;
+                    void patch({ processed: !row.processed });
+                  }}
                 >
-                  <button
-                    onClick={() =>
-                      void copyText(row.markdown)
-                        .then(() => notify("已复制"))
-                        .catch((e) => setError(message(e)))
-                    }
-                  >
-                    复制
-                  </button>
-                  <button onClick={openTime}>更正时间</button>
-                  <button
-                    disabled={busy}
-                    onClick={() => {
-                      if (!prefs.confirmTrash || confirm("移入速记回收站？"))
-                        void change("/trash");
-                    }}
-                  >
-                    移入回收站
-                  </button>
-                </AnchoredMenu>
-              )}
-              {!attached && flags().period_enabled && (
-                <>
-                  {row.projection_state === "trashed" && (
-                    <Link to="/trash">前往恢复日记</Link>
-                  )}
-                  <button
-                    disabled={busy}
-                    onClick={() => {
-                      const repair =
-                        row.projection_state === "trashed"
-                          ? "replace"
-                          : row.projection_state.startsWith("missing")
-                            ? "repair"
-                            : undefined;
-                      if (
-                        confirm(
-                          row.day_key +
-                            " · " +
-                            (repair === "replace"
-                              ? "解除已回收日记的绑定，另建日记？"
-                              : repair
-                                ? "在文末恢复缺失的捕捉标记？"
-                                : "只将这条原记录补入当日日记？"),
-                        )
-                      )
-                        void change("/attach-day", { repair });
-                    }}
-                  >
-                    {row.projection_state === "trashed"
-                      ? "解绑另建"
-                      : row.projection_state.startsWith("missing")
-                        ? "修复捕捉区"
-                        : "补入日记"}
-                  </button>
-                  {row.projection_state !== "pending" && (
+                  {row.processed ? "标为未处理" : "标为已处理"}
+                </button>
+                <button
+                  onClick={() => {
+                    original.current = row;
+                    setText(row.markdown);
+                    edit(true);
+                  }}
+                >
+                  编辑
+                </button>
+
+                <button onClick={openConversion}>{label}</button>
+                <button
+                  onClick={() =>
+                    void copyText(row.markdown)
+                      .then(() => notify("已复制"))
+                      .catch((e) => setError(message(e)))
+                  }
+                >
+                  复制
+                </button>
+                <button onClick={openTime}>更正时间</button>
+                {!attached && flags().period_enabled && (
+                  <>
+                    {row.projection_state === "trashed" && (
+                      <button onClick={() => navigate("/trash")}>
+                        前往恢复日记
+                      </button>
+                    )}
                     <button
-                      onClick={() =>
-                        void change("/attach-day", { repair: "detach" })
-                      }
+                      disabled={busy}
+                      onClick={() => {
+                        const repair =
+                          row.projection_state === "trashed"
+                            ? "replace"
+                            : row.projection_state.startsWith("missing")
+                              ? "repair"
+                              : undefined;
+                        if (
+                          confirm(
+                            row.day_key +
+                              " · " +
+                              (repair === "replace"
+                                ? "解除已回收日记的绑定，另建日记？"
+                                : repair
+                                  ? "在文末恢复缺失的捕捉标记？"
+                                  : "只将这条原记录补入当日日记？"),
+                          )
+                        )
+                          void change("/attach-day", { repair });
+                      }}
                     >
-                      仅解除失效引用
+                      {row.projection_state === "trashed"
+                        ? "解绑另建"
+                        : row.projection_state.startsWith("missing")
+                          ? "修复捕捉区"
+                          : "补入日记"}
                     </button>
-                  )}
-                </>
-              )}
-            </>
-          )}
-        </div>
+                    {row.projection_state !== "pending" && (
+                      <button
+                        onClick={() =>
+                          void change("/attach-day", { repair: "detach" })
+                        }
+                      >
+                        仅解除失效引用
+                      </button>
+                    )}
+                  </>
+                )}
+                <button
+                  disabled={busy}
+                  onClick={() => {
+                    if (!prefs.confirmTrash || confirm("移入速记回收站？"))
+                      void change("/trash");
+                  }}
+                >
+                  移入回收站
+                </button>
+              </AnchoredMenu>
+            )
+          }
+        />
       )}
       {error && <p role="alert">{error}</p>}
       {editing && (
@@ -478,7 +509,22 @@ export function CaptureEntry({
 export function CapturePage() {
   const { data, notify, replace } = useLibrary();
   const navigate = useNavigate();
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
+  const { capture_enabled: capture, period_enabled: period } = flags();
+  const zone = data?.preferences.timezone;
+  const [current, setCurrent] = useState(() => today(zone));
+  useEffect(() => {
+    const check = () => setCurrent(today(zone));
+    check();
+    const timer = setInterval(check, 30000);
+    window.addEventListener("focus", check);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", check);
+    };
+  }, [zone]);
+  const day = normalizePlanDate("day", params.get("day") || "") || current;
+  const picked = day === current ? "" : day;
   const {
     page,
     load,
@@ -492,166 +538,343 @@ export function CapturePage() {
     windowSize,
     manage,
     management,
-  } = useTimeline();
-  const [picked, setPicked] = useState("");
-  const { capture_enabled: capture, period_enabled: period } = flags();
-  const date = page?.today || today(data?.preferences.timezone);
+  } = useTimeline({ picked, current });
+  const [menu, setMenu] = useState<HTMLButtonElement>();
+  const [filters, setFilters] = useState(false);
+  const [periods, setPeriods] = useState(false);
+  const [opening, setOpening] = useState(false);
+  const [confirmDay, ask] = useState("");
+  const pageRef = useRef<HTMLDivElement>(null);
+  const rows = (page?.items || []).filter(
+    (row) => !picked || row.day_key === day,
+  );
   const groups = new Map<string, Capture[]>();
-  for (const row of page?.items || [])
-    groups.set(row.day_key, [...(groups.get(row.day_key) || []), row]);
-  async function open(day: string) {
+  for (const row of rows) {
+    if (!groups.has(row.day_key)) groups.set(row.day_key, []);
+    groups.get(row.day_key)!.push(row);
+  }
+  async function open(key: string, create = false) {
+    if (opening) return;
+    setOpening(true);
     try {
-      const existing = await api("/day-records/" + day);
-      if (existing.projection_state === "trashed") {
+      if (!create && capture) await settleDay(key);
+      const result = create
+        ? await writeRecoverable("/day-records/" + key + "/open", scope(), key)
+        : await api("/day-records/" + key);
+      if (result.projection_state === "trashed") {
         navigate("/trash");
         return;
       }
-      const result = existing.note_id
-        ? existing
-        : await writeRecoverable("/day-records/" + day + "/open", scope(), day);
+      if (!result.note_id) {
+        ask(key);
+        return;
+      }
       replace(await ensureServerNote(result.note_id, true));
+      ask("");
       navigate("/notes/" + result.note_id);
     } catch (e) {
       notify(message(e));
+    } finally {
+      setOpening(false);
     }
+  }
+  function resetFilters() {
+    query("");
+    filter(false);
+    setFilters(false);
+  }
+  function pick(key: string) {
+    if (!key) return;
+    setParams(key === current ? {} : { day: key }, { replace: true });
+    management(false);
+    resetFilters();
+    pageRef.current?.scrollTo(0, 0);
   }
   function locate(id: string) {
     const target = document.getElementById(id);
-    if (!target) {
-      notify("当前结果中没有该日记录，可继续向前加载");
-      return;
-    }
+    if (!target) return;
     const block = target.closest("details");
     if (block) block.open = true;
     target.scrollIntoView({ block: "center" });
     target.focus();
   }
+  const located = useRef("");
   useEffect(() => {
-    if (page && location.hash.startsWith("#entry-")) {
-      const target = document.getElementById(location.hash.slice(1));
-      if (target) locate(target.id);
+    const id = location.hash.slice(1);
+    if (
+      page &&
+      id.startsWith("entry-") &&
+      located.current !== id &&
+      document.getElementById(id)
+    ) {
+      locate(id);
+      located.current = id;
     }
   }, [page]);
-  if (!capture && !period) return <p>速记与日记录已关闭。</p>;
+  if (!capture && !period)
+    return (
+      <section className="capture-page">
+        <h1>日记录与速记</h1>
+        <p>
+          日记录与速记已关闭。<Link to="/settings/features">前往功能设置</Link>
+        </p>
+      </section>
+    );
   if (params.has("quick") && capture)
     return (
       <section className="capture-page glass">
         <Composer sourceId={params.get("source") || undefined} modal />
       </section>
     );
+  const previous = shiftPlanDate("day", day, -1),
+    next = shiftPlanDate("day", day, 1);
   return (
-    <div className="capture-page">
-      <div className="page-head">
-        <h1>{capture ? "速记时间线" : "日记录"}</h1>
-        <input
-          type="date"
-          aria-label="定位日期"
-          value={picked || date}
-          onChange={(e) => {
-            setPicked(e.target.value);
-            if (capture) locate("day-" + e.target.value);
-          }}
-        />
-        {period && (
-          <button
-            className="secondary"
-            onClick={() => void open(picked || date)}
-          >
-            打开日记
-          </button>
-        )}
-        {period && <PeriodButton day={picked || date} />}
-      </div>
-      {capture && (
-        <>
-          <section className="glass capture-panel">
-            <Composer />
-          </section>
-          <div className="capture-bar capture-search">
+    <div className="capture-page" ref={pageRef}>
+      <header className="capture-calendar">
+        <button
+          aria-label="前一天"
+          title="前一天"
+          className="icon-btn"
+          disabled={!previous}
+          onClick={() => pick(previous)}
+        >
+          <Icon name="chevron-left" />
+        </button>
+        <h1>
+          <label className="capture-date">
+            <span>{calendarLabel(day, current)}</span>
+            <Icon name="calendar" />
             <input
-              type="search"
-              aria-label="搜索速记"
-              placeholder="搜索速记"
-              value={q}
-              onChange={(e) => query(e.target.value)}
-            />
-            <label>
-              <input
-                type="checkbox"
-                checked={unprocessed}
-                onChange={(e) => filter(e.target.checked)}
-              />
-              仅未处理
-            </label>
-            <select
-              value={limit}
-              aria-label="回看天数"
+              aria-label="定位日期"
+              type="date"
+              max={period ? undefined : current}
+              value={day}
+              onClick={(e) => {
+                if (
+                  e.isTrusted &&
+                  e.detail > 0 &&
+                  navigator.userActivation?.isActive
+                )
+                  e.currentTarget.showPicker?.();
+              }}
               onChange={(e) => {
-                windowSize(Number(e.target.value));
-                localStorage.setItem(
-                  "captures.window." + libraryScope(),
-                  e.target.value,
-                );
+                if (e.target.validity.valid) pick(e.target.value);
               }}
+            />
+          </label>
+        </h1>
+        <button
+          aria-label="后一天"
+          title="后一天"
+          className="icon-btn"
+          disabled={!next || (!period && day >= current)}
+          onClick={() => pick(next)}
+        >
+          <Icon name="chevron-right" />
+        </button>
+        <div className="capture-calendar-tools">
+          {period && capture && (
+            <button
+              className="secondary capture-diary"
+              disabled={opening}
+              onClick={() => void open(day)}
             >
-              {[30, 60, 90, 120, 180, 365].map((n) => (
-                <option key={n} value={n}>
-                  近 {n} 天
-                </option>
-              ))}
-            </select>
-            <button onClick={() => management(!manage)}>
-              {manage ? "返回时间线" : "管理全部记录"}
+              <Icon name="journal" />
+              {opening ? "正在打开…" : picked ? "打开日记" : "今日日记"}
+            </button>
+          )}
+          <button
+            className="icon-btn"
+            aria-label="更多记录操作"
+            title="更多记录操作"
+            aria-expanded={!!menu}
+            aria-haspopup="menu"
+            onClick={(e) => setMenu(menu ? undefined : e.currentTarget)}
+          >
+            <Icon name="more" />
+          </button>
+        </div>
+        {menu && (
+          <AnchoredMenu
+            label="更多记录操作"
+            anchor={menu}
+            onClose={() => setMenu(undefined)}
+          >
+            {period && (
+              <button onClick={() => setPeriods(true)}>周期笔记</button>
+            )}
+            {capture && (
+              <>
+                {flags().inline_todos_enabled && (
+                  <button onClick={() => navigate("/planner?view=inline")}>
+                    文内待办
+                  </button>
+                )}
+                <button
+                  onClick={() => {
+                    pick(current);
+                    management(!manage);
+                  }}
+                >
+                  {manage ? "返回最近记录" : "管理全部记录"}
+                </button>
+                {rows.length > 0 && (
+                  <button
+                    onClick={() =>
+                      locate(
+                        "entry-" +
+                          rows[Math.floor(Math.random() * rows.length)].id,
+                      )
+                    }
+                  >
+                    随机回看
+                  </button>
+                )}
+                <button onClick={() => navigate("/trash")}>回收站</button>
+              </>
+            )}
+          </AnchoredMenu>
+        )}
+      </header>
+      {periods && period && (
+        <Periods initial={day} close={() => setPeriods(false)} />
+      )}
+      {confirmDay && period && (
+        <Modal title="新建日记" onClose={() => ask("")}>
+          <p>{calendarLabel(confirmDay, current)} 还没有日记。</p>
+          <div className="action-row">
+            <button
+              className="primary"
+              disabled={opening}
+              onClick={() => void open(confirmDay, true)}
+            >
+              创建并打开
             </button>
             <button
-              onClick={() => {
-                setPicked("");
-                management(false);
-                query("");
-                filter(false);
-                const container = document.querySelector(".capture-page");
-                container?.scrollTo(0, 0);
-                container?.scrollIntoView({ block: "nearest" });
-              }}
+              className="secondary"
+              disabled={opening}
+              onClick={() => ask("")}
             >
-              回到今天
-            </button>
-            <button
-              onClick={() => {
-                const rows = page?.items || [];
-                if (!rows.length) {
-                  notify("没有符合条件的记录，请清除筛选");
-                  return;
-                }
-                locate(
-                  "entry-" + rows[Math.floor(Math.random() * rows.length)].id,
-                );
-              }}
-            >
-              随机回看
+              取消
             </button>
           </div>
+        </Modal>
+      )}
+      {!capture ? (
+        <section className="capture-only-diary">
+          <h2>{picked ? "当日日记" : "今日日记"}</h2>
+          <button
+            className="primary"
+            disabled={opening}
+            onClick={() => void open(day)}
+          >
+            <Icon name="journal" /> 打开日记
+          </button>
+          {picked && (
+            <button className="text-button" onClick={() => pick(current)}>
+              回到今天
+            </button>
+          )}
+        </section>
+      ) : (
+        <>
+          <section
+            hidden={!!picked || manage}
+            className="capture-compose-panel"
+          >
+            <Composer />
+          </section>
+          <div className="capture-timeline-head">
+            <h2>{picked ? "当日速记" : manage ? "全部速记" : "速记时间线"}</h2>
+            {(picked || manage) && (
+              <button className="text-button" onClick={() => pick(current)}>
+                回到今天
+              </button>
+            )}
+            <button
+              className="text-button"
+              aria-expanded={filters}
+              aria-controls="capture-filters"
+              onClick={() => (filters ? resetFilters() : setFilters(true))}
+            >
+              <Icon name={filters ? "close" : "search"} />
+              {filters ? "收起并清除" : "搜索与筛选"}
+            </button>
+          </div>
+          {filters && (
+            <div
+              className="capture-search"
+              id="capture-filters"
+              onKeyDown={(e) => {
+                if (e.key === "Escape") resetFilters();
+              }}
+            >
+              <input
+                type="search"
+                autoFocus
+                aria-label="搜索速记"
+                placeholder="搜索速记"
+                value={q}
+                onChange={(e) => query(e.target.value)}
+              />
+              <label>
+                <input
+                  type="checkbox"
+                  checked={unprocessed}
+                  onChange={(e) => filter(e.target.checked)}
+                />
+                仅未处理
+              </label>
+              {!picked && !manage && (
+                <select
+                  value={limit}
+                  aria-label="回看天数"
+                  onChange={(e) => {
+                    windowSize(Number(e.target.value));
+                    localStorage.setItem(
+                      "captures.window." + libraryScope(),
+                      e.target.value,
+                    );
+                  }}
+                >
+                  {[30, 60, 90, 120, 180, 365].map((n) => (
+                    <option key={n} value={n}>
+                      近 {n} 天
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+          )}
           {error && (
             <p role="alert">
               {error}
-              <button onClick={() => void load()}>重试</button>
+              <button className="text-button" onClick={() => void load()}>
+                重试
+              </button>
             </p>
           )}
-          {Array.from(groups, ([day, items]) => (
+          {Array.from(groups, ([key, items]) => (
             <details
-              className="glass capture-panel"
-              key={day}
+              className="capture-day"
+              key={key}
               open
-              id={"day-" + day}
+              id={"day-" + key}
               tabIndex={-1}
             >
               <summary>
-                {day} · {items.length} 条
+                {key === current
+                  ? "今天"
+                  : key === shiftPlanDate("day", current, -1)
+                    ? "昨天"
+                    : calendarLabel(key, current)}
+                <small>{items.length} 条</small>
               </summary>
-              {period && (
+              {period && key !== day && (
                 <button
                   className="text-button day-link"
-                  onClick={() => void open(day)}
+                  disabled={opening}
+                  onClick={() => void open(key)}
                 >
                   打开日记
                 </button>
@@ -661,20 +884,26 @@ export function CapturePage() {
               ))}
             </details>
           ))}
-          {!busy && !error && !groups.size && (
-            <p className="capture-empty">
-              {q || unprocessed
-                ? "没有匹配的记录，试试修改筛选条件。"
-                : "暂无记录，在上方写下第一条速记。"}
+          {!groups.size && !error && (
+            <p className="capture-empty" role="status">
+              {busy || !page
+                ? "正在读取速记…"
+                : q || unprocessed
+                  ? "没有符合筛选条件的速记。"
+                  : picked
+                    ? "这一天没有速记。"
+                    : manage
+                      ? "还没有速记。"
+                      : "最近没有速记，在上方写下第一条吧。"}
             </p>
           )}
-          {page?.next_before && (
+          {!picked && page?.next_before && (
             <button
-              className="secondary"
+              className="text-button capture-earlier"
               disabled={busy}
               onClick={() => void load(page.next_before)}
             >
-              继续向前加载
+              {busy ? "正在读取…" : "查看更早的速记"}
             </button>
           )}
         </>
@@ -700,20 +929,38 @@ export function CaptureCard() {
   const { page, error, load } = useTimeline({ compact: true });
   if (!flags().capture_enabled) return null;
   return (
-    <section className="glass capture-panel">
+    <section className="glass capture-panel home-captures">
       <div className="capture-bar">
         <strong>未处理速记</strong>
-        <Link to="/captures">时间线</Link>
+        {page && <small title="最近 30 天">{page.items.length}</small>}
+        <Link to="/captures" aria-label="查看全部速记" title="查看全部速记">
+          <Icon name="arrow" />
+        </Link>
       </div>
       <Composer />
-      {error && <button onClick={() => void load()}>重新加载</button>}
-      {page?.items.slice(0, 6).map((r) => (
-        <div key={r.id} className="capture-text">
-          <Link to={"/captures#entry-" + r.id}>
-            {timeLabel(r)} · {r.markdown.slice(0, 70) || "图片记录"}
-          </Link>
+      {error ? (
+        <button className="text-button" onClick={() => void load()}>
+          重新加载
+        </button>
+      ) : (
+        <div className="capture-mini">
+          {page?.items.slice(0, 3).map((r) => (
+            <Link
+              key={r.id}
+              to={"/captures?day=" + r.day_key + "#entry-" + r.id}
+              title={r.markdown.slice(0, 120)}
+            >
+              <time dateTime={r.captured_at}>
+                {r.day_key === page.today
+                  ? timeLabel(r)
+                  : r.day_key.slice(5).replace("-", "/")}
+              </time>
+              <span>{r.markdown.slice(0, 70) || "附件记录"}</span>
+            </Link>
+          ))}
+          {page && !page.items.length && <p>最近没有未处理的速记</p>}
         </div>
-      ))}
+      )}
     </section>
   );
 }

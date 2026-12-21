@@ -1,0 +1,92 @@
+import "fake-indexeddb/auto";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { MemoryRouter } from "react-router-dom";
+import { renderToStaticMarkup } from "react-dom/server";
+import { calendarLabel, dayQuery } from "../src/captures/calendar";
+import { CapturePage } from "../src/captures/Timeline";
+import { firstPending, type Group } from "../src/captures/InlineTodos";
+
+const flags = vi.hoisted(() => ({
+  capture_enabled: true,
+  period_enabled: true,
+  inline_todos_enabled: true,
+}));
+vi.mock("../src/data/server", () => ({
+  capabilities: () => flags,
+  libraryScope: () => "test.epoch",
+}));
+vi.mock("../src/data/context", () => ({
+  useLibrary: () => ({ data: { preferences: { timezone: "Asia/Shanghai" } } }),
+}));
+beforeEach(() => {
+  vi.stubGlobal("localStorage", { getItem: () => null });
+  flags.capture_enabled =
+    flags.period_enabled =
+    flags.inline_todos_enabled =
+      true;
+});
+afterEach(() => vi.unstubAllGlobals());
+
+function render(url = "/captures") {
+  return renderToStaticMarkup(
+    <MemoryRouter initialEntries={[url]}>
+      <CapturePage />
+    </MemoryRouter>,
+  );
+}
+
+it("opens only everyday controls on the timeline, including in quick windows", () => {
+  const page = render();
+  expect(page).toContain("今日日记");
+  expect(page).toContain("速记内容");
+  expect(page).toContain("更多记录操作");
+  expect(page).not.toContain("管理全部记录");
+  expect(page).not.toContain("周期笔记");
+  const quick = render("/captures?quick=1");
+  expect(quick).toContain("速记内容");
+  expect(quick).not.toContain("速记时间线");
+});
+
+it("respects each switch without showing actions from disabled modules", () => {
+  flags.inline_todos_enabled = false;
+  flags.period_enabled = false;
+  const captures = render();
+  expect(captures).toContain("速记内容");
+  expect(captures).not.toContain("插入待办");
+  expect(captures).not.toContain("今日日记");
+  flags.capture_enabled = false;
+  expect(render()).toContain("前往功能设置");
+  flags.period_enabled = true;
+  expect(render()).not.toContain("速记内容");
+  expect(render()).toContain("打开日记");
+});
+
+it("uses exclusive day bounds across a leap day and falls back past the year limit", () => {
+  expect(dayQuery("2024-02-29", "2024-03-01")).toEqual({
+    days: "1",
+    before: "2024-03-01",
+    limit: "365",
+  });
+  expect(dayQuery("2024-01-02", "2024-12-31")).toHaveProperty(
+    "before",
+    "2024-01-03",
+  );
+  expect(dayQuery("2024-01-01", "2024-12-31")).toEqual({ manage: "true" });
+  expect(calendarLabel("2024-02-29", "2025-01-01")).toBe("2024年2月29日 周四");
+});
+
+it("limits compact checklists across documents without truncating the underlying full groups", () => {
+  const groups = [
+    { pending: 1, items: [{ checked: true }, { checked: false }] },
+    {
+      pending: 4,
+      items: Array.from({ length: 4 }, () => ({ checked: false })),
+    },
+  ] as Group[];
+  const compact = firstPending(groups);
+  expect(compact.map((g) => g.items.length)).toEqual([1, 2]);
+  expect(compact.flatMap((g) => g.items).some((item) => item.checked)).toBe(
+    false,
+  );
+  expect(groups[1].items).toHaveLength(4);
+});

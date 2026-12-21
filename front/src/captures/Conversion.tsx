@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Modal } from "../components/Primitives";
 import { useLibrary } from "../data/context";
@@ -47,7 +47,14 @@ async function guardNote(id: string, epoch: string) {
     throw Error("请先在编辑器确认本机草稿，再选择待办");
 }
 
-export function Convert({ origin, kind, line }: Props) {
+export function Convert({
+  origin,
+  kind,
+  line,
+  renderTrigger,
+}: Props & {
+  renderTrigger?: (open: () => void, label: string) => ReactNode;
+}) {
   const { notify, replace } = useLibrary();
   const [selection, select] = useState<Selection>();
   const [issue, setIssue] = useState("");
@@ -155,9 +162,20 @@ export function Convert({ origin, kind, line }: Props) {
           </button>
         </span>
       ))}
-      <button className="text-button" onClick={() => void open()}>
-        {targets.length ? "再转一份" : line ? "转为任务" : "转为"}
-      </button>
+      {renderTrigger ? (
+        renderTrigger(
+          open,
+          targets.length
+            ? "再转一份…"
+            : flags().projects_enabled
+              ? "转为任务、笔记或项目…"
+              : "转为任务或笔记…",
+        )
+      ) : (
+        <button className="text-button" onClick={() => void open()}>
+          {targets.length ? "再转一份" : line ? "转为任务" : "转为"}
+        </button>
+      )}
       {issue && <small role="alert">{issue}</small>}
       {selection && (
         <ConversionDialog

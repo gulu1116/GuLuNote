@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { Icon } from "../components/Primitives";
 import { useLibrary } from "../data/context";
 import { persist, proof } from "../data/edit-session";
 import { savePendingEditor } from "../data/pending-editor";
@@ -85,9 +86,11 @@ async function toggle(group: Group, line: Line, editor?: Editor) {
 export function TodoGroup({
   group,
   editor,
+  compact = false,
 }: {
   group: Group;
   editor?: Editor;
+  compact?: boolean;
 }) {
   const { reload } = useLibrary();
   const [issue, setIssue] = useState("");
@@ -97,7 +100,10 @@ export function TodoGroup({
   const link =
     group.source_type === "note"
       ? "/notes/" + group.source_id
-      : "/captures#entry-" + group.source_id;
+      : "/captures?day=" +
+        (group.origin as Capture).day_key +
+        "#entry-" +
+        group.source_id;
   async function change(line: Line) {
     setWorking(true);
     setPending(line);
@@ -113,12 +119,8 @@ export function TodoGroup({
       setWorking(false);
     }
   }
-  return (
-    <details open className="capture-todos">
-      <summary>
-        {group.title} · {group.pending} / {group.total} 未完成
-      </summary>
-      <small>{group.path}</small>
+  const lines = (
+    <>
       {group.items.map((line) => {
         const promoted = group.origin.targets.find(
           (t) => t.target_type === "task" && t.line_id === line.line_id,
@@ -142,8 +144,9 @@ export function TodoGroup({
               onChange={() => void change(line)}
             />
             <span>
-              {line.heading && <small>{line.heading} / </small>}
+              {!compact && line.heading && <small>{line.heading} / </small>}
               <Link
+                title={compact ? group.title + " · " + line.excerpt : undefined}
                 to={
                   link +
                   (group.source_type === "note" ? "?line=" + line.line_id : "")
@@ -152,11 +155,13 @@ export function TodoGroup({
                 {line.excerpt || "空白待办"}
               </Link>
             </span>
-            <Convert
-              origin={group.origin}
-              kind={group.source_type}
-              line={line}
-            />
+            {!compact && (
+              <Convert
+                origin={group.origin}
+                kind={group.source_type}
+                line={line}
+              />
+            )}
           </div>
         );
       })}
@@ -165,8 +170,31 @@ export function TodoGroup({
           {issue} <Link to={link}>打开原文</Link>
         </p>
       )}
+    </>
+  );
+  if (compact) return lines;
+  return (
+    <details open className="capture-todos">
+      <summary>
+        {group.title} · {group.pending} / {group.total} 未完成
+      </summary>
+      <small>{group.path}</small>
+      {lines}
     </details>
   );
+}
+
+export function firstPending(groups: Group[]) {
+  const result: Group[] = [];
+  let left = 3;
+  for (const group of groups) {
+    if (!group.pending) continue;
+    const items = group.items.filter((line) => !line.checked).slice(0, left);
+    result.push({ ...group, items });
+    left -= items.length;
+    if (!left) break;
+  }
+  return result;
 }
 
 function useRefresh() {
@@ -182,7 +210,7 @@ function useRefresh() {
 export function InlineTodos({ compact = false }: { compact?: boolean }) {
   const key = "inline." + libraryScope();
   const [step, setStep] = useState(Number(localStorage.getItem(key)) || 10);
-  const [size, setSize] = useState(compact ? 3 : step);
+  const [size, setSize] = useState(step);
   const [exclude, setExclude] = useState(
     localStorage.getItem(key + ".exclude") || "",
   );
@@ -217,13 +245,28 @@ export function InlineTodos({ compact = false }: { compact?: boolean }) {
   }, [revision, exclude, active]);
   if (!active) return null;
   return (
-    <section className="capture-panel glass">
+    <section
+      className={"capture-panel glass" + (compact ? " home-inline" : "")}
+    >
       <div className="capture-bar">
         <strong>文内待办</strong>
-        {list && (
-          <span>
-            {list.pending} 未完成 · 共 {list.total} 项
-          </span>
+        {compact ? (
+          <>
+            {list && <small title="未完成">{list.pending}</small>}
+            <Link
+              to="/planner?view=inline"
+              aria-label="查看全部文内待办"
+              title="查看全部文内待办"
+            >
+              <Icon name="arrow" />
+            </Link>
+          </>
+        ) : (
+          list && (
+            <span>
+              {list.pending} 未完成 · 共 {list.total} 项
+            </span>
+          )
         )}
         {!compact && (
           <details>
@@ -264,10 +307,19 @@ export function InlineTodos({ compact = false }: { compact?: boolean }) {
           {error} <button onClick={updated}>重试</button>
         </p>
       )}
-      {list?.items.slice(0, size).map((g) => (
-        <TodoGroup key={g.source_id} group={g} />
-      ))}
-      {list && list.items.length > size && (
+      {list && !error && compact && (
+        <div className="capture-mini">
+          {firstPending(list.items).map((g) => (
+            <TodoGroup key={g.source_id} group={g} compact />
+          ))}
+          {!list.pending && <p>没有未完成的文内待办</p>}
+        </div>
+      )}
+      {!compact &&
+        list?.items
+          .slice(0, size)
+          .map((g) => <TodoGroup key={g.source_id} group={g} />)}
+      {!compact && list && list.items.length > size && (
         <button className="text-button" onClick={() => setSize(size + step)}>
           继续展开 · 剩余 {list.items.length - size} 篇
         </button>
