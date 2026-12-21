@@ -6,6 +6,7 @@ import {
   createRoutesFromElements,
   Route,
   RouterProvider,
+  useLocation,
 } from "react-router-dom";
 import { LibraryProvider } from "./data/context";
 import { AppearanceProvider } from "./hooks/appearance";
@@ -39,6 +40,10 @@ class Boundary extends Component<{ children: ReactNode }, { error: boolean }> {
     );
   }
 }
+function LibraryRoute() {
+  return <Library key={useLocation().key} />;
+}
+
 const router = createBrowserRouter(
   createRoutesFromElements(
     <>
@@ -81,7 +86,7 @@ const router = createBrowserRouter(
           })}
         />
         <Route path="home" element={<Home />} />
-        <Route path="library" element={<Library />} />
+        <Route path="library" element={<LibraryRoute />} />
         <Route path="archive" element={<ArchiveRedirect />} />
         <Route path="trash" element={<Trash />} />
         <Route path="organize" element={<Organize />} />
@@ -102,11 +107,11 @@ const router = createBrowserRouter(
           path="sections/:section/folders/:folderId"
           element={
             <Target>
-              <Library />
+              <LibraryRoute />
             </Target>
           }
         />
-        <Route path="inbox" element={<Library />} />
+        <Route path="inbox" element={<LibraryRoute />} />
         <Route
           path="notes/:id"
           lazy={async () => {

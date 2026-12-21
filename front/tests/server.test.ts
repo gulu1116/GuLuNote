@@ -2256,6 +2256,10 @@ it("reads one scoped page and only requested branches without pruning unloaded b
   note.revision = "2";
   const updated = await server.ensureServerNote(note.id, true);
   expect(updated.listingGeneration).not.toBe(next.data.listingGeneration);
+  await server.readNotePage(filter, undefined, 60);
+  expect(lists().at(-1)?.searchParams.get("limit")).toBe("60");
+  await server.readNotePage(filter, undefined, 120);
+  expect(lists().at(-1)?.searchParams.get("limit")).toBe("100");
   await expect(
     server.readNotePage({ ...filter, tag: "missing" }),
   ).rejects.toThrow("标签已变化");

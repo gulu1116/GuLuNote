@@ -1,5 +1,17 @@
 import { libraryScope } from "./server";
 
+// Per-history-entry view state. Keep private filters in memory, out of URLs and storage.
+export type WorkspacePosition = {
+  top: number;
+  library?: {
+    scope: string;
+    tag: string;
+    sort: string;
+    compact: boolean;
+    limit: number;
+  };
+};
+
 export type Workspace = {
   start?: string;
   last?: string;

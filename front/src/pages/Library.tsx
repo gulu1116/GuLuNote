@@ -6,6 +6,7 @@ import {
   api,
   capabilities,
   readNotePage,
+  recoveryScope,
   openBranch,
   tagOptions,
   selectNotes,
@@ -15,8 +16,14 @@ import {
   offlinePins,
 } from "../data/server";
 import { demoMode } from "../data/repository";
-import { useState, useEffect, useRef } from "react";
-import { useNavigate, useParams, useLocation } from "react-router-dom";
+import { useState, useEffect, useRef, useLayoutEffect } from "react";
+import type { WorkspacePosition } from "../data/workspace";
+import {
+  useNavigate,
+  useParams,
+  useLocation,
+  useOutletContext,
+} from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { type Section, sectionNames } from "../data/types";
 import { folderPath } from "../lib/domain";
@@ -34,6 +41,12 @@ export function Library() {
   const { section: raw, folderId: folderRaw } = useParams();
   const location = useLocation(),
     navigate = useNavigate();
+  const position = useOutletContext<{ position: WorkspacePosition }>()
+    ?.position;
+  const scope = recoveryScope();
+  const saved =
+    position?.library?.scope === scope ? position.library : undefined;
+  const restoreTop = useRef(saved ? position?.top : undefined);
   const archivedOnly =
     location.pathname === "/library" &&
     new URLSearchParams(location.search).get("archived") === "1";
@@ -43,8 +56,8 @@ export function Library() {
     new URLSearchParams(location.search).get("select") === "organize";
   const [selecting, setSelecting] = useState(organizing);
   const [batch, setBatch] = useState(false);
-  const [tag, setTag] = useState("");
-  const [compact, setCompact] = useState(false);
+  const [tag, setTag] = useState(saved?.tag ?? "");
+  const [compact, setCompact] = useState(saved?.compact ?? false);
   const [revisions, setRevisions] = useState<Record<string, string>>({});
   const section: Section =
     location.pathname === "/inbox"
@@ -54,9 +67,9 @@ export function Library() {
         : "work";
   const folderId = folderRaw || "root",
     d = data!;
-  const [sort, setSort] = useState("time"),
+  const [sort, setSort] = useState(saved?.sort ?? "time"),
     [showTree, setShowTree] = useState(false),
-    [limit, setLimit] = useState(30);
+    [limit, setLimit] = useState(saved?.limit ?? 30);
   const availableWidth = useAvailableWidth(".workspace");
   const [width, setWidth] = usePanelWidth(
     "folders",
@@ -145,24 +158,30 @@ export function Library() {
         if (ticket !== pageRequest.current) return;
         replace(branch);
       }
-      const result = await readNotePage(
-        {
-          section: all ? undefined : section,
-          folderId,
-          tag,
-          archived: archivedOnly,
-          sort,
-        },
+      const filter = {
+        section: all ? undefined : section,
+        folderId,
+        tag,
+        archived: archivedOnly,
+        sort,
+      };
+      // Re-read fresh rows on Back. Only the previous depth and controls survive.
+      const ids = more ? [...page.ids] : [];
+      let result = await readNotePage(
+        filter,
         more ? page.cursor || undefined : undefined,
+        more ? 30 : limit,
       );
       if (ticket !== pageRequest.current) return;
+      ids.push(...result.ids);
+      while (!more && result.cursor && ids.length < limit) {
+        result = await readNotePage(filter, result.cursor, limit - ids.length);
+        if (ticket !== pageRequest.current) return;
+        ids.push(...result.ids);
+      }
       replace(result.data);
-      setPage({
-        ids: more ? [...page.ids, ...result.ids] : result.ids,
-        cursor: result.cursor,
-        total: result.total,
-      });
-      if (more) setLimit((x) => x + 30);
+      setPage({ ids, cursor: result.cursor, total: result.total });
+      if (more) setLimit(limit + 30);
     } catch (e) {
       if (ticket === pageRequest.current) setPageError((e as Error).message);
     } finally {
@@ -200,14 +219,20 @@ export function Library() {
                 ? b.createdAt.localeCompare(a.createdAt)
                 : a.title.localeCompare(b.title, "zh")),
         );
-  useEffect(() => {
-    setTag("");
-  }, [folderId, section, all, archivedOnly]);
+  useLayoutEffect(() => {
+    if (position) position.library = { scope, tag, sort, compact, limit };
+  }, [position, scope, tag, sort, compact, limit]);
+  useLayoutEffect(() => {
+    if (restoreTop.current == null || (d.listingGeneration && !page.ids.length))
+      return;
+    const node = document.querySelector<HTMLElement>(".workspace");
+    if (node) node.scrollTop = restoreTop.current;
+    restoreTop.current = undefined;
+  }, [d.listingGeneration, page.ids]);
   useEffect(() => {
     setShowTree(false);
     setSelecting(organizing);
     clearSelection();
-    setLimit(30);
     return () => {
       request.current++;
     };
@@ -550,7 +575,10 @@ export function Library() {
                   className="secondary"
                   value={tag}
                   aria-label="标签筛选"
-                  onChange={(e) => setTag(e.target.value)}
+                  onChange={(e) => {
+                    setTag(e.target.value);
+                    setLimit(30);
+                  }}
                 >
                   <option value="">所有标签</option>
                   {(d.listingGeneration
@@ -597,7 +625,10 @@ export function Library() {
                   className="secondary"
                   aria-label="笔记排序"
                   value={sort}
-                  onChange={(e) => setSort(e.target.value)}
+                  onChange={(e) => {
+                    setSort(e.target.value);
+                    setLimit(30);
+                  }}
                 >
                   <option value="time">最近修改</option>
                   <option value="created">最近创建</option>

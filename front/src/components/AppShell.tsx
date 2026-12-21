@@ -3,12 +3,19 @@ import { ReminderCenter } from "./Reminders";
 import { CaptureButton, useCaptureSync } from "../captures";
 import { WorkspaceTools, ToolSlot } from "./WorkspaceTools";
 import { ConflictNotice } from "./WorkspaceRoute";
-import { workspace, shortcut } from "../data/workspace";
+import { workspace, shortcut, type WorkspacePosition } from "../data/workspace";
 import { api, capabilities } from "../data/server";
 import { prepareLeave } from "../data/pending-editor";
 import { routeLabel } from "../lib/routes";
 import { resolveCreated } from "../data/repository";
-import { useEffect, useId, useState, useLayoutEffect, useRef } from "react";
+import {
+  useEffect,
+  useId,
+  useState,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+} from "react";
 import { useLocation, useNavigate, Outlet } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { useAppearance } from "../hooks/appearance";
@@ -89,19 +96,31 @@ export function AppShell() {
       window.removeEventListener("storage", refresh);
     };
   }, []);
-  const scroll = useRef(new Map<string, number>());
+  const scroll = useRef(new Map<string, WorkspacePosition>());
+  const position = useMemo<WorkspacePosition>(
+    () => scroll.current.get(location.key) ?? { top: 0 },
+    [location.key],
+  );
   useLayoutEffect(() => {
     const node = document.querySelector<HTMLElement>(".workspace")!;
-    const top = scroll.current.get(location.key) || 0;
+    const { top } = position;
+    // By cleanup time React may already have removed the outgoing page.
+    const remember = () => {
+      position.top = node.scrollTop;
+    };
     node.scrollTop = top;
+    node.addEventListener("scroll", remember);
     const frame = requestAnimationFrame(() => {
       node.scrollTop = top;
     });
     return () => {
       cancelAnimationFrame(frame);
-      scroll.current.set(location.key, node.scrollTop);
+      node.removeEventListener("scroll", remember);
+      const history = scroll.current;
+      history.set(location.key, position);
+      if (history.size > 50) history.delete(history.keys().next().value!);
     };
-  }, [location.key]);
+  }, [location.key, position]);
   const label = routeLabel(path);
   useEffect(() => {
     setMenu(false);
@@ -549,7 +568,7 @@ export function AppShell() {
             </div>
           ) : data ? (
             <ToolSlot.Provider value={slot}>
-              <Outlet context={{ createNote: create, creating }} />
+              <Outlet context={{ createNote: create, creating, position }} />
             </ToolSlot.Provider>
           ) : (
             <div className="content-panel glass">

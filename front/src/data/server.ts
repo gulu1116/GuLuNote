@@ -2747,10 +2747,14 @@ export async function readNotePage(
     sort: string;
   },
   cursor?: string,
+  limit = 30,
 ) {
   const origin = boot,
     generation = state.listingGeneration;
-  const q = new URLSearchParams({ limit: "30", sort: filter.sort });
+  const q = new URLSearchParams({
+    limit: String(Math.min(limit, 100)),
+    sort: filter.sort,
+  });
   q.set("count", "true");
   if (filter.section) {
     const section = origin.sections.find((r: any) => r.code === filter.section);
