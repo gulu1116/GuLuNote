@@ -54,6 +54,24 @@ const paths: Record<string, string> = {
   edit: "M15 4l5 5 M4 20l5-1L21 7l-5-5L4 14z",
   panel: "M3 4h18v16H3z M14 4v16 M17 8h1 M17 12h1",
   menu: "M4 6h16 M4 12h16 M4 18h16",
+  // 富文本格式工具
+  bold: "M7 5h5.5a3.5 3.5 0 0 1 0 7H7z M7 12h6.5a3.5 3.5 0 0 1 0 7H7z",
+  italic: "M10 5h8 M6 19h8 M14 5l-4 14",
+  strike:
+    "M4 12h16 M16.5 7.5C15.7 5.9 14.1 5 12 5 9.4 5 7.6 6.4 7.6 8.4c0 1.4.8 2.6 3 3.3 M7.5 16.5C8.3 18.1 9.9 19 12 19c2.7 0 4.4-1.4 4.4-3.4 0-.6-.1-1.1-.4-1.6",
+  code: "M9 7l-5 5 5 5 M15 7l5 5-5 5",
+  "code-block":
+    "M3 4h18v16H3z M9 9.5L6.5 12 9 14.5 M15 9.5l2.5 2.5-2.5 2.5 M13 8.5l-2 7",
+  list: "M10 6h10 M10 12h10 M10 18h10 M4.5 6h.5 M4.5 12h.5 M4.5 18h.5",
+  ordered:
+    "M11 6h9 M11 12h9 M11 18h9 M4.5 4.5L6 4v5 M4.5 9h3 M4 14.2c.4-.6 1-.9 1.7-.9.9 0 1.5.6 1.5 1.3 0 1.4-3.2 2.1-3.2 3.9h3.3",
+  tasks:
+    "M3.5 4.5h5v5h-5z M3.5 14.5h5v5h-5z M4.8 17l1.1 1.1 2-2.3 M12 7h8 M12 17h8",
+  quote: "M5 5v14 M9 8h11 M9 12h11 M9 16h7",
+  link: "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 1 0-5.7-5.7l-1 1 M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 1 0 5.7 5.7l1-1",
+  table: "M3 5h18v14H3z M3 10h18 M3 15h18 M9 5v14 M15 5v14",
+  undo: "M9 14L4 9l5-5 M4 9h10.5a5.5 5.5 0 0 1 0 11H11",
+  redo: "M15 14l5-5-5-5 M20 9H9.5a5.5 5.5 0 0 0 0 11H13",
 };
 export function Icon({ name }: { name: string }) {
   if (name === "more")
@@ -245,6 +263,7 @@ export function Modal({
   footer,
   wide = false,
   side = false,
+  compact = false,
   confirmDiscard = false,
 }: {
   title: string;
@@ -253,6 +272,7 @@ export function Modal({
   footer?: ReactNode;
   wide?: boolean;
   side?: boolean;
+  compact?: boolean;
   confirmDiscard?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -324,7 +344,7 @@ export function Modal({
       className={
         wide
           ? "appearance-dialog"
-          : `detail-dialog ${side ? "panel-dialog" : ""}`
+          : `detail-dialog ${side ? "panel-dialog" : ""} ${compact ? "compact-dialog" : ""}`
       }
       style={side ? { width } : undefined}
       onInputCapture={() => {

@@ -9,7 +9,7 @@ import {
   MapMode,
   type ChangeSet,
 } from "@codemirror/state";
-import { markdown } from "@codemirror/lang-markdown";
+import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import {
   defaultKeymap,
   history,
@@ -19,11 +19,8 @@ import {
   redoDepth,
   indentWithTab,
 } from "@codemirror/commands";
-import {
-  syntaxTree,
-  syntaxHighlighting,
-  defaultHighlightStyle,
-} from "@codemirror/language";
+import { syntaxTree, syntaxHighlighting } from "@codemirror/language";
+import { markdownHighlight } from "../lib/markdown-highlight";
 const externalUpdate = Annotation.define<boolean>();
 // One marker per actual edit. CodeMirror combines the effects of adjacent
 // transactions, including groups whose final text equals their starting text.
@@ -220,7 +217,8 @@ export function SourceEditor({
       state: EditorState.create({
         doc: value,
         extensions: [
-          markdown(),
+          // GFM 语法：待办、表格和删除线按笔记实际格式着色。
+          markdown({ base: markdownLanguage }),
           // After a page-level undo or mode change the view is new. Only
           // fall back to the shared stack when history() has no local step.
           EditorView.domEventHandlers({
@@ -259,7 +257,7 @@ export function SourceEditor({
               effects.push(sharedEdit.of(null));
             return effects;
           }),
-          syntaxHighlighting(defaultHighlightStyle),
+          syntaxHighlighting(markdownHighlight),
           keymap.of([
             {
               key: "Mod-s",
@@ -422,12 +420,14 @@ export function SourceEditor({
               minHeight: "180px",
               background: "transparent",
             },
+            // 正文用阅读字体，代码片段由高亮样式单独换成等宽字体。
             ".cm-content": {
-              fontFamily: "ui-monospace, monospace, Ui",
-              lineHeight: "1.7",
+              fontFamily: "Ui, UiFull, system-ui, sans-serif",
+              lineHeight: "1.75",
               padding: "18px 0",
               caretColor: "var(--ink)",
             },
+            ".cm-placeholder": { color: "var(--md-mark)" },
             ".cm-line": { padding: "0" },
             "&.cm-focused": { outline: "none" },
             ".cm-selectionBackground, &.cm-focused .cm-selectionBackground": {

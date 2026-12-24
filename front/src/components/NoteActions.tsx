@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { type Note } from "../data/types";
+import { isCancelled } from "../lib/confirm";
 import { Modal, ErrorMessage } from "./Primitives";
 import { FolderSelect } from "./FolderPicker";
 import { TagEditor } from "./TagEditor";
@@ -28,7 +29,7 @@ export function NoteActions({
       await fn();
       onClose();
     } catch (e) {
-      setError((e as Error).message);
+      if (!isCancelled(e)) setError((e as Error).message);
     } finally {
       setBusy(false);
     }

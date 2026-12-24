@@ -19,3 +19,4 @@ import "./styles/features.css";
 import "./styles/disclosure.css";
 import "./styles/home.css";
 import "./styles/management.css";
+import "./styles/interaction.css";

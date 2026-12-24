@@ -102,9 +102,10 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
     document.documentElement.classList.toggle("dark", dark);
     document.body.classList.toggle("dark", dark);
     document.body.classList.add("paper");
-    document.body.classList.toggle("reduce-motion", true);
+    // 动画默认跟随系统“减少动态效果”设置；旧外观备份里的显式关闭仍然有效。
+    document.body.classList.toggle("reduce-motion", prefs.reduceMotion);
     document.body.style.setProperty("--alpha", "1");
-  }, [dark]);
+  }, [dark, prefs.reduceMotion]);
   return (
     <Context.Provider value={{ prefs, setPrefs, dark, storageError }}>
       {children}

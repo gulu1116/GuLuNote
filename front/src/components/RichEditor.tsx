@@ -15,7 +15,7 @@ import {
   richDocument,
 } from "../lib/rich-document";
 import { MarkdownView } from "./MarkdownView";
-import { Modal, ErrorMessage } from "./Primitives";
+import { Modal, ErrorMessage, Icon } from "./Primitives";
 
 function RawBlock({ node, updateAttributes }: NodeViewProps) {
   const [editing, setEditing] = useState(false);
@@ -228,25 +228,30 @@ export function RichEditor({
     return () => onReady(null);
   }, [editor, onReady]);
   if (!editor) return null;
+  const mod = navigator.platform.includes("Mac") ? "⌘" : "Ctrl+";
+  // 常用格式用图标按钮，名称和快捷键放在提示里；表格操作仍用文字说明。
   const button = (
     label: string,
     action: () => void,
     active = false,
     disabled = false,
+    icon?: string,
+    keys?: string,
   ) => (
     <button
       type="button"
       aria-label={label}
-      title={label}
+      title={keys ? `${label}（${mod}${keys}）` : label}
       aria-pressed={active}
-      className={active ? "chosen" : ""}
+      className={(active ? "chosen" : "") + (icon ? " rich-icon" : "")}
       disabled={disabled}
       onMouseDown={(e) => e.preventDefault()}
       onClick={action}
     >
-      {label}
+      {icon ? <Icon name={icon} /> : label}
     </button>
   );
+  const divider = <span className="rich-divider" aria-hidden="true" />;
   return (
     <div className="rich-editor continuous-editor">
       <div className="rich-tools" role="toolbar" aria-label="富文本格式">
@@ -274,51 +279,81 @@ export function RichEditor({
             </option>
           ))}
         </select>
+        {divider}
         {button(
           "加粗",
           () => editor.chain().focus().toggleBold().run(),
           editor.isActive("bold"),
+          false,
+          "bold",
+          "B",
         )}
         {button(
           "斜体",
           () => editor.chain().focus().toggleItalic().run(),
           editor.isActive("italic"),
+          false,
+          "italic",
+          "I",
         )}
         {button(
           "删除线",
           () => editor.chain().focus().toggleStrike().run(),
           editor.isActive("strike"),
-        )}
-        {button(
-          "无序列表",
-          () => editor.chain().focus().toggleBulletList().run(),
-          editor.isActive("bulletList"),
-        )}
-        {button(
-          "有序列表",
-          () => editor.chain().focus().toggleOrderedList().run(),
-          editor.isActive("orderedList"),
-        )}
-        {button(
-          "任务列表",
-          () => editor.chain().focus().toggleTaskList().run(),
-          editor.isActive("taskList"),
-        )}
-        {button(
-          "引用",
-          () => editor.chain().focus().toggleBlockquote().run(),
-          editor.isActive("blockquote"),
+          false,
+          "strike",
+          "Shift+S",
         )}
         {button(
           "行内代码",
           () => editor.chain().focus().toggleCode().run(),
           editor.isActive("code"),
+          false,
+          "code",
+          "E",
+        )}
+        {divider}
+        {button(
+          "无序列表",
+          () => editor.chain().focus().toggleBulletList().run(),
+          editor.isActive("bulletList"),
+          false,
+          "list",
+          "Shift+8",
+        )}
+        {button(
+          "有序列表",
+          () => editor.chain().focus().toggleOrderedList().run(),
+          editor.isActive("orderedList"),
+          false,
+          "ordered",
+          "Shift+7",
+        )}
+        {button(
+          "任务列表",
+          () => editor.chain().focus().toggleTaskList().run(),
+          editor.isActive("taskList"),
+          false,
+          "tasks",
+          "Shift+9",
+        )}
+        {button(
+          "引用",
+          () => editor.chain().focus().toggleBlockquote().run(),
+          editor.isActive("blockquote"),
+          false,
+          "quote",
+          "Shift+B",
         )}
         {button(
           "代码块",
           () => editor.chain().focus().toggleCodeBlock().run(),
           editor.isActive("codeBlock"),
+          false,
+          "code-block",
+          "Alt+C",
         )}
+        {divider}
         {button(
           "链接",
           () => {
@@ -326,6 +361,8 @@ export function RichEditor({
             setLink(editor.getAttributes("link").href || "");
           },
           editor.isActive("link"),
+          false,
+          "link",
         )}
         {button(
           "插入表格",
@@ -337,9 +374,25 @@ export function RichEditor({
               .run(),
           false,
           editor.isActive("table"),
+          "table",
         )}
-        {button("撤销", () => history.step(false), false, !history.canUndo)}
-        {button("重做", () => history.step(true), false, !history.canRedo)}
+        {divider}
+        {button(
+          "撤销",
+          () => history.step(false),
+          false,
+          !history.canUndo,
+          "undo",
+          "Z",
+        )}
+        {button(
+          "重做",
+          () => history.step(true),
+          false,
+          !history.canRedo,
+          "redo",
+          "Shift+Z",
+        )}
         {editor.isActive("table") && (
           <div className="rich-table-tools">
             {button("增加行", () => editor.chain().focus().addRowAfter().run())}

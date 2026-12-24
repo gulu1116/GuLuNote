@@ -32,6 +32,7 @@ import { previewRestore, resolveCreated } from "../data/server";
 import { useBlocker, useLocation } from "react-router-dom";
 import { uid } from "../data/types";
 import { copyText } from "../lib/clipboard";
+import { ask } from "../lib/confirm";
 import {
   prepareLeave,
   inputGuard,
@@ -256,6 +257,18 @@ function NoteEditor({
   const [command, setCommand] = useState<WritingCommand>();
   const [toolsOpen, setToolsOpen] = useState(false);
   const toolsButton = useRef<HTMLButtonElement>(null);
+  const titleRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    // 新建的空白笔记直接从标题开始输入，占位标题会被整体选中。
+    if (
+      note.title === "未命名笔记" &&
+      !note.body &&
+      !request &&
+      !params.has("asset") &&
+      !params.has("highlight")
+    )
+      titleRef.current?.focus({ preventScroll: true });
+  }, [note.id]);
   const [writingWidth, setWritingWidth] = useState(900);
   const [previewWidth, setPreviewWidth] = usePanelWidth(
     "editor.preview",
@@ -914,7 +927,12 @@ function NoteEditor({
         if (
           blank &&
           !dirty.current &&
-          confirm("空白未命名笔记，移入回收站？取消则保留。")
+          (await ask({
+            title: "离开空白笔记",
+            message: "这篇笔记还没有标题和正文，要移入回收站吗？",
+            confirm: "移入回收站",
+            cancel: "保留笔记",
+          }))
         )
           await run({ type: "note.delete", id: note.id });
       },
@@ -1010,6 +1028,7 @@ function NoteEditor({
           kicker="WRITE & THINK"
           title={
             <input
+              ref={titleRef}
               className="title-input"
               aria-label="笔记标题"
               maxLength={512}
@@ -1017,6 +1036,23 @@ function NoteEditor({
               placeholder="未命名笔记"
               onFocus={(e) => {
                 if (title === "未命名笔记") e.currentTarget.select();
+              }}
+              onKeyDown={(e) => {
+                // 与常见笔记应用一致：标题里回车直接进入正文。
+                if (
+                  e.key !== "Enter" ||
+                  e.nativeEvent.isComposing ||
+                  e.keyCode === 229
+                )
+                  return;
+                const body = e.currentTarget
+                  .closest("article")
+                  ?.querySelector<HTMLElement>(
+                    ".writing-grid .cm-content, .writing-grid .ProseMirror",
+                  );
+                if (!body) return;
+                e.preventDefault();
+                body.focus();
               }}
               value={title}
               onCompositionStart={() => setComposing(true)}

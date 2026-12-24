@@ -15,6 +15,7 @@ import {
   uid,
 } from "../data/types";
 import { descendants, folderPath } from "../lib/domain";
+import { isCancelled } from "../lib/confirm";
 import { AnchoredMenu, ErrorMessage, Icon, Modal } from "./Primitives";
 import { FolderSelect } from "./FolderPicker";
 
@@ -29,7 +30,7 @@ export function FolderTree({
   currentNoteId?: string;
   onOpen?: (id: string) => void;
 }) {
-  const { data, run, replace } = useLibrary();
+  const { data, run, replace, notify } = useLibrary();
   const navigate = useNavigate();
   const [closed, setClosed] = useState<string[]>(() => {
     try {
@@ -55,8 +56,7 @@ export function FolderTree({
       s: section,
       f: null,
     });
-  const [deleting, setDeleting] = useState<Folder | null>(null),
-    [error, setError] = useState(""),
+  const [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
   const [peek, showHidden] = useState(false);
   const hidden = new Set(workspace().hiddenTree?.[section] || []);
@@ -269,7 +269,23 @@ export function FolderTree({
       }
       if (parentId) setClosed((old) => old.filter((id) => id !== parentId));
     } catch (e) {
-      setError((e as Error).message);
+      if (!isCancelled(e)) setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  // 回收前的影响范围由服务端核对后在同一个确认框中说明。
+  const removeFolder = async (folder: Folder) => {
+    setMenu(null);
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await run({ type: "folder.delete", id: folder.id });
+      notify("文件夹已移入回收站，可恢复");
+      open("root");
+    } catch (e) {
+      if (!isCancelled(e)) setError((e as Error).message);
     } finally {
       setBusy(false);
     }
@@ -631,10 +647,8 @@ export function FolderTree({
                 <button
                   className="text-button danger"
                   role="menuitem"
-                  onClick={() => {
-                    setDeleting(f);
-                    setMenu(null);
-                  }}
+                  disabled={busy}
+                  onClick={() => void removeFolder(f)}
                 >
                   删除文件夹
                 </button>
@@ -650,10 +664,6 @@ export function FolderTree({
           </div>
         );
       });
-  const ids = deleting
-    ? descendants(data!.folders, deleting.id)
-    : new Set<string>();
-  const notes = data!.notes.filter((n) => n.folderId && ids.has(n.folderId));
   return (
     <div ref={treeRef} className="folder-tree-inner">
       {transfer && (
@@ -825,7 +835,7 @@ export function FolderTree({
                   setMoving(null);
                   navigate(`/sections/${target.s}/folders/${moving.id}`);
                 } catch (e) {
-                  setError((e as Error).message);
+                  if (!isCancelled(e)) setError((e as Error).message);
                 } finally {
                   setBusy(false);
                 }
@@ -843,53 +853,6 @@ export function FolderTree({
             exclude={descendants(data!.folders, moving.id)}
             onChange={(s, f) => setTarget({ s, f })}
           />
-        </Modal>
-      )}
-      {deleting && (
-        <Modal
-          title="删除文件夹"
-          onClose={() => setDeleting(null)}
-          footer={
-            <>
-              <button
-                className="secondary"
-                onClick={() => setDeleting(null)}
-                data-autofocus
-              >
-                取消
-              </button>
-              <button
-                className="danger-button"
-                disabled={busy}
-                onClick={async () => {
-                  setBusy(true);
-                  setError("");
-                  try {
-                    await run({ type: "folder.delete", id: deleting.id });
-                    setDeleting(null);
-                    open("root");
-                  } catch (e) {
-                    setError((e as Error).message);
-                  } finally {
-                    setBusy(false);
-                  }
-                }}
-              >
-                确认删除
-              </button>
-            </>
-          }
-        >
-          <p>
-            将删除“{deleting.name}”及 {ids.size} 个文件夹、{notes.length}{" "}
-            篇笔记、
-            {
-              data!.assets.filter((a) => notes.some((n) => n.id === a.noteId))
-                .length
-            }{" "}
-            个附件和相关历史移入回收站，可恢复。
-          </p>
-          <ErrorMessage message={error} />
         </Modal>
       )}
     </div>

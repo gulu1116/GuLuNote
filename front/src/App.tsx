@@ -11,6 +11,7 @@ import {
 import { LibraryProvider } from "./data/context";
 import { AppearanceProvider } from "./hooks/appearance";
 import { AppShell } from "./components/AppShell";
+import { ConfirmHost } from "./components/ConfirmHost";
 import { Home } from "./pages/Home";
 import { Organize } from "./pages/Organize";
 import { Trash } from "./pages/Trash";
@@ -156,6 +157,7 @@ export default function App() {
       <AppearanceProvider>
         <LibraryProvider>
           <RouterProvider router={router} />
+          <ConfirmHost />
         </LibraryProvider>
       </AppearanceProvider>
     </Boundary>

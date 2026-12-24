@@ -115,4 +115,11 @@ it("日记摘要优先显示手写内容，截断的速记链接也不显示内�
   expect(excerpt(day + tag + "\n\n开会记录")).toBe("开会记录");
   expect(excerpt(day + tag.slice(0, 20))).toBe("速记");
   expect(excerpt("写下速记和计划")).toBe("写下速记和计划");
+  // 列表和待办去掉标记，行与行之间留空格；表格只取单元格文字。
+  expect(excerpt("## 议题\n\n1. 发布节奏\n2. 界面走查\n- [ ] 准备材料")).toBe(
+    "发布节奏 界面走查 准备材料",
+  );
+  expect(excerpt("| 项目 | 预算 |\n| --- | --- |\n| 房租 | 5000 |")).toBe(
+    "项目 预算 房租 5000",
+  );
 });

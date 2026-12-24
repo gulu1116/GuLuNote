@@ -1,6 +1,7 @@
 import type { TaskCommand } from "./tasks";
 import { discardDraft } from "./edit-session";
 import { isNetworkError } from "../lib/network-errors";
+import { isCancelled } from "../lib/confirm";
 import { savePendingEditor, savePendingEditors } from "./pending-editor";
 import { synchronize, pending, exportLocalDrafts, listDrafts } from "./server";
 import { Modal } from "../components/Primitives";
@@ -83,8 +84,9 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       }
       return result;
     } catch (e) {
-      // Settings display their own errors beside the form.
-      if (c.type !== "preferences") setProblem(e as Error);
+      // Settings display their own errors beside the form. A cancelled
+      // confirmation leaves the page as it was, without an error banner.
+      if (c.type !== "preferences" && !isCancelled(e)) setProblem(e as Error);
       throw e;
     } finally {
       mutations.current--;

@@ -34,6 +34,7 @@ import {
   type OfflinePin,
 } from "./note-cache";
 import { descendants } from "../lib/domain";
+import { ask, cancelled } from "../lib/confirm";
 import { aiErrorMessage } from "../lib/ai-errors";
 import {
   defaultPreferences,
@@ -1397,17 +1398,25 @@ async function applyServer(c: Exclude<Command, { type: "note.content" }>) {
         }
         if (old.parent_id !== parent) {
           const preview = await api("/folders/" + f.id + "/impact");
-          if (
-            preview.tree_revision !== tree ||
-            !confirm(
-              "移动此目录及 " +
-                preview.descendants +
-                " 个子目录、" +
-                preview.notes +
-                " 篇笔记？",
-            )
-          )
+          if (preview.tree_revision !== tree)
             throw Error("请重新核对目录影响");
+          // 拖放也会走到这里：有内容的目录先说明影响范围，空目录直接移动。
+          const contents = [
+            [preview.descendants, "个子目录"],
+            [preview.notes, "篇笔记"],
+          ]
+            .filter(([n]) => Number(n) > 0)
+            .map(([n, unit]) => n + " " + unit);
+          if (
+            contents.length &&
+            !(await ask({
+              title: "移动文件夹",
+              message: `将「${f.name}」连同其中内容一起移动。`,
+              detail: ["包含 " + contents.join("、")],
+              confirm: "移动",
+            }))
+          )
+            throw cancelled("已取消移动");
           await write(`/folders/${f.id}/move`, {
             library_epoch: f.libraryEpoch,
             expected_revision: rev,
@@ -1437,31 +1446,44 @@ async function applyServer(c: Exclude<Command, { type: "note.content" }>) {
       });
       if (preview.expected_revision !== String(current.revision))
         throw Error("对象已变化，请刷新核对");
+      const count = (n: unknown, unit: string) =>
+        Number(n) > 0 ? [n + " " + unit] : [];
+      const contents =
+        kind === "folders"
+          ? [
+              ...count(Number(preview.folders) - 1, "个子目录"),
+              ...count(preview.notes, "篇笔记"),
+            ]
+          : [];
+      const related = [
+        ...count(preview.assets, "个原件"),
+        ...count(preview.tasks, "条任务关联"),
+        ...count(preview.backlinks, "条反链"),
+        ...count(preview.rules, "条规则"),
+      ];
+      const earlier = [
+        ...count(preview.previously_trashed, "篇笔记"),
+        ...count(preview.previously_trashed_folders, "个目录"),
+      ];
+      const name = kind === "notes" ? current.title : current.name;
+      // 只涉及笔记本身时直接移入回收站，可在回收站恢复，不再逐项确认。
       if (
-        !confirm(
-          "移入回收站？包含 " +
-            preview.folders +
-            " 个目录、" +
-            preview.notes +
-            " 篇笔记、" +
-            preview.assets +
-            " 个原件、" +
-            preview.tasks +
-            " 条任务关联、" +
-            preview.backlinks +
-            " 条反链及 " +
-            preview.rules +
-            " 条规则。" +
-            (preview.previously_trashed || preview.previously_trashed_folders
-              ? "不含此前回收的 " +
-                preview.previously_trashed +
-                " 篇笔记和 " +
-                preview.previously_trashed_folders +
-                " 个目录。"
-              : ""),
-        )
+        (kind === "folders" || related.length) &&
+        !(await ask({
+          title: kind === "notes" ? "移入回收站" : "删除文件夹",
+          message: `将「${name || "未命名"}」移入回收站，之后可在回收站恢复。`,
+          detail: [
+            ...(contents.length ? ["包含 " + contents.join("、")] : []),
+            ...(related.length ? ["涉及 " + related.join("、")] : []),
+            ...(earlier.length
+              ? ["不含此前回收的 " + earlier.join("和")]
+              : []),
+          ],
+          confirm: "移入回收站",
+          danger: true,
+        }))
       )
-        throw Error("已取消回收");
+        throw cancelled("已取消回收");
       await write("/" + kind + "/" + id + "/trash", {
         ...scope,
         expected_revision: preview.expected_revision,

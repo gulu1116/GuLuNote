@@ -9,6 +9,7 @@ import { sectionNames } from "../data/types";
 import {
   searchNotes,
   previewText,
+  plainText,
   folderPath,
   relativeTime,
   descendants,
@@ -464,12 +465,14 @@ export function Search() {
           const match = byId.get(n.id),
             file =
               match?.reason === "attachment" ? match.attachments[0] : undefined;
-          const text = previewText(
-            n.bodyLoaded === false ? n.excerpt || "" : n.body,
+          const text = plainText(
+            previewText(n.bodyLoaded === false ? n.excerpt || "" : n.body),
           )
-            .replace(/[#>*`]/g, "")
             .replace(/\s+/g, " ")
             .trim();
+          const meta = [n.favorite && "★ 收藏", ...n.tags]
+            .filter(Boolean)
+            .join(" · ");
           const idx = text.toLowerCase().indexOf(q.toLowerCase());
           const snippet =
             (idx > 40 ? "…" : "") +
@@ -496,10 +499,7 @@ export function Search() {
                   folderPath(data!.folders, n.folderId, n.section)}{" "}
                 · {relativeTime(n.updatedAt)}
               </small>
-              <small>
-                {n.favorite ? "★ 收藏 · " : ""}
-                {n.tags.join(" · ")}
-              </small>
+              {meta && <small>{meta}</small>}
               <p>
                 <Highlight text={snippet} query={q} />
               </p>

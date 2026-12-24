@@ -82,6 +82,27 @@ export function previewText(body: string) {
     "$1",
   );
 }
+// 单行 Markdown 转成预览文字：去掉引用、列表、待办与强调标记，保留链接文字。
+export function plainLine(line: string) {
+  return line
+    .trim()
+    .replace(/^(?:>\s?)+/, "")
+    .replace(/^#{1,6}\s+/, "")
+    .replace(/^(?:[-*+]|\d+[.)])\s+/, "")
+    .replace(/^\[[ xX]\]\s*/, "")
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/\*\*|__|~~|[*`]/g, "")
+    .trim();
+}
+// 多行文字合成一行，行与行之间保留空格，避免“发布节奏2. 界面走查”这类粘连。
+export function plainText(markdown: string) {
+  return markdown
+    .split(/\r\n?|\n/)
+    .map(plainLine)
+    .filter(Boolean)
+    .join(" ");
+}
 export function excerpt(body: string) {
   // A list response may stop halfway through a managed diary marker.
   let hasCapture = false;
@@ -94,12 +115,34 @@ export function excerpt(body: string) {
       }),
   )
     .trimStart()
-    .replace(/^#[^\n]*\n+/, "")
-    .split(/\n\s*\n/)[0]
-    .replace(/[#>*`\[\]]/g, "")
-    .replace(/\n+/g, "")
-    .trim();
-  return text || (hasCapture ? "速记" : "");
+    .replace(/^#[^\n]*\n+/, "");
+  // 取开头几段正文：跳过标题、代码块、公式和分隔线，表格只取单元格文字，凑够一行预览即可。
+  const parts: string[] = [];
+  let fenced = false,
+    length = 0;
+  for (const raw of text.split(/\r\n?|\n/)) {
+    const line = raw.trim();
+    if (/^(```|~~~)/.test(line)) {
+      fenced = !fenced;
+      continue;
+    }
+    if (
+      fenced ||
+      /^#{1,6}\s/.test(line) ||
+      line.startsWith("$$") ||
+      /^([-*_])(\s*\1){2,}$/.test(line) ||
+      (line.startsWith("|") && /^[\s:|-]+$/.test(line))
+    )
+      continue;
+    const clean = line.startsWith("|")
+      ? line.split("|").map(plainLine).filter(Boolean).join(" ")
+      : plainLine(line);
+    if (!clean) continue;
+    parts.push(clean);
+    length += clean.length;
+    if (length >= 160) break;
+  }
+  return parts.join(" ") || (hasCapture ? "速记" : "");
 }
 export function relativeTime(value: string) {
   const d = (Date.now() - new Date(value).getTime()) / 3600000;

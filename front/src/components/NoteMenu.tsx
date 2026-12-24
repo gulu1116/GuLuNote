@@ -1,4 +1,5 @@
 import { copyText } from "../lib/clipboard";
+import { isCancelled } from "../lib/confirm";
 import { exportServer, ensureServerNote } from "../data/server";
 import { savePendingEditor } from "../data/pending-editor";
 import { demoMode } from "../data/repository";
@@ -52,7 +53,8 @@ export function NoteMenu({
       await action();
       onClose();
     } catch (e) {
-      setError((e as Error).message);
+      if (isCancelled(e)) onClose();
+      else setError((e as Error).message);
     } finally {
       setBusy(false);
     }
@@ -217,6 +219,8 @@ export function NoteMenu({
         disabled={busy}
         onClick={() =>
           void act(async () => {
+            // 先收起菜单，确认框不压在菜单上；失败原因由全局提示显示。
+            onClose();
             await run({ type: "note.delete", id: note.id });
             notify("笔记已移入回收站，可恢复");
             if (location.pathname === `/notes/${note.id}`)

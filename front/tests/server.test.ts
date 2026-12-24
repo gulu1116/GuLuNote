@@ -1854,6 +1854,57 @@ it("previews actual note and folder counts, aborts on cancel and submits only th
   ]);
 });
 
+it("moves a note without related objects to the trash without asking, and marks a cancel as cancelled", async () => {
+  const { isCancelled } = await import("../src/lib/confirm");
+  const base = fetch;
+  const log: string[] = [];
+  const confirm = vi.fn(() => false);
+  vi.stubGlobal("confirm", confirm);
+  let tasks = 0;
+  vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+    const path = new URL(url, "http://localhost").pathname.replace(
+      "/api/v1",
+      "",
+    );
+    const body = options.body ? JSON.parse(String(options.body)) : undefined;
+    if (path === "/recycle-previews")
+      return Response.json({
+        data: {
+          expected_revision: "1",
+          preview_token: "reviewed",
+          notes: 1,
+          folders: 0,
+          assets: 0,
+          tasks,
+          backlinks: 0,
+          rules: 0,
+          previously_trashed: 0,
+          previously_trashed_folders: 0,
+        },
+      });
+    if (path.endsWith("/trash")) {
+      log.push(path + ":" + body.preview_token);
+      return Response.json({ data: {} });
+    }
+    return base(url, options);
+  });
+  await server.loadServer();
+  tasks = 2;
+  const refused = await server
+    .executeServer({ type: "note.delete", id: note.id })
+    .catch((e) => e);
+  expect(isCancelled(refused)).toBe(true);
+  expect(confirm).toHaveBeenLastCalledWith(
+    expect.stringContaining("涉及 2 条任务关联"),
+  );
+  expect(log).toEqual([]);
+  tasks = 0;
+  confirm.mockClear();
+  await server.executeServer({ type: "note.delete", id: note.id });
+  expect(confirm).not.toHaveBeenCalled();
+  expect(log).toEqual(["/notes/note-a/trash:reviewed"]);
+});
+
 it("freezes an all-match selection in its section with the favorite filter", async () => {
   const base = fetch;
   let request: any;

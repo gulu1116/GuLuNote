@@ -28,7 +28,7 @@ button:focus-visible,
 textarea:focus-visible,
 input:focus-visible,
 select:focus-visible {
-  outline: 2px solid #2b6f68;
+  outline: 2px solid var(--accent);
   outline-offset: 3px;
 }
 .svg-icon {
@@ -231,7 +231,7 @@ select:focus-visible {
   cursor: pointer;
 }
 .file-button:focus-within {
-  outline: 2px solid #2b6f68;
+  outline: 2px solid var(--accent);
   outline-offset: 3px;
 }
 .title-input {
@@ -703,11 +703,13 @@ body.dark .code-container .hljs-literal {
   min-width: 0;
   width: 100%;
 }
+/* 格式工具栏：一行分组的图标按钮，悬停和选中只改底色，不抢正文的视线。 */
 .continuous-editor .rich-tools {
   position: sticky;
   top: 0;
   z-index: 3;
-  padding: 10px;
+  padding: 6px 4px;
+  gap: 2px;
   background: rgb(var(--paper));
   border-bottom: 1px solid var(--line);
   flex-wrap: wrap;
@@ -717,13 +719,44 @@ body.dark .code-container .hljs-literal {
 .continuous-editor .rich-tools select {
   min-height: 32px;
   font-size: 12px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--sub);
+  padding: 4px 8px;
+}
+.continuous-editor .rich-tools select {
+  color: var(--ink);
+  padding: 4px 4px 4px 8px;
+}
+.continuous-editor .rich-tools button.rich-icon {
+  width: 32px;
+  padding: 0;
+  display: inline-grid;
+  place-items: center;
+}
+.continuous-editor .rich-tools button svg {
+  width: 17px;
+  height: 17px;
+}
+.continuous-editor .rich-tools :is(button, select):hover:not(:disabled) {
+  background: var(--soft);
+  color: var(--ink);
 }
 .continuous-editor .rich-tools button.chosen {
-  background: var(--accent);
-  color: white;
+  background: var(--soft);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
 }
 .continuous-editor .rich-tools button:disabled {
   opacity: 0.4;
+}
+.rich-divider {
+  width: 1px;
+  height: 18px;
+  margin: 0 5px;
+  background: var(--line);
+  flex-shrink: 0;
 }
 .continuous-editor .tiptap {
   min-height: 440px;
@@ -759,20 +792,73 @@ body.dark .code-container .hljs-literal {
   min-width: 70px;
   vertical-align: top;
 }
+.continuous-editor .tiptap :is(td, th) > p {
+  margin: 0;
+}
+.continuous-editor .tiptap th {
+  background: var(--soft);
+  text-align: left;
+}
 .continuous-editor .tiptap .selectedCell {
   background: var(--soft);
 }
+.continuous-editor .tiptap li > p {
+  margin: 0.15em 0;
+}
+/* Tiptap 3 的任务项节点视图没有 data-type，按列表结构定位，复选框与首行文字对齐。 */
 .continuous-editor .tiptap ul[data-type="taskList"] {
   list-style: none;
-  padding-left: 0;
+  padding-left: 0.2em;
 }
-.continuous-editor .tiptap li[data-type="taskItem"] {
+.continuous-editor .tiptap ul[data-type="taskList"] > li {
   display: flex;
   gap: 10px;
-  align-items: baseline;
+  align-items: flex-start;
 }
-.continuous-editor .tiptap li[data-type="taskItem"] > div {
+.continuous-editor .tiptap ul[data-type="taskList"] > li > label {
+  flex: none;
+  display: flex;
+  align-items: center;
+  height: 1.7em;
+  margin-top: 0.15em;
+}
+.continuous-editor .tiptap ul[data-type="taskList"] > li > div {
   flex: 1;
+  min-width: 0;
+}
+.continuous-editor .tiptap ul[data-type="taskList"] > li > div > p {
+  margin: 0.15em 0;
+}
+.continuous-editor .tiptap ul[data-type="taskList"] input[type="checkbox"],
+.reading-block .task-list-item > input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.continuous-editor .tiptap li[data-checked="true"] > div > p {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+.reading-block .contains-task-list {
+  list-style: none;
+  padding-left: 0.2em;
+}
+.reading-block .task-list-item > input[type="checkbox"] {
+  margin: 0 0.5em 0 0;
+  vertical-align: -0.15em;
+  cursor: default;
+}
+/* 划线会传到子项，含子列表的已完成项只淡化，不划线。 */
+.reading-block .task-list-item:has(> input:checked) {
+  color: var(--muted);
+}
+.reading-block .task-list-item:has(> input:checked):not(:has(ul, ol)) {
+  text-decoration: line-through;
+}
+.reading-block .task-list-item:has(> input:checked) :is(ul, ol) {
+  color: var(--ink);
 }
 .rich-preserved {
   border: 1px solid var(--line);

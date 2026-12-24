@@ -1,6 +1,6 @@
 import { isNetworkError } from "../lib/network-errors";
 import { Periods } from "./Periods";
-import { normalizePlanDate, shiftPlanDate } from "../lib/domain";
+import { normalizePlanDate, plainText, shiftPlanDate } from "../lib/domain";
 import { calendarLabel, dayQuery } from "./calendar";
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
@@ -1012,7 +1012,7 @@ export function CaptureCard() {
                   ? timeLabel(r)
                   : r.day_key.slice(5).replace("-", "/")}
               </time>
-              <span>{r.markdown.slice(0, 70) || "附件记录"}</span>
+              <span>{plainText(r.markdown).slice(0, 70) || "附件记录"}</span>
             </Link>
           ))}
           {page && !page.items.length && <p>最近没有未处理的速记</p>}
