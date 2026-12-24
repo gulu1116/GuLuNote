@@ -418,6 +418,12 @@ async function all(path: string) {
 export function loadServer(): Promise<LibraryData> {
   if (!refreshing)
     refreshing = fetchServer()
+      // 后台同步可能在全量读取期间推进水位。与 synchronize 一样按新水位重读一次，
+      // 已成功的操作不再被误报为失败；再次冲突时仍如实报告。
+      .catch((error) => {
+        if (error instanceof SnapshotChanged) return fetchServer();
+        throw error;
+      })
       .catch(async (error) => {
         // A connection can fail after bootstrap too. Only reuse this library's cache.
         const cached = isNetworkError(error) ? await migrateCache() : undefined;
