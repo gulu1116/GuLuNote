@@ -203,3 +203,45 @@ it("跨月与跨年的周计划按实际周期重叠显示", () => {
   expect(taskInView(task, "year", "2026-01-01")).toBe(true);
   expect(taskInView(task, "day", "2026-01-01")).toBe(false);
 });
+
+it("keeps every demo link across independent completion and explicit edits", async () => {
+  const { taskLinks, taskDiff, taskRequest } = await import(
+    "../src/data/tasks"
+  );
+  const data = seed();
+  const task = data.tasks[0];
+  const extra = data.notes.find((n) => n.id !== task.noteId)!;
+  const edited = applyCommand(data, {
+    type: "task.patch",
+    task,
+    add: [extra.id, extra.id],
+  });
+  const row = edited.tasks[0];
+  const done = applyCommand(edited, {
+    type: "task.complete",
+    task: row,
+    completed: true,
+  }).tasks[0];
+  expect(taskLinks(done).map((e) => e.note_id)).toEqual([
+    task.noteId,
+    extra.id,
+  ]);
+  expect(taskDiff(row, done)).toEqual({});
+  const origin = {
+    ...row,
+    scope: { library_id: "lib", library_epoch: "epoch" },
+    editToken: "proof",
+  };
+  const move = taskRequest({
+    type: "task.patch",
+    task: origin,
+    fields: taskDiff(row, { ...row, period: "none", date: "" }),
+  });
+  expect(JSON.parse(JSON.stringify(move.body)).fields).toEqual({
+    plan_kind: "none",
+    plan_start: null,
+  });
+  expect(() =>
+    taskRequest({ type: "task.complete", task: done, completed: false }),
+  ).toThrow();
+});

@@ -1,0 +1,100 @@
+from app.core.types import uid
+from app.supervisor.backup import backup
+
+
+def view(c):
+    r = c.get("/api/v1/projects")
+    assert r.status_code == 200, r.text
+    return r.json()["data"]
+
+
+def send(c, action, *, proof=None, error=None, op=None, **payload):
+    p = proof or view(c)["proof"]
+    body = {
+        key: p[key]
+        for key in ("library_epoch", "library_id", "authorization_version", "edit_token")
+    }
+    r = c.post(
+        "/api/v1/projects",
+        json=dict(
+            **body,
+            expected_revision=p["revision"],
+            operation_id=op or uid(),
+            action=action,
+            **payload,
+        ),
+    )
+    if error:
+        assert r.status_code >= 400 and r.json()["error"]["code"] == error, r.text
+        return
+    assert r.status_code == 200, r.text
+    return r.json()["data"]
+
+
+def test_project_close_and_membership(client):
+    c = client
+    project = send(c, "create", title="稿件")["id"]
+    token = view(c)["proof"]
+    task = send(c, "link", id=project, title="书评")["target_id"]
+    send(c, "status", id=project, status="Done", proof=token, error="REVISION_CONFLICT")
+    send(c, "status", id=project, status="Done", error="OPEN_MEMBERS")
+    sub = send(c, "create", title="校订", parent_id=project)["id"]
+    send(c, "link", id=sub, target_id=task, error="TRANSFER_REQUIRED")
+    send(c, "link", id=sub, target_id=task, transfer=True)
+    send(c, "status", id=project, status="Done", error="OPEN_MEMBERS")
+    send(c, "complete", id=task)
+    send(c, "status", id=sub, status="Done")
+    send(c, "status", id=project, status="Done")
+    assert all(p["completed_at"] for p in view(c)["projects"])
+
+
+def test_upgrade_chain(client, db):
+    c = client
+    pid = send(c, "create", title="论文")["id"]
+    tid = send(c, "link", id=pid, title="调研")["target_id"]
+    sub = send(c, "relation", id=tid, title="阅读")["id"]
+    send(c, "complete", id=tid, error="OPEN_CHILDREN")
+    send(c, "relation", id=sub, target_id=tid, error="CYCLE")
+    send(c, "relation", id=tid, target_id=sub, relation="wait")
+    send(c, "relation", id=sub, target_id=tid, relation="wait", error="CYCLE")
+    cmd = dict(proof=view(c)["proof"], id=tid, op=uid(), child_actions={sub: "move"})
+    target = send(c, "upgrade", **cmd)["id"]
+    assert send(c, "upgrade", **cmd)["id"] == target
+    assert c.get("/api/v1/tasks/" + tid).json()["data"]["promoted_project_id"] == target
+    assert tid not in {r["id"] for r in c.get("/api/v1/tasks").json()["data"]["items"]}
+    send(c, "undo", id=target)
+    assert len(view(c)["projects"]) == 1
+    new = send(c, "upgrade", id=tid, child_actions={sub: "move"})["id"]
+    send(c, "link", id=new, kind="note", title="结论")
+    send(c, "undo", id=new, error="PROMOTION_CHANGED")
+    send(c, "undo", id=new, keep=True)
+    assert len(view(c)["projects"]) == 2
+    backup(db, db.config.root / "backups" / "projects.zip")
+
+
+def test_area_and_fields(client):
+    c = client
+    area = send(c, "create", title="个人成长", owner_type="area")["id"]
+    nid = send(c, "link", id=area, owner_type="area", kind="note", title="一")["target_id"]
+    pid = send(c, "create", area_id=area, title="学习")["id"]
+    for _ in range(2):
+        send(c, "link", id=pid, kind="note", target_id=nid)
+    assert len(view(c)["links"]) == 3
+    for key, value in (("boolean", False), ("number", 0), ("text", "abc")):
+        fid = send(c, "field", kind="note", title=key, field_type=key)["id"]
+        send(c, "value", id=fid, kind="note", target_id=nid, value=value)
+    send(
+        c,
+        "field",
+        kind="note",
+        title="新字段",
+        id=fid,
+        field_type="number",
+        error="CONVERSION_FAILED",
+    )
+    result = {r["field_id"]: r["value"] for r in view(c)["values"]}
+    assert result[fid] == "abc"
+    assert any(x is False for x in result.values())
+    assert any(type(x) in (float, int) and x == 0 for x in result.values())
+    send(c, "status", id=area, owner_type="area", status="Archived")
+    assert len(view(c)["links"]) == 3

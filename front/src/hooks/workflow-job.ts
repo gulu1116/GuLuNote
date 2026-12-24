@@ -14,6 +14,7 @@ export type WorkflowOutput = {
   }[];
 };
 export type WorkflowJob = {
+  apply_origin?: import("../lib/scope-preview").ApplyOrigin;
   id: string;
   state: string;
   phase?: string;
@@ -75,7 +76,7 @@ export function useWorkflowJob(context: string) {
     setSubmitting(true);
     setError("");
     try {
-      const r = await writeRecoverable("/ai/questions", body, context);
+      const r = await writeRecoverable("/ai/questions", body, context, true);
       setJob(undefined);
       setId(r.request_id);
       try {

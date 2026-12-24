@@ -1,3 +1,4 @@
+import { localFacts, occupies } from "./task-time";
 import {
   type Folder,
   type Note,
@@ -74,13 +75,75 @@ export function validateFolder(folders: Folder[], folder: Folder) {
   )
     throw Error("此位置已有同名目录，请使用其他名称");
 }
-export const excerpt = (body: string) =>
-  body
-    .replace(/^#[^\n]*\n+/, "")
-    .split(/\n\s*\n/)[0]
-    .replace(/[#>*`\[\]]/g, "")
-    .replace(/\n+/g, "")
+// Hide generated Markdown anchors even if a server excerpt ends mid-ID.
+export function previewText(body: string) {
+  return body.replace(
+    /\[([^\]\n]+)\]\(#(?:day|capture|summary|end|task|period)-[a-z0-9-]+(?:\)|$)/gi,
+    "$1",
+  );
+}
+// 单行 Markdown 转成预览文字：去掉引用、列表、待办与强调标记，保留链接文字。
+export function plainLine(line: string) {
+  return line
+    .trim()
+    .replace(/^(?:>\s?)+/, "")
+    .replace(/^#{1,6}\s+/, "")
+    .replace(/^(?:[-*+]|\d+[.)])\s+/, "")
+    .replace(/^\[[ xX]\]\s*/, "")
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/\*\*|__|~~|[*`]/g, "")
     .trim();
+}
+// 多行文字合成一行，行与行之间保留空格，避免“发布节奏2. 界面走查”这类粘连。
+export function plainText(markdown: string) {
+  return markdown
+    .split(/\r\n?|\n/)
+    .map(plainLine)
+    .filter(Boolean)
+    .join(" ");
+}
+export function excerpt(body: string) {
+  // A list response may stop halfway through a managed diary marker.
+  let hasCapture = false;
+  const text = previewText(
+    body
+      .replace(/^## \[快速捕捉\]\(#day-[a-f0-9-]+(?:\)|$)/gm, "")
+      .replace(/^\[速记\]\(#capture-[a-f0-9-]+(?:\)|$)/gm, () => {
+        hasCapture = true;
+        return "";
+      }),
+  )
+    .trimStart()
+    .replace(/^#[^\n]*\n+/, "");
+  // 取开头几段正文：跳过标题、代码块、公式和分隔线，表格只取单元格文字，凑够一行预览即可。
+  const parts: string[] = [];
+  let fenced = false,
+    length = 0;
+  for (const raw of text.split(/\r\n?|\n/)) {
+    const line = raw.trim();
+    if (/^(```|~~~)/.test(line)) {
+      fenced = !fenced;
+      continue;
+    }
+    if (
+      fenced ||
+      /^#{1,6}\s/.test(line) ||
+      line.startsWith("$$") ||
+      /^([-*_])(\s*\1){2,}$/.test(line) ||
+      (line.startsWith("|") && /^[\s:|-]+$/.test(line))
+    )
+      continue;
+    const clean = line.startsWith("|")
+      ? line.split("|").map(plainLine).filter(Boolean).join(" ")
+      : plainLine(line);
+    if (!clean) continue;
+    parts.push(clean);
+    length += clean.length;
+    if (length >= 160) break;
+  }
+  return parts.join(" ") || (hasCapture ? "速记" : "");
+}
 export function relativeTime(value: string) {
   const d = (Date.now() - new Date(value).getTime()) / 3600000;
   if (d < 0.017) return "刚刚";
@@ -121,20 +184,17 @@ export function taskInView(
   base = today(),
   current = today(),
 ) {
+  if (t.trashedAt || t.cancelledAt) return false;
   if (view === "all") return true;
+  if (view === "today") return !!localFacts(t, current).group;
+  if (view === "missed") return localFacts(t, current).missed;
   if (view === "overdue") return taskOverdue(t, base);
-  if (view === "long") return t.period === "none";
-  if (view === "day")
-    return (
-      (t.period === "day" && t.date === base) ||
-      t.due === base ||
-      (base === current && taskOverdue(t, base))
-    );
+  if (view === "long") return localFacts(t, current).unplanned;
   const rank: Record<string, number> = { day: 0, week: 1, month: 2, year: 3 };
   if (!(view in rank)) return false;
   const start = normalizePlanDate(view, base);
   const end = shiftPlanDate(view, base, 1);
-  if (t.due && t.due >= start && t.due < end) return true;
+  if (occupies(t, start, end)) return true;
   if (!t.date || !(t.period in rank) || rank[t.period] > rank[view])
     return false;
   return t.date < end && start < shiftPlanDate(t.period, t.date, 1);
@@ -163,13 +223,7 @@ export const taskPeriod = (t: Task) =>
       ];
 
 export function taskOverdue(t: Task, base = today()) {
-  return (
-    !t.done &&
-    !!(
-      (t.due && t.due < base) ||
-      (t.period === "day" && t.date && t.date < base)
-    )
-  );
+  return localFacts(t, base).group === "overdue";
 }
 export function shiftPlanDate(kind: string, value: string, delta: number) {
   const normalized = normalizePlanDate(kind, value);

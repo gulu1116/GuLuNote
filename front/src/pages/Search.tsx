@@ -1,11 +1,15 @@
+import "../styles/note-workspace.css";
+import { moveNoteFocus } from "./note-list";
 import { demoMode } from "../data/repository";
 import { searchServer } from "../data/server";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { sectionNames } from "../data/types";
 import {
   searchNotes,
+  previewText,
+  plainText,
   folderPath,
   relativeTime,
   descendants,
@@ -28,6 +32,7 @@ export function Search() {
   const { data } = useLibrary();
   const navigate = useNavigate(),
     [params, setParams] = useSearchParams();
+  const keyword = useRef<HTMLInputElement>(null);
   const q = params.get("q") || "";
   const [input, setInput] = useState(q),
     [limit, setLimit] = useState(30),
@@ -39,12 +44,50 @@ export function Search() {
         return [];
       }
     });
+  const [record, setRecord] = useState(() => {
+    try {
+      const off = localStorage.getItem("gulunote.searches.off");
+      return off === "0" || (off === null && recent.length > 0);
+    } catch {
+      return false;
+    }
+  });
+  const titleOnly = params.get("title") === "1";
   const scope = params.get("scope") || "all",
     tag = params.get("tag") || "",
     favorite = params.get("favorite") === "1",
     sort = params.get("sort") || "relevance",
     days = params.get("days") || "all",
     createdDays = params.get("createdDays") || "all";
+  const filterCount = [
+    scope !== "all",
+    !!tag,
+    favorite,
+    sort !== "relevance",
+    days !== "all",
+    createdDays !== "all",
+    titleOnly,
+  ].filter(Boolean).length;
+  const [expanded, setExpanded] = useState(filterCount > 0);
+  const invalid =
+    Array.from(params.keys()).some(
+      (k) =>
+        ![
+          "q",
+          "title",
+          "scope",
+          "tag",
+          "favorite",
+          "sort",
+          "days",
+          "createdDays",
+        ].includes(k) || params.getAll(k).length > 1,
+    ) ||
+    !["relevance", "time"].includes(sort) ||
+    [days, createdDays].some((d) => !["all", "7", "30"].includes(d)) ||
+    ["title", "favorite"].some(
+      (k) => params.has(k) && !["0", "1"].includes(params.get(k)!),
+    );
   const filter = (key: string, value: string) =>
     setParams(
       (prev) => {
@@ -80,7 +123,7 @@ export function Search() {
     return () => clearTimeout(t);
   }, [input, q, composing, setParams]);
   const saveRecent = (text: string) => {
-    if (!text.trim()) return;
+    if (!text.trim() || !record) return;
     const next = [
       text.trim(),
       ...recent.filter((x) => x !== text.trim()),
@@ -90,21 +133,44 @@ export function Search() {
       localStorage.setItem("gulunote.searches", JSON.stringify(next));
     } catch {}
   };
-  const [serverMatches, setServerMatches] = useState<
-      { id: string; excerpt: string }[]
-    >([]),
+  type Page = Awaited<ReturnType<typeof searchServer>>;
+  const [serverMatches, setServerMatches] = useState<Page["items"]>([]),
+    [next, setNext] = useState<string>(),
     [searchError, setSearchError] = useState("");
   const [searching, setSearching] = useState(!demoMode);
-  useEffect(() => {
-    setLimit(30);
-    if (demoMode) return;
+  const request = useRef<AbortController | null>(null);
+  function load(cursor?: string) {
+    request.current?.abort();
     const ctrl = new AbortController();
-    setSearchError("");
-    setServerMatches([]);
+    request.current = ctrl;
     setSearching(true);
-    searchServer(q, scope, tag, favorite, sort, ctrl.signal, days, createdDays)
-      .then((matches) => {
-        if (!ctrl.signal.aborted) setServerMatches(matches);
+    setSearchError("");
+    if (!cursor) {
+      setServerMatches([]);
+      setNext(undefined);
+    }
+    searchServer(
+      q,
+      scope,
+      tag,
+      favorite,
+      sort,
+      ctrl.signal,
+      days,
+      createdDays,
+      cursor,
+      titleOnly,
+    )
+      .then((page) => {
+        if (ctrl.signal.aborted) return;
+        setServerMatches((prev) =>
+          Array.from(
+            new Map(
+              [...(cursor ? prev : []), ...page.items].map((n) => [n.id, n]),
+            ).values(),
+          ),
+        );
+        setNext(page.next);
       })
       .catch((e) => {
         if (!ctrl.signal.aborted) setSearchError(e.message);
@@ -112,8 +178,33 @@ export function Search() {
       .finally(() => {
         if (!ctrl.signal.aborted) setSearching(false);
       });
-    return () => ctrl.abort();
-  }, [q, scope, tag, favorite, sort, days, createdDays, data]);
+  }
+  useEffect(() => {
+    setLimit(30);
+    if (invalid || demoMode || composing || input !== q) return;
+    load();
+    return () => request.current?.abort();
+  }, [
+    invalid,
+    q,
+    scope,
+    tag,
+    favorite,
+    sort,
+    days,
+    createdDays,
+    titleOnly,
+    composing,
+    input,
+  ]);
+  useEffect(() => {
+    if (serverMatches.length && serverMatches.length <= 30)
+      try {
+        const area = document.querySelector<HTMLElement>(".workspace");
+        if (area)
+          area.scrollTop = Number(sessionStorage.getItem(scrollKey) || 0);
+      } catch {}
+  }, [serverMatches, scrollKey]);
   const scoped = data!.notes
     .filter(
       (n) =>
@@ -139,29 +230,54 @@ export function Search() {
       )
       .map((a) => a.noteId),
   );
-  let results = demoMode
-    ? searchNotes(scoped, q)
-    : serverMatches.flatMap((match) => {
-        const n = scoped.find((n) => n.id === match.id);
-        return n ? [{ ...n, excerpt: match.excerpt }] : [];
-      });
+  let results = demoMode ? searchNotes(scoped, q) : [...serverMatches];
+  const byId = new Map(serverMatches.map((n) => [n.id, n]));
   for (const n of demoMode ? scoped : [])
     if (assetIds.has(n.id) && !results.some((x) => x.id === n.id))
       results.push(n);
-  if (sort === "time")
+  if (demoMode && sort === "time")
     results.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  if (invalid)
+    return (
+      <section className="content-panel glass search-page">
+        <p role="alert">原搜索条件暂不可用，未扩大范围。</p>
+        <code>{params.toString()}</code>
+        <button className="secondary" onClick={() => setParams({ q })}>
+          只保留关键词
+        </button>
+      </section>
+    );
   return (
-    <section className="content-panel glass">
+    <section className="content-panel glass search-page">
       <PageHead
-        kicker="FIND YOUR NOTES"
-        title="从一个词，找回一段思路"
-        description="关键词查找只使用知识库内容，不会自动发起 AI 调用。"
+        kicker=""
+        title="搜索笔记"
+        action={
+          <button
+            className="text-button"
+            onClick={() =>
+              navigate(
+                "/assistant" +
+                  (input.trim()
+                    ? "?q=" + encodeURIComponent(input.trim())
+                    : ""),
+              )
+            }
+          >
+            <Icon name="spark" /> AI 问答
+          </button>
+        }
       />
-      {searchError && <p role="alert">{searchError}</p>}
+      {searchError && (
+        <p role="alert">
+          {searchError} <button onClick={() => load()}>重新查询</button>
+        </p>
+      )}
       <form
         className="search-form"
         onSubmit={(e) => {
           e.preventDefault();
+          if (composing) return;
           setQuery(input);
           saveRecent(input);
         }}
@@ -169,6 +285,27 @@ export function Search() {
         <Icon name="search" />
         <input
           aria-label="关键词"
+          ref={keyword}
+          onKeyDown={(e) => {
+            if (
+              e.nativeEvent.isComposing ||
+              composing ||
+              searching ||
+              input !== q ||
+              e.key !== "ArrowDown"
+            )
+              return;
+            const first = e.currentTarget
+              .closest(".search-page")
+              ?.querySelector<HTMLButtonElement>(".result-row");
+            if (first) {
+              e.preventDefault();
+              first.focus({ preventScroll: true });
+              first.scrollIntoView({ block: "nearest" });
+            }
+          }}
+          type="search"
+          autoFocus
           placeholder="搜索标题、正文或附件文件名"
           value={input}
           onCompositionStart={() => setComposing(true)}
@@ -177,72 +314,120 @@ export function Search() {
         />
         <button className="primary">搜索</button>
       </form>
-      <div className="filter-row">
-        <select
-          className="secondary"
-          aria-label="搜索范围"
-          value={scope}
-          onChange={(e) => setScope(e.target.value)}
-        >
-          <option value="all">范围：全部笔记</option>
-          {Object.entries(sectionNames).map(([id, t]) => (
-            <option key={id} value={id}>
-              {t}
-            </option>
-          ))}
-          {data!.folders.map((f) => (
-            <option key={f.id} value={f.id}>
-              {folderPath(data!.folders, f.id, f.section)}
-            </option>
-          ))}
-        </select>
-        <select
-          className="secondary"
-          aria-label="标签筛选"
-          value={tag}
-          onChange={(e) => setTag(e.target.value)}
-        >
-          <option value="">全部标签</option>
-          {[...new Set(data!.notes.flatMap((n) => n.tags))].map((t) => (
-            <option key={t}>{t}</option>
-          ))}
-        </select>
-        <select
-          className="secondary"
-          aria-label="修改时间"
-          value={days}
-          onChange={(e) => setDays(e.target.value)}
-        >
-          <option value="all">修改时间：全部</option>
-          <option value="7">最近 7 天</option>
-          <option value="30">最近 30 天</option>
-        </select>
-        <select
-          className="secondary"
-          aria-label="创建时间"
-          value={createdDays}
-          onChange={(e) => setCreatedDays(e.target.value)}
-        >
-          <option value="all">创建时间：全部</option>
-          <option value="7">最近 7 天创建</option>
-          <option value="30">最近 30 天创建</option>
-        </select>
+      <div className="search-options">
         <button
-          className={`secondary ${favorite ? "chosen" : ""}`}
-          aria-pressed={favorite}
-          onClick={() => setFavorite(!favorite)}
+          className="text-button"
+          aria-controls="search-filters"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
         >
-          仅收藏
+          {expanded ? "收起筛选" : "筛选与排序"}
+          {filterCount ? " · " + filterCount : ""}
+          <Icon name={expanded ? "close" : "filter"} />
         </button>
-        <select
-          className="secondary"
-          aria-label="排序"
-          value={sort}
-          onChange={(e) => setSort(e.target.value)}
-        >
-          <option value="relevance">排序：相关度</option>
-          <option value="time">排序：修改时间</option>
-        </select>
+        {filterCount > 0 && (
+          <button
+            className="text-button"
+            onClick={() => setParams({ q: input }, { replace: true })}
+          >
+            重置筛选
+          </button>
+        )}
+      </div>
+      <div id="search-filters" hidden={!expanded}>
+        <div className="filter-row">
+          <select
+            className="secondary"
+            aria-label="搜索范围"
+            value={scope}
+            onChange={(e) => setScope(e.target.value)}
+          >
+            <option value="all">范围：全部笔记</option>
+            {Object.entries(sectionNames).map(([id, t]) => (
+              <option key={id} value={id}>
+                {t}
+              </option>
+            ))}
+            {data!.folders.map((f) => (
+              <option key={f.id} value={f.id}>
+                {folderPath(data!.folders, f.id, f.section)}
+              </option>
+            ))}
+          </select>
+          <select
+            className="secondary"
+            aria-label="标签筛选"
+            value={tag}
+            onChange={(e) => setTag(e.target.value)}
+          >
+            <option value="">全部标签</option>
+            {[...new Set(data!.notes.flatMap((n) => n.tags))].map((t) => (
+              <option key={t}>{t}</option>
+            ))}
+          </select>
+          <select
+            className="secondary"
+            aria-label="修改时间"
+            value={days}
+            onChange={(e) => setDays(e.target.value)}
+          >
+            <option value="all">修改时间：全部</option>
+            <option value="7">最近 7 天</option>
+            <option value="30">最近 30 天</option>
+          </select>
+          <select
+            className="secondary"
+            aria-label="创建时间"
+            value={createdDays}
+            onChange={(e) => setCreatedDays(e.target.value)}
+          >
+            <option value="all">创建时间：全部</option>
+            <option value="7">最近 7 天创建</option>
+            <option value="30">最近 30 天创建</option>
+          </select>
+          <button
+            className={`secondary ${favorite ? "chosen" : ""}`}
+            aria-pressed={favorite}
+            onClick={() => setFavorite(!favorite)}
+          >
+            仅收藏
+          </button>
+          <select
+            className="secondary"
+            aria-label="排序"
+            value={sort}
+            onChange={(e) => setSort(e.target.value)}
+          >
+            <option value="relevance">排序：相关度</option>
+            <option value="time">排序：修改时间</option>
+          </select>
+        </div>
+        {!demoMode && (
+          <label>
+            <input
+              type="checkbox"
+              checked={titleOnly}
+              onChange={(e) => filter("title", e.target.checked ? "1" : "0")}
+            />
+            只查标题
+          </label>
+        )}
+        <label>
+          <input
+            type="checkbox"
+            checked={record}
+            onChange={(e) => {
+              setRecord(e.target.checked);
+              try {
+                localStorage.setItem(
+                  "gulunote.searches.off",
+                  e.target.checked ? "0" : "1",
+                );
+              } catch {}
+            }}
+          />
+          记录最近搜索
+        </label>
       </div>
       {!q && recent.length > 0 && (
         <div className="recent-searches">
@@ -265,20 +450,29 @@ export function Search() {
           </button>
         </div>
       )}
-      <p className="inline-note">
+      <p className="inline-note" role="status">
         {searching
           ? "正在查找…"
           : searchError
             ? "查询未完成，请重试。"
-            : `找到 ${results.length} 篇笔记。`}
-        附件只搜索文件名，不检索文件内容。
+            : `已加载 ${results.length} 篇笔记。`}
       </p>
-      <div className="search-results">
-        {results.slice(0, limit).map((n) => {
-          const text = (n.bodyLoaded === false ? n.excerpt || "" : n.body)
-            .replace(/[#>*`]/g, "")
+      <div
+        className="search-results"
+        onKeyDown={(e) => moveNoteFocus(e, ".result-row", keyword.current)}
+      >
+        {results.slice(0, demoMode ? limit : undefined).map((n) => {
+          const match = byId.get(n.id),
+            file =
+              match?.reason === "attachment" ? match.attachments[0] : undefined;
+          const text = plainText(
+            previewText(n.bodyLoaded === false ? n.excerpt || "" : n.body),
+          )
             .replace(/\s+/g, " ")
             .trim();
+          const meta = [n.favorite && "★ 收藏", ...n.tags]
+            .filter(Boolean)
+            .join(" · ");
           const idx = text.toLowerCase().indexOf(q.toLowerCase());
           const snippet =
             (idx > 40 ? "…" : "") +
@@ -289,24 +483,41 @@ export function Search() {
               key={n.id}
               onClick={() => {
                 saveRecent(q);
-                navigate(`/notes/${n.id}?highlight=${encodeURIComponent(q)}`);
+                const dest = new URLSearchParams({
+                  highlight: match?.highlight || (match ? "" : q),
+                  rev: String(n.revision),
+                });
+                if (file) dest.set("asset", file.asset_id);
+                navigate("/notes/" + n.id + "?" + dest);
               }}
             >
               <h2>
                 <Highlight text={n.title} query={q} />
               </h2>
               <small>
-                {folderPath(data!.folders, n.folderId, n.section)} ·{" "}
-                {relativeTime(n.updatedAt)}
+                {match?.path ||
+                  folderPath(data!.folders, n.folderId, n.section)}{" "}
+                · {relativeTime(n.updatedAt)}
               </small>
-              <small>
-                {n.favorite ? "★ 收藏 · " : ""}
-                {n.tags.join(" · ")}
-              </small>
+              {meta && <small>{meta}</small>}
               <p>
                 <Highlight text={snippet} query={q} />
               </p>
-              {assetIds.has(n.id) && <small>匹配附件文件名</small>}
+              {match && match.reason !== "filter" ? (
+                <small>
+                  {
+                    (
+                      {
+                        title: "标题匹配",
+                        body: "正文匹配",
+                        attachment: "附件名称匹配",
+                      } as Record<string, string>
+                    )[match.reason]
+                  }
+                </small>
+              ) : (
+                assetIds.has(n.id) && <small>匹配附件文件名</small>
+              )}
             </button>
           );
         })}
@@ -316,14 +527,11 @@ export function Search() {
               <button
                 className="secondary"
                 onClick={() => {
-                  setScope("all");
-                  setTag("");
-                  setDays("all");
-                  setCreatedDays("all");
-                  setFavorite(false);
+                  if (!filterCount) setInput("");
+                  setParams({ q: filterCount ? input : "" }, { replace: true });
                 }}
               >
-                清空筛选
+                {filterCount ? "清空筛选" : "清空关键词"}
               </button>
             }
           >
@@ -331,7 +539,16 @@ export function Search() {
           </Empty>
         )}
       </div>
-      {results.length > limit && (
+      {next && !searchError && (
+        <button
+          className="text-button"
+          disabled={searching}
+          onClick={() => load(next)}
+        >
+          加载更多
+        </button>
+      )}
+      {demoMode && results.length > limit && (
         <button className="text-button" onClick={() => setLimit(limit + 30)}>
           加载更多
         </button>

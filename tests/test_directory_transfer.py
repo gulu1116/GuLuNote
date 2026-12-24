@@ -2,6 +2,7 @@ import base64
 from app.modules.transfer.archive import unpack, verify
 from app.worker.main import run_once
 from test_notes import post
+from test_note_lifecycle import recycle
 
 
 def test_folder_roundtrip_is_relative_and_ignores_trash(client, db, tmp_path):
@@ -15,7 +16,7 @@ def test_folder_roundtrip_is_relative_and_ignores_trash(client, db, tmp_path):
         "id"
     ]
     trashed = post(c, "/notes", folder_id=a, title="trashed").json()["data"]["id"]
-    assert post(c, f"/notes/{trashed}/trash", expected_revision="1").status_code == 200
+    assert recycle(c, "note", trashed, "1").status_code == 200
     e = post(c, "/exports", kind="folder_zip", target_ids=[a]).json()["data"]
     for _ in range(10):
         run_once(db)

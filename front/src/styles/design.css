@@ -225,12 +225,6 @@ h1 {
   font-size:11px;
   letter-spacing:1px
 }
-.home-grid {
-  display:grid;
-  grid-template-columns:minmax(0,1fr) 300px;
-  gap:24px;
-  align-items:start
-}
 .notes-panel {
   overflow:hidden
 }
@@ -333,33 +327,6 @@ h1 {
   padding:1px 6px;
   color:var(--sub)
 }
-.side-stack {
-  display:grid;
-  gap:20px
-}
-.task-card {
-  padding:20px
-}
-.card-title {
-  display:flex;
-  align-items:center;
-  justify-content:space-between;
-  gap:10px;
-  margin-bottom:14px
-}
-.card-title h2 {
-  font:19px/1.5 Title,serif;
-  margin:0
-}
-.card-title small {
-  color:var(--muted);
-  font-size:10px
-}
-.task-inner {
-  background:rgba(var(--paper),.94);
-  border-radius:10px;
-  padding:2px 12px
-}
 .task-item {
   display:flex;
   gap:10px;
@@ -385,49 +352,6 @@ h1 {
 .check svg {
   width:12px;
   height:12px
-}
-.task-body {
-  min-width:0
-}
-.task-body p {
-  margin:0;
-  font-size:12px
-}
-.task-body small {
-  font-size:10px;
-  color:var(--muted)
-}
-.task-footer {
-  border:0;
-  background:none;
-  padding:13px 0 0;
-  color:var(--sub);
-  font-size:11px;
-  display:flex;
-  align-items:center;
-  gap:5px
-}
-.task-footer svg {
-  height:13px
-}
-.pending-copy {
-  margin:0 0 14px;
-  font-size:11px;
-  color:var(--sub);
-  line-height:1.8
-}
-.pending-row {
-  padding:12px;
-  background:rgba(var(--paper),.94);
-  border-radius:9px;
-  margin-bottom:8px;
-  font-size:12px
-}
-.pending-row small {
-  display:block;
-  font-size:10px;
-  color:var(--muted);
-  margin-top:5px
 }
 .footer {
   font-size:10px;
@@ -574,13 +498,6 @@ dialog::backdrop {
 }
 
 @media(max-width:1200px) {
-.home-grid {
-  grid-template-columns:minmax(0,1fr) 270px;
-  gap:18px
-}
-.task-card {
-  padding:17px
-}
 .brand {
   font-size:24px
 }
@@ -591,12 +508,6 @@ dialog::backdrop {
 }
 
 @media(max-width:1000px) {
-.home-grid {
-  grid-template-columns:1fr
-}
-.side-stack {
-  grid-template-columns:1fr 1fr
-}
 .nav {
   padding-left:10px
 }
@@ -634,14 +545,6 @@ h1 {
 .hint {
   font-size:9px
 }
-.home-grid {
-  display:block
-}
-.side-stack {
-  display:grid;
-  grid-template-columns:1fr;
-  margin-top:20px
-}
 .panel-head {
   padding:15px 18px 0
 }
@@ -674,9 +577,6 @@ h1 {
 }
 .panel-head .text-button {
   font-size:10px
-}
-.task-card {
-  padding:20px
 }
 .bottom-nav {
   position:fixed;

@@ -12,7 +12,7 @@ from app.core.types import uid
 from app.infrastructure.db import Database
 from app.infrastructure.runtime_gate import atomic_json
 from app.modules.notes.schema import notes
-from app.supervisor import backup as maintenance
+from app.supervisor import backup as maintenance, cutover
 
 
 def migrate(db):
@@ -29,8 +29,8 @@ def migrate(db):
     )
 
 
-@pytest.mark.parametrize("phase", ["preparing", "switched", "completed"])
-def test_migration_recovers_interrupted_restore(client, db, tmp_path, monkeypatch, phase):
+@pytest.mark.parametrize("phase", ["switching", "switched", "released"])
+def test_migration_recovers_interrupted_restore(restore_copy, client, db, tmp_path, monkeypatch, phase):
     response = client.post(
         "/api/v1/notes",
         json={
@@ -52,11 +52,22 @@ def test_migration_recovers_interrupted_restore(client, db, tmp_path, monkeypatc
         ):
             raise SystemExit("simulated offline process interruption")
 
-    monkeypatch.setattr(maintenance, "atomic_json", interrupt)
+    monkeypatch.setattr(cutover, "atomic_json", interrupt)
     with pytest.raises(SystemExit):
-        maintenance.restore(db, archive, True)
+        restore_copy(archive)
     assert db.gate.intent.exists()
     result = migrate(db)
+    if phase == "switched":
+        # Activation survived, but writes remain blocked until explicit release.
+        assert result.returncode != 0
+        record = cutover.read(db.gate.journal)
+        assert record["phase"] == "verified"
+        active = Database(db.config)
+        try:
+            cutover.release(active, record["id"])
+        finally:
+            active.engine.dispose()
+        result = migrate(db)
     assert result.returncode == 0, result.stderr
     assert not db.gate.intent.exists()
     fresh = Database(db.config)
@@ -66,7 +77,7 @@ def test_migration_recovers_interrupted_restore(client, db, tmp_path, monkeypatc
                 "恢复前后保留这段正文"
             )
         journal = (db.config.root / "runtime/restore-journal.json").read_text()
-        assert ('"completed"' if phase == "completed" else '"rolled_back"') in journal
+        assert ('"aborted"' if phase == "switching" else '"released"') in journal
     finally:
         fresh.engine.dispose()
         db.gate.active.unlink(missing_ok=True)

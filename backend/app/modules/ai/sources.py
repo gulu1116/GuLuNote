@@ -7,11 +7,50 @@ from app.modules.search.service import scope_query
 from app.modules.assets.schema import assets, refs
 from app.modules.tasks.schema import tasks, task_links
 
-EXTRA_FIELDS = {"pdf_asset_ids", "include_tasks"}
+EXTRA_FIELDS = {"include_global", "pdf_asset_ids", "pdf_pages", "include_tasks", "task_ids", "collection_id"}
+
+
+def explicit_scope(scope):
+    """An exact set, independent of note links. Empty note_ids means no notes."""
+    if scope.get("kind") != "selected_objects":
+        require("project_ids" not in scope, "INVALID_INPUT", "请逐项选择项目", 422)
+        return False
+    require(set(scope) <= {"kind", "note_ids", "task_ids", "project_ids",
+                           "include_tasks", "include_archived"}
+            and type(scope.get("include_archived", False)) is bool,
+            "INVALID_INPUT", "请重新选择资料", 422)
+    count = 0
+    for key, limit in (("note_ids", 8), ("task_ids", 4), ("project_ids", 4)):
+        ids = scope.get(key, [])
+        require(isinstance(ids, list) and len(ids) <= limit
+                and all(isinstance(i, str) and len(i) == 36 for i in ids)
+                and len(set(ids)) == len(ids), "INVALID_INPUT", "资料选择无效", 422)
+        count += len(ids)
+    require(0 < count <= 8, "INVALID_INPUT", "请逐项选择一至八份资料", 422)
+    return True
 
 
 def note_scope(scope):
     return {k: v for k, v in scope.items() if k not in EXTRA_FIELDS}
+
+
+def eligible(tx, scope):
+    from app.modules.catalog.schema import closure, folders
+    from app.modules.notes.schema import notes
+
+    blocked = select(closure.c.descendant_id).join(
+        folders, folders.c.id == closure.c.ancestor_id
+    ).where(closure.c.library_id == tx.lid, folders.c.state != "active")
+    if "include_global" in scope:
+        require(scope["include_global"] is True and scope.get("kind") == "all"
+                and set(scope) <= {"kind", "include_global", "include_archived"},
+                "INVALID_INPUT", "全局依据不能与手选范围同时启用", 422)
+    if explicit_scope(scope):
+        ids = scope.get("note_ids", [])
+        if not ids:
+            return select(notes).where(False)
+        scope = dict(kind="selected_notes", note_ids=ids, include_archived=scope.get("include_archived", False))
+    return scope_query(tx.conn, tx.lid, note_scope(scope)).where(notes.c.folder_id.not_in(blocked))
 
 
 def canonical_scope(scope):
@@ -21,14 +60,17 @@ def canonical_scope(scope):
         value.pop("include_tasks", None)
     if not value.get("pdf_asset_ids"):
         value.pop("pdf_asset_ids", None)
-    for key in ["note_ids", "pdf_asset_ids"]:
+    for key in ["note_ids", "pdf_asset_ids", "task_ids", "project_ids"]:
         if isinstance(value.get(key), list):
             value[key] = sorted(value[key])
     return value
 
 
 def task_query(tx, scope, allowed):
-    query = select(tasks).where(tasks.c.library_id == tx.lid)
+    query = select(tasks).where(tasks.c.library_id == tx.lid, tasks.c.trashed_at.is_(None),
+                                tasks.c.promoted_project_id.is_(None))
+    if scope["kind"] == "selected_objects":
+        return query.where(tasks.c.id.in_(scope.get("task_ids", [])))
     if scope["kind"] != "all":
         query = query.where(
             tasks.c.id.in_(
@@ -53,6 +95,7 @@ def asset(tx, id):
                 assets.c.state == "ready",
                 assets.c.id.in_(
                     select(refs.c.asset_id).where(
+                        refs.c.ref_owner_id == assets.c.owner_note_id,
                         refs.c.ref_kind.in_(["current", "explicit", "pending_insert"])
                     )
                 ),
@@ -69,8 +112,8 @@ def validate(tx, request, evidence):
     scope = request["scope_json"]
     allowed = {
         n["id"]: n
-        for n in tx.conn.execute(scope_query(tx.conn, tx.lid, note_scope(scope))).mappings()
-    }
+        for n in tx.conn.execute(eligible(tx, scope)).mappings()
+    } if scope["kind"] != "all" or any(e["note_id"] for e in evidence) else {}
     for e in evidence:
         require(e["state"] == "active", "SOURCES_CHANGED", "来源已不可用")
         kind = e.get("source_kind", "note")
@@ -80,14 +123,24 @@ def validate(tx, request, evidence):
                 .mappings()
                 .first()
             )
-            valid = scope.get("include_tasks") and row and task_hash(row) == e["content_hash"]
+            valid = ((scope.get("include_global") or scope.get("include_tasks")) and row and task_hash(row) == e["content_hash"]
+                     and ("task_ids" not in scope or row["id"] in scope["task_ids"]))
+        elif kind == "project":
+            from .materials import project_evidence
+            valid = ((scope.get("include_global") or (scope["kind"] == "selected_objects"
+                     and e["source_id"] in scope.get("project_ids", [])))
+                     and project_evidence(tx, [e["source_id"]])[0]["content_hash"] == e["content_hash"])
         elif kind == "pdf":
             row = asset(tx, e["source_id"])
             valid = (
                 row["id"] in scope.get("pdf_asset_ids", [])
+                and row["owner_note_id"] == e["note_id"]
                 and row["owner_note_id"] in allowed
                 and row["sha256"] == e["content_hash"]
             )
+        elif kind != "note":
+            from . import global_extras
+            valid = scope.get("include_global") and kind in global_extras.SOURCE_KINDS and global_extras.valid(tx, e)
         else:
             row = allowed.get(e["note_id"])
             valid = row and row["content_hash"] == e["content_hash"]
@@ -97,32 +150,35 @@ def validate(tx, request, evidence):
 
 def task_evidence(tx, scope, allowed):
     require(type(scope.get("include_tasks", False)) is bool, "INVALID_INPUT", "待办范围无效", 422)
-    if not scope.get("include_tasks"):
+    ids = scope.get("task_ids", [])
+    require(isinstance(ids, list) and len(ids) <= 4 and all(isinstance(i, str) for i in ids)
+            and len(set(ids)) == len(ids) and bool(ids) == scope.get("include_tasks", False),
+            "INVALID_INPUT", "请逐项选择最多四项任务并重新预览", 422)
+    if not ids:
         return [], 0
     rows = list(
         tx.conn.execute(
-            task_query(tx, scope, allowed).order_by(
-                tasks.c.completed_at.is_not(None), tasks.c.updated_at.desc()
-            )
+            task_query(tx, scope, allowed).where(tasks.c.id.in_(ids)).order_by(tasks.c.id)
         ).mappings()
     )
-    evidence = []
-    for t in rows[:4]:
-        evidence.append(
-            dict(
-                note_id=None,
-                source_kind="task",
-                source_id=t["id"],
-                source_revision=t["revision"],
-                content_hash=task_hash(t),
-                title=t["title"],
-                path_json=["计划与待办"],
-                anchor="",
-                state="active",
-                excerpt=f"事项：{t['title']}\n状态：{'已完成' if t['completed_at'] else '未完成'}\n计划类型：{t['plan_kind']}\n计划起始：{t['plan_start'] or '未安排'}\n截止：{t['due_date'] or '未设置'}\n最近修改：{t['updated_at']}\n说明：{t['description'][:2000]}",
-            )
-        )
-    return evidence, len(rows)
+    require(len(rows) == len(ids), "SOURCES_CHANGED", "所选任务已变化")
+    return [task_source(t) for t in rows], len(rows)
+
+
+def task_source(t, limit=2000):
+    return dict(
+        note_id=None,
+        source_kind="task",
+        source_id=t["id"],
+        source_revision=t["revision"],
+        content_hash=task_hash(t),
+        title=t["title"],
+        path_json=["计划与待办"],
+        metadata_json={"partial": len(t["description"]) > limit},
+        anchor="",
+        state="active",
+        excerpt=f"事项：{t['title']}\n状态：{'已完成' if t['completed_at'] else '未完成'}\n计划类型：{t['plan_kind']}\n计划起始：{t['plan_start'] or '未安排'}\n截止：{t['due_date'] or '未设置'}\n最近修改：{t['updated_at']}\n说明：{t['description'][:limit]}",
+    )
 
 
 def redact_jobs(tx, ids):
@@ -134,6 +190,8 @@ def redact_jobs(tx, ids):
     ))).mappings():
         payload = dict(job["payload_json"])
         payload.pop("selection", None)
+        payload.pop("apply_origin", None)
+        payload.pop("frozen", None)
         payload.pop("context_summary", None)
         tx.conn.execute(update(jobs).where(jobs.c.id == job["id"]).values(payload_json=payload))
 

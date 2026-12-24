@@ -5,9 +5,11 @@ from app.modules.ai import service
 from app.modules.ai.provider import invoke
 from app.worker.main import run_once
 from test_notes import post
+from ai_commands import confirmed_post, enable
 
 
 def setup_agent(client):
+    enable(client)
     provider = post(
         client,
         "/providers",
@@ -33,11 +35,24 @@ def setup_agent(client):
     return provider["id"], note, other
 
 
+def simulate_reply(monkeypatch, reply):
+    # Exercise dispatch authorization on each request, including tool follow-ups.
+    def respond(request):
+        content = json.dumps(reply(request))
+        return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
+
+    monkeypatch.setattr(
+        service, "invoke",
+        lambda *args: invoke(*args, httpx.MockTransport(respond)),
+    )
+
+
 def ask(client, pid, note):
-    return post(
+    return confirmed_post(
         client,
         "/ai/questions",
         provider_id=pid,
+        expected_provider_revision="2",
         question="有什么处理办法？",
         scope={"kind": "selected_notes", "note_ids": [note]},
     ).json()["data"]
@@ -93,11 +108,16 @@ def test_agent_rejects_unknown_tools_and_out_of_scope_reads(client, db, monkeypa
         "extra_scope": {"action": "search_notes", "query": "秘密", "scope": {"kind": "all"}},
         "wrong_type": {"action": "read_note", "note_id": {}},
     }
-    monkeypatch.setattr(service, "invoke", lambda *args: commands[attack])
+    simulate_reply(monkeypatch, lambda *args: commands[attack])
     request = ask(client, pid, note)
+    url = "/api/v1/ai/requests/" + request["request_id"]
+    approved = client.get(url).json()["data"]["evidence"]
+    assert [item["note_id"] for item in approved] == [note]
     run_once(db)
-    result = client.get("/api/v1/ai/requests/" + request["request_id"]).json()["data"]
-    assert result["state"] == "failed" and result["evidence"] == []
+    result = client.get(url).json()["data"]
+    assert result["state"] == "needs_confirmation" and result["evidence"] == approved
+    assert "OUTSIDE_SCOPE_CANARY_726" not in json.dumps(result)
+    assert set(result["result_json"]) == {"error"}
     assert result["result_json"]["error"] in {
         "AGENT_SCOPE_VIOLATION",
         "AGENT_TOOL_REJECTED",
@@ -114,11 +134,12 @@ def test_agent_step_limit_and_cancel_stop_further_model_calls(client, db, monkey
         calls.append(1)
         return {"action": "search_notes", "query": "没有匹配的字串"}
 
-    monkeypatch.setattr(service, "invoke", forever)
+    simulate_reply(monkeypatch, forever)
     request = ask(client, pid, note)
     run_once(db)
     result = client.get("/api/v1/ai/requests/" + request["request_id"]).json()["data"]
-    assert result["state"] == "failed" and result["result_json"]["error"] == "AGENT_STEP_LIMIT"
+    assert result["state"] == "needs_confirmation"
+    assert result["result_json"] == {"error": "AGENT_STEP_LIMIT"}
     assert len(calls) == 8
     request = ask(client, pid, note)
 
@@ -126,7 +147,7 @@ def test_agent_step_limit_and_cancel_stop_further_model_calls(client, db, monkey
         post(client, f"/ai/requests/{request['request_id']}/cancel")
         return {"action": "final", "result": {"answer": "迟到答案", "citations": []}}
 
-    monkeypatch.setattr(service, "invoke", cancel)
+    simulate_reply(monkeypatch, cancel)
     run_once(db)
     result = client.get("/api/v1/ai/requests/" + request["request_id"]).json()["data"]
     assert result["state"] == "cancelled" and result["result_json"] is None
@@ -146,7 +167,7 @@ def test_agent_source_deletion_during_followup_clears_evidence(client, db, monke
         post(client, "/deletions", preview_token=preview)
         return {"action": "final", "result": {"answer": "不得落库的旧摘录", "citations": ["E1"]}}
 
-    monkeypatch.setattr(service, "invoke", model)
+    simulate_reply(monkeypatch, model)
     request = ask(client, pid, note)
     run_once(db)
     result = client.get("/api/v1/ai/requests/" + request["request_id"]).json()["data"]
@@ -164,7 +185,7 @@ def test_agent_keeps_new_sources_in_final_citation_whitelist(client, db, monkeyp
     ]
     if not wrapped:
         replies[-1] = replies[-1]["result"]
-    monkeypatch.setattr(service, "invoke", lambda *args: replies.pop(0))
+    simulate_reply(monkeypatch, lambda *args: replies.pop(0))
     request = ask(client, pid, note)
     run_once(db)
     result = client.get("/api/v1/ai/requests/" + request["request_id"]).json()["data"]
@@ -212,6 +233,7 @@ def test_cancelling_during_retry_prevents_another_external_dispatch(client, db, 
 
 @pytest.mark.parametrize("shape", ["direct", "explicit_exec", "explicit_null", "blank_summary"])
 def test_agent_analysis_direct_final_keeps_source_and_tool_validation(client, db, monkeypatch, shape):
+    enable(client)
     provider = post(client, "/providers", display_name="合成分析", kind="mock").json()["data"]
     note = post(client, "/notes", title="受测分析", markdown="校验失败禁止覆盖原库。").json()["data"]
     value = {"summary": "校验失败禁止覆盖原库。", "keywords": ["校验"],
@@ -221,7 +243,7 @@ def test_agent_analysis_direct_final_keeps_source_and_tool_validation(client, db
     elif shape == "blank_summary":
         value["summary"] = "   "
     monkeypatch.setattr(service, "invoke", lambda *args: value.copy())
-    ack = post(client, "/ai/analyses", note_id=note["id"], source_revision=note["revision"],
+    ack = confirmed_post(client, "/ai/analyses", note_id=note["id"], source_revision=note["revision"],
                provider_id=provider["id"], mode="agent").json()["data"]
     assert run_once(db)
     result = client.get("/api/v1/ai/requests/" + ack["request_id"]).json()["data"]

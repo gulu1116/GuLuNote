@@ -6,7 +6,7 @@ from sqlalchemy import select
 from app.core.types import uid
 from app.modules.catalog.schema import folders, closure
 from .schema import notes
-from . import service
+from . import service, lifecycle
 
 
 def expire(tx, at):
@@ -14,7 +14,9 @@ def expire(tx, at):
     if type(days) is not int or days not in {30, 90, 365}:
         return 0
     cutoff = datetime.fromtimestamp(at, timezone.utc).replace(tzinfo=None) - timedelta(days=days)
-    removed = 0
+    groups = []
+    covered = set()
+    members = set()
     for table, kind in [(folders, "folder"), (notes, "note")]:
         roots = list(
             tx.conn.execute(
@@ -29,6 +31,8 @@ def expire(tx, at):
             ).scalars()
         )
         for id in roots:
+            if id in covered or len(groups) >= 20:
+                continue
             current = tx.conn.execute(select(table).where(table.c.id == id)).mappings().first()
             if not current or current["state"] != "trashed":
                 continue
@@ -55,13 +59,20 @@ def expire(tx, at):
                     for state, trashed_at in contents
                 ):
                     continue
-            preview = service.preview(
-                tx, SimpleNamespace(target_type="trash_" + kind, target_id=id)
-            )
-            service.delete_confirm(
-                tx, SimpleNamespace(preview_token=preview["preview_token"], operation_id=uid())
-            )
-            removed += 1
-            if removed >= 20:
-                return removed
-    return removed
+                if covered.intersection(ids):
+                    continue
+                covered.update(ids)
+                members.update(tx.conn.scalars(select(notes.c.id).where(notes.c.folder_id.in_(ids))))
+            elif id in members:
+                continue
+            else:
+                members.add(id)
+            groups.append(("trash_" + kind, id))
+    if groups:
+        with lifecycle.availability(tx, members, False):
+            for kind, target in groups:
+                preview = service.preview(tx, SimpleNamespace(target_type=kind, target_id=target))
+                service.delete_confirm(
+                    tx, SimpleNamespace(preview_token=preview["preview_token"], operation_id=uid())
+                )
+    return len(groups)

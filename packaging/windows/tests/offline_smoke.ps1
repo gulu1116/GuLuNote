@@ -6,7 +6,8 @@ if (Test-Path $Cli) { throw 'Use a fresh Windows snapshot for this clean install
 $Report=@{installer_sha256=(Get-FileHash $InstallerPath -Algorithm SHA256).Hash.ToLowerInvariant();os=[Environment]::OSVersion.Version.ToString();cases=@{};status='incomplete'}
 $Install=Start-Process $InstallerPath -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/LOG=`"$EvidencePath\install.log`"") -PassThru -Wait
 if ($Install.ExitCode -ne 0) { throw "Clean installation failed or requires restart: $($Install.ExitCode)" }
-Remove-Item Env:\GULUNOTE_DESKTOP_ROOT -ErrorAction SilentlyContinue
+. "$PSScriptRoot\maintenance_smoke.ps1"
+Initialize-SmokeLibrary $Cli $EvidencePath
 $Service=Start-Process $Cli -ArgumentList @('start','--no-browser') -RedirectStandardOutput "$EvidencePath\service.stdout.log" -RedirectStandardError "$EvidencePath\service.stderr.log" -PassThru
 try {
     $Ready=$false
@@ -31,6 +32,7 @@ try {
     $Fixture='{"title":"\u4e2d\u6587\u7b14\u8bb0","markdown":"# \u4e2d\u6587\u7b14\u8bb0\n\nWindows offline test\n\n```mermaid\ngraph LR\nA-->B\n```\n\nFormula: $a^2+b^2=c^2$"}' | ConvertFrom-Json
     $Note=Call-Api '/notes' @{title=$Fixture.title;markdown=$Fixture.markdown} 'POST'
     $NoteId=$Note.id
+    $Note=Call-Api "/notes/$NoteId"
     Add-Type -AssemblyName System.Drawing
     $Bitmap=New-Object Drawing.Bitmap(1200,800)
     $Graphics=[Drawing.Graphics]::FromImage($Bitmap)
@@ -41,7 +43,7 @@ try {
     $null=Invoke-RestMethod "$Origin/api/v1/uploads/$($Upload.upload_id)/body" -WebSession $WebSession -Headers $Headers -Method PUT -ContentType 'application/octet-stream' -Body $Image
     $Asset=Call-Api "/uploads/$($Upload.upload_id)/complete" @{} 'POST'
     $AssetId=$Asset.asset_id
-    $null=Call-Api "/notes/$NoteId/content" @{writer_id=[guid]::NewGuid().ToString();client_seq='1';base_revision='1';save_kind='manual';title=$Fixture.title;markdown=($Fixture.markdown+"`n`n![offline](asset:$AssetId)")} 'PUT'
+    $null=Call-Api "/notes/$NoteId/content" @{writer_id=[guid]::NewGuid().ToString();client_seq='1';library_id=$Boot.data.library_id;edit_token=$Note.edit_token;base_revision=$Note.revision;base_content_hash=$Note.content_hash;save_kind='manual';title=$Fixture.title;markdown=($Fixture.markdown+"`n`n![offline](asset:$AssetId)")} 'PUT'
     $Thumbnail=$false
     for ($Attempt=0;$Attempt -lt 120;$Attempt++) {
         $Assets=Call-Api "/notes/$NoteId/assets"
@@ -67,26 +69,12 @@ try {
     }
     & $Cli backup --output "$EvidencePath\library.zip"
     if ($LASTEXITCODE -ne 0) {throw 'Installed backup failed'}
-    & $Cli restore --input "$EvidencePath\library.zip" --replace-existing
-    if ($LASTEXITCODE -ne 0) {throw 'Installed restore failed'}
-    $Boot=Invoke-RestMethod "$Origin/api/v1/bootstrap" -SessionVariable WebSession
-    $Headers=@{'X-CSRF-Token'=$Boot.data.csrf_token;'X-Library-Epoch'=$Boot.data.library_epoch}
-    $Restored=Call-Api "/notes/$NoteId"
-    if (-not $Restored.markdown.Contains('Windows offline test')) {throw 'Restored note missing'}
-    $null=Invoke-WebRequest "$Origin/api/v1/assets/$AssetId/download" -WebSession $WebSession -UseBasicParsing -OutFile "$EvidencePath\restored.png"
-    if ((Get-FileHash "$EvidencePath\restored.png" -Algorithm SHA256).Hash -ne $ExpectedHash) {throw 'Restored attachment hash mismatch'}
-    $RestoredThumbnail=$false
-    for ($Attempt=0;$Attempt -lt 120;$Attempt++) {
-        try {
-            $null=Invoke-WebRequest "$Origin/api/v1/assets/$AssetId/thumbnail" -WebSession $WebSession -UseBasicParsing -OutFile "$EvidencePath\restored-thumbnail.png"
-            $RestoredThumbnail=$true;break
-        } catch {Start-Sleep -Milliseconds 500}
-    }
-    if (-not $RestoredThumbnail) {throw 'Restored thumbnail did not become available'}
-    $Report.cases=@{installation='pass';first_start='pass';note='pass';attachment_sha256='pass';thumbnail='pass';markdown_export='pass';pdf_export='pass';backup_restore='pass';restored_thumbnail='pass'}
-    $Report.status='smoke_passed'
+    Test-OfflineRestore $Cli $Service $EvidencePath
+    $Report.restore_check=@{note_id=$NoteId;asset_id=$AssetId;expected_hash=$ExpectedHash}
+    $Report.cases=@{installation='pass';first_start='pass';note='pass';attachment_sha256='pass';thumbnail='pass';markdown_export='pass';pdf_export='pass';offline_restore_verified='pass';restored_note='pending_release';restored_attachment='pending_release';restored_thumbnail='pending_release'}
+    $Report.status='partial_pending_release'
 } finally {
-    & $Cli stop
+    if (-not $Service.HasExited) { & $Cli stop }
     if (-not $Service.WaitForExit(90000)) {throw 'Installed application did not stop safely'}
     $Report | ConvertTo-Json -Depth 10 | Set-Content -Encoding UTF8 "$EvidencePath\offline-smoke.json"
 }

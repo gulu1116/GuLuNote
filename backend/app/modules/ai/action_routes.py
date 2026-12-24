@@ -8,6 +8,7 @@ from app.core.errors import require
 from app.infrastructure.uow import transact
 from app.main import response, respond
 from .schema import artifacts, requests, citations
+from .history import readable
 from . import actions
 
 
@@ -43,7 +44,7 @@ def register(app):
             require(
                 conn.scalar(
                     select(requests.c.id).where(
-                        requests.c.id == id, requests.c.library_id == lib["id"]
+                        requests.c.id == id, readable(requests, lib)
                     )
                 ),
                 "NOT_FOUND",
@@ -65,7 +66,7 @@ def register(app):
                         (artifacts.c.request_id == id)
                         | artifacts.c.action_key.in_(list(task_keys)),
                         artifacts.c.library_id == lib["id"],
-                        artifacts.c.epoch == lib["epoch"],
+                        readable(artifacts, lib),
                     )
                 ).mappings()
             ]

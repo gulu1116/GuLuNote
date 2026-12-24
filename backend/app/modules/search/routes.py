@@ -3,7 +3,9 @@ from datetime import datetime, timezone
 from typing import Literal
 from sqlalchemy import select
 from app.infrastructure.schema import heads
-from app.infrastructure.pagination import page
+from app.core.errors import require
+from app.core.types import digest
+from .cursor import encode, decode
 from app.main import response
 from . import service
 
@@ -25,9 +27,10 @@ def register(app):
         updated_since: datetime | None = None,
         created_since: datetime | None = None,
         cursor: str | None = None,
+        title_only: bool = False,
         limit: int = 30,
     ):
-        scope = {"kind": scope_kind}
+        scope = {"kind": scope_kind, "include_archived": False}
         if folder_id:
             scope["folder_id"] = folder_id
         if section_id:
@@ -40,36 +43,24 @@ def register(app):
         created = created_since
         if created and created.tzinfo is not None:
             created = created.astimezone(timezone.utc).replace(tzinfo=None)
-        with db.engine.connect() as c:
-            lid = db.identity(c)["id"]
-            rev = c.scalar(select(heads.c.search_revision).where(heads.c.library_id == lid))
+        require(1 <= limit <= 100, "INVALID_INPUT", "分页数量无效", 422)
+        secret = (db.config.root / "secrets/session.key").read_bytes()
+        with db.engine.connect().execution_options(isolation_level="REPEATABLE READ") as c:
+            lib = db.identity(c)
+            lid = lib["id"]
+            head = c.execute(select(heads).where(heads.c.library_id == lid)).mappings().one()
+            rev = head["search_revision"]
+            binding = digest([lid, lib["epoch"], head["authorization_version"], head["tree_revision"],
+                              rev, q, scope, tag_ids, favorite, sort, title_only, limit,
+                              since.isoformat() if since else None,
+                              created.isoformat() if created else None])
             rows = service.search(
-                c,
-                lid,
-                q,
-                scope,
-                tag_ids.split(",") if tag_ids else [],
-                favorite,
-                sort,
-                since,
-                created,
+                c, lid, q, scope, tag_ids.split(",") if tag_ids else [], favorite, sort,
+                since, created, after=decode(secret, binding, cursor), limit=limit+1,
+                title_only=title_only,
             )
-        result = page(
-            rows,
-            cursor,
-            limit,
-            [
-                q,
-                scope,
-                tag_ids,
-                favorite,
-                sort,
-                since.isoformat() if since else None,
-                created.isoformat() if created else None,
-                str(rev),
-            ],
-            (db.config.root / "secrets/session.key").read_bytes(),
-        )
-        result["search_revision"] = str(rev)
-        result["query_mode"] = "keyword"
+        more = len(rows) > limit
+        result = dict(items=rows[:limit], has_more=more, search_revision=str(rev),
+                      query_mode="title" if title_only else "keyword",
+                      next_cursor=encode(secret, binding, rows[limit-1]) if more else None)
         return response(request, result)

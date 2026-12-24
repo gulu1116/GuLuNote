@@ -2,6 +2,7 @@ param(
     [Parameter(Mandatory=$true)][string]$Version,
     [ValidateSet('Candidate')][string]$Configuration = 'Candidate',
     [Parameter(Mandatory=$true)][string]$CachePath,
+    [string[]]$TrialBuilds = @(),
     [switch]$Offline,
     [switch]$AllowDirty,
     [string]$SigningProfile
@@ -10,6 +11,8 @@ param(
 Set-Location -LiteralPath $RepoRoot
 if ($env:OS -ne 'Windows_NT' -or -not [Environment]::Is64BitOperatingSystem) { throw 'Windows x64 build environment required' }
 if ($Version -notmatch '^\d+\.\d+\.\d+(-[A-Za-z0-9.-]+)?$') { throw 'Invalid version' }
+$Product = (Get-Content -Raw -LiteralPath "$RepoRoot\front\package.json" | ConvertFrom-Json).version
+if ($Version -cne $Product) { throw "Build version must match the frontend package" }
 $Source = Get-SourceInfo
 $Dirty = $Source.dirty
 if ($Dirty -and -not $AllowDirty) { throw 'Use a clean source checkout; internal test builds require -AllowDirty' }
@@ -29,6 +32,7 @@ $Wheelhouse = Join-Path $CachePath 'wheelhouse'
 $PipArgs = @('-m','pip','install','--no-index','--find-links',$Wheelhouse,'-r',"$RepoRoot\requirements.lock",'-r',"$PSScriptRoot\requirements-windows.lock",'-r',"$PSScriptRoot\requirements-build.lock")
 Invoke-Checked $Python $PipArgs
 Invoke-Checked $Python @('-m','pip','install','--no-index','--no-build-isolation','--no-deps',$RepoRoot)
+Invoke-Checked $Python @("-c", "import app, importlib.metadata as m; assert app.__version__ == m.version('gulunote-system') == '$Version'")
 $env:VITE_DATA_MODE = 'api'
 $NpmArgs = @('--prefix',"$RepoRoot\front",'ci','--cache',"$CachePath\npm")
 if ($Offline) { $NpmArgs += '--offline' }
@@ -51,6 +55,7 @@ Get-ChildItem "$Stage\backend\migrations" -Directory -Recurse -Filter '__pycache
 Copy-Item "$RepoRoot\front\public\assets\fonts\OFL-*.txt" "$Stage\licenses"
 Copy-Item "$PSScriptRoot\dependencies.lock.json" "$Stage\licenses\dependency-lock.json"
 $ManifestArgs = @("$PSScriptRoot\payload.py",'create','--root',$Stage,'--repo',$RepoRoot,'--version',$Version)
+foreach ($Bundle in $TrialBuilds) { $ManifestArgs += @('--trial-build', $Bundle) }
 if ($Dirty) { $ManifestArgs += '--dirty' }
 Invoke-Checked $Python $ManifestArgs
 & "$PSScriptRoot\verify-payload.ps1" -PayloadPath $Stage -PythonPath $Python
@@ -59,16 +64,19 @@ Invoke-Checked $Python @('-m','PyInstaller','--noconfirm','--workpath',"$Work\py
 $env:PYTHONPATH = "$RepoRoot\backend"
 Invoke-Checked $Python @('-m','PyInstaller','--noconfirm','--onefile','--windowed','--name','GuLuNote','--specpath',"$Work\bootstrap-spec",'--workpath',"$Work\bootstrap-gui",'--distpath',"$Work\bootstrap","$PSScriptRoot\bootstrap.py")
 Invoke-Checked $Python @('-m','PyInstaller','--noconfirm','--onefile','--console','--name','GuLuNote.Cli','--specpath',"$Work\bootstrap-spec",'--workpath',"$Work\bootstrap-cli",'--distpath',"$Work\bootstrap","$PSScriptRoot\bootstrap.py")
-@{version=$Version} | ConvertTo-Json | Set-Content -Encoding UTF8 "$Work\installed.json"
 foreach ($Script in @('uninstall-firewall.ps1','install-isolation-host.ps1','uninstall-isolation-host.ps1')) {Copy-Item "$PSScriptRoot\$Script" "$Work\$Script"}
 Invoke-Checked $Python @("$PSScriptRoot\tests\frozen_smoke.py","$Work\frozen\GuLuNoteApp\GuLuNote.Cli.exe","$Work\smoke")
 if ($SigningProfile) {
     if (-not (Test-Path -LiteralPath $SigningProfile)) { throw 'Signing profile must be a local PowerShell signing script' }
     foreach ($File in @("$Work\bootstrap\GuLuNote.exe","$Work\bootstrap\GuLuNote.Cli.exe","$Work\frozen\GuLuNoteApp\GuLuNote.App.exe","$Work\frozen\GuLuNoteApp\GuLuNote.Cli.exe")) { & $SigningProfile $File; if ($LASTEXITCODE -ne 0) { throw 'Signing failed' } }
 }
+$CliHash = (Get-FileHash "$Work\frozen\GuLuNoteApp\GuLuNote.Cli.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
+$ManifestHash = (Get-FileHash "$Stage\payload-manifest.json" -Algorithm SHA256).Hash.ToLowerInvariant()
+$Slot = "$Version-b" + $CliHash.Substring(0,16) + $ManifestHash.Substring(0,16)
+@{version=$Version;slot=$Slot;cli=$CliHash;manifest=$ManifestHash} | ConvertTo-Json | Set-Content -Encoding UTF8 "$Work\installed.json"
 $Iscc = Join-Path $CachePath 'tools\inno\ISCC.exe'
 $Vc = Assert-Asset ($Assets | Where-Object id -eq 'vcredist') $CachePath
-Invoke-Checked $Iscc @("/DAppVersion=$Version","/DWorkRoot=$Work","/DOutputRoot=$Output","/DVCRedist=$Vc","$PSScriptRoot\installer.iss")
+Invoke-Checked $Iscc @("/DAppVersion=$Version","/DBuildSlot=$Slot","/DWorkRoot=$Work","/DOutputRoot=$Output","/DVCRedist=$Vc","$PSScriptRoot\installer.iss")
 $Installer = Join-Path $Output "GuLuNote-$Version-windows-x64-setup.exe"
 if ($SigningProfile) { & $SigningProfile $Installer; if ($LASTEXITCODE -ne 0) { throw 'Installer signing failed' } }
 $Signed = (Get-AuthenticodeSignature -LiteralPath $Installer).Status -eq 'Valid'

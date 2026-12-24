@@ -1,35 +1,89 @@
-.planner-page {
-  max-width: none;
+.workspace .planner-page {
+  max-width: 1400px;
+  margin-inline: auto;
+  padding-top: 14px;
 }
-.planner-page .page-head {
-  margin-bottom: 20px;
+.planner-page .task-search-toggle {
+  display: none;
 }
-.planner-workspace {
-  display: grid;
-  grid-template-columns: 160px minmax(0, 1fr);
-  gap: 24px;
-  align-items: start;
-}
-.planner-nav {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  position: sticky;
-  top: 80px;
-}
-.planner-nav button {
-  display: flex;
-  justify-content: space-between;
-  width: 100%;
-  text-align: left;
-  padding: 10px 12px;
+.planner-page .quick-options {
+  flex: none;
   border-color: transparent;
   background: transparent;
+  color: var(--sub);
 }
-.planner-nav button.chosen {
+.planner-page .quick-options:hover {
+  background: var(--soft);
+  color: var(--accent);
+}
+.planner-page .task-title {
+  width: 100%;
+}
+.planner-page .page-head {
+  align-items: center;
+  margin-block: 0 12px;
+  flex-wrap: wrap;
+  padding-top: 0;
+}
+.planner-page .page-head h1 {
+  margin: 0 auto 0 0;
+}
+.planner-page .task-search {
+  width: min(240px, 100%);
+  margin: 0;
+}
+.planner-nav,
+.planner-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.planner-nav {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 10px;
+  margin-bottom: 8px;
+}
+.planner-tabs {
+  overflow: auto;
+  overscroll-behavior-inline: contain;
+  padding: 3px;
+  scrollbar-width: thin;
+}
+.planner-nav .secondary,
+.planner-switch span {
+  min-height: 36px;
+  padding: 6px 12px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--sub);
+}
+.planner-nav .chosen,
+.planner-tabs button:hover,
+.planner-switch:hover {
   background: var(--soft);
   color: var(--accent);
   font-weight: 600;
+}
+.planner-switch {
+  position: relative;
+  border-radius: 8px;
+}
+.planner-switch span {
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+}
+.planner-switch span + select {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  width: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.planner-switch:focus-within {
+  outline: 2px solid var(--accent);
 }
 .planner-nav small {
   color: var(--sub);
@@ -50,9 +104,6 @@
 .view-switch {
   display: flex;
   gap: 4px;
-}
-.planner-toolbar .task-search {
-  width: min(240px, 100%);
 }
 .planner-page .plan-date-nav h2 {
   font-size: 15px;
@@ -145,9 +196,6 @@
   font-size: 11px;
   margin: 4px 0;
 }
-.week-day .task-details-button {
-  display: none;
-}
 .week-day .task-main > .text-button:not(.task-title) {
   font-size: 11px;
 }
@@ -183,26 +231,56 @@
 .planner-page .quick-task {
   flex-wrap: wrap;
 }
-@media (max-width: 1399px) {
-  .planner-workspace {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 14px;
+@media (max-width: 767px) {
+  .planner-page .page-head {
+    gap: 6px;
   }
-  .planner-nav {
-    flex-direction: row;
-    flex-wrap: wrap;
-    position: static;
+  .planner-page .task-search-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    min-height: 36px;
+    background: transparent;
+    border-color: transparent;
   }
-  .planner-nav button {
-    width: auto;
-    gap: 12px;
+  .planner-page .task-search[data-open="false"] {
+    display: none;
+  }
+  .planner-page .task-search {
+    order: 1;
+    width: 100%;
+  }
+  .planner-tabs .secondary,
+  .planner-switch .secondary {
+    padding-inline: 8px;
+    min-height: 44px;
+  }
+  .planner-page .quick-task {
+    gap: 6px;
+  }
+  .planner-page .quick-task .form-input {
+    min-width: 72px;
+    padding-inline: 4px;
+  }
+  .planner-page .quick-task .quick-options {
+    width: 32px;
+    height: 36px;
+    min-width: 0;
+  }
+  .planner-page .quick-task select {
+    max-width: 34%;
+    padding-inline: 5px;
+  }
+  .planner-page .quick-task input[type="date"] {
+    order: 1;
+    flex: 1 0 100%;
+  }
+  .planner-page .quick-task .primary {
+    padding-inline: 10px;
   }
 }
 @media (max-width: 600px) {
-  .planner-toolbar .task-search {
-    width: 100%;
-    margin: 0;
-  }
   .week-grid {
     grid-template-columns: 1fr;
   }
@@ -270,23 +348,262 @@
   cursor: grab;
 }
 
-.planner-workspace.week-layout {
-  grid-template-columns: minmax(0, 1fr);
-  gap: 14px;
-}
-.week-layout .planner-nav {
-  flex-direction: row;
-  flex-wrap: wrap;
-  position: static;
-}
-.week-layout .planner-nav button {
-  width: auto;
-  gap: 12px;
-}
 .week-scroll::-webkit-scrollbar {
   height: 8px;
 }
 .week-scroll::-webkit-scrollbar-thumb {
   background: var(--line);
   border-radius: 8px;
+}
+
+.planner-page .quick-task {
+  background: rgb(var(--paper));
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 5px;
+  margin: 12px 0;
+}
+.planner-page .quick-task:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.planner-page .quick-task .form-input,
+.planner-page .quick-task select {
+  border-color: transparent;
+  background: transparent;
+}
+.planner-page .quick-task .form-input:focus {
+  box-shadow: none;
+  outline: none;
+}
+.planner-page .quick-task select {
+  color: var(--accent);
+  font-weight: 500;
+  cursor: pointer;
+}
+.planner-page .quick-task select:hover {
+  background: var(--soft);
+}
+.planner-page .planner-tabs > button {
+  white-space: nowrap;
+  flex: none;
+}
+.planner-page .action-board .action-toolbar .action-filter-toggle + button {
+  margin-left: 0;
+}
+.planner-page .action-filters {
+  background: var(--soft);
+  border-radius: 10px;
+  padding: 4px 12px;
+}
+.planner-page :is(.task-date-menu, .action-filter-toggle),
+.planner-page .planner-switch span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.planner-page :is(.task-date-menu, .action-filter-toggle) {
+  color: var(--sub);
+  border-radius: 8px;
+  font-size: 13px;
+  min-height: 38px;
+  padding: 6px 8px;
+}
+.planner-page :is(.task-date-menu, .action-filter-toggle) svg {
+  width: 16px;
+  height: 16px;
+}
+.planner-page
+  :is(.task-date-menu, .action-filter-toggle):is(
+    :hover,
+    [aria-expanded="true"]
+  ) {
+  background: var(--soft);
+  color: var(--accent);
+}
+.task-fields > .task-tools a {
+  color: var(--accent);
+  text-decoration: none;
+  padding: 8px 4px;
+}
+.task-fields > .task-tools a:hover {
+  text-decoration: underline;
+}
+@media (max-width: 767px) {
+  .planner-page .planner-nav {
+    margin: 0;
+    padding: 0;
+  }
+  .planner-page .planner-tabs {
+    display: flex;
+    scrollbar-width: none;
+    flex: 1;
+    min-width: 0;
+    padding-inline: 0;
+  }
+  .planner-page .planner-switch {
+    width: auto;
+    flex: none;
+    border-left: 1px solid var(--line);
+    border-radius: 0;
+  }
+  .planner-page .planner-switch span {
+    display: inline-flex;
+    padding-inline: 9px 2px;
+  }
+  .planner-page .planner-switch .secondary {
+    width: auto;
+    border: 0;
+    font-size: 13px;
+    background: transparent;
+  }
+  .planner-page .planner-switch span + select {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    opacity: 0;
+  }
+  .planner-page .action-filters .task-tools {
+    margin: 0;
+  }
+}
+.planner-page .planner-nav .secondary,
+.planner-page .planner-nav .planner-switch span {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.planner-page .planner-nav .secondary:is(.chosen, :hover),
+.planner-page .planner-switch:hover span {
+  color: var(--accent);
+  background: var(--soft);
+}
+.planner-page .planner-nav .planner-tabs .chosen {
+  box-shadow: inset 0 -2px var(--accent);
+}
+.planner-page .planner-toolbar:not(:empty) {
+  padding-top: 4px;
+  margin-bottom: 8px;
+  gap: 10px;
+}
+.planner-page .planner-toolbar .secondary {
+  font-size: 13px;
+  min-height: 34px;
+  padding-block: 4px;
+}
+.planner-page .planner-toolbar label {
+  margin-left: auto;
+  color: var(--sub);
+  font-size: 13px;
+}
+.planner-page .view-switch {
+  gap: 0;
+  background: var(--soft);
+  padding: 3px;
+  border-radius: 9px;
+}
+.planner-page .view-switch button {
+  color: var(--sub);
+  border: none;
+  background: transparent;
+  padding: 6px 13px;
+  border-radius: 6px;
+  font-size: 13px;
+}
+.planner-page .view-switch .chosen {
+  color: var(--accent);
+  box-shadow: 0 1px 3px #0002;
+  background: rgb(var(--paper));
+  font-weight: 600;
+}
+.planner-page .view-switch button:hover {
+  color: var(--accent);
+}
+.planner-page .task-group > h3 {
+  font-size: 13px;
+  color: var(--sub);
+  padding: 12px 0 4px;
+  margin: 0;
+  border-top: 1px solid var(--line);
+}
+.planner-page .task-group {
+  margin: 4px 0 12px;
+}
+.planner-page .task-main {
+  min-width: 0;
+  flex: 1;
+}
+.planner-page .planner-item.done .task-title,
+.action-summary .task-item.done .action-title > :is(.task-title, a) {
+  color: var(--sub);
+  text-decoration: line-through;
+  text-decoration-thickness: 1.5px;
+}
+.planner-page .planner-item .check,
+.action-summary .task-item .check {
+  position: relative;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+}
+.planner-page .planner-item .check::after,
+.action-summary .task-item .check::after {
+  content: "";
+  position: absolute;
+  inset: -6px;
+}
+.planner-page .planner-item.done .check,
+.action-summary .task-item.done .check {
+  color: white;
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.planner-page .planner-item .check svg,
+.action-summary .task-item .check svg {
+  width: 16px;
+  height: 16px;
+}
+.planner-page .planner-item .check:hover,
+.action-summary .task-item .check:hover {
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 15%, transparent);
+}
+.planner-page .planner-content > .inline-note:empty {
+  display: none;
+}
+@media (max-width: 767px) {
+  .planner-page .planner-nav .planner-tabs {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 0;
+  }
+  .planner-page .planner-nav .planner-tabs .secondary {
+    min-width: 0;
+    padding-inline: 0;
+    font-size: 14px;
+  }
+  .planner-page .planner-nav .planner-switch span {
+    font-size: 13px;
+    gap: 3px;
+  }
+  .planner-page .planner-toolbar:not(:empty) {
+    gap: 6px;
+    padding-top: 8px;
+  }
+  .planner-page .planner-toolbar label {
+    font-size: 12px;
+  }
+  .planner-page .planner-toolbar .secondary {
+    padding-left: 8px;
+    padding-right: 23px;
+  }
+  .planner-page .view-switch button {
+    padding-inline: 10px;
+  }
+  .planner-page .planner-item .task-main {
+    flex: 1;
+    min-width: 0;
+  }
 }

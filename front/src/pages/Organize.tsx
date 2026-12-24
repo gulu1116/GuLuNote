@@ -1,9 +1,7 @@
-import { Link } from "react-router-dom";
-import { uid } from "../data/types";
 import { useEffect, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { useLibrary } from "../data/context";
-import { api, write } from "../data/server";
+import { api, write, submitAI, capabilities } from "../data/server";
 import { type Provider, providerReady, aiPhase } from "../lib/providers";
 import { type AnalysisResult, applyAnalysis } from "../lib/analysis";
 import { aiErrorMessage } from "../lib/ai-errors";
@@ -13,7 +11,7 @@ import {
 } from "../components/AnalysisOptions";
 import { OrganizationHistory } from "../components/OrganizationHistory";
 import { ProviderChoice } from "../components/ProviderChoice";
-import { PageHead, ErrorMessage } from "../components/Primitives";
+import { PageHead, ErrorMessage, Icon } from "../components/Primitives";
 
 type Item = {
   note_id: string;
@@ -30,7 +28,9 @@ export function Organize() {
   const { data, reload } = useLibrary();
   const [params, setParams] = useSearchParams();
   const batchId = params.get("batch");
+  const enabled = capabilities()?.ai;
   const ids = (params.get("notes") || "").split(",").filter(Boolean);
+  const selectedTitles = new Map(data!.notes.map((n) => [n.id, n.title]));
   const [provider, setProvider] = useState<Provider>();
   const [batch, setBatch] = useState<Batch | null>(null);
   const [previous, setPrevious] = useState<Previous[]>([]);
@@ -40,6 +40,7 @@ export function Organize() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const load = async () => {
+    setError("");
     if (batchId)
       setBatch(await api<Batch>(`/ai/organization/batches/${batchId}`));
     setPrevious(
@@ -47,6 +48,7 @@ export function Organize() {
     );
   };
   useEffect(() => {
+    setError("");
     setBatch(null);
     setChoices({});
     setErrors({});
@@ -82,21 +84,23 @@ export function Organize() {
     };
   }, [batchId]);
   const create = async (noteIds = ids) => {
-    if (!provider || !noteIds.length || busy) return;
+    if (!enabled || !provider || !noteIds.length || busy) return;
     setBusy(true);
     setError("");
     try {
       const key = `gulunote.batch.${provider.id}.${provider.revision}.${noteIds.join(",")}`;
-      const operation = sessionStorage.getItem(key) || uid();
-      sessionStorage.setItem(key, operation);
-      const result = await write("/ai/organization/batches", {
-        note_ids: noteIds,
-        provider_id: provider.id,
-        operation_id: operation,
-      });
-      sessionStorage.removeItem(key);
+      const result = await submitAI(
+        key,
+        {
+          note_ids: noteIds,
+          provider_id: provider.id,
+          expected_provider_revision: String(provider.revision),
+        },
+        "/ai/organization/batches",
+      );
       setParams({ batch: result.id });
     } catch (e) {
+      if ((e as Error).name === "PreviewCancelled") return;
       setError((e as Error).message);
     } finally {
       setBusy(false);
@@ -138,7 +142,9 @@ export function Organize() {
       setError((e as Error).message);
     }
     setMessage(
-      `已应用 ${succeeded} 篇，失败 ${failed} 篇。失败项保留，可单独调整后重试。`,
+      failed
+        ? `已应用 ${succeeded} 篇，失败 ${failed} 篇。可单独调整后重试。`
+        : `已应用 ${succeeded} 篇建议。`,
     );
     setBusy(false);
   };
@@ -147,9 +153,44 @@ export function Organize() {
       <PageHead
         kicker=""
         title="整理笔记"
-        description="先查看建议，再选择位置和标签。应用后的每次变化都有记录，可以撤销。"
+        action={
+          batchId || ids.length ? (
+            <Link className="text-button" to="/organize">
+              <Icon name="history" />
+              整理记录
+            </Link>
+          ) : (
+            <Link className="text-button" to="/settings/ai?tab=rules">
+              <Icon name="settings" />
+              自动整理规则
+            </Link>
+          )
+        }
       />
-      {(!!ids.length || !!batchId) && (
+      {!enabled && (
+        <p>
+          AI 调用已关闭。
+          <Link to="/settings/features?feature=ai">前往开启</Link>
+        </p>
+      )}
+      {!batchId && !ids.length && (
+        <div className="organize-start">
+          <div>
+            <h2>选择要整理的笔记</h2>
+            <p>每次最多选 20 篇。确认后才会更改目录和标签。</p>
+          </div>
+          <div className="action-row">
+            <Link className="primary" to="/inbox?select=organize">
+              <Icon name="inbox" />
+              从待整理选择
+            </Link>
+            <Link className="secondary" to="/library?select=organize">
+              全部笔记
+            </Link>
+          </div>
+        </div>
+      )}
+      {enabled && (!!ids.length || !!batchId) && (
         <ProviderChoice onSelect={setProvider} needsAgent={false} />
       )}
       <ErrorMessage
@@ -158,21 +199,43 @@ export function Organize() {
       />
       {!batchId && !!ids.length && (
         <>
-          <p>已选 {ids.length} 篇笔记，每批最多 20 篇。</p>
-          {ids.map((id) => (
-            <p key={id}>
-              {data!.notes.find((n) => n.id === id)?.title || "笔记已不可用"}
-            </p>
-          ))}
-          {!providerReady(provider, false) && (
+          <h2>已选 {ids.length} 篇笔记</h2>
+          {ids.length > 20 && (
+            <p role="alert">每批最多 20 篇，请移除多余的笔记。</p>
+          )}
+          <ul className="organize-selected">
+            {ids.map((id) => (
+              <li key={id}>
+                <Link to={`/notes/${id}`}>
+                  {selectedTitles.get(id) || "打开笔记"}
+                </Link>
+                <button
+                  className="icon-btn"
+                  disabled={busy}
+                  aria-label={"移除 " + (selectedTitles.get(id) || "笔记")}
+                  onClick={() =>
+                    setParams(
+                      { notes: ids.filter((n) => n !== id).join(",") },
+                      { replace: true },
+                    )
+                  }
+                >
+                  <Icon name="close" />
+                </button>
+              </li>
+            ))}
+          </ul>
+          {enabled && !providerReady(provider, false) && (
             <p className="inline-note">
-              请先在 AI 服务中选择模型并完成连接测试。
+              请先选择模型并通过连接测试。
+              <Link to="/settings/ai">配置服务</Link>
             </p>
           )}
           <button
             className="primary"
             disabled={
               busy ||
+              !enabled ||
               !ids.length ||
               ids.length > 20 ||
               !providerReady(provider, false)
@@ -207,7 +270,7 @@ export function Organize() {
                 open={ready || !!errors[item.request_id]}
               >
                 <summary>
-                  <a href={`/notes/${item.note_id}`}>{item.title}</a> ·{" "}
+                  <Link to={`/notes/${item.note_id}`}>{item.title}</Link> ·{" "}
                   {running(item)
                     ? aiPhase(item.result.phase)
                     : item.result.analysis?.state === "applied"
@@ -219,6 +282,22 @@ export function Organize() {
                           : "处理未完成"}
                 </summary>
                 <ErrorMessage message={errors[item.request_id]} />
+                {enabled &&
+                  (errors[item.request_id] ||
+                    item.result.analysis?.state === "reverted") && (
+                    <button
+                      className="secondary"
+                      disabled={busy || !providerReady(provider, false)}
+                      onClick={() => void create([item.note_id])}
+                    >
+                      重新分析这篇
+                    </button>
+                  )}
+                {ready && !note && (
+                  <p className="inline-note">
+                    当前列表没有这篇笔记。打开来源笔记可核对最新内容及建议。
+                  </p>
+                )}
                 {ready && note ? (
                   <AnalysisOptions
                     result={item.result}
@@ -242,7 +321,7 @@ export function Organize() {
                       <button
                         className="secondary"
                         disabled={
-                          busy || !note || !providerReady(provider, false)
+                          busy || !enabled || !providerReady(provider, false)
                         }
                         onClick={() => void create([item.note_id])}
                       >
@@ -256,7 +335,7 @@ export function Organize() {
           })}
           <button
             className="primary"
-            disabled={busy || !pending.length}
+            disabled={busy || !enabled || !pending.length}
             onClick={() => void apply()}
           >
             {busy ? "正在应用" : `应用选中的 ${pending.length} 篇建议`}
@@ -283,12 +362,6 @@ export function Organize() {
           )}
           {message && <p role="status">{message}</p>}
         </>
-      )}
-      {!batchId && !ids.length && (
-        <p>
-          在待整理或其他笔记列表中选择笔记，即可生成归类建议。
-          <Link to="/inbox">打开待整理</Link>
-        </p>
       )}
       <OrganizationHistory />
       {!!previous.length && (

@@ -26,7 +26,6 @@ class DesktopAction(Command):
 
 def register(app):
     from .catalog import register as register_catalog
-    register_catalog(app)
     db = app.state.db
     secret = (db.config.root / "secrets/session.key").read_bytes()
 
@@ -59,6 +58,8 @@ def register(app):
         except (ValueError, KeyError):
             require(False, "INVALID_CURSOR", "游标无效", 422)
 
+    register_catalog(app, encode)
+
     @app.get("/api/v1/sync/changes")
     def pull(
         request: Request,
@@ -71,10 +72,11 @@ def register(app):
             lib = db.identity(c)
             head = c.scalar(select(heads.c.last_change_seq).where(heads.c.library_id == lib["id"]))
             previous = decode(cursor) if cursor else {"epoch": lib["epoch"], "seq": 0}
+            require("seq" in previous and "epoch" in previous, "INVALID_CURSOR", "同步游标无效", 422)
             require(previous["epoch"] == lib["epoch"], "LIBRARY_EPOCH_CHANGED", "旧同步游标已隔离")
             w = decode(window_token) if window_token else {"epoch": lib["epoch"], "upper": head}
             require(
-                w["epoch"] == lib["epoch"] and w["upper"] <= head,
+                w.get("epoch") == lib["epoch"] and previous["seq"] <= w.get("upper", -1) <= head,
                 "RESYNC_REQUIRED",
                 "同步窗口已失效",
             )
@@ -125,43 +127,55 @@ def register(app):
         return response(request, {"items": out})
 
     @app.get("/api/v1/sync/note-bundles")
-    def bundles(request: Request, note_ids: str):
+    def bundles(request: Request, note_ids: str, include_versions: bool = True):
         """Bounded bulk fetch for the existing frontend's library data model."""
         from app.modules.notes.schema import notes, versions
+        from app.infrastructure.edit import note_proof
         from app.modules.notes.service import public
         from app.modules.assets.schema import assets, refs
-        from app.modules.catalog.schema import folders, tags, note_tags
+        from app.modules.catalog.schema import folders, tags, note_tags, closure
         from app.core.types import iso
 
         ids = sorted(set(note_ids.split(",")))
         require(1 <= len(ids) <= 50, "INVALID_INPUT", "每批最多50篇", 422)
         with db.engine.connect().execution_options(isolation_level="REPEATABLE READ") as c:
             with c.begin():
-                lid = db.identity(c)["id"]
+                library = db.identity(c)
+                lid = library["id"]
                 rows = [
                     public(r)
                     for r in c.execute(
-                        select(notes)
+                        select(notes, folders.c.section_id)
                         .join(folders, folders.c.id == notes.c.folder_id)
                         .where(
                             notes.c.id.in_(ids),
                             notes.c.library_id == lid,
                             notes.c.state == "active",
                             folders.c.state == "active",
+                            notes.c.folder_id.not_in(select(closure.c.descendant_id).join(
+                                folders, folders.c.id == closure.c.ancestor_id
+                            ).where(folders.c.state != "active")),
+
                         )
                     ).mappings()
                 ]
                 visible = [n["id"] for n in rows]
                 names = {}
-                for nid, name in c.execute(
-                    select(note_tags.c.note_id, tags.c.name)
+                tag_ids = {}
+                for nid, tid, name in c.execute(
+                    select(note_tags.c.note_id, tags.c.id, tags.c.name)
                     .join(tags, tags.c.id == note_tags.c.tag_id)
                     .where(note_tags.c.note_id.in_(visible))
                 ):
                     names.setdefault(nid, []).append(name)
+                    tag_ids.setdefault(nid, []).append(tid)
+                tree = str(c.scalar(select(heads.c.tree_revision).where(heads.c.library_id == lid)))
                 for n in rows:
                     n["tags"] = names.get(n["id"], [])
-                vv = [
+                    n["tag_ids"] = tag_ids.get(n["id"], [])
+                    n["tree_revision"] = tree
+                    n.update(note_proof(db, c, library, n))
+                vv = [] if not include_versions else [
                     dict(v)
                     for v in c.execute(
                         select(versions).where(

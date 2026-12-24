@@ -7,10 +7,11 @@ from pypdf import PdfWriter
 from pypdf.generic import DictionaryObject, NameObject, DecodedStreamObject
 from app.core.types import uid, now
 from app.modules.ai import service
-from app.modules.ai.schema import documents, providers
+from app.modules.ai.schema import citations, documents, providers
 from app.modules.notes.schema import notes
 from app.worker.main import run_once
 from test_notes import post
+from ai_commands import confirmed_post, enable
 
 
 def pdf_bytes(texts, encrypted=False):
@@ -92,18 +93,19 @@ def setup_pdf(client, db):
 
 
 def test_real_pdf_extraction_page_citations_and_saved_sources(client, db, monkeypatch):
+    enable(client)
     note, aid, p = setup_pdf(client, db)
     monkeypatch.setattr(
         service,
         "invoke",
         lambda *args: {"answer": "Check the PDF timeout guidance [E2]", "citations": ["E2"]},
     )
-    r = post(
+    r = confirmed_post(
         client,
         "/ai/questions",
         question="timeout checking logs",
         provider_id=p["id"],
-        scope={"kind": "selected_notes", "note_ids": [note["id"]], "pdf_asset_ids": [aid]},
+        scope={"kind": "selected_notes", "note_ids": [note["id"]], "pdf_asset_ids": [aid], "pdf_pages": {aid: [2, 1]}},
     ).json()["data"]
     drain(db)
     result = client.get("/api/v1/ai/requests/" + r["request_id"]).json()["data"]
@@ -145,36 +147,87 @@ def test_pdf_failure_states_and_partial_coverage(client, db):
 
 
 def test_pdf_scope_and_detach_invalidate_results_and_cache(client, db):
+    from app.worker.queue import claim
+    from test_scope_preview import review, submit
+    from test_workspace import bootstrap
+
     note, aid, p = setup_pdf(client, db)
     outside = post(client, "/notes", title="outside").json()["data"]
+    scope = dict(kind="selected_notes", note_ids=[outside["id"]], pdf_asset_ids=[aid])
+    values = dict(question="timeout", provider_id=p["id"], scope=scope)
+    for status, code in [(403, "FEATURE_DISABLED"), (409, "UPGRADE_REQUIRED")]:
+        if status == 409:
+            enable(client)
+        legacy = post(client, "/ai/questions", **values)
+        assert legacy.status_code == status and legacy.json()["error"]["code"] == code
+        assert claim(db) is None
+
+    boot = bootstrap(client)
+    scope["pdf_pages"] = {aid: [2]}
     denied = post(
-        client,
-        "/ai/questions",
-        question="timeout",
-        provider_id=p["id"],
-        scope={"kind": "selected_notes", "note_ids": [outside["id"]], "pdf_asset_ids": [aid]},
+        client, "/ai/scope-preview", library_id=boot["library_id"],
+        authorization_version=boot["authorization_version"], expected_provider_revision="1",
+        **values,
     )
     assert denied.status_code == 422 and denied.json()["error"]["code"] == "AGENT_SCOPE_VIOLATION"
-    r = post(
-        client,
-        "/ai/questions",
-        question="timeout",
-        provider_id=p["id"],
-        scope={"kind": "all", "pdf_asset_ids": [aid]},
-    ).json()["data"]
+    assert claim(db) is None
+    scope["note_ids"] = [note["id"]]
+    body, view = review(client, **values)
+    assert view["context"]["pdf"][0]["selected_pages"] == [2]
+    r = submit(client, body)
     drain(db)
+    request_url = "/api/v1/ai/requests/" + r["request_id"]
+    download = f"/api/v1/assets/{aid}/download"
+    original = client.get(download)
+    assert original.status_code == 200 and original.content.startswith(b"%PDF")
+
+    def pages(result):
+        return [e for e in result["evidence"] if e["source_kind"] == "pdf" and e["source_id"] == aid]
+
+    stored_pages = select(citations).where(
+        citations.c.request_id == r["request_id"], citations.c.source_kind == "pdf",
+        citations.c.source_id == aid,
+    )
+    completed = client.get(request_url).json()["data"]
+    assert completed["state"] == "completed" and completed["result_json"]["answer"]
+    assert any("checking logs" in e["excerpt"] for e in pages(completed))
+    with db.engine.connect() as conn:
+        indexed = conn.execute(select(documents).where(documents.c.asset_id == aid)).one()
+        assert indexed.state == "ready" and len(indexed.pages_json) == 2
+
     detached = post(
         client, f"/notes/{note['id']}/assets/{aid}/detach", expected_revision=note["revision"]
     )
     assert detached.status_code == 200
-    result = client.get("/api/v1/ai/requests/" + r["request_id"]).json()["data"]
+    hidden = client.get(request_url).json()["data"]
+    assert hidden["state"] == "completed" and hidden["result_json"] == completed["result_json"]
+    assert len(pages(hidden)) == len(pages(completed))
+    assert all(not e["excerpt"] and e["state"] == "unavailable" for e in pages(hidden))
+    assert client.get(download).content == original.content
+    with db.engine.connect() as conn:
+        assert conn.execute(select(documents).where(documents.c.asset_id == aid)).one() == indexed
+        assert any("checking logs" in e.excerpt for e in conn.execute(stored_pages))
+
+    preview = post(client, "/deletion-previews/originals", asset_id=aid).json()["data"]
+    assert not preview["protected"] and preview["sha256"] == indexed.sha256
+    confirmed = post(client, "/deletions/originals", asset_id=aid, preview_token=preview["preview_token"])
+    assert confirmed.status_code == 200
+    drain(db)
+    assert client.get(download).status_code == 410
+    assert not (db.asset_root / aid / "original").exists()
+    result = client.get(request_url).json()["data"]
+    assert len(pages(result)) == len(pages(completed))
     assert result["state"] == "sources_deleted" and result["result_json"] is None
     assert all(not e["excerpt"] for e in result["evidence"] if e["source_kind"] == "pdf")
     with db.engine.connect() as conn:
         assert not conn.scalar(select(documents.c.asset_id).where(documents.c.asset_id == aid))
+        stored = conn.execute(stored_pages).all()
+        assert len(stored) == len(pages(completed))
+        assert all(e.state == "deleted" and not e.excerpt for e in stored)
 
 
 def test_weekly_reads_recent_notes_and_confirmed_task_scope(client, db, monkeypatch):
+    enable(client)
     old = post(client, "/notes", title="old", markdown="older history").json()["data"]
     fresh = post(client, "/notes", title="new", markdown="Current decision: retain logs.").json()[
         "data"
@@ -185,8 +238,8 @@ def test_weekly_reads_recent_notes_and_confirmed_task_scope(client, db, monkeypa
             .where(notes.c.id == old["id"])
             .values(updated_at=now() - timedelta(days=10))
         )
-    for i in range(6):
-        post(client, "/tasks", title=f"Follow up {i}", note_ids=[fresh["id"]])
+    task_ids = [post(client, "/tasks", title=f"Follow up {i}", note_ids=[fresh["id"]]).json()["data"]["id"]
+                for i in range(6)]
     p = post(client, "/providers", display_name="模拟", kind="mock").json()["data"]
     seen = []
 
@@ -197,23 +250,23 @@ def test_weekly_reads_recent_notes_and_confirmed_task_scope(client, db, monkeypa
         return {"answer": "Recent decision and pending action [E1] [E2]", "citations": ["E1", "E2"]}
 
     monkeypatch.setattr(service, "invoke", invoke)
-    r = post(
+    r = confirmed_post(
         client,
         "/ai/questions",
         question="weekly review",
         workflow="weekly",
         provider_id=p["id"],
-        scope={"kind": "all", "include_tasks": True},
+        scope={"kind": "all", "include_tasks": True, "task_ids": task_ids[:4]},
     ).json()["data"]
     drain(db)
     result = client.get("/api/v1/ai/requests/" + r["request_id"]).json()["data"]
     assert result["state"] == "completed"
     assert (
-        result["context_summary"]["tasks_available"] == 6
+        result["context_summary"]["tasks_available"] == 4
         and result["context_summary"]["tasks_read"] == 4
     )
     assert {e["note_id"] for e in result["evidence"] if e["source_kind"] == "note"} == {fresh["id"]}
-    assert any(e["source_kind"] == "task" for e in result["evidence"])
+    assert {e["source_id"] for e in result["evidence"] if e["source_kind"] == "task"} == set(task_ids[:4])
     assert any("未完成" in e["excerpt"] for e in seen[0]["evidence"])
     saved = post(
         client, f"/ai/requests/{r['request_id']}/actions", kind="note", title="weekly recap"
@@ -223,15 +276,16 @@ def test_weekly_reads_recent_notes_and_confirmed_task_scope(client, db, monkeypa
     assert "/planner?task=" in body and "note:None" not in body
 
 
-def test_task_version_changes_block_use_and_delete_invalidates(client, db):
+def test_task_version_changes_block_use_and_delete_is_disabled(client, db):
+    enable(client)
     task = post(client, "/tasks", title="Review logs").json()["data"]
     p = post(client, "/providers", display_name="模拟", kind="mock").json()["data"]
-    r = post(
+    r = confirmed_post(
         client,
         "/ai/questions",
         question="review logs",
         provider_id=p["id"],
-        scope={"kind": "all", "include_tasks": True},
+        scope={"kind": "all", "include_tasks": True, "task_ids": [task["id"]]},
     ).json()["data"]
     drain(db)
     changed = client.put(
@@ -241,6 +295,8 @@ def test_task_version_changes_block_use_and_delete_invalidates(client, db):
             "library_epoch": client.epoch,
             "expected_revision": "1",
             "completed": True,
+            "library_id": task["library_id"],
+            "edit_token": task["edit_token"],
         },
     )
     assert changed.status_code == 200
@@ -250,16 +306,17 @@ def test_task_version_changes_block_use_and_delete_invalidates(client, db):
         ).status_code
         == 409
     )
-    post(client, f"/tasks/{task['id']}/delete", expected_revision="2")
-    result = client.get("/api/v1/ai/requests/" + r["request_id"]).json()["data"]
-    assert (
-        result["state"] == "sources_deleted"
-        and result["result_json"] is None
-        and not result["evidence"][0]["excerpt"]
-    )
+    url = "/api/v1/ai/requests/" + r["request_id"]
+    before = client.get(url).json()["data"]
+    assert post(client, f"/tasks/{task['id']}/delete", expected_revision="2").status_code == 409
+    assert client.get(url).json()["data"] == before
+    assert client.get("/api/v1/tasks/" + task["id"]).json()["data"]["revision"] == "2"
 
 
-def test_related_explains_duplicates_and_rejects_legacy_hidden_archive(client):
+def test_related_explains_duplicates_and_rejects_legacy_hidden_archive(client, db):
+    from test_note_recovery import scope
+    from test_trash_restore_auth import snapshot
+
     first = post(
         client,
         "/notes",
@@ -282,6 +339,7 @@ def test_related_explains_duplicates_and_rejects_legacy_hidden_archive(client):
         and rows[0]["reason"].startswith("正文相同")
     )
     assert any(r["id"] == other["id"] and "共同词语" in r["reason"] for r in rows)
+    before = snapshot(db)
     rejected = client.put(
         "/api/v1/notes/" + duplicate["id"] + "/archive",
         json={
@@ -291,7 +349,8 @@ def test_related_explains_duplicates_and_rejects_legacy_hidden_archive(client):
             "value": True,
         },
     )
-    assert rejected.status_code == 409 and rejected.json()["error"]["code"] == "UPGRADE_REQUIRED"
+    assert rejected.status_code == 409 and rejected.json()["error"]["code"] == "EDIT_TOKEN_INVALID"
+    assert snapshot(db) == before
     assert duplicate["id"] in [
         r["id"]
         for r in client.get("/api/v1/notes/" + first["id"] + "/related").json()["data"]["items"]
@@ -303,8 +362,30 @@ def test_related_explains_duplicates_and_rejects_legacy_hidden_archive(client):
         ).json()["data"]["items"]
     ]
 
+    url = "/api/v1/notes/" + duplicate["id"]
+    related = "/api/v1/notes/" + first["id"] + "/related"
+    for value, revision in [(True, "1"), (False, "2")]:
+        row = client.get(url).json()["data"]
+        assert row["id"] == duplicate["id"] and row["revision"] == revision
+        command = dict(scope(row), operation_id=uid(), expected_revision=revision, value=value)
+        saved = client.put(url + "/archive", json=command)
+        assert saved.status_code == 200 and saved.headers["X-Operation-Replayed"] == "false"
+        assert saved.json()["data"]["id"] == duplicate["id"]
+        committed = snapshot(db)
+        replay = client.put(url + "/archive", json=command)
+        assert replay.status_code == 200 and replay.headers["X-Operation-Replayed"] == "true"
+        assert replay.json()["data"] == saved.json()["data"] and snapshot(db) == committed
+        visible = client.get(related).json()["data"]["items"]
+        assert (duplicate["id"] in {r["id"] for r in visible}) == (not value)
+        included = client.get(related + "?include_archived=true").json()["data"]["items"]
+        assert any(r["id"] == duplicate["id"] and r["archived"] == value for r in included)
+    restored = client.get(url).json()["data"]
+    assert restored["revision"] == "3" and restored["archived_at"] is None
+    assert restored["folder_id"] == duplicate["folder_id"] and restored["markdown"] == first["markdown"]
+
 
 def test_agent_adds_note_evidence_without_overwriting_pdf_pages(client, db, monkeypatch):
+    enable(client)
     note, aid, p = setup_pdf(client, db)
     with db.engine.begin() as conn:
         conn.execute(
@@ -326,24 +407,25 @@ def test_agent_adds_note_evidence_without_overwriting_pdf_pages(client, db, monk
         ]
     )
     monkeypatch.setattr(service, "invoke", lambda *args: next(answers))
-    r = post(
+    r = confirmed_post(
         client,
         "/ai/questions",
         question="MySQL timeout",
         provider_id=p["id"],
-        scope={"kind": "selected_notes", "note_ids": [note["id"]], "pdf_asset_ids": [aid]},
+        scope={"kind": "selected_notes", "note_ids": [note["id"]], "pdf_asset_ids": [aid], "pdf_pages": {aid: [2, 1]}},
     ).json()["data"]
     drain(db)
     result = client.get("/api/v1/ai/requests/" + r["request_id"]).json()["data"]
     assert result["state"] == "completed"
     assert [(e["evidence_id"], e["source_kind"]) for e in result["evidence"]] == [
-        ("E1", "pdf"),
+        ("E1", "note"),
         ("E2", "pdf"),
-        ("E3", "note"),
+        ("E3", "pdf"),
     ]
 
 
 def test_selected_notes_are_read_for_general_summary_and_keep_record_dates(client, db, monkeypatch):
+    enable(client)
     first = post(client, "/notes", title="第一份", markdown="只保留当前方案，不扩大范围。").json()[
         "data"
     ]
@@ -360,7 +442,7 @@ def test_selected_notes_are_read_for_general_summary_and_keep_record_dates(clien
         return {"answer": "两份资料的方案不同 [E1] [E2]", "citations": ["E1", "E2"]}
 
     monkeypatch.setattr(service, "invoke", invoke)
-    r = post(
+    r = confirmed_post(
         client,
         "/ai/questions",
         question="总结这些资料",
@@ -376,6 +458,7 @@ def test_selected_notes_are_read_for_general_summary_and_keep_record_dates(clien
 
 
 def test_distinct_actions_from_same_sentence_are_not_collapsed(client, db, monkeypatch):
+    enable(client)
     quote = "需要核对日志，并整理排查结果。"
     note = post(client, "/notes", title="行动", markdown=quote).json()["data"]
     p = post(client, "/providers", display_name="模拟", kind="mock").json()["data"]
@@ -393,7 +476,7 @@ def test_distinct_actions_from_same_sentence_are_not_collapsed(client, db, monke
             ],
         },
     )
-    r = post(
+    r = confirmed_post(
         client, "/ai/analyses", note_id=note["id"], source_revision="1", provider_id=p["id"]
     ).json()["data"]
     drain(db)
@@ -408,12 +491,13 @@ def test_distinct_actions_from_same_sentence_are_not_collapsed(client, db, monke
 
 
 def test_uncited_answer_cannot_be_saved_as_sourced_note(client, db, monkeypatch):
+    enable(client)
     note = post(client, "/notes", title="资料", markdown="真实资料").json()["data"]
     p = post(client, "/providers", display_name="模拟", kind="mock").json()["data"]
     monkeypatch.setattr(
         service, "invoke", lambda *args: {"answer": "没有可引用结论", "citations": []}
     )
-    r = post(
+    r = confirmed_post(
         client,
         "/ai/questions",
         question="总结",
@@ -434,12 +518,13 @@ def test_pdf_glyph_spacing_does_not_hide_chinese_search_terms():
 
 
 def test_legacy_conversation_can_resume_without_widening_current_scope(client, db, monkeypatch):
+    enable(client)
     from app.modules.ai.schema import requests
 
     note = post(client, "/notes", title="历史资料", markdown="用户已经保存的正文").json()["data"]
     p = post(client, "/providers", display_name="模拟", kind="mock").json()["data"]
     scope = {"kind": "selected_notes", "note_ids": [note["id"]]}
-    first = post(client, "/ai/questions", question="总结", provider_id=p["id"], scope=scope).json()[
+    first = confirmed_post(client, "/ai/questions", question="总结", provider_id=p["id"], scope=scope).json()[
         "data"
     ]
     drain(db)
@@ -456,7 +541,7 @@ def test_legacy_conversation_can_resume_without_widening_current_scope(client, d
         return {"answer": "继续回答 [E1]", "citations": ["E1"]}
 
     monkeypatch.setattr(service, "invoke", invoke)
-    second = post(
+    second = confirmed_post(
         client,
         "/ai/questions",
         question="继续",
@@ -468,7 +553,7 @@ def test_legacy_conversation_can_resume_without_widening_current_scope(client, d
     drain(db)
     assert any(m["role"] == "assistant" and "模拟回答" in m["content"] for m in seen)
     # A different data scope still needs an explicit new topic.
-    denied = post(
+    denied = confirmed_post(
         client,
         "/ai/questions",
         question="扩大范围",

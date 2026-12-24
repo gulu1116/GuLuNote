@@ -1,3 +1,5 @@
+import { TaskSourcesPicker } from "../components/TaskSourcesPicker";
+import { pageNumbers } from "../lib/scope-preview";
 import {
   ResizeHandle,
   usePanelWidth,
@@ -5,16 +7,22 @@ import {
 } from "../components/ResizeHandle";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { ConnectionHint } from "../components/ConnectionHint";
-import { ProviderChoice } from "../components/ProviderChoice";
-import { api, write, resetConversation } from "../data/server";
-import { useLibrary } from "../data/context";
 import {
-  type Evidence,
-  type QuestionOptions,
-  sectionNames,
-  uid,
-} from "../data/types";
+  MaterialPicker,
+  SelectedMaterials,
+} from "../components/MaterialPicker";
+import { initialMaterials, type Choice } from "../lib/question-materials";
+import { ProviderChoice } from "../components/ProviderChoice";
+import { readDenied } from "../lib/network-errors";
+import {
+  api,
+  write,
+  resetConversation,
+  capabilities,
+  recoveryScope,
+} from "../data/server";
+import { useLibrary } from "../data/context";
+import { type QuestionOptions, sectionNames, uid } from "../data/types";
 import { askLibrary, demoMode } from "../data/repository";
 import { folderPath, notesInScope } from "../lib/domain";
 import { aiErrorMessage } from "../lib/ai-errors";
@@ -49,7 +57,12 @@ type SavedView = {
   collectionId?: string;
   workflow?: QuestionOptions["workflow"];
   pdfIds?: string[];
+  taskIds?: string[];
+  projectIds?: string[];
+  pageInputs?: Record<string, string>;
   includeTasks?: boolean;
+  globalSession?: boolean;
+  includeGlobal?: boolean;
   id: string;
   scope: string;
   selected: string[];
@@ -63,19 +76,18 @@ function savedView(): SavedView | null {
   if (
     params.has("account") ||
     params.has("notes") ||
+    params.has("task") ||
+    params.has("project") ||
+    params.has("q") ||
     params.has("collection") ||
     (workflow && workflow in workflowPrompts)
   )
     return {
       id: "",
       providerId: params.get("account") || undefined,
-      scope:
-        params.has("notes") || params.has("collection") ? "selected" : "all",
-      selected: (params.get("notes") || "").split(",").filter(Boolean),
-      collectionId: params.get("collection") || undefined,
+      ...initialMaterials(params),
       archived: false,
       workflow: workflow && workflow in workflowPrompts ? workflow : "general",
-      includeTasks: workflow === "weekly",
     };
   try {
     return JSON.parse(
@@ -99,9 +111,9 @@ export function Assistant() {
   const [initial] = useState(() => {
     const view = savedView();
     const account = new URLSearchParams(location.search).get("account");
+    if (view && !view.id && location.search) resetConversation();
     if (account) {
       localStorage.setItem("gulunote.provider", account);
-      resetConversation();
     }
     return view;
   });
@@ -110,17 +122,43 @@ export function Assistant() {
     if (
       params.has("account") ||
       params.has("notes") ||
+      params.has("task") ||
+      params.has("project") ||
+      params.has("q") ||
       params.has("workflow") ||
       params.has("collection")
     )
       navigate("/assistant", { replace: true });
   }, [navigate]);
   const [sessionId, setSessionId] = useState(initial?.id || "");
+  // 会话绑定的范围与输入框当前选择分开，切换范围后首次发送才另开对话。
+  const [globalSession, setGlobalSession] = useState(!!initial?.globalSession);
+  const globalKey = "gulunote.assistant.global." + recoveryScope();
+  const globalDefault = () => localStorage.getItem(globalKey) === "true";
+  const [includeGlobal, setIncludeGlobal] = useState(() => {
+    if (initial?.includeGlobal !== undefined) return initial.includeGlobal;
+    if (initial?.id) return !!initial.globalSession;
+    if (initial && initial.scope !== "all") return false;
+    return globalDefault();
+  });
+  function chooseGlobal(enabled: boolean) {
+    setIncludeGlobal(enabled);
+    localStorage.setItem(globalKey, String(enabled));
+  }
   const [requestMode, setRequestMode] = useState<"basic" | "agent">(
     initial?.mode || "basic",
   );
   const [workflow, setWorkflow] = useState<QuestionOptions["workflow"]>(
     initial?.workflow || "general",
+  );
+  const [taskIds, setTaskIds] = useState<string[]>(initial?.taskIds || []);
+  const [projectIds, setProjectIds] = useState<string[]>(
+    initial?.projectIds || [],
+  );
+  const [materialOpen, setMaterialOpen] = useState(false);
+  const [collectionId, setCollectionId] = useState(initial?.collectionId);
+  const [pageInputs, setPageInputs] = useState<Record<string, string>>(
+    initial?.pageInputs || {},
   );
   const [pdfIds, setPdfIds] = useState<string[]>(initial?.pdfIds || []);
   const [includeTasks, setIncludeTasks] = useState(
@@ -133,6 +171,7 @@ export function Assistant() {
     [scope, setScope] = useState(initial?.scope || "all"),
     [selected, setSelected] = useState<string[]>(initial?.selected || []),
     [scopeOpen, setScopeOpen] = useState(false);
+  const [reselecting, setReselecting] = useState(false);
   const [draftScope, setDraftScope] = useState("all");
   const [draftSelected, setDraftSelected] = useState<string[]>([]);
   const [provider, setProvider] = useState<Provider>(),
@@ -140,7 +179,29 @@ export function Assistant() {
     [error, setError] = useState(""),
     [busy, setBusy] = useState(""),
     [elapsed, setElapsed] = useState(0),
-    [evidence, setEvidence] = useState<Evidence | null>(null);
+    [citation, setCitation] = useState<{ request: string; id: string }>();
+  const evidence = entries
+    .find((e) => e.id === citation?.request)
+    ?.answer?.evidence.find((e) => e.id === citation?.id);
+  const historyGeneration = useRef(0);
+  const pageGeneration = useRef(0);
+  const access = recoveryScope();
+  function invalidateHistoryReads() {
+    // A denial on either route supersedes both outstanding reads.
+    historyGeneration.current++;
+    pageGeneration.current++;
+    setLoadingOlder(false);
+  }
+  function hideHistory() {
+    invalidateHistoryReads();
+    setEntries((rows) =>
+      rows.filter((e) => e.id.startsWith("draft-") && !e.answer),
+    );
+    setCitation(undefined);
+    setSessionTitle("");
+    setOlder(null);
+    cursorInitialized.current = false;
+  }
   const initialProviderResolved = useRef(false);
   const [binding, setBinding] = useState({
     providerId: initial?.providerId,
@@ -150,6 +211,12 @@ export function Assistant() {
   const [historyOpen, setHistoryOpen] = useState(
     () => window.matchMedia("(min-width: 1100px)").matches,
   );
+  useEffect(() => {
+    const wide = window.matchMedia("(min-width: 1100px)");
+    const resize = () => setHistoryOpen(wide.matches);
+    wide.addEventListener("change", resize);
+    return () => wide.removeEventListener("change", resize);
+  }, []);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [historyLoading, setHistoryLoading] = useState(!!initial?.id);
   const cursorInitialized = useRef(false);
@@ -163,21 +230,35 @@ export function Assistant() {
   activeSession.current = sessionId;
   const controller = useRef<AbortController | null>(null);
   const notesKey = data!.notes.map((n) => n.id).join(",");
-  useEffect(() => {
-    setSelected((old) =>
-      old.filter((id) => data!.notes.some((n) => n.id === id)),
-    );
-  }, [notesKey]);
   const waiting = entries.some((e) =>
     ["queued", "generating"].includes(e.status),
   );
   useEffect(() => {
     if (demoMode || busy || !sessionId) return;
     let active = true;
-    const load = () =>
-      api("/ai/history?session_id=" + encodeURIComponent(sessionId))
+    const load = () => {
+      const generation = ++historyGeneration.current;
+      const current = () =>
+        active &&
+        generation === historyGeneration.current &&
+        activeSession.current === sessionId &&
+        access === recoveryScope();
+      return api("/ai/history?session_id=" + encodeURIComponent(sessionId))
         .then((r) => {
-          if (active) {
+          if (current()) {
+            if (
+              !Array.isArray(r.items) ||
+              r.items.some((item: any) => item.session_id !== sessionId)
+            ) {
+              setHistoryLoading(false);
+              return;
+            }
+            if (!r.items.length) {
+              // Only a complete first query is authoritative for this session.
+              if (r.next_before === null) hideHistory();
+              setHistoryLoading(false);
+              return;
+            }
             setEntries((old) =>
               [
                 ...old.filter(
@@ -203,11 +284,13 @@ export function Assistant() {
           }
         })
         .catch((e) => {
-          if (active) {
+          if (current()) {
+            if (readDenied(e)) hideHistory();
             setError(e.message);
             setHistoryLoading(false);
           }
         });
+    };
     void load();
     const timer = waiting ? setInterval(load, 1500) : undefined;
     window.addEventListener("focus", load);
@@ -216,11 +299,24 @@ export function Assistant() {
       clearInterval(timer);
       window.removeEventListener("focus", load);
     };
-  }, [busy, notesKey, waiting, sessionId]);
+  }, [access, busy, notesKey, waiting, sessionId]);
   useEffect(() => () => controller.current?.abort(), []);
   useEffect(() => {
-    if (followBottom.current && scroll.current)
-      scroll.current.scrollTop = scroll.current.scrollHeight;
+    const box = scroll.current;
+    if (!followBottom.current || !box) return;
+    // Keep the beginning of a long answer visible, even on a phone.
+    const answer = box.querySelector(
+      ".conversation-entry:last-child .answer-body",
+    );
+    box.scrollTop = answer
+      ? Math.min(
+          box.scrollHeight - box.clientHeight,
+          box.scrollTop +
+            answer.getBoundingClientRect().top -
+            box.getBoundingClientRect().top -
+            8,
+        )
+      : box.scrollHeight;
   }, [entries, historyLoading]);
   useEffect(() => {
     if (!busy) return;
@@ -236,6 +332,8 @@ export function Assistant() {
       "gulunote.assistant.view",
       JSON.stringify({
         id: sessionId,
+        globalSession,
+        includeGlobal,
         title: sessionTitle,
         scope,
         selected,
@@ -246,11 +344,17 @@ export function Assistant() {
         question,
         mode: requestMode,
         pdfIds,
+        taskIds,
+        projectIds,
+        collectionId,
+        pageInputs,
         includeTasks,
       }),
     );
   }, [
     sessionId,
+    globalSession,
+    includeGlobal,
     sessionTitle,
     scope,
     selected.join(","),
@@ -261,10 +365,15 @@ export function Assistant() {
     question,
     requestMode,
     pdfIds.join(","),
+    taskIds,
+    projectIds,
+    collectionId,
+    pageInputs,
     includeTasks,
   ]);
   useEffect(() => {
-    if (!initial?.collectionId) return;
+    if (!initial?.collectionId || initial.id || initial.selected?.length)
+      return;
     let active = true;
     api("/ai/collections")
       .then((r) => {
@@ -286,8 +395,11 @@ export function Assistant() {
     };
   }, [initial?.collectionId]);
   const newTopic = () => {
+    invalidateHistoryReads();
+    setCitation(undefined);
     resetConversation();
     setSessionId("");
+    setGlobalSession(false);
     setSessionTitle("");
     setBinding({ providerId: undefined, providerRevision: undefined });
     setEntries([]);
@@ -297,8 +409,22 @@ export function Assistant() {
     setError("");
     followBottom.current = true;
   };
-  const startNew = () => {
+  function chooseWorkflow(key: keyof typeof workflowPrompts) {
     newTopic();
+    setWorkflow(key);
+    setQuestion((text) =>
+      Object.values(workflowPrompts).includes(text)
+        ? workflowPrompts[key]
+        : text,
+    );
+  }
+  const startNew = () => {
+    if (question.trim() && !window.confirm("放弃未发送的问题并新建对话？"))
+      return;
+    setSettingsOpen(false);
+    newTopic();
+    if (scope === "all" && !pdfIds.length && !includeTasks)
+      setIncludeGlobal(globalDefault());
     setQuestion("");
     setNotice("");
     if (window.innerWidth < 1100) setHistoryOpen(false);
@@ -316,16 +442,22 @@ export function Assistant() {
         api("/providers"),
       ]);
       const nextScope =
-        c.scope.kind === "selected_notes"
-          ? "selected"
-          : c.scope.kind === "folder"
-            ? c.scope.folder_id!
-            : c.scope.kind === "section"
-              ? sections.items.find((s: any) => s.id === c.scope.section_id)
-                  ?.code || "all"
-              : "all";
+        c.scope.kind === "selected_objects"
+          ? "objects"
+          : c.scope.kind === "selected_notes"
+            ? "selected"
+            : c.scope.kind === "folder"
+              ? c.scope.folder_id!
+              : c.scope.kind === "section"
+                ? sections.items.find((s: any) => s.id === c.scope.section_id)
+                    ?.code || "selected"
+                : c.scope.kind === "all"
+                  ? "all"
+                  : "selected";
       const p = configured.items.find((p: Provider) => p.id === c.provider_id);
       if (p) localStorage.setItem("gulunote.provider", p.id);
+      invalidateHistoryReads();
+      setCitation(undefined);
       resetConversation();
       setProvider(p);
       setBinding({
@@ -335,8 +467,11 @@ export function Assistant() {
       setEntries([]);
       setOlder(null);
       cursorInitialized.current = false;
-      setQuestion("");
-      setNotice("");
+      setNotice(
+        question.trim() ? "已保留输入，请核对当前对话的服务和资料。" : "",
+      );
+      setIncludeGlobal(!!c.scope.include_global);
+      setGlobalSession(!!c.scope.include_global);
       setScope(nextScope);
       setSelected(c.scope.note_ids || []);
       setIncludeArchived(!!c.scope.include_archived);
@@ -345,6 +480,17 @@ export function Assistant() {
       setWorkflow(c.workflow || "general");
       setRequestMode(c.mode || "basic");
       setPdfIds(c.scope.pdf_asset_ids || []);
+      setTaskIds(c.scope.task_ids || []);
+      setProjectIds(c.scope.project_ids || []);
+      setCollectionId(c.scope.collection_id);
+      setPageInputs(
+        Object.fromEntries(
+          Object.entries(c.scope.pdf_pages || {}).map(([id, pages]) => [
+            id,
+            pages.join(","),
+          ]),
+        ),
+      );
       setIncludeTasks(!!c.scope.include_tasks);
       setError("");
       followBottom.current = true;
@@ -375,13 +521,23 @@ export function Assistant() {
   const loadOlder = async () => {
     if (!older || loadingOlder) return;
     const sid = sessionId;
+    const generation = pageGeneration.current;
+    const current = () =>
+      activeSession.current === sid &&
+      generation === pageGeneration.current &&
+      access === recoveryScope();
     const height = scroll.current?.scrollHeight || 0;
     setLoadingOlder(true);
     try {
       const r = await api(
         `/ai/history?session_id=${encodeURIComponent(sid)}&before_id=${encodeURIComponent(older)}`,
       );
-      if (activeSession.current !== sid) return;
+      if (
+        !current() ||
+        !Array.isArray(r.items) ||
+        r.items.some((item: any) => item.session_id !== sid)
+      )
+        return;
       followBottom.current = false;
       setEntries((old) => [
         ...r.items
@@ -395,35 +551,64 @@ export function Assistant() {
           scroll.current.scrollTop += scroll.current.scrollHeight - height;
       });
     } catch (e) {
-      if (activeSession.current === sid) setError((e as Error).message);
+      if (current()) {
+        if (readDenied(e)) hideHistory();
+        setError((e as Error).message);
+      }
     } finally {
-      setLoadingOlder(false);
+      if (generation === pageGeneration.current) setLoadingOlder(false);
     }
   };
   const folder = data!.folders.find((f) => f.id === scope);
-  const scopeName =
-    scope === "selected"
-      ? `已选 ${selected.length} 篇笔记`
-      : scope === "all"
-        ? "全知识库"
-        : (sectionNames as Record<string, string>)[scope] ||
-          data!.notes.find((n) => n.id === scope)?.title ||
-          (folder
-            ? folderPath(data!.folders, folder.id, folder.section)
-            : "请选择范围");
+  const exact = scope === "objects";
+  const manual = exact || scope === "selected";
+  const materials: Choice[] = [
+    ...(manual ? selected : []).map((id) => ({ kind: "note" as const, id })),
+    ...(includeTasks ? taskIds : []).map((id) => ({
+      kind: "task" as const,
+      id,
+    })),
+    ...projectIds.map((id) => ({ kind: "project" as const, id })),
+  ];
+  const empty =
+    !includeGlobal &&
+    (exact ? !materials.length : scope === "selected" && !selected.length);
+  const enabled = demoMode || !!capabilities()?.ai;
+  const showSetup = !enabled && !entries.length && !historyLoading;
+  const scopeName = includeGlobal
+    ? "全局依据"
+    : exact
+      ? [
+          selected.length ? selected.length + " 篇笔记" : "",
+          taskIds.length ? taskIds.length + " 项任务" : "",
+          projectIds.length ? projectIds.length + " 个项目" : "",
+        ]
+          .filter(Boolean)
+          .join(" · ") || "请选择资料"
+      : scope === "selected"
+        ? `已选 ${selected.length} 篇笔记`
+        : scope === "all"
+          ? "全部笔记"
+          : (sectionNames as Record<string, string>)[scope] ||
+            data!.notes.find((n) => n.id === scope)?.title ||
+            (folder
+              ? folderPath(data!.folders, folder.id, folder.section)
+              : "请选择范围");
   const sessionReadOnly =
     !!sessionId &&
     !!binding.providerId &&
     !sameConversationProvider(binding, provider);
   const locked = !!busy || waiting || historyLoading;
   const ready =
-    (demoMode || providerReady(provider, requestMode === "agent")) &&
+    (demoMode ||
+      (capabilities()?.ai &&
+        providerReady(provider, requestMode === "agent"))) &&
     !sessionReadOnly &&
     !historyLoading;
+  const changesSession = !!sessionId && includeGlobal !== globalSession;
   const submit = async (retry?: string) => {
     const text = retry || question.trim();
-    if (!text || locked || !ready || (scope === "selected" && !selected.length))
-      return;
+    if (!text || locked || !ready || empty) return;
     const id = "draft-" + uid(),
       abort = new AbortController();
     controller.current = abort;
@@ -431,7 +616,7 @@ export function Assistant() {
     setNotice("");
     setBusy(id);
     setError("");
-    setQuestion("");
+    if (!retry || question.trim() === text) setQuestion("");
     const current: Entry = {
       id,
       question: text,
@@ -440,39 +625,88 @@ export function Assistant() {
         ? `${provider.display_name} · ${provider.model}`
         : "演示服务",
       scope: scopeName,
+      global: includeGlobal,
       createdAt: new Date().toISOString(),
     };
-    setEntries((items) => [...items, current]);
+    // 本地离线失败没有服务端轮次。重发时替换提示，保留已入库的历史。
+    setEntries((items) => [
+      ...items.filter(
+        (e) =>
+          !(
+            e.id.startsWith("draft-") &&
+            !e.serverId &&
+            e.status === "failed" &&
+            e.question === text
+          ),
+      ),
+      current,
+    ]);
+    // 预览取消时仍留在原会话。收到服务端新会话后才切换历史。
+    let attached = false;
+    const attachSession = (sid?: string) => {
+      if (!sid || attached) return;
+      attached = true;
+      if (sid !== sessionId) {
+        invalidateHistoryReads();
+        setCitation(undefined);
+        setOlder(null);
+        cursorInitialized.current = false;
+        setEntries((items) => items.filter((e) => e.id === id));
+        setSessionTitle(text.slice(0, 128));
+      }
+      setGlobalSession(includeGlobal);
+      setSessionId(sid);
+    };
     try {
+      if (changesSession) resetConversation();
       const answer = await askLibrary(
         text,
-        scope === "selected" ? selected : scope,
+        includeGlobal ? "all" : manual ? selected : scope,
         data!,
         abort.signal,
         (r) => {
-          if (r.session_id) setSessionId(r.session_id);
+          attachSession(r.session_id);
           setBinding({
             providerId: provider?.id,
             providerRevision: provider?.revision,
           });
           setEntries((items) =>
             items.map((e) =>
-              e.id === id ? { ...e, phase: r.phase, serverId: r.id } : e,
+              e.id === id
+                ? {
+                    ...e,
+                    phase: r.phase,
+                    serverId: r.id,
+                    status:
+                      r.state === "needs_confirmation" ? r.state : e.status,
+                  }
+                : e,
             ),
           );
         },
-        includeArchived,
-        sessionId || undefined,
+        !includeGlobal && includeArchived,
+        changesSession ? undefined : sessionId || undefined,
         {
           workflow,
-          pdfIds,
-          includeTasks,
+          ...(includeGlobal
+            ? { includeGlobal: true }
+            : {
+                pdfIds,
+                taskIds,
+                projectIds,
+                exactMaterials: exact,
+                collectionId,
+                pdfPages: Object.fromEntries(
+                  pdfIds.map((id) => [id, pageNumbers(pageInputs[id] || "")]),
+                ),
+                includeTasks,
+              }),
           mode: requestMode,
           providerId: provider?.id,
           providerRevision: provider?.revision,
         },
       );
-      if (answer.sessionId) setSessionId(answer.sessionId);
+      attachSession(answer.sessionId);
       setSessionTitle((old) => old || text.slice(0, 128));
       setEntries((items) =>
         items.map((e) =>
@@ -482,6 +716,12 @@ export function Assistant() {
         ),
       );
     } catch (e) {
+      setQuestion((current) => current || text);
+      if ((e as Error).name === "PreviewCancelled") {
+        setEntries((items) => items.filter((item) => item.id !== id));
+        input.current?.focus();
+        return;
+      }
       setEntries((items) =>
         items.map((item) =>
           item.id === id
@@ -491,7 +731,11 @@ export function Assistant() {
                   (e as Error).name === "AbortError"
                     ? "已停止，本次未得到完整回答。"
                     : aiErrorMessage((e as Error).message),
-                status: abort.signal.aborted ? "cancelled" : "failed",
+                status: abort.signal.aborted
+                  ? "cancelled"
+                  : item.status === "needs_confirmation"
+                    ? item.status
+                    : "failed",
               }
             : item,
         ),
@@ -503,19 +747,12 @@ export function Assistant() {
   const availableNotes = notesInScope(
     data!.notes,
     data!.folders,
-    scope === "selected" ? selected : scope,
+    manual ? selected : scope,
     includeArchived,
   );
   const allowedAssets = data!.assets.filter((a) =>
     availableNotes.some((n) => n.id === a.noteId),
   );
-  const assetKey = allowedAssets.map((a) => a.id).join(",");
-  useEffect(() => {
-    setPdfIds((old) => {
-      const next = old.filter((id) => allowedAssets.some((a) => a.id === id));
-      return next.length === old.length ? old : next;
-    });
-  }, [assetKey]);
   return (
     <section
       className={`content-panel assistant-page ${historyOpen && !demoMode ? "history-open" : "history-hidden"}`}
@@ -538,7 +775,7 @@ export function Assistant() {
             busy={locked}
             version={entries.map((e) => e.status).join(",")}
             onSelect={(c) => void selectConversation(c)}
-            onNew={startNew}
+            onNew={enabled ? startNew : undefined}
             onRename={(id, title) => {
               if (id === sessionId) setSessionTitle(title);
             }}
@@ -558,17 +795,30 @@ export function Assistant() {
       <div className="assistant-main">
         <header className="assistant-head">
           <div className="assistant-heading">
-            <button
-              className="icon-btn"
-              aria-label={historyOpen ? "收起对话列表" : "展开对话列表"}
-              aria-expanded={historyOpen}
-              onClick={() => setHistoryOpen(!historyOpen)}
-            >
-              <Icon name="menu" />
-            </button>
-            <h1>AI 助手</h1>
+            {!demoMode && !historyOpen && (
+              <button
+                className="icon-btn"
+                aria-label="展开对话列表"
+                title="展开对话列表"
+                onClick={() => setHistoryOpen(true)}
+              >
+                <Icon name="history" />
+              </button>
+            )}
+            <h1 title={sessionTitle}>{sessionTitle || "AI 问答"}</h1>
+            {!demoMode && !historyOpen && enabled && (
+              <button
+                className="icon-btn"
+                aria-label="新对话"
+                title="新对话"
+                disabled={locked}
+                onClick={startNew}
+              >
+                <Icon name="plus" />
+              </button>
+            )}
           </div>
-          {!demoMode && (
+          {!demoMode && enabled && (
             <ProviderChoice
               onSelect={chooseProvider}
               needsAgent={requestMode === "agent"}
@@ -577,29 +827,88 @@ export function Assistant() {
             />
           )}
         </header>
-        <div className="assistant-context">
-          <span title={sessionTitle}>{sessionTitle || "新对话"}</span>
-          <button
-            className="secondary"
-            disabled={locked}
-            onClick={() => setSettingsOpen(true)}
-          >
-            资料与问答设置
-          </button>
-        </div>
-        <p className="assistant-scope">
-          {scopeName} · {requestMode === "agent" ? "增强检索" : "基础问答"} ·{" "}
-          {conversationPurposes[workflow || "general"]}
-        </p>
-        {!demoMode && (
-          <ConnectionHint provider={provider} agent={requestMode === "agent"} />
+        {enabled && (
+          <div className="assistant-context">
+            <p className="assistant-scope">
+              {changesSession && "下一问 · "}
+              {scopeName} · {requestMode === "agent" ? "增强检索" : "基础问答"}
+              {workflow &&
+                workflow !== "general" &&
+                " · " + conversationPurposes[workflow]}
+              {!demoMode &&
+                !includeGlobal &&
+                manual &&
+                !!materials.length &&
+                materials.length <= 8 && (
+                  <>
+                    （
+                    <SelectedMaterials
+                      choices={materials}
+                      includeArchived={includeArchived}
+                    />
+                    ）
+                  </>
+                )}
+            </p>
+            {!demoMode && (
+              <button
+                className="text-button"
+                disabled={locked}
+                onClick={() => setMaterialOpen(true)}
+              >
+                选择资料
+              </button>
+            )}
+            <button
+              className="icon-btn"
+              aria-label="问答设置"
+              title="问答设置"
+              disabled={locked}
+              onClick={() => setSettingsOpen(true)}
+            >
+              <Icon name="sliders" />
+            </button>
+          </div>
         )}
+        {!enabled ? (
+          <div
+            className={
+              showSetup ? "assistant-welcome ai-welcome-off" : "assistant-tip"
+            }
+            role="status"
+          >
+            {showSetup ? (
+              <>
+                <Icon name="spark" />
+                <h2>AI 问答已关闭</h2>
+                <p>
+                  历史对话仍可查看。开启后，登录 Codex 或添加 API
+                  服务，即可用笔记、任务和项目提问。
+                </p>
+              </>
+            ) : (
+              <span>AI 问答已关闭，历史对话仍可查看。</span>
+            )}
+            <button
+              className={showSetup ? "primary" : "text-button"}
+              onClick={() => navigate("/settings/ai?returnTo=/assistant")}
+            >
+              前往 AI 服务
+            </button>
+          </div>
+        ) : !demoMode && !providerReady(provider, requestMode === "agent") ? (
+          <div className="assistant-tip" role="status">
+            <span>
+              {provider ? "当前模型尚未通过连接测试。" : "连接模型后即可提问。"}
+            </span>
+          </div>
+        ) : null}
         {notice && (
           <p className="inline-note" role="status">
             {notice}
           </p>
         )}
-        {sessionReadOnly && (
+        {enabled && sessionReadOnly && (
           <p className="ai-input-hint" role="status">
             这段对话的账号配置已变化，可以继续阅读。
             <button className="text-button" onClick={startNew}>
@@ -638,10 +947,7 @@ export function Assistant() {
                   disabled={locked}
                   onChange={(e) => {
                     const key = e.target.value as keyof typeof workflowPrompts;
-                    newTopic();
-                    setWorkflow(key);
-                    setQuestion(workflowPrompts[key]);
-                    if (key === "weekly") setIncludeTasks(true);
+                    chooseWorkflow(key);
                   }}
                 >
                   <option value="general">自由提问</option>
@@ -657,7 +963,8 @@ export function Assistant() {
                 className="text-button"
                 disabled={locked}
                 onClick={() => {
-                  setDraftScope(scope);
+                  setReselecting(false);
+                  setDraftScope(exact ? "selected" : scope);
                   setDraftSelected(selected);
                   setSettingsOpen(false);
                   setScopeOpen(true);
@@ -668,60 +975,115 @@ export function Assistant() {
               <button
                 className="text-button"
                 disabled={locked}
-                onClick={() => {
-                  newTopic();
-                  setQuestion("");
-                }}
+                onClick={startNew}
               >
                 新话题
               </button>
             </div>
-            <details className="assistant-sources">
-              <summary>附件与资料选项</summary>
-              {!demoMode && (
-                <>
-                  <label className="checkline">
-                    <input
-                      type="checkbox"
-                      checked={includeTasks}
+            {includeGlobal ? (
+              <p className="inline-note">
+                每次提问都会检索笔记、任务、计划和项目等资料。调整范围或改选资料会关闭全局依据。
+              </p>
+            ) : exact ? (
+              <p className="inline-note">
+                仅使用逐项勾选的资料。调整为笔记范围后可另选附件或待办。
+              </p>
+            ) : (
+              <details className="assistant-sources">
+                <summary>附件与资料选项</summary>
+                {!demoMode && (
+                  <>
+                    <label className="checkline">
+                      <input
+                        type="checkbox"
+                        checked={includeTasks}
+                        disabled={locked}
+                        onChange={(e) => {
+                          newTopic();
+                          setIncludeTasks(e.target.checked);
+                        }}
+                      />
+                      附带我勾选的待办
+                    </label>
+                    {includeTasks && (
+                      <TaskSourcesPicker
+                        selected={taskIds}
+                        notes={
+                          scope === "all"
+                            ? undefined
+                            : availableNotes.map((n) => n.id)
+                        }
+                        disabled={locked}
+                        onChange={(ids) => {
+                          newTopic();
+                          setTaskIds(ids);
+                        }}
+                      />
+                    )}
+                    {pdfIds.map((id) => (
+                      <div key={id}>
+                        <label>
+                          {allowedAssets.find((a) => a.id === id)?.name || id} ·
+                          PDF 页码
+                          <input
+                            className="form-input"
+                            disabled={locked}
+                            placeholder="1-2,4"
+                            value={pageInputs[id] || ""}
+                            onChange={(e) => {
+                              newTopic();
+                              setPageInputs({
+                                ...pageInputs,
+                                [id]: e.target.value,
+                              });
+                            }}
+                          />
+                        </label>
+                        <button
+                          disabled={locked}
+                          onClick={() => {
+                            newTopic();
+                            setPdfIds(pdfIds.filter((i) => i !== id));
+                          }}
+                        >
+                          移除此附件
+                        </button>
+                      </div>
+                    ))}
+                    <p className="inline-note">
+                      这里只列出当前范围内已加载的
+                      PDF。找不到附件时，请先打开所属笔记，再从侧栏返回助手。
+                    </p>
+                    <PdfSources
+                      assets={allowedAssets}
+                      selected={pdfIds}
                       disabled={locked}
-                      onChange={(e) => {
+                      onChange={(ids) => {
                         newTopic();
-                        setIncludeTasks(e.target.checked);
+                        setPdfIds(ids);
                       }}
                     />
-                    包含所选范围的待办（最多 4
-                    项，优先未完成；全库范围含未关联笔记的待办）
-                  </label>
-                  <PdfSources
-                    assets={allowedAssets}
-                    selected={pdfIds}
-                    disabled={locked}
-                    onChange={(ids) => {
-                      newTopic();
-                      setPdfIds(ids);
-                    }}
-                  />
-                </>
-              )}
-              <details className="scope-preview">
-                <summary>本次可查阅 {availableNotes.length} 篇笔记</summary>
-                <p className="inline-note">
-                  模型会按问题检索下面范围的资料，每次最多 8 份来源（含 PDF
-                  页和待办），回答列出实际引用。不会自动修改笔记、目录或标签。
-                </p>
-                <ul>
-                  {availableNotes.map((n) => (
-                    <li key={n.id}>
-                      {n.title}{" "}
-                      <small>
-                        {folderPath(data!.folders, n.folderId, n.section)}
-                      </small>
-                    </li>
-                  ))}
-                </ul>
+                  </>
+                )}
+                <details className="scope-preview">
+                  <summary>本次可查阅 {availableNotes.length} 篇笔记</summary>
+                  <p className="inline-note">
+                    模型会按问题检索下面范围的资料，每次最多 8 份来源（含 PDF
+                    页和待办），回答列出实际引用。不会自动修改笔记、目录或标签。
+                  </p>
+                  <ul>
+                    {availableNotes.map((n) => (
+                      <li key={n.id}>
+                        {n.title}{" "}
+                        <small>
+                          {folderPath(data!.folders, n.folderId, n.section)}
+                        </small>
+                      </li>
+                    ))}
+                  </ul>
+                </details>
               </details>
-            </details>
+            )}
             <button className="primary" onClick={() => setSettingsOpen(false)}>
               完成设置
             </button>
@@ -749,21 +1111,30 @@ export function Assistant() {
             </button>
           )}
           {historyLoading && <p role="status">正在读取对话…</p>}
-          {!entries.length && !historyLoading && (
+          {enabled && !entries.length && !historyLoading && (
             <div className="assistant-welcome">
               <Icon name="spark" />
-              <h2>从你的笔记开始</h2>
-              <p>提一个问题，或选择一种整理方式。回答会附上实际引用的资料。</p>
+              <h2>
+                {includeGlobal
+                  ? "想跨资料查找什么？"
+                  : exact
+                    ? "想了解这些资料的哪些内容？"
+                    : "想从资料中找到什么？"}
+              </h2>
+              <p>
+                {includeGlobal
+                  ? "例如，列出本周所有待办，按项目分组。发送前可核对实际选取的资料。"
+                  : exact
+                    ? "只使用你选中的资料，回答会标明引用来源。"
+                    : "直接提问会检索笔记，也可以选择任务和项目。发送前可核对原文。"}
+              </p>
               <div className="prompt-suggestions">
                 {(["compare", "decisions", "weekly"] as const).map((key) => (
                   <button
                     className="secondary"
                     key={key}
                     onClick={() => {
-                      newTopic();
-                      setWorkflow(key);
-                      setQuestion(workflowPrompts[key]);
-                      setIncludeTasks(key === "weekly");
+                      chooseWorkflow(key);
                       input.current?.focus();
                     }}
                   >
@@ -780,86 +1151,165 @@ export function Assistant() {
             ready={ready}
             locked={locked}
             timezone={data!.preferences.timezone}
-            setEvidence={setEvidence}
+            setEvidence={(e) => {
+              const row = entries.find((i) => i.answer?.evidence.includes(e));
+              if (row) setCitation({ request: row.id, id: e.id });
+            }}
             setError={setError}
+            reselect={(text) => {
+              setQuestion((current) => current || text);
+              if (exact) {
+                setMaterialOpen(true);
+                return;
+              }
+              setReselecting(true);
+              setDraftScope("selected");
+              setDraftSelected([]);
+              setSettingsOpen(false);
+              setScopeOpen(true);
+            }}
+            retryGlobal={
+              !demoMode && enabled
+                ? (text) => {
+                    if (
+                      question.trim() &&
+                      question.trim() !== text &&
+                      !window.confirm("用原问题替换正在输入的内容？")
+                    )
+                      return;
+                    chooseGlobal(true);
+                    setQuestion(text);
+                    input.current?.focus();
+                  }
+                : undefined
+            }
             submit={submit}
           />
         </div>
-        <form
-          className="question-input"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void submit();
-          }}
-        >
-          <textarea
-            ref={input}
-            aria-label="问题"
-            maxLength={8000}
-            onKeyDown={(e) => {
-              if (
-                e.key === "Enter" &&
-                !e.shiftKey &&
-                !e.nativeEvent.isComposing &&
-                e.keyCode !== 229
-              ) {
-                e.preventDefault();
-                void submit();
-              }
-            }}
-            value={question}
-            onChange={(e) => setQuestion(e.target.value)}
-            placeholder={
-              sessionReadOnly
-                ? "请先新建对话，再使用当前账号提问"
-                : "向你的笔记提问…"
-            }
-          />
-          {busy || waiting ? (
+        {!demoMode && enabled && (
+          <div className="question-scope">
             <button
               type="button"
-              className="secondary"
-              onClick={() => {
-                if (busy) controller.current?.abort();
-                else {
-                  const pending = entries.find((e) =>
-                    ["queued", "generating"].includes(e.status),
-                  );
-                  if (pending)
-                    void write(`/ai/requests/${pending.id}/cancel`)
-                      .then(() =>
-                        setEntries((old) =>
-                          old.map((e) =>
-                            e.id === pending.id
-                              ? { ...e, status: "cancelled" }
-                              : e,
-                          ),
-                        ),
-                      )
-                      .catch((e) => setError(e.message));
+              role="switch"
+              aria-checked={includeGlobal}
+              aria-describedby="global-help"
+              disabled={locked || sessionReadOnly}
+              onClick={() => chooseGlobal(!includeGlobal)}
+            >
+              <span aria-hidden="true" />
+              全局依据
+            </button>
+            <small id="global-help" aria-live="polite">
+              {includeGlobal
+                ? changesSession
+                  ? "发送时另开全局对话，后续提问沿用此范围"
+                  : "持续检索笔记、任务、计划和项目等资料"
+                : globalSession
+                  ? "重新开启可继续本对话，关闭时另开对话"
+                  : "开启后可跨笔记、任务和项目提问"}
+            </small>
+          </div>
+        )}
+        {(enabled || !!question || busy || waiting) && (
+          <form
+            className="question-input"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void submit();
+            }}
+          >
+            <textarea
+              ref={input}
+              aria-label="问题"
+              maxLength={8000}
+              onKeyDown={(e) => {
+                if (
+                  e.key === "Enter" &&
+                  !e.shiftKey &&
+                  !e.nativeEvent.isComposing &&
+                  e.keyCode !== 229
+                ) {
+                  e.preventDefault();
+                  void submit();
                 }
               }}
-            >
-              停止回答
-            </button>
-          ) : (
-            <button
-              className="primary"
-              disabled={
-                !question.trim() ||
-                locked ||
-                !ready ||
-                (scope === "selected" && !selected.length)
+              value={question}
+              onChange={(e) => setQuestion(e.target.value)}
+              placeholder={
+                sessionReadOnly
+                  ? "请先新建对话，再使用当前账号提问"
+                  : includeGlobal
+                    ? "例如，列出本周所有待办"
+                    : "输入问题，发送前核对资料…"
               }
-            >
-              发送问题
-            </button>
-          )}
-        </form>
-        <p className="composer-help">
-          Enter 发送 · Shift + Enter 换行 · 重要结论请核对来源
-        </p>
+            />
+            {busy || waiting ? (
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => {
+                  if (busy) controller.current?.abort();
+                  else {
+                    const pending = entries.find((e) =>
+                      ["queued", "generating"].includes(e.status),
+                    );
+                    if (pending)
+                      void write(`/ai/requests/${pending.id}/cancel`)
+                        .then(() =>
+                          setEntries((old) =>
+                            old.map((e) =>
+                              e.id === pending.id
+                                ? { ...e, status: "cancelled" }
+                                : e,
+                            ),
+                          ),
+                        )
+                        .catch((e) => setError(e.message));
+                  }
+                }}
+              >
+                停止回答
+              </button>
+            ) : (
+              <button
+                className="primary"
+                disabled={!question.trim() || locked || !ready || empty}
+              >
+                发送问题
+              </button>
+            )}
+          </form>
+        )}
+        {enabled && (
+          <p className="composer-help">
+            Enter 发送 · Shift + Enter 换行 · 重要结论请核对来源
+          </p>
+        )}
       </div>
+      {materialOpen && (
+        <MaterialPicker
+          initial={materials}
+          includeArchived={includeArchived}
+          onClose={() => setMaterialOpen(false)}
+          onConfirm={(rows) => {
+            const ids = (kind: Choice["kind"]) =>
+              rows.filter((r) => r.kind === kind).map((r) => r.id);
+            newTopic();
+            chooseGlobal(false);
+            setScope("objects");
+            setSelected(ids("note"));
+            setTaskIds(ids("task"));
+            setIncludeTasks(ids("task").length > 0);
+            setProjectIds(ids("project"));
+            setPdfIds([]);
+            setPageInputs({});
+            setCollectionId(undefined);
+            setMaterialOpen(false);
+            setNotice("");
+            requestAnimationFrame(() => input.current?.focus());
+          }}
+        />
+      )}
       {scopeOpen && (
         <Modal title="问答范围" onClose={() => setScopeOpen(false)}>
           <p>新问题使用所选范围，已有回答保留原范围标识。</p>
@@ -874,6 +1324,15 @@ export function Assistant() {
             className="primary"
             disabled={draftScope === "selected" && !draftSelected.length}
             onClick={() => {
+              if (reselecting || exact) {
+                setProjectIds([]);
+                setPdfIds([]);
+                setPageInputs({});
+                setTaskIds([]);
+                setIncludeTasks(false);
+              }
+              setCollectionId(undefined);
+              chooseGlobal(false);
               setScope(draftScope);
               setSelected(draftSelected);
               newTopic();
@@ -884,8 +1343,8 @@ export function Assistant() {
           </button>
         </Modal>
       )}
-      {evidence && (
-        <Modal side title="来源段落" onClose={() => setEvidence(null)}>
+      {evidence && !evidence.unavailable && (
+        <Modal side title="来源段落" onClose={() => setCitation(undefined)}>
           <h3>{evidence.title}</h3>
           <small>{evidence.path}</small>
           <p className="inline-note">
@@ -895,7 +1354,11 @@ export function Assistant() {
               : ""}
             {evidence.metadata?.partial ? " · 本次只读取相关片段" : ""}
           </p>
-          <blockquote>{evidence.quote}</blockquote>
+          <blockquote
+            style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}
+          >
+            {evidence.quote}
+          </blockquote>
           {evidence.sourceKind === "pdf" ? (
             <a
               className="primary"
@@ -905,6 +1368,13 @@ export function Assistant() {
             >
               打开 PDF 第 {evidence.page} 页
             </a>
+          ) : evidence.sourceKind === "project" ? (
+            <button
+              className="primary"
+              onClick={() => navigate(`/projects/${evidence.projectId}`)}
+            >
+              打开来源项目
+            </button>
           ) : evidence.sourceKind === "task" ? (
             <button
               className="primary"
@@ -912,9 +1382,8 @@ export function Assistant() {
             >
               打开来源待办
             </button>
-          ) : !data!.notes.some((n) => n.id === evidence.noteId) ? (
-            <p>来源已删除。</p>
-          ) : (
+          ) : evidence.noteId &&
+            (!evidence.sourceKind || evidence.sourceKind === "note") ? (
             <>
               <p className="inline-note">显示回答时引用的资料快照。</p>
               <button
@@ -928,6 +1397,8 @@ export function Assistant() {
                 打开来源笔记
               </button>
             </>
+          ) : (
+            <p className="inline-note">这是本次回答引用的只读资料快照。</p>
           )}
         </Modal>
       )}

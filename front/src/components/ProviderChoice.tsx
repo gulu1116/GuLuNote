@@ -80,8 +80,9 @@ export function ProviderChoice({
         <option value="">选择 AI 服务</option>
         {items.map((p) => (
           <option value={p.id} key={p.id}>
-            {p.display_name} · {p.model || "未选模型"} ·{" "}
-            {providerStatus(p, needsAgent)}
+            {[p.display_name, p.model, providerStatus(p, needsAgent)]
+              .filter(Boolean)
+              .join(" · ")}
           </option>
         ))}
       </select>

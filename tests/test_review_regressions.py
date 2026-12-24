@@ -12,7 +12,7 @@ from app.modules.assets.schema import assets, refs
 from app.modules.transfer.archive import pack, verify
 from app.modules.transfer import service as transfer
 from app.modules.transfer.importer import recover_imports
-from app.supervisor import backup as maintenance
+from app.supervisor import backup as maintenance, cutover
 from app.worker.main import run_once
 from app.worker.queue import claim
 from test_notes import post
@@ -109,7 +109,8 @@ def test_export_pins_survive_note_deletion_and_release_on_cancel(client, db):
     aid = upload(client, nid)
     export = post(client, "/exports", kind="note_markdown", target_ids=[nid]).json()["data"]
     preview = post(client, "/deletion-previews", target_type="note", target_id=nid).json()["data"]
-    post(client, "/deletions", preview_token=preview["preview_token"])
+    denied = post(client, "/deletions", preview_token=preview["preview_token"])
+    assert denied.status_code == 409 and denied.json()["error"]["code"] == "ASSET_IN_USE"
     with db.engine.connect() as c:
         a = c.execute(select(assets).where(assets.c.id == aid)).mappings().one()
         assert c.scalar(
@@ -117,6 +118,16 @@ def test_export_pins_survive_note_deletion_and_release_on_cancel(client, db):
         )
         assert (db.asset_root / a["storage_key"]).read_bytes() == b"data"
     assert post(client, "/jobs/" + export["job_id"] + "/cancel").status_code == 200
+    for _ in range(8):
+        if not run_once(db):
+            break
+    assert (db.asset_root / a["storage_key"]).read_bytes() == b"data"
+    with db.engine.connect() as c:
+        assert not c.scalar(
+            select(refs.c.asset_id).where(refs.c.asset_id == aid, refs.c.ref_kind == "export")
+        )
+    preview = post(client, "/deletion-previews", target_type="note", target_id=nid).json()["data"]
+    assert post(client, "/deletions", preview_token=preview["preview_token"]).status_code == 200
     for _ in range(8):
         if not run_once(db):
             break
@@ -138,11 +149,12 @@ def test_stale_export_worker_cannot_delete_successful_output(client, db):
     assert path.read_bytes() == content
 
 
-@pytest.mark.parametrize("phase", ["switched", "completed"])
-def test_restore_interruption_recovers_valid_generation(client, db, tmp_path, monkeypatch, phase):
+@pytest.mark.parametrize("phase", ["switching", "switched", "verified"])
+def test_restore_interruption_recovers_valid_generation(restore_copy, client, db, tmp_path, monkeypatch, phase):
     nid = post(client, "/notes", title="恢复前", markdown="备份正文").json()["data"]["id"]
     target = tmp_path / "backup.zip"
     maintenance.backup(db, target)
+    original = client.get(f"/api/v1/notes/{nid}").json()["data"]
     assert (
         client.put(
             f"/api/v1/notes/{nid}/content",
@@ -155,6 +167,9 @@ def test_restore_interruption_recovers_valid_generation(client, db, tmp_path, mo
                 "save_kind": "auto",
                 "title": "恢复前",
                 "markdown": "当前正文",
+                "library_id": original["library_id"],
+                "base_content_hash": original["content_hash"],
+                "edit_token": original["edit_token"],
             },
         ).status_code
         == 200
@@ -163,17 +178,15 @@ def test_restore_interruption_recovers_valid_generation(client, db, tmp_path, mo
     def interrupt(path, value):
         atomic_json(path, value)
         if (phase == "switched" and path == db.gate.active) or (
-            phase == "completed"
-            and path.name == "restore-journal.json"
-            and value.get("phase") == "completed"
+            path == db.gate.journal and value.get("phase") == phase
         ):
             raise SystemExit("simulated process crash")
 
-    monkeypatch.setattr(maintenance, "atomic_json", interrupt)
+    monkeypatch.setattr(cutover, "atomic_json", interrupt)
     with pytest.raises(SystemExit):
-        maintenance.restore(db, target, True)
+        restore_copy(target)
     assert db.gate.intent.exists()
-    monkeypatch.setattr(maintenance, "atomic_json", atomic_json)
+    monkeypatch.setattr(cutover, "atomic_json", atomic_json)
     maintenance.recover_maintenance(db.config)
     assert not db.gate.intent.exists()
     fresh = Database(db.config)
@@ -182,7 +195,7 @@ def test_restore_interruption_recovers_valid_generation(client, db, tmp_path, mo
 
         with fresh.engine.connect() as c:
             assert c.scalar(select(notes.c.markdown).where(notes.c.id == nid)) == (
-                "备份正文" if phase == "completed" else "当前正文"
+                "当前正文" if phase == "switching" else "备份正文"
             )
     finally:
         fresh.engine.dispose()
@@ -240,6 +253,13 @@ def test_detached_assets_observe_grace_period_and_gc_preserves_active_refs(clien
     for _ in range(5):
         if not run_once(db):
             break
+    assert client.get(f"/api/v1/assets/{removed}/download").content == b"data"
+    info = post(client, "/deletion-previews/originals", asset_id=removed).json()["data"]
+    assert not info["protected"]
+    assert post(
+        client, "/deletions/originals", asset_id=removed, preview_token=info["preview_token"]
+    ).status_code == 200
+    assert run_once(db)
     assert client.get(f"/api/v1/assets/{removed}/download").status_code == 410
     assert client.get(f"/api/v1/assets/{retained}/download").content == b"data"
 
@@ -275,23 +295,24 @@ def test_invalid_task_dates_and_views_return_validation_errors(client):
     )
 
 
-def test_restore_restarts_pending_local_cleanup_in_new_epoch(client, db, tmp_path):
+def test_restore_quarantines_pending_local_cleanup_in_new_epoch(client, db, tmp_path):
     from app.modules.notes.schema import notes
 
     nid = post(client, "/notes", title="删除中的笔记").json()["data"]["id"]
     preview = post(client, "/deletion-previews", target_type="note", target_id=nid).json()["data"]
-    post(client, "/deletions", preview_token=preview["preview_token"])
+    assert post(client, "/deletions", preview_token=preview["preview_token"]).status_code == 200
     target = tmp_path / "pending-cleanup.zip"
     maintenance.backup(db, target)
-    maintenance.restore(db, target, True)
-    fresh = Database(db.config)
-    try:
-        assert run_once(fresh)
+    from restore_trial import restore_trial
+
+    with restore_trial(db, target, tmp_path) as fresh:
+        # An old-epoch delete must never resume automatically in the restored copy.
+        assert not run_once(fresh)
         with fresh.engine.connect() as c:
-            assert not c.scalar(select(notes.c.id).where(notes.c.id == nid))
-    finally:
-        fresh.engine.dispose()
-        db.gate.active.unlink(missing_ok=True)
+            assert c.scalar(select(notes.c.state).where(notes.c.id == nid)) == "deleting"
+            job = c.execute(select(jobs).where(jobs.c.type == "delete")).mappings().one()
+            assert job["epoch"] == client.epoch and job["cancel_requested"]
+            assert job["state"] == "needs_confirmation" and job["attempt"] == 0
 
 
 def test_restore_rejects_storage_paths_even_for_deleted_assets(client, db, tmp_path):
@@ -309,8 +330,12 @@ def test_restore_rejects_storage_paths_even_for_deleted_assets(client, db, tmp_p
     files.pop("manifest.json")
     malicious = tmp_path / "malicious.zip"
     pack(malicious, files, manifest)
+    from app.supervisor.cutover import current, preview
+
+    before = current(db)
     with pytest.raises(Problem) as error:
-        maintenance.restore(db, malicious, True)
+        preview(db, "restore", malicious)
+    assert current(db) == before and not db.gate.active.exists()
     assert error.value.code == "INVALID_BACKUP"
     assert not db.gate.intent.exists()
 
@@ -327,6 +352,7 @@ def test_portable_reference_links_unicode_spaces_and_escaped_paths_preserve_sour
 
 
 def test_restore_uses_separate_admin_and_preserves_application_access(
+    restore_copy,
     client, db, tmp_path, monkeypatch
 ):
     from dataclasses import replace
@@ -350,7 +376,7 @@ def test_restore_uses_separate_admin_and_preserves_application_access(
     target = tmp_path / "application-backup.zip"
     try:
         maintenance.backup(app_db, target)
-        maintenance.restore(app_db, target, True)
+        restore_copy(target, account=username)
         fresh = Database(app_db.config)
         try:
             from app.modules.notes.schema import notes
@@ -362,6 +388,8 @@ def test_restore_uses_separate_admin_and_preserves_application_access(
     finally:
         db.gate.active.unlink(missing_ok=True)
         app_db.engine.dispose()
+        with db.engine.begin() as c:
+            c.exec_driver_sql("DROP USER %s@'%%'", (username,))
 
 
 @pytest.mark.parametrize("valid", [True, False])

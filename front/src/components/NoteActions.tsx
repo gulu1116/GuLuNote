@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { type Note } from "../data/types";
+import { isCancelled } from "../lib/confirm";
 import { Modal, ErrorMessage } from "./Primitives";
 import { FolderSelect } from "./FolderPicker";
 import { TagEditor } from "./TagEditor";
@@ -14,6 +15,7 @@ export function NoteActions({
   onClose: () => void;
 }) {
   const { data, run, notify } = useLibrary();
+  const [original] = useState(note);
   const navigate = useNavigate();
   const [s, setS] = useState(note.section),
     [f, setF] = useState(note.folderId),
@@ -27,7 +29,7 @@ export function NoteActions({
       await fn();
       onClose();
     } catch (e) {
-      setError((e as Error).message);
+      if (!isCancelled(e)) setError((e as Error).message);
     } finally {
       setBusy(false);
     }
@@ -54,6 +56,7 @@ export function NoteActions({
               void perform(() =>
                 run({
                   type: "note.meta",
+                  original,
                   id: note.id,
                   patch: {
                     section: s,
@@ -101,6 +104,7 @@ export function NoteActions({
                 void perform(() =>
                   run({
                     type: "note.meta",
+                    original,
                     id: note.id,
                     patch: {
                       archivedAt: note.archivedAt
@@ -120,6 +124,7 @@ export function NoteActions({
                 void perform(() =>
                   run({
                     type: "note.meta",
+                    original,
                     id: note.id,
                     patch: { pinned: !note.pinned },
                   }),
@@ -136,6 +141,7 @@ export function NoteActions({
                   void perform(() =>
                     run({
                       type: "note.meta",
+                      original,
                       id: note.id,
                       patch: { favorite: !note.favorite },
                     }),

@@ -1,0 +1,296 @@
+"""按主键核对快照。清单只保存标识和摘要，业务值留在保全包。"""
+
+from copy import deepcopy
+from datetime import date, datetime
+import json
+from uuid import UUID
+
+from sqlalchemy import Date, DateTime, inspect, select
+from app.core.errors import require
+from app.core.types import canonical, digest
+from app.infrastructure.schema import metadata, CHAR
+from app.modules.transfer.archive import sha, unpack, verify
+from .backup_compat import upgrade_snapshot, REVISIONS, ACTION_FIELDS, ACTION_TABLES, PROJECT_TABLES, WORKSPACE_TABLES, TOOLS_TABLES
+from .validation import validate_history, validate_relationships, validate_tree
+
+EVENTS = "0020_event_history"
+FIELDS = "0019_object_fields"
+RECOVERY = "0018_note_recovery"
+HEAD = REVISIONS[-1]
+OLD = "0016_knowledge"
+SAFETY = "0017_library_safety"
+ADDED = {
+    "library_heads": {"write_seq", "first_write_seq", "authorization_version"},
+    "operation_receipts": {"route", "local_only"},
+}
+
+
+def valid(ok, reason):
+    require(ok, "INVALID_BACKUP", reason, 422)
+
+
+def encode(value):
+    if isinstance(value, (date, datetime)):
+        return {"$date": value.isoformat()}
+    return value
+
+
+def decode(table, row):
+    parsed = dict(row)
+    for name, value in row.items():
+        column = table.c[name]
+        if value is None:
+            valid(column.nullable, "Unexpected null")
+        elif isinstance(column.type, (Date, DateTime)):
+            valid(isinstance(value, dict) and set(value) == {"$date"}, "Invalid date")
+            cls = datetime if isinstance(column.type, DateTime) else date
+            parsed[name] = cls.fromisoformat(value["$date"])
+            valid(encode(parsed[name]) == value, "Invalid date precision")
+        elif isinstance(column.type, CHAR) and column.type.length == 36 and name != "writer_id":
+            # 设备隔离的草稿占用使用 UUIDv5，旧 writer 占用仍为 UUIDv4。
+            draft = table.name == "asset_refs" and name == "ref_owner_id" and row.get("ref_kind") == "draft"
+            try:
+                parsed_id = UUID(value)
+            except (ValueError, AttributeError, TypeError):
+                valid(False, "Invalid UUID")
+            valid(str(parsed_id) == value and parsed_id.version in ((4, 5) if draft else (4,)),
+                  "Invalid UUID")
+    return parsed
+
+
+def columns(revision):
+    valid(revision in REVISIONS[REVISIONS.index(OLD):], "Unsupported database revision")
+    omitted = {"note_batches", "note_batch_items"} if revision in (OLD, SAFETY) else set()
+    fields = {"note_versions": {"kind"}} if revision in (OLD, SAFETY) else {}
+    index = REVISIONS.index(revision)
+    if index < REVISIONS.index(EVENTS):
+        fields["business_events"] = {"timezone", "occurred_at"}
+    if revision in (OLD, SAFETY, RECOVERY):
+        fields.update(notes={"note_type", "remark", "next_step"}, tasks={"remark", "next_step"})
+    if index < REVISIONS.index("0024_tools"):
+        omitted.update(TOOLS_TABLES)
+    if index < REVISIONS.index("0023_workspace"):
+        omitted.update(WORKSPACE_TABLES)
+    if index < REVISIONS.index("0022_projects"):
+        omitted.update(PROJECT_TABLES)
+        fields.setdefault("tasks", set()).add("promoted_project_id")
+    if index < REVISIONS.index("0021_actions"):
+        omitted.update(ACTION_TABLES)
+        for name, added in ACTION_FIELDS.items():
+            fields.setdefault(name, set()).update(added)
+    if revision == OLD:
+        omitted.update({"business_events", "library_history_epochs"})
+        fields.update(ADDED)
+    return {
+        name: [col for col in t.c if col.name not in fields.get(name, set())]
+        for name, t in metadata.tables.items()
+        if name not in omitted
+    }
+
+
+def schema(conn):
+    inspector = inspect(conn)
+    revision = conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one()
+    fields = columns(revision)
+    valid(set(inspector.get_table_names()) == set(fields) | {"alembic_version"}, "Unknown tables")
+    for name, cols in fields.items():
+        valid(
+            {c["name"] for c in inspector.get_columns(name)} == {c.name for c in cols},
+            "Column mismatch: " + name,
+        )
+    return revision
+
+
+def capture(conn, root):
+    revision = schema(conn)
+    tables = {}
+    for name, cols in columns(revision).items():
+        rows = conn.execute(select(*cols).order_by(*metadata.tables[name].primary_key)).mappings()
+        tables[name] = [{k: encode(v) for k, v in row.items()} for row in rows]
+    files = {}
+    for a in tables["assets"]:
+        if a["state"] == "ready":
+            path = root / a["storage_key"]
+            valid(
+                a["storage_key"] == a["id"] + "/original"
+                and path.resolve() == path
+                and path.is_file(),
+                "Missing or unsafe original",
+            )
+            files["assets/" + a["storage_key"]] = path.read_bytes()
+    check(tables, files, revision)
+    return revision, tables, files
+
+
+def check(tables, files, revision):
+    fields = columns(revision)
+    valid(set(tables) == set(fields), "Table mismatch")
+    for name, cols in fields.items():
+        valid(isinstance(tables[name], list), "Invalid rows: " + name)
+        keys = {c.name for c in cols}
+        for row in tables[name]:
+            valid(isinstance(row, dict) and set(row) == keys, "Field mismatch: " + name)
+            decode(metadata.tables[name], row)
+    valid(len(tables["libraries"]) == len(tables["library_heads"]) == 1, "Expected one library")
+    lid = tables["libraries"][0]["id"]
+    valid(
+        all(row.get("library_id", lid) == lid for rows in tables.values() for row in rows),
+        "Mixed libraries",
+    )
+    # Validate legacy relationships against a converted copy, retaining the source shape.
+    validate_relationships(_upgrade(revision, tables) if revision != HEAD else tables)
+    validate_tree(tables)
+    validate_history(tables)
+    owners = {n["id"] for n in tables["notes"]}
+    expected = set()
+    for asset in tables["assets"]:
+        valid(asset["storage_key"] == asset["id"] + "/original", "Unsafe storage key")
+        if asset["state"] == "ready":
+            key = "assets/" + asset["storage_key"]
+            valid(
+                (asset["owner_note_id"] in owners or bool(asset.get("capture_id")))
+                and key in files
+                and len(files[key]) == asset["bytes"]
+                and sha(files[key]) == asset["sha256"],
+                "Original file mismatch",
+            )
+            expected.add(key)
+    valid(set(files) == expected, "Undeclared originals")
+
+
+def strip_job_authority(value):
+    if isinstance(value, dict):
+        for key in list(value):
+            if key.endswith(("_token", "_secret", "_credential")) or key in {
+                "token", "feature_version", "secret_ref", "api_key", "authorization_version", "authorization",
+                "cookie", "password", "confirmation", "execution_grant", "tool_session",
+                "apply_origin", "frozen",
+            }:
+                del value[key]
+            else:
+                strip_job_authority(value[key])
+    elif isinstance(value, list):
+        for item in value:
+            strip_job_authority(item)
+
+
+def strip_authority(tables):
+    if "app_settings" in tables:
+        tables["app_settings"] = [
+            row for row in tables["app_settings"] if not row["key"].startswith("rule_scope_")
+        ]
+    for provider in tables["provider_configs"]:
+        provider["secret_ref"] = None
+    for job in tables["jobs"]:
+        strip_job_authority(job.get("payload_json"))
+        strip_job_authority(job.get("result_json"))
+        job["lease_token"] = None
+        job["lease_until"] = None
+    for transfer in tables["transfer_requests"]:
+        if transfer["kind"] == "import":
+            transfer["payload_json"].pop("token", None)
+    for upload in tables["uploads"]:
+        upload["receive_token"] = None
+    # 回执和预览可包含令牌。换代均失效，不导出可执行授权。
+    if "note_batches" in tables:
+        tables["note_batches"] = []
+        tables["note_batch_items"] = []
+    tables["operation_receipts"] = []
+    tables["deletion_previews"] = []
+
+
+def read_package(path):
+    files = unpack(path)
+    manifest = verify(files, "gulunote-backup")
+    try:
+        valid(manifest["restore_encoding"] == "typed-json-v1", "Unknown encoding")
+        data = json.loads(files.pop("database.json"))
+        files.pop("database.sql")
+        files.pop("manifest.json")
+        valid(
+            manifest["schema_revision"] in REVISIONS
+            and manifest["counts"] == {k: len(v) for k, v in data.items()},
+            "Version or count mismatch",
+        )
+        revision = manifest["schema_revision"]
+        valid(
+            isinstance(manifest["app_version"], str)
+            and (revision != OLD or manifest["app_version"] == "0.4.1"),
+            "Unverified source version",
+        )
+        valid(
+            all(type(value) is int for value in manifest["counts"].values()), "Invalid table count"
+        )
+        if revision not in REVISIONS[REVISIONS.index(OLD):]:
+            data, manifest = upgrade_snapshot(data, manifest, OLD)
+            revision = OLD
+        check(data, files, revision)
+        inventory(data, files)
+        strip_authority(data)
+        return revision, data, files
+    except (TypeError, ValueError, KeyError, IndexError, AttributeError, RecursionError):
+        valid(False, "Invalid typed snapshot")
+
+
+def inventory(tables, files):
+    report = {}
+    for name, rows in sorted(tables.items()):
+        pk = metadata.tables[name].primary_key
+        items = {canonical([row[c.name] for c in pk]): digest(row) for row in rows}
+        valid(len(items) == len(rows), "Duplicate primary key: " + name)
+        report[name] = dict(sorted(items.items()))
+    report["originals"] = {name: sha(data) for name, data in sorted(files.items())}
+    return report
+
+
+def difference(before, after):
+    result = {}
+    for name in sorted(before.keys() | after.keys()):
+        left, right = before.get(name, {}), after.get(name, {})
+        if left != right:
+            result[name] = {
+                "removed": sorted(left.keys() - right.keys()),
+                "added": sorted(right.keys() - left.keys()),
+                "changed": sorted(k for k in left.keys() & right.keys() if left[k] != right[k]),
+            }
+    return result
+
+
+def _upgrade(revision, tables):
+    manifest = {"schema_revision": revision, "counts": {k: len(v) for k, v in tables.items()}}
+    data, _ = upgrade_snapshot(tables, manifest, HEAD)
+    return data
+
+
+def convert(revision, tables):
+    if revision == HEAD:
+        return deepcopy(tables)
+    data = _upgrade(revision, tables)
+    if revision != OLD:
+        # From 0017 onward the archive table is provenance, not current state.
+        return data
+    notes = {n["id"]: n for n in data["notes"]}
+    for archive in data["note_legacy_archives"]:
+        note = notes.get(archive["id"])
+        valid(
+            note and note["archived_at"] in (None, archive["archived_at"]),
+            "Unresolved archive conflict: " + archive["id"],
+        )
+        note["archived_at"] = archive["archived_at"]
+    return data
+
+
+def archive_report(tables):
+    notes = {n["id"]: n for n in tables["notes"]}
+    folders = {f["id"] for f in tables["folders"]}
+    source = {a["id"]: a for a in tables["note_legacy_archives"]}
+    return {
+        "visible": sorted(k for k in source if notes.get(k, {}).get("state") == "active"),
+        "main": sorted(k for k, n in notes.items() if n["archived_at"]),
+        "moved": sorted(
+            k for k, a in source.items() if k in notes and notes[k]["folder_id"] != a["folder_id"]
+        ),
+        "missing_folder": sorted(k for k, a in source.items() if a["folder_id"] not in folders),
+        "trashed": sorted(k for k in source if notes.get(k, {}).get("state") == "trashed"),
+        "dangling": sorted(source.keys() - notes.keys()),
+    }

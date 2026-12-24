@@ -7,6 +7,7 @@ import time
 import os
 from logging.handlers import RotatingFileHandler
 from urllib.parse import urlparse
+from app.modules import features
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -16,9 +17,10 @@ from app.core.config import Config
 from app.core.errors import Problem, require
 from app.core.types import Empty, uid, iso
 from app.infrastructure.db import Database
+from app.infrastructure import lan_scope
 from app.infrastructure.runtime_gate import session_secret
 from app.infrastructure.schema import jobs, heads
-from app.infrastructure.uow import Ack, transact
+from app.infrastructure.uow import Ack, transact, access, locked_tx, lookup
 from app.worker.queue import TERMINAL
 
 
@@ -43,10 +45,28 @@ def respond(request, ack: Ack):
     return response(request, ack.data, ack.epoch, ack.status, ack.replayed)
 
 
+def valid_session(token, secret, lib, management):
+    try:
+        raw, signature = token.rsplit(".", 1)
+        stamp, lid, epoch, scope, nonce = raw.split(":")
+        return (
+            (lid, epoch, scope) == (lib["id"], lib["epoch"], str(int(management)))
+            and 0 <= time.time() - int(stamp) < 86400
+            and hmac.compare_digest(
+                signature, hmac.new(secret, raw.encode(), hashlib.sha256).hexdigest()
+            )
+        )
+    except (ValueError, TypeError):
+        return False
+
+
 def create_app(config=None, management=False, lan=False):
+    require(not (management and lan), "LOCAL_ONLY", "LAN cannot manage the server", 403)
     config = config or Config.load()
     db = Database(config)
-    secret = session_secret(config.root)
+    db.gate.check()
+    db.verify()
+    session_secret(config.root)
     app = FastAPI(title="GuLuNote", version=__version__)
     app.state.db = db
     app.state.management = management
@@ -85,7 +105,44 @@ def create_app(config=None, management=False, lan=False):
                 "/api/v1/runtime/access",
             }:
                 db.gate.check()
-            if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+            path = request.url.path.removeprefix("/api/v1")
+            scope = (
+                lan_scope.current(config.root, ready_probe=path == "/health/ready") if lan else None
+            )
+            writing = request.method in {"POST", "PUT", "PATCH", "DELETE"}
+            if writing or path.startswith("/operations/"):
+                local = path.startswith(
+                    (
+                        "/settings/",
+                        "/providers",
+                        "/runtime/",
+                        "/deletions",
+                        "/deletion-previews",
+                        "/trash/previews",
+                        "/ai/organization/rules",
+                        "/ai/classification/preferences",
+                        "/backup",
+                        "/restore",
+                        "/migration",
+                    )
+                )
+                require(not local or management, "LOCAL_ONLY", "Use the management endpoint", 403)
+                with db.engine.connect() as conn:
+                    lib = db.identity(conn)
+                cookie = request.cookies.get("gulunote_session", "")
+                require(
+                    valid_session(
+                        cookie,
+                        lan_scope.scoped(session_secret(config.root), scope),
+                        lib,
+                        management,
+                    ),
+                    "CSRF_FAILED",
+                    "Reconnect to the library",
+                    403,
+                )
+
+            if writing:
                 require(
                     request.headers.get("sec-fetch-site") not in {"cross-site"},
                     "INVALID_ORIGIN",
@@ -100,15 +157,6 @@ def create_app(config=None, management=False, lan=False):
                     "会话已过期，请重新连接",
                     403,
                 )
-                try:
-                    raw, signature = token.rsplit(".", 1)
-                    valid = hmac.compare_digest(
-                        signature, hmac.new(secret, raw.encode(), hashlib.sha256).hexdigest()
-                    )
-                    valid = valid and 0 <= time.time() - int(raw.split(":", 1)[0]) < 86400
-                except (ValueError, IndexError):
-                    valid = False
-                require(valid, "CSRF_FAILED", "会话已过期，请重新连接", 403)
                 binary = request.url.path.endswith("/body")
                 expected = "application/octet-stream" if binary else "application/json"
                 require(
@@ -117,7 +165,19 @@ def create_app(config=None, management=False, lan=False):
                     "请求格式不正确",
                     415,
                 )
-            result = await call_next(request)
+            if writing or path.startswith("/operations/"):
+                binding = access.set(
+                    (lib["id"], lib["epoch"], management, request.method + " " + path, local)
+                )
+            version = features.requested_version.set(request.headers.get("X-Feature-Version"))
+            context = lan_scope.opening.set(scope)
+            try:
+                result = await call_next(request)
+            finally:
+                features.requested_version.reset(version)
+                lan_scope.opening.reset(context)
+                if writing or path.startswith("/operations/"):
+                    access.reset(binding)
         except Problem as e:
             result = JSONResponse(
                 {"error": e.body(), "meta": {"request_id": request.state.request_id}},
@@ -213,6 +273,7 @@ def create_app(config=None, management=False, lan=False):
             lib = db.identity(c)
             schema = c.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
             head = c.execute(select(heads).where(heads.c.library_id == lib["id"])).mappings().one()
+            config_values, feature_state = features.read(c, lib)
             sections = []
             if (
                 "sections"
@@ -228,20 +289,11 @@ def create_app(config=None, management=False, lan=False):
                         )
                     ).mappings()
                 ]
-        raw = f"{int(time.time())}:{secrets.token_hex(16)}"
-        token = raw + "." + hmac.new(secret, raw.encode(), hashlib.sha256).hexdigest()
-        existing = request.cookies.get("gulunote_session", "")
-        try:
-            oldraw, oldsig = existing.rsplit(".", 1)
-            if (
-                hmac.compare_digest(
-                    oldsig, hmac.new(secret, oldraw.encode(), hashlib.sha256).hexdigest()
-                )
-                and 0 <= time.time() - int(oldraw.split(":")[0]) < 86400
-            ):
-                token = existing
-        except (ValueError, IndexError):
-            pass
+        secret = lan_scope.scoped(session_secret(config.root), lan_scope.opening.get())
+        token = request.cookies.get("gulunote_session", "")
+        if not valid_session(token, secret, lib, management):
+            raw = f"{int(time.time())}:{lib['id']}:{lib['epoch']}:{int(management)}:{secrets.token_hex(16)}"
+            token = raw + "." + hmac.new(secret, raw.encode(), hashlib.sha256).hexdigest()
         out = response(
             request,
             {
@@ -252,13 +304,20 @@ def create_app(config=None, management=False, lan=False):
                 "timezone": lib["timezone"],
                 "sections_ready": bool(sections),
                 "sections": sections,
+                "authorization_version": str(head["authorization_version"]),
                 "tree_revision": str(head["tree_revision"]),
                 "capabilities": {
+                    **{k: config_values[k]["value"] for k in features.ACTIONS},
+                    "task_actions_v1": True,
+                    "edit_token_v1": True,
+                    "note_recovery_v1": True,
                     "notes": bool(sections),
                     "lifecycle": True,
                     "lazy_notes": True,
                     "assets": hasattr(app.state, "assets_ready"),
-                    "ai": hasattr(app.state, "ai_ready"),
+                    "ai": hasattr(app.state, "ai_ready") and feature_state["ai"],
+                    "feature_state": feature_state,
+                    "settings_batch_v1": True,
                     "management": management,
                     "desktop_management": management and bool(os.getenv("GULUNOTE_DESKTOP_ROOT")),
                 },
@@ -275,6 +334,25 @@ def create_app(config=None, management=False, lan=False):
             secure=request.url.scheme == "https",
         )
         return out
+
+    @app.get("/api/v1/operations/{operation_id}")
+    def operation(operation_id: str, library_epoch: str, request: Request):
+        with db.gate.shared(), db.engine.begin() as conn:
+            tx = locked_tx(db, conn)
+            require(library_epoch == tx.epoch, "LIBRARY_EPOCH_CHANGED", "Reconnect to the library")
+            row = lookup(tx, operation_id)
+            if not row:
+                return response(request, {"state": "unknown"}, tx.epoch)
+            return response(
+                request,
+                {
+                    "state": "committed",
+                    "result": row["response_json"],
+                    "status": row["http_status"],
+                },
+                tx.epoch,
+                replayed=True,
+            )
 
     @app.get("/api/v1/runtime/status")
     def runtime_status(request: Request):
@@ -368,14 +446,18 @@ def create_app(config=None, management=False, lan=False):
                     r["summary"] = (
                         "知识库能力测试：" if payload.get("agent_test") else "连接测试："
                     ) + (title or "已删除的服务")
-        return response(request, page(rows, cursor, limit, "jobs", secret), lib["epoch"])
+        return response(
+            request, page(rows, cursor, limit, "jobs", session_secret(config.root)), lib["epoch"]
+        )
 
     @app.post("/api/v1/jobs/{job_id}/cancel")
     def cancel_job(job_id: str, command: Empty, request: Request):
         def execute(tx):
             j = (
                 tx.conn.execute(
-                    select(jobs).where(jobs.c.id == job_id, jobs.c.library_id == tx.lid)
+                    select(jobs).where(
+                        jobs.c.id == job_id, jobs.c.library_id == tx.lid, jobs.c.epoch == tx.epoch
+                    )
                 )
                 .mappings()
                 .first()
@@ -409,7 +491,7 @@ def create_app(config=None, management=False, lan=False):
     # Explicit module registration; imports do not create databases or make external calls.
     import importlib.util
 
-    for name in ["catalog", "notes", "assets", "search", "tasks", "sync", "ai", "transfer"]:
+    for name in ["catalog", "notes", "assets", "search", "tasks", "projects", "resources", "templates", "reminders", "routines", "writing", "occasions", "captures", "sync", "ai", "transfer"]:
         module = f"app.modules.{name}.routes"
         try:
             spec = importlib.util.find_spec(module)
@@ -417,6 +499,10 @@ def create_app(config=None, management=False, lan=False):
             continue
         if spec:
             importlib.import_module(module).register(app)
+    from app.modules.captures import inline
+    from app.modules.notes import service as notes
+    if inline.saved not in notes.save_hooks:
+        notes.save_hooks.append(inline.saved)
     if config.front.exists():
         from fastapi.responses import FileResponse
 

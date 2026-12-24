@@ -25,7 +25,7 @@ class Filters(BaseModel):
     pending_task: StrictBool | None = None
 
 
-def query(conn, lid, filters):
+def query(conn, lid, filters, *, at=None):
     f = Filters.model_validate(filters)
     q = select(notes.c.id, notes.c.title, notes.c.folder_id, notes.c.updated_at).where(
         notes.c.library_id == lid, notes.c.state == "active"
@@ -54,7 +54,7 @@ def query(conn, lid, filters):
             )
         )
     if f.days:
-        q = q.where(notes.c.updated_at >= now() - timedelta(days=f.days))
+        q = q.where(notes.c.updated_at >= (at or now()) - timedelta(days=f.days))
     if f.pending_task is not None:
         pending = exists(
             select(tasks.c.id)

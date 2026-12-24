@@ -1,4 +1,7 @@
+import type { TaskCommand } from "./tasks";
+import { discardDraft } from "./edit-session";
 import { isNetworkError } from "../lib/network-errors";
+import { isCancelled } from "../lib/confirm";
 import { savePendingEditor, savePendingEditors } from "./pending-editor";
 import { synchronize, pending, exportLocalDrafts, listDrafts } from "./server";
 import { Modal } from "../components/Primitives";
@@ -19,7 +22,9 @@ type Context = {
   loading: boolean;
   error: string;
   disconnected: boolean;
+  accessDenied: boolean;
   reload: () => Promise<void>;
+  runTask: (c: TaskCommand) => Promise<LibraryData>;
   run: (c: Command) => Promise<void>;
   replace: (d: LibraryData) => void;
   notify: (s: string) => void;
@@ -57,14 +62,15 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       return () => clearTimeout(t);
     }
   }, [toast]);
-  const run = useCallback(async (c: Command) => {
+  const mutate = useCallback(async (c: Command) => {
     if (
-      c.type === "note.meta" ||
+      (c.type === "note.meta" &&
+        !("pinned" in c.patch || "favorite" in c.patch)) ||
       c.type === "note.delete" ||
       c.type === "note.rename"
     )
       await savePendingEditor(c.id);
-    if (c.type === "folder.delete" || c.type === "note.create")
+    if (c.type === "folder.delete" || (c.type === "note.create" && !c.recover))
       await savePendingEditors();
     const version = ++generation.current;
     mutations.current++;
@@ -76,13 +82,22 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
         setData(result);
         setProblem(null);
       }
+      return result;
     } catch (e) {
-      setProblem(e as Error);
+      // Settings display their own errors beside the form. A cancelled
+      // confirmation leaves the page as it was, without an error banner.
+      if (c.type !== "preferences" && !isCancelled(e)) setProblem(e as Error);
       throw e;
     } finally {
       mutations.current--;
     }
   }, []);
+  const run = useCallback(
+    async (c: Command) => {
+      await mutate(c);
+    },
+    [mutate],
+  );
   const [recovery, setRecovery] = useState(false);
   useEffect(() => {
     const show = () => setRecovery(true);
@@ -142,6 +157,7 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
     };
   }, [acceptSync]);
   const disconnected = isNetworkError(problem) || isNetworkError(syncError);
+  const offlineNotice = !recovery && isNetworkError(syncError);
   const error =
     isNetworkError(problem) && data && syncMessage
       ? ""
@@ -153,8 +169,12 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
         loading,
         error,
         disconnected,
+        accessDenied: [problem, syncError].some((e) =>
+          [401, 403].includes((e as { status?: number } | null)?.status ?? 0),
+        ),
         reload,
         run,
+        runTask: mutate,
         replace: setData,
         notify: setToast,
         mode: demoMode ? "demo" : "api",
@@ -163,9 +183,21 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       {!demoMode &&
         (recovery ||
           (data && !syncCollapsed && (pendingCount > 0 || syncMessage))) && (
-          <div className="sync-status" role="status">
+          <div className="sync-status" role="status" data-brief={offlineNotice}>
             {pendingCount > 0 && <>待同步或已隔离 {pendingCount} 项 </>}
-            {syncMessage || (pendingCount ? "等待同步" : "内容已同步")}
+            {offlineNotice ? (
+              <>
+                <span>连接中断，恢复后自动同步</span>
+                <button
+                  className="text-button"
+                  onClick={() => setRecovery(true)}
+                >
+                  同步与草稿
+                </button>
+              </>
+            ) : (
+              syncMessage || (pendingCount ? "等待同步" : "内容已同步")
+            )}
             <button
               className="text-button"
               onClick={() => {
@@ -176,50 +208,54 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
             >
               收起
             </button>
-            <button
-              disabled={syncBusy}
-              onClick={() => {
-                const version = generation.current;
-                setSyncBusy(true);
-                void synchronize()
-                  .then((result) => acceptSync(result, version))
-                  .catch((e) => {
-                    setSyncError(e);
-                    setSyncMessage(e.message);
-                  })
-                  .finally(() => setSyncBusy(false));
-              }}
-            >
-              {syncBusy ? "正在同步…" : "重试同步"}
-            </button>
-            <button
-              onClick={() =>
-                void listDrafts()
-                  .then(setDrafts)
-                  .catch((e) => setProblem(e))
-              }
-            >
-              本机草稿
-            </button>
-            <button
-              onClick={() =>
-                void exportLocalDrafts()
-                  .then((d) => {
-                    const a = document.createElement("a");
-                    a.href = URL.createObjectURL(
-                      new Blob([JSON.stringify(d)], {
-                        type: "application/json",
-                      }),
-                    );
-                    a.download = "GuLuNote-local-drafts.json";
-                    a.click();
-                    URL.revokeObjectURL(a.href);
-                  })
-                  .catch((e) => setProblem(e))
-              }
-            >
-              取出本机草稿
-            </button>
+            {!offlineNotice && (
+              <>
+                <button
+                  disabled={syncBusy}
+                  onClick={() => {
+                    const version = generation.current;
+                    setSyncBusy(true);
+                    void synchronize()
+                      .then((result) => acceptSync(result, version))
+                      .catch((e) => {
+                        setSyncError(e);
+                        setSyncMessage(e.message);
+                      })
+                      .finally(() => setSyncBusy(false));
+                  }}
+                >
+                  {syncBusy ? "正在同步…" : "重试同步"}
+                </button>
+                <button
+                  onClick={() =>
+                    void listDrafts()
+                      .then(setDrafts)
+                      .catch((e) => setProblem(e))
+                  }
+                >
+                  本机草稿
+                </button>
+                <button
+                  onClick={() =>
+                    void exportLocalDrafts()
+                      .then((d) => {
+                        const a = document.createElement("a");
+                        a.href = URL.createObjectURL(
+                          new Blob([JSON.stringify(d)], {
+                            type: "application/json",
+                          }),
+                        );
+                        a.download = "GuLuNote-local-drafts.json";
+                        a.click();
+                        URL.revokeObjectURL(a.href);
+                      })
+                      .catch((e) => setProblem(e))
+                  }
+                >
+                  取出本机草稿
+                </button>
+              </>
+            )}
           </div>
         )}
       {drafts && (
@@ -246,6 +282,22 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
                 }
               >
                 下载草稿
+              </button>
+              <button
+                onClick={async () => {
+                  if (
+                    !confirm("放弃这份本机草稿和未发送的保存？此操作无法撤销。")
+                  )
+                    return;
+                  try {
+                    await discardDraft(d.key, d.seq, d);
+                    setDrafts(await listDrafts());
+                  } catch (error) {
+                    setToast((error as Error).message);
+                  }
+                }}
+              >
+                放弃此草稿
               </button>
             </div>
           ))}

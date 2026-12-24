@@ -5,9 +5,12 @@ from app.modules.ai.schema import organization_drafts, classification_preference
 from app.modules.catalog.schema import folders
 from app.worker.main import run_once
 from test_notes import post
+from ai_commands import confirmed_post, enable
+from test_organization import application
 
 
 def analysis(client, db, monkeypatch):
+    enable(client)
     roots = {
         r["code"]: r["root_folder_id"]
         for r in client.get("/api/v1/sections").json()["data"]["items"]
@@ -35,7 +38,7 @@ def analysis(client, db, monkeypatch):
             "tag_suggestions": [],
         },
     )
-    rid = post(
+    rid = confirmed_post(
         client, "/ai/analyses", note_id=n["id"], source_revision="1", provider_id=p["id"]
     ).json()["data"]["request_id"]
     assert run_once(db)
@@ -48,7 +51,7 @@ def test_confirm_classification_creates_path_once_and_is_reversible(client, db, 
     roots, n, r = analysis(client, db, monkeypatch)
     assert not r["result_json"]["folder_candidates"]
     assert all(f["path"][0] != "待整理" for f in r["result_json"]["folder_context"])
-    payload = {k: r["analysis"][k] for k in ["source_revision", "tree_revision", "content_hash"]}
+    payload = application(r)
     denied = post(client, f"/ai/analyses/{r['id']}/apply", folder_id=roots["inbox"], **payload)
     assert denied.status_code == 422
     applied = post(
@@ -66,7 +69,7 @@ def test_confirm_classification_creates_path_once_and_is_reversible(client, db, 
 
 def test_manual_path_requires_current_snapshot_and_max_three_new_levels(client, db, monkeypatch):
     roots, n, r = analysis(client, db, monkeypatch)
-    payload = {k: r["analysis"][k] for k in ["source_revision", "tree_revision", "content_hash"]}
+    payload = application(r)
     endpoint = f"/ai/analyses/{r['id']}/apply"
     assert (
         post(

@@ -29,7 +29,6 @@ def save_text(tx, n, body, operation):
     )
     for hook in notes.version_hooks:
         hook(tx, n, vid)
-    notes.prune(tx, n["id"], notes.setting(tx.conn, tx.lid, "version_limit", 20))
     return notes.save(
         tx,
         n["id"],

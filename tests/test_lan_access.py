@@ -2,11 +2,14 @@ from fastapi.testclient import TestClient
 from app.main import create_app
 from app.platform.lan import private_address, addresses, access_status
 from test_notes import post
+from app.infrastructure.runtime_gate import atomic_json
+from app.core.types import uid
 
 
 def test_lan_is_same_origin_and_never_management(db, monkeypatch):
     monkeypatch.setenv("GULUNOTE_LAN_ADDRESSES", "10.42.0.2,127.0.0.1,8.8.8.8")
     monkeypatch.setenv("GULUNOTE_LAN_PUBLIC_PORT", "8000")
+    atomic_json(db.config.root / "runtime/lan-status.json", {"state": "running", "opening": uid()})
     with TestClient(create_app(db.config, lan=True), base_url="http://10.42.0.2:8000") as c:
         boot = c.get("/api/v1/bootstrap").json()["data"]
         assert boot["capabilities"]["management"] is False

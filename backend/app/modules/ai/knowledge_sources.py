@@ -5,9 +5,8 @@ from app.core.types import digest
 from app.core.errors import Problem
 from app.modules.notes import service as notes
 from app.modules.catalog.service import path
-from app.modules.assets.schema import assets
-from app.modules.tasks.schema import tasks
-from . import retrieval, sources
+from . import task_history
+from . import global_extras, retrieval, sources
 from .schema import knowledge_cards
 
 
@@ -17,16 +16,18 @@ def snapshot(tx, evidence):
         kind = e.get("source_kind", "note")
         item = {k: e[k] for k in ["note_id", "content_hash", "excerpt", "title", "source_revision"]}
         item.update(kind=kind, id=e.get("source_id") or e["note_id"], path=e["path_json"])
+        if kind in global_extras.SOURCE_KINDS:
+            item["metadata_json"] = e.get("metadata_json")
         if kind == "note":
             item["body_hash"] = digest(notes.get(tx.conn, tx.lid, e["note_id"])["markdown"])
         rows.append(item)
     return rows
 
 
-def inspect(tx, snapshots):
+def inspect(tx, snapshots, request_id=None):
     result = []
     for old in snapshots:
-        item = {**old, "status": "current", "current_excerpt": old["excerpt"]}
+        item = {**old, "status": "current", "current_excerpt": old.get("excerpt", "")}
         try:
             if old["kind"] == "note":
                 n = notes.get(tx.conn, tx.lid, old["id"])
@@ -39,22 +40,25 @@ def inspect(tx, snapshots):
                     item["current_excerpt"] = retrieval.excerpt(
                         n["markdown"], retrieval.terms(old["excerpt"][:300])
                     )
+            elif old["kind"] in global_extras.SOURCE_KINDS:
+                if not global_extras.valid(tx, dict(old, source_kind=old["kind"], source_id=old["id"])):
+                    raise Problem("NOT_FOUND", "来源已变化", 410)
+            elif old["kind"] == "project":
+                from .materials import project_evidence
+                project = project_evidence(tx, [old["id"]])[0]
+                if project["content_hash"] != old["content_hash"]:
+                    item.update(status="changed", current_title=project["title"],
+                                current_excerpt=project["excerpt"])
             elif old["kind"] == "task":
-                t = (
-                    tx.conn.execute(
-                        select(tasks).where(tasks.c.id == old["id"], tasks.c.library_id == tx.lid)
-                    )
-                    .mappings()
-                    .first()
-                )
-                if not t:
-                    raise Problem("NOT_FOUND", "来源已删除", 410)
-                if sources.task_hash(t) != old["content_hash"]:
+                t, unchanged = task_history.compare(tx, request_id, old, card=True)
+                if not unchanged:
                     item.update(
                         status="changed", current_excerpt=t["title"] + "\n" + t["description"]
                     )
             else:
                 a = sources.asset(tx, old["id"])
+                if a["owner_note_id"] != old["note_id"]:
+                    raise Problem("NOT_FOUND", "来源已变化", 410)
                 notes.get(tx.conn, tx.lid, a["owner_note_id"])
                 if a["sha256"] != old["content_hash"]:
                     item["status"] = "changed"

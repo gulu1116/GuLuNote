@@ -42,11 +42,17 @@ def migration_head(directory):
     return heads.pop()
 
 
-def create(root, repo, version, dirty):
+def create(root, repo, version, dirty, trial_builds=()):
+    import sys
+
+    sys.path.insert(0, str(repo / "backend"))
+    from app.desktop.build_identity import fingerprint
+
     source_info = repo / "source-manifest.json"
     commit = (json.loads(source_info.read_text(encoding="utf-8"))["source_commit"] if source_info.exists()
               else subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip())
     value = dict(
+        trial_builds=[fingerprint(path) for path in trial_builds],
         format_version=1, version=version, schema_revision=migration_head(repo / "backend/migrations/versions"), dirty=dirty,
         source_commit=commit,
         dependency_lock_sha256=digest(repo / "packaging/windows/dependencies.lock.json"),
@@ -77,12 +83,13 @@ if __name__ == "__main__":
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--repo", type=Path)
     parser.add_argument("--version")
+    parser.add_argument("--trial-build", type=Path, action="append", default=[])
     parser.add_argument("--dirty", action="store_true")
     args = parser.parse_args()
     if args.action == "create":
         if not args.version or not re.fullmatch(r"\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?", args.version):
             parser.error("A semantic version is required")
-        create(args.root, args.repo, args.version, args.dirty)
+        create(args.root, args.repo, args.version, args.dirty, args.trial_build)
     else:
         value = verify(args.root)
         print(json.dumps({"version": value["version"], "verified_files": len(value["files"])}, ensure_ascii=False))

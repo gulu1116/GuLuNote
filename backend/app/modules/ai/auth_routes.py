@@ -2,6 +2,7 @@
 
 from fastapi import Request
 from typing import Literal
+from app.modules import features
 from sqlalchemy import select, update
 from app.core.errors import require
 from app.core.types import Expected
@@ -37,12 +38,14 @@ def register(app):
 
     @app.get("/api/v1/providers/{id}/codex/status")
     def status(id: str, request: Request):
+        features.check_probe(db)
         library, p = lookup(id)
         data = codex.call(db.config, library["id"], id, "status", library_epoch=library["epoch"])
         return response(request, {**data, "revision": str(p["revision"])})
 
     @app.get("/api/v1/providers/{id}/codex/models")
     def models(id: str, request: Request):
+        features.check_probe(db)
         library, _ = lookup(id)
         return response(
             request,
@@ -53,6 +56,8 @@ def register(app):
         lookup(id)
 
         def reserve(tx):
+            if action in {"login", "browser_login"}:
+                features.authorize(tx)
             p = service.provider(tx, id)
             require(p["kind"] == "codex", "NOT_FOUND", "Codex 配置不存在", 404)
             require(
@@ -83,12 +88,16 @@ def register(app):
             return {"library_id": tx.lid, "revision": str(p["revision"] + 1)}
 
         ack = transact(db, cmd, f"POST /providers/{id}/codex/{action}", reserve)
+        if ack.replayed:
+            return response(request, ack.data, ack.epoch, replayed=True)
         library, p = lookup(id)
         require(
             str(p["revision"]) == ack.data["revision"] and library["epoch"] == ack.epoch,
             "REVISION_CONFLICT",
             "这项授权操作已过期，请刷新",
         )
+        if action in {"login", "browser_login"}:
+            features.check_probe(db)
         data = codex.call(
             db.config,
             library["id"],
@@ -104,6 +113,7 @@ def register(app):
 
     @app.post("/api/v1/providers/{id}/codex/login")
     def login(id: str, cmd: Login, request: Request):
+        require(request.headers.get("X-Confirm-Login") == id, "CONFIRM_REQUIRED", "Confirm login locally", 409)
         return control(id, cmd, request, "browser_login" if cmd.method == "browser" else "login")
 
     @app.post("/api/v1/providers/{id}/codex/cancel-login")

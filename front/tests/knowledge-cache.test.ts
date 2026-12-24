@@ -54,7 +54,8 @@ test("old full cache becomes headers plus individual bodies without losing draft
   expect((await db.get("outbox", "pending")).markdown).toBe("离线修改");
   expect(
     cacheMatches({ ...note, revision: 3 }, { revision: "2", hash: "hash" }),
-  ).toBe(true);
+  ).toBe(false);
+  expect(cacheMatches(note, { revision: "2", hash: "hash" })).toBe(true);
   expect(
     cacheMatches(
       { ...note, revision: 3, contentHash: "changed" },
@@ -115,5 +116,192 @@ test("unavailable notes, tasks and PDFs redact generated answers and older proje
       sources: [{ ...source, kind, id: "missing", note_id: "" }],
     };
     expect(sanitizeCards([card], visible)[0].body).toBe("");
+  }
+});
+
+test("a partial task page masks unknown sources without destroying their saved card", async () => {
+  const { sanitizeKnowledgeCache } = await import("../src/lib/knowledge-cache");
+  const { vi } = await import("vitest");
+  const card = {
+    kind: "study",
+    sources: [{ kind: "task", id: "other" }],
+    body: "saved",
+    payload: {},
+  } as unknown as KnowledgeCard;
+  const partial = { notes: [], assets: [], tasks: [], taskCursor: "next" };
+  let json = JSON.stringify([card]);
+  vi.stubGlobal("localStorage", {
+    length: 1,
+    key: () => "gulunote.cards.epoch.list",
+    getItem: () => json,
+    setItem: (_: string, v: string) => {
+      json = v;
+    },
+  });
+  try {
+    sanitizeKnowledgeCache(partial, "epoch");
+    expect(JSON.parse(json)[0].body).toBe("saved");
+    expect(sanitizeCards([card], partial)[0].body).toBe("");
+    sanitizeKnowledgeCache({ ...partial, taskCursor: null }, "epoch");
+    expect(JSON.parse(json)[0].body).toBe("");
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+test("a response started before another page masked a source cannot restore it", async () => {
+  const { beginCardRead, saveCards } = await import(
+    "../src/lib/knowledge-cache"
+  );
+  const { vi } = await import("vitest");
+  const storage = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    key: (i: number) => [...storage.keys()][i],
+    get length() {
+      return storage.size;
+    },
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => storage.set(key, value),
+  });
+  try {
+    const key = "gulunote.cards.epoch.study.true";
+    const review = "gulunote.cards.epoch.review.true";
+    const task = {
+      kind: "task",
+      id: "task",
+      note_id: null,
+      source_revision: 1,
+      content_hash: "hash",
+      status: "current",
+      excerpt: "private",
+      current_excerpt: "private",
+    };
+    const note = {
+      kind: "note",
+      id: "note",
+      status: "current",
+      excerpt: "readable",
+    };
+    const card = {
+      id: "card",
+      kind: "study",
+      request_id: "req",
+      body: "private",
+      payload: { answer: "private" },
+      sources: [task, note],
+    } as unknown as KnowledgeCard;
+    const other = { ...card, id: "other", request_id: "otherRequest" };
+    const rows = [card, other];
+    saveCards(key, rows);
+    const delayed = beginCardRead("epoch");
+    const hide = () =>
+      saveCards(
+        review,
+        beginCardRead("epoch")([
+          {
+            ...card,
+            state: "missing",
+            body: "",
+            payload: {},
+            sources: [
+              {
+                ...card.sources[0],
+                status: "missing",
+                excerpt: "",
+                current_excerpt: "",
+              },
+              card.sources[1],
+            ],
+          },
+        ]),
+      );
+    hide();
+    const masked = JSON.parse(storage.get(key)!);
+    expect(masked[0].sources[0].status).toBe("missing");
+    expect(JSON.stringify(masked[0])).not.toContain("private");
+    saveCards(key, delayed(rows));
+    expect(JSON.parse(storage.get(key)!)).toEqual(masked);
+    expect(masked[0].sources[1]).toEqual(note);
+    expect(masked[1]).toEqual(other);
+    const afterFirst = beginCardRead("epoch");
+    hide();
+    expect(afterFirst(rows)[0].body).toBe("");
+    expect(beginCardRead("epoch")(rows)).toEqual(rows);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+test("missing identity fields on both sides never substitute for a task's explicit null note_id", async () => {
+  const { beginCardRead, saveCards } = await import(
+    "../src/lib/knowledge-cache"
+  );
+  const { vi } = await import("vitest");
+  const key = "gulunote.cards.proof.project.true";
+  let raw = "";
+  vi.stubGlobal("localStorage", {
+    key: () => key,
+    length: 1,
+    getItem: () => raw,
+    setItem: (_: string, value: string) => {
+      raw = value;
+    },
+  });
+  try {
+    for (const omit of [
+      "kind",
+      "id",
+      "request_id",
+      "source.kind",
+      "source.id",
+      "source.note_id",
+      "source.source_revision",
+      "source.content_hash",
+      "version.revision",
+      "version.updated_at",
+      "none",
+    ]) {
+      const task = {
+        kind: "task",
+        id: "t",
+        note_id: null,
+        source_revision: 1,
+        content_hash: "hash",
+        status: "current",
+        excerpt: "private",
+        current_excerpt: "private",
+      };
+      const version = {
+        revision: "1",
+        updated_at: "2026-01-01",
+        body: "old",
+        sources: [task],
+      };
+      const card = {
+        id: "c",
+        kind: "project",
+        request_id: "req",
+        body: "new",
+        sources: [task],
+        payload: {},
+        history: [version],
+      };
+      const [group, field] = omit.split(".");
+      const row =
+        group === "source" ? task : group === "version" ? version : card;
+      Reflect.deleteProperty(row, field || group);
+      saveCards(key, [card as unknown as KnowledgeCard]);
+      task.status = "missing";
+      beginCardRead("proof")([card as unknown as KnowledgeCard]);
+      const [saved] = JSON.parse(raw);
+      expect(saved.body, omit).toBe(
+        group === "version" || omit === "none" ? "" : "new",
+      );
+      expect(saved.history[0].body, omit).toBe(
+        omit === "request_id" || omit === "none" ? "" : "old",
+      );
+    }
+  } finally {
+    vi.unstubAllGlobals();
   }
 });

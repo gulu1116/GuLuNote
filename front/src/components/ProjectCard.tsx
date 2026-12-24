@@ -1,5 +1,8 @@
 import { useState } from "react";
-import { api, writeRecoverable } from "../data/server";
+import { useLibrary } from "../data/context";
+import { notesInScope } from "../lib/domain";
+import { TaskSourcesPicker } from "./TaskSourcesPicker";
+import { writeRecoverable } from "../data/server";
 import { type KnowledgeCard } from "../lib/knowledge";
 import { WorkflowRunner } from "./WorkflowRunner";
 import { MarkdownView } from "./MarkdownView";
@@ -17,6 +20,14 @@ export function ProjectCard({
   card?: KnowledgeCard;
   onSaved: () => void;
 }) {
+  const { data } = useLibrary();
+  const [tasks, setTasks] = useState<string[]>([]);
+  const ids = notesInScope(
+    data!.notes,
+    data!.folders,
+    (scope.note_ids as string[] | undefined) ?? String(scope.folder_id),
+    !!scope.include_archived,
+  ).map((n) => n.id);
   const [error, setError] = useState(""),
     [saved, setSaved] = useState("");
   return (
@@ -25,10 +36,15 @@ export function ProjectCard({
       <p>
         从实际选取的资料整理上次结论、未解决问题和下一步。每次最多提供8份来源，草稿确认后保存。再次打开先显示已保存内容。
       </p>
+      <TaskSourcesPicker notes={ids} selected={tasks} onChange={setTasks} />
       <WorkflowRunner
         context={"project." + (card?.id || JSON.stringify(scopeRef))}
         workflow="project"
-        scope={scope}
+        scope={{
+          ...scope,
+          include_tasks: tasks.length > 0,
+          task_ids: tasks.length ? tasks : undefined,
+        }}
         prompt="请生成项目接续卡：上次确认的结论、待确认问题、下一步和需要重读的资料。每项有来源，不猜测事实，区分事件日期和记录日期。待办状态由系统单独展示。"
         button="生成接续草稿"
       >

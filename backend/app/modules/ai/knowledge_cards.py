@@ -11,6 +11,7 @@ from app.modules.notes import service as notes
 from app.modules.notes.schema import notes as note_table
 from app.modules.search.service import scope_query
 from . import actions, knowledge_sources, sources
+from .history import readable
 from .schema import knowledge_cards as cards, collections
 
 
@@ -37,7 +38,7 @@ def project_scope(tx, row):
 
 def get(tx, id):
     row = (
-        tx.conn.execute(select(cards).where(cards.c.id == id, cards.c.library_id == tx.lid))
+        tx.conn.execute(select(cards).where(cards.c.id == id, readable(cards, tx.library)))
         .mappings()
         .first()
     )
@@ -53,7 +54,7 @@ def local_today(tx):
 def history_detail(tx, history):
     result = []
     for h in history:
-        evidence = knowledge_sources.inspect(tx, h["sources"])
+        evidence = knowledge_sources.inspect(tx, h["sources"], h.get("request_id"))
         result.append(
             {
                 "revision": h["revision"],
@@ -67,7 +68,7 @@ def history_detail(tx, history):
 
 def detail(conn, library, row):
     tx = SimpleNamespace(conn=conn, lid=library["id"], epoch=library["epoch"], library=library)
-    evidence = knowledge_sources.inspect(tx, row["sources_json"])
+    evidence = knowledge_sources.inspect(tx, row["sources_json"], row["request_id"])
     missing = bool(row["payload_json"].get("source_deleted")) or any(
         e["status"] == "missing" for e in evidence
     )
@@ -162,6 +163,7 @@ def confirm(tx, cmd):
                         "updated_at": iso(old["updated_at"]),
                         "body": old["body"],
                         "sources": old["sources_json"],
+                        "request_id": old["request_id"],
                     }
                 ]
                 + data.get("history", [])
@@ -248,7 +250,7 @@ def update_card(tx, id, cmd):
         payload.update(answer=cmd.answer, manually_edited=True)
         body = cmd.answer
     if cmd.review:
-        state = knowledge_sources.inspect(tx, row["sources_json"])
+        state = knowledge_sources.inspect(tx, row["sources_json"], row["request_id"])
         require(
             row["kind"] == "study"
             and not payload.get("paused")
@@ -273,7 +275,6 @@ def update_card(tx, id, cmd):
                 if cmd.question is not None and row["kind"] == "study"
                 else row["title"]
             ),
-            epoch=tx.epoch,
             revision=row["revision"] + 1,
             updated_at=now(),
         )

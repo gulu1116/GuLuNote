@@ -32,7 +32,14 @@ export const richExtensions = [
   }),
   TableKit.configure({ table: { resizable: false } }),
   TaskList,
-  TaskItem.configure({ nested: true }),
+  TaskItem.configure({
+    nested: true,
+    a11y: {
+      checkboxLabel: (node, checked) =>
+        (checked ? "取消完成：" : "标记完成：") +
+        (node.textContent || "空待办"),
+    },
+  }),
   RawMarkdown,
 ];
 export const richMarkdown = new MarkdownManager({ extensions: richExtensions });

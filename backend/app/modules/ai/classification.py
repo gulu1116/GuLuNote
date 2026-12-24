@@ -8,13 +8,12 @@ from app.core.types import Expected, Command, Counter, uid, now, iso
 from app.infrastructure.uow import transact
 from app.main import response, respond
 from app.modules.catalog import service as catalog
-from app.modules.catalog.schema import sections, folders
+from app.modules.catalog.schema import sections, folders, closure
 from app.modules.notes.schema import notes
 from .schema import (
     organization_drafts as drafts,
     classification_preferences as preferences,
     requests,
-    legacy_archives,
 )
 
 
@@ -261,11 +260,19 @@ def register(app):
     def restored(request: Request):
         with db.engine.connect() as conn:
             lid = db.identity(conn)["id"]
+            blocked = (
+                select(closure.c.descendant_id)
+                .join(folders, folders.c.id == closure.c.ancestor_id)
+                .where(closure.c.library_id == lid, folders.c.state != "active")
+            )
             ids = list(
                 conn.execute(
-                    select(legacy_archives.c.id)
-                    .join(notes, notes.c.id == legacy_archives.c.id)
-                    .where(legacy_archives.c.library_id == lid)
+                    select(notes.c.id).where(
+                        notes.c.library_id == lid,
+                        notes.c.archived_at.is_not(None),
+                        notes.c.state == "active",
+                        notes.c.folder_id.not_in(blocked),
+                    )
                 ).scalars()
             )
         return response(request, {"note_ids": ids})

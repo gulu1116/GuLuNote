@@ -1,0 +1,215 @@
+@media screen {
+  .bottom-nav[inert] {
+    visibility: hidden;
+  }
+  .shell
+    .workspace-tools
+    :is(.icon-btn, .tool-group > div:first-child > button[aria-expanded]) {
+    border: 0;
+    background-color: transparent;
+    box-shadow: none;
+  }
+  .shell .workspace-tools .icon-btn:hover {
+    background: var(--soft);
+  }
+  .shell .workspace-tools .tool-item button[aria-pressed="true"] {
+    background: color-mix(in srgb, var(--accent) 10%, transparent);
+  }
+  .workspace-tools .tool-item a:focus-visible {
+    outline-offset: -2px;
+  }
+
+  .shell .workspace-tools {
+    padding: 0 14px 16px;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    outline: none;
+    min-width: 0;
+  }
+  .workspace-tools .tools-head {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 2;
+    background: inherit;
+    border-bottom: 1px solid var(--line);
+    margin-bottom: 8px;
+    min-height: 56px;
+  }
+  .shell .tools-head {
+    background: rgb(var(--paper));
+  }
+  .tools-head button:last-child {
+    margin-left: auto;
+  }
+  .tools-head strong {
+    flex: 1;
+    font-size: 14px;
+  }
+  .tools-head .text-button {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--sub);
+    font-weight: 600;
+  }
+  .shell .tools-head [aria-pressed="true"],
+  .shell .tool-item [aria-pressed="true"] {
+    color: var(--accent);
+    box-shadow: none;
+    background: color-mix(in srgb, var(--accent) 10%, transparent);
+    border-radius: 8px;
+  }
+  .workspace-tools .tool-group {
+    padding-block: 8px;
+    border-bottom: 1px solid var(--line);
+  }
+  .tool-group > div:first-child,
+  .tool-item,
+  .reference-meta {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .tool-group > div:first-child > button[aria-expanded] {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex: 1;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--sub);
+    padding: 8px 4px;
+    min-height: 36px;
+  }
+  .tool-group > div:first-child > button[aria-expanded] svg {
+    width: 14px;
+    height: 14px;
+  }
+  .tool-quick {
+    display: grid;
+    gap: 8px;
+    padding: 6px 0;
+  }
+  .tool-quick .primary {
+    justify-content: center;
+    gap: 6px;
+  }
+  .workspace-tools .tool-quick .action-row {
+    margin: 0;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .workspace-tools .tool-quick a {
+    text-align: center;
+    font-size: 14px;
+    border-radius: 8px;
+    color: var(--accent);
+    margin: 0;
+  }
+  .workspace-tools .tool-item > a {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    flex: 1;
+    min-width: 0;
+    padding: 9px 6px;
+    text-decoration: none;
+    font-size: 14px;
+    line-height: 1.5;
+  }
+  .tool-item svg,
+  .tools-head svg,
+  .nav-options svg,
+  .tool-quick svg {
+    width: 17px;
+    height: 17px;
+    flex: none;
+  }
+  .tool-item > a svg {
+    color: var(--sub);
+  }
+  .workspace-tools .tool-item .icon-btn,
+  .tools-head .icon-btn {
+    min-width: 34px;
+    min-height: 34px;
+    color: var(--sub);
+  }
+  .tool-item:hover,
+  .workspace-tools .tool-quick a:hover,
+  .nav-options label:hover {
+    background: var(--soft);
+    border-radius: 8px;
+  }
+  .workspace-tools .tool-item [aria-current="page"],
+  .workspace-tools .tool-item a:hover,
+  .workspace-tools .tool-item button:hover,
+  .workspace-tools .reference-meta a {
+    color: var(--accent);
+  }
+  .tools-empty,
+  .nav-caption,
+  .reference-meta {
+    font-size: 13px;
+    color: var(--sub);
+    line-height: 1.7;
+  }
+  .reference-meta {
+    justify-content: space-between;
+  }
+  .note-reference h2 {
+    font-size: 19px;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+    margin: 10px 0;
+  }
+  .note-reference .reading-block {
+    display: block;
+    padding: 0;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    overflow-x: auto;
+    font-size: 15px;
+    line-height: 1.8;
+  }
+  .note-reference .reading-block a {
+    display: inline;
+    color: var(--accent);
+  }
+  .note-reference img {
+    max-width: 100%;
+  }
+  .sidebar .edit-nav {
+    color: var(--sub);
+    margin-top: 8px;
+  }
+  .nav-options {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
+    gap: 6px;
+  }
+  .nav-options label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+    cursor: pointer;
+    padding: 6px 10px;
+    border: 1px solid var(--line);
+    border-radius: 9px;
+  }
+  .nav-options input {
+    margin-left: auto;
+    accent-color: var(--accent);
+    height: 17px;
+    width: 17px;
+  }
+  @media (max-width: 767px) {
+    .shell .workspace-tools.bottom .tool-item button {
+      width: 42px;
+      height: 42px;
+    }
+  }
+}

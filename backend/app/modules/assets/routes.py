@@ -1,8 +1,12 @@
-from typing import Literal
+from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Literal
 import hashlib
 import os
-from fastapi import Request
+import tempfile
+
+import anyio
+from fastapi import Depends, Request
 from fastapi.responses import FileResponse
 from starlette.concurrency import run_in_threadpool
 from pydantic import Field
@@ -10,21 +14,133 @@ from sqlalchemy import select, update, delete
 from app.core.types import Command, Empty, Expected, uid, iso
 from app.core.errors import require, Problem
 from app.main import response, respond
-from app.infrastructure.uow import transact, internal
+from app.infrastructure.uow import transact, internal, lookup
 from app.modules.notes import service as notes
 from . import service
 from .schema import uploads, assets, refs, links
 
 
+class _DownloadResponse(FileResponse):
+    """沿用 FileResponse 的范围解析和分块发送，只读请求持有的已验副本。"""
+
+    def __init__(self, snapshot, info, filename):
+        super().__init__(
+            "", stat_result=info, filename=filename, media_type="application/octet-stream",
+            headers={"X-Content-Type-Options": "nosniff"},
+        )
+        self.snapshot = snapshot
+
+    @asynccontextmanager
+    async def _open_file(self):
+        yield anyio.wrap_file(self.snapshot)
+
+    async def __call__(self, scope, receive, send):
+        # 不能把路径交给服务器重新打开。完整响应和 Range 都走同一文件句柄。
+        extensions = dict(scope.get("extensions", {}))
+        extensions.pop("http.response.pathsend", None)
+        await super().__call__(dict(scope, extensions=extensions), receive, send)
+
+
+class _BoundedCopy:
+    def __init__(self, snapshot, limit):
+        self.snapshot = snapshot
+        self.limit = limit
+
+    def write(self, chunk):
+        # 即使原件在读取时增长，暂存也不超过登记大小。
+        if self.snapshot.tell() + len(chunk) > self.limit:
+            raise OSError("Original exceeds registered size")
+        if self.snapshot.write(chunk) != len(chunk):
+            raise OSError("Incomplete snapshot")
+
+
+def _copy_download(root, asset, snapshot):
+    try:
+        stamp = service._verify_original(root, asset, _BoundedCopy(snapshot, asset["bytes"]))
+    except Problem as exc:
+        if exc.code != "ASSET_CHANGED":
+            raise
+        raise OSError("Original unavailable") from None
+    info = service._original_stat(root / asset["storage_key"])
+    if service._file_stamp(info) != stamp or snapshot.tell() != asset["bytes"]:
+        raise OSError("Original changed")
+    snapshot.seek(0)
+    return info
+
+
+class Cancel(Command):
+    capture_id: str | None = None
+    note_id: str | None = None
+    asset_id: str | None = None
+    sha256: str | None = None
+    writer_id: str | None = None
+    upload_operation_id: str | None = None
+
+
 class New(Command):
-    note_id: str
+    writer_id: str | None = None
+    note_id: str | None = None
+    capture_id: str | None = None
     category: Literal["image", "attachment"]
     file_name: str = Field(min_length=1, max_length=255)
     declared_mime: str = Field(default="application/octet-stream", max_length=255)
     expected_bytes: int = Field(ge=0)
 
 
+def release_capture(tx, upload, cmd):
+    source = lookup(tx, cmd.upload_operation_id)
+    require(source and source["route"] == "POST /uploads" and
+            source["response_json"].get("upload_id") == upload["id"]
+            and cmd.library_id == tx.lid and cmd.authorization_version == str(upload["capture_authorization"])
+            and upload["state"] == "finalized" and upload["capture_id"] == cmd.capture_id
+            and upload["note_id"] is None and upload["reserved_asset_id"] == cmd.asset_id
+            and upload["sha256"] == cmd.sha256 and upload["expected_bytes"] == upload["received_bytes"],
+            "ASSET_IN_USE", "请核对速记和原上传回执")
+    require(tx.conn.scalar(select(assets.c.id).where(
+        assets.c.id == cmd.asset_id, assets.c.library_id == tx.lid,
+        assets.c.upload_id == upload["id"], assets.c.owner_note_id.is_(None),
+        assets.c.capture_id == cmd.capture_id, assets.c.bytes == upload["received_bytes"],
+        assets.c.sha256 == cmd.sha256, assets.c.state == "ready")),
+        "ASSET_IN_USE", "无法核对速记原件")
+    held = tx.conn.execute(select(refs.c.ref_kind, refs.c.ref_owner_id).where(
+        refs.c.asset_id == cmd.asset_id)).all()
+    require(held == [("pending_insert", cmd.capture_id)], "ASSET_IN_USE", "原件已引用或暂存关系已变化")
+    tx.conn.execute(delete(refs).where(refs.c.asset_id == cmd.asset_id,
+        refs.c.ref_kind == "pending_insert", refs.c.ref_owner_id == cmd.capture_id))
+    # 仅解除暂存保护，磁盘原件仍须经过预览、确认和清理任务的再次核对。
+    tx.conn.execute(update(uploads).where(uploads.c.id == upload["id"]).values(state="cancelled"))
+    tx.change("asset", cmd.asset_id, 1, "detached")
+    return {"state": "finalized", "released": True, "asset_id": cmd.asset_id}
+
+
+def release_pending(tx, upload, cmd):
+    source = lookup(tx, cmd.upload_operation_id)
+    require(source and source["route"] == "POST /uploads", "ASSET_IN_USE", "缺少原上传回执")
+    proof = source["response_json"]
+    require(cmd.library_id == tx.lid and cmd.authorization_version == str(tx.head["authorization_version"])
+            and proof.get("authorization_version") == cmd.authorization_version
+            and proof.get("writer_id") == cmd.writer_id and proof.get("upload_id") == upload["id"]
+            and upload["state"] == "finalized" and upload["category"] == "image"
+            and upload["note_id"] == cmd.note_id and upload["reserved_asset_id"] == cmd.asset_id
+            and upload["sha256"] == cmd.sha256,
+            "ASSET_IN_USE", "请核对原上传及写入者")
+    require(tx.conn.scalar(select(assets.c.id).where(
+        assets.c.id == cmd.asset_id, assets.c.library_id == tx.lid,
+        assets.c.upload_id == upload["id"], assets.c.owner_note_id == cmd.note_id,
+        assets.c.sha256 == cmd.sha256, assets.c.state == "ready")),
+        "ASSET_IN_USE", "无法核对原件")
+    released = tx.conn.execute(delete(refs).where(
+        refs.c.asset_id == cmd.asset_id, refs.c.ref_kind == "pending_insert",
+        refs.c.ref_owner_id == cmd.note_id)).rowcount
+    if released:
+        tx.change("asset", cmd.asset_id, 1, "detached")
+        tx.head["search_revision"] += 1
+    return {"state": "finalized", "released": bool(released), "asset_id": cmd.asset_id}
+
+
 def register(app):
+    from . import protection
+    protection.register(app)
     db = app.state.db
     app.state.assets_ready = True
 
@@ -36,9 +152,40 @@ def register(app):
 
     @app.post("/api/v1/uploads")
     def create(cmd: New, request: Request):
-        return respond(
-            request, transact(db, cmd, "POST /uploads", lambda tx: service.create(tx, cmd))
-        )
+        def action(tx):
+            if cmd.writer_id is not None:
+                from app.infrastructure.edit import note_proof, check
+                current = note_proof(db, tx.conn, tx.library, notes.get(tx.conn, tx.lid, cmd.note_id))
+                check(cmd, current, current["revision"])
+                require(cmd.authorization_version == current["authorization_version"] and cmd.writer_id,
+                        "AUTHORIZATION_CHANGED", "请核对上传授权", 403)
+            result = service.create(tx, cmd)
+            if cmd.writer_id is not None:
+                result.update(writer_id=cmd.writer_id, authorization_version=cmd.authorization_version)
+            return result
+
+        return respond(request, transact(db, cmd, "POST /uploads", action))
+
+    @app.get("/api/v1/uploads/{id}")
+    def status(id: str, request: Request, library_id: str, library_epoch: str, note_id: str | None = None, capture_id: str | None = None):
+        from app.infrastructure.uow import locked_tx
+        with db.gate.shared(), db.engine.begin() as conn:
+            tx = locked_tx(db, conn)
+            require(tx.lid == library_id and tx.epoch == library_epoch,
+                    "LIBRARY_EPOCH_CHANGED", "Check the upload source")
+            upload = service.get_upload(tx, id)
+            require(upload["note_id"] == note_id and upload["capture_id"] == capture_id, "NOT_FOUND", "Check the upload owner", 404)
+            data = {k: upload[k] for k in ("state","received_bytes","sha256","expected_bytes","note_id")}
+            if capture_id:
+                data["capture_id"] = capture_id
+            if upload["state"] == "finalized":
+                aid = conn.scalar(select(assets.c.id).where(
+                    assets.c.id == upload["reserved_asset_id"], assets.c.library_id == tx.lid,
+                    assets.c.owner_note_id == note_id, assets.c.capture_id == capture_id, assets.c.state == "ready",
+                    assets.c.sha256 == upload["sha256"]))
+                require(aid, "ASSET_NOT_READY", "Check the original file")
+                data["asset_id"] = aid
+        return response(request, data)
 
     @app.put("/api/v1/uploads/{id}/body")
     async def body(id: str, request: Request):
@@ -117,14 +264,23 @@ def register(app):
                 cmd,
                 "POST /uploads/" + id + "/complete",
                 lambda tx: service.complete(db, tx, id),
-                guard=lambda tx: service.get_upload(tx, id),
+                read_guard=lambda tx: service.get_upload(tx, id),
             ),
         )
 
     @app.post("/api/v1/uploads/{id}/cancel")
-    def cancel(id: str, cmd: Empty, request: Request):
+    def cancel(id: str, cmd: Cancel, request: Request):
         def action(tx):
             u = service.get_upload(tx, id)
+            if cmd.capture_id is not None:
+                require(cmd.writer_id is None and cmd.note_id is None and cmd.capture_id
+                        and cmd.asset_id and cmd.sha256 and cmd.upload_operation_id,
+                        "INVALID_INPUT", "请提供完整的速记原上传信息", 422)
+                return release_capture(tx, u, cmd)
+            proof = (cmd.note_id, cmd.asset_id, cmd.sha256, cmd.writer_id, cmd.upload_operation_id)
+            if any(x is not None for x in proof):
+                require(all(proof), "INVALID_INPUT", "请提供完整的原上传信息", 422)
+                return release_pending(tx, u, cmd)
             if u["state"] != "finalized":
                 tx.conn.execute(update(uploads).where(uploads.c.id == id).values(state="cancelled"))
             return {"state": "finalized" if u["state"] == "finalized" else "cancelled"}
@@ -164,18 +320,26 @@ def register(app):
                 .first()
             )
             require(a and a["state"] == "ready", "ASSET_DELETED", "附件不可用", 410)
-            notes.get(c, lid, a["owner_note_id"])
+            service.check_owner(c, lid, a)
             return dict(a)
 
-    @app.get("/api/v1/assets/{id}/download")
-    def download(id: str):
+    def verified_download(id: str):
         a = downloadable(id)
-        return FileResponse(
-            db.asset_root / a["storage_key"],
-            filename=Path(a["original_name"]).name,
-            media_type="application/octet-stream",
-            headers={"X-Content-Type-Options": "nosniff"},
-        )
+        # 请求级依赖在传输结束或中止后关闭副本。复制与发送期间不持有数据库连接。
+        with tempfile.TemporaryFile(dir=db.config.root / "staging") as snapshot:
+            try:
+                info = _copy_download(db.asset_root, a, snapshot)
+            finally:
+                # 核验失败时也先复核可见性，失权后不返回原件的存储状态。
+                db.gate.check()
+                current = downloadable(id)
+                fields = ("library_id", "owner_note_id", "capture_id", "storage_key", "bytes", "sha256", "original_name")
+                require(all(current[k] == a[k] for k in fields), "ASSET_DELETED", "附件不可用", 410)
+            yield _DownloadResponse(snapshot, info, Path(a["original_name"]).name)
+
+    @app.get("/api/v1/assets/{id}/download")
+    def download(result=Depends(verified_download, scope="request")):
+        return result
 
     @app.get("/api/v1/assets/{id}/thumbnail")
     def thumbnail(id: str):
@@ -205,9 +369,9 @@ def register(app):
                 "ASSET_IN_USE",
                 "请先从正文移除引用",
             )
-            from app.modules.ai.documents import cleanup_asset
-
-            cleanup_asset(tx, aid)
+            require(not tx.conn.scalar(select(refs.c.asset_id).where(
+                refs.c.asset_id == aid, refs.c.ref_kind != "explicit"
+            )), "ASSET_IN_USE", "Draft, upload, history or export still needs the file")
             tx.conn.execute(
                 delete(refs).where(
                     refs.c.asset_id == aid, refs.c.ref_kind.in_(["explicit", "pending_insert"])
@@ -234,7 +398,12 @@ def register(app):
                 select(links.c.source_id).where(links.c.target_id == id, links.c.library_id == lid)
             ).scalars():
                 try:
-                    rows.append(notes.public(notes.get(c, lid, nid), False))
+                    from app.modules.notes.document_parser import locations
+                    source = notes.get(c, lid, nid)
+                    matches = locations(source["markdown"], id)
+                    if matches:
+                        rows.append({**notes.public(source, False), "locations":matches,
+                                     "count":sum(m["count"] for m in matches)})
                 except Problem as exc:
                     if exc.status in {404, 410}:
                         continue

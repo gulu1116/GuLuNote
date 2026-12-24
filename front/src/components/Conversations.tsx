@@ -17,7 +17,12 @@ export type Conversation = {
     note_ids?: string[];
     include_archived?: boolean;
     include_tasks?: boolean;
+    include_global?: boolean;
     pdf_asset_ids?: string[];
+    task_ids?: string[];
+    project_ids?: string[];
+    pdf_pages?: Record<string, number[]>;
+    collection_id?: string;
   };
   provider_name?: string;
   model?: string;
@@ -38,7 +43,7 @@ export function Conversations({
   busy: boolean;
   version: string;
   onSelect: (c: Conversation) => void;
-  onNew: () => void;
+  onNew?: () => void;
   onRename: (id: string, title: string) => void;
 }) {
   const { data } = useLibrary();
@@ -116,14 +121,16 @@ export function Conversations({
   }
   return (
     <div className="conversation-sidebar">
-      <button
-        className="primary new-conversation"
-        disabled={busy}
-        onClick={onNew}
-      >
-        <Icon name="plus" />
-        新对话
-      </button>
+      {onNew && (
+        <button
+          className="primary new-conversation"
+          disabled={busy}
+          onClick={onNew}
+        >
+          <Icon name="plus" />
+          新对话
+        </button>
+      )}
       <label className="conversation-search">
         <Icon name="search" />
         <input
@@ -133,32 +140,39 @@ export function Conversations({
           onChange={(e) => setQuery(e.target.value)}
         />
       </label>
-      <div className="conversation-filters">
-        <select
-          aria-label="对话用途筛选"
-          value={purpose}
-          onChange={(e) => setPurpose(e.target.value)}
-        >
-          <option value="">所有用途</option>
-          {Object.entries(conversationPurposes).map(([key, label]) => (
-            <option value={key} key={key}>
-              {label}
-            </option>
-          ))}
-        </select>
-        <select
-          aria-label="对话账号筛选"
-          value={account}
-          onChange={(e) => setAccount(e.target.value)}
-        >
-          <option value="">所有账号</option>
-          {providers.map((p) => (
-            <option value={p.id} key={p.id}>
-              {p.display_name} · {p.model}
-            </option>
-          ))}
-        </select>
-      </div>
+      <details className="conversation-filter-panel">
+        <summary>
+          筛选对话
+          {(purpose || account) &&
+            " · " + [purpose, account].filter(Boolean).length}
+        </summary>
+        <div className="conversation-filters">
+          <select
+            aria-label="对话用途筛选"
+            value={purpose}
+            onChange={(e) => setPurpose(e.target.value)}
+          >
+            <option value="">所有用途</option>
+            {Object.entries(conversationPurposes).map(([key, label]) => (
+              <option value={key} key={key}>
+                {label}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="对话账号筛选"
+            value={account}
+            onChange={(e) => setAccount(e.target.value)}
+          >
+            <option value="">所有账号</option>
+            {providers.map((p) => (
+              <option value={p.id} key={p.id}>
+                {p.display_name} · {p.model}
+              </option>
+            ))}
+          </select>
+        </div>
+      </details>
       <ErrorMessage message={error} retry={() => setRefresh((v) => v + 1)} />
       <nav
         className="conversation-list"
@@ -182,6 +196,7 @@ export function Conversations({
                 >
                   <span>{c.title}</span>
                   <small>
+                    {c.scope?.include_global && "全局依据 · "}
                     {conversationPurposes[c.workflow || "general"]} · {c.count}{" "}
                     轮
                   </small>

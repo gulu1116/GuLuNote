@@ -8,15 +8,17 @@ from app.core.errors import Problem
 from app.modules.ai import provider, service
 from app.worker.main import run_once
 from test_notes import post
+from ai_commands import confirmed_post, enable
 
 
 def ask(client, db, *, workflow="general", with_note=True):
+    enable(client)
     config = post(client, "/providers", display_name="输出边界测试", kind="mock").json()["data"]
     scope = {"kind": "all"}
     if with_note:
         note = post(client, "/notes", title="明确依据", markdown="原文只说明应先检查日志。").json()["data"]
         scope = {"kind": "selected_notes", "note_ids": [note["id"]]}
-    response = post(client, "/ai/questions", question="应该怎么办", provider_id=config["id"],
+    response = confirmed_post(client, "/ai/questions", question="应该怎么办", provider_id=config["id"],
                     mode="basic", workflow=workflow, scope=scope)
     assert response.status_code == 202, response.text
     request = response.json()["data"]

@@ -12,7 +12,10 @@ def test_save_history_delete(client, db):
     id = n["id"]
     writer = uid()
 
+    origins = {}
+
     def save(seq, body, manual=True, op=None):
+        row = origins.setdefault(op or uid(), c.get(f"/api/v1/notes/{id}").json().get("data", n))
         return c.put(
             "/api/v1/notes/" + id + "/content",
             json={
@@ -20,7 +23,10 @@ def test_save_history_delete(client, db):
                 "library_epoch": c.epoch,
                 "writer_id": writer,
                 "client_seq": str(seq),
-                "base_revision": "1",
+                "library_id": row["library_id"],
+                "edit_token": row["edit_token"],
+                "base_content_hash": row["content_hash"],
+                "base_revision": row["revision"],
                 "save_kind": "manual" if manual else "auto",
                 "title": "原文",
                 "markdown": body,
@@ -76,6 +82,7 @@ def test_tree_cycle_and_inbox(client):
             json={
                 "operation_id": uid(),
                 "library_epoch": c.epoch,
+                **{k: c.get(f"/api/v1/notes/{id}").json()["data"][k] for k in ("library_id", "edit_token")},
                 "expected_revision": "1",
                 "value": True,
             },
@@ -97,6 +104,10 @@ def test_deep_tree_and_history_restore_preserves_location(client):
     id = n["id"]
 
     def put(suffix, **fields):
+        row = c.get(f"/api/v1/notes/{id}").json()["data"]
+        fields.update(library_id=row["library_id"], edit_token=row["edit_token"])
+        if suffix == "content":
+            fields["base_content_hash"] = row["content_hash"]
         return c.put(
             f"/api/v1/notes/{id}/" + suffix,
             json={"operation_id": uid(), "library_epoch": c.epoch, **fields},
@@ -118,9 +129,11 @@ def test_deep_tree_and_history_restore_preserves_location(client):
     version = c.get(f"/api/v1/notes/{id}/versions").json()["data"]["items"][0]
     current = c.get(f"/api/v1/notes/{id}").json()["data"]
     assert (
-        post(
-            c, f"/notes/{id}/move", expected_revision=current["revision"], target_folder_id=root
-        ).status_code
+        c.patch(f"/api/v1/notes/{id}/metadata", json=dict(
+            operation_id=uid(), library_epoch=c.epoch, library_id=current["library_id"],
+            edit_token=current["edit_token"], expected_revision=current["revision"],
+            expected_tree_revision=current["tree_revision"], target_folder_id=root,
+        )).status_code
         == 200
     )
     current = c.get(f"/api/v1/notes/{id}").json()["data"]
@@ -139,15 +152,10 @@ def test_deep_tree_and_history_restore_preserves_location(client):
         == 200
     )
     current = c.get(f"/api/v1/notes/{id}").json()["data"]
-    assert (
-        post(
-            c,
-            f"/notes/{id}/restore",
-            version_id=version["id"],
-            current_revision=current["revision"],
-        ).status_code
-        == 200
-    )
+    body = dict(library_id=current["library_id"], edit_token=current["edit_token"],
+                version_id=version["id"], current_revision=current["revision"])
+    token = post(c, f"/notes/{id}/restore-preview", **body).json()["data"]["preview_token"]
+    assert post(c, f"/notes/{id}/restore", preview_token=token, **body).status_code == 200
     restored = c.get(f"/api/v1/notes/{id}").json()["data"]
     assert restored["folder_id"] == root and restored["is_favorite"]
     assert restored["title"] == "检查点" and restored["markdown"] == "保留原文\r\n"

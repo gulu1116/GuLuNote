@@ -4,6 +4,7 @@ from app.infrastructure.schema import (
     CHAR,
     COUNT,
     ID,
+    JSON,
     Index,
     String,
     TEXT,
@@ -17,6 +18,9 @@ notes = table(
     C("id", ID, primary_key=True),
     C("library_id", ID, nullable=False),
     C("folder_id", ID, nullable=False),
+    C("note_type", String(128)),
+    C("remark", TEXT),
+    C("next_step", String(512)),
     C("title", String(512), nullable=False),
     C("markdown", TEXT, nullable=False),
     C("content_hash", CHAR(64), nullable=False),
@@ -30,10 +34,13 @@ notes = table(
     C("manual_folder", Boolean, nullable=False, server_default="0"),
     C("created_at", TIME, nullable=False),
     C("updated_at", TIME, nullable=False),
+    C("content_updated_at", TIME),
+    C("content_inferred", Boolean, nullable=False, server_default="0"),
     Index("ix_notes_folder", "library_id", "folder_id", "state", "updated_at", "id"),
 )
 versions = table(
     "note_versions",
+    C("kind", String(16), nullable=False, server_default="protected"),
     C("id", ID, primary_key=True),
     C("note_id", ID, nullable=False),
     C("library_id", ID, nullable=False),
@@ -53,4 +60,19 @@ previews = table(
     C("target_id", ID, nullable=False),
     C("dependency_hash", CHAR(64), nullable=False),
     C("expires_at", TIME, nullable=False),
+)
+batches = table(
+    "note_batches",
+    C("id", ID, primary_key=True),
+    C("library_id", ID, nullable=False),
+    C("epoch", ID, nullable=False),
+    C("parameters", JSON, nullable=False),
+    C("expires_at", TIME, nullable=False),
+)
+batch_items = table(
+    "note_batch_items",
+    C("batch_id", ID, primary_key=True),
+    C("note_id", ID, primary_key=True),
+    C("revision", COUNT, nullable=False),
+    C("status", String(32), nullable=False),
 )

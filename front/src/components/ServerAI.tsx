@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import { api, write } from "../data/server";
+import { api, write, submitAI } from "../data/server";
 import { Inspector } from "./Inspector";
 import { ErrorMessage } from "./Primitives";
-import { type Note, uid } from "../data/types";
+import { type Note } from "../data/types";
 import { useLibrary } from "../data/context";
 import {
   type Provider,
@@ -66,17 +66,18 @@ export function ServerAnalysis({
     setSubmitting(true);
     setError("");
     const key = `gulunote.analysis.${note.id}.${note.revision}.${provider.id}.${provider.revision}.${mode}`;
-    const operation = sessionStorage.getItem(key) || uid();
-    sessionStorage.setItem(key, operation);
     try {
-      await write("/ai/analyses", {
-        operation_id: operation,
-        note_id: note.id,
-        source_revision: String(note.revision),
-        provider_id: provider.id,
-        mode,
-      });
-      sessionStorage.removeItem(key);
+      await submitAI(
+        key,
+        {
+          expected_provider_revision: String(provider.revision),
+          note_id: note.id,
+          source_revision: String(note.revision),
+          provider_id: provider.id,
+          mode,
+        },
+        "/ai/analyses",
+      );
       await refresh();
     } catch (e) {
       setError((e as Error).message);

@@ -1,0 +1,481 @@
+.pj {
+  max-width: 1120px;
+  margin-inline: auto;
+  overflow-wrap: anywhere;
+}
+.pj h1 {
+  font-size: clamp(22px, 3vw, 29px);
+  line-height: 1.4;
+  margin-block: 12px;
+}
+.pj small,
+.pj-empty {
+  color: var(--sub);
+}
+.pj a,
+.pj-tabs button {
+  color: var(--accent);
+  text-decoration: none;
+}
+.pj a:hover {
+  text-decoration: underline;
+}
+.pj progress {
+  max-width: 110px;
+  height: 8px;
+  accent-color: var(--accent);
+}
+.pj-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  min-width: 0;
+  margin-block: 10px;
+}
+.pj-row > * {
+  min-width: 0;
+  max-width: 100%;
+}
+.pj-row select {
+  max-width: min(100%, 380px);
+}
+.pj-row label,
+.pj-grow {
+  flex: 1 1 145px;
+}
+.pj-item {
+  display: flex;
+  margin: 0;
+  color: var(--ink);
+  border-bottom: 1px solid var(--line);
+  padding: 13px 3px;
+}
+.pj-item:hover {
+  background: color-mix(in srgb, var(--accent) 4%, transparent);
+}
+.pj-item strong {
+  color: var(--ink);
+}
+.pj-item strong,
+.pj-item small {
+  display: block;
+}
+.pj-tabs {
+  display: flex;
+  gap: 22px;
+  overflow: auto;
+  max-width: 100%;
+  border-bottom: 1px solid var(--line);
+  margin-block: 14px;
+}
+.pj-tabs :is(button, a) {
+  font: inherit;
+  white-space: nowrap;
+  color: var(--sub);
+  background: none;
+  border: none;
+  padding: 10px 1px;
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+}
+.pj-tabs :is([aria-pressed="true"], [aria-current="page"]) {
+  color: var(--accent);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+.pj-form {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.pj-form label {
+  min-width: 0;
+  display: grid;
+  gap: 5px;
+}
+.pj-form label :is(input:not([type="checkbox"]), textarea, select) {
+  width: 100%;
+  min-width: 0;
+}
+.pj-copy {
+  white-space: pre-wrap;
+}
+.pj-banner,
+.pj-empty {
+  padding: 20px 16px;
+  border-radius: 10px;
+  background: var(--soft);
+  margin-block: 18px;
+}
+.pj details {
+  margin-block: 24px;
+}
+.pj summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+
+:is(.pj, .pj-form) :is(input:not([type="checkbox"]), textarea, select) {
+  background: rgb(var(--paper));
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  min-height: 40px;
+  color: var(--ink);
+  padding: 8px 10px;
+  font: inherit;
+}
+:is(.pj, .pj-form) input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  flex: none;
+  accent-color: var(--accent);
+}
+.pj-form .pj-row :is(input[type="number"], input[type="date"]) {
+  max-width: 165px;
+}
+.pj-form .pj-row input:disabled {
+  opacity: 0.6;
+}
+.pj .pj-tabs {
+  gap: 8px;
+}
+.pj .pj-tabs :is(a, button) {
+  border: 0;
+  background: transparent;
+  padding: 9px 12px;
+  border-radius: 8px 8px 0 0;
+}
+.pj .pj-tabs :is([aria-pressed="true"], [aria-current="page"]) {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  box-shadow: inset 0 -2px var(--accent);
+}
+.pj .pj-tabs :is(a, button):hover {
+  background: var(--soft);
+}
+@media (max-width: 600px) {
+  .pj-form .pj-row:has(input[aria-label="任务名称"]) {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    gap: 6px;
+    border-bottom: 1px solid var(--line);
+    padding-bottom: 10px;
+  }
+  .pj-form .pj-row input[aria-label="任务名称"] {
+    grid-column: 2 / 4;
+  }
+  .pj-form .pj-row input:is([type="date"], [type="number"]) {
+    grid-column: 2;
+  }
+  .pj-row > span.pj-grow:empty {
+    flex-basis: 0;
+  }
+  .pj .pj-row {
+    gap: 8px;
+  }
+  .pj .pj-tabs {
+    gap: 3px;
+  }
+  .pj .pj-tabs :is(a, button) {
+    padding: 9px;
+  }
+}
+.pj-form .pj-row label:has(input[type="date"]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.pj .page-head {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 12px;
+  padding-top: 0;
+}
+.pj .page-head h1,
+.pj .page-head p {
+  margin: 0;
+}
+.pj .pj-tabs {
+  margin: 12px 0;
+  scrollbar-width: thin;
+  overscroll-behavior-inline: contain;
+}
+.pj .pj-tabs :is(a, button) {
+  flex: none;
+  min-height: 42px;
+}
+.pj .pj-tabs a:hover {
+  text-decoration: none;
+}
+.pj .page-head .pj-list-actions,
+.pj-list-actions a,
+.pj-list-tools,
+.pj-list-tabs {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+.pj-list-actions a {
+  padding: 6px;
+  font-size: 14px;
+  gap: 6px;
+}
+.pj-list-tools {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 6px;
+  gap: 6px;
+}
+.pj-list-tabs {
+  margin-right: auto;
+  margin-bottom: -6px;
+  gap: 22px;
+}
+.pj-list-tabs a {
+  color: var(--sub);
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  gap: 6px;
+  border-bottom: 2px solid transparent;
+  white-space: nowrap;
+}
+.pj-list-tabs a[aria-current] {
+  font-weight: 600;
+  color: var(--accent);
+  border-color: currentColor;
+}
+.pj-list-tabs a:hover {
+  text-decoration: none;
+  color: var(--accent);
+}
+.pj-list-tools .icon-btn {
+  border: none;
+  background: transparent;
+  color: var(--sub);
+}
+.pj-list-tools .icon-btn:is(:hover,[aria-expanded="true"]) {
+  background: var(--soft);
+  color: var(--accent);
+}
+.pj .pj-list-tools select {
+  font-size: 14px;
+  min-height: 36px;
+  padding-block: 5px;
+}
+.pj .pj-find input[type="search"] {
+  flex: 1 1 180px;
+}
+.pj .pj-summary {
+  gap: 16px;
+  align-items: center;
+  padding: 16px 8px;
+}
+.pj .pj-summary:hover {
+  text-decoration: none;
+}
+.pj .pj-summary:hover strong {
+  color: var(--accent);
+}
+.pj-summary strong {
+  font-size: 16px;
+}
+.pj .pj-summary strong {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.pj-summary .pj-state:not([data-status="Doing"]) {
+  background: var(--soft);
+  color: var(--sub);
+}
+.pj-summary .pj-grow {
+  min-width: 0;
+}
+.pj-summary .pj-grow small {
+  margin-top: 4px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.pj-summary svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  color: var(--sub);
+}
+.pj-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+.pj-progress progress {
+  width: 90px;
+}
+.pj-state {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+  padding: 5px 8px;
+  border-radius: 6px;
+  white-space: nowrap;
+}
+.pj .pj-head {
+  margin: 0;
+  gap: 8px;
+}
+.pj .pj-head .pj-grow {
+  flex-basis: 0;
+}
+.pj .pj-head button {
+  padding-inline: 10px;
+}
+.pj .pj-meta {
+  font-size: 14px;
+  gap: 6px 16px;
+}
+.pj .pj-meta :is(button, a) {
+  padding-block: 7px;
+  font-size: inherit;
+}
+.pj .pj-head + h1 {
+  margin-bottom: 0;
+}
+.pj .pj-head + h1 + .pj-meta {
+  margin-top: 4px;
+}
+.pj .pj-add {
+  gap: 6px;
+}
+.pj .pj-add input.pj-grow {
+  min-width: 0;
+  flex: 1 1 160px;
+}
+.pj .pj-linker {
+  margin: 0;
+}
+.pj .pj-linker summary,
+.pj-form details summary {
+  color: var(--sub);
+  font-size: 14px;
+  padding: 8px 0;
+  cursor: pointer;
+}
+.pj .pj-linker summary:hover,
+.pj-form details summary:hover {
+  color: var(--accent);
+}
+.pj .pj-linker select {
+  flex: 1 1 170px;
+}
+.pj .pj-item > a.pj-grow {
+  color: var(--ink);
+}
+.pj .pj-item > a.pj-done {
+  text-decoration: line-through;
+  color: var(--sub);
+}
+.pj .pj-item > button.text-button {
+  color: var(--sub);
+  font-size: 13px;
+  padding: 8px;
+}
+.pj .pj-item > button.text-button:hover {
+  color: var(--accent);
+}
+.pj-form details label {
+  margin-top: 10px;
+}
+@media (max-width: 600px) {
+  .pj-list-actions a span {
+    display: none;
+  }
+  .pj-list-actions a {
+    min-width: 36px;
+    min-height: 42px;
+    justify-content: center;
+  }
+  .pj .pj-list-actions .primary {
+    padding-inline: 10px;
+  }
+  .pj .page-head .pj-list-actions {
+    gap: 2px;
+  }
+  .pj .pj-summary {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px 12px;
+    padding: 12px 2px;
+  }
+  .pj-summary .pj-state {
+    grid-area: 1 / 2;
+    align-self: start;
+  }
+  .pj-summary .pj-progress {
+    grid-column: 1 / -1;
+  }
+  .pj-list-tools {
+    gap: 2px;
+  }
+  .pj-list-tabs {
+    gap: 16px;
+  }
+  .pj-summary progress {
+    width: 54px;
+  }
+  .pj-summary svg {
+    display: none;
+  }
+  .pj .pj-tabs {
+    scrollbar-width: none;
+    gap: 0;
+    justify-content: space-between;
+  }
+  .pj .pj-tabs :is(a, button) {
+    padding-inline: clamp(4px, calc(8vw - 22px), 9px);
+    font-size:13px;
+    min-height: 44px;
+  }
+  .pj .pj-head {
+    gap: 5px;
+  }
+  .pj .pj-head button {
+    padding-inline: 8px;
+  }
+  .pj .pj-head > a {
+    font-size: 14px;
+  }
+  .pj .pj-head .pj-state {
+    padding: 4px;
+  }
+  .pj .pj-meta {
+    gap: 2px 12px;
+  }
+  .pj .pj-add input[name="end_date"] {
+    flex-basis: 60%;
+  }
+  .pj .pj-add:has(input[name="end_date"]) input.pj-grow {
+    flex-basis: 100%;
+  }
+  .pj .pj-item > a.pj-grow {
+    flex-basis: 94px;
+  }
+}
+.pj .pj-item > a.pj-grow[title] {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.pj input::placeholder,
+.pj-form input::placeholder {
+  color: var(--sub);
+  opacity: 1;
+}

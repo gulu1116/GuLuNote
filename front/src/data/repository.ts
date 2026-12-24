@@ -1,3 +1,4 @@
+import { applyDemoTask, taskRequest, type TaskCommand } from "./tasks";
 import {
   loadServer,
   executeServer,
@@ -14,7 +15,6 @@ import {
   type LibraryData,
   type Note,
   type Folder,
-  type Task,
   type Preferences,
   type Answer,
   uid,
@@ -35,9 +35,10 @@ const db = openDB("gulunote-front-v1", 1, {
   },
 });
 export type Command =
-  | { type: "note.create"; note: Note }
+  | { type: "note.create"; note: Note; recover?: boolean }
   | {
       type: "note.content";
+      session?: import("./edit-session").EditSession;
       id: string;
       libraryEpoch?: string;
       title: string;
@@ -46,23 +47,43 @@ export type Command =
     }
   | {
       type: "note.meta";
+      original?: Note;
       id: string;
       patch: Partial<
         Pick<
           Note,
-          "section" | "folderId" | "tags" | "pinned" | "favorite" | "archivedAt"
+          | "note_type"
+          | "remark"
+          | "next_step"
+          | "section"
+          | "folderId"
+          | "tags"
+          | "pinned"
+          | "favorite"
+          | "archivedAt"
         >
       >;
     }
-  | { type: "note.rename"; id: string; title: string }
+  | { type: "note.rename"; original?: Note; id: string; title: string }
   | { type: "note.delete"; id: string }
   | { type: "folder.save"; folder: Folder }
   | { type: "folder.delete"; id: string }
-  | { type: "task.save"; task: Task }
-  | { type: "task.delete"; id: string; expectedRevision?: string }
-  | { type: "history.restore"; id: string; versionId: string }
-  | { type: "preferences"; preferences: Preferences }
-  | { type: "asset.delete"; id: string };
+  | TaskCommand
+  | { type: "task.page"; cursor: string }
+  | {
+      type: "history.restore";
+      original?: Note;
+      token?: string;
+      id: string;
+      versionId: string;
+    }
+  | {
+      type: "preferences";
+      preferences: Preferences;
+      form?: string;
+      review?: (lines: string[]) => Promise<boolean>;
+    }
+  | { type: "asset.delete"; id: string; note: Note };
 export async function request<T>(
   path: string,
   options: RequestInit = {},
@@ -193,15 +214,13 @@ export function applyCommand(data: LibraryData, c: Command): LibraryData {
       d.assets = d.assets.filter((a) => !notes.has(a.noteId));
       break;
     }
-    case "task.save": {
-      if (!c.task.title.trim()) throw Error("请输入事项标题");
-      const index = d.tasks.findIndex((t) => t.id === c.task.id);
-      if (index < 0) d.tasks.push(c.task);
-      else d.tasks[index] = c.task;
+    case "task.create":
+    case "task.patch":
+    case "task.transition":
+    case "task.complete":
+      applyDemoTask(d, c);
       break;
-    }
-    case "task.delete":
-      d.tasks = d.tasks.filter((t) => t.id !== c.id);
+    case "task.page":
       break;
     case "history.restore": {
       const v = d.versions.find(
@@ -248,10 +267,15 @@ function apiCommand(c: Command): [string, string, unknown] {
       return [`/folders/${c.folder.id}`, "PUT", c.folder];
     case "folder.delete":
       return [`/folders/${c.id}`, "DELETE", {}];
-    case "task.save":
-      return [`/tasks/${c.task.id}`, "PUT", c.task];
-    case "task.delete":
-      return [`/tasks/${c.id}`, "DELETE", {}];
+    case "task.create":
+    case "task.patch":
+    case "task.transition":
+    case "task.complete": {
+      const request = taskRequest(c);
+      return [request.path, request.method, request.body];
+    }
+    case "task.page":
+      return ["/tasks?cursor=" + encodeURIComponent(c.cursor), "GET", {}];
     case "history.restore":
       return [`/notes/${c.id}/versions/${c.versionId}/restore`, "POST", {}];
     case "preferences":

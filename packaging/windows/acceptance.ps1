@@ -12,7 +12,8 @@ $Result = @{installer_sha256=$Hash;profile=$Profile;os=[Environment]::OSVersion.
 $Install = Start-Process -FilePath $InstallerPath -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/LOG=`"$EvidencePath\install.log`"") -PassThru -Wait
 if ($Install.ExitCode -notin @(0,3010)) { throw "Installer failed: $($Install.ExitCode)" }
 $Cli = Join-Path $env:ProgramFiles 'GuLuNote\GuLuNote.Cli.exe'
-$env:GULUNOTE_DESKTOP_ROOT = Join-Path $EvidencePath 'test\GuLuNote'
+. "$PSScriptRoot\tests\maintenance_smoke.ps1"
+Initialize-SmokeLibrary $Cli $EvidencePath
 $Service = Start-Process -FilePath $Cli -ArgumentList @('start','--no-browser') -PassThru -RedirectStandardOutput "$EvidencePath\service.stdout.log" -RedirectStandardError "$EvidencePath\service.stderr.log"
 try {
     $Ready = $false
@@ -34,11 +35,8 @@ try {
     }
     Invoke-Checked $Cli @('backup','--output',"$EvidencePath\library.zip")
     Invoke-Checked $Cli @('restore','--input',"$EvidencePath\library.zip")
-    Invoke-Checked $Cli @('restore','--input',"$EvidencePath\library.zip",'--replace-existing')
-    if ($TestPython) {
-        Invoke-Checked $TestPython @("$PSScriptRoot\tests\service_smoke.py",'--origin',$State.local_url,'--evidence',"$EvidencePath\functional",'--verify-restored')
-    }
-    $Result.cases.W08 = @{status='partial';evidence='local complete backup/restore; cross-platform matrix remains'}
+    Test-OfflineRestore $Cli $Service $EvidencePath
+    $Result.cases.W08 = @{status='partial';evidence='offline candidate verified; after authorized release run service_smoke.py --verify-restored; cross-platform matrix pending'}
     $Result.cases.W01 = @{status='partial';evidence='installation and first startup; clean-system and Home/Pro matrix require separate evidence'}
     $Result.cases.W14 = @{status='partial';evidence='start/stop smoke; crash scenarios still required'}
     for ($i=2; $i -le 21; $i++) {
@@ -46,7 +44,7 @@ try {
         if (-not $Result.cases.ContainsKey($Key)) { $Result.cases[$Key]=@{status='unverified';evidence='See full acceptance matrix'} }
     }
 } finally {
-    & $Cli stop
+    if (-not $Service.HasExited) { & $Cli stop }
     if (-not $Service.WaitForExit(90000)) { throw 'Installed service failed to stop safely' }
     $Result | ConvertTo-Json -Depth 8 | Set-Content -Encoding UTF8 "$EvidencePath\report.json"
 }

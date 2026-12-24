@@ -151,7 +151,14 @@ def validate_analysis(result, evidence, folders):
     )
 
 
-def analyze_parts(messages, generate, progress, max_parts=MAX_PARTS):
+def part_messages(messages, part, index, total):
+    payload = json.loads(messages[-1]["content"])
+    data = {**payload, "part": index + 1, "parts": total,
+            "evidence": [{**payload["evidence"][0], "excerpt": part}]}
+    return [*messages[:-1], {"role": "user", "content": json.dumps(data, ensure_ascii=False)}]
+
+
+def analyze_parts(messages, generate, progress, max_parts=MAX_PARTS, *, retry_format=True):
     payload = json.loads(messages[-1]["content"])
     evidence = payload["evidence"][0]
     parts, covered = split_document(evidence["excerpt"], max_parts)
@@ -167,7 +174,7 @@ def analyze_parts(messages, generate, progress, max_parts=MAX_PARTS):
                 validate_analysis(result, current_evidence, payload.get("folders", []))
                 return result
             except Problem as exc:
-                if exc.code != "PROVIDER_FORMAT" or attempt:
+                if exc.code != "PROVIDER_FORMAT" or attempt or not retry_format:
                     raise
                 retries += 1
                 correction = (
@@ -185,17 +192,8 @@ def analyze_parts(messages, generate, progress, max_parts=MAX_PARTS):
 
     for index, part in enumerate(parts):
         progress(index, len(parts))
-        data = {
-            **payload,
-            "part": index + 1,
-            "parts": len(parts),
-            "evidence": [{**evidence, "excerpt": part}],
-        }
-        result = checked(
-            [*messages[:-1], {"role": "user", "content": json.dumps(data, ensure_ascii=False)}],
-            index,
-            data["evidence"],
-        )
+        result = checked(part_messages(messages, part, index, len(parts)), index,
+                         [{**evidence, "excerpt": part}])
         outputs.append(result)
     if len(outputs) > 1:
         progress(len(parts), len(parts))

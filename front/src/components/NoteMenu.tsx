@@ -1,9 +1,11 @@
 import { copyText } from "../lib/clipboard";
-import { exportServer } from "../data/server";
+import { isCancelled } from "../lib/confirm";
+import { exportServer, ensureServerNote } from "../data/server";
 import { savePendingEditor } from "../data/pending-editor";
 import { demoMode } from "../data/repository";
 import { exportNote } from "../lib/export";
-import { useState } from "react";
+import { ReferenceContext } from "./WorkspaceTools";
+import { useContext, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { type Note } from "../data/types";
 import { useLibrary } from "../data/context";
@@ -15,18 +17,35 @@ export function NoteMenu({
   onClose,
   onRename,
   onDetails,
+  treeAction,
 }: {
   note: Note;
   anchor: HTMLElement;
   onClose: () => void;
   onRename: (note: Note) => void;
   onDetails: (note: Note) => void;
+  treeAction?: { hidden: boolean; toggle: () => void };
 }) {
-  const { data, run, notify } = useLibrary();
+  const { data, run, notify, replace } = useLibrary();
+  const reference = useContext(ReferenceContext);
   const current = data!.notes.find((n) => n.id === note.id) || note;
   const navigate = useNavigate();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  useEffect(() => {
+    if (demoMode || current.origin) return;
+    let active = true;
+    void ensureServerNote(note.id)
+      .then((next) => {
+        if (active) replace(next);
+      })
+      .catch((e) => {
+        if (active) setError(e.message);
+      });
+    return () => {
+      active = false;
+    };
+  }, [note.id]);
   const act = async (action: () => Promise<unknown>) => {
     setBusy(true);
     setError("");
@@ -34,7 +53,8 @@ export function NoteMenu({
       await action();
       onClose();
     } catch (e) {
-      setError((e as Error).message);
+      if (isCancelled(e)) onClose();
+      else setError((e as Error).message);
     } finally {
       setBusy(false);
     }
@@ -56,9 +76,32 @@ export function NoteMenu({
       >
         打开笔记
       </button>
+      {reference && (
+        <button
+          role="menuitem"
+          disabled={busy}
+          onClick={() => {
+            onClose();
+            reference(note.id, anchor);
+          }}
+        >
+          并排阅读
+        </button>
+      )}
       <button
         role="menuitem"
         disabled={busy}
+        onClick={() => {
+          onClose();
+          navigate("/assistant?notes=" + encodeURIComponent(note.id));
+        }}
+      >
+        用这篇笔记提问
+      </button>
+      <hr className="menu-divider" />
+      <button
+        role="menuitem"
+        disabled={busy || (!demoMode && !current.origin)}
         onClick={() => {
           onRename(current);
           onClose();
@@ -68,7 +111,7 @@ export function NoteMenu({
       </button>
       <button
         role="menuitem"
-        disabled={busy}
+        disabled={busy || (!demoMode && !current.origin)}
         onClick={() => {
           onDetails(current);
           onClose();
@@ -78,11 +121,12 @@ export function NoteMenu({
       </button>
       <button
         role="menuitem"
-        disabled={busy}
+        disabled={busy || (!demoMode && !current.origin)}
         onClick={() =>
           void act(() =>
             run({
               type: "note.meta",
+              original: current,
               id: note.id,
               patch: { pinned: !current.pinned },
             }),
@@ -94,11 +138,12 @@ export function NoteMenu({
       {current.section !== "inbox" && (
         <button
           role="menuitem"
-          disabled={busy}
+          disabled={busy || (!demoMode && !current.origin)}
           onClick={() =>
             void act(() =>
               run({
                 type: "note.meta",
+                original: current,
                 id: note.id,
                 patch: { favorite: !current.favorite },
               }),
@@ -108,6 +153,7 @@ export function NoteMenu({
           {current.favorite ? "取消收藏" : "收藏笔记"}
         </button>
       )}
+      <hr className="menu-divider" />
       <button
         role="menuitem"
         disabled={busy}
@@ -155,12 +201,26 @@ export function NoteMenu({
       >
         复制笔记链接
       </button>
+      {treeAction && (
+        <button
+          role="menuitem"
+          onClick={() => {
+            onClose();
+            treeAction.toggle();
+          }}
+        >
+          {treeAction.hidden ? "恢复在目录树显示" : "在目录树中隐藏"}
+        </button>
+      )}
+      <hr className="menu-divider" />
       <button
         role="menuitem"
         className="danger"
         disabled={busy}
         onClick={() =>
           void act(async () => {
+            // 先收起菜单，确认框不压在菜单上；失败原因由全局提示显示。
+            onClose();
             await run({ type: "note.delete", id: note.id });
             notify("笔记已移入回收站，可恢复");
             if (location.pathname === `/notes/${note.id}`)
@@ -197,7 +257,12 @@ export function RenameNote({
           setBusy(true);
           setError("");
           try {
-            await run({ type: "note.rename", id: note.id, title });
+            await run({
+              type: "note.rename",
+              original: note,
+              id: note.id,
+              title,
+            });
             onClose();
           } catch (e) {
             setError((e as Error).message);

@@ -3,6 +3,9 @@ from app.core.types import uid
 from app.modules.ai import service
 from app.worker.main import run_once
 from test_notes import post
+from test_note_lifecycle import recycle
+from test_object_fields import command
+from test_readable_history import enable, send
 
 
 def put(c, path, **fields):
@@ -10,6 +13,7 @@ def put(c, path, **fields):
 
 
 def setup(c):
+    enable(c)
     n = post(c, "/notes", title="连接池", markdown="不能直接提高连接数。应先看日志。").json()[
         "data"
     ]
@@ -18,7 +22,7 @@ def setup(c):
 
 
 def ask(c, db, p, n, workflow, **fields):
-    r = post(
+    r = send(
         c,
         "/ai/questions",
         question="测试知识工作流",
@@ -28,8 +32,7 @@ def ask(c, db, p, n, workflow, **fields):
         scope=fields.pop("scope", {"kind": "selected_notes", "note_ids": [n["id"]]}),
         **fields,
     )
-    assert r.status_code == 202, r.text
-    id = r.json()["data"]["request_id"]
+    id = r["request_id"]
     assert run_once(db)
     return c.get("/api/v1/ai/requests/" + id).json()["data"]
 
@@ -42,6 +45,9 @@ def edit(c, n, text):
         writer_id=uid(),
         client_seq="1",
         base_revision=current["revision"],
+        library_id=current["library_id"],
+        edit_token=current["edit_token"],
+        base_content_hash=current["content_hash"],
         save_kind="auto",
         title=current["title"],
         markdown=text,
@@ -103,14 +109,15 @@ def test_project_card_caches_real_sources_and_preserves_personal_notes(client, d
             calls.append(1) or {"answer": "## 上次结论\n先看日志 [E1]", "citations": ["E1"]}
         ),
     )
-    post(client, "/tasks", title="实际待办", note_ids=[n["id"]])
+    task = post(client, "/tasks", title="实际待办", note_ids=[n["id"]]).json()["data"]
     r = ask(
         client,
         db,
         p,
         n,
         "project",
-        scope={"kind": "selected_notes", "note_ids": [n["id"]], "include_tasks": True},
+        scope={"kind": "selected_notes", "note_ids": [n["id"]], "include_tasks": True,
+               "task_ids": [task["id"]]},
     )
     card = post(client, "/ai/cards", request_id=r["id"], kind="project", title="项目接续").json()[
         "data"
@@ -124,12 +131,9 @@ def test_project_card_caches_real_sources_and_preserves_personal_notes(client, d
         ).status_code
         == 200
     )
-    assert (
-        put(
-            client, "/notes/" + n["id"] + "/title", expected_revision="1", title="改名不改内容"
-        ).status_code
-        == 200
-    )
+    path = "/api/v1/notes/" + n["id"]
+    original = client.get(path).json()["data"]
+    assert client.patch(path + "/metadata", json=command(original, title="改名不改内容")).status_code == 200
     current = client.get("/api/v1/ai/cards/" + card).json()["data"]
     assert current["state"] == "current" and current["sources"][0]["metadata_changed"]
     edit(client, n, "新的结论：应先看完整日志。")
@@ -182,7 +186,7 @@ def test_project_card_tracks_current_collection_membership(client, db, monkeypat
 
 def test_confirmed_knowledge_survives_real_backup_and_restore(client, db, monkeypatch, tmp_path):
     from app.supervisor import backup
-    from app.infrastructure.db import Database
+    from restore_trial import restore_trial
     from app.modules.ai.schema import knowledge_cards, collections
     from sqlalchemy import select
 
@@ -203,10 +207,8 @@ def test_confirmed_knowledge_survives_real_backup_and_restore(client, db, monkey
     )
     target = tmp_path / "knowledge.zip"
     backup.backup(db, target)
-    post(client, "/ai/cards/" + id + "/delete", expected_revision="2")
-    backup.restore(db, target, True)
-    restored = Database(db.config)
-    try:
+    assert post(client, "/ai/cards/" + id + "/delete", expected_revision="2").status_code == 200
+    with restore_trial(db, target, tmp_path) as restored:
         with restored.engine.connect() as conn:
             row = (
                 conn.execute(select(knowledge_cards).where(knowledge_cards.c.id == id))
@@ -223,8 +225,6 @@ def test_confirmed_knowledge_survives_real_backup_and_restore(client, db, monkey
                 == "保留合集"
             )
             assert restored.identity(conn)["epoch"] != client.epoch
-    finally:
-        restored.engine.dispose()
 
 
 def test_study_cards_require_real_quotes_deduplicate_and_block_changed_sources(
@@ -267,12 +267,19 @@ def test_study_cards_require_real_quotes_deduplicate_and_block_changed_sources(
     edit(client, n, "原结论已修改。")
     assert client.get("/api/v1/ai/cards/" + id).json()["data"]["state"] == "changed"
     current = client.get("/api/v1/notes/" + n["id"]).json()["data"]
-    post(client, f"/notes/{n['id']}/trash", expected_revision=current["revision"])
+    assert recycle(client, "note", n["id"], current["revision"]).status_code == 200
     preview = post(client, "/trash/previews", target_type="note", target_id=n["id"]).json()["data"]
     post(client, "/deletions", preview_token=preview["preview_token"])
     assert run_once(db)
     data = client.get("/api/v1/ai/cards/" + id)
     assert data.json()["data"]["state"] == "missing" and "应先看日志" not in data.text
+
+
+def selection_apply(result):
+    origin = result["apply_origin"]
+    return dict(request_id=result["id"], expected_revision=origin["revision"], action="replace",
+                library_id=origin["library_id"], edit_token=origin["edit_token"],
+                authorization_version=origin["authorization_version"], operation_id=uid())
 
 
 def test_selection_edit_reads_only_selection_and_preserves_rest_with_undo(client, db, monkeypatch):
@@ -303,14 +310,17 @@ def test_selection_edit_reads_only_selection_and_preserves_rest_with_undo(client
     )
     assert r["state"] == "completed" and seen[0]["evidence"][0]["excerpt"] == quote
     assert "PRIVATE_UNSELECTED" not in json.dumps(seen, ensure_ascii=False)
-    applied = post(
-        client, "/ai/selection/apply", request_id=r["id"], expected_revision="2", action="replace"
-    ).json()["data"]
+    proof = selection_apply(r)
+    assert proof["expected_revision"] == "2"
+    applied = post(client, "/ai/selection/apply", **proof).json()["data"]
     actual = client.get("/api/v1/notes/" + n["id"]).json()["data"]
     assert actual["markdown"] == text.replace(quote, "不能提高20个连接😀。")
-    assert post(
-        client, "/ai/selection/apply", request_id=r["id"], expected_revision="2", action="replace"
-    ).json()["data"]["already_applied"]
+    replay = post(client, "/ai/selection/apply", **proof)
+    assert replay.headers["x-operation-replayed"] == "true" and replay.json()["data"] == applied
+    # A fresh operation cannot reapply the old selection after the revision changed.
+    duplicate = post(client, "/ai/selection/apply", **dict(proof, operation_id=uid()))
+    assert duplicate.status_code == 409 and duplicate.json()["error"]["code"] == "REVISION_CONFLICT"
+    assert client.get("/api/v1/notes/" + n["id"]).json()["data"] == actual
     assert post(client, "/ai/selection/" + applied["id"] + "/undo").status_code == 200
     assert client.get("/api/v1/notes/" + n["id"]).json()["data"]["markdown"] == text
     assert len(client.get("/api/v1/notes/" + n["id"] + "/versions").json()["data"]["items"]) >= 2
@@ -336,17 +346,11 @@ def test_selection_conflict_never_overwrites_later_edits(client, db, monkeypatch
         "rewrite",
         selection={"start": 0, "end": len(quote), "quote": quote, "source_revision": "1"},
     )
+    proof = selection_apply(r)
+    assert proof["expected_revision"] == "1"
     edit(client, n, "用户后来写下的新内容。")
-    assert (
-        post(
-            client,
-            "/ai/selection/apply",
-            request_id=r["id"],
-            expected_revision="1",
-            action="replace",
-        ).status_code
-        == 409
-    )
+    conflict = post(client, "/ai/selection/apply", **proof)
+    assert conflict.status_code == 409 and conflict.json()["error"]["code"] == "REVISION_CONFLICT"
     assert (
         client.get("/api/v1/notes/" + n["id"]).json()["data"]["markdown"]
         == "用户后来写下的新内容。"
@@ -370,7 +374,7 @@ def test_deleted_selection_is_not_exposed_by_request_recovery(client, db, monkey
         selection={"start": 0, "end": len(quote), "quote": quote, "source_revision": "1"},
     )
     assert r["selection"]["quote"] == quote
-    post(client, f"/notes/{n['id']}/trash", expected_revision="1")
+    assert recycle(client, "note", n["id"], "1").status_code == 200
     preview = post(client, "/trash/previews", target_type="note", target_id=n["id"]).json()["data"]
     post(client, "/deletions", preview_token=preview["preview_token"])
     assert run_once(db)

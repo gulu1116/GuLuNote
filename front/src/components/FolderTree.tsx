@@ -1,3 +1,5 @@
+import { workspace, remember } from "../data/workspace";
+import { openBranch } from "../data/server";
 import { DirectoryTransfer } from "./DirectoryTransfer";
 import { NoteMenu } from "./NoteMenu";
 import { NoteActions } from "./NoteActions";
@@ -13,6 +15,7 @@ import {
   uid,
 } from "../data/types";
 import { descendants, folderPath } from "../lib/domain";
+import { isCancelled } from "../lib/confirm";
 import { AnchoredMenu, ErrorMessage, Icon, Modal } from "./Primitives";
 import { FolderSelect } from "./FolderPicker";
 
@@ -27,7 +30,7 @@ export function FolderTree({
   currentNoteId?: string;
   onOpen?: (id: string) => void;
 }) {
-  const { data, run } = useLibrary();
+  const { data, run, replace, notify } = useLibrary();
   const navigate = useNavigate();
   const [closed, setClosed] = useState<string[]>(() => {
     try {
@@ -53,9 +56,24 @@ export function FolderTree({
       s: section,
       f: null,
     });
-  const [deleting, setDeleting] = useState<Folder | null>(null),
-    [error, setError] = useState(""),
+  const [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
+  const [peek, showHidden] = useState(false);
+  const hidden = new Set(workspace().hiddenTree?.[section] || []);
+  function hide(id?: string) {
+    const next = new Set(hidden);
+    if (!id) next.clear();
+    else if (next.has(id)) next.delete(id);
+    else next.add(id);
+    try {
+      remember({
+        hiddenTree: { ...workspace().hiddenTree, [section]: [...next] },
+      });
+      if (!next.size) showHidden(false);
+    } catch {
+      setError("无法保存本机目录偏好");
+    }
+  }
   const treeRef = useRef<HTMLDivElement>(null);
   const menuAnchor = useRef<HTMLElement | null>(null);
   const [noteMenu, setNoteMenu] = useState<{
@@ -102,6 +120,21 @@ export function FolderTree({
     ? data!.notes.find((n) => n.id === currentNoteId)
     : undefined;
   const selectedFolderId = currentNote?.folderId || currentId;
+  const expand = (id: string) => {
+    setClosed((old) => old.filter((x) => x !== id));
+    if (data!.listingGeneration && !data!.openedBranches?.includes(id))
+      void openBranch(id)
+        .then(replace)
+        .catch((e) => setError(e.message));
+  };
+  useEffect(() => {
+    if (
+      selectedFolderId &&
+      !["root", "favorites"].includes(selectedFolderId) &&
+      data!.listingGeneration
+    )
+      expand(selectedFolderId);
+  }, [selectedFolderId, data!.listingGeneration]);
   const reveal = () => {
     const ancestors = new Set<string>();
     let folder = data!.folders.find((f) => f.id === selectedFolderId);
@@ -120,7 +153,7 @@ export function FolderTree({
       folder = data!.folders.find((f) => f.id === folder!.parentId);
     }
     setClosed((old) => old.filter((id) => !ancestors.has(id)));
-  }, [selectedFolderId, currentNoteId, section]);
+  }, [selectedFolderId, currentNoteId, section, data!.openedBranches]);
   const open = (id: string) =>
     onOpen
       ? onOpen(id)
@@ -179,7 +212,10 @@ export function FolderTree({
       }
     }
   }
+  const dragNote = useRef<Note | undefined>(undefined);
   const dragStart = (event: DragEvent, kind: "folder" | "note", id: string) => {
+    dragNote.current =
+      kind === "note" ? data!.notes.find((n) => n.id === id) : undefined;
     event.dataTransfer.setData(
       "application/x-gulunote-tree",
       JSON.stringify({ kind, id }),
@@ -220,18 +256,36 @@ export function FolderTree({
             folder: { ...folder, section, parentId },
           });
       } else if (item.kind === "note") {
-        const note = data!.notes.find((n) => n.id === item.id);
+        const note =
+          dragNote.current?.id === item.id ? dragNote.current : undefined;
         if (!note) throw Error("笔记不存在，请刷新后重试");
         if (note.section !== section || note.folderId !== parentId)
           await run({
             type: "note.meta",
+            original: note,
             id: note.id,
             patch: { section, folderId: parentId },
           });
       }
       if (parentId) setClosed((old) => old.filter((id) => id !== parentId));
     } catch (e) {
-      setError((e as Error).message);
+      if (!isCancelled(e)) setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  // 回收前的影响范围由服务端核对后在同一个确认框中说明。
+  const removeFolder = async (folder: Folder) => {
+    setMenu(null);
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await run({ type: "folder.delete", id: folder.id });
+      notify("文件夹已移入回收站，可恢复");
+      open("root");
+    } catch (e) {
+      if (!isCancelled(e)) setError((e as Error).message);
     } finally {
       setBusy(false);
     }
@@ -306,6 +360,8 @@ export function FolderTree({
       .filter(
         (n) =>
           n.section === section &&
+          !n.archivedAt &&
+          (peek || search || !hidden.has(n.id)) &&
           n.folderId === parent &&
           (!search ||
             `${folderPath(data!.folders, n.folderId, section)} / ${n.title}`
@@ -322,7 +378,12 @@ export function FolderTree({
               e.preventDefault();
               setError("");
               try {
-                await run({ type: "note.rename", id: n.id, title: noteName });
+                await run({
+                  type: "note.rename",
+                  original: renaming,
+                  id: n.id,
+                  title: noteName,
+                });
                 setRenaming(null);
                 requestAnimationFrame(() =>
                   treeRef.current
@@ -364,6 +425,7 @@ export function FolderTree({
             key={n.id}
             className={`tree-row tree-note-row ${currentNoteId === n.id ? "active" : ""}`}
             data-note-id={n.id}
+            data-tree-hidden={hidden.has(n.id) || undefined}
             style={{ paddingLeft: 26 + depth * 10 }}
             draggable={!busy}
             onDragStart={(e) => dragStart(e, "note", n.id)}
@@ -402,20 +464,38 @@ export function FolderTree({
           </button>
         ),
       );
+  const sectionFolders = data!.folders.filter((f) => f.section === section);
+  const populated = new Set<string>();
+  for (const folder of sectionFolders)
+    if (folder.parentId) populated.add(folder.parentId);
+  for (const note of data!.notes)
+    if (note.section === section && note.folderId) populated.add(note.folderId);
+  const foldable = [...populated].filter(
+    (id) => !data!.listingGeneration || data!.openedBranches?.includes(id),
+  );
+  const fold = !!search || foldable.some((id) => !closed.includes(id));
   const tree = (parent: string | null, depth = 0): React.ReactNode =>
-    data!.folders
+    sectionFolders
       .filter(
         (f) =>
-          f.section === section &&
           f.parentId === parent &&
+          (peek || search || !hidden.has(f.id)) &&
           (!search || matchingFolders.has(f.id)),
       )
       .sort((a, b) => a.name.localeCompare(b.name, "zh"))
       .map((f) => {
-        const hasChildren =
-          data!.folders.some((c) => c.parentId === f.id) ||
-          data!.notes.some((n) => n.section === section && n.folderId === f.id);
-        const expanded = !!search || !closed.includes(f.id);
+        const unread =
+          data!.listingGeneration && !data!.openedBranches?.includes(f.id);
+        const hasChildren = !!unread || populated.has(f.id);
+        const expanded =
+          hasChildren && !unread && (!!search || !closed.includes(f.id));
+        const toggleName = !hasChildren
+          ? "空文件夹"
+          : search && expanded
+            ? "正在显示搜索结果"
+            : expanded
+              ? "折叠"
+              : "展开";
         return (
           <div key={f.id} className="folder-tree-node">
             <div
@@ -432,19 +512,16 @@ export function FolderTree({
             >
               <button
                 className="tree-toggle"
-                aria-label={`${expanded ? "折叠" : "展开"}${f.name}`}
-                aria-expanded={expanded}
-                disabled={!hasChildren}
+                aria-label={toggleName + f.name}
+                title={toggleName + " · " + f.name}
+                aria-expanded={hasChildren ? expanded : undefined}
+                disabled={!hasChildren || (!!search && expanded)}
                 type="button"
                 onClick={() =>
-                  setClosed(
-                    expanded
-                      ? [...closed, f.id]
-                      : closed.filter((id) => id !== f.id),
-                  )
+                  expanded ? setClosed([...closed, f.id]) : expand(f.id)
                 }
               >
-                {hasChildren && <Icon name="chevron-right" />}
+                <Icon name={expanded ? "folder-open" : "folder"} />
               </button>
               {edit?.id === f.id && !isNew ? (
                 input
@@ -453,6 +530,7 @@ export function FolderTree({
                   className={`tree-row ${!currentNoteId && selectedFolderId === f.id ? "active" : ""}`}
                   role="treeitem"
                   data-folder-id={f.id}
+                  data-tree-hidden={hidden.has(f.id) || undefined}
                   aria-level={depth + 1}
                   aria-expanded={hasChildren ? expanded : undefined}
                   aria-selected={!currentNoteId && selectedFolderId === f.id}
@@ -461,7 +539,10 @@ export function FolderTree({
                   onDragEnd={() => setDropTarget(null)}
                   title={folderPath(data!.folders, f.id, section)}
                   type="button"
-                  onClick={() => open(f.id)}
+                  onClick={() => {
+                    if (hasChildren && !expanded && !unread) expand(f.id);
+                    open(f.id);
+                  }}
                   onKeyDown={(e) => {
                     if (e.key === "F2") {
                       e.preventDefault();
@@ -471,8 +552,7 @@ export function FolderTree({
                       setError("");
                     } else if (e.key === "ArrowRight" && hasChildren) {
                       e.preventDefault();
-                      if (!expanded)
-                        setClosed(closed.filter((id) => id !== f.id));
+                      if (!expanded) expand(f.id);
                       else moveTreeFocus(e.currentTarget, 1);
                     } else if (e.key === "ArrowLeft") {
                       e.preventDefault();
@@ -492,7 +572,6 @@ export function FolderTree({
                     }
                   }}
                 >
-                  <Icon name="folder" />
                   <span className="tree-label">{f.name}</span>
                 </button>
               )}
@@ -562,13 +641,14 @@ export function FolderTree({
                 >
                   移动到…
                 </button>
+                <button role="menuitem" onClick={() => hide(f.id)}>
+                  {hidden.has(f.id) ? "恢复在目录树显示" : "在目录树中隐藏"}
+                </button>
                 <button
                   className="text-button danger"
                   role="menuitem"
-                  onClick={() => {
-                    setDeleting(f);
-                    setMenu(null);
-                  }}
+                  disabled={busy}
+                  onClick={() => void removeFolder(f)}
                 >
                   删除文件夹
                 </button>
@@ -584,10 +664,6 @@ export function FolderTree({
           </div>
         );
       });
-  const ids = deleting
-    ? descendants(data!.folders, deleting.id)
-    : new Set<string>();
-  const notes = data!.notes.filter((n) => n.folderId && ids.has(n.folderId));
   return (
     <div ref={treeRef} className="folder-tree-inner">
       {transfer && (
@@ -614,32 +690,19 @@ export function FolderTree({
         >
           <Icon name="plus" />
         </button>
-        <button
-          className="tree-tool"
-          title="展开全部"
-          aria-label="展开全部"
-          onClick={() => {
-            setClosed([]);
-            setQuery("");
-          }}
-        >
-          <Icon name="expand" />
-        </button>
-        <button
-          className="tree-tool"
-          title="折叠全部"
-          aria-label="折叠全部"
-          onClick={() => {
-            setClosed(
-              data!.folders
-                .filter((f) => f.section === section)
-                .map((f) => f.id),
-            );
-            setQuery("");
-          }}
-        >
-          <Icon name="collapse" />
-        </button>
+        {foldable.length > 0 && (
+          <button
+            className="tree-tool tree-fold"
+            aria-label={fold ? "折叠全部" : "展开全部"}
+            title={fold ? "折叠全部" : "展开已载入的文件夹"}
+            onClick={() => {
+              setClosed(fold ? foldable : []);
+              setQuery("");
+            }}
+          >
+            {fold ? "收起" : "展开"}
+          </button>
+        )}
         {currentNoteId && (
           <button
             className="tree-tool"
@@ -647,6 +710,7 @@ export function FolderTree({
             aria-label="定位当前笔记"
             onClick={() => {
               setQuery("");
+              if (hidden.size) showHidden(true);
               reveal();
               requestAnimationFrame(() =>
                 treeRef.current
@@ -659,6 +723,25 @@ export function FolderTree({
           </button>
         )}
       </div>
+      {hidden.size > 0 && (
+        <div className="tree-hidden-controls">
+          <button
+            className="text-button"
+            aria-pressed={peek}
+            onClick={() => {
+              setQuery("");
+              showHidden(!peek);
+            }}
+          >
+            {peek ? "收起隐藏项" : "显示隐藏项"} · {hidden.size}
+          </button>
+          {peek && (
+            <button className="text-button" onClick={() => hide()}>
+              全部恢复
+            </button>
+          )}
+        </div>
+      )}
       <input
         className="form-input tree-search"
         aria-label="筛选目录和笔记"
@@ -719,6 +802,10 @@ export function FolderTree({
           onClose={() => setNoteMenu(null)}
           onRename={rename}
           onDetails={setDetailNote}
+          treeAction={{
+            hidden: hidden.has(noteMenu.note.id),
+            toggle: () => hide(noteMenu.note.id),
+          }}
         />
       )}
       {detailNote && (
@@ -748,7 +835,7 @@ export function FolderTree({
                   setMoving(null);
                   navigate(`/sections/${target.s}/folders/${moving.id}`);
                 } catch (e) {
-                  setError((e as Error).message);
+                  if (!isCancelled(e)) setError((e as Error).message);
                 } finally {
                   setBusy(false);
                 }
@@ -766,53 +853,6 @@ export function FolderTree({
             exclude={descendants(data!.folders, moving.id)}
             onChange={(s, f) => setTarget({ s, f })}
           />
-        </Modal>
-      )}
-      {deleting && (
-        <Modal
-          title="删除文件夹"
-          onClose={() => setDeleting(null)}
-          footer={
-            <>
-              <button
-                className="secondary"
-                onClick={() => setDeleting(null)}
-                data-autofocus
-              >
-                取消
-              </button>
-              <button
-                className="danger-button"
-                disabled={busy}
-                onClick={async () => {
-                  setBusy(true);
-                  setError("");
-                  try {
-                    await run({ type: "folder.delete", id: deleting.id });
-                    setDeleting(null);
-                    open("root");
-                  } catch (e) {
-                    setError((e as Error).message);
-                  } finally {
-                    setBusy(false);
-                  }
-                }}
-              >
-                确认删除
-              </button>
-            </>
-          }
-        >
-          <p>
-            将删除“{deleting.name}”及 {ids.size} 个文件夹、{notes.length}{" "}
-            篇笔记、
-            {
-              data!.assets.filter((a) => notes.some((n) => n.id === a.noteId))
-                .length
-            }{" "}
-            个附件和相关历史移入回收站，可恢复。
-          </p>
-          <ErrorMessage message={error} />
         </Modal>
       )}
     </div>

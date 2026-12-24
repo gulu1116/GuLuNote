@@ -156,11 +156,14 @@ def create(tx, id, cmd):
             target = (
                 f"/planner?task={e['source_id']}"
                 if kind == "task"
+                else f"/projects/{e['source_id']}"
+                if kind == "project"
                 else f"/api/v1/assets/{e['source_id']}/pdf#page={e['anchor']}"
                 if kind == "pdf"
                 else f"note:{e['note_id']}"
             )
-            entry = f"- [{label}]({target})（来源版本 {e['source_revision']}）"
+            reference = f"[{label}]({target})" if e["note_id"] or kind in {"task", "project"} else label
+            entry = f"- {reference}（来源版本 {e['source_revision']}）"
             if entry not in sources:
                 sources.append(entry)
         body = (

@@ -1,0 +1,734 @@
+.timing {
+  display: grid;
+  gap: 14px;
+  margin: 14px 0;
+}
+.timing-options,
+.task-boundary,
+.task-tools,
+.action-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.timing-options label,
+.task-boundary label {
+  flex: 1 1 110px;
+  min-width: 0;
+}
+.task-boundary label:first-child {
+  flex-basis: 148px;
+}
+.task-boundary label:nth-child(2) {
+  flex-basis: 122px;
+}
+.task-boundary .text-button {
+  align-self: end;
+  margin: 0 0 10px;
+}
+.timing small,
+.action-muted {
+  color: var(--sub);
+  line-height: 1.65;
+}
+.task-tools {
+  margin: 14px 0;
+}
+.action-toolbar {
+  justify-content: space-between;
+  margin-block: 12px;
+}
+.action-toolbar .secondary {
+  padding: 6px 10px;
+}
+.action-board {
+  min-width: 0;
+}
+.action-title {
+  flex: 1;
+  min-width: 110px;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.action-title small {
+  display: block;
+  color: var(--sub);
+  font-weight: 400;
+  margin-top: 5px;
+}
+.action-board .planner-item {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.action-board .planner-item .secondary {
+  font-size: 13px;
+  padding: 6px 10px;
+}
+.action-board summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding-block: 12px;
+}
+.action-board details {
+  border-top: 1px solid var(--line);
+  margin-top: 10px;
+}
+.action-board .task-item {
+  align-items: center;
+}
+.action-summary {
+  padding: 16px 18px;
+}
+.action-undo {
+  position: sticky;
+  bottom: 16px;
+  background: var(--soft);
+  color: var(--accent);
+  padding: 12px;
+  border-radius: 10px;
+  z-index: 3;
+}
+.action-warning {
+  color: var(--danger, #b63f25);
+}
+@media (max-width: 650px) {
+  .action-board .planner-item .task-main {
+    flex-basis: 65%;
+  }
+  .action-toolbar {
+    gap: 6px;
+  }
+  .action-board .planner-item {
+    padding: 12px 4px;
+  }
+}
+.plan-view {
+  container: calendar / inline-size;
+  min-width: 0;
+  position: relative;
+}
+.plan-nav,
+.plan-jump,
+.plan-tools,
+.plan-add,
+.plan-stats,
+.plan-view section > header,
+.plan-view header .text-button,
+.plan-view header a {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.plan-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+.plan-nav {
+  gap: 4px;
+}
+.planner-page .plan-controls .planner-toolbar:not(:empty) {
+  padding: 0;
+  margin: 0;
+}
+.plan-nav button {
+  flex: none;
+}
+.plan-nav button:nth-child(2) {
+  order: 2;
+}
+.plan-nav .text-button {
+  order: 3;
+  margin-left: 8px;
+  font-size: 13px;
+}
+.plan-nav .icon-btn {
+  width: 36px;
+  height: 36px;
+}
+.plan-jump {
+  position: relative;
+  gap: 5px;
+  font-size: 16px;
+  cursor: pointer;
+  border-radius: 8px;
+  min-height: 36px;
+}
+.plan-jump input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+  min-width: 0;
+  cursor: pointer;
+}
+.plan-jump:hover,
+.plan-jump:focus-within {
+  color: var(--accent);
+}
+.plan-jump:focus-within {
+  outline: 2px solid var(--accent);
+}
+.plan-jump svg,
+.plan-view header svg {
+  width: 15px;
+  height: 15px;
+}
+.plan-stats {
+  color: var(--sub);
+  font-size: 13px;
+  margin: 2px 0 14px;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+}
+.plan-stats a,
+.plan-view header a {
+  color: var(--accent);
+  text-decoration: none;
+}
+.plan-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(300px, 1fr);
+  grid-template-areas: "grid detail" "goals detail";
+  align-items: start;
+  grid-template-rows: auto 1fr;
+  gap: 14px 18px;
+}
+.period-grid,
+.plan-view :is(.plan-detail, .plan-goals) {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: rgb(var(--paper));
+  min-width: 0;
+}
+.plan-layout.week {
+  grid-template-columns: minmax(0, 1.25fr) minmax(300px, 1fr);
+  grid-template-areas: "grid grid" "detail goals";
+}
+.period-grid {
+  grid-area: grid;
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+  padding: 10px;
+}
+.period-grid > span {
+  padding: 4px 0 6px;
+  color: var(--sub);
+  text-align: center;
+  font-size: 12px;
+}
+.period-grid button {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 3px;
+  min-height: 57px;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--ink);
+  border-radius: 10px;
+  transition: background 0.12s;
+  padding: 2px;
+  font-variant-numeric: tabular-nums;
+}
+.period-grid button strong {
+  font-size: 15px;
+  font-weight: 500;
+}
+.period-grid button small {
+  height: 16px;
+  font-size: 11px;
+  color: var(--accent);
+  font-weight: 500;
+  display: flex;
+  gap: 2px;
+  align-items: center;
+}
+.period-grid button small svg {
+  width: 14px;
+  height: 14px;
+}
+.period-grid button:not(:disabled):hover {
+  background: var(--soft);
+}
+.period-grid button[aria-current] strong {
+  color: var(--accent);
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.period-grid button[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.period-grid button.drop-ready {
+  outline: 2px dashed var(--accent);
+}
+.period-grid button:disabled {
+  opacity: 0.35;
+}
+.year .period-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.year .period-grid button {
+  justify-items: start;
+  padding: 10px 12px;
+  gap: 5px;
+  background: color-mix(in srgb, var(--soft) 55%, transparent);
+  min-height: 78px;
+}
+.year .period-grid button:not(:has(progress)) {
+  color: var(--sub);
+  background: transparent;
+  border-color: var(--line);
+  justify-items: center;
+}
+.year .period-grid button[aria-pressed="true"],
+.year .period-grid button:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.year .period-grid button small {
+  color: var(--accent);
+  font-size: 12px;
+}
+.year progress {
+  width: 100%;
+  height: 5px;
+  accent-color: var(--accent);
+  border-radius: 10px;
+  overflow: hidden;
+  appearance: none;
+}
+.year progress::-webkit-progress-bar {
+  background: var(--line);
+}
+.year progress::-webkit-progress-value {
+  background: var(--accent);
+}
+.plan-detail {
+  grid-area: detail;
+}
+.plan-goals {
+  grid-area: goals;
+}
+.plan-view :is(.plan-detail, .plan-goals) {
+  padding: 8px 16px 10px;
+}
+.plan-view section > header {
+  min-height: 40px;
+  flex-wrap: wrap;
+}
+.plan-view section > header small,
+.plan-detail p {
+  color: var(--sub);
+  font-size: 13px;
+}
+.plan-view section > header :is(a, button) {
+  margin-left: auto;
+  gap: 3px;
+  font-size: 13px;
+  min-height: 36px;
+}
+.plan-view .planner-item[draggable="true"] {
+  cursor: grab;
+}
+.plan-view .planner-item {
+  align-items: flex-start;
+}
+.plan-view .planner-item .check {
+  margin-top: 2px;
+}
+.plan-view .planner-item .action-title {
+  min-width: 0;
+}
+.plan-add,
+.plan-tools {
+  flex-wrap: wrap;
+  margin: 8px 0;
+}
+.plan-add {
+  scroll-margin-block: 12px 84px;
+  gap: 6px;
+}
+.plan-add .form-input {
+  flex: 1 0 100%;
+  min-width: 0;
+}
+.plan-add button {
+  font-size: 13px;
+  padding-inline: 9px;
+}
+.plan-add .quick-options {
+  padding: 0;
+  min-height: 36px;
+}
+.plan-held {
+  position: fixed;
+  left: -200vw;
+  top: 0;
+  pointer-events: none;
+}
+.plan-move {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: grid;
+  gap: 6px;
+  padding: 12px;
+  margin: 8px 0;
+  overflow-wrap: anywhere;
+  background: rgb(var(--paper));
+  border: 1px solid var(--accent);
+  border-radius: 10px;
+}
+.plan-view .action-undo {
+  box-shadow: 0 3px 18px #0002;
+}
+@container calendar (max-width:780px) {
+  .plan-controls {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+  .plan-nav .text-button {
+    margin-left: auto;
+  }
+  .plan-layout,
+  .plan-layout.week {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "grid" "detail" "goals";
+    gap: 10px;
+  }
+  .period-grid button {
+    min-height: 54px;
+  }
+  .year .period-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+@container calendar (max-width:510px) {
+  .period-grid {
+    gap: 2px;
+    padding: 5px;
+  }
+  .period-grid button small span {
+    display: none;
+  }
+  .period-grid button small:not(:empty) {
+    border-radius: 12px;
+    min-width: 18px;
+    justify-content: center;
+    background: var(--soft);
+  }
+  .period-grid button {
+    min-height: 45px;
+    gap: 1px;
+  }
+  .period-grid button strong {
+    font-size: 14px;
+  }
+  .year .period-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 5px;
+  }
+  .year .period-grid button {
+    min-height: 60px;
+    padding: 6px;
+    gap: 3px;
+  }
+  .year .period-grid button small:not(:empty) {
+    background: transparent;
+    font-size: 11px;
+  }
+  .plan-nav .icon-btn {
+    min-width: 28px;
+    width: 30px;
+  }
+  .plan-nav .text-button {
+    padding: 0;
+    font-size: 12px;
+  }
+  .plan-jump {
+    font-size: 14px;
+  }
+  .plan-jump svg {
+    display: none;
+  }
+  .plan-stats {
+    font-size: 12px;
+    margin-bottom: 8px;
+  }
+  .plan-view :is(.plan-detail, .plan-goals) {
+    padding: 4px 10px 6px;
+  }
+  .plan-view section > header {
+    gap: 6px;
+    font-size: 14px;
+  }
+}
+.action-board .action-toolbar {
+  justify-content: start;
+  margin: 0;
+  gap: 8px 14px;
+  padding: 8px 0;
+}
+.action-board .action-toolbar > strong {
+  font-size: 16px;
+}
+.action-board .action-toolbar:first-child > button,
+.action-filters > label {
+  margin-left: auto;
+}
+.action-board .action-toolbar small,
+.action-filters,
+.action-links {
+  color: var(--sub);
+  font-size: 13px;
+}
+.action-board .action-links {
+  padding-top: 14px;
+}
+.action-links a,
+.action-toolbar a {
+  color: var(--accent);
+  text-decoration: none;
+}
+.action-links a:hover,
+.action-toolbar a:hover {
+  text-decoration: underline;
+}
+.action-filters .task-tools {
+  margin: 0;
+  gap: 12px;
+}
+.action-filters label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}
+.action-filters input {
+  accent-color: var(--accent);
+  margin: 0;
+}
+.action-filters .secondary {
+  min-height: 34px;
+}
+.action-filters details {
+  border: 0;
+  margin: 0;
+  line-height: 1.7;
+}
+.action-filters summary {
+  padding: 4px 0;
+  font-weight: normal;
+}
+.action-empty {
+  color: var(--sub);
+  margin: 8px 0;
+  padding-block: 14px;
+  border-block: 1px solid var(--line);
+}
+.planner-page .action-board > details {
+  margin: 0;
+}
+.planner-page .action-board > details > summary {
+  padding: 10px 0;
+  color: var(--sub);
+  font-size: 13px;
+}
+.planner-page .action-board > details > summary:hover {
+  color: var(--accent);
+}
+.planner-page .planner-item {
+  gap: 10px;
+  padding-block: 10px;
+}
+.planner-page .planner-item:last-child {
+  border: 0;
+}
+.planner-page .planner-item .task-title,
+.action-title > a {
+  display: block;
+  text-align: left;
+  padding: 0;
+  color: var(--ink);
+  font-weight: 500;
+  font-size: 15px;
+  line-height: 1.45;
+  text-decoration: none;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.planner-page .task-title:hover,
+.action-title > a:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+.planner-page .planner-item small,
+.action-title small {
+  display: inline-block;
+  color: var(--sub);
+  font-size: 12px;
+  margin: 3px 10px 0 0;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.action-title small.action-warning,
+.planner-page .planner-item small.action-warning {
+  color: var(--danger, #b63f25);
+}
+.task-fields,
+.task-options fieldset {
+  border: none;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.task-fields label,
+.task-options label {
+  display: block;
+}
+.task-options {
+  margin-block: 14px;
+}
+.task-options summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+.task-options summary span {
+  white-space: nowrap;
+}
+.task-options[open] summary span {
+  display: none;
+}
+.timing {
+  background: var(--soft);
+  border-radius: 10px;
+  padding: 14px;
+  gap: 10px;
+}
+.timing .form-input {
+  padding-inline: 6px;
+  margin-bottom: 0;
+  min-width: 0;
+}
+.timing .task-boundary .text-button {
+  margin: 0;
+  padding: 5px 0;
+}
+@media (max-width: 767px) {
+  .action-board .action-toolbar {
+    gap: 6px 10px;
+  }
+  .action-filters .task-tools {
+    gap: 4px 10px;
+    width: 100%;
+  }
+  .action-filters label,
+  .action-toolbar .text-button,
+  .action-links a {
+    min-height: 36px;
+    display: inline-flex;
+    align-items: center;
+  }
+  .planner-page .planner-item .check,
+  .action-summary .check {
+    width: 22px;
+    height: 22px;
+    margin-top: 0;
+  }
+  .timing {
+    padding: 10px;
+  }
+  .timing .timing-options {
+    display: grid;
+    grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  }
+  .timing .timing-options label:first-child {
+    grid-column: 1/-1;
+  }
+  .timing .task-boundary .text-button {
+    min-height: 34px;
+  }
+}
+.planner-page .page-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+.reminder-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+.reminder-editor {
+  min-width: 0;
+}
+.reminder-tools .form-input {
+  flex: 1 1 110px;
+  min-width: 0;
+  margin: 0;
+}
+.reminder-tools label {
+  flex: 1 1 110px;
+  min-width: 0;
+}
+.reminder-rule,
+.reminder-row {
+  border-top: 1px solid var(--line);
+  padding: 10px 0;
+}
+.reminder-rule {
+  display: grid;
+  gap: 6px;
+}
+.reminder-panel {
+  color: var(--sub);
+  font-size: 13px;
+  padding-block: 6px;
+}
+.reminder-panel summary,
+.reminder-panel a {
+  color: var(--accent);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.reminder-row a {
+  flex: 1 1 150px;
+}
+.reminder-tools button {
+  min-height: 34px;
+}
+.period-grid {
+  scroll-margin-top: 62px;
+}
+.plan-jump strong {
+  white-space: nowrap;
+}
+.plan-view section > header .day-record-link {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  min-width: 36px;
+  margin-left: 0;
+  color: var(--sub);
+  border-radius: 7px;
+}
+.day-record-link svg {
+  width: 17px;
+  height: 17px;
+}
+.plan-view section > header .day-record-link:hover {
+  color: var(--accent);
+  background: var(--soft);
+}

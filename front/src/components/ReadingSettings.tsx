@@ -68,9 +68,6 @@ export function ReadingSettings() {
           </select>
         </label>
       </div>
-      <p className="inline-note">
-        使用清晰的纸面布局。导航、目录和侧面板边缘均可拖动调宽，双击边缘可恢复宽度。
-      </p>
       <ErrorMessage message={error} />
       <button
         className="primary"
@@ -79,7 +76,11 @@ export function ReadingSettings() {
           setBusy(true);
           setError("");
           try {
-            await run({ type: "preferences", preferences: draft });
+            await run({
+              type: "preferences",
+              preferences: draft,
+              form: "appearance",
+            });
             notify("阅读设置已保存");
           } catch (e) {
             setError((e as Error).message);

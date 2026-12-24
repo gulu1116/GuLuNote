@@ -30,14 +30,23 @@ MESSAGES = {
 }
 
 
-def call(config, library_id, provider_id, action, _timeout=210, **values):
+def wire(data):
+    if os.name == "nt":
+        return json.dumps(data, ensure_ascii=False).encode("utf-8")
+    return httpx.Request("POST", "http://codex/call", json=data).content
+
+
+def call(config, library_id, provider_id, action, _timeout=210, _authorize=None, **values):
     data = {"library_id": library_id, "provider_id": provider_id, "action": action, **values}
     if len(json.dumps(data, ensure_ascii=False).encode("utf-8")) > MAX_BRIDGE_BYTES:
         raise Problem("PROVIDER_CONTEXT_LIMIT", MESSAGES["PROVIDER_CONTEXT_LIMIT"], 422)
+    content = wire(data)
     if os.name == "nt":
         from app.codex_bridge.transport import pipe_call
 
         try:
+            if _authorize:
+                _authorize(content)
             payload = pipe_call(os.environ["GULUNOTE_CODEX_PIPE"], {
                 "library_id": library_id, "provider_id": provider_id, "action": action, **values,
             }, _timeout)
@@ -54,15 +63,10 @@ def call(config, library_id, provider_id, action, _timeout=210, **values):
         with httpx.Client(
             transport=httpx.HTTPTransport(uds=socket), timeout=_timeout, trust_env=False
         ) as http:
-            result = http.post(
-                "http://codex/call",
-                json={
-                    "library_id": library_id,
-                    "provider_id": provider_id,
-                    "action": action,
-                    **values,
-                },
-            )
+            if _authorize:
+                _authorize(content)
+            result = http.post("http://codex/call", content=content,
+                               headers={"Content-Type": "application/json"})
             payload = result.json()
     except (httpx.HTTPError, ValueError):
         raise Problem("CODEX_UNAVAILABLE", MESSAGES["CODEX_UNAVAILABLE"], 503) from None
@@ -72,7 +76,7 @@ def call(config, library_id, provider_id, action, _timeout=210, **values):
     return payload["data"]
 
 
-def invoke(config, library_id, epoch, provider, request_id, messages, still_valid):
+def invoke(config, library_id, epoch, provider, request_id, messages, still_valid, authorize=None):
     # Separate HTTP requests allow cancellation while the turn waits on the model.
     with ThreadPoolExecutor(max_workers=1) as executor:
         future = executor.submit(
@@ -81,6 +85,7 @@ def invoke(config, library_id, epoch, provider, request_id, messages, still_vali
             library_id,
             provider["id"],
             "invoke",
+            _authorize=authorize,
             request_id=request_id,
             model=provider["model"],
             messages=messages,

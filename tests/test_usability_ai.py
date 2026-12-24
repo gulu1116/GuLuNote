@@ -1,3 +1,4 @@
+from ai_commands import confirmed_post, enable
 import os
 import json
 import threading
@@ -17,10 +18,11 @@ from test_notes import post
 
 def test_history_retains_question_source_model_and_latest_analysis(client, db):
     note = post(client, "/notes", title="资料", markdown="验收资料").json()["data"]
+    enable(client)
     provider = post(
         client, "/providers", display_name="原模型", kind="mock", model="original"
     ).json()["data"]
-    question = post(
+    question = confirmed_post(
         client,
         "/ai/questions",
         question="验收",
@@ -28,7 +30,7 @@ def test_history_retains_question_source_model_and_latest_analysis(client, db):
         scope={"kind": "selected_notes", "note_ids": [note["id"]]},
     ).json()["data"]
     assert run_once(db)
-    analysis = post(
+    analysis = confirmed_post(
         client,
         "/ai/analyses",
         note_id=note["id"],
@@ -80,12 +82,14 @@ def test_probe_requires_search_read_and_citation_without_reading_user_notes():
 def test_connection_and_knowledge_probe_have_distinct_current_revision_status(
     client, db, monkeypatch
 ):
+    enable(client)
     p = post(client, "/providers", display_name="测试服务", kind="mock").json()["data"]
     post(client, f"/providers/{p['id']}/test", expected_revision="1")
     assert run_once(db)
     row = client.get("/api/v1/providers").json()["data"]["items"][0]
     assert row["verified"] and not row["agent_verified"]
-    post(client, f"/providers/{p['id']}/test", expected_revision="1", agent_test=True)
+    client.headers["X-Feature-Version"] = client.get("/api/v1/bootstrap").json()["data"]["capabilities"]["feature_state"]["version"]
+    assert post(client, f"/providers/{p['id']}/test", expected_revision="1", agent_test=True).status_code == 200
     assert run_once(db)
     row = client.get("/api/v1/providers").json()["data"]["items"][0]
     assert row["verified"] and not row["agent_verified"] and row["agent_test_status"] == "failed"
@@ -106,6 +110,20 @@ def test_api_full_endpoint_normalization_and_model_listing():
         {"endpoint": "https://example.invalid/v1"}, "test-only", httpx.MockTransport(handle)
     ) == {"items": [{"model": "model-a"}]}
     assert seen[0].url.path == "/v1/models"
+    assert normalize_endpoint("https://example.invalid/v1/models/") == "https://example.invalid/v1"
+
+
+@pytest.mark.parametrize("status,code", [
+    (401, "PROVIDER_AUTH_REQUIRED"), (403, "PROVIDER_AUTH_REQUIRED"),
+    (429, "PROVIDER_RATE_LIMIT"), (503, "PROVIDER_UNAVAILABLE"),
+])
+def test_api_listing_reports_recoverable_errors(status, code):
+    from app.core.errors import Problem
+
+    transport = httpx.MockTransport(lambda _: httpx.Response(status, json={}))
+    with pytest.raises(Problem) as raised:
+        list_models({"endpoint": "https://example.invalid/v1"}, "test-only", transport)
+    assert raised.value.code == code
 
 
 def test_browser_login_uses_managed_flow_and_rejects_untrusted_urls(tmp_path, monkeypatch):
@@ -145,7 +163,9 @@ def test_browser_auth_endpoint_routes_without_storing_authorization_url(client, 
         return {"authUrl": "https://auth.openai.com/synthetic", "state": "pending"}
 
     monkeypatch.setattr(codex, "call", bridge)
+    enable(client)
     p = post(client, "/providers", display_name="账号", kind="codex").json()["data"]
+    client.headers["X-Confirm-Login"] = p["id"]
     result = post(
         client, f"/providers/{p['id']}/codex/login", expected_revision="1", method="browser"
     )
@@ -189,11 +209,12 @@ def test_local_callback_relay_only_forwards_callback_paths():
 
 
 def test_section_scope_history_has_real_section_label_and_jobs_have_friendly_summary(client, db):
+    enable(client)
     p = post(client, "/providers", display_name="范围服务", kind="mock").json()["data"]
     section = next(
         s for s in client.get("/api/v1/sections").json()["data"]["items"] if s["code"] == "study"
     )
-    response = post(
+    response = confirmed_post(
         client,
         "/ai/questions",
         question="资料",

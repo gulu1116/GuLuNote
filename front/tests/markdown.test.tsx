@@ -1,3 +1,4 @@
+import "fake-indexeddb/auto";
 import { beforeEach, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
@@ -10,7 +11,8 @@ const preferences = vi.hoisted(() => ({
 }));
 vi.mock("../src/data/context", () => ({
   useLibrary: () => ({
-    data: { preferences, notes: [], assets: [] },
+    mode: "api",
+    data: { preferences, notes: [], assets: [], listingGeneration: 1 },
     notify: () => {},
   }),
 }));
@@ -73,4 +75,11 @@ it("keeps HTML disabled by default and only renders safe formatting after opt-in
 
 it("preserves math rendering after HTML sanitization", () => {
   expect(render("行内 $x^2$\n\n$$\nx^2+y^2\n$$")).toContain('class="katex"');
+});
+
+it("keeps links outside the loaded page usable before title lookup", () => {
+  const html = render("[夜校图卡](note:5dbd3eda-f775-46bd-a233-46b9ba6a51d0)");
+  expect(html).toContain('class="inline-link"');
+  expect(html).not.toContain("已删除");
+  expect(render("[无效](note:../settings)")).not.toContain("inline-link");
 });

@@ -6,12 +6,25 @@ export const sectionNames: Record<Section, string> = {
   inbox: "待整理",
 };
 export type Folder = {
+  revision?: string;
+  treeRevision?: string;
+  libraryEpoch?: string;
   id: string;
   name: string;
   section: Section;
   parentId: string | null;
 };
-export type Note = {
+export type Properties = {
+  remark?: string | null;
+  next_step?: string | null;
+};
+export type Note = Properties & {
+  note_type?: string | null;
+  displayPath?: string;
+  contentInferred?: boolean;
+  origin?: import("./edit-session").Origin;
+  treeRevision?: string;
+  tagIds?: string[];
   id: string;
   libraryEpoch?: string;
   title: string;
@@ -31,7 +44,37 @@ export type Note = {
   summary?: string;
   archivedAt?: string | null;
 };
-export type Task = {
+export type TaskScope = { library_id: string; library_epoch: string };
+export type NoteLink = {
+  note_id: string;
+  is_broken: boolean;
+  reason: "trashed" | "deleted" | "missing" | null;
+  archived?: boolean;
+};
+export type ReminderRule = {
+  anchor: "start" | "end" | "fixed";
+  minutes: number;
+  clock?: string;
+  at?: string;
+};
+export type Task = Properties & {
+  reminders?: ReminderRule[];
+  reminderIds?: string[];
+  scope?: TaskScope;
+  editToken?: string;
+  links?: NoteLink[];
+  completedAt?: string | null;
+  status?: "Todo" | "Doing" | "Done";
+  taskType?: "todo" | "schedule";
+  priority?: "low" | "normal" | "high";
+  startAt?: string;
+  endAt?: string;
+  cancelledAt?: string | null;
+  cancelReason?: string;
+  trashedAt?: string | null;
+  eventId?: string;
+  createdAt?: string;
+  authorizationVersion?: string;
   revision?: string;
   id: string;
   title: string;
@@ -60,6 +103,28 @@ export type Asset = {
   createdAt: string;
 };
 export type Preferences = {
+  deviceOrigin?: import("./device-settings").DeviceOrigin;
+  retentionDays?: number;
+  captureEnabled?: boolean;
+  periodEnabled?: boolean;
+  inlineTodosEnabled?: boolean;
+  projectsEnabled?: boolean;
+  templatesEnabled?: boolean;
+  clipsEnabled?: boolean;
+  viewsEnabled?: boolean;
+  reportsEnabled?: boolean;
+  remindersEnabled?: boolean;
+  focusEnabled?: boolean;
+  habitsEnabled?: boolean;
+  writingEnabled?: boolean;
+  occasionsEnabled?: boolean;
+  handoffEnabled?: boolean;
+  wordHistoryEnabled?: boolean;
+  activityHistoryEnabled?: boolean;
+  aiEnabled?: boolean;
+  automationEnabled?: boolean;
+  settingsRevision?: string;
+  settingsScope?: string;
   fontSize: number;
   readingWidth: number;
   historyLimit: number;
@@ -71,9 +136,17 @@ export type Preferences = {
   videoExtensions?: string[];
 };
 export type LibraryData = {
+  listingGeneration?: number;
+  openedBranches?: string[];
   notes: Note[];
   folders: Folder[];
   tasks: Task[];
+  taskScope?: TaskScope;
+  taskCursor?: string | null;
+  taskTotal?: number;
+  taskListRevision?: string;
+  taskPageChanged?: boolean;
+  taskCounts?: Record<string, number>;
   versions: Version[];
   assets: Asset[];
   preferences: Preferences;
@@ -90,6 +163,14 @@ export type Appearance = {
   nextPhraseIndex: number;
 };
 export type AIContext = {
+  today?: string;
+  timezone?: string;
+  range_start?: string;
+  range_end?: string;
+  notes_available?: number;
+  projects_available?: number;
+  projects_read?: number;
+  extras_read?: number;
   notes_read: number;
   tasks_read: number;
   tasks_available: number;
@@ -107,12 +188,30 @@ export type QuestionOptions = {
   providerRevision?: string;
   mode?: "basic" | "agent";
   workflow?: "general" | "compare" | "decisions" | "weekly";
+  includeGlobal?: boolean;
   includeTasks?: boolean;
   pdfIds?: string[];
+  taskIds?: string[];
+  projectIds?: string[];
+  exactMaterials?: boolean;
+  pdfPages?: Record<string, number[]>;
+  collectionId?: string;
 };
 export type Evidence = {
   metadata?: { created_at?: string; updated_at?: string; partial?: boolean };
-  sourceKind?: "note" | "pdf" | "task";
+  sourceKind?:
+    | "note"
+    | "pdf"
+    | "task"
+    | "project"
+    | "occasion"
+    | "habit"
+    | "focus"
+    | "clip"
+    | "outcome"
+    | "area";
+  projectId?: string;
+  unavailable?: boolean;
   assetId?: string;
   taskId?: string;
   page?: number;

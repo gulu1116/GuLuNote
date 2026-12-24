@@ -9,8 +9,20 @@ def main():
     if len(sys.argv) > 1 and sys.argv[1] == "_run":
         from .roles import main as role_main
 
+        if sys.argv[2:3] == ["backup"]:
+            # Only the existing service backup, preview and recovery calls.
+            actions = {"backup": 5, "restore": 5, "upgrade": 4, "recover": 4}
+            if (len(sys.argv) < 4 or actions.get(sys.argv[3]) != len(sys.argv)
+                    or sys.argv[-1].startswith("-")):
+                raise SystemExit("请使用本机离线维护入口")
+        if sys.argv[2:3] == ["migrate"] and len(sys.argv) != 3:
+            raise SystemExit("请使用本机新建入口")
         return role_main(sys.argv[2:])
-    parser = argparse.ArgumentParser(description="GuLuNote 本机服务与维护")
+    if sys.argv[1:2] == ["maintenance"]:
+        from .offline import main as maintenance
+
+        return maintenance(sys.argv[2:])
+    parser = argparse.ArgumentParser(description="GuLuNote 本机服务与维护。退出服务后运行 maintenance 进入离线维护。")
     parser.add_argument("command", nargs="?", default="gui", choices=["gui", "start", "status", "doctor", "stop", "backup", "restore", "rollback"])
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--no-browser", action="store_true")

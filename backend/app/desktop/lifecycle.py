@@ -39,7 +39,8 @@ def request(config, action, **values):
         try:
             locks.flock(lock, locks.LOCK_EX | locks.LOCK_NB)
         except BlockingIOError:
-            pass
+            if (root / "offline.locked").exists():
+                raise RuntimeError("正在离线维护，请稍后重试")
         else:
             raise RuntimeError("GuLuNote 尚未运行，请先启动应用")
     atomic_json(root / f"request-{identity}.json", {"action": action, **values})
@@ -152,24 +153,20 @@ class Lifecycle:
         self.supervisor = None
 
     def maintenance(self, action, path, replace=False):
-        source = Path(path).resolve()
+        source = Path(path)
         if action == "restore":
-            from app.modules.transfer.archive import unpack, verify
-
-            manifest = verify(unpack(source), "gulunote-backup")
-            if not replace:
-                return {"preview": manifest}
+            if replace:
+                raise RuntimeError("不能凭替换开关恢复。请预览影响并先保全当前知识库。")
+            report = json.loads(self.child_command("backup", "restore", source, timeout=600))
+            return {"preview": report}
         self.status("maintenance", phase=action)
         self.stop_services()
         try:
-            if action == "restore":
-                protection = self.config.library / "backups" / f"before-restore-{uuid4().hex}.zip"
-                self.child_command("backup", "backup", protection, timeout=600)
-                self.child_command("backup", "restore", source, "--replace-existing", timeout=600)
-            else:
-                self.child_command("backup", "backup", source, timeout=600)
+            self.child_command("backup", "backup", source, timeout=600)
             return {"path": str(source), "state": "completed"}
         finally:
+            from app.desktop.upgrade import confirm
+            confirm(self.config)
             self.start_services()
             self.status("running")
 
@@ -202,6 +199,7 @@ class Lifecycle:
                 self.notify("duplicate")
                 return
             lifetime.enter_context(installed_runtime())
+            (self.config.root / "runtime/offline.locked").unlink(missing_ok=True)
             try:
                 from app.desktop.resources import verify
 
@@ -214,14 +212,10 @@ class Lifecycle:
                 recover(self.config)
                 self.env = self.config.environment()
                 self.check_upgrade()
-                self.child_command("migrate")
                 self.status("starting", phase="services")
                 self.bridge = self.spawn("codex-bridge")
                 self.check_bridge()
                 self.start_services()
-                from app.desktop.upgrade import confirm
-
-                confirm(self.config)
                 self.running = True
                 self.status("running")
                 if browser:
@@ -261,31 +255,35 @@ class Lifecycle:
                             self.mysql.stop()
                 finally:
                     self.processes.close()
-                    from app.desktop.upgrade import recover
-
-                    recover(self.config)
                     for log in self.logs:
                         log.close()
                     if state(self.config).get("state") != "failed":
                         self.status("stopped")
 
     def check_upgrade(self):
-        """Never migrate a pre-existing schema in place across package revisions."""
+        """先核停写与版本，再允许启动业务服务。"""
+        from app.desktop.upgrade import confirm, needs_upgrade
+
         manifest = json.loads((self.config.bundle / "payload-manifest.json").read_text(encoding="utf-8"))
+        if (self.config.library / "runtime/maintenance.json").exists():
+            self.child_command("backup", "recover", timeout=600)
         old = self.config.values.get("active_version")
         target = manifest["version"]
-        if old and old != target:
-            from app.desktop.upgrade import upgrade
-
-            previous = self.config.bundle.parent.parent / old / "GuLuNote.Cli.exe"
-            if not previous.is_file():
-                raise RuntimeError("旧版本程序缺失，无法创建升级保护备份，请先修复安装")
-            protection = self.config.library / "backups" / f"before-upgrade-{uuid4().hex}.zip"
-            self.processes.run([str(previous), "_run", "backup", "backup", str(protection)],
-                               env=self.env, check=True, timeout=600,
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                               creationflags=0x08000000 if os.name == "nt" else 0)
-            self.config.values["previous_version"] = old
-            upgrade(self.config, self.mysql, manifest, self.env)
-        self.config.values["active_version"] = target
-        self.config.save()
+        if needs_upgrade(self.config, target):
+            report = json.loads(self.child_command("backup", "upgrade", timeout=600))
+            atomic_json(self.config.root / "runtime/upgrade-preview.json", report)
+            raise RuntimeError(
+                "升级需离线确认。请同步或导出草稿，退出后打开开始菜单的 GuLuNote Maintenance。"
+                "原版本和知识库已保留。"
+            )
+        try:
+            self.child_command("migrate")
+        except RuntimeError as error:
+            raise RuntimeError("未通过结构或维护核验，请退出并打开 GuLuNote Maintenance 检查记录或升级。") from error
+        confirm(self.config, version=target)
+        if old != target or self.config.values.get("active_build") != self.config.bundle.parent.name:
+            if old and old != target:
+                self.config.values["previous_version"] = old
+            self.config.values["active_version"] = target
+            self.config.values["active_build"] = self.config.bundle.parent.name
+            self.config.save()

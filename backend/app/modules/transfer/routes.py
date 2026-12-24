@@ -1,3 +1,4 @@
+from app.modules.captures.diary import import_markdown
 from typing import Literal
 from fastapi import Request
 from fastapi.responses import FileResponse
@@ -14,7 +15,7 @@ from . import service
 
 
 class Export(Command):
-    kind: Literal["note_markdown", "folder_zip", "note_pdf"]
+    kind: Literal["note_markdown", "folder_zip", "note_pdf", "project_zip"]
     target_ids: list[str]
     include_assets: bool = True
 
@@ -32,6 +33,7 @@ class ImportArchive(Command):
 
 
 class CommitImport(Command):
+    project_mode: Literal["notes", "copy", "update"] = "notes"
     preview_token: str
     conflict_policy: Literal["skip", "rename"] = "rename"
 
@@ -39,6 +41,17 @@ class CommitImport(Command):
 def register(app):
     db = app.state.db
     from . import importer
+
+    @app.get("/api/v1/maintenance/check")
+    def diagnostics(request: Request):
+        from .diagnostics import counts
+
+        require(app.state.management, "LOCAL_ONLY", "Use the management endpoint", 403)
+        with db.gate.shared(), db.engine.connect().execution_options(
+            isolation_level="REPEATABLE READ"
+        ) as conn:
+            lib = db.identity(conn)
+            return response(request, counts(db, conn, lib["id"]), lib["epoch"])
 
     @app.post("/api/v1/imports/prepare")
     def prepare(cmd: ImportArchive, request: Request):
@@ -64,7 +77,7 @@ def register(app):
         return respond(
             request,
             transact(
-                db, cmd, "POST /exports", lambda tx: service.create_export(tx, cmd), status=202
+                db, cmd, "POST /exports", lambda tx: service.create_export(tx, cmd, db), status=202
             ),
         )
 
@@ -162,7 +175,7 @@ def register(app):
                     library_epoch=tx.epoch,
                     folder_id=cmd.target_folder_id,
                     title=cmd.title[:508] + "（导入）" if existing else cmd.title,
-                    markdown=cmd.markdown.removeprefix("\ufeff"),
+                    markdown=import_markdown(tx.conn, tx.lid, cmd.markdown.removeprefix("\ufeff")),
                 ),
             )
 

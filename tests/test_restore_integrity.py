@@ -9,12 +9,14 @@ from test_notes import post
 @pytest.mark.parametrize("damage", ["history", "tag", "asset_ref", "task", "counts"])
 def test_restore_rejects_broken_relationships_before_changing_library(client, db, tmp_path, damage):
     from app.supervisor import backup
+    from app.supervisor.cutover import current, preview
     from app.modules.transfer.archive import unpack, pack
     from app.core.errors import Problem
     from test_review_regressions import upload
 
     nid = post(client, "/notes", title="关系验收", markdown="当前正文").json()["data"]["id"]
     aid = upload(client, nid)
+    row = client.get(f"/api/v1/notes/{nid}").json()["data"]
     response = client.put(
         f"/api/v1/notes/{nid}/content",
         json={
@@ -22,7 +24,10 @@ def test_restore_rejects_broken_relationships_before_changing_library(client, db
             "library_epoch": client.epoch,
             "writer_id": uid(),
             "client_seq": "1",
-            "base_revision": "1",
+            "base_revision": row["revision"],
+            "library_id": row["library_id"],
+            "edit_token": row["edit_token"],
+            "base_content_hash": row["content_hash"],
             "save_kind": "manual",
             "title": "关系验收",
             "markdown": f"[附件](asset:{aid})",
@@ -32,6 +37,7 @@ def test_restore_rejects_broken_relationships_before_changing_library(client, db
     post(client, "/tasks", title="关联事项", note_ids=[nid])
     target = tmp_path / "backup.zip"
     backup.backup(db, target)
+    assert preview(db, "restore", target)["mode"] == "restore"
     files = unpack(target)
     manifest = json.loads(files.pop("manifest.json"))
     tables = json.loads(files["database.json"])
@@ -43,6 +49,7 @@ def test_restore_rejects_broken_relationships_before_changing_library(client, db
         )
         manifest["counts"]["note_tags"] = 1
     elif damage == "asset_ref":
+        assert any(r["ref_kind"] == "version" for r in tables["asset_refs"])
         tables["asset_refs"] = [r for r in tables["asset_refs"] if r["ref_kind"] != "version"]
         manifest["counts"]["asset_refs"] = len(tables["asset_refs"])
     elif damage == "task":
@@ -51,8 +58,10 @@ def test_restore_rejects_broken_relationships_before_changing_library(client, db
         manifest["counts"] = {}
     files["database.json"] = json.dumps(tables).encode()
     pack(target, files, manifest)
+    before = current(db)
     with pytest.raises(Problem) as failure:
-        backup.restore(db, target, True)
+        preview(db, "restore", target)
+    assert current(db) == before
     assert failure.value.code == "INVALID_BACKUP"
     assert not db.gate.intent.exists() and not db.gate.active.exists()
     assert client.get(f"/api/v1/notes/{nid}").status_code == 200

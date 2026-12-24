@@ -1,127 +1,80 @@
-"""Clone a stopped, locally owned schema before applying a new package migration."""
+"""启动前只读检查。旧日志不证明零写入，不能自动切回。"""
 
 import json
-import os
 import re
-import shutil
-from uuid import uuid4
 
-from sqlalchemy.engine import make_url
-
-from app.infrastructure.runtime_gate import atomic_json
-from app.platform.processes import runtime_command
-from app.platform import locks
+from app.infrastructure.runtime_gate import RuntimeGate
 
 
-def recover(config):
+def recover(config, *, initializing=False):
+    creation = config.root / "runtime/new-library.json"
+    if creation.exists() and not initializing:
+        if json.loads(creation.read_text(encoding="utf-8")).get("phase") != "completed":
+            raise RuntimeError("新建未完成，请从维护菜单选择 1，输入 NEW 核对并继续。")
     journal = config.root / "runtime/upgrade-journal.json"
     if not journal.exists():
         return
     record = json.loads(journal.read_text(encoding="utf-8"))
     if record.get("phase") not in {"completed", "rolled_back"}:
-        atomic_json(config.library / "runtime/active.json", record["old_active"])
-        config.values["active_version"] = record["old_version"]
-        config.save()
-        atomic_json(journal, {**record, "phase": "rolled_back"})
+        raise RuntimeError("旧升级尚未确认。请保留当前套件及旧快照，在离线维护中核对增量。")
 
 
-def confirm(config):
-    journal = config.root / "runtime/upgrade-journal.json"
-    if journal.exists():
-        record = json.loads(journal.read_text(encoding="utf-8"))
-        if record.get("phase") == "switched" and record["new_version"] == config.values["active_version"]:
-            atomic_json(journal, {**record, "phase": "completed"})
+def confirm(config, *, version=None):
+    recover(config)
+    gate = RuntimeGate(config.library)
+    gate.check()
+    if gate.original.get("cutover") and gate.original.get("version") != (
+        version or config.values.get("active_version")
+    ):
+        raise RuntimeError("活动库与程序版本不符，请先核对维护日志。")
 
 
 def rollback(config):
-    """Select the retained old schema only while both process owners are absent."""
-    with (config.root / "runtime/launcher.lock").open("a") as owner, (config.library / "runtime/instance.lock").open("a") as instance:
-        try:
-            locks.flock(owner, locks.LOCK_EX | locks.LOCK_NB)
-            locks.flock(instance, locks.LOCK_EX | locks.LOCK_NB)
-        except BlockingIOError:
-            raise RuntimeError("请先退出 GuLuNote，再回退到旧版本") from None
-        journal = config.root / "runtime/upgrade-journal.json"
-        if not journal.exists():
-            raise RuntimeError("没有可用的升级回退记录，未改变当前知识库")
-        record = json.loads(journal.read_text(encoding="utf-8"))
-        atomic_json(config.library / "runtime/active.json", record["old_active"])
-        config.values["active_version"] = record["old_version"]
-        config.save()
-        atomic_json(journal, {**record, "phase": "rolled_back"})
-        return {"version": record["old_version"], "state": "rolled_back"}
+    """禁止旧入口绕过停写、增量试恢复与二次确认。"""
+    confirm(config)
+    gate = RuntimeGate(config.library)
+    if not gate.original.get("cutover"):
+        raise RuntimeError("没有已核验的回退记录，当前知识库未改变。")
+    raise RuntimeError("请退出应用，在离线维护中预览 rollback，保全并试恢复当前库，再确认回退。")
 
 
-def upgrade(config, mysql, manifest, env):
-    active_path = config.library / "runtime/active.json"
-    old_active = json.loads(active_path.read_text(encoding="utf-8")) if active_path.exists() else {}
-    old_schema = old_active.get("db_schema", config.values["mysql_schema"])
-    if not re.fullmatch(r"gulunote(?:_restore_[a-f0-9]+)?", old_schema):
-        raise ValueError("Unexpected active schema; upgrade refused")
-    with mysql.connect(database=old_schema) as connection, connection.cursor() as cursor:
-        cursor.execute("SELECT version_num FROM alembic_version")
-        revision = cursor.fetchone()[0]
-    if revision == manifest["schema_revision"]:
-        atomic_json(config.root / "runtime/upgrade-journal.json", dict(
-            phase="switched", old_version=config.values["active_version"],
-            new_version=manifest["version"], old_active=old_active, new_active=old_active,
-        ))
-        return  # No database migration; existing settings and browser origin persist.
-    identity = uuid4().hex
-    schema = "gulunote_restore_" + identity
-    candidate = config.library / "staging" / ("upgrade-" + identity)
-    candidate.mkdir(parents=True)
-    old_assets = config.library / old_active.get("asset_root", "attachments")
-    asset_key = f"stores/{identity}/attachments"
-    assets = config.library / asset_key
-    required = sum(p.stat().st_size for p in old_assets.rglob("*") if p.is_file())
-    if shutil.disk_usage(config.root).free < required * 2 + 1024**3:
-        raise RuntimeError("升级所需空间不足，原程序与知识库已保留")
-    journal = config.root / "runtime/upgrade-journal.json"
-    record = dict(
-        phase="preparing", installation_id=config.values["installation_id"],
-        old_version=config.values["active_version"], new_version=manifest["version"],
-        old_active=old_active, old_schema=old_schema, candidate_schema=schema,
-    )
-    atomic_json(journal, record)
+def check_previous(config, target):
+    old = config.values.get("active_version")
+    if not old or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?", old):
+        raise RuntimeError("缺少有效旧版本。新用户请先在 GuLuNote Maintenance 明确新建。")
+    versions = config.bundle.parent.parent
+    if old != target and not any((p / "GuLuNote.Cli.exe").is_file()
+                                 for p in [versions / old, *versions.glob(old + "-b*")]):
+        raise RuntimeError("旧版本程序缺失，无法验证回退能力，请先修复安装。")
+
+
+def connection_config(config):
+    from app.core.config import Config
+
+    env = config.environment()
+    return Config(env["GULUNOTE_DB_URL"], config.library, "real", (), (), config.bundle / "front/dist")
+
+
+def needs_upgrade(config, target):
+    from app.infrastructure.db import Database
+    from app.supervisor.inventory import HEAD, OLD, SAFETY, schema, valid
+    from app.supervisor.backup import models
+
+    models()
+
+    check_previous(config, target)
+    gate = RuntimeGate(config.library)
+    gate.check()
+    if gate.original.get("build") and gate.original["build"] != config.bundle.parent.name:
+        raise RuntimeError("活动构建不匹配，请使用离线维护。")
+    if config.values["active_version"] != target and not gate.original.get("cutover"):
+        return True
+    db = Database(connection_config(config))
     try:
-        # The original schema is an exact internal rollback snapshot, including
-        # credentials references, rules and IDs. Portable restore reset rules
-        # are intentionally not applied to this local upgrade path.
-        with mysql.connect(database=old_schema) as connection, connection.cursor() as cursor:
-            cursor.execute(f"CREATE DATABASE `{schema}` CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin")
-            cursor.execute("SHOW TABLES")
-            tables = [row[0] for row in cursor.fetchall()]
-            for name in tables:
-                if not re.fullmatch(r"[a-z0-9_]+", name):
-                    raise ValueError("Unexpected table name")
-                cursor.execute(f"CREATE TABLE `{schema}`.`{name}` LIKE `{old_schema}`.`{name}`")
-                cursor.execute(f"INSERT INTO `{schema}`.`{name}` SELECT * FROM `{old_schema}`.`{name}`")
-                cursor.execute(f"SELECT (SELECT COUNT(*) FROM `{schema}`.`{name}`) = (SELECT COUNT(*) FROM `{old_schema}`.`{name}`)")
-                if cursor.fetchone()[0] != 1:
-                    raise RuntimeError("升级快照记录数校验失败")
-        shutil.copytree(old_assets, assets)
-        for source in old_assets.rglob("*"):
-            if source.is_file():
-                import hashlib
-
-                target = assets / source.relative_to(old_assets)
-                with source.open("rb") as a, target.open("rb") as b:
-                    if hashlib.file_digest(a, "sha256").digest() != hashlib.file_digest(b, "sha256").digest():
-                        raise RuntimeError("升级快照附件校验失败")
-        url = make_url(env["GULUNOTE_DB_URL"]).set(database=schema)
-        migration_env = {**env, "GULUNOTE_DB_URL": url.render_as_string(hide_password=False), "GULUNOTE_DATA_ROOT": str(candidate)}
-        result = mysql.processes.run(runtime_command("migrate"), env=migration_env, capture_output=True, timeout=300,
-                                creationflags=0x08000000 if os.name == "nt" else 0)
-        if result.returncode:
-            (config.root / "logs/upgrade-failure.log").write_bytes(result.stderr[-64000:])
-            raise RuntimeError("候选库迁移失败，原知识库未改变")
-        new_active = {**old_active, "db_schema": schema, "asset_root": asset_key, "generation": identity}
-        atomic_json(active_path, new_active)
-        config.values["active_version"] = manifest["version"]
-        config.save()
-        atomic_json(journal, {**record, "phase": "switched", "new_active": new_active})
-    except BaseException:
-        atomic_json(active_path, old_active)
-        atomic_json(journal, {**record, "phase": "rolled_back"})
-        raise
+        with db.engine.connect() as connection:
+            revision = schema(connection)
+            db.identity(connection)
+            valid(revision in (HEAD, SAFETY, OLD), "Unsupported schema")
+            return revision != HEAD
+    finally:
+        db.engine.dispose()

@@ -4,9 +4,22 @@ from app.modules.ai import service
 from app.modules.ai.schema import operations
 from app.worker.main import run_once
 from test_notes import post
+from test_note_lifecycle import recycle
+from test_object_fields import command
+from test_readable_history import enable, send
+
+
+def application(result):
+    origin = result["apply_origin"]
+    return dict(source_revision=origin["revision"], **{
+        key: origin[key] for key in (
+            "library_id", "authorization_version", "edit_token", "tree_revision", "content_hash"
+        )
+    })
 
 
 def prepare(client, db, monkeypatch):
+    enable(client)
     note = post(client, "/notes", title="需要整理", markdown="必须保留正文").json()["data"]
     provider = post(client, "/providers", display_name="模拟", kind="mock").json()["data"]
     root = next(
@@ -25,15 +38,13 @@ def prepare(client, db, monkeypatch):
             "folder_candidates": [{"folder_id": target["id"], "reason": "主题匹配"}],
         },
     )
-    batch = post(
+    batch = send(
         client, "/ai/organization/batches", note_ids=[note["id"]], provider_id=provider["id"]
-    ).json()["data"]
+    )
     assert run_once(db)
     current = client.get("/api/v1/ai/organization/batches/" + batch["id"]).json()["data"]
     result = current["items"][0]["result"]
-    fields = {
-        k: result["analysis"][k] for k in ["source_revision", "tree_revision", "content_hash"]
-    }
+    fields = application(result)
     applied = post(
         client,
         f"/ai/analyses/{result['id']}/apply",
@@ -55,23 +66,20 @@ def test_undo_preserves_later_content_and_other_added_tags(client, db, monkeypat
             "writer_id": uid(),
             "client_seq": "1",
             "base_revision": current["revision"],
+            "library_id": current["library_id"],
+            "edit_token": current["edit_token"],
+            "base_content_hash": current["content_hash"],
             "save_kind": "auto",
-            "title": "新标题",
+            "title": current["title"],
             "markdown": "之后编辑的正文",
         },
     )
     assert saved.status_code == 200
     manual = post(client, "/tags", name="手工标签").json()["data"]
-    tags = client.get("/api/v1/tags").json()["data"]["items"]
-    current = client.get("/api/v1/notes/" + note["id"]).json()["data"]
-    added = client.put(
-        f"/api/v1/notes/{note['id']}/tags",
-        json={
-            "operation_id": uid(),
-            "library_epoch": client.epoch,
-            "expected_revision": current["revision"],
-            "tag_ids": [t["id"] for t in tags],
-        },
+    path = f"/api/v1/notes/{note['id']}"
+    current = client.get(path).json()["data"]
+    added = client.patch(
+        path + "/metadata", json=command(current, title="新标题", add_tag_ids=[manual["id"]])
     )
     assert manual["id"] and added.status_code == 200
     assert (
@@ -80,6 +88,7 @@ def test_undo_preserves_later_content_and_other_added_tags(client, db, monkeypat
     )
     actual = client.get("/api/v1/notes/" + note["id"]).json()["data"]
     assert actual["markdown"] == "之后编辑的正文" and actual["folder_id"] != current["folder_id"]
+    assert actual["title"] == "新标题"
     assert actual["tags"] == ["手工标签"]
     with db.engine.connect() as conn:
         assert (
@@ -92,41 +101,45 @@ def test_undo_preserves_later_content_and_other_added_tags(client, db, monkeypat
 
 def test_undo_refuses_to_overwrite_later_move(client, db, monkeypatch):
     note, target, applied = prepare(client, db, monkeypatch)
-    current = client.get("/api/v1/notes/" + note["id"]).json()["data"]
     root = next(r["root_folder_id"] for r in client.get("/api/v1/sections").json()["data"]["items"] if r["code"] == "work")
     other = post(client, "/folders", parent_id=root, name="用户之后的位置").json()["data"]
-    post(
-        client,
-        f"/notes/{note['id']}/move",
-        expected_revision=current["revision"],
-        target_folder_id=other["id"],
-    )
+    original = client.get("/api/v1/notes/" + note["id"]).json()["data"]
+    assert client.patch(
+        f"/api/v1/notes/{note['id']}/metadata",
+        json=command(original, expected_tree_revision=original["tree_revision"],
+                     target_folder_id=other["id"]),
+    ).status_code == 200
     response = post(client, f"/ai/organization/operations/{applied['operation_id']}/undo")
     assert response.status_code == 409 and response.json()["error"]["code"] == "UNDO_CONFLICT"
     assert client.get("/api/v1/notes/" + note["id"]).json()["data"]["folder_id"] == other["id"]
 
 
 def test_batch_is_recoverable_and_each_note_can_fail_independently(client, db):
+    enable(client)
     provider = post(client, "/providers", display_name="模拟", kind="mock").json()["data"]
     notes = [post(client, "/notes", title=str(i), markdown="资料").json()["data"] for i in range(2)]
-    result = post(
+    result = send(
         client,
         "/ai/organization/batches",
         note_ids=[n["id"] for n in notes],
         provider_id=provider["id"],
-    ).json()["data"]
-    post(client, f"/notes/{notes[0]['id']}/trash", expected_revision="1")
-    while run_once(db):
-        pass
+    )
+    assert recycle(client, "note", notes[0]["id"], notes[0]["revision"]).status_code == 200
+    # A claim that quarantines a stale job returns no work. Poll the next item too.
+    for _ in notes:
+        run_once(db)
+    assert not run_once(db)
     batch = client.get("/api/v1/ai/organization/batches/" + result["id"]).json()["data"]
     assert len(batch["items"]) == 2
-    assert batch["items"][0]["result"]["state"] not in ["completed", "queued", "generating"]
+    assert [item["note_id"] for item in batch["items"]] == [n["id"] for n in notes]
+    assert batch["items"][0]["result"]["state"] == "needs_confirmation"
     assert batch["items"][1]["result"]["state"] == "completed"
 
 
 def test_undo_removes_only_untouched_empty_proposed_directories(client, db, monkeypatch):
     from app.modules.catalog.schema import folders
 
+    enable(client)
     note = post(client, "/notes", title="资料", markdown="正文").json()["data"]
     provider = post(client, "/providers", display_name="模拟", kind="mock").json()["data"]
     root = next(r["root_folder_id"] for r in client.get("/api/v1/sections").json()["data"]["items"] if r["code"] == "work")
@@ -142,14 +155,12 @@ def test_undo_removes_only_untouched_empty_proposed_directories(client, db, monk
             "tag_suggestions": [],
         },
     )
-    rid = post(
+    rid = send(
         client, "/ai/analyses", note_id=note["id"], source_revision="1", provider_id=provider["id"]
-    ).json()["data"]["request_id"]
+    )["request_id"]
     assert run_once(db)
     result = client.get("/api/v1/ai/requests/" + rid).json()["data"]
-    payload = {
-        k: result["analysis"][k] for k in ["source_revision", "tree_revision", "content_hash"]
-    }
+    payload = application(result)
     operation = post(
         client, f"/ai/analyses/{rid}/apply", new_folder_proposal=proposal, **payload
     ).json()["data"]["operation_id"]

@@ -1,0 +1,173 @@
+from unittest.mock import patch
+
+from sqlalchemy import delete, select
+from sqlalchemy.exc import OperationalError
+
+from app.core.types import uid
+from app.infrastructure.schema import jobs
+from app.modules.search.schema import documents
+from test_notes import post
+from test_note_lifecycle import recycle, restore_group
+
+
+def test_keyword_pages(client, db):
+    q = "机械臂C++foo.barS3"
+    first = post(client, "/notes", title=q).json()["data"]
+    second = post(client, "/notes", title=q+" test").json()["data"]
+    third = post(client, "/notes", markdown="前文\n"+q).json()["data"]
+    fourth = post(client, "/notes", title="附件").json()["data"]
+    upload = post(client, "/uploads", note_id=fourth["id"], category="attachment",
+                  file_name=q+".txt", expected_bytes=4).json()["data"]["upload_id"]
+    url = "/api/v1/uploads/"+upload
+    headers = {"x-library-epoch": client.epoch, "content-type": "application/octet-stream"}
+    assert client.put(url+"/body", content=b"data", headers=headers).status_code == 200
+    aid = post(client, "/uploads/"+upload+"/complete").json()["data"]["asset_id"]
+
+    def search(**params):
+        return client.get("/api/v1/search", params={"q": q, "limit": 1, **params})
+
+    with db.engine.connect() as c:
+        before = c.execute(select(jobs)).all()
+    for keyword in ("C++", "foo.bar", "S3", "机械臂"):
+        assert first["id"] in [r["id"] for r in search(q=keyword, limit=50).json()["data"]["items"]]
+    cursor = None
+    for index, note in enumerate((first, second, third, fourth)):
+        result = search(**({"cursor": cursor} if cursor else {})).json()["data"]
+        row, = result["items"]
+        assert row["id"] == note["id"] and row["rank"] == index
+        assert "markdown" not in row and "edit_token" not in row and row["path"]
+        if index == 2:
+            assert row["position"] == 3 and row["reason"] == "body"
+        if index == 3:
+            assert row["attachments"][0]["asset_id"] == aid and row["reason"] == "attachment"
+        cursor = result["next_cursor"]
+        if index == 0:
+            old = cursor
+        assert bool(cursor) == (index < 3)
+    assert search(cursor=old, favorite="true").status_code == 409
+    assert search(cursor="broken").status_code == 422
+    assert search(tag_ids=uid()).status_code == 422
+    assert search(scope_kind="section", section_id=uid()).status_code == 422
+    with patch("app.modules.search.service.path", side_effect=OperationalError("q", {}, Exception())):
+        assert search().status_code == 503
+    with db.engine.connect() as c:
+        assert before == c.execute(select(jobs)).all()
+    assert client.put("/api/v1/notes/"+first["id"]+"/archive", json=dict(
+        library_id=first["library_id"], edit_token=first["edit_token"],
+        library_epoch=client.epoch, operation_id=uid(), expected_revision="1", value=True)).status_code == 200
+    assert search(cursor=old).status_code == 409
+    assert recycle(client, "note", second["id"], "1").status_code == 200
+    assert search().json()["data"]["items"][0]["id"] == third["id"]
+    assert post(client, f"/notes/{fourth['id']}/assets/{aid}/detach", expected_revision="1").status_code == 200
+    assert not search().json()["data"]["has_more"]
+    with db.engine.begin() as c:
+        c.execute(delete(documents).where(documents.c.note_id == third["id"]))
+    assert search().json()["error"]["code"] == "INDEX_INCOMPLETE"
+    assert search(title_only="true").json()["data"]["items"] == []
+
+
+def test_backlink_locations(client):
+    target = post(client, "/notes", title="原题").json()["data"]
+    link = "[旧名](note:"+target["id"]+")"
+    source = post(client, "/notes", title="引用", markdown="# 小节\n\n"+link+" "+link+"\n\n`"+link+"`").json()["data"]
+    url = "/api/v1/notes/"+target["id"]
+    from test_note_recovery import scope
+    assert client.patch(url+"/metadata", json=dict(scope(target), expected_revision="1",
+                        operation_id=uid(), title="新题")).status_code == 200
+    rows = lambda: client.get(url+"/backlinks").json()["data"]["items"]
+    row, = rows()
+    assert row["id"] == source["id"] and row["count"] == 2
+    assert row["locations"][0]["line"] == 3 and row["locations"][0]["heading"] == "小节"
+    assert recycle(client, "note", source["id"], "1").status_code == 200
+    assert not rows()
+    assert restore_group(client, "note", source["id"], "2").status_code == 200
+    assert rows()[0]["count"] == 2
+
+
+def test_time_and_filter_seek(client, db):
+    from sqlalchemy import event, update
+    from app.modules.notes.schema import notes
+    from app.core.types import now
+    from test_note_recovery import scope
+    boot = client.get("/api/v1/bootstrap").json()["data"]
+    root = next(s["root_folder_id"] for s in boot["sections"] if s["code"] == "work")
+    folder = post(client, "/folders", parent_id=root, name=uid()).json()["data"]["id"]
+    rows = [post(client, "/notes", title="needle "+str(i), folder_id=folder).json()["data"]
+            for i in range(7)]
+    for row in rows[::2]:
+        assert client.put("/api/v1/notes/"+row["id"]+"/favorite", json=dict(
+            scope(row), operation_id=uid(), expected_revision="1", value=True)).status_code == 200
+    with db.engine.begin() as c:
+        c.execute(update(notes).where(notes.c.folder_id==folder).values(updated_at=now()))
+    def search(**fields):
+        return client.get("/api/v1/search",params=dict(scope_kind="folder",folder_id=folder,limit=2,**fields))
+    cases = [{}, {"favorite":True},{"sort":"updated_desc","q":"needle"},
+             {"sort":"updated_desc","title_only":True,"q":"needle"},{"q":"needle"},
+             {"q":"missing","sort":"updated_desc"}]
+    errors = []
+    def capture(context):
+        errors.append(context.original_exception.args[0])
+    event.listen(client.app.state.db.engine,"handle_error",capture)
+    try:
+        codes = [search(**mode).status_code for mode in cases]
+        print("filter, favorite, updated, title-time, relevance, empty", codes, "DB errors", errors)
+        assert codes == [200] * len(cases)
+    finally:
+        event.remove(client.app.state.db.engine,"handle_error",capture)
+    for mode in cases:
+        page = search(**mode).json()["data"]
+        found = []
+        while True:
+            found.extend(item["id"] for item in page["items"])
+            if not page["next_cursor"]:
+                break
+            assert len(found)<=len(rows)
+            page = search(**mode, cursor=page["next_cursor"]).json()["data"]
+        truth = rows[::2] if mode.get("favorite") else [] if mode.get("q")=="missing" else rows
+        assert found == sorted(row["id"] for row in truth)
+
+
+def test_literal_paths(client):
+    from test_note_recovery import scope
+    root = next(s["root_folder_id"] for s in client.get("/api/v1/sections").json()["data"]["items"] if s["code"]=="work")
+    samples = [("orion's", "orions"), (r"D:\alpha\memo.md", "D:alphamemo.md")]
+    results = []
+    for term, plain in samples:
+        match, decoy = [post(client,"/notes",title=value+" sample",folder_id=root).json()["data"] for value in (term,plain)]
+        assert client.put("/api/v1/notes/"+match["id"]+"/favorite",
+                          json=dict(scope(match),operation_id=uid(),expected_revision="1",value=True)).status_code == 200
+        for q, expected in [(term,match),(plain,decoy)]:
+            r = client.get("/api/v1/search",params={"q":q})
+            ids = [item["id"] for item in r.json().get("data",{}).get("items",[])]
+            print("literal", repr(q), "expected", expected["id"], "actual", r.status_code, ids)
+            results.append(r.request.url.params["q"]==q and r.status_code==200 and ids==[expected["id"]])
+        r = client.get("/api/v1/search",params={"q":term, "favorite":True,"sort":"updated_desc","title_only":True})
+        results.append(r.status_code==200 and [i["id"] for i in r.json()["data"]["items"]]==[match["id"]])
+    assert all(results)
+    assert client.get("/api/v1/search",params={"q":'"sample'}).status_code==422
+    for q in ['"orions sample"', "'orions sample'"]:
+        assert len(client.get("/api/v1/search",params={"q":q}).json()["data"]["items"])==1
+
+
+def test_multiline_backlink_positions(client):
+    from test_note_recovery import scope
+    target = post(client, "/notes", title="原题").json()["data"]
+    url = "/api/v1/notes/"+target["id"]
+    from app.modules.notes.document_parser import locations
+    auto = "<note:"+target["id"]+">"
+    assert locations("before\n"+auto, target["id"])[0]["match"] == auto
+    ref = "[旧名][id]"
+    prefix = "很长的段落"*90+"😀"
+    markdown = ("# 标题\r\n\r\n前一行\r\n"+prefix+ref+" "+ref+"\r\n"
+                "`"+ref+"`\r\n\r\n> 嵌套\r\n> "+ref+"\r\n\r\n"
+                "~~~md\r\n"+ref+"\r\n~~~\r\n\r\n[id]: note:"+target["id"])
+    source = post(client, "/notes", title="引用", markdown=markdown).json()["data"]
+    assert client.patch(url+"/metadata", json=dict(scope(target), expected_revision="1",
+                        operation_id=uid(), title="新题")).status_code == 200
+    row, = client.get(url+"/backlinks").json()["data"]["items"]
+    assert row["id"] == source["id"] and row["revision"] == "1" and row["count"] == 3
+    positions = row["locations"]
+    assert [p["line"] for p in positions] == [4, 4, 8]
+    assert [p["column"] for p in positions] == [len(prefix)+1, len(prefix)+len(ref)+2, 2]
+    assert all(p["match"] == ref and ref in p["excerpt"] and len(p["excerpt"]) <= 240
+               and p["heading"] == "标题" for p in positions)

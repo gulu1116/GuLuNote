@@ -1,0 +1,159 @@
+/* 交互反馈：源码配色、确认框与过渡动画。动画只在系统没有要求减少动态效果时启用。 */
+body {
+  --md-mark: #8b8b95;
+  --md-code: #8a4b1c;
+}
+body.dark {
+  --md-mark: #8f8f99;
+  --md-code: #e5b680;
+}
+
+/* 标题输入框以光标和下划线提示焦点，不画整圈描边。需高于工作区通用焦点规则的优先级。 */
+.workspace .editor-detail .title-input:focus-visible {
+  outline: none;
+  box-shadow: 0 2px 0 color-mix(in srgb, var(--accent) 60%, transparent);
+}
+
+/* 旧主题遗留的绿色调阴影和遮罩改为中性色，与灰白界面和蓝色强调色一致。 */
+dialog {
+  box-shadow: 0 24px 80px rgb(0 0 0 / 18%);
+}
+dialog::backdrop,
+.detail-dialog::backdrop {
+  background: rgb(17 17 20 / 32%);
+}
+.toast {
+  background: #2b2d31;
+  color: #fff;
+  border-radius: 10px;
+  padding: 10px 18px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 18%);
+}
+body.dark .toast {
+  background: #45464c;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 40%);
+}
+
+/* 应用内确认框 */
+.detail-dialog.compact-dialog {
+  width: min(440px, calc(100vw - 32px));
+}
+.compact-dialog .dialog-head {
+  padding: 18px 24px;
+}
+.compact-dialog .dialog-head h2 {
+  font-size: 19px;
+}
+.compact-dialog .detail-body {
+  padding: 20px 24px 12px;
+  line-height: 1.7;
+}
+.compact-dialog .dialog-foot {
+  padding: 14px 24px;
+}
+.confirm-body p {
+  margin: 0 0 10px;
+}
+.confirm-body ul {
+  margin: 0 0 6px;
+  padding-left: 1.2em;
+  color: var(--sub);
+}
+.confirm-body li {
+  margin: 2px 0;
+}
+
+/* 加载占位轻微起伏，提示内容正在读取。 */
+@keyframes gn-pulse {
+  50% {
+    opacity: 0.55;
+  }
+}
+@keyframes gn-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes gn-rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+@keyframes gn-drop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+@keyframes gn-slide-in {
+  from {
+    opacity: 0.4;
+    transform: translateX(24px);
+  }
+}
+@keyframes gn-sheet-in {
+  from {
+    transform: translateY(24px);
+    opacity: 0.4;
+  }
+}
+@keyframes gn-toast-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 8px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* 用 :where 保持零优先级，组件自己的过渡设置仍然生效。 */
+  :where(body:not(.reduce-motion))
+    :where(
+      button,
+      a,
+      summary,
+      input,
+      select,
+      textarea,
+      .note-row,
+      .tree-row,
+      .result-row,
+      .tool-item
+    ) {
+    transition:
+      background-color 0.15s ease,
+      border-color 0.15s ease,
+      color 0.15s ease,
+      box-shadow 0.15s ease,
+      opacity 0.15s ease;
+  }
+  :where(body:not(.reduce-motion)) .skeleton {
+    animation: gn-pulse 1.4s ease-in-out infinite;
+  }
+  :where(body:not(.reduce-motion)) dialog[open] {
+    animation: gn-rise-in 0.18s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  :where(body:not(.reduce-motion)) dialog[open]::backdrop {
+    animation: gn-fade-in 0.18s ease-out;
+  }
+  :where(body:not(.reduce-motion)) .panel-dialog[open],
+  :where(body:not(.reduce-motion)) .workspace-tools.drawer {
+    animation: gn-slide-in 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  :where(body:not(.reduce-motion)) .workspace-tools.bottom {
+    animation: gn-sheet-in 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  :where(body:not(.reduce-motion)) .shell .tool-shade {
+    animation: gn-fade-in 0.2s ease-out;
+  }
+  :where(body:not(.reduce-motion)) .context-menu {
+    animation: gn-drop-in 0.12s ease-out;
+  }
+  :where(body:not(.reduce-motion)) .toast {
+    animation: gn-toast-in 0.2s ease-out;
+  }
+}

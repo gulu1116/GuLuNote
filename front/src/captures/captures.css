@@ -1,0 +1,604 @@
+.capture-page {
+  max-width: 900px;
+  width: 100%;
+  padding: 16px 24px 96px;
+  margin: auto;
+  overflow: auto;
+  max-height: 100%;
+  overscroll-behavior: contain;
+}
+.capture-panel {
+  padding: 16px 20px;
+  margin-block: 12px;
+  border-radius: 16px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.capture-compose textarea,
+.capture-panel textarea {
+  display: block;
+  width: 100%;
+  min-height: 86px;
+  resize: vertical;
+  padding: 12px 14px;
+  background: rgba(var(--paper), 0.82);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  line-height: 1.65;
+  font: inherit;
+}
+.capture-compose small,
+.capture-entry small,
+.capture-todos small,
+.capture-bar small {
+  color: var(--sub);
+}
+.capture-compose details,
+.capture-panel details {
+  font-size: 13px;
+  color: var(--sub);
+  margin-block: 8px;
+}
+.capture-options label,
+.capture-panel details label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px;
+}
+.capture-options input:not([type="checkbox"]) {
+  width: 5em;
+}
+.capture-panel summary,
+.capture-compose summary,
+.capture-todos summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--ink);
+}
+.capture-bar,
+.capture-entry > header,
+.capture-files,
+.capture-check {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  margin-block: 6px;
+}
+.capture-bar > button:not(.primary),
+.capture-bar > a,
+.capture-pending a,
+.capture-accent,
+.capture-entry header > a {
+  font-size: 13px;
+  color: var(--accent);
+  font-weight: 500;
+  padding: 4px 0;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.capture-bar button.primary {
+  margin-inline-start: auto;
+}
+.capture-file {
+  position: relative;
+  overflow: hidden;
+  cursor: pointer;
+}
+.capture-file input {
+  opacity: 0;
+  position: absolute;
+  inset: 0;
+  cursor: pointer;
+}
+.capture-file:focus-within,
+.capture-entry:focus,
+.capture-check:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.capture-search input[type="search"] {
+  flex: 1;
+  min-width: 120px;
+  max-width: 400px;
+}
+.capture-entry,
+.capture-todos {
+  border-top: 1px solid var(--line);
+  padding: 12px 2px;
+  overflow-wrap: anywhere;
+}
+.capture-entry .capture-text,
+.capture-text {
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--ink);
+  line-height: 1.7;
+  font-size: 15px;
+}
+.capture-files img {
+  display: block;
+  max-width: 100%;
+  width: 130px;
+  height: 100px;
+  object-fit: cover;
+  border-radius: 10px;
+  margin: 4px 0;
+}
+.capture-alert,
+.capture-entry [role="alert"],
+.capture-compose [role="alert"] {
+  color: var(--danger, var(--ink));
+}
+.capture-check {
+  flex-wrap: nowrap;
+  align-items: baseline;
+}
+.capture-check span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.capture-check input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+}
+.capture-check span > a {
+  color: var(--ink);
+}
+.capture-check input:checked + span > a {
+  text-decoration: line-through;
+  color: var(--sub);
+}
+.capture-editor {
+  margin-block: 10px;
+  overflow-wrap: anywhere;
+  max-height: 45vh;
+  overflow: auto;
+  padding-inline: 6px;
+}
+.capture-pending {
+  padding-block: 6px;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 660px) {
+  .capture-page {
+    padding: 8px 8px 110px;
+  }
+  .capture-panel {
+    padding: 14px;
+  }
+  .capture-bar {
+    gap: 6px 10px;
+  }
+  .capture-page textarea {
+    font-size: 16px;
+  }
+}
+.capture-page input:not([type="checkbox"], [type="file"]),
+.capture-page select,
+.capture-panel input[type="number"] {
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--ink);
+  background: rgba(var(--paper), 0.85);
+  font: inherit;
+}
+.capture-search {
+  margin: 14px 0;
+}
+.capture-bar > button:hover,
+.capture-entry header > a:hover,
+.capture-file:hover {
+  text-decoration: underline;
+}
+.capture-convert fieldset {
+  display: grid;
+  gap: 12px;
+  border: 0;
+  padding: 0;
+  margin: 0 0 12px;
+  min-width: 0;
+}
+.capture-convert fieldset label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.capture-convert fieldset :is(select, input:not([type="checkbox"])) {
+  flex: 1;
+  min-width: 0;
+  max-width: 100%;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  background: rgb(var(--paper));
+  color: var(--ink);
+  border-radius: 8px;
+}
+.capture-convert .capture-text {
+  padding: 10px;
+  max-height: 160px;
+  border-radius: 8px;
+  background: var(--soft);
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.capture-check {
+  flex-wrap: wrap;
+}
+.capture-check span {
+  min-width: 120px;
+}
+.capture-target {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.capture-target button {
+  font-size: 13px;
+}
+
+.capture-calendar,
+.capture-calendar-tools,
+.capture-timeline-head,
+.capture-tools,
+.capture-search,
+.capture-date,
+.capture-entry header > a,
+.capture-search label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.capture-calendar {
+  margin: 6px 0 16px;
+  gap: 2px;
+}
+.capture-page > h1 {
+  font:
+    650 22px/1.4 Ui,
+    system-ui,
+    sans-serif;
+}
+.capture-compose textarea::placeholder,
+.capture-search input::placeholder {
+  color: var(--sub);
+  opacity: 1;
+}
+.capture-calendar h1 {
+  font:
+    650 20px/1.4 Ui,
+    system-ui,
+    sans-serif;
+  letter-spacing: 0;
+  margin: 0;
+  min-width: 0;
+}
+.capture-calendar-tools,
+.capture-entry-action,
+.capture-tools .primary {
+  margin-left: auto;
+}
+.capture-date {
+  position: relative;
+  padding: 5px;
+  border-radius: 8px;
+}
+.capture-date svg,
+.capture-entry header > a svg {
+  width: 16px;
+  height: 16px;
+}
+.capture-date input[type="date"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.capture-date:focus-within {
+  outline: 2px solid var(--accent);
+}
+.capture-date:has(:focus-visible) input {
+  opacity: 1;
+  background: rgb(var(--paper));
+  font-size: 14px;
+  padding: 0 4px;
+}
+.capture-calendar .icon-btn,
+.capture-tools .icon-btn,
+.capture-tools .capture-file,
+.capture-entry .icon-btn {
+  display: inline-grid;
+  place-items: center;
+  border: 0;
+  background: none;
+  color: var(--sub);
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  flex: none;
+  padding: 0;
+}
+.capture-entry .icon-btn:is(:hover, [aria-expanded="true"]),
+.capture-calendar .icon-btn:enabled:hover,
+.capture-date:hover,
+.capture-tools .icon-btn:enabled:hover,
+.capture-tools .capture-file:hover {
+  color: var(--accent);
+  background: var(--soft);
+}
+.capture-tools .capture-file input {
+  width: 100%;
+  height: 100%;
+}
+.capture-compose-panel,
+.capture-only-diary {
+  background: rgb(var(--paper));
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 8px 12px 10px;
+  overflow-wrap: anywhere;
+}
+.capture-compose-panel:focus-within {
+  border-color: var(--accent);
+}
+.capture-compose-panel textarea {
+  padding: 6px;
+  border: none;
+  outline: none;
+  line-height: 1.65;
+}
+.capture-tools {
+  container-type: inline-size;
+  flex-wrap: wrap;
+  margin-top: 5px;
+  gap: 2px;
+}
+.capture-tools .capture-key {
+  margin-left: auto;
+  visibility: hidden;
+}
+.capture-tools .capture-key + .primary {
+  margin-left: 10px;
+}
+.capture-compose:focus-within .capture-key {
+  visibility: visible;
+}
+.capture-tools .primary {
+  min-width: 72px;
+  min-height: 36px;
+  padding: 5px 12px;
+}
+@container (max-width:440px) {
+  .capture-tools .capture-key {
+    display: none;
+  }
+  .capture-tools .capture-key + .primary {
+    margin-left: auto;
+  }
+}
+.capture-options {
+  display: grid;
+  gap: 8px;
+}
+.capture-options input,
+.capture-search input[type="checkbox"] {
+  accent-color: var(--accent);
+}
+.capture-compose [role="status"] {
+  display: block;
+  margin: 4px 6px;
+}
+.capture-compose small.capture-alert {
+  color: var(--danger, var(--ink));
+}
+.capture-timeline-head {
+  margin: 20px 0 10px;
+}
+.capture-timeline-head h2,
+.capture-only-diary h2 {
+  margin: 0 auto 0 0;
+  font:
+    600 16px/1.6 Ui,
+    system-ui,
+    sans-serif;
+  letter-spacing: 0;
+}
+.capture-timeline-head .text-button,
+.capture-day > .text-button {
+  font-size: 13px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 4px;
+}
+.capture-search {
+  gap: 10px 14px;
+  flex-wrap: wrap;
+  font-size: 14px;
+}
+.capture-search input[type="search"] {
+  min-width: 160px;
+  max-width: none;
+}
+.capture-day {
+  position: relative;
+  margin-block: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgb(var(--paper));
+  padding: 4px 18px;
+}
+.capture-day > summary {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+  padding: 6px 5.5em 6px 0;
+  min-height: 42px;
+}
+.capture-day > summary small {
+  font-weight: 400;
+  color: var(--sub);
+  white-space: nowrap;
+}
+.capture-day > .day-link {
+  position: absolute;
+  top: 7px;
+  right: 15px;
+}
+.capture-entry > header {
+  margin: 0;
+  color: var(--sub);
+  font-size: 13px;
+}
+.capture-entry > header > a {
+  text-decoration: none;
+  color: var(--sub);
+}
+.capture-entry .capture-text {
+  line-height: 1.7;
+  min-width: 0;
+}
+.capture-entry .capture-text .capture-check {
+  margin: 0;
+}
+.capture-entry .capture-check input:checked + span {
+  color: var(--sub);
+  text-decoration: line-through;
+}
+.capture-day .capture-entry {
+  padding: 4px 0 14px;
+}
+.capture-empty,
+.capture-only-diary {
+  color: var(--sub);
+  text-align: center;
+  padding: 28px 8px;
+}
+.capture-only-diary h2 {
+  margin: 0 0 16px;
+}
+.capture-earlier {
+  display: block;
+  margin: 10px auto;
+  min-height: 40px;
+}
+.capture-mini {
+  font-size: 14px;
+  margin-top: 6px;
+}
+.capture-mini p {
+  color: var(--sub);
+  margin: 10px 0;
+  font-size: 13px;
+}
+.capture-mini > a,
+.capture-mini .capture-check {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 8px;
+  min-height: 36px;
+  color: var(--ink);
+  text-decoration: none;
+  align-items: center;
+  margin: 0;
+}
+.capture-mini time {
+  font-size: 12px;
+  color: var(--sub);
+  flex: none;
+}
+.capture-mini > a span,
+.capture-mini .capture-check > span {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.capture-mini .capture-check a {
+  text-decoration: none;
+}
+.capture-mini a:hover,
+.capture-mini .capture-check a:hover,
+.capture-timeline-head button:hover,
+.capture-day .day-link:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+.home-captures .capture-bar > a,
+.home-inline .capture-bar > a {
+  margin-left: auto;
+}
+.home-captures textarea {
+  min-height: 60px;
+  height: 66px;
+  max-height: 260px;
+  padding: 8px;
+}
+@media (max-width: 660px) {
+  .capture-calendar h1 {
+    font-size: 16px;
+  }
+  .capture-calendar .capture-diary {
+    font-size: 13px;
+    padding: 6px 9px;
+  }
+  .capture-calendar-tools {
+    gap: 2px;
+  }
+  .capture-day {
+    padding-inline: 12px;
+  }
+  .capture-day > .day-link {
+    right: 10px;
+  }
+  .capture-calendar .icon-btn,
+  .capture-entry .icon-btn,
+  .capture-tools .icon-btn,
+  .capture-tools .capture-file {
+    height: 42px;
+  }
+  .capture-tools .primary {
+    min-height: 42px;
+  }
+  .capture-compose-panel textarea {
+    min-height: 74px;
+  }
+  .capture-date svg,
+  .capture-diary svg {
+    display: none;
+  }
+  .capture-search input[type="search"] {
+    flex-basis: 100%;
+  }
+  .capture-calendar .capture-date {
+    padding: 3px 0;
+  }
+  .capture-key {
+    display: none;
+  }
+  .capture-tools .capture-key + .primary {
+    margin-left: auto;
+  }
+}
+
+@media (max-width: 350px) {
+  .capture-calendar h1 {
+    font-size: 14px;
+  }
+  .capture-calendar .icon-btn {
+    width: 30px;
+  }
+  .capture-calendar .capture-diary {
+    padding-inline: 6px;
+  }
+}

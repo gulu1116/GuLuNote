@@ -64,8 +64,9 @@ export function PdfSources({
         选择 PDF 附件{selected.length ? ` · 已选 ${selected.length} 份` : ""}
       </summary>
       <p className="inline-note">
-        先在本机读取文字，再勾选要发送给模型的附件（最多 4 份）。每次最多选取 4
-        个相关页的片段；扫描件暂不识别文字。这里显示当前范围内最多 50 份 PDF。
+        先在本机读取文字，再勾选要发送给模型的附件（最多 4
+        份）。请明确指定页码，合计最多四页。扫描件暂不识别文字。这里显示当前范围内最多
+        50 份 PDF。
       </p>
       <ErrorMessage message={error} />
       {pdfs.map((a) => {
@@ -103,7 +104,7 @@ export function PdfSources({
                 {doc.coverage.empty_pages?.length
                   ? `，${doc.coverage.empty_pages.length} 页未提取到文字`
                   : ""}
-                。问答时另行选择相关页片段。
+                。仅选取指定页的片段。
               </p>
             ) : (
               <button

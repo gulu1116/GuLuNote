@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { api, write } from "../data/server";
 import { useLibrary } from "../data/context";
 import { ErrorMessage } from "./Primitives";
@@ -12,6 +13,7 @@ type Change = {
   payload_json: {
     title: string;
     added_tag_ids: string[];
+    automatic?: boolean;
     before: { folder_id: string; path?: string[] };
     after: { folder_id: string; path?: string[] };
   };
@@ -43,7 +45,7 @@ export function OrganizationHistory({ noteId }: { noteId?: string }) {
       {items.map((item) => (
         <article className="file-row" key={item.id}>
           <div>
-            <a href={`/notes/${item.note_id}`}>{item.payload_json.title}</a>
+            <Link to={`/notes/${item.note_id}`}>{item.payload_json.title}</Link>
             {item.payload_json.before.path && (
               <p className="inline-note">
                 {item.payload_json.before.path.join(" / ")} →{" "}
@@ -52,6 +54,7 @@ export function OrganizationHistory({ noteId }: { noteId?: string }) {
             )}
             <p className="inline-note">
               {new Date(item.created_at).toLocaleString("zh-CN")} ·{" "}
+              {item.payload_json.automatic ? "自动整理" : "手动确认"} ·{" "}
               {item.state === "reverted" ? "已撤销" : "已应用"} · 追加{" "}
               {item.payload_json.added_tag_ids.length} 个标签
             </p>

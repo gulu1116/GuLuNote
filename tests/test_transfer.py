@@ -5,7 +5,7 @@ from app.core.errors import Problem
 from app.infrastructure.db import Database
 from app.modules.notes.schema import notes
 from app.modules.transfer.archive import unpack, verify
-from app.supervisor.backup import backup, restore
+from app.supervisor.backup import backup
 from app.worker.main import run_once
 from test_notes import post
 
@@ -18,7 +18,7 @@ def test_archive_paths(tmp_path):
         unpack(p)
 
 
-def test_export_and_backup_restore(client, db, tmp_path):
+def test_export_and_backup_restore(restore_copy, client, db, tmp_path):
     c = client
     n = post(c, "/notes", title="恢复验收", markdown="原样\r\n  保留").json()["data"]["id"]
     e = post(c, "/exports", kind="note_markdown", target_ids=[n]).json()["data"]
@@ -33,7 +33,7 @@ def test_export_and_backup_restore(client, db, tmp_path):
     backup(db, target)
     old = c.epoch
     try:
-        result = restore(db, target, True)
+        result = restore_copy(target)
         assert result["epoch"] != old
         fresh = Database(db.config)
         with fresh.engine.connect() as conn:
@@ -68,7 +68,7 @@ def test_rewrite_preserves_literal_code():
     assert result == source.replace("[图](asset:abc)", "[图](../assets/file.png)", 1)
 
 
-def test_restore_rebuilds_thumbnail_cache_missing_on_a_new_machine(client, db, tmp_path):
+def test_restore_rebuilds_thumbnail_cache_missing_on_a_new_machine(restore_copy, client, db, tmp_path):
     import io
     from PIL import Image
     from app.modules.assets.schema import assets
@@ -91,10 +91,12 @@ def test_restore_rebuilds_thumbnail_cache_missing_on_a_new_machine(client, db, t
     thumbnail.unlink()  # A fresh Windows/Linux target has no source-side cache.
     fresh = None
     try:
-        restore(db, archive, True)
+        restore_copy(archive)
         fresh = Database(db.config)
         with fresh.engine.connect() as connection:
             assert connection.scalar(select(assets.c.thumbnail_status).where(assets.c.id == aid)) == "pending"
+        from app.worker.maintenance import collect
+        collect(fresh)
         assert run_once(fresh)
         with fresh.engine.connect() as connection:
             assert connection.scalar(select(assets.c.thumbnail_status).where(assets.c.id == aid)) == "ready"

@@ -9,6 +9,7 @@
 | `@codemirror/language` | 6.11.3 | MIT |
 | `@codemirror/state` | 6.5.2 | MIT |
 | `@codemirror/view` | 6.38.2 | MIT |
+| `@lezer/highlight` | 1.2.5 | MIT |
 | `@tiptap/core` | 3.32.0 | MIT |
 | `@tiptap/pm` | 3.32.0 | MIT |
 | `@tiptap/react` | 3.32.0 | MIT |

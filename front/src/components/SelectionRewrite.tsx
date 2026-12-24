@@ -2,7 +2,8 @@ import { copyText } from "../lib/clipboard";
 import { useState } from "react";
 import { type Note } from "../data/types";
 import { useLibrary } from "../data/context";
-import { api, writeRecoverable, write } from "../data/server";
+import { originalProof } from "../lib/scope-preview";
+import { writeRecoverable, write } from "../data/server";
 import { savePendingEditor } from "../data/pending-editor";
 import { WorkflowRunner } from "./WorkflowRunner";
 import { Inspector } from "./Inspector";
@@ -30,6 +31,7 @@ function RewritePreview({ job, note }: { job: WorkflowJob; note: Note }) {
         "/ai/selection/apply",
         {
           request_id: job.id,
+          ...originalProof(job.apply_origin),
           expected_revision: String(job.selection?.source_revision),
           action,
           replacement: draft,
@@ -162,14 +164,15 @@ export function SelectionRewrite({
         disabled={!selection?.text}
         prepare={async () => {
           await savePendingEditor(note.id);
-          const n = await api("/notes/" + note.id);
+          if (!note.body.startsWith(selection!.prefix + selection!.text))
+            throw Error("原文已变化，请重新选择选段");
           const start = Array.from(selection!.prefix).length;
           return {
             selection: {
               start,
               end: start + Array.from(selection!.text).length,
               quote: selection!.text,
-              source_revision: n.revision,
+              source_revision: String(note.revision),
               include_context: context,
             },
           };

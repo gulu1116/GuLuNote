@@ -1,0 +1,56 @@
+.writing-panel,
+.writing-panel form,
+.writing-panel section {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+.writing-panel section {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+  gap: 8px;
+}
+.writing-panel small,
+.writing-panel label {
+  color: var(--sub);
+  font-size: 13px;
+}
+.writing-panel :is(button, select) {
+  font-size: 13px;
+  line-height: 1.5;
+}
+.writing-panel p {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  white-space: pre-wrap;
+  overflow: hidden;
+  margin: 0;
+}
+.writing-panel .action-row {
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.writing-panel .action-row button {
+  padding: 6px 8px;
+}
+.writing-panel strong {
+  font-size: 17px;
+  font-weight: 600;
+}
+.writing-panel progress {
+  width: 100%;
+  height: 8px;
+  accent-color: var(--accent);
+}
+.writing-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.writing-panel input,
+.writing-panel textarea {
+  margin-top: 4px;
+  min-width: 0;
+  font: inherit;
+}

@@ -102,6 +102,10 @@ def evidence(tx, scope, allowed, query):
         "每次最多选择 4 份 PDF",
         422,
     )
+    pages = scope.get("pdf_pages", {})
+    require(isinstance(pages, dict) and set(pages) == set(ids),
+            "INVALID_INPUT", "请明确选择每份 PDF 的页码", 422)
+    from app.modules.catalog.service import path
     words, rows, coverage = retrieval.terms(query), [], []
     for id in ids:
         a = sources.asset(tx, id)
@@ -112,15 +116,20 @@ def evidence(tx, scope, allowed, query):
             tx.conn.execute(select(documents).where(documents.c.asset_id == id)).mappings().first()
         )
         require(
-            doc and doc["state"] == "ready" and doc["sha256"] == a["sha256"],
+            doc and doc["library_id"] == tx.lid and doc["state"] == "ready" and doc["sha256"] == a["sha256"],
             "PDF_NOT_READY",
             "请先读取所选 PDF 的文字",
             422,
         )
-        ranked = sorted(
-            doc["pages_json"], key=lambda p: (-retrieval.score(p["text"], words), p["page"])
-        )
-        chosen = ranked[: max(1, 4 // len(ids))]
+        owner = allowed[a["owner_note_id"]]
+        original_path = [f["name"] for f in path(tx.conn, tx.lid, owner["folder_id"])]
+        by_page = {p["page"]: p for p in doc["pages_json"]}
+        selected = pages[id]
+        require(isinstance(selected, list) and 0 < len(selected) <= 4 - len(rows)
+                and all(type(i) is int and i in by_page for i in selected)
+                and len(set(selected)) == len(selected),
+                "INVALID_INPUT", "请选择可读取的页码，合计最多四页", 422)
+        chosen = [by_page[i] for i in selected]
         coverage.append(
             {
                 "asset_id": id,
@@ -138,7 +147,8 @@ def evidence(tx, scope, allowed, query):
                     source_revision=allowed[a["owner_note_id"]]["revision"],
                     content_hash=a["sha256"],
                     title=a["original_name"] + f" · 第 {page['page']} 页",
-                    path_json=[allowed[a["owner_note_id"]]["title"], "PDF"],
+                    path_json=[*original_path, owner["title"], "PDF"],
+                    metadata_json={"partial": len(page["text"]) > 4000},
                     anchor=str(page["page"]),
                     state="active",
                     excerpt=retrieval.excerpt(page["text"], words, 4000),

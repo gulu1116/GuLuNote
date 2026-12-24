@@ -2,9 +2,11 @@ from app.core.errors import Problem
 from app.modules.ai import codex
 from app.worker.main import run_once
 from test_notes import post
+from ai_commands import confirmed_post, enable
 
 
 def test_connection_presence_is_independent_from_model_tests(client, monkeypatch):
+    enable(client)
     assert client.get("/api/v1/ai/connections").json()["data"] == {
         "known": True,
         "codex_authenticated": False,
@@ -49,6 +51,7 @@ def test_connection_presence_is_independent_from_model_tests(client, monkeypatch
 
 
 def test_question_mode_is_per_request_and_cannot_change_inside_session(client, db):
+    enable(client)
     n = post(client, "/notes", title="模式", markdown="模式测试内容").json()["data"]
     p = post(client, "/providers", display_name="模拟", kind="mock").json()["data"]
     fields = dict(
@@ -56,14 +59,14 @@ def test_question_mode_is_per_request_and_cannot_change_inside_session(client, d
         provider_id=p["id"],
         scope={"kind": "selected_notes", "note_ids": [n["id"]]},
     )
-    first = post(client, "/ai/questions", mode="basic", **fields).json()["data"]
+    first = confirmed_post(client, "/ai/questions", mode="basic", **fields).json()["data"]
     assert run_once(db)
     assert (
         client.get("/api/v1/ai/requests/" + first["request_id"]).json()["data"]["state"]
         == "completed"
     )
     assert (
-        post(
+        confirmed_post(
             client,
             "/ai/questions",
             mode="agent",
@@ -73,7 +76,7 @@ def test_question_mode_is_per_request_and_cannot_change_inside_session(client, d
         == 409
     )
     assert (
-        post(
+        confirmed_post(
             client,
             "/ai/questions",
             mode="basic",

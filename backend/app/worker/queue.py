@@ -3,12 +3,20 @@ from sqlalchemy import select, update
 from app.core.errors import Problem, require
 from app.core.types import uid, now
 from app.infrastructure.schema import jobs
-from app.infrastructure.uow import internal
+from app.modules import features
+from app.infrastructure.uow import internal, locked_tx
 
 TERMINAL = {"succeeded", "failed", "cancelled", "needs_confirmation"}
 
 
 def enqueue(tx, kind, payload, dedupe, max_attempts=3):
+    if features.outbound(kind):
+        if tx.source == "api" and not payload.get("rule_id"):
+            state = features.authorize(tx)
+        else:
+            state = features.read(tx.conn, tx.library)[1]
+            require(state["automation"], "FEATURE_DISABLED", "Review automation", 403)
+        payload = {**payload, "feature_version": state["version"]}
     old = tx.conn.execute(
         select(jobs.c.id).where(
             jobs.c.library_id == tx.lid, jobs.c.epoch == tx.epoch, jobs.c.dedupe_key == dedupe
@@ -43,13 +51,14 @@ def enqueue(tx, kind, payload, dedupe, max_attempts=3):
 def claim(db):
     with db.gate.shared():
         with db.engine.begin() as c:
-            lib = db.identity(c)
+            tx = locked_tx(db, c)
             # Expired AI requests are not silently re-dispatched.
             expired = (
                 c.execute(
                     select(jobs)
                     .where(
-                        jobs.c.epoch == lib["epoch"],
+                        jobs.c.library_id == tx.lid,
+                        jobs.c.epoch == tx.epoch,
                         jobs.c.state == "running",
                         jobs.c.lease_until < now(),
                     )
@@ -75,7 +84,8 @@ def claim(db):
                 c.execute(
                     select(jobs)
                     .where(
-                        jobs.c.epoch == lib["epoch"],
+                        jobs.c.library_id == tx.lid,
+                        jobs.c.epoch == tx.epoch,
                         jobs.c.state.in_(["pending", "retry_wait"]),
                         jobs.c.run_after <= now(),
                         jobs.c.cancel_requested.is_(False),
@@ -87,6 +97,22 @@ def claim(db):
                 .mappings()
                 .first()
             )
+            if j and j["type"] in ("ai_question", "ai_analysis"):
+                from app.modules.ai.scope import recheck
+
+                try:
+                    recheck(tx, j, db)
+                except Problem as error:
+                    c.execute(update(jobs).where(jobs.c.id == j["id"]).values(
+                        state="needs_confirmation", last_error=error.code))
+                    tx.flush_head()
+                    return None
+            if j and not features.authorized_job(tx, j):
+                c.execute(update(jobs).where(jobs.c.id == j["id"]).values(
+                    state="needs_confirmation", last_error="AUTHORIZATION_CHANGED"
+                ))
+                tx.flush_head()
+                return None
             if j:
                 j = dict(j)
                 j.update(
@@ -112,16 +138,22 @@ def claim(db):
                         }
                     )
                 )
+            if j or expired:
+                tx.flush_head()
     return j
 
 
 def renew(db, job):
     with db.gate.shared():
         with db.engine.begin() as c:
+            tx = locked_tx(db, c)
+            if tx.epoch != job["epoch"]:
+                return False
             changed = c.execute(
                 update(jobs)
                 .where(
                     jobs.c.id == job["id"],
+                    jobs.c.library_id == tx.lid,
                     jobs.c.epoch == job["epoch"],
                     jobs.c.state == "running",
                     jobs.c.lease_token == job["lease_token"],
@@ -130,6 +162,8 @@ def renew(db, job):
                 )
                 .values(heartbeat_at=now(), lease_until=now() + timedelta(seconds=60))
             ).rowcount
+            if changed:
+                tx.flush_head()
     return bool(changed)
 
 
@@ -148,6 +182,7 @@ def fenced(tx, job):
         "LEASE_LOST",
         "任务已取消或被接管，旧执行结果不可发布",
     )
+    require(features.authorized_job(tx, j), "AUTHORIZATION_CHANGED", "Review permissions", 403)
     return j
 
 

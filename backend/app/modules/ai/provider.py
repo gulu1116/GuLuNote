@@ -37,6 +37,16 @@ def validate_endpoint(endpoint, mode):
 MAX_RESPONSE_BYTES = 2_000_000
 
 
+def _check_status(status, fallback):
+    if status in (401, 403):
+        raise Problem("PROVIDER_AUTH_REQUIRED", "API Key 无效或没有权限，请编辑服务配置后重试", 422)
+    if status == 429:
+        raise Problem("PROVIDER_RATE_LIMIT", "调用频率或额度已达上限，请稍后重试", 422)
+    if status >= 500:
+        raise Problem("PROVIDER_UNAVAILABLE", "模型服务暂时不可用，请稍后重试", 503)
+    require(status == 200, "PROVIDER_ERROR", fallback, 422)
+
+
 def _request_json(client, method, url, **values):
     with client.stream(method, url, **values) as response:
         if response.status_code != 200:
@@ -53,6 +63,13 @@ def _request_json(client, method, url, **values):
         return response.status_code, response.headers, value
 
 
+def wire(provider, messages):
+    allowed = {k: provider["parameters_json"][k] for k in ("temperature", "max_tokens")
+               if k in provider["parameters_json"]}
+    return httpx.Request("POST", "https://local.invalid", json={
+        "model": provider["model"], "messages": messages, **allowed}).content
+
+
 def invoke(provider, secret, messages, kind, transport=None):
     require(provider["kind"] != "codex", "CODEX_UNAVAILABLE", "Codex 请求必须使用独立授权服务", 503)
     if provider["kind"] == "mock":
@@ -67,40 +84,34 @@ def invoke(provider, secret, messages, kind, transport=None):
                 "tag_suggestions": ["模拟"],
             }
         return {"answer": "模拟回答：根据本次提供的资料整理。", "citations": ["E1"], "mock": True}
-    params = provider["parameters_json"]
-    allowed = {k: params[k] for k in ["temperature", "max_tokens"] if k in params}
+    content = wire(provider, messages)
     with httpx.Client(
         timeout=60, follow_redirects=False, trust_env=False, transport=transport
     ) as client:
-        for attempt in range(3):
+        for attempt in range(1 if dispatch_guard.get() else 3):
             guard = dispatch_guard.get()
             if guard:
-                guard()
+                guard(content)
             try:
                 status, headers, payload = _request_json(client, "POST",
                     provider["endpoint"].rstrip("/") + "/chat/completions",
-                    headers={"Authorization": "Bearer " + secret},
-                    json={"model": provider["model"], "messages": messages, **allowed},
+                    headers={"Authorization": "Bearer " + secret, "Content-Type": "application/json"},
+                    content=content,
                 )
             except httpx.HTTPError:
-                if attempt < 2:
+                if not guard and attempt < 2:
                     time.sleep(2 if attempt == 0 else 10)
                     continue
                 raise Problem("PROVIDER_UNAVAILABLE", "模型服务连接失败", 503)
             if status == 429 or status >= 500:
-                if attempt < 2:
+                if not guard and attempt < 2:
                     try:
                         delay = min(60, max(0, float(headers.get("retry-after", "2"))))
                     except ValueError:
                         delay = 2
                     time.sleep(delay)
                     continue
-            require(
-                status == 200,
-                "PROVIDER_AUTH_REQUIRED" if status in {401, 403} else "PROVIDER_ERROR",
-                "模型服务调用失败，请检查配置",
-                422,
-            )
+            _check_status(status, "模型调用失败，请检查 API 地址和模型名称")
             try:
                 text = payload["choices"][0]["message"]["content"]
                 result = object_json(text)
@@ -112,8 +123,10 @@ def invoke(provider, secret, messages, kind, transport=None):
 
 def normalize_endpoint(endpoint):
     value = endpoint.strip().rstrip("/")
-    suffix = "/chat/completions"
-    return value[: -len(suffix)] if value.endswith(suffix) else value
+    for suffix in ("/chat/completions", "/models"):
+        if value.endswith(suffix):
+            return value[: -len(suffix)]
+    return value
 
 
 def list_models(provider, secret, transport=None):
@@ -125,12 +138,7 @@ def list_models(provider, secret, transport=None):
                 provider["endpoint"].rstrip("/") + "/models",
                 headers={"Authorization": "Bearer " + secret},
             )
-            require(
-                status == 200,
-                "PROVIDER_ERROR",
-                "无法读取模型列表，可手动填写模型名称",
-                422,
-            )
+            _check_status(status, "此服务没有提供模型列表，可手动填写模型名称")
             data = payload["data"]
             require(isinstance(data, list), "PROVIDER_FORMAT", "模型列表格式不正确", 422)
             return {

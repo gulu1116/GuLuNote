@@ -25,7 +25,7 @@ GRANT ALL PRIVILEGES ON gulunote.* TO 'gulunote'@'localhost';
 GRANT ALL PRIVILEGES ON `gulunote\_restore\_%`.* TO 'gulunote'@'localhost';
 ```
 
-最后一项供完整恢复创建新的数据代际使用。已有库只需核对这些配置与权限。
+维护目标需要独立预分配，权限由部署者按实际库名核对。启动不会代建试恢复库。
 
 ### 配置项目
 
@@ -41,7 +41,7 @@ cp deploy/native.env.example .env
 
 ### 安装与启动
 
-安装项目依赖、构建页面并初始化数据库：
+仅首次在空库和空数据根安装依赖、构建页面并初始化。已有数据请先看[更新版本](#更新版本)。
 
 ```bash
 bash scripts/bootstrap.sh --mode native
@@ -99,81 +99,103 @@ python3 deploy/run.py stop app
 python3 deploy/run.py run --rm --no-deps app python -m app.supervisor.backup backup /data/backups/gulunote-backup.zip
 ```
 
-完成后重新启动应用：
+备份完成后记录程序来源、库 ID、世代、迁移头和包的 SHA-256。仅做日常备份且确认原套件仍有效时，可用原构建重启。升级或恢复期间保持停机。
+
+### 原生备份
+
+先用 `bash scripts/stop.sh --mode native` 停应用，核实 MySQL 单独运行。在原版源码根执行，使用该版的 .venv、安装元数据和配置，指定一个从未使用的文件名。保留子 shell 的括号，避免旧路径和环境变量留在当前终端。先核对原版号与备份来源，缺匹配环境就停止。
 
 ```bash
-python3 deploy/run.py up -d app
+(
+  set -e
+  set -a
+  source .env
+  set +a
+  export PYTHONPATH="$PWD/backend"
+  "$PWD/.venv/bin/python" - <<'PYTHON'
+import app, sys
+from importlib.metadata import version
+from pathlib import Path
+root = Path.cwd()
+print(sys.executable, app.__file__, app.__version__, version("gulunote-system"))
+if (Path(sys.prefix) != root / ".venv" or
+    Path(app.__file__).resolve() != root / "backend/app/__init__.py" or
+    app.__version__ != version("gulunote-system")):
+    raise SystemExit("原版程序和安装信息不匹配")
+PYTHON
+  "$PWD/.venv/bin/python" -m app.supervisor.backup backup "$GULUNOTE_DATA_ROOT/backups/gulunote-backup.zip"
+)
 ```
-
-备份位于 `.env` 所指定数据目录的 `backups/` 中，可另存一份到其他磁盘。
-
-### Compose：恢复备份
-
-恢复会替换当前知识库。先备份当前数据，再把要恢复的 ZIP 放到数据目录的 `backups/` 下。
-
-停止应用：
-
-```bash
-python3 deploy/run.py stop app
-```
-
-指定备份文件并确认恢复：
-
-```bash
-python3 deploy/run.py run --rm --no-deps app python -m app.supervisor.backup restore /data/backups/gulunote-backup.zip --replace-existing
-```
-
-恢复完成后运行 `python3 deploy/run.py up -d app`，刷新网页核对内容。
-
-新部署会自动配置恢复权限。较早的部署若提示缺少创建恢复库的权限，可执行一次现有授权脚本：
-
-```bash
-python3 deploy/run.py exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot' < deploy/mysql-init.sql
-```
-
-### 手动部署：备份与恢复
-
-先运行 `bash scripts/stop.sh --mode native`，再在当前终端加载配置：
-
-```bash
-set -a
-source .env
-set +a
-export PYTHONPATH="$PWD/backend"
-```
-
-创建备份：
-
-```bash
-.venv/bin/python -m app.supervisor.backup backup "$GULUNOTE_DATA_ROOT/backups/gulunote-backup.zip"
-```
-
-需要恢复时，使用下面的命令替换当前知识库：
-
-```bash
-.venv/bin/python -m app.supervisor.backup restore "$GULUNOTE_DATA_ROOT/backups/gulunote-backup.zip" --replace-existing
-```
-
-完成后运行 `bash scripts/start.sh --mode native`。恢复权限采用上文的 `gulunote_restore_` 数据库授权；维护进度和错误保存在数据目录的 `runtime/` 与 `logs/`。
 
 ## 更新版本
 
-先创建完整备份，再停止应用，更新源码后重新构建并启动。保留 `.env`、数据库卷和数据目录。
+1. 先同步或取出所有浏览器草稿。记录未联系上的设备。停止用户入口、后台作业和自动重启，保持原库、原件目录、原构建、配置和上次好包。用原版执行上面的备份。保全包和拟恢复的输入包分开存放。备份不含浏览器草稿。
+2. 在独立目录准备候选程序。核对来源、安装版本、实际迁移目录和数据库账户。首次 bootstrap 传 `--initialize-empty`，仅空库可初始化。已有库用下表校验。核验或启动遇到旧结构、维护中或身份不符就停止。裸 wheel 安装若在 Python 库目录寻找 backend/migrations，先停止该构建的部署。仅在源码目录执行 alembic heads 通过不足以证明安装包可迁移。
+3. 用匹配原版本校验包清单、表计数和原件摘要，并在独立空库、独立原件根试装，逐项比对原 ID、正文、历史、任务边和文件字节。旧 0.4.1 没有独立试恢复 CLI。缺匹配程序、可信试装方式或核验不一致时，保留原件并停止。
+4. 用候选在静止点执行只读预览。核对 program、schema、target_program、target_revision、库和代、active、空间、差异、权限失效项及保全路径。版本相同仍要核结构。以下示例只做核验和预览，不启动业务。
 
-| 步骤 | Compose | 手动部署 |
-| --- | --- | --- |
-| 停止 | `bash scripts/stop.sh --mode compose` | `bash scripts/stop.sh --mode native` |
-| 构建 | `bash scripts/bootstrap.sh --mode compose` | `bash scripts/bootstrap.sh --mode native` |
-| 启动 | `bash scripts/start.sh --mode compose` | `bash scripts/start.sh --mode native` |
+原生方式先进入配套的 0.8.7 候选根目录，核对该目录的 .env 指向预期的停机库和数据根。下面的 Bash 函数使用候选自己的 .venv 和绝对路径。源码方式须先按安装步骤做 editable 安装。独立 wheel 安装将 CANDIDATE_LAYOUT 改成 wheel，并保留配套的 scripts。每次动作都在隔离解释器中核对实际导入位置及版本，身份不符立即停止。诊断输出走标准错误，预览 JSON 留在标准输出。
 
-Compose 的数据库保存在 `mysql-data` 卷中，Codex 授权使用独立卷。日常停止使用 `stop.sh`，这些数据会保留。
+```bash
+CANDIDATE=$(pwd -P)
+CANDIDATE_LAYOUT=editable
+candidate() (
+  set -e
+  cd "$CANDIDATE" || exit 1
+  set -a
+  source "$CANDIDATE/.env" || exit 1
+  set +a
+  unset PYTHONPATH PYTHONHOME
+  python_bin="$CANDIDATE/.venv/bin/python"
+  "$python_bin" -I - "$CANDIDATE" "$CANDIDATE_LAYOUT" <<'PYTHON' || exit 1
+import app, sys, sysconfig
+from importlib.metadata import version
+from pathlib import Path
+root = Path(sys.argv[1])
+expected = {"editable": root / "backend", "wheel": Path(sysconfig.get_path("purelib"))}[sys.argv[2]]
+installed = version("gulunote-system")
+print(sys.executable, app.__file__, app.__version__, installed, file=sys.stderr)
+if (Path(sys.prefix) != root / ".venv" or
+    Path(app.__file__).resolve() != (expected / "app/__init__.py").resolve() or
+    app.__version__ != installed or installed != "0.8.7"):
+    raise SystemExit("候选程序和安装信息不匹配")
+PYTHON
+  "$python_bin" -I "$@"
+)
+```
+
+| 操作 | 原生（已定义上述函数） | Compose（MySQL 已在运行） |
+|---|---|---|
+| 校验 | `candidate "$CANDIDATE/scripts/migrate.py" --verify` | `python3 deploy/run.py run --rm --no-deps migrate python scripts/migrate.py --verify` |
+| 当前库升级预览 | `candidate -m app.supervisor.backup upgrade` | `python3 deploy/run.py run --rm --no-deps app python -m app.supervisor.backup upgrade` |
+| 指定包恢复预览 | `candidate -m app.supervisor.backup restore "$INPUT_PACKAGE"` | `python3 deploy/run.py run --rm --no-deps app python -m app.supervisor.backup restore /data/backups/input.zip` |
+
+原生恢复前将 INPUT_PACKAGE 设为已核验输入包的绝对路径。不要在父终端沿用旧环境变量。
+
+**确认会进入切换流程。** 仅在单独核准后，原预览命令才可附加 `--preview-id`、`--confirm`（同次预览的 confirmation）、`--candidate` 和 `--trial`（两个不同的预分配空库，均与源隔离）。试库装保全副本，候选库装目标。通过后会更新活动指针，verified 仍停写。不能用该命令单独试装。输入或静止点变化须重做预览。失败时保留 runtime、backups 和各库，核对日志再决定是否执行 `recover`。仅原操作证据完整且处在可恢复的 building 检查点时才可用原参数加 `--resume`。结构变换中断需新空目标。指针、日志、首写或构建证据不明时禁止自动回切、放写或直接重启。
+
+### 隔离 Compose 试恢复脚本
+
+仅用于同一候选构建的专用合成环境。先准备断网、无真实凭据的独立 Compose 项目，项目名以 gulunote- 开头且含 acceptance。MySQL 已运行，应用及作业已停。app 镜像须包含匹配的 scripts 和可定位的迁移目录。设置 GULUNOTE_MODE=test，容器内数据根含独立 test 路径段，源库与预分配空试库名都以 gulunote_test_ 开头。源中须有笔记、任务和原件。仅给专用账户这两个库所需的权限。
+
+```bash
+args=(--env-file "$TEST_ENV" --override "$TEST_OVERRIDE" --project gulunote-acceptance-local
+      --evidence "$TEST_EVIDENCE" --trial "$EMPTY_TRIAL")
+python3 scripts/compose_backup_acceptance.py "${args[@]}"
+# 人工核对 preview 文件中的 源库、试库、report、保全包位置与实测摘要后，再带回同次的两项值
+python3 scripts/compose_backup_acceptance.py "${args[@]}" --preview-id "$PREVIEW_ID" --confirm "$CONFIRMATION"
+```
+
+两轮 JSON 中的路径均相对本次数据根。按 source_database 和 source_originals 核实实际源库及原件根（有活动指针时可能与初始配置不同）。首轮后打开 preservation_path 指向的 `backups/<trial>.zip`，用 sha256sum 核对 sha256 及 report.package，并用配套版本验包。trial_originals 指向 `backups/<preview_id>/originals`，首轮仅规划位置，第二轮成功后按该路径回读原件并再次核包。planned_cutover_recovery 和 report.recovery 的 `backups/<preview_id>/before.zip` 仅为正式切换计划，试装不生成该文件。
+
+首轮创建专用备份并预览。第二轮仅装入空试库和独立原件目录，核对全量主键与行摘要、目录结构、原件、版本及活动指针。trial_verified 只表明试装可回读。脚本不授予权限、不切换或启动应用。保留试库和证据，下一轮使用新库名。
 
 ## 部署中的各个服务
 
 | 服务 | 作用 |
 | --- | --- |
 | `mysql` | 保存笔记、目录、待办、历史及任务记录 |
-| `migrate` | 启动前更新数据库结构，完成后退出 |
+| `migrate` | 启动前校验库和活动套件，完成后退出 |
 | `app` | 提供网页、本机 API 和后台任务 |
 | `codex` | 管理 Codex 授权并运行问答请求 |
 | `lan-network` | Linux Compose 中配合访问开关维护当前网卡、子网和应用端口 |

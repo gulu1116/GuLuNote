@@ -3,6 +3,7 @@
 from app.core.types import uid
 from app.worker.main import run_once
 from test_notes import post
+from test_object_fields import command
 
 
 def put(client, path, **fields):
@@ -26,9 +27,12 @@ def test_move_rename_tags_and_backlinks_preserve_note_identity(client, db):
     def current():
         return client.get(f"/api/v1/notes/{note}").json()["data"]
 
-    for action, value in [("favorite", True), ("pin", True), ("tags", [tag, tag])]:
-        fields = {"tag_ids": value} if action == "tags" else {"value": value}
-        put(client, f"/notes/{note}/{action}", expected_revision=current()["revision"], **fields)
+    path = f"/api/v1/notes/{note}"
+    for action in ("favorite", "pin"):
+        assert client.put(path + "/" + action, json=command(current(), value=True)).status_code == 200
+    assert client.patch(
+        path + "/metadata", json=command(current(), add_tag_ids=[tag, tag])
+    ).status_code == 200
     assert current()["tags"] == ["回归"]
     put(client, f"/folders/{folder}/name", expected_revision="1", name="改名项目")
     tree = client.get("/api/v1/bootstrap").json()["data"]["tree_revision"]
@@ -50,15 +54,13 @@ def test_move_rename_tags_and_backlinks_preserve_note_identity(client, db):
     ] == [source]
     assert post(client, f"/tags/{tag}/delete", expected_revision="1").status_code == 200
     assert current()["tags"] == []
-    assert (
-        post(
-            client,
-            f"/notes/{note}/move",
-            expected_revision=current()["revision"],
-            target_folder_id=roots["inbox"],
-        ).status_code
-        == 200
-    )
+    before = current()
+    assert client.patch(
+        f"/api/v1/notes/{note}/metadata",
+        json=command(before, expected_tree_revision=before["tree_revision"],
+                     target_folder_id=roots["inbox"]),
+    ).status_code == 200
+    assert current()["folder_id"] == roots["inbox"]
     assert current()["id"] == note and not current()["is_favorite"]
     preview = post(client, "/deletion-previews", target_type="note", target_id=source).json()[
         "data"
@@ -78,9 +80,15 @@ def test_task_rescheduling_completion_undo_and_deletion(client):
         due_date="2026-12-31",
         note_ids=[note],
     ).json()["data"]["id"]
+
+    def proof():
+        row = client.get(f"/api/v1/tasks/{task}").json()["data"]
+        return {"edit_token": row["edit_token"], "library_id": row["library_id"]}
+
     put(
         client,
         f"/tasks/{task}",
+        **proof(),
         expected_revision="1",
         title="本周事项",
         description="检索词",
@@ -102,6 +110,7 @@ def test_task_rescheduling_completion_undo_and_deletion(client):
     put(
         client,
         f"/tasks/{task}",
+        **proof(),
         expected_revision="2",
         title="具体一天",
         plan_kind="day",
@@ -113,12 +122,12 @@ def test_task_rescheduling_completion_undo_and_deletion(client):
         "/api/v1/tasks", params={"view": "day", "anchor_date": "2026-10-23"}
     ).json()["data"]["items"]
     assert [item["id"] for item in scheduled] == [task] and scheduled[0]["due_date"] == "2026-12-31"
-    put(client, f"/tasks/{task}/completion", expected_revision="3", completed=True)
+    put(client, f"/tasks/{task}/completion", **proof(), expected_revision="3", completed=True)
     assert client.get("/api/v1/tasks", params={"completed": False}).json()["data"]["items"] == []
-    put(client, f"/tasks/{task}/completion", expected_revision="4", completed=False)
+    put(client, f"/tasks/{task}/completion", **proof(), expected_revision="4", completed=False)
     assert (
         len(client.get("/api/v1/tasks", params={"completed": False}).json()["data"]["items"]) == 1
     )
-    assert post(client, f"/tasks/{task}/delete", expected_revision="5").status_code == 200
-    assert client.get("/api/v1/tasks").json()["data"]["items"] == []
+    assert post(client, f"/tasks/{task}/delete", expected_revision="5").status_code == 409
+    assert client.get(f"/api/v1/tasks/{task}").json()["data"]["note_ids"] == [note]
     assert client.get(f"/api/v1/notes/{note}").status_code == 200

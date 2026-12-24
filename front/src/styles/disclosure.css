@@ -1,0 +1,174 @@
+/* 保留系统展开语义和键盘行为，整行可点击，不要求点中图标。 */
+@media screen {
+  details > summary {
+    list-style: none;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 36px;
+    padding: 6px 8px;
+    border-radius: 8px;
+    color: var(--sub);
+    cursor: pointer;
+    overflow-wrap: anywhere;
+    line-height: 1.5;
+  }
+  details > summary::-webkit-details-marker {
+    display: none;
+  }
+  details > summary::before {
+    content: "";
+    width: 16px;
+    height: 16px;
+    flex: none;
+    border-radius: 5px;
+    background:
+      linear-gradient(currentColor 0 0) center / 10px 1.5px no-repeat,
+      linear-gradient(currentColor 0 0) center / 1.5px 10px no-repeat,
+      color-mix(in srgb, currentColor 8%, transparent);
+    color: var(--sub);
+  }
+  details[open] > summary::before {
+    background-size:
+      10px 1.5px,
+      1.5px 0;
+    color: var(--accent);
+  }
+  details > summary:focus-visible,
+  .theme-options input:focus-visible + span {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
+  details > summary:is(:focus-visible, :active),
+  .folder-tree-line .tree-toggle:enabled:is(:hover, :focus-visible),
+  .folder-tree-line .tree-more[aria-expanded="true"],
+  .capture-bar > button[aria-expanded="true"] {
+    color: var(--accent);
+    background-color: color-mix(in srgb, var(--accent) 10%, transparent);
+  }
+  .tree-toolbar .tree-fold {
+    width: auto;
+    color: var(--sub);
+    font-size: 13px;
+    white-space: nowrap;
+  }
+  .folder-tree-line .tree-toggle {
+    padding: 5px;
+    width: 32px;
+    min-height: 32px;
+    border-radius: 7px;
+    color: var(--sub);
+  }
+  .folder-tree-line .tree-toggle[aria-expanded="true"] {
+    color: var(--accent);
+  }
+  .capture-bar > button[aria-haspopup="menu"] {
+    display: inline-grid;
+    place-items: center;
+    width: 36px;
+    min-height: 34px;
+    border-radius: 7px;
+  }
+  .scope-tree summary .scope-option {
+    min-width: 0;
+    max-width: calc(100% - 28px);
+    padding: 4px;
+  }
+  .scope-tree summary .scope-option:disabled {
+    pointer-events: none;
+  }
+  .scope-tree summary {
+    padding: 2px 4px;
+  }
+  .theme-options {
+    display: grid;
+    grid-template-columns: 1.4fr 1fr 1fr;
+    background: var(--soft);
+    border-radius: 9px;
+    padding: 3px;
+    margin: 4px 0;
+    font-size: 12px;
+  }
+  .theme-options label {
+    position: relative;
+    display: grid;
+  }
+  .theme-options input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+    margin: 0;
+    cursor: pointer;
+  }
+  .theme-options span {
+    display: grid;
+    place-items: center;
+    padding: 5px 1px;
+    min-height: 30px;
+    color: var(--sub);
+    border-radius: 6px;
+  }
+  .theme-options input:checked + span {
+    font-weight: 600;
+    color: var(--accent);
+    background: rgb(var(--paper));
+    box-shadow: 0 1px 3px #0002;
+  }
+}
+@media screen and (hover: hover) {
+  details > summary:hover,
+  .capture-bar > button[aria-haspopup="menu"]:hover,
+  .theme-options input:hover + span {
+    background-color: color-mix(in srgb, var(--accent) 7%, transparent);
+    color: var(--accent);
+  }
+}
+@media screen and (forced-colors: none) {
+  /* 单选框继续使用系统菜单。背景图独立于页面的表单背景色。 */
+  :is(#root, dialog) select:not([multiple], [size], .provider-settings *) {
+    appearance: none;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m4 6 4 4 4-4' fill='none' stroke='%23718399' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 7px center;
+    background-size: 16px;
+    padding-inline-end: 28px;
+    text-overflow: ellipsis;
+  }
+  body select:enabled {
+    cursor: pointer;
+  }
+  body.dark select {
+    color-scheme: dark;
+  }
+}
+@media screen and (forced-colors: active) {
+  details > summary::before {
+    content: "+";
+    color: ButtonText;
+    display: grid;
+    place-content: center;
+  }
+  details[open] > summary::before {
+    content: "−";
+  }
+  .theme-options input:checked + span {
+    border: 1px solid Highlight;
+  }
+}
+@media screen and (max-width: 767px), screen and (pointer: coarse) {
+  details > summary,
+  .folder-tree-line .tree-toggle,
+  .context-menu button,
+  .capture-bar > button[aria-haspopup="menu"] {
+    min-height: 42px;
+  }
+}
+@media screen and (prefers-reduced-motion: no-preference) {
+  body:not(.reduce-motion) details > summary::before {
+    transition:
+      background-size 0.14s ease,
+      color 0.14s ease;
+  }
+}
