@@ -23,7 +23,8 @@ import { useState, useEffect } from "react";
 import { useLibrary } from "../data/context";
 import { type Task, today } from "../data/types";
 import { normalizePlanDate, displayPlanLabel } from "../lib/domain";
-import { Modal, ErrorMessage } from "./Primitives";
+import { ask } from "../lib/confirm";
+import { Modal, ErrorMessage, discardChanges } from "./Primitives";
 export function TaskDialog({
   task,
   onClose,
@@ -233,8 +234,9 @@ function TaskEditor({
       side
       title="任务详情"
       onClose={() => {
-        if (!busy && (!dirty || window.confirm("放弃尚未保存的更改？")))
-          onClose();
+        if (busy) return;
+        if (!dirty) onClose();
+        else void ask(discardChanges).then((discard) => discard && onClose());
       }}
       footer={
         <>

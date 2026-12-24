@@ -380,6 +380,7 @@ export function NoteTasks({
           </p>
           <input
             className="form-input"
+            data-transient
             aria-label="搜索事项"
             placeholder="搜索已加载事项"
             value={query}
@@ -387,6 +388,7 @@ export function NoteTasks({
           />
           <select
             className="form-input"
+            data-transient
             aria-label="事项状态"
             value={view}
             onChange={(e) => setView(e.target.value)}

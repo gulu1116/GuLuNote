@@ -8,7 +8,16 @@ import {
   type FormEvent,
 } from "react";
 import { createPortal } from "react-dom";
+import { ask, type ConfirmRequest } from "../lib/confirm";
 import { ResizeHandle, usePanelWidth, useAvailableWidth } from "./ResizeHandle";
+
+export const discardChanges: ConfirmRequest = {
+  title: "放弃更改",
+  message: "有尚未保存的更改，关闭后不会保留。",
+  confirm: "放弃更改",
+  cancel: "继续编辑",
+  danger: true,
+};
 
 const paths: Record<string, string> = {
   timer:
@@ -285,13 +294,22 @@ export function Modal({
     Math.min(960, viewport - 16),
   );
   const dirty = useRef(false);
-  const close = () => {
-    if (
-      !confirmDiscard ||
-      !dirty.current ||
-      window.confirm("放弃尚未保存的更改？")
-    )
-      onClose();
+  const asking = useRef(false);
+  const close = async () => {
+    if (confirmDiscard && dirty.current) {
+      if (asking.current) return;
+      asking.current = true;
+      const discard = await ask(discardChanges).finally(() => {
+        asking.current = false;
+      });
+      if (!discard) return;
+    }
+    onClose();
+  };
+  // 搜索和筛选只改变显示内容，不算需要确认放弃的更改。
+  const edited = (target: EventTarget) => {
+    if (!(target as Element).closest?.("[data-transient]"))
+      dirty.current = true;
   };
   const closeRef = useRef(onClose);
   closeRef.current = close;
@@ -347,12 +365,8 @@ export function Modal({
           : `detail-dialog ${side ? "panel-dialog" : ""} ${compact ? "compact-dialog" : ""}`
       }
       style={side ? { width } : undefined}
-      onInputCapture={() => {
-        dirty.current = true;
-      }}
-      onChangeCapture={() => {
-        dirty.current = true;
-      }}
+      onInputCapture={(e) => edited(e.target)}
+      onChangeCapture={(e) => edited(e.target)}
       aria-labelledby={id}
     >
       {side && (

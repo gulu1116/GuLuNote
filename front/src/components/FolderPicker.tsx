@@ -46,6 +46,7 @@ export function FolderSelect({
       </label>
       <input
         className="form-input"
+        data-transient
         aria-label="查找目标文件夹"
         placeholder="查找目标文件夹"
         value={query}
