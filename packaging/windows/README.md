@@ -170,3 +170,9 @@ dist/windows/0.8.2/candidate/
 另存时先写入 `library\backups\<预览号>\incomplete-retrieval-<编号>`。只有正文、原件和 `before.zip` 都写齐且逐件核对后，才改名为 `retrieved-<编号>`。空间不足或中断后，可按提示路径定位未完成目录。请保留原保全包，确认空间足够后重新取回。重试使用新目录，已有副本保持不变。
 
 安装冒烟在全新测试目录中验证至 `verified`。待单独授权放写后，在原一次性测试环境运行 `tests/verify_restored.ps1 -EvidencePath <原证据目录>` 复核正文、附件摘要和缩略图。使用 Python 验收脚本的环境另以原参数加 `--verify-restored` 复核。
+
+### 从 Windows 验收流程取回候选包
+
+在 Windows 安装验收工作流中手动运行所需分支，会额外执行前端单元测试和独立 MySQL 回归。默认不上传安装包。需要在其他系统取回时，填写 `recipient`，内容为接收方临时 X.509 加密证书的 Base64 编码 DER 公钥证书。私钥仅留在接收端。自动推送触发的运行不产生下载文件。
+
+实装、重启及回归成功后，工作流核对提交和安装器哈希，保留加密的 `candidate.cms` 一天。在接收端用 `openssl cms -decrypt -inform DER -binary -in candidate.cms -recip cert.pem -inkey key.pem -out candidate.zip` 解密。在运行前，将解压得到的 EXE 的 SHA-256 与工作流日志、`candidate.json`、`report.json` 三处对照。该文件仍为未签名候选，正式发布前须按上面的验收矩阵逐项核验。

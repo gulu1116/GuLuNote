@@ -2,6 +2,11 @@ name: Windows 安装验收
 
 on:
   workflow_dispatch:
+    inputs:
+      recipient:
+        description: 可选，验收通过后用此公开证书加密候选包（X.509 DER 的 Base64）
+        required: false
+        type: string
   push:
     paths:
       - .github/workflows/windows.yml
@@ -65,3 +70,44 @@ jobs:
               throw "Unexpected skip: $($Test.name)"
             }
           }
+      - name: 在 Windows 上运行完整前端和独立测试库回归
+        if: github.event_name == 'workflow_dispatch'
+        shell: pwsh
+        run: |
+          $env:PATH = "$env:RUNNER_TEMP/cache/tools/node;" + $env:PATH
+          npm.cmd --prefix front test
+          if ($LASTEXITCODE -ne 0) { throw 'Frontend tests failed' }
+          $Slot = (Get-Content -Raw "build/windows/$env:VERSION/installed.json" | ConvertFrom-Json).slot
+          $Bundle = "$env:ProgramFiles/GuLuNote/versions/$Slot/_internal"
+          & "$env:ProgramFiles/GuLuNoteTestPython-$env:GITHUB_RUN_ID/python.exe" packaging/windows/tests/regression.py --bundle $Bundle --output "$env:RUNNER_TEMP/regression"
+          if ($LASTEXITCODE -ne 0) { throw 'Windows regression failed' }
+      - name: 核对安装验收记录并加密本次候选
+        if: github.event_name == 'workflow_dispatch' && inputs.recipient != ''
+        shell: pwsh
+        env:
+          RECIPIENT: ${{ inputs.recipient }}
+        run: |
+          . ./packaging/windows/common.ps1
+          $Dir = "dist/windows/$env:VERSION/candidate"
+          $Installer = "$Dir/GuLuNote-$env:VERSION-windows-x64-setup.exe"
+          $Candidate = Get-Content -Raw "$Dir/candidate.json" | ConvertFrom-Json
+          $Report = Get-Content -Raw "$env:RUNNER_TEMP/acceptance/report.json" | ConvertFrom-Json
+          $Hash = (Get-FileHash $Installer -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($Candidate.dirty -or $Candidate.source_commit -ne $env:GITHUB_SHA -or
+              $Candidate.sha256 -ne $Hash -or $Report.installer_sha256 -ne $Hash -or
+              $Report.restart -ne 'passed') { throw 'Installer acceptance mismatch' }
+          Write-Host "Installer SHA256 $Hash"
+          $Cert = "$env:RUNNER_TEMP/recipient"
+          [IO.File]::WriteAllBytes("$Cert.cer", [Convert]::FromBase64String($env:RECIPIENT))
+          Invoke-Checked openssl.exe @('x509','-inform','DER','-in',"$Cert.cer",'-out',"$Cert.pem")
+          $Archive = "$env:RUNNER_TEMP/candidate.zip"
+          Compress-Archive -LiteralPath $Installer,"$Dir/candidate.json","$Dir/payload-manifest.json","$env:RUNNER_TEMP/acceptance/report.json","$env:RUNNER_TEMP/acceptance/browser/browser.json" -DestinationPath $Archive -CompressionLevel NoCompression
+          Invoke-Checked openssl.exe @('cms','-encrypt','-binary','-aes-256-cbc','-stream','-outform','DER','-in',$Archive,'-out',"$env:RUNNER_TEMP/candidate.cms","$Cert.pem")
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: github.event_name == 'workflow_dispatch' && inputs.recipient != ''
+        with:
+          name: windows-candidate-${{ github.run_id }}
+          path: ${{ runner.temp }}/candidate.cms
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
