@@ -1,3 +1,4 @@
+import { ask } from "../lib/confirm";
 import { backlinkURL, type BacklinkHit } from "../lib/backlink";
 import { savePendingEditor } from "../data/pending-editor";
 import { downloadBlob, safeName } from "../lib/export";
@@ -149,7 +150,12 @@ export function Attachments({
     try {
       await savePendingEditor(note.id);
       const rows = await reviewDeviceAssets(note, (message) =>
-        confirm(message),
+        ask({
+          title: "解除离线占用",
+          message,
+          confirm: "解除占用",
+          danger: true,
+        }),
       );
       setScan(
         rows.length ? rows : ["本次未解除任何占用，其他设备和未知依赖仍保留。"],
@@ -177,15 +183,19 @@ export function Attachments({
         if (r.protected.length)
           throw Error("仍有占用：" + r.protected.join("、"));
         if (
-          !confirm(
-            "永久清理原件 " +
+          !(await ask({
+            title: "永久清理原件",
+            message:
+              "永久清理原件 " +
               r.file_name +
               " · " +
               r.bytes +
               " 字节\nSHA-256 " +
               r.sha256 +
               "\n请确认所有设备的离线草稿均已同步。清理后无法恢复。",
-          )
+            confirm: "永久清理",
+            danger: true,
+          }))
         )
           return;
         await write("/deletions/originals", {
@@ -438,7 +448,9 @@ export function History({
           {confirm ? (
             <div className="danger-zone">
               <p>
-                将覆盖当前标题和正文，目录、标签、收藏不变。未保存编辑不会自动成为历史。
+                将覆盖当前标题和正文，目录、标签、收藏不变。
+                {!demoMode && "恢复前会把当前标题和正文另存为一个历史版本。"}
+                未保存编辑不会自动成为历史。
               </p>
               <button className="secondary" onClick={() => setConfirm(false)}>
                 取消

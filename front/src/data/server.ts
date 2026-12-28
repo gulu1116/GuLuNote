@@ -2263,7 +2263,7 @@ async function forgetGuard(key: string, attempt: string) {
 }
 export async function reviewDeviceAssets(
   note: Note,
-  ask: (message: string) => boolean,
+  ask: (message: string) => boolean | Promise<boolean>,
 ) {
   const origin = originalNote(note),
     db = await local;
@@ -2311,12 +2311,12 @@ export async function reviewDeviceAssets(
       )
       .join("\n");
     if (
-      !ask(
+      !(await ask(
         "解除本设备会话 " +
           writer.slice(-8) +
           " 对以下原件的离线占用？请先确认对应页面和草稿均已同步。解除后会重新检查引用，原件保留。\n" +
           impact,
-      )
+      ))
     )
       continue;
     await assertSettled(note.id, origin);
