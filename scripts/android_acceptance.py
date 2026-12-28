@@ -85,6 +85,15 @@ def check(playwright, origin, cdp, width, height, density):
     expect(field).to_have_value(title)
     expect(page.get_by_label("笔记 Markdown 内容", exact=True)).to_contain_text("手机与平板写入测试")
     layout()
+    page.goto(origin + "/home")
+    recent = page.locator(".notes-panel [data-note-id]").filter(has_text=title).first
+    expect(recent).to_be_visible()
+    expect(page.locator(".home-board")).not_to_contain_text("待整理笔记")
+    tap(recent)
+    expect(field).to_have_value(title)
+    tap(page.get_by_role("tab", name="Markdown", exact=True))
+    expect(page.locator(".cm-content").first).to_be_visible()
+    layout()
     page.goto(origin + "/planner")
     entry = page.get_by_label("新任务标题", exact=True)
     tap(entry)
@@ -114,7 +123,7 @@ def check(playwright, origin, cdp, width, height, density):
     layout()
     assert not errors, errors
     browser.close()
-    print("PASS rotation, save, reload, complete, undo, reports and storage", css_width, flush=True)
+    print("PASS rotation, save, reload, reopen from home, complete, undo, reports and storage", css_width, flush=True)
 
 
 if __name__ == "__main__":

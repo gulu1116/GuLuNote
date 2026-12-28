@@ -101,8 +101,6 @@ try:
             def send(question):
                 page.get_by_label("问题", exact=True).fill(question)
                 button("发送问题").click()
-                preview = page.get_by_role("dialog", name="核对本次发送")
-                preview.get_by_role("button", name="确认本次发送", exact=True).click()
 
             if phase == "layout":
                 for width, height in [
@@ -367,6 +365,9 @@ try:
                     timeout=25000
                 )
                 assert page.locator(".conversation-entry").count() == 1
+                expect(page.get_by_role("dialog", name="核对本次发送")).to_have_count(0)
+                expect(page.locator("button.citation:visible")).to_have_count(0)
+                page.locator(".answer-sources summary").first.click()
                 page.locator("button.citation").first.click()
                 expect(page.get_by_role("dialog")).to_contain_text("第一段")
                 page.get_by_role("button", name="关闭来源段落", exact=True).click()
@@ -488,6 +489,22 @@ try:
                 ] = "passed with simulated consent/model"
                 page.screenshot(path=str(out / "codex.png"))
             if phase == "common":
+                # A tab opened before a new build may request a retired editor chunk.
+                retired = []
+                def retire_chunk(route):
+                    retired.append(True)
+                    route.fulfill(status=404, body="retired")
+
+                page.route("**/assets/Editor-*.js", retire_chunk, times=1)
+                visit("/home")
+                expect(page.locator(".home-inbox")).to_have_count(0)
+                page.locator(".notes-panel [data-note-id]").first.click()
+                expect(page.locator(".cm-content")).to_contain_text("第一段", timeout=20000)
+                assert len(retired) == 1
+                assert "/notes/" + note["id"] in page.url
+                expect(page.get_by_text("Unexpected Application Error!", exact=True)).to_have_count(0)
+                results["retired_editor_chunk_recovers_at_the_same_note"] = "passed"
+
                 visit("/settings/appearance")
                 assert page.get_by_role("dialog").count() == 0
                 assert page.get_by_label("玻璃透明度").count() == 0

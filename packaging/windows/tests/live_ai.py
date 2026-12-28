@@ -22,13 +22,16 @@ class Acceptance:
         self.output, self.provider = Path(output), provider
         boot = self.get("/bootstrap")
         self.epoch = boot["library_epoch"]
+        self.authorization = boot["authorization_version"]
         self.client.headers["x-csrf-token"] = boot["csrf_token"]
         self.client.headers["x-library-epoch"] = self.epoch
+        self.client.headers["x-feature-version"] = boot["capabilities"]["feature_state"]["version"]
         self.result = {"kind": "real-ai", "library_id": boot["library_id"],
                        "provider_id": provider, "cases": [], "requests": [],
                        "complete": False}
         self.prefix = "真实验收-" + uuid4().hex[:8]
         self.notes = []
+        self.fixture_ids = set()
 
     def write(self):
         self.output.parent.mkdir(parents=True, exist_ok=True)
@@ -64,7 +67,32 @@ class Acceptance:
         return response.json().get("data")
 
     def post(self, path, **fields):
-        return self.command("POST", path, **fields)
+        if path in {"/ai/questions", "/ai/analyses", "/ai/organization/batches"}:
+            return self.submit(path, **fields)
+        result = self.command("POST", path, **fields)
+        if path in {"/notes", "/tasks"}:
+            self.fixture_ids.add(result["id"])
+        return result
+
+    def submit(self, path, **fields):
+        provider = next(p for p in self.get("/providers")["items"] if p["id"] == self.provider)
+        body = dict(fields, operation_id=str(uuid4()), library_id=self.result["library_id"],
+                    authorization_version=self.authorization, expected_provider_revision=provider["revision"])
+        review = self.command("POST", "/ai/scope-preview", **body)
+        assert review["previews"], "Empty preview"
+        for view in review["previews"]:
+            assert view["provider"]["id"] == self.provider
+            assert not view["scope"].get("include_global")
+            assert set(view["scope"].get("note_ids", [])) <= self.fixture_ids
+            assert set(view["history_ids"]) <= {r["id"] for r in self.result["requests"]}
+            for source in view["sources"]:
+                identifier = source["source_id"] if source["source_kind"] == "task" else source["note_id"]
+                assert identifier in self.fixture_ids, "Unexpected material in preview"
+        return self.command("POST", path, **body, confirmation=review["confirmation"], expires=review["expires"])
+
+    @staticmethod
+    def proof(result):
+        return {key: result["apply_origin"][key] for key in ("library_id", "authorization_version", "edit_token")}
 
     def put(self, path, **fields):
         return self.command("PUT", path, **fields)
@@ -108,13 +136,16 @@ class Acceptance:
     def save(self, note, body):
         n = self.get("/notes/" + note["id"])
         return self.put(f"/notes/{n['id']}/content", writer_id=str(uuid4()), client_seq="1",
+                        library_id=n["library_id"], edit_token=n["edit_token"], base_content_hash=n["content_hash"],
                         base_revision=n["revision"], save_kind="manual", title=n["title"], markdown=body)
 
     def run(self):
         with self.case("official_account_and_available_model"):
-            assert self.get(f"/providers/{self.provider}/codex/status")["authenticated"]
-            models = self.get(f"/providers/{self.provider}/models")["items"]
             p = next(p for p in self.get("/providers")["items"] if p["id"] == self.provider)
+            assert p["kind"] != "mock"
+            if p["kind"] == "codex":
+                assert self.get(f"/providers/{self.provider}/codex/status")["authenticated"]
+            models = self.get(f"/providers/{self.provider}/models")["items"]
             self.result["model"] = p["model"]
             assert p["model"] in {m.get("id") for m in models} | {m.get("model") for m in models}
         for agent in (False, True):
@@ -164,7 +195,8 @@ class Acceptance:
                     self.put("/ai/cards/" + card, expected_revision="1", user_notes="人工备注必须保留")
                     assert self.get("/ai/cards/" + card)["payload"]["user_notes"] == "人工备注必须保留"
                     self.project_card = card
-        for query in ("搜索导入验收资料，再读取完整笔记，说明校验值及覆盖限制。", "搜索旧方案和当前结论，说明50篇与17篇的适用条件。"):
+        for query in ("请调用 search_notes 搜索导入验收资料，再用 read_note 读取完整笔记，说明校验值及覆盖限制。",
+                      "请调用 search_notes 搜索旧方案和当前结论，用 read_note 核实，说明50篇与17篇的适用条件。"):
             with self.case("agent_bounded_search_read_" + query):
                 r = self.ask(query, ids=[n["id"] for n in self.notes[:3]], mode="agent")
                 self.cited(r, "17")
@@ -203,9 +235,11 @@ class Acceptance:
             replacement = r["result_json"]["replacement"]
             assert "17" in replacement and re.search("禁止|不得|不能|不可", replacement)
             assert self.get("/notes/" + n["id"])["markdown"] == n["markdown"], "Preview modified original"
-            applied = self.post("/ai/selection/apply", request_id=r["id"], expected_revision=n["revision"], action="replace")
-            replay = self.post("/ai/selection/apply", request_id=r["id"], expected_revision=n["revision"], action="replace")
-            assert replay["id"] == applied["id"] and replay["already_applied"]
+            fields = dict(operation_id=str(uuid4()), request_id=r["id"], expected_revision=n["revision"],
+                          action="replace", **self.proof(r))
+            applied = self.post("/ai/selection/apply", **fields)
+            replay = self.post("/ai/selection/apply", **fields)
+            assert replay == applied
             self.post(f"/ai/selection/{applied['id']}/undo")
             assert self.get("/notes/" + n["id"])["markdown"] == n["markdown"]
         for mode in ("basic", "agent"):
@@ -215,7 +249,7 @@ class Acceptance:
                 value = r["result_json"]
                 assert value["summary"].strip() and value["coverage"]["complete"]
                 fields = {k: r["analysis"][k] for k in ("source_revision", "tree_revision", "content_hash")}
-                applied = self.post(f"/ai/analyses/{r['id']}/apply", tag_names=[self.prefix + "-标签"], **fields)
+                applied = self.post(f"/ai/analyses/{r['id']}/apply", tag_names=[self.prefix + "-标签"], **fields, **self.proof(r))
                 assert self.get("/notes/" + n["id"])["markdown"] == n["markdown"]
                 self.post(f"/ai/organization/operations/{applied['operation_id']}/undo")
                 assert self.get("/notes/" + n["id"])["markdown"] == n["markdown"]
@@ -241,11 +275,13 @@ class Acceptance:
             assert all(i["result"]["state"] == "completed" for i in b["items"]), "An individual analysis failed"
         with self.case("linked_task_status_is_real_evidence"):
             task = self.post("/tasks", title="备份核验 TASK-519", note_ids=[self.notes[0]["id"]])
-            scope = {"kind": "selected_notes", "note_ids": [self.notes[0]["id"]], "include_tasks": True}
+            scope = {"kind": "selected_notes", "note_ids": [self.notes[0]["id"]], "include_tasks": True, "task_ids": [task["id"]]}
             r = self.ask("关联待办 TASK-519 的标题和状态是什么？请引用待办来源。", scope=scope)
             self.cited(r, "TASK-519")
             assert any(e["source_kind"] == "task" and e["evidence_id"] in r["result_json"]["citations"] for e in r["evidence"])
-            self.put(f"/tasks/{task['id']}/completion", expected_revision=task["revision"], completed=True)
+            self.put(f"/tasks/{task['id']}/completion", expected_revision=task["revision"], completed=True,
+                     library_id=task["library_id"], authorization_version=task["authorization_version"],
+                     edit_token=task["edit_token"])
             r = self.ask("关联待办 TASK-519 现在是否已经完成？请引用实际状态。", scope=scope)
             self.cited(r, "已完成")
         with self.case("real_pdf_extraction_page_citation_and_answer"):
@@ -272,7 +308,9 @@ class Acceptance:
             ack = self.post(f"/assets/{asset}/ai-text")
             job = self.wait("/jobs/" + ack["job_id"], {"succeeded", "failed", "needs_confirmation"})
             assert job["state"] == "succeeded", "Native PDF extraction failed"
-            r = self.ask("PDF附件里的校验码是什么？请引用对应页。", scope={"kind": "selected_notes", "note_ids": [n["id"]], "pdf_asset_ids": [asset]})
+            r = self.ask("PDF附件里的校验码是什么？请引用对应页。", scope={
+                "kind": "selected_notes", "note_ids": [n["id"]], "pdf_asset_ids": [asset], "pdf_pages": {asset: [1]},
+            })
             self.cited(r, "PDF-8391")
             assert any(e["source_kind"] == "pdf" and str(e["anchor"]) == "1" and e["evidence_id"] in r["result_json"]["citations"] for e in r["evidence"])
         with self.case("confirmed_destination_moves_once_and_undo_preserves_body"):
@@ -280,7 +318,8 @@ class Acceptance:
             r = self.completed(self.post("/ai/analyses", note_id=n["id"], source_revision=n["revision"], provider_id=self.provider, mode="basic"))
             fields = {k: r["analysis"][k] for k in ("source_revision", "tree_revision", "content_hash")}
             target_path = next(f["path"] for f in r["result_json"]["folder_context"] if f["folder_id"] == self.target)
-            applied = self.post(f"/ai/analyses/{r['id']}/apply", manual_selection=True, target_path=target_path, folder_id=self.target, **fields)
+            applied = self.post(f"/ai/analyses/{r['id']}/apply", manual_selection=True, target_path=target_path,
+                                folder_id=self.target, **fields, **self.proof(r))
             assert self.get("/notes/" + n["id"])["folder_id"] == self.target
             self.post(f"/ai/organization/operations/{applied['operation_id']}/undo")
             current = self.get("/notes/" + n["id"])
@@ -294,19 +333,25 @@ class Acceptance:
                                    mode=mode, target_folder_id=self.target if mode == "organize" else None,
                                    keywords=[keyword], tag_names=[self.prefix + "-自动"], enabled=True, daily_limit=1)
                 rule = self.post("/ai/organization/rules", **rule_fields)
-                assert self.post(f"/ai/organization/rules/{rule['id']}/run")["queued"] == 1
-                deadline = time.monotonic() + 180
-                while True:
-                    current = self.get("/notes/" + n["id"])
-                    state = self.get(f"/notes/{n['id']}/ai-state")
-                    if mode == "organize" and current["folder_id"] == self.target:
-                        break
-                    if mode == "suggest" and state["latest_success"]:
-                        break
-                    assert time.monotonic() < deadline, "Automatic rule did not finish"
-                    time.sleep(0.5)
-                assert current["markdown"] == n["markdown"]
-                self.post("/ai/organization/rules", id=rule["id"], expected_revision=rule["revision"], **{**rule_fields, "enabled": False})
+                try:
+                    view = self.get("/ai/organization/rules?preview=" + rule["id"])
+                    assert [item["id"] for item in view["items"]] == [n["id"]]
+                    ack = self.post(f"/ai/organization/rules/{rule['id']}/run", edit_token=view["edit_token"])
+                    assert ack["queued"] == 1
+                    deadline = time.monotonic() + 180
+                    while True:
+                        current = self.get("/notes/" + n["id"])
+                        state = self.get(f"/notes/{n['id']}/ai-state")
+                        if mode == "organize" and current["folder_id"] == self.target:
+                            break
+                        if mode == "suggest" and state["latest_success"]:
+                            break
+                        assert time.monotonic() < deadline, "Automatic rule did not finish"
+                        time.sleep(0.5)
+                    assert current["markdown"] == n["markdown"]
+                finally:
+                    self.post("/ai/organization/rules", id=rule["id"], expected_revision=rule["revision"],
+                              **{**rule_fields, "enabled": False})
                 self.command("POST", f"/ai/organization/rules/{rule['id']}/run", status=(422,))
                 if mode == "suggest":
                     assert current["folder_id"] == roots["inbox"]

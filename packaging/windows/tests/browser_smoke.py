@@ -68,6 +68,11 @@ def run(origin, output, provider=None):
             page.locator(".katex").first.wait_for()
             page.locator(".diagram svg").first.wait_for()
             page.screenshot(path=str(output / "editor.png"), full_page=True)
+            page.goto(origin + "/home")
+            page.locator(".notes-panel [data-note-id]").filter(has_text=name).first.click()
+            expect(page.get_by_label("笔记标题", exact=True)).to_have_value(name)
+            page.get_by_role("tab", name="Markdown", exact=True).click()
+            expect(page.locator(".cm-content").first).to_be_visible()
         if url:
             with case("offline_draft_survives_reload_and_reconnects"):
                 try:
@@ -178,10 +183,11 @@ def run(origin, output, provider=None):
                 choice.select_option(provider)
                 page.get_by_label("问题", exact=True).fill("导入验收资料里的校验值 GULU-42 是什么？请引用来源。")
                 page.get_by_role("button", name="发送问题", exact=True).click()
-                preview = page.get_by_role("dialog", name="核对本次发送")
-                preview.get_by_role("button", name="确认本次发送", exact=True).click()
                 answer = page.locator(".conversation-entry").last.locator(".answer-body")
                 expect(answer).to_contain_text("GULU-42", timeout=150000)
+                expect(page.get_by_role("dialog", name="核对本次发送")).to_have_count(0)
+                expect(answer.locator("button.citation:visible")).to_have_count(0)
+                answer.locator(".answer-sources summary").first.click()
                 answer.locator("button.citation").first.click()
                 page.get_by_role("heading", name="来源段落", exact=True).wait_for()
                 page.locator("blockquote").last.wait_for()
