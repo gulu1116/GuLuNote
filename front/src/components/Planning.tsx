@@ -1,3 +1,4 @@
+import { ask, discard } from "../lib/confirm";
 import {
   useEffect,
   useRef,
@@ -224,16 +225,20 @@ export function Planning({
       document.removeEventListener("visibilitychange", tick);
     };
   }, []);
-  function go(day: string) {
+  async function go(day: string, grid?: HTMLElement) {
     if (!day) return;
-    if (adding && draft && !window.confirm("放弃尚未添加的事项，切换日期？"))
+    if (
+      adding &&
+      draft &&
+      !(await discard("放弃尚未添加的事项，切换日期？", "放弃输入"))
+    )
       return;
     add("");
     type("");
     edit(undefined);
     locate("");
+    reveal.current = grid ?? null;
     navigate(day);
-    return true;
   }
   function revealDetail(grid: HTMLElement) {
     const panel = grid.nextElementSibling;
@@ -281,10 +286,12 @@ export function Planning({
       const values = moveFields(item, m.from, m.to, zone, m.intent);
       if (
         m.current &&
-        !window.confirm(
-          "保留最新版本的其他内容，重新应用以下排期？\n" +
-            describe({ ...item, ...values }),
-        )
+        !(await ask({
+          title: "重新应用排期",
+          message: "保留最新版本的其他内容，重新应用以下排期？",
+          detail: [describe({ ...item, ...values })],
+          confirm: "应用排期",
+        }))
       )
         return;
       const ok = await perform({
@@ -593,7 +600,7 @@ export function Planning({
                 onClick={(e) => {
                   const grid = e.currentTarget.parentElement!;
                   if (day === selected) revealDetail(grid);
-                  else if (go(day)) reveal.current = grid;
+                  else void go(day, grid);
                 }}
                 onDrop={(e) => {
                   if (!year) drop(e, day);

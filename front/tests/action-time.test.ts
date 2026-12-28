@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   localFacts,
+  labelTime,
   occupies,
   offsets,
   inZone,
@@ -21,6 +22,19 @@ const t = (fields: Partial<Task>): Task => ({
 });
 const zone = "Asia/Shanghai";
 describe("库日排期", () => {
+  it("改期确认区分夏令时切换时的两个本地时间，全天日期不附加时区", () => {
+    expect(labelTime("2026-11-01T01:30-04:00")).toBe(
+      "2026-11-01 01:30 (UTC-04:00)",
+    );
+    expect(labelTime("2026-11-01T01:30-05:00")).toBe(
+      "2026-11-01 01:30 (UTC-05:00)",
+    );
+    expect(labelTime("2026-12-25T09:00+08:00")).toBe(
+      "2026-12-25 09:00 (UTC+08:00)",
+    );
+    expect(labelTime("2026-12-25")).toBe("2026-12-25");
+    expect(labelTime()).toBe("");
+  });
   it("六个旧样本和同日新范围分开", () => {
     const yesterday = "2026-12-15",
       today = "2026-12-16",

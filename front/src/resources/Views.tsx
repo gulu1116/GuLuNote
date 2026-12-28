@@ -4,6 +4,7 @@ import { api, write } from "../data/server";
 import { useLibrary } from "../data/context";
 import { readTask } from "../data/tasks";
 import { expected } from "../captures/client";
+import { ask, askText } from "../lib/confirm";
 import { Empty, Icon } from "../components/Primitives";
 import {
   type Controls,
@@ -148,7 +149,11 @@ export function Views({ c, id }: { c: Controls; id?: string }) {
     // 任务可直接重开，列表与看板共用同一套状态切换。
     if (
       kind !== "task" &&
-      !confirm("将「" + row.title + "」改为" + labels[to] + "？")
+      !(await ask({
+        title: "更改状态",
+        message: "将「" + row.title + "」改为" + labels[to] + "？",
+        confirm: "更改状态",
+      }))
     )
       return;
     lock(true);
@@ -291,8 +296,15 @@ export function Views({ c, id }: { c: Controls; id?: string }) {
                   disabled={c.busy}
                   aria-label="删除视图"
                   title="删除视图"
-                  onClick={() => {
-                    if (confirm("删除该视图？其中的内容将保留。"))
+                  onClick={async () => {
+                    if (
+                      await ask({
+                        title: "删除视图",
+                        message: "只删除这个保存的视图，其中的资料都会保留。",
+                        confirm: "删除视图",
+                        danger: true,
+                      })
+                    )
                       void c
                         .save("views/" + id + "/delete", {
                           expected_revision: String(saved.revision),
@@ -612,8 +624,13 @@ export function Favorites({ c }: { c: Controls }) {
     <>
       <button
         className="secondary"
-        onClick={() => {
-          const title = prompt("新建收藏组")?.trim();
+        onClick={async () => {
+          const title = await askText({
+            title: "新建收藏组",
+            message: "为收藏组取一个名称。",
+            input: { label: "组名", maxLength: 128 },
+            confirm: "创建",
+          });
           if (title) void c.save("groups", { title }).catch(() => {});
         }}
       >
@@ -633,8 +650,15 @@ export function Favorites({ c }: { c: Controls }) {
           {g.id && (
             <button
               className="text-button"
-              onClick={() => {
-                if (confirm("删除组并将收藏移回未分组？"))
+              onClick={async () => {
+                if (
+                  await ask({
+                    title: "删除收藏组",
+                    message: "组内的收藏会移回未分组，不会被删除。",
+                    confirm: "删除组",
+                    danger: true,
+                  })
+                )
                   void c
                     .save("groups/" + g.id + "/delete", {
                       expected_revision: String(g.revision),

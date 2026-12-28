@@ -1,3 +1,4 @@
+import { ask } from "../lib/confirm";
 import { asChecklist } from "./checklist";
 import { useEffect, useRef, useState } from "react";
 import { Icon, Modal } from "../components/Primitives";
@@ -396,8 +397,15 @@ export function Composer({
                   <button
                     className="text-button"
                     aria-label={"移除 " + f.file.name}
-                    onClick={() => {
-                      if (confirm("取消上传并移除 " + f.file.name + "？"))
+                    onClick={async () => {
+                      if (
+                        await ask({
+                          title: "移除附件",
+                          message: "取消上传并移除「" + f.file.name + "」？",
+                          confirm: "移除附件",
+                          danger: true,
+                        })
+                      )
                         void removePendingFile(row, f)
                           .then(() => {
                             setIssue("");

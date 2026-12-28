@@ -1,3 +1,4 @@
+import { ask } from "../lib/confirm";
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, write } from "../data/server";
@@ -309,9 +310,14 @@ export default function Dates() {
                       {filter !== "trash" && (
                         <button
                           className="text-button"
-                          onClick={() => {
+                          onClick={async () => {
                             if (
-                              confirm("移入回收区？已创建的日程和提醒将保留。")
+                              await ask({
+                                title: "移入回收区",
+                                message: "已创建的日程和提醒将保留。",
+                                confirm: "移入回收区",
+                                danger: true,
+                              })
                             )
                               void update(r, { state: "trash" });
                           }}

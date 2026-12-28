@@ -1,3 +1,4 @@
+import { ask, askText } from "../lib/confirm";
 import "../styles/note-workspace.css";
 import { moveNoteFocus, toggleSelection } from "./note-list";
 import { NoteBatch } from "../components/NoteBatch";
@@ -246,18 +247,40 @@ export function Library() {
   async function changeTag(action: string) {
     const source = tagOptions().find((t) => t.name === tag);
     if (!source) throw Error("标签已变化，请刷新");
+    const title =
+      action === "merge"
+        ? "合并标签"
+        : action === "delete"
+          ? "删除标签"
+          : "重命名标签";
     const target =
       action === "delete"
         ? ""
-        : prompt(action === "merge" ? "输入要合入的已有标签" : "输入新名称");
+        : await askText({
+            title,
+            message: "当前标签为「" + source.name + "」。",
+            input: {
+              label: action === "merge" ? "要合入的已有标签" : "新名称",
+              maxLength: 128,
+            },
+            confirm: "查看影响",
+          });
     if (target === null) return;
     const path = "/tags/" + source.id + "/changes";
     const body = { action, target, expected_revision: source.revision };
     const preview = await write(path, body);
     if (
-      !confirm(
-        "将影响 " + preview.notes + " 篇笔记，原标签筛选须重新选择。继续？",
-      )
+      !(await ask({
+        title,
+        message:
+          "「" +
+          source.name +
+          "」" +
+          (target ? " → 「" + target + "」" : " 将被删除"),
+        detail: ["将影响 " + preview.notes + " 篇笔记，原标签筛选须重新选择。"],
+        confirm: title,
+        danger: action !== "rename",
+      }))
     )
       return;
     await write(path, { ...body, confirmation: preview.confirmation });

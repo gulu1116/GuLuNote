@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { Icon } from "../components/Primitives";
+import { CardIcon, Icon } from "../components/Primitives";
 import { useLibrary } from "../data/context";
 import { persist, proof } from "../data/edit-session";
 import { savePendingEditor } from "../data/pending-editor";
@@ -272,7 +272,10 @@ export function InlineTodos({ compact = false }: { compact?: boolean }) {
       className={"capture-panel glass" + (compact ? " home-inline" : "")}
     >
       <div className="capture-bar">
-        <strong>文内待办</strong>
+        <strong>
+          {compact && <CardIcon name="tasks" tone="teal" />}
+          文内待办
+        </strong>
         {compact ? (
           <>
             {list && <small title="未完成">{list.pending}</small>}

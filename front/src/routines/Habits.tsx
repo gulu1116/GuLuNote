@@ -2,6 +2,7 @@ import { useSearchParams } from "react-router-dom";
 import { useRef, useState } from "react";
 import { Icon, Modal } from "../components/Primitives";
 import { type Clock, useRoutine, percent, moveDay } from "./shared";
+import { ask as askConfirm } from "../lib/confirm";
 
 type Habit = {
   id: string;
@@ -51,6 +52,7 @@ export default function Habits() {
   const [retry, setRetry] = useState<{ day: string; create: boolean }>();
   const [message, setMessage] = useState("");
   const [ask, setAsk] = useState("");
+  const [issue, setIssue] = useState("");
   const [deferred, setDeferred] = useState("");
   const { data, submit, busy, warning, error } = useRoutine<State>(
     "/habits",
@@ -378,16 +380,26 @@ export default function Habits() {
                           if (
                             action === "purge" &&
                             impact &&
-                            !confirm(
-                              "永久清除「" +
+                            !(await askConfirm({
+                              title: "永久清除",
+                              message:
+                                "「" +
                                 row.title +
                                 "」的 " +
                                 impact.count +
-                                " 天打卡和全部计划？已写入的 " +
-                                impact.dates.length +
-                                " 篇日记保留普通文字。" +
-                                impact.dates.join("、"),
-                            )
+                                " 天打卡和全部计划将被永久清除，无法恢复。",
+                              detail: impact.dates.length
+                                ? [
+                                    "已写入的 " +
+                                      impact.dates.length +
+                                      " 篇日记保留为普通文字：" +
+                                      impact.dates.slice(0, 8).join("、") +
+                                      (impact.dates.length > 8 ? " 等" : ""),
+                                  ]
+                                : undefined,
+                              confirm: "永久清除",
+                              danger: true,
+                            }))
                           )
                             return;
                           await submit({
@@ -484,7 +496,8 @@ export default function Habits() {
               e.preventDefault();
               const fields = new FormData(e.currentTarget);
               const days = fields.getAll("weekday").map(Number);
-              if (!days.length) return alert("请至少选择一个计划日。");
+              if (!days.length) return setIssue("请至少选择一个计划日。");
+              setIssue("");
               const result = await submit({
                 action: editing ? "edit" : "create",
                 ...(editing ? identity(editing) : {}),
@@ -609,6 +622,7 @@ export default function Habits() {
                 defaultValue={editing?.remark}
               />
             </label>
+            {issue && <span role="alert">{issue}</span>}
             {error && <span role="alert">{error}</span>}
             <button className="primary" disabled={busy}>
               {editing ? "保存修改" : "创建目标"}

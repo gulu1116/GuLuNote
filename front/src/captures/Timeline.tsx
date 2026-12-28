@@ -4,7 +4,8 @@ import { normalizePlanDate, plainText, shiftPlanDate } from "../lib/domain";
 import { calendarLabel, dayQuery } from "./calendar";
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { AnchoredMenu, Icon, Modal } from "../components/Primitives";
+import { AnchoredMenu, CardIcon, Icon, Modal } from "../components/Primitives";
+import { ask as askConfirm } from "../lib/confirm";
 import { useLibrary } from "../data/context";
 import {
   api,
@@ -369,7 +370,7 @@ export function CaptureEntry({
                     )}
                     <button
                       disabled={busy}
-                      onClick={() => {
+                      onClick={async () => {
                         const repair =
                           row.projection_state === "trashed"
                             ? "replace"
@@ -377,15 +378,29 @@ export function CaptureEntry({
                               ? "repair"
                               : undefined;
                         if (
-                          confirm(
-                            row.day_key +
+                          await askConfirm({
+                            title:
+                              repair === "replace"
+                                ? "解绑另建"
+                                : repair
+                                  ? "修复捕捉区"
+                                  : "补入日记",
+                            message:
+                              row.day_key +
                               " · " +
                               (repair === "replace"
                                 ? "解除已回收日记的绑定，另建日记？"
                                 : repair
                                   ? "在文末恢复缺失的捕捉标记？"
                                   : "只将这条原记录补入当日日记？"),
-                          )
+                            confirm:
+                              repair === "replace"
+                                ? "解绑另建"
+                                : repair
+                                  ? "修复"
+                                  : "补入日记",
+                            danger: repair === "replace",
+                          })
                         )
                           void change("/attach-day", { repair });
                       }}
@@ -409,8 +424,16 @@ export function CaptureEntry({
                 )}
                 <button
                   disabled={busy}
-                  onClick={() => {
-                    if (!prefs.confirmTrash || confirm("移入速记回收站？"))
+                  onClick={async () => {
+                    if (
+                      !prefs.confirmTrash ||
+                      (await askConfirm({
+                        title: "移入回收站",
+                        message: "这条速记会移入速记回收站，可以在那里恢复。",
+                        confirm: "移入回收站",
+                        danger: true,
+                      }))
+                    )
                       void change("/trash");
                   }}
                 >
@@ -988,7 +1011,10 @@ export function CaptureCard() {
   return (
     <section className="glass capture-panel home-captures">
       <div className="capture-bar">
-        <strong>未处理速记</strong>
+        <strong>
+          <CardIcon name="edit" tone="amber" />
+          未处理速记
+        </strong>
         {page && <small title="最近 30 天">{page.items.length}</small>}
         <Link to="/captures" aria-label="查看全部速记" title="查看全部速记">
           <Icon name="arrow" />

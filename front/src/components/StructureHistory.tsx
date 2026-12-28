@@ -1,3 +1,4 @@
+import { ask } from "../lib/confirm";
 import { useEffect, useState } from "react";
 import { Modal, ErrorMessage } from "./Primitives";
 import { structureHistory, undoStructure } from "../data/server";
@@ -41,7 +42,15 @@ export function StructureHistory({
     };
   }, [note.id, note.origin?.edit_token]);
   async function undo(item: NonNullable<typeof result>["items"][number]) {
-    if (!result || !confirm("仅撤销此字段并保留其它修改？")) return;
+    if (
+      !result ||
+      !(await ask({
+        title: "撤销字段修改",
+        message: "仅撤销此字段并保留其它修改？",
+        confirm: "撤销修改",
+      }))
+    )
+      return;
     setBusy(true);
     try {
       await savePendingEditor(note.id);
