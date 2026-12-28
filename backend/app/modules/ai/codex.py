@@ -56,7 +56,8 @@ def call(config, library_id, provider_id, action, _timeout=210, _authorize=None,
             code = payload["error"]
             raise Problem(code, MESSAGES.get(code, "Codex 请求未完成，请检查授权服务"), 422)
         return payload["data"]
-    socket = os.getenv("GULUNOTE_CODEX_SOCKET", str(config.root / "runtime/codex/bridge.sock"))
+    ipc = Path(os.getenv("GULUNOTE_CODEX_IPC") or config.root / "runtime/codex")
+    socket = os.getenv("GULUNOTE_CODEX_SOCKET") or str(ipc / "bridge.sock")
     if not Path(socket).is_socket():
         raise Problem("CODEX_UNAVAILABLE", MESSAGES["CODEX_UNAVAILABLE"], 503)
     try:
