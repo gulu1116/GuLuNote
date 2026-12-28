@@ -1,6 +1,7 @@
 """Touch journeys on a disposable Android emulator with an isolated test library."""
 
 import argparse
+import json
 from contextlib import contextmanager, nullcontext
 import os
 import subprocess
@@ -53,19 +54,29 @@ def check(playwright, origin, cdp, width, height, density, *, lan):
     device("wm", "size", f"{width}x{height}")
     device("input", "keyevent", "KEYCODE_WAKEUP")
     device("wm", "dismiss-keyguard")
-    device("am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", origin, "com.android.chrome")
+    # Chrome restores old tabs after a force-stop. Use a distinct URL to identify this launch,
+    # and verify the service from the emulator before navigating to the actual app.
+    probe = origin + "/api/v1/health/ready?probe=" + uuid4().hex
+    started = time.monotonic()
+    device("am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", probe, "com.android.chrome")
     with httpx.Client(trust_env=False, timeout=2) as client:
         for _ in range(40):
             try:
-                if client.get(cdp + "/json/version").is_success:
+                tabs = client.get(cdp + "/json/list").raise_for_status().json()
+                if any(t["type"] == "page" and t["url"] == probe for t in tabs):
                     break
             except httpx.HTTPError:
                 pass
             time.sleep(1)
         else:
-            raise RuntimeError("Android Chrome did not become ready")
+            raise RuntimeError("Android Chrome did not open the requested readiness URL")
     browser = playwright.chromium.connect_over_cdp(cdp)
-    page = browser.contexts[0].pages[0]
+    context = browser.contexts[0]
+    page = next(p for p in context.pages if p.url == probe)
+    page.bring_to_front()
+    page.wait_for_load_state()
+    assert json.loads(page.locator("pre").inner_text())["data"]["ready"]
+    print(f"Android readiness OK, {len(context.pages)} tabs, {time.monotonic() - started:.1f}s", flush=True)
     page.set_default_timeout(30000)
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
@@ -88,8 +99,13 @@ def check(playwright, origin, cdp, width, height, density, *, lan):
         assert page.evaluate("""() => [document.documentElement, document.querySelector('.workspace')]
             .every(el => el.scrollWidth <= el.clientWidth + 1)""")
 
-    page.goto(origin + "/home")
+    started = time.monotonic()
+    response = page.goto(origin + "/home", wait_until="domcontentloaded")
+    assert response and response.ok
+    print(f"Android home DOM ready {time.monotonic() - started:.1f}s", flush=True)
     layout()
+    page.wait_for_load_state()
+    print(f"Android workspace loaded {time.monotonic() - started:.1f}s", flush=True)
     if lan:
         assert page.evaluate("location.origin") == origin
         assert not page.evaluate("window.isSecureContext")
@@ -147,6 +163,22 @@ def check(playwright, origin, cdp, width, height, density, *, lan):
     tap(page.locator("button.kpi:enabled").last)
     expect(page.locator("button.kpi[aria-pressed=true]")).to_have_count(1)
     layout()
+    page.goto(origin + "/reports?tab=time&view=balance")
+    tap(button("人生设置"))
+    dialog = page.get_by_role("dialog", name="人生设置")
+    dialog.locator("input[name=birth]").fill("1988-02-29")
+    tap(dialog.get_by_role("button", name="保存到本机"))
+    expect(page.locator(".life-curve")).to_be_visible()
+    page.reload()
+    expect(button("人生余额")).to_have_attribute("aria-pressed", "true")
+    expect(page.get_by_role("button", name="人生曲线", exact=True)).to_have_count(0)
+    expect(page.locator(".life-overview")).to_contain_text("个百分点")
+    layout()
+    tap(button("人生设置"))
+    expect(dialog.locator("input[name=birth]")).to_have_value("1988-02-29")
+    tap(dialog.get_by_role("button", name="清空个人设置"))
+    expect(page.locator(".life-curve")).to_have_count(0)
+    print(f"PASS life report, save, reload and clear {css_width}", flush=True)
     if lan:
         page.goto(origin + "/settings/connection")
         expect(button("关闭局域网访问")).to_be_disabled()
