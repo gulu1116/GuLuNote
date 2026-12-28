@@ -151,6 +151,45 @@ export function AppShell() {
     };
   }, [location.key, position]);
   const label = routeLabel(path);
+  // 切换到另一个模块时页面淡入、标题轻微上移。只改透明度和标题位移，
+  // 页面里固定定位的面板不受影响；同一模块内切换目录、笔记或标签页不播放。
+  const section = path.split("/")[1] || "";
+  const ready = !!data;
+  useLayoutEffect(() => {
+    const main = document.getElementById("main-content");
+    if (
+      !ready ||
+      !main ||
+      typeof main.animate !== "function" ||
+      document.body.classList.contains("reduce-motion") ||
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+    )
+      return;
+    const easing = "cubic-bezier(0.2, 0.8, 0.2, 1)";
+    const pages = Array.from(main.children).filter(
+      (el): el is HTMLElement =>
+        el instanceof HTMLElement &&
+        !el.matches(".mobile-head, .topbar, .footer"),
+    );
+    const animations = pages.map((el) =>
+      el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220, easing }),
+    );
+    const head = pages
+      .map((el) =>
+        el.matches(".page-head")
+          ? el
+          : el.querySelector<HTMLElement>(".page-head"),
+      )
+      .find(Boolean);
+    if (head)
+      animations.push(
+        head.animate(
+          [{ transform: "translateY(6px)" }, { transform: "none" }],
+          { duration: 320, easing },
+        ),
+      );
+    return () => animations.forEach((a) => a.cancel());
+  }, [section, ready]);
   useEffect(() => {
     setMenu(false);
     if (

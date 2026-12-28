@@ -1,0 +1,199 @@
+/* 视觉令牌：中性色、语义色、图表色、层级阴影与动效。最后加载，覆盖早期样式里的同名变量。
+   中性色带一点与强调色同向的冷调，图表色取相近明度、中等饱和度，深浅色各一组。 */
+@media screen {
+  body {
+    --ink: #1f2329;
+    --sub: #5c6270;
+    --muted: #5c6270;
+    --soft: #eef0f4;
+    --line: #dfe2e8;
+    --control-line: #858a96;
+    --canvas: #f5f6f8;
+    background: var(--canvas);
+  }
+  body.dark {
+    --ink: #e9eaee;
+    --sub: #b4b8c2;
+    --muted: #b4b8c2;
+    --paper: 38, 39, 43;
+    --soft: #33353c;
+    --line: #464951;
+    --control-line: #8a8f9b;
+    --canvas: #1b1c1f;
+    background: var(--canvas);
+  }
+}
+body {
+  --tone-blue: var(--accent);
+  --tone-teal: #2a8576;
+  --tone-amber: #b7802b;
+  --tone-rose: #be5268;
+  --tone-violet: #7160bd;
+  --tone-slate: #848a97;
+  --success: var(--tone-teal);
+  --warning: var(--tone-amber);
+  --danger: #b4402f;
+  --shadow-xs: 0 1px 2px rgb(20 26 38 / 4%);
+  --shadow-md:
+    0 12px 28px -14px rgb(20 26 38 / 24%), 0 3px 8px -4px rgb(20 26 38 / 8%);
+  --radius-card: 14px;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --dur-1: 0.12s;
+  --dur-2: 0.2s;
+  --dur-3: 0.42s;
+}
+body.dark {
+  --tone-blue: var(--accent);
+  --tone-teal: #62bfae;
+  --tone-amber: #dcad5c;
+  --tone-rose: #ea8a9c;
+  --tone-violet: #ab9df2;
+  --tone-slate: #9aa0ad;
+  --danger: #f0a295;
+  --shadow-xs: none;
+  --shadow-md:
+    0 14px 30px -14px rgb(0 0 0 / 75%), 0 3px 8px -4px rgb(0 0 0 / 40%);
+}
+[data-tone] {
+  --tone: var(--accent);
+}
+[data-tone="blue"] {
+  --tone: var(--tone-blue);
+}
+[data-tone="teal"] {
+  --tone: var(--tone-teal);
+}
+[data-tone="amber"] {
+  --tone: var(--tone-amber);
+}
+[data-tone="rose"] {
+  --tone: var(--tone-rose);
+}
+[data-tone="violet"] {
+  --tone: var(--tone-violet);
+}
+[data-tone="slate"] {
+  --tone: var(--tone-slate);
+}
+
+::selection {
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+}
+@media screen {
+  .workspace,
+  .workspace-tools,
+  .detail-dialog .detail-body {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--sub) 34%, transparent) transparent;
+  }
+  /* 旧主题遗留的绿色连接状态点改为语义色。 */
+  .status-dot:not(.demo-dot, .error-dot) {
+    background: var(--success);
+  }
+  .primary:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--accent) 88%, black);
+    box-shadow: 0 4px 12px -6px
+      color-mix(in srgb, var(--accent) 70%, transparent);
+  }
+  body.dark .primary:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--accent) 84%, white);
+  }
+  .danger-button:hover:not(:disabled) {
+    background: color-mix(in srgb, #a23f39 88%, black);
+  }
+  /* 交付包样式里残留的绿色：深色主按钮文字、选中导航（手机菜单仍在使用）和任务勾选框。 */
+  body.dark .primary {
+    color: #15171b;
+  }
+  .nav.active {
+    color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 11%, transparent);
+    box-shadow: none;
+  }
+  .mobile-menu-grid .nav.active {
+    border-color: color-mix(in srgb, var(--accent) 40%, var(--line));
+  }
+  .check {
+    border-color: color-mix(in srgb, var(--control-line) 85%, transparent);
+  }
+  .check:hover:not(:disabled) {
+    border-color: var(--accent);
+  }
+}
+
+/* 卡片标题前的小图标，以色调区分不同卡片。 */
+.card-icon {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  color: var(--tone, var(--accent));
+  background: color-mix(in srgb, var(--tone, var(--accent)) 13%, transparent);
+}
+.card-icon.small {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+}
+.card-icon svg {
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.8;
+}
+.card-icon.small svg {
+  width: 14px;
+  height: 14px;
+}
+
+@keyframes gn-rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+@keyframes gn-fade {
+  from {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  /* 按钮按下时轻微回缩；只作用于独立按钮，列表行和整行链接不缩放。 */
+  :where(body:not(.reduce-motion))
+    :where(
+      .primary,
+      .secondary,
+      .icon-btn,
+      .danger-button,
+      .segmented button,
+      .chip-button
+    ) {
+    transition:
+      background-color 0.15s ease,
+      border-color 0.15s ease,
+      color 0.15s ease,
+      box-shadow 0.15s ease,
+      opacity 0.15s ease,
+      filter 0.15s ease,
+      transform var(--dur-1) var(--ease-out);
+  }
+  :where(body:not(.reduce-motion))
+    :is(
+      .primary,
+      .secondary,
+      .icon-btn,
+      .danger-button,
+      .chip-button
+    ):active:not(:disabled) {
+    transform: scale(0.97);
+  }
+  /* 卡片和图表进入时依次浮现，间隔由 --i 控制。 */
+  :where(body:not(.reduce-motion)) .rise-in {
+    animation: gn-rise var(--dur-3) var(--ease-out) backwards;
+    animation-delay: calc(min(var(--i, 0), 8) * 45ms);
+  }
+  :where(body:not(.reduce-motion)) .fade-in {
+    animation: gn-fade var(--dur-2) ease-out backwards;
+  }
+}

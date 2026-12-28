@@ -104,6 +104,34 @@ export function Icon({ name }: { name: string }) {
     </svg>
   );
 }
+export type Tone =
+  | "accent"
+  | "blue"
+  | "teal"
+  | "amber"
+  | "rose"
+  | "violet"
+  | "slate";
+/** 卡片标题前的色调图标，只作装饰。 */
+export function CardIcon({
+  name,
+  tone = "accent",
+  small = false,
+}: {
+  name: string;
+  tone?: Tone;
+  small?: boolean;
+}) {
+  return (
+    <span
+      className={"card-icon" + (small ? " small" : "")}
+      data-tone={tone}
+      aria-hidden="true"
+    >
+      <Icon name={name} />
+    </span>
+  );
+}
 export function AnchoredMenu({
   anchor,
   label,
