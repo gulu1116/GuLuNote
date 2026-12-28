@@ -429,7 +429,8 @@
   flex: none;
   width: 168px;
   height: 92px;
-  margin: -10px 0 -12px auto;
+  margin: -10px 16px -6px auto;
+  overflow: visible;
   color: var(--accent);
   pointer-events: none;
 }
