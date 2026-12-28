@@ -19,11 +19,13 @@ export function AnalysisActions({
   text,
   items = [],
   noteId,
+  defer = false,
 }: {
   requestId: string;
   text: string;
   items?: ActionItem[];
   noteId?: string;
+  defer?: boolean;
 }) {
   const { reload, notify } = useLibrary();
   const [drafts, setDrafts] = useState(() =>
@@ -36,7 +38,10 @@ export function AnalysisActions({
   const [created, setCreated] = useState<Created[]>([]),
     [busy, setBusy] = useState(""),
     [error, setError] = useState("");
+  // A long conversation should not issue an actions query per answer on load.
+  const [requested, setRequested] = useState(!defer);
   useEffect(() => {
+    if (!requested) return;
     let active = true;
     api(`/ai/requests/${requestId}/actions`)
       .then((r) => {
@@ -55,7 +60,7 @@ export function AnalysisActions({
     return () => {
       active = false;
     };
-  }, [requestId]);
+  }, [requestId, requested]);
   const save = async (kind: "note" | "task", index = 0) => {
     setBusy(`${kind}:${index}`);
     setError("");
@@ -168,53 +173,61 @@ export function AnalysisActions({
           ))}
         </>
       )}
-      <details>
+      <details
+        onToggle={(e) => {
+          if (e.currentTarget.open) setRequested(true);
+        }}
+      >
         <summary>保存为新笔记</summary>
-        <p className="inline-note">
-          保存前可调整内容和位置。新笔记保留来源，原始笔记不变。
-        </p>
-        <label>
-          新笔记标题
-          <input
-            className="form-input"
-            maxLength={512}
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-          />
-        </label>
-        <label>
-          整理内容
-          <textarea
-            className="form-input"
-            rows={5}
-            value={body}
-            onChange={(e) => setBody(e.target.value)}
-          />
-        </label>
-        <FolderSelect
-          section={section}
-          folderId={folderId}
-          onChange={(s, f) => {
-            setSection(s);
-            setFolderId(f);
-          }}
-        />
-        <button
-          className="primary"
-          disabled={
-            !!busy ||
-            !title.trim() ||
-            !body.trim() ||
-            created.some((c) => c.kind === "note")
-          }
-          onClick={() => void save("note")}
-        >
-          {busy === "note:0"
-            ? "正在保存"
-            : created.some((c) => c.kind === "note")
-              ? "已保存为笔记"
-              : "确认保存新笔记"}
-        </button>
+        {requested && (
+          <>
+            <p className="inline-note">
+              保存前可调整内容和位置。新笔记保留来源，原始笔记不变。
+            </p>
+            <label>
+              新笔记标题
+              <input
+                className="form-input"
+                maxLength={512}
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+              />
+            </label>
+            <label>
+              整理内容
+              <textarea
+                className="form-input"
+                rows={5}
+                value={body}
+                onChange={(e) => setBody(e.target.value)}
+              />
+            </label>
+            <FolderSelect
+              section={section}
+              folderId={folderId}
+              onChange={(s, f) => {
+                setSection(s);
+                setFolderId(f);
+              }}
+            />
+            <button
+              className="primary"
+              disabled={
+                !!busy ||
+                !title.trim() ||
+                !body.trim() ||
+                created.some((c) => c.kind === "note")
+              }
+              onClick={() => void save("note")}
+            >
+              {busy === "note:0"
+                ? "正在保存"
+                : created.some((c) => c.kind === "note")
+                  ? "已保存为笔记"
+                  : "确认保存新笔记"}
+            </button>
+          </>
+        )}
       </details>
       {!!created.length && (
         <div role="status">

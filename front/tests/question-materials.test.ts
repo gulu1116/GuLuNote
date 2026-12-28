@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import {
   answerSources,
+  answerPresentation,
   globalCoverage,
   exactScope,
   initialMaterials,
@@ -64,4 +65,44 @@ it("实际覆盖突出未读取的部分并标明库时区，完整结果不误�
   expect(globalCoverage({ ...value, tasks_read: 81 }).join(" ")).not.toContain(
     "部分",
   );
+});
+
+const sources = ["a328e", "68ddb", "112cf"].map((suffix, i) => ({
+  id: "E" + (i + 1),
+  title: "测试-" + suffix,
+  revision: "1",
+  quote: "",
+  noteId: "",
+  path: "",
+}));
+
+it("把历史回答里的来源编号留在依据面板，不遮住正文", () => {
+  const reply = "已完成。[E1、E2]有待复核。【E2】继续跟进。（来源：E1—E3）";
+  expect(answerPresentation(reply, sources).text).toBe(
+    "已完成。有待复核。继续跟进。",
+  );
+  expect(answerPresentation("摘要[E1—E3及对应行动]", sources).text).toBe(
+    "摘要",
+  );
+});
+
+it("不误删链接、代码、公式、陌生编号或真实标识", () => {
+  const original =
+    "编号 JF-8316、[E4]、[E1 说明]、(E1 + E2) 和 [E1](https://example.org) `[E1]`\n```\n[E2]\n```";
+  expect(answerPresentation(original + "\n[E1, E2]", sources).text).toBe(
+    original,
+  );
+  expect(answerPresentation("无引用 [E1]", []).text).toBe("无引用 [E1]");
+});
+
+it("只折叠密集的来源后缀清单，复制时仍能取得完整内容", () => {
+  const list = "已归档：a328e、68ddb、112cf。";
+  const result = answerPresentation("结论\n\n" + list + "[E1—E3]", sources);
+  expect(result.lead).toBe("结论");
+  expect(result.details).toBe(list);
+  expect(result.text).toBe("结论\n\n" + list);
+  expect(
+    answerPresentation("结论\n未关联的数字 12345、67890、12345", sources)
+      .details,
+  ).toBeUndefined();
 });

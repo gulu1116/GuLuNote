@@ -167,6 +167,12 @@ export type AIContext = {
   timezone?: string;
   range_start?: string;
   range_end?: string;
+  task_summary?: {
+    total: number;
+    completed: number;
+    pending: number;
+    cancelled: number;
+  };
   notes_available?: number;
   projects_available?: number;
   projects_read?: number;
@@ -184,6 +190,7 @@ export type AIContext = {
   }[];
 };
 export type QuestionOptions = {
+  reviewBeforeSend?: boolean;
   providerId?: string;
   providerRevision?: string;
   mode?: "basic" | "agent";

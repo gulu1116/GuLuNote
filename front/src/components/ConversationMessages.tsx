@@ -1,15 +1,13 @@
-import {
-  answerSources,
-  globalCoverage,
-  materialNames,
-} from "../lib/question-materials";
+import { answerSources, answerPresentation } from "../lib/question-materials";
+import { useMemo } from "react";
+import { AnswerSources } from "./AnswerSources";
 import { copyText } from "../lib/clipboard";
 import { demoMode } from "../data/repository";
 import { useNavigate } from "react-router-dom";
 import type { Answer, Evidence } from "../data/types";
 import { aiErrorMessage } from "../lib/ai-errors";
 import { aiPhase } from "../lib/providers";
-import { ErrorMessage } from "./Primitives";
+import { ErrorMessage, Icon } from "./Primitives";
 import { MarkdownView } from "./MarkdownView";
 import { AnalysisActions } from "./AnalysisActions";
 export type Entry = {
@@ -90,97 +88,32 @@ export function ConversationMessages({
       {entries.map((item) => (
         <article className="conversation-entry" key={item.id}>
           <div className="question-bubble">{item.question}</div>
-          <p className="inline-note">
-            {item.provider} · {item.scope} ·{" "}
+          <p className="inline-note reply-meta">
+            <Icon name="spark" /> {item.provider} · {item.scope} ·{" "}
             {new Date(item.createdAt).toLocaleString("zh-CN", {
               timeZone: timezone,
             })}
           </p>
           {item.answer && (
-            <div className="answer-body">
-              <MarkdownView body={item.answer.text} />
-              <div className="action-row">
-                <button
-                  className="text-button"
-                  onClick={() =>
-                    copyText(item.answer!.text).catch(() =>
-                      setError("复制失败，请选中文字复制。"),
-                    )
-                  }
-                >
-                  复制回答
-                </button>
-                {item.answer.evidence.map((e) => (
-                  <button
-                    className="citation"
-                    key={e.id}
-                    disabled={e.unavailable}
-                    onClick={() => setEvidence(e)}
-                  >
-                    {e.id} · {materialNames[e.sourceKind || "note"] || "资料"} ·{" "}
-                    {e.unavailable ? "来源已变化或不可用" : e.title}
-                  </button>
-                ))}
-              </div>
-              {retryGlobal && !item.global && !item.answer.evidence.length && (
-                <button
-                  className="text-button"
-                  disabled={locked || !ready}
-                  onClick={() => retryGlobal(item.question)}
-                >
-                  用全局依据重试
-                </button>
-              )}
-              {!demoMode &&
-                item.answer.requestId &&
-                item.answer.evidence.length > 0 &&
-                !item.answer.evidence.some((e) => e.unavailable) && (
-                  <AnalysisActions
-                    key={item.answer.requestId}
-                    requestId={item.answer.requestId}
-                    text={item.answer.text}
-                  />
-                )}
-              {item.answer.context && (
-                <div className="inline-note">
-                  {item.global &&
-                    globalCoverage(item.answer.context).map((line) => (
-                      <p key={line}>{line}</p>
-                    ))}
-                  {!item.global && !!item.answer.context.projects_read && (
-                    <p>
-                      本次读取 {item.answer.context.projects_read}{" "}
-                      个项目的基本信息，未展开关联资料。
-                    </p>
-                  )}
-                  {!item.global && !!item.answer.context.tasks_available && (
-                    <p>
-                      本次提供待办 {item.answer.context.tasks_read} /{" "}
-                      {item.answer.context.tasks_available} 项。
-                      {item.answer.context.tasks_read <
-                        item.answer.context.tasks_available &&
-                        "其余待办未包含在本次回答中。"}
-                    </p>
-                  )}
-                  {item.answer.context.pdf?.map((d) => (
-                    <p key={d.asset_id}>
-                      {d.name}：本机处理 {d.processed_pages} / {d.total_pages}{" "}
-                      页；本次仅提供第 {d.selected_pages.join("、")} 页片段
-                      {d.partial ? "；部分文件内容尚未识别" : ""}。
-                    </p>
-                  ))}
-                </div>
-              )}
-              {item.answer.agentSteps !== undefined && (
-                <p className="inline-note">
-                  已完成 {item.answer.agentSteps} 次资料查阅
-                </p>
-              )}
-              {item.answer.mock && (
-                <p className="inline-note">模拟结果 · 未调用外部模型</p>
-              )}
-            </div>
+            <Reply
+              answer={item.answer}
+              global={item.global}
+              setEvidence={setEvidence}
+              setError={setError}
+            />
           )}
+          {item.answer &&
+            retryGlobal &&
+            !item.global &&
+            !item.answer.evidence.length && (
+              <button
+                className="text-button"
+                disabled={locked || !ready}
+                onClick={() => retryGlobal(item.question)}
+              >
+                用全局依据重试
+              </button>
+            )}
           {item.error && <ErrorMessage message={item.error} />}
           {item.status === "cancelled" && !item.error && (
             <p role="status">已停止，本次未得到完整回答。</p>
@@ -226,5 +159,83 @@ export function ConversationMessages({
         </article>
       ))}
     </>
+  );
+}
+
+function Reply({
+  answer,
+  global,
+  setEvidence,
+  setError,
+}: {
+  answer: Answer;
+  global?: boolean;
+  setEvidence: (e: Evidence) => void;
+  setError: (message: string) => void;
+}) {
+  const display = useMemo(
+    () => answerPresentation(answer.text, answer.evidence),
+    [answer],
+  );
+  const { context, evidence, requestId } = answer;
+  const totals = context?.task_summary;
+  return (
+    <div className="answer-body">
+      {totals && (
+        <section className="answer-totals" aria-label="任务统计">
+          {context?.range_start && (
+            <small>
+              {context.range_start} 至 {context.range_end}
+            </small>
+          )}
+          <div>
+            <span>
+              共 <b>{totals.total}</b> 项
+            </span>
+            <span>
+              已完成 <b>{totals.completed}</b>
+            </span>
+            <span>
+              未完成 <b>{totals.pending}</b>
+            </span>
+            <span>
+              已取消 <b>{totals.cancelled}</b>
+            </span>
+          </div>
+        </section>
+      )}
+      <MarkdownView body={display.lead ?? display.text} />
+      {display.details && (
+        <details className="answer-inventory">
+          <summary>展开详细清单</summary>
+          <MarkdownView body={display.details} />
+        </details>
+      )}
+      {answer.mock && <p className="inline-note">模拟结果 · 未调用外部模型</p>}
+      <AnswerSources answer={answer} global={global} onSelect={setEvidence} />
+      <div className="answer-tools">
+        <button
+          className="text-button"
+          onClick={() =>
+            copyText(display.text).catch(() =>
+              setError("复制失败，请选中文字复制。"),
+            )
+          }
+        >
+          复制回答
+        </button>
+        {!demoMode &&
+          requestId &&
+          evidence.length > 0 &&
+          !evidence.some((e) => e.unavailable) && (
+            <AnalysisActions
+              defer
+              key={requestId}
+              requestId={requestId}
+              text={display.text}
+            />
+          )}
+      </div>
+    </div>
   );
 }

@@ -412,7 +412,8 @@ it("首次轮询前停止回答也能绑定已受理的会话，并只取消一�
   const baseFetch = globalThis.fetch;
   const controller = new AbortController();
   const calls: string[] = [];
-  vi.stubGlobal("window", { confirm: () => true });
+  const confirm = vi.fn();
+  vi.stubGlobal("window", { confirm });
   vi.stubGlobal("fetch", async (url: string, options?: RequestInit) => {
     if (url.endsWith("/providers"))
       return Response.json({ data: { items: [{ id: "one", revision: "1" }] } });
@@ -440,6 +441,35 @@ it("首次轮询前停止回答也能绑定已受理的会话，并只取消一�
   ).rejects.toMatchObject({ name: "AbortError" });
   expect(progress).toHaveBeenCalledWith({ id: "r", session_id: "s", state: "queued" });
   expect(calls).toEqual(["r/cancel"]);
+  expect(confirm).not.toHaveBeenCalled();
+});
+
+it.each(["review", "abort"])("提交前%s保留范围校验，不发送任何模型请求", async (choice) => {
+  const baseFetch = globalThis.fetch;
+  const controller = new AbortController();
+  const confirm = vi.fn(() => false);
+  const submitted = vi.fn();
+  vi.stubGlobal("window", { confirm });
+  vi.stubGlobal("fetch", async (url: string, options?: RequestInit) => {
+    if (url.endsWith("/providers"))
+      return Response.json({ data: { items: [{ id: "one", revision: "1" }] } });
+    if (url.endsWith("/ai/scope-preview")) {
+      if (choice === "abort") controller.abort();
+      return Response.json({
+        data: { confirmation: "proof", expires: 123, previews: [{}] },
+      });
+    }
+    if (url.endsWith("/ai/questions")) submitted();
+    return baseFetch(url, options);
+  });
+  const request = server.askServer("范围", "all", controller.signal, undefined, false, undefined, {
+    providerId: "one", reviewBeforeSend: choice === "review",
+  });
+  await expect(request).rejects.toMatchObject({
+    name: choice === "review" ? "PreviewCancelled" : "AbortError",
+  });
+  expect(confirm).toHaveBeenCalledTimes(choice === "review" ? 1 : 0);
+  expect(submitted).not.toHaveBeenCalled();
 });
 
 it("reports network interruption without leaking the browser's raw fetch error", async () => {
@@ -4428,8 +4458,10 @@ it("checks an uncertain question by original receipt across renewal and reload, 
     return Response.json({ data: { request_id: "new-job" } });
   });
   try {
-    const send = (offer = false) =>
-      server.writeRecoverable(path, body, context, offer);
+    const send = (direct = false) =>
+      server.writeRecoverable(path, body, context, direct ? {
+        review: false, signal: new AbortController().signal,
+      } : undefined);
     await expect(send()).rejects.toThrow("待核对");
     const original = posts[0].operation;
     const saved = sessionStorage.getItem(key)!;

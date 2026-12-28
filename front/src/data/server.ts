@@ -269,11 +269,13 @@ type QuestionIntent = {
 };
 
 // 问题可能已经外发。原上下文和输入沿用旧存储键，旧版的裸操作号也只能查回执。
+type ChatDelivery = { review: boolean; signal: AbortSignal };
 const isOnline = () => globalThis.navigator?.onLine !== false;
 export async function submitAI(
   key: string,
   data: object,
   path = "/ai/questions",
+  chat?: ChatDelivery,
 ) {
   if (!isOnline()) throw Error("离线时仅保留输入，请联网后重新预览");
   if (!boot) await connect();
@@ -340,14 +342,16 @@ export async function submitAI(
   );
   const preview = await api<SendPreview>(
     "/ai/scope-preview",
-    { method: "POST", body: JSON.stringify(original) },
+    { method: "POST", body: JSON.stringify(original), signal: chat?.signal },
     false,
   );
   if (!allowed()) throw Error("权限已变化，请重新确认");
   if (!preview.confirmation || !preview.expires || !preview.previews?.length)
     throw Error("预览不可用，已保留输入");
-  if (!(await confirmScope(preview)))
+  // A chat send is explicit. Retain the bound server preview for both modes.
+  if ((!chat || chat.review) && !(await confirmScope(preview)))
     throw new DOMException("已取消发送，请核对范围后重新预览", "PreviewCancelled");
+  if (chat?.signal.aborted) throw new DOMException("已停止", "AbortError");
   if (!allowed() || !isOnline()) throw Error("连接或权限已变化，请重新确认");
   const rows = [{ operation, library, version, authorization }, ...pending];
   save(rows);
@@ -392,11 +396,11 @@ export async function writeRecoverable(
   path: string,
   data: object,
   context: string,
-  _offerNewQuestion = false,
+  chat?: ChatDelivery,
 ) {
   if (!boot) await connect();
   const key = `gulunote.request.${JSON.stringify([boot.library_epoch, path, context, data])}`;
-  if (path === "/ai/questions") return submitAI(key, data);
+  if (path === "/ai/questions") return submitAI(key, data, path, chat);
   const operation = sessionStorage.getItem(key) || uid();
   sessionStorage.setItem(key, operation);
   try {
@@ -2546,7 +2550,7 @@ export async function askServer(
           : {}),
     },
     key,
-    true,
+    { review: !!options.reviewBeforeSend, signal },
   );
   conversation = { key, id: r.session_id };
   try {
