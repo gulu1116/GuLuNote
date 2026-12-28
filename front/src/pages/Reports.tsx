@@ -929,7 +929,13 @@ export default function Reports() {
         </div>
       ) : kind === "time" ? (
         report.time && (
-          <TimeReport data={report.time} today={now} start={start} end={end} />
+          <TimeReport
+            key={data?.preferences.settingsScope}
+            data={report.time}
+            today={now}
+            start={start}
+            end={end}
+          />
         )
       ) : (
         <div className="report-body" key={kind}>

@@ -1,7 +1,7 @@
-import { useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { libraryScope } from "../data/server";
-import { balance, type Life } from "../lib/life";
+import { getLibraryId, libraryScope } from "../data/server";
+import { balance, loadLife, saveLife, type Life } from "../lib/life";
 import { normalizePlanDate } from "../lib/domain";
 import { reportBuckets, spanDays } from "../lib/report-periods";
 import { Icon, Modal, type Tone } from "../components/Primitives";
@@ -122,128 +122,95 @@ function series(
   return { unit: unitName, bins };
 }
 
-function lifeKey() {
-  return "life." + libraryScope();
-}
-function loadLife(): Life | undefined {
-  try {
-    const p = JSON.parse(localStorage.getItem(lifeKey()) || "null");
-    if (p?.birth && p.years > 0 && p.sleep >= 0 && p.sleep < 24) return p;
-  } catch {
-    return;
-  }
-}
-function LifeReport({
-  profile,
-  today,
-  curve,
-}: {
-  profile: Life;
-  today: string;
-  curve: boolean;
-}) {
+function LifeReport({ profile, today }: { profile: Life; today: string }) {
   const b = balance(profile, today);
   const date = new Date(today);
   const month = date.getUTCMonth(),
     year = date.getUTCFullYear();
   const until = (month: number) =>
-    Math.round((Date.UTC(year, month, 1) - date.getTime()) / 86400000) - 1;
-  if (!curve) {
-    const weekday = (date.getUTCDay() + 6) % 7;
-    const monthDays = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
-    const yearDays = (Date.UTC(year + 1, 0, 1) - Date.UTC(year, 0, 1)) / DAY;
-    const dayOfYear = (date.getTime() - Date.UTC(year, 0, 1)) / DAY + 1;
-    const rows: [string, number, Tone][] = [
-      ["人生", b.calendar, "violet"],
-      ["今年", dayOfYear / yearDays, "blue"],
-      ["本月", date.getUTCDate() / monthDays, "teal"],
-      ["本周", (weekday + 1) / 7, "amber"],
-    ];
-    return (
-      <>
-        <Kpis
-          items={[
-            {
-              label: "年龄",
-              value: b.age + " 岁",
-              icon: "life",
-              tone: "violet",
-            },
-            { label: "目标年限", value: profile.years + " 年", tone: "slate" },
-            {
-              label: "剩余",
-              value: b.over
-                ? "已超过目标"
-                : formatNumber(Math.floor(b.left)) + " 天",
-              tone: "blue",
-            },
-            {
-              label: "清醒时间",
-              value: b.awake.toLocaleString() + " 小时",
-              tone: "teal",
-            },
-            ...(b.retired === undefined
-              ? []
-              : [
-                  {
-                    label: "距退休",
-                    value: formatNumber(Math.floor(b.retired)) + " 天",
-                    tone: "amber" as Tone,
-                  },
-                ]),
-          ]}
-        />
-        <div className="insights">
-          <Insight title="时间进度" icon="timer" tone="violet" span={3}>
-            <div className="life-progress">
-              {rows.map(([name, value, tone], i) => (
-                <div key={name} style={{ "--i": i } as CSSProperties}>
-                  <span>{name}</span>
-                  <Meter value={value} max={1} tone={tone} />
-                  <b>{pct(value)}</b>
-                </div>
-              ))}
-            </div>
-            <p className="chart-note">
-              按库日期 {today} 计算，今日之后本周还剩{" "}
-              {6 - ((date.getUTCDay() + 6) % 7)} 天，本月 {until(month + 1)}{" "}
-              天，今年 {until(12)} 天。可支配时间按剩余天数 × 每日清醒{" "}
-              {24 - profile.sleep} 小时估算。
-            </p>
-          </Insight>
-        </div>
-      </>
-    );
-  }
+    Math.round((Date.UTC(year, month, 1) - date.getTime()) / DAY) - 1;
+  const weekday = (date.getUTCDay() + 6) % 7;
+  const monthDays = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  const yearDays = (Date.UTC(year + 1, 0, 1) - Date.UTC(year, 0, 1)) / DAY;
+  const dayOfYear = (date.getTime() - Date.UTC(year, 0, 1)) / DAY + 1;
+  const rows: [string, number, Tone][] = [
+    ["人生", b.calendar, "violet"],
+    ["今年", dayOfYear / yearDays, "blue"],
+    ["本月", date.getUTCDate() / monthDays, "teal"],
+    ["本周", (weekday + 1) / 7, "amber"],
+  ];
   return (
     <>
       <Kpis
         items={[
           {
-            label: "日历进度",
-            value: pct(b.calendar),
-            ring: b.calendar,
-            tone: "slate",
-          },
-          {
-            label: "感知进度",
-            value: pct(b.felt),
-            ring: b.felt,
+            label: "年龄",
+            value: b.age + " 岁",
+            icon: "life",
             tone: "violet",
           },
+          { label: "目标年限", value: profile.years + " 年", tone: "slate" },
           {
-            label: "差值",
-            value: ((b.felt - b.calendar) * 100).toFixed(1) + " 个百分点",
-            tone: "amber",
+            label: "剩余",
+            value: b.over
+              ? "已超过目标"
+              : formatNumber(Math.floor(b.left)) + " 天",
+            tone: "blue",
           },
+          {
+            label: "清醒时间",
+            value: b.awake.toLocaleString() + " 小时",
+            tone: "teal",
+          },
+          ...(b.retired === undefined
+            ? []
+            : [
+                {
+                  label: "距退休",
+                  value: formatNumber(Math.floor(b.retired)) + " 天",
+                  tone: "amber" as Tone,
+                },
+              ]),
         ]}
       />
-      <div className="insights">
-        <Insight title="人生曲线" icon="activity" tone="violet" span={3}>
+      <div className="insights life-overview">
+        <Insight title="时间进度" icon="timer" tone="violet">
+          <div className="life-progress">
+            {rows.map(([name, value, tone], i) => (
+              <div key={name} style={{ "--i": i } as CSSProperties}>
+                <span>{name}</span>
+                <Meter value={value} max={1} tone={tone} />
+                <b>{pct(value)}</b>
+              </div>
+            ))}
+          </div>
+          <p className="chart-note">
+            按库日期 {today} 计算，今日之后本周还剩 {6 - weekday} 天，本月{" "}
+            {until(month + 1)} 天，今年 {until(12)} 天。可支配时间按剩余天数 ×
+            每日清醒 {24 - profile.sleep} 小时估算。
+          </p>
+        </Insight>
+        <Insight
+          title="人生曲线"
+          icon="activity"
+          tone="violet"
+          index={1}
+          note={`差值 ${((b.felt - b.calendar) * 100).toFixed(1)} 个百分点`}
+        >
           <Legend
             items={[
-              { key: "calendar", name: "日历进度", tone: "slate" },
-              { key: "felt", name: "感知进度", tone: "violet" },
+              {
+                key: "calendar",
+                name: "日历进度",
+                tone: "slate",
+                value: pct(b.calendar),
+              },
+              {
+                key: "felt",
+                name: "感知进度",
+                tone: "violet",
+                value: pct(b.felt),
+              },
             ]}
           />
           <svg
@@ -302,7 +269,21 @@ export default function TimeReport({
   end: string;
 }) {
   const [params, set] = useSearchParams();
-  const [profile, save] = useState(loadLife);
+  const library = getLibraryId();
+  const scope = libraryScope();
+  const [profile, save] = useState(() => loadLife(library, scope));
+  useEffect(() => {
+    const sync = (e: StorageEvent) => {
+      if (
+        e.key === null ||
+        e.key === `life.${library}` ||
+        e.key.startsWith(`life.${library}.`)
+      )
+        save(loadLife(library, scope));
+    };
+    window.addEventListener("storage", sync);
+    return () => window.removeEventListener("storage", sync);
+  }, [library, scope]);
   const [editing, open] = useState(false);
   const [error, fail] = useState("");
   const { focus: f, habits: h, dates, words, activity: a } = data;
@@ -312,11 +293,9 @@ export default function TimeReport({
   if (dates) links.dates = "倒数纪念";
   if (words) links.words = "字数";
   if (a) links.activity = "活跃时段";
-  if (profile) {
-    links.balance = "人生余额";
-    links.curve = "人生曲线";
-  }
-  const requested = params.get("view") || "";
+  if (profile) links.balance = "人生余额";
+  const target = params.get("view") || "";
+  const requested = target === "curve" ? "balance" : target;
   const view = Object.hasOwn(links, requested)
     ? requested
     : Object.keys(links)[0];
@@ -329,8 +308,7 @@ export default function TimeReport({
   }
   function store(next?: Life) {
     try {
-      if (next) localStorage.setItem(lifeKey(), JSON.stringify(next));
-      else localStorage.removeItem(lifeKey());
+      saveLife(library, next);
       save(next);
       open(false);
       select(next ? "balance" : "focus");
@@ -360,7 +338,13 @@ export default function TimeReport({
             {name}
           </button>
         ))}
-        <button className="text-button time-life" onClick={() => open(true)}>
+        <button
+          className="text-button time-life"
+          onClick={() => {
+            fail("");
+            open(true);
+          }}
+        >
           <Icon name="sliders" />
           人生设置
         </button>
@@ -898,12 +882,8 @@ export default function TimeReport({
               </>
             );
           })()}
-        {profile && (view === "balance" || view === "curve") && (
-          <LifeReport
-            profile={profile}
-            today={today}
-            curve={view === "curve"}
-          />
+        {profile && view === "balance" && (
+          <LifeReport profile={profile} today={today} />
         )}
       </div>
       {checkpoint && ["words", "activity"].includes(view) && (
@@ -920,7 +900,9 @@ export default function TimeReport({
       )}
       {editing && (
         <Modal title="人生设置" onClose={() => open(false)}>
-          <p>仅保存在本机浏览器，清空后隐藏人生余额和曲线。</p>
+          <p>
+            仅保存在当前浏览器和访问地址下，重启后仍可使用。清除站点数据或使用无痕窗口可能丢失设置。
+          </p>
           <form
             className="life-form"
             onSubmit={(e) => {

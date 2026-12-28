@@ -60,6 +60,7 @@ let refreshing: Promise<LibraryData> | undefined;
 let syncNotice = "";
 let online = true;
 export const capabilities = () => boot?.capabilities;
+export const getLibraryId = (): string => boot?.library_id || "demo";
 export const libraryScope = () =>
   boot ? boot.library_id + "." + boot.library_epoch : "demo";
 export const getAuthorizationVersion = () => boot?.authorization_version;

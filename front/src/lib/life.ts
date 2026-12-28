@@ -4,6 +4,52 @@ export type Life = {
   sleep: number;
   retire?: number;
 };
+
+// 个人显示偏好跟随本机资料库，不随恢复备份时的编辑代次变化。
+function previousKeys(library: string) {
+  return Object.keys(localStorage).filter((key) =>
+    key.startsWith(`life.${library}.`),
+  );
+}
+
+export function loadLife(library: string, scope: string): Life | undefined {
+  try {
+    let raw =
+      localStorage.getItem(`life.${library}`) ??
+      localStorage.getItem(`life.${scope}`);
+    if (!raw) {
+      // 旧版仅在该库有唯一一份历史设置时才可安全还原。
+      const keys = previousKeys(library);
+      if (keys.length === 1) raw = localStorage.getItem(keys[0]);
+    }
+    if (!raw) return;
+    const p = JSON.parse(raw);
+    if (
+      typeof p?.birth === "string" &&
+      Number.isFinite(Date.parse(p.birth)) &&
+      Number.isInteger(p.years) &&
+      p.years > 0 &&
+      p.years <= 999 &&
+      Number.isFinite(p.sleep) &&
+      p.sleep >= 0 &&
+      p.sleep < 24 &&
+      (p.retire == null ||
+        (Number.isInteger(p.retire) && p.retire > 0 && p.retire <= 999))
+    )
+      return p;
+  } catch {
+    // 禁用站点存储或损坏的记录不应阻止其余时间报表打开。
+    return;
+  }
+}
+
+export function saveLife(library: string, profile?: Life) {
+  const key = `life.${library}`;
+  if (profile) localStorage.setItem(key, JSON.stringify(profile));
+  for (const old of previousKeys(library)) localStorage.removeItem(old);
+  if (!profile) localStorage.removeItem(key);
+}
+
 const day = 86400000;
 function anniversary(birth: string, years: number) {
   const date = new Date(birth);

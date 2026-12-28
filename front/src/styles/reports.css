@@ -400,6 +400,9 @@
   background: var(--tone);
   color: rgb(var(--paper));
 }
+.insights.life-overview {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 350px), 1fr));
+}
 .life-progress {
   display: grid;
   gap: 12px;
