@@ -1,7 +1,7 @@
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import path from "node:path";
-const root = path.resolve("dist");
+const root = path.resolve(process.argv[2] ?? "dist");
 async function walk(dir) {
   let output = [];
   for (const f of await readdir(dir, { withFileTypes: true })) {
