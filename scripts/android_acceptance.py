@@ -1,0 +1,108 @@
+"""Touch journeys on a disposable Android emulator with an isolated test library."""
+
+import argparse
+import os
+import subprocess
+import time
+from uuid import uuid4
+
+import httpx
+from playwright.sync_api import expect, sync_playwright
+
+from workspace_browser import ensure_test_origin
+
+
+def device(*args):
+    return subprocess.check_output(["adb", "shell", *args], text=True, timeout=30).strip()
+
+
+def check(playwright, origin, cdp, width, height, density):
+    device("am", "force-stop", "com.android.chrome")
+    device("wm", "density", str(density))
+    device("wm", "size", f"{width}x{height}")
+    device("input", "keyevent", "KEYCODE_WAKEUP")
+    device("wm", "dismiss-keyguard")
+    device("am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", origin, "com.android.chrome")
+    with httpx.Client(trust_env=False, timeout=2) as client:
+        for _ in range(40):
+            try:
+                if client.get(cdp + "/json/version").is_success:
+                    break
+            except httpx.HTTPError:
+                pass
+            time.sleep(1)
+        else:
+            raise RuntimeError("Android Chrome did not become ready")
+    browser = playwright.chromium.connect_over_cdp(cdp)
+    page = browser.contexts[0].pages[0]
+    page.set_default_timeout(30000)
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+
+    def button(name):
+        return page.get_by_role("button", name=name, exact=True).first
+
+    session = page.context.new_cdp_session(page)
+
+    def tap(locator):
+        expect(locator).to_be_enabled()
+        locator.scroll_into_view_if_needed()
+        rect = locator.bounding_box()
+        point = dict(x=rect["x"] + rect["width"] / 2, y=rect["y"] + rect["height"] / 2)
+        session.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [point]})
+        session.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+
+    def layout():
+        expect(page.locator(".workspace")).to_be_visible()
+        assert page.evaluate("""() => [document.documentElement, document.querySelector('.workspace')]
+            .every(el => el.scrollWidth <= el.clientWidth + 1)""")
+
+    page.goto(origin + "/home")
+    layout()
+    assert page.evaluate("navigator.maxTouchPoints > 0 && navigator.userAgent.includes('Android')")
+    css_width = page.evaluate("innerWidth")
+    print("Android Chrome", browser.version, "width", css_width, flush=True)
+    assert abs(css_width - width * 160 / density) < 4
+    title = "触控验收-" + uuid4().hex[:6]
+    tap(button("新建笔记"))
+    page.wait_for_url("**/notes/**")
+    field = page.get_by_label("笔记标题", exact=True)
+    tap(field)
+    field.fill(title)
+    tap(page.get_by_role("tab", name="Markdown", exact=True))
+    tap(page.get_by_label("笔记 Markdown 内容", exact=True))
+    page.keyboard.insert_text("手机与平板写入测试")
+    expect(page.get_by_text("已保存到本地服务", exact=True)).to_be_visible(timeout=30000)
+    page.reload()
+    expect(field).to_have_value(title)
+    expect(page.get_by_label("笔记 Markdown 内容", exact=True)).to_contain_text("手机与平板写入测试")
+    layout()
+    page.goto(origin + "/planner")
+    entry = page.get_by_label("新任务标题", exact=True)
+    tap(entry)
+    entry.fill(title)
+    tap(button("添加"))
+    tap(button("完成" + title))
+    tap(button("撤销完成" + title))
+    expect(button("完成" + title)).to_be_visible()
+    layout()
+    page.goto(origin + "/reports?tab=task")
+    expect(page.locator(".report-details")).to_be_visible()
+    layout()
+    assert not errors, errors
+    browser.close()
+    print("PASS save, reload, complete, undo and reports", css_width, flush=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--origin", required=True)
+    parser.add_argument("--cdp", required=True)
+    args = parser.parse_args()
+    if os.environ.get("GULUNOTE_MODE") != "test" or device("getprop", "ro.kernel.qemu") != "1":
+        raise SystemExit("Requires a disposable test emulator")
+    ensure_test_origin(args.origin)
+    expect.set_options(timeout=30000)
+    with sync_playwright() as pw:
+        for profile in [(1080, 2340, 440), (1600, 2400, 320)]:
+            check(pw, args.origin, args.cdp, *profile)
