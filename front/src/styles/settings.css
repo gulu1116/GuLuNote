@@ -54,3 +54,65 @@
     flex-basis: auto;
   }
 }
+.lan-access {
+  max-width: 840px;
+  margin: 20px 0;
+  padding-block: 16px;
+  border-block: 1px solid var(--line);
+  line-height: 1.65;
+}
+.lan-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.lan-controls h3 {
+  margin: 0;
+}
+.lan-access .lan-hint {
+  color: var(--sub);
+  margin: 12px 0 0;
+  font-size: 13px;
+}
+.lan-addresses {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.lan-address {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  padding: 12px;
+}
+.lan-address svg {
+  /* QR cells must not inherit the global icon stroke. */
+  stroke: none;
+  width: min(40%, 132px);
+  height: auto;
+  flex-shrink: 0;
+  border-radius: 6px;
+}
+.lan-url {
+  display: block;
+  width: fit-content;
+  margin: 4px 0;
+  color: var(--accent);
+  text-underline-offset: 3px;
+  user-select: all;
+}
+.lan-address .text-button {
+  padding-inline: 0;
+  min-height: 36px;
+}
+.lan-access summary {
+  cursor: pointer;
+  color: var(--sub);
+  width: fit-content;
+}

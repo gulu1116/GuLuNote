@@ -1,6 +1,6 @@
 {
   "name": "gulunote-front",
-  "version": "0.8.7",
+  "version": "0.8.8",
   "private": true,
   "type": "module",
   "scripts": {
@@ -31,6 +31,7 @@
     "idb": "8.0.3",
     "katex": "0.18.2",
     "mermaid": "11.17.2",
+    "qrcode.react": "4.2.0",
     "react": "19.1.1",
     "react-dom": "19.1.1",
     "react-markdown": "10.1.0",

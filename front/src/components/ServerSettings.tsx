@@ -5,7 +5,6 @@ import "../styles/providers.css";
 import { AnchoredMenu, ErrorMessage, Icon, Modal } from "./Primitives";
 import { CodexAccount } from "./CodexAccount";
 import { aiErrorMessage } from "../lib/ai-errors";
-import { copyText } from "../lib/clipboard";
 import {
   type Provider,
   providerStatus,
@@ -766,119 +765,6 @@ function APIModel({
         )}
       </div>
       {!changed && children}
-    </>
-  );
-}
-
-export function RuntimeAccess() {
-  const [status, setStatus] = useState<{
-      state: string;
-      urls?: string[];
-      error?: string;
-      network?: { state: string; message?: string };
-    }>(),
-    [local, setLocal] = useState(false),
-    [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  const load = async () => {
-    const [s, b] = await Promise.all([api("/runtime/access"), connect()]);
-    setStatus(s);
-    setLocal(b.capabilities.management);
-    setError("");
-  };
-  useEffect(() => {
-    let active = true;
-    const tick = () => {
-      if (active) void load().catch((e) => setError(e.message));
-    };
-    tick();
-    const t = setInterval(tick, 2000);
-    return () => {
-      active = false;
-      clearInterval(t);
-    };
-  }, []);
-  return (
-    <>
-      <p role="status">
-        局域网访问：
-        {{
-          running: "已开启",
-          starting: "正在准备连接",
-          authorizing: "等待电脑上的系统授权",
-          disabled: "已关闭",
-          failed: "开启失败",
-        }[status?.state || ""] || "正在检查"}
-      </p>
-      {status?.urls?.map((u) => (
-        <p key={u}>
-          <a href={u}>{u}</a>{" "}
-          <button
-            className="text-button"
-            onClick={() => void copyText(u).catch((e) => setError(e.message))}
-          >
-            复制地址
-          </button>
-        </p>
-      ))}
-      <ErrorMessage
-        message={
-          error ||
-          status?.error ||
-          (status?.network?.state === "failed"
-            ? status.network.message || "系统网络准备失败"
-            : "")
-        }
-      />
-      {status?.state === "running" &&
-        status.network &&
-        status.network.state !== "ready" &&
-        status.network.state !== "failed" && (
-          <p role="status">
-            {status.network.message || "正在恢复系统网络连接，请稍候。"}
-          </p>
-        )}
-      {status?.state === "authorizing" && (
-        <p>请在部署电脑上确认系统授权；后续开启会复用有效的应用规则。</p>
-      )}
-      {status?.state === "running" && (
-        <p>
-          服务已启动。请使用另一台设备打开上方地址确认连接；网络隔离或组织策略仍可能限制访问。
-        </p>
-      )}
-      <p>
-        开启后，同一局域网的设备直接打开上方地址即可使用，无需证书。仅在可信网络中开启，网络内设备可读取和编辑笔记；账号配置与备份仍只能在本机操作。
-      </p>
-      {status && !status.urls?.length && (
-        <p>暂未检测到可用的局域网地址，请连接 Wi-Fi 或有线网络后重试。</p>
-      )}
-      <button
-        className="secondary"
-        disabled={
-          !local ||
-          busy ||
-          status?.state === "starting" ||
-          status?.state === "authorizing"
-        }
-        onClick={() => {
-          setBusy(true);
-          setError("");
-          void write("/runtime/lan", {
-            action:
-              status?.state === "running" || status?.state === "starting"
-                ? "disable"
-                : "enable",
-          })
-            .then(() => load())
-            .catch((e) => setError(e.message))
-            .finally(() => setBusy(false));
-        }}
-      >
-        {status?.state === "running" || status?.state === "starting"
-          ? "关闭局域网访问"
-          : "启用局域网访问"}
-      </button>
-      {!local && <p>局域网开关只能通过本机入口操作。</p>}
     </>
   );
 }

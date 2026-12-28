@@ -17,7 +17,8 @@ import {
   settleSettings,
 } from "../data/settings";
 import { api, capabilities } from "../data/server";
-import { ProviderSettings, RuntimeAccess } from "../components/ServerSettings";
+import { ProviderSettings } from "../components/ServerSettings";
+import { RuntimeAccess } from "../components/RuntimeAccess";
 import { resolveCreated } from "../data/repository";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
@@ -610,12 +611,19 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
       )}
       {tab === "connection" && (
         <>
-          <p>当前模式：{demoMode ? "浏览器独立演示" : "同源本地服务"}</p>
           <p>
-            本机服务：
-            {demoMode ? "未接入" : connectionError ? "不可达" : "已连接"}
+            {demoMode
+              ? "浏览器独立演示"
+              : capabilities()?.management
+                ? "部署电脑 · 本机管理"
+                : "局域网设备"}
+            {!demoMode && (connectionError ? " · 服务不可达" : " · 服务已连接")}
           </p>
-          <p>当前设备连接地址：{location.origin}</p>
+          <p>
+            {capabilities()?.management ? "本机专用地址" : "当前设备连接地址"}
+            {" · "}
+            {location.origin}
+          </p>
           {!demoMode && <RuntimeAccess />}
           <button className="secondary" onClick={() => void reload()}>
             重新检查
