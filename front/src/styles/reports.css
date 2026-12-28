@@ -1,27 +1,9 @@
+/* 报表与复盘。卡片和图表的通用样式见 charts.css。 */
 .reports {
+  container: reports / inline-size;
   max-width: 1220px;
   margin: auto;
-  padding: 0 0 12px;
-}
-.reports nav,
-.report-plot > div {
-  display: flex;
-  gap: 8px;
-  overflow: auto;
-  padding: 6px 2px;
-  align-items: center;
-}
-.reports nav {
-  border-bottom: 1px solid var(--line);
-  margin-bottom: 12px;
-}
-.reports nav button {
-  background: none;
-  border: none;
-  flex: none;
-  font-size: 15px;
-  padding: 8px 13px;
-  border-radius: 8px;
+  padding: 0 0 28px;
 }
 .reports .page-head h1 {
   margin: 0;
@@ -33,282 +15,444 @@
 .reports .page-head .icon-btn:hover {
   background: var(--soft);
 }
-.report-toolbar,
-.report-range,
-.report-toolbar button {
+
+/* 分类标签：分段式胶囊，选中项有底色和阴影。 */
+.report-tabs {
+  display: flex;
+  gap: 2px;
+  width: fit-content;
+  max-width: 100%;
+  overflow-x: auto;
+  margin-bottom: 14px;
+  padding: 3px;
+  border-radius: 11px;
+  background: var(--soft);
+  scrollbar-width: none;
+}
+.report-tabs .report-tab {
+  flex: none;
+  min-height: 34px;
+  margin: 0;
+  padding: 5px 14px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--sub);
+  font-size: 14px;
+}
+.report-tabs .report-tab:hover {
+  color: var(--ink);
+}
+.report-tabs .report-tab[aria-pressed="true"] {
+  color: var(--ink);
+  font-weight: 600;
+  background: rgb(var(--paper));
+  box-shadow:
+    0 1px 2px rgb(0 0 0 / 8%),
+    0 0 0 1px color-mix(in srgb, var(--line) 60%, transparent);
+}
+
+.report-toolbar {
   display: flex;
   align-items: center;
-  gap: 10px;
-}
-.report-toolbar {
   flex-wrap: wrap;
+  gap: 8px 12px;
   margin-bottom: 14px;
 }
 .report-toolbar select.form-input {
-  font-size: 14px;
   width: auto;
   margin: 0;
   padding-block: 6px;
+  font-size: 14px;
 }
-.report-toolbar button {
+.report-toolbar .text-button {
+  display: inline-flex;
+  align-items: center;
   gap: 6px;
   min-height: 36px;
+  padding: 0 4px;
+  color: var(--ink);
   font-variant-numeric: tabular-nums;
-  padding: 0;
 }
-.report-toolbar button:hover,
-.report-toolbar button[aria-expanded="true"] {
+.report-toolbar .text-button svg {
+  color: var(--sub);
+  width: 17px;
+  height: 17px;
+}
+.report-toolbar .text-button:hover,
+.report-toolbar .text-button[aria-expanded="true"] {
   color: var(--accent);
 }
 .report-toolbar small {
   margin-left: auto;
+  color: var(--sub);
+  font-size: 12px;
 }
 .report-range {
+  display: flex;
   align-items: flex-end;
   flex-wrap: wrap;
+  gap: 10px;
   margin-bottom: 16px;
-  padding: 12px;
-  border-radius: 10px;
-  background: rgb(var(--paper));
+  padding: 12px 14px;
   border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgb(var(--paper));
 }
 .report-range label {
   display: grid;
   gap: 4px;
-  font-size: 13px;
   min-width: 0;
+  font-size: 13px;
+  color: var(--sub);
 }
 .report-range input {
-  font: inherit;
+  min-width: 0;
+  padding: 7px;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: rgb(var(--paper));
   color: inherit;
-  padding: 7px;
-  min-width: 0;
+  font: inherit;
 }
-.reports p,
-.reports small {
-  color: var(--sub);
-  font-size: 13px;
-}
-.report-cards {
-  display: grid;
-  gap: 12px;
-  grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr));
-}
-.report-cards button,
-.report-plot,
-.report-details {
-  border: 1px solid var(--line);
-  background: rgb(var(--paper));
-  border-radius: 12px;
-  text-align: left;
-  padding: 16px;
-  overflow-wrap: anywhere;
-}
-.report-cards button {
-  margin: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-}
-.report-cards strong {
-  font-size: 24px;
-}
-.report-cards button:hover,
-.reports nav button:hover,
-.reports button[aria-pressed="true"],
-.report-plot button:hover,
-.report-details a:hover {
-  background: color-mix(in srgb, var(--accent) 9%, rgb(var(--paper)));
-  color: var(--accent);
-  border-color: var(--accent);
-}
-.reports h2 {
-  font-size: 16px;
-  margin: 0 0 8px;
-}
-.report-plot,
-.report-details {
-  margin-top: 16px;
-}
-.report-plot > div {
-  align-items: end;
-  min-height: 144px;
-}
-.report-plot button {
-  display: grid;
-  padding: 5px 2px;
-  margin: 0;
-  justify-items: center;
-  gap: 4px;
-  flex: 1;
-  background: transparent;
-  border: none;
-  white-space: nowrap;
-  font-size: 13px;
-}
-.trend-bin time small {
-  color: inherit;
-}
-.report-plot span {
-  background: var(--accent);
-  width: min(70%, 48px);
-  border-radius: 5px 5px 0 0;
-}
-.report-details a {
+.report-notice {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  min-height: 44px;
-  border-top: 1px solid var(--line);
-  text-decoration: none;
+  gap: 8px;
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--tone-amber) 10%, transparent);
   color: var(--ink);
+  font-size: 13px;
 }
-.report-details small {
-  flex: none;
-  max-width: 42%;
+.report-notice svg {
+  width: 16px;
+  height: 16px;
+  color: var(--tone-amber);
+}
+.report-caption {
+  margin: 0 0 8px;
+  color: var(--sub);
+  font:
+    500 13px/1.4 Ui,
+    UiFull,
+    sans-serif;
+}
+.reports .kpis {
+  grid-template-columns: repeat(var(--cols, 5), minmax(0, 1fr));
+}
+.count-pill {
+  padding: 2px 9px;
+  border-radius: 99px;
+  background: var(--soft);
+  color: var(--sub);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 明细列表 */
+.detail-rows {
+  display: grid;
+  margin: 0 -8px;
+}
+.detail-rows > a {
+  display: grid;
+  grid-template-columns: 10px minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding: 6px 8px;
+  border-radius: 9px;
+  color: var(--ink);
+  text-decoration: none;
+}
+.detail-rows > a + a {
+  box-shadow: 0 -1px 0 color-mix(in srgb, var(--line) 70%, transparent);
+}
+.detail-rows > a:hover {
+  background: var(--soft);
+  box-shadow: none;
+}
+.detail-rows > a:hover + a {
+  box-shadow: none;
+}
+.detail-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--tone);
+}
+.detail-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.detail-rows .meter {
+  width: 90px;
+}
+.detail-rows small {
+  grid-column: -2;
+  color: var(--sub);
+  font-size: 12px;
   text-align: right;
+  white-space: nowrap;
 }
-@media (max-width: 480px) {
-  .report-plot > div {
-    gap: 2px;
-  }
-  .report-plot .trend-bin {
-    min-width: 32px;
-  }
-  .report-plot .trend-bin:has(time) {
-    min-width: 30px;
-  }
-  .trend-bin time small {
-    display: none;
-  }
-  .report-cards {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
-  }
-  .reports .page-head .action-row {
-    gap: 3px;
-  }
-  .report-cards button {
-    padding: 12px;
-  }
-  .report-cards strong {
-    font-size: 21px;
-  }
-  .report-cards > button:last-child:nth-child(odd),
-  .time-kpis > div:last-child:nth-child(odd) {
-    grid-column: 1/-1;
-    display: flex;
-    flex-direction: row;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
-  }
-  .report-cards > button:last-child:nth-child(odd) strong,
-  .time-kpis > div:last-child:nth-child(odd) dd {
-    margin: 0 0 0 auto;
-  }
-  .report-details,
-  .report-plot {
-    padding: 12px;
-  }
+.detail-more {
+  justify-self: start;
+  margin: 10px 8px 0;
+  min-height: 34px;
+  padding: 4px 14px;
+  font-size: 13px;
 }
-.time-report {
-  padding-bottom: 40px;
+
+/* 加载与停用 */
+.report-skeleton {
+  min-height: 104px;
+  border-color: transparent;
+  background: var(--soft);
+  box-shadow: none;
 }
+.report-skeleton.tall {
+  min-height: 236px;
+}
+.report-off {
+  max-width: 560px;
+  margin: 40px auto;
+  text-align: center;
+}
+.report-off h2 {
+  margin: 0 0 8px;
+  font-size: 18px;
+}
+.report-off p {
+  margin: 0;
+  color: var(--sub);
+}
+
+/* 时间统计 */
 .time-options {
   display: flex;
   align-items: center;
-  gap: 4px;
   flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 14px;
 }
 .time-options button {
-  border-radius: 8px;
-  padding: 8px 12px;
-  min-height: 38px;
-}
-.time-options [aria-pressed="true"] {
-  color: var(--accent);
-  background: var(--soft);
-  font-weight: 650;
-}
-.time-kpis {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr));
-  gap: 12px;
-  margin-block: 18px;
-}
-.time-kpis > div,
-.time-bars {
+  min-height: 34px;
+  padding: 5px 13px;
   border: 1px solid var(--line);
-  border-radius: 14px;
-  padding: 16px;
+  border-radius: 99px;
   background: rgb(var(--paper));
-}
-.time-kpis dt {
-  font-size: 13px;
   color: var(--sub);
+  font-size: 13px;
 }
-.time-kpis dd {
-  font-size: clamp(18px, 2vw, 25px);
-  font-weight: 650;
-  margin: 6px 0 0;
-  font-variant-numeric: tabular-nums;
+.time-options button:hover {
+  color: var(--ink);
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--line));
 }
-.time-bars {
-  margin: 16px 0;
+.time-options button[aria-pressed="true"] {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  background: color-mix(in srgb, var(--accent) 9%, rgb(var(--paper)));
+  font-weight: 600;
 }
-.time-bars h3 {
-  font-size: 15px;
-  margin: 0 0 14px;
-}
-.time-bars > div {
-  display: flex;
-  align-items: end;
-  gap: 10px;
-  overflow: auto;
-  padding-bottom: 6px;
-}
-.time-bars span {
-  display: grid;
-  justify-items: center;
+.time-options .time-life {
+  display: inline-flex;
+  align-items: center;
   gap: 5px;
-  flex: 1;
+  margin-left: auto;
+  border-color: transparent;
+  background: transparent;
+}
+.time-options .time-life svg {
+  width: 16px;
+  height: 16px;
+}
+.time-hint {
+  margin: 16px 0 0;
+  color: var(--sub);
+  font-size: 13px;
+}
+.time-report .report-notice {
+  margin-top: 14px;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 22px;
+  padding: 1px 8px;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--tone, var(--accent)) 12%, transparent);
+  color: color-mix(in srgb, var(--tone, var(--accent)) 82%, var(--ink));
   font-size: 12px;
   white-space: nowrap;
 }
-.time-bars i {
-  background: var(--accent);
-  width: min(76%, 48px);
-  border-radius: 4px 4px 0 0;
+.habit-rows,
+.date-rows {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
-.time-line {
+.habit-rows li {
+  display: grid;
+  gap: 7px;
+  padding: 10px 0;
+}
+.habit-rows li + li {
+  border-top: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+}
+.habit-rows li > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+}
+.habit-rows strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 550;
+}
+.habit-rows li > div span {
+  color: var(--sub);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.habit-rows p {
   display: flex;
   align-items: center;
-  gap: 8px 18px;
   flex-wrap: wrap;
-  padding: 14px 0;
-  border-bottom: 1px solid var(--line);
+  gap: 6px;
+  margin: 0;
+}
+.habit-rows p small {
+  color: var(--sub);
+  font-size: 12px;
+}
+.date-rows li {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 0;
+}
+.date-rows li + li {
+  border-top: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+}
+.date-badge {
+  flex: none;
+  display: grid;
+  place-content: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--tone) 12%, transparent);
+  color: var(--tone);
+  text-align: center;
+  line-height: 1.1;
+}
+.date-badge b {
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+}
+.date-badge small {
+  font-size: 11px;
+}
+.date-main {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+.date-main a {
+  color: var(--ink);
+  font-weight: 550;
+  text-decoration: none;
   overflow-wrap: anywhere;
 }
-.time-line > :first-child {
-  flex: 1;
-  min-width: 100px;
+.date-main a:hover {
+  color: var(--accent);
+  text-decoration: underline;
 }
-.word-heat {
+.date-main small {
+  color: var(--sub);
+  font-size: 12px;
+}
+.date-task {
+  flex: none;
+  font-size: 13px;
+}
+.date-left {
+  flex: none;
+  padding: 3px 10px;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--tone) 12%, transparent);
+  color: color-mix(in srgb, var(--tone) 85%, var(--ink));
+  font-size: 13px;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.date-left[data-tone="rose"] {
+  background: var(--tone);
+  color: rgb(var(--paper));
+}
+.life-progress {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(14px, 1fr));
-  gap: 4px;
-  margin-top: 16px;
+  gap: 12px;
+  margin-bottom: 12px;
 }
-.word-heat span {
-  background: var(--line);
-  border-radius: 3px;
-  aspect-ratio: 1;
+.life-progress > div {
+  display: grid;
+  grid-template-columns: 3em minmax(0, 1fr) 4.5em;
+  align-items: center;
+  gap: 12px;
+  font-size: 13px;
+}
+.life-progress span {
+  color: var(--sub);
+}
+.life-progress b {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.life-progress .meter {
+  height: 8px;
+}
+.time-report svg.life-curve {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 320px;
+  aspect-ratio: 400 / 125;
+  margin-top: 4px;
+}
+.life-curve :is(path, polyline, line) {
+  vector-effect: non-scaling-stroke;
+}
+.life-curve .life-grid {
+  stroke: var(--line);
+  stroke-width: 1;
+  stroke-dasharray: 3 4;
+}
+.life-curve .life-calendar {
+  stroke: var(--tone-slate);
+  stroke-width: 1.5;
+  stroke-dasharray: 6 5;
+  fill: none;
+}
+.life-curve .life-felt {
+  stroke: var(--tone-violet);
+  stroke-width: 2.5;
+  fill: none;
+}
+.life-curve .life-now {
+  fill: var(--tone-violet);
+  stroke: rgb(var(--paper));
+  stroke-width: 2;
 }
 .life-form {
   display: grid;
@@ -331,41 +475,36 @@
   border: 1px solid var(--line);
   border-radius: 8px;
 }
-.life-curve {
-  width: 100%;
-  max-height: 300px;
-  background: rgb(var(--paper));
-  border-radius: 12px;
-  margin-top: 12px;
-}
-@media (max-width: 480px) {
-  .time-kpis {
-    grid-template-columns: 1fr 1fr;
-    gap: 8px;
-  }
-  .time-kpis > div {
-    padding: 12px;
-  }
-  .time-options button {
-    padding-inline: 8px;
+
+@keyframes gn-shimmer {
+  50% {
+    opacity: 0.55;
   }
 }
-.time-report svg.life-curve {
-  display: block;
-  height: auto;
-  aspect-ratio: 400 / 125;
+@media (prefers-reduced-motion: no-preference) {
+  :where(body:not(.reduce-motion)) .report-skeleton {
+    animation: gn-shimmer 1.4s ease-in-out infinite;
+  }
+  :where(body:not(.reduce-motion)) .report-tab {
+    transition:
+      background-color 0.18s ease,
+      color 0.18s ease,
+      box-shadow 0.18s ease;
+  }
+}
+
+@container reports (max-width: 860px) {
+  .reports .kpis {
+    grid-template-columns: repeat(auto-fill, minmax(min(150px, 100%), 1fr));
+  }
 }
 @media (max-width: 640px) {
-  .reports > nav {
-    display: grid;
-    gap: 0;
-    grid-auto-flow: column;
-    grid-auto-columns: minmax(0, 1fr);
+  .report-tabs {
+    width: 100%;
   }
-  .reports > nav button {
-    font-size: 14px;
-    padding-inline: 1px;
-    min-height: 40px;
+  .report-tabs .report-tab {
+    flex: 1 0 auto;
+    padding-inline: 10px;
   }
   .report-range {
     display: grid;
@@ -373,23 +512,51 @@
     gap: 8px;
   }
   .report-range input {
-    padding-inline: 3px;
     width: 100%;
     min-height: 38px;
+    padding-inline: 3px;
+  }
+  .detail-rows .meter {
+    display: none;
+  }
+  .detail-rows > a {
+    grid-template-columns: 10px minmax(0, 1fr) auto;
+  }
+  .time-options .time-life {
+    margin-left: 0;
+  }
+  .date-rows li {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .date-main {
+    flex-basis: calc(100% - 62px);
+  }
+  .date-task,
+  .date-left {
+    margin-left: 62px;
+  }
+  .date-task + .date-left {
+    margin-left: auto;
+  }
+}
+@media (max-width: 480px) {
+  .reports .kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .reports .kpis > :last-child:nth-child(odd) {
+    grid-column: 1 / -1;
   }
 }
 @media (max-width: 380px) {
   .report-range label {
-    grid-column: 1/-1;
+    grid-column: 1 / -1;
   }
-  .reports > nav button {
+  .report-tabs .report-tab {
     font-size: 13px;
+    padding-inline: 8px;
   }
-  .report-toolbar button {
+  .report-toolbar .text-button {
     font-size: 12px;
-  }
-  .report-toolbar select.form-input {
-    font-size: 13px;
-    padding-left: 6px;
   }
 }

@@ -1,8 +1,23 @@
-import { useState } from "react";
+import { useState, type CSSProperties, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { libraryScope } from "../data/server";
 import { balance, type Life } from "../lib/life";
-import { Modal } from "../components/Primitives";
+import { normalizePlanDate } from "../lib/domain";
+import { reportBuckets, spanDays } from "../lib/report-periods";
+import { Icon, Modal, type Tone } from "../components/Primitives";
+import {
+  BarChart,
+  CalendarHeat,
+  HBars,
+  HeatLegend,
+  HourStrip,
+  Insight,
+  Kpi,
+  Legend,
+  Meter,
+  formatNumber,
+  type Bin,
+} from "../components/Charts";
 
 export type TimeData = {
   focus?: {
@@ -50,59 +65,63 @@ export type TimeData = {
 };
 const pct = (n: number, d = 1) =>
   d ? ((100 * n) / d).toFixed(1).replace(/\.0$/, "") + "%" : "—";
-const duration = (seconds: number) =>
-  seconds < 60 ? seconds + " 秒" : Math.floor(seconds / 60) + " 分钟";
-function Totals({ items }: { items: Record<string, number | string> }) {
+/** 秒数按量级显示：不足一分钟显示秒，一小时以上显示小时和分钟。 */
+const duration = (seconds: number) => {
+  if (seconds < 60) return Math.round(seconds) + " 秒";
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return minutes + " 分钟";
+  const rest = minutes % 60;
+  return Math.floor(minutes / 60) + " 小时" + (rest ? " " + rest + " 分" : "");
+};
+const DAY = 86400000;
+type KpiItem = {
+  label: string;
+  value: ReactNode;
+  hint?: ReactNode;
+  icon?: string;
+  tone?: Tone;
+  ring?: number | null;
+};
+function Kpis({ items }: { items: KpiItem[] }) {
   return (
-    <dl className="time-kpis">
-      {Object.entries(items).map(([label, value]) => (
-        <div key={label}>
-          <dt>{label}</dt>
-          <dd>{value}</dd>
-        </div>
+    <dl
+      className="kpis"
+      style={
+        { "--cols": Math.max(3, Math.min(6, items.length)) } as CSSProperties
+      }
+    >
+      {items.map((k, i) => (
+        <Kpi key={k.label} index={i} {...k} />
       ))}
     </dl>
   );
 }
-function Bars({ name, rows }: { name: string; rows: [string, number][] }) {
-  const peak = Math.max(1, ...rows.map(([, n]) => Math.abs(n)));
-  return (
-    <section className="time-bars">
-      <h3>{name}</h3>
-      {!rows.some(([, n]) => n !== 0) ? (
-        <p>本期暂无变化</p>
-      ) : (
-        <div tabIndex={0} aria-label={name}>
-          {rows.map(([key, n]) => (
-            <span key={key} title={key + " · " + n}>
-              {n || ""}
-              <i
-                style={{
-                  height: (Math.abs(n) / peak) * 76 + 2,
-                  opacity: !n ? 0.12 : 1,
-                  background: n < 0 ? "#c47144" : undefined,
-                }}
-              />
-              <small>{key.length === 10 ? key.slice(5) : key}</small>
-            </span>
-          ))}
-        </div>
-      )}
-    </section>
-  );
-}
-function grouped(
-  entries: [string, number][],
-  monthly: boolean,
-): [string, number][] {
-  if (!monthly) return entries;
-  const groups: Record<string, number> = {};
-  for (const [date, n] of entries) {
-    const key = date.slice(0, 7);
-    groups[key] = (groups[key] || 0) + n;
+
+/** 把逐日数据按区间长度汇总为日、周、月或年，返回柱状图的列。 */
+function series(
+  rows: [string, ...number[]][],
+  start: string,
+  end: string,
+  today: string,
+  width = rows[0] ? rows[0].length - 1 : 1,
+) {
+  const { list, unit, unitName } = reportBuckets(start, end, 45);
+  const sums = new Map<string, number[]>();
+  for (const [day, ...values] of rows) {
+    const key = normalizePlanDate(unit, day);
+    const sum = sums.get(key) ?? values.map(() => 0);
+    values.forEach((v, i) => (sum[i] += v));
+    sums.set(key, sum);
   }
-  return Object.entries(groups);
+  const current = normalizePlanDate(unit, today);
+  const bins: Bin[] = list.map((bucket) => ({
+    ...bucket,
+    values: sums.get(bucket.key) ?? Array.from({ length: width }, () => 0),
+    current: bucket.key === current,
+  }));
+  return { unit: unitName, bins };
 }
+
 function lifeKey() {
   return "life." + libraryScope();
 }
@@ -129,66 +148,145 @@ function LifeReport({
     year = date.getUTCFullYear();
   const until = (month: number) =>
     Math.round((Date.UTC(year, month, 1) - date.getTime()) / 86400000) - 1;
-  if (!curve)
+  if (!curve) {
+    const weekday = (date.getUTCDay() + 6) % 7;
+    const monthDays = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+    const yearDays = (Date.UTC(year + 1, 0, 1) - Date.UTC(year, 0, 1)) / DAY;
+    const dayOfYear = (date.getTime() - Date.UTC(year, 0, 1)) / DAY + 1;
+    const rows: [string, number, Tone][] = [
+      ["人生", b.calendar, "violet"],
+      ["今年", dayOfYear / yearDays, "blue"],
+      ["本月", date.getUTCDate() / monthDays, "teal"],
+      ["本周", (weekday + 1) / 7, "amber"],
+    ];
     return (
       <>
-        <Totals
-          items={{
-            年龄: b.age + " 岁",
-            目标年限: profile.years + " 年",
-            剩余: b.over ? "已超过目标" : b.left + " 天",
-            清醒时间: b.awake.toLocaleString() + " 小时",
-            ...(b.retired === undefined ? {} : { 距退休: b.retired + " 天" }),
-          }}
+        <Kpis
+          items={[
+            {
+              label: "年龄",
+              value: b.age + " 岁",
+              icon: "life",
+              tone: "violet",
+            },
+            { label: "目标年限", value: profile.years + " 年", tone: "slate" },
+            {
+              label: "剩余",
+              value: b.over
+                ? "已超过目标"
+                : formatNumber(Math.floor(b.left)) + " 天",
+              tone: "blue",
+            },
+            {
+              label: "清醒时间",
+              value: b.awake.toLocaleString() + " 小时",
+              tone: "teal",
+            },
+            ...(b.retired === undefined
+              ? []
+              : [
+                  {
+                    label: "距退休",
+                    value: formatNumber(Math.floor(b.retired)) + " 天",
+                    tone: "amber" as Tone,
+                  },
+                ]),
+          ]}
         />
-        <p>
-          按库日期 {today} 计算，今日之后本周还剩{" "}
-          {6 - ((date.getUTCDay() + 6) % 7)} 天，本月 {until(month + 1)}{" "}
-          天，今年 {until(12)} 天。可支配时间按剩余天数 × 每日清醒{" "}
-          {24 - profile.sleep} 小时估算。
-        </p>
+        <div className="insights">
+          <Insight title="时间进度" icon="timer" tone="violet" span={3}>
+            <div className="life-progress">
+              {rows.map(([name, value, tone], i) => (
+                <div key={name} style={{ "--i": i } as CSSProperties}>
+                  <span>{name}</span>
+                  <Meter value={value} max={1} tone={tone} />
+                  <b>{pct(value)}</b>
+                </div>
+              ))}
+            </div>
+            <p className="chart-note">
+              按库日期 {today} 计算，今日之后本周还剩{" "}
+              {6 - ((date.getUTCDay() + 6) % 7)} 天，本月 {until(month + 1)}{" "}
+              天，今年 {until(12)} 天。可支配时间按剩余天数 × 每日清醒{" "}
+              {24 - profile.sleep} 小时估算。
+            </p>
+          </Insight>
+        </div>
       </>
     );
+  }
   return (
     <>
-      <Totals
-        items={{
-          日历进度: pct(b.calendar),
-          感知进度: pct(b.felt),
-          差值: ((b.felt - b.calendar) * 100).toFixed(1) + " 个百分点",
-        }}
+      <Kpis
+        items={[
+          {
+            label: "日历进度",
+            value: pct(b.calendar),
+            ring: b.calendar,
+            tone: "slate",
+          },
+          {
+            label: "感知进度",
+            value: pct(b.felt),
+            ring: b.felt,
+            tone: "violet",
+          },
+          {
+            label: "差值",
+            value: ((b.felt - b.calendar) * 100).toFixed(1) + " 个百分点",
+            tone: "amber",
+          },
+        ]}
       />
-      <svg
-        className="life-curve"
-        viewBox="0 0 400 125"
-        role="img"
-        aria-label="日历进度直线和感知进度示意曲线"
-      >
-        <path d="M8 116L392 8" stroke="currentColor" strokeDasharray="4 3" />
-        <polyline
-          points={Array.from({ length: 101 }, (_, i) =>
-            [
-              8 + i * 3.84,
-              116 -
-                (108 * Math.log1p((i * profile.years) / 100)) /
-                  Math.log1p(profile.years),
-            ].join(","),
-          ).join(" ")}
-          stroke="var(--accent)"
-          strokeWidth={2.5}
-          fill="none"
-        />
-        <circle
-          cx={8 + b.calendar * 384}
-          cy={116 - 108 * b.felt}
-          r={4}
-          fill="var(--accent)"
-        />
-      </svg>
-      <p>
-        虚线为日历进度。感知曲线按 ln(1 + 日历进度 × 目标年限) ÷ ln(1 +
-        目标年限) 绘制，仅供示意。
-      </p>
+      <div className="insights">
+        <Insight title="人生曲线" icon="activity" tone="violet" span={3}>
+          <Legend
+            items={[
+              { key: "calendar", name: "日历进度", tone: "slate" },
+              { key: "felt", name: "感知进度", tone: "violet" },
+            ]}
+          />
+          <svg
+            className="life-curve"
+            viewBox="0 0 400 125"
+            role="img"
+            aria-label="日历进度直线和感知进度示意曲线"
+          >
+            {[8, 35, 62, 89, 116].map((y) => (
+              <line
+                key={y}
+                className="life-grid"
+                x1="8"
+                x2="392"
+                y1={y}
+                y2={y}
+              />
+            ))}
+            <path className="life-calendar" d="M8 116L392 8" />
+            <polyline
+              className="life-felt"
+              points={Array.from({ length: 101 }, (_, i) =>
+                [
+                  8 + i * 3.84,
+                  116 -
+                    (108 * Math.log1p((i * profile.years) / 100)) /
+                      Math.log1p(profile.years),
+                ].join(","),
+              ).join(" ")}
+            />
+            <circle
+              className="life-now"
+              cx={8 + b.calendar * 384}
+              cy={116 - 108 * b.felt}
+              r={4}
+            />
+          </svg>
+          <p className="chart-note">
+            虚线为日历进度。感知曲线按 ln(1 + 日历进度 × 目标年限) ÷ ln(1 +
+            目标年限) 绘制，仅供示意。
+          </p>
+        </Insight>
+      </div>
     </>
   );
 }
@@ -222,11 +320,12 @@ export default function TimeReport({
   const view = Object.hasOwn(links, requested)
     ? requested
     : Object.keys(links)[0];
-  const monthly = Date.parse(end) - Date.parse(start) > 90 * 86400000;
+  const length = spanDays(start, end);
   function select(key: string) {
     const next = new URLSearchParams(params);
     next.set("view", key);
-    set(next, { replace: true });
+    // 数据已在本页加载，切换时让选中项、可见内容和地址栏同步更新。
+    set(next, { replace: true, flushSync: true });
   }
   function store(next?: Life) {
     try {
@@ -243,9 +342,14 @@ export default function TimeReport({
     data.history?.[
       view === "words" ? "word_history_enabled" : "activity_history_enabled"
     ];
+  const peakHour = (values: number[]) => {
+    const peak = Math.max(0, ...values);
+    const hour = values.indexOf(peak);
+    return peak ? `高峰 ${hour}:00–${hour + 1}:00` : undefined;
+  };
   return (
     <section className="time-report">
-      <div className="time-options">
+      <div className="time-options" role="group" aria-label="时间统计视图">
         {Object.entries(links).map(([key, name]) => (
           <button
             key={key}
@@ -256,184 +360,560 @@ export default function TimeReport({
             {name}
           </button>
         ))}
-        <button className="text-button" onClick={() => open(true)}>
+        <button className="text-button time-life" onClick={() => open(true)}>
+          <Icon name="sliders" />
           人生设置
         </button>
       </div>
-      {view === "focus" && f && (
-        <>
-          <Totals
-            items={{
-              有效时长: duration(f.seconds),
-              正常完成: f.completed,
-              中途终止: f.stopped,
-              完成率: pct(f.completed, f.starts),
-              活跃天数: f.active_days,
-            }}
-          />
-          <Link to="/tools/focus">打开专注计时 →</Link>
-          <Bars
-            name="专注趋势 · 分钟"
-            rows={grouped(
-              f.days.map((d) => [d.day, d.seconds]),
-              monthly,
-            ).map(([k, n]) => [k, Number((n / 60).toFixed(1))])}
-          />
-          <Bars
-            name="开始时段 · 轮次"
-            rows={f.hours.map((n, i) => [i + "时", n])}
-          />
-          {f.targets.map((r, i) => (
-            <div className="time-line" key={i}>
-              <strong>{r.title}</strong>
-              <span>{duration(r.seconds)}</span>
-            </div>
-          ))}
-        </>
-      )}
-      {view === "habits" && h && (
-        <>
-          <Totals
-            items={{
-              打卡: h.done,
-              应打: h.due,
-              完成率: pct(h.done, h.due),
-              全勤天数: h.full_days,
-            }}
-          />
-          <Link to="/tools/habits">打开打卡周历 →</Link>
-          <Bars
-            name="打卡次数"
-            rows={grouped(
-              h.days.map((d) => [d.day, d.done]),
-              monthly,
-            )}
-          />
-          {h.targets.map((t) => (
-            <div key={t.id} className="time-line">
-              <strong>{t.title}</strong>
-              <span>
-                {t.start_day > end
-                  ? "尚未开始"
-                  : t.done +
-                    "/" +
-                    t.due +
-                    " · 连续 " +
-                    t.current +
-                    " 天 · 最长 " +
-                    t.longest +
-                    " 天"}
-              </span>
-              <small>
-                {t.due > t.done ? "漏打 " + (t.due - t.done) + " 次 · " : ""}
-                {t.last_day ? "上次 " + t.last_day : "暂无打卡"}
-              </small>
-            </div>
-          ))}
-        </>
-      )}
-      {view === "dates" && dates && (
-        <>
-          <Totals
-            items={{
-              今天: dates.filter((d) => !d.left).length,
-              将到: dates.filter((d) => d.left > 0).length,
-              已过: dates.filter((d) => d.left < 0).length,
-              每年重复: dates.filter((d) => d.repeated).length,
-            }}
-          />
-          <p>按库日期 {today} 排列，不受上方区间限制。</p>
-          <Link to="/tools/dates">管理纪念日 →</Link>
-          {dates.map((d) => (
-            <div key={d.id} className="time-line">
-              <Link to={"/tools/dates?item=" + d.id}>{d.title}</Link>
-              <span>
-                {d.date} ·{" "}
-                {d.left
-                  ? (d.left > 0 ? "还有 " : "已过 ") + Math.abs(d.left) + " 天"
-                  : "今天"}
-              </span>
-              {d.task && <Link to={"/planner?task=" + d.task}>关联日程</Link>}
-            </div>
-          ))}
-        </>
-      )}
-      {view === "words" && words && (
-        <>
-          <Totals
-            items={{
-              净增字数: Object.values(words).reduce((x, y) => x + y, 0),
-              写作天数: Object.keys(words).length,
-              本期首次记录: Object.keys(words)[0] || "—",
-            }}
-          />
-          <Bars name="每月净增" rows={grouped(Object.entries(words), true)} />
-          <div className="word-heat" aria-label="每日字数热图">
-            {Array.from(
-              { length: (Date.parse(end) - Date.parse(start)) / 86400000 + 1 },
-              (_, i) => {
-                const d = new Date(Date.parse(start) + i * 86400000)
-                    .toISOString()
-                    .slice(0, 10),
-                  n = words[d];
-                return (
-                  <span
-                    key={d}
-                    title={d + " · " + (n ?? "无记录")}
-                    style={
-                      n === undefined
-                        ? {}
-                        : {
-                            background: n < 0 ? "#c47144" : "var(--accent)",
-                            opacity: Math.min(
-                              1,
-                              0.33 + Math.log1p(Math.abs(n)) / 10,
-                            ),
-                          }
+      <div className="time-view" key={view}>
+        {view === "focus" &&
+          f &&
+          (() => {
+            const trend = series(
+              f.days.map((d): [string, number] => [d.day, d.seconds / 60]),
+              start,
+              end,
+              today,
+            );
+            return (
+              <>
+                <Kpis
+                  items={[
+                    {
+                      label: "有效时长",
+                      value: duration(f.seconds),
+                      icon: "timer",
+                      tone: "blue",
+                      hint: f.active_days
+                        ? "活跃日均 " + duration(f.seconds / f.active_days)
+                        : undefined,
+                    },
+                    {
+                      label: "正常完成",
+                      value: f.completed,
+                      icon: "check",
+                      tone: "teal",
+                      hint: "共开始 " + f.starts + " 轮",
+                    },
+                    {
+                      label: "中途终止",
+                      value: f.stopped,
+                      icon: "close",
+                      tone: "rose",
+                    },
+                    {
+                      label: "完成率",
+                      value: pct(f.completed, f.starts),
+                      ring: f.starts ? f.completed / f.starts : null,
+                      tone: "violet",
+                    },
+                    {
+                      label: "活跃天数",
+                      value: f.active_days,
+                      icon: "calendar",
+                      tone: "amber",
+                      hint: "区间共 " + length + " 天",
+                    },
+                  ]}
+                />
+                <div className="insights">
+                  <Insight
+                    title="专注趋势"
+                    note={"分钟 · 按" + trend.unit}
+                    icon="chart"
+                    tone="blue"
+                    span={2}
+                    index={0}
+                    action={
+                      <Link to="/tools/focus">
+                        打开专注计时 <Icon name="arrow" />
+                      </Link>
                     }
-                  />
-                );
-              },
-            )}
-          </div>
-          <p>颜色越深变化越大，橙色表示净减少。</p>
-        </>
-      )}
-      {view === "activity" && a && (
-        <>
-          <Totals
-            items={{
-              活跃分钟: a.minutes,
-              活跃天数: Object.keys(a.days).length,
-              上一等长区间: a.previous + " 分钟",
-              变化: a.minutes - a.previous + " 分钟",
-            }}
+                  >
+                    <BarChart
+                      label="专注趋势"
+                      bins={trend.bins}
+                      series={[{ name: "专注", tone: "blue" }]}
+                      unit=" 分钟"
+                      empty="本期没有专注记录"
+                    />
+                  </Insight>
+                  <Insight
+                    title="投入分布"
+                    note="按关联对象"
+                    icon="layers"
+                    tone="violet"
+                    span={1}
+                    index={1}
+                  >
+                    <HBars
+                      label="投入分布"
+                      tone="violet"
+                      empty="本期没有专注记录"
+                      rows={f.targets.map((r, i) => ({
+                        key: i + r.title,
+                        label: r.title,
+                        title: r.title,
+                        value: r.seconds,
+                        display: duration(r.seconds),
+                      }))}
+                    />
+                  </Insight>
+                  <Insight
+                    title="开始时段"
+                    note={peakHour(f.hours) ?? "轮次"}
+                    icon="history"
+                    tone="blue"
+                    span={3}
+                    index={2}
+                  >
+                    <HourStrip
+                      values={f.hours}
+                      label="开始时段"
+                      unit=" 轮"
+                      tone="blue"
+                    />
+                  </Insight>
+                </div>
+              </>
+            );
+          })()}
+        {view === "habits" &&
+          h &&
+          (() => {
+            const trend = series(
+              h.days.map((d): [string, number, number] => [
+                d.day,
+                d.done,
+                d.due,
+              ]),
+              start,
+              end,
+              today,
+              2,
+            );
+            return (
+              <>
+                <Kpis
+                  items={[
+                    {
+                      label: "打卡",
+                      value: h.done,
+                      icon: "check",
+                      tone: "teal",
+                    },
+                    {
+                      label: "应打",
+                      value: h.due,
+                      icon: "calendar",
+                      tone: "slate",
+                    },
+                    {
+                      label: "完成率",
+                      value: pct(h.done, h.due),
+                      ring: h.due ? h.done / h.due : null,
+                      tone: "teal",
+                    },
+                    {
+                      label: "全勤天数",
+                      value: h.full_days,
+                      icon: "spark",
+                      tone: "amber",
+                    },
+                  ]}
+                />
+                <div className="insights">
+                  <Insight
+                    title="每日打卡"
+                    note={"次数 · 按" + trend.unit}
+                    icon="chart"
+                    tone="teal"
+                    span={2}
+                    index={0}
+                    action={
+                      <Link to="/tools/habits">
+                        打开打卡周历 <Icon name="arrow" />
+                      </Link>
+                    }
+                  >
+                    <BarChart
+                      label="打卡次数"
+                      bins={trend.bins}
+                      series={[
+                        { name: "打卡", tone: "teal" },
+                        { name: "应打", tone: "slate" },
+                      ]}
+                      unit=" 次"
+                      empty="本期没有打卡记录"
+                      legend={
+                        <Legend
+                          items={[
+                            {
+                              key: "done",
+                              name: "打卡",
+                              tone: "teal",
+                              value: h.done,
+                            },
+                            {
+                              key: "due",
+                              name: "应打",
+                              tone: "slate",
+                              value: h.due,
+                            },
+                          ]}
+                        />
+                      }
+                    />
+                  </Insight>
+                  <Insight
+                    title="各项习惯"
+                    icon="tasks"
+                    tone="teal"
+                    span={1}
+                    index={1}
+                  >
+                    {h.targets.length ? (
+                      <ul className="habit-rows">
+                        {h.targets.map((t) => (
+                          <li key={t.id}>
+                            <div>
+                              <strong>{t.title}</strong>
+                              <span>
+                                {t.start_day > end
+                                  ? "尚未开始"
+                                  : t.done + "/" + t.due}
+                              </span>
+                            </div>
+                            {t.start_day <= end && (
+                              <Meter value={t.done} max={t.due} tone="teal" />
+                            )}
+                            {t.start_day <= end && (
+                              <p>
+                                <span className="chip" data-tone="amber">
+                                  连续 {t.current} 天
+                                </span>
+                                <span className="chip" data-tone="slate">
+                                  最长 {t.longest} 天
+                                </span>
+                                <small>
+                                  {t.due > t.done
+                                    ? "漏打 " + (t.due - t.done) + " 次 · "
+                                    : ""}
+                                  {t.last_day
+                                    ? "上次 " + t.last_day
+                                    : "暂无打卡"}
+                                </small>
+                              </p>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="chart-note">还没有习惯</p>
+                    )}
+                  </Insight>
+                </div>
+              </>
+            );
+          })()}
+        {view === "dates" && dates && (
+          <>
+            <Kpis
+              items={[
+                {
+                  label: "今天",
+                  value: dates.filter((d) => !d.left).length,
+                  icon: "spark",
+                  tone: "rose",
+                },
+                {
+                  label: "将到",
+                  value: dates.filter((d) => d.left > 0).length,
+                  icon: "calendar",
+                  tone: "blue",
+                },
+                {
+                  label: "已过",
+                  value: dates.filter((d) => d.left < 0).length,
+                  icon: "history",
+                  tone: "slate",
+                },
+                {
+                  label: "每年重复",
+                  value: dates.filter((d) => d.repeated).length,
+                  icon: "refresh",
+                  tone: "violet",
+                },
+              ]}
+            />
+            <div className="insights">
+              <Insight
+                title="倒数与纪念"
+                note={`按库日期 ${today} 排列，不受上方区间限制`}
+                icon="calendar"
+                tone="rose"
+                span={3}
+                action={
+                  <Link to="/tools/dates">
+                    管理纪念日 <Icon name="arrow" />
+                  </Link>
+                }
+              >
+                {dates.length ? (
+                  <ul className="date-rows">
+                    {dates.map((d) => {
+                      const tone: Tone = !d.left
+                        ? "rose"
+                        : d.left > 0
+                          ? "blue"
+                          : "slate";
+                      return (
+                        <li key={d.id}>
+                          <span className="date-badge" data-tone={tone}>
+                            <b>{Number(d.date.slice(8))}</b>
+                            <small>{Number(d.date.slice(5, 7))} 月</small>
+                          </span>
+                          <span className="date-main">
+                            <Link to={"/tools/dates?item=" + d.id}>
+                              {d.title}
+                            </Link>
+                            <small>
+                              {d.date}
+                              {d.repeated ? " · 每年" : ""}
+                            </small>
+                          </span>
+                          {d.task && (
+                            <Link
+                              className="date-task"
+                              to={"/planner?task=" + d.task}
+                            >
+                              关联日程
+                            </Link>
+                          )}
+                          <span className="date-left" data-tone={tone}>
+                            {d.left
+                              ? (d.left > 0 ? "还有 " : "已过 ") +
+                                Math.abs(d.left) +
+                                " 天"
+                              : "今天"}
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : (
+                  <p className="chart-note">还没有倒数或纪念日。</p>
+                )}
+              </Insight>
+            </div>
+          </>
+        )}
+        {view === "words" &&
+          words &&
+          (() => {
+            const days = Object.keys(words);
+            const trend = series(
+              Object.entries(words).map(([d, n]): [string, number] => [d, n]),
+              start,
+              end,
+              today,
+            );
+            const wide = length > 120;
+            // 两周以内柱状图已经逐日显示，不再重复日历。
+            const calendar = length > 14;
+            return (
+              <>
+                <Kpis
+                  items={[
+                    {
+                      label: "净增字数",
+                      value: formatNumber(
+                        Object.values(words).reduce((x, y) => x + y, 0),
+                      ),
+                      icon: "edit",
+                      tone: "violet",
+                    },
+                    {
+                      label: "写作天数",
+                      value: days.length,
+                      icon: "calendar",
+                      tone: "blue",
+                      hint: "区间共 " + length + " 天",
+                    },
+                    {
+                      label: "本期首次记录",
+                      value: days[0] || "—",
+                      icon: "history",
+                      tone: "slate",
+                    },
+                  ]}
+                />
+                <div className="insights">
+                  <Insight
+                    title="字数变化"
+                    note={"净增 · 按" + trend.unit}
+                    icon="chart"
+                    tone="violet"
+                    span={wide || !calendar ? 3 : 2}
+                    index={0}
+                  >
+                    <BarChart
+                      label="字数变化"
+                      bins={trend.bins}
+                      series={[{ name: "净增", tone: "violet" }]}
+                      unit=" 字"
+                      empty="本期暂无变化"
+                    />
+                  </Insight>
+                  {calendar && (
+                    <Insight
+                      title="写作日历"
+                      icon="calendar"
+                      tone="violet"
+                      span={wide ? 3 : 1}
+                      index={1}
+                    >
+                      <CalendarHeat
+                        start={start}
+                        end={end}
+                        values={words}
+                        label="每日字数热图"
+                        unit=" 字"
+                        tone="violet"
+                      />
+                      <HeatLegend tone="violet" note="橙色表示净减少" />
+                    </Insight>
+                  )}
+                </div>
+              </>
+            );
+          })()}
+        {view === "activity" &&
+          a &&
+          (() => {
+            const change = a.minutes - a.previous;
+            const calendar = length > 14;
+            const weekdays = [..."一二三四五六日"].map((s, i) => ({
+              key: "w" + i,
+              label: "周" + s,
+              title: "周" + s,
+              values: [
+                Object.entries(a.days).reduce(
+                  (n, [day, v]) =>
+                    n + ((new Date(day).getUTCDay() + 6) % 7 === i ? v : 0),
+                  0,
+                ),
+              ],
+            }));
+            return (
+              <>
+                <Kpis
+                  items={[
+                    {
+                      label: "活跃分钟",
+                      value: formatNumber(a.minutes),
+                      icon: "activity",
+                      tone: "amber",
+                    },
+                    {
+                      label: "活跃天数",
+                      value: Object.keys(a.days).length,
+                      icon: "calendar",
+                      tone: "blue",
+                      hint: "区间共 " + length + " 天",
+                    },
+                    {
+                      label: "上一等长区间",
+                      value: formatNumber(a.previous) + " 分钟",
+                      icon: "history",
+                      tone: "slate",
+                    },
+                    {
+                      label: "变化",
+                      value:
+                        (change > 0 ? "+" : "") +
+                        formatNumber(change) +
+                        " 分钟",
+                      tone: change >= 0 ? "teal" : "rose",
+                      hint: a.previous
+                        ? (change >= 0 ? "增加 " : "减少 ") +
+                          pct(Math.abs(change), a.previous)
+                        : undefined,
+                    },
+                  ]}
+                />
+                <div className="insights">
+                  <Insight
+                    title="每小时活跃分钟"
+                    note={peakHour(a.hours)}
+                    icon="history"
+                    tone="amber"
+                    span={3}
+                    index={0}
+                  >
+                    <HourStrip
+                      values={a.hours}
+                      label="每小时活跃分钟"
+                      unit=" 分钟"
+                      tone="amber"
+                    />
+                  </Insight>
+                  <Insight
+                    title="星期分布"
+                    note="分钟"
+                    icon="chart"
+                    tone="amber"
+                    span={calendar ? 1 : 3}
+                    index={1}
+                  >
+                    <BarChart
+                      label="星期分布"
+                      bins={weekdays}
+                      series={[{ name: "活跃", tone: "amber" }]}
+                      unit=" 分钟"
+                      empty="本期暂无变化"
+                      height={120}
+                    />
+                  </Insight>
+                  {calendar && (
+                    <Insight
+                      title="活跃日历"
+                      icon="calendar"
+                      tone="amber"
+                      span={2}
+                      index={2}
+                    >
+                      <CalendarHeat
+                        start={start}
+                        end={end}
+                        values={a.days}
+                        label="每日活跃分钟"
+                        unit=" 分钟"
+                        tone="amber"
+                      />
+                      <HeatLegend tone="amber" />
+                    </Insight>
+                  )}
+                </div>
+              </>
+            );
+          })()}
+        {profile && (view === "balance" || view === "curve") && (
+          <LifeReport
+            profile={profile}
+            today={today}
+            curve={view === "curve"}
           />
-          <Bars
-            name="每小时活跃分钟"
-            rows={a.hours.map((n, i) => [i + "时", n])}
-          />
-          <Bars
-            name="星期分布"
-            rows={[..."一二三四五六日"].map((s, i) => [
-              "周" + s,
-              Object.entries(a.days).reduce(
-                (n, [day, v]) =>
-                  n + ((new Date(day).getUTCDay() + 6) % 7 === i ? v : 0),
-                0,
-              ),
-            ])}
-          />
-        </>
-      )}
-      {profile && (view === "balance" || view === "curve") && (
-        <LifeReport profile={profile} today={today} curve={view === "curve"} />
-      )}
+        )}
+      </div>
       {checkpoint && ["words", "activity"].includes(view) && (
-        <p>最近于 {checkpoint} 启用记录。未启用期间的数据不会补记。</p>
+        <p className="report-notice">
+          <Icon name="history" />
+          最近于 {checkpoint} 启用记录。未启用期间的数据不会补记。
+        </p>
       )}
       {(!words || !a || !view) && (
-        <p>
+        <p className="time-hint">
           字数和活跃时段可在 <Link to="/settings/features">功能管理</Link>{" "}
           单独开启。
         </p>
