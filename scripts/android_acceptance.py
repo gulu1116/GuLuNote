@@ -72,6 +72,14 @@ def check(playwright, origin, cdp, width, height, density):
     tap(page.get_by_role("tab", name="Markdown", exact=True))
     tap(page.get_by_label("笔记 Markdown 内容", exact=True))
     page.keyboard.insert_text("手机与平板写入测试")
+    try:
+        device("wm", "user-rotation", "lock", "1")
+        page.wait_for_function("innerWidth > innerHeight")
+        layout()
+        expect(field).to_have_value(title)
+    finally:
+        device("wm", "user-rotation", "lock", "0")
+    page.wait_for_function("w => Math.abs(innerWidth - w) < 4", arg=css_width)
     expect(page.get_by_text("已保存到本地服务", exact=True)).to_be_visible(timeout=30000)
     page.reload()
     expect(field).to_have_value(title)
@@ -88,10 +96,25 @@ def check(playwright, origin, cdp, width, height, density):
     layout()
     page.goto(origin + "/reports?tab=task")
     expect(page.locator(".report-details")).to_be_visible()
+    tap(page.locator("button.kpi:enabled").last)
+    expect(page.locator("button.kpi[aria-pressed=true]")).to_have_count(1)
+    layout()
+    page.goto(origin + "/settings/storage")
+    limit = page.locator(".settings-content input[type=number]")
+    original = limit.input_value()
+    updated = str(int(original) + 1)
+    for value in (updated, original):
+        limit.fill(value)
+        tap(button("保存设置"))
+        expect(page.get_by_role("dialog")).to_contain_text(value + " MiB")
+        tap(button("确认保存"))
+        expect(page.get_by_text("设置已保存", exact=True)).to_be_visible()
+        page.reload()
+        expect(limit).to_have_value(value)
     layout()
     assert not errors, errors
     browser.close()
-    print("PASS save, reload, complete, undo and reports", css_width, flush=True)
+    print("PASS rotation, save, reload, complete, undo, reports and storage", css_width, flush=True)
 
 
 if __name__ == "__main__":
