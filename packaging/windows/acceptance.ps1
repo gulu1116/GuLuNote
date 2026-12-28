@@ -16,16 +16,21 @@ if ($Install.ExitCode -notin @(0,3010)) { throw "Installer failed: $($Install.Ex
 $Cli = Join-Path $env:ProgramFiles 'GuLuNote\GuLuNote.Cli.exe'
 . "$PSScriptRoot\tests\maintenance_smoke.ps1"
 Initialize-SmokeLibrary $Cli $EvidencePath
-$Service = Start-Process -FilePath $Cli -ArgumentList @('start','--no-browser') -PassThru -RedirectStandardOutput "$EvidencePath\service.stdout.log" -RedirectStandardError "$EvidencePath\service.stderr.log"
-try {
-    $Ready = $false
+function Start-InstalledService($LogName) {
+    Start-Process -FilePath $Cli -ArgumentList @('start','--no-browser') -PassThru -RedirectStandardOutput "$EvidencePath\$LogName.stdout.log" -RedirectStandardError "$EvidencePath\$LogName.stderr.log"
+}
+function Wait-InstalledService($Process) {
     for ($i=0; $i -lt 180; $i++) {
         Start-Sleep -Seconds 1
-        if ($Service.HasExited) { throw 'Installed service exited; inspect service.stderr.log' }
+        if ($Process.HasExited) { throw 'Installed service exited; inspect service logs' }
         $State = (& $Cli status --json | ConvertFrom-Json)
-        if ($State.state -eq 'running') { $Ready=$true; break }
+        if ($State.state -eq 'running') { return $State }
     }
-    if (-not $Ready) { throw 'Installed services did not become ready' }
+    throw 'Installed services did not become ready'
+}
+$Service = Start-InstalledService 'service'
+try {
+    $State = Wait-InstalledService $Service
     Invoke-Checked $Cli @('doctor','--json')
     $Bootstrap = Invoke-RestMethod -Uri "$($State.local_url)/api/v1/bootstrap" -SessionVariable Session
     if (-not $Bootstrap.data.sections_ready -or -not $Bootstrap.data.capabilities.desktop_management) { throw 'Installed bootstrap invalid' }
@@ -37,6 +42,16 @@ try {
             try {
                 $env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $env:ProgramFiles "GuLuNote\versions\$($Installed.slot)\_internal\playwright"
                 Invoke-Checked $TestPython @("$PSScriptRoot\tests\browser_smoke.py",'--origin',$State.local_url,'--output',"$EvidencePath\browser")
+                $Life = @("$PSScriptRoot\tests\life_report.py",'--origin',$State.local_url,'--directory',$EvidencePath)
+                Invoke-Checked $TestPython ($Life + @('--phase','save'))
+                Invoke-Checked $Cli @('stop')
+                if (-not $Service.WaitForExit(90000)) { throw 'Service did not stop for persistence check' }
+                $Service = Start-InstalledService 'restart'
+                $Restarted = Wait-InstalledService $Service
+                if ($State.local_url -ne $Restarted.local_url) { throw 'Local origin changed on restart' }
+                Invoke-Checked $TestPython ($Life + @('--phase','verify'))
+                Invoke-Checked $TestPython @("$PSScriptRoot\tests\service_smoke.py",'--origin',$State.local_url,'--evidence',"$EvidencePath\functional",'--verify-restored')
+                $Result.restart = 'passed'
                 $Result.browser = 'passed'
             } finally {
                 $env:PLAYWRIGHT_BROWSERS_PATH = $PreviousBrowsers
