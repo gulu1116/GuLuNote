@@ -13,7 +13,10 @@ async function walk(dir) {
 }
 const paths = (await walk(root))
   .filter(
-    (f) => /\.(js|css|woff2|jpg|png|svg|html)$/.test(f) && !f.endsWith("sw.js"),
+    // 只排除根目录的 sw.js 本身；哈希以 sw 结尾的资源（如 RichEditor-xxxrsw.js）仍要缓存。
+    (f) =>
+      /\.(js|css|woff2|jpg|png|svg|html)$/.test(f) &&
+      f !== path.join(root, "sw.js"),
   )
   .map((f) => "/" + path.relative(root, f).split(path.sep).join("/"))
   .filter(
