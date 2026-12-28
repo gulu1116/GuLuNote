@@ -64,7 +64,11 @@ def test_weekly_list_is_complete_and_opt_in(client, db, monkeypatch):
     drain(db)
     result = client.get(API + "requests/" + ack["request_id"]).json()["data"]
     assert result["state"] == "completed"
-    assert {e["source_id"] for e in calls[0]["evidence"]} == expected
+    sent = calls[0]["evidence"]
+    assert [(e["evidence_id"], e["title"], e["excerpt"]) for e in sent] == [
+        (e["evidence_id"], e["title"], e["excerpt"]) for e in preview["sources"]
+    ]
+    assert all("source_id" not in e and "content_hash" not in e for e in sent)
     assert all(e["state"] == "active" for e in result["evidence"])
     assert [e["evidence_id"] for e in result["evidence"]] == [f"E{i + 1}" for i in range(12)]
     assert all(e["title"] in result["result_json"]["answer"] for e in result["evidence"])
@@ -123,3 +127,49 @@ def test_empty_week_is_not_an_unsupported_guess(client, db):
     drain(db)
     result = client.get(API + "requests/" + ack["request_id"]).json()["data"]["result_json"]
     assert "没有找到" in result["answer"] and not result["citations"]
+
+
+def test_rolling_windows_include_today():
+    today = date(2026, 12, 28)
+    assert window("近一年内的任务总结", today) == ("rolling", date(2025, 12, 29), date(2026, 12, 29))
+    assert window("最近十二个月", today) == window("过去1年", today)
+    assert window("近半年", today)[1] == date(2026, 6, 29)
+    assert window("近两周", today)[1] == date(2026, 12, 15)
+    assert window("过去 30 天", today)[1] == date(2026, 11, 29)
+    assert window("最近一年", date(2024, 2, 29))[1] == date(2023, 3, 1)
+    assert window("近一个月", date(2024, 3, 31))[1] == date(2024, 3, 1)
+    assert window("去年", today) == ("year", date(2025, 1, 1), date(2026, 1, 1))
+
+
+def test_task_overview_includes_actual_activity_and_omits_unrelated_notes(client, db, monkeypatch):
+    from app.modules.ai import global_context
+
+    cmd = setup(client)
+    monkeypatch.setattr(global_context, "TASK_LIMIT", 2)
+    post(client, "/notes", title="任务总结", markdown="无关正文")
+    for day in ("2025-12-28", "2025-12-29", "2026-12-28", "2026-12-29"):
+        post(client, "/tasks", title=day, due_date=day)
+    monkeypatch.setattr(dates, "now", lambda: datetime(2026, 12, 27, 16, 1))
+    cmd["question"] = "近一年内的任务总结"
+    _, view = review(client, scope=GLOBAL, **cmd)
+    context = view["context"]
+    assert (context["range_start"], context["range_end"]) == ("2025-12-29", "2026-12-28")
+    assert context["task_summary"] == dict(total=2, pending=2, completed=0, cancelled=0)
+    assert {s["title"] for s in view["sources"]} == {"2025-12-29", "2026-12-28"}
+    post(client, "/tasks", title="本周排期", plan_kind="week", plan_start="2026-12-28")
+    _, view = review(client, scope=GLOBAL, **cmd)
+    assert view["context"]["tasks_read"] == 2
+    assert view["context"]["task_summary"]["total"] == 3
+
+
+def test_summary_uses_library_dates_for_closed_and_unscheduled_tasks():
+    from app.modules.ai.global_context import task_in_period
+
+    window = "rolling", date(2026, 1, 1), date(2027, 1, 1)
+    row = dict(plan_kind="none", cancelled_at=None, completed_at=None, created_at=datetime(2025, 12, 31, 16))
+    assert task_in_period(row, window, "Asia/Taipei", True)
+    assert not task_in_period(row, window, "America/New_York", True)
+    row.update(due_date=date(2024, 2, 10), completed_at=datetime(2026, 1, 1))
+    assert task_in_period(row, window, "Asia/Taipei", True)
+    row.update(due_date=date(2026, 1, 2), completed_at=None, cancelled_at=datetime(2026, 12, 31, 16))
+    assert not task_in_period(row, window, "Asia/Taipei", True)
