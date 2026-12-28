@@ -68,6 +68,34 @@ CONFIG = {"kind": "openai_compatible_chat_completions", "endpoint": "https://pro
           "model": "test-model", "parameters_json": {}}
 
 
+@pytest.mark.parametrize("opening", ["```json", "```JSON", "```"])
+def test_chat_accepts_one_fenced_json_object(opening):
+    answer = {"answer": "示例 ```", "citations": ["E1"]}
+    text = f"\n{opening}\r\n{json.dumps(answer, indent=2)}\r\n```\n"
+    transport = httpx.MockTransport(lambda request: httpx.Response(
+        200, json={"choices": [{"message": {"content": text}}]}))
+    assert provider.invoke(CONFIG, "synthetic", [], "question", transport) == answer
+
+
+@pytest.mark.parametrize("content", [
+    "说明\n```json\n{}\n```",
+    "```json\n{}\n```\n说明",
+    "```json\n{}\n```\n```json\n{}\n```",
+    "```python\n{}\n```",
+    "```json\n{}",
+    "```json\n[]\n```",
+    '```json\n{"a":1,"a":2}\n```',
+    '```json\n{"score":NaN}\n```',
+    None,
+])
+def test_chat_rejects_ambiguous_or_invalid_model_text(content):
+    transport = httpx.MockTransport(lambda request: httpx.Response(
+        200, json={"choices": [{"message": {"content": content}}]}))
+    with pytest.raises(Problem) as error:
+        provider.invoke(CONFIG, "synthetic", [], "question", transport)
+    assert error.value.code == "PROVIDER_FORMAT"
+
+
 def test_provider_protocol_failure_is_bounded_and_user_safe(monkeypatch):
     monkeypatch.setattr(provider.time, "sleep", lambda _: None)
     attempts = []

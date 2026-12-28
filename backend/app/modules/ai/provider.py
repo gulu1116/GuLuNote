@@ -5,7 +5,7 @@ import time
 from urllib.parse import urlparse
 import httpx
 from app.core.errors import Problem, require
-from app.core.json_output import object_json
+from app.core.json_output import model_json, object_json
 
 dispatch_guard = ContextVar("ai_dispatch_guard", default=None)
 
@@ -114,9 +114,7 @@ def invoke(provider, secret, messages, kind, transport=None):
             _check_status(status, "模型调用失败，请检查 API 地址和模型名称")
             try:
                 text = payload["choices"][0]["message"]["content"]
-                result = object_json(text)
-                require(isinstance(result, dict), "PROVIDER_FORMAT", "模型未返回对象", 422)
-                return result
+                return model_json(text)
             except (ValueError, KeyError, IndexError, TypeError, RecursionError):
                 raise Problem("PROVIDER_FORMAT", "模型返回格式不符合要求", 422)
 

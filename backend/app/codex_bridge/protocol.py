@@ -9,7 +9,7 @@ import threading
 import time
 from urllib.parse import urlparse, parse_qs
 
-from app.core.json_output import object_json
+from app.core.json_output import model_json
 
 VERSION = "0.163.0"
 DISABLED_FEATURES = (
@@ -362,10 +362,7 @@ class CodexProcess:
                         if info in ("rateLimitExceeded", "usageLimitExceeded"):
                             code = "PROVIDER_RATE_LIMIT"
                         raise BridgeError(code)
-                    result = object_json(text)
-                    if not isinstance(result, dict):
-                        raise BridgeError("PROVIDER_FORMAT")
-                    return result
+                    return model_json(text)
             raise BridgeError("CODEX_TIMEOUT")
         except (KeyError, TypeError, ValueError, RecursionError):
             raise BridgeError("PROVIDER_FORMAT") from None
