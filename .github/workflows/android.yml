@@ -6,6 +6,9 @@ on:
     paths:
       - .github/workflows/android.yml
       - scripts/android_acceptance.py
+      - backend/app/platform/lan.py
+      - backend/app/supervisor/lan.py
+      - front/src/components/RuntimeAccess.tsx
 
 permissions:
   contents: read

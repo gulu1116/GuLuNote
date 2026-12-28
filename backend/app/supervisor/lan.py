@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import http.client
 import json
 import os
+import socket
 import subprocess
 import time
 
@@ -11,6 +12,18 @@ from app.core.types import uid
 from app.infrastructure.runtime_gate import atomic_json
 from app.platform.lan import addresses, network_status, public_port
 from app.platform.processes import runtime_command
+
+RETRY_DELAY = 10
+
+
+def port_available(bind, port):
+    """Avoid repeatedly spawning an API process while another program holds this port."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            probe.bind((bind, port))
+        return True
+    except OSError:
+        return False
 
 
 @dataclass
@@ -47,7 +60,7 @@ class LANListeners:
         self.port = int(os.getenv("GULUNOTE_LAN_PORT", str(public_port())))
         self.bind = os.getenv("GULUNOTE_LAN_BIND")
         self.listeners: dict[str, Listener] = {}
-        self.failed: set[str] = set()
+        self.retry_at: dict[str, float] = {}
         self.hosts = []
         self.published = {}
         self.write("disabled")
@@ -67,7 +80,7 @@ class LANListeners:
         for listener in self.listeners.values():
             listener.close()
         self.listeners.clear()
-        self.failed.clear()
+        self.retry_at.clear()
         self.hosts = []
 
     def command(self, cmd):
@@ -98,13 +111,17 @@ class LANListeners:
         self.refresh_at = now + 2
         self.hosts = hosts
         binds = [self.bind] if self.bind else hosts
-        self.failed.intersection_update(binds)
+        for bind in self.retry_at.keys() - set(binds):
+            del self.retry_at[bind]
         for bind in self.listeners.keys() - set(binds):
             self.listeners.pop(bind).close()
         if not self.listeners:
             self.write("starting" if hosts else "waiting")
         for bind in binds:
-            if bind in self.listeners or bind in self.failed:
+            if bind in self.listeners:
+                continue
+            retry = self.retry_at.get(bind)
+            if retry is not None and (now < retry or not port_available(bind, self.port)):
                 continue
             env = {**os.environ, "GULUNOTE_LAN_BIND": bind, "GULUNOTE_LAN_PORT": str(self.port)}
             try:
@@ -113,7 +130,7 @@ class LANListeners:
                     creationflags=0x08000000 if os.name == "nt" else 0,
                 )
             except OSError:
-                self.failed.add(bind)
+                self.retry_at[bind] = now + RETRY_DELAY
             else:
                 self.listeners[bind] = Listener(worker, now + 20)
 
@@ -136,15 +153,16 @@ class LANListeners:
         for bind, listener in list(self.listeners.items()):
             if listener.process.poll() is not None or (not listener.ready and now >= listener.deadline):
                 self.listeners.pop(bind).close()
-                self.failed.add(bind)
+                self.retry_at[bind] = now + RETRY_DELAY
                 continue
             if not listener.ready and (not network or network["state"] == "ready"):
                 listener.ready = ready(bind, self.port, self.hosts[0] if self.bind else bind)
             if listener.ready:
+                self.retry_at.pop(bind, None)
                 active.extend(self.hosts if self.bind else [bind])
 
         if active:
-            self.write("running", hosts=sorted(active), unavailable=sorted(self.failed))
+            self.write("running", hosts=sorted(active), unavailable=sorted(self.retry_at))
         elif self.listeners:
             self.write("starting")
         else:

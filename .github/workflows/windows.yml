@@ -8,6 +8,10 @@ on:
       - packaging/windows/**
       - backend/app/desktop/**
       - backend/app/codex_bridge/**
+      - backend/app/platform/lan.py
+      - backend/app/supervisor/lan.py
+      - tests/test_lan_listeners.py
+      - tests/test_lan_network.py
       - front/package.json
       - requirements.lock
 

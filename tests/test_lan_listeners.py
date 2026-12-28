@@ -116,6 +116,42 @@ def test_failed_adapter_does_not_close_working_one(tmp_path, service, monkeypatc
     assert manager.state == "failed" and not manager.listeners
 
 
+def test_port_becoming_available_recovers_only_that_adapter(tmp_path, service, monkeypatch):
+    manager = enable(tmp_path)
+    before = access_status(tmp_path)
+    first, second = "192.168.1.15", "10.0.1.42"
+    original = service[first]
+    refresh(manager, monkeypatch, first, second)
+    failed = service[second]
+    failed.poll.return_value = 1
+    manager.tick()
+    assert access_status(tmp_path)["unavailable"] == [second]
+
+    # No repeated process launch while the conflict persists.
+    available = Mock(return_value=False)
+    monkeypatch.setattr(lan, "port_available", available)
+    refresh(manager, monkeypatch, first, second)
+    available.assert_not_called()
+    manager.retry_at[second] = 0
+    refresh(manager, monkeypatch, first, second)
+    available.assert_called_once_with(second, 18080)
+    assert service[second] is failed
+
+    available.return_value = True
+    lan.ready.return_value = False
+    refresh(manager, monkeypatch, first, second)
+    assert service[second] is not failed
+    assert access_status(tmp_path)["urls"] == before["urls"]
+    lan.ready.return_value = True
+    manager.tick()
+    recovered = access_status(tmp_path)
+    assert recovered["urls"] == ["http://10.0.1.42:18080", *before["urls"]]
+    assert not recovered["unavailable"]
+    assert recovered["opening"] == before["opening"]
+    assert service[first] is original
+    original.terminate.assert_not_called()
+
+
 def test_compose_uses_one_worker_and_waits_for_network(tmp_path, service, monkeypatch):
     monkeypatch.setenv("GULUNOTE_LAN_BIND", "0.0.0.0")
     monkeypatch.setenv("GULUNOTE_LAN_ADDRESSES", "192.168.1.15,10.1.1.12")
