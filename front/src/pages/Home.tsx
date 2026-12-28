@@ -219,14 +219,18 @@ export function HomeContent({
     ...(capabilities()?.capture_enabled ? { capture: "速记" } : {}),
     ...(capabilities()?.reports_enabled ? { rhythm: "本周节奏" } : {}),
     ...(capabilities()?.inline_todos_enabled ? { inline: "文内待办" } : {}),
-    inbox: "待整理笔记",
   };
   const layoutKey = "home-layout." + libraryScope();
   const [layout, arrange] = useState<string[]>(() => {
     try {
       const saved = JSON.parse(localStorage.getItem(layoutKey) || "null");
-      if (Array.isArray(saved))
-        return [...new Set(saved.filter((k) => typeof k === "string"))];
+      if (Array.isArray(saved)) {
+        const kept = saved.filter(
+          (k) => typeof k === "string" && k !== "inbox",
+        );
+        // Preserve an intentionally empty board and temporarily disabled modules.
+        if (kept.length || !saved.length) return [...new Set(kept)];
+      }
     } catch {
       /* 存储不可用时采用默认布局 */
     }
@@ -352,14 +356,7 @@ export function HomeContent({
       <WeekRhythm key={id} />
     ) : id === "inline" ? (
       <InlineTodos key={id} compact />
-    ) : (
-      <Link key={id} className="home-inbox glass" to="/inbox">
-        <CardIcon name="inbox" tone="slate" />
-        <strong>待整理笔记</strong>
-        <span>{totals ? totals.inbox + " 篇" : notice}</span>
-        <Icon name="arrow" />
-      </Link>
-    );
+    ) : null;
   }
   // 两列分别向下排列，避免短卡被同一行的长列表撑高。
   const splitAt = visible.length >= 4 ? 2 : 1;
