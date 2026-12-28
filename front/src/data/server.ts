@@ -2555,6 +2555,8 @@ export async function askServer(
       JSON.stringify(conversation),
     );
   } catch {}
+  // 立即绑定回执，否则在首次轮询返回前停止回答，刷新后会丢失当前会话。
+  onProgress?.({ id: r.request_id, session_id: r.session_id, state: r.state });
   const result = await waitAI(r.request_id, signal, onProgress);
   return {
     context: result.context_summary,

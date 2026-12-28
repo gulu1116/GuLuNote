@@ -408,6 +408,40 @@ it("sends with the visible account even if another tab changes the global select
   ).rejects.toThrow("配置已变化");
 });
 
+it("首次轮询前停止回答也能绑定已受理的会话，并只取消一次", async () => {
+  const baseFetch = globalThis.fetch;
+  const controller = new AbortController();
+  const calls: string[] = [];
+  vi.stubGlobal("window", { confirm: () => true });
+  vi.stubGlobal("fetch", async (url: string, options?: RequestInit) => {
+    if (url.endsWith("/providers"))
+      return Response.json({ data: { items: [{ id: "one", revision: "1" }] } });
+    if (url.endsWith("/ai/scope-preview"))
+      return Response.json({
+        data: { confirmation: "proof", expires: 123, previews: [{}] },
+      });
+    if (url.endsWith("/ai/questions")) {
+      controller.abort();
+      return Response.json({
+        data: { request_id: "r", session_id: "s", state: "queued" },
+      });
+    }
+    if (url.includes("/ai/requests/")) {
+      calls.push(url.split("/ai/requests/")[1]);
+      return Response.json({ data: { state: "cancelled" } });
+    }
+    return baseFetch(url, options);
+  });
+  const progress = vi.fn();
+  await expect(
+    server.askServer("问题", "all", controller.signal, progress, false, undefined, {
+      providerId: "one",
+    }),
+  ).rejects.toMatchObject({ name: "AbortError" });
+  expect(progress).toHaveBeenCalledWith({ id: "r", session_id: "s", state: "queued" });
+  expect(calls).toEqual(["r/cancel"]);
+});
+
 it("reports network interruption without leaking the browser's raw fetch error", async () => {
   offline = true;
   await expect(server.api("/notes")).rejects.toMatchObject({
