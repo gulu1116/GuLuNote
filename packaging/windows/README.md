@@ -91,7 +91,9 @@ dist/windows/0.8.2/candidate/
 .\packaging\windows\acceptance.ps1 -InstallerPath 'D:\GuLuNote-0.8.2-windows-x64-setup.exe' -EvidencePath 'D:\GuLuAcceptance'
 ```
 
-`tests/` 中还提供服务、浏览器、真实 AI 和安装生命周期检查。测试记录与安装包 SHA-256 对应保存。完整发布矩阵通过后，使用 `release.ps1` 汇总同一份安装文件与报告；日常使用的安装文件本身不需要这些测试工具。
+默认的 `CleanOffline` 会执行断网试恢复。云端流水线用 `-Profile Connected` 验证安装、读写、随包浏览器、备份和恢复预览，核对预览中的备份哈希。断网测试机可使用 `-Profile Full` 继续验证离线试恢复。后两种模式都需通过 `-TestPython` 指定已安装锁定依赖的 Python。
+
+`tests/` 中还提供服务、浏览器、真实 AI 和安装生命周期检查。测试记录与安装包 SHA-256 对应保存。完整发布矩阵通过后，使用 `release.ps1` 汇总同一份安装文件与报告。日常使用的安装文件本身不需要这些测试工具。
 
 ## 目录结构
 

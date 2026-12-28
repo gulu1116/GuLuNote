@@ -39,7 +39,7 @@ jobs:
         shell: pwsh
         run: |
           $Installer = "dist/windows/$env:VERSION/candidate/GuLuNote-$env:VERSION-windows-x64-setup.exe"
-          ./packaging/windows/acceptance.ps1 -InstallerPath (Resolve-Path $Installer) -Profile Full -TestPython "$env:RUNNER_TEMP/cache/tools/python/python.exe" -EvidencePath "$env:RUNNER_TEMP/acceptance"
+          ./packaging/windows/acceptance.ps1 -InstallerPath (Resolve-Path $Installer) -Profile Connected -TestPython "$env:RUNNER_TEMP/cache/tools/python/python.exe" -EvidencePath "$env:RUNNER_TEMP/acceptance"
       - name: 验证 Windows 原生管道、安装状态、界面与 Codex 隔离
         shell: pwsh
         run: |
