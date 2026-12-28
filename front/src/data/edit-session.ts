@@ -28,6 +28,7 @@ export type EditSession = {
   epoch: string;
   key: string;
   seq: number;
+  lastOperation?: string;
   inputSeq?: number;
   origin?: Origin;
   original: Input;
@@ -162,6 +163,7 @@ export async function persist(
   }
   await tx.done;
   if (manual !== undefined && !operation) throw Error("缺少原读取，草稿已隔离");
+  if (seq === session.seq) session.lastOperation = operation;
   return operation;
 }
 
@@ -358,6 +360,15 @@ export async function requireReceipt(
   seq: number,
 ) {
   const head = await (await local).get("state", session.key);
+  checkReceipt(head, session, operation, seq);
+}
+
+function checkReceipt(
+  head: any,
+  session: EditSession,
+  operation: string,
+  seq: number,
+) {
   const receipt = head?.receipt;
   if (head?.cancelled >= seq)
     throw Error("这次输入已在另一页面放弃，请先核对或重新编辑");
@@ -373,6 +384,37 @@ export async function requireReceipt(
     head.accepted !== seq
   )
     throw Error("未找到本次保存的匹配回执，请核对草稿");
+}
+
+// A background retry can finish after the original save already reported a network error.
+export async function editorSyncState(
+  session: EditSession,
+  input: Input,
+  note: Note,
+) {
+  const { seq, lastOperation } = session;
+  const tx = (await local).transaction(["state", "drafts"]);
+  const [head, draft] = await Promise.all([
+    tx.objectStore("state").get(session.key),
+    tx.objectStore("drafts").get(session.key),
+  ]);
+  if (!note.origin || head?.origin?.edit_token !== note.origin.edit_token)
+    return "conflict";
+  if (
+    !lastOperation ||
+    seq !== session.seq ||
+    draft ||
+    head.tail ||
+    note.id !== session.noteId ||
+    note.libraryEpoch !== session.epoch ||
+    note.title !== input.title ||
+    note.body !== input.body ||
+    head.original?.title !== input.title ||
+    head.original?.body !== input.body
+  )
+    return "pending";
+  checkReceipt(head, session, lastOperation, seq);
+  return "confirmed";
 }
 
 // An earlier successful disk write may have been explicitly discarded in a different tab.

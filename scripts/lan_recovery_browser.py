@@ -14,6 +14,19 @@ def run(origin, lan_origin, output):
     output.mkdir(parents=True, exist_ok=True)
     client = httpx.Client(base_url=origin + "/api/v1", trust_env=False, timeout=10)
     boot = client.get("/bootstrap").json()["data"]
+    if not boot["capabilities"]["ai"]:
+        # A new test library starts with AI disabled. Enable it only for local mock fixtures.
+        assert all(row["kind"] == "mock" for row in client.get("/providers").json()["data"]["items"])
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            settings = browser.new_page()
+            settings.goto(origin + "/settings/ai")
+            settings.get_by_role("button", name="开启 AI 调用", exact=True).click()
+            settings.get_by_role("button", name="确认保存", exact=True).click()
+            expect(settings.get_by_role("button", name="开启 AI 调用", exact=True)).to_have_count(0)
+            browser.close()
+        boot = client.get("/bootstrap").json()["data"]
+        assert boot["capabilities"]["ai"]
     client.headers["x-csrf-token"] = boot["csrf_token"]
 
     def write(path, **fields):
@@ -89,6 +102,8 @@ def run(origin, lan_origin, output):
             page.screenshot(path=str(output / "recovery-failure.png"), full_page=True)
             raise
         expect(page.get_by_text("Failed to fetch", exact=False)).to_have_count(0)
+        expect(page.get_by_text("请核对本机与服务版本", exact=True)).to_have_count(0)
+        expect(page.get_by_text("已保存到本地服务", exact=True)).to_be_visible()
         expect(page.locator(".cm-content")).to_contain_text(text)
         page.screenshot(path=str(output / "recovered-draft.png"), full_page=True)
         results["cache_cursor_draft_export_collapse_and_automatic_sync"] = True
@@ -112,15 +127,16 @@ def run(origin, lan_origin, output):
 
         context.route("**/api/v1/notes/" + note_id + "/content", uncertain)
         final_text = "响应丢失后的正文仍保持完整，不重复提交。"
-        page.locator(".cm-content").fill(final_text)
-        for _ in range(150):
-            saved = client.get("/notes/" + note_id).json()["data"]
-            if len(attempts) >= 2 and saved["markdown"] == final_text:
-                break
-            page.wait_for_timeout(200)
-        else:
-            raise AssertionError("Lost response was not retried")
-        assert len(set(attempts)) == 1, attempts
+        # A known receipt is sufficient. Requiring two PUTs would reward a duplicate write.
+        with page.expect_response(lambda r: bool(attempts) and
+                                  r.url.startswith(lan_origin + "/api/v1/operations/" + attempts[0] + "?")) as receipt:
+            page.locator(".cm-content").fill(final_text)
+        result = receipt.value.json()["data"]
+        assert result["state"] == "committed" and result["result"]["operation_id"] == attempts[0]
+        expect(page.get_by_text("已保存到本地服务", exact=True)).to_be_visible()
+        assert len(attempts) == 1
+        saved = client.get("/notes/" + note_id).json()["data"]
+        assert saved["markdown"] == final_text
         assert int(saved["revision"]) == before + 1, saved["revision"]
         expect(page.get_by_text("暂时无法连接服务器", exact=False)).to_have_count(0, timeout=10000)
         context.unroute("**/api/v1/notes/" + note_id + "/content", uncertain)
@@ -134,7 +150,7 @@ def run(origin, lan_origin, output):
         page.get_by_label("问题", exact=True).fill("概括这篇笔记")
         page.get_by_role("button", name="发送问题", exact=True).click()
         expect(page.get_by_role("button", name="发送问题", exact=True)).to_be_visible(timeout=30000)
-        expect(page.locator(".conversation-entry")).to_have_count(1)
+        expect(page.locator(".answer-body").last).to_contain_text("模拟回答")
         results["lan_assistant_mock_roundtrip"] = True
         page.goto(lan_origin + "/settings/connection")
         expect(page.get_by_role("button", name="关闭局域网访问", exact=True)).to_be_disabled()

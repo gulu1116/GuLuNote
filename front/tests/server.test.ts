@@ -189,6 +189,39 @@ it("retains offline outbox and refreshes state after background synchronization"
   expect(await server.draftGet(note.id)).toBeUndefined();
 });
 
+it("confirms an offline editor only for the last acknowledged save from this exact session", async () => {
+  const { editorSyncState, persist } = await import("../src/data/edit-session");
+  const opened = (await server.loadServer()).notes[0];
+  const editor = openEditor(opened);
+  const input = { title: "保存测试", body: "断线后继续编辑" };
+  await persist(editor, input);
+  offline = true;
+  await expect(
+    server.executeServer({
+      type: "note.content",
+      id: opened.id,
+      session: editor,
+      ...input,
+      manual: false,
+    }),
+  ).rejects.toThrow();
+  offline = false;
+  const saved = (await server.synchronize()).data!.notes[0];
+  expect(await editorSyncState(editor, input, saved)).toBe("confirmed");
+  expect(await editorSyncState(openEditor(opened), input, saved)).toBe(
+    "conflict",
+  );
+  expect(await editorSyncState(editor, input, opened)).toBe("conflict");
+  expect(
+    await editorSyncState(editor, { ...input, body: "新输入" }, saved),
+  ).toBe("pending");
+  await expect(
+    editorSyncState({ ...editor, lastOperation: "other" }, input, saved),
+  ).rejects.toThrow("匹配回执");
+  await persist(editor, input);
+  expect(await editorSyncState(editor, input, saved)).toBe("pending");
+});
+
 it("isolates old epoch writes without blocking current saves", async () => {
   const opened = (await server.loadServer()).notes[0];
   offline = true;

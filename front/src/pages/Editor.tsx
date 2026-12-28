@@ -20,7 +20,9 @@ import {
 } from "../data/upload-anchor";
 import { protectAssets, resolveUploadSlot, capabilities } from "../data/server";
 import { local } from "../data/note-cache";
+import { isNetworkError } from "../lib/network-errors";
 import {
+  editorSyncState,
   openEditor,
   persist,
   localInput,
@@ -434,7 +436,7 @@ function NoteEditor({
         setStatus(safe ? "有本机修改，等待核对" : "此设备未保存草稿");
         setUnsafe(!safe);
         setError((e as Error).message);
-        if (!demoMode && safe) {
+        if (!demoMode && safe && !isNetworkError(e)) {
           void ensureServerNote(note.id, true)
             .then((next) => {
               if (
@@ -524,17 +526,31 @@ function NoteEditor({
         note.origin?.edit_token !== session.current.origin?.edit_token
       ) {
         const active = session.current;
-        void local
-          .then((db) => db.get("state", active.key))
-          .then((head) => {
+        const version = seq.current;
+        let cancelled = false;
+        void editorSyncState(active, current.current, note)
+          .catch(() => "conflict")
+          .then((result) => {
             if (
-              active === session.current &&
-              dirty.current &&
-              head?.origin?.edit_token !== note.origin?.edit_token
+              cancelled ||
+              active !== session.current ||
+              seq.current !== version ||
+              !dirty.current
             )
-              setConflict(true);
-          })
-          .catch(() => setConflict(true));
+              return;
+            if (result === "conflict") setConflict(true);
+            if (result !== "confirmed" || busy) return;
+            dirty.current = false;
+            lastPins.current = "";
+            session.current = openEditor(note);
+            setConflict(false);
+            setUnsafe(false);
+            setStatus("已保存到本地服务");
+            setError("");
+          });
+        return () => {
+          cancelled = true;
+        };
       }
       return;
     }
