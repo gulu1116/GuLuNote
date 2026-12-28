@@ -4,7 +4,7 @@ from collections import defaultdict
 from datetime import timedelta
 from sqlalchemy import select, func
 from app.core.errors import require
-from app.core.types import iso
+from app.core.types import iso, now
 from app.infrastructure.schema import events, heads
 from app.modules import features
 from app.modules.notes.schema import notes
@@ -14,10 +14,47 @@ from app.modules.projects.schema import projects, areas, project_links
 from app.modules.resources.schema import clips
 
 
-def snapshot(conn, lib, start, end):
+def report_context(conn, lib):
     flags = features.read(conn, lib)[0]
     require(flags["reports_enabled"]["value"], "FEATURE_DISABLED", "报表已停用", 403)
-    clock = Clock.read(conn, lib)
+    return flags, Clock(flags["timezone"]["value"], now())
+
+
+def week(conn, lib):
+    """工作台只读取本周计数。原件可见性与报表明细一致，跨日重复编辑只计一篇。"""
+    _, clock = report_context(conn, lib)
+    today = clock.today
+    monday = today - timedelta(days=today.weekday())
+
+    def counts(table, kind, action, visible):
+        query = (
+            select(events.c.library_day, func.count(events.c.entity_id.distinct()))
+            .join_from(events, table, table.c.id == events.c.entity_id)
+            .where(
+                events.c.library_id == lib["id"],
+                table.c.library_id == lib["id"],
+                events.c.entity_type == kind,
+                events.c.action == action,
+                events.c.library_day.between(monday, today),
+                visible,
+            )
+            .group_by(events.c.library_day)
+            .suffix_with("WITH ROLLUP")
+        )
+        days = dict(conn.execute(query).all())
+        total = days.pop(None, 0)  # MySQL 汇总行按整个区间去重
+        return dict(total=total, days={str(day): n for day, n in days.items()})
+
+    return dict(
+        start=str(monday),
+        end=str(today),
+        completed=counts(tasks, "task", "complete", tasks.c.trashed_at.is_(None)),
+        edited=counts(notes, "note", "save", notes.c.state == "active"),
+    )
+
+
+def snapshot(conn, lib, start, end):
+    flags, clock = report_context(conn, lib)
     end = end or clock.today
     start = start or end - timedelta(days=6)
     require(

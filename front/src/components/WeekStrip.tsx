@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { today } from "../data/types";
+import { useLibraryDay } from "../hooks/library-day";
 import { useLibrary } from "../data/context";
 import {
   api,
@@ -18,20 +18,10 @@ export function WeekStrip() {
   const { data, replace, notify } = useLibrary();
   const navigate = useNavigate();
   const zone = data?.preferences.timezone;
-  const [now, tick] = useState(() => today(zone));
+  const now = useLibraryDay(zone);
   const [picked, pick] = useState("");
   const [busy, lock] = useState(false);
   const [confirm, ask] = useState("");
-  useEffect(() => {
-    const update = () => tick(today(zone));
-    update();
-    const id = setInterval(update, 30000);
-    window.addEventListener("focus", update);
-    return () => {
-      clearInterval(id);
-      window.removeEventListener("focus", update);
-    };
-  }, [zone]);
   const day = picked || now;
   const monday = normalizePlanDate("week", day);
   async function diary(key: string, create = false) {

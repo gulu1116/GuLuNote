@@ -251,7 +251,7 @@
 .home-inbox strong {
   font-weight: 550;
 }
-.home-inbox > span {
+.home-inbox > span:not(.card-icon) {
   margin-left: auto;
   color: var(--sub);
   font-size: 13px;
@@ -388,8 +388,189 @@
   .home-stack .action-links {
     font-size: 12px;
   }
-  .home-stack .panel-head svg,
+  .home-stack .panel-head a svg,
   .home-stack .home-add svg {
     display: none;
+  }
+}
+
+/* 问候标题：日期、问候语和今日概况；右侧是随主题色着色的山月线稿。 */
+.home-head.page-head {
+  align-items: flex-end;
+  gap: 12px 20px;
+  margin-bottom: 14px;
+  padding-top: 16px;
+}
+.home-hello {
+  min-width: 0;
+}
+.home-date {
+  margin: 0 0 2px;
+  color: var(--sub);
+  font-size: 13px;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+}
+.home-head.page-head h1 {
+  font:
+    600 26px/1.35 Ui,
+    UiFull,
+    system-ui,
+    sans-serif;
+  letter-spacing: 0.01em;
+}
+.home-brief {
+  min-height: 1.6em;
+  margin: 2px 0 0;
+  color: var(--sub);
+  font-size: 14px;
+}
+.home-head .home-art {
+  flex: none;
+  width: 168px;
+  height: 92px;
+  margin: -10px 0 -12px auto;
+  color: var(--accent);
+  pointer-events: none;
+}
+.home-head.page-head > .action-row {
+  align-self: flex-start;
+}
+
+/* 卡片：标题前的色调图标、默认的浅阴影，悬停时边框轻微着色。 */
+.home-board .glass {
+  box-shadow: var(--shadow-xs);
+}
+.home-board .glass:hover {
+  border-color: color-mix(in srgb, var(--accent) 22%, var(--line));
+}
+.home-board .action-toolbar strong,
+.home-board .capture-panel > .capture-bar strong,
+.home-card-head strong,
+.home-card-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+}
+.home-card-title {
+  min-width: 0;
+}
+.home-board .action-toolbar strong {
+  font-size: 16px;
+}
+.home-board .home-card-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  min-height: 40px;
+}
+.home-card-head strong {
+  font-size: 16px;
+}
+.home-card-head small {
+  color: var(--sub);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.home-card-head a {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 36px;
+  margin-left: auto;
+  color: var(--accent);
+  font-size: var(--text-control);
+  text-decoration: none;
+}
+.home-card-head a:hover {
+  text-decoration: underline;
+}
+.home-card-head a svg {
+  width: 16px;
+  height: 16px;
+}
+.home-board .home-rhythm {
+  padding-bottom: 14px;
+}
+.home-rhythm .chart-legend {
+  margin-top: 2px;
+}
+.home-rhythm .chart-note {
+  margin: 8px 0;
+}
+.rhythm-skeleton {
+  height: 150px;
+  margin: 6px 0 4px;
+  border-radius: 10px;
+  background: var(--soft);
+}
+.home-board .home-inbox .card-icon svg {
+  color: inherit;
+}
+
+@container home (max-width: 640px) {
+  .home-head .home-art {
+    display: none;
+  }
+}
+@container home (max-width: 480px) {
+  /* 窄屏时操作按钮放到日期行右侧，问候和概况占满整行。 */
+  .home-head.page-head {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0 8px;
+    padding-top: 2px;
+  }
+  .home-hello {
+    display: contents;
+  }
+  .home-head.page-head > .action-row {
+    grid-area: 1 / 2;
+    gap: 12px;
+  }
+  .home-date {
+    margin: 0;
+  }
+  .home-head.page-head h1 {
+    grid-column: 1 / -1;
+    font-size: 22px;
+  }
+  .home-brief {
+    grid-column: 1 / -1;
+    font-size: 13px;
+  }
+}
+@container home (max-width: 330px) {
+  .home-head .action-row svg {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :where(body:not(.reduce-motion)) .home-board .glass {
+    transition:
+      border-color 0.2s ease,
+      box-shadow 0.2s ease;
+  }
+  :where(body:not(.reduce-motion)) .home-stack > * {
+    animation: gn-rise var(--dur-3) var(--ease-out) backwards;
+  }
+  :where(body:not(.reduce-motion)) .home-stack > :nth-child(2) {
+    animation-delay: 50ms;
+  }
+  :where(body:not(.reduce-motion)) .home-stack > :nth-child(3) {
+    animation-delay: 100ms;
+  }
+  :where(body:not(.reduce-motion)) .home-stack > :nth-child(n + 4) {
+    animation-delay: 150ms;
+  }
+  :where(body:not(.reduce-motion)) .home-stack + .home-stack > :first-child {
+    animation-delay: 40ms;
+  }
+  :where(body:not(.reduce-motion)) .home-art {
+    animation: gn-fade 0.9s ease-out backwards;
+    animation-delay: 0.15s;
   }
 }

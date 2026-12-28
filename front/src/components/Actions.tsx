@@ -1,4 +1,5 @@
-import { AnchoredMenu, Icon } from "./Primitives";
+import { AnchoredMenu, CardIcon, Icon } from "./Primitives";
+import { ask } from "../lib/confirm";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useLibrary } from "../data/context";
@@ -27,6 +28,8 @@ const groups = {
   unplanned: "未安排",
 };
 type Group = keyof typeof groups;
+/** 工作台标题使用的今日概况。 */
+export type ActionSummary = { total: number; done: number; overdue: number };
 type Page = {
   items: Task[];
   total: number;
@@ -206,11 +209,13 @@ export function Actions({
   review,
   open,
   query = "",
+  onSummary,
 }: {
   compact?: boolean;
   review?: Group;
   open?: (t: Task) => void;
   query?: string;
+  onSummary?: (summary?: ActionSummary) => void;
 }) {
   const { data, mode, accessDenied } = useLibrary();
   const [split, setSplit] = useState<Task>();
@@ -336,6 +341,14 @@ export function Actions({
     };
   }, [key, version, data?.tasks, mode, accessDenied]);
   const snap = accessDenied ? undefined : snapshot;
+  useEffect(() => {
+    onSummary?.(
+      snap
+        ? { total: snap.total, done: snap.done, overdue: snap.overdue }
+        : undefined,
+    );
+  }, [!!snap, snap?.total, snap?.done, snap?.overdue]);
+  useEffect(() => () => onSummary?.(undefined), []);
   const date = snap?.today || today(zone);
   const names = review
     ? [review]
@@ -442,13 +455,16 @@ export function Actions({
             <button
               role="menuitem"
               disabled={disabled || !start}
-              onClick={() => {
+              onClick={async () => {
                 const invalid = timingError({ ...t, startAt: start }, zone);
                 if (
                   invalid &&
-                  !window.confirm(
-                    "开始晚于截止，确认同时清空结束？取消后可从详情改期。",
-                  )
+                  !(await ask({
+                    title: "开始晚于截止",
+                    message: "开始设为今天会晚于原截止时间，将同时清空截止。",
+                    detail: ["取消后可以在事项详情里改期。"],
+                    confirm: "清空截止并保存",
+                  }))
                 )
                   return;
                 void perform({
@@ -487,6 +503,7 @@ export function Actions({
     >
       <div className="action-toolbar">
         <strong>
+          {compact && <CardIcon name="calendar" tone="blue" />}
           {review ? groups[review] : "今日行动"} ·{" "}
           {snap
             ? review
