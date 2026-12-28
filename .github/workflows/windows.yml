@@ -10,6 +10,7 @@ on:
   push:
     paths:
       - .github/workflows/windows.yml
+      - .gitattributes
       - packaging/windows/**
       - backend/app/desktop/**
       - backend/app/codex_bridge/**
@@ -75,6 +76,8 @@ jobs:
         shell: pwsh
         run: |
           $env:PATH = "$env:RUNNER_TEMP/cache/tools/node;" + $env:PATH
+          & "$env:RUNNER_TEMP/cache/tools/python/python.exe" front/scripts/verify_assets.py
+          if ($LASTEXITCODE -ne 0) { throw 'Design asset checks failed' }
           npm.cmd --prefix front test
           if ($LASTEXITCODE -ne 0) { throw 'Frontend tests failed' }
           $Slot = (Get-Content -Raw "build/windows/$env:VERSION/installed.json" | ConvertFrom-Json).slot
@@ -99,10 +102,12 @@ jobs:
           Write-Host "Installer SHA256 $Hash"
           $Cert = "$env:RUNNER_TEMP/recipient"
           [IO.File]::WriteAllBytes("$Cert.cer", [Convert]::FromBase64String($env:RECIPIENT))
-          Invoke-Checked openssl.exe @('x509','-inform','DER','-in',"$Cert.cer",'-out',"$Cert.pem")
+          $OpenSSL = "$env:ProgramFiles/Git/usr/bin/openssl.exe"
+          if (-not (Test-Path $OpenSSL)) { $OpenSSL = (Get-Command openssl.exe).Source }
+          Invoke-Checked $OpenSSL @('x509','-inform','DER','-in',"$Cert.cer",'-out',"$Cert.pem")
           $Archive = "$env:RUNNER_TEMP/candidate.zip"
           Compress-Archive -LiteralPath $Installer,"$Dir/candidate.json","$Dir/payload-manifest.json","$env:RUNNER_TEMP/acceptance/report.json","$env:RUNNER_TEMP/acceptance/browser/browser.json" -DestinationPath $Archive -CompressionLevel NoCompression
-          Invoke-Checked openssl.exe @('cms','-encrypt','-binary','-aes-256-cbc','-stream','-outform','DER','-in',$Archive,'-out',"$env:RUNNER_TEMP/candidate.cms","$Cert.pem")
+          Invoke-Checked $OpenSSL @('cms','-encrypt','-binary','-aes-256-cbc','-stream','-outform','DER','-in',$Archive,'-out',"$env:RUNNER_TEMP/candidate.cms","$Cert.pem")
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: github.event_name == 'workflow_dispatch' && inputs.recipient != ''
         with:

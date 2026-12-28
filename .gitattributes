@@ -1,2 +1,7 @@
 # A blank context line in a unified diff contains a meaningful space marker.
 docs/acceptance/**/*.patch -whitespace
+
+# These inputs are checked byte for byte. Markdown includes both LF and CRLF cases.
+contracts/markdown-fixtures/*.md -text
+front/public/** -text
+packaging/windows/dependencies.lock.json -text
