@@ -150,7 +150,25 @@ def run(origin, output, provider=None):
             updated = task + "已修改"
             page.get_by_role("dialog").get_by_label("标题", exact=True).fill(updated)
             page.get_by_role("button", name="保存事项", exact=True).click()
-            page.get_by_role("button", name=updated, exact=True).wait_for()
+            item = page.get_by_role("button", name=updated, exact=True)
+            item.wait_for()
+            task_id = item.evaluate("button => button.closest('[data-task-id]').dataset.taskId")
+        with case("task_link_closes_after_escape_and_save"):
+            target = origin + "/planner?task=" + task_id
+            dialog = page.get_by_role("dialog")
+            title = dialog.get_by_label("标题", exact=True)
+            for save in (False, True):
+                page.goto(target)
+                expect(title).to_have_value(updated)
+                if save:
+                    updated += "（链接编辑）"
+                    title.fill(updated)
+                    dialog.get_by_role("button", name="保存事项", exact=True).click()
+                else:
+                    page.keyboard.press("Escape")
+                page.wait_for_url(origin + "/planner")
+                expect(page.get_by_role("button", name=updated, exact=True)).to_be_visible()
+                expect(dialog).to_have_count(0)
         with case("reading_settings_cancel_navigation_save_twice_and_reload"):
             page.goto(origin + "/settings/appearance")
             size = page.get_by_label("阅读字号", exact=True)

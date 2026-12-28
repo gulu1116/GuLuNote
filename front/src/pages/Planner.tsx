@@ -847,12 +847,13 @@ export function Planner() {
           task={editing}
           onUndo={dialogAction.setUndo}
           onClose={() => {
-            setEditing(null);
             if (taskId) {
+              // 先清除链接参数，避免关闭时的 effect 按旧地址再打开一次。
               const next = new URLSearchParams(params);
               next.delete("task");
-              setParams(next, { replace: true });
+              setParams(next, { replace: true, flushSync: true });
             }
+            setEditing(null);
           }}
         />
       )}
