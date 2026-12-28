@@ -46,7 +46,11 @@ jobs:
           $Slot = (Get-Content -Raw "build/windows/$env:VERSION/installed.json" | ConvertFrom-Json).slot
           $env:GULUNOTE_WINDOWS_CODEX_BINARY = (Resolve-Path "$env:ProgramFiles/GuLuNote/versions/$Slot/_internal/codex/codex.exe").Path
           $Results = "$env:RUNNER_TEMP/native.xml"
-          & "$env:RUNNER_TEMP/cache/tools/python/python.exe" -m pytest -v --junitxml $Results `
+          # The isolation test starts a Python child in AppContainer. Use the
+          # same Program Files execution boundary as the installed application.
+          $TestRuntime = Join-Path $env:ProgramFiles "GuLuNoteTestPython-$env:GITHUB_RUN_ID"
+          Copy-Item -LiteralPath "$env:RUNNER_TEMP/cache/tools/python" -Destination $TestRuntime -Recurse
+          & "$TestRuntime/python.exe" -m pytest -v --junitxml $Results `
             tests/test_codex_transport.py tests/test_platform_runtime.py tests/test_windows_isolation.py `
             tests/test_windows_lifecycle.py::test_window_waits_for_slow_startup_before_reading_stopped_state
           if ($LASTEXITCODE -ne 0) { throw 'Native tests failed' }

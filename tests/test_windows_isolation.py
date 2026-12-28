@@ -88,8 +88,15 @@ print(json.dumps(r),flush=True)
         child = SandboxedProcess([sys.executable, "-I", "-S", "-c", code], directory=auth, work=work, env=env)
         try:
             child.stdin.close()
-            result = json.loads(child.stdout.read())
-            assert child.wait(timeout=10) == 0 and all(result.values())
+            output = child.stdout.read()
+            exit_code = child.wait(timeout=10)
+            assert exit_code == 0, f"AppContainer Python exited with {exit_code:#x}"
+            assert json.loads(output) == {
+                "canonicalize": True,
+                "allowed": True,
+                "private_denied": True,
+                "outbound_denied": True,
+            }
         finally:
             if child.poll() is None:
                 child.terminate()
