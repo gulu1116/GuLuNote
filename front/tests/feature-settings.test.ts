@@ -13,6 +13,21 @@ it("every library switch has one storage key and a localized preview", () => {
   }
 });
 
+it.each([
+  ["attachment_max_bytes", 5242880, 7340032, "普通附件上限 · 5 MiB → 7 MiB"],
+  [
+    "video_extensions",
+    [".webm", ".mp4"],
+    [],
+    "允许的视频扩展名 · .webm、.mp4 → 不限",
+  ],
+  ["trash_retention_days", 0, 90, "回收站保留天数 · 永不自动清理 → 90 天"],
+  ["version_limit", 20, 12, "保留手动版本数量 · 20 → 12"],
+  ["timezone", "UTC", "Europe/Paris", "知识库时区 · UTC → Europe/Paris"],
+] as const)("shows the form label and units for %s", (key, from, to, line) => {
+  expect(featureSummary(key, from, to)).toBe(line);
+});
+
 it("does not expose internal anchors in search or list previews", () => {
   const body =
     "## [快速捕捉](#day-b85f)\n[速记](#capture-0011)\n[汇总结束](#end-abcd-123";

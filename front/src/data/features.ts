@@ -110,15 +110,30 @@ export function featureValues(p: Preferences) {
   return Object.fromEntries(features.map(([key]) => [key, p[key]]));
 }
 
+const settingNames: Record<string, string> = {
+  timezone: "知识库时区",
+  attachment_max_bytes: "普通附件上限",
+  video_extensions: "允许的视频扩展名",
+  trash_retention_days: "回收站保留天数",
+  version_limit: "保留手动版本数量",
+};
+
+function settingValue(key: string, value: unknown) {
+  if (typeof value === "boolean") return value ? "开启" : "关闭";
+  if (key === "video_extensions" && Array.isArray(value))
+    return value.length ? value.join("、") : "不限";
+  if (typeof value === "number") {
+    if (key === "attachment_max_bytes") return value / 1024 ** 2 + " MiB";
+    if (key === "trash_retention_days")
+      return value === 0 ? "永不自动清理" : value + " 天";
+  }
+  return String(value);
+}
+
 export function featureSummary(key: string, previous: unknown, next: unknown) {
-  const name = features.find(([, field]) => field === key)?.[2];
-  if (name && typeof previous === "boolean" && typeof next === "boolean")
-    return (
-      name +
-      " · " +
-      (previous ? "开启" : "关闭") +
-      " → " +
-      (next ? "开启" : "关闭")
-    );
-  return key + " · " + previous + " → " + next;
+  const name =
+    features.find(([, field]) => field === key)?.[2] ??
+    settingNames[key] ??
+    key;
+  return `${name} · ${settingValue(key, previous)} → ${settingValue(key, next)}`;
 }
