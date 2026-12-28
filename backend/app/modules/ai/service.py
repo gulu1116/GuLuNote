@@ -16,6 +16,8 @@ from .history import readable
 from .provider import invoke
 from . import automation, retrieval, sources, documents, workflow_generation, global_context
 
+NO_MATCHES = "本次检索未找到足够依据，请补充关键词或调整范围。"
+
 
 def provider(tx, id):
     p = (
@@ -446,7 +448,7 @@ def run(db, job):
     )
     if not ev and r["kind"] == "question" and (not agent_mode or r["scope_json"].get("include_global")) and job["payload_json"].get("workflow") != "collection":
         result = {
-            "answer": "本次检索未找到足够依据，请补充关键词或调整范围。",
+            "answer": NO_MATCHES,
             "citations": [],
             "no_evidence": True,
         }
@@ -575,9 +577,13 @@ def run(db, job):
             if not result["citations"] and job["payload_json"].get("workflow") != "collection":
                 # A model's unsupported conclusion must not be presented as an
                 # evidence-based answer or exposed to downstream write actions.
+                reason = (
+                    "模型没有给出可核对的来源。请明确要求引用原文，或换用支持引用的模型。"
+                    if current_evidence
+                    else NO_MATCHES
+                )
                 result.clear()
-                result.update(answer=empty or "本次资料未提供足够依据，请补充资料或调整范围。",
-                              citations=[], no_evidence=True)
+                result.update(answer=empty or reason, citations=[], no_evidence=True)
         else:
             from .analysis_context import validate_analysis
             validate_analysis(result, current_evidence, folder_context)

@@ -31,6 +31,7 @@ def test_uncited_answer_never_becomes_a_grounded_saved_result(client, db, monkey
     result, _ = ask(client, db)
     assert result["state"] == "completed"
     assert result["result_json"]["no_evidence"] is True
+    assert "模型没有给出可核对的来源" in result["result_json"]["answer"]
     assert "没有依据的确定结论" not in result["result_json"]["answer"]
     response = post(client, "/ai/cards", request_id=result["id"], kind="project", title="不能保存")
     assert response.status_code == 422
@@ -43,6 +44,7 @@ def test_empty_scope_project_explains_insufficient_evidence_without_calling_mode
     monkeypatch.setattr(service, "invoke", forbidden)
     result, _ = ask(client, db, workflow="project", with_note=False)
     assert result["state"] == "completed" and result["result_json"]["no_evidence"] is True
+    assert "检索未找到" in result["result_json"]["answer"]
 
 
 def test_blank_answer_is_a_format_failure(client, db, monkeypatch):

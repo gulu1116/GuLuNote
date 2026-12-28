@@ -1,8 +1,13 @@
 import { expect, it } from "vitest";
+import { aiErrorMessage } from "../src/lib/ai-errors";
 import {
   conversationGroup,
   sameConversationProvider,
 } from "../src/lib/conversations";
+it("distinguishes invalid citations from malformed model responses", () => {
+  expect(aiErrorMessage("INVALID_CITATION")).toContain("资料范围");
+  expect(aiErrorMessage("PROVIDER_FORMAT")).toContain("JSON");
+});
 it("groups history by the library timezone including year boundaries", () => {
   const now = new Date("2026-12-31T16:30:00Z");
   expect(conversationGroup("2026-12-31T16:10:00Z", "Asia/Shanghai", now)).toBe(
