@@ -72,8 +72,37 @@ try:
 
             def visit(path):
                 page.goto(origin + path, wait_until="domcontentloaded")
-                expect(page.locator(".sidebar-foot")).to_contain_text("本地服务已连接")
+                expect(page.locator(".sidebar-foot")).to_contain_text("服务已连接")
                 page.evaluate("document.fonts.ready")
+
+            def button(name):
+                return page.get_by_role("button", name=name, exact=True)
+
+            def enable_ai():
+                visit("/settings/ai")
+                if not boot["capabilities"]["ai"]:
+                    button("开启 AI 调用").click()
+                    button("确认保存").click()
+                    expect(button("登录 Codex")).to_be_visible()
+                updated = api.get("/api/v1/bootstrap").json()["data"]
+                api.headers["X-Feature-Version"] = updated["capabilities"]["feature_state"]["version"]
+
+            def verify_provider(name):
+                button("验证并开始提问").click()
+                page.wait_for_url("**/assistant**", timeout=40000)
+                providers = api.get("/api/v1/providers").json()["data"]["items"]
+                selected = next(p for p in providers if p["display_name"] == name)
+                assert selected["verified"] and selected["agent_verified"]
+                expect(page.get_by_label("服务商与模型", exact=True)).to_have_value(selected["id"])
+                button("问答设置").click()
+                page.get_by_label("回答方式", exact=True).select_option("agent")
+                button("完成设置").click()
+
+            def send(question):
+                page.get_by_label("问题", exact=True).fill(question)
+                button("发送问题").click()
+                preview = page.get_by_role("dialog", name="核对本次发送")
+                preview.get_by_role("button", name="确认本次发送", exact=True).click()
 
             if phase == "layout":
                 for width, height in [
@@ -102,7 +131,7 @@ try:
                 after = page.locator(".sidebar").bounding_box()["width"]
                 assert after > before + 60
                 page.reload()
-                expect(page.locator(".sidebar-foot")).to_contain_text("本地服务已连接")
+                expect(page.locator(".sidebar-foot")).to_contain_text("服务已连接")
                 assert abs(page.locator(".sidebar").bounding_box()["width"] - after) < 2
                 handle.focus()
                 page.keyboard.press("Home")
@@ -156,6 +185,7 @@ try:
                 expect(page.locator(".cm-content")).to_be_visible()
                 nid = page.url.rsplit("/", 1)[-1]
                 page.get_by_role("button", name="新建笔记", exact=True).first.click()
+                button("保留笔记").click()
                 page.wait_for_url(lambda u: u.rsplit("/", 1)[-1] != nid)
                 expect(page.locator(".cm-content")).to_be_visible()
                 created = api.get("/api/v1/notes/" + page.url.rsplit("/", 1)[-1]).json()["data"]
@@ -165,6 +195,7 @@ try:
                 page.get_by_role(
                     "button", name="工作 / 项目资料 / 修改后的子目录", exact=True
                 ).click()
+                button("保留笔记").click()
                 expect(
                     page.get_by_role("heading", name="修改后的子目录", exact=True)
                 ).to_be_visible()
@@ -176,6 +207,7 @@ try:
                 page.get_by_role("menuitem", name="移动到…", exact=True).click()
                 page.get_by_role("button", name="分区根目录", exact=True).click()
                 page.get_by_role("button", name="移动到此处", exact=True).click()
+                button("移动").last.click()
                 expect(page.get_by_role("dialog")).not_to_be_visible()
                 root = next(s["root_folder_id"] for s in boot["sections"] if s["code"] == "work")
                 assert any(
@@ -228,16 +260,21 @@ try:
                 handle = page.get_by_role(
                     "separator", name="调整内部引用与反向引用面板宽度", exact=True
                 )
+                handle.hover()
                 before = page.get_by_role("dialog").bounding_box()["width"]
                 box = handle.bounding_box()
                 page.mouse.move(box["x"] + 3, box["y"] + 120)
                 page.mouse.down()
                 page.mouse.move(box["x"] - 77, box["y"] + 120, steps=10)
                 page.mouse.up()
-                assert page.get_by_role("dialog").bounding_box()["width"] > before + 50
+                page.wait_for_function(
+                    "old => document.querySelector('dialog[open]').getBoundingClientRect().width > old + 50",
+                    arg=before,
+                )
                 page.get_by_role("button", name="关闭内部引用与反向引用", exact=True).click()
                 results["editor_side_panel_drag_resize"] = "passed"
                 visit("/search?q=第二段")
+                button("筛选与排序").click()
                 page.get_by_label("搜索范围", exact=True).select_option("inbox")
                 page.get_by_label("排序", exact=True).select_option("time")
                 expect(page.locator(".result-row").first).to_be_visible()
@@ -278,22 +315,17 @@ try:
                 expect(page.get_by_role("button", name="快速记录", exact=True)).to_be_visible()
                 assert page.get_by_role("dialog").count() == 0
                 page.get_by_role("button", name="完成快速记录", exact=True).click()
-                expect(page.get_by_role("button", name="快速记录", exact=True)).not_to_be_visible()
-                page.get_by_label("显示已完成", exact=True).check()
-                expect(
-                    page.locator(".completed-tasks").get_by_role(
-                        "button", name="快速记录", exact=True
-                    )
-                ).to_be_visible()
-                page.get_by_label("搜索事项", exact=True).fill("不存在的词")
+                expect(button("撤销完成快速记录")).to_be_visible()
+                page.get_by_role("searchbox", name="搜索事项", exact=True).fill("不存在的词")
                 expect(page.locator(".planner-item")).to_have_count(0)
-                page.get_by_label("搜索事项", exact=True).fill("")
-                page.locator(".planner-nav button").filter(has=page.get_by_text("未安排", exact=True)).click()
+                page.get_by_role("searchbox", name="搜索事项", exact=True).fill("")
+                page.get_by_label("切换清单", exact=True).select_option(label="未安排")
                 expect(page.get_by_role("button", name="尚未安排", exact=True)).to_be_visible()
                 expect(
                     page.get_by_role("button", name="周目标今天到期", exact=True)
                 ).not_to_be_visible()
                 page.locator(".planner-nav button").filter(has=page.get_by_text("今天", exact=True)).click()
+                page.get_by_label("切换清单", exact=True).select_option(label="指定日")
                 future = (today + timedelta(days=5)).isoformat()
                 page.get_by_label("查看计划日期", exact=True).fill(future)
                 expect(page.get_by_label("查看计划日期", exact=True)).to_have_value(future)
@@ -304,55 +336,42 @@ try:
                 previous = next(t for t in actual if t["id"] == old["id"])
                 assert previous["plan_start"] == yesterday and previous["due_date"] == yesterday
                 results[
-                    "quick_add_complete_separate_group_search_date_navigation_overdue_no_rescheduling"
+                    "quick_add_complete_search_date_navigation_overdue_no_rescheduling"
                 ] = "passed"
                 page.screenshot(path=str(out / "planner.png"))
             if phase == "ai":
                 from usability_ai_fixture import SyntheticModel
 
                 model = SyntheticModel()
+                enable_ai()
                 visit("/assistant")
                 page.get_by_label("问题", exact=True).fill("未连接时不能发送")
                 expect(page.get_by_role("button", name="发送问题", exact=True)).to_be_disabled()
-                page.get_by_role("button", name="添加 API 服务", exact=True).click()
+                visit("/settings/ai")
+                button("添加 API 服务").click()
                 expect(page.get_by_label("HTTPS API 地址", exact=True)).to_be_visible()
-                assert page.get_by_role("dialog").count() == 1
                 page.get_by_label("服务名称", exact=True).fill("验收服务")
                 page.get_by_label("HTTPS API 地址", exact=True).fill(
                     model.url + "/chat/completions"
                 )
                 page.get_by_label("API Key", exact=True).fill("synthetic-acceptance-only")
-                page.get_by_role("button", name="保存服务配置", exact=True).click()
-                card = page.locator(".provider-card").filter(
-                    has=page.get_by_role("heading", name="验收服务", exact=True)
-                )
-                expect(card).to_be_visible()
+                page.get_by_role("checkbox", name="允许在所选笔记中分步检索").check()
+                button("保存服务配置").click()
+                button("读取模型列表").click()
                 provider = api.get("/api/v1/providers").json()["data"]["items"][0]
                 assert provider["endpoint"] == model.url
-                card.get_by_role("button", name="读取模型列表", exact=True).click()
                 page.get_by_label("选择模型 验收服务", exact=True).select_option("synthetic-agent")
-                card.locator("summary").filter(has_text="配置与诊断").click()
-                expect(card.get_by_role("button", name="测试连接", exact=True)).to_be_enabled()
-                card.get_by_role("button", name="测试连接", exact=True).click()
-                expect(card).to_contain_text("连接：测试通过", timeout=20000)
-                card.get_by_role("button", name="测试知识库能力", exact=True).click()
-                expect(card).to_contain_text("知识库能力：测试通过", timeout=25000)
-                card.get_by_role("button", name="开始提问", exact=True).click()
-                page.get_by_role("button", name="资料与问答设置", exact=True).click()
-                page.get_by_label("回答方式", exact=True).select_option("agent")
-                page.get_by_role("button", name="完成设置", exact=True).click()
-                page.get_by_label("问题", exact=True).fill("第一问：验收笔记写了什么？")
-                page.get_by_role("button", name="发送问题", exact=True).click()
+                verify_provider("验收服务")
+                send("第一问：验收笔记写了什么？")
                 expect(page.get_by_role("heading", name="资料回答", exact=True)).to_be_visible(
                     timeout=25000
                 )
                 assert page.locator(".conversation-entry").count() == 1
-                page.get_by_role("button", name="E1 · 验收笔记", exact=True).click()
+                page.locator("button.citation").first.click()
                 expect(page.get_by_role("dialog")).to_contain_text("第一段")
                 page.get_by_role("button", name="关闭来源段落", exact=True).click()
                 model.fail_next = True
-                page.get_by_label("问题", exact=True).fill("第二问：应该失败")
-                page.get_by_role("button", name="发送问题", exact=True).click()
+                send("第二问：应该失败")
                 expect(page.locator(".conversation-entry")).to_have_count(2, timeout=20000)
                 expect(
                     page.locator(".conversation-entry").nth(1).get_by_role("alert")
@@ -361,8 +380,8 @@ try:
                     page.locator(".conversation-entry").nth(1).locator(".answer-body").count() == 0
                 )
                 expect(page.locator(".conversation-entry").first).to_contain_text("第一问")
-                page.get_by_role("button", name="设置与数据", exact=True).click()
-                page.get_by_role("button", name="AI 助手", exact=True).click()
+                visit("/home")
+                visit("/assistant")
                 expect(page.locator(".conversation-entry")).to_have_count(2)
                 page.reload()
                 expect(page.get_by_role("heading", name="资料回答", exact=True)).to_be_visible()
@@ -371,33 +390,34 @@ try:
                 post("/notes", title="验收研究资料", markdown="可检索的验收资料。", folder_id=folder["id"])
                 page.reload()
                 expect(page.get_by_role("heading", name="资料回答", exact=True)).to_be_visible()
-                page.get_by_role("button", name="资料与问答设置", exact=True).click()
-                page.get_by_role("button", name="调整范围", exact=True).click()
+                button("问答设置").click()
+                button("调整范围").click()
                 page.get_by_role("dialog").get_by_role("button", name="研究资料", exact=True).click()
-                page.get_by_role("button", name="关闭问答范围", exact=True).click()
-                expect(page.locator(".assistant-scope")).to_contain_text("全知识库")
-                page.get_by_role("button", name="资料与问答设置", exact=True).click()
-                page.get_by_role("button", name="调整范围", exact=True).click()
+                button("关闭问答范围").click()
+                expect(page.locator(".assistant-scope")).to_contain_text("全部笔记")
+                button("问答设置").click()
+                button("调整范围").click()
                 page.get_by_role("dialog").get_by_role("button", name="研究资料", exact=True).click()
-                page.get_by_role("button", name="确认范围", exact=True).click()
+                button("确认范围").click()
                 expect(page.locator(".assistant-scope")).to_contain_text("学习 / 研究资料")
                 expect(page.locator(".conversation-entry")).to_have_count(0)
                 model.slow_next = True
                 before_cancel = model.calls
-                page.get_by_label("问题", exact=True).fill("第三问：停止生成")
-                page.get_by_role("button", name="发送问题", exact=True).click()
+                send("第三问：停止生成")
                 for _ in range(100):
                     if model.calls > before_cancel:
                         break
                     time.sleep(.05)
                 assert model.calls > before_cancel
-                page.get_by_role("button", name="停止回答", exact=True).click()
+                button("停止回答").click()
                 expect(page.locator(".conversation-entry")).to_have_count(1)
                 expect(page.locator(".conversation-entry").last).to_contain_text("已停止")
                 page.reload()
                 expect(page.locator(".conversation-entry")).to_have_count(1)
                 expect(page.locator(".conversation-entry").last).to_contain_text("已停止")
-                page.get_by_role("button", name="第一问：验收笔记写了什么？ 自由提问 · 2 轮", exact=True).click()
+                history = page.locator("button.conversation-open").filter(has_text="第一问")
+                expect(history).to_contain_text("2 轮")
+                history.click()
                 expect(page.locator(".conversation-entry")).to_have_count(2)
                 expect(page.locator(".conversation-entry").first).to_contain_text("第一问")
                 results["api_setup_models_connection_and_synthetic_knowledge_probe"] = "passed"
@@ -406,24 +426,30 @@ try:
                 )
                 results["scope_cancel_and_stopped_question_survive_reload"] = "passed"
                 page.screenshot(path=str(out / "ai-history.png"))
+
+                def open_analysis():
+                    button("笔记更多操作").click()
+                    page.get_by_role("menuitem", name="AI 归类", exact=True).click()
+
                 visit("/notes/" + note["id"])
-                page.get_by_role("button", name="AI 归类", exact=True).click()
+                open_analysis()
                 page.get_by_label("分析方式", exact=True).select_option("agent")
-                page.get_by_role("button", name="确认分析", exact=True).click()
+                button("确认分析").click()
+                button("确认本次发送").click()
                 page.locator("summary").filter(has_text="摘要与依据").click()
-                expect(page.get_by_text("已有分析结果", exact=True)).to_be_visible(timeout=25000)
+                expect(page.locator(".analysis-result")).to_be_visible(timeout=25000)
                 calls = model.calls
-                page.get_by_role("button", name="关闭笔记助手", exact=True).click()
-                page.get_by_role("button", name="AI 归类", exact=True).click()
+                button("关闭笔记助手").click()
+                open_analysis()
                 page.locator("summary").filter(has_text="摘要与依据").click()
-                expect(page.get_by_text("已有分析结果", exact=True)).to_be_visible()
+                expect(page.locator(".analysis-result")).to_be_visible()
                 assert model.calls == calls
-                page.get_by_role("button", name="关闭笔记助手", exact=True).click()
+                button("关闭笔记助手").click()
                 page.reload()
                 expect(page.locator(".cm-content")).to_be_visible()
-                page.get_by_role("button", name="AI 归类", exact=True).click()
+                open_analysis()
                 page.locator("summary").filter(has_text="摘要与依据").click()
-                expect(page.get_by_text("已有分析结果", exact=True)).to_be_visible()
+                expect(page.locator(".analysis-result")).to_be_visible()
                 assert model.calls == calls
                 results["analysis_reopen_and_reload_without_repeated_model_call"] = "passed"
                 model.close()
@@ -436,41 +462,25 @@ try:
                         body="<p>Simulated official consent page</p>",
                     ),
                 )
+                enable_ai()
+                for cancel in (True, False):
+                    Account.auto_auth = not cancel
+                    button("登录 Codex").click()
+                    with page.expect_popup() as popup:
+                        button("继续登录").click()
+                    popup.value.wait_for_url("https://auth.openai.com/**")
+                    popup.value.close()
+                    if cancel:
+                        button("取消登录").click()
+                        expect(button("登录 Codex")).to_be_visible()
+                expect(page.get_by_label("账号模型")).to_have_value("synthetic-codex", timeout=20000)
+                verify_provider("Codex 账号 1")
+                send("验收内容")
+                expect(page.locator(".answer-body")).to_contain_text("Codex 合成回答", timeout=20000)
                 visit("/settings/ai")
-                page.get_by_role("button",name="添加服务",exact=True).click()
-                with page.expect_popup() as popup:
-                    page.get_by_role("button", name="登录 Codex 账号", exact=True).click()
-                popup.value.wait_for_url("https://auth.openai.com/**")
-                card = page.locator(".provider-card").filter(
-                    has=page.get_by_role("heading", name="Codex 账号 1", exact=True)
-                )
-                expect(card).to_be_visible()
-                card.get_by_role("button", name="取消登录", exact=True).click()
-                expect(card.get_by_role("button", name="登录官方账号", exact=True)).to_be_visible()
-                Account.auto_auth = True
-                with page.expect_popup() as popup:
-                    card.get_by_role("button", name="登录官方账号", exact=True).click()
-                popup.value.wait_for_url("https://auth.openai.com/**")
-                expect(card.get_by_label("账号模型", exact=True)).to_have_value(
-                    "synthetic-codex", timeout=20000
-                )
-                card.locator("summary").filter(has_text="配置与诊断").click()
-                card.get_by_role("button", name="测试连接", exact=True).click()
-                expect(card).to_contain_text("连接：测试通过", timeout=20000)
-                card.get_by_role("button", name="测试知识库能力", exact=True).click()
-                expect(card).to_contain_text("知识库能力：测试通过", timeout=25000)
-                card.get_by_role("button", name="开始提问", exact=True).click()
-                page.get_by_role("button", name="资料与问答设置", exact=True).click()
-                page.get_by_label("回答方式", exact=True).select_option("agent")
-                page.get_by_role("button", name="完成设置", exact=True).click()
-                page.get_by_label("问题", exact=True).fill("验收内容")
-                page.get_by_role("button", name="发送问题", exact=True).click()
-                expect(page.locator(".answer-body p").filter(has_text="Codex 合成回答")).to_be_visible(timeout=20000)
-                visit("/settings/ai")
-                page.once("dialog", lambda d: d.accept())
-                page.locator("summary").filter(has_text="账号操作").click()
-                page.get_by_role("button", name="退出账号", exact=True).click()
-                expect(page.get_by_role("button", name="登录官方账号", exact=True)).to_be_visible()
+                button("退出账号").click()
+                page.get_by_role("dialog").get_by_role("button", name="退出账号", exact=True).click()
+                expect(button("登录 Codex")).to_be_visible()
                 providers = api.get("/api/v1/providers").json()["data"]["items"]
                 assert not providers[0]["verified"] and not providers[0]["agent_verified"]
                 results[
@@ -487,12 +497,33 @@ try:
                 )
                 page.get_by_label("明暗模式", exact=True).select_option("light")
                 page.get_by_label("阅读字号", exact=True).fill("19")
-                page.once("dialog", lambda d: d.dismiss())
                 page.get_by_role("button", name="AI 服务", exact=True).click()
+                button("继续编辑").click()
                 assert "/settings/appearance" in page.url
+                can_leave = "window.dispatchEvent(new Event('beforeunload', { cancelable: true }))"
+                assert not page.evaluate(can_leave)
                 page.get_by_role("button", name="保存阅读设置", exact=True).click()
                 expect(page.get_by_role("status").filter(has_text="阅读设置已保存")).to_be_visible()
-                page.get_by_role("button", name="备份与恢复", exact=True).click()
+                assert page.evaluate(can_leave)
+                size = page.get_by_label("阅读字号", exact=True)
+                size.fill("20")
+                button("编辑与保存").click()
+                button("放弃更改").click()
+                page.wait_for_url("**/settings/editor")
+                # The route can update before the old form unmounts. A second
+                # navigation must no longer trigger its native unload guard.
+                unexpected = []
+
+                def on_dialog(dialog):
+                    unexpected.append(dialog.type)
+                    dialog.accept()
+
+                page.on("dialog", on_dialog)
+                visit("/settings/appearance")
+                page.remove_listener("dialog", on_dialog)
+                assert not unexpected
+                expect(size).to_have_value("19")
+                button("备份与恢复").click()
                 expect(page.locator(".backup-guide")).to_contain_text("stop app")
                 assert page.get_by_role("heading", name="恢复浏览器备份", exact=True).count() == 0
                 visit("/notes/" + note["id"])
@@ -529,6 +560,7 @@ try:
                         break
                     time.sleep(0.1)
                 assert body.startswith(expected), body
+                enable_ai()
                 post("/providers", display_name="任务入口测试", kind="mock")
                 provider = api.get("/api/v1/providers").json()["data"]["items"][0]
                 post(
@@ -542,6 +574,7 @@ try:
                     "已完成", timeout=20000
                 )
                 visit("/planner")
+                page.get_by_label("切换清单", exact=True).select_option(label="指定日")
                 expect(page.get_by_label("查看计划日期", exact=True)).to_be_visible()
                 for width in [320, 390, 768, 1024, 1366, 2560]:
                     page.set_viewport_size({"width": width, "height": 800})
