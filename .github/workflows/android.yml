@@ -48,8 +48,6 @@ jobs:
           image='system-images;android-34;google_apis_playstore;x86_64'
           sdkmanager "$image" platform-tools emulator
           echo no | avdmanager create avd --name acceptance --package "$image" --device pixel_6
-          "$ANDROID_HOME/emulator/emulator" -avd acceptance -no-window -no-audio -no-boot-anim \
-            -gpu swiftshader_indirect -no-snapshot -memory 3072 >"$RUNNER_TEMP/emulator.log" 2>&1 &
       - name: 构建应用并初始化空库
         run: |
           pip install -r requirements.lock
@@ -58,12 +56,21 @@ jobs:
           python scripts/migrate.py --initialize-empty
       - name: 验证手机和平板布局、笔记保存及任务撤销
         run: |
+          adb start-server
+          "$ANDROID_HOME/emulator/emulator" -avd acceptance -no-window -no-audio -no-boot-anim \
+            -gpu swiftshader -no-snapshot -memory 3072 >"$RUNNER_TEMP/emulator.log" 2>&1 &
+          emulator=$!
           python -m app.supervisor.main >"$RUNNER_TEMP/server.log" 2>&1 &
           server=$!
-          trap 'kill "$server" || true' EXIT
+          trap 'kill "$server" "$emulator" 2>/dev/null || true' EXIT
+          trap 'tail -60 "$RUNNER_TEMP/emulator.log"' ERR
           curl -fsS --retry-connrefused --retry 10 --retry-delay 2 http://127.0.0.1:8000/api/v1/health/ready >/dev/null
-          timeout 180 adb wait-for-device
-          timeout 180 bash -c 'until [[ $(adb shell getprop sys.boot_completed | tr -d "\r") == 1 ]]; do sleep 2; done'
+          for attempt in {1..135}; do
+            kill -0 "$emulator"
+            if [[ $(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r") == 1 ]]; then break; fi
+            sleep 2
+          done
+          test "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1
           adb reverse tcp:8000 tcp:8000
           adb shell am set-debug-app --persistent com.android.chrome
           adb shell 'echo "chrome --disable-fre --no-first-run --no-default-browser-check" > /data/local/tmp/chrome-command-line'
