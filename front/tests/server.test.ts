@@ -3451,6 +3451,43 @@ it.each([
   },
 );
 
+it("re-reads a created note without posting twice when sync commits during the read", async () => {
+  const original = fetch;
+  const input = (await server.loadServer()).notes[0];
+  let writes = 0;
+  let reads = 0;
+  vi.stubGlobal("fetch", async (url: string, options: RequestInit = {}) => {
+    if (url === "/api/v1/notes" && options.method === "POST") {
+      writes++;
+      return Response.json({
+        data: { id: "new-note", library_id: "lib", library_epoch: epoch },
+      });
+    }
+    if (url.endsWith("note_ids=new-note")) {
+      if (++reads === 1) await server.synchronize();
+      const created = {
+        ...note,
+        id: "new-note",
+        library_id: "lib",
+        library_epoch: epoch,
+        authorization_version: "1",
+        content_hash: "new-hash",
+        edit_token: "new-proof",
+      };
+      return Response.json({
+        data: { notes: [created], assets: [], versions: [] },
+      });
+    }
+    return original(url, options);
+  });
+  const data = await server.createOnce({ ...input, id: "placeholder" });
+  expect(server.resolveCreated("placeholder")).toBe("new-note");
+  expect(data.notes.find((n) => n.id === "new-note")?.origin).toMatchObject({
+    edit_token: "new-proof",
+  });
+  expect([writes, reads]).toEqual([1, 2]);
+});
+
 it.each(["offline", "receipt", "503", "wrong id", "empty", "epoch", "revoked"])(
   "keeps a committed creation until its exact online read succeeds (%s)",
   async (fault) => {

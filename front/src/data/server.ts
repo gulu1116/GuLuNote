@@ -1032,6 +1032,19 @@ async function refreshNotes(
   if (window) applied = { library, epoch, cursor: window.cursor };
   return state;
 }
+
+// 后台同步可能在读回时推进缓存。只重读同一篇笔记，不重放创建请求。
+async function readBackNote(id: string, creation?: Origin) {
+  try {
+    return await refreshNotes([id], undefined, creation);
+  } catch (error) {
+    if (!(error instanceof SnapshotChanged)) throw error;
+    await synchronize();
+    if (creation) checkScope(boot, creation);
+    return refreshNotes([id], undefined, creation);
+  }
+}
+
 export async function ensureServerNote(
   id: string,
   force = false,
@@ -1054,11 +1067,7 @@ export async function ensureServerNote(
   }
   if (!force && note && note.bodyLoaded !== false && note.origin) return state;
   try {
-    const result = await refreshNotes([id]).catch(async (error) => {
-      if (!(error instanceof SnapshotChanged)) throw error;
-      if (!synchronizing) await synchronize();
-      return refreshNotes([id]);
-    });
+    const result = await readBackNote(id);
     if (!result.notes.some((n) => n.id === id && n.bodyLoaded !== false))
       throw Error("正文当前无法读取，请刷新目录核对");
     return result;
@@ -1315,7 +1324,7 @@ export function createOnce(note: Note) {
       }
       const id: string = proof.created_id;
       try {
-        const data = await refreshNotes([id], undefined, proof);
+        const data = await readBackNote(id, proof);
         checkScope(boot, proof);
         checkScope(boot, originalNote(data.notes.find((n) => n.id === id)));
         hydrated.add(id);
