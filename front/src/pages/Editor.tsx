@@ -216,7 +216,7 @@ function NoteEditor({
   note: Note;
   onAssistantChange: (open: boolean) => void;
 }) {
-  const { data, run, notify, replace } = useLibrary();
+  const { data, run, notify, replace, error: libraryError } = useLibrary();
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const [rewriteSelection, setRewriteSelection] =
@@ -1345,7 +1345,7 @@ function NoteEditor({
         {note.archivedAt && (
           <p className="inline-note">这篇笔记已归档，仍可阅读和编辑。</p>
         )}
-        <ErrorMessage message={error} />
+        {error !== libraryError && <ErrorMessage message={error} />}
         {(expired ||
           (params.has("rev") &&
             params.get("rev") !== String(note.revision))) && (
@@ -1383,8 +1383,8 @@ function NoteEditor({
           <button onClick={() => void copyText(body)}>复制正文</button>
         )}
         {(recoveredDraft || conflict || (unsafe && !demoMode)) && (
-          <div className="inline-note">
-            <strong>请核对本机与服务版本</strong>
+          <section className="inline-note draft-comparison" aria-labelledby="compare-drafts">
+            <strong id="compare-drafts">请核对本机与服务版本</strong>
             <pre>
               本机 · {comparison.title}{" "}
               {comparison.updatedAt &&
@@ -1393,7 +1393,7 @@ function NoteEditor({
               {comparison.body}
             </pre>
             <pre>
-              服务 · {note.title} {note.updatedAt} · r{note.revision}
+              服务 · {note.title} {new Date(note.updatedAt).toLocaleString()} · r{note.revision}
               {"\n"}
               {note.body}
             </pre>
@@ -1449,7 +1449,7 @@ function NoteEditor({
             >
               稍后核对
             </button>
-          </div>
+          </section>
         )}
         <div
           className="writing-grid"

@@ -9,6 +9,47 @@ from playwright.sync_api import sync_playwright, expect
 from workspace_browser import ensure_test_origin
 
 
+def conflicting_edits(browser, desktop, url, original, errors):
+    """Two independent devices edit the same revision. Neither can silently replace the other."""
+    phone = browser.new_page(viewport={"width": 390, "height": 900}, is_mobile=True, has_touch=True)
+    phone.on("pageerror", lambda e: errors.append(str(e)))
+    for page in (desktop, phone):
+        page.goto(url)
+        page.get_by_role("tab", name="Markdown", exact=True).click()
+        expect(page.locator(".cm-content")).to_contain_text(original)
+    draft, remote = "手机端未同步的草稿", "电脑端修改-" + "a" * 160
+    phone.context.set_offline(True)
+    phone.locator(".cm-content").fill(draft)
+    expect(phone.locator(".sync-status")).to_contain_text("待同步", timeout=15000)
+    with desktop.expect_response(lambda r: r.request.method == "PUT" and r.url.endswith("/content")) as saved:
+        desktop.locator(".cm-content").fill(remote)
+    assert saved.value.ok
+    phone.context.set_offline(False)
+    panel = phone.get_by_role("region", name="请核对本机与服务版本")
+    expect(panel).to_contain_text(draft, timeout=25000)
+    expect(panel).to_contain_text(remote)
+    for width in (320, 390, 820):
+        phone.set_viewport_size({"width": width, "height": 900})
+        assert panel.evaluate("""el => [el, ...el.querySelectorAll('pre')]
+            .every(node => node.scrollWidth <= node.clientWidth + 1)""")
+    collapse = phone.get_by_role("button", name="收起同步与草稿", exact=True)
+    if collapse.is_visible():
+        collapse.click()
+    with phone.expect_download() as download:
+        panel.get_by_role("button", name="下载草稿").click()
+    assert download.value.path().read_text(encoding="utf-8") == draft
+    panel.get_by_role("button", name="核对并手工合并").click()
+    merged = remote + " / " + draft
+    panel.get_by_label("核对并编辑合并正文").fill(merged)
+    panel.get_by_role("button", name="采用合并正文").click()
+    phone.get_by_role("dialog").get_by_role("button", name="采用所选内容").click()
+    expect(panel).to_have_count(0)
+    expect(phone.get_by_text("已保存到本地服务", exact=True)).to_be_visible(timeout=15000)
+    desktop.reload()
+    expect(desktop.locator(".cm-content")).to_contain_text(merged)
+    phone.close()
+
+
 def run(origin, lan_origin, output):
     ensure_test_origin(origin)
     output.mkdir(parents=True, exist_ok=True)
@@ -155,6 +196,8 @@ def run(origin, lan_origin, output):
         page.goto(lan_origin + "/settings/connection")
         expect(page.get_by_role("button", name="关闭局域网访问", exact=True)).to_be_disabled()
         results["lan_cannot_manage_server"] = True
+        conflicting_edits(browser, page, lan_origin + "/notes/" + note_id, final_text, errors)
+        results["lan_conflict_narrow_layout_export_and_explicit_merge"] = True
         assert not errors, errors
         results["page_errors"] = errors
         browser.close()
