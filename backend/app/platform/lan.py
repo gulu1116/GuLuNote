@@ -32,28 +32,39 @@ def interfaces():
             if name.startswith(("lo", "docker", "br-", "veth", "tun", "tap", "virbr", "wg", "tailscale")):
                 continue
             try:
+                device = Path("/sys/class/net") / name
+                if (device / "operstate").read_text().strip() in {"down", "lowerlayerdown", "notpresent"}:
+                    continue
                 packed = struct.pack("256s", name.encode()[:15])
                 address = socket.inet_ntoa(fcntl.ioctl(probe.fileno(), 0x8915, packed)[20:24])
                 mask = socket.inet_ntoa(fcntl.ioctl(probe.fileno(), 0x891b, packed)[20:24])
                 if private_address(address):
-                    found.append({"address": address, "interface": name,
+                    kind = "wifi" if (device / "wireless").exists() else "ethernet" if (device / "device").exists() else "lan"
+                    found.append({"address": address, "interface": name, "kind": kind,
                                   "network": str(ipaddress.ip_network(f"{address}/{mask}", strict=False))})
             except OSError:
                 pass
     return found
 
 
-def addresses():
+def links():
+    """Return private addresses with optional link hints, never adapter names or SSIDs."""
     configured = os.getenv("GULUNOTE_LAN_ADDRESSES")
     if configured is not None:
-        return sorted({a.strip() for a in configured.split(",") if private_address(a.strip())})
+        wifi = os.getenv("GULUNOTE_LAN_WIFI", "").split(",")
+        return {a: "wifi" if a in wifi else "lan" for a in map(str.strip, configured.split(","))
+                if private_address(a)}
     if os.name != "nt" and Path("/sys/class/net").exists():
-        return sorted({row["address"] for row in interfaces()})
+        return {row["address"]: row["kind"] for row in interfaces()}
     try:
-        return sorted({row[4][0] for row in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)
-                       if private_address(row[4][0])})
+        return {row[4][0]: "lan" for row in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)
+                if private_address(row[4][0])}
     except OSError:
-        return []
+        return {}
+
+
+def addresses():
+    return sorted(links())
 
 
 def network_status():
@@ -78,8 +89,12 @@ def access_status(root):
         status = json.loads((root / "runtime/lan-status.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         status = {"state": "disabled"}
-    status["urls"] = [f"http://{host}:{public_port()}" for host in addresses()]
+    current = links()
+    # A newly assigned IP must not be advertised before its worker is ready.
+    hosts = current.keys() & status.pop("hosts", current)
     status["port"] = public_port()
+    status["urls"] = [f"http://{host}:{status['port']}" for host in sorted(hosts)]
+    status["links"] = {host: current[host] for host in hosts}
     if network := network_status():
         status["network"] = network
     return status

@@ -28,11 +28,14 @@ def main():
     override_data = {"services": services}
     if platform.system() == "Linux":
         targets = [row for row in lan.interfaces() if row["address"] in addresses]
+        services["app"]["environment"]["GULUNOTE_LAN_WIFI"] = ",".join(
+            row["address"] for row in targets if row["kind"] == "wifi"
+        )
         services["app"]["environment"]["GULUNOTE_LAN_NETWORK_STATUS"] = "/data/runtime/lan-network/status.json"
         services["app"]["volumes"] = ["lan-network-state:/data/runtime/lan-network:ro"]
         override_data["volumes"] = {"lan-network-state": {}}
         services["lan-network"] = {
-            "image": "gulunote-lan-network:0.8.7",
+            "image": "gulunote-lan-network:0.8.8",
             "build": {"context": "..", "dockerfile": "deploy/LanNetwork.Dockerfile"},
             "network_mode": "host", "cap_drop": ["ALL"], "cap_add": ["NET_ADMIN", "NET_RAW"],
             "security_opt": ["no-new-privileges:true"], "read_only": True,

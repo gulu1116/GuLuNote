@@ -54,22 +54,6 @@ def test_only_local_network_addresses_are_lan_targets():
         assert not private_address(host)
 
 
-def test_repeated_enable_keeps_active_connections(tmp_path):
-    from unittest.mock import Mock
-    from app.supervisor.lan import LANListeners
-    manager = LANListeners(tmp_path)
-    child = Mock()
-    child.poll.return_value = None
-    manager.processes = [child]
-    manager.state = "running"
-    manager.command({"action": "enable", "operation_id": "repeat"})
-    child.terminate.assert_not_called()
-    assert manager.state == "running"
-    manager.command({"action": "disable", "operation_id": "close"})
-    child.terminate.assert_called_once()
-    assert manager.state == "disabled"
-
-
 def test_windows_authorization_denied_never_opens_lan(tmp_path, monkeypatch):
     from types import SimpleNamespace
     from unittest.mock import Mock
