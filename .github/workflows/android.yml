@@ -47,7 +47,12 @@ jobs:
           if [[ ! -w /dev/kvm ]]; then sudo setfacl -m "u:$USER:rw" /dev/kvm; fi
           image='system-images;android-34;google_apis_playstore;x86_64'
           sdkmanager "$image" platform-tools emulator
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
           echo no | avdmanager create avd --name acceptance --package "$image" --device pixel_6
+          test -s "$ANDROID_AVD_HOME/acceptance.ini"
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx acceptance
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
       - name: 构建应用并初始化空库
         run: |
           pip install -r requirements.lock
