@@ -147,6 +147,27 @@ beforeEach(async () => {
   await server.loadServer();
 });
 
+it("overlaps tasks and settings but rejects a library switch before committing the snapshot", async () => {
+  const original = fetch;
+  let resume!: () => void;
+  const pending = new Promise<void>((resolve) => (resume = resolve));
+  vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+    if (url.includes("/tasks?")) await pending;
+    return original(url, options);
+  });
+  calls.length = 0;
+  const loading = server.loadServer();
+  try {
+    await vi.waitFor(() =>
+      expect(calls.some(({ path }) => path === "/settings")).toBe(true),
+    );
+    epoch = "epoch-b";
+  } finally {
+    resume();
+  }
+  await expect(loading).rejects.toThrow("知识库已切换");
+});
+
 it("retains offline outbox and refreshes state after background synchronization", async () => {
   const opened = (await server.loadServer()).notes[0];
   offline = true;

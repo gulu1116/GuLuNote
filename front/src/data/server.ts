@@ -704,10 +704,14 @@ async function fetchServer(): Promise<LibraryData> {
       }
     }
   }
-  const taskPage = await api("/tasks?limit=100");
+  // 目录已给出同步起点。并行读取独立数据，仍在写入缓存前复核资料库世代。
+  const [taskPage, nextSettings, device] = await Promise.all([
+    api("/tasks?limit=100"),
+    api("/settings"),
+    readDevice(),
+  ]);
   const tasks = taskPage.items.map(readTask);
-  const taskScope = { library_id: boot.library_id, library_epoch: epoch };
-  const nextSettings = await api("/settings");
+  const taskScope = { library_id: library, library_epoch: epoch };
   const settingsRevision = Object.values(
     nextSettings as Record<string, { revision: string }>,
   )
@@ -727,7 +731,7 @@ async function fetchServer(): Promise<LibraryData> {
     versions: vs,
     preferences: {
       ...defaultPreferences,
-      ...(await readDevice()),
+      ...device,
       settingsRevision,
       settingsScope: libraryScope(),
       retentionDays: nextSettings.trash_retention_days?.value ?? 0,
