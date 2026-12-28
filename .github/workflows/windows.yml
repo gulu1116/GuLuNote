@@ -1,0 +1,58 @@
+name: Windows 安装验收
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/windows.yml
+      - packaging/windows/**
+      - backend/app/desktop/**
+      - backend/app/codex_bridge/**
+      - front/package.json
+      - requirements.lock
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    runs-on: windows-2025
+    timeout-minutes: 55
+    env:
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: 构建未签名候选
+        shell: pwsh
+        run: |
+          $Version = (Get-Content -Raw front/package.json | ConvertFrom-Json).version
+          "VERSION=$Version" >> $env:GITHUB_ENV
+          ./packaging/windows/build.ps1 -Version $Version -CachePath "$env:RUNNER_TEMP/cache"
+      - name: 验证安装器退出码及启动保护
+        shell: pwsh
+        run: |
+          ./packaging/windows/tests/installer_exit.ps1 -Iscc "$env:RUNNER_TEMP/cache/tools/inno/ISCC.exe" -EvidencePath "$env:RUNNER_TEMP/exit"
+      - name: 安装、启动、读写、浏览器、备份和恢复预检
+        shell: pwsh
+        run: |
+          $Installer = "dist/windows/$env:VERSION/candidate/GuLuNote-$env:VERSION-windows-x64-setup.exe"
+          ./packaging/windows/acceptance.ps1 -InstallerPath (Resolve-Path $Installer) -Profile Full -TestPython "$env:RUNNER_TEMP/cache/tools/python/python.exe" -EvidencePath "$env:RUNNER_TEMP/acceptance"
+      - name: 验证 Windows 原生管道、安装状态、界面与 Codex 隔离
+        shell: pwsh
+        run: |
+          $Slot = (Get-Content -Raw "build/windows/$env:VERSION/installed.json" | ConvertFrom-Json).slot
+          $env:GULUNOTE_WINDOWS_CODEX_BINARY = (Resolve-Path "$env:ProgramFiles/GuLuNote/versions/$Slot/_internal/codex/codex.exe").Path
+          $Results = "$env:RUNNER_TEMP/native.xml"
+          & "$env:RUNNER_TEMP/cache/tools/python/python.exe" -m pytest -v --junitxml $Results `
+            tests/test_codex_transport.py tests/test_platform_runtime.py tests/test_windows_isolation.py `
+            tests/test_windows_lifecycle.py::test_window_waits_for_slow_startup_before_reading_stopped_state
+          if ($LASTEXITCODE -ne 0) { throw 'Native tests failed' }
+          $Skipped = ([xml](Get-Content -Raw $Results)).SelectNodes('//testcase[skipped]')
+          foreach ($Test in $Skipped) {
+            if ($Test.name -ne 'test_native_codex_custom_directory_and_explicit_socket') {
+              throw "Unexpected skip: $($Test.name)"
+            }
+          }
