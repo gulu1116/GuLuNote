@@ -94,7 +94,8 @@ def run(origin, lan_origin, output):
             page.get_by_role("tab", name="富文本", exact=True).click()
             rich = page.get_by_role("textbox", name="富文本正文", exact=True)
             rich.fill("无需证书的局域网输入")
-            page.get_by_role("button", name="创建历史版本", exact=True).click()
+            page.get_by_role("button", name="笔记更多操作", exact=True).click()
+            page.get_by_role("menuitem", name="创建历史版本", exact=True).click()
             nid = page.url.rsplit("/", 1)[1]
             for _ in range(100):
                 if local.get("/notes/" + nid).json()["data"]["markdown"] == "无需证书的局域网输入":
@@ -106,6 +107,8 @@ def run(origin, lan_origin, output):
             expect(page.locator(".cm-content")).to_contain_text("无需证书的局域网输入")
             page.goto(lan_origin + "/settings/connection")
             expect(page.get_by_role("button", name="关闭局域网访问", exact=True)).to_be_disabled()
+            expect(page.get_by_role("link", name=lan_origin, exact=True)).to_be_visible()
+            expect(page.locator(".lan-address svg").first).to_have_css("stroke", "none")
             page.get_by_role("button", name="复制地址", exact=True).first.click()
             assert not errors, errors
             page.screenshot(path=str(output / "lan-http-browser.png"), full_page=True)

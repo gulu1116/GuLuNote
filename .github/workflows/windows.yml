@@ -52,6 +52,7 @@ jobs:
           Copy-Item -LiteralPath "$env:RUNNER_TEMP/cache/tools/python" -Destination $TestRuntime -Recurse
           & "$TestRuntime/python.exe" -m pytest -v --junitxml $Results `
             tests/test_codex_transport.py tests/test_platform_runtime.py tests/test_windows_isolation.py `
+            tests/test_lan_listeners.py tests/test_lan_network.py `
             tests/test_windows_lifecycle.py::test_window_waits_for_slow_startup_before_reading_stopped_state
           if ($LASTEXITCODE -ne 0) { throw 'Native tests failed' }
           $Skipped = ([xml](Get-Content -Raw $Results)).SelectNodes('//testcase[skipped]')

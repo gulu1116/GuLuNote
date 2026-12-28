@@ -1,6 +1,7 @@
 """Touch journeys on a disposable Android emulator with an isolated test library."""
 
 import argparse
+from contextlib import contextmanager, nullcontext
 import os
 import subprocess
 import time
@@ -16,7 +17,37 @@ def device(*args):
     return subprocess.check_output(["adb", "shell", *args], text=True, timeout=30).strip()
 
 
-def check(playwright, origin, cdp, width, height, density):
+@contextmanager
+def lan_access(origin):
+    """Use the test supervisor's published address without a device port forward."""
+    with httpx.Client(base_url=origin + "/api/v1", trust_env=False, timeout=10) as client:
+        boot = client.get("/bootstrap").json()["data"]
+        assert boot["capabilities"]["management"]
+        assert client.get("/runtime/access").json()["data"]["state"] == "disabled"
+        client.headers["X-CSRF-Token"] = boot["csrf_token"]
+
+        def switch(action, expected):
+            client.post("/runtime/lan", json={
+                "operation_id": str(uuid4()), "library_epoch": boot["library_epoch"], "action": action,
+            }).raise_for_status()
+            for _ in range(140):
+                status = client.get("/runtime/access").json()["data"]
+                if status["state"] == expected:
+                    return status
+                if status["state"] == "failed":
+                    raise RuntimeError(status.get("error"))
+                time.sleep(0.2)
+            raise TimeoutError(expected)
+
+        try:
+            public = switch("enable", "running")["urls"][0]
+            ensure_test_origin(public)
+            yield public
+        finally:
+            switch("disable", "disabled")
+
+
+def check(playwright, origin, cdp, width, height, density, *, lan):
     device("am", "force-stop", "com.android.chrome")
     device("wm", "density", str(density))
     device("wm", "size", f"{width}x{height}")
@@ -59,6 +90,14 @@ def check(playwright, origin, cdp, width, height, density):
 
     page.goto(origin + "/home")
     layout()
+    if lan:
+        assert page.evaluate("location.origin") == origin
+        assert not page.evaluate("window.isSecureContext")
+        assert page.evaluate("""async () => {
+            const res = await fetch('/api/v1/bootstrap')
+            return res.ok && (await res.json()).data.capabilities.management === false
+        }""")
+        print("PASS Android direct LAN, management disabled", flush=True)
     assert page.evaluate("navigator.maxTouchPoints > 0 && navigator.userAgent.includes('Android')")
     css_width = page.evaluate("innerWidth")
     print("Android Chrome", browser.version, "width", css_width, flush=True)
@@ -108,33 +147,42 @@ def check(playwright, origin, cdp, width, height, density):
     tap(page.locator("button.kpi:enabled").last)
     expect(page.locator("button.kpi[aria-pressed=true]")).to_have_count(1)
     layout()
-    page.goto(origin + "/settings/storage")
-    limit = page.locator(".settings-content input[type=number]")
-    original = limit.input_value()
-    updated = str(int(original) + 1)
-    for value in (updated, original):
-        limit.fill(value)
-        tap(button("保存设置"))
-        expect(page.get_by_role("dialog")).to_contain_text(value + " MiB")
-        tap(button("确认保存"))
-        expect(page.get_by_text("设置已保存", exact=True)).to_be_visible()
-        page.reload()
-        expect(limit).to_have_value(value)
+    if lan:
+        page.goto(origin + "/settings/connection")
+        expect(button("关闭局域网访问")).to_be_disabled()
+        expect(page.get_by_role("link", name=origin, exact=True)).to_be_visible()
+        expect(page.locator(".lan-address svg").first).to_have_css("stroke", "none")
+    else:
+        page.goto(origin + "/settings/storage")
+        limit = page.locator(".settings-content input[type=number]")
+        original = limit.input_value()
+        updated = str(int(original) + 1)
+        for value in (updated, original):
+            limit.fill(value)
+            tap(button("保存设置"))
+            expect(page.get_by_role("dialog")).to_contain_text(value + " MiB")
+            tap(button("确认保存"))
+            expect(page.get_by_text("设置已保存", exact=True)).to_be_visible()
+            page.reload()
+            expect(limit).to_have_value(value)
     layout()
     assert not errors, errors
     browser.close()
-    print("PASS rotation, save, reload, reopen from home, complete, undo, reports and storage", css_width, flush=True)
+    print("PASS rotation, save, reload, reopen from home, complete, undo, reports and",
+          "LAN settings" if lan else "storage", css_width, flush=True)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--origin", required=True)
     parser.add_argument("--cdp", required=True)
+    parser.add_argument("--lan", action="store_true", help="Use a private IP from the LAN switch")
     args = parser.parse_args()
     if os.environ.get("GULUNOTE_MODE") != "test" or device("getprop", "ro.kernel.qemu") != "1":
         raise SystemExit("Requires a disposable test emulator")
     ensure_test_origin(args.origin)
     expect.set_options(timeout=30000)
-    with sync_playwright() as pw:
+    access = lan_access(args.origin) if args.lan else nullcontext(args.origin)
+    with access as origin, sync_playwright() as pw:
         for profile in [(1080, 2340, 440), (1600, 2400, 320)]:
-            check(pw, args.origin, args.cdp, *profile)
+            check(pw, origin, args.cdp, *profile, lan=args.lan)

@@ -81,3 +81,5 @@ jobs:
           adb shell 'echo "chrome --disable-fre --no-first-run --no-default-browser-check" > /data/local/tmp/chrome-command-line'
           adb forward tcp:9222 localabstract:chrome_devtools_remote
           python scripts/android_acceptance.py --origin http://127.0.0.1:8000 --cdp http://127.0.0.1:9222
+          adb reverse --remove tcp:8000
+          python scripts/android_acceptance.py --lan --origin http://127.0.0.1:8000 --cdp http://127.0.0.1:9222
