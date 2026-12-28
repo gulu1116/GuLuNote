@@ -5421,13 +5421,13 @@ it.each(["browser", "device"] as const)(
         return Response.json({ data: { state: "pending" } });
       });
       const provider = { id: "mock", revision: "1" };
-      expect(server.confirmCodexLogin(method)).toBeNull();
+      expect(await server.confirmCodexLogin(method)).toBeNull();
       expect(requests).toHaveLength(0);
       confirm.mockReturnValue(true);
-      const login = server.confirmCodexLogin(method)!;
+      const login = (await server.confirmCodexLogin(method))!;
       expect(await login(provider)).toEqual({ state: "pending" });
       await expect(login(provider)).rejects.toThrow("重新确认");
-      const stale = server.confirmCodexLogin(method)!;
+      const stale = (await server.confirmCodexLogin(method))!;
       changed = true;
       await expect(stale(provider)).rejects.toThrow("权限");
       expect(requests).toHaveLength(1);

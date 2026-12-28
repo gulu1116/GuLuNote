@@ -1,3 +1,4 @@
+import { ask } from "../lib/confirm";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import "../styles/automation.css";
@@ -171,16 +172,20 @@ export function AutoRules({
         (row.tag_names.length ? "，追加标签 " + row.tag_names.join("、") : ""),
     provider(row.provider_id) + " · 每日上限 " + row.daily_limit + " 篇",
   ];
-  const save = (row: ReturnType<typeof fields>) => {
+  const save = async (row: ReturnType<typeof fields>) => {
     if (
       row.enabled &&
-      !window.confirm(
-        [
-          "启用“" + row.name + "”？",
-          ...describe(row),
-          "之后保存的匹配笔记将自动发送给所选服务分析。已有笔记需要另行确认。",
-        ].join("\n"),
-      )
+      !(await ask({
+        title: "启用自动整理",
+        message:
+          "启用「" +
+          row.name +
+          "」后，之后保存的匹配笔记将自动发送给所选服务分析。已有笔记需要另行确认。",
+        detail: describe(row),
+        confirm: "确认启用",
+        cancel: "暂不启用",
+        danger: true,
+      }))
     )
       return;
     void act(async () => {

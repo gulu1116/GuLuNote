@@ -1,27 +1,39 @@
 import { useEffect } from "react";
-export function useUnsavedChanges(dirty: boolean, watchClicks = true) {
+import { useBlocker } from "react-router-dom";
+import { discard } from "../lib/confirm";
+
+// 刷新或退出浏览器时由浏览器负责警告，页面内的路由切换在下方单独处理。
+export function useBeforeUnload(dirty: boolean) {
   useEffect(() => {
     if (!dirty) return;
     const leave = (e: BeforeUnloadEvent) => {
       e.preventDefault();
       e.returnValue = "";
     };
-    const navigate = (e: MouseEvent) => {
-      if (
-        (e.target as Element).closest(
-          ".sidebar .nav,.settings-nav button,.top-actions button,.mobile-head .brand",
-        ) &&
-        !confirm("离开并放弃尚未保存的设置？")
-      ) {
-        e.preventDefault();
-        e.stopPropagation();
-      }
-    };
     window.addEventListener("beforeunload", leave);
-    if (watchClicks) document.addEventListener("click", navigate, true);
+    return () => window.removeEventListener("beforeunload", leave);
+  }, [dirty]);
+}
+
+export function useUnsavedChanges(dirty: boolean, busy = false) {
+  useBeforeUnload(dirty);
+  const blocker = useBlocker(
+    ({ currentLocation, nextLocation }) =>
+      (dirty || busy) &&
+      (currentLocation.pathname !== nextLocation.pathname ||
+        currentLocation.search !== nextLocation.search),
+  );
+  useEffect(() => {
+    if (blocker.state !== "blocked") return;
+    if (busy) return blocker.reset();
+    let active = true;
+    void discard("离开并放弃尚未保存的设置？").then((ok) => {
+      if (!active) return;
+      if (ok) blocker.proceed();
+      else blocker.reset();
+    });
     return () => {
-      window.removeEventListener("beforeunload", leave);
-      document.removeEventListener("click", navigate, true);
+      active = false;
     };
-  }, [dirty, watchClicks]);
+  }, [blocker, busy]);
 }

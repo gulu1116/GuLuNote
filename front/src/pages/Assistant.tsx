@@ -1,3 +1,4 @@
+import { discard } from "../lib/confirm";
 import { TaskSourcesPicker } from "../components/TaskSourcesPicker";
 import { pageNumbers } from "../lib/scope-preview";
 import {
@@ -418,8 +419,11 @@ export function Assistant() {
         : text,
     );
   }
-  const startNew = () => {
-    if (question.trim() && !window.confirm("放弃未发送的问题并新建对话？"))
+  const startNew = async () => {
+    if (
+      question.trim() &&
+      !(await discard("放弃未发送的问题并新建对话？", "新建对话"))
+    )
       return;
     setSettingsOpen(false);
     newTopic();
@@ -1170,11 +1174,14 @@ export function Assistant() {
             }}
             retryGlobal={
               !demoMode && enabled
-                ? (text) => {
+                ? async (text) => {
                     if (
                       question.trim() &&
                       question.trim() !== text &&
-                      !window.confirm("用原问题替换正在输入的内容？")
+                      !(await discard(
+                        "用原问题替换正在输入的内容？",
+                        "替换输入",
+                      ))
                     )
                       return;
                     chooseGlobal(true);

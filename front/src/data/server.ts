@@ -215,11 +215,20 @@ export async function write(
   });
 }
 // 只为这次用户确认生成登录请求。新增服务要等本地记录落库后才有服务 ID。
-export function confirmCodexLogin(method: "browser" | "device") {
-  if (!window.confirm("确认连接官方服务并开始本次 Codex 账号登录？"))
-    return null;
+export async function confirmCodexLogin(method: "browser" | "device") {
   const scope = recoveryScope(),
     version = capabilities()?.feature_state?.version;
+  if (
+    !(await ask({
+      title: "登录 Codex",
+      message:
+        method === "device"
+          ? "确认连接官方服务并获取本次登录的设备码？"
+          : "确认连接官方服务，在新窗口中登录 Codex 账号？",
+      confirm: "继续登录",
+    }))
+  )
+    return null;
   let used = false;
   return async ({ id, revision }: { id: string; revision: string }) => {
     if (used) throw Error("请重新确认登录");

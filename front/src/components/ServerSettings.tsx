@@ -12,7 +12,7 @@ import {
   providerReady,
   aiPhase,
 } from "../lib/providers";
-import { useUnsavedChanges } from "../hooks/unsaved";
+import { ask, discard } from "../lib/confirm";
 const empty = {
   id: "",
   name: "API 服务",
@@ -26,10 +26,12 @@ export function ProviderSettings({
   enabled,
   saving,
   onEnable,
+  onDirtyChange,
 }: {
   enabled: boolean;
   saving: boolean;
   onEnable: () => void;
+  onDirtyChange: (dirty: boolean) => void;
 }) {
   const [items, setItems] = useState<Provider[]>([]),
     [form, setForm] = useState(empty),
@@ -53,7 +55,10 @@ export function ProviderSettings({
     form.model !== (original?.model ?? "") ||
     form.agent !==
       (original ? !!original.parameters_json.agent_mode : empty.agent);
-  useUnsavedChanges(showForm && formDirty);
+  useEffect(() => {
+    onDirtyChange(showForm && formDirty);
+    return () => onDirtyChange(false);
+  }, [showForm, formDirty, onDirtyChange]);
   const load = async () => {
     const [r, b] = await Promise.all([
       api<{ items: Provider[] }>("/providers"),
@@ -94,8 +99,12 @@ export function ProviderSettings({
       setJob("");
     }
   };
-  const closeForm = () => {
-    if (busy || (formDirty && !confirm("放弃尚未保存的配置？"))) return;
+  const closeForm = async () => {
+    if (
+      busy ||
+      (formDirty && !(await discard("放弃尚未保存的配置？", "放弃配置")))
+    )
+      return;
     setShowForm(false);
     setError("");
     setForm(empty);
@@ -175,9 +184,11 @@ export function ProviderSettings({
       openAssistant(p);
     });
   const createCodex = async () => {
+    const used = new Set(items.map((p) => p.display_name));
+    let number = 1;
+    while (used.has("Codex 账号 " + number)) number++;
     const p = await write("/providers", {
-      display_name:
-        "Codex 账号 " + (items.filter((p) => p.kind === "codex").length + 1),
+      display_name: "Codex 账号 " + number,
       kind: "codex",
       model: "",
       endpoint: "",
@@ -273,8 +284,18 @@ export function ProviderSettings({
             <button
               role="menuitem"
               className="danger"
-              onClick={() => {
-                if (confirm("清除此服务的 API Key？之后需要重新填写。"))
+              onClick={async () => {
+                if (
+                  await ask({
+                    title: "清除密钥",
+                    message:
+                      "清除「" +
+                      p.display_name +
+                      "」的 API Key？之后需要重新填写。",
+                    confirm: "清除密钥",
+                    danger: true,
+                  })
+                )
                   void act(async () => {
                     await write(`/providers/${p.id}/credentials`, {
                       expected_revision: p.revision,
@@ -289,8 +310,15 @@ export function ProviderSettings({
           <button
             role="menuitem"
             className="danger"
-            onClick={() => {
-              if (confirm("删除此服务配置？相关请求会停止。"))
+            onClick={async () => {
+              if (
+                await ask({
+                  title: "删除服务配置",
+                  message: "删除「" + p.display_name + "」？相关请求会停止。",
+                  confirm: "删除配置",
+                  danger: true,
+                })
+              )
                 void act(async () => {
                   await write(`/providers/${p.id}/delete`, {
                     expected_revision: p.revision,
