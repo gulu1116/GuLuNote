@@ -1,3 +1,4 @@
+import { discard } from "../lib/confirm";
 import { TaskSourcesPicker } from "../components/TaskSourcesPicker";
 import { pageNumbers } from "../lib/scope-preview";
 import {
@@ -134,6 +135,10 @@ export function Assistant() {
   // 会话绑定的范围与输入框当前选择分开，切换范围后首次发送才另开对话。
   const [globalSession, setGlobalSession] = useState(!!initial?.globalSession);
   const globalKey = "gulunote.assistant.global." + recoveryScope();
+  const reviewKey = "gulunote.assistant.review." + recoveryScope();
+  const [reviewBeforeSend, setReviewBeforeSend] = useState(
+    () => localStorage.getItem(reviewKey) === "true",
+  );
   const globalDefault = () => localStorage.getItem(globalKey) === "true";
   const [includeGlobal, setIncludeGlobal] = useState(() => {
     if (initial?.includeGlobal !== undefined) return initial.includeGlobal;
@@ -418,8 +423,11 @@ export function Assistant() {
         : text,
     );
   }
-  const startNew = () => {
-    if (question.trim() && !window.confirm("放弃未发送的问题并新建对话？"))
+  const startNew = async () => {
+    if (
+      question.trim() &&
+      !(await discard("放弃未发送的问题并新建对话？", "新建对话"))
+    )
       return;
     setSettingsOpen(false);
     newTopic();
@@ -688,6 +696,7 @@ export function Assistant() {
         changesSession ? undefined : sessionId || undefined,
         {
           workflow,
+          reviewBeforeSend,
           ...(includeGlobal
             ? { includeGlobal: true }
             : {
@@ -1084,6 +1093,22 @@ export function Assistant() {
                 </details>
               </details>
             )}
+            {!demoMode && (
+              <label className="assistant-review">
+                <input
+                  type="checkbox"
+                  checked={reviewBeforeSend}
+                  onChange={(event) => {
+                    setReviewBeforeSend(event.target.checked);
+                    localStorage.setItem(
+                      reviewKey,
+                      String(event.target.checked),
+                    );
+                  }}
+                />
+                每次发送前预览资料
+              </label>
+            )}
             <button className="primary" onClick={() => setSettingsOpen(false)}>
               完成设置
             </button>
@@ -1123,12 +1148,31 @@ export function Assistant() {
               </h2>
               <p>
                 {includeGlobal
-                  ? "例如，列出本周所有待办，按项目分组。发送前可核对实际选取的资料。"
+                  ? "跨笔记、任务和项目提问，回答下方可查看依据。"
                   : exact
                     ? "只使用你选中的资料，回答会标明引用来源。"
-                    : "直接提问会检索笔记，也可以选择任务和项目。发送前可核对原文。"}
+                    : "从笔记中查找答案，或选择任务和项目一起分析。"}
               </p>
               <div className="prompt-suggestions">
+                {includeGlobal && (
+                  <button
+                    className="secondary"
+                    disabled={
+                      !!question.trim() &&
+                      !Object.values(workflowPrompts).includes(question)
+                    }
+                    onClick={() => {
+                      chooseWorkflow("general");
+                      setQuestion(
+                        "总结近一年的任务进展，梳理未完成的事项并给出下一步建议。",
+                      );
+                      input.current?.focus();
+                    }}
+                  >
+                    <Icon name="tasks" />
+                    任务总结
+                  </button>
+                )}
                 {(["compare", "decisions", "weekly"] as const).map((key) => (
                   <button
                     className="secondary"
@@ -1138,6 +1182,15 @@ export function Assistant() {
                       input.current?.focus();
                     }}
                   >
+                    <Icon
+                      name={
+                        {
+                          compare: "layers",
+                          decisions: "history",
+                          weekly: "calendar",
+                        }[key]
+                      }
+                    />
                     {conversationPurposes[key]}
                   </button>
                 ))}
@@ -1170,11 +1223,14 @@ export function Assistant() {
             }}
             retryGlobal={
               !demoMode && enabled
-                ? (text) => {
+                ? async (text) => {
                     if (
                       question.trim() &&
                       question.trim() !== text &&
-                      !window.confirm("用原问题替换正在输入的内容？")
+                      !(await discard(
+                        "用原问题替换正在输入的内容？",
+                        "替换输入",
+                      ))
                     )
                       return;
                     chooseGlobal(true);
@@ -1239,8 +1295,8 @@ export function Assistant() {
                 sessionReadOnly
                   ? "请先新建对话，再使用当前账号提问"
                   : includeGlobal
-                    ? "例如，列出本周所有待办"
-                    : "输入问题，发送前核对资料…"
+                    ? "向知识库提问…"
+                    : "输入问题…"
               }
             />
             {busy || waiting ? (
@@ -1272,17 +1328,20 @@ export function Assistant() {
               </button>
             ) : (
               <button
-                className="primary"
+                className="primary send-question"
+                aria-label="发送问题"
+                title="发送问题"
                 disabled={!question.trim() || locked || !ready || empty}
               >
-                发送问题
+                <Icon name="up" />
               </button>
             )}
           </form>
         )}
         {enabled && (
           <p className="composer-help">
-            Enter 发送 · Shift + Enter 换行 · 重要结论请核对来源
+            <span>Enter 发送 · Shift + Enter 换行 · </span>
+            {reviewBeforeSend ? "发送前会预览资料" : "相关资料将发送给所选模型"}
           </p>
         )}
       </div>

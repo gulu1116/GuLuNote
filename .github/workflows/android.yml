@@ -1,0 +1,83 @@
+name: Android 触控验收
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/android.yml
+      - scripts/android_acceptance.py
+
+permissions:
+  contents: read
+
+jobs:
+  chrome:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GULUNOTE_MODE: test
+      GULUNOTE_DATA_ROOT: ./data/test/android
+      GULUNOTE_DB_HOST: 127.0.0.1
+      GULUNOTE_DB_USER: gulunote
+      GULUNOTE_DB_NAME: gulunote_test_android
+      PYTHONPATH: backend:scripts
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+      - name: 启动独立的测试数据库
+        run: |
+          password=$(openssl rand -hex 24)
+          echo "::add-mask::$password"
+          echo "GULUNOTE_DB_PASSWORD=$password" >> "$GITHUB_ENV"
+          docker run --detach --name android-db -p 127.0.0.1:3306:3306 \
+            -e MYSQL_RANDOM_ROOT_PASSWORD=yes -e MYSQL_USER="$GULUNOTE_DB_USER" \
+            -e MYSQL_PASSWORD="$password" -e MYSQL_DATABASE="$GULUNOTE_DB_NAME" \
+            mysql:8.4.6 --collation-server=utf8mb4_0900_bin
+      - name: 准备 Android 14 和 Chrome
+        run: |
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          if [[ ! -w /dev/kvm ]]; then sudo setfacl -m "u:$USER:rw" /dev/kvm; fi
+          image='system-images;android-34;google_apis_playstore;x86_64'
+          sdkmanager "$image" platform-tools emulator
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | avdmanager create avd --name acceptance --package "$image" --device pixel_6
+          test -s "$ANDROID_AVD_HOME/acceptance.ini"
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx acceptance
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+      - name: 构建应用并初始化空库
+        run: |
+          pip install -r requirements.lock
+          npm ci --prefix front
+          VITE_DATA_MODE=api npm run build --prefix front
+          python scripts/migrate.py --initialize-empty
+      - name: 验证手机和平板布局、笔记保存及任务撤销
+        run: |
+          adb start-server
+          "$ANDROID_HOME/emulator/emulator" -avd acceptance -no-window -no-audio -no-boot-anim \
+            -gpu swiftshader -no-snapshot -memory 3072 >"$RUNNER_TEMP/emulator.log" 2>&1 &
+          emulator=$!
+          python -m app.supervisor.main >"$RUNNER_TEMP/server.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" "$emulator" 2>/dev/null || true' EXIT
+          trap 'tail -60 "$RUNNER_TEMP/emulator.log"' ERR
+          curl -fsS --retry-connrefused --retry 10 --retry-delay 2 http://127.0.0.1:8000/api/v1/health/ready >/dev/null
+          for attempt in {1..135}; do
+            kill -0 "$emulator"
+            if [[ $(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r") == 1 ]]; then break; fi
+            sleep 2
+          done
+          test "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1
+          adb reverse tcp:8000 tcp:8000
+          adb shell am set-debug-app --persistent com.android.chrome
+          adb shell 'echo "chrome --disable-fre --no-first-run --no-default-browser-check" > /data/local/tmp/chrome-command-line'
+          adb forward tcp:9222 localabstract:chrome_devtools_remote
+          python scripts/android_acceptance.py --origin http://127.0.0.1:8000 --cdp http://127.0.0.1:9222

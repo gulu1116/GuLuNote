@@ -1,3 +1,4 @@
+import { ask } from "../lib/confirm";
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useLibrary } from "../data/context";
@@ -145,7 +146,15 @@ export function SmartCollections({ onCardSaved }: { onCardSaved: () => void }) {
     }
   };
   async function remove() {
-    if (!window.confirm("删除这个合集？原笔记会保留。")) return;
+    if (
+      !(await ask({
+        title: "删除合集",
+        message: "删除这个合集？原笔记会保留。",
+        confirm: "删除合集",
+        danger: true,
+      }))
+    )
+      return;
     setBusy(true);
     try {
       await write(`/ai/collections/${id}/delete`, {

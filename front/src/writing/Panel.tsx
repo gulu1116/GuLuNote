@@ -6,6 +6,7 @@ import {
   type MutableRefObject,
 } from "react";
 import { Inspector } from "../components/Inspector";
+import { ask, discard } from "../lib/confirm";
 import { ErrorMessage } from "../components/Primitives";
 import {
   api,
@@ -227,8 +228,12 @@ export function WritingPanel({
   return (
     <Inspector
       title="创作"
-      onClose={() => {
-        if (!text.trim() || confirm("草稿尚未保存，确认关闭？")) close();
+      onClose={async () => {
+        if (
+          !text.trim() ||
+          (await discard("草稿尚未保存，关闭后会放弃当前输入。", "放弃输入"))
+        )
+          close();
       }}
     >
       <div className="writing-panel">
@@ -398,10 +403,13 @@ export function WritingPanel({
                   <button
                     className="text-button"
                     disabled={busy}
-                    onClick={() => {
+                    onClick={async () => {
                       if (
                         !text.trim() ||
-                        confirm("放弃当前输入并编辑这条草稿？")
+                        (await discard(
+                          "放弃当前输入并编辑这条草稿？",
+                          "放弃输入",
+                        ))
                       ) {
                         edit(x);
                         type(x.body);
@@ -415,9 +423,15 @@ export function WritingPanel({
                     <button
                       className="text-button"
                       disabled={busy}
-                      onClick={() => {
+                      onClick={async () => {
                         if (
-                          confirm("原文：" + x.original + "\n替换为：" + x.body)
+                          await ask({
+                            title: "替换原文",
+                            message:
+                              "原文：" + x.original + "\n替换为：" + x.body,
+                            confirm: "替换原文",
+                            danger: true,
+                          })
                         )
                           void commit("replace", { offset: x.offset }, x);
                       }}
@@ -428,8 +442,18 @@ export function WritingPanel({
                   <button
                     className="text-button"
                     disabled={busy}
-                    onClick={() => {
-                      if (confirm("删除这条草稿？"))
+                    onClick={async () => {
+                      if (
+                        await ask({
+                          title: "删除草稿",
+                          message:
+                            "「" +
+                            (x.title || "未命名草稿") +
+                            "」删除后无法恢复。",
+                          confirm: "删除草稿",
+                          danger: true,
+                        })
+                      )
                         void commit("delete", {}, x);
                     }}
                   >

@@ -55,7 +55,7 @@ def test_real_codex_restricted_tools_and_text_completion(tmp_path, monkeypatch, 
                     "content": [
                         {
                             "type": "output_text",
-                            "text": '{"answer":"synthetic ok","citations":[]}',
+                            "text": '```json\n{"answer":"synthetic ok","citations":[]}\n```',
                             "annotations": [],
                         }
                     ],

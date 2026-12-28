@@ -42,7 +42,10 @@ const messages: Record<string, string> = {
   PROVIDER_ERROR: "模型调用失败，请检查账号、额度和模型权限。",
   PROVIDER_RATE_LIMIT: "模型额度不足或请求过于频繁，请稍后重试。",
   PROVIDER_CONTEXT_LIMIT: "本次模型上下文过大，请缩小资料范围或开启新会话。",
-  PROVIDER_FORMAT: "模型返回格式不符合要求，请重试。",
+  PROVIDER_FORMAT:
+    "模型返回格式不符合要求。请重试，或切换到能按要求输出 JSON 的模型。",
+  INVALID_CITATION:
+    "模型引用了本次资料范围以外的来源。请核对资料范围后重试，或切换模型。",
   AGENT_SCOPE_VIOLATION: "Agent 请求了范围外的笔记，已停止本次操作。",
   AGENT_TOOL_REJECTED: "Agent 请求了未允许的工具或参数，已停止本次操作。",
   AGENT_STEP_LIMIT: "Agent 已达到本次查阅轮数上限，请缩小问题后重试。",

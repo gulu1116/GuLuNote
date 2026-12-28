@@ -106,3 +106,46 @@ export function answerSources(row: any): Evidence[] {
       unavailable: !!e.state && e.state !== "active",
     }));
 }
+
+// Keep code, Markdown links and ordinary identifiers intact. The original reply
+// stays in history, including the inline references produced by older models.
+export function answerPresentation(text: string, evidence: Evidence[]) {
+  const ids = new Set(evidence.map((e) => e.id));
+  if (!ids.size) return { text };
+  const cleaned =
+    text
+      .replace(
+        /(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]*`)|[\[【（(]\s*(?:来源[：:]?\s*)?(E\d+[^\]】）)\n]*)[\]】）)](?![(:\[])/g,
+        (match, code, group: string) => {
+          if (code) return match;
+          const refs = group.match(/E\d+/g) ?? [];
+          if (!refs.every((id) => ids.has(id))) return match;
+          // Preserve ordinary expressions such as (E1 + E2) and [E1 说明].
+          const list = /^E\d+(?:[、,，;；\s~～–—-]+E\d+)*\s*$/.test(group);
+          const annotatedRange =
+            refs.length > 1 && /E\d+\s*[~～–—-]\s*E\d+/.test(group);
+          return list || annotatedRange ? "" : match;
+        },
+      )
+      .trim() || text;
+
+  // Fold long inventories of matching source suffixes, never rewrite their values.
+  const suffixes = new Set(
+    evidence.flatMap((e) => e.title?.match(/[-_]([0-9a-f]{5,})$/i)?.[1] ?? []),
+  );
+  if (suffixes.size >= 3) {
+    const lines = cleaned.split("\n");
+    const first = lines.findIndex(
+      (line) =>
+        (line.match(/[a-f0-9]{5,}/gi) ?? []).filter((word) =>
+          suffixes.has(word),
+        ).length >= 3,
+    );
+    if (first > 0) {
+      const lead = lines.slice(0, first).join("\n").trim();
+      if (lead)
+        return { text: cleaned, lead, details: lines.slice(first).join("\n") };
+    }
+  }
+  return { text: cleaned };
+}

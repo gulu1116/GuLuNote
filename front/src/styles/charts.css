@@ -1,0 +1,855 @@
+/* 报表与工作台共用的卡片、指标和图表（components/Charts.tsx）。颜色取自 theme.css 的色调变量。 */
+.insights {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  margin-top: 14px;
+  align-items: stretch;
+}
+.insight {
+  container: insight / inline-size;
+  min-width: 0;
+  padding: 16px 18px 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: rgb(var(--paper));
+  box-shadow: var(--shadow-xs);
+}
+.insight[data-span="2"] {
+  grid-column: span 2;
+}
+.insight[data-span="3"] {
+  grid-column: 1 / -1;
+}
+.insight-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-height: 28px;
+  margin-bottom: 12px;
+}
+.insight-head h2 {
+  margin: 0;
+  font:
+    600 15px/1.4 Ui,
+    UiFull,
+    system-ui,
+    sans-serif;
+  color: var(--ink);
+}
+.insight-head > small {
+  color: var(--sub);
+  font-size: 12px;
+}
+.insight-action {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 13px;
+}
+.insight-action :is(a, .text-button) {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
+  padding: 0;
+  color: var(--accent);
+  text-decoration: none;
+  font-size: 13px;
+}
+.insight-action :is(a, .text-button):hover {
+  text-decoration: underline;
+}
+.insight-action svg {
+  width: 15px;
+  height: 15px;
+}
+.chart-note {
+  margin: 4px 0;
+  color: var(--sub);
+  font-size: 13px;
+}
+
+/* 指标卡 */
+.kpis {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(158px, 100%), 1fr));
+  margin: 0;
+}
+.kpi {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 14px 16px;
+  text-align: left;
+  color: var(--ink);
+  font: inherit;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: rgb(var(--paper));
+  box-shadow: var(--shadow-xs);
+  overflow-wrap: anywhere;
+}
+.kpi-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+  margin: 0;
+  color: var(--sub);
+  font-size: 13px;
+  line-height: 1.4;
+}
+.kpi-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+  min-height: 44px;
+}
+.kpi-main strong {
+  font-size: clamp(21px, 2vw, 26px);
+  font-weight: 650;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+}
+.kpi .kpi-hint {
+  margin: -2px 0 0;
+  color: var(--sub);
+  font-size: 12px;
+  line-height: 1.45;
+}
+button.kpi {
+  cursor: pointer;
+}
+button.kpi:hover {
+  border-color: color-mix(in srgb, var(--tone) 45%, var(--line));
+  box-shadow: var(--shadow-md);
+}
+button.kpi[aria-pressed="true"] {
+  border-color: var(--tone);
+  background: color-mix(in srgb, var(--tone) 7%, rgb(var(--paper)));
+}
+button.kpi[aria-pressed="true"] .kpi-head {
+  color: var(--tone);
+  font-weight: 600;
+}
+.ring {
+  flex: none;
+}
+.ring circle,
+.donut circle {
+  fill: none;
+}
+.ring circle {
+  stroke-width: 5;
+}
+.ring-track {
+  stroke: color-mix(in srgb, var(--tone, var(--accent)) 15%, transparent);
+}
+.ring-fill {
+  stroke: var(--tone, var(--accent));
+  stroke-linecap: round;
+}
+
+/* 图例 */
+.chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  margin: -4px 0 4px;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+  color: var(--sub);
+}
+.chart-legend :is(button, span) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+}
+.chart-legend i {
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+  background: var(--tone);
+}
+.chart-legend b {
+  color: var(--ink);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.chart-legend button {
+  cursor: pointer;
+  padding-inline: 6px;
+  margin-inline: -6px;
+  border-radius: 6px;
+}
+.chart-legend button:hover {
+  color: var(--ink);
+  background: var(--soft);
+}
+.chart-legend button[aria-pressed="true"] {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--tone) 13%, transparent);
+}
+
+/* 柱状图 */
+.bar-chart {
+  --plot: 150px;
+  --gutter: 30px;
+  min-width: 0;
+}
+.bar-plot {
+  position: relative;
+  padding: 18px 0 0 var(--gutter);
+}
+.bar-grid {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 18px;
+  height: var(--plot);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  pointer-events: none;
+}
+.bar-grid span {
+  position: relative;
+  height: 0;
+}
+.bar-grid span::after {
+  content: "";
+  position: absolute;
+  left: var(--gutter);
+  right: 0;
+  top: 0;
+  border-top: 1px dashed var(--line);
+}
+.bar-grid span:last-child::after {
+  border-top-style: solid;
+}
+.bar-grid em {
+  position: absolute;
+  left: 0;
+  width: calc(var(--gutter) - 8px);
+  top: 0;
+  transform: translateY(-50%);
+  font:
+    400 10px/1 Ui,
+    UiFull,
+    sans-serif;
+  color: var(--sub);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.bar-cols {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  gap: clamp(2px, 1.4cqi, 16px);
+  min-width: 0;
+  /* 长区间在图内横向滚动。给上方数值和首尾标签留出空间。 */
+  overflow-x: auto;
+  scrollbar-width: thin;
+  padding: 18px 6px 5px;
+  margin: -18px -6px -5px;
+  --slot-width: 14px;
+}
+.bar-cols[data-selectable] {
+  --slot-width: 21px;
+}
+@media (pointer: coarse) {
+  .bar-cols[data-selectable] {
+    --slot-width: 27px;
+  }
+}
+.bar-col {
+  flex: 1 1 0;
+  min-width: max(30px, calc(var(--series) * var(--slot-width) - 3px));
+  display: flex;
+  flex-direction: column;
+  color: inherit;
+  text-decoration: none;
+  border-radius: 8px;
+}
+.bar-slots {
+  height: var(--plot);
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  gap: 3px;
+}
+.bar-slot {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 34px;
+  height: 100%;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 6px 6px 0 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+}
+.bar-cols[data-multi] .bar-slot {
+  max-width: 18px;
+}
+.bar-cols[data-selectable] .bar-slot {
+  max-width: calc(var(--slot-width) - 3px);
+}
+.bar-cols[data-selectable] .bar-fill {
+  max-width: 18px;
+}
+.bar-fill {
+  display: block;
+  width: 100%;
+  height: calc(var(--v) * 100%);
+  min-height: 3px;
+  border-radius: 5px 5px 2px 2px;
+  background: var(--tone);
+  transform-origin: 50% 100%;
+  transition:
+    opacity 0.15s ease,
+    filter 0.15s ease;
+}
+.bar-slot[data-zero] .bar-fill {
+  height: 2px;
+  min-height: 2px;
+  opacity: 0.3;
+}
+.bar-slot[data-negative] .bar-fill {
+  background: var(--tone-amber);
+}
+.bar-chart[data-signed] .bar-grid span:last-child::after {
+  border-top-style: dashed;
+}
+.bar-chart[data-signed] .bar-grid span:nth-child(2)::after {
+  border-top: 1px solid var(--control-line);
+}
+.bar-chart[data-signed] .bar-fill {
+  position: absolute;
+  bottom: 50%;
+  height: calc(var(--v) * 50%);
+}
+.bar-chart[data-signed] .bar-slot[data-negative] .bar-fill {
+  top: 50%;
+  bottom: auto;
+  transform-origin: top;
+  border-radius: 2px 2px 5px 5px;
+}
+.bar-chart[data-signed] .bar-value {
+  bottom: calc(50% + var(--v) * 50% + 4px);
+}
+.bar-chart[data-signed] .bar-slot[data-negative] .bar-value {
+  top: calc(50% + var(--v) * 50% + 4px);
+  bottom: auto;
+}
+.bar-chart[data-signed] .bar-tick {
+  margin-top: 20px;
+}
+.bar-value {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--v) * 100% + 4px);
+  transform: translateX(-50%);
+  font:
+    500 11px/1 Ui,
+    UiFull,
+    sans-serif;
+  color: var(--sub);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s ease;
+}
+.bar-cols[data-inline] .bar-slot:not([data-zero]) .bar-value,
+.bar-slot:is(:hover, :focus-visible, [aria-pressed="true"]) .bar-value {
+  opacity: 1;
+}
+.bar-slot:is(:hover, :focus-visible, [aria-pressed="true"]) .bar-value {
+  color: var(--ink);
+  font-weight: 650;
+}
+.bar-cols:has(.bar-slot:hover) .bar-slot:not(:hover) .bar-fill {
+  opacity: 0.45;
+}
+.bar-cols:has(.bar-slot:hover) .bar-slot[data-zero]:not(:hover) .bar-fill {
+  opacity: 0.2;
+}
+button.bar-slot {
+  cursor: pointer;
+}
+button.bar-slot:hover .bar-fill {
+  filter: saturate(1.15) brightness(1.04);
+}
+.bar-slot[aria-pressed="true"] .bar-fill {
+  box-shadow:
+    0 0 0 2px rgb(var(--paper)),
+    0 0 0 3.5px var(--tone);
+}
+.bar-tick {
+  display: flex;
+  justify-content: center;
+  height: 16px;
+  margin-top: 6px;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--sub);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.bar-col[data-current] .bar-tick {
+  color: var(--accent);
+  font-weight: 650;
+}
+.bar-col[data-future] .bar-tick {
+  opacity: 0.5;
+}
+a.bar-col:hover {
+  background: color-mix(in srgb, var(--soft) 70%, transparent);
+}
+a.bar-col:hover .bar-tick {
+  color: var(--ink);
+}
+.chart-empty {
+  position: absolute;
+  inset: 18px 0 22px var(--gutter);
+  display: grid;
+  place-items: center;
+  margin: 0;
+  color: var(--sub);
+  font-size: 13px;
+  pointer-events: none;
+}
+
+/* 环形构成图 */
+.donut {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+.donut-figure {
+  position: relative;
+  flex: none;
+  width: 124px;
+  height: 124px;
+}
+.donut-figure svg {
+  width: 100%;
+  height: 100%;
+}
+.donut circle {
+  stroke-width: 5.2;
+  stroke-linecap: butt;
+}
+.donut-track {
+  stroke: var(--soft);
+}
+.donut-arc {
+  stroke: var(--tone);
+  transition:
+    stroke-width 0.15s ease,
+    opacity 0.15s ease;
+}
+.donut-arc[data-interactive] {
+  cursor: pointer;
+  pointer-events: visibleStroke;
+}
+.donut-arc[data-active],
+.donut-arc[data-interactive]:hover {
+  stroke-width: 6.6;
+}
+.donut:has(.donut-arc[data-active]) .donut-arc:not([data-active]) {
+  opacity: 0.4;
+}
+.donut-center {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  text-align: center;
+  line-height: 1.25;
+}
+.donut-center strong {
+  font-size: 21px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.donut-center small {
+  color: var(--sub);
+  font-size: 12px;
+}
+.donut-legend {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.donut-legend :is(button, span[data-tone]) {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 10px minmax(0, 1fr) auto 3em;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  margin: 0;
+  padding: 3px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+}
+.donut-legend i {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  background: var(--tone);
+}
+.donut-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.donut-legend b {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.donut-legend small {
+  color: var(--sub);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.donut-legend button {
+  cursor: pointer;
+}
+.donut-legend button:hover {
+  background: var(--soft);
+}
+.donut-legend button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--tone) 13%, transparent);
+}
+@container insight (max-width: 340px) {
+  .donut {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+  .donut-figure {
+    margin-inline: auto;
+  }
+}
+
+/* 横向条形与进度条 */
+.hbars {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.hbars li > :is(a, button, div) {
+  width: calc(100% + 16px);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "label value" "track track";
+  align-items: center;
+  gap: 6px 12px;
+  margin: 0 -8px;
+  padding: 7px 8px 9px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  text-decoration: none;
+}
+.hbars li > :is(a, button):hover {
+  background: var(--soft);
+}
+.hbars li > button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+}
+.hbar-label {
+  grid-area: label;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.hbar-label > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+}
+.hbar-label small {
+  flex: none;
+  color: var(--sub);
+  font-size: 12px;
+}
+.hbar-value {
+  grid-area: value;
+  color: var(--sub);
+  font-size: 13px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.hbar-track,
+.meter {
+  display: block;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--tone, var(--accent)) 14%, transparent);
+}
+.hbar-track {
+  grid-area: track;
+}
+.hbar-track i,
+.meter i {
+  display: block;
+  height: 100%;
+  width: calc(var(--v) * 100%);
+  border-radius: inherit;
+  background: var(--tone, var(--accent));
+  transform-origin: 0 50%;
+}
+
+/* 24 小时热度条 */
+.hours-cells {
+  display: grid;
+  grid-template-columns: repeat(24, minmax(0, 1fr));
+  gap: 3px;
+}
+.hours-cells span {
+  height: 34px;
+  border-radius: 5px;
+  background: var(--tone);
+  opacity: calc(0.16 + var(--v) * 0.84);
+}
+.hours-cells span[data-zero] {
+  background: var(--soft);
+  opacity: 1;
+}
+.hours-axis {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 6px;
+  color: var(--sub);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 日历热力图 */
+.heat {
+  --cell: 12px;
+  overflow-x: auto;
+  padding-bottom: 6px;
+  scrollbar-width: thin;
+}
+.heat-inner {
+  display: inline-grid;
+  grid-template-columns: auto auto;
+  grid-template-areas: ". months" "days grid";
+  column-gap: 6px;
+  row-gap: 4px;
+}
+.heat-months {
+  grid-area: months;
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-columns: repeat(var(--weeks), var(--cell));
+  column-gap: 3px;
+  height: 14px;
+  color: var(--sub);
+  font-size: 10px;
+  line-height: 14px;
+}
+.heat-months span {
+  grid-row: 1;
+  white-space: nowrap;
+}
+.heat-days {
+  grid-area: days;
+  display: grid;
+  grid-template-rows: repeat(7, var(--cell));
+  row-gap: 3px;
+  color: var(--sub);
+  font-size: 10px;
+  line-height: var(--cell);
+}
+.heat-grid {
+  grid-area: grid;
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-rows: repeat(7, var(--cell));
+  grid-auto-columns: var(--cell);
+  gap: 3px;
+}
+.heat-grid span,
+.heat-legend i {
+  border-radius: 3px;
+  background: var(--soft);
+}
+.heat-grid span[data-empty] {
+  background: none;
+}
+.heat-grid span[data-negative] {
+  --tone: var(--tone-amber);
+}
+:is(.heat-grid span, .heat-legend i)[data-level="1"] {
+  background: color-mix(in srgb, var(--tone) 32%, var(--soft));
+}
+:is(.heat-grid span, .heat-legend i)[data-level="2"] {
+  background: color-mix(in srgb, var(--tone) 55%, var(--soft));
+}
+:is(.heat-grid span, .heat-legend i)[data-level="3"] {
+  background: color-mix(in srgb, var(--tone) 78%, var(--soft));
+}
+:is(.heat-grid span, .heat-legend i)[data-level="4"] {
+  background: var(--tone);
+}
+.heat-legend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 8px;
+  color: var(--sub);
+  font-size: 11px;
+}
+.heat-legend i {
+  width: 11px;
+  height: 11px;
+}
+.heat-legend em {
+  margin-left: 10px;
+  font-style: normal;
+}
+
+@container insight (max-width: 420px) {
+  .bar-chart {
+    --gutter: 24px;
+  }
+  .hours-cells {
+    gap: 2px;
+  }
+  .hours-cells span {
+    height: 28px;
+    border-radius: 4px;
+  }
+}
+@container reports (max-width: 760px) {
+  .insights {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .insight[data-span] {
+    grid-column: auto;
+  }
+}
+@media (max-width: 480px) {
+  .kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .kpi {
+    padding: 12px;
+  }
+  .kpi-main {
+    min-height: 36px;
+  }
+  .kpi-main strong {
+    font-size: 21px;
+  }
+  .kpi-main .ring {
+    width: 34px !important;
+    height: 34px !important;
+  }
+  .insight {
+    padding: 14px 14px 16px;
+  }
+}
+
+@keyframes gn-grow-y {
+  from {
+    transform: scaleY(0);
+  }
+}
+@keyframes gn-grow-x {
+  from {
+    transform: scaleX(0);
+  }
+}
+@keyframes gn-arc {
+  from {
+    stroke-dasharray: 0 100;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :where(body:not(.reduce-motion)) .bar-fill {
+    animation: gn-grow-y 0.55s var(--ease-out) backwards;
+    animation-delay: calc(min(var(--i, 0), 30) * 16ms);
+  }
+  :where(body:not(.reduce-motion)) :is(.hbar-track i, .meter i) {
+    animation: gn-grow-x 0.6s var(--ease-out) backwards;
+    animation-delay: calc(min(var(--i, 0), 12) * 40ms + 80ms);
+  }
+  :where(body:not(.reduce-motion)) .donut-arc {
+    animation: gn-arc 0.7s var(--ease-out) backwards;
+    animation-delay: calc(var(--i, 0) * 70ms);
+  }
+  :where(body:not(.reduce-motion)) .ring-fill {
+    animation: gn-arc 0.7s var(--ease-out) backwards;
+    animation-delay: 0.1s;
+  }
+  :where(body:not(.reduce-motion)) :is(.hours-cells span, .heat-grid span) {
+    animation: gn-fade 0.4s ease-out backwards;
+    animation-delay: calc(min(var(--i, 0), 40) * 10ms);
+  }
+  :where(body:not(.reduce-motion)) button.kpi {
+    transition:
+      border-color 0.15s ease,
+      background-color 0.15s ease,
+      box-shadow 0.2s ease,
+      transform 0.2s var(--ease-out);
+  }
+  :where(body:not(.reduce-motion)) button.kpi:hover {
+    transform: translateY(-2px);
+  }
+  :where(body:not(.reduce-motion)) button.kpi:active {
+    transform: translateY(0) scale(0.985);
+  }
+}

@@ -7,7 +7,12 @@ export type ConfirmRequest = {
   cancel?: string;
   danger?: boolean;
 };
-type Host = (request: ConfirmRequest) => Promise<boolean>;
+export type TextRequest = ConfirmRequest & {
+  input: { label: string; optional?: boolean; maxLength: number };
+};
+type Host = (
+  request: ConfirmRequest | TextRequest,
+) => Promise<boolean | string>;
 let host: Host | null = null;
 export function registerConfirm(next: Host) {
   host = next;
@@ -15,11 +20,27 @@ export function registerConfirm(next: Host) {
     if (host === next) host = null;
   };
 }
-export function ask(request: ConfirmRequest): Promise<boolean> {
-  if (host) return host(request);
-  return Promise.resolve(
-    confirm([request.message, ...(request.detail || [])].join("\n")),
-  );
+export async function ask(request: ConfirmRequest): Promise<boolean> {
+  if (host) return (await host(request)) === true;
+  const message = [request.message, ...(request.detail || [])].join("\n");
+  return typeof confirm === "function"
+    ? confirm(message)
+    : window.confirm(message);
+}
+export async function askText(request: TextRequest) {
+  const result = host
+    ? await host(request)
+    : window.prompt(request.input.label);
+  return typeof result === "string" ? result.trim() : null;
+}
+export function discard(message: string, confirm = "放弃更改") {
+  return ask({
+    title: confirm,
+    message,
+    confirm,
+    cancel: "继续编辑",
+    danger: true,
+  });
 }
 // 用户主动取消不是故障：调用方据此不显示错误提示或“重试”。
 const cancelledMark = Symbol("cancelled");

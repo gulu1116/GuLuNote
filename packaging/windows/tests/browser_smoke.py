@@ -58,7 +58,8 @@ def run(origin, output, provider=None):
             editor.click()
             page.keyboard.insert_text("# 中文输入与保存\n\n校验值 UI-42。\n\n公式：$a^2+b^2=c^2$\n\n```mermaid\ngraph LR\nA-->B\n```")
             page.get_by_text("已保存到本地服务", exact=True).wait_for()
-            page.get_by_role("button", name="创建历史版本", exact=True).click()
+            page.get_by_role("button", name="笔记更多操作", exact=True).click()
+            page.get_by_role("menuitem", name="创建历史版本", exact=True).click()
             page.get_by_text("已保存，并留下手动版本", exact=True).wait_for()
             page.reload()
             expect(page.get_by_label("笔记标题", exact=True)).to_have_value(name)
@@ -67,6 +68,11 @@ def run(origin, output, provider=None):
             page.locator(".katex").first.wait_for()
             page.locator(".diagram svg").first.wait_for()
             page.screenshot(path=str(output / "editor.png"), full_page=True)
+            page.goto(origin + "/home")
+            page.locator(".notes-panel [data-note-id]").filter(has_text=name).first.click()
+            expect(page.get_by_label("笔记标题", exact=True)).to_have_value(name)
+            page.get_by_role("tab", name="Markdown", exact=True).click()
+            expect(page.locator(".cm-content").first).to_be_visible()
         if url:
             with case("offline_draft_survives_reload_and_reconnects"):
                 try:
@@ -77,20 +83,47 @@ def run(origin, output, provider=None):
                     page.get_by_label("笔记 Markdown 内容", exact=True).click()
                     page.keyboard.press("Control+End")
                     page.keyboard.insert_text("\n\n离线草稿 OFFLINE-42")
-                    page.get_by_text("已保存在此浏览器，等待连接恢复", exact=True).wait_for()
+                    page.get_by_text("有本机修改，等待核对", exact=True).wait_for()
                     page.reload(wait_until="domcontentloaded")
-                    page.get_by_role("button", name="恢复此草稿", exact=True).click()
-                    expect(page.get_by_label("笔记 Markdown 内容", exact=True)).to_contain_text("OFFLINE-42")
+                    local = page.locator(".inline-note pre").first
+                    expect(local).to_contain_text("OFFLINE-42")
                 finally:
                     context.set_offline(False)
-                page.reload()
-                page.get_by_label("笔记 Markdown 内容", exact=True).wait_for()
-                if page.get_by_role("button", name="恢复此草稿", exact=True).is_visible():
-                    page.get_by_role("button", name="恢复此草稿", exact=True).click()
-                expect(page.get_by_label("笔记 Markdown 内容", exact=True)).to_contain_text("OFFLINE-42", timeout=20000)
-                page.get_by_text("已保存到本地服务", exact=True).wait_for()
+                # 联网后等待原笔记的服务端回读，避免把缓存中的草稿当成同步成功。
+                page.wait_for_function(
+                    """async id => {
+                        const response = await fetch('/api/v1/notes/' + encodeURIComponent(id));
+                        if (!response.ok) return false;
+                        const {data} = await response.json();
+                        return data.markdown.includes('OFFLINE-42');
+                    }""",
+                    arg=url.split("?")[0].rsplit("/", 1)[-1], polling=500, timeout=20000,
+                )
+                expect(page.get_by_label("笔记 Markdown 内容", exact=True)).to_contain_text("OFFLINE-42")
+                expect(page.get_by_text("请核对本机与服务版本", exact=True)).to_have_count(0)
                 page.reload()
                 expect(page.get_by_label("笔记 Markdown 内容", exact=True)).to_contain_text("OFFLINE-42")
+            with case("restore_once_preserving_offline_version"):
+                def history():
+                    button = page.get_by_role("button", name="版本历史", exact=True)
+                    if button.is_visible():
+                        button.click()
+                    else:
+                        page.get_by_role("button", name="笔记更多操作", exact=True).click()
+                        page.get_by_role("menuitem", name="版本历史", exact=True).click()
+
+                history()
+                page.locator(".history-row", has_text="手动保存").first.click()
+                page.get_by_role("button", name="恢复此版本", exact=True).click()
+                with page.expect_response(lambda r: r.url.endswith("/restore") and r.request.method == "POST") as restore:
+                    page.get_by_role("button", name="确认恢复", exact=True).click()
+                assert restore.value.ok
+                page.get_by_role("dialog", name="历史版本").wait_for(state="hidden")
+                expect(page.get_by_label("笔记 Markdown 内容", exact=True)).not_to_contain_text("OFFLINE-42")
+                history()
+                page.locator(".history-row", has_text="恢复前保护").first.click()
+                expect(page.locator(".version-preview")).to_contain_text("OFFLINE-42")
+
             with case("trash_and_restore_preserve_the_note"):
                 page.goto(url)
                 page.get_by_role("button", name="笔记更多操作", exact=True).click()
@@ -101,6 +134,7 @@ def run(origin, output, provider=None):
                 page.goto(origin + "/trash")
                 row = page.locator("article.file-row").filter(has=page.get_by_role("heading", name=name, exact=True))
                 row.get_by_role("button", name="恢复", exact=True).click()
+                page.get_by_role("button", name="确认恢复", exact=True).click()
                 expect(row).to_have_count(0)
                 page.goto(url)
                 expect(page.get_by_label("笔记标题", exact=True)).to_have_value(name)
@@ -111,14 +145,37 @@ def run(origin, output, provider=None):
             page.get_by_label("新任务标题", exact=True).fill(task)
             page.get_by_label("新任务标题", exact=True).press("Enter")
             page.get_by_role("button", name="完成" + task, exact=True).click()
-            page.get_by_label("显示已完成", exact=True).check()
             page.get_by_role("button", name="撤销完成" + task, exact=True).wait_for()
-            page.get_by_role("button", name="编辑" + task, exact=True).click()
+            page.get_by_role("button", name=task, exact=True).click()
+            updated = task + "已修改"
+            page.get_by_role("dialog").get_by_label("标题", exact=True).fill(updated)
             page.get_by_role("button", name="保存事项", exact=True).click()
+            page.get_by_role("button", name=updated, exact=True).wait_for()
+        with case("reading_settings_cancel_navigation_save_twice_and_reload"):
+            page.goto(origin + "/settings/appearance")
+            size = page.get_by_label("阅读字号", exact=True)
+            navigate = page.get_by_role("button", name="编辑与保存", exact=True)
+            size.fill("19")
+            navigate.click()
+            page.get_by_role("button", name="继续编辑", exact=True).click()
+            expect(size).to_have_value("19")
+            for value in ("19", "20"):
+                size.fill(value)
+                page.get_by_role("button", name="保存阅读设置", exact=True).click()
+                expect(size).to_be_enabled()
+                expect(page.get_by_text("阅读设置已保存", exact=True)).to_be_visible()
+                if value == "19":
+                    expect(page.get_by_text("阅读设置已保存", exact=True)).to_be_hidden(timeout=10000)
+            navigate.click()
+            page.wait_for_url("**/settings/editor")
+            page.get_by_role("button", name="阅读与显示", exact=True).click()
+            page.wait_for_url("**/settings/appearance")
+            page.reload()
+            expect(size).to_have_value("20")
         if provider:
             with case("real_ai_question_and_clickable_source"):
                 page.goto(origin + "/assistant")
-                page.get_by_role("button", name="资料与问答设置", exact=True).click()
+                page.get_by_role("button", name="问答设置", exact=True).click()
                 page.get_by_label("回答方式", exact=True).select_option("basic")
                 page.get_by_role("button", name="完成设置", exact=True).click()
                 choice = page.get_by_label("服务商与模型", exact=True)
@@ -128,6 +185,9 @@ def run(origin, output, provider=None):
                 page.get_by_role("button", name="发送问题", exact=True).click()
                 answer = page.locator(".conversation-entry").last.locator(".answer-body")
                 expect(answer).to_contain_text("GULU-42", timeout=150000)
+                expect(page.get_by_role("dialog", name="核对本次发送")).to_have_count(0)
+                expect(answer.locator("button.citation:visible")).to_have_count(0)
+                answer.locator(".answer-sources summary").first.click()
                 answer.locator("button.citation").first.click()
                 page.get_by_role("heading", name="来源段落", exact=True).wait_for()
                 page.locator("blockquote").last.wait_for()

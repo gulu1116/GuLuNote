@@ -16,6 +16,8 @@ from .history import readable
 from .provider import invoke
 from . import automation, retrieval, sources, documents, workflow_generation, global_context
 
+NO_MATCHES = "本次检索未找到足够依据，请补充关键词或调整范围。"
+
 
 def provider(tx, id):
     p = (
@@ -335,6 +337,21 @@ def verify(tx, r):
     return p, evidence
 
 
+def model_evidence(evidence, agent):
+    """Keep storage identifiers and integrity checks local. Link related sources by citation."""
+    references = {e["source_id"]: e["evidence_id"] for e in evidence if e["source_id"]}
+    for source in evidence:
+        item = {k: source[k] for k in ("evidence_id", "title", "path_json", "excerpt", "source_kind", "anchor")}
+        if agent and source["source_kind"] == "note":
+            item["note_id"] = source["note_id"]
+        meta = dict(source["metadata_json"] or {})
+        for relation in ("owner_ids", "parent_ids"):
+            if relation in meta:
+                meta[relation] = [references[key] for key in meta[relation] if key in references]
+        item["metadata_json"] = meta
+        yield item
+
+
 def context(tx, r, payload, ev):
     folder_context = []
     if r["kind"] == "analysis" and not payload.get("rule_id"):
@@ -383,7 +400,10 @@ def context(tx, r, payload, ev):
             "还可提供action_items数组（每项title、quote原文句子、due_date可空）。原文没有明确日期则留空，不推测相对日期。"
             "目录只允许工作、学习、生活下的具体文件夹，不能推荐分区根目录作为最终位置；优先已有目录和标记preferred的用户偏好。没有合适目录时给出最多三级的新建路径。至多三个备选，理由引用原文，不强行分类。目录及父级只能使用提供的folders中的ID；最多100个目录，可能不是完整树。不得改写正文。"
             if r["kind"] == "analysis"
-            else "answer字符串、citations引用ID字符串数组；只允许引用提供的E编号。比较时列出各方原句、时间和适用条件，只提示可能冲突；新记录不一定更正确。决策回顾区分原文事件时间与记录修改时间，不推测因果。周回顾只总结实际提供的资料和待办，不声称涵盖未读资料。"
+            else "answer为给用户阅读的 Markdown 正文，先直接回答，再按需要用小标题和短列表说明。"
+            "citations为实际依据的E编号字符串数组，只能引用提供的编号。来源由界面单独展示，"
+            "正文不要插入E编号、内部ID、校验哈希或另列来源清单。"
+            "比较时列出各方原句、时间和适用条件，只提示可能冲突；新记录不一定更正确。决策回顾区分原文事件时间与记录修改时间，不推测因果。周回顾只总结实际提供的资料和待办，不声称涵盖未读资料。"
         )
     )
     if r["scope_json"].get("include_global"):
@@ -399,25 +419,7 @@ def context(tx, r, payload, ev):
                     "context_summary": payload.get("context_summary", {}),
                     "question": r["question"],
                     **({"folders": folder_context} if folder_context else {}),
-                    "evidence": [
-                        {
-                            k: e[k]
-                            for k in [
-                                "evidence_id",
-                                "note_id",
-                                "source_id",
-                                "source_revision",
-                                "content_hash",
-                                "title",
-                                "path_json",
-                                "excerpt",
-                                "source_kind",
-                                "anchor",
-                                "metadata_json",
-                            ]
-                        }
-                        for e in ev
-                    ],
+                    "evidence": list(model_evidence(ev, payload["provider_snapshot"]["agent_mode"])),
                 },
                 ensure_ascii=False, sort_keys=True,
             ),
@@ -446,7 +448,10 @@ def run(db, job):
     )
     if not ev and r["kind"] == "question" and (not agent_mode or r["scope_json"].get("include_global")) and job["payload_json"].get("workflow") != "collection":
         result = {
-            "answer": "本次检索未找到足够依据，请补充关键词或调整范围。",
+            "answer": (
+                "这个时间范围内没有匹配的任务。"
+                if job["payload_json"]["context_summary"].get("task_summary") else NO_MATCHES
+            ),
             "citations": [],
             "no_evidence": True,
         }
@@ -575,9 +580,13 @@ def run(db, job):
             if not result["citations"] and job["payload_json"].get("workflow") != "collection":
                 # A model's unsupported conclusion must not be presented as an
                 # evidence-based answer or exposed to downstream write actions.
+                reason = (
+                    "模型没有给出可核对的来源。请明确要求引用原文，或换用支持引用的模型。"
+                    if current_evidence
+                    else NO_MATCHES
+                )
                 result.clear()
-                result.update(answer=empty or "本次资料未提供足够依据，请补充资料或调整范围。",
-                              citations=[], no_evidence=True)
+                result.update(answer=empty or reason, citations=[], no_evidence=True)
         else:
             from .analysis_context import validate_analysis
             validate_analysis(result, current_evidence, folder_context)

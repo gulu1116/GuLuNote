@@ -13,6 +13,7 @@ import {
   writeRecoverable,
 } from "../data/server";
 import { savePendingEditor } from "../data/pending-editor";
+import { ask } from "../lib/confirm";
 import { sectionNames, uid, type Section } from "../data/types";
 import { folderPath } from "../lib/domain";
 import {
@@ -116,7 +117,15 @@ export function Convert({
           : state.can_recycle
             ? "目标未改动，将移入回收站。"
             : "目标已变更、有其他引用或不可用，将保留目标。";
-      if (!confirm(warning + "是否撤销本次转化？")) return;
+      if (
+        !(await ask({
+          title: "撤销转化",
+          message: warning,
+          confirm: "撤销转化",
+          cancel: "保留",
+        }))
+      )
+        return;
       const result = await writeRecoverable(
         path + "/undo",
         expected(state),
@@ -323,10 +332,15 @@ function ConversionDialog({
             ? "转化速记"
             : "转为笔记或任务"
       }
-      onClose={() => {
+      onClose={async () => {
         if (
           !busy &&
-          (!uncertain || confirm("请在原记录查看转化结果，确认关闭？"))
+          (!uncertain ||
+            (await ask({
+              title: "转化结果尚未确认",
+              message: "关闭后请在原记录查看转化结果。",
+              confirm: "关闭",
+            })))
         )
           close();
       }}

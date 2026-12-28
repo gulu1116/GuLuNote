@@ -1,3 +1,4 @@
+import { ask } from "../lib/confirm";
 import { featureSummary, features } from "./features";
 import { defaultPreferences, type Preferences, uid } from "./types";
 import { api, connect } from "./server";
@@ -288,13 +289,19 @@ export async function saveSettings(
     if (!historyOnly) {
       const accepted = review
         ? await review(summary)
-        : window.confirm(summary.join("\n"));
+        : await ask({
+            title: "确认设置变更",
+            message: summary.join("\n"),
+            confirm: "确认保存",
+          });
       if (!accepted) return cancel();
     }
     if (
       impact.confirmed.includes("history") &&
-      !window.confirm(
-        "将永久清理 " +
+      !(await ask({
+        title: "清理历史版本",
+        message:
+          "将永久清理 " +
           history.flatMap((v) => v.remove).length +
           " 个历史版本，保护 " +
           history.flatMap((v) => v.protected).length +
@@ -303,12 +310,19 @@ export async function saveSettings(
               input.historyLimit +
               " 不变。断连设备可能仍有输入，可先从同步与草稿导出。确认清理？"
             : " 个。确认调整上限？"),
-      )
+        confirm: "确认清理",
+        danger: true,
+      }))
     )
       return cancel();
     if (
       impact.confirmed.includes("expiry") &&
-      !window.confirm("到期后将永久删除回收组，无法撤销。确认保留天数？")
+      !(await ask({
+        title: "确认保留天数",
+        message: "到期后将永久删除回收组，无法撤销。确认保留天数？",
+        confirm: "确认保留天数",
+        danger: true,
+      }))
     )
       return cancel();
     checkPreview();

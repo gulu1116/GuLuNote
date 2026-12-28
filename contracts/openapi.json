@@ -6123,6 +6123,22 @@
         }
       }
     },
+    "/api/v1/reports/week": {
+      "get": {
+        "summary": "Week Stats",
+        "operationId": "week_stats_api_v1_reports_week_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/inline-todos": {
       "get": {
         "summary": "Listing",

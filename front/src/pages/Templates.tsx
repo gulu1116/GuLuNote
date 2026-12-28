@@ -1,3 +1,4 @@
+import { ask } from "../lib/confirm";
 import { useEffect, useState, useRef } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { api, capabilities, writeRecoverable } from "../data/server";
@@ -160,7 +161,16 @@ export default function Templates() {
     });
   async function submit() {
     if (!t || !board || busy || (target && !note)) return;
-    if (replace && !confirm("替换前会保存可恢复的原稿。确认替换正文？")) return;
+    if (
+      replace &&
+      !(await ask({
+        title: "替换正文",
+        message: "替换前会保存可恢复的原稿。确认使用模板替换正文？",
+        confirm: "替换正文",
+        danger: true,
+      }))
+    )
+      return;
     lock(true);
     fail("");
     try {

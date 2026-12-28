@@ -215,11 +215,20 @@ export async function write(
   });
 }
 // 只为这次用户确认生成登录请求。新增服务要等本地记录落库后才有服务 ID。
-export function confirmCodexLogin(method: "browser" | "device") {
-  if (!window.confirm("确认连接官方服务并开始本次 Codex 账号登录？"))
-    return null;
+export async function confirmCodexLogin(method: "browser" | "device") {
   const scope = recoveryScope(),
     version = capabilities()?.feature_state?.version;
+  if (
+    !(await ask({
+      title: "登录 Codex",
+      message:
+        method === "device"
+          ? "确认连接官方服务并获取本次登录的设备码？"
+          : "确认连接官方服务，在新窗口中登录 Codex 账号？",
+      confirm: "继续登录",
+    }))
+  )
+    return null;
   let used = false;
   return async ({ id, revision }: { id: string; revision: string }) => {
     if (used) throw Error("请重新确认登录");
@@ -260,11 +269,13 @@ type QuestionIntent = {
 };
 
 // 问题可能已经外发。原上下文和输入沿用旧存储键，旧版的裸操作号也只能查回执。
+type ChatDelivery = { review: boolean; signal: AbortSignal };
 const isOnline = () => globalThis.navigator?.onLine !== false;
 export async function submitAI(
   key: string,
   data: object,
   path = "/ai/questions",
+  chat?: ChatDelivery,
 ) {
   if (!isOnline()) throw Error("离线时仅保留输入，请联网后重新预览");
   if (!boot) await connect();
@@ -331,14 +342,16 @@ export async function submitAI(
   );
   const preview = await api<SendPreview>(
     "/ai/scope-preview",
-    { method: "POST", body: JSON.stringify(original) },
+    { method: "POST", body: JSON.stringify(original), signal: chat?.signal },
     false,
   );
   if (!allowed()) throw Error("权限已变化，请重新确认");
   if (!preview.confirmation || !preview.expires || !preview.previews?.length)
     throw Error("预览不可用，已保留输入");
-  if (!(await confirmScope(preview)))
+  // A chat send is explicit. Retain the bound server preview for both modes.
+  if ((!chat || chat.review) && !(await confirmScope(preview)))
     throw new DOMException("已取消发送，请核对范围后重新预览", "PreviewCancelled");
+  if (chat?.signal.aborted) throw new DOMException("已停止", "AbortError");
   if (!allowed() || !isOnline()) throw Error("连接或权限已变化，请重新确认");
   const rows = [{ operation, library, version, authorization }, ...pending];
   save(rows);
@@ -383,11 +396,11 @@ export async function writeRecoverable(
   path: string,
   data: object,
   context: string,
-  _offerNewQuestion = false,
+  chat?: ChatDelivery,
 ) {
   if (!boot) await connect();
   const key = `gulunote.request.${JSON.stringify([boot.library_epoch, path, context, data])}`;
-  if (path === "/ai/questions") return submitAI(key, data);
+  if (path === "/ai/questions") return submitAI(key, data, path, chat);
   const operation = sessionStorage.getItem(key) || uid();
   sessionStorage.setItem(key, operation);
   try {
@@ -695,10 +708,14 @@ async function fetchServer(): Promise<LibraryData> {
       }
     }
   }
-  const taskPage = await api("/tasks?limit=100");
+  // 目录已给出同步起点。并行读取独立数据，仍在写入缓存前复核资料库世代。
+  const [taskPage, nextSettings, device] = await Promise.all([
+    api("/tasks?limit=100"),
+    api("/settings"),
+    readDevice(),
+  ]);
   const tasks = taskPage.items.map(readTask);
-  const taskScope = { library_id: boot.library_id, library_epoch: epoch };
-  const nextSettings = await api("/settings");
+  const taskScope = { library_id: library, library_epoch: epoch };
   const settingsRevision = Object.values(
     nextSettings as Record<string, { revision: string }>,
   )
@@ -718,7 +735,7 @@ async function fetchServer(): Promise<LibraryData> {
     versions: vs,
     preferences: {
       ...defaultPreferences,
-      ...(await readDevice()),
+      ...device,
       settingsRevision,
       settingsScope: libraryScope(),
       retentionDays: nextSettings.trash_retention_days?.value ?? 0,
@@ -1019,6 +1036,19 @@ async function refreshNotes(
   if (window) applied = { library, epoch, cursor: window.cursor };
   return state;
 }
+
+// 后台同步可能在读回时推进缓存。只重读同一篇笔记，不重放创建请求。
+async function readBackNote(id: string, creation?: Origin) {
+  try {
+    return await refreshNotes([id], undefined, creation);
+  } catch (error) {
+    if (!(error instanceof SnapshotChanged)) throw error;
+    await synchronize();
+    if (creation) checkScope(boot, creation);
+    return refreshNotes([id], undefined, creation);
+  }
+}
+
 export async function ensureServerNote(
   id: string,
   force = false,
@@ -1041,11 +1071,7 @@ export async function ensureServerNote(
   }
   if (!force && note && note.bodyLoaded !== false && note.origin) return state;
   try {
-    const result = await refreshNotes([id]).catch(async (error) => {
-      if (!(error instanceof SnapshotChanged)) throw error;
-      if (!synchronizing) await synchronize();
-      return refreshNotes([id]);
-    });
+    const result = await readBackNote(id);
     if (!result.notes.some((n) => n.id === id && n.bodyLoaded !== false))
       throw Error("正文当前无法读取，请刷新目录核对");
     return result;
@@ -1302,7 +1328,7 @@ export function createOnce(note: Note) {
       }
       const id: string = proof.created_id;
       try {
-        const data = await refreshNotes([id], undefined, proof);
+        const data = await readBackNote(id, proof);
         checkScope(boot, proof);
         checkScope(boot, originalNote(data.notes.find((n) => n.id === id)));
         hydrated.add(id);
@@ -2263,7 +2289,7 @@ async function forgetGuard(key: string, attempt: string) {
 }
 export async function reviewDeviceAssets(
   note: Note,
-  ask: (message: string) => boolean,
+  ask: (message: string) => boolean | Promise<boolean>,
 ) {
   const origin = originalNote(note),
     db = await local;
@@ -2311,12 +2337,12 @@ export async function reviewDeviceAssets(
       )
       .join("\n");
     if (
-      !ask(
+      !(await ask(
         "解除本设备会话 " +
           writer.slice(-8) +
           " 对以下原件的离线占用？请先确认对应页面和草稿均已同步。解除后会重新检查引用，原件保留。\n" +
           impact,
-      )
+      ))
     )
       continue;
     await assertSettled(note.id, origin);
@@ -2524,7 +2550,7 @@ export async function askServer(
           : {}),
     },
     key,
-    true,
+    { review: !!options.reviewBeforeSend, signal },
   );
   conversation = { key, id: r.session_id };
   try {
@@ -2533,6 +2559,8 @@ export async function askServer(
       JSON.stringify(conversation),
     );
   } catch {}
+  // 立即绑定回执，否则在首次轮询返回前停止回答，刷新后会丢失当前会话。
+  onProgress?.({ id: r.request_id, session_id: r.session_id, state: r.state });
   const result = await waitAI(r.request_id, signal, onProgress);
   return {
     context: result.context_summary,

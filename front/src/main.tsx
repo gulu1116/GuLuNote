@@ -20,3 +20,5 @@ import "./styles/disclosure.css";
 import "./styles/home.css";
 import "./styles/management.css";
 import "./styles/interaction.css";
+import "./styles/theme.css";
+import "./styles/charts.css";

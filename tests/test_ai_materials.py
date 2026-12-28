@@ -52,7 +52,11 @@ def test_exact_sources_do_not_follow_links_or_include_other_notes(client, db, mo
     ack = submit(client, body)
     drain(db)
     assert len(calls) == 1
-    assert {e["source_id"] for e in calls[0]["evidence"]} == {pid, tid}
+    sent = calls[0]["evidence"]
+    assert [(e["evidence_id"], e["title"], e["excerpt"]) for e in sent] == [
+        (e["evidence_id"], e["title"], e["excerpt"]) for e in view["sources"]
+    ]
+    assert all("source_id" not in e and "content_hash" not in e for e in sent)
     assert "核对段落" not in json.dumps(calls, ensure_ascii=False)
     path = "/ai/requests/" + ack["request_id"]
     answer = client.get("/api/v1" + path).json()["data"]

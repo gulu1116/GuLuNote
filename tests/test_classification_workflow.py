@@ -1,7 +1,6 @@
 from sqlalchemy import select
 from app.core.types import uid
 from app.modules.ai import service
-from app.modules.ai.schema import organization_drafts, classification_preferences
 from app.modules.catalog.schema import folders
 from app.worker.main import run_once
 from test_notes import post
@@ -163,5 +162,13 @@ def test_preferences_are_explicit_and_removable(client, db):
     assert client.put(endpoint, json=payload).status_code == 409
     actual = client.get("/api/v1/ai/classification/preferences").json()["data"]["items"][0]
     assert actual["keyword"] == "超时" and actual["updated_at"] and actual["revision"] == "2"
+    for revision, enabled in (("2", False), ("3", True)):
+        change = client.put(endpoint + "/state", json={
+            "operation_id": uid(), "library_epoch": client.epoch,
+            "expected_revision": revision, "enabled": enabled,
+        })
+        assert change.is_success, change.text
+        rows = client.get("/api/v1/ai/classification/preferences").json()["data"]["items"]
+        assert rows[0]["enabled"] is enabled
     post(client, f"/ai/classification/preferences/{p['id']}/delete")
     assert not client.get("/api/v1/ai/classification/preferences").json()["data"]["items"]

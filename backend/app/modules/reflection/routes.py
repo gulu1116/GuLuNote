@@ -44,3 +44,9 @@ def register(app):
         from .activity import stats
 
         return read(request, lambda conn, lib: stats(conn, lib, start, end))
+
+    @app.get("/api/v1/reports/week")
+    def week_stats(request: Request):
+        from .reports import week
+
+        return read(request, week)

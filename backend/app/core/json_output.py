@@ -23,3 +23,17 @@ def object_json(content):
     # Also reject overflowed floats and lone Unicode surrogates before storage.
     json.dumps(value, ensure_ascii=False, allow_nan=False).encode("utf-8")
     return value
+
+
+def model_json(text: str) -> dict:
+    """Accept a single JSON object, optionally wrapped in one Markdown code block."""
+    if not isinstance(text, str):
+        raise ValueError("Expected model output text")
+    text = text.strip(" \t\r\n")
+    if text.startswith("```"):
+        opening, _, rest = text.partition("\n")
+        body, _, closing = rest.rpartition("\n")
+        if opening.rstrip(" \t\r").lower() not in ("```", "```json") or closing.strip(" \t") != "```":
+            raise ValueError("Expected exactly one JSON code block")
+        text = body
+    return object_json(text)

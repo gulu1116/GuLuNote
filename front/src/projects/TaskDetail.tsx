@@ -1,3 +1,4 @@
+import { discard } from "../lib/confirm";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useState } from "react";
 import { active, href, type Board, type Run } from "./model";
@@ -47,12 +48,11 @@ export function TaskDetail({ b, run }: { b: Board; run: Run }) {
         </Link>
         <Link
           to={"/assistant?task=" + encodeURIComponent(t.id)}
-          onClick={(e) => {
-            if (
-              (title.trim() || reason.trim()) &&
-              !confirm("放弃尚未保存的更改，进入问答？")
-            )
-              e.preventDefault();
+          onClick={async (e) => {
+            if (!title.trim() && !reason.trim()) return;
+            e.preventDefault();
+            if (await discard("放弃尚未保存的更改，进入问答？"))
+              go("/assistant?task=" + encodeURIComponent(t.id));
           }}
         >
           任务问答

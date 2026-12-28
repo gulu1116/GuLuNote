@@ -492,6 +492,31 @@ function NoteEditor({
         ).catch(() => {});
     };
   }, [note.id]);
+  // 断网刷新后，后台队列可能先于用户核对完成同步。只收起已收到回执的旧提示。
+  useEffect(() => {
+    if (
+      demoMode ||
+      !recoveredDraft?.key ||
+      mergeText !== null ||
+      dirty.current ||
+      recoveredDraft.title !== note.title ||
+      recoveredDraft.body !== note.body
+    )
+      return;
+    let active = true;
+    const key = recoveredDraft.key;
+    void local
+      .then((db) => db.get("drafts", key))
+      .then((remaining) => {
+        if (active && !remaining && !dirty.current) setRecoveredDraft(null);
+      })
+      .catch(() => {
+        // 无法确认本机状态时保留核对入口。
+      });
+    return () => {
+      active = false;
+    };
+  }, [recoveredDraft, mergeText, note.title, note.body, note.revision]);
   useEffect(() => {
     if (dirty.current) {
       if (
@@ -974,9 +999,19 @@ function NoteEditor({
     }
     const merged = choice === "merge" ? mergeText : null;
     if (choice === "merge" && (merged === null || !sameScope)) return;
-    if (!confirm("确认处理本机草稿并采用所选内容？")) return;
     const active = session.current,
       version = seq.current;
+    if (
+      !(await ask({
+        title: "处理本机草稿",
+        message: "确认处理本机草稿并采用所选内容？",
+        confirm: "采用所选内容",
+        danger: true,
+      }))
+    )
+      return;
+    if (session.current !== active || version !== seq.current)
+      throw Error("已有新输入，请重新核对");
     if (comparison.key && (recoveredDraft || !(await cancelledInput(active))))
       await discardDraft(comparison.key, comparison.seq, comparison);
     if (session.current !== active || version !== seq.current)
@@ -1613,11 +1648,7 @@ function NoteEditor({
                 : await previewRestore(note, id);
               if (token?.missing.length)
                 throw Error("缺少附件 " + token.missing.join("、"));
-              if (
-                dirty.current ||
-                !confirm("恢复所选版本？将先保护当前标题和正文。")
-              )
-                throw Error("恢复已停止");
+              if (dirty.current) throw Error("请先处理本机修改");
 
               await run({
                 type: "history.restore",

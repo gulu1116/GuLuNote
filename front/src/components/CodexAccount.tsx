@@ -1,3 +1,4 @@
+import { ask } from "../lib/confirm";
 import { useEffect, useState } from "react";
 import { copyText } from "../lib/clipboard";
 import { api, write, confirmCodexLogin } from "../data/server";
@@ -10,6 +11,7 @@ type Status = {
   login: {
     state: string;
     authUrl?: string;
+    verificationUrl?: string;
     userCode?: string;
   } | null;
 };
@@ -86,8 +88,8 @@ export function CodexAccount({
     };
   }, [authenticated, base, refresh]);
 
-  const login = (method: "browser" | "device") => {
-    const start = confirmCodexLogin(method);
+  const login = async (method: "browser" | "device") => {
+    const start = await confirmCodexLogin(method);
     if (!start) return;
     const popup =
       method === "browser" ? window.open("about:blank", "_blank") : null;
@@ -105,10 +107,16 @@ export function CodexAccount({
       }
     });
   };
-  const control = (action: "cancel-login" | "logout") => {
+  const control = async (action: "cancel-login" | "logout") => {
     if (
       !provider ||
-      (action === "logout" && !confirm("退出此账号？仅影响 GuLuNote。"))
+      (action === "logout" &&
+        !(await ask({
+          title: "退出 Codex",
+          message: "退出此账号？仅影响 GuLuNote。",
+          confirm: "退出账号",
+          danger: true,
+        })))
     )
       return;
     void act(async () => {
@@ -143,7 +151,7 @@ export function CodexAccount({
               <>
                 <a
                   className="secondary"
-                  href="https://auth.openai.com/codex/device"
+                  href={pending.verificationUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                 >

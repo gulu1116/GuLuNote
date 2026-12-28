@@ -273,10 +273,8 @@
   margin: 10px 0;
 }
 .assistant-page .answer-body {
-  padding-top: 4px;
-}
-.assistant-page .answer-body > .action-row {
-  margin-block: 6px;
+  padding: 0;
+  overflow-wrap: anywhere;
 }
 .assistant-page .conversation-entry:last-child {
   margin-bottom: 0;
@@ -311,13 +309,14 @@
   align-items: flex-end;
   gap: 10px;
   margin: 4px 0 0;
-  border: 1px solid var(--control-line);
-  border-radius: 12px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  box-shadow: var(--shadow-xs);
   padding: 10px;
   background: rgb(var(--paper));
 }
 .assistant-page .question-input textarea {
-  height: 68px;
+  height: 54px;
   margin-bottom: 0;
   min-height: 48px;
   max-height: 180px;
@@ -573,4 +572,214 @@
 }
 .assistant-main .ai-welcome-off h2 {
   display: block;
+}
+
+.assistant-main .conversation-entry,
+.assistant-main .question-input,
+.assistant-main .question-scope {
+  width: min(100%, 800px);
+  margin-inline: auto;
+}
+.assistant-page .question-input:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.question-input .send-question {
+  border-radius: 50%;
+  padding: 0;
+  width: 44px;
+  height: 44px;
+  justify-content: center;
+}
+.send-question svg {
+  width: 21px;
+  height: 21px;
+}
+.assistant-review,
+.assistant-page .prompt-suggestions button,
+.reply-meta,
+.answer-tools,
+.answer-sources > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.assistant-review {
+  margin-block: 12px;
+}
+.reply-meta svg,
+.prompt-suggestions svg,
+.answer-sources svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  color: var(--accent);
+}
+.assistant-page .prompt-suggestions button {
+  border: 1px solid var(--line);
+  padding-inline: 15px;
+  border-radius: 12px;
+  box-shadow: var(--shadow-xs);
+}
+.assistant-page .prompt-suggestions button:hover:not(:disabled) {
+  background: var(--soft);
+  border-color: var(--accent);
+}
+.assistant-page .conversation-entry .reply-meta {
+  margin: 18px 0 8px;
+  font-size: 12px;
+  color: var(--sub);
+  overflow-wrap: anywhere;
+}
+.answer-body .reading-block {
+  line-height: 1.8;
+}
+.answer-body .reading-block > :first-child {
+  margin-top: 0;
+}
+.answer-body .reading-block :is(h1, h2, h3) {
+  font-family: inherit;
+  font-size: 1.12em;
+  font-weight: 600;
+  margin: 1.25em 0 0.4em;
+}
+.answer-totals {
+  display: grid;
+  gap: 4px;
+  padding: 12px 16px;
+  margin-block: 8px 16px;
+  background: var(--canvas);
+  border-radius: var(--radius-card);
+  color: var(--sub);
+  font-size: 13px;
+}
+.answer-totals div {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 20px;
+}
+.answer-totals b {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  font-size: 18px;
+  margin-left: 4px;
+}
+.answer-totals span:first-child b {
+  color: var(--accent);
+}
+.answer-sources,
+.answer-inventory {
+  margin-top: 12px;
+  font-size: 13px;
+}
+.answer-sources > summary,
+.answer-inventory > summary {
+  cursor: pointer;
+  color: var(--sub);
+  border-radius: 10px;
+  background: var(--canvas);
+  padding: 8px 12px;
+}
+.answer-sources > summary::before,
+.answer-sources > summary::-webkit-details-marker {
+  display: none;
+}
+.answer-sources > summary svg:last-child {
+  margin-left: auto;
+}
+.answer-sources[open] > summary svg:last-child {
+  transform: rotate(90deg);
+}
+.source-panel {
+  padding-inline: 8px;
+  margin-top: 8px;
+}
+.source-filters {
+  display: flex;
+  gap: 8px;
+  margin-block: 10px;
+}
+.source-filters .form-input {
+  margin: 0;
+  min-width: 0;
+  font-size: 14px;
+}
+.source-filters select.form-input {
+  width: auto;
+  max-width: 45%;
+}
+.source-list {
+  max-height: min(42dvh, 350px);
+  overflow-y: auto;
+}
+.source-list .citation {
+  width: 100%;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0;
+  padding: 8px 6px;
+  text-align: left;
+  color: var(--ink);
+  font-size: 14px;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+}
+.source-list .citation:hover {
+  background: var(--soft);
+}
+.source-list .citation span {
+  font-size: 12px;
+  color: var(--sub);
+  flex: none;
+}
+.source-list .citation strong {
+  flex: 1;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.answer-tools {
+  gap: 16px;
+  margin-top: 8px;
+  align-items: baseline;
+}
+.answer-tools > button {
+  flex: none;
+  font-size: 13px;
+}
+.answer-tools .analysis-actions {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+.answer-tools .analysis-actions summary {
+  font-size: 13px;
+  color: var(--sub);
+}
+@media (max-width: 767px) {
+  .composer-help span {
+    display: none;
+  }
+  .answer-totals div {
+    display: flex;
+    justify-content: space-between;
+    column-gap: 4px;
+    font-size: 12px;
+  }
+  .answer-totals b {
+    font-size: 15px;
+    margin-left: 1px;
+  }
+  .answer-sources > summary,
+  .answer-inventory > summary {
+    min-height: 44px;
+  }
+  .assistant-page .question-input textarea {
+    font-size: 16px;
+  }
+  .source-filters .form-input {
+    font-size: 16px;
+  }
 }

@@ -4,6 +4,7 @@ import { api, libraryScope } from "../data/server";
 import { Icon, Modal } from "../components/Primitives";
 import { inZone, offsets } from "../lib/task-time";
 import { type Clock, useRoutine, percent } from "./shared";
+import { ask } from "../lib/confirm";
 
 type Target = { kind: "task" | "note" | "project"; title: string; id: string };
 type Session = {
@@ -134,6 +135,9 @@ export default function Focus() {
   const [settings, setSettings] = useState(false);
   const [edit, setEdit] = useState<Detail>();
   const [notice, setNotice] = useState("");
+  // 计时设置和更正记录面板内的校验提示，切换面板时清空。
+  const [issue, setIssue] = useState("");
+  useEffect(() => setIssue(""), [settings, edit]);
   const [rest, setRest] = useState(
     () => Number(localStorage.getItem(key() + "rest")) || 5,
   );
@@ -239,7 +243,13 @@ export default function Focus() {
   async function control(action: string) {
     if (
       action === "cancel" &&
-      !confirm("放弃本轮？本次时长与轮数都不计入统计。")
+      !(await ask({
+        title: "放弃本轮",
+        message: "本轮的时长和轮数都不会计入统计。",
+        confirm: "放弃本轮",
+        cancel: "继续专注",
+        danger: true,
+      }))
     )
       return;
     const ok = await submit(
@@ -590,7 +600,9 @@ export default function Focus() {
             <div className="rt-row">
               <button
                 onClick={() =>
-                  void bell().catch(() => alert("无法播放，请尝试更换提示音。"))
+                  void bell()
+                    .then(() => setIssue(""))
+                    .catch(() => setIssue("无法播放，请尝试更换提示音。"))
                 }
               >
                 试听
@@ -614,7 +626,7 @@ export default function Focus() {
                     const file = e.target.files?.[0];
                     if (!file) return;
                     if (!file.type.startsWith("audio/") || file.size > 1048576)
-                      return alert("请选择 1 MB 以内的音频。");
+                      return setIssue("请选择 1 MB 以内的音频。");
                     const reader = new FileReader();
                     reader.onload = () => {
                       try {
@@ -623,8 +635,9 @@ export default function Focus() {
                           String(reader.result),
                         );
                         setSound(true);
+                        setIssue("");
                       } catch {
-                        alert("设备空间不足，未替换提示音。");
+                        setIssue("设备空间不足，未替换提示音。");
                       }
                     };
                     reader.readAsDataURL(file);
@@ -632,6 +645,7 @@ export default function Focus() {
                 />
               </label>
             </div>
+            {issue && <span role="alert">{issue}</span>}
             {"Notification" in window && (
               <label>
                 <input
@@ -679,7 +693,7 @@ export default function Focus() {
                   timezone,
                 ),
                 end = shiftTime(String(fields.get("end")), edit.end, timezone);
-              if (!start || !end) return alert("请输入库时区内的有效时间。");
+              if (!start || !end) return setIssue("请输入库时区内的有效时间。");
               if (
                 await submit({
                   action: "correct",
@@ -716,6 +730,7 @@ export default function Focus() {
               备注
               <input name="remark" maxLength={512} defaultValue={edit.remark} />
             </label>
+            {issue && <span role="alert">{issue}</span>}
             {error && <span role="alert">{error}</span>}
             <button className="primary" disabled={busy}>
               保存更正

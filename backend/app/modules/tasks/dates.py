@@ -151,11 +151,10 @@ def facts(t, clock):
 def in_view(t, view, anchor, zone="Asia/Shanghai"):
     if view == "all":
         return True
-    s, e = bounds(t, zone)
     if view == "none":
+        s, e = bounds(t, zone)
         return not s and not e and t["plan_kind"] == "none"
-    rank = {"day": 0, "week": 1, "month": 2, "year": 3}
-    require(view in rank, "INVALID_INPUT", "Invalid view", 422)
+    require(view in ("day", "week", "month", "year"), "INVALID_INPUT", "Invalid view", 422)
     start = {
         "day": anchor,
         "week": anchor - timedelta(days=anchor.weekday()),
@@ -163,6 +162,12 @@ def in_view(t, view, anchor, zone="Asia/Shanghai"):
         "year": anchor.replace(month=1, day=1),
     }[view]
     _, stop = period(view, start)
+    return overlaps(t, start, stop, zone, view)
+
+
+def overlaps(t, start, stop, zone, view=None):
+    """Calendar overlap for a half-open interval, optionally capped by plan granularity."""
+    s, e = bounds(t, zone)
     left, right = midnight(start, zone), midnight(stop, zone)
     if s and e and s != e:
         if s < right and left < e:
@@ -172,7 +177,8 @@ def in_view(t, view, anchor, zone="Asia/Shanghai"):
             return True
     elif (s or e) and left <= (s or e) < right:
         return True
-    if t["plan_kind"] == "none" or rank[t["plan_kind"]] > rank[view]:
+    rank = {"day": 0, "week": 1, "month": 2, "year": 3}
+    if t["plan_kind"] == "none" or (view and rank[t["plan_kind"]] > rank[view]):
         return False
     x, y = period(t["plan_kind"], t["plan_start"])
     return x < stop and start < y

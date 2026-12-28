@@ -86,8 +86,8 @@ it("renders both six-ID panels and complete counts without relying on cached row
   expect(html.match(/按历史更新时间回填/g)).toHaveLength(1);
   expect(html).toContain("<small>46</small>");
   expect(html).toContain("<small>9</small>");
-  expect(html).toContain("35 篇");
-  expect(html).toContain('href="/inbox"');
+  expect(html).not.toContain("待整理笔记");
+  expect(html).not.toContain('href="/inbox"');
   expect(html).toContain('href="/library"');
   expect(html.indexOf("今日行动")).toBeLessThan(html.indexOf("最近笔记"));
   expect(html).toContain('aria-label="调整工作台"');

@@ -23,7 +23,7 @@ import { useState, useEffect } from "react";
 import { useLibrary } from "../data/context";
 import { type Task, today } from "../data/types";
 import { normalizePlanDate, displayPlanLabel } from "../lib/domain";
-import { ask } from "../lib/confirm";
+import { ask, askText } from "../lib/confirm";
 import { Modal, ErrorMessage, discardChanges } from "./Primitives";
 export function TaskDialog({
   task,
@@ -176,9 +176,11 @@ function TaskEditor({
         command.type === "task.patch" &&
         command.fields?.period === "day" &&
         ["week", "month", "year"].includes(base.period) &&
-        !window.confirm(
-          "将原周期目标改为日计划？保留原任务及关联，不另建任务。",
-        )
+        !(await ask({
+          title: "改为日计划",
+          message: "原周期目标将改为日计划，保留原任务及关联。",
+          confirm: "改为日计划",
+        }))
       )
         return;
       const next = await runTask(command);
@@ -280,11 +282,14 @@ function TaskEditor({
                 !comparison.cancelledAt &&
                 !comparison.done && (
                   <button
-                    onClick={() => {
+                    onClick={async () => {
                       if (
-                        window.confirm(
-                          "核对服务器日期后，将本次编辑的字段重新应用到最新版本？仍需点击保存。",
-                        )
+                        await ask({
+                          title: "重新应用字段",
+                          message:
+                            "核对服务器日期后，将本次编辑的字段重新应用到最新版本？仍需点击保存。",
+                          confirm: "重新应用",
+                        })
                       ) {
                         const next = normalizeTask(comparison, zone);
                         reset(next);
@@ -503,8 +508,19 @@ function TaskEditor({
             <button
               className="secondary"
               disabled={stale || dirty}
-              onClick={() => {
-                const reason = window.prompt("取消事项，可填写原因");
+              onClick={async () => {
+                const reason = await askText({
+                  title: "取消事项",
+                  message: "确认取消「" + base.title + "」？",
+                  input: {
+                    label: "取消原因（选填）",
+                    optional: true,
+                    maxLength: 4096,
+                  },
+                  confirm: "取消事项",
+                  cancel: "保留事项",
+                  danger: true,
+                });
                 if (reason !== null)
                   void submit({
                     type: "task.transition",
@@ -520,8 +536,15 @@ function TaskEditor({
           <button
             className="secondary"
             disabled={stale || dirty}
-            onClick={() => {
-              if (window.confirm("移到回收站并保留全部关联？"))
+            onClick={async () => {
+              if (
+                await ask({
+                  title: "移到回收站",
+                  message: "事项会移到回收站并保留全部关联，可以在回收站恢复。",
+                  confirm: "移到回收站",
+                  danger: true,
+                })
+              )
                 void submit({
                   type: "task.transition",
                   task: base,

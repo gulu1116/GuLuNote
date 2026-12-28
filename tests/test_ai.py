@@ -100,3 +100,24 @@ def test_http_simulated_failures_and_bounded_retries(monkeypatch):
     with pytest.raises(Problem) as raised:
         invoke(p, "synthetic-secret", [], "question", httpx.MockTransport(timeout))
     assert raised.value.code == "PROVIDER_UNAVAILABLE" and len(seen) == 3
+
+
+def test_completed_analysis_event_is_not_repeated_on_reconnect(client, db):
+    enable(client)
+    note = post(client, "/notes", title="工作", markdown="整理周报").json()["data"]
+    provider = post(client, "/providers", kind="mock", display_name="测试").json()["data"]
+    accepted = confirmed_post(
+        client, "/ai/analyses", note_id=note["id"], source_revision=note["revision"],
+        provider_id=provider["id"],
+    ).json()["data"]
+    assert run_once(db)
+    rid = accepted["request_id"]
+    result = client.get("/api/v1/ai/analyses/" + rid).json()["data"]
+    assert result["state"] == "completed"
+    path = "/api/v1/ai/requests/" + rid
+    events = client.get(path + "/events")
+    assert events.headers["content-type"].startswith("text/event-stream")
+    assert events.text.count("event: completed") == 1 and rid in events.text
+    replay = client.get(path + "/events", headers={"last-event-id": "1"})
+    assert replay.is_success and not replay.content
+    assert client.get(path + "/actions").json()["data"]["items"] == []

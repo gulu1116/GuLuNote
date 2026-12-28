@@ -58,7 +58,8 @@ export function normalizeTask(t: Task, zone: string) {
 }
 export const endOf = (t: Task) => t.endAt ?? t.due;
 export const dayOf = (s?: string) => s?.slice(0, 10) || "";
-export const labelTime = (s?: string) => s?.replace("T", " ") || "";
+export const labelTime = (s?: string) =>
+  s?.replace("T", " ").replace(/([+-]\d{2}:\d{2})$/, " (UTC$1)") || "";
 export function timingError(t: Task, zone: string) {
   const s = t.startAt || "",
     e = endOf(t);

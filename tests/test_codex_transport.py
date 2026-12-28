@@ -6,7 +6,9 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import threading
+from types import SimpleNamespace
 from uuid import uuid4
 
 import httpx
@@ -70,7 +72,6 @@ def test_bridge_health_never_creates_an_account_or_reads_authorization(tmp_path)
 
 
 def test_context_over_the_bound_has_a_specific_user_error(tmp_path):
-    from types import SimpleNamespace
     from app.core.errors import Problem
     from app.modules.ai.codex import call
 
@@ -78,6 +79,30 @@ def test_context_over_the_bound_has_a_specific_user_error(tmp_path):
         call(SimpleNamespace(root=tmp_path), str(uuid4()), str(uuid4()), "invoke",
              messages=[{"role": "user", "content": "汉" * MAX_BRIDGE_BYTES}])
     assert error.value.code == "PROVIDER_CONTEXT_LIMIT"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Native Linux Codex socket")
+def test_native_codex_custom_directory_and_explicit_socket(monkeypatch, tmp_path):
+    from app.codex_bridge.server import UnixServer
+    from app.modules.ai.codex import call
+
+    with TemporaryDirectory() as ipc:
+        path = Path(ipc) / "bridge.sock"
+        with UnixServer(str(path), Handler) as server:
+            server.manager = SimpleNamespace(call=lambda data: {"action": data["action"]})
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                config = SimpleNamespace(root=tmp_path)
+                monkeypatch.delenv("GULUNOTE_CODEX_SOCKET", raising=False)
+                monkeypatch.setenv("GULUNOTE_CODEX_IPC", ipc)
+                assert call(config, "lib", "provider", "status") == {"action": "status"}
+                monkeypatch.setenv("GULUNOTE_CODEX_SOCKET", str(path))
+                monkeypatch.setenv("GULUNOTE_CODEX_IPC", str(tmp_path))
+                assert call(config, "lib", "provider", "models") == {"action": "models"}
+            finally:
+                server.shutdown()
+                thread.join(timeout=2)
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Native Windows named-pipe framing")

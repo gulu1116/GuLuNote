@@ -1,7 +1,7 @@
 import type { TaskCommand } from "./tasks";
 import { discardDraft } from "./edit-session";
 import { isNetworkError } from "../lib/network-errors";
-import { isCancelled } from "../lib/confirm";
+import { discard, isCancelled } from "../lib/confirm";
 import { savePendingEditor, savePendingEditors } from "./pending-editor";
 import { synchronize, pending, exportLocalDrafts, listDrafts } from "./server";
 import { Modal } from "../components/Primitives";
@@ -286,7 +286,10 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
               <button
                 onClick={async () => {
                   if (
-                    !confirm("放弃这份本机草稿和未发送的保存？此操作无法撤销。")
+                    !(await discard(
+                      "放弃这份本机草稿和未发送的保存？此操作无法撤销。",
+                      "放弃草稿",
+                    ))
                   )
                     return;
                   try {

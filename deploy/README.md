@@ -63,7 +63,9 @@ bash scripts/start.sh --mode native
 
 ### 原生方式使用 Codex
 
-API 服务直接在网页中配置。Codex 另需两个专用目录：一个保存授权，一个放置本机通信文件。在 `.env` 中增加下面三项，把示例路径改成自己的目录：
+API 服务直接在网页中配置。使用 Codex 时，在项目根目录运行 `bash scripts/start_codex.sh`。默认使用当前用户的 UID 和 GID，在数据目录的 `secrets/codex` 保存授权，在 `runtime/codex` 放置本机通信文件。
+
+需要自定义时，在 `.env` 中指定两个专用目录。已有目录应仅允许服务用户访问。如果配置了 `GULUNOTE_CODEX_SOCKET`，它必须指向通信目录下的 `bridge.sock`。
 
 ```dotenv
 GULUNOTE_CODEX_AUTH=/home/你的用户名/.local/share/gulunote-codex/auth
@@ -71,9 +73,9 @@ GULUNOTE_CODEX_IPC=/home/你的用户名/.local/share/gulunote-codex/ipc
 GULUNOTE_CODEX_SOCKET=/home/你的用户名/.local/share/gulunote-codex/ipc/bridge.sock
 ```
 
-创建 `auth` 和 `ipc` 目录，允许运行应用的用户读写。默认容器用户为 UID/GID `1000:1000`；使用其他身份时，在 `.env` 设置对应的 `GULUNOTE_RUN_UID` 和 `GULUNOTE_RUN_GID`。
+修改目录后重新运行启动脚本，并重启原生应用。若直接使用 Compose 命令，请先创建 `auth` 和 `ipc` 目录，允许运行应用的用户读写。直接使用 Compose 的默认容器用户为 UID/GID `1000:1000`，使用其他身份时在 `.env` 设置对应的 `GULUNOTE_RUN_UID` 和 `GULUNOTE_RUN_GID`。
 
-启动配套服务，再重新启动原生应用：
+手动启动配套服务的命令如下。
 
 ```bash
 docker compose --env-file .env -f deploy/codex-native.yaml up -d --build

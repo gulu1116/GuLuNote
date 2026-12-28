@@ -147,6 +147,27 @@ beforeEach(async () => {
   await server.loadServer();
 });
 
+it("overlaps tasks and settings but rejects a library switch before committing the snapshot", async () => {
+  const original = fetch;
+  let resume!: () => void;
+  const pending = new Promise<void>((resolve) => (resume = resolve));
+  vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+    if (url.includes("/tasks?")) await pending;
+    return original(url, options);
+  });
+  calls.length = 0;
+  const loading = server.loadServer();
+  try {
+    await vi.waitFor(() =>
+      expect(calls.some(({ path }) => path === "/settings")).toBe(true),
+    );
+    epoch = "epoch-b";
+  } finally {
+    resume();
+  }
+  await expect(loading).rejects.toThrow("知识库已切换");
+});
+
 it("retains offline outbox and refreshes state after background synchronization", async () => {
   const opened = (await server.loadServer()).notes[0];
   offline = true;
@@ -385,6 +406,70 @@ it("sends with the visible account even if another tab changes the global select
       { providerId: "visible", providerRevision: "2" },
     ),
   ).rejects.toThrow("配置已变化");
+});
+
+it("首次轮询前停止回答也能绑定已受理的会话，并只取消一次", async () => {
+  const baseFetch = globalThis.fetch;
+  const controller = new AbortController();
+  const calls: string[] = [];
+  const confirm = vi.fn();
+  vi.stubGlobal("window", { confirm });
+  vi.stubGlobal("fetch", async (url: string, options?: RequestInit) => {
+    if (url.endsWith("/providers"))
+      return Response.json({ data: { items: [{ id: "one", revision: "1" }] } });
+    if (url.endsWith("/ai/scope-preview"))
+      return Response.json({
+        data: { confirmation: "proof", expires: 123, previews: [{}] },
+      });
+    if (url.endsWith("/ai/questions")) {
+      controller.abort();
+      return Response.json({
+        data: { request_id: "r", session_id: "s", state: "queued" },
+      });
+    }
+    if (url.includes("/ai/requests/")) {
+      calls.push(url.split("/ai/requests/")[1]);
+      return Response.json({ data: { state: "cancelled" } });
+    }
+    return baseFetch(url, options);
+  });
+  const progress = vi.fn();
+  await expect(
+    server.askServer("问题", "all", controller.signal, progress, false, undefined, {
+      providerId: "one",
+    }),
+  ).rejects.toMatchObject({ name: "AbortError" });
+  expect(progress).toHaveBeenCalledWith({ id: "r", session_id: "s", state: "queued" });
+  expect(calls).toEqual(["r/cancel"]);
+  expect(confirm).not.toHaveBeenCalled();
+});
+
+it.each(["review", "abort"])("提交前%s保留范围校验，不发送任何模型请求", async (choice) => {
+  const baseFetch = globalThis.fetch;
+  const controller = new AbortController();
+  const confirm = vi.fn(() => false);
+  const submitted = vi.fn();
+  vi.stubGlobal("window", { confirm });
+  vi.stubGlobal("fetch", async (url: string, options?: RequestInit) => {
+    if (url.endsWith("/providers"))
+      return Response.json({ data: { items: [{ id: "one", revision: "1" }] } });
+    if (url.endsWith("/ai/scope-preview")) {
+      if (choice === "abort") controller.abort();
+      return Response.json({
+        data: { confirmation: "proof", expires: 123, previews: [{}] },
+      });
+    }
+    if (url.endsWith("/ai/questions")) submitted();
+    return baseFetch(url, options);
+  });
+  const request = server.askServer("范围", "all", controller.signal, undefined, false, undefined, {
+    providerId: "one", reviewBeforeSend: choice === "review",
+  });
+  await expect(request).rejects.toMatchObject({
+    name: choice === "review" ? "PreviewCancelled" : "AbortError",
+  });
+  expect(confirm).toHaveBeenCalledTimes(choice === "review" ? 1 : 0);
+  expect(submitted).not.toHaveBeenCalled();
 });
 
 it("reports network interruption without leaking the browser's raw fetch error", async () => {
@@ -3430,6 +3515,43 @@ it.each([
   },
 );
 
+it("re-reads a created note without posting twice when sync commits during the read", async () => {
+  const original = fetch;
+  const input = (await server.loadServer()).notes[0];
+  let writes = 0;
+  let reads = 0;
+  vi.stubGlobal("fetch", async (url: string, options: RequestInit = {}) => {
+    if (url === "/api/v1/notes" && options.method === "POST") {
+      writes++;
+      return Response.json({
+        data: { id: "new-note", library_id: "lib", library_epoch: epoch },
+      });
+    }
+    if (url.endsWith("note_ids=new-note")) {
+      if (++reads === 1) await server.synchronize();
+      const created = {
+        ...note,
+        id: "new-note",
+        library_id: "lib",
+        library_epoch: epoch,
+        authorization_version: "1",
+        content_hash: "new-hash",
+        edit_token: "new-proof",
+      };
+      return Response.json({
+        data: { notes: [created], assets: [], versions: [] },
+      });
+    }
+    return original(url, options);
+  });
+  const data = await server.createOnce({ ...input, id: "placeholder" });
+  expect(server.resolveCreated("placeholder")).toBe("new-note");
+  expect(data.notes.find((n) => n.id === "new-note")?.origin).toMatchObject({
+    edit_token: "new-proof",
+  });
+  expect([writes, reads]).toEqual([1, 2]);
+});
+
 it.each(["offline", "receipt", "503", "wrong id", "empty", "epoch", "revoked"])(
   "keeps a committed creation until its exact online read succeeds (%s)",
   async (fault) => {
@@ -4336,8 +4458,10 @@ it("checks an uncertain question by original receipt across renewal and reload, 
     return Response.json({ data: { request_id: "new-job" } });
   });
   try {
-    const send = (offer = false) =>
-      server.writeRecoverable(path, body, context, offer);
+    const send = (direct = false) =>
+      server.writeRecoverable(path, body, context, direct ? {
+        review: false, signal: new AbortController().signal,
+      } : undefined);
     await expect(send()).rejects.toThrow("待核对");
     const original = posts[0].operation;
     const saved = sessionStorage.getItem(key)!;
@@ -5421,13 +5545,13 @@ it.each(["browser", "device"] as const)(
         return Response.json({ data: { state: "pending" } });
       });
       const provider = { id: "mock", revision: "1" };
-      expect(server.confirmCodexLogin(method)).toBeNull();
+      expect(await server.confirmCodexLogin(method)).toBeNull();
       expect(requests).toHaveLength(0);
       confirm.mockReturnValue(true);
-      const login = server.confirmCodexLogin(method)!;
+      const login = (await server.confirmCodexLogin(method))!;
       expect(await login(provider)).toEqual({ state: "pending" });
       await expect(login(provider)).rejects.toThrow("重新确认");
-      const stale = server.confirmCodexLogin(method)!;
+      const stale = (await server.confirmCodexLogin(method))!;
       changed = true;
       await expect(stale(provider)).rejects.toThrow("权限");
       expect(requests).toHaveLength(1);

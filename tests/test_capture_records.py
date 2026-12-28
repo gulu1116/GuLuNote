@@ -183,3 +183,20 @@ def test_capture_image_only(client, db):
         assert conn.scalars(select(jobs.c.type).where(jobs.c.type == "thumbnail")).all() == ["thumbnail"]
         note = conn.execute(select(notes).where(notes.c.id == result["note_id"])).mappings().one()
         assert note["content_updated_at"] and not note["content_inferred"]
+
+
+def test_time_preview_moves_only_the_selected_capture_into_an_open_diary(client):
+    origin = scope(client)
+    source, target = command(origin, 2), command(origin, 1)
+    first = data(client.post(API + "/captures", json=source))
+    day_url = API + "/day-records/" + target["day_key"]
+    diary = data(client.post(day_url + "/open", json={**origin, "operation_id": uid()}))
+    entry = data(client.get(API + "/captures"))["items"][0]
+    url = API + "/captures/" + entry["id"]
+    change = dict(expected(entry), captured_at=target["captured_at"])
+    review = data(client.post(url + "/time-preview", json=change))
+    assert review["note_id"] == first["note_id"] and review["target_id"] == diary["note_id"]
+    assert not data(client.get(day_url))["items"]
+    data(client.patch(url, json={**change, "operation_id": uid(), "preview_token": review["preview_token"]}))
+    assert [r["id"] for r in data(client.get(day_url))["items"]] == [entry["id"]]
+    assert not data(client.get(API + "/day-records/" + source["day_key"]))["items"]

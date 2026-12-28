@@ -1,12 +1,13 @@
 import { CapturePage } from "./captures";
 import { ArchiveRedirect, Startup, Target } from "./components/WorkspaceRoute";
-import { Component, type ErrorInfo, type ReactNode } from "react";
+import { Component, type ErrorInfo, type ReactNode, useEffect } from "react";
 import {
   createBrowserRouter,
   createRoutesFromElements,
   Route,
   RouterProvider,
   useLocation,
+  useRouteError,
 } from "react-router-dom";
 import { LibraryProvider } from "./data/context";
 import { AppearanceProvider } from "./hooks/appearance";
@@ -19,6 +20,41 @@ import { Library } from "./pages/Library";
 import { Search } from "./pages/Search";
 import { Planner } from "./pages/Planner";
 import { Settings, Activity } from "./pages/Settings";
+import { isModuleLoadFailure, recoverPage } from "./lib/module-recovery";
+
+function PageFailure({ moduleFailed = false }: { moduleFailed?: boolean }) {
+  return (
+    <main className="fatal-error" role="alert">
+      <h1>{moduleFailed ? "页面资源未能加载" : "页面暂时遇到了问题"}</h1>
+      <p>
+        {moduleFailed
+          ? "可能已更新版本或网络中断。请检查连接后重新加载，已保存的笔记不受影响。"
+          : "已经保存的笔记仍保留在当前存储中。请刷新页面重试。"}
+      </p>
+      <div className="action-row">
+        <button className="primary" onClick={() => location.reload()}>
+          重新加载
+        </button>
+        <a href="/home" className="secondary">
+          返回工作台
+        </a>
+      </div>
+    </main>
+  );
+}
+
+function RouteFailure() {
+  const error = useRouteError();
+  const moduleFailed = isModuleLoadFailure(error);
+  useEffect(() => {
+    if (!moduleFailed) return;
+    const controller = new AbortController();
+    void recoverPage(controller.signal);
+    return () => controller.abort();
+  }, [error, moduleFailed]);
+  return <PageFailure moduleFailed={moduleFailed} />;
+}
+
 class Boundary extends Component<{ children: ReactNode }, { error: boolean }> {
   state = { error: false };
   static getDerivedStateFromError() {
@@ -28,17 +64,7 @@ class Boundary extends Component<{ children: ReactNode }, { error: boolean }> {
     console.error("GuLuNote page failed:", error.message);
   }
   render() {
-    return this.state.error ? (
-      <main className="fatal-error">
-        <h1>页面暂时遇到了问题</h1>
-        <p>已经持久保存的笔记仍保留在当前存储中。请刷新页面重试。</p>
-        <button className="primary" onClick={() => location.reload()}>
-          重新加载
-        </button>
-      </main>
-    ) : (
-      this.props.children
-    );
+    return this.state.error ? <PageFailure /> : this.props.children;
   }
 }
 function LibraryRoute() {
@@ -50,11 +76,12 @@ const router = createBrowserRouter(
     <>
       <Route
         path="print/transfer/:id"
+        errorElement={<RouteFailure />}
         lazy={async () => ({
           Component: (await import("./pages/PrintTransfer")).PrintTransfer,
         })}
       />
-      <Route element={<AppShell />}>
+      <Route element={<AppShell />} errorElement={<RouteFailure />}>
         <Route index element={<Startup />} />
         <Route
           path="templates"

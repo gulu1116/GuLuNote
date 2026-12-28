@@ -1,3 +1,4 @@
+import { discard } from "../lib/confirm";
 import "../styles/settings.css";
 import { featureValues } from "../data/features";
 import { Diagnostics } from "../components/Diagnostics";
@@ -19,12 +20,7 @@ import { api, capabilities } from "../data/server";
 import { ProviderSettings, RuntimeAccess } from "../components/ServerSettings";
 import { resolveCreated } from "../data/repository";
 import { useEffect, useRef, useState } from "react";
-import {
-  useBlocker,
-  useNavigate,
-  useParams,
-  useSearchParams,
-} from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { type LibraryData, type Preferences } from "../data/types";
 import { demoMode, restoreDemo } from "../data/repository";
@@ -142,18 +138,8 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
   const [usageError, setUsageError] = useState("");
   const changed =
     JSON.stringify(prefs) !== JSON.stringify(data!.preferences) || !!restore;
-  useUnsavedChanges(changed, tab !== "features");
-  const blocker = useBlocker(
-    ({ currentLocation, nextLocation }) =>
-      tab === "features" &&
-      (busy || changed) &&
-      currentLocation.pathname !== nextLocation.pathname,
-  );
-  useEffect(() => {
-    if (blocker.state !== "blocked") return;
-    if (!busy && confirm("离开并放弃尚未保存的功能设置？")) blocker.proceed();
-    else blocker.reset();
-  }, [blocker, busy]);
+  const [providerDirty, setProviderDirty] = useState(false);
+  useUnsavedChanges(changed || providerDirty, tab === "features" && busy);
   const [preview, setPreview] = useState<string[]>([]);
   const resolve = useRef<((accepted: boolean) => void) | undefined>(undefined);
   useEffect(() => () => resolve.current?.(false), []);
@@ -406,8 +392,8 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
           )}
           <button
             className="secondary"
-            onClick={() => {
-              if (confirm("放弃这份未确认输入？")) {
+            onClick={async () => {
+              if (await discard("放弃这份未确认输入？", "放弃输入")) {
                 if (!settleSettings(key, pending, "已放弃原输入")) {
                   setPending(pendingSettings(key));
                   return;
@@ -669,6 +655,7 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
                 enabled={!!data!.preferences.aiEnabled}
                 saving={busy}
                 onEnable={() => enableAI("ai")}
+                onDirtyChange={setProviderDirty}
               />
             )}
           </>

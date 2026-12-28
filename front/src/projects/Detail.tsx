@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { AnchoredMenu, Icon, Modal } from "../components/Primitives";
+import { ask as askConfirm, discard } from "../lib/confirm";
 import { capabilities, exportProject } from "../data/server";
 import {
   active,
@@ -138,11 +139,14 @@ function Attributes({
                 <button
                   type="button"
                   className="text-button"
-                  onClick={() => {
+                  onClick={async () => {
                     if (
-                      confirm(
-                        "将该字段的所有值转换为数字？无法转换时会保留原值。",
-                      )
+                      await askConfirm({
+                        title: "改为数字",
+                        message:
+                          "将该字段的所有值转换为数字？无法转换时会保留原值。",
+                        confirm: "改为数字",
+                      })
                     )
                       run({
                         action: "field",
@@ -348,12 +352,11 @@ export function Detail({
             )}
             <Link
               to={"/assistant?project=" + encodeURIComponent(id)}
-              onClick={(e) => {
-                if (
-                  entry.current?.value.trim() &&
-                  !confirm("放弃尚未添加的内容，进入问答？")
-                )
-                  e.preventDefault();
+              onClick={async (e) => {
+                if (!entry.current?.value.trim()) return;
+                e.preventDefault();
+                if (await discard("放弃尚未添加的内容，进入问答？", "放弃输入"))
+                  go("/assistant?project=" + encodeURIComponent(id));
               }}
             >
               项目问答
@@ -379,11 +382,15 @@ export function Detail({
             <>
               <button
                 className="text-button"
-                onClick={() => {
+                onClick={async () => {
                   if (
-                    confirm(
-                      "确认撤销升级并恢复原任务？项目有后续修改时会阻止撤销。",
-                    )
+                    await askConfirm({
+                      title: "撤销升级",
+                      message:
+                        "恢复原任务并移除这个项目。项目有后续修改时会阻止撤销。",
+                      confirm: "撤销升级",
+                      danger: true,
+                    })
                   )
                     run({ action: "undo", id }, () =>
                       go(href("task", origin.task_id)),
@@ -394,8 +401,14 @@ export function Detail({
               </button>
               <button
                 className="text-button"
-                onClick={() => {
-                  if (confirm("恢复原任务并保留本项目及后来工作？"))
+                onClick={async () => {
+                  if (
+                    await askConfirm({
+                      title: "恢复原任务",
+                      message: "恢复原任务，同时保留本项目及之后的工作。",
+                      confirm: "恢复原任务",
+                    })
+                  )
                     run({ action: "undo", id, keep: true });
                 }}
               >
@@ -427,8 +440,16 @@ export function Detail({
           </button>{" "}
           <button
             className="text-button"
-            onClick={() => {
-              if (confirm("取消项目后保留全部任务、资料与成果。确定吗？"))
+            onClick={async () => {
+              if (
+                await askConfirm({
+                  title: "取消项目",
+                  message: "项目会标记为已取消，全部任务、资料与成果都会保留。",
+                  confirm: "取消项目",
+                  cancel: "返回",
+                  danger: true,
+                })
+              )
                 status("Cancelled");
             }}
           >
@@ -441,11 +462,14 @@ export function Detail({
           <button
             key={k}
             aria-pressed={tab === k}
-            onClick={() => {
+            onClick={async () => {
               if (
                 tab === k ||
                 (entry.current?.value.trim() &&
-                  !confirm("放弃尚未添加的内容，切换标签？"))
+                  !(await discard(
+                    "放弃尚未添加的内容，切换标签？",
+                    "放弃输入",
+                  )))
               )
                 return;
               set({ tab: k }, { replace: true });
@@ -551,7 +575,7 @@ export function Detail({
                 <button
                   disabled={!target}
                   className="secondary"
-                  onClick={() => {
+                  onClick={async () => {
                     const prev =
                       tab === "task" &&
                       !area &&
@@ -564,12 +588,15 @@ export function Detail({
                       );
                     if (
                       prev &&
-                      !confirm(
-                        "从「" +
+                      !(await askConfirm({
+                        title: "移交主任务",
+                        message:
+                          "从「" +
                           b.projects.find((x) => x.id === prev.owner_id)
                             ?.title +
                           "」移交主任务？子任务仍留在原项目。",
-                      )
+                        confirm: "移交任务",
+                      }))
                     )
                       return;
                     run({ ...link, target_id: target, transfer: !!prev }, () =>

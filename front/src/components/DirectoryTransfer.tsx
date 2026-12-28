@@ -1,3 +1,4 @@
+import { discard } from "../lib/confirm";
 import { savePendingEditors } from "../data/pending-editor";
 import { useEffect, useRef, useState } from "react";
 import { api, exportFolderServer, write } from "../data/server";
@@ -7,7 +8,7 @@ import { useLibrary } from "../data/context";
 import { folderPath } from "../lib/domain";
 import { Modal, ErrorMessage } from "./Primitives";
 import { ArchiveImport } from "./ArchiveImport";
-import { useUnsavedChanges } from "../hooks/unsaved";
+import { useBeforeUnload } from "../hooks/unsaved";
 type PendingFile = {
   id: string;
   title: string;
@@ -34,7 +35,7 @@ export function DirectoryTransfer({
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   const running = useRef(false);
-  useUnsavedChanges(busy || files.some((f) => f.status === "pending"));
+  useBeforeUnload(busy || files.some((f) => f.status === "pending"));
   useEffect(() => {
     if (demoMode) {
       setTarget(folderId || "root");
@@ -56,11 +57,11 @@ export function DirectoryTransfer({
       active = false;
     };
   }, [folderId, section]);
-  const close = () => {
+  const close = async () => {
     if (
       !busy &&
       (!files.some((f) => f.status === "pending") ||
-        confirm("还有未导入的文件，关闭并放弃本次选择？"))
+        (await discard("还有未导入的文件，关闭并放弃本次选择？", "放弃选择")))
     )
       onClose();
   };

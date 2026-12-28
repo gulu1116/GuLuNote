@@ -1,3 +1,4 @@
+import { ask } from "../lib/confirm";
 import { useEffect, useState } from "react";
 import { api, write, capabilities } from "../data/server";
 import { useLibrary } from "../data/context";
@@ -89,8 +90,15 @@ export function ClassificationPreferences() {
             <button
               className="text-button"
               disabled={busy}
-              onClick={() => {
-                if (window.confirm("删除关键词“" + p.keyword + "”的分类偏好？"))
+              onClick={async () => {
+                if (
+                  await ask({
+                    title: "删除分类偏好",
+                    message: "删除关键词「" + p.keyword + "」的分类偏好？",
+                    confirm: "删除偏好",
+                    danger: true,
+                  })
+                )
                   void act(
                     `/ai/classification/preferences/${p.id}/delete`,
                   ).then((ok) => {

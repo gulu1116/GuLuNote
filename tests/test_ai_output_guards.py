@@ -31,6 +31,7 @@ def test_uncited_answer_never_becomes_a_grounded_saved_result(client, db, monkey
     result, _ = ask(client, db)
     assert result["state"] == "completed"
     assert result["result_json"]["no_evidence"] is True
+    assert "模型没有给出可核对的来源" in result["result_json"]["answer"]
     assert "没有依据的确定结论" not in result["result_json"]["answer"]
     response = post(client, "/ai/cards", request_id=result["id"], kind="project", title="不能保存")
     assert response.status_code == 422
@@ -43,6 +44,7 @@ def test_empty_scope_project_explains_insufficient_evidence_without_calling_mode
     monkeypatch.setattr(service, "invoke", forbidden)
     result, _ = ask(client, db, workflow="project", with_note=False)
     assert result["state"] == "completed" and result["result_json"]["no_evidence"] is True
+    assert "检索未找到" in result["result_json"]["answer"]
 
 
 def test_blank_answer_is_a_format_failure(client, db, monkeypatch):
@@ -66,6 +68,34 @@ def test_model_cannot_skip_study_quote_validation_with_a_no_evidence_flag(client
 
 CONFIG = {"kind": "openai_compatible_chat_completions", "endpoint": "https://provider.example/v1",
           "model": "test-model", "parameters_json": {}}
+
+
+@pytest.mark.parametrize("opening", ["```json", "```JSON", "```"])
+def test_chat_accepts_one_fenced_json_object(opening):
+    answer = {"answer": "示例 ```", "citations": ["E1"]}
+    text = f"\n{opening}\r\n{json.dumps(answer, indent=2)}\r\n```\n"
+    transport = httpx.MockTransport(lambda request: httpx.Response(
+        200, json={"choices": [{"message": {"content": text}}]}))
+    assert provider.invoke(CONFIG, "synthetic", [], "question", transport) == answer
+
+
+@pytest.mark.parametrize("content", [
+    "说明\n```json\n{}\n```",
+    "```json\n{}\n```\n说明",
+    "```json\n{}\n```\n```json\n{}\n```",
+    "```python\n{}\n```",
+    "```json\n{}",
+    "```json\n[]\n```",
+    '```json\n{"a":1,"a":2}\n```',
+    '```json\n{"score":NaN}\n```',
+    None,
+])
+def test_chat_rejects_ambiguous_or_invalid_model_text(content):
+    transport = httpx.MockTransport(lambda request: httpx.Response(
+        200, json={"choices": [{"message": {"content": content}}]}))
+    with pytest.raises(Problem) as error:
+        provider.invoke(CONFIG, "synthetic", [], "question", transport)
+    assert error.value.code == "PROVIDER_FORMAT"
 
 
 def test_provider_protocol_failure_is_bounded_and_user_safe(monkeypatch):

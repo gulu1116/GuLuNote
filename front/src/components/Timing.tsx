@@ -13,6 +13,7 @@ import {
   timingError,
 } from "../lib/task-time";
 import { Modal, ErrorMessage } from "./Primitives";
+import { ask } from "../lib/confirm";
 
 type Patch = Extract<TaskCommand, { type: "task.patch" }>;
 export async function confirmSchedule(c: Patch) {
@@ -22,22 +23,24 @@ export async function confirmSchedule(c: Patch) {
     after = preview.after;
   if (
     preview.required &&
-    !window.confirm(
-      [
-        c.archive
-          ? "归档旧安排日 " + before.plan_start + "，改用计划开始。"
-          : c.restoreEvent
-            ? "恢复原安排日 " + after.plan_start + "。"
-            : "将清除原开始 " + labelTime(before.start_at) + "。",
-        "开始 " +
+    !(await ask({
+      title: "调整安排",
+      message: c.archive
+        ? "归档旧安排日 " + before.plan_start + "，改用计划开始。"
+        : c.restoreEvent
+          ? "恢复原安排日 " + after.plan_start + "。"
+          : "将清除原开始 " + labelTime(before.start_at) + "。",
+      detail: [
+        "调整后：开始 " +
           (labelTime(after.start_at) || "无") +
           " · 结束 " +
           (labelTime(after.end_at) || "无"),
-        c.task.reminders?.length
-          ? "相对提醒随排期更新，取消时间将移除对应提醒。固定提醒时间不变。确认保存？"
-          : "确认保存？",
-      ].join("\n"),
-    )
+        ...(c.task.reminders?.length
+          ? ["相对提醒随排期更新，取消时间将移除对应提醒。固定提醒时间不变。"]
+          : []),
+      ],
+      confirm: "确认保存",
+    }))
   )
     return false;
   c.previewToken = preview.preview_token;
