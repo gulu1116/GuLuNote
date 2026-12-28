@@ -146,6 +146,27 @@ def run(origin, output, provider=None):
             page.get_by_role("dialog").get_by_label("标题", exact=True).fill(updated)
             page.get_by_role("button", name="保存事项", exact=True).click()
             page.get_by_role("button", name=updated, exact=True).wait_for()
+        with case("reading_settings_cancel_navigation_save_twice_and_reload"):
+            page.goto(origin + "/settings/appearance")
+            size = page.get_by_label("阅读字号", exact=True)
+            navigate = page.get_by_role("button", name="编辑与保存", exact=True)
+            size.fill("19")
+            navigate.click()
+            page.get_by_role("button", name="继续编辑", exact=True).click()
+            expect(size).to_have_value("19")
+            for value in ("19", "20"):
+                size.fill(value)
+                page.get_by_role("button", name="保存阅读设置", exact=True).click()
+                expect(size).to_be_enabled()
+                expect(page.get_by_text("阅读设置已保存", exact=True)).to_be_visible()
+                if value == "19":
+                    expect(page.get_by_text("阅读设置已保存", exact=True)).to_be_hidden(timeout=10000)
+            navigate.click()
+            page.wait_for_url("**/settings/editor")
+            page.get_by_role("button", name="阅读与显示", exact=True).click()
+            page.wait_for_url("**/settings/appearance")
+            page.reload()
+            expect(size).to_have_value("20")
         if provider:
             with case("real_ai_question_and_clickable_source"):
                 page.goto(origin + "/assistant")

@@ -2,17 +2,27 @@ import { useState } from "react";
 import { useAppearance } from "../hooks/appearance";
 import { useUnsavedChanges } from "../hooks/unsaved";
 import { useLibrary } from "../data/context";
+import type { Preferences } from "../data/types";
 import { ErrorMessage } from "./Primitives";
 
 export function ReadingSettings() {
   const { prefs, setPrefs } = useAppearance();
   const { data, run, notify } = useLibrary();
-  const [draft, setDraft] = useState(data!.preferences),
+  const saved = data!.preferences;
+  const [pending, setPending] = useState<Preferences | null>(null),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
-  useUnsavedChanges(
-    JSON.stringify(draft) !== JSON.stringify(data!.preferences),
-  );
+  const draft = pending ?? saved;
+  useUnsavedChanges(!!pending, busy);
+
+  // 编辑期间保留起始版本用于跨页冲突检查。保存后直接读取最新偏好。
+  function edit(next: Preferences) {
+    setPending(
+      next.fontSize === saved.fontSize && next.readingWidth === saved.readingWidth
+        ? null
+        : next,
+    );
+  }
   return (
     <div className="settings-content">
       <h2>阅读与显示</h2>
@@ -45,9 +55,10 @@ export function ReadingSettings() {
             className="form-input"
             min="15"
             max="24"
+            disabled={busy}
             value={draft.fontSize}
             onChange={(e) =>
-              setDraft({ ...draft, fontSize: Number(e.target.value) })
+              edit({ ...draft, fontSize: Number(e.target.value) })
             }
           />
         </label>
@@ -55,9 +66,10 @@ export function ReadingSettings() {
           阅读宽度
           <select
             className="form-input"
+            disabled={busy}
             value={draft.readingWidth}
             onChange={(e) =>
-              setDraft({ ...draft, readingWidth: Number(e.target.value) })
+              edit({ ...draft, readingWidth: Number(e.target.value) })
             }
           >
             {[680, 760, 820].map((w) => (
@@ -81,6 +93,7 @@ export function ReadingSettings() {
               preferences: draft,
               form: "appearance",
             });
+            setPending(null);
             notify("阅读设置已保存");
           } catch (e) {
             setError((e as Error).message);
