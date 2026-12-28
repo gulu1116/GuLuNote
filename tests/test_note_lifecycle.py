@@ -24,6 +24,8 @@ def test_old_archive_client_is_rejected_and_note_remains_in_question_scope(clien
     )
     listed = client.get("/api/v1/notes").json()["data"]["items"]
     assert listed[0]["id"] == note["id"] and listed[0]["archived_at"] is None
+    legacy = client.get("/api/v1/ai/organization/legacy-archive").json()["data"]
+    assert note["id"] not in legacy["note_ids"]
     assert client.get("/api/v1/search?q=连接池").json()["data"]["items"]
     enable(client)
     p = post(client, "/providers", display_name="模拟", kind="mock").json()["data"]

@@ -123,3 +123,35 @@ def test_deleting_codex_config_queues_and_completes_auth_cleanup(client, db, mon
     assert seen[0][1]["revision"] == 2
     assert seen[0][1]["operation_id"]
     assert not client.get("/api/v1/providers").json()["data"]["items"]
+
+
+def test_cancel_pending_login_and_list_models_with_the_current_feature_grant(client, monkeypatch):
+    enable(client)
+    provider = post(client, "/providers", display_name="官方", kind="codex").json()["data"]
+    base = "/providers/" + provider["id"]
+    pending = False
+
+    def bridge(config, library_id, provider_id, action, **kwargs):
+        nonlocal pending
+        assert provider_id == provider["id"] and kwargs["library_epoch"] == client.epoch
+        if action == "models":
+            return {"items": [{"model": "fixture"}]}
+        if action == "login":
+            pending = True
+            return {"state": "pending"}
+        if action == "cancel_login":
+            pending = False
+            return {"cancelled": True}
+        assert action == "status"
+        return {"authenticated": False, "login": {"state": "pending"} if pending else None}
+
+    monkeypatch.setattr(codex, "call", bridge)
+    client.headers["X-Confirm-Login"] = provider["id"]
+    started = post(client, base + "/codex/login", expected_revision="1").json()["data"]
+    status = "/api/v1" + base + "/codex/status"
+    assert client.get(status).json()["data"]["login"]["state"] == "pending"
+    cancelled = post(client, base + "/codex/cancel-login", expected_revision=started["revision"])
+    assert cancelled.json()["data"]["cancelled"]
+    assert client.get(status).json()["data"]["login"] is None
+    for path in ("/codex/models", "/models"):
+        assert client.get("/api/v1" + base + path).json()["data"]["items"] == [{"model": "fixture"}]

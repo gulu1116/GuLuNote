@@ -8,6 +8,7 @@ from app.modules.transfer.archive import unpack, verify
 from app.supervisor.backup import backup
 from app.worker.main import run_once
 from test_notes import post
+from test_object_fields import command
 
 
 def test_archive_paths(tmp_path):
@@ -105,3 +106,14 @@ def test_restore_rebuilds_thumbnail_cache_missing_on_a_new_machine(restore_copy,
         if fresh:
             fresh.engine.dispose()
         db.gate.active.unlink(missing_ok=True)
+
+
+def test_pdf_render_uses_the_export_snapshot(client):
+    note = post(client, "/notes", title="导出前", markdown="保留这一版").json()["data"]
+    job = post(client, "/exports", kind="note_pdf", target_ids=[note["id"]]).json()["data"]
+    path = "/api/v1/transfers/" + job["transfer_id"]
+    assert client.get(path).json()["data"]["job_id"] == job["job_id"]
+    assert client.patch("/api/v1/notes/" + note["id"] + "/metadata",
+                        json=command(note, title="导出后")).is_success
+    render = client.get(path + "/render").json()["data"]["notes"]
+    assert len(render) == 1 and render[0]["id"] == note["id"] and render[0]["title"] == "导出前"

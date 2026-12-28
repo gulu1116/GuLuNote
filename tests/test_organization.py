@@ -41,6 +41,8 @@ def prepare(client, db, monkeypatch):
     batch = send(
         client, "/ai/organization/batches", note_ids=[note["id"]], provider_id=provider["id"]
     )
+    history = client.get("/api/v1/ai/organization/batches").json()["data"]["items"]
+    assert history[0]["id"] == batch["id"] and history[0]["count"] == 1
     assert run_once(db)
     current = client.get("/api/v1/ai/organization/batches/" + batch["id"]).json()["data"]
     result = current["items"][0]["result"]

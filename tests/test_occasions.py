@@ -111,3 +111,18 @@ def test_select_only_and_replay(client):
     )
     assert rejected.status_code == 409
     assert c.post(path + "/copy", json=expected(old["proof"])).status_code == 409
+
+
+def test_edit_pin_and_archive_without_scheduling(client):
+    url = "/api/v1/occasions"
+    form = dict(title="纪念日", target_date="2032-02-29", recurrence="yearly")
+    assert client.post(url, json=dict(form, operation_id=uid(), library_epoch=client.epoch)).is_success
+    row = client.get(url).json()["data"]["items"][0]
+    path = url + "/" + row["id"]
+    changed = dict(form, title="新标题", pinned=True)
+    assert client.patch(path, json={**expected(row), **changed}).is_success
+    latest = client.get(url).json()["data"]["items"][0]
+    assert latest["title"] == "新标题" and latest["pinned"] and not latest["entries"]
+    assert client.patch(path, json={**expected(row), **form}).status_code == 409
+    assert client.patch(path, json={**expected(latest), **changed, "state": "archived"}).is_success
+    assert not client.get("/api/v1/tasks").json()["data"]["items"]

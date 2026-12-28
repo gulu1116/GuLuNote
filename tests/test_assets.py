@@ -24,6 +24,9 @@ def test_upload_hash_replay_and_history(client, db):
     aid = post(c, f"/uploads/{u}/complete").json()["data"]["asset_id"]
     assert post(c, f"/uploads/{u}/complete").json()["data"]["asset_id"] == aid
     assert c.get(f"/api/v1/assets/{aid}/download").content == b"picture"
+    candidates = f"/api/v1/deletion-previews/originals/{nid}"
+    # 上传待用、正文引用和历史版本引用时都不能清理原件。
+    assert not c.get(candidates).json()["data"]["items"]
     writer = uid()
 
     def save(seq, body):
@@ -44,7 +47,9 @@ def test_upload_hash_replay_and_history(client, db):
         )
 
     snapshot = save(1, f"![图](asset:{aid})").json()["data"]["snapshot_id"]
+    assert not c.get(candidates).json()["data"]["items"]
     assert save(2, "removed").status_code == 200
+    assert not c.get(candidates).json()["data"]["items"]
     from test_note_recovery import scope
     url = f"/api/v1/notes/{nid}"
     row = c.get(url).json()["data"]
@@ -148,6 +153,8 @@ def test_pending_image_survives_long_offline_draft_then_can_be_collected(client,
     collect(db, at=started + 31 * GRACE)
     collect(db, at=started + 33 * GRACE)
     assert client.get(f"/api/v1/assets/{aid}/download").status_code == 200
+    items = client.get(f"/api/v1/deletion-previews/originals/{nid}").json()["data"]["items"]
+    assert [a["id"] for a in items] == [aid]
     token = post(client,"/deletion-previews/originals",asset_id=aid).json()["data"]["preview_token"]
     writer = uid()
 

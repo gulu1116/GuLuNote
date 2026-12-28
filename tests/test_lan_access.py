@@ -87,3 +87,25 @@ def test_windows_authorization_denied_never_opens_lan(tmp_path, monkeypatch):
     spawn.assert_not_called()
     assert manager.state == "failed"
     assert "系统授权" in manager.status.read_text()
+
+
+def test_local_status_and_lan_request_are_distinct_from_activation(client, db, monkeypatch):
+    import json
+
+    monkeypatch.setenv("GULUNOTE_LAN_ADDRESSES", "192.168.10.10")
+    monkeypatch.setenv("GULUNOTE_LAN_PUBLIC_PORT", "8808")
+    assert client.get("/api/v1/health/live").json()["data"]["live"]
+    assert client.get("/api/v1/runtime/status").json()["data"]["api"] == "running"
+    before = client.get("/api/v1/runtime/access").json()["data"]
+    assert before["urls"] == ["http://192.168.10.10:8808"]
+    command = db.config.root / "runtime/lan-command.json"
+    try:
+        for action in ("enable", "disable"):
+            result = post(client, "/runtime/lan", action=action).json()["data"]
+            assert result["state"] == "requested"
+            assert json.loads(command.read_text(encoding="utf-8")) == {
+                "action": action, "operation_id": result["operation_id"],
+            }
+            assert client.get("/api/v1/runtime/access").json()["data"]["state"] == before["state"]
+    finally:
+        command.unlink(missing_ok=True)

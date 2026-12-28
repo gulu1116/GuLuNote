@@ -23,6 +23,11 @@ def test_move_rename_tags_and_backlinks_preserve_note_identity(client, db):
     note = post(client, "/notes", title="资料", folder_id=folder).json()["data"]["id"]
     source = post(client, "/notes", markdown=f"[资料](note:{note})").json()["data"]["id"]
     tag = post(client, "/tags", name="回归").json()["data"]["id"]
+    assert tag in {t["id"] for t in client.get("/api/v1/tags").json()["data"]["items"]}
+    children = client.get(f"/api/v1/folders/{roots['work']}/children").json()["data"]["items"]
+    assert [row["id"] for row in children] == [folder]
+    impact = client.get(f"/api/v1/folders/{folder}/impact").json()["data"]
+    assert impact["notes"] == 1 and impact["descendants"] == 0
 
     def current():
         return client.get(f"/api/v1/notes/{note}").json()["data"]
@@ -62,6 +67,7 @@ def test_move_rename_tags_and_backlinks_preserve_note_identity(client, db):
     ).status_code == 200
     assert current()["folder_id"] == roots["inbox"]
     assert current()["id"] == note and not current()["is_favorite"]
+    assert client.get(f"/api/v1/folders/{folder}/impact").json()["data"]["notes"] == 0
     preview = post(client, "/deletion-previews", target_type="note", target_id=source).json()[
         "data"
     ]
@@ -129,5 +135,11 @@ def test_task_rescheduling_completion_undo_and_deletion(client):
         len(client.get("/api/v1/tasks", params={"completed": False}).json()["data"]["items"]) == 1
     )
     assert post(client, f"/tasks/{task}/delete", expected_revision="5").status_code == 409
+    deleted = post(client, f"/tasks/{task}/delete", **proof(), expected_revision="5").json()["data"]
+    restored = post(
+        client, f"/tasks/{task}/restore", library_id=deleted["library_id"],
+        edit_token=deleted["edit_token"], expected_revision=deleted["revision"],
+    ).json()["data"]
+    assert restored["id"] == task and not restored["trashed_at"]
     assert client.get(f"/api/v1/tasks/{task}").json()["data"]["note_ids"] == [note]
     assert client.get(f"/api/v1/notes/{note}").status_code == 200

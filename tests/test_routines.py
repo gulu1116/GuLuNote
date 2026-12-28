@@ -149,3 +149,21 @@ def test_streak_repair_and_diary_consent(client, clock, db):
     assert not get(client, H)["targets"]
     with db.engine.connect() as conn:
         assert "已完成 · Walk" in conn.scalar(select(notes.c.markdown).where(notes.c.id == key))
+
+
+def test_focus_targets_exclude_finished_tasks(client, clock):
+    from test_notes import post
+    from test_task_links import origin
+
+    task = post(client, "/tasks", title="温习课程").json()["data"]
+    note = post(client, "/notes", title="温习材料").json()["data"]
+    url = F + "/targets"
+    before = client.get(url, params={"q": "温习"}).json()["data"]
+    assert {row["id"] for row in before} == {task["id"], note["id"]}
+    assert client.put(
+        "/api/v1/tasks/" + task["id"] + "/completion",
+        json={**origin(task), "operation_id": uid(), "completed": True},
+    ).is_success
+    assert client.get(url, params={"target_id": task["id"]}).json()["data"] == []
+    after = client.get(url, params={"q": "温习"}).json()["data"]
+    assert [row["id"] for row in after] == [note["id"]]
