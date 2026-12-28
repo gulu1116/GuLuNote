@@ -6,7 +6,7 @@ import time
 from uuid import uuid4
 import httpx
 from playwright.sync_api import sync_playwright, expect
-from workspace_browser import ensure_test_origin
+from workspace_browser import ensure_test_origin, mock_bootstrap
 
 
 def conflicting_edits(browser, desktop, url, original, errors):
@@ -54,20 +54,7 @@ def run(origin, lan_origin, output):
     ensure_test_origin(origin)
     output.mkdir(parents=True, exist_ok=True)
     client = httpx.Client(base_url=origin + "/api/v1", trust_env=False, timeout=10)
-    boot = client.get("/bootstrap").json()["data"]
-    if not boot["capabilities"]["ai"]:
-        # A new test library starts with AI disabled. Enable it only for local mock fixtures.
-        assert all(row["kind"] == "mock" for row in client.get("/providers").json()["data"]["items"])
-        with sync_playwright() as playwright:
-            browser = playwright.chromium.launch()
-            settings = browser.new_page()
-            settings.goto(origin + "/settings/ai")
-            settings.get_by_role("button", name="开启 AI 调用", exact=True).click()
-            settings.get_by_role("button", name="确认保存", exact=True).click()
-            expect(settings.get_by_role("button", name="开启 AI 调用", exact=True)).to_have_count(0)
-            browser.close()
-        boot = client.get("/bootstrap").json()["data"]
-        assert boot["capabilities"]["ai"]
+    boot = mock_bootstrap(client, origin)
     client.headers["x-csrf-token"] = boot["csrf_token"]
 
     def write(path, **fields):

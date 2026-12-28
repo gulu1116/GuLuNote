@@ -6,6 +6,7 @@ This runner does not log in or copy credentials. Run real-model acceptance separ
 
 import argparse
 import json
+import re
 from pathlib import Path
 from uuid import uuid4
 import httpx
@@ -15,14 +16,32 @@ from app.infrastructure.db import Database
 from sqlalchemy.engine import make_url
 
 
+def mock_bootstrap(client, origin):
+    boot = client.get("/bootstrap").json()["data"]
+    if not boot["capabilities"]["ai"]:
+        # A new test library starts with AI disabled. Enable it only for local mock fixtures.
+        assert all(row["kind"] == "mock" for row in client.get("/providers").json()["data"]["items"])
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            settings = browser.new_page()
+            settings.goto(origin + "/settings/ai")
+            settings.get_by_role("button", name="开启 AI 调用", exact=True).click()
+            settings.get_by_role("button", name="确认保存", exact=True).click()
+            expect(settings.get_by_role("button", name="开启 AI 调用", exact=True)).to_have_count(0)
+            browser.close()
+        boot = client.get("/bootstrap").json()["data"]
+        assert boot["capabilities"]["ai"]
+    return boot
+
+
 def check_assistant(origin, ROOT):
-    api = httpx.Client(base_url=origin, trust_env=False)
-    b = api.get("/api/v1/bootstrap").json()["data"]
+    api = httpx.Client(base_url=origin + "/api/v1", trust_env=False)
+    b = mock_bootstrap(api, origin)
     api.headers["X-CSRF-Token"] = b["csrf_token"]
 
     def post(path, **fields):
         r = api.post(
-            "/api/v1" + path,
+            path,
             json={"operation_id": str(uuid4()), "library_epoch": b["library_epoch"], **fields},
         )
         assert r.is_success, r.text
@@ -36,7 +55,7 @@ def check_assistant(origin, ROOT):
     pb = post("/providers", display_name=name + "乙", kind="mock")
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
-        ctx = browser.new_context(viewport={"width": 1440, "height": 900}, locale="zh-CN")
+        ctx = browser.new_context(service_workers="block", viewport={"width": 1440, "height": 900}, locale="zh-CN")
         page = ctx.new_page()
         page.set_default_timeout(20000)
         errors = []
@@ -60,13 +79,13 @@ def check_assistant(origin, ROOT):
         page.get_by_label("服务商与模型").select_option(pa["id"])
         ask(name + "的交付日期是什么？")
         page.get_by_role("button", name="管理 AI 服务", exact=True).click()
-        page.locator(".provider-list button").filter(has_text=name + "乙").click()
-        card = page.locator(".provider-card").filter(
+        page.locator(".service-picker button").filter(has_text=name + "乙").click()
+        card = page.locator(".service-block").filter(
             has=page.get_by_role("heading", name=name + "乙", exact=True)
         )
         card.get_by_role("button", name="开始提问", exact=True).click()
         expect(page.get_by_label("服务商与模型")).to_have_value(pb["id"])
-        expect(page.locator(".assistant-scope")).to_contain_text("全知识库")
+        expect(page.locator(".assistant-scope")).to_contain_text("全部笔记")
         expect(page.locator(".conversation-entry")).to_have_count(0)
         ask(name + "负责人是谁？")
         assert sent[-1]["provider_id"] == pb["id"] and not sent[-1].get("session_id")
@@ -100,27 +119,46 @@ def check_assistant(origin, ROOT):
         composer.dispatch_event("keydown", {"key": "Enter", "code": "Enter", "isComposing": True, "keyCode": 229})
         assert len(sent) == before, "IME confirmation must not send a question"
         composer.fill("")
+        page.get_by_text("筛选对话", exact=True).click()
         page.get_by_label("对话账号筛选", exact=True).select_option(pb["id"])
         expect(page.locator(".conversation-open")).to_have_count(1)
         expect(page.locator(".conversation-open")).to_contain_text(name + "负责人")
         page.get_by_label("对话账号筛选", exact=True).select_option("")
-        overview = api.get("/api/v1/ai/sessions").json()["data"]
+        overview = api.get("/ai/sessions").json()["data"]
         expect(page.locator(".conversation-open")).to_have_count(len(overview["items"]))
         paged = overview["next_offset"] is not None
         if paged:
-            next_page = api.get("/api/v1/ai/sessions", params={"offset": overview["next_offset"]}).json()["data"]
+            next_page = api.get("/ai/sessions", params={"offset": overview["next_offset"]}).json()["data"]
             page.get_by_role("button", name="加载更多对话", exact=True).click()
             expect(page.locator(".conversation-open")).to_have_count(len(overview["items"]) + len(next_page["items"]))
-        # A failed transport must keep the question available for an explicit retry.
+        # No receipt: an unknown outcome must never automatically issue a second paid request.
         page.route("**/api/v1/ai/questions", lambda route: route.abort("failed"))
         composer.fill("断网后的问题必须保留")
         composer.press("Enter")
         expect(page.locator(".conversation-entry").last).to_contain_text("断网后的问题必须保留")
         expect(page.locator(".conversation-entry").last.get_by_role("button", name="用当前配置重试", exact=True)).to_be_visible()
-        expect(page.locator(".conversation-entry").last).to_contain_text("连接中断")
+        expect(page.locator(".conversation-entry").last).to_contain_text("原问题待核对")
         page.unroute("**/api/v1/ai/questions")
         page.locator(".conversation-entry").last.get_by_role("button", name="用当前配置重试", exact=True).click()
+        expect(page.locator(".conversation-entry").last).to_contain_text("原问题待核对，未重发")
+        assert len(sent) == before + 1
+
+        # Lose the acknowledgement after the service commits. The response can also
+        # arrive via the history refresh before the user needs to check the receipt.
+        def lose_reply(route):
+            assert route.fetch().ok
+            route.abort("failed")
+
+        page.route("**/api/v1/ai/questions", lose_reply, times=1)
+        composer.fill("回执丢失后核对日期")
+        composer.press("Enter")
+        expect(page.locator(".conversation-entry").last).to_contain_text("回执丢失后核对日期")
+        last = page.locator(".conversation-entry").last
+        expect(last).to_contain_text(re.compile("原问题待核对|模拟回答"))
+        if last.get_by_role("button", name="用当前配置重试", exact=True).is_visible():
+            last.get_by_role("button", name="用当前配置重试", exact=True).click()
         expect(page.locator(".answer-body")).to_have_count(4)
+        assert len(sent) == before + 2
         for w, h in [(1440, 900), (1024, 768), (390, 844)]:
             page.set_viewport_size({"width": w, "height": h})
             if w < 1100 and page.locator(".assistant-history").is_visible():
@@ -138,7 +176,7 @@ def check_assistant(origin, ROOT):
         expect(page.get_by_label("问题", exact=True)).to_be_visible()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         page.screenshot(path=str(ROOT / "assistant-dark-compact.png"))
-        changed = api.put("/api/v1/providers/" + pa["id"], json={
+        changed = api.put("/providers/" + pa["id"], json={
             "operation_id": str(uuid4()), "library_epoch": b["library_epoch"],
             "expected_revision": "1", "display_name": name + "甲更新", "kind": "mock",
             "endpoint": "", "model": "", "parameters": {}})
@@ -150,6 +188,7 @@ def check_assistant(origin, ROOT):
         page.get_by_label("问题", exact=True).fill("过期配置不能静默继续")
         expect(page.get_by_role("button", name="发送问题", exact=True)).to_be_disabled()
         page.get_by_role("button", name="用当前账号新建对话", exact=True).click()
+        page.get_by_role("dialog").get_by_role("button", name="新建对话", exact=True).click()
         expect(page.locator(".conversation-entry")).to_have_count(0)
         page.get_by_label("问题", exact=True).fill("新配置允许新对话")
         expect(page.get_by_role("button", name="发送问题", exact=True)).to_be_enabled()
@@ -169,7 +208,8 @@ def check_assistant(origin, ROOT):
                         "selected_conversation_keeps_messages",
                         "ime_and_shift_enter",
                         "account_filter",
-                        "failed_transport_retry",
+                        "unknown_delivery_not_resent",
+                        "recover_committed_answer",
                         "desktop_tablet_mobile",
                     ],
                     "history_pagination_exercised": paged,
@@ -189,9 +229,8 @@ def check_planner(origin, ROOT):
     b = c.get("/api/v1/bootstrap").json()["data"]
     c.headers["X-CSRF-Token"] = b["csrf_token"]
 
-    def write(path, method="POST", **fields):
-        r = c.request(
-            method,
+    def write(path, **fields):
+        r = c.post(
             "/api/v1" + path,
             json={"operation_id": str(uuid4()), "library_epoch": b["library_epoch"], **fields},
         )
@@ -218,74 +257,85 @@ def check_planner(origin, ROOT):
         page.set_default_timeout(20000)
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
+        def search():
+            page.get_by_role("searchbox", name="搜索事项", exact=True).fill(name)
+
+        grid = page.get_by_role("group", name="本周安排")
+        days = grid.get_by_role("button")
+
+        def show_day(index, date):
+            days.nth(index).click()
+            detail = page.get_by_label(date + " 事项", exact=True)
+            expect(detail).to_be_visible()
+            return detail
+
         page.goto(origin + "/planner?view=week&date=2026-12-31")
-        page.get_by_label("搜索事项", exact=True).fill(name)
-        expect(page.locator(".week-day")).to_have_count(7)
-        expect(page.get_by_label("2026-12-28", exact=True)).to_contain_text(name + "跨日事项")
-        expect(page.get_by_label("2027-01-03", exact=True)).not_to_contain_text(name + "跨日事项")
-        expect(page.get_by_label("2026-12-29", exact=True)).to_contain_text(name + "仅截止")
-        expect(page.get_by_label("本周目标", exact=True)).to_contain_text(name + "周目标")
-        expect(page.locator(".week-grid")).not_to_contain_text(name + "下周事项")
-        page.get_by_role("button", name="添加 2026-12-30 的事项", exact=True).click()
-        expect(page.get_by_label("2026-12-30 的新事项", exact=True)).to_be_focused()
-        page.get_by_label("2026-12-30 的新事项", exact=True).fill(name + "周三新增")
-        page.get_by_label("2026-12-30 的新事项", exact=True).press("Enter")
-        expect(page.get_by_label("2026-12-30", exact=True)).to_contain_text(name + "周三新增")
+        search()
+        expect(days).to_have_count(7)
+        expect(show_day(0, "2026-12-28")).to_contain_text(name + "跨日事项")
+        expect(show_day(6, "2027-01-03")).not_to_contain_text(name + "跨日事项")
+        expect(show_day(1, "2026-12-29")).to_contain_text(name + "仅截止")
+        expect(page.locator(".plan-goals")).to_contain_text(name + "周目标")
+        wed = show_day(2, "2026-12-30")
+        wed.get_by_role("button", name="2026-12-30 添加", exact=True).click()
+        add = wed.get_by_label("2026-12-30 的新事项", exact=True)
+        expect(add).to_be_focused()
+        add.fill(name + "周三新增")
+        add.press("Enter")
+        expect(wed).to_contain_text(name + "周三新增")
         page.get_by_role("button", name=name + "周目标", exact=True).click()
         dialog = page.get_by_role("dialog")
         dialog.get_by_label("计划", exact=True).select_option("day")
         dialog.get_by_label("安排日期", exact=True).fill("2026-12-31")
         dialog.get_by_label("截止日期", exact=True).fill("2027-01-01")
-        dialog.get_by_role("button", name="保存事项", exact=True).click()
+        save = dialog.get_by_role("button", name="保存事项", exact=True)
+        save.click()
+        page.get_by_role("button", name="改为日计划", exact=True).click()
         expect(dialog).to_have_count(0)
-        expect(page.get_by_label("2026-12-31", exact=True)).to_contain_text(name + "周目标")
-        expect(page.get_by_label("2027-01-01", exact=True)).not_to_contain_text(name + "周目标")
-        expect(page.get_by_label("本周目标", exact=True)).not_to_contain_text(name + "周目标")
-        page.get_by_label("2026-12-28", exact=True).get_by_role(
-            "button", name="完成" + name + "跨日事项", exact=True
-        ).click()
-        expect(page.locator(".week-grid")).not_to_contain_text(name + "跨日事项")
-        page.get_by_label("显示已完成", exact=True).check()
-        expect(page.get_by_label("2026-12-28", exact=True)).to_contain_text(name + "跨日事项")
-        page.get_by_label("2026-12-28", exact=True).get_by_role(
-            "button", name="撤销完成" + name + "跨日事项", exact=True
-        ).click()
-        expect(
-            page.get_by_label("2026-12-28", exact=True).get_by_role(
-                "button", name="完成" + name + "跨日事项", exact=True
-            )
-        ).to_be_visible()
-        page.get_by_label("2026-12-31", exact=True).get_by_role(
-            "button", name=name + "周目标", exact=True
-        ).click()
-        dialog.get_by_label("标题", exact=True).fill("未保存的草稿")
-        tasks = c.get("/api/v1/tasks?limit=100").json()["data"]["items"]
-        current = next(t for t in tasks if t["id"] == goal["id"])
-        write(
-            "/tasks/" + goal["id"],
-            "PUT",
-            expected_revision=current["revision"],
-            title=name + "他处更新",
-            plan_kind="day",
-            plan_start="2026-12-31",
-            due_date="2027-01-01",
-        )
-        expect(dialog.get_by_role("alert")).to_contain_text("其他窗口更新", timeout=15000)
-        expect(dialog.get_by_role("button", name="保存事项", exact=True)).to_be_disabled()
-        dialog.get_by_role("button", name="重新读取事项", exact=True).click()
-        expect(dialog.get_by_label("标题", exact=True)).to_have_value(name + "他处更新")
-        dialog.get_by_role("button", name="保存事项", exact=True).click()
+        expect(show_day(3, "2026-12-31")).to_contain_text(name + "周目标")
+        expect(show_day(4, "2027-01-01")).not_to_contain_text(name + "周目标")
+        expect(page.locator(".plan-goals")).not_to_contain_text(name + "周目标")
+        show_done = page.get_by_label("显示已完成", exact=True)
+        show_done.uncheck()
+        monday = show_day(0, "2026-12-28")
+        complete = monday.get_by_role("button", name="完成" + name + "跨日事项", exact=True)
+        complete.click()
+        expect(monday).not_to_contain_text(name + "跨日事项")
+        show_done.check()
+        monday.get_by_role("button", name="撤销完成" + name + "跨日事项", exact=True).click()
+        expect(complete).to_be_visible()
+
+        # A second editor must use its own current edit token, as a real device would.
+        show_day(3, "2026-12-31").get_by_role("button", name=name + "周目标", exact=True).click()
+        title = dialog.get_by_label("标题", exact=True)
+        title.fill("未保存的草稿")
+        other = browser.new_page(locale="zh-CN")
+        other.goto(origin + "/planner?task=" + goal["id"])
+        other.get_by_role("dialog").get_by_label("标题", exact=True).fill(name + "他处更新")
+        other.get_by_role("button", name="保存事项", exact=True).click()
+        expect(other.get_by_role("dialog")).to_have_count(0)
+        other.close()
+        if save.is_enabled():
+            save.click()
+        alert = dialog.get_by_role("alert").filter(has_text="草稿仍在")
+        expect(alert).to_contain_text(name + "他处更新", timeout=15000)
+        expect(title).to_have_value("未保存的草稿")
+        expect(save).to_be_disabled()
+        dialog.get_by_role("button", name="放弃输入并读取此版本", exact=True).click()
+        expect(title).to_have_value(name + "他处更新")
+        page.keyboard.press("Escape")
         expect(dialog).to_have_count(0)
         for width, height in [(1600, 1000), (1024, 768), (390, 844)]:
             page.set_viewport_size({"width": width, "height": height})
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), width
             page.screenshot(path=str(ROOT / f"planner-{width}.png"), full_page=True)
         page.set_viewport_size({"width": 1440, "height": 900})
-        page.get_by_role("button", name="下一个时间范围", exact=True).click()
-        expect(page.locator(".week-grid")).to_contain_text(name + "下周事项")
-        expect(page.locator(".week-grid")).not_to_contain_text(name + "仅截止")
+        page.get_by_role("button", name="下一周", exact=True).click()
+        next_week = show_day(0, "2027-01-04")
+        expect(next_week).to_contain_text(name + "下周事项")
+        expect(next_week).not_to_contain_text(name + "仅截止")
         page.goto(origin + "/planner?view=day&date=2026-12-29")
-        page.get_by_label("搜索事项", exact=True).fill(name)
+        search()
         expect(page.get_by_role("button", name=name + "仅截止", exact=True)).to_be_visible()
         assert not errors, errors
         (ROOT / "planner-browser.json").write_text(
