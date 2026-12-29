@@ -1,3 +1,5 @@
+import pytest
+
 from app.core.types import uid
 from app.worker.main import run_once
 
@@ -21,6 +23,38 @@ def test_note_and_folder_reads_match_database_id_padding(client):
         assert padded.json()["data"] == plain.json()["data"]
         assert client.get(f"{base}%09/{tail}").status_code == 404
         assert client.get(f"/api/v1/{resource}/%20{id}/{tail}").status_code == 404
+
+
+@pytest.mark.parametrize("action", ["pin", "auto", "manual"])
+def test_write_proofs_follow_loaded_note_id(client, action):
+    row = post(client, "/notes", title="原文", markdown="A").json()["data"]
+    url = "/api/v1/notes/" + row["id"]
+    row = client.patch(url + "/metadata", json=dict(
+        operation_id=uid(), library_epoch=client.epoch, library_id=row["library_id"],
+        edit_token=row["edit_token"], expected_revision=row["revision"], new_tag_names=["工作"],
+    )).json()["data"]
+    fields = dict(operation_id=uid(), library_epoch=client.epoch,
+                  library_id=row["library_id"], edit_token=row["edit_token"])
+    if action == "pin":
+        fields.update(expected_revision=row["revision"], value=True)
+    else:
+        fields.update(writer_id=uid(), client_seq="1", base_content_hash=row["content_hash"],
+                      base_revision=row["revision"], save_kind=action, title="新标题", markdown="B")
+    path = url + "%20%20/" + ("pin" if action == "pin" else "content")
+    result = client.put(path, json=fields)
+    assert result.status_code == 200
+    updated = client.get(url).json()["data"]
+    assert updated["tags"] == ["工作"]
+    assert updated["is_pinned"] == (action == "pin")
+    assert updated["markdown"] == ("A" if action == "pin" else "B")
+    receipt = result.json()["data"]
+    assert receipt["edit_token"] == updated["edit_token"]
+    if action != "pin":
+        assert receipt["note_id"] == row["id"] + "  "
+        assert receipt["snapshot_created"] == (action == "manual")
+    replay = client.put(path, json=fields)
+    assert replay.headers["x-operation-replayed"] == "true"
+    assert replay.json()["data"] == receipt
 
 
 def test_save_history_delete(client, db):

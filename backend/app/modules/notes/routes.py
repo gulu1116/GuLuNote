@@ -311,7 +311,7 @@ def register(app):
     @app.put("/api/v1/notes/{id}/content")
     def save(id: str, cmd: Save, request: Request):
         def action(tx, note):
-            sign = note_signer(db, tx.conn, tx.library, [id])
+            sign = note_signer(db, tx.conn, tx.library, [note["id"]])
             original = sign(service.public(note))
             check(cmd, original, cmd.base_revision)
             require(cmd.base_content_hash == original["content_hash"], "REVISION_CONFLICT",
@@ -320,7 +320,8 @@ def register(app):
                 tx, note, cmd.markdown, title=cmd.title, writer_id=cmd.writer_id, client_seq=cmd.client_seq,
                 save_kind=cmd.save_kind, edited_at=cmd.edited_at, user_edit=True,
             )
-            return {**receipt, **sign(service.public(updated))}
+            # Receipts echo the URL key, while tag links use the ID returned by MySQL.
+            return {**receipt, "note_id": id, **sign(service.public(updated))}
 
         return write_note(request, cmd, id, action)
 
@@ -388,7 +389,7 @@ def register(app):
     def flag(request, id, cmd, kind, field):
         def action(tx, note):
             row = service.public(note)
-            sign = note_signer(db, tx.conn, tx.library, [id])
+            sign = note_signer(db, tx.conn, tx.library, [note["id"]])
             original = sign(row)
             check(cmd, original, cmd.expected_revision)
             if row[field] == cmd.value:
