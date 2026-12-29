@@ -1,6 +1,5 @@
 """Submit reviewed AI requests and run fenced worker jobs."""
 
-from app.worker.registry import handlers
 from app.modules import features
 from sqlalchemy import select, update, delete
 from app.core.types import now, uid
@@ -344,11 +343,6 @@ def invalidate(tx, ids):
     tx.conn.execute(delete(analyses).where(analyses.c.note_id.in_(ids)))
 
 
-notes.delete_hooks.append(invalidate)
-
-handlers.update(ai_question=run, ai_analysis=run, ai_auto_prepare=run_prepare)
-
-
 def test_provider(db, job):
     def prepare(tx):
         fenced(tx, job)
@@ -415,9 +409,6 @@ def test_provider(db, job):
     publish(db, job, finish)
 
 
-handlers["provider_test"] = test_provider
-
-
 def cleanup_codex_auth(db, job):
     from . import codex
 
@@ -432,6 +423,3 @@ def cleanup_codex_auth(db, job):
         operation_id=job["id"],
     )
     publish(db, job, lambda tx: {"authorization_cleared": True})
-
-
-handlers["codex_auth_cleanup"] = cleanup_codex_auth

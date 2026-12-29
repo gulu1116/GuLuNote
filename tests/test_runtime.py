@@ -161,6 +161,30 @@ def test_expired_ai_jobs_need_confirmation_even_with_attempts_left(db):
         assert all(row["last_error"] == "LEASE_EXPIRED" and row["lease_token"] is None for row in rows)
 
 
+def test_background_registration_keeps_api_hook_order(client):
+    from app.modules.ai import automation, documents, service as ai
+    from app.modules.assets import service as assets
+    from app.modules.captures import inline
+    from app.modules.notes import service as notes
+    from app.modules.search import indexing
+    from app.modules.tasks import service as tasks
+    from app.modules.writing import service as writing
+    from app.worker.main import load_handlers
+    from app.worker.registry import handlers
+
+    original = handlers.copy()
+    assert original["ai_auto_prepare"] is ai.run_prepare
+    for api in (False, True, False):
+        load_handlers(api=api)
+        assert handlers == original
+        assert notes.save_hooks == [indexing.index, assets.saved, automation.on_save, inline.saved]
+        assert notes.version_hooks == [assets.version]
+        assert notes.delete_hooks == [
+            indexing.remove, tasks.note_deleted, assets.deleted, writing.deleted,
+            documents.cleanup_note, ai.invalidate,
+        ]
+
+
 def test_security(client):
     assert client.get("/api/v1/health/ready").status_code == 200
     assert client.get("/api/v1/bootstrap", headers={"host": "attacker.invalid"}).status_code == 403

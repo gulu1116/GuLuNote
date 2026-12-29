@@ -423,10 +423,8 @@ def create_app(config=None, management=False, lan=False):
 
     for name in MODULES:
         import_module(f"app.modules.{name}.routes").register(app)
-    from app.modules.captures import inline
-    from app.modules.notes import service as notes
-    if inline.saved not in notes.save_hooks:
-        notes.save_hooks.append(inline.saved)
+    from app.worker.registry import load_handlers
+    load_handlers(api=True)
     if config.front.exists():
         from fastapi.responses import FileResponse
 

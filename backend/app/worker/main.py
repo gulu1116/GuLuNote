@@ -4,7 +4,7 @@ import time
 from app.core.config import Config
 from app.infrastructure.db import Database
 from .queue import claim, renew, fail
-from .registry import handlers
+from .registry import handlers, load_handlers
 
 
 def run_once(db):
@@ -34,13 +34,6 @@ def run_once(db):
         stop.set()
         thread.join(1)
     return True
-
-
-def load_handlers():
-    from importlib import import_module
-
-    for name in ("notes", "assets", "tasks", "ai", "transfer", "writing"):
-        import_module(f"app.modules.{name}.service")
 
 
 def main():

@@ -1,6 +1,5 @@
 from app.platform.processes import runtime_command, limited_run
 from app.platform.files import durable_replace, file_sha256
-from app.worker.registry import handlers
 import hashlib
 import os
 import tempfile
@@ -401,10 +400,3 @@ def remove(db, job):
         return {"deleted": True}
 
     publish(db, job, action)
-
-
-notes.save_hooks.append(saved)
-notes.version_hooks.append(version)
-notes.delete_hooks.append(deleted)
-
-handlers.update(thumbnail=thumbnail, asset_delete=remove)

@@ -14,7 +14,6 @@ from app.infrastructure.uow import internal
 from app.infrastructure.schema import jobs
 from app.modules.notes import service as notes
 from app.worker.jobs import enqueue, fenced, publish
-from app.worker.registry import handlers
 from .schema import documents
 from . import sources, retrieval
 
@@ -229,7 +228,3 @@ def register(app):
             media_type="application/pdf",
             headers={"Content-Disposition": "inline", "X-Content-Type-Options": "nosniff"},
         )
-
-
-notes.delete_hooks.append(cleanup_note)
-handlers["pdf_extract"] = run

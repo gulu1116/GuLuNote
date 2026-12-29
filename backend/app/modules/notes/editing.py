@@ -13,7 +13,7 @@ from app.infrastructure.schema import events, heads
 from app.modules.assets.schema import assets
 from app.modules.catalog.schema import note_tags, tags
 from app.modules.catalog.service import location
-from app.modules.search.service import index
+from app.modules.search.indexing import index
 from app.modules.properties import NOTE_FIELDS
 from . import service
 from .document_parser import parse

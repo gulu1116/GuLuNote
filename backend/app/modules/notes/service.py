@@ -1,4 +1,3 @@
-from app.worker.registry import handlers
 from sqlalchemy import delete, func, select, update
 from app.core.errors import require, Problem
 from app.core.types import uid, now, iso, content_hash
@@ -306,6 +305,3 @@ def cleanup(db, job):
         return {"content_deleted": True}
 
     publish(db, job, action)
-
-
-handlers["delete"] = cleanup

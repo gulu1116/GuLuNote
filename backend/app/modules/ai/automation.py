@@ -9,7 +9,6 @@ from app.core.types import Command, now, uid, digest
 from .commands import ApplySelection
 from app.infrastructure.schema import jobs
 from app.worker.jobs import enqueue, enqueue_many, publish
-from app.worker.registry import handlers
 from app.modules.notes import service as notes
 from app.modules.catalog.schema import closure, note_tags, tags
 from .rule_access import approved, validate_job
@@ -275,7 +274,3 @@ def apply_rule(tx, job):
 
 def run_apply(db, job):
     return publish(db, job, lambda tx: apply_rule(tx, job))
-
-
-notes.save_hooks.append(on_save)
-handlers["ai_auto_apply"] = run_apply

@@ -1,5 +1,4 @@
 from app import __version__
-from app.worker.registry import handlers
 from app.platform.files import durable_replace, file_sha256
 import re
 import posixpath
@@ -200,9 +199,6 @@ def export(db, job):
     except Exception:
         out.unlink(missing_ok=True)
         raise
-
-
-handlers["export"] = export
 
 
 def render_pdf(tid, out):

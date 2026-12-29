@@ -1,5 +1,4 @@
 from contextlib import contextmanager
-from app.worker.registry import handlers
 from sqlalchemy import delete, select, update
 from app.core.types import uid, now, iso
 from app.core.errors import require
@@ -249,7 +248,3 @@ def note_deleted(tx, ids):
                task_links.c.note_id.not_in(confirmed), task_links.c.note_id.not_in(cleaned)).limit(1)
     )
     require(not linked, "UPGRADE_REQUIRED", "请使用支持批量关联更新的删除入口", 409)
-
-
-notes.delete_hooks.append(note_deleted)
-handlers["history_prune"] = prune

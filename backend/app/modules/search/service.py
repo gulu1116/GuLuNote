@@ -9,12 +9,8 @@ from app.modules.catalog.schema import folders, closure, note_tags, tags, sectio
 from app.modules.catalog.service import paths_for, folder
 from app.modules.assets.queries import linked_note_asset
 from app.modules.assets.schema import assets
-from .indexing import index, norm, remove
+from .indexing import norm
 from .schema import documents
-
-
-notes.save_hooks.append(index)
-notes.delete_hooks.append(remove)
 
 
 def scope_query(c, lid, scope):
