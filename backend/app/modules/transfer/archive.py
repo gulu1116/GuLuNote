@@ -98,8 +98,8 @@ def pack(path, files, manifest, *, validate=None):
 
             restrict_private_path(tmp)
             with zipfile.ZipFile(stream, "w", compression=zipfile.ZIP_STORED) as z:
-                for name, data in files.items():
-                    z.writestr(name, data)
+                for name in files:
+                    z.writestr(name, files[name])
                 z.writestr("manifest.json", encoded)
             stream.flush()
             os.fsync(stream.fileno())

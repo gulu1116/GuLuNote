@@ -82,7 +82,14 @@ def publish_backup(snapshot, target, *, program=None):
     counts = {name: len(rows) for name, rows in tables.items()}
     files["database.json"] = json.dumps(tables, ensure_ascii=False, separators=(",", ":")).encode()
     files["database.sql"] = sql_export(tables)
+    del tables
     target.parent.mkdir(parents=True, exist_ok=True)
+
+    def validate(path):
+        # The archive is closed. Release both serialized database members before reading it back.
+        files.clear()
+        read_package(path)
+
     pack(
         target,
         files,
@@ -94,5 +101,5 @@ def publish_backup(snapshot, target, *, program=None):
             "counts": counts,
             "restore_encoding": "typed-json-v1",
         },
-        validate=read_package,
+        validate=validate,
     )

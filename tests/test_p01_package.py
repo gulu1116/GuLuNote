@@ -100,6 +100,27 @@ def test_backup_redaction_is_independent_of_source_rows():
     }
 
 
+def test_invalid_backup_preserves_previous_file_and_source(client, db, tmp_path):
+    from api_client import data, post
+    from asset_commands import upload
+    from app.supervisor.cutover import current
+    from app.supervisor.maintenance import publish_backup
+
+    note = data(post(client, "/notes", title="资料", markdown="保留原件"))
+    aid = upload(client, note["id"], b"original")
+    package = backup(db, tmp_path / "saved.zip")
+    previous = package.read_bytes()
+    snapshot = current(db)
+    snapshot[1]["notes"][0]["content_hash"] = "f" * 64
+    before = inventory(*snapshot[1:])
+    with pytest.raises(Problem, match="Note location or digest mismatch"):
+        publish_backup(snapshot, package)
+    assert inventory(*snapshot[1:]) == before
+    assert package.read_bytes() == previous
+    assert read_package(package)[2]["assets/" + aid + "/original"] == b"original"
+    assert not list(tmp_path.glob("saved.zip.*.tmp"))
+
+
 def test_backup_preserves_typed_text_in_both_exports(db, tmp_path):
     from app.supervisor.backup import publish_backup
     from app.supervisor.cutover import current
