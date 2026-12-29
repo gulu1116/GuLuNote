@@ -21,7 +21,7 @@ from app.http import response, write_command
 from app.modules.assets.schema import assets, refs
 from app.modules.assets.service import intact_original
 from app.modules.catalog import service as catalog
-from app.modules.catalog.schema import tags
+from app.modules.catalog.schema import folders, tags
 from app.modules.notes import editing, impact, lifecycle, service as notes
 from app.modules.notes.document_parser import TEMPLATES, linked_assets
 from app.modules.notes.commands import Metadata, NoteDraft
@@ -170,7 +170,7 @@ def preview(db, tx, cmd):
                 and not fields.plan_start and fields.plan_kind == "none", "INVALID_INPUT",
                 "Check note fields", 422)
         if fields.folder_id:
-            dependencies["folder"] = catalog.folder(tx.conn, tx.lid, fields.folder_id)["revision"]
+            dependencies["folder"] = catalog.folder(tx.conn, tx.lid, fields.folder_id, folders.c.revision)["revision"]
         selected = tx.conn.execute(select(tags.c.id, tags.c.name).where(
             tags.c.library_id == tx.lid, tags.c.id.in_(fields.tag_ids)).order_by(tags.c.id))
         dependencies["tags"] = [list(r) for r in selected]

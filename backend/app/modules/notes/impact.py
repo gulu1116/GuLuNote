@@ -40,7 +40,7 @@ def load(tx, kind, target, *, recycling=False):
         )).mappings().first()
         require(root, "NOT_FOUND", "回收站对象不存在", 404)
     elif directory:
-        root = catalog.folder(tx.conn, tx.lid, target)
+        root = catalog.folder(tx.conn, tx.lid, target, folders.c.revision, folders.c.is_root)
     else:
         root = service.get(tx.conn, tx.lid, target, body=False)
     if not directory:

@@ -66,6 +66,34 @@ def test_confirm_classification_creates_path_once_and_is_reversible(client, db, 
     assert client.get("/api/v1/notes/" + n["id"]).json()["data"]["folder_id"] == roots["inbox"]
 
 
+def test_manual_classification_reuses_normalized_prefix_and_undo_keeps_existing_folder(
+    client, db, monkeypatch
+):
+    root = next(s["root_folder_id"] for s in client.get("/api/v1/sections").json()["data"]["items"]
+                if s["code"] == "work")
+    existing = post(client, "/folders", parent_id=root, name="Café").json()["data"]["id"]
+    roots, note, result = analysis(client, db, monkeypatch)
+    endpoint = f"/ai/analyses/{result['id']}/apply"
+
+    def apply(segments):
+        return post(client, endpoint, manual_selection=True, target_path=["工作"],
+                    new_folder_proposal={"parent_id": root, "segments": segments}, **application(result))
+
+    assert apply(["临时", " "]).status_code == 422
+    response = apply(["  CAFE\u0301  ", "工作流", "记录"])
+    assert response.is_success
+    path = "/api/v1/notes/" + note["id"]
+    target = client.get(path).json()["data"]["folder_id"]
+    parts = client.get(f"/api/v1/folders/{target}/path").json()["data"]["items"]
+    assert [p["name"] for p in parts] == ["工作", "Café", "工作流", "记录"]
+    assert parts[1]["id"] == existing
+    operation = response.json()["data"]["operation_id"]
+    assert post(client, f"/ai/organization/operations/{operation}/undo").is_success
+    assert client.get(path).json()["data"]["folder_id"] == roots["inbox"]
+    with db.engine.connect() as conn:
+        assert conn.scalars(select(folders.c.id).where(folders.c.is_root.is_(False))).all() == [existing]
+
+
 def test_manual_path_requires_current_snapshot_and_max_three_new_levels(client, db, monkeypatch):
     roots, n, r = analysis(client, db, monkeypatch)
     payload = application(r)

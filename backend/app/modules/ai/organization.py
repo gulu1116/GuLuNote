@@ -2,11 +2,11 @@
 
 from sqlalchemy import select, update, delete
 from app.core.errors import Problem, require
-from app.core.types import uid, now, name_parts
+from app.core.types import uid, now
 from app.modules.notes import editing, service as notes
 from app.modules.catalog.queries import tag_details
 from app.modules.catalog.schema import note_tags, folders, closure
-from app.modules.catalog.service import create, location, path, paths_for
+from app.modules.catalog.service import NoteDestinations, location, path, paths_for
 from .schema import analyses, operations
 
 
@@ -69,25 +69,12 @@ def _target(tx, a, cmd):
         "请确认有效的新建目录建议",
         422,
     )
-    target = parent.id
     require(isinstance(proposal.get("segments"), list) and 1 <= len(proposal["segments"]) <= 3
             and all(isinstance(s, str) and 0 < len(s) <= 255 for s in proposal["segments"]),
             "INVALID_INPUT", "每次最多新建三级目录，请核对名称", 422)
-    for segment in proposal["segments"]:
-        display, _, h = name_parts(segment)
-        existing = tx.conn.scalar(
-            select(folders.c.id).where(
-                folders.c.library_id == tx.lid,
-                folders.c.parent_id == target,
-                folders.c.name_key_hash == h,
-                folders.c.state == "active",
-            )
-        )
-        if existing:
-            target = existing
-        else:
-            target = create(tx, target, display)["id"]
-            created_folders.append(target)
+    target = NoteDestinations(tx, root=parent).descend(
+        parent.id, proposal["segments"], created=created_folders
+    )
     return location(tx, target), created_folders
 
 

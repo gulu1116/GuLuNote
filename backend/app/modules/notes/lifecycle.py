@@ -8,7 +8,7 @@ from sqlalchemy import case, select, update
 from app.core.errors import require
 from app.core.types import iso, name_parts, now
 from app.modules.catalog import service as catalog
-from app.modules.catalog.schema import folders, sections
+from app.modules.catalog.schema import folders
 from app.modules.tasks.service import set_note_availability
 from app.worker.jobs import enqueue
 from .schema import notes, previews
@@ -152,8 +152,7 @@ def restore(tx, id, kind, cmd):
     require(root["trash_group_id"] == id, "INVALID_INPUT", "请先恢复所属文件夹", 422)
     parent = root[parent_id]
     destination = cmd.target_folder_id or parent
-    dest = catalog.folder(tx.conn, tx.lid, destination)
-    inbox = tx.conn.scalar(select(sections.c.code).where(sections.c.id == dest["section_id"])) == "inbox"
+    inbox = catalog.location(tx, destination).code == "inbox"
     members = {
         current: dict(tx.conn.execute(select(current.c.id, current.c.revision).where(
             current.c.library_id == tx.lid, current.c.trash_group_id == id, current.c.state == "trashed",

@@ -1,4 +1,5 @@
 from collections import defaultdict
+from functools import cached_property
 
 from sqlalchemy import select, delete, update, literal, true
 from app.core.types import uid, name_parts
@@ -71,9 +72,9 @@ def _visible(c, query, id):
     return row
 
 
-def folder(c, lid, id):
-    row = _visible(c, _folder_query(lid, folders), id)
-    return {k: v for k, v in row._mapping.items() if k != "blocked"}
+def folder(c, lid, id, *columns):
+    """With no requested fields, only check visibility."""
+    return _visible(c, _folder_query(lid, *columns), id)._mapping
 
 
 def tree_revision(c, lid, id):
@@ -84,23 +85,26 @@ def tree_revision(c, lid, id):
 
 
 class NoteDestinations:
-    """One creation or import under the library lock. Imports only add folders."""
+    """Cache folder paths for one creation, import or suggestion under the library lock."""
 
-    def __init__(self, tx):
+    def __init__(self, tx, *, root=None):
         self.tx = tx
-        self.inbox = tx.conn.scalar(select(sections.c.root_folder_id).where(
-            sections.c.library_id == tx.lid, sections.c.code == "inbox"
-        ))
-        self.sections = {}
+        self.sections = {root.id: root.section_id} if root else {}
         self.children = {}
+
+    @cached_property
+    def inbox(self):
+        return self.tx.conn.scalar(select(sections.c.root_folder_id).where(
+            sections.c.library_id == self.tx.lid, sections.c.code == "inbox"
+        ))
 
     def resolve(self, id):
         fid = id or self.inbox
         if fid not in self.sections:
-            self.sections[fid] = folder(self.tx.conn, self.tx.lid, fid)["section_id"]
+            self.sections[fid] = folder(self.tx.conn, self.tx.lid, fid, folders.c.section_id)["section_id"]
         return fid
 
-    def descend(self, parent, names):
+    def descend(self, parent, names, *, created=None):
         for name in names:
             parts = name_parts(name)
             key = parent, parts[2]
@@ -111,6 +115,8 @@ class NoteDestinations:
                 else:
                     section = self.sections[self.resolve(parent)]
                     child = _add_folder(self.tx, parent, section, parts, found)
+                    if created is not None:
+                        created.append(child)
                     self.sections[child] = section
                     self.children[key] = child
             parent = self.children[key]
@@ -119,7 +125,7 @@ class NoteDestinations:
 
 def location(tx, id):
     """Return a verified folder and its section in the same read."""
-    query = _folder_query(tx.lid, folders.c.id, sections.c.code).outerjoin(
+    query = _folder_query(tx.lid, folders.c.id, folders.c.section_id, sections.c.code).outerjoin(
         sections, sections.c.id == folders.c.section_id
     )
     return _visible(tx.conn, query, id)
@@ -161,7 +167,7 @@ def _child(tx, parent, name_hash, *, exclude=None):
 
 
 def create(tx, parent_id, name):
-    p = folder(tx.conn, tx.lid, parent_id)
+    p = folder(tx.conn, tx.lid, parent_id, folders.c.section_id)
     parts = name_parts(name)
     found = _child(tx, parent_id, parts[2])
     id = _add_folder(tx, parent_id, p["section_id"], parts, found)
@@ -200,14 +206,15 @@ def _add_folder(tx, parent_id, section_id, parts, existing):
 
 
 def modify(tx, id, cmd, moving=False, *, recovering=False):
-    f = (tx.conn.execute(select(folders).where(
+    fields = folders.c.is_root, folders.c.revision, folders.c.parent_id, folders.c.name
+    f = (tx.conn.execute(select(*fields).where(
         folders.c.library_id == tx.lid, folders.c.id == id, folders.c.state == "active"
-    )).mappings().one() if recovering else folder(tx.conn, tx.lid, id))
+    )).mappings().one() if recovering else folder(tx.conn, tx.lid, id, *fields))
     require(not f["is_root"], "ROOT_PROTECTED", "系统根目录不可修改")
     require(f["revision"] == int(cmd.expected_revision), "REVISION_CONFLICT", "目录已改变，请刷新")
     parent = cmd.target_parent_id if moving else f["parent_id"]
-    p = folder(tx.conn, tx.lid, parent)
     if moving:
+        target = location(tx, parent)
         require(
             int(cmd.expected_tree_revision) == tx.head["tree_revision"],
             "TREE_CHANGED",
@@ -223,6 +230,8 @@ def modify(tx, id, cmd, moving=False, *, recovering=False):
             "FOLDER_CYCLE",
             "不能移到自身或下级目录",
         )
+    else:
+        folder(tx.conn, tx.lid, parent)
     n, k, h = name_parts(f["name"] if moving else cmd.name)
     require(not _child(tx, parent, h, exclude=id), "NAME_CONFLICT", "目标已有同名目录")
     if moving:
@@ -245,16 +254,12 @@ def modify(tx, id, cmd, moving=False, *, recovering=False):
             raise RuntimeError("Missing folder closure during move")
         ids = select(subtree.c.descendant_id).where(branch)
         tx.conn.execute(
-            update(folders).where(folders.c.id.in_(ids)).values(section_id=p["section_id"])
+            update(folders).where(folders.c.id.in_(ids)).values(section_id=target.section_id)
         )
         from app.modules.notes.schema import notes
 
-        inbox = (
-            tx.conn.scalar(select(sections.c.code).where(sections.c.id == p["section_id"]))
-            == "inbox"
-        )
         vals = {"revision": notes.c.revision + 1}
-        if inbox:
+        if target.code == "inbox":
             vals["is_favorite"] = False
         affected = update(notes).where(notes.c.library_id == tx.lid, notes.c.folder_id.in_(ids))
         if recovering:
