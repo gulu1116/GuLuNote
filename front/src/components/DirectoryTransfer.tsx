@@ -6,7 +6,7 @@ import { exportServer } from "../data/exports";
 import { demoMode } from "../data/repository";
 import { type Section, uid } from "../data/types";
 import { useLibrary } from "../data/context";
-import { folderPath } from "../lib/domain";
+import { folderPath, newNote } from "../lib/domain";
 import { Modal, ErrorMessage } from "./Primitives";
 import { ArchiveImport } from "./ArchiveImport";
 import { useBeforeUnload } from "../hooks/unsaved";
@@ -87,19 +87,10 @@ export function DirectoryTransfer({
           if (!skipped)
             await run({
               type: "note.create",
-              note: {
-                id: f.id,
+              note: newNote(f.id, section, folderId, {
                 title: duplicate ? f.title + "（导入）" : f.title,
                 body: f.body,
-                section,
-                folderId,
-                tags: [],
-                pinned: false,
-                favorite: false,
-                revision: 1,
-                createdAt: new Date().toISOString(),
-                updatedAt: new Date().toISOString(),
-              },
+              }),
             });
         } else {
           const result = await write("/imports/markdown", {

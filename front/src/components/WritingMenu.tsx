@@ -3,7 +3,7 @@ import { useLibrary } from "../data/context";
 import { resolveCreated } from "../data/commands";
 import { prepareLeave } from "../data/pending-editor";
 import { type Note, uid } from "../data/types";
-import { folderPath } from "../lib/domain";
+import { folderPath, newNote } from "../lib/domain";
 import { autoLink, blocks, type WritingCommand } from "../lib/writing-commands";
 import { ErrorMessage, Modal } from "./Primitives";
 
@@ -45,19 +45,7 @@ export function WritingMenu({
       await run({
         type: "note.create",
         recover: true,
-        note: {
-          id,
-          title,
-          body: "",
-          section: note.section,
-          folderId: note.folderId,
-          revision: 1,
-          favorite: false,
-          pinned: false,
-          tags: [],
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-        },
+        note: newNote(id, note.section, note.folderId, { title }),
       });
       apply(autoLink(resolveCreated(id), title));
     } catch (e) {

@@ -19,6 +19,7 @@ import {
   descendants,
   folderById,
   folderPath,
+  newNote,
 } from "../lib/domain";
 import { groupBy } from "../lib/group-by";
 import { isCancelled } from "../lib/confirm";
@@ -101,19 +102,7 @@ export function FolderTree({
     try {
       await run({
         type: "note.create",
-        note: {
-          id,
-          title: "未命名笔记",
-          body: "",
-          section,
-          folderId: parentId,
-          tags: [],
-          pinned: false,
-          favorite: false,
-          revision: 1,
-          createdAt: at,
-          updatedAt: at,
-        },
+        note: newNote(id, section, parentId, { at }),
       });
       navigate(`/notes/${resolveCreated(id)}`);
     } catch (e) {

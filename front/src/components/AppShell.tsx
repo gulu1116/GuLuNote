@@ -21,6 +21,7 @@ import {
 import { useLocation, useNavigate, Outlet } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { useAppearance } from "../hooks/appearance";
+import { newNote } from "../lib/domain";
 import { type Section, uid } from "../data/types";
 import { Icon, ErrorMessage, Modal } from "./Primitives";
 import { ResizeHandle, usePanelWidth, useAvailableWidth } from "./ResizeHandle";
@@ -308,19 +309,7 @@ export function AppShell() {
       }
       await run({
         type: "note.create",
-        note: {
-          id,
-          title: "未命名笔记",
-          body: "",
-          section,
-          folderId,
-          tags: [],
-          pinned: false,
-          favorite: false,
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-          revision: 1,
-        },
+        note: newNote(id, section, folderId),
       });
       navigate(`/notes/${resolveCreated(id)}`);
     } catch {

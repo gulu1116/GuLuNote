@@ -16,6 +16,31 @@ export function descendants(folders: Folder[], root: string | string[]): Set<str
     if (id) for (const child of children.get(id) || []) out.add(child.id);
   return out;
 }
+export function newNote(
+  id: string,
+  section: Section,
+  folderId: string | null,
+  { title = "未命名笔记", body = "", at }: {
+    title?: string;
+    body?: string;
+    at?: string;
+  } = {},
+): Note {
+  return {
+    id,
+    title,
+    body,
+    section,
+    folderId,
+    tags: [],
+    pinned: false,
+    favorite: false,
+    revision: 1,
+    createdAt: at ?? new Date().toISOString(),
+    updatedAt: at ?? new Date().toISOString(),
+  };
+}
+
 export function notesInScope(
   notes: Note[],
   folders: Folder[],

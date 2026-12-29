@@ -10,6 +10,7 @@ import {
   restoreDemo,
 } from "../src/data/repository";
 import {
+  newNote,
   validateFolder,
   descendants,
   taskInView,
@@ -19,6 +20,36 @@ import {
 import { normalizeAppearance } from "../src/hooks/appearance";
 import { richDocument } from "../src/lib/rich-document";
 describe("目录和笔记不变量", () => {
+  it("在目标目录创建空白笔记，导入与引用保留指定的标题及正文", () => {
+    const at = "2026-01-02T01:02:03.004Z";
+    const blank = newNote("a", "study", "folder", { at });
+    expect(blank).toEqual({
+      id: "a",
+      title: "未命名笔记",
+      body: "",
+      section: "study",
+      folderId: "folder",
+      tags: [],
+      pinned: false,
+      favorite: false,
+      revision: 1,
+      createdAt: at,
+      updatedAt: at,
+    });
+    const imported = newNote("b", "inbox", null, {
+      title: "笔记（导入）",
+      body: " 前后换行\n",
+    });
+    expect(imported).toMatchObject({
+      id: "b",
+      section: "inbox",
+      folderId: null,
+      title: "笔记（导入）",
+      body: " 前后换行\n",
+    });
+    expect(imported.tags).not.toBe(blank.tags);
+    expect(newNote("c", "life", null, { title: "" }).title).toBe("");
+  });
   it("拒绝把目录移进自身的后代", () => {
     const d = seed();
     expect(() =>
