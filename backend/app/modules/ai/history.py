@@ -2,32 +2,55 @@
 
 from collections import defaultdict
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, select
 from app.infrastructure.uow import ReadContext
 from app.core.errors import Problem, require
 from app.core.types import iso
 from app.infrastructure.schema import history_epochs, jobs
+from app.modules.notes import service as notes
 from . import sources, task_history
 from .schema import providers, requests, sessions, knowledge_cards, operations, analyses, citations
 
 
-def readable(table, library):
+# Keep frozen review data out of list and snapshot projections.
+job_summary = func.json_remove(
+    jobs.c.payload_json, "$.frozen", type_=jobs.c.payload_json.type
+).label("payload_json")
+
+
+def _origin(table, library):
     known = select(history_epochs.c.epoch).where(history_epochs.c.library_id == library["id"])
-    origin = (table.c.library_id == library["id"]) & (
+    return (table.c.library_id == library["id"]) & (
         (table.c.epoch == library["epoch"]) | table.c.epoch.in_(known)
     )
+
+
+def _request_scope(library):
+    foreign = select(sessions.c.id).where(
+        sessions.c.id == requests.c.session_id, ~_origin(sessions, library)
+    ).correlate(requests).exists()
+    return _origin(requests, library) & ~foreign
+
+
+def _owns_request(job):
+    # 同名服务、同一会话标题都不是归属依据。只关联原请求的历史作业。
+    return and_(
+        job.c.id == requests.c.job_id, job.c.library_id == requests.c.library_id,
+        job.c.epoch == requests.c.epoch, job.c.payload_json["request_id"].as_string() == requests.c.id,
+    )
+
+
+def readable_requests(library, *fields):
+    return (select(*fields).select_from(requests)
+            .join(jobs, _owns_request(jobs)).where(_request_scope(library)))
+
+
+def readable(table, library):
     if table is requests:
         job = jobs.alias()
-        # 同名服务、同一会话标题都不是归属依据。只关联原请求的历史作业。
-        owner = select(job.c.id).where(
-            job.c.id == table.c.job_id, job.c.library_id == table.c.library_id,
-            job.c.epoch == table.c.epoch,
-            job.c.payload_json["request_id"].as_string() == table.c.id,
-        ).correlate(table).exists()
-        foreign = select(sessions.c.id).where(
-            sessions.c.id == table.c.session_id, ~readable(sessions, library)
-        ).correlate(table).exists()
-        return origin & owner & ~foreign
+        owner = select(job.c.id).where(_owns_request(job)).correlate(table).exists()
+        return _request_scope(library) & owner
+    origin = _origin(table, library)
     if table in (knowledge_cards, operations):
         parent = select(requests.c.id).where(
             readable(requests, library), requests.c.id == table.c.request_id
@@ -93,13 +116,6 @@ def selected_hashes(tx, rows):
     return result
 
 
-def readable_requests(library, *fields):
-    """Join the owning job without fetching a second copy of its frozen review."""
-    summary = func.json_remove(jobs.c.payload_json, "$.frozen", type_=jobs.c.payload_json.type)
-    return (select(*fields, summary.label("payload_json")).select_from(requests)
-            .join(jobs, jobs.c.id == requests.c.job_id).where(readable(requests, library)))
-
-
 def grouped_citations(conn, request_ids):
     evidence = defaultdict(list)
     for row in conn.execute(select(citations).where(citations.c.request_id.in_(request_ids))).mappings():
@@ -113,13 +129,10 @@ def snapshots(conn, library, ids, *, include_evidence=True):
         return
     query = readable_requests(
         library, requests, jobs.c.state.label("job_state"), jobs.c.last_error, jobs.c.phase,
-        jobs.c.progress_current, jobs.c.progress_total,
-    ).where(requests.c.id.in_(ids))
+        jobs.c.progress_current, jobs.c.progress_total, job_summary, analyses,
+    ).outerjoin(analyses, analyses.c.id == requests.c.id).where(requests.c.id.in_(ids))
     found = {r["id"]: r for r in conn.execute(query).mappings()}
     evidence = grouped_citations(conn, found)
-    results = {a["id"]: a for a in conn.execute(
-        select(analyses).where(analyses.c.id.in_(found))
-    ).mappings()}
     tx = ReadContext(conn, library)
     hashes = selected_hashes(tx, (found[id] for id in evidence))
     for id in ids:
@@ -172,7 +185,41 @@ def snapshots(conn, library, ids, *, include_evidence=True):
             if r["scope_json"].get("include_global"):
                 ev.sort(key=lambda e: int(e["evidence_id"][1:]))
             data["evidence"] = ev
-        if a := results.get(id):
+        if r[analyses.c.id] is not None:
+            a = {col.name: r[col] for col in analyses.c}
             data["analysis"] = dict(a, source_revision=str(a["source_revision"]),
                                     tree_revision=str(a["tree_revision"]))
         yield data
+
+
+def _latest(conn, library, note_id):
+    notes.require_notes(conn, library["id"], note_id)
+    return (
+        readable_requests(library, requests.c.id)
+        .join(analyses, analyses.c.id == requests.c.id)
+        .where(analyses.c.note_id == note_id)
+        .order_by(requests.c.created_at.desc(), requests.c.id.desc())
+        .limit(1)
+    )
+
+
+def analysis_state(conn, library, note_id):
+    current = _latest(conn, library, note_id)
+    active = current.where(
+        requests.c.state.in_(["queued", "generating"]),
+        jobs.c.state.in_(["pending", "running", "retry_wait"]),
+    )
+    success = current.where(requests.c.state == "completed")
+    ids = conn.execute(select(
+        current.scalar_subquery().label("current"),
+        active.scalar_subquery().label("active"),
+        success.scalar_subquery().label("latest_success"),
+    )).mappings().one()
+    unique = dict.fromkeys(id for id in ids.values() if id)
+    items = {r["id"]: r for r in snapshots(conn, library, unique, include_evidence=False)}
+    return {role: items.get(id) for role, id in ids.items()}
+
+
+def successful_analysis(conn, library, note_id):
+    id = conn.scalar(_latest(conn, library, note_id).where(requests.c.state == "completed"))
+    return next(snapshots(conn, library, [id])) if id else None

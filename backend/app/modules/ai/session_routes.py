@@ -6,7 +6,7 @@ from sqlalchemy import select, update, func
 from app.core.types import Command, now, iso
 from app.core.errors import require
 from app.http import response, write_command
-from .history import readable
+from .history import job_summary, readable, readable_requests
 from .schema import requests, sessions
 from app.infrastructure.schema import jobs
 
@@ -29,13 +29,12 @@ def register(app):
     ):
         with db.engine.connect() as conn:
             lib = db.identity(conn)
-            # Rank and count over every matching conversation before pagination;
-            # a long recent conversation must not hide older conversations.
+            # Rank IDs before loading the last turn of each conversation. A long conversation
+            # must not hide older ones or copy every answer and frozen review into the sort.
             purpose = func.coalesce(jobs.c.payload_json["workflow"].as_string(), "general")
             ranked = (
-                select(
-                    requests,
-                    jobs.c.payload_json,
+                readable_requests(
+                    lib, requests.c.id,
                     func.row_number()
                     .over(
                         partition_by=requests.c.session_id,
@@ -44,11 +43,7 @@ def register(app):
                     .label("position"),
                     func.count().over(partition_by=requests.c.session_id).label("turn_count"),
                 )
-                .select_from(requests)
-                .join(jobs, jobs.c.id == requests.c.job_id)
                 .where(
-                    requests.c.library_id == lib["id"],
-                    readable(requests, lib),
                     requests.c.kind == "question",
                     purpose.in_(["general", "compare", "decisions", "weekly"]),
                     *([purpose == workflow] if workflow else []),
@@ -56,18 +51,19 @@ def register(app):
                 )
                 .subquery()
             )
-            title = func.coalesce(sessions.c.title, ranked.c.question)
+            title = func.coalesce(sessions.c.title, requests.c.question)
             query = (
-                select(ranked, title.label("session_title"))
-                .select_from(ranked)
-                .outerjoin(
-                    sessions,
-                    (sessions.c.id == ranked.c.session_id)
-                    & (sessions.c.library_id == lib["id"])
-                    & (readable(sessions, lib)),
+                select(
+                    requests.c.session_id, requests.c.epoch, requests.c.created_at,
+                    requests.c.provider_id, requests.c.provider_revision, requests.c.scope_json,
+                    ranked.c.turn_count, title.label("session_title"), job_summary,
                 )
+                .select_from(ranked)
+                .join(requests, requests.c.id == ranked.c.id)
+                .join(jobs, jobs.c.id == requests.c.job_id)
+                .outerjoin(sessions, (sessions.c.id == requests.c.session_id) & readable(sessions, lib))
                 .where(ranked.c.position == 1, title.contains(q.strip(), autoescape=True))
-                .order_by(ranked.c.created_at.desc(), ranked.c.id.desc())
+                .order_by(requests.c.created_at.desc(), requests.c.id.desc())
                 .offset(offset)
                 .limit(limit + 1)
             )
@@ -104,7 +100,6 @@ def register(app):
                 tx.conn.scalar(
                     select(requests.c.id)
                     .where(
-                        requests.c.library_id == tx.lid,
                         readable(requests, tx.library),
                         requests.c.kind == "question",
                         requests.c.session_id == id,

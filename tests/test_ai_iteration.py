@@ -32,6 +32,37 @@ def test_analysis_recovery_and_deduplication(client, db):
     assert job["result_url"] == f"/notes/{note['id']}?analysis=1"
 
 
+def test_analysis_views_resolve_ties_and_report_each_job_state(client, db):
+    from sqlalchemy import select, update
+    from app.core.types import now
+    from app.infrastructure.schema import jobs
+    from app.modules.ai.schema import requests
+
+    enable(client)
+    note, fields = setup_analysis(client)
+    ids = []
+    for i in range(3):
+        if i:
+            fields["provider_id"] = post(client, "/providers", display_name=f"分析{i}", kind="mock").json()["data"]["id"]
+        ids.append(confirmed_post(client, "/ai/analyses", **fields).json()["data"]["request_id"])
+        assert run_once(db)
+    success, active, current = sorted(ids)
+    with db.engine.begin() as conn:
+        conn.execute(update(requests).where(requests.c.id.in_(ids)).values(created_at=now()))
+        for rid, status in ((current, "failed"), (active, "retry_wait")):
+            conn.execute(update(requests).where(requests.c.id == rid).values(state="queued"))
+            job = conn.scalar(select(requests.c.job_id).where(requests.c.id == rid))
+            conn.execute(update(jobs).where(jobs.c.id == job).values(state=status))
+    path = "/api/v1/notes/" + note["id"]
+    state = client.get(path + "/ai-state").json()["data"]
+    assert state["current"]["id"] == current and state["current"]["state"] == "failed"
+    assert state["active"]["id"] == active and state["active"]["state"] == "queued"
+    assert state["latest_success"]["id"] == success
+    detail = client.get(path + "/analysis").json()["data"]
+    assert detail.pop("evidence")
+    assert detail == state["latest_success"]
+
+
 def test_empty_apply_preserves_result_and_tree_edit_requires_fresh_review(client, db):
     enable(client)
     note, fields = setup_analysis(client)

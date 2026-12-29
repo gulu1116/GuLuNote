@@ -12,10 +12,9 @@ from app.core.errors import require
 from app.http import response, write_command
 from . import configuration
 from .commands import Analysis, ApplySelection, Question
-from .history import readable, snapshots
+from .history import analysis_state, readable, snapshots, successful_analysis
 from app.infrastructure.schema import jobs
-from app.modules.notes import service as notes
-from .schema import providers, requests, analyses
+from .schema import providers, requests
 from . import service, scope
 from .organization_routes import Batch
 from .provider import validate_endpoint, normalize_endpoint
@@ -268,23 +267,18 @@ def register(app):
             tx.source = "api"
             return response(request, scope.review(db, tx, cmd, preview=True))
 
+    def submit(request, cmd):
+        return write_command(
+            request, cmd, lambda tx: service.persist(tx, scope.review(db, tx, cmd)[0]), status=202,
+        )
+
     @app.post("/api/v1/ai/questions")
     def question(cmd: Question, request: Request):
-        return write_command(
-            request,
-            cmd,
-            lambda tx: service.persist(tx, scope.review(db, tx, cmd)[0]),
-            status=202,
-        )
+        return submit(request, cmd)
 
     @app.post("/api/v1/ai/analyses")
     def analysis(cmd: Analysis, request: Request):
-        return write_command(
-            request,
-            cmd,
-            lambda tx: service.persist(tx, scope.review(db, tx, cmd)[0]),
-            status=202,
-        )
+        return submit(request, cmd)
 
     def snapshot(id):
         with db.snapshot() as conn:
@@ -300,22 +294,19 @@ def register(app):
         with db.snapshot() as conn:
             lib = db.identity(conn)
             filters = [
-                requests.c.library_id == lib["id"],
                 readable(requests, lib),
                 requests.c.kind == "question",
             ]
             if session_id:
                 filters.append(requests.c.session_id == session_id)
             if before_id:
-                before = (
-                    conn.execute(select(requests).where(*filters, requests.c.id == before_id))
-                    .mappings()
-                    .first()
+                before = conn.scalar(
+                    select(requests.c.created_at).where(*filters, requests.c.id == before_id)
                 )
                 require(before, "NOT_FOUND", "历史记录已变化，请刷新对话", 404)
                 filters.append(
-                    (requests.c.created_at < before["created_at"])
-                    | ((requests.c.created_at == before["created_at"]) & (requests.c.id < before_id))
+                    (requests.c.created_at < before)
+                    | ((requests.c.created_at == before) & (requests.c.id < before_id))
                 )
             ids = list(
                 conn.execute(
@@ -337,54 +328,14 @@ def register(app):
     @app.get("/api/v1/notes/{note_id}/ai-state")
     def note_ai_state(note_id: str, request: Request):
         with db.snapshot() as conn:
-            lib = db.identity(conn)
-            notes.require_notes(conn, lib["id"], note_id)
-            query = (
-                select(requests.c.id)
-                .join(analyses, analyses.c.id == requests.c.id)
-                .where(
-                    analyses.c.note_id == note_id,
-                    requests.c.library_id == lib["id"],
-                    readable(requests, lib),
-                )
-                .order_by(requests.c.created_at.desc(), requests.c.id.desc())
-                .limit(1)
-            )
-            current_id = conn.scalar(query)
-            success_id = conn.scalar(query.where(requests.c.state == "completed"))
-            active_id = conn.scalar(
-                query.join(jobs, jobs.c.id == requests.c.job_id).where(
-                    requests.c.state.in_(["queued", "generating"]),
-                    jobs.c.state.in_(["pending", "running", "retry_wait"]),
-                )
-            )
-
-            ids = list(dict.fromkeys(id for id in (current_id, active_id, success_id) if id))
-            items = {r["id"]: r for r in snapshots(conn, lib, ids, include_evidence=False)}
-        return response(request, {
-            "current": items.get(current_id), "active": items.get(active_id),
-            "latest_success": items.get(success_id),
-        })
+            data = analysis_state(conn, db.identity(conn), note_id)
+        return response(request, data)
 
     @app.get("/api/v1/notes/{note_id}/analysis")
     def latest_analysis(note_id: str, request: Request):
         with db.snapshot() as conn:
-            lib = db.identity(conn)
-            notes.require_notes(conn, lib["id"], note_id)
-            id = conn.execute(
-                select(analyses.c.id)
-                .join(requests, requests.c.id == analyses.c.id)
-                .where(
-                    analyses.c.note_id == note_id,
-                    requests.c.library_id == lib["id"],
-                    readable(requests, lib),
-                    requests.c.state == "completed",
-                )
-                .order_by(requests.c.created_at.desc(), requests.c.id.desc())
-                .limit(1)
-            ).scalar()
-            item = next(snapshots(conn, lib, [id])) if id else None
-        return response(request, item)
+            data = successful_analysis(conn, db.identity(conn), note_id)
+        return response(request, data)
 
     @app.get("/api/v1/ai/requests/{id}")
     @app.get("/api/v1/ai/analyses/{id}")
@@ -422,13 +373,9 @@ def register(app):
     @app.post("/api/v1/ai/requests/{id}/cancel")
     def cancel(id: str, cmd: Empty, request: Request):
         def action(tx):
-            r = (
-                tx.conn.execute(
-                    select(requests).where(requests.c.id == id, requests.c.library_id == tx.lid, requests.c.epoch == tx.epoch)
-                )
-                .mappings()
-                .first()
-            )
+            r = tx.conn.execute(select(requests.c.state, requests.c.job_id).where(
+                requests.c.id == id, requests.c.library_id == tx.lid, requests.c.epoch == tx.epoch
+            )).mappings().first()
             require(r, "NOT_FOUND", "请求不存在", 404)
             if r["state"] in {"queued", "generating"}:
                 tx.conn.execute(

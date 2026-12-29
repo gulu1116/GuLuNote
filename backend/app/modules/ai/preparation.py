@@ -13,7 +13,7 @@ from app.modules.catalog.service import paths_for
 from .analysis_context import directory_context
 from .configuration import provider
 from .schema import requests, citations, collections
-from .history import grouped_citations, readable_requests
+from .history import grouped_citations, job_summary, readable_requests
 from . import rule_access, retrieval, sources, documents, workflow_generation, global_context, materials
 
 CHANGED = "资料、路径、历史或授权已变化，请重新选择并预览"
@@ -136,7 +136,7 @@ def plan(tx, cmd, kind, *, config=None, source=None, paths=None):
     sid = cmd.session_id if kind == "question" and cmd.session_id else rid
     if kind == "question" and cmd.session_id:
         prior = tx.conn.execute(
-            readable_requests(tx.library, requests.c.id, requests.c.kind, requests.c.provider_id,
+            readable_requests(tx.library, job_summary, requests.c.id, requests.c.kind, requests.c.provider_id,
                               requests.c.provider_revision, requests.c.scope_json)
             .where(requests.c.session_id == sid, requests.c.id != rid)
             .order_by(requests.c.created_at.desc(), requests.c.id.desc())
@@ -268,7 +268,7 @@ def plan(tx, cmd, kind, *, config=None, source=None, paths=None):
 def previous_turns(tx, request, members):
     # Use only completed turns for the same provider revision in the locked review.
     prior = tx.conn.execute(
-        readable_requests(tx.library, requests.c.id, requests.c.scope_json,
+        readable_requests(tx.library, job_summary, requests.c.id, requests.c.scope_json,
                           requests.c.question, requests.c.result_json)
         .where(
             requests.c.session_id == request["session_id"],
