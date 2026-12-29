@@ -1,4 +1,4 @@
-import type { Authorization } from "./operations";
+import { sameScope, type Authorization, type LibraryScope } from "./operations";
 import { groupBy, indexById } from "../lib/group-by";
 import { openDB, type IDBPObjectStore } from "idb";
 import { checksum } from "./upload-anchor";
@@ -69,32 +69,45 @@ type Scope = Authorization & {
   capabilities?: { note_recovery_v1?: boolean };
 };
 
-function matchesHeader(
-  bundle: BodyBundle,
-  header: Note,
-  boot: Scope,
-) {
-  const body = bundle.note,
-    proof = body.origin;
+// A proof, when present, must describe exactly this header in this library.
+// Only the legacy cache path below can accept a read without a proof.
+function matchesRevision(body: Note, header: Note, scope: LibraryScope) {
+  const proof = body.origin;
+  return (
+    typeof body.body === "string" &&
+    body.title === header.title &&
+    body.revision === header.revision &&
+    body.contentHash === header.contentHash &&
+    (!proof ||
+      (sameScope(proof, scope) &&
+        proof.base_revision === String(header.revision) &&
+        proof.base_content_hash === header.contentHash))
+  );
+}
+
+export function completeBody(body: Note, header: Note, scope: LibraryScope) {
+  return (
+    body.id === header.id &&
+    body.bodyLoaded !== false &&
+    !!body.origin &&
+    matchesRevision(body, header, scope)
+  );
+}
+
+function matchesHeader({ note }: BodyBundle, header: Note, boot: Scope) {
+  const proof = note.origin;
   if (
-    body.libraryEpoch !== boot.library_epoch ||
-    body.bodyLoaded !== true ||
-    typeof body.body !== "string" ||
-    typeof body.title !== "string" ||
-    body.title !== header.title ||
-    body.revision !== header.revision ||
-    body.contentHash !== header.contentHash
+    note.libraryEpoch !== boot.library_epoch ||
+    note.bodyLoaded !== true ||
+    typeof note.title !== "string" ||
+    !matchesRevision(note, header, boot)
   )
     return false;
   // A legacy read without editing support must not acquire a new proof.
   if (!proof) return !header.origin && !boot.capabilities?.note_recovery_v1;
   return (
-    proof.library_id === boot.library_id &&
-    proof.library_epoch === boot.library_epoch &&
     !!boot.authorization_version &&
     proof.authorization_version === boot.authorization_version &&
-    proof.base_revision === String(header.revision) &&
-    proof.base_content_hash === header.contentHash &&
     typeof proof.edit_token === "string" &&
     proof.edit_token.length > 0 &&
     (!header.origin ||

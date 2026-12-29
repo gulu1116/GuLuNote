@@ -37,6 +37,7 @@ import {
   pinBundle,
   offlineBody,
   cacheMatches,
+  completeBody,
   type OfflinePin,
 } from "./note-cache";
 import { descendants } from "../lib/domain";
@@ -759,19 +760,4 @@ async function synchronizeOnce() {
     pending: count,
     message: count ? "存在待同步或已隔离的内容，请检查本机草稿" : connection.notice,
   };
-}
-
-function completeBody(body: Note, header: Note, origin: any) {
-  return (
-    body.id === header.id &&
-    body.title === header.title &&
-    body.bodyLoaded !== false &&
-    typeof body.body === "string" &&
-    body.origin?.library_epoch === origin.library_epoch &&
-    body.origin?.library_id === origin.library_id &&
-    body.origin?.base_revision === String(header.revision) &&
-    body.origin.base_content_hash === header.contentHash &&
-    body.revision === header.revision &&
-    body.contentHash === header.contentHash
-  );
 }
