@@ -1,3 +1,6 @@
+from collections import defaultdict
+from itertools import batched
+
 from app import __version__
 from app.platform.files import durable_replace, file_sha256
 import re
@@ -6,6 +9,7 @@ import os
 from sqlalchemy import select, update, delete
 from app.core.types import uid, now
 from app.core.errors import require
+from app.infrastructure.schema import id_key
 from app.modules.notes import service as notes
 from app.modules.notes.schema import notes as nt
 from app.modules.catalog.schema import closure
@@ -102,21 +106,31 @@ def create_export(tx, cmd, db=None):
     return {"transfer_id": tid, "job_id": jid}
 
 
-def release_pins(tx, tid):
-    pins = (refs.c.ref_kind == "export") & (refs.c.ref_owner_id == tid)
-    ids = list(tx.conn.scalars(select(refs.c.asset_id).where(pins)))
+def _release_pins(tx, ids):
+    pins = (refs.c.ref_kind == "export") & refs.c.ref_owner_id.in_(ids)
+    waiting = select(refs.c.asset_id, refs.c.ref_owner_id).join(
+        assets, assets.c.id == refs.c.asset_id
+    ).where(pins, assets.c.state == "delete_pending")
+    # A shared original becomes eligible at the last export that held it.
+    last = {}
+    positions = {id_key(tid): i for i, tid in enumerate(ids)}
+    with tx.conn.execute(waiting.execution_options(yield_per=512)) as rows:
+        for aid, tid in rows:
+            last[aid] = max(positions[tid], last.get(aid, 0))
     tx.conn.execute(delete(refs).where(pins))
-    if ids:
-        released = tx.conn.scalars(select(assets.c.id).where(
-            assets.c.id.in_(ids), assets.c.state == "delete_pending",
-            ~select(refs.c.asset_id).where(refs.c.asset_id == assets.c.id).exists(),
-        ))
-        enqueue_assets(tx, "asset_delete", ({"asset_id": aid} for aid in released))
+    for batch in batched(sorted(last, key=last.get), 512):
+        held = set(tx.conn.scalars(select(refs.c.asset_id).distinct().where(refs.c.asset_id.in_(batch))))
+        enqueue_assets(tx, "asset_delete", ({"asset_id": aid} for aid in batch if aid not in held))
 
 
-def settle_export(tx, tid, state):
-    release_pins(tx, tid)
-    tx.conn.execute(update(transfers).where(transfers.c.id == tid).values(state=state))
+def settle_exports(tx, outcomes):
+    for batch in batched(outcomes, 512):
+        _release_pins(tx, [tid for tid, _ in batch])
+        grouped = defaultdict(list)
+        for tid, state in batch:
+            grouped[state].append(tid)
+        for state, ids in grouped.items():
+            tx.conn.execute(update(transfers).where(transfers.c.id.in_(ids)).values(state=state))
 
 
 def check_notes(conn, lid, snapshots):
@@ -196,7 +210,7 @@ def export(db, job):
         tx.conn.execute(
             update(transfers).where(transfers.c.id == tid).values(state="succeeded", result_key=key)
         )
-        release_pins(tx, tid)
+        _release_pins(tx, [tid])
         return {"transfer_id": tid}
 
     try:

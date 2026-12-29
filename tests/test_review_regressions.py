@@ -266,6 +266,56 @@ def test_detached_assets_observe_grace_period_and_gc_preserves_active_refs(clien
     assert client.get(f"/api/v1/assets/{retained}/download").content == b"data"
 
 
+def test_cleanup_releases_only_finished_export_pins_and_rolls_back_together(client, sql_calls):
+    from sqlalchemy import delete, event
+    from app.modules.transfer.schema import transfers
+    from app.worker.maintenance import collect
+
+    db = client.app.state.db
+    nid = post(client, "/notes").json()["data"]["id"]
+    free, held, ready = [upload(client, nid, name=f"{i}.txt") for i in range(3)]
+    states = ["failed", "cancelled", "needs_confirmation", "succeeded"] * 2
+    exports = [post(client, "/exports", kind="note_markdown", target_ids=[nid]).json()["data"]
+               for _ in range(len(states) + 2)]
+    remaining = [row["transfer_id"] for row in exports[-2:]]
+    with db.engine.begin() as conn:
+        for row, state in zip(exports, states + ["retry_wait", "failed"], strict=True):
+            conn.execute(update(jobs).where(jobs.c.id == row["job_id"]).values(state=state))
+        conn.execute(update(transfers).where(transfers.c.id == remaining[1]).values(epoch=uid()))
+        conn.execute(update(assets).where(assets.c.id.in_([free, held])).values(state="delete_pending"))
+        conn.execute(delete(refs).where(refs.c.asset_id.in_([free, held]), refs.c.ref_kind != "export"))
+        conn.execute(delete(refs).where(refs.c.asset_id == free, refs.c.ref_owner_id.in_(remaining)))
+
+    def read():
+        with db.engine.connect() as conn:
+            results = dict(conn.execute(select(transfers.c.id, transfers.c.state)).all())
+            pins = set(conn.execute(select(refs.c.asset_id, refs.c.ref_owner_id).where(refs.c.ref_kind == "export")))
+            deletion = list(conn.scalars(select(jobs.c.payload_json).where(jobs.c.type == "asset_delete")))
+            return [results[e["transfer_id"]] for e in exports], pins, deletion
+
+    def interrupt(conn, cursor, sql, *args):
+        if sql.startswith("UPDATE transfer_requests"):
+            raise RuntimeError("stop before recording the outcome")
+
+    before = read()
+    event.listen(db.engine, "before_cursor_execute", interrupt)
+    try:
+        with pytest.raises(RuntimeError, match="stop before"):
+            collect(db)
+    finally:
+        event.remove(db.engine, "before_cursor_execute", interrupt)
+    assert read() == before
+    sql_calls.clear()
+    collect(db)
+    expected = (states + ["pending", "pending"], {(a, t) for a in (held, ready) for t in remaining},
+                [{"asset_id": free}])
+    assert read() == expected
+    assert sum(q.startswith("DELETE FROM asset_refs") for q in sql_calls) == 1
+    assert sum(q.startswith("UPDATE transfer_requests") for q in sql_calls) <= len(set(states))
+    collect(db)
+    assert read() == expected
+
+
 def test_cleanup_recovers_expired_export_and_reclaims_only_unreferenced_secrets(client, db):
     from app.worker.maintenance import collect, GRACE
     import time

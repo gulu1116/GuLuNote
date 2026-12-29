@@ -37,9 +37,9 @@ def detail(conn, library, job_id):
 def _end_attempt(tx, job, state, **values):
     tx.conn.execute(update(jobs).where(jobs.c.id == job["id"]).values(state=state, **values))
     if job["type"] == "export" and state in TERMINAL:
-        from app.modules.transfer.service import settle_export
+        from app.modules.transfer.service import settle_exports
 
-        settle_export(tx, job["payload_json"]["transfer_id"], state)
+        settle_exports(tx, [(job["payload_json"]["transfer_id"], state)])
 
 
 def cancel(tx, job_id):

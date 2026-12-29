@@ -11,7 +11,7 @@ from app.modules.assets.schema import assets, uploads
 from app.modules.assets.jobs import enqueue_assets, pending_images
 from app.modules.ai.schema import providers, requests
 from app.modules.transfer.schema import transfers
-from app.modules.transfer.service import settle_export
+from app.modules.transfer.service import settle_exports
 from app.worker.queue import TERMINAL
 
 GRACE = 86400
@@ -67,17 +67,11 @@ def collect(db, at=None):
 
         expire(tx, at)
         # Reconcile terminal export jobs, including lease expiry after a process crash.
-        for tid, state in tx.conn.execute(
-            select(transfers.c.id, jobs.c.state)
-            .join(jobs, jobs.c.id == transfers.c.job_id)
-            .where(
-                transfers.c.library_id == tx.lid,
-                transfers.c.epoch == tx.epoch,
-                transfers.c.state == "pending",
-                jobs.c.state.in_(TERMINAL),
-            )
-        ):
-            settle_export(tx, tid, state)
+        finished = select(transfers.c.id, jobs.c.state).join(jobs, jobs.c.id == transfers.c.job_id).where(
+            transfers.c.library_id == tx.lid, transfers.c.epoch == tx.epoch,
+            transfers.c.state == "pending", jobs.c.state.in_(TERMINAL),
+        )
+        settle_exports(tx, tx.conn.execute(finished))
         # 离线草稿可能尚未上报。原件仅按部署机逐项确认清理。
         for u in tx.conn.execute(
             select(uploads).where(
