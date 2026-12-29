@@ -6,8 +6,29 @@ Inline and reference destinations are replaced while titles, code and line endin
 import posixpath
 import re
 import string
-from urllib.parse import quote, unquote
+from urllib.parse import quote, unquote, urlsplit
 from markdown_it import MarkdownIt
+from app.core.errors import require
+
+
+parser = MarkdownIt("commonmark")
+
+
+def local_links(markdown, path):
+    """Resolve relative destinations independently during preview and commit."""
+    links = {}
+    for token in parser.parse(markdown):
+        for child in token.children or ():
+            if child.type not in {"link_open", "image"}:
+                continue
+            url = child.attrGet("src") or child.attrGet("href") or ""
+            parsed = urlsplit(url)
+            if parsed.scheme or parsed.netloc or not parsed.path or parsed.path.startswith("/"):
+                continue
+            target = posixpath.normpath(posixpath.join(posixpath.dirname(path), unquote(parsed.path)))
+            require(not target.startswith("../"), "INVALID_ARCHIVE", "引用越出包范围", 422)
+            links[url] = target
+    return links
 
 
 def rewrite(markdown, replacements, *, relative_to=None):
@@ -26,7 +47,7 @@ def rewrite(markdown, replacements, *, relative_to=None):
         offsets.append(offsets[-1] + len(line))
     edits = []
     env = {}
-    blocks = MarkdownIt("commonmark").parse(markdown, env)
+    blocks = parser.parse(markdown, env)
     for reference in env.get("references", {}).values():
         if reference["href"] not in replacements:
             continue

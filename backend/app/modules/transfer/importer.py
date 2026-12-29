@@ -3,14 +3,12 @@
 from app.platform.files import file_sha256
 from app.modules.captures.diary import import_markdown
 import base64
-import posixpath
 import hashlib
 import io
 import mimetypes
-from urllib.parse import unquote, urlsplit
 from pathlib import PurePosixPath
 from sqlalchemy import select, update
-from app.core.types import uid, now, content_hash, name_parts
+from app.core.types import uid, now, name_parts
 from app.core.errors import require
 from app.infrastructure.runtime_gate import durable_write
 from app.modules.notes import service as notes
@@ -22,7 +20,7 @@ from app.modules.assets.schema import assets, refs
 from .schema import transfers
 from .service import find
 from .archive import unpack, verify
-from .links import rewrite
+from .links import local_links, rewrite
 
 
 def prepare(db, tx, cmd):
@@ -112,25 +110,11 @@ def prepare(db, tx, cmd):
             description=bundle.description,
             next_step=bundle.next_step,
         )
-    from markdown_it import MarkdownIt
-
     for n in plan:
-        ids = {}
-        for tok in MarkdownIt().parse(n["markdown"]):
-            for child in tok.children or []:
-                if child.type not in {"link_open", "image"}:
-                    continue
-                url = child.attrGet("src") or child.attrGet("href") or ""
-                parsed = urlsplit(url)
-                if parsed.scheme or parsed.netloc or not parsed.path or parsed.path.startswith("/"):
-                    continue
-                target = posixpath.normpath(
-                    posixpath.join(posixpath.dirname(n["path"]), unquote(parsed.path))
-                )
-                require(not target.startswith("../"), "INVALID_ARCHIVE", "引用越出包范围", 422)
-                if target in files and target not in paths:
-                    ids.setdefault(target, uid())
-        payload["asset_ids"][n["id"]] = ids
+        targets = local_links(n["markdown"], n["path"]).values()
+        payload["asset_ids"][n["id"]] = {
+            target: uid() for target in dict.fromkeys(targets) if target in files and target not in paths
+        }
     durable_write(file, data)
     tx.conn.execute(
         transfers.insert().values(
@@ -223,37 +207,11 @@ def commit(db, tx, id, cmd):
             planned.append((n, parent, exists))
     for n, parent, exists in planned:
         title = n["title"][:508] + "（导入）" if exists else n["title"]
-        notes.create(
-            tx,
-            New(
-                operation_id=cmd.operation_id,
-                library_epoch=tx.epoch,
-                folder_id=parent,
-                title=title,
-                markdown="",
-            ),
-            id=n["id"],
-        )
         body = import_markdown(tx.conn, tx.lid, n["markdown"])
-        from markdown_it import MarkdownIt
-
-        urls = set()
-        for tok in MarkdownIt().parse(body):
-            for child in tok.children or []:
-                if child.type in {"image", "link_open"}:
-                    url = child.attrGet("src") or child.attrGet("href")
-                    urls.add(url)
-        for url in urls:
-            parsed = urlsplit(url)
-            if parsed.scheme or parsed.netloc or not parsed.path or parsed.path.startswith("/"):
-                continue
-            target = posixpath.normpath(
-                posixpath.join(posixpath.dirname(n["path"]), unquote(parsed.path))
-            )
-            require(not target.startswith("../"), "INVALID_ARCHIVE", "引用越出包范围", 422)
-            replacement = None
+        replacements = {}
+        for url, target in local_links(body, n["path"]).items():
             if target in mapping:
-                replacement = "note:" + mapping[target]
+                replacements[url] = "note:" + mapping[target]
             elif target in files:
                 aid = p.get("asset_ids", {}).get(n["id"], {}).get(target) or uid()
                 if not tx.conn.scalar(select(assets.c.id).where(assets.c.id == aid)):
@@ -280,17 +238,13 @@ def commit(db, tx, id, cmd):
                             asset_id=aid, ref_kind="explicit", ref_owner_id=n["id"]
                         )
                     )
-                replacement = "asset:" + aid
-            if replacement:
-                body = rewrite(body, {url: replacement})
-        current = notes.get(tx.conn, tx.lid, n["id"])
-        current.update(markdown=body, content_hash=content_hash(current["title"], body))
-        for hook in notes.save_hooks:
-            hook(tx, current)
-        tx.conn.execute(
-            update(nt)
-            .where(nt.c.id == n["id"])
-            .values(markdown=body, content_hash=current["content_hash"])
+                replacements[url] = "asset:" + aid
+        # Materialize originals first so normal creation validates and indexes the final text once.
+        notes.create(
+            tx,
+            New(operation_id=cmd.operation_id, library_epoch=tx.epoch, folder_id=parent,
+                title=title, markdown=rewrite(body, replacements)),
+            id=n["id"],
         )
         made.append(n["id"])
     tx.conn.execute(update(transfers).where(transfers.c.id == id).values(state="succeeded"))
