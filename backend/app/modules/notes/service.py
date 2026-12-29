@@ -1,5 +1,5 @@
 from app.worker.registry import handlers
-from sqlalchemy import select, update, delete
+from sqlalchemy import delete, func, select, update
 from app.core.errors import require, Problem
 from app.core.types import uid, now, iso, content_hash
 from app.infrastructure.schema import cursors, settings, tombstones
@@ -249,12 +249,17 @@ def delete_confirm(tx, cmd):
     )
     require(p and p["target_type"] in {"note", "folder", "trash_note", "trash_folder"} and p["expires_at"] > now(), "TREE_CHANGED", "删除预览已过期")
     from . import impact
-    from .lifecycle import availability
 
     scope = impact.load(tx, p["target_type"], p["target_id"])
     h, _ = impact.evaluate(tx, [scope])[scope.id]
-    fs, ns = list(scope.folders), list(scope.notes)
     require(h == p["dependency_hash"], "TREE_CHANGED", "内容或附件已改变，请重新预览")
+    return mark_deleting(tx, scope, cmd.operation_id)
+
+
+def mark_deleting(tx, scope, operation_id):
+    from .lifecycle import availability
+
+    fs, ns = list(scope.folders), list(scope.notes)
     with availability(tx, ns, False):
         tx.conn.execute(update(notes).where(notes.c.id.in_(ns)).values(state="deleting"))
         if fs:
@@ -265,7 +270,7 @@ def delete_confirm(tx, cmd):
             for id in ns:
                 tx.change("note", id, 0, "delete")
     tx.bump_tree()
-    jid = enqueue(tx, "delete", {"notes": ns, "folders": fs}, "delete:" + cmd.operation_id)
+    jid = enqueue(tx, "delete", {"notes": ns, "folders": fs}, "delete:" + operation_id)
     return {"deletion_job_id": jid, "state": "deleting"}
 
 
@@ -273,30 +278,25 @@ def cleanup(db, job):
     from app.modules.captures.schema import capture_entries, period_bindings, inline_todos
 
     def action(tx):
-        # 逻辑删除时已经通知，清理不得重复推进任务，也不能重建已解绑的边。
-        for id in job["payload_json"]["notes"]:
-            require(tx.conn.scalar(select(notes.c.id).where(
-                notes.c.library_id == tx.lid, notes.c.id == id, notes.c.state == "deleting"
-            )), "NOTE_CHANGED", "Recheck the deletion job")
-            # 永久清理只解除此日记的投影。原速记和附件按捕捉 ID 独立保留。
+        ids = job["payload_json"]["notes"]
+        if ids:
+            # Recheck the entire job, including missing or duplicate members, before cleanup.
+            count = tx.conn.scalar(select(func.count()).select_from(notes).where(
+                notes.c.library_id == tx.lid, notes.c.id.in_(ids), notes.c.state == "deleting"))
+            require(count == len(ids), "NOTE_CHANGED", "Recheck the deletion job")
+            # Only remove diary projections. Captures and their original files remain independent.
             for table in (capture_entries, period_bindings):
-                tx.conn.execute(delete(table).where(table.c.library_id == tx.lid, table.c.note_id == id))
+                tx.conn.execute(delete(table).where(table.c.library_id == tx.lid, table.c.note_id.in_(ids)))
             tx.conn.execute(delete(inline_todos).where(
                 inline_todos.c.library_id == tx.lid, inline_todos.c.source_type == "note",
-                inline_todos.c.source_id == id))
-            tx.conn.execute(delete(versions).where(versions.c.note_id == id))
-            tx.conn.execute(delete(note_tags).where(note_tags.c.note_id == id))
-            tx.conn.execute(delete(notes).where(notes.c.id == id))
-            tx.conn.execute(
-                tombstones.insert().values(
-                    library_id=tx.lid,
-                    epoch=tx.epoch,
-                    entity_type="note",
-                    entity_id=id,
-                    delete_seq=tx.head["last_change_seq"],
-                    deleted_at=now(),
-                )
-            )
+                inline_todos.c.source_id.in_(ids)))
+            for table in (versions, note_tags):
+                tx.conn.execute(delete(table).where(table.c.note_id.in_(ids)))
+            tx.conn.execute(delete(notes).where(notes.c.id.in_(ids)))
+            tx.conn.execute(tombstones.insert(), [
+                dict(library_id=tx.lid, epoch=tx.epoch, entity_type="note", entity_id=nid,
+                     delete_seq=tx.head["last_change_seq"], deleted_at=now()) for nid in ids
+            ])
         fs = job["payload_json"]["folders"]
         if fs:
             tx.conn.execute(delete(closure).where(closure.c.descendant_id.in_(fs)))

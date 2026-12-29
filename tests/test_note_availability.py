@@ -215,3 +215,34 @@ def test_recycle_scope(client, db):
             latest = c.scalar(select(events.c.delta).where(
                 events.c.entity_id == tid, events.c.after_revision == 3))
             assert [d["note_id"] for d in latest["availability"]] == [other]
+
+
+def test_cleanup_rechecks_all_members_before_publishing_tombstones(client, sql_calls):
+    import pytest
+    from app.infrastructure.schema import tombstones
+    from app.worker.queue import claim
+
+    db = client.app.state.db
+    root = client.get("/api/v1/sections").json()["data"]["items"][0]["root_folder_id"]
+    folder = post(client, "/folders", parent_id=root, name="pending").json()["data"]["id"]
+    ids = [post(client, "/notes", folder_id=folder, markdown=uid()).json()["data"]["id"] for _ in range(4)]
+    live = post(client, "/notes", markdown="active").json()["data"]["id"]
+    token = post(client, "/deletion-previews", target_type="folder", target_id=folder).json()["data"]
+    assert post(client, "/deletions", preview_token=token["preview_token"]).is_success
+    job = claim(db)
+    assert job["type"] == "delete"
+    with db.engine.connect() as conn:
+        before = conn.execute(select(notes).order_by(notes.c.id)).all()
+    for stale in (ids[0], live, uid()):
+        with pytest.raises(Problem) as raised:
+            service.cleanup(db, {**job, "payload_json": {"notes": [*ids, stale], "folders": [folder]}})
+        assert raised.value.code == "NOTE_CHANGED"
+        with db.engine.connect() as conn:
+            assert conn.execute(select(notes).order_by(notes.c.id)).all() == before
+            assert not conn.scalar(select(tombstones.c.entity_id))
+    sql_calls.clear()
+    service.cleanup(db, job)
+    assert sum(s.startswith("DELETE FROM notes ") for s in sql_calls) == 1
+    with db.engine.connect() as conn:
+        assert set(conn.scalars(select(tombstones.c.entity_id))) == set(ids)
+        assert conn.execute(select(notes.c.id, notes.c.markdown)).all() == [(live, "active")]

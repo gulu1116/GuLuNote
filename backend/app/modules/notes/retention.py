@@ -1,12 +1,12 @@
 """Optional trash expiry. Never remove a subtree containing newer or restored material."""
 
 from datetime import datetime, timedelta, timezone
-from types import SimpleNamespace
+from itertools import chain
 from sqlalchemy import select
 from app.core.types import uid
 from app.modules.catalog.schema import folders, closure
 from .schema import notes
-from . import service, lifecycle
+from . import impact, lifecycle, service
 
 
 def expire(tx, at):
@@ -18,61 +18,41 @@ def expire(tx, at):
     covered = set()
     members = set()
     for table, kind in [(folders, "folder"), (notes, "note")]:
-        roots = list(
-            tx.conn.execute(
-                select(table.c.id)
-                .where(
-                    table.c.library_id == tx.lid,
-                    table.c.state == "trashed",
-                    table.c.trash_group_id == table.c.id,
-                    table.c.trashed_at < cutoff,
-                )
-                .order_by(table.c.trashed_at)
-            ).scalars()
+        if len(groups) == 20:
+            break
+        roots = tx.conn.execute(
+            select(table.c.id, table.c.revision).where(
+                table.c.library_id == tx.lid, table.c.state == "trashed",
+                table.c.trash_group_id == table.c.id, table.c.trashed_at < cutoff,
+            ).order_by(table.c.trashed_at)
         )
-        for id in roots:
-            if id in covered or len(groups) >= 20:
-                continue
-            current = tx.conn.execute(select(table).where(table.c.id == id)).mappings().first()
-            if not current or current["state"] != "trashed":
+        for id, revision in roots:
+            if len(groups) == 20:
+                break
+            if id in covered:
                 continue
             if kind == "folder":
-                ids = list(
-                    tx.conn.execute(
-                        select(closure.c.descendant_id).where(
-                            closure.c.library_id == tx.lid, closure.c.ancestor_id == id
-                        )
-                    ).scalars()
-                )
-                contents = list(
-                    tx.conn.execute(
-                        select(notes.c.state, notes.c.trashed_at).where(notes.c.folder_id.in_(ids))
-                    )
-                )
-                contents += list(
-                    tx.conn.execute(
-                        select(folders.c.state, folders.c.trashed_at).where(folders.c.id.in_(ids))
-                    )
-                )
-                if any(
-                    state != "trashed" or not trashed_at or trashed_at >= cutoff
-                    for state, trashed_at in contents
-                ):
-                    continue
+                subtree = tx.conn.execute(select(closure.c.descendant_id.label("id"), folders.c.state,
+                                                 folders.c.trashed_at)
+                    .outerjoin(folders, closure.c.descendant_id == folders.c.id)
+                    .where(closure.c.library_id == tx.lid, closure.c.ancestor_id == id)).all()
+                ids = {r.id for r in subtree}
                 if covered.intersection(ids):
                     continue
+                contents = tx.conn.execute(select(notes.c.id, notes.c.state, notes.c.trashed_at)
+                                           .where(notes.c.folder_id.in_(ids))).all()
+                if any(row.state != "trashed" or not row.trashed_at or row.trashed_at >= cutoff
+                       for row in chain(subtree, contents)):
+                    continue
                 covered.update(ids)
-                members.update(tx.conn.scalars(select(notes.c.id).where(notes.c.folder_id.in_(ids))))
-            elif id in members:
-                continue
-            else:
+                members.update(row.id for row in contents)
+                groups.append(impact.load(tx, "trash_folder", id))
+            elif id not in members:
                 members.add(id)
-            groups.append(("trash_" + kind, id))
+                groups.append(impact.Scope.note(id, revision, "trash_note"))
     if groups:
+        # These disjoint groups were selected under the same library lock. There is no client round trip.
         with lifecycle.availability(tx, members, False):
-            for kind, target in groups:
-                preview = lifecycle.preview(tx, kind, target)
-                service.delete_confirm(
-                    tx, SimpleNamespace(preview_token=preview["preview_token"], operation_id=uid())
-                )
+            for scope in groups:
+                service.mark_deleting(tx, scope, uid())
     return len(groups)
