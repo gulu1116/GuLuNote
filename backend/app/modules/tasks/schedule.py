@@ -6,7 +6,6 @@ from hmac import compare_digest
 from sqlalchemy import select
 
 from app.core.errors import require
-from app.infrastructure.edit import proof
 from app.infrastructure.schema import events
 from . import dates
 
@@ -73,7 +72,7 @@ def prepare(tx, old, fields, *, archive=False, restore=None):
     return updates, bool(archive or restore or clears_future), clock
 
 
-def preview(db, tx, old, cmd, *, confirm=False):
+def preview(tx, old, cmd, *, confirm=False):
     fields = cmd.fields.model_dump(exclude_unset=True)
     updates, required, clock = prepare(
         tx, old, fields, archive=cmd.archive_day_a, restore=cmd.restore_day_a_event_id
@@ -93,7 +92,7 @@ def preview(db, tx, old, cmd, *, confirm=False):
         add=cmd.add_note_ids,
         remove=cmd.remove_note_ids,
     )
-    signed = proof(db, tx.conn, tx.library, "task-schedule", old, state)["edit_token"]
+    signed = tx.sign("task-schedule", old, state)["edit_token"]
     if confirm:
         require(
             cmd.preview_token and compare_digest(signed.encode(), cmd.preview_token.encode()),

@@ -215,7 +215,7 @@ def target_hash(db, tx, kind, tid):
     if kind == "project":
         return digest([tid, row["revision"]])
     if kind == "task":
-        return task_proof(db, tx.conn, tx.library, row)["state_hash"]
+        return task_proof(tx.conn, tx.lid, row, tx.sign)["state_hash"]
     # 引用方可独立修改，目标修订相同不足以证明仍可回收。
     linked = list(tx.conn.scalars(select(captures.c.capture_id).where(
         captures.c.library_id == tx.lid, captures.c.source_id == tid).order_by(captures.c.capture_id)))

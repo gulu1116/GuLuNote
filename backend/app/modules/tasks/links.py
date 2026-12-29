@@ -6,7 +6,7 @@ from sqlalchemy import case, func, select, tuple_, update
 
 from app.core.errors import require
 from app.core.types import now
-from app.infrastructure.edit import proof, proof_factory
+from app.infrastructure.edit import proof_factory
 from app.infrastructure.schema import events, tombstones
 from app.modules.catalog.queries import blocked_folders
 from app.modules.notes.schema import notes
@@ -16,10 +16,10 @@ from .read import AVAILABLE_TASK, find, public
 from app.modules.properties import TASK_FIELDS
 
 
-def task_proof(db, conn, library, row):
-    blocked = blocked_folders(library["id"])
+def task_proof(conn, lid, row, sign):
+    blocked = blocked_folders(lid)
     available = select(notes.c.id).where(
-        notes.c.library_id == library["id"],
+        notes.c.library_id == lid,
         notes.c.state == "active",
         notes.c.folder_id.not_in(blocked),
     )
@@ -28,7 +28,7 @@ def task_proof(db, conn, library, row):
     ).order_by(edges.c.note_id)
     links = [list(r) for r in conn.execute(query)]
     state = dict(public(row), links=links)
-    return {**proof(db, conn, library, "task", row, state), "note_ids": [r[0] for r in links]}
+    return {**sign("task", row, state), "note_ids": [r[0] for r in links]}
 
 
 def projected(conn, lid, condition):
@@ -63,10 +63,14 @@ def projected(conn, lid, condition):
 def signed_rows(db, conn, library, rows):
     if not rows:
         return []
-    grouped = defaultdict(list)
-    state = defaultdict(list)
     for row in rows:
         require(row["library_id"] == library["id"], "NOT_FOUND", "Task not found", 404)
+    return _describe(conn, library, rows, proof_factory(db, conn, library))
+
+
+def _describe(conn, library, rows, sign):
+    grouped = defaultdict(list)
+    state = defaultdict(list)
     ids = [row["id"] for row in rows]
     for row, reason in projected(conn, library["id"], edges.c.task_id.in_(ids)):
         grouped[row.task_id].append({
@@ -76,7 +80,6 @@ def signed_rows(db, conn, library, rows):
         # 与 task_proof 的 [ID, 原值, 实际有效性] 完全一致。
         state[row.task_id].append([row.note_id, row.is_broken, reason is None])
     scheduled = reminders.rows(conn, library, "task", ids)
-    sign = proof_factory(db, conn, library)
     result = []
     for row in rows:
         tid = row["id"]
@@ -148,9 +151,9 @@ def touch_tasks(tx, stamps):
         ))
 
 
-def signed(db, tx, id, removed=()):
+def signed(tx, id, removed=()):
     row = find(tx.conn, tx.lid, id)
-    result = signed_rows(db, tx.conn, tx.library, [row])[0]
+    result = _describe(tx.conn, tx.library, [row], tx.sign)[0]
     result["event_id"] = tx.conn.scalar(select(events.c.id).where(
         events.c.library_id == tx.lid, events.c.epoch == tx.epoch,
         events.c.entity_type == "task", events.c.entity_id == id,

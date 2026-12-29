@@ -286,7 +286,7 @@ def register(app):
             if kind == "task":
                 from app.modules.tasks.service import execute
 
-                return execute(db, tx, id, cmd, "restore")
+                return execute(tx, id, cmd, "restore")
             # transact has already checked any supplied version against the locked head.
             # Older requests may omit it only when replaying a committed result.
             require(cmd.authorization_version is not None, "AUTHORIZATION_CHANGED",

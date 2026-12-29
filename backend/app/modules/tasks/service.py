@@ -85,28 +85,28 @@ def create_tasks(tx, drafts):
         yield from (row["id"] for row, _, _ in batch)
 
 
-def execute(db, tx, id, cmd, action):
+def execute(tx, id, cmd, action):
     """One locked edit proof, including unavailable note links. Sign the result after applying changes."""
     old = find(tx.conn, tx.lid, id)
-    current = task_proof(db, tx.conn, tx.library, old)
+    current = task_proof(tx.conn, tx.lid, old, tx.sign)
     check(cmd, current, cmd.expected_revision)
     if action in ("edit", "patch"):
-        edit(db, tx, old, cmd, set(current["note_ids"]), patch=action == "patch")
+        edit(tx, old, cmd, set(current["note_ids"]), patch=action == "patch")
     elif action == "undo":
         undo(tx, old, cmd.event_id)
     else:
         transition(tx, old, action, getattr(cmd, "reason", None))
-    return signed(db, tx, id, cmd.remove_note_ids if action == "patch" else ())
+    return signed(tx, id, cmd.remove_note_ids if action == "patch" else ())
 
 
-def edit(db, tx, old, cmd, existing, *, patch):
+def edit(tx, old, cmd, existing, *, patch):
     require(not old["trashed_at"] and not old["cancelled_at"], "REVISION_CONFLICT", "Inactive task")
     if patch:
         add, remove = set(cmd.add_note_ids), set(cmd.remove_note_ids)
         require(not add & remove, "INVALID_INPUT", "Conflicting link changes", 422)
         require(remove <= existing, "REVISION_CONFLICT", "Check removed links and refresh")
         fields = cmd.fields
-        updates = schedule.preview(db, tx, old, cmd, confirm=True)
+        updates = schedule.preview(tx, old, cmd, confirm=True)
     else:
         submitted = set(cmd.note_ids) if "note_ids" in cmd.model_fields_set else existing
         require(existing <= submitted, "REVISION_CONFLICT", "Keep all links and refresh")

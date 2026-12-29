@@ -46,6 +46,8 @@ def test_task_edit_keeps_unavailable_links_until_explicit_removal(client, sql_ca
     removed = client.patch(path, json={**origin(changed), "operation_id": uid(), **keep}).json()["data"]
     assert removed["note_ids"] == [a] and removed["note_task_counts"] == {a: 1, b: 0}
     assert int(removed["revision"]) == int(changed["revision"]) + 1
+    heads_read = [q for q in sql_calls if "FROM library_heads" in q]
+    assert len(heads_read) == 2 and all("FOR UPDATE" in q for q in heads_read)
     assert not any("SELECT task_note_links.note_id FROM task_note_links" in " ".join(q.split())
                    for q in sql_calls)
 
@@ -387,8 +389,8 @@ def test_task_casefold_pages(client, db):
 
 def test_task_snapshot_proofs(client, db):
     from sqlalchemy import event
-    from app.modules.tasks.links import task_proof
-    from app.modules.tasks.links import signed_rows
+    from app.infrastructure.edit import proof_factory
+    from app.modules.tasks.links import task_proof, signed_rows
     from app.modules.tasks.schema import tasks
 
     def create(path, **fields):
@@ -414,7 +416,8 @@ def test_task_snapshot_proofs(client, db):
         signed = signed_rows(db, conn, library, batch)
         assert len(calls) == 1
         for row, result in zip(batch, signed):
-            assert result["edit_token"] == task_proof(db, conn, library, row)["edit_token"]
+            sign = proof_factory(db, conn, library)
+            assert result["edit_token"] == task_proof(conn, library["id"], row, sign)["edit_token"]
         assert len(calls) == 3
 
     page = client.get("/api/v1/tasks", params={"note_id": ids[0]}).json()["data"]

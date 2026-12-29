@@ -92,10 +92,10 @@ def register(app):
 
     @app.post("/api/v1/tasks")
     def create(cmd: New, request: Request):
-        return write_command(request, cmd, lambda tx: links.signed(db, tx, service.save(tx, cmd)["id"]))
+        return write_command(request, cmd, lambda tx: links.signed(tx, service.save(tx, cmd)["id"]))
 
     def change(request, id, cmd, action):
-        return write_command(request, cmd, lambda tx: service.execute(db, tx, id, cmd, action))
+        return write_command(request, cmd, lambda tx: service.execute(tx, id, cmd, action))
 
     @app.put("/api/v1/tasks/{id}")
     def edit(id: str, cmd: Edit, request: Request):
@@ -112,8 +112,8 @@ def register(app):
             old = find(conn, tx.lid, id)
             require(cmd.library_epoch == tx.epoch and not old["cancelled_at"] and not old["trashed_at"],
                     "REVISION_CONFLICT", "Refresh the task")
-            check(cmd, links.task_proof(db, conn, tx.library, old), cmd.expected_revision)
-            return response(request, schedule.preview(db, tx, old, cmd), tx.epoch)
+            check(cmd, links.task_proof(tx.conn, tx.lid, old, tx.sign), cmd.expected_revision)
+            return response(request, schedule.preview(tx, old, cmd), tx.epoch)
 
     @app.put("/api/v1/tasks/{id}/completion")
     def completion(id: str, cmd: Complete, request: Request):
