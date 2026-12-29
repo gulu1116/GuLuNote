@@ -66,3 +66,26 @@ def test_document_goal_and_stale_inputs(client):
     assert state(client, n)["goal"]["achieved"]
     assert post(client, path, **proof, action="cut", offset=1, body="不同").status_code == 409
     assert len(state(client, n)["drafts"]) == 1
+
+
+def test_diary_marker_counts_for_goal_but_not_word_history(client, db):
+    from test_time_reports import history, stats
+
+    history(db, True)
+    nid = post(client, "/notes", markdown="甲").json()["data"]["id"]
+    path = "/writing/" + nid
+    proof = original(client, nid)
+    assert post(client, path, **proof, action="goal", target=3).is_success
+    assert not state(client, nid)["goal"]["achieved"]
+    body = "## [快速捕捉](#day-cafe)\n\n乙\n"
+    assert post(client, path, **proof, action="add", body=body).is_success
+    draft, = state(client, nid)["drafts"]
+    move = dict(
+        **proof, operation_id=uid(), action="insert", draft_id=draft["id"],
+        draft_revision=draft["revision"],
+    )
+    for _ in range(2):
+        assert post(client, path, **move).is_success
+    assert state(client, nid)["goal"]["achieved"]
+    assert sum(stats(client)["words"].values()) == 1
+    assert client.get("/api/v1/notes/" + nid).json()["data"]["markdown"] == body + "甲"

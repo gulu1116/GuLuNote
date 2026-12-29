@@ -8,7 +8,8 @@ from app.modules.catalog.service import folder, require_folder
 from app.modules.search.indexing import index
 from app.worker.jobs import enqueue, publish
 from .commands import NoteDraft
-from .document_parser import parse
+from app.modules.writing.progress import achieve, record
+from .document_parser import Markdown, parse
 from .schema import notes, versions, previews
 
 save_hooks = []
@@ -78,8 +79,13 @@ def setting(c, lid, key, default):
     return r[0] if r else default
 
 
-def run_save_hooks(tx, n):
-    document = parse(n["markdown"], with_todos=True)
+def run_save_hooks(tx, n, *, previous=None, edited_at=None):
+    text = Markdown(n["markdown"])
+    if previous is not None:
+        record(tx, n["id"], previous, text, edited_at=edited_at)
+        achieve(tx, n["id"], text)
+    document = text.document(with_todos=True)
+    del text
     for hook in save_hooks:
         hook(tx, n, document)
     return document.asset_ids
@@ -149,12 +155,9 @@ def save(tx, original, markdown, *, title=None, writer_id=None, client_seq="1",
         values.update(markdown=markdown, updated_at=stamp, content_updated_at=stamp, content_inferred=False)
     n = {**original, **values}
     if changed:
-        if user_edit:
-            from app.modules.reflection.activity import record
-            from app.modules.writing.service import achieve
-            record(tx, id, previous, n["markdown"], edited_at=edited_at)
-            achieve(tx, n)
-        asset_ids = run_save_hooks(tx, n)
+        asset_ids = run_save_hooks(
+            tx, n, previous=previous if user_edit else None, edited_at=edited_at
+        )
     else:
         index(tx, n)
         asset_ids = None

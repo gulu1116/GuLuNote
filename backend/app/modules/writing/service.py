@@ -1,7 +1,6 @@
 """Document-local drafts and versioned goals, separate from editor recovery."""
 
 from datetime import date
-import re
 from typing import Literal
 
 from pydantic import Field
@@ -12,28 +11,10 @@ from app.core.types import Counter, Expected, iso, now, uid
 from app.infrastructure.edit import check
 from app.modules import features
 from app.modules.notes import service as notes
-from app.modules.notes.document_parser import parse, parser
+from app.modules.notes.document_parser import Markdown, parse
 from app.modules.notes.editing import detail
-from app.modules.tasks.dates import Clock
+from .progress import achieve, latest, word_count as word_count
 from .schema import drafts, goals
-
-
-# 与编辑端相同，API 2 等英文编号视作一个词。
-WORDS = re.compile(
-    r"[\u3400-\u9fff\uf900-\ufaff\U00020000-\U000323af\u3040-\u30ff\uac00-\ud7a3]|[A-Za-zÀ-ÖØ-öø-ÿ]+[0-9]*(?:[ \t]+[0-9]+)?|[0-9]+"
-)
-URL = re.compile(r"https?://[^\s<>]+", re.I)
-
-
-def word_count(markdown):
-    count = 0
-    for token in parser.parse(markdown):
-        if token.type != "inline":
-            continue
-        for part in token.children or []:
-            if part.type in ("text", "code_inline"):
-                count += len(WORDS.findall(URL.sub(" ", part.content)))
-    return count
 
 
 class Edit(Expected):
@@ -46,34 +27,6 @@ class Edit(Expected):
     goal_id: str | None = None
     target: int | None = Field(None, gt=0, le=100000000, strict=True)
     deadline: date | None = None
-
-
-def latest(conn, lid, nid):
-    return (
-        conn.execute(
-            select(goals)
-            .where(goals.c.library_id == lid, goals.c.note_id == nid)
-            .order_by(goals.c.created_at.desc(), goals.c.id.desc())
-            .limit(1)
-        )
-        .mappings()
-        .first()
-    )
-
-
-def achieve(tx, n):
-    goal = latest(tx.conn, tx.lid, n["id"])
-    if (
-        goal
-        and not goal["achieved"]
-        and features.local(tx.conn, tx.library)["writing_enabled"]["value"]
-        and word_count(n["markdown"]) >= goal["target"]
-    ):
-        tx.conn.execute(
-            update(goals)
-            .where(goals.c.id == goal["id"])
-            .values(achieved=Clock.read(tx.conn, tx.library).today)
-        )
 
 
 def enabled(conn, lib):
@@ -133,7 +86,7 @@ def submit(db, tx, nid, cmd):
                 created_at=now(),
             )
         )
-        achieve(tx, n)
+        achieve(tx, nid, Markdown(n["markdown"]))
     else:
         draft = None
         if action in ("insert", "replace", "delete", "edit"):

@@ -1,4 +1,6 @@
 import re
+from dataclasses import dataclass
+from functools import cached_property
 from markdown_it import MarkdownIt
 from markdown_it.rules_inline import link, autolink
 from typing import NamedTuple
@@ -56,24 +58,55 @@ class Document(NamedTuple):
     todos: list[dict]
 
 
-def parse(markdown, *, with_todos=False):
-    note_ids = set()
-    asset_ids = set()
-    tokens = parser.parse(markdown)
-    for token in tokens:
-        for child in token.children or []:
-            if child.type not in {"link_open", "image"}:
+# 与编辑端相同，API 2 等英文编号视作一个词。
+WORDS = re.compile(
+    r"[\u3400-\u9fff\uf900-\ufaff\U00020000-\U000323af\u3040-\u30ff\uac00-\ud7a3]|[A-Za-zÀ-ÖØ-öø-ÿ]+[0-9]*(?:[ \t]+[0-9]+)?|[0-9]+"
+)
+URL = re.compile(r"https?://[^\s<>]+", re.I)
+
+
+@dataclass(frozen=True)
+class Markdown:
+    """One source, parsed lazily for the duration of a single edit."""
+
+    source: str
+
+    @cached_property
+    def tokens(self):
+        return parser.parse(self.source)
+
+    @cached_property
+    def words(self):
+        count = 0
+        for token in self.tokens:
+            if token.type != "inline":
                 continue
-            url = child.attrGet("href") or child.attrGet("src") or ""
-            kind, sep, id = url.partition(":")
-            if sep and kind in {"note", "asset"}:
-                try:
-                    if str(UUID(id)) == id:
-                        (note_ids if kind == "note" else asset_ids).add(id)
-                except ValueError:
-                    pass
-    todos = list(checkboxes(markdown, tokens)) if with_todos else []
-    return Document(note_ids, asset_ids, todos)
+            for part in token.children or []:
+                if part.type in ("text", "code_inline"):
+                    count += len(WORDS.findall(URL.sub(" ", part.content)))
+        return count
+
+    def document(self, *, with_todos=False):
+        note_ids = set()
+        asset_ids = set()
+        for token in self.tokens:
+            for child in token.children or []:
+                if child.type not in {"link_open", "image"}:
+                    continue
+                url = child.attrGet("href") or child.attrGet("src") or ""
+                kind, sep, id = url.partition(":")
+                if sep and kind in {"note", "asset"}:
+                    try:
+                        if str(UUID(id)) == id:
+                            (note_ids if kind == "note" else asset_ids).add(id)
+                    except ValueError:
+                        pass
+        todos = list(checkboxes(self.source, self.tokens)) if with_todos else []
+        return Document(note_ids, asset_ids, todos)
+
+
+def parse(markdown):
+    return Markdown(markdown).document()
 
 
 def located(rule):

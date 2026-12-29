@@ -1,58 +1,15 @@
 """Aggregate only explicit edits. Never store text or local life settings here."""
 
 from collections import Counter
-from datetime import UTC, timedelta
-import re
+from datetime import timedelta
 
 from sqlalchemy import select
 
 from app.core.errors import require
 from app.core.types import iso, now
-from app.infrastructure.schema import events, heads, settings
+from app.infrastructure.schema import events, heads
 from app.modules import features
 from app.modules.tasks.dates import local
-
-MARKER = re.compile(r"(?m)^(?:## )?\[(?:快速捕捉|速记)\]\(#(?:day|capture)-[\da-f-]+\)\s*$")
-
-
-def record(tx, ident, before, after, *, edited_at=None, active=True):
-    if before == after:
-        return
-    enabled = {
-        k
-        for k, value in tx.conn.execute(
-            select(settings.c.key, settings.c.value_json).where(
-                settings.c.library_id == tx.lid, settings.c.key.in_(features.RECORDING)
-            )
-        )
-        if value is True
-    }
-    if not enabled:
-        return
-    stamp = now()
-    if edited_at is not None:
-        stamp = min(stamp, edited_at.astimezone(UTC).replace(tzinfo=None))
-        # Never backfill offline edits that predate the latest opt-in.
-        for key, changed in tx.conn.execute(
-            select(events.c.action, events.c.occurred_at).where(
-                events.c.library_id == tx.lid,
-                events.c.entity_type == "recording",
-                events.c.occurred_at > stamp,
-                events.c.action.in_(enabled),
-            )
-        ):
-            enabled.discard(key)
-    delta = {}
-    if active and "activity_history_enabled" in enabled:
-        delta["active"] = True
-    if "word_history_enabled" in enabled:
-        from app.modules.writing.service import word_count
-
-        net = word_count(MARKER.sub("", after)) - word_count(MARKER.sub("", before))
-        if net:
-            delta["net"] = net
-    if delta:
-        tx.event("writing", ident, "edit", None, None, delta=delta, at=stamp)
 
 
 def stats(conn, lib, start, end):
