@@ -2639,6 +2639,92 @@ it("keeps unsaved input when draft and outbox writes fail", async () => {
   expect(calls.filter((c) => c.path.endsWith("/content"))).toHaveLength(0);
 });
 
+function mockLazyPage(items: (params: URLSearchParams) => unknown[]) {
+  const origin = { library_epoch: epoch, library_id: "lib", tree_revision: "1" };
+  const base = fetch;
+  vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+    const { pathname: path, searchParams } = new URL(url, "http://localhost");
+    if (path.endsWith("/bootstrap")) {
+      const { data } = await (await base(url, options)).json();
+      data.capabilities.lazy_notes = true;
+      return Response.json({ data });
+    }
+    if (path.endsWith("/sync/catalog"))
+      return Response.json({ data: { ...origin, tags: [], assets: [], folders: [] } });
+    if (path.endsWith("/notes"))
+      return Response.json({ data: { ...origin, items: items(searchParams) } });
+    return base(url, options);
+  });
+}
+
+it("retains complete matching bodies and ordered associations when refreshing a lazy page", async () => {
+  const previous = await server.loadServer();
+  const sample = previous.notes[0];
+  const ids = ["a", "b", "changed", "unloaded", "otherEpoch"];
+  previous.notes = ids.map((id) => ({
+    ...sample,
+    id,
+    libraryEpoch: id === "otherEpoch" ? "old" : epoch,
+    body: "正文" + id,
+    contentHash: "hash" + id,
+    bodyLoaded: id !== "unloaded",
+  }));
+  const owners = ["b", "a", "otherEpoch", "b", "unloaded", "a", "changed"];
+  let versionReads = 0, assetReads = 0;
+  previous.versions = owners.map((noteId, i) => ({
+    get noteId() { versionReads++; return noteId; },
+    id: "v" + i, title: "旧标题", body: "版本" + i, createdAt: note.created_at,
+  }));
+  previous.assets = owners.map((noteId, i) => ({
+    get noteId() { assetReads++; return noteId; },
+    id: "f" + i, name: "附件" + i, size: 5, type: "text/plain", createdAt: note.created_at,
+  }));
+  mockLazyPage(() => ids.map((id) => ({
+    ...note, id, content_hash: "hash" + id, revision: id === "changed" ? "2" : "1",
+  })));
+  calls.length = 0;
+  const next = await server.loadServer();
+  expect(next.notes.map((n) => n.body)).toEqual(["正文a", "正文b", "", "", ""]);
+  expect(versionReads).toBe(owners.length);
+  // The four retained attachments are also serialized into the catalog cache.
+  expect(assetReads).toBe(owners.length + 4);
+  expect(next.versions.map((v) => v.id)).toEqual(["v1", "v5", "v0", "v3"]);
+  expect(next.assets.map((a) => a.id)).toEqual(["f1", "f5", "f0", "f3"]);
+  expect(calls.some((c) => c.path.endsWith("/note-bundles"))).toBe(false);
+});
+
+it("rechecks published attachments after waiting for an offline pin", async () => {
+  const cache = await import("../src/data/note-cache");
+  const db = await cache.local;
+  const initial = await server.loadServer();
+  const ids = ["first", note.id, "last"];
+  const notes = ids.map((id) => ({ ...initial.notes[0], id }));
+  const files = ["first", "last"].map((noteId) => ({
+    id: noteId, noteId, name: "初始", size: 1, type: "text/plain", createdAt: note.created_at,
+  }));
+  const snapshot = { ...initial, notes, assets: files };
+  server.publish(snapshot);
+  await db.put("state", [{ section: "inbox", folderId: null }], "offline_pins");
+  const pinBundle = cache.pinBundle;
+  const pinned = vi.spyOn(cache, "pinBundle").mockImplementation(async (...args) => {
+    const body = await pinBundle(...args);
+    server.publish({ ...snapshot, assets: files.map((f) => ({ ...f, name: "更新" })) });
+    return body;
+  });
+  mockLazyPage((params) =>
+    (params.has("section_id") ? [note.id] : ids).map((id) => ({ ...note, id, content_hash: "h1" })),
+  );
+  try {
+    const next = await server.loadServer();
+    expect(pinned).toHaveBeenCalledTimes(1);
+    expect(next.assets.map((a) => [a.noteId, a.name])).toEqual([
+      ["first", "初始"], ["last", "更新"],
+    ]);
+  } finally {
+    pinned.mockRestore();
+  }
+});
+
 it("reads one scoped page and only requested branches without pruning unloaded bodies", async () => {
   const { local } = await import("../src/data/note-cache");
   const db = await local;

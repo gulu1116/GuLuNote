@@ -209,17 +209,19 @@ async function fetchServer(): Promise<LibraryData> {
         assets: (catalog.assets as any[]).map(readAsset),
       }
     : await readBodies(headers.map((h) => h.id), epoch, directory);
+  function attach(bundle: Pick<LibraryData, "assets" | "versions">) {
+    if (partial) assets.push(...bundle.assets);
+    vs.push(...bundle.versions);
+  }
   if (boot.capabilities.lazy_notes) {
+    let indexed: LibraryData | undefined;
+    let details: ReturnType<typeof groupBodies> | undefined;
     for (const [position, n] of ns.entries()) {
       n.excerpt ||= "";
       n.cached = cacheMatches(n, index[n.id]);
-      const candidate = previousMap.get(n.id);
-      const previous =
-        candidate &&
-        candidate.libraryEpoch === epoch &&
-        candidate.bodyLoaded !== false
-          ? candidate
-          : undefined;
+      let previous = previousMap.get(n.id);
+      if (previous && (previous.libraryEpoch !== epoch || previous.bodyLoaded === false))
+        previous = undefined;
       if (pinned.has(n.id)) {
         // Reuse the same package a cold open would accept. A previously
         // loaded row can have a stale grant even at an identical revision.
@@ -228,8 +230,7 @@ async function fetchServer(): Promise<LibraryData> {
         n.cached = !!saved;
         if (saved && keepLoaded.has(n.id)) {
           ns[position] = { ...saved.note, cached: true };
-          if (partial) assets.push(...saved.assets);
-          vs.push(...saved.versions);
+          attach(saved);
         }
         continue;
       }
@@ -244,9 +245,12 @@ async function fetchServer(): Promise<LibraryData> {
         n.tags = previous.tags;
         n.body = previous.body;
         n.bodyLoaded = true;
-        if (partial)
-          assets.push(...state.assets.filter((a) => a.noteId === n.id));
-        vs.push(...state.versions.filter((v) => v.noteId === n.id));
+        // A pin lookup may yield to a newer published snapshot.
+        if (!details || indexed !== state) {
+          indexed = state;
+          details = groupBodies({ versions: state.versions, assets: partial ? state.assets : [] });
+        }
+        attach(details(n));
       }
     }
   }
@@ -282,12 +286,11 @@ async function fetchServer(): Promise<LibraryData> {
     bodies.notes.push(...loaded);
     bodies.assets.push(...aa);
     bodies.versions.push(...versions);
-    for (const { note, assets: files, versions: history } of received.values()) {
-      const at = needed.get(note.id)!;
-      if (keepLoaded.has(note.id)) {
-        ns[at] = note;
-        if (partial) assets.push(...files);
-        vs.push(...history);
+    for (const bundle of received.values()) {
+      const at = needed.get(bundle.note.id)!;
+      if (keepLoaded.has(bundle.note.id)) {
+        ns[at] = bundle.note;
+        attach(bundle);
       } else ns[at].cached = true;
     }
   }
