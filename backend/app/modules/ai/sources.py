@@ -106,7 +106,7 @@ def task_query(tx, scope, allowed):
         query = query.where(
             tasks.c.id.in_(
                 select(task_links.c.task_id).where(
-                    task_links.c.note_id.in_(list(allowed)), task_links.c.is_broken.is_(False)
+                    task_links.c.note_id.in_(allowed), task_links.c.is_broken.is_(False)
                 )
             )
         )

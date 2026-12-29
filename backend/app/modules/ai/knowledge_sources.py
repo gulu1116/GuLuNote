@@ -1,11 +1,14 @@
 """Source snapshots and local change detection for confirmed knowledge outputs."""
 
+from sqlalchemy import select
+
 from app.core.types import digest
 from app.core.errors import Problem
 from app.modules.notes import service as notes
 from app.modules.catalog.service import path
-from . import task_history
-from . import global_extras, retrieval, sources
+from . import global_extras, retrieval, sources, task_history
+from .history import readable
+from .schema import requests, citations
 
 
 def snapshot(tx, evidence):
@@ -22,8 +25,22 @@ def snapshot(tx, evidence):
     return rows
 
 
+def card_tasks(tx, request_id):
+    if not request_id:
+        return {}
+    request = tx.conn.execute(select(requests.c.kind, requests.c.state, requests.c.scope_json,
+                                     requests.c.result_json).where(
+        requests.c.id == request_id, readable(requests, tx.library))).mappings().first()
+    if not request:
+        return {}
+    evidence = tx.conn.execute(select(citations).where(
+        citations.c.request_id == request_id, citations.c.source_kind == "task")).mappings()
+    return task_history.resolve(tx, request, evidence, card=True)
+
+
 def inspect(tx, snapshots, request_id=None):
     result = []
+    tasks = None
     for old in snapshots:
         item = {**old, "status": "current", "current_excerpt": old.get("excerpt", "")}
         try:
@@ -48,7 +65,9 @@ def inspect(tx, snapshots, request_id=None):
                     item.update(status="changed", current_title=project["title"],
                                 current_excerpt=project["excerpt"])
             elif old["kind"] == "task":
-                t, unchanged = task_history.compare(tx, request_id, old, card=True)
+                if tasks is None:
+                    tasks = card_tasks(tx, request_id)
+                t, unchanged = task_history.compare(tasks, old.get("id"), old)
                 if not unchanged:
                     item.update(
                         status="changed", current_excerpt=t["title"] + "\n" + t["description"]

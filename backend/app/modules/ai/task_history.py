@@ -1,14 +1,11 @@
 """Read-only comparison of the original task citation, including legacy snapshots."""
 import re
+from collections import defaultdict
 
-from sqlalchemy import select
-
-from app.core.errors import require
+from app.core.errors import Problem, require
 from app.modules.notes.schema import notes
 from app.modules.tasks.schema import tasks
 from . import sources
-from .history import readable
-from .schema import requests, citations
 
 # Old citations have no separate state/plan columns. Parse after the exact title,
 # leaving the description (including embedded field names and newlines) intact.
@@ -22,33 +19,42 @@ def _check(condition):
     require(condition, "SOURCES_CHANGED", "待办来源不可核对")
 
 
-def compare(tx, request_id, old, *, card=False):
-    """Return current row and content equivalence. Never grants write or dispatch."""
-    task_id = old.get("id" if card else "source_id")
-    _check(task_id and request_id)
-    request = tx.conn.execute(select(requests).where(
-        requests.c.id == request_id, readable(requests, tx.library),
-        requests.c.kind == "question", requests.c.state == "completed"
-    )).mappings().first()
-    _check(request)
+def resolve(tx, request, evidence, *, card=False):
+    """Resolve unique task citations only within this readable request's original scope."""
+    if request["kind"] != "question" or request["state"] != "completed":
+        return {}
     scope = request["scope_json"]
-    _check((scope.get("include_tasks") is True or scope.get("include_global") is True) and
-           ("task_ids" not in scope or task_id in scope["task_ids"]))
-    matches = tx.conn.execute(select(citations).where(
-        citations.c.request_id == request_id, citations.c.source_kind == "task",
-        citations.c.source_id == task_id)).mappings().all()
-    _check(len(matches) == 1)
-    source = matches[0]
-    _check(source["state"] == "active" and source["source_id"] == task_id and
-           all(old.get(k) == source[k] for k in ("title", "excerpt", "source_revision", "content_hash")))
-    if card:
-        _check(source["evidence_id"] in (request["result_json"] or {}).get("citations", []))
-    allowed = tx.conn.scalars(sources.eligible(tx, scope).with_only_columns(notes.c.id))
-    row = tx.conn.execute(sources.task_query(tx, scope, allowed).where(
-        tasks.c.id == task_id)).mappings().first()
+    if scope.get("include_tasks") is not True and scope.get("include_global") is not True:
+        return {}
+    matches = defaultdict(list)
+    for source in evidence:
+        if source["source_kind"] == "task" and source["source_id"]:
+            matches[source["source_id"]].append(source)
+    cited = (request["result_json"] or {}).get("citations", []) if card else None
+    unique = {id: rows[0] for id, rows in matches.items()
+              if len(rows) == 1 and rows[0]["state"] == "active"
+              and ("task_ids" not in scope or id in scope["task_ids"])
+              and (not card or rows[0]["evidence_id"] in cited)}
+    if not unique:
+        return {}
+    try:
+        allowed = sources.eligible(tx, scope).with_only_columns(notes.c.id)
+    except Problem:
+        return {}
+    query = sources.task_query(tx, scope, allowed).where(tasks.c.id.in_(unique))
+    return {row["id"]: (unique[row["id"]], row, scope.get("include_global"))
+            for row in tx.conn.execute(query).mappings()}
+
+
+def compare(resolved, task_id, snapshot=None):
+    """Compare content only, never authorize a write or dispatch."""
+    _check(task_id in resolved)
+    source, row, global_scope = resolved[task_id]
+    if snapshot is not None:
+        _check(all(snapshot.get(k) == source[k] for k in ("title", "excerpt", "source_revision", "content_hash")))
     revision = source["source_revision"]
-    _check(row and row["id"] == task_id and 0 < revision <= row["revision"])
-    if scope.get("include_global"):
+    _check(0 < revision <= row["revision"])
+    if global_scope:
         return row, sources.task_hash(row) == source["content_hash"]
     prefix = "事项：" + source["title"] + "\n"
     text = source["excerpt"]

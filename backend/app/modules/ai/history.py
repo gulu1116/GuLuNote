@@ -7,6 +7,7 @@ from sqlalchemy import func, select
 from app.core.errors import Problem, require
 from app.core.types import iso
 from app.infrastructure.schema import history_epochs, jobs
+from . import sources, task_history
 from .schema import providers, requests, sessions, knowledge_cards, operations, analyses, citations
 
 
@@ -70,8 +71,6 @@ def summarize_jobs(conn, library, rows):
 
 def selected_hashes(tx, rows):
     """Share the lookup, never the list of notes authorized for each request."""
-    from .sources import source_hashes
-
     groups = defaultdict(dict)
     for r in rows:
         scope = r["scope_json"]
@@ -85,7 +84,7 @@ def selected_hashes(tx, rows):
         ids = list(dict.fromkeys(n for selected in group.values() for n in selected))
         combined = dict(kind="selected_notes", note_ids=ids, include_archived=archived)
         try:
-            hashes = source_hashes(tx, combined, [{"note_id": nid} for nid in ids])
+            hashes = sources.source_hashes(tx, combined, [{"note_id": nid} for nid in ids])
         except Problem:
             # A deleted or inaccessible item must only redact its own request.
             continue
@@ -109,9 +108,6 @@ def grouped_citations(conn, request_ids):
 
 
 def snapshots(conn, library, ids, *, include_evidence=True):
-    from .sources import source_hashes, validate
-    from .task_history import compare
-
     ids = list(ids)
     if not ids:
         return
@@ -150,16 +146,17 @@ def snapshots(conn, library, ids, *, include_evidence=True):
             data.update(state=r["job_state"], error=r["last_error"])
 
         ev = evidence[id]
+        tasks = task_history.resolve(tx, r, ev)
         allowed = hashes.get(id)
         for e in ev:
             try:
                 if e["source_kind"] == "task" and r["state"] == "completed":
-                    _, unchanged = compare(tx, id, e)
+                    _, unchanged = task_history.compare(tasks, e["source_id"])
                     require(unchanged, "SOURCES_CHANGED", "待办内容已变化")
                 else:
                     if allowed is None:
-                        allowed = source_hashes(tx, r["scope_json"], ev)
-                    validate(tx, r, [e], allowed=allowed)
+                        allowed = sources.source_hashes(tx, r["scope_json"], ev)
+                    sources.validate(tx, r, [e], allowed=allowed)
             except Problem:
                 e.update(excerpt="", title="", path_json=[], metadata_json=None, state="unavailable")
                 data["selection"] = None

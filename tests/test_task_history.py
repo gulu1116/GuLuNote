@@ -1,4 +1,4 @@
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
@@ -12,6 +12,21 @@ from test_readable_history import enable, send, rotate, bootstrap, drain
 from test_object_fields import command
 
 API = "/api/v1/"
+
+
+@contextmanager
+def offline_reader(client, db, mapped):
+    enable(client, False)
+    epoch = rotate(db) if mapped else client.epoch
+    with (TestClient(create_app(db.config, management=True)) if mapped else nullcontext(client)) as current, \
+            patch("app.modules.ai.service.invoke") as spy:
+        current.epoch = epoch
+        current.headers["x-csrf-token"] = bootstrap(current)["csrf_token"]
+
+        def read(url):
+            return current.get(url).json()["data"]
+
+        yield current, read, spy
 
 
 def selected(notes, task):
@@ -41,13 +56,7 @@ def exercise(client, db, mapped):
     assert post(client, "/ai/requests/"+rid+"/actions", kind="note", title="summary").status_code == 200
     card, = client.get(API+"ai/cards?include_summary=true").json()["data"]["items"]
     detail = API+"ai/cards/"+card["id"]
-    enable(client, False)
-    epoch = rotate(db) if mapped else client.epoch
-    with (TestClient(create_app(db.config, management=True)) if mapped else nullcontext(client)) as current, \
-            patch("app.modules.ai.service.invoke") as spy:
-        current.epoch = epoch
-        current.headers["x-csrf-token"] = bootstrap(current)["csrf_token"]
-        read = lambda url: current.get(url).json()["data"]
+    with offline_reader(client, db, mapped) as (current, read, spy):
         task_path = API+"tasks/"+task["id"]
 
         def amend(**values):
@@ -133,13 +142,7 @@ def boundary(client, db, mapped):
         assert result.status_code == 200, result.text
         card, = client.get(API+"ai/cards?include_summary=true&request_id="+rid).json()["data"]["items"]
         samples.append((length, description, task["id"], rid, card["id"]))
-    enable(client, False)
-    epoch = rotate(db) if mapped else client.epoch
-    with (TestClient(create_app(db.config, management=True)) if mapped else nullcontext(client)) as current, \
-            patch("app.modules.ai.service.invoke") as spy:
-        current.epoch = epoch
-        current.headers["x-csrf-token"] = bootstrap(current)["csrf_token"]
-        read = lambda url: current.get(url).json()["data"]
+    with offline_reader(client, db, mapped) as (current, read, spy):
         for length, original, tid, rid, card in samples:
             path = API+"tasks/"+tid
             base = read(path)
@@ -197,3 +200,38 @@ def test_local_boundary(client, db):
 
 def test_mapped_boundary(client, db):
     boundary(client, db, True)
+
+
+def test_mixed_task_citations_redact_only_the_unverifiable_items(client, db):
+    from app.modules.tasks.schema import tasks
+
+    enable(client)
+    provider = post(client, "/providers", display_name="mock", kind="mock").json()["data"]
+    ids = [post(client, "/tasks", title=f"同组{i}", description=f"内容{i}").json()["data"]["id"]
+           for i in range(4)]
+    scope = dict(kind="selected_objects", task_ids=ids, include_tasks=True)
+    rid = send(client, "/ai/questions", provider_id=provider["id"], scope=scope, question="同组")["request_id"]
+    path = API + "ai/requests/" + rid
+    before = client.get(path).json()["data"]["evidence"]
+    assert {e["source_id"] for e in before} == set(ids)
+    with patch("app.modules.ai.service.invoke", return_value={
+        "answer": "同组", "citations": [e["evidence_id"] for e in before]
+    }):
+        drain(db)
+    assert post(client, "/ai/requests/" + rid + "/actions", kind="note").status_code == 200
+    card, = client.get(API + "ai/cards?include_summary=true").json()["data"]["items"]
+    assert card["state"] == "current"
+    with db.engine.begin() as conn:
+        duplicate = conn.execute(select(citations).where(
+            citations.c.request_id == rid, citations.c.source_id == ids[0])).mappings().one()
+        conn.execute(citations.insert().values(**dict(duplicate, evidence_id="E99", state="deleted")))
+        conn.execute(update(tasks).where(tasks.c.id == ids[1]).values(revision=2, title="内容改变"))
+        conn.execute(update(requests).where(requests.c.id == rid).values(scope_json=dict(scope, task_ids=ids[:2] + ids[3:])))
+    current = client.get(API + "ai/cards/" + card["id"]).json()["data"]
+    assert current["state"] == "missing"
+    assert {e["id"]: e["status"] for e in current["sources"]} == dict(
+        zip(ids, ("missing", "changed", "missing", "current"), strict=True))
+    evidence = client.get(path).json()["data"]["evidence"]
+    assert len(evidence) == 5
+    assert {e["source_id"] for e in evidence if e["state"] == "active"} == {ids[3]}
+    assert all(not e["excerpt"] for e in evidence if e["source_id"] != ids[3])
