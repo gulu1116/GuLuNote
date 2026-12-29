@@ -30,11 +30,13 @@ export function FolderTree({
   section,
   currentId,
   currentNoteId,
+  dragNote: sharedDrag,
   onOpen,
 }: {
   section: Section;
   currentId: string;
   currentNoteId?: string;
+  dragNote?: React.RefObject<Note | undefined>;
   onOpen?: (id: string) => void;
 }) {
   const { data, run, replace, notify } = useLibrary();
@@ -205,7 +207,12 @@ export function FolderTree({
     ),
     (f) => f.parentId,
   );
-  const dragNote = useRef<Note | undefined>(undefined);
+  const localDrag = useRef<Note | undefined>(undefined);
+  const dragNote = sharedDrag ?? localDrag;
+  const dragEnd = () => {
+    dragNote.current = undefined;
+    setDropTarget(null);
+  };
   const dragStart = (event: DragEvent, kind: "folder" | "note", id: string) => {
     dragNote.current =
       kind === "note" ? data!.notes.find((n) => n.id === id) : undefined;
@@ -251,6 +258,7 @@ export function FolderTree({
       } else if (item.kind === "note") {
         const note =
           dragNote.current?.id === item.id ? dragNote.current : undefined;
+        dragNote.current = undefined;
         if (!note) throw Error("笔记不存在，请刷新后重试");
         if (note.section !== section || note.folderId !== parentId)
           await run(patchNote(note, { section, folderId: parentId }));
@@ -406,7 +414,7 @@ export function FolderTree({
             style={{ paddingLeft: 26 + depth * 10 }}
             draggable={!busy}
             onDragStart={(e) => dragStart(e, "note", n.id)}
-            onDragEnd={() => setDropTarget(null)}
+            onDragEnd={dragEnd}
             role="treeitem"
             aria-level={depth + 1}
             aria-selected={currentNoteId === n.id}
@@ -500,7 +508,7 @@ export function FolderTree({
                   aria-selected={!currentNoteId && selectedFolderId === f.id}
                   draggable={!busy}
                   onDragStart={(e) => dragStart(e, "folder", f.id)}
-                  onDragEnd={() => setDropTarget(null)}
+                  onDragEnd={dragEnd}
                   title={folderPath(data!.folders, f.id, section)}
                   type="button"
                   onClick={() => {

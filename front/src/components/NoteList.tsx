@@ -8,6 +8,7 @@ import { excerpt, folderPath, relativeTime } from "../lib/domain";
 import { Icon, Empty } from "./Primitives";
 export function NoteList({
   notes,
+  dragNote,
   empty = "还没有笔记",
   showActions = false,
   compact = false,
@@ -17,6 +18,7 @@ export function NoteList({
   selected?: string[];
   onSelect?: (id: string, range: boolean) => void;
   notes: Note[];
+  dragNote?: React.RefObject<Note | undefined>;
   empty?: string;
   showActions?: boolean;
   compact?: boolean;
@@ -50,7 +52,11 @@ export function NoteList({
               className="note-row"
               data-note-id={n.id}
               draggable
+              onDragEnd={() => {
+                if (dragNote) dragNote.current = undefined;
+              }}
               onDragStart={(e) => {
+                if (dragNote && !e.defaultPrevented) dragNote.current = n;
                 e.dataTransfer.setData(
                   "application/x-gulunote-tree",
                   JSON.stringify({ kind: "note", id: n.id }),

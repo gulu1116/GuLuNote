@@ -197,6 +197,28 @@ try:
                 expect(
                     page.get_by_role("heading", name="修改后的子目录", exact=True)
                 ).to_be_visible()
+                # The list and tree are separate drag sources. Both must retain the
+                # revision displayed when the drag started.
+                row = page.locator(f'.note-row[data-note-id="{nid}"]')
+                root = next(s["root_folder_id"] for s in boot["sections"] if s["code"] == "work")
+                note_url = "/api/v1/notes/" + nid
+                original_note = api.get(note_url).json()["data"]
+                with page.expect_response(lambda r: r.url.endswith(note_url + "/metadata")) as move:
+                    row.drag_to(page.get_by_title("查看分区全部笔记；拖放到此处可移到分区根目录"))
+                assert move.value.ok
+                expect(row).to_have_count(0)
+                assert api.get(note_url).json()["data"]["folder_id"] == root
+                with page.expect_response(lambda r: r.url.endswith(note_url + "/metadata")) as back:
+                    page.locator(f'.tree-row[data-note-id="{nid}"]').drag_to(
+                        page.locator(f'.tree-row[data-folder-id="{child}"]')
+                    )
+                assert back.value.ok
+                expect(row).to_be_visible()
+                returned = api.get(note_url).json()["data"]
+                for field in ("title", "markdown", "folder_id", "tags", "is_favorite", "is_pinned"):
+                    assert returned[field] == original_note[field]
+                assert int(returned["revision"]) == int(original_note["revision"]) + 2
+                results["list_and_tree_drag_round_trip"] = "passed"
                 visit("/sections/work/folders/" + parent)
                 expect(
                     page.locator(".child-folders").get_by_role("button", name="修改后的子目录")
@@ -207,7 +229,6 @@ try:
                 page.get_by_role("button", name="移动到此处", exact=True).click()
                 button("移动").last.click()
                 expect(page.get_by_role("dialog")).not_to_be_visible()
-                root = next(s["root_folder_id"] for s in boot["sections"] if s["code"] == "work")
                 assert any(
                     f["id"] == child
                     for f in api.get("/api/v1/folders/" + root + "/children").json()["data"][

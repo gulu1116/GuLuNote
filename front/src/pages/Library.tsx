@@ -21,7 +21,7 @@ import {
   useOutletContext,
 } from "react-router-dom";
 import { useLibrary } from "../data/context";
-import { type Section, sectionNames } from "../data/types";
+import { type Note, type Section, sectionNames } from "../data/types";
 import { folderPath } from "../lib/domain";
 import { FolderTree } from "../components/FolderTree";
 export { FolderSelect } from "../components/FolderPicker";
@@ -34,6 +34,8 @@ import { AnchoredMenu, PageHead, Icon } from "../components/Primitives";
 import { NoteList } from "../components/NoteList";
 export function Library() {
   const { data, notify, replace, reload } = useLibrary();
+  // The transfer carries only an id. Keep the displayed revision inside this view.
+  const dragNote = useRef<Note | undefined>(undefined);
   const { section: raw, folderId: folderRaw } = useParams();
   const location = useLocation(),
     navigate = useNavigate();
@@ -492,6 +494,7 @@ export function Library() {
           <>
             <aside className={`folder-tree ${showTree ? "expanded" : ""}`}>
               <FolderTree
+                dragNote={dragNote}
                 key={section}
                 section={section}
                 currentId={folderId}
@@ -713,6 +716,7 @@ export function Library() {
             }}
           >
             <NoteList
+              dragNote={dragNote}
               compact={compact}
               selected={selected}
               onSelect={selecting ? toggleNote : undefined}
