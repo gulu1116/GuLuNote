@@ -16,7 +16,6 @@ from . import service
 from .schema import reminders as r
 
 
-
 class Resolve(Command):
     action: Literal["claim", "ignore", "snooze"]
     device: str | None = Field(default=None, min_length=1, max_length=64)
@@ -33,22 +32,21 @@ def project_data(db, conn, library, key):
         "Enable project reminders",
         403,
     )
-    row = (
-        conn.execute(
-            select(projects).where(projects.c.library_id == library["id"], projects.c.id == key)
-        )
-        .mappings()
-        .first()
-    )
+    query = select(projects.c.title, projects.c.revision, *service.schedule_fields(projects))
+    row = conn.execute(query.where(
+        projects.c.library_id == library["id"], projects.c.id == key
+    )).mappings().first()
     require(service.active(row), "NOT_FOUND", "Active project not found", 404)
-    rules = service.fields(service.rows(conn, library, "project", [key])[key])
-    return row, dict(
+    grouped = service.rows(conn, library, "project", [key])
+    rules = service.fields(grouped[key])
+    data = dict(
         **rules,
         title=row["title"],
         start_at=str(row["start_date"] or ""),
         end_at=str(row["end_date"] or ""),
         **proof(db, conn, library, "project-reminders", row, rules),
     )
+    return data, row, grouped[row["id"]]
 
 
 def register(app):
@@ -57,14 +55,17 @@ def register(app):
     @app.get("/api/v1/reminders/projects/{key}")
     def read_project(key: str, request: Request):
         with db.snapshot() as c:
-            return response(request, project_data(db, c, db.identity(c), key)[1])
+            return response(request, project_data(db, c, db.identity(c), key)[0])
 
     @app.put("/api/v1/reminders/projects/{key}")
     def save_project(key: str, cmd: SetProject, request: Request):
         def execute(tx):
-            row, data = project_data(db, tx.conn, tx.library, key)
+            data, row, instances = project_data(db, tx.conn, tx.library, key)
             check(cmd, data, cmd.expected_revision)
-            service.sync(tx, "project", row, cmd.reminders, data["reminder_ids"])
+            # CHAR lookups can match a padded key absent from the signed grouping.
+            if key != row["id"]:
+                service.check_ids(instances, data["reminder_ids"])
+            service.reschedule(tx, "project", row, instances, cmd.reminders)
             modify(tx, "project", row, "reminders")
             return {"id": key}
 
@@ -127,13 +128,10 @@ def register(app):
                 return {"claimed": False}
             kind, target = instance["entity_type"], instance["entity_id"]
             table = projects if kind == "project" else tasks
-            row = (
-                tx.conn.execute(
-                    select(table).where(table.c.library_id == tx.lid, table.c.id == target)
-                )
-                .mappings()
-                .first()
-            )
+            query = select(*service.schedule_fields(table))
+            row = tx.conn.execute(query.where(
+                table.c.library_id == tx.lid, table.c.id == target
+            )).mappings().first()
             stamp = now()
             require(
                 service.allowed(tx.conn, tx.library, kind)
@@ -158,10 +156,10 @@ def register(app):
             if cmd.action == "snooze":
                 future = (stamp + timedelta(minutes=10)).replace(second=0, microsecond=0)
                 at = local(future, tx.library["timezone"]).isoformat(timespec="minutes")
-                existing = service.fields(service.rows(tx.conn, tx.library, kind, [target])[target])
-                rules = [service.Rule(**v) for v in existing["reminders"]]
+                instances = service.rows(tx.conn, tx.library, kind, [target])[target]
+                rules = service.saved_rules(instances)
                 rules.append(service.Rule(anchor="fixed", at=at))
-                service.sync(tx, kind, row, rules, existing["reminder_ids"])
+                service.reschedule(tx, kind, row, instances, rules)
             tx.event("reminder", key, cmd.action, None, None, delta={"entity_id": target})
             return {"id": key}
 

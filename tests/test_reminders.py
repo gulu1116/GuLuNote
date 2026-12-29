@@ -76,6 +76,26 @@ def test_reschedule_deduplicate_and_snooze(client, monkeypatch):
     assert current["status"] == "Doing" and current["revision"] == task["revision"]
 
 
+def test_snooze_reuses_the_existing_delivery_at_the_same_minute(client, monkeypatch, sql_calls):
+    stamp = datetime(2031, 11, 25, 5, 0)
+    monkeypatch.setattr(routes, "now", lambda: stamp)
+    monkeypatch.setattr(service, "now", lambda: stamp)
+    task = send(
+        client, TASKS, title="复查",
+        reminders=[dict(anchor="fixed", at=f"2031-11-25T14:{m}+08:00") for m in ("00", "10")],
+    )
+    first, second = task["reminder_ids"]
+    stamp = datetime(2031, 11, 25, 6, 0, 30)
+    sql_calls.clear()
+    send(client, URL + "/" + first, action="snooze")
+    assert sum("FROM reminders" in q for q in sql_calls if q.startswith("SELECT")) == 2
+    assert sum(q.startswith("DELETE FROM reminders") for q in sql_calls) == 1
+    assert not any("tasks.description" in q for q in sql_calls)
+    after = client.get(TASKS + "/" + task["id"]).json()["data"]
+    assert after["revision"] == task["revision"]
+    assert after["reminder_ids"] == [second] and after["reminders"] == task["reminders"][1:]
+
+
 def test_invalid_and_disabled_rules_do_not_replay(client):
     response = client.post(
         TASKS,
@@ -112,6 +132,24 @@ def test_invalid_and_disabled_rules_do_not_replay(client):
     assert not send(client, path + "/completion", "PUT", **origin(closed), completed=False)[
         "reminders"
     ]
+
+
+def test_project_reminder_with_padded_key_cannot_clear_unseen_deliveries(client, sql_calls):
+    from test_projects import send as project
+
+    key = project(client, "create", title="回顾", start_date="2099-12-06")["id"]
+    path = URL + "/projects/" + key
+    row = client.get(path).json()["data"]
+    sql_calls.clear()
+    send(client, path, "PUT", **origin(row), reminders=[dict(anchor="start", clock="09:00")])
+    assert sum("FROM reminders" in q for q in sql_calls if q.startswith("SELECT")) == 1
+    assert not any("projects.description" in q or "projects.origin" in q for q in sql_calls)
+    saved = client.get(path).json()["data"]
+    padded = client.get(path + "%20").json()["data"]
+    assert saved["reminder_ids"] and not padded["reminder_ids"]
+    response = client.put(path + "%20", json=dict(**origin(padded), operation_id=uid(), reminders=[]))
+    assert response.status_code == 409 and response.json()["error"]["code"] == "REVISION_CONFLICT"
+    assert client.get(path).json()["data"] == saved
 
 
 def test_project_paused_reminders_do_not_reappear(client):

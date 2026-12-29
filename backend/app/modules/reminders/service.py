@@ -28,13 +28,17 @@ def scope(library):
 def rows(conn, library, kind, ids):
     result = defaultdict(list)
     query = (
-        select(r)
+        select(r.c.id, r.c.entity_id, r.c.due_at, r.c.rules, r.c.devices)
         .where(scope(library), r.c.entity_type == kind, r.c.entity_id.in_(ids))
         .order_by(r.c.due_at)
     )
     for row in conn.execute(query).mappings():
         result[row["entity_id"]].append(row)
     return result
+
+
+def saved_rules(instances):
+    return [Rule(**v) for item in instances for v in item["rules"]]
 
 
 def fields(instances):
@@ -59,6 +63,11 @@ INACTIVE_FIELDS = ("completed_at", "cancelled_at", "trashed_at", "promoted_proje
 
 def active_fields(table):
     return [table.c.status, *(table.c[key] for key in INACTIVE_FIELDS if key in table.c)]
+
+
+def schedule_fields(table):
+    dates = ("start_date", "end_date", "due_date", "start_utc", "end_utc")
+    return [table.c.id, *active_fields(table), *(table.c[k] for k in dates if k in table.c)]
 
 
 def active(row):
@@ -91,17 +100,21 @@ def due(rule, row, zone):
     return instant + timedelta(minutes=rule.minutes)
 
 
+def check_ids(instances, expected):
+    require(
+        (expected or []) == [item["id"] for item in instances],
+        "REVISION_CONFLICT",
+        "Reminders have changed. Reopen this item",
+    )
+
+
 def sync(tx, kind, row, rules=None, expected=None):
     key = row["id"]
     old = rows(tx.conn, tx.library, kind, [key])[key]
     if not old and not rules:
         return
     if rules is not None:
-        require(
-            (expected or []) == fields(old)["reminder_ids"],
-            "REVISION_CONFLICT",
-            "Reminders have changed. Reopen this item",
-        )
+        check_ids(old, expected)
     if rules:
         require(
             allowed(tx.conn, tx.library, kind) and active(row),
@@ -109,11 +122,17 @@ def sync(tx, kind, row, rules=None, expected=None):
             "Reminders unavailable for this item",
             422,
         )
+    reschedule(tx, kind, row, old, rules)
+
+
+def reschedule(tx, kind, row, old, rules=None):
+    """Apply the locked instances. Explicit rules require prior eligibility and version checks."""
+    key = row["id"]
     has_input = rules is not None
     if not has_input:
-        rules = [Rule(**v) for v in fields(old)["reminders"]]
-    if not active(row):
-        rules = []
+        rules = saved_rules(old)
+        if not active(row):
+            rules = []
     prior = {i["due_at"]: i for i in old}
     grouped = defaultdict(list)
     for rule in rules:
