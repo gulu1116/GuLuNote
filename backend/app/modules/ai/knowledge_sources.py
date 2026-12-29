@@ -86,40 +86,48 @@ def inspect_notes(tx, items):
 
 
 def inspect(tx, snapshots, request_id=None):
-    result, by_note = [], defaultdict(list)
-    tasks = project_lookup = None
-    for old in snapshots:
-        item = {**old, "status": "current", "current_excerpt": old.get("excerpt", "")}
-        result.append(item)
-        try:
-            if old["kind"] == "note":
-                by_note[old["id"]].append(item)
-            elif old["kind"] in global_extras.SOURCE_KINDS:
-                if not global_extras.valid(tx, dict(old, source_kind=old["kind"], source_id=old["id"])):
-                    raise Problem("NOT_FOUND", "来源已变化", 410)
-            elif old["kind"] == "project":
-                if project_lookup is None:
-                    project_lookup = materials.project_lookup(tx, [s["id"] for s in snapshots if s["kind"] == "project"])
-                project = project_lookup(old["id"])
-                if project["content_hash"] != old["content_hash"]:
-                    item.update(status="changed", current_title=project["title"],
-                                current_excerpt=project["excerpt"])
-            elif old["kind"] == "task":
-                if tasks is None:
-                    tasks = card_tasks(tx, request_id)
-                t, unchanged = task_history.compare(tasks, old.get("id"), old)
-                if not unchanged:
-                    item.update(
-                        status="changed", current_excerpt=t["title"] + "\n" + t["description"]
-                    )
-            else:
-                a = sources.asset(tx, old["id"])
-                if a["owner_note_id"] != old["note_id"]:
-                    raise Problem("NOT_FOUND", "来源已变化", 410)
-                notes.get_many(tx.conn, tx.lid, [a["owner_note_id"]], check_only=True)
-                if a["sha256"] != old["content_hash"]:
-                    item["status"] = "changed"
-        except Problem:
-            missing(item)
+    items = [dict(s) for s in snapshots]
+    inspect_groups(tx, [(request_id, items)])
+    return items
+
+
+def inspect_groups(tx, groups):
+    """Fill the display copies in one read snapshot. Task grants stay bound to their request."""
+    by_note = defaultdict(list)
+    tasks = {}
+    project_lookup = None
+    for request_id, items in groups:
+        for item in items:
+            item.update(status="current", current_excerpt=item.get("excerpt", ""))
+            try:
+                if item["kind"] == "note":
+                    by_note[item["id"]].append(item)
+                elif item["kind"] in global_extras.SOURCE_KINDS:
+                    if not global_extras.valid(tx, dict(item, source_kind=item["kind"], source_id=item["id"])):
+                        raise Problem("NOT_FOUND", "来源已变化", 410)
+                elif item["kind"] == "project":
+                    if project_lookup is None:
+                        ids = {s["id"] for _, items in groups for s in items if s["kind"] == "project"}
+                        project_lookup = materials.project_lookup(tx, ids)
+                    project = project_lookup(item["id"])
+                    if project["content_hash"] != item["content_hash"]:
+                        item.update(status="changed", current_title=project["title"],
+                                    current_excerpt=project["excerpt"])
+                elif item["kind"] == "task":
+                    if request_id not in tasks:
+                        tasks[request_id] = card_tasks(tx, request_id)
+                    t, unchanged = task_history.compare(tasks[request_id], item.get("id"), item)
+                    if not unchanged:
+                        item.update(
+                            status="changed", current_excerpt=t["title"] + "\n" + t["description"]
+                        )
+                else:
+                    a = sources.asset(tx, item["id"])
+                    if a["owner_note_id"] != item["note_id"]:
+                        raise Problem("NOT_FOUND", "来源已变化", 410)
+                    notes.get_many(tx.conn, tx.lid, [a["owner_note_id"]], check_only=True)
+                    if a["sha256"] != item["content_hash"]:
+                        item["status"] = "changed"
+            except Problem:
+                missing(item)
     inspect_notes(tx, by_note)
-    return result

@@ -52,29 +52,60 @@ def local_today(tx):
     return now().replace(tzinfo=timezone.utc).astimezone(zone).date()
 
 
-def history_detail(tx, history):
-    result = []
-    for h in history:
-        evidence = knowledge_sources.inspect(tx, h["sources"], h.get("request_id"))
-        result.append(
-            {
-                "revision": h["revision"],
-                "updated_at": h["updated_at"],
-                "body": "" if any(s["status"] == "missing" for s in evidence) else h["body"],
-                "sources": evidence,
-            }
+def page(tx, query, term, offset, limit):
+    if term:
+        # Match only visible content, then paginate. Discard matches before the requested page.
+        matches = (
+            item
+            for batch in tx.conn.execute(query).mappings().partitions(32)
+            for item in details(tx, batch)
+            if any(term in text.casefold() for text in (
+                item["title"], item["body"], item["payload"].get("user_notes") or ""
+            ))
         )
-    return result
+        items = []
+        for index, item in enumerate(matches):
+            if index >= offset:
+                items.append(item)
+                if len(items) > limit:
+                    break
+        more = len(items) > limit
+    else:
+        rows = tx.conn.execute(query.offset(offset).limit(limit + 1)).mappings().all()
+        items = details(tx, rows[:limit])
+        more = len(rows) > limit
+    return {"items": items[:limit], "next_offset": offset + limit if more else None}
 
 
-def detail(tx, row):
-    evidence = knowledge_sources.inspect(tx, row["sources_json"], row["request_id"])
-    missing = bool(row["payload_json"].get("source_deleted")) or any(
-        e["status"] == "missing" for e in evidence
-    )
+def details(tx, rows):
+    groups = []
+
+    def collect(request_id, snapshots):
+        items = [dict(s) for s in snapshots]
+        groups.append((request_id, items))
+        return items
+
+    prepared = []
+    for row in rows:
+        evidence = collect(row["request_id"], row["sources_json"])
+        history = [
+            (h, collect(h.get("request_id"), h["sources"]))
+            for h in row["payload_json"].get("history", [])
+        ]
+        prepared.append((row, evidence, history))
+    knowledge_sources.inspect_groups(tx, groups)
+    return [_detail(tx, row, evidence, history) for row, evidence, history in prepared]
+
+
+def unavailable(evidence):
+    return any(s["status"] == "missing" for s in evidence)
+
+
+def _detail(tx, row, evidence, history):
+    missing = bool(row["payload_json"].get("source_deleted")) or unavailable(evidence)
     changed = any(e["status"] == "changed" for e in evidence)
     payload = dict(row["payload_json"])
-    history = payload.pop("history", [])
+    payload.pop("history", None)
     if missing:
         payload = {
             k: v
@@ -92,7 +123,11 @@ def detail(tx, row):
         revision=str(row["revision"]),
         updated_at=iso(row["updated_at"]),
         tasks=[],
-        history=history_detail(tx, history),
+        history=[
+            dict(revision=h["revision"], updated_at=h["updated_at"],
+                 body="" if unavailable(items) else h["body"], sources=items)
+            for h, items in history
+        ],
     )
     if row["kind"] == "project":
         try:

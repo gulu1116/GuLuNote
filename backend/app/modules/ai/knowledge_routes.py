@@ -80,30 +80,14 @@ def register(app):
                     cards.c.payload_json["due_date"].as_string() <= today,
                 )
             rows = q.order_by(cards.c.updated_at.desc(), cards.c.id)
-            if term:
-                # 只检索当前可见投影；过滤完成后再计分页。
-                items = []
-                for row in conn.execute(rows).mappings():
-                    item = service.detail(tx, row)
-                    if any(term in text.casefold() for text in (
-                        item["title"], item["body"], item["payload"].get("user_notes") or ""
-                    )):
-                        items.append(item)
-                        if len(items) > offset + limit:
-                            break
-                items = items[offset:]
-            else:
-                items = [service.detail(tx, row) for row in
-                         conn.execute(rows.offset(offset).limit(limit + 1)).mappings()]
-        return response(
-            request, {"items": items[:limit], "next_offset": offset + limit if len(items) > limit else None}
-        )
+            result = service.page(tx, rows, term, offset, limit)
+        return response(request, result)
 
     @app.get("/api/v1/ai/cards/{id}")
     def detail(id: str, request: Request):
         with db.snapshot() as conn:
             tx = ReadContext(conn, db.identity(conn))
-            return response(request, service.detail(tx, service.get(tx, id)))
+            return response(request, service.details(tx, [service.get(tx, id)])[0])
 
     @app.post("/api/v1/ai/cards")
     def confirm(cmd: Confirm, request: Request):

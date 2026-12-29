@@ -275,6 +275,44 @@ def test_study_cards_require_real_quotes_deduplicate_and_block_changed_sources(
     assert data.json()["data"]["state"] == "missing" and "应先看日志" not in data.text
 
 
+def test_study_pagination_checks_only_visible_content_and_keeps_user_notes(
+    client, db, monkeypatch, sql_calls
+):
+    note, provider = setup(client)
+    quote = "应先看日志。"
+    cards = [
+        dict(question=f"排查步骤 {i}", answer=quote, quote=quote, evidence_id="E1")
+        for i in range(5)
+    ]
+    result = dict(answer="自测", citations=["E1"], cards=cards)
+    monkeypatch.setattr(service, "invoke", lambda *args: result)
+    request = ask(client, db, provider, note, "study")
+    ids = post(client, "/ai/cards", request_id=request["id"], kind="study").json()["data"]["ids"]
+
+    def page(**params):
+        result = client.get("/api/v1/ai/cards", params={"kind": "study", **params})
+        assert result.status_code == 200
+        return result.json()["data"]
+
+    sql_calls.clear()
+    all_cards = page()["items"]
+    assert len(sql_calls) <= 5  # identity, page, note bodies and paths, independent of card count
+    assert len(ids) == 5 and {c["id"] for c in all_cards} == set(ids)
+    assert page(limit=2) == {"items": all_cards[:2], "next_offset": 2}
+    assert page(limit=3, offset=2, q=" 日志 ") == {"items": all_cards[2:], "next_offset": None}
+    assert page(offset=5) == {"items": [], "next_offset": None}
+    assert put(client, "/ai/cards/" + ids[1], expected_revision="1", user_notes="仅个人笔记").is_success
+    assert recycle(client, "note", note["id"], note["revision"]).is_success
+    for query in ("日志", "排查步骤"):
+        assert page(q=query) == {"items": [], "next_offset": None}
+    hidden = page(q="来源不可用", limit=2, offset=2)
+    assert hidden["next_offset"] == 4 and len(hidden["items"]) == 2
+    for card in hidden["items"]:
+        assert card["body"] == "" and card["sources"][0]["status"] == "missing"
+    personal, = page(q="个人笔记")["items"]
+    assert personal["id"] == ids[1] and personal["payload"]["user_notes"] == "仅个人笔记"
+
+
 def selection_apply(result):
     origin = result["apply_origin"]
     return dict(request_id=result["id"], expected_revision=origin["revision"], action="replace",
