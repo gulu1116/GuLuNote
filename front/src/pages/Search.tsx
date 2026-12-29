@@ -1,7 +1,7 @@
 import "../styles/note-workspace.css";
 import { moveNoteFocus } from "./note-list";
 import { demoMode } from "../data/repository";
-import { searchServer } from "../data/server";
+import { searchServer } from "../data/listing";
 import { useEffect, useState, useRef } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useLibrary } from "../data/context";

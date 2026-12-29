@@ -12,6 +12,7 @@ async function loadClient() {
   return {
     ...(await import("../src/data/server")),
     ...(await import("../src/data/session")),
+    ...(await import("../src/data/listing")),
   };
 }
 let server: Awaited<ReturnType<typeof loadClient>>;
@@ -1821,6 +1822,32 @@ it("keeps the original time bounds, requests one page and exposes uncached attac
     server.searchServer("", "all", "gone", false, "time", page()),
   ).rejects.toThrow("标签");
   expect(queries).toHaveLength(2);
+});
+
+it("keeps reference proofs separate from home previews and loaded bodies", async () => {
+  const scope = { library_id: "lib", library_epoch: epoch, tree_revision: "1" };
+  const row = {
+    ...scope, ...note, content_hash: "h1", authorization_version: "1",
+    edit_token: "t1", folder_path: [],
+  };
+  vi.mocked(fetch).mockImplementation(async (url) =>
+    Response.json({
+      data: String(url).includes("home=true")
+        ? { ...scope, recent: [row], pinned: [], totals: { recent: 1, pinned: 0, inbox: 1 } }
+        : { ...scope, items: [row] },
+    }),
+  );
+  const [ref] = await server.noteHeaders([note.id]);
+  const [home] = (await server.readHome()).recent;
+  for (const header of [ref, home])
+    expect(header).toMatchObject({
+      id: note.id, body: "", bodyLoaded: false, cached: false, folderId: null, section: "inbox",
+    });
+  expect(ref.origin?.edit_token).toBe("t1");
+  expect(home.origin).toBeUndefined();
+  expect((await server.ensureServerNote(note.id)).notes[0]).toMatchObject({
+    body: note.markdown, bodyLoaded: true, cached: true, origin: ref.origin,
+  });
 });
 
 it("rebuilds after a rejected sync cursor without losing a draft", async () => {

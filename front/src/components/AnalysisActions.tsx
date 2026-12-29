@@ -1,7 +1,7 @@
 import { useEffect, useId, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, write } from "../data/session";
-import { rootOptions } from "../data/server";
+import { rootOptions } from "../data/listing";
 import { uid, type Section } from "../data/types";
 import { useLibrary } from "../data/context";
 import { savePendingEditor } from "../data/pending-editor";

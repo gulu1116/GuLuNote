@@ -1,4 +1,4 @@
-import { referenceTitles } from "../data/server";
+import { referenceTitles } from "../data/listing";
 import { referencedNotes } from "../lib/note-links";
 import { copyText } from "../lib/clipboard";
 import { useEffect, useMemo, useRef, useState } from "react";

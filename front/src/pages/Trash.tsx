@@ -14,7 +14,7 @@ import {
   libraryScope,
   recoveryScope,
 } from "../data/session";
-import { rootOptions, recoveryGroup, type RecoveryGroup } from "../data/server";
+import { rootOptions, recoveryGroup, type RecoveryGroup } from "../data/listing";
 import { local } from "../data/note-cache";
 import { useLibrary } from "../data/context";
 import { ErrorMessage, Icon, Modal, PageHead } from "../components/Primitives";

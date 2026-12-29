@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useLibrary } from "../data/context";
-import { rootOptions } from "../data/server";
+import { rootOptions } from "../data/listing";
 import { type Note, type Section, sectionNames } from "../data/types";
 import { type AnalysisResult } from "../lib/analysis";
 import { folderPath } from "../lib/domain";

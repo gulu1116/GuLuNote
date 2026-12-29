@@ -45,7 +45,7 @@ it("renders both six-ID panels and complete counts without relying on cached row
   };
   vi.doMock("../src/data/context", () => ({ useLibrary: () => ({ data }) }));
   const { HomeContent } = await import("../src/pages/Home");
-  const { readHome } = await import("../src/data/server");
+  const { readHome } = await import("../src/data/listing");
   const { local } = await import("../src/data/note-cache");
   const db = await local;
   await db.put(

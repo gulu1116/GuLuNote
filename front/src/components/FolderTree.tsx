@@ -1,5 +1,5 @@
 import { workspace, remember } from "../data/workspace";
-import { openBranch } from "../data/server";
+import { openBranch } from "../data/listing";
 import { DirectoryTransfer } from "./DirectoryTransfer";
 import { NoteMenu } from "./NoteMenu";
 import { NoteActions } from "./NoteActions";

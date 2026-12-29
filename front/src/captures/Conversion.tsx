@@ -7,10 +7,9 @@ import {
   draftGet,
   ensureServerNote,
   loadServer,
-  rootOptions,
-  tagOptions,
   writeRecoverable,
 } from "../data/server";
+import { rootOptions, tagOptions } from "../data/listing";
 import { savePendingEditor } from "../data/pending-editor";
 import { ask } from "../lib/confirm";
 import { sectionNames, uid, type Section } from "../data/types";

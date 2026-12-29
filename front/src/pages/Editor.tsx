@@ -43,7 +43,8 @@ import {
   registerLeaveGuard,
   registerPendingEditor,
 } from "../data/pending-editor";
-import { exportServer, readAssetInfo, uploadServer } from "../data/server";
+import { exportServer, uploadServer } from "../data/server";
+import { readAssetInfo } from "../data/listing";
 import { copyPastedAssets } from "../lib/asset-copy";
 import { useEffect, useRef, useState, lazy, Suspense } from "react";
 import { useParams, useSearchParams, useNavigate } from "react-router-dom";

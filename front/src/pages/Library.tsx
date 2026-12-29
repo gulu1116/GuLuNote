@@ -4,10 +4,8 @@ import { moveNoteFocus, toggleSelection } from "./note-list";
 import { NoteBatch } from "../components/NoteBatch";
 import { DirectoryTransfer } from "../components/DirectoryTransfer";
 import { api, recoveryScope, write } from "../data/session";
+import { readNotePage, openBranch, tagOptions } from "../data/listing";
 import {
-  readNotePage,
-  openBranch,
-  tagOptions,
   selectNotes,
   pinOfflineFolder,
   unpinOfflineFolder,

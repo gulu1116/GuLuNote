@@ -16,7 +16,7 @@ import {
   libraryScope,
   recoveryScope,
 } from "../data/session";
-import { recoveryGroup, type RecoveryGroup } from "../data/server";
+import { recoveryGroup, type RecoveryGroup } from "../data/listing";
 import { workspace, remember } from "../data/workspace";
 import { sectionNames, type LibraryData, uid } from "../data/types";
 import { isNetworkError } from "../lib/network-errors";

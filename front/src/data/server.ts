@@ -1,4 +1,17 @@
 import {
+  bodyIndex,
+  checkListing,
+  folderHeads,
+  openBranch,
+  publish,
+  readAsset,
+  readBodies,
+  readFolder,
+  readNote,
+  state,
+  tagOptions,
+} from "./listing";
+import {
   api,
   boot,
   capabilities,
@@ -25,7 +38,6 @@ import { anchor, checksum, type UploadAnchor } from "./upload-anchor";
 import {
   persist,
   requireReceipt,
-  proof,
   checkScope,
   acknowledge,
   assertSettled,
@@ -44,7 +56,6 @@ import {
   pinBundle,
   offlineBody,
   cacheMatches,
-  type BodyIndex,
   type OfflinePin,
 } from "./note-cache";
 import { descendants } from "../lib/domain";
@@ -52,7 +63,6 @@ import { ask, cancelled } from "../lib/confirm";
 import { aiErrorMessage } from "../lib/ai-errors";
 import {
   defaultPreferences,
-  sectionNames,
   type LibraryData,
   type Task,
   type Note,
@@ -63,59 +73,15 @@ import {
 import type { Command } from "./repository";
 const hydrated = new Set<string>();
 let settings: any = {};
-let state: LibraryData;
 // A different document can commit its cursor without updating this module.
 let applied: { library: string; epoch: string; cursor: string } | undefined;
 let listingGeneration = 0;
-let tags: any[] = [];
-let folderHeads = new Map<string, any>();
 let refreshing: Promise<LibraryData> | undefined;
 const aliases = new Map<string, string>();
 export const resolveCreated = (id: string) => aliases.get(id) || id;
 // Browsers clone sessionStorage when duplicating a tab. Each document needs its
 // own writer identity; older drafts remain available through explicit recovery.
 const writer = uid();
-export type RecoveryGroup = { kind: "note" | "folder"; id: string };
-
-// 只接受按原库、世代和笔记定点授权的组。旧服务忽略参数返回的列表没有此含义。
-export async function recoveryGroup(
-  noteId: string,
-  scope: string,
-): Promise<RecoveryGroup | null> {
-  if (
-    !boot?.library_id ||
-    !boot.library_epoch ||
-    recoveryScope() !== scope ||
-    !noteId
-  )
-    return null;
-  const query = new URLSearchParams({
-    note_id: noteId,
-    library_id: boot.library_id,
-    library_epoch: boot.library_epoch,
-  });
-  try {
-    const result = await api("/trash?" + query, { cache: "no-store" }, false);
-    const group = result?.group;
-    if (
-      scope !== recoveryScope() ||
-      !group ||
-      Object.keys(result).length !== 1 ||
-      Object.keys(group).length !== 2 ||
-      typeof group?.id !== "string" ||
-      !/^[a-zA-Z0-9_-]+$/.test(group.id) ||
-      !(
-        group.kind === "folder" ||
-        (group.kind === "note" && group.id === noteId)
-      )
-    )
-      return null;
-    return { id: group.id, kind: group.kind };
-  } catch {
-    return null;
-  }
-}
-
 // 只为这次用户确认生成登录请求。新增服务要等本地记录落库后才有服务 ID。
 export async function confirmCodexLogin(method: "browser" | "device") {
   const scope = recoveryScope(),
@@ -350,7 +316,7 @@ async function all(path: string) {
   return rows;
 }
 function restoreLibrary(cached: { data: LibraryData; epoch: string; cursor?: string }) {
-  state = { ...cached.data, listingGeneration: undefined };
+  publish({ ...cached.data, listingGeneration: undefined });
   applied = {
     library: boot.library_id,
     epoch: cached.epoch,
@@ -429,16 +395,7 @@ async function fetchServer(): Promise<LibraryData> {
     if (partial) checkListing(catalog, boot);
     for (const f of catalog.folders) {
       nextFolders.set(f.id, f);
-      const r = roots.find((r: any) => r.id === f.section_id);
-      fs.push({
-        id: f.id,
-        name: f.name,
-        section: r.code,
-        parentId: f.parent_id === r.root_folder_id ? null : f.parent_id,
-        revision: String(f.revision),
-        treeRevision: boot.tree_revision,
-        libraryEpoch: epoch,
-      });
+      fs.push(readFolder(f, roots, epoch, boot.tree_revision));
     }
     nextTags = catalog.tags;
   } else {
@@ -446,16 +403,12 @@ async function fetchServer(): Promise<LibraryData> {
       await walk(r.root_folder_id, r.code, r.root_folder_id);
     nextTags = (await api("/tags")).items;
   }
-  const ns: Note[] = [],
-    vs: LibraryData["versions"] = [],
-    assets: LibraryData["assets"] = [];
-  const pins: OfflinePin[] =
-    (await (await local).get("state", "offline_pins")) || [];
+  const pins = await offlinePins();
   const pinned = new Set<string>();
   const basePath = boot.capabilities.lifecycle
     ? "/notes?include_archived=true"
     : "/notes";
-  const headers: any[] = [];
+  let headers: any[];
   if (partial) {
     const query = basePath + (basePath.includes("?") ? "&" : "?");
     const first = await api(query + "limit=30");
@@ -482,9 +435,9 @@ async function fetchServer(): Promise<LibraryData> {
         byId.set(h.id, h);
       }
     }
-    headers.push(...byId.values());
+    headers = [...byId.values()];
   } else {
-    headers.push(...(await all(basePath)));
+    headers = await all(basePath);
     for (const h of headers)
       if (
         pins.some((p) =>
@@ -499,30 +452,20 @@ async function fetchServer(): Promise<LibraryData> {
       )
         pinned.add(h.id);
   }
-  const headerMap = new Map<string, any>(headers.map((h: any) => [h.id, h]));
-  const previousMap = new Map(state?.notes.map((n) => [n.id, n]) || []);
+  const directory = { roots, folders: nextFolders };
   const keepLoaded = new Set(hydrated);
-  const index: BodyIndex =
-    (await (await local).get("state", "body_index:" + epoch)) || {};
-  if (boot.capabilities.lazy_notes) {
-    appendBundle(
-      {
-        notes: headers.map((h: any) => ({ ...h, markdown: "" })),
+  const previousMap = new Map(state?.notes.map((n) => [n.id, n]));
+  const index = await bodyIndex(epoch);
+  const { notes: ns, versions: vs, assets } = boot.capabilities.lazy_notes
+    ? {
+        notes: headers.map((h) => readNote(h, "header", directory, epoch)),
         versions: [],
-        assets: catalog.assets,
-      },
-      roots,
-      ns,
-      vs,
-      assets,
-      nextFolders,
-      epoch,
-    );
+        assets: (catalog.assets as any[]).map(readAsset),
+      }
+    : await readBodies(headers.map((h) => h.id), epoch, directory);
+  if (boot.capabilities.lazy_notes) {
     for (const [position, n] of ns.entries()) {
-      const h = headerMap.get(n.id);
-      n.excerpt = h.excerpt || "";
-      n.bodyLoaded = false;
-      n.contentHash = h.content_hash;
+      n.excerpt ||= "";
       n.cached = cacheMatches(n, index[n.id]);
       const candidate = previousMap.get(n.id);
       const previous =
@@ -560,23 +503,6 @@ async function fetchServer(): Promise<LibraryData> {
         vs.push(...state.versions.filter((v) => v.noteId === n.id));
       }
     }
-  } else {
-    for (let offset = 0; offset < headers.length; offset += 50)
-      appendBundle(
-        await api(
-          "/sync/note-bundles?include_versions=false&note_ids=" +
-            headers
-              .slice(offset, offset + 50)
-              .map((h: any) => h.id)
-              .join(","),
-        ),
-        roots,
-        ns,
-        vs,
-        assets,
-        nextFolders,
-        epoch,
-      );
   }
   const needed = new Map<string, number>();
   if (boot.capabilities.lazy_notes)
@@ -590,16 +516,11 @@ async function fetchServer(): Promise<LibraryData> {
   const ids = [...needed.keys()];
   for (let offset = 0; offset < ids.length; offset += 8) {
     const requested = ids.slice(offset, offset + 8);
-    const batch = await api(
-      "/sync/note-bundles?include_versions=false&note_ids=" + requested.join(","),
-    );
-    const loaded: Note[] = [],
-      versions: LibraryData["versions"] = [],
-      aa: LibraryData["assets"] = [];
-    appendBundle(batch, roots, loaded, versions, aa, nextFolders, epoch);
+    const repair = await readBodies(requested, epoch, directory);
+    const { notes: loaded, versions, assets: aa } = repair;
     const incomplete = "未取回全部同修订正文，请重新固定离线缓存";
     if (loaded.length !== requested.length) throw Error(incomplete);
-    const bundleFor = groupBodies({ versions, assets: aa });
+    const bundleFor = groupBodies(repair);
     const received = new Map(loaded.map((row) => [row.id, bundleFor(row)]));
     for (const id of requested) {
       const header = ns[needed.get(id)!];
@@ -693,95 +614,12 @@ async function fetchServer(): Promise<LibraryData> {
     },
   );
   applied = { epoch, library, cursor: start };
-  folderHeads = nextFolders;
-  tags = nextTags;
   settings = nextSettings;
-  state = nextState;
+  publish(nextState, { folders: nextFolders, tags: nextTags });
   sanitizeKnowledgeCache(state, epoch);
   return state;
 }
 
-export async function readAssetInfo(id: string) {
-  const scope = recoveryScope();
-  const item = await api<{
-    id: string;
-    owner_note_id: string | null;
-    original_name: string;
-    mime: string;
-  }>("/assets/" + encodeURIComponent(id));
-  if (item.id !== id || scope !== recoveryScope())
-    throw Error("资料库或附件已变化，请重新粘贴。");
-  return {
-    noteId: item.owner_note_id,
-    name: item.original_name,
-    type: item.mime,
-  };
-}
-
-function appendBundle(
-  batch: any,
-  roots: any[],
-  ns: Note[],
-  vs: LibraryData["versions"],
-  assets: LibraryData["assets"],
-  folderMap: Map<string, any> = folderHeads,
-  epoch: string = boot.library_epoch,
-) {
-  for (const a of batch.assets)
-    assets.push({
-      id: a.id,
-      noteId: a.owner_note_id,
-      name: a.original_name,
-      type: a.mime,
-      size: a.bytes,
-      createdAt: a.created_at,
-      url: `/api/v1/assets/${a.id}/download`,
-    });
-  for (const v of batch.versions)
-    vs.push({
-      id: v.id,
-      noteId: v.note_id,
-      title: v.title,
-      body: v.markdown,
-      createdAt: v.created_at,
-    });
-  for (const n of batch.notes) {
-    const f = folderMap.get(n.folder_id);
-    const root = roots.find((r: any) => r.root_folder_id === n.folder_id);
-    const section =
-      root?.code ||
-      roots.find((r: any) => r.id === (n.section_id || f?.section_id))?.code ||
-      state?.folders.find((f) => f.id === n.folder_id)?.section;
-    ns.push({
-      id: n.id,
-      libraryEpoch: epoch,
-      origin:
-        n.library_epoch === epoch && n.library_id === boot.library_id
-          ? proof(n)
-          : undefined,
-      note_type: n.note_type,
-      remark: n.remark,
-      next_step: n.next_step,
-      tagIds: n.tag_ids,
-      treeRevision: n.tree_revision,
-      title: n.title,
-      body: n.markdown,
-      bodyLoaded: true,
-      cached: true,
-      contentHash: n.content_hash,
-      excerpt: n.excerpt,
-      archivedAt: n.archived_at,
-      section,
-      folderId: root ? null : n.folder_id,
-      tags: n.tags || [],
-      pinned: n.is_pinned,
-      favorite: n.is_favorite,
-      revision: n.revision,
-      createdAt: n.created_at,
-      updatedAt: n.updated_at,
-    });
-  }
-}
 type WindowCommit = {
   mergeTasks?: (data: LibraryData) => LibraryData;
   tree?: boolean;
@@ -814,24 +652,7 @@ async function refreshNotes(
   }
   const previous = new Map(state.notes.map((n) => [n.id, n]));
   const unique = [...new Set(ids)];
-  const notes: Note[] = [],
-    versions: LibraryData["versions"] = [],
-    assets: LibraryData["assets"] = [];
-  for (let offset = 0; offset < unique.length; offset += 50) {
-    const batch = await api(
-      "/sync/note-bundles?include_versions=false&note_ids=" +
-        unique.slice(offset, offset + 50).join(","),
-    );
-    appendBundle(
-      batch,
-      boot.sections,
-      notes,
-      versions,
-      assets,
-      folderHeads,
-      epoch,
-    );
-  }
+  const { notes, versions, assets } = await readBodies(unique, epoch);
   // A creation may complete only on an actual read of that ID. Never infer
   // visibility from an old header, an empty response or an offline snapshot.
   if (
@@ -931,7 +752,7 @@ async function refreshNotes(
     removed.length > 0 ||
     patch.notes.some((n) => visible.get(n.id)?.revision !== n.revision);
   // No uncommitted window may become the module's visible state.
-  state = {
+  publish({
     ...(window?.mergeTasks?.(state) ?? state),
     listingGeneration:
       state.listingGeneration && listingChanged
@@ -949,7 +770,7 @@ async function refreshNotes(
       ...state.assets.filter((a) => !selected.has(a.noteId)),
       ...patch.assets,
     ],
-  };
+  });
   if (window) applied = { library, epoch, cursor: window.cursor };
   return state;
 }
@@ -978,13 +799,13 @@ export async function ensureServerNote(
   while (hydrated.size > 12) {
     const evicted = hydrated.values().next().value!;
     hydrated.delete(evicted);
-    state = {
+    publish({
       ...state,
       notes: state.notes.map((n) =>
         n.id === evicted ? { ...n, body: "", bodyLoaded: false } : n,
       ),
       versions: state.versions.filter((v) => v.noteId !== evicted),
-    };
+    });
   }
   if (!force && note && note.bodyLoaded !== false && note.origin) return state;
   try {
@@ -1006,7 +827,7 @@ export async function ensureServerNote(
       state.notes.find((n) => n.id === id) !== note
     )
       throw Error("当前版本的正文尚未缓存，请联网后打开；没有写入空白内容。");
-    state = {
+    return publish({
       ...state,
       notes: state.notes.map((n) =>
         n.id === id ? { ...saved.note, bodyLoaded: true, cached: true } : n,
@@ -1018,8 +839,7 @@ export async function ensureServerNote(
       assets: saved.assets.length
         ? [...state.assets.filter((a) => a.noteId !== id), ...saved.assets]
         : state.assets,
-    };
-    return state;
+    });
   }
 }
 export async function offlinePins(): Promise<OfflinePin[]> {
@@ -1481,12 +1301,11 @@ async function applyServer(c: Exclude<Command, { type: "note.content" }>) {
       if (tasks.some((t: Task) => !sameScope(t.scope, state.taskScope)))
         throw Error("知识库已变化，请刷新。");
       const ids = new Set(state.tasks.map((t) => t.id));
-      state = {
+      return publish({
         ...state,
         tasks: [...state.tasks, ...tasks.filter((t: Task) => !ids.has(t.id))],
         taskCursor: page.next_cursor,
-      };
-      return state;
+      });
     }
     case "task.create":
     case "task.patch":
@@ -1517,7 +1336,7 @@ async function applyServer(c: Exclude<Command, { type: "note.content" }>) {
         throw Error("知识库已变化，请先核对原库回执。");
       // 原号确认成功与采用哪个版本分开。撤销只能使用原回执，不能借用本页较新行。
       if (panel) panel.confirmed = readTask(row);
-      state = mergeTask(state, row, !!panel);
+      publish(mergeTask(state, row, !!panel));
       if (c.type === "task.create" && state.taskTotal !== undefined)
         state.taskTotal++;
       const shared = await rememberBodies(
@@ -2280,82 +2099,6 @@ export async function reviewDeviceAssets(
   );
 }
 
-export async function searchServer(
-  q: string,
-  scope: string,
-  tag: string,
-  favorite: boolean,
-  sort: string,
-  signal: AbortSignal,
-  days = "all",
-  createdDays = "all",
-  next?: string,
-  titleOnly = false,
-) {
-  const params = new URLSearchParams({
-    q,
-    limit: "30",
-    title_only: String(titleOnly),
-    sort: sort === "time" ? "updated_desc" : "relevance",
-  });
-  if (scope !== "all") {
-    const section = boot.sections.find((r: any) => r.code === scope);
-    params.set("scope_kind", section ? "section" : "folder");
-    params.set(section ? "section_id" : "folder_id", section?.id || scope);
-  }
-  if (tag) {
-    const t = tags.find((t) => t.name === tag);
-    if (!t) throw Error("所选标签已变化，请重新选择");
-    params.set("tag_ids", t.id);
-  }
-  if (favorite) params.set("favorite", "true");
-  if (days !== "all")
-    params.set(
-      "updated_since",
-      new Date(Date.now() - Number(days) * 86400000).toISOString(),
-    );
-  if (createdDays !== "all")
-    params.set(
-      "created_since",
-      new Date(Date.now() - Number(createdDays) * 86400000).toISOString(),
-    );
-  const query = next ? new URLSearchParams(next) : params;
-  const page = await api("/search?" + query, { signal });
-  const items: Note[] = [];
-  appendBundle(
-    { notes: page.items, assets: [], versions: [] },
-    boot.sections,
-    items,
-    [],
-    [],
-  );
-  const results = items.map((note, index) => {
-    const r = page.items[index];
-    return {
-      ...note,
-      body: "",
-      bodyLoaded: false,
-      cached: false,
-      origin: undefined,
-      path: (r.path as string[]).join(" / "),
-      reason: r.reason as string,
-      highlight: r.highlight as string | undefined,
-      attachments: (r.attachments || []) as {
-        asset_id: string;
-        name: string;
-      }[],
-      excerpt: (r.snippets || [])
-        .flatMap((s: any) => s.segments || [])
-        .map((s: any) => s.text || "")
-        .join("\n") as string,
-    };
-  });
-  if (page.next_cursor) query.set("cursor", page.next_cursor);
-  return {
-    items: results,
-    next: page.next_cursor ? query.toString() : undefined,
-  };
-}
 async function selectedProvider() {
   const id = localStorage.getItem("gulunote.provider");
   if (!id) throw Error("请先在当前页面选择服务商；未配置时到设置添加。");
@@ -2520,11 +2263,6 @@ async function waitExport(r: { job_id: string; transfer_id: string }) {
   throw Error("导出仍在后台处理，请在后台任务完成后下载");
 }
 
-export const tagOptions = (): {
-  id: string;
-  name: string;
-  revision: string;
-}[] => tags;
 export async function noteBatch(
   action: "batch" | "batch-preview",
   params: Record<string, unknown>,
@@ -2542,14 +2280,6 @@ export async function noteBatch(
   return result;
 }
 
-export const canReviewOriginals = () => !!boot?.capabilities?.management;
-
-export function rootOptions(): { code: Section; id: string }[] {
-  return (boot?.sections || []).map((s: any) => ({
-    code: s.code,
-    id: s.root_folder_id,
-  }));
-}
 export function selectNotes(
   section: Section | undefined,
   folderId: string,
@@ -2558,7 +2288,7 @@ export function selectNotes(
 ) {
   const section_id =
     section && boot.sections.find((s: any) => s.code === section)?.id;
-  const tag_id = tag ? tags.find((t) => t.name === tag)?.id : undefined;
+  const tag_id = tag ? tagOptions().find((t) => t.name === tag)?.id : undefined;
   if ((section && !section_id) || (tag && !tag_id))
     throw Error("所选范围已变化，请重新选择");
   return noteBatch("batch-preview", {
@@ -2634,227 +2364,4 @@ function completeBody(body: Note, header: Note, origin: any) {
     body.revision === header.revision &&
     body.contentHash === header.contentHash
   );
-}
-function checkListing(page: any, origin: any) {
-  if (
-    page.library_epoch !== origin.library_epoch ||
-    page.library_id !== origin.library_id ||
-    page.tree_revision !== origin.tree_revision ||
-    boot.library_epoch !== origin.library_epoch ||
-    boot.library_id !== origin.library_id ||
-    boot.tree_revision !== origin.tree_revision
-  )
-    throw Error("目录或知识库已变化，请刷新后重新选择");
-}
-async function* referencePages(ids: string[]) {
-  const origin = boot;
-  for (let i = 0; i < ids.length; i += 50) {
-    const page = await api(
-      "/notes?include_archived=true&limit=50&note_ids=" +
-        ids.slice(i, i + 50).map(encodeURIComponent).join(","),
-    );
-    checkListing(page, origin);
-    yield page.items;
-  }
-}
-export async function noteHeaders(ids: string[]) {
-  const headers: Note[] = [];
-  for await (const notes of referencePages(ids)) {
-    appendBundle(
-      { notes, assets: [], versions: [] },
-      boot.sections, headers, [], [],
-    );
-  }
-  return headers.map((n) => ({ ...n, body: "", bodyLoaded: false, cached: false }));
-}
-
-export async function referenceTitles(ids: string[]) {
-  const titles = new Map<string, string | null>(ids.map((id) => [id, null]));
-  for await (const page of referencePages(ids))
-    for (const row of page) titles.set(row.id, row.title);
-  return titles;
-}
-
-export async function favoritePage(cursor?: string) {
-  const origin = boot;
-  const q = new URLSearchParams({ favorite: "true", limit: "30" });
-  if (cursor) q.set("cursor", cursor);
-  const page = await api("/notes?" + q);
-  checkListing(page, origin);
-  type Header = { id: string; title: string };
-  return {
-    items: page.items.map(({ id, title }: Header) => ({ id, title })) as Header[],
-    next: page.next_cursor as string | null,
-  };
-}
-export async function openBranch(id: string) {
-  if (!state.listingGeneration || state.openedBranches?.includes(id))
-    return state;
-  const origin = boot,
-    generation = state.listingGeneration;
-  const catalog = await api(
-    "/sync/catalog?partial=true" +
-      (id ? "&path_id=" + encodeURIComponent(id) : ""),
-  );
-  checkListing(catalog, origin);
-  if (
-    (id && !catalog.opened.includes(id)) ||
-    generation !== state.listingGeneration
-  )
-    throw Error("目录已变化，请刷新");
-  if (!id) folderHeads = new Map();
-  const folders = new Map((id ? state.folders : []).map((f) => [f.id, f]));
-  for (const f of catalog.folders) {
-    const r = origin.sections.find((r: any) => r.id === f.section_id);
-    folderHeads.set(f.id, f);
-    folders.set(f.id, {
-      id: f.id,
-      name: f.name,
-      section: r.code,
-      parentId: f.parent_id === r.root_folder_id ? null : f.parent_id,
-      revision: String(f.revision),
-      treeRevision: catalog.tree_revision,
-      libraryEpoch: catalog.library_epoch,
-    });
-  }
-  state = {
-    ...state,
-    folders: [...folders.values()],
-    openedBranches: [
-      ...new Set([
-        ...(id ? state.openedBranches || [] : []),
-        ...catalog.opened,
-      ]),
-    ],
-  };
-  return state;
-}
-export async function readNotePage(
-  filter: {
-    section?: Section;
-    folderId: string;
-    tag: string;
-    archived: boolean;
-    sort: string;
-  },
-  cursor?: string,
-  limit = 30,
-) {
-  const origin = boot,
-    generation = state.listingGeneration;
-  const q = new URLSearchParams({
-    limit: String(Math.min(limit, 100)),
-    sort: filter.sort,
-  });
-  q.set("count", "true");
-  if (filter.section) {
-    const section = origin.sections.find((r: any) => r.code === filter.section);
-    if (!section) throw Error("分区已变化，请刷新");
-    q.set("section_id", section.id);
-    if (filter.folderId === "favorites") q.set("favorite", "true");
-    else if (filter.folderId !== "root") q.set("folder_id", filter.folderId);
-  }
-  if (filter.archived) q.set("archived_only", "true");
-  if (cursor) q.set("cursor", cursor);
-  if (filter.tag) {
-    const tag = tags.find((t) => t.name === filter.tag);
-    if (!tag) throw Error("标签已变化，请重新选择");
-    q.set("tag_id", tag.id);
-  }
-  const page = await api("/notes?" + q);
-  const index: BodyIndex =
-    (await (await local).get("state", "body_index:" + origin.library_epoch)) ||
-    {};
-  checkListing(page, origin);
-  if (!generation || generation !== state.listingGeneration)
-    throw Error("列表已变化，请刷新");
-  const headers: Note[] = [];
-  appendBundle(
-    {
-      notes: page.items.map((n: any) => ({ ...n, markdown: "" })),
-      assets: [],
-      versions: [],
-    },
-    origin.sections,
-    headers,
-    [],
-    [],
-  );
-  const existing = new Map(state.notes.map((n) => [n.id, n]));
-  for (const h of headers) {
-    const old = existing.get(h.id);
-    if (old && BigInt(old.revision) >= BigInt(h.revision)) continue;
-    existing.set(h.id, {
-      ...h,
-      origin: undefined,
-      bodyLoaded: false,
-      cached: cacheMatches(h, index[h.id]),
-    });
-  }
-  state = { ...state, notes: [...existing.values()] };
-  return {
-    data: state,
-    total: page.total as number,
-    ids: headers.map((h) => h.id),
-    cursor: page.next_cursor as string | null,
-  };
-}
-
-export type HomeData = {
-  recent: Note[];
-  pinned: Note[];
-  totals?: { recent: number; pinned: number; inbox: number };
-};
-// The workbench is a projection. Never replace the open document, cached headers or cursor with it.
-export async function readHome(): Promise<HomeData> {
-  const origin = boot || (await connect());
-  const page = await api("/notes?home=true");
-  checkListing(page, origin);
-  const totals = page.totals;
-  if (
-    !totals ||
-    ![totals.recent, totals.pinned, totals.inbox].every(
-      (n) => Number.isSafeInteger(n) && n >= 0,
-    ) ||
-    totals.pinned > totals.recent ||
-    totals.inbox > totals.recent
-  )
-    throw Error("工作台总数不完整，请重新读取");
-  function list(key: "recent" | "pinned") {
-    const rows = page[key];
-    if (
-      !Array.isArray(rows) ||
-      rows.length !== Math.min(totals[key], 6) ||
-      new Set(rows.map((r) => r.id)).size !== rows.length
-    )
-      throw Error("工作台列表不完整，请重新读取");
-    const items: Note[] = [];
-    appendBundle(
-      { notes: rows, assets: [], versions: [] },
-      origin.sections,
-      items,
-      [],
-      [],
-    );
-    return items.map((n, i) => {
-      if (!n.section || n.archivedAt || (key === "pinned" && !n.pinned))
-        throw Error("笔记状态已变化，请重新读取");
-      return {
-        ...n,
-        body: "",
-        bodyLoaded: false,
-        origin: undefined,
-        cached: false,
-        updatedAt:
-          key === "recent"
-            ? rows[i].content_updated_at || n.updatedAt
-            : n.updatedAt,
-        contentInferred: key === "recent" && rows[i].content_inferred === true,
-        displayPath: [sectionNames[n.section], ...rows[i].folder_path].join(
-          " / ",
-        ),
-      };
-    });
-  }
-  return { recent: list("recent"), pinned: list("pinned"), totals };
 }

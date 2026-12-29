@@ -3,7 +3,7 @@ import type { Workspace } from "../data/workspace";
 import "./tools.css";
 import { availableTools } from "../lib/tools";
 import { capabilities } from "../data/session";
-import { favoritePage } from "../data/server";
+import { favoritePage } from "../data/listing";
 import { createContext, useContext, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link, useLocation } from "react-router-dom";

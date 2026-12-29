@@ -3,7 +3,7 @@ import { Actions, type ActionSummary } from "../components/Actions";
 import { WeekRhythm } from "../components/WeekRhythm";
 import { CaptureCard, InlineTodos } from "../captures";
 import { capabilities, libraryScope } from "../data/session";
-import { readHome, type HomeData } from "../data/server";
+import { readHome, type HomeData } from "../data/listing";
 import { demoMode } from "../data/repository";
 import { useState, useRef, useEffect, type ReactNode } from "react";
 import { Link, useNavigate, useOutletContext } from "react-router-dom";

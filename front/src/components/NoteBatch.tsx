@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useLibrary } from "../data/context";
-import { noteBatch, tagOptions } from "../data/server";
+import { noteBatch } from "../data/server";
+import { tagOptions } from "../data/listing";
 import { downloadBlob } from "../lib/export";
 import { folderPath } from "../lib/domain";
 import { Modal, ErrorMessage } from "./Primitives";
