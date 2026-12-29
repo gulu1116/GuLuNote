@@ -18,12 +18,11 @@ import {
 import {
   addAncestors,
   descendants,
-  folderById,
   folderPath,
   newNote,
 } from "../lib/domain";
 import { startTreeDrag, treeDragType } from "../lib/tree-drag";
-import { groupBy } from "../lib/group-by";
+import { findById, groupBy } from "../lib/group-by";
 import { AnchoredMenu, ErrorMessage, Icon, Modal } from "./Primitives";
 import { FolderSelect } from "./FolderPicker";
 
@@ -140,11 +139,11 @@ export function FolderTree({
   };
   useEffect(() => {
     const ancestors = new Set<string>();
-    let folder = folderById(data!.folders, selectedFolderId);
+    let folder = findById(data!.folders, selectedFolderId);
     if (currentNoteId && folder) ancestors.add(folder.id);
     while (folder?.parentId && !ancestors.has(folder.parentId)) {
       ancestors.add(folder.parentId);
-      folder = folderById(data!.folders, folder.parentId);
+      folder = findById(data!.folders, folder.parentId);
     }
     setClosed((old) => old.filter((id) => !ancestors.has(id)));
   }, [selectedFolderId, currentNoteId, section, data!.openedBranches]);
@@ -232,7 +231,7 @@ export function FolderTree({
     return submit(async () => {
       const item = JSON.parse(event.dataTransfer.getData(treeDragType));
       if (item.kind === "folder") {
-        const folder = folderById(data!.folders, item.id);
+        const folder = findById(data!.folders, item.id);
         if (!folder) throw Error("文件夹不存在，请刷新后重试");
         if (parentId && descendants(data!.folders, folder.id).has(parentId))
           throw Error("不能将文件夹移入自身或它的子文件夹");
@@ -598,7 +597,7 @@ export function FolderTree({
           aria-label="新建文件夹"
           onClick={() =>
             begin(
-              folderById(data!.folders, selectedFolderId)
+              findById(data!.folders, selectedFolderId)
                 ? selectedFolderId
                 : null,
             )

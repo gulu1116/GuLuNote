@@ -22,8 +22,8 @@ import { api, write, capabilities, recoveryScope } from "../data/session";
 import { useLibrary } from "../data/context";
 import { type QuestionOptions, sectionNames, uid } from "../data/types";
 import { askLibrary, demoMode } from "../data/repository";
-import { folderById, folderPath, notesInScope } from "../lib/domain";
-import { idSet, withoutExisting } from "../lib/group-by";
+import { folderPath, notesInScope } from "../lib/domain";
+import { findById, idSet, withoutExisting } from "../lib/group-by";
 import { aiErrorMessage } from "../lib/ai-errors";
 import { ScopePicker } from "../components/ScopePicker";
 import { aiRunning, type Provider, providerReady } from "../lib/providers";
@@ -522,7 +522,7 @@ export function Assistant() {
       if (generation === pageGeneration.current) setLoadingOlder(false);
     }
   };
-  const folder = folderById(data!.folders, scope);
+  const folder = findById(data!.folders, scope);
   const exact = scope === "objects";
   const manual = exact || scope === "selected";
   const noteScope = manual ? selected : scope;

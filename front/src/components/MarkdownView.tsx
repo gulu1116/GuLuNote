@@ -13,66 +13,47 @@ import { PreviewImage } from "./PreviewImage";
 import { markdownSchema, readingOptions, localAnchors } from "../lib/markdown";
 import { useNavigate } from "react-router-dom";
 import { useLibrary } from "../data/context";
+import { findById } from "../lib/group-by";
+import { notesById } from "../lib/domain";
 import { type Asset, uid } from "../data/types";
 import "katex/dist/katex.min.css";
-export function useAssetUrl(asset: Asset | undefined) {
-  const [url, setUrl] = useState("");
+
+export function useAssetUrl({ id, blob, url }: Pick<Asset, "id" | "blob" | "url">) {
+  const [src, setSrc] = useState("");
   useEffect(() => {
-    if (!asset) {
-      setUrl("");
-      return;
+    if (blob) {
+      const local = URL.createObjectURL(blob);
+      setSrc(local);
+      return () => URL.revokeObjectURL(local);
     }
-    if (asset.blob) {
-      const blob = URL.createObjectURL(asset.blob);
-      setUrl(blob);
-      return () => URL.revokeObjectURL(blob);
-    }
-    setUrl(asset.url || `/api/v1/assets/${asset.id}/download`);
-  }, [asset?.id, asset?.blob, asset?.url]);
-  return url;
+    setSrc(url || `/api/v1/assets/${id}/download`);
+  }, [id, blob, url]);
+  return src;
 }
-function AssetImage({ id, alt }: { id: string; alt?: string }) {
+
+function InlineAsset(props: { id: string } & (
+  | { image: true; alt?: string }
+  | { image?: false; children: React.ReactNode }
+)) {
   const { data } = useLibrary();
-  const asset = data!.assets.find((a) => a.id === id) || {
-    id,
-    noteId: "",
-    name: alt || id,
-    type: "",
-    size: 0,
-    createdAt: "",
-  };
+  const { id } = props;
+  const asset = findById(data!.assets, id) ?? { id, name: id };
   const url = useAssetUrl(asset);
+  if (props.image)
+    return url ? (
+      <PreviewImage src={url} alt={props.alt || asset.name} />
+    ) : (
+      <span className="inline-note">[图片资源不存在：{props.alt || id}]</span>
+    );
   return url ? (
-    <PreviewImage src={url} alt={alt || asset?.name} />
-  ) : (
-    <span className="inline-note">[图片资源不存在：{alt || id}]</span>
-  );
-}
-function AssetLink({
-  id,
-  children,
-}: {
-  id: string;
-  children: React.ReactNode;
-}) {
-  const { data } = useLibrary();
-  const asset = data!.assets.find((a) => a.id === id) || {
-    id,
-    noteId: "",
-    name: id,
-    type: "",
-    size: 0,
-    createdAt: "",
-  };
-  const url = useAssetUrl(asset);
-  return url ? (
-    <a href={url} download={asset?.name}>
-      {children}
+    <a href={url} download={asset.name}>
+      {props.children}
     </a>
   ) : (
-    <span>附件已失效：{children}</span>
+    <span>附件已失效：{props.children}</span>
   );
 }
+
 function Diagram({ code }: { code: string }) {
   const ref = useRef<HTMLDivElement>(null),
     [error, setError] = useState("");
@@ -127,14 +108,13 @@ export function MarkdownView({ body }: { body: string }) {
   }>();
   // A partially loaded catalog cannot establish that a link is broken.
   const partial = !!data?.listingGeneration;
-  const known = useMemo(
-    () => new Map(data!.notes.map((n) => [n.id, n.title])),
-    [data!.notes],
-  );
-  const missing =
-    partial && !disconnected && body.includes("note:")
-      ? [...referencedNotes(body)].filter((id) => !known.has(id)).join(",")
-      : "";
+  const { notes, preferences } = data!;
+  const missing = useMemo(() => {
+    if (!partial || disconnected || !body.includes("note:")) return "";
+    return [...referencedNotes(body)]
+      .filter((id) => !notesById(notes).has(id))
+      .join(",");
+  }, [body, notes, partial, disconnected]);
   const key = data?.listingGeneration + "/" + missing;
   useEffect(() => {
     if (!missing) return;
@@ -155,7 +135,6 @@ export function MarkdownView({ body }: { body: string }) {
     };
   }, [key, missing]);
   const navigate = useNavigate();
-  const preferences = data!.preferences;
   return (
     <ReactMarkdown
       remarkPlugins={[
@@ -197,7 +176,7 @@ export function MarkdownView({ body }: { body: string }) {
           if (href?.startsWith("note:")) {
             const id = href.slice(5);
             const remote = lookup?.key === key ? lookup.titles : undefined;
-            const title = known.get(id) ?? remote?.get(id);
+            const title = notesById(notes).get(id)?.title ?? remote?.get(id);
             if (title === null || (title === undefined && mode === "demo"))
               return <span title="原笔记已删除">{children}（已删除）</span>;
             if (title == null && !/^[a-f0-9-]{36}$/.test(id))
@@ -213,7 +192,7 @@ export function MarkdownView({ body }: { body: string }) {
             );
           }
           if (href?.startsWith("asset:"))
-            return <AssetLink id={href.slice(6)}>{children}</AssetLink>;
+            return <InlineAsset id={href.slice(6)}>{children}</InlineAsset>;
           return (
             <a href={href} target="_blank" rel="noopener noreferrer">
               {children}
@@ -222,7 +201,7 @@ export function MarkdownView({ body }: { body: string }) {
         },
         img({ src, alt }) {
           return src?.startsWith("asset:") ? (
-            <AssetImage id={src.slice(6)} alt={alt} />
+            <InlineAsset image id={src.slice(6)} alt={alt} />
           ) : src ? (
             <PreviewImage src={src} alt={alt} />
           ) : (

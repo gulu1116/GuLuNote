@@ -12,6 +12,23 @@ export function groupBy<T, K>(rows: readonly T[], keyOf: (row: T) => K) {
 
 type Identified = { id: string };
 
+// Store positions only. A replaced or reordered row must always be read from this snapshot.
+const positions = new WeakMap<readonly Identified[], Map<string, number>>();
+export function findById<T extends Identified>(
+  rows: readonly T[],
+  id: string | null,
+) {
+  if (id === null) return;
+  let index = positions.get(rows);
+  if (!index) {
+    index = new Map();
+    for (let i = rows.length - 1; i >= 0; i--) index.set(rows[i].id, i);
+    positions.set(rows, index);
+  }
+  const item = rows[index.get(id) ?? -1];
+  return item?.id === id ? item : rows.find((f) => f.id === id);
+}
+
 // Duplicate IDs keep the first position and the most recent value.
 export function indexById<T extends Identified>(...pages: (readonly T[])[]) {
   const index = new Map<string, T>();

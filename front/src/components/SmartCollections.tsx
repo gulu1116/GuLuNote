@@ -1,13 +1,13 @@
-import { indexById } from "../lib/group-by";
+import { findById } from "../lib/group-by";
 import { useSubmission } from "../hooks/submission";
 import { ask } from "../lib/confirm";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { api, write } from "../data/session";
 import { sectionNames, type Section } from "../data/types";
 import { folderOptions } from "./FolderPicker";
-import { folderById, folderPath, relativeTime } from "../lib/domain";
+import { folderPath, notesById, relativeTime } from "../lib/domain";
 import { type Collection, type SmartFilters } from "../lib/knowledge";
 import { WorkflowRunner } from "./WorkflowRunner";
 import { NoteList } from "./NoteList";
@@ -37,7 +37,7 @@ export function SmartCollections({ onCardSaved }: { onCardSaved: () => void }) {
     clearOnStart: false,
   });
   const ids = matches?.map((item) => item.id) || [];
-  const notes = useMemo(() => indexById(data!.notes), [data!.notes]);
+  const notes = notesById(data!.notes);
   const [params] = useSearchParams();
   const target = params.get("collection");
   useEffect(() => {
@@ -94,7 +94,7 @@ export function SmartCollections({ onCardSaved }: { onCardSaved: () => void }) {
     if (f.section)
       parts.push(`分区：${sectionNames[f.section as Section] || f.section}`);
     if (f.folder_id) {
-      const folder = folderById(data!.folders, f.folder_id);
+      const folder = findById(data!.folders, f.folder_id);
       parts.push(
         folder
           ? `目录：${folderPath(data!.folders, folder.id, folder.section)}`

@@ -1,3 +1,4 @@
+import { notesById } from "../lib/domain";
 import { indexById } from "../lib/group-by";
 import { observeResult } from "../lib/observe";
 import { useEffect, useMemo, useState } from "react";
@@ -37,7 +38,7 @@ export function useOrganizationNotes(ids: string[]) {
   const { data } = useLibrary();
   const [additional, setAdditional] = useState<Note[]>();
   const [error, setError] = useState("");
-  const known = useMemo(() => indexById(data!.notes), [data!.notes]);
+  const known = notesById(data!.notes);
   const missing = ids.filter((id) => !known.has(id)).join(",");
   useEffect(() => {
     setError("");

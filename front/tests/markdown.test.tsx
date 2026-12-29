@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { AnswerMarkdown, MarkdownView } from "../src/components/MarkdownView";
 
+const notes = vi.hoisted(() => [] as { id: string; title: string }[]);
 const preferences = vi.hoisted(() => ({
   footnotes: false,
   toc: false,
@@ -12,7 +13,7 @@ const preferences = vi.hoisted(() => ({
 vi.mock("../src/data/context", () => ({
   useLibrary: () => ({
     mode: "api",
-    data: { preferences, notes: [], assets: [], listingGeneration: 1 },
+    data: { preferences, notes, assets: [], listingGeneration: 1 },
     notify: () => {},
   }),
 }));
@@ -22,6 +23,17 @@ const render = (body: string) =>
       <MarkdownView body={body} />
     </MemoryRouter>,
   );
+
+it("resolves encoded note links even without a literal note scheme", () => {
+  notes.push({ id: "x", title: "旧标题" }, { id: "x", title: "新标题" });
+  try {
+    const html = render('[链接](note&#x3a;x "自动标题")');
+    expect(html).toContain('title="新标题">新标题</button>');
+    expect(html).not.toContain("无效引用");
+  } finally {
+    notes.length = 0;
+  }
+});
 
 it("keeps generated headings and tables in the answer reading layout", () => {
   const html = renderToStaticMarkup(

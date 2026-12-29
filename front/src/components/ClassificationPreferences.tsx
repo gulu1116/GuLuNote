@@ -4,7 +4,8 @@ import { useEffect, useState } from "react";
 import { api, write, capabilities } from "../data/session";
 import { useLibrary } from "../data/context";
 import { folderOptions } from "./FolderPicker";
-import { folderById, folderPath } from "../lib/domain";
+import { findById } from "../lib/group-by";
+import { folderPath } from "../lib/domain";
 import { ErrorMessage } from "./Primitives";
 
 const preferencesPath = "/ai/classification/preferences";
@@ -63,7 +64,7 @@ export function ClassificationPreferences() {
       <p>只在建议位置时参考，不会自动移动笔记。</p>
       <ErrorMessage message={error} />
       {items.map((p) => {
-        const target = folderById(data!.folders, p.folder_id);
+        const target = findById(data!.folders, p.folder_id);
         return (
           <div className="file-row" key={p.id}>
             <span>

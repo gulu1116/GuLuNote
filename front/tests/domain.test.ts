@@ -1,6 +1,6 @@
 import "fake-indexeddb/auto";
 import { describe, it, expect } from "vitest";
-import { indexById } from "../src/lib/group-by";
+import { findById, indexById } from "../src/lib/group-by";
 import { seed } from "../src/data/seed";
 import {
   applyCommand,
@@ -12,6 +12,7 @@ import {
 } from "../src/data/repository";
 import {
   newNote,
+  notesById,
   noteTags,
   validateFolder,
   descendants,
@@ -234,6 +235,32 @@ describe("检索、计划与原文保护", () => {
     expect([...current.values()]).toEqual([latest, b]);
     expect(current.get("a")).toBe(latest);
     expect(previous.get("a")).toBe(a);
+  });
+
+  it("只读目录索引按列表快照隔离，重复笔记展示最后一份内容", () => {
+    const [a, b] = seed().notes;
+    const renamed = { ...a, title: "新名称" };
+    const rows = [a, b, renamed];
+    const catalog = notesById(rows);
+    expect(notesById(rows)).toBe(catalog);
+    expect(catalog.get(a.id)).toBe(renamed);
+    expect(notesById([a, b]).get(a.id)).toBe(a);
+    const writable = indexById(rows);
+    writable.delete(a.id);
+    expect(notesById(rows).get(a.id)).toBe(renamed);
+  });
+
+  it("按位置查找附件保留首次匹配，替换、删除和改序后不会返回旧行", () => {
+    const first = { id: "a", name: "原件" };
+    const rows = [first, { id: "a", name: "副本" }, { id: "b", name: "目录" }];
+    expect(findById(rows, "a")).toBe(first);
+    rows[0] = { id: "a", name: "更新" };
+    expect(findById(rows, "a")).toBe(rows[0]);
+    rows.reverse();
+    expect(findById(rows, "b")).toBe(rows[0]);
+    rows.shift();
+    expect(findById(rows, "b")).toBeUndefined();
+    expect(findById(rows, null)).toBeUndefined();
   });
 
   it("中文短词、下划线、C++ 与 WBC 精确词可检索", () => {

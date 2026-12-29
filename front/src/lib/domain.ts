@@ -1,4 +1,4 @@
-import { groupBy } from "./group-by";
+import { findById, groupBy, indexById } from "./group-by";
 import { localFacts, occupies } from "./task-time";
 import {
   type Folder,
@@ -8,6 +8,19 @@ import {
   sectionNames,
   today,
 } from "../data/types";
+
+// Views share the same immutable list snapshot. Merge operations use a fresh
+// indexById instead, as they need to replace rows without mutating this view.
+const catalogs = new WeakMap<Note[], ReadonlyMap<string, Note>>();
+export function notesById(notes: Note[]) {
+  let index = catalogs.get(notes);
+  if (!index) {
+    index = indexById(notes);
+    catalogs.set(notes, index);
+  }
+  return index;
+}
+
 export function descendants(folders: Folder[], root: string | string[]): Set<string> {
   const out = new Set(Array.isArray(root) ? root : [root]);
   if (!out.size) return out;
@@ -64,29 +77,15 @@ export function notesInScope(
   );
 }
 
-// Store positions only. A replaced or reordered row must always be read from this snapshot.
-const positions = new WeakMap<Folder[], Map<string, number>>();
-export function folderById(folders: Folder[], id: string | null) {
-  if (id === null) return;
-  let index = positions.get(folders);
-  if (!index) {
-    index = new Map();
-    for (let i = folders.length - 1; i >= 0; i--) index.set(folders[i].id, i);
-    positions.set(folders, index);
-  }
-  const item = folders[index.get(id) ?? -1];
-  return item?.id === id ? item : folders.find((f) => f.id === id);
-}
-
 export function addAncestors(
   folders: Folder[],
   id: string | null,
   seen = new Set<string>(),
 ) {
-  let item = folderById(folders, id);
+  let item = findById(folders, id);
   while (item && !seen.has(item.id)) {
     seen.add(item.id);
-    item = folderById(folders, item.parentId);
+    item = findById(folders, item.parentId);
   }
   return seen;
 }
@@ -98,18 +97,18 @@ export function folderPath(
 ) {
   const names: string[] = [];
   const seen = new Set<string>();
-  let f = folderById(folders, id);
+  let f = findById(folders, id);
   while (f && !seen.has(f.id)) {
     names.push(f.name);
     seen.add(f.id);
-    f = folderById(folders, f.parentId);
+    f = findById(folders, f.parentId);
   }
   return [sectionNames[section], ...names.reverse()].join(" / ");
 }
 export function validateFolder(folders: Folder[], folder: Folder) {
   if (!folder.name.trim()) throw Error("请输入目录名称");
   if (folder.parentId) {
-    const parent = folderById(folders, folder.parentId);
+    const parent = findById(folders, folder.parentId);
     if (!parent) throw Error("目标目录不存在");
     if (parent.section !== folder.section) throw Error("目标目录与分区不一致");
     if (descendants(folders, folder.id).has(folder.parentId))
