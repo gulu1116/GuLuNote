@@ -1,6 +1,7 @@
 """行动清单在同一只读快照分组、排序、计数。只为当前窗口装载说明和签名。"""
 
 import base64
+from bisect import insort
 from datetime import datetime
 import hmac
 import json
@@ -8,7 +9,7 @@ from typing import Literal
 
 from fastapi import Request
 from fastapi.encoders import jsonable_encoder
-from sqlalchemy import func, select, or_
+from sqlalchemy import select, or_
 
 from app.core.errors import require
 from app.core.types import canonical, digest
@@ -68,8 +69,41 @@ def token(key, binding, clock, last):
     return raw + "." + listing.signature(key, raw)
 
 
-def sort_key(t, group, clock):
-    start, end = dates.bounds(t, clock.timezone)
+class Page:
+    """Count the full group, retaining only the first page of keys after the cursor."""
+
+    def __init__(self, limit, last):
+        self.limit, self.last = limit, last
+        self.total = self.done = 0
+        self.keys = []
+        self.more = False
+
+    def add(self, key, completed):
+        self.total += 1
+        self.done += bool(completed)
+        if not self.limit or (self.last and key <= self.last):
+            return
+        if len(self.keys) == self.limit:
+            self.more = True
+            if key >= self.keys[-1]:
+                return
+            self.keys.pop()
+        insort(self.keys, key)
+
+
+def pages(groups, names, secret, binding, clock):
+    result, ids = {}, set()
+    for name in names:
+        group = groups[name]
+        items = [key[-1] for key in group.keys]
+        ids.update(items)
+        more = token(secret, [*binding, name], clock, group.keys[-1]) if group.more else None
+        result[name] = dict(items=items, total=group.total, done=group.done, next_cursor=more)
+    return result, ids
+
+
+def sort_key(t, group, times):
+    start, end = times
     if group in ("ending", "overdue"):
         moment = int((end - datetime(1970, 1, 1)).total_seconds())
         order = [-moment if group == "overdue" else moment, -int(bool(t["due_date"]))]
@@ -99,7 +133,8 @@ def collect(conn, lid, text="", include_done=False):
                 tasks.c.description.contains(text, autoescape=True),
             )
         )
-    return conn.execute(query).mappings()
+    with conn.execute(query.execution_options(yield_per=128)) as stream:
+        yield from stream.mappings()
 
 
 def materialize(db, conn, lib, ids, clock):
@@ -128,9 +163,7 @@ def today(db, conn, states="Doing,Todo", group=None, cursor=None, limit=10, summ
     lib = db.identity(conn)
     current = dates.Clock.read(conn, lib)
     lid = lib["id"]
-    revision = str(
-        conn.scalar(select(func.sum(tasks.c.revision)).where(tasks.c.library_id == lid)) or 0
-    )
+    revision = listing.revision(conn, lid)
     secret = lan_scope.scoped(session_secret(db.config.root), lan_scope.opening.get())
     binding = [
         "actions/v1",
@@ -144,35 +177,33 @@ def today(db, conn, states="Doing,Todo", group=None, cursor=None, limit=10, summ
         limit,
     ]
     clock, last = resume(cursor, secret, current, [*binding, group])
-    groups = {name: [] for name in MAIN + REVIEW}
+    requested = [group] if group else MAIN
+    size = 5 if summary else limit
+    groups = {n: Page(size if n in requested else 0, last) for n in MAIN + REVIEW}
     incomplete = 0
-    done = set()
     for t in collect(conn, lid, q.strip(), include_done="Done" in states):
         completed = t["completed_at"]
         incomplete += int(not completed)
         if t["status"] not in states:
             continue
         # 完成仅改变展示和计数，保留原分组及排序。旧逾期、错过和待重排不跨日累积。
-        f = dates.facts(dict(t, completed_at=None) if completed else t, clock)
-        if completed:
-            done.add(t["id"])
-            if dates.day_key(completed, clock.timezone) != clock.today:
-                if f["group"] and (f["group"] != "overdue" or f["end_day"] == clock.today):
-                    groups[f["group"]].append(sort_key(t, f["group"], clock))
-                continue
-        if f["group"]:
-            groups[f["group"]].append(sort_key(t, f["group"], clock))
-        for name in REVIEW:
-            if f[name]:
-                groups[name].append(sort_key(t, name, clock))
+        times = dates.bounds(t, clock.timezone)
+        f = dates.facts(dict(t, completed_at=None) if completed else t, clock, times)
+        earlier = completed and dates.day_key(completed, clock.timezone) != clock.today
+        main = f["group"]
+        if main and (not earlier or main != "overdue" or f["end_day"] == clock.today):
+            groups[main].add(sort_key(t, main, times), completed)
+        if not earlier:
+            for name in REVIEW:
+                if f[name]:
+                    groups[name].add(sort_key(t, name, times), completed)
 
-    finished = {n: sum(k[-1] in done for k in rows) for n, rows in groups.items()}
-    remaining = {n: len(rows) - finished[n] for n, rows in groups.items()}
+    remaining = {n: g.total - g.done for n, g in groups.items()}
     result = dict(
         **clock.public(),
         states=states,
         total=sum(remaining[name] for name in MAIN),
-        done=sum(finished[name] for name in MAIN),
+        done=sum(groups[name].done for name in MAIN),
         overdue=remaining["overdue"],
         list_revision=revision,
         library_id=lid,
@@ -181,31 +212,17 @@ def today(db, conn, states="Doing,Todo", group=None, cursor=None, limit=10, summ
         **{n: remaining[n] for n in REVIEW},
     )
     if summary:
-        ids = [k[-1] for n in MAIN for k in sorted(groups[n])[:5]][:5]
+        ids = [k[-1] for n in MAIN for k in groups[n].keys][:5]
         rows = materialize(db, conn, lib, ids, clock)
         return dict(result, items=[rows[i] for i in ids])
-    pages = {}
-    ids = set()
-    for name in [group] if group else MAIN:
-        keys = sorted(k for k in groups[name] if not last or k > last)
-        window = [k[-1] for k in keys[:limit]]
-        ids.update(window)
-        more = (
-            token(secret, [*binding, name], clock, keys[limit - 1]) if len(keys) > limit else None
-        )
-        pages[name] = dict(
-            items=window, total=len(groups[name]), done=finished[name], next_cursor=more
-        )
+    selected, ids = pages(groups, requested, secret, binding, clock)
     rows = materialize(db, conn, lib, ids, clock)
-    for page in pages.values():
+    for page in selected.values():
         page["items"] = [rows[i] for i in page["items"]]
-    return dict(result, groups=pages)
+    return dict(result, groups=selected)
 
 
 def register(app):
-    from . import planning
-
-    planning.register(app)
     db = app.state.db
 
     @app.get("/api/v1/actions/today")

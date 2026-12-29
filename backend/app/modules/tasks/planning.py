@@ -5,7 +5,6 @@ from datetime import date, timedelta
 from typing import Literal
 
 from fastapi import Request
-from sqlalchemy import func, select
 
 from app.core.errors import require
 from app.infrastructure import lan_scope
@@ -13,7 +12,7 @@ from app.infrastructure.runtime_gate import session_secret
 from app.http import response
 
 from . import actions, dates
-from .schema import tasks
+from .listing import revision as list_revision
 
 
 def window(view, anchor, today):
@@ -76,9 +75,7 @@ def plan(db, conn, view, anchor, limit, page, cursor, query, include_done=False)
         (start + timedelta(days=i) for i in range((stop - start).days))
     )
     days = calendar_cells(view, dates_in_view, current.timezone)
-    revision = str(
-        conn.scalar(select(func.sum(tasks.c.revision)).where(tasks.c.library_id == lid)) or 0
-    )
+    revision = list_revision(conn, lid)
     secret = lan_scope.scoped(session_secret(db.config.root), lan_scope.opening.get())
     query = query.strip()
     key = [
@@ -95,24 +92,24 @@ def plan(db, conn, view, anchor, limit, page, cursor, query, include_done=False)
         include_done,
     ]
     clock, last = actions.resume(cursor, secret, current, [*key, page])
-    cells = {str(day): [] for day in days}
+    names = [str(day) for day in days]
     if view != "schedule":
-        cells["goals"] = []
+        names.append("goals")
+    cells = {n: actions.Page(limit if not page or n == page else 0, last) for n in names}
     require(not page or page in cells, "SEARCH_CHANGED", "Check day")
     timed = defaultdict(list)
     moved = {}
-    visible, conflicts = set(), set()
-    reschedule = 0
+    conflicts = set()
+    reschedule = done = 0
     scope = dates.Window(start, stop, clock.timezone, view) if view in ("week", "month", "year") else None
-    done = set()
     for task in actions.collect(conn, lid, query, include_done):
         tid = task["id"]
-        if task["completed_at"]:
-            done.add(tid)
+        completed = task["completed_at"]
+        if completed:
             task = dict(task, completed_at=None, status=task["previous_status"])
         times = dates.bounds(task, clock.timezone)
         facts = dates.facts(task, clock, times)
-        reschedule += int(tid not in done and facts["reschedule"])
+        reschedule += int(not completed and facts["reschedule"])
         if scope and not scope.matches(task, times):
             continue
         positions = list(placement(view, task, facts, days, times))
@@ -125,53 +122,35 @@ def plan(db, conn, view, anchor, limit, page, cursor, query, include_done=False)
                 and facts["group"] != "overdue"
                 and not (facts["start_day"] or facts["end_day"])
             ):
-                cells["goals"].append([str(a), task["plan_kind"], tid])
+                cells["goals"].add([str(a), task["plan_kind"], tid], completed)
+        if not positions:
+            continue
+        done += bool(completed)
+        if not completed and facts["conflict"]:
+            conflicts.add(tid)
+        moment = task["start_utc"] or task["end_utc"]
+        interval = None
+        if moment and not completed:
+            end = task["end_utc"] or moment
+            interval = (moment, max(end, moment + timedelta(microseconds=1)), tid)
+        first = facts["start_day"] or facts["day_a"] or facts["end_day"] or task["plan_start"]
+        order = [
+            str(first) if view == "year" else "",
+            task["task_type"] != "schedule",
+            moment is None,
+            str(moment or ""),
+            task["status"] != "Doing",
+            str(task["created_at"]),
+            tid,
+        ]
         for day, kind in positions:
-            visible.add(tid)
             moved[tid] = kind
-            if tid not in done and facts["conflict"]:
-                conflicts.add(tid)
-            moment = task["start_utc"] or task["end_utc"]
-            if moment and tid not in done:
-                end = task["end_utc"] or moment
-                timed[day].append((moment, max(end, moment + timedelta(microseconds=1)), tid))
-            cells[str(day)].append(
-                [
-                    str(
-                        facts["start_day"]
-                        or facts["day_a"]
-                        or facts["end_day"]
-                        or task["plan_start"]
-                    )
-                    if view == "year"
-                    else "",
-                    task["task_type"] != "schedule",
-                    moment is None,
-                    str(moment or ""),
-                    task["status"] != "Doing",
-                    str(task["created_at"]),
-                    tid,
-                ]
-            )
+            if interval:
+                timed[day].append(interval)
+            cells[str(day)].add(order, completed)
     for ranges in timed.values():
         conflicts.update(overlaps(ranges))
-    pages = {}
-    ids = set()
-    for name in [page] if page else cells:
-        keys = sorted(k for k in cells[name] if not last or k > last)
-        selected = [k[-1] for k in keys[:limit]]
-        ids.update(selected)
-        more = (
-            actions.token(secret, [*key, name], clock, keys[limit - 1])
-            if len(keys) > limit
-            else None
-        )
-        pages[name] = dict(
-            items=selected,
-            total=len(cells[name]),
-            done=sum(k[-1] in done for k in cells[name]),
-            next_cursor=more,
-        )
+    pages, ids = actions.pages(cells, [page] if page else names, secret, key, clock)
     rows = actions.materialize(db, conn, lib, ids, clock)
     for name, cell in pages.items():
         cell["items"] = [
@@ -182,7 +161,7 @@ def plan(db, conn, view, anchor, limit, page, cursor, query, include_done=False)
             )
             for tid in cell["items"]
         ]
-    placed = visible | {k[-1] for k in cells.get("goals", [])}
+    goals = cells.get("goals")
     return dict(
         **clock.public(),
         library_id=lid,
@@ -191,9 +170,9 @@ def plan(db, conn, view, anchor, limit, page, cursor, query, include_done=False)
         view=view,
         start=str(start),
         stop=str(stop),
-        total=len(visible),
-        visible=len(placed),
-        done=len(placed & done),
+        total=len(moved),
+        visible=len(moved) + (goals.total if goals else 0),
+        done=done + (goals.done if goals else 0),
         conflicts=len(conflicts),
         reschedule=reschedule,
         days=pages,

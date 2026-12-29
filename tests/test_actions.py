@@ -224,6 +224,54 @@ def test_calendar_selection_and_cursor(client, actions):
     assert get(q="same")["total"] == 3
 
 
+def test_grouped_pages_keep_totals_order_and_off_page_conflicts(client, actions, monkeypatch):
+    monkeypatch.setattr("app.modules.tasks.service.now", dates.now)
+    day = "2026-12-16"
+    for i in range(23):
+        task = actions(title=str(i), start_at=day, status="Doing" if i % 3 else "Todo")
+        if i % 7 == 0:
+            actions("/completion", task, "PUT", completed=True)
+    for i in range(12):
+        actions(title=f"goal {i}", plan_kind="month", plan_start="2026-12-01")
+    for i in range(2):
+        actions(title=f"timed {i}", start_at=day+"T15:30+08:00")
+
+    def pages(path, key, group, name, **params):
+        def read(**extra):
+            response = client.get("/api/v1/actions/" + path, params={**params, **extra})
+            assert response.status_code == 200
+            return response.json()["data"]
+
+        whole = read(limit=50)
+        reference = whole[key][name]
+        actual = read(limit=10)
+        items = []
+        while True:
+            page = actual[key][name]
+            assert page["total"] == reference["total"] and page["done"] == reference["done"]
+            assert {k: v for k, v in actual.items() if k != key} == {
+                k: v for k, v in whole.items() if k != key
+            }
+            items.extend(page["items"])
+            if not page["next_cursor"]:
+                break
+            assert len(page["items"]) == 10 and len(items) < reference["total"]
+            actual = read(limit=10, cursor=page["next_cursor"], **{group: name})
+            assert list(actual[key]) == [name]
+        assert items == reference["items"]
+        return whole
+
+    plan = pages("plan", "days", "day", day, view="month", include_done=True)
+    assert (plan["total"], plan["visible"], plan["done"], plan["conflicts"]) == (25, 37, 4, 2)
+    assert pages("plan", "days", "day", "goals", view="month", include_done=True) == plan
+    states = "Doing,Todo,Done"
+    today = pages("today", "groups", "group", "starting", states=states)
+    assert today["groups"]["starting"]["total"] == 25
+    assert today["groups"]["starting"]["done"] == 4
+    summary = client.get("/api/v1/dashboard/summary", params={"states": states}).json()["data"]
+    assert summary["items"] == today["groups"]["starting"]["items"][:5]
+
+
 def test_checked_items_stay_in_today_and_summary(client, actions, monkeypatch):
     monkeypatch.setattr("app.modules.tasks.service.now", dates.now)
     first = actions(title="第一项", plan_kind="day", plan_start="2026-12-16")

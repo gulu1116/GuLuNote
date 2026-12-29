@@ -11,7 +11,7 @@ from app.infrastructure.uow import locked_tx
 from app.http import response, write_command
 
 from app.infrastructure.edit import check
-from . import actions, dates, links, schedule, service
+from . import actions, dates, links, planning, schedule, service
 from .commands import TaskDraft, Timing
 from .listing import page
 
@@ -65,6 +65,7 @@ def register(app):
     from app.modules import workspace_settings
 
     workspace_settings.register(app)
+    planning.register(app)
     actions.register(app)
     db = app.state.db
 

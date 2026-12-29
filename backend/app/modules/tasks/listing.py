@@ -14,6 +14,13 @@ from app.core.types import canonical, digest
 from . import dates
 from .links import signed_rows
 from .schema import task_links, tasks
+
+
+def revision(conn, lid):
+    # Tasks are retained. Every insertion or effective change advances this sum.
+    return str(conn.scalar(select(func.sum(tasks.c.revision)).where(tasks.c.library_id == lid)) or 0)
+
+
 def date_filter(conn, query, view, anchor, zone):
     # 按库区逐项判交集，只读时间列，避免全量加载说明正文或依赖 MySQL 时区表。
     if view == "none":
@@ -74,9 +81,8 @@ def page(db, conn, view, anchor_date, completed, q, note_id, cursor, limit, stat
     lid = library["id"]
     clock = dates.Clock.read(conn, library)
     today, timezone = clock.today, clock.timezone
-    # 02 禁硬删，新增及每次有效修改均递增，旧库无需新增计数列。
-    revision = conn.scalar(select(func.sum(tasks.c.revision)).where(tasks.c.library_id == lid)) or 0
-    binding = digest([lid, library["epoch"], str(today), timezone, str(revision), view,
+    version = revision(conn, lid)
+    binding = digest([lid, library["epoch"], str(today), timezone, version, view,
                       str(anchor_date), completed, q, note_id, state, priority])
     key = (db.config.root / "secrets/session.key").read_bytes()
     query = select(tasks).where(tasks.c.library_id == lid, tasks.c.promoted_project_id.is_(None))
@@ -110,4 +116,4 @@ def page(db, conn, view, anchor_date, completed, q, note_id, cursor, limit, stat
         ).encode()).decode()
         token = raw + "." + signature(key, raw)
     return {**clock.public(), "items": signed_rows(db, conn, library, rows[:limit]), "total": total,
-            "next_cursor": token, "has_more": bool(token), "list_revision": str(revision)}
+            "next_cursor": token, "has_more": bool(token), "list_revision": version}
