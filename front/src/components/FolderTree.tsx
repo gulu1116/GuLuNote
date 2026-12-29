@@ -1,3 +1,4 @@
+import { useSubmission } from "../hooks/submission";
 import { workspace, remember } from "../data/workspace";
 import { openBranch } from "../data/listing";
 import { DirectoryTransfer } from "./DirectoryTransfer";
@@ -23,7 +24,6 @@ import {
 } from "../lib/domain";
 import { startTreeDrag, treeDragType } from "../lib/tree-drag";
 import { groupBy } from "../lib/group-by";
-import { isCancelled } from "../lib/confirm";
 import { AnchoredMenu, ErrorMessage, Icon, Modal } from "./Primitives";
 import { FolderSelect } from "./FolderPicker";
 
@@ -66,8 +66,7 @@ export function FolderTree({
       s: section,
       f: null,
     });
-  const [error, setError] = useState(""),
-    [busy, setBusy] = useState(false);
+  const { busy, error, setError, submit } = useSubmission();
   const [peek, showHidden] = useState(false);
   const hidden = new Set(workspace().hiddenTree?.[section] || []);
   function hide(id?: string) {
@@ -225,15 +224,13 @@ export function FolderTree({
     event.dataTransfer.dropEffect = "move";
     setDropTarget(id || "root");
   };
-  const drop = async (event: DragEvent, parentId: string | null) => {
+  const drop = (event: DragEvent, parentId: string | null) => {
     event.preventDefault();
     event.stopPropagation();
     setDropTarget(null);
     if (busy) return;
-    setError("");
-    try {
+    return submit(async () => {
       const item = JSON.parse(event.dataTransfer.getData(treeDragType));
-      setBusy(true);
       if (item.kind === "folder") {
         const folder = folderById(data!.folders, item.id);
         if (!folder) throw Error("文件夹不存在，请刷新后重试");
@@ -253,33 +250,21 @@ export function FolderTree({
           await run(patchNote(note, { section, folderId: parentId }));
       }
       if (parentId) setClosed((old) => old.filter((id) => id !== parentId));
-    } catch (e) {
-      if (!isCancelled(e)) setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
+    }, undefined, "ignore");
   };
   // 回收前的影响范围由服务端核对后在同一个确认框中说明。
-  const removeFolder = async (folder: Folder) => {
+  const removeFolder = (folder: Folder) => {
     setMenu(null);
     if (busy) return;
-    setBusy(true);
-    setError("");
-    try {
+    return submit(async () => {
       await run({ type: "folder.delete", id: folder.id });
       notify("文件夹已移入回收站，可恢复");
       open("root");
-    } catch (e) {
-      if (!isCancelled(e)) setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
+    }, undefined, "ignore");
   };
-  const save = async () => {
+  const save = () => {
     if (!edit || busy) return;
-    setBusy(true);
-    setError("");
-    try {
+    return submit(async () => {
       await run({
         type: "folder.save",
         folder: { ...edit, name: edit.name.trim() },
@@ -287,11 +272,7 @@ export function FolderTree({
       setClosed(closed.filter((id) => id !== edit.parentId));
       open(resolveCreated(edit.id));
       setEdit(null);
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
+    });
   };
   function renameFolder(folder: Folder) {
     setEdit({ ...folder });
@@ -755,26 +736,20 @@ export function FolderTree({
             <button
               className="primary"
               disabled={busy}
-              onClick={async () => {
-                setBusy(true);
-                setError("");
-                try {
-                  await run({
-                    type: "folder.save",
-                    folder: {
-                      ...moving,
-                      section: target.s,
-                      parentId: target.f,
-                    },
-                  });
-                  setMoving(null);
-                  navigate(`/sections/${target.s}/folders/${moving.id}`);
-                } catch (e) {
-                  if (!isCancelled(e)) setError((e as Error).message);
-                } finally {
-                  setBusy(false);
-                }
-              }}
+              onClick={() =>
+                submit(
+                  () =>
+                    run({
+                      type: "folder.save",
+                      folder: { ...moving, section: target.s, parentId: target.f },
+                    }),
+                  () => {
+                    setMoving(null);
+                    navigate(`/sections/${target.s}/folders/${moving.id}`);
+                  },
+                  "ignore",
+                )
+              }
             >
               移动到此处
             </button>

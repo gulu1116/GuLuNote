@@ -1,3 +1,4 @@
+import { isCancelled } from "../lib/confirm";
 import { useState } from "react";
 
 export function useSubmission({ clearOnStart = true } = {}) {
@@ -7,6 +8,7 @@ export function useSubmission({ clearOnStart = true } = {}) {
   async function submit<T>(
     request: () => Promise<T>,
     apply?: (value: T) => void,
+    onCancel?: "ignore" | (() => void),
   ) {
     setBusy(true);
     if (clearOnStart) setError("");
@@ -14,7 +16,9 @@ export function useSubmission({ clearOnStart = true } = {}) {
       const result = await request();
       apply?.(result);
     } catch (e) {
-      setError((e as Error).message);
+      if (onCancel && isCancelled(e)) {
+        if (onCancel !== "ignore") onCancel();
+      } else setError((e as Error).message);
     } finally {
       setBusy(false);
     }

@@ -1,9 +1,9 @@
+import { useSubmission } from "../hooks/submission";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { patchNote, type NotePatch } from "../data/commands";
 import { type Note } from "../data/types";
-import { isCancelled } from "../lib/confirm";
 import { noteTags } from "../lib/domain";
 import { Modal, ErrorMessage } from "./Primitives";
 import { FolderSelect } from "./FolderPicker";
@@ -56,20 +56,9 @@ export function NoteActions({
   const [s, setS] = useState(note.section),
     [f, setF] = useState(note.folderId),
     [tags, setTags] = useState(note.tags),
-    [error, setError] = useState(""),
-    [busy, setBusy] = useState(false),
     [deleting, setDeleting] = useState(false);
-  async function perform(fn: () => Promise<void>) {
-    setBusy(true);
-    try {
-      await fn();
-      onClose();
-    } catch (e) {
-      if (!isCancelled(e)) setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
+  const { busy, error, submit } = useSubmission({ clearOnStart: false });
+  const perform = (fn: () => Promise<void>) => submit(fn, onClose, "ignore");
   const change = (patch: NotePatch) =>
     void perform(() => run(patchNote(note, patch, original)));
   return (

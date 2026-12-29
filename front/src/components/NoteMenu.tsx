@@ -3,7 +3,6 @@ import { observeResult } from "../lib/observe";
 import { patchNote } from "../data/commands";
 import { NoteFlags } from "./NoteActions";
 import { copyText } from "../lib/clipboard";
-import { isCancelled } from "../lib/confirm";
 import { exportServer } from "../data/exports";
 import { ensureServerNote } from "../data/server";
 import { savePendingEditor } from "../data/pending-editor";
@@ -35,27 +34,14 @@ export function NoteMenu({
   const reference = useContext(ReferenceContext);
   const current = data!.notes.find((n) => n.id === note.id) || note;
   const navigate = useNavigate();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const { busy, error, setError, submit } = useSubmission();
   useEffect(() => {
     if (demoMode || current.origin) return;
     return observeResult(ensureServerNote(note.id), replace, (e) =>
       setError(e.message),
     );
   }, [note.id]);
-  const act = async (action: () => Promise<unknown>) => {
-    setBusy(true);
-    setError("");
-    try {
-      await action();
-      onClose();
-    } catch (e) {
-      if (isCancelled(e)) onClose();
-      else setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
+  const act = (action: () => Promise<unknown>) => submit(action, onClose, onClose);
   const locked = busy || (!demoMode && !current.origin);
   const download = (kind: "note_markdown" | "note_pdf") =>
     void act(async () => {
