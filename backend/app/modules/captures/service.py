@@ -13,7 +13,7 @@ from app.infrastructure.schema import events
 from app.modules.assets.schema import assets, refs, uploads
 from app.modules.notes import service as notes
 
-from app.worker.queue import enqueue
+from app.worker.jobs import enqueue
 
 from . import access, diary
 from .calendar import CaptureTime, day_key

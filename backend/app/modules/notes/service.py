@@ -6,7 +6,7 @@ from app.infrastructure.schema import cursors, settings, tombstones
 from app.modules.catalog.schema import folders, sections, closure, note_tags
 from app.modules.catalog.queries import blocked_descendants
 from app.modules.catalog.service import folder, require_folder
-from app.worker.queue import enqueue, publish
+from app.worker.jobs import enqueue, publish
 from .commands import NoteDraft
 from .document_parser import parse
 from .schema import notes, versions, previews

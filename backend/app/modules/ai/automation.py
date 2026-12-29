@@ -8,7 +8,7 @@ from app.core.errors import require
 from app.core.types import Command, now, uid, digest
 from .commands import ApplySelection
 from app.infrastructure.schema import jobs
-from app.worker.queue import enqueue, enqueue_many, publish
+from app.worker.jobs import enqueue, enqueue_many, publish
 from app.worker.registry import handlers
 from app.modules.notes import service as notes
 from app.modules.catalog.schema import closure, note_tags, tags

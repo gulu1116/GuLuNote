@@ -17,7 +17,7 @@ from app.modules import features
 from app.modules.catalog.service import paths_for
 from app.modules.notes import editing, service as notes
 from app.modules.notes.proofs import note_proofs
-from app.worker.queue import fenced
+from app.worker.jobs import fenced
 from .commands import Analysis, BatchSelection, Question
 from . import configuration, sources
 from . import preparation, provider, codex, agent, rule_access, global_context

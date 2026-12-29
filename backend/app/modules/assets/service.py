@@ -11,7 +11,7 @@ from app.core.errors import Problem, require
 from app.core.types import uid, now
 from app.infrastructure.schema import heads, jobs
 from app.modules.notes import service as notes
-from app.worker.queue import enqueue, publish
+from app.worker.jobs import enqueue, publish
 from .schema import uploads, assets, refs, links
 
 

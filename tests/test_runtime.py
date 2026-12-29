@@ -140,6 +140,27 @@ def test_rollback_and_fencing(db):
     publish(db, new, lambda tx: {"done": True})
 
 
+def test_expired_ai_jobs_need_confirmation_even_with_attempts_left(db):
+    from app.infrastructure.uow import locked_tx
+
+    with db.engine.begin() as conn:
+        tx = locked_tx(db, conn)
+        for kind, attempts in (("ai_question", 3), ("ai_analysis", 1), ("thumbnail", 1)):
+            jid = enqueue(tx, "probe", {}, kind, attempts)
+            conn.execute(update(jobs).where(jobs.c.id == jid).values(
+                state="running", type=kind, attempt=1, lease_token=uid(),
+                lease_until=now() - timedelta(seconds=1),
+            ))
+    assert claim(db) is None
+    with db.engine.connect() as conn:
+        rows = conn.execute(select(jobs).where(jobs.c.library_id == tx.lid)).mappings().all()
+        assert {row["type"]: row["state"] for row in rows} == {
+            "ai_question": "needs_confirmation", "ai_analysis": "needs_confirmation",
+            "thumbnail": "failed",
+        }
+        assert all(row["last_error"] == "LEASE_EXPIRED" and row["lease_token"] is None for row in rows)
+
+
 def test_security(client):
     assert client.get("/api/v1/health/ready").status_code == 200
     assert client.get("/api/v1/bootstrap", headers={"host": "attacker.invalid"}).status_code == 403

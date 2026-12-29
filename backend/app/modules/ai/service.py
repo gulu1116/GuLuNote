@@ -7,7 +7,7 @@ from app.core.types import now, uid
 from app.core.errors import require, Problem
 from app.infrastructure.uow import internal
 from app.modules.notes import service as notes
-from app.worker.queue import enqueue, publish, fenced
+from app.worker.jobs import enqueue, publish, fenced
 from app.infrastructure.schema import jobs
 from .analysis_context import analyze_parts, MAX_PARTS
 from .configuration import provider

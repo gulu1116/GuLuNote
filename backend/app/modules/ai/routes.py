@@ -203,7 +203,7 @@ def register(app):
             configuration.check_revision(p, cmd.expected_revision)
             configuration.cancel_requests(tx, id)
             if p["kind"] == "codex":
-                from app.worker.queue import enqueue
+                from app.worker.jobs import enqueue
 
                 enqueue(
                     tx,
@@ -221,7 +221,7 @@ def register(app):
         require(app.state.management, "LOCAL_ONLY", "请在本机测试模型配置", 403)
 
         def action(tx):
-            from app.worker.queue import enqueue
+            from app.worker.jobs import enqueue
 
             p = configuration.provider(tx, id)
             configuration.check_revision(p, cmd.expected_revision)

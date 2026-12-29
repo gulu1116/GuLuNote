@@ -12,7 +12,7 @@ from app.modules.notes.schema import notes as nt
 from app.modules.catalog.schema import closure
 from app.modules.catalog.service import paths_for, folder
 from app.modules.assets.schema import assets, refs
-from app.worker.queue import enqueue, publish
+from app.worker.jobs import enqueue, publish
 from .schema import transfers
 from .archive import pack, sha
 from .links import rewrite

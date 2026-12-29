@@ -6,7 +6,7 @@ from app.core.errors import require, Problem
 from app.infrastructure.uow import internal
 from app.infrastructure.schema import jobs
 from . import retrieval
-from app.worker.queue import fenced
+from app.worker.jobs import fenced
 from .schema import requests
 
 MAX_STEPS = 8

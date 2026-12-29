@@ -16,7 +16,7 @@ from app.http import response, write_command
 from app.modules import features
 from app.modules.ai.schema import rules, requests
 from app.modules.notes.history_limit import plan
-from app.worker.queue import enqueue
+from app.worker.jobs import enqueue
 
 
 class Change(Input):

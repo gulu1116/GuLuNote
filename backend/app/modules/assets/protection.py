@@ -11,7 +11,7 @@ from app.http import response, write_command
 from app.modules.notes import service as notes
 from app.modules.notes.schema import previews, versions
 from app.modules.notes.document_parser import parse
-from app.worker.queue import enqueue
+from app.worker.jobs import enqueue
 from .schema import refs, assets
 
 

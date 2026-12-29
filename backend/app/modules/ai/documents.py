@@ -13,7 +13,7 @@ from app.http import response, write_command
 from app.infrastructure.uow import internal
 from app.infrastructure.schema import jobs
 from app.modules.notes import service as notes
-from app.worker.queue import enqueue, fenced, publish
+from app.worker.jobs import enqueue, fenced, publish
 from app.worker.registry import handlers
 from .schema import documents
 from . import sources, retrieval

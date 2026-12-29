@@ -4,7 +4,7 @@ from sqlalchemy import delete, select, update
 from app.core.types import uid, now, iso
 from app.core.errors import require
 from app.modules.notes import service as notes
-from app.worker.queue import publish
+from app.worker.jobs import publish
 from app.modules.properties import TASK_FIELDS
 from app.modules.reminders import service as reminders
 from .commands import TaskDraft
