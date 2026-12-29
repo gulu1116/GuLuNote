@@ -17,6 +17,7 @@ from app.infrastructure.uow import internal, access
 from app.modules import features
 from app.modules.notes import editing
 from app.worker.queue import fenced
+from . import configuration
 from . import service, provider, codex, agent, automation
 from .analysis_context import split_document, part_messages, MAX_PARTS
 from .schema import requests, citations, collections
@@ -147,7 +148,7 @@ def review(db, tx, cmd, preview=False):
     require(cmd.library_id == tx.lid and cmd.library_epoch == tx.epoch
             and cmd.authorization_version == str(tx.head["authorization_version"]),
             "AUTHORIZATION_CHANGED", CHANGED, 403)
-    p = service.provider(tx, cmd.provider_id)
+    p = configuration.provider(tx, cmd.provider_id)
     require(cmd.expected_provider_revision == str(p["revision"]), "PROVIDER_CHANGED", CHANGED)
     require(p["kind"] == "mock" or tx.source == "api" and (
         access.get()[2] or p["id"] in features.read(tx.conn, tx.library)[1]["verified"]),

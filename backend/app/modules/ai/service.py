@@ -11,24 +11,13 @@ from app.modules.catalog.service import path
 from app.worker.queue import enqueue, publish, fenced
 from app.infrastructure.schema import jobs
 from .analysis_context import directory_context, analyze_parts, MAX_PARTS
-from .schema import providers, requests, citations, analyses, events, operations, batches, sessions
+from .configuration import provider
+from .schema import requests, citations, analyses, events, operations, batches, sessions
 from .history import readable
 from .provider import invoke
 from . import automation, retrieval, sources, documents, workflow_generation, global_context
 
 NO_MATCHES = "本次检索未找到足够依据，请补充关键词或调整范围。"
-
-
-def provider(tx, id):
-    p = (
-        tx.conn.execute(
-            select(providers).where(providers.c.id == id, providers.c.library_id == tx.lid)
-        )
-        .mappings()
-        .first()
-    )
-    require(p, "PROVIDER_AUTH_REQUIRED", "请先选择模型配置", 422)
-    return dict(p)
 
 
 def plan(tx, cmd, kind):

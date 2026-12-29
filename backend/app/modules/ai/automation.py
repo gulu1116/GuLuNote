@@ -12,6 +12,7 @@ from app.worker.registry import handlers
 from app.modules.notes import service as notes
 from app.modules.catalog.schema import closure, note_tags, tags
 from app.modules.catalog.service import folder, path
+from . import configuration
 from .schema import rules, requests, analyses
 
 
@@ -50,9 +51,7 @@ def matches(tx, rule, note):
 
 
 def grant(tx, rule):
-    from .service import provider
-
-    p = provider(tx, rule["provider_id"])
+    p = configuration.provider(tx, rule["provider_id"])
     paths = [
         [(f["id"], f["name"]) for f in path(tx.conn, tx.lid, folder_id)]
         for folder_id in (rule["source_folder_id"], rule["target_folder_id"])
@@ -284,7 +283,7 @@ def prepare(db, tx, job):
         or (rule["mode"] == "organize" and note["manual_folder"])
     ):
         return {"skipped": "笔记内容或位置已变化"}
-    provider = service.provider(tx, rule["provider_id"])
+    provider = configuration.provider(tx, rule["provider_id"])
     if provider["kind"] != "mock":
         test_state = tx.conn.scalar(
             select(jobs.c.state)

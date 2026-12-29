@@ -9,8 +9,9 @@ from app.main import response, respond
 from app.infrastructure.uow import transact, Tx
 from app.infrastructure.schema import jobs, heads
 from app.modules.catalog.service import folder
+from . import configuration
 from .schema import rules
-from . import automation, service
+from . import automation
 
 
 class Rule(Command):
@@ -101,7 +102,7 @@ def register(app):
                 and cmd.tag_names == old["tag_names_json"]
             )
             if not pausing:
-                service.provider(tx, cmd.provider_id)
+                configuration.provider(tx, cmd.provider_id)
                 folder(tx.conn, tx.lid, cmd.source_folder_id)
             require(
                 all(isinstance(w, str) and 0 < len(w.strip()) <= 128 for w in cmd.keywords),

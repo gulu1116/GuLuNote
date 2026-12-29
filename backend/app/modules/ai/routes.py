@@ -11,6 +11,7 @@ from app.core.types import Command, Expected, Empty, Counter, uid, iso
 from app.core.errors import require
 from app.main import response, respond
 from app.infrastructure.uow import transact
+from . import configuration
 from .history import readable
 from app.infrastructure.schema import jobs
 from app.modules.notes import service as notes
@@ -177,16 +178,14 @@ def register(app):
         require(app.state.management, "LOCAL_ONLY", "请在本机配置密钥", 403)
 
         def action(tx):
-            p = service.provider(tx, id)
+            p = configuration.provider(tx, id)
             require(
                 p["kind"] == "openai_compatible_chat_completions",
                 "INVALID_INPUT",
                 "此配置不使用 API 密钥",
                 422,
             )
-            require(
-                p["revision"] == int(cmd.expected_revision), "REVISION_CONFLICT", "模型配置已变化"
-            )
+            configuration.check_revision(p, cmd.expected_revision)
             ref = uid() if cmd.action == "set" else None
             if ref:
                 secret = cmd.secret.strip()
@@ -219,11 +218,9 @@ def register(app):
         validate_provider(cmd, db.config.mode)
 
         def action(tx):
-            p = service.provider(tx, id)
+            p = configuration.provider(tx, id)
             require(p["kind"] == cmd.kind, "INVALID_INPUT", "切换接入方式请新建配置", 422)
-            require(
-                p["revision"] == int(cmd.expected_revision), "REVISION_CONFLICT", "模型配置已变化"
-            )
+            configuration.check_revision(p, cmd.expected_revision)
             tx.conn.execute(
                 update(providers)
                 .where(providers.c.id == id)
@@ -248,25 +245,9 @@ def register(app):
         require(app.state.management, "LOCAL_ONLY", "请在本机管理模型配置", 403)
 
         def action(tx):
-            p = service.provider(tx, id)
-            require(
-                p["revision"] == int(cmd.expected_revision), "REVISION_CONFLICT", "模型配置已变化"
-            )
-            active = list(
-                tx.conn.execute(
-                    select(requests.c.job_id).where(
-                        requests.c.provider_id == id, requests.c.state.in_(["queued", "generating"])
-                    )
-                ).scalars()
-            )
-            tx.conn.execute(
-                update(requests).where(requests.c.job_id.in_(active)).values(state="cancelled")
-            )
-            tx.conn.execute(
-                update(jobs)
-                .where(jobs.c.id.in_(active))
-                .values(state="cancelled", cancel_requested=True)
-            )
+            p = configuration.provider(tx, id)
+            configuration.check_revision(p, cmd.expected_revision)
+            configuration.cancel_requests(tx, id)
             if p["kind"] == "codex":
                 from app.worker.queue import enqueue
 
@@ -288,10 +269,8 @@ def register(app):
         def action(tx):
             from app.worker.queue import enqueue
 
-            p = service.provider(tx, id)
-            require(
-                p["revision"] == int(cmd.expected_revision), "REVISION_CONFLICT", "模型配置已变化"
-            )
+            p = configuration.provider(tx, id)
+            configuration.check_revision(p, cmd.expected_revision)
             jid = enqueue(
                 tx,
                 "provider_test",
@@ -309,15 +288,7 @@ def register(app):
         require(app.state.management, "LOCAL_ONLY", "请在本机读取模型列表", 403)
         with db.engine.connect() as conn:
             library = db.identity(conn)
-            p = (
-                conn.execute(
-                    select(providers).where(
-                        providers.c.id == id, providers.c.library_id == library["id"]
-                    )
-                )
-                .mappings()
-                .first()
-            )
+            p = configuration.find(conn, library["id"], id)
             require(p, "NOT_FOUND", "服务配置不存在", 404)
             p = dict(p)
         if p["kind"] == "codex":

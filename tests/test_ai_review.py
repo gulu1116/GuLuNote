@@ -84,6 +84,25 @@ def test_ai_followup_uses_validated_history_and_generic_cancel_is_terminal(clien
     )
 
 
+def test_provider_checks_match_operation_and_keep_error_order(client):
+    enable(client)
+    row = post(client, "/providers", display_name="本机模拟", kind="mock").json()["data"]
+    path = "/providers/" + row["id"]
+    stale = dict(expected_revision="9")
+    for suffix in ("/test", "/delete"):
+        r = post(client, path + suffix, **stale)
+        assert r.status_code == 409 and r.json()["error"]["code"] == "REVISION_CONFLICT"
+    for kind, status in (("mock", 409), ("codex", 422)):
+        r = client.put("/api/v1" + path, json=dict(
+            operation_id=uid(), library_epoch=client.epoch, display_name="本机模拟", kind=kind, **stale))
+        assert r.status_code == status
+        assert r.json()["error"]["code"] == ("INVALID_INPUT" if status == 422 else "REVISION_CONFLICT")
+    r = post(client, path + "/credentials", action="clear", **stale)
+    assert r.status_code == 422 and r.json()["error"]["message"] == "此配置不使用 API 密钥"
+    assert client.get("/api/v1/providers").json()["data"]["items"][0]["revision"] == "1"
+    assert client.get("/api/v1/jobs").json()["data"]["items"] == []
+
+
 def test_provider_edit_test_delete_and_job_listing(client, db):
     enable(client)
     p = post(client, "/providers", display_name="测试", kind="mock").json()["data"]

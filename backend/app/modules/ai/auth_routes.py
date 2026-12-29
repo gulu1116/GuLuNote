@@ -3,13 +3,13 @@
 from fastapi import Request
 from typing import Literal
 from app.modules import features
-from sqlalchemy import select, update
+from sqlalchemy import update
 from app.core.errors import require
 from app.core.types import Expected
-from app.infrastructure.schema import jobs
 from app.infrastructure.uow import transact
 from app.main import response
-from . import codex, service
+from . import configuration
+from . import codex
 from .schema import providers, requests
 
 
@@ -24,15 +24,7 @@ def register(app):
         require(app.state.management, "LOCAL_ONLY", "请在电脑本机管理 Codex 授权", 403)
         with db.engine.connect() as conn:
             library = dict(db.identity(conn))
-            p = (
-                conn.execute(
-                    select(providers).where(
-                        providers.c.id == id, providers.c.library_id == library["id"]
-                    )
-                )
-                .mappings()
-                .first()
-            )
+            p = configuration.find(conn, library["id"], id)
             require(p and p["kind"] == "codex", "NOT_FOUND", "Codex 配置不存在", 404)
             return library, dict(p)
 
@@ -58,30 +50,10 @@ def register(app):
         def reserve(tx):
             if action in {"login", "browser_login"}:
                 features.authorize(tx)
-            p = service.provider(tx, id)
+            p = configuration.provider(tx, id)
             require(p["kind"] == "codex", "NOT_FOUND", "Codex 配置不存在", 404)
-            require(
-                p["revision"] == int(cmd.expected_revision),
-                "REVISION_CONFLICT",
-                "配置已改变，请刷新",
-            )
-            active = list(
-                tx.conn.execute(
-                    select(requests.c.job_id).where(
-                        requests.c.provider_id == id,
-                        requests.c.library_id == tx.lid,
-                        requests.c.state.in_(["queued", "generating"]),
-                    )
-                ).scalars()
-            )
-            tx.conn.execute(
-                update(requests).where(requests.c.job_id.in_(active)).values(state="cancelled")
-            )
-            tx.conn.execute(
-                update(jobs)
-                .where(jobs.c.id.in_(active))
-                .values(state="cancelled", cancel_requested=True)
-            )
+            configuration.check_revision(p, cmd.expected_revision, "配置已改变，请刷新")
+            configuration.cancel_requests(tx, id, requests.c.library_id == tx.lid)
             tx.conn.execute(
                 update(providers).where(providers.c.id == id).values(revision=p["revision"] + 1)
             )
