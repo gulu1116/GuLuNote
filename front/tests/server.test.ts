@@ -18,6 +18,7 @@ async function loadClient() {
     ...(await import("../src/data/exports")),
     ...(await import("../src/data/uploads")),
     ...(await import("../src/data/commands")),
+    ...(await import("../src/data/drafts")),
   };
 }
 let server: Awaited<ReturnType<typeof loadClient>>;
@@ -2112,9 +2113,8 @@ it("clears only an owned unsent tail, checks sequence, and keeps an uncertain se
   expect((await server.listDrafts())[0].body).toBe("B");
 });
 it("isolates foreign drafts, including legacy values without key and seq, from current properties", async () => {
-  const { persist, assertSettled, discardDraft } = await import(
-    "../src/data/edit-session"
-  );
+  const { persist, discardDraft } = await import("../src/data/edit-session");
+  const { assertSettled } = server;
   const { local } = await import("../src/data/note-cache");
   const original = (await server.loadServer()).notes[0];
   const editor = openEditor(original);
@@ -3560,7 +3560,8 @@ it.each([
     const base = fetch,
       ids = [note.id, "note-b"];
     const { local } = await import("../src/data/note-cache");
-    const { persist, assertSettled } = await import("../src/data/edit-session");
+    const { persist } = await import("../src/data/edit-session");
+    const { assertSettled } = server;
     const db = await local;
     const fails = fault.startsWith("retry");
     const valid = ["valid", "own history", "shared file"].includes(fault);

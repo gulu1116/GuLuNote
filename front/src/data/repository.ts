@@ -1,5 +1,6 @@
 import { applyDemoTask } from "./tasks";
-import { loadServer, draftPut, draftGet, draftClear } from "./server";
+import { loadServer } from "./server";
+import { draftPut, draftGet } from "./drafts";
 import { executeServer, type Command } from "./commands";
 import { uploadServer } from "./uploads";
 import { askServer } from "./ai";
@@ -170,8 +171,7 @@ export async function getDraft(
   if (!demoMode) return draftGet(id, epoch);
   return (await demoDB()).get("drafts", id);
 }
-export async function clearDraft(id: string, epoch?: string) {
-  if (!demoMode) return draftClear(id, epoch);
+export async function clearDemoDraft(id: string) {
   await (await demoDB()).delete("drafts", id);
 }
 export async function uploadAsset(

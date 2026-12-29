@@ -3,7 +3,8 @@ import { refreshNotes } from "./server";
 import { submit } from "./requests";
 import { checkScope, editGrant } from "./operations";
 import { local, deviceId } from "./note-cache";
-import { assertSettled, originalNote, type EditSession, type Origin } from "./edit-session";
+import { assertSettled } from "./drafts";
+import { originalNote, type EditSession, type Origin } from "./edit-session";
 import { anchor, checksum, describeFile, uploadStatusPath, type UploadAnchor } from "./upload-anchor";
 import { uid, type Note } from "./types";
 

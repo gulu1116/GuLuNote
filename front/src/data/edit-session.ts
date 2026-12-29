@@ -321,31 +321,6 @@ export async function discardDraft(
   await drafts.delete(key);
   await tx.done;
 }
-export async function assertSettled(id: string, origin: Origin) {
-  const db = await local;
-  const tx = db.transaction(["drafts", "outbox"]);
-  const drafts = tx.objectStore("drafts");
-  const keys = await drafts.getAllKeys(),
-    rows = await drafts.getAll();
-  const same = (o?: Origin) =>
-    !o?.library_id || o.library_id === origin.library_id;
-  if (
-    keys.some(
-      (key, i) =>
-        String(key).startsWith(origin.library_epoch + ":") &&
-        String(key).endsWith(":" + id) &&
-        same(rows[i].origin),
-    ) ||
-    (await tx.objectStore("outbox").getAll()).some(
-      (op) =>
-        op.note_id === id &&
-        op.library_epoch === origin.library_epoch &&
-        same(op.body),
-    )
-  )
-    throw Error("请先取出并处理本机草稿与待同步请求");
-}
-
 // One bounded receipt per writer. A superseded or missing receipt cannot prove this save.
 export async function requireReceipt(
   session: EditSession,

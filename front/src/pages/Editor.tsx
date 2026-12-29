@@ -52,7 +52,7 @@ import { useLibrary } from "../data/context";
 import {
   putDraft,
   getDraft,
-  clearDraft,
+  clearDemoDraft,
   demoMode,
   uploadAsset,
 } from "../data/repository";
@@ -415,7 +415,7 @@ function NoteEditor({
       if (seq.current === version && activeSession === session.current) {
         dirty.current = false;
         lastPins.current = "";
-        if (demoMode) await clearDraft(note.id, note.libraryEpoch);
+        if (demoMode) await clearDemoDraft(note.id);
         setUnsafe(false);
         setConflict(false);
         if (mounted.current) {
@@ -1690,7 +1690,7 @@ function NoteEditor({
               setTitle(v.title);
               setBody(v.body);
               current.current = { title: v.title, body: v.body };
-              if (demoMode) await clearDraft(note.id, note.libraryEpoch);
+              if (demoMode) await clearDemoDraft(note.id);
               setUnsafe(false);
               setConflict(false);
               setStatus(

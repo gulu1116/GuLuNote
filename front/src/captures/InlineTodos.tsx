@@ -5,7 +5,8 @@ import { useLibrary } from "../data/context";
 import { persist, proof } from "../data/edit-session";
 import { savePendingEditor } from "../data/pending-editor";
 import { api, libraryScope, write } from "../data/session";
-import { draftGet, flush } from "../data/server";
+import { draftGet } from "../data/drafts";
+import { flush } from "../data/server";
 import { type Note, uid } from "../data/types";
 import {
   expected,

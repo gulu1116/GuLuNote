@@ -1,4 +1,3 @@
-import type { IDBPObjectStore } from "idb";
 import { submit } from "./requests";
 import {
   bodyIndex,
@@ -61,9 +60,6 @@ export let settings: Record<string, { revision: string }> = {};
 let applied: { library: string; epoch: string; cursor: string } | undefined;
 let listingGeneration = 0;
 export let refreshing: Promise<LibraryData> | undefined;
-// Browsers clone sessionStorage when duplicating a tab. Each document needs its
-// own writer identity; older drafts remain available through explicit recovery.
-const writer = uid();
 async function all(path: string) {
   let rows: any[] = [];
   let cursor = "";
@@ -766,87 +762,6 @@ async function sendAll() {
 export async function pending() {
   return (await local).count("outbox");
 }
-export async function draftPut(
-  id: string,
-  title: string,
-  body: string,
-  epoch?: string,
-) {
-  if (!boot) restoreSession(await (await local).get("state", "bootstrap"));
-  if (!boot) throw Error("无法确定知识库身份");
-  await (
-    await local
-  ).put(
-    "drafts",
-    { title, body, updatedAt: Date.now() },
-    (epoch || boot.library_epoch) + ":" + writer + ":" + id,
-  );
-}
-export async function draftGet(id: string, epoch?: string) {
-  if (!boot) restoreSession(await (await local).get("state", "bootstrap"));
-  if (!boot) return undefined;
-  epoch ||= boot.library_epoch;
-  const db = await local;
-  const own = await db.get("drafts", epoch + ":" + writer + ":" + id);
-  if (own) return { ...own, key: epoch + ":" + writer + ":" + id };
-  const tx = db.transaction("drafts");
-  const keys = await tx.store.getAllKeys();
-  const values = await tx.store.getAll();
-  const recovered = values
-    .map((d, i) => ({ ...d, key: String(keys[i]) }))
-    .filter(
-      (_, i) =>
-        String(keys[i]).startsWith(epoch + ":") &&
-        String(keys[i]).endsWith(":" + id) &&
-        (!values[i].origin?.library_id ||
-          values[i].origin.library_id === boot.library_id),
-    )
-    .sort((a, b) => b.updatedAt - a.updatedAt)[0];
-  return recovered ? { ...recovered, recovered: true } : undefined;
-}
-export async function draftClear(id: string, epoch?: string) {
-  if (boot)
-    await (
-      await local
-    ).delete("drafts", (epoch || boot.library_epoch) + ":" + writer + ":" + id);
-}
-export async function exportLocalDrafts() {
-  const tx = (await local).transaction(["drafts", "outbox"]);
-  const [drafts, outbox] = await Promise.all([
-    readDrafts(tx.objectStore("drafts")),
-    tx.objectStore("outbox").getAll(),
-  ]);
-  return { drafts, outbox };
-}
-
-export async function listDrafts() {
-  return readDrafts((await local).transaction("drafts").store);
-}
-
-async function readDrafts<Stores extends string[]>(
-  store: IDBPObjectStore<unknown, Stores, "drafts", "readonly">,
-): Promise<
-  Array<{
-    key: string;
-    seq?: number;
-    title: string;
-    body: string;
-    updatedAt: number;
-    epoch: string;
-    noteId: string;
-  }>
-> {
-  const [keys, values] = await Promise.all([store.getAllKeys(), store.getAll()]);
-  return values
-    .map((d, i) => ({
-      ...d,
-      key: String(keys[i]),
-      epoch: String(keys[i]).split(":")[0],
-      noteId: String(keys[i]).split(":").at(-1)!,
-    }))
-    .sort((a, b) => b.updatedAt - a.updatedAt);
-}
-
 let synchronizing:
   | Promise<{ data?: LibraryData; pending: number; message: string }>
   | undefined;

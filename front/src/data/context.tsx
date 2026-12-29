@@ -3,7 +3,8 @@ import { discardDraft } from "./edit-session";
 import { isNetworkError } from "../lib/network-errors";
 import { discard, isCancelled } from "../lib/confirm";
 import { savePendingEditor, savePendingEditors } from "./pending-editor";
-import { synchronize, pending, exportLocalDrafts, listDrafts } from "./server";
+import { synchronize, pending } from "./server";
+import { exportLocalDrafts, listDrafts } from "./drafts";
 import { Modal } from "../components/Primitives";
 import { downloadBlob, safeName } from "../lib/export";
 import {
