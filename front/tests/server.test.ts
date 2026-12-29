@@ -288,6 +288,56 @@ it("isolates old epoch writes without blocking current saves", async () => {
   ).toBe(true);
 });
 
+it("keeps restore preview and commit bound to the opened version and original proof", async () => {
+  const original = (await server.loadServer()).notes[0];
+  const requests: { method?: string; path: string; body: any }[] = [];
+  const base = fetch;
+  vi.stubGlobal("fetch", async (path: string, options: RequestInit) => {
+    if (!path.startsWith("/api/v1/notes/note-a/restore"))
+      return base(path, options);
+    requests.push({
+      method: options.method,
+      path,
+      body: JSON.parse(String(options.body)),
+    });
+    return Response.json({ data: { preview_token: "approved" } });
+  });
+  const preview = await server.previewRestore(original, "v1");
+  const restore = {
+    type: "history.restore",
+    id: original.id,
+    original,
+    versionId: "v1",
+  } as const;
+  await expect(server.executeServer(restore)).rejects.toThrow("请先预览恢复");
+  await server.executeServer({ ...restore, token: preview.preview_token });
+  const proof = {
+    library_id: "lib",
+    library_epoch: epoch,
+    authorization_version: "1",
+    edit_token: "t1",
+    current_revision: "1",
+    version_id: "v1",
+    operation_id: expect.any(String),
+  };
+  expect(requests).toEqual([
+    { method: "POST", path: "/api/v1/notes/note-a/restore-preview", body: proof },
+    {
+      method: "POST",
+      path: "/api/v1/notes/note-a/restore",
+      body: { ...proof, preview_token: "approved" },
+    },
+  ]);
+  expect(requests[0].body.operation_id).not.toBe(requests[1].body.operation_id);
+  await server.draftPut(note.id, "未提交", "未保存的内容");
+  for (const attempt of [
+    () => server.previewRestore(original, "v1"),
+    () => server.executeServer(restore),
+  ])
+    await expect(attempt()).rejects.toThrow("请先取出并处理本机草稿");
+  expect(requests).toHaveLength(2);
+});
+
 it("discovers another writer draft with its identity and requires explicit recovery", async () => {
   await server.draftPut(note.id, "遗留草稿", "新标签页仍可取出");
   vi.resetModules();

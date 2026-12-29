@@ -89,17 +89,30 @@ export const resolveCreated = (id: string) => aliases.get(id) || id;
 
 const root = (section: string) =>
   boot.sections.find((r: any) => r.code === section).root_folder_id;
-export async function previewRestore(note: Note, versionId: string) {
-  const origin = originalNote(note);
-  await assertSettled(note.id, origin);
+export function previewRestore(note: Note, versionId: string) {
+  return restoreVersion(note.id, note, versionId);
+}
+
+async function restoreVersion(
+  id: string,
+  original: Note | undefined,
+  versionId: string,
+  commit?: { token?: string },
+) {
+  const origin = originalNote(original);
+  await assertSettled(id, origin);
+  if (commit && (!commit.token || original?.id !== id))
+    throw Error("请先预览恢复");
   checkScope(await connect(), origin);
-  return submit("/notes/" + note.id + "/restore-preview", "POST", {
+  return submit("/notes/" + id + (commit ? "/restore" : "/restore-preview"), "POST", {
     ...editGrant(origin),
     operation_id: uid(),
-    version_id: versionId,
     current_revision: origin.base_revision,
+    preview_token: commit?.token,
+    version_id: versionId,
   });
 }
+
 async function property(
   c: Extract<Command, { type: "note.meta" | "note.rename" }>,
 ) {
@@ -397,20 +410,9 @@ async function applyServer(
       });
       break;
     }
-    case "history.restore": {
-      const origin = originalNote(c.original);
-      await assertSettled(id, origin);
-      if (!c.token || c.original?.id !== id) throw Error("请先预览恢复");
-      checkScope(await connect(), origin);
-      await submit("/notes/" + id + "/restore", "POST", {
-        ...editGrant(origin),
-        operation_id: uid(),
-        current_revision: origin.base_revision,
-        preview_token: c.token,
-        version_id: c.versionId,
-      });
+    case "history.restore":
+      await restoreVersion(id, c.original, c.versionId, c);
       return refreshNotes([id]);
-    }
     case "asset.delete": {
       const a = state.assets.find((a) => a.id === id)!;
       const n = c.note;
@@ -589,8 +591,7 @@ export async function structureHistory(note: Note) {
     items: StructureItem[];
   }>("/notes/" + note.id + "/structure");
   if (
-    result.library_id !== origin.library_id ||
-    result.library_epoch !== origin.library_epoch ||
+    !sameScope(result, origin) ||
     result.revision !== origin.base_revision
   )
     throw Error("笔记已变化，请重新打开核对");
