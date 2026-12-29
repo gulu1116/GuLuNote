@@ -12,6 +12,21 @@ def preview(client, id):
     return result.json()["data"]
 
 
+def test_rule_preview_skips_pending_pages_and_checks_body_only_matches(client, db):
+    ids = [
+        post(client, "/notes", title=str(i), markdown="长文\nmYsql" if i < 3 else "长文")
+        .json()["data"]["id"] for i in range(23)
+    ]
+    rule, values, _ = rule_setup(client, db)
+    assert [item["id"] for item in preview(client, rule["id"])["items"]] == ids[2::-1]
+    other = post(client, RULES, **{**values, "name": "全部", "keywords": []}).json()["data"]
+    page = preview(client, other["id"])
+    assert [item["id"] for item in page["items"]] == ids[:2:-1]
+    response = post(client, RULES + "/" + other["id"] + "/run", edit_token=page["edit_token"])
+    assert response.json()["data"] == {"queued": 20}
+    assert [item["id"] for item in preview(client, other["id"])["items"]] == ids[2::-1]
+
+
 def test_rule_preview_is_local_and_bound_to_the_match_set(client, db):
     a = post(client, "/notes", title="MySQL 1").json()["data"]
     post(client, "/notes", title="other")

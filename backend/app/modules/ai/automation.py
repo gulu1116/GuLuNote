@@ -17,6 +17,8 @@ from .schema import rules, requests, analyses
 
 
 def keywords_match(rule, note):
+    if not rule["keywords_json"]:
+        return True
     text = (note["title"] + "\n" + note["markdown"]).casefold()
     return all(isinstance(word, str) and word.casefold() in text for word in rule["keywords_json"])
 
@@ -130,18 +132,10 @@ def remaining(tx, rule):
     return max(0, rule["daily_limit"] - used)
 
 
-def preview(db, tx, rule, state):
-    """Bind manual runs to the displayed revisions, skipping in-flight or finished work."""
-    from app.infrastructure.edit import proof
+def pending_matches(tx, rule, limit):
+    from app.modules.notes.schema import notes as rows
     from .sources import eligible
 
-    approval = rule["enabled"] and approved(tx, rule, state)
-    require(
-        approval,
-        "RULE_CHANGED",
-        "规则已暂停或授权已变化，请重新确认规则",
-    )
-    available = remaining(tx, rule)
     active = ["pending", "running", "retry_wait"]
     scoped = (
         jobs.c.library_id == tx.lid,
@@ -174,23 +168,40 @@ def preview(db, tx, rule, state):
             .where(*scoped, jobs.c.state.in_(active) | done)
         ).tuples()
     )
-    from app.modules.notes.schema import notes as rows
-
+    c = rows.c
+    query = eligible(tx, dict(kind="folder", folder_id=rule["source_folder_id"], include_archived=False))
+    if rule["mode"] == "organize":
+        query = query.where(c.manual_folder.is_(False))
+    columns = [c.id, c.revision, c.title, c.content_hash, c.folder_id]
+    if rule["keywords_json"]:
+        columns.append(c.markdown)
+    else:
+        # Each seen revision can suppress at most one candidate.
+        query = query.limit(limit + len(seen))
+    query = query.with_only_columns(*columns).order_by(c.updated_at.desc(), c.id)
     selected = []
-    if available:
-        query = eligible(
-            tx, dict(kind="folder", folder_id=rule["source_folder_id"], include_archived=False)
-        )
-        if rule["mode"] == "organize":
-            query = query.where(rows.c.manual_folder.is_(False))
-        for note in tx.conn.execute(query.order_by(rows.c.updated_at.desc(), rows.c.id)).mappings():
-            if (note["id"], note["revision"]) in seen:
+    with tx.conn.execute(query.execution_options(yield_per=8)) as result:
+        for note in result.mappings():
+            if (note["id"], note["revision"]) in seen or not keywords_match(rule, note):
                 continue
-            if not keywords_match(rule, note):
-                continue
-            selected.append(note)
-            if len(selected) == min(20, available):
+            selected.append({k: v for k, v in note.items() if k != "markdown"})
+            if len(selected) == limit:
                 break
+    return selected
+
+
+def preview(db, tx, rule, state):
+    """Bind manual runs to the displayed revisions, skipping in-flight or finished work."""
+    from app.infrastructure.edit import proof
+
+    approval = rule["enabled"] and approved(tx, rule, state)
+    require(
+        approval,
+        "RULE_CHANGED",
+        "规则已暂停或授权已变化，请重新确认规则",
+    )
+    available = remaining(tx, rule)
+    selected = pending_matches(tx, rule, min(20, available)) if available else []
     items = [dict(id=n["id"], revision=str(n["revision"]), title=n["title"]) for n in selected]
     signed = proof(
         db,
