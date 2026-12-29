@@ -38,9 +38,9 @@ def index(tx, n, document=None):
         tx.conn.execute(blocks.insert(), rows)
 
 
-def remove(tx, id):
-    tx.conn.execute(delete(documents).where(documents.c.note_id == id))
-    tx.conn.execute(delete(blocks).where(blocks.c.note_id == id))
+def remove(tx, ids):
+    for table in (documents, blocks):
+        tx.conn.execute(delete(table).where(table.c.note_id.in_(ids)))
 
 
 notes.save_hooks.append(index)

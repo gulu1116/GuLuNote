@@ -259,10 +259,11 @@ def delete_confirm(tx, cmd):
         tx.conn.execute(update(notes).where(notes.c.id.in_(ns)).values(state="deleting"))
         if fs:
             tx.conn.execute(update(folders).where(folders.c.id.in_(fs)).values(state="deleting"))
-        for id in ns:
+        if ns:
             for hook in delete_hooks:
-                hook(tx, id)
-            tx.change("note", id, 0, "delete")
+                hook(tx, ns)
+            for id in ns:
+                tx.change("note", id, 0, "delete")
     tx.bump_tree()
     jid = enqueue(tx, "delete", {"notes": ns, "folders": fs}, "delete:" + cmd.operation_id)
     return {"deletion_job_id": jid, "state": "deleting"}

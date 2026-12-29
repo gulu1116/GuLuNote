@@ -70,53 +70,45 @@ def inspect(tx, snapshots, request_id=None):
     return result
 
 
-def forget(tx, id, kind="note"):
-    """Permanent deletion clears generated text, keeping independent personal notes."""
-    for card in tx.conn.execute(
-        select(knowledge_cards).where(knowledge_cards.c.library_id == tx.lid)
-    ).mappings():
+def forget(tx, kind, ids):
+    """Withdraw generated text but retain user notes and the original per-source revision steps."""
+    order = {id: i for i, id in enumerate(ids)}
 
-        def matches(s):
-            return (
-                s.get("note_id") == id
-                if kind == "note"
-                else s.get("kind") == kind and s.get("id") == id
-            )
+    def key(source):
+        if kind == "note":
+            return source.get("note_id")
+        if source.get("kind") == kind:
+            return source.get("id")
 
-        payload = dict(card["payload_json"])
-        history = payload.get("history", [])
-        clean_history = [h for h in history if not any(matches(s) for s in h["sources"])]
-        affected = (kind == "note" and card["note_id"] == id) or any(
-            matches(s) for s in card["sources_json"]
-        )
-        if not affected:
-            if clean_history != history:
-                payload["history"] = clean_history
-                tx.conn.execute(
-                    update(knowledge_cards)
-                    .where(knowledge_cards.c.id == card["id"])
-                    .values(payload_json=payload, revision=card["revision"] + 1)
-                )
+    table = knowledge_cards
+    for card in tx.conn.execute(select(
+        table.c.id, table.c.note_id, table.c.kind, table.c.sources_json, table.c.payload_json, table.c.revision
+    ).where(table.c.library_id == tx.lid)):
+        current = {key(s) for s in card.sources_json} & order.keys()
+        if kind == "note" and card.note_id in order:
+            current.add(card.note_id)
+        payload = card.payload_json
+        history, changed = [], current.copy()
+        for entry in payload.get("history", []):
+            removed = {key(s) for s in entry["sources"]} & order.keys()
+            if removed:
+                # A shared snapshot used to disappear on the first matching deletion.
+                changed.add(min(removed, key=order.get))
+            else:
+                history.append(entry)
+        if not changed:
             continue
-        cleaned = [
-            {**s, "excerpt": "", "title": "来源已删除", "path": []} if matches(s) else s
-            for s in card["sources_json"]
-        ]
-        payload = {
-            k: v
-            for k, v in payload.items()
-            if k in {"user_notes", "paused", "due_date", "interval", "scope_ref"}
-        }
-        payload["source_deleted"] = True
-        payload["history"] = clean_history
-        tx.conn.execute(
-            update(knowledge_cards)
-            .where(knowledge_cards.c.id == card["id"])
-            .values(
-                body="",
-                sources_json=cleaned,
-                payload_json=payload,
-                revision=card["revision"] + 1,
-                title="来源不可用的回顾卡" if card["kind"] == "study" else card["title"],
-            )
-        )
+        values = {}
+        if current:
+            values["body"] = ""
+            values["sources_json"] = [
+                {**s, "excerpt": "", "title": "来源已删除", "path": []} if key(s) in order else s
+                for s in card.sources_json
+            ]
+            if card.kind == "study":
+                values["title"] = "来源不可用的回顾卡"
+            payload = {k: v for k, v in payload.items()
+                       if k in {"user_notes", "paused", "due_date", "interval", "scope_ref"}}
+            payload["source_deleted"] = True
+        tx.conn.execute(update(table).where(table.c.id == card.id).values(
+            **values, revision=card.revision + len(changed), payload_json={**payload, "history": history}))

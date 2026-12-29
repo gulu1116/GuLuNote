@@ -249,3 +249,52 @@ def test_invalid_image_is_not_retried_as_a_helper_startup_failure(client, db, mo
     assert run_once(db)
     rows = client.get(f"/api/v1/notes/{note}/assets").json()["data"]["items"]
     assert rows[0]["thumbnail_status"] == "unsupported" and len(calls) == 1
+
+
+def test_deleting_a_folder_never_confuses_sibling_asset_owners(client, db):
+    from sqlalchemy import delete
+    from app.modules.assets.schema import refs
+    from app.modules.notes.schema import versions
+    from test_note_recovery import scope
+    from test_trash_retention import drain
+
+    root = client.get("/api/v1/sections").json()["data"]["items"][0]["root_folder_id"]
+    folder = post(client, "/folders", parent_id=root, name="owners").json()["data"]["id"]
+    ids = []
+    for name in ("first", "second"):
+        nid = post(client, "/notes", folder_id=folder, title=name).json()["data"]["id"]
+        upload_id = post(client, "/uploads", note_id=nid, category="image", file_name=name + ".png",
+                         expected_bytes=7).json()["data"]["upload_id"]
+        assert body(client, upload_id).is_success
+        aid = post(client, f"/uploads/{upload_id}/complete").json()["data"]["asset_id"]
+        path = f"/api/v1/notes/{nid}"
+        note = client.get(path).json()["data"]
+        assert client.put(path + "/content", json=dict(
+            **scope(note), operation_id=uid(), base_revision=note["revision"], title=name,
+            base_content_hash=note["content_hash"], writer_id=uid(), client_seq="1",
+            save_kind="manual", markdown=f"![own](asset:{aid})")).is_success
+        ids.append((nid, aid))
+    (first, aid), (second, other) = ids
+    with db.engine.connect() as conn:
+        foreign = conn.scalar(select(versions.c.id).where(versions.c.note_id == second))
+        assert foreign and conn.scalar(select(versions.c.id).where(versions.c.note_id == first))
+
+    def purge():
+        preview = post(client, "/deletion-previews", target_type="folder", target_id=folder).json()["data"]
+        return post(client, "/deletions", preview_token=preview["preview_token"])
+
+    for kind, owner in (("current", second), ("version", foreign), ("export", uid())):
+        with db.engine.begin() as conn:
+            conn.execute(refs.insert().values(asset_id=aid, ref_kind=kind, ref_owner_id=owner))
+        refused = purge()
+        assert refused.status_code == 409 and refused.json()["error"]["code"] == "ASSET_IN_USE"
+        for nid, asset in ids:
+            assert client.get(f"/api/v1/notes/{nid}").json()["data"]["markdown"] == f"![own](asset:{asset})"
+            assert client.get(f"/api/v1/assets/{asset}/download").content == b"picture"
+        with db.engine.begin() as conn:
+            conn.execute(delete(refs).where(refs.c.asset_id == aid, refs.c.ref_kind == kind,
+                                            refs.c.ref_owner_id == owner))
+    assert purge().is_success
+    drain(db)
+    with db.engine.connect() as conn:
+        assert set(conn.scalars(select(assets.c.id).where(assets.c.state == "deleted"))) == {aid, other}

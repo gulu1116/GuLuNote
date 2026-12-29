@@ -231,29 +231,24 @@ def set_note_availability(tx, note_ids, available):
     update_availability(tx, before, after, available)
 
 
-def note_deleted(tx, nid):
-    # 旧入口在改状态之后才通知，无法从原始位反推删除前的实际失效原因。
-    if nid in getattr(tx, "task_note_batch", ()):
-        return
+def note_deleted(tx, ids):
+    # 旧入口按单篇通知，只有确认过永久删除的对象可以重复通知。
     from app.infrastructure.schema import changes, tombstones
 
+    unchecked = ({ids} if isinstance(ids, str) else set(ids)) - getattr(tx, "task_note_batch", set())
+    if not unchecked:
+        return
+    confirmed = select(changes.c.entity_id).where(
+        changes.c.library_id == tx.lid, changes.c.entity_type == "note",
+        changes.c.action == "delete", changes.c.revision == 0)
+    cleaned = select(tombstones.c.entity_id).where(
+        tombstones.c.library_id == tx.lid, tombstones.c.entity_type == "note")
     linked = tx.conn.scalar(
         select(task_links.c.task_id).join(tasks, tasks.c.id == task_links.c.task_id)
-        .where(tasks.c.library_id == tx.lid, task_links.c.note_id == nid).limit(1)
+        .where(tasks.c.library_id == tx.lid, task_links.c.note_id.in_(unchecked),
+               task_links.c.note_id.not_in(confirmed), task_links.c.note_id.not_in(cleaned)).limit(1)
     )
-    if not linked:
-        return
-    # 确认后清理可重复通知。回收也写 delete，只有永久删除确认写 revision=0。
-    confirmed = tx.conn.scalar(select(changes.c.seq).where(
-        changes.c.library_id == tx.lid, changes.c.entity_type == "note",
-        changes.c.entity_id == nid, changes.c.action == "delete", changes.c.revision == 0,
-    ).limit(1))
-    if not confirmed:
-        confirmed = tx.conn.scalar(select(tombstones.c.entity_id).where(
-            tombstones.c.library_id == tx.lid, tombstones.c.entity_type == "note",
-            tombstones.c.entity_id == nid,
-        ).limit(1))
-    require(confirmed, "UPGRADE_REQUIRED", "请使用支持批量关联更新的删除入口", 409)
+    require(not linked, "UPGRADE_REQUIRED", "请使用支持批量关联更新的删除入口", 409)
 
 
 notes.delete_hooks.append(note_deleted)

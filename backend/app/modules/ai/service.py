@@ -634,38 +634,18 @@ def run(db, job):
         raise
 
 
-def invalidate(tx, id):
-    from .knowledge_sources import forget
-    forget(tx, id)
-    tx.conn.execute(delete(operations).where(operations.c.note_id == id))
-    for batch in tx.conn.execute(select(batches).where(batches.c.library_id == tx.lid)).mappings():
-        if any(item["note_id"] == id for item in batch["items_json"]):
-            tx.conn.execute(
-                update(batches)
-                .where(batches.c.id == batch["id"])
-                .values(
-                    items_json=[
-                        {**item, "title": "已删除笔记"} if item["note_id"] == id else item
-                        for item in batch["items_json"]
-                    ]
-                )
-            )
-    ids = list(
-        tx.conn.execute(select(citations.c.request_id).where(citations.c.note_id == id)).scalars()
-    )
-    sources.redact_jobs(tx, ids)
-    tx.conn.execute(
-        update(citations)
-        .where(citations.c.note_id == id)
-        .values(state="deleted", excerpt="", title="", path_json=[])
-    )
-    tx.conn.execute(
-        update(requests)
-        .where(requests.c.id.in_(ids))
-        .values(state="sources_deleted", result_json=None)
-    )
-    tx.conn.execute(delete(events).where(events.c.request_id.in_(ids)))
-    tx.conn.execute(delete(analyses).where(analyses.c.note_id == id))
+def invalidate(tx, ids):
+    sources.invalidate(tx, "note", ids)
+    tx.conn.execute(delete(operations).where(operations.c.note_id.in_(ids)))
+    selected = set(ids)
+    for bid, items in tx.conn.execute(select(batches.c.id, batches.c.items_json)
+                                      .where(batches.c.library_id == tx.lid)):
+        if any(item["note_id"] in selected for item in items):
+            tx.conn.execute(update(batches).where(batches.c.id == bid).values(items_json=[
+                {**item, "title": "已删除笔记"} if item["note_id"] in selected else item
+                for item in items
+            ]))
+    tx.conn.execute(delete(analyses).where(analyses.c.note_id.in_(ids)))
 
 
 notes.delete_hooks.append(invalidate)

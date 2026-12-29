@@ -216,9 +216,9 @@ def submit(db, tx, nid, cmd):
     return dict(result, id=ident)
 
 
-def deleted(tx, nid):
+def deleted(tx, ids):
     for table in (drafts, goals):
-        tx.conn.execute(delete(table).where(table.c.library_id == tx.lid, table.c.note_id == nid))
+        tx.conn.execute(delete(table).where(table.c.library_id == tx.lid, table.c.note_id.in_(ids)))
 
 
 notes.delete_hooks.append(deleted)

@@ -238,3 +238,54 @@ db.engine.dispose()
         assert dict(conn.execute(select(drafts.c.note_id, drafts.c.body)).all()) == {
             nid: "keep-" + nid for nid in (active, recent)}
         assert set(conn.scalars(select(goals.c.note_id))) == {active, recent}
+
+
+def test_permanent_folder_deletion_keeps_unrelated_sources_and_personal_text(client, db, sql_calls):
+    from app.modules.ai.schema import batches, knowledge_cards as cards
+    from app.infrastructure.schema import tombstones
+
+    root = client.get("/api/v1/sections").json()["data"]["items"][0]["root_folder_id"]
+    folder = post(client, "/folders", parent_id=root, name="folder").json()["data"]["id"]
+    a, b = [post(client, "/notes", folder_id=folder, title=t).json()["data"]["id"] for t in "ab"]
+    other = post(client, "/notes", title="independent").json()["data"]["id"]
+
+    def source(nid):
+        return dict(note_id=nid, title=nid, path=["folder"], excerpt="quote")
+
+    shared, independent = [source(a), source(b)], [source(other)]
+    history = [{"sources": shared}, {"sources": independent}]
+    with db.engine.begin() as conn:
+        lib = db.identity(conn)
+        scope = dict(library_id=lib["id"], epoch=lib["epoch"], created_at=now())
+        for slot, sources in (("active", shared + independent), ("historic", independent)):
+            conn.execute(cards.insert().values(
+                **scope, id=uid(), request_id=uid(), kind="study", title="review", slot=slot,
+                note_id=None, sources_json=sources, body="generated", scope_json={},
+                payload_json={"user_notes": "personal", "history": history}, revision=1,
+                updated_at=now()))
+        conn.execute(batches.insert().values(
+            **scope, id=uid(), provider_id=uid(), items_json=[*shared, *independent]))
+
+    assert recycle(client, "folder", folder, "1").is_success
+    token = post(client, "/trash/previews", target_type="folder", target_id=folder).json()["data"]
+    sql_calls.clear()
+    assert post(client, "/deletions", preview_token=token["preview_token"]).is_success
+    scans = [s for s in sql_calls if s.startswith("SELECT")]
+    drain(db)
+    with db.engine.connect() as conn:
+        assert set(conn.scalars(select(tombstones.c.entity_id))) == {a, b}
+        assert list(conn.scalars(select(notes.c.id))) == [other]
+        items = conn.scalar(select(batches.c.items_json))
+        assert items == [{**s, "title": "已删除笔记"} for s in shared] + independent
+        active, historic = conn.execute(select(cards).order_by(cards.c.slot)).mappings()
+        assert active["body"] == "" and active["title"] == "来源不可用的回顾卡"
+        assert active["sources_json"] == [
+            {**s, "excerpt": "", "title": "来源已删除", "path": []} for s in shared
+        ] + independent
+        assert active["payload_json"] == dict(user_notes="personal", source_deleted=True, history=history[1:])
+        assert active["revision"] == 3
+        assert historic["body"] == "generated" and historic["sources_json"] == independent
+        assert historic["payload_json"] == dict(user_notes="personal", history=history[1:])
+        assert historic["revision"] == 2
+    for table in ("knowledge_cards", "ai_organization_batches"):
+        assert sum(f"FROM {table}" in s for s in scans) == 1

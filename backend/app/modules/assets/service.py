@@ -217,29 +217,39 @@ def version(tx, ids, vid):
     replace_refs(tx, "version", vid, ids)
 
 
-def deleted(tx, id):
+def deleted(tx, ids):
     from app.modules.notes.schema import versions
-    require(not tx.conn.scalar(select(assets.c.id).where(
-        assets.c.library_id == tx.lid, assets.c.owner_note_id == id,
-        assets.c.state.not_in(["ready","deleted"]))), "ASSET_IN_USE", "Check pending original cleanup")
-    originals = dict(tx.conn.execute(select(assets.c.id, assets.c.sha256).where(
-        assets.c.library_id == tx.lid, assets.c.owner_note_id == id, assets.c.state == "ready")).all())
-    ids = list(originals)
+
+    originals, busy = {}, set()
+    for row in tx.conn.execute(select(
+        assets.c.id, assets.c.owner_note_id, assets.c.sha256, assets.c.state
+    ).where(assets.c.library_id == tx.lid, assets.c.owner_note_id.in_(ids), assets.c.state != "deleted")):
+        if row.state == "ready":
+            originals.setdefault(row.owner_note_id, []).append(row)
+        else:
+            busy.add(row.owner_note_id)
+    ready = [row.id for rows in originals.values() for row in rows]
+    # A reference to a different member of the same batch is still a foreign reference.
     owned_versions = select(versions.c.id).where(
-        versions.c.library_id == tx.lid, versions.c.note_id == id)
+        versions.c.library_id == tx.lid, versions.c.note_id == assets.c.owner_note_id)
     known = or_(
-        refs.c.ref_kind.in_(["current", "explicit"]) & (refs.c.ref_owner_id == id),
+        refs.c.ref_kind.in_(["current", "explicit"]) & (refs.c.ref_owner_id == assets.c.owner_note_id),
         (refs.c.ref_kind == "version") & refs.c.ref_owner_id.in_(owned_versions))
-    require(not tx.conn.scalar(select(refs.c.asset_id).where(
-        refs.c.asset_id.in_(ids), ~known
-    )), "ASSET_IN_USE", "Resolve unknown references, pending drafts or exports before permanent deletion")
-    tx.conn.execute(update(assets).where(assets.c.id.in_(ids)).values(state="delete_pending"))
-    tx.conn.execute(delete(refs).where(refs.c.asset_id.in_(ids), refs.c.ref_kind != "export"))
-    tx.conn.execute(delete(links).where(links.c.source_id == id))
-    for aid in ids:
-        if not tx.conn.scalar(select(refs.c.asset_id).where(refs.c.asset_id == aid).limit(1)):
-            enqueue(tx, "asset_delete", {"asset_id": aid, "owner":id, "sha256":originals[aid]},
-                    "asset_delete:" + aid)
+    blocked = set(tx.conn.scalars(select(assets.c.owner_note_id)
+                  .join(refs, refs.c.asset_id == assets.c.id)
+                  .where(assets.c.id.in_(ready), ~known))) if ready else set()
+    for nid in ids:
+        require(nid not in busy, "ASSET_IN_USE", "Check pending original cleanup")
+        require(nid not in blocked, "ASSET_IN_USE",
+                "Resolve unknown references, pending drafts or exports before permanent deletion")
+    tx.conn.execute(delete(links).where(links.c.source_id.in_(ids)))
+    if ready:
+        tx.conn.execute(update(assets).where(assets.c.id.in_(ready)).values(state="delete_pending"))
+        tx.conn.execute(delete(refs).where(refs.c.asset_id.in_(ready), refs.c.ref_kind != "export"))
+        for nid in ids:
+            for row in originals.get(nid, ()):
+                enqueue(tx, "asset_delete", {"asset_id": row.id, "owner": nid, "sha256": row.sha256},
+                        "asset_delete:" + row.id)
 
 
 def _file_stamp(info):

@@ -179,43 +179,26 @@ def task_source(t, limit=2000):
     )
 
 
-def redact_jobs(tx, ids):
+def invalidate(tx, kind, ids):
     from app.infrastructure.schema import jobs
-    from .schema import requests
-
-    for job in tx.conn.execute(select(jobs).where(jobs.c.id.in_(
-        select(requests.c.job_id).where(requests.c.id.in_(ids))
-    ))).mappings():
-        payload = dict(job["payload_json"])
-        payload.pop("selection", None)
-        payload.pop("apply_origin", None)
-        payload.pop("frozen", None)
-        payload.pop("context_summary", None)
-        tx.conn.execute(update(jobs).where(jobs.c.id == job["id"]).values(payload_json=payload))
-
-
-def invalidate(tx, kind, id):
-    from .schema import citations, requests, events
+    from .schema import citations, events, requests
     from .knowledge_sources import forget
 
-    forget(tx, id, kind)
+    forget(tx, kind, ids)
+    # Note deletion also withdraws citations of an attached PDF.
+    affected = (citations.c.note_id.in_(ids) if kind == "note" else
+                (citations.c.source_kind == kind) & citations.c.source_id.in_(ids))
+    request_ids = set(tx.conn.scalars(select(citations.c.request_id).where(affected)))
+    if not request_ids:
+        return
+    by_request = requests.c.id.in_(request_ids)
+    for jid, payload in tx.conn.execute(select(jobs.c.id, jobs.c.payload_json).where(
+        jobs.c.id.in_(select(requests.c.job_id).where(by_request))
+    )):
+        for key in ("selection", "apply_origin", "frozen", "context_summary"):
+            payload.pop(key, None)
+        tx.conn.execute(update(jobs).where(jobs.c.id == jid).values(payload_json=payload))
 
-    ids = list(
-        tx.conn.execute(
-            select(citations.c.request_id).where(
-                citations.c.source_kind == kind, citations.c.source_id == id
-            )
-        ).scalars()
-    )
-    redact_jobs(tx, ids)
-    tx.conn.execute(
-        update(requests)
-        .where(requests.c.id.in_(ids))
-        .values(state="sources_deleted", result_json=None)
-    )
-    tx.conn.execute(delete(events).where(events.c.request_id.in_(ids)))
-    tx.conn.execute(
-        update(citations)
-        .where(citations.c.source_kind == kind, citations.c.source_id == id)
-        .values(state="deleted", excerpt="", title="", path_json=[])
-    )
+    tx.conn.execute(update(requests).where(by_request).values(state="sources_deleted", result_json=None))
+    tx.conn.execute(delete(events).where(events.c.request_id.in_(request_ids)))
+    tx.conn.execute(update(citations).where(affected).values(state="deleted", excerpt="", title="", path_json=[]))

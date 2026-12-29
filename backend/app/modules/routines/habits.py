@@ -325,7 +325,7 @@ def change(tx, cmd, clock, flags):
         )
         from app.modules.ai.sources import invalidate
 
-        invalidate(tx, "habit", cmd.id)
+        invalidate(tx, "habit", [cmd.id])
         tx.conn.execute(delete(c).where(c.c.library_id == tx.lid, c.c.habit_id == cmd.id))
         tx.conn.execute(delete(h).where(h.c.library_id == tx.lid, h.c.id == cmd.id))
     elif cmd.action == "check":
