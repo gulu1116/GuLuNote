@@ -35,10 +35,11 @@ def checkboxes(markdown, tokens=None):
             continue
         if template_level:
             continue
-        for offset, fragment in enumerate(token.content.split("\n")):
+        first, fragments = source_fragments(token, lines)
+        for offset, fragment in enumerate(fragments):
             if not re.match(r"^\[[ xX]\](?:[ \t]|$)", fragment):
                 continue
-            pos = token.map[0] + offset
+            pos = first + offset
             raw = lines[pos]
             match = BOX.match(raw)
             if not match or not match[1].strip():
@@ -173,6 +174,24 @@ locator.inline.ruler.at("link", located(link))
 locator.inline.ruler.at("autolink", located(autolink))
 
 
+def source_fragments(block, lines):
+    # CommonMark strips whitespace from the whole block, including entire lines.
+    fragments = block.content.split("\n")
+    first, stop = block.map
+    while first + len(fragments) < stop:
+        if lines[first].replace("\0", "\ufffd").rstrip().endswith(fragments[0].rstrip()):
+            break
+        first += 1
+    return first, fragments
+
+
+def source_shift(raw, fragment):
+    # Stripped list/quote markers shift right, tabs expanded to spaces can shift left.
+    text = fragment.lstrip(" \t")
+    pos = raw.replace("\0", "\ufffd").rfind(text)
+    return pos - (len(fragment) - len(text)) if pos >= 0 else None
+
+
 def locations(markdown, target):
     """Locate real links at their source lines. Columns use browser UTF-16 offsets."""
     heading, result = "", []
@@ -183,7 +202,7 @@ def locations(markdown, target):
             continue
         if i and tokens[i-1].type == "heading_open":
             heading = token.content
-        fragments = token.content.split("\n")
+        first, fragments = source_fragments(token, lines)
         part, line_start, measured, units = 0, 0, 0, 0
         base = None
         for child in token.children or []:
@@ -194,16 +213,15 @@ def locations(markdown, target):
                 line_start += len(fragments[part]) + 1
                 part += 1
                 base, measured, units = None, 0, 0
-            index = token.map[0] + part
+            index = first + part
             raw = lines[index]
-            # Inline parsing removes block quotes, list markers and indentation.
             if base is None:
-                base = raw.rfind(fragments[part])
-            offset = start - line_start + max(base, 0)
-            match = token.content[start:min(end, start+140)].split("\n", 1)[0]
+                base = source_shift(raw, fragments[part])
+            offset = start - line_start + (base or 0)
+            match = raw[offset:offset + min(140, end - start)]
             units += len(raw[measured:offset].encode("utf-16-le")) // 2
             measured = offset
-            column = units if base >= 0 else -1
+            column = units if base is not None else -1
             left = max(0, offset - 60)
             result.append(dict(line=index+1, column=column, heading=heading, count=1,
                                match=match, excerpt=raw[left:left+240]))

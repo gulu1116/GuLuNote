@@ -60,6 +60,25 @@ def test_retry_and_later_task_edit(client, db):
     assert current["markdown"] == source["markdown"] and not current["processed"] and not current["targets"]
 
 
+@pytest.mark.parametrize("kind", ["note", "capture"])
+def test_conversion_targets_the_original_row_after_trimmed_whitespace(client, kind):
+    text = "# 标题\r\n\r\n> \u3000\r\n> \f\r\n> [ ] 甲\r\n> [ ] 乙\r\n\r\n~~~\r\n> [ ] 甲\r\n~~~"
+    if kind == "note":
+        source = data(client.post(API + "/notes", json={
+            **scope(client), "operation_id": uid(), "title": "定位", "markdown": text,
+        }))
+    else:
+        source = capture(client, text)
+    doc = group(client, source["id"], kind)
+    assert [(r["excerpt"], r["position"]) for r in doc["items"]] == [("甲", 4), ("乙", 5)]
+    cmd = prepare(client, doc["origin"], kind=kind, line=doc["items"][0])
+    result = data(client.post(API + "/conversions", json=cmd))
+    saved = group(client, source["id"], kind)
+    assert saved["origin"]["markdown"] == text.replace("[ ] 甲", "[x] 甲", 1)
+    assert undo(client, result)["recycled"]
+    assert group(client, source["id"], kind)["origin"]["markdown"] == text
+
+
 def test_selected_line_undo_and_second_target(client):
     source = capture(client, "- [ ] 同名\n- [x] 同名")
     url = API + "/conversions"

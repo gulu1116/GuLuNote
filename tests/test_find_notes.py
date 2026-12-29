@@ -176,6 +176,27 @@ def test_literal_paths(client):
         assert len(client.get("/api/v1/search",params={"q":q}).json()["data"]["items"])==1
 
 
+def test_backlink_locations_match_raw_markdown_after_trimmed_lines_and_expanded_tabs():
+    from app.modules.notes.document_parser import locations
+
+    target = uid()
+    for prefix, text, row, before in (
+        ("> \u3000\r\n> \f\r\n", "> 🎈 ", 3, "[旧名]"),
+        ("* 列表\r", "\t", 2, "[旧名]"),
+        ("1. 列表\n", "\t\t\t🌟", 2, "[旧名]"),
+        ("\n", "\x00前缀", 2, "[名\x00字]"),
+    ):
+        link = f"{before}(note:{target})"
+        raw = text + link + " 与 " + link
+        hits = locations(prefix + raw + "\r\n", target)
+        assert len(hits) == 2
+        for hit, at in zip(hits, (text, text + link + " 与 "), strict=True):
+            assert hit["line"] == row
+            assert hit["column"] == len(at.encode("utf-16-le")) // 2
+            assert hit["match"] == link
+            assert link in hit["excerpt"]
+
+
 def test_multiline_backlink_positions(client):
     from test_note_recovery import scope
     target = post(client, "/notes", title="原题").json()["data"]
