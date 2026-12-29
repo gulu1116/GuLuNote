@@ -7,9 +7,8 @@ from pydantic import Field
 from sqlalchemy import select, update
 from app.core.errors import require
 from app.core.types import Input, Expected, now, uid, name_parts
-from app.infrastructure.edit import proof, check
+from app.infrastructure.edit import check, library_proof
 from app.modules.notes.proofs import note_proof
-from app.infrastructure.schema import heads
 from app.http import response, write_command
 from app.modules import features
 from app.modules.catalog.queries import blocked_folders
@@ -48,9 +47,9 @@ class Definition(Expected):
     replace: bool = False
 
 
-def stamp(db, c, lib, seq):
+def stamp(db, c, lib, head=None):
     require(features.setting(c, lib, "templates_enabled"), "FEATURE_DISABLED", "Templates disabled", 403)
-    return proof(db, c, lib, "templates", dict(id=lib["id"], revision=seq), {})
+    return library_proof(db, c, lib, "templates", {}, head)
 
 
 def publish(tx, cmd, original):
@@ -148,8 +147,7 @@ def register(app):
         with db.snapshot() as c:
             lib = db.identity(c)
             lid = lib["id"]
-            seq = c.scalar(select(heads.c.last_change_seq).where(heads.c.library_id == lid))
-            token = stamp(db, c, lib, seq)
+            token = stamp(db, c, lib)
             nearest = None
             if folder_id:
                 folder(c, lid, folder_id)
@@ -200,11 +198,7 @@ def register(app):
     @app.post("/api/v1/templates")
     def save(request: Request, cmd: Definition):
         def action(tx):
-            check(
-                cmd,
-                stamp(db, tx.conn, tx.library, tx.head["last_change_seq"]),
-                cmd.expected_revision,
-            )
+            check(cmd, stamp(db, tx.conn, tx.library, tx.head), cmd.expected_revision)
             require(
                 not cmd.steps or cmd.kind == "project", "INVALID_INPUT", "Unexpected tasks", 422
             )

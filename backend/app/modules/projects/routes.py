@@ -3,8 +3,7 @@
 from fastapi import Request
 from sqlalchemy import select
 from app.core.types import Expected
-from app.infrastructure.edit import proof, check
-from app.infrastructure.schema import heads
+from app.infrastructure.edit import check, library_proof
 from app.http import response, response_rows, write_command
 from app.modules import features
 from app.modules.ai.history import readable
@@ -23,18 +22,15 @@ class Edit(ProjectChange, Expected):
     pass
 
 
-def stamp(db, c, lib, seq):
+def stamp(db, c, lib, head=None):
     enabled = features.setting(c, lib, "projects_enabled")
-    return enabled, proof(
-        db, c, lib, "projects", dict(id=lib["id"], revision=seq), {"enabled": enabled}
-    )
+    return enabled, library_proof(db, c, lib, "projects", {"enabled": enabled}, head)
 
 
 def snapshot(db, c, task_id):
     lib = db.identity(c)
     lid = lib["id"]
-    seq = c.scalar(select(heads.c.last_change_seq).where(heads.c.library_id == lid))
-    enabled, token = stamp(db, c, lib, seq)
+    enabled, token = stamp(db, c, lib)
 
     def rows(table, *cols, where=True, utc=()):
         query = select(*(cols or [table])).where(table.c.library_id == lid, where)
@@ -96,7 +92,7 @@ def register(app):
     @app.post("/api/v1/projects")
     def save(request: Request, cmd: Edit):
         def execute(tx):
-            enabled, token = stamp(db, tx.conn, tx.library, tx.head["last_change_seq"])
+            enabled, token = stamp(db, tx.conn, tx.library, tx.head)
             check(cmd, token, cmd.expected_revision)
             return service.execute(tx, cmd, enabled)
 

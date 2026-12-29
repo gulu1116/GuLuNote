@@ -22,6 +22,36 @@ def read(c):
     return c.get("/api/v1/templates").json()["data"]
 
 
+def test_project_and_template_proofs_use_the_same_snapshot_but_stay_scoped(client, db, sql_calls):
+    from app.infrastructure.edit import proof
+    from app.infrastructure.schema import heads
+    from test_projects import send, view
+
+    sql_calls.clear()
+    templates = read(client)["proof"]
+    board = view(client)
+    projects = board["proof"]
+    reads = [q for q in sql_calls if "FROM library_heads" in q]
+    assert len(reads) == 2 and all("authorization_version" in q and "last_change_seq" in q for q in reads)
+    with db.engine.connect() as conn:
+        lib = db.identity(conn)
+        seq = conn.scalar(select(heads.c.last_change_seq).where(heads.c.library_id == lib["id"]))
+        current = dict(id=lib["id"], revision=seq)
+        assert templates == proof(db, conn, lib, "templates", current, {})
+        assert projects == proof(db, conn, lib, "projects", current, {"enabled": board["enabled"]})
+    send(client, "create", title="请勿写入", proof=templates, error="EDIT_TOKEN_INVALID")
+    cmd = dict(action="apply", kind="project", title="日程")
+    wrong = save(client, projects, **cmd)
+    assert wrong.status_code == 409 and wrong.json()["error"]["code"] == "EDIT_TOKEN_INVALID"
+    sql_calls.clear()
+    send(client, "create", title="发布", proof=projects)
+    stale = save(client, templates, **cmd)
+    assert stale.status_code == 409 and stale.json()["error"]["code"] == "REVISION_CONFLICT"
+    reads = [q for q in sql_calls if "FROM library_heads" in q]
+    assert len(reads) == 2 and all("FOR UPDATE" in q for q in reads)
+    assert len(view(client)["projects"]) == 1
+
+
 def test_template_project_replay(client):
     proof = read(client)["proof"]
     base = dict(kind="project", title="发布", body="- [ ] 示例")
