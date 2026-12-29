@@ -35,6 +35,26 @@ import {
 } from "./types";
 import { checksum } from "./upload-anchor";
 
+export type NotePatch = Partial<
+  Pick<
+    Note,
+    | "note_type"
+    | "remark"
+    | "next_step"
+    | "section"
+    | "folderId"
+    | "tags"
+    | "pinned"
+    | "favorite"
+    | "archivedAt"
+  >
+>;
+
+// A dialog may still hold the original revision while its visible row refreshes.
+export function patchNote(note: Note, patch: NotePatch, original = note) {
+  return { type: "note.meta", original, id: note.id, patch } as const;
+}
+
 export type Command =
   | { type: "note.create"; note: Note; recover?: boolean }
   | {
@@ -45,25 +65,7 @@ export type Command =
       body: string;
       manual: boolean;
     }
-  | {
-      type: "note.meta";
-      original?: Note;
-      id: string;
-      patch: Partial<
-        Pick<
-          Note,
-          | "note_type"
-          | "remark"
-          | "next_step"
-          | "section"
-          | "folderId"
-          | "tags"
-          | "pinned"
-          | "favorite"
-          | "archivedAt"
-        >
-      >;
-    }
+  | { type: "note.meta"; original?: Note; id: string; patch: NotePatch }
   | { type: "note.rename"; original?: Note; id: string; title: string }
   | { type: "note.delete"; id: string }
   | { type: "folder.save"; folder: Folder }

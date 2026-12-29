@@ -1,11 +1,46 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useLibrary } from "../data/context";
+import { patchNote, type NotePatch } from "../data/commands";
 import { type Note } from "../data/types";
 import { isCancelled } from "../lib/confirm";
 import { Modal, ErrorMessage } from "./Primitives";
 import { FolderSelect } from "./FolderPicker";
 import { TagEditor } from "./TagEditor";
+
+export function NoteFlags({
+  note,
+  disabled,
+  change,
+  menu,
+}: {
+  note: Note;
+  disabled: boolean;
+  change: (patch: NotePatch) => void;
+  menu?: boolean;
+}) {
+  const props = menu ? { role: "menuitem" } : { className: "secondary" };
+  return (
+    <>
+      <button
+        {...props}
+        disabled={disabled}
+        onClick={() => change({ pinned: !note.pinned })}
+      >
+        {note.pinned ? "取消置顶" : "置顶笔记"}
+      </button>
+      {note.section !== "inbox" && (
+        <button
+          {...props}
+          disabled={disabled}
+          onClick={() => change({ favorite: !note.favorite })}
+        >
+          {note.favorite ? "取消收藏" : "收藏笔记"}
+        </button>
+      )}
+    </>
+  );
+}
 
 export function NoteActions({
   note,
@@ -34,6 +69,8 @@ export function NoteActions({
       setBusy(false);
     }
   }
+  const change = (patch: NotePatch) =>
+    void perform(() => run(patchNote(note, patch, original)));
   return (
     <Modal
       side
@@ -52,20 +89,7 @@ export function NoteActions({
           <button
             className="primary"
             disabled={busy}
-            onClick={() =>
-              void perform(() =>
-                run({
-                  type: "note.meta",
-                  original,
-                  id: note.id,
-                  patch: {
-                    section: s,
-                    folderId: f,
-                    tags,
-                  },
-                }),
-              )
-            }
+            onClick={() => change({ section: s, folderId: f, tags })}
           >
             保存更改
           </button>
@@ -101,56 +125,14 @@ export function NoteActions({
               className="secondary"
               disabled={busy}
               onClick={() =>
-                void perform(() =>
-                  run({
-                    type: "note.meta",
-                    original,
-                    id: note.id,
-                    patch: {
-                      archivedAt: note.archivedAt
-                        ? null
-                        : new Date().toISOString(),
-                    },
-                  }),
-                )
+                change({
+                  archivedAt: note.archivedAt ? null : new Date().toISOString(),
+                })
               }
             >
               {note.archivedAt ? "取消归档" : "归档笔记"}
             </button>
-            <button
-              className="secondary"
-              disabled={busy}
-              onClick={() =>
-                void perform(() =>
-                  run({
-                    type: "note.meta",
-                    original,
-                    id: note.id,
-                    patch: { pinned: !note.pinned },
-                  }),
-                )
-              }
-            >
-              {note.pinned ? "取消置顶" : "置顶笔记"}
-            </button>
-            {note.section !== "inbox" && (
-              <button
-                className="secondary"
-                disabled={busy}
-                onClick={() =>
-                  void perform(() =>
-                    run({
-                      type: "note.meta",
-                      original,
-                      id: note.id,
-                      patch: { favorite: !note.favorite },
-                    }),
-                  )
-                }
-              >
-                {note.favorite ? "取消收藏" : "收藏笔记"}
-              </button>
-            )}
+            <NoteFlags note={note} disabled={busy} change={change} />
           </div>
           <hr />
           <FolderSelect

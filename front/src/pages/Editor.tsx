@@ -32,7 +32,7 @@ import {
   discardDraft,
   type Draft,
 } from "../data/edit-session";
-import { previewRestore, resolveCreated } from "../data/commands";
+import { patchNote, previewRestore, resolveCreated } from "../data/commands";
 import { useBlocker, useLocation } from "react-router-dom";
 import { uid } from "../data/types";
 import { copyText } from "../lib/clipboard";
@@ -1151,14 +1151,7 @@ function NoteEditor({
                 <PropertiesPanel
                   key={note.id}
                   row={note}
-                  save={async (original, patch) => {
-                    await run({
-                      type: "note.meta",
-                      id: note.id,
-                      original,
-                      patch,
-                    });
-                  }}
+                  save={(original, patch) => run(patchNote(note, patch, original))}
                 />
               )}
             </>
@@ -1175,12 +1168,7 @@ function NoteEditor({
                     setFavoriteBusy(true);
                     setError("");
                     try {
-                      await run({
-                        type: "note.meta",
-                        original: note,
-                        id: note.id,
-                        patch: { favorite: !note.favorite },
-                      });
+                      await run(patchNote(note, { favorite: !note.favorite }));
                       notify(
                         note.favorite ? "已取消收藏" : "已加入本分区收藏夹",
                       );

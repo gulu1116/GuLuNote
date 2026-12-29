@@ -1756,6 +1756,19 @@ it("saves an unsent successor after lost A, without rebasing it on C", async () 
   expect(note.markdown).toBe("C");
 });
 
+it("keeps the dialog's original grant separate from the visible note id", async () => {
+  const original = (await server.loadServer()).notes[0];
+  const newer = { ...original, title: "重载后的标题", revision: "2" };
+  const patch = { favorite: true };
+  expect(server.patchNote(newer, patch).original).toBe(newer);
+  const command = server.patchNote(newer, patch, original);
+  expect(command.original).toBe(original);
+  expect(command.patch).toEqual(patch);
+  const changed = server.patchNote({ ...newer, id: "another" }, patch, original);
+  await expect(server.executeServer(changed)).rejects.toThrow("请重新打开笔记");
+  expect(calls.some((c) => c.path.endsWith("/favorite"))).toBe(false);
+});
+
 it("sends each flag independently and preserves the draft across reload and epoch change", async () => {
   const { persist } = await import("../src/data/edit-session");
   const original = (await server.loadServer()).notes[0];

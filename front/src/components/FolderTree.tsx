@@ -6,7 +6,7 @@ import { NoteActions } from "./NoteActions";
 import { useEffect, useRef, useState, type DragEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { useLibrary } from "../data/context";
-import { resolveCreated } from "../data/commands";
+import { patchNote, resolveCreated } from "../data/commands";
 import {
   type Folder,
   type Note,
@@ -264,12 +264,7 @@ export function FolderTree({
           dragNote.current?.id === item.id ? dragNote.current : undefined;
         if (!note) throw Error("笔记不存在，请刷新后重试");
         if (note.section !== section || note.folderId !== parentId)
-          await run({
-            type: "note.meta",
-            original: note,
-            id: note.id,
-            patch: { section, folderId: parentId },
-          });
+          await run(patchNote(note, { section, folderId: parentId }));
       }
       if (parentId) setClosed((old) => old.filter((id) => id !== parentId));
     } catch (e) {

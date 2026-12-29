@@ -1,3 +1,5 @@
+import { patchNote } from "../data/commands";
+import { NoteFlags } from "./NoteActions";
 import { copyText } from "../lib/clipboard";
 import { isCancelled } from "../lib/confirm";
 import { exportServer } from "../data/exports";
@@ -60,6 +62,13 @@ export function NoteMenu({
       setBusy(false);
     }
   };
+  const locked = busy || (!demoMode && !current.origin);
+  const download = (kind: "note_markdown" | "note_pdf") =>
+    void act(async () => {
+      await savePendingEditor(note.id);
+      if (demoMode) await exportNote(current, data!);
+      else await exportServer(kind, note.id);
+    });
   return (
     <AnchoredMenu
       anchor={anchor}
@@ -102,7 +111,7 @@ export function NoteMenu({
       <hr className="menu-divider" />
       <button
         role="menuitem"
-        disabled={busy || (!demoMode && !current.origin)}
+        disabled={locked}
         onClick={() => {
           onRename(current);
           onClose();
@@ -112,7 +121,7 @@ export function NoteMenu({
       </button>
       <button
         role="menuitem"
-        disabled={busy || (!demoMode && !current.origin)}
+        disabled={locked}
         onClick={() => {
           onDetails(current);
           onClose();
@@ -120,51 +129,17 @@ export function NoteMenu({
       >
         移动与标签…
       </button>
-      <button
-        role="menuitem"
-        disabled={busy || (!demoMode && !current.origin)}
-        onClick={() =>
-          void act(() =>
-            run({
-              type: "note.meta",
-              original: current,
-              id: note.id,
-              patch: { pinned: !current.pinned },
-            }),
-          )
-        }
-      >
-        {current.pinned ? "取消置顶" : "置顶笔记"}
-      </button>
-      {current.section !== "inbox" && (
-        <button
-          role="menuitem"
-          disabled={busy || (!demoMode && !current.origin)}
-          onClick={() =>
-            void act(() =>
-              run({
-                type: "note.meta",
-                original: current,
-                id: note.id,
-                patch: { favorite: !current.favorite },
-              }),
-            )
-          }
-        >
-          {current.favorite ? "取消收藏" : "收藏笔记"}
-        </button>
-      )}
+      <NoteFlags
+        menu
+        note={current}
+        disabled={locked}
+        change={(patch) => void act(() => run(patchNote(current, patch)))}
+      />
       <hr className="menu-divider" />
       <button
         role="menuitem"
         disabled={busy}
-        onClick={() =>
-          void act(async () => {
-            await savePendingEditor(note.id);
-            if (demoMode) await exportNote(current, data!);
-            else await exportServer("note_markdown", note.id);
-          })
-        }
+        onClick={() => download("note_markdown")}
       >
         导出 Markdown / 附件包
       </button>
@@ -172,12 +147,7 @@ export function NoteMenu({
         <button
           role="menuitem"
           disabled={busy}
-          onClick={() =>
-            void act(async () => {
-              await savePendingEditor(note.id);
-              await exportServer("note_pdf", note.id);
-            })
-          }
+          onClick={() => download("note_pdf")}
         >
           导出 PDF
         </button>

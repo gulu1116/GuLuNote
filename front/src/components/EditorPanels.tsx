@@ -11,6 +11,7 @@ import { ServerAnalysis } from "./ServerAI";
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useLibrary } from "../data/context";
+import { patchNote } from "../data/commands";
 import { type Note, type Asset } from "../data/types";
 import { Modal, ErrorMessage, Empty } from "./Primitives";
 import { MarkdownView, useAssetUrl } from "./MarkdownView";
@@ -628,12 +629,8 @@ function DemoAnalysis({ note, onClose }: { note: Note; onClose: () => void }) {
             disabled={!tag || stale}
             onClick={async () => {
               try {
-                await run({
-                  type: "note.meta",
-                  original: note,
-                  id: note.id,
-                  patch: { tags: [...new Set([...note.tags, "知识管理"])] },
-                });
+                const tags = [...new Set([...note.tags, "知识管理"])];
+                await run(patchNote(note, { tags }));
                 onClose();
               } catch (e) {
                 setError((e as Error).message);
