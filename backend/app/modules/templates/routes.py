@@ -12,6 +12,7 @@ from app.infrastructure.schema import heads
 from app.infrastructure.uow import transact
 from app.main import respond, response
 from app.modules import features
+from app.modules.catalog.queries import blocked_folders
 from app.modules.catalog.schema import folders, closure
 from app.modules.catalog.service import folder
 from app.modules.notes import service as notes
@@ -186,11 +187,7 @@ def register(app):
                 )
             if binding_only:
                 return response(request, {"nearest": nearest})
-            blocked = (
-                select(closure.c.descendant_id)
-                .join(folders, folders.c.id == closure.c.ancestor_id)
-                .where(closure.c.library_id == lid, folders.c.state != "active")
-            )
+            blocked = blocked_folders(lid)
             choices = [
                 dict(id=r.id, name=r.name, parent_id=r.parent_id)
                 for r in c.execute(

@@ -11,6 +11,7 @@ from app.core.types import digest, uid
 from app.infrastructure.edit import note_proof
 from app.infrastructure.uow import locked_tx
 from app.main import response
+from app.modules.catalog.queries import blocked_folders
 from app.modules.catalog.schema import closure, folders
 from app.modules.notes.document_parser import parser
 from app.modules.notes.schema import notes
@@ -185,8 +186,7 @@ def groups(db, tx, kind, sid, excluded):
     access.permit(tx, "inline_todos")
     result = []
     if kind in (None, "note"):
-        blocked = select(closure.c.descendant_id).join(folders, folders.c.id == closure.c.ancestor_id
-            ).where(closure.c.library_id == tx.lid, folders.c.state != "active")
+        blocked = blocked_folders(tx.lid)
         q = select(notes).where(notes.c.library_id == tx.lid, notes.c.state == "active",
             notes.c.archived_at.is_(None), notes.c.folder_id.not_in(blocked))
         q = q.where(notes.c.id == sid) if sid else q.where(notes.c.markdown.contains("["))

@@ -10,6 +10,7 @@ from app.core.errors import require
 from app.infrastructure.uow import transact
 from app.main import response, respond
 from app.modules.notes.schema import notes
+from app.modules.catalog.queries import blocked_descendants
 from app.modules.catalog.schema import folders, sections, tags, note_tags, closure
 from app.modules.catalog.service import folder
 from app.modules.tasks.schema import tasks, task_links
@@ -68,11 +69,7 @@ def query(conn, lid, filters, *, at=None):
         )
         q = q.where(pending if f.pending_task else ~pending)
     # Hidden/deleting ancestors cannot be used to widen a saved collection.
-    blocked = (
-        select(closure.c.descendant_id)
-        .join(folders, folders.c.id == closure.c.ancestor_id)
-        .where(folders.c.library_id == lid, folders.c.state != "active")
-    )
+    blocked = blocked_descendants().where(folders.c.library_id == lid)
     return q.where(notes.c.folder_id.not_in(blocked)).order_by(
         notes.c.updated_at.desc(), notes.c.id
     )

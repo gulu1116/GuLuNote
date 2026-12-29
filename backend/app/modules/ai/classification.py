@@ -8,7 +8,8 @@ from app.core.types import Expected, Command, Counter, uid, now, iso
 from app.infrastructure.uow import transact
 from app.main import response, respond
 from app.modules.catalog import service as catalog
-from app.modules.catalog.schema import sections, folders, closure
+from app.modules.catalog.queries import blocked_folders
+from app.modules.catalog.schema import sections
 from app.modules.notes.schema import notes
 from .schema import (
     organization_drafts as drafts,
@@ -260,11 +261,7 @@ def register(app):
     def restored(request: Request):
         with db.engine.connect() as conn:
             lid = db.identity(conn)["id"]
-            blocked = (
-                select(closure.c.descendant_id)
-                .join(folders, folders.c.id == closure.c.ancestor_id)
-                .where(closure.c.library_id == lid, folders.c.state != "active")
-            )
+            blocked = blocked_folders(lid)
             ids = list(
                 conn.execute(
                     select(notes.c.id).where(

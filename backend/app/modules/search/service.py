@@ -6,6 +6,7 @@ from app.core.errors import require
 from app.modules.notes import service as notes
 from app.modules.notes.schema import notes as nt
 from app.modules.notes.document_parser import parse
+from app.modules.catalog.queries import blocked_folders
 from app.modules.catalog.schema import folders, closure, note_tags, tags, sections
 from app.modules.catalog.service import path, folder
 from app.modules.assets.schema import assets, refs
@@ -141,9 +142,7 @@ def search(
         require(found == set(tag_ids), "INVALID_INPUT", "标签已变化，请重新选择", 422)
     for tid in tag_ids or []:
         q = q.where(nt.c.id.in_(select(note_tags.c.note_id).where(note_tags.c.tag_id == tid)))
-    blocked = select(closure.c.descendant_id).join(
-        folders, closure.c.ancestor_id == folders.c.id
-    ).where(closure.c.library_id == lid, folders.c.state != "active")
+    blocked = blocked_folders(lid)
     q = q.where(nt.c.folder_id.not_in(blocked))
     if not title_only:
         q = q.outerjoin(documents, documents.c.note_id == nt.c.id)

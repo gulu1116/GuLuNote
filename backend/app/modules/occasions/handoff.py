@@ -18,7 +18,7 @@ from app.modules.captures import inline, conversion
 from app.modules.captures.models import Id
 from app.modules.notes import service as notes
 from app.modules.notes.schema import notes as note_table
-from app.modules.catalog.schema import closure, folders
+from app.modules.catalog.queries import blocked_folders
 from app.modules.projects import relations
 from app.modules.projects.schema import projects
 from app.modules.tasks.schema import tasks
@@ -243,11 +243,7 @@ def register(app):
                 "Local handoff disabled",
                 403,
             )
-            blocked = (
-                select(closure.c.descendant_id)
-                .join(folders, folders.c.id == closure.c.ancestor_id)
-                .where(closure.c.library_id == lib["id"], folders.c.state != "active")
-            )
+            blocked = blocked_folders(lib["id"])
             n = note_table.c
             rows = conn.execute(
                 select(n.id, n.title)

@@ -14,6 +14,7 @@ from app.modules.catalog.schema import tags, note_tags
 from app.modules.properties import NoteType, TextFields
 from . import service, editing, lifecycle
 from .schema import notes, versions
+from app.modules.catalog.queries import blocked_descendants
 from app.modules.catalog.schema import folders, closure
 
 
@@ -139,7 +140,6 @@ def register(app):
     ):
         from app.infrastructure.pagination import query_page
 
-        from app.modules.catalog.schema import closure
         with db.engine.connect().execution_options(isolation_level="REPEATABLE READ") as c:
             library = db.identity(c)
             lid = library["id"]
@@ -149,8 +149,7 @@ def register(app):
             ).join(folders, folders.c.id == notes.c.folder_id).where(
                 notes.c.library_id == lid, notes.c.state == "active", folders.c.library_id == lid,
                 folders.c.state == "active", notes.c.folder_id.not_in(
-                    select(closure.c.descendant_id).join(folders, folders.c.id == closure.c.ancestor_id)
-                    .where(folders.c.library_id == lid, folders.c.state != "active"))
+                    blocked_descendants().where(folders.c.library_id == lid))
             )
             if archived_only:
                 q = q.where(notes.c.archived_at.is_not(None))

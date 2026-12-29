@@ -133,7 +133,8 @@ def register(app):
         from app.infrastructure.edit import note_proof
         from app.modules.notes.service import public
         from app.modules.assets.schema import assets, refs
-        from app.modules.catalog.schema import folders, tags, note_tags, closure
+        from app.modules.catalog.queries import blocked_descendants
+        from app.modules.catalog.schema import folders, tags, note_tags
         from app.core.types import iso
 
         ids = sorted(set(note_ids.split(",")))
@@ -152,9 +153,7 @@ def register(app):
                             notes.c.library_id == lid,
                             notes.c.state == "active",
                             folders.c.state == "active",
-                            notes.c.folder_id.not_in(select(closure.c.descendant_id).join(
-                                folders, folders.c.id == closure.c.ancestor_id
-                            ).where(folders.c.state != "active")),
+                            notes.c.folder_id.not_in(blocked_descendants()),
 
                         )
                     ).mappings()

@@ -100,14 +100,10 @@ def note_proof(db, conn, library, row):
 def task_proof(db, conn, library, row):
     from app.modules.tasks.schema import task_links
     from app.modules.tasks.service import public
-    from app.modules.catalog.schema import closure, folders
+    from app.modules.catalog.queries import blocked_folders
     from app.modules.notes.schema import notes
 
-    blocked = (
-        select(closure.c.descendant_id)
-        .join(folders, folders.c.id == closure.c.ancestor_id)
-        .where(closure.c.library_id == library["id"], folders.c.state != "active")
-    )
+    blocked = blocked_folders(library["id"])
     available = select(notes.c.id).where(
         notes.c.library_id == library["id"],
         notes.c.state == "active",

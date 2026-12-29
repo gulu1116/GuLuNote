@@ -8,7 +8,7 @@ from app.infrastructure.runtime_gate import atomic_json
 from app.infrastructure.uow import internal, locked_tx
 from app.infrastructure.schema import jobs
 from app.modules.assets.schema import assets, uploads
-from app.modules.catalog.schema import closure, folders
+from app.modules.catalog.queries import blocked_folders
 from app.modules.notes.schema import notes
 from app.modules.ai.schema import providers, requests
 from app.modules.transfer.schema import transfers
@@ -20,9 +20,7 @@ REBUILD_BATCH = 64
 
 
 def _pending_images(lid, epoch):
-    blocked = select(closure.c.descendant_id).join(
-        folders, folders.c.id == closure.c.ancestor_id
-    ).where(closure.c.library_id == lid, folders.c.state != "active")
+    blocked = blocked_folders(lid)
     scheduled = select(jobs.c.id).where(
         jobs.c.library_id == lid, jobs.c.epoch == epoch,
         jobs.c.dedupe_key == "thumbnail:" + assets.c.id,

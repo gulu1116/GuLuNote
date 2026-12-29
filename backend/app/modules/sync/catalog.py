@@ -5,6 +5,7 @@ from sqlalchemy import select
 from app.core.types import iso
 from app.main import response
 from app.infrastructure.schema import heads
+from app.modules.catalog.queries import blocked_descendants
 from app.modules.catalog.schema import folders, closure, tags
 from app.modules.assets.schema import assets, refs
 from app.modules.notes.schema import notes
@@ -20,11 +21,7 @@ def register(app, encode):
             lid = lib["id"]
             head = conn.scalar(select(heads.c.last_change_seq).where(heads.c.library_id == lid))
             cursor = encode({"epoch": lib["epoch"], "seq": head})
-            blocked = (
-                select(closure.c.descendant_id)
-                .join(folders, folders.c.id == closure.c.ancestor_id)
-                .where(folders.c.library_id == lid, folders.c.state != "active")
-            )
+            blocked = blocked_descendants().where(folders.c.library_id == lid)
             opened = []
             if partial:
                 if path_id:

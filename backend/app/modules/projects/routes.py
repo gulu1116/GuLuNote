@@ -14,7 +14,7 @@ from app.main import response, respond
 from app.modules import features
 from app.modules.ai.history import readable
 from app.modules.ai.schema import knowledge_cards as cards
-from app.modules.catalog.schema import closure, folders
+from app.modules.catalog.queries import blocked_folders
 from app.modules.notes.schema import notes
 from app.modules.resources.schema import clips, outcomes
 from app.modules.tasks import dates, service as task_service
@@ -84,11 +84,7 @@ def snapshot(db, c, task_id):
             ).mappings()
         ]
 
-    blocked = (
-        select(closure.c.descendant_id)
-        .join(folders, folders.c.id == closure.c.ancestor_id)
-        .where(closure.c.library_id == lid, folders.c.state != "active")
-    )
+    blocked = blocked_folders(lid)
     available = (notes.c.state == "active") & notes.c.folder_id.not_in(blocked)
     actions = rows(
         tasks,

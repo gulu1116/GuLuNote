@@ -6,7 +6,7 @@ from sqlalchemy import func, select
 from app.core.errors import require
 from app.infrastructure.edit import proof_factory
 from app.infrastructure.schema import tombstones
-from app.modules.catalog.schema import closure, folders
+from app.modules.catalog.queries import blocked_folders
 from app.modules.notes.schema import notes
 from app.modules.reminders import service as reminders
 from .schema import task_links as edges, tasks
@@ -15,11 +15,7 @@ from app.modules.properties import TASK_FIELDS
 
 
 def projected(conn, lid, condition):
-    blocked = (
-        select(closure.c.descendant_id)
-        .join(folders, folders.c.id == closure.c.ancestor_id)
-        .where(closure.c.library_id == lid, folders.c.state != "active")
-    )
+    blocked = blocked_folders(lid)
     deleted = select(tombstones.c.entity_id).where(
         tombstones.c.library_id == lid, tombstones.c.entity_type == "note"
     )

@@ -8,7 +8,7 @@ from sqlalchemy import select, update
 
 from app.core.errors import require
 from app.core.types import Command, iso, now, uid
-from app.modules.catalog.schema import closure, folders
+from app.modules.catalog.queries import blocked_folders
 from app.modules.notes.schema import notes
 from app.modules.projects.schema import projects
 from app.modules.tasks.dates import local, midnight
@@ -31,11 +31,7 @@ class Timer(Command):
 
 
 def choices(conn, lid, flags, search="", target_id=None):
-    blocked = (
-        select(closure.c.descendant_id)
-        .join(folders, folders.c.id == closure.c.ancestor_id)
-        .where(closure.c.library_id == lid, folders.c.state != "active")
-    )
+    blocked = blocked_folders(lid)
     sources = [
         (
             "task",

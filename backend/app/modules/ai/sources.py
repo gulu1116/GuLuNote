@@ -35,12 +35,10 @@ def note_scope(scope):
 
 
 def eligible(tx, scope):
-    from app.modules.catalog.schema import closure, folders
+    from app.modules.catalog.queries import blocked_folders
     from app.modules.notes.schema import notes
 
-    blocked = select(closure.c.descendant_id).join(
-        folders, folders.c.id == closure.c.ancestor_id
-    ).where(closure.c.library_id == tx.lid, folders.c.state != "active")
+    blocked = blocked_folders(tx.lid)
     if "include_global" in scope:
         require(scope["include_global"] is True and scope.get("kind") == "all"
                 and set(scope) <= {"kind", "include_global", "include_archived"},
