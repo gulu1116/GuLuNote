@@ -71,3 +71,31 @@ def test_markdown_import_is_targeted_recoverable_and_skip_safe(client):
     assert skip.json()["data"]["skipped"] is True
     original = c.get("/api/v1/notes/" + first.json()["data"]["id"]).json()["data"]
     assert original["folder_id"] == folder and original["markdown"] == "原文"
+
+
+def test_cross_folder_links_roundtrip_preserves_code_and_references(client, db, tmp_path):
+    from urllib.parse import quote
+
+    root = next(s["root_folder_id"] for s in client.get("/api/v1/sections").json()["data"]["items"]
+                if s["code"] == "work")
+    sub = post(client, "/folders", parent_id=root, name="子 目录").json()["data"]["id"]
+    target = post(client, "/notes", folder_id=root, title="甲 乙", markdown="引用目标").json()["data"]
+    url = "note:" + target["id"]
+    body = f"[内联]({url}) 和 [引用][a]\r\n\r\n[a]: <{url}>\r\n\r\n`[原样]({url})`\r\n"
+    source = post(client, "/notes", folder_id=sub, title="来源", markdown=body).json()["data"]
+    export = post(client, "/exports", kind="folder_zip", target_ids=[root]).json()["data"]
+    assert run_once(db)
+    archive = tmp_path / "nested.zip"
+    archive.write_bytes(client.get(f"/api/v1/transfers/{export['transfer_id']}/download").content)
+    files = unpack(archive)
+    paths = {n["source_id"]: n["path"] for n in verify(files, "gulunote-export")["notes"]}
+    relative = "../" + quote(paths[target["id"]].split("/")[-1])
+    assert files[paths[source["id"]]].decode() == body.replace(url, relative, 2)
+    plan = post(client, "/imports/prepare",
+                archive_base64=base64.b64encode(archive.read_bytes()).decode()).json()["data"]
+    result = post(client, f"/imports/{plan['transfer_id']}/commit",
+                  preview_token=plan["preview_token"]).json()["data"]
+    copies = {n["title"]: n for n in (
+        client.get("/api/v1/notes/" + nid).json()["data"] for nid in result["imported"]
+    )}
+    assert copies["来源"]["markdown"] == body.replace(url, "note:" + copies["甲 乙"]["id"], 2)

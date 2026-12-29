@@ -1,11 +1,9 @@
 from app import __version__
 from app.worker.registry import handlers
-from app.platform.files import durable_replace
+from app.platform.files import durable_replace, file_sha256
 import re
 import posixpath
 import os
-from urllib.parse import quote
-from pathlib import PurePosixPath
 from sqlalchemy import select, update, delete
 from app.core.types import uid, now
 from app.core.errors import require
@@ -16,7 +14,7 @@ from app.modules.catalog.service import path, folder
 from app.modules.assets.schema import assets, refs
 from app.worker.queue import enqueue, publish
 from .schema import transfers
-from .archive import pack
+from .archive import pack, sha
 from .links import rewrite
 
 
@@ -124,98 +122,75 @@ def check_notes(conn, lid, snapshots):
         notes.get(conn, lid, note["id"])
 
 
-def export(db, job):
-    tid = job["payload_json"]["transfer_id"]
-    with db.engine.connect() as c:
-        t = dict(c.execute(select(transfers).where(transfers.c.id == tid)).mappings().one())
-        schema = c.exec_driver_sql("SELECT version_num FROM alembic_version").scalar()
-        aa = t["payload_json"].get("assets")
-        if aa is None:
-            aa = [
-                dict(a)
-                for a in c.execute(
-                    select(assets).where(
-                        assets.c.owner_note_id.in_([n["id"] for n in t["payload_json"]["notes"]]),
-                        assets.c.state == "ready",
-                    )
-                ).mappings()
-            ]
-
+def write_archive(db, out, payload, originals, schema):
     def safe(s):
         value = re.sub(r'[\x00-\x1f/\\:*?"<>|]', "_", s)[:100].rstrip(" .") or "未命名"
         if re.fullmatch(r"(?i)(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])(\..*)?", value):
             value = "_" + value
         return value
 
-    mapping = {
-        n["id"]: posixpath.join(
+    targets = {
+        "note:" + n["id"]: posixpath.join(
             "notes", *(safe(p) for p in n["path"]), safe(n["title"]) + "__" + n["id"][:8] + ".md"
         )
-        for n in t["payload_json"]["notes"]
+        for n in payload["notes"]
     }
     files = {}
+    for asset in originals:
+        target = "#asset-not-included"
+        if payload["include_assets"]:
+            target = "assets/" + asset["id"] + "/" + safe(asset["original_name"])
+            content = (db.asset_root / asset["storage_key"]).read_bytes()
+            require(sha(content) == asset["sha256"], "FILE_CORRUPT", "附件完整性校验失败", 422)
+            files[target] = content
+        targets["asset:" + asset["id"]] = target
     objects = []
-    assetmap = {a["id"]: "assets/" + a["id"] + "/" + safe(a["original_name"]) for a in aa}
-    if t["payload_json"]["include_assets"]:
-        for a in aa:
-            content = (db.asset_root / a["storage_key"]).read_bytes()
-            from .archive import sha
-
-            require(sha(content) == a["sha256"], "FILE_CORRUPT", "附件完整性校验失败", 422)
-            files[assetmap[a["id"]]] = content
-    for n in t["payload_json"]["notes"]:
-        output = mapping[n["id"]]
-        body = n["markdown"]
-        replacements = {}
-        for aid, target in assetmap.items():
-            replacement = (
-                quote(posixpath.relpath(target, str(PurePosixPath(output).parent)), safe="/")
-                if target in files
-                else "#asset-not-included"
-            )
-            replacements["asset:" + aid] = replacement
-        for nid, target in mapping.items():
-            replacements["note:" + nid] = quote(
-                posixpath.relpath(target, str(PurePosixPath(output).parent)), safe="/"
-            )
-        body = rewrite(body, replacements)
-        files[output] = body.encode()
-        objects.append(
-            {"source_id": n["id"], "path": output, "title": n["title"], "folder": n["path"]}
-        )
-    if project := t["payload_json"].get("project"):
+    for n in payload["notes"]:
+        output = targets["note:" + n["id"]]
+        files[output] = rewrite(n["markdown"], targets, relative_to=posixpath.dirname(output)).encode()
+        objects.append({"source_id": n["id"], "path": output, "title": n["title"], "folder": n["path"]})
+    manifest = dict(format="gulunote-export", app_version=__version__, schema_revision=schema, notes=objects)
+    if project := payload.get("project"):
         from app.core.types import canonical
 
         files["project.json"] = canonical(project).encode()
-    key = tid + (".pdf" if t["kind"] == "note_pdf" else ".zip")
-    out = (
-        db.config.root
-        / "exports"
-        / (
-            tid
-            + "-"
-            + job["lease_token"]
-            + ".staging"
-            + (".pdf" if t["kind"] == "note_pdf" else ".zip")
-        )
-    )
-    if t["kind"] == "note_pdf":
+        manifest["project"] = "project.json"
+    pack(out, files, manifest)
+
+
+def export(db, job):
+    tid = job["payload_json"]["transfer_id"]
+    with db.engine.connect() as c:
+        t = dict(c.execute(select(transfers).where(transfers.c.id == tid)).mappings().one())
+        pdf = t["kind"] == "note_pdf"
+        payload = t["payload_json"]
+        schema = None if pdf else c.exec_driver_sql("SELECT version_num FROM alembic_version").scalar()
+        aa = payload.get("assets")
+        if aa is None:
+            aa = [
+                dict(a)
+                for a in c.execute(
+                    select(assets).where(
+                        assets.c.owner_note_id.in_([n["id"] for n in payload["notes"]]),
+                        assets.c.state == "ready",
+                    )
+                ).mappings()
+            ]
+
+    suffix = ".pdf" if pdf else ".zip"
+    key = tid + suffix
+    out = db.config.root / "exports" / (tid + "-" + job["lease_token"] + ".staging" + suffix)
+    if pdf:
+        if payload["include_assets"]:
+            for asset in aa:
+                require(file_sha256(db.asset_root / asset["storage_key"]) == asset["sha256"],
+                        "FILE_CORRUPT", "附件完整性校验失败", 422)
         render_pdf(tid, out)
     else:
-        pack(
-            out,
-            files,
-            {
-                "format": "gulunote-export",
-                "app_version": __version__,
-                "schema_revision": schema,
-                "notes": objects,
-                **({"project": "project.json"} if t["payload_json"].get("project") else {}),
-            },
-        )
+        write_archive(db, out, payload, aa, schema)
 
     def finish(tx):
-        check_notes(tx.conn, tx.lid, t["payload_json"]["notes"])
+        check_notes(tx.conn, tx.lid, payload["notes"])
         durable_replace(out, db.config.root / "exports" / key)
         tx.conn.execute(
             update(transfers).where(transfers.c.id == tid).values(state="succeeded", result_key=key)

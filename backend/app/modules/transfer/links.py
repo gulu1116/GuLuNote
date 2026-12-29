@@ -3,15 +3,23 @@
 Inline and reference destinations are replaced while titles, code and line endings stay intact.
 """
 
+import posixpath
 import re
 import string
-from urllib.parse import unquote
+from urllib.parse import quote, unquote
 from markdown_it import MarkdownIt
 
 
-def rewrite(markdown, replacements):
+def rewrite(markdown, replacements, *, relative_to=None):
     if not replacements:
         return markdown
+
+    def destination(url):
+        target = replacements[url]
+        if relative_to is None or target == "#asset-not-included":
+            return target
+        return quote(posixpath.relpath(target, relative_to), safe="/")
+
     lines = markdown.splitlines(keepends=True)
     offsets = [0]
     for line in lines:
@@ -33,7 +41,7 @@ def rewrite(markdown, replacements):
                 (
                     start + match.start(group),
                     start + match.end(group),
-                    replacements[reference["href"]],
+                    destination(reference["href"]),
                 )
             )
     for block in blocks:
@@ -70,7 +78,7 @@ def rewrite(markdown, replacements):
                 for m in pattern.finditer(source):
                     if bool(m[1]) != bool(m[3]) or any(a <= m.start() < b for a, b in code):
                         continue
-                    edits.append((start + m.start(2), start + m.end(2), replacements[old]))
+                    edits.append((start + m.start(2), start + m.end(2), destination(old)))
     for a, b, value in sorted(set(edits), reverse=True):
         markdown = markdown[:a] + value + markdown[b:]
     return markdown

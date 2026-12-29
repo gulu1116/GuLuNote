@@ -149,3 +149,19 @@ def test_transfer_read_guards_and_epoch(client, db):
     rejected(url, 404, "NOT_FOUND")
     rejected(render, 404, "NOT_FOUND")
     rejected(url + "/download", 409, "TRANSFER_NOT_READY")
+
+
+def test_pdf_worker_checks_original_before_rendering(client, db, monkeypatch):
+    from app.modules.transfer import service
+    from app.worker.queue import claim
+    from test_review_regressions import upload
+
+    note = post(client, "/notes", markdown="渲染前核对原件").json()["data"]
+    aid = upload(client, note["id"])
+    job = post(client, "/exports", kind="note_pdf", target_ids=[note["id"]]).json()["data"]
+    (db.asset_root / aid / "original").write_bytes(b"oops")
+    monkeypatch.setattr(service, "render_pdf", lambda *args: pytest.fail("corrupt original"))
+    with pytest.raises(Problem) as exc:
+        service.export(db, claim(db))
+    assert (exc.value.status, exc.value.code) == (422, "FILE_CORRUPT")
+    assert client.get("/api/v1/transfers/" + job["transfer_id"] + "/download").status_code == 409
