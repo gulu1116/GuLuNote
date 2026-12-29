@@ -52,6 +52,17 @@ def checkboxes(markdown, tokens=None):
                        checked=match[2] != " ", line_hash=digest([match[1], heading, text]))
 
 
+def has_link_markup(text):
+    # Includes images, reference links, autolinks and checklist markers.
+    return "[" in text or "<" in text
+
+
+def link_urls(block):
+    for token in block.children or ():
+        if token.type in {"link_open", "image"}:
+            yield token.attrGet("href") or token.attrGet("src")
+
+
 class Document(NamedTuple):
     note_ids: set[str]
     asset_ids: set[str]
@@ -89,12 +100,11 @@ class Markdown:
     def document(self, *, with_todos=False):
         note_ids = set()
         asset_ids = set()
+        if not has_link_markup(self.source):
+            return Document(note_ids, asset_ids, [])
         for token in self.tokens:
-            for child in token.children or []:
-                if child.type not in {"link_open", "image"}:
-                    continue
-                url = child.attrGet("href") or child.attrGet("src") or ""
-                kind, sep, id = url.partition(":")
+            for url in link_urls(token):
+                kind, sep, id = (url or "").partition(":")
                 if sep and kind in {"note", "asset"}:
                     try:
                         if str(UUID(id)) == id:
@@ -110,8 +120,8 @@ def parse(markdown):
 
 
 def linked_assets(markdown):
-    # CommonMark links start with [ or <. Character references can encode the scheme.
-    if ("[" not in markdown and "<" not in markdown) or ("asset" not in markdown and "&" not in markdown):
+    # Character references can encode the scheme.
+    if "asset" not in markdown and "&" not in markdown:
         return set()
     return parse(markdown).asset_ids
 

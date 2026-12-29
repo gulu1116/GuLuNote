@@ -142,7 +142,7 @@ def prepare(db, tx, cmd):
             next_step=bundle.next_step,
         )
     for n in plan:
-        targets = local_links(n["markdown"], n["path"]).values()
+        targets = local_links(n["markdown"], n["path"])[0].values()
         payload["asset_ids"][n["id"]] = {
             target: uid() for target in dict.fromkeys(targets) if target in files and target not in paths
         }
@@ -230,7 +230,8 @@ def _create_notes(db, tx, group, targets, files, mapping, asset_ids):
     for n, parent, title in group:
         body = import_markdown(tx.conn, tx.lid, n["markdown"])
         replacements = {}
-        for url, target in local_links(body, n["path"]).items():
+        links, parsed = local_links(body, n["path"])
+        for url, target in links.items():
             if target in mapping:
                 replacements[url] = "note:" + mapping[target]
             elif target in files:
@@ -260,10 +261,12 @@ def _create_notes(db, tx, group, targets, files, mapping, asset_ids):
                         )
                     )
                 replacements[url] = "asset:" + aid
+        body = rewrite(body, replacements, parsed=parsed)
+        del parsed, links
         # Materialize originals first so normal creation validates and indexes the final text once.
         notes.create(
             tx,
-            NoteDraft(folder_id=parent, title=title, markdown=rewrite(body, replacements)),
+            NoteDraft(folder_id=parent, title=title, markdown=body),
             id=n["id"], destinations=targets,
         )
 

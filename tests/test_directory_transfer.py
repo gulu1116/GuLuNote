@@ -285,6 +285,30 @@ def test_import_late_asset_failure_rolls_back_earlier_notes_and_logs(client, db,
             assert not conn.scalar(select(column).where(column.in_(ids)))
 
 
+def test_import_resolves_links_once_per_stage_and_skips_plain_text(client, tmp_path, monkeypatch):
+    from app.modules.transfer import links
+    from test_review_regressions import portable
+
+    parsed = []
+    parse = links.parser.parse
+
+    def count(source, *args):
+        parsed.append(source)
+        return parse(source, *args)
+
+    monkeypatch.setattr(links.parser, "parse", count)
+    source = "[对照][a]\r\n\r\n[a]: b.md\r\n"
+    archive = portable(tmp_path, [{"path": "a.md", "title": "A"}, {"path": "b.md", "title": "B"}],
+                       {"a.md": source.encode(), "b.md": b"plain"})
+    plan = post(client, "/imports/prepare", archive_base64=archive).json()["data"]
+    assert parsed == [source]
+    result = post(client, f"/imports/{plan['transfer_id']}/commit", preview_token=plan["preview_token"])
+    assert parsed == [source, source]
+    first, second = result.json()["data"]["imported"]
+    assert client.get("/api/v1/notes/" + first).json()["data"]["markdown"] == source.replace(
+        "b.md", "note:" + second)
+
+
 def test_import_hash_matches_normalized_stored_title(client, tmp_path):
     from app.core.types import content_hash
     from test_review_regressions import portable

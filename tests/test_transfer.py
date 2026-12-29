@@ -69,6 +69,16 @@ def test_rewrite_preserves_literal_code():
     assert result == source.replace("[图](asset:abc)", "[图](../assets/file.png)", 1)
 
 
+def test_rewrite_distinguishes_backtick_runs_titles_and_empty_destinations():
+    from app.modules.transfer.links import rewrite
+
+    link = "[图](asset:a)"
+    literal = "``前 " + link + " `\r\n" + link + " 后``"
+    source = literal + " " + link + " [空]()\r\n\r\n![空]()\r\n[图2](<asset:a> '标题')\r\n"
+    expected = literal + " [图](images/a.png) [空]()\r\n\r\n![空](zero)\r\n[图2](<images/a.png> '标题')\r\n"
+    assert rewrite(source, {"asset:a": "images/a.png", "": "zero"}) == expected
+
+
 def test_restore_rebuilds_thumbnail_cache_missing_on_a_new_machine(restore_copy, client, db, tmp_path):
     import io
     from PIL import Image

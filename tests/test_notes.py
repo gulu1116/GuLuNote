@@ -59,7 +59,7 @@ def test_save_history_delete(client, db):
         assert first.status_code == 200
         replay = save(1, "A", op=op)
         assert replay.headers["x-operation-replayed"] == "true"
-        parsed.assert_called_once_with("A")
+        parsed.assert_not_called()
     receipt = first.json()["data"]
     assert replay.json()["data"] == receipt
     current = c.get(f"/api/v1/notes/{id}").json()["data"]
@@ -94,6 +94,30 @@ def test_save_history_delete(client, db):
     assert save(7, "resurrect").status_code == 410
     assert run_once(db)
     assert c.get("/api/v1/notes/" + id).status_code == 410
+
+
+def test_save_parses_marked_content_once_across_replay(client):
+    from unittest.mock import patch
+    from app.modules.notes.document_parser import parser
+
+    c = client
+    note = post(c, "/notes", title="原文").json()["data"]
+    path = "/api/v1/notes/" + note["id"]
+    row = c.get(path).json()["data"]
+    source = "- [ ] 见 [笔记](note:" + uid() + ")"
+    payload = dict(operation_id=uid(), library_id=row["library_id"], library_epoch=c.epoch,
+                   writer_id=uid(), client_seq="1", edit_token=row["edit_token"],
+                   base_content_hash=row["content_hash"], base_revision=row["revision"],
+                   save_kind="manual", title="原文", markdown=source)
+    with patch.object(parser, "parse", wraps=parser.parse) as parsed:
+        saved = c.put(path + "/content", json=payload)
+        assert saved.status_code == 200
+        parsed.assert_called_once_with(source)
+        replay = c.put(path + "/content", json=payload)
+        parsed.assert_called_once_with(source)
+    assert replay.headers["x-operation-replayed"] == "true"
+    assert replay.json()["data"] == saved.json()["data"]
+    assert c.get(path).json()["data"]["markdown"] == source
 
 
 def test_tree_cycle_and_inbox(client):
