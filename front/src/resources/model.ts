@@ -23,7 +23,7 @@ export type Clip = Entry & {
   asset_id?: string;
   note_id?: string;
 };
-export type Outcome = Entry & {
+type Outcome = Entry & {
   kind: string;
   task_id?: string;
   project_id?: string;

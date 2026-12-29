@@ -1,6 +1,6 @@
 type Save = () => Promise<void>;
 type Status = "confirmed" | "local" | "needs-action";
-export type LeaveResult = { noteId: string; status: Status };
+type LeaveResult = { noteId: string; status: Status };
 type Guard = ((reason: string) => Promise<Status>) & {
   read?: () => InputState;
 };

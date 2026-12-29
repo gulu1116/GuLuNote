@@ -13,7 +13,7 @@ const vars = (values: Record<string, string | number>) =>
   values as CSSProperties;
 
 /** 取不小于 value 的整齐刻度；计数类数据保证中线也是整数。 */
-export function niceCeiling(value: number, integer = true) {
+function niceCeiling(value: number, integer = true) {
   if (!(value > 0)) return integer ? 2 : 1;
   const power = 10 ** Math.floor(Math.log10(value));
   const step =
@@ -72,7 +72,7 @@ export function Insight({
   );
 }
 
-export function Ring({
+function Ring({
   value,
   tone,
   label,
@@ -172,7 +172,7 @@ export function Kpi({
   );
 }
 
-export type Series = { name: string; tone: Tone };
+type Series = { name: string; tone: Tone };
 export type Bin = {
   key: string;
   /** 横轴上的短标签 */
@@ -463,7 +463,7 @@ export function Donut({
   );
 }
 
-export type BarRow = {
+type BarRow = {
   key: string;
   label: ReactNode;
   title?: string;

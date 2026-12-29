@@ -1885,7 +1885,7 @@ it("retains a broken predecessor instead of rebasing from GET and allows explici
   expect(await server.pending()).toBe(0);
 });
 it("clears only an owned unsent tail, checks sequence, and keeps an uncertain sent record", async () => {
-  const { persist, discardDraft } = await import("../src/data/edit-session");
+  const { persist } = await import("../src/data/edit-session");
   const { local } = await import("../src/data/note-cache");
   const editor = openEditor((await server.loadServer()).notes[0]);
   await persist(editor, { title: "A", body: "A" }, false);

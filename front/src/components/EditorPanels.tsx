@@ -19,7 +19,7 @@ import { MarkdownView, useAssetUrl } from "./MarkdownView";
 import { demoMode, request } from "../data/repository";
 import { canPreviewText, decodeText } from "../lib/text-preview";
 import { referencedNotes } from "../lib/note-links";
-export function AssetRow({
+function AssetRow({
   asset,
   onDelete,
   onInsert,

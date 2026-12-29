@@ -12,7 +12,7 @@ import type { Preferences } from "../data/types";
 import { useLibrary } from "../data/context";
 import { Icon } from "./Primitives";
 
-export function FeatureSwitch({
+function FeatureSwitch({
   name,
   info,
   on,

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, write, writeRecoverable, getLibraryEpoch } from "../data/server";
-export type WorkflowOutput = {
+type WorkflowOutput = {
   answer: string;
   citations: string[];
   unsupported?: string;

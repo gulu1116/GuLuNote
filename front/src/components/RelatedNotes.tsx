@@ -25,12 +25,11 @@ export function RelatedNotes({
   const navigate = useNavigate();
   const [items, setItems] = useState<Related[]>([]),
     [error, setError] = useState("");
-  const [archived, setArchived] = useState(false),
-    [ignored, setIgnored] = useState<string[]>([]),
+  const [ignored, setIgnored] = useState<string[]>([]),
     [busy, setBusy] = useState(false);
   useEffect(() => {
     let active = true;
-    api(`/notes/${note.id}/related?include_archived=${archived}`)
+    api(`/notes/${note.id}/related?include_archived=false`)
       .then((r) => {
         if (active) setItems(r.items);
       })
@@ -40,7 +39,7 @@ export function RelatedNotes({
     return () => {
       active = false;
     };
-  }, [note.id, note.revision, archived]);
+  }, [note.id, note.revision]);
   const compare = async (target: string, workflow: string) => {
     setBusy(true);
     setError("");

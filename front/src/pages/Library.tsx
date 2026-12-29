@@ -5,7 +5,6 @@ import { NoteBatch } from "../components/NoteBatch";
 import { DirectoryTransfer } from "../components/DirectoryTransfer";
 import {
   api,
-  capabilities,
   readNotePage,
   recoveryScope,
   openBranch,
@@ -38,7 +37,7 @@ import {
 import { AnchoredMenu, PageHead, Icon } from "../components/Primitives";
 import { NoteList } from "../components/NoteList";
 export function Library() {
-  const { data, run, notify, replace, reload } = useLibrary();
+  const { data, notify, replace, reload } = useLibrary();
   const { section: raw, folderId: folderRaw } = useParams();
   const location = useLocation(),
     navigate = useNavigate();

@@ -16,7 +16,7 @@ export function targets(p: Preferences) {
   };
 }
 
-export type PendingSettings = {
+type PendingSettings = {
   values: Preferences;
   operation?: string;
   attempt?: string;
@@ -41,7 +41,7 @@ export function pendingSettings(key: string): PendingSettings | undefined {
 export class CancelledSettings extends Error {}
 export class SupersededSettings extends Error {}
 
-export const settingsResultKey = (key: string, operation: string) =>
+const settingsResultKey = (key: string, operation: string) =>
   key + ".result." + operation;
 
 export function settingsHistory(key: string) {

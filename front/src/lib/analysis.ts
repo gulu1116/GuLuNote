@@ -7,7 +7,7 @@ import { api, write } from "../data/server";
 export const analysisNotice =
   "分析时会向所选模型发送已保存的笔记标题、正文和候选目录路径。确认建议后才会移动笔记或更改标签。";
 
-export type FolderProposal = {
+type FolderProposal = {
   parent_id: string;
   segments: string[];
   reason: string;

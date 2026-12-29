@@ -2477,7 +2477,7 @@ export async function searchServer(
     next: page.next_cursor ? query.toString() : undefined,
   };
 }
-export async function selectedProvider() {
+async function selectedProvider() {
   const id = localStorage.getItem("gulunote.provider");
   if (!id) throw Error("请先在当前页面选择服务商；未配置时到设置添加。");
   return id;

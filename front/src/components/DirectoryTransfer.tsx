@@ -31,7 +31,6 @@ export function DirectoryTransfer({
   const [files, setFiles] = useState<PendingFile[]>([]);
   const [kind, setKind] = useState("markdown"),
     [policy, setPolicy] = useState("rename");
-  const [started, setStarted] = useState(false);
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   const running = useRef(false);
@@ -68,7 +67,6 @@ export function DirectoryTransfer({
   const importFiles = async () => {
     if (running.current) return;
     running.current = true;
-    setStarted(true);
     setBusy(true);
     setError("");
     const next = [...files];
@@ -226,7 +224,6 @@ export function DirectoryTransfer({
                       }),
                     );
                     setFiles(decoded);
-                    setStarted(false);
                   } catch (e) {
                     setError((e as Error).message);
                   } finally {

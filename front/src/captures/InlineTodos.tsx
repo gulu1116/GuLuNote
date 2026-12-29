@@ -83,7 +83,7 @@ async function toggle(group: Group, line: Line, editor?: Editor) {
   updated();
 }
 
-export function TodoGroup({
+function TodoGroup({
   group,
   editor,
   compact = false,

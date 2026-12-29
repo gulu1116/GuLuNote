@@ -42,7 +42,7 @@ export const richExtensions = [
   }),
   RawMarkdown,
 ];
-export const richMarkdown = new MarkdownManager({ extensions: richExtensions });
+const richMarkdown = new MarkdownManager({ extensions: richExtensions });
 const parser = unified().use(remarkParse).use(remarkGfm).use(remarkMath);
 function supported(n: RootContent): boolean {
   if (

@@ -19,7 +19,7 @@ export type Project = Item & {
   milestones: (Item & { done: boolean; date: string })[];
 };
 export type Kind = "project" | "task" | "note" | "clip" | "delivery" | "card";
-export type Edge = {
+type Edge = {
   owner_type: string;
   owner_id: string;
   kind: Kind;

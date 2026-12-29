@@ -83,7 +83,7 @@ export function previewText(body: string) {
   );
 }
 // 单行 Markdown 转成预览文字：去掉引用、列表、待办与强调标记，保留链接文字。
-export function plainLine(line: string) {
+function plainLine(line: string) {
   return line
     .trim()
     .replace(/^(?:>\s?)+/, "")
