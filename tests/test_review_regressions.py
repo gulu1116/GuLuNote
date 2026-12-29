@@ -109,6 +109,33 @@ def test_export_pins_survive_note_deletion_and_release_on_cancel(client, db):
     assert not (db.asset_root / a["storage_key"]).exists()
 
 
+def test_export_retry_keeps_pins_until_the_final_attempt(client, db):
+    from app.modules.transfer.schema import transfers
+    from app.worker.queue import fail
+
+    nid = post(client, "/notes").json()["data"]["id"]
+    aid = upload(client, nid)
+    export = post(client, "/exports", kind="note_markdown", target_ids=[nid]).json()["data"]
+    tid = export["transfer_id"]
+    job = claim(db)
+    assert job["id"] == export["job_id"]
+    for attempt in range(1, job["max_attempts"] + 1):
+        assert job["attempt"] == attempt
+        fail(db, job, "EXPORT_FAILED")
+        done = attempt == job["max_attempts"]
+        with db.engine.begin() as conn:
+            assert conn.scalar(select(transfers.c.state).where(transfers.c.id == tid)) == (
+                "failed" if done else "pending"
+            )
+            pin = conn.scalar(select(refs.c.asset_id).where(
+                refs.c.ref_kind == "export", refs.c.asset_id == aid, refs.c.ref_owner_id == tid))
+            assert pin == (None if done else aid)
+            conn.execute(update(jobs).where(jobs.c.id == job["id"]).values(run_after=now()))
+        if not done:
+            job = claim(db)
+    assert post(client, "/jobs/" + job["id"] + "/cancel").json()["data"]["state"] == "failed"
+
+
 def test_stale_export_worker_cannot_delete_successful_output(client, db):
     nid = post(client, "/notes", markdown="稳定正文").json()["data"]["id"]
     result = post(client, "/exports", kind="note_markdown", target_ids=[nid]).json()["data"]

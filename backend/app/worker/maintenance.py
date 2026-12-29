@@ -11,7 +11,7 @@ from app.modules.assets.schema import assets, uploads
 from app.modules.assets.jobs import enqueue_assets, pending_images
 from app.modules.ai.schema import providers, requests
 from app.modules.transfer.schema import transfers
-from app.modules.transfer.service import release_pins
+from app.modules.transfer.service import settle_export
 from app.worker.queue import TERMINAL
 
 GRACE = 86400
@@ -77,8 +77,7 @@ def collect(db, at=None):
                 jobs.c.state.in_(TERMINAL),
             )
         ):
-            release_pins(tx, tid)
-            tx.conn.execute(update(transfers).where(transfers.c.id == tid).values(state=state))
+            settle_export(tx, tid, state)
         # 离线草稿可能尚未上报。原件仅按部署机逐项确认清理。
         for u in tx.conn.execute(
             select(uploads).where(

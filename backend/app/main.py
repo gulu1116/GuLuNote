@@ -12,7 +12,7 @@ from app.modules import MODULES, features
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from sqlalchemy import case, select, text, update
+from sqlalchemy import case, select, text
 from sqlalchemy.exc import SQLAlchemyError
 from app.core.config import Config
 from app.core.errors import Problem, require
@@ -24,7 +24,7 @@ from app.infrastructure.schema import jobs, heads
 from app.infrastructure.uow import access, locked_library
 from app.http import response, valid_session, write_command
 from app.operations import lookup
-from app.worker.queue import TERMINAL
+from app.worker import queue
 
 
 def create_app(config=None, management=False, lan=False):
@@ -339,26 +339,7 @@ def create_app(config=None, management=False, lan=False):
     def get_job(job_id: str, request: Request):
         with db.engine.connect() as c:
             lib = db.identity(c)
-            j = (
-                c.execute(
-                    select(jobs).where(
-                        jobs.c.id == job_id,
-                        jobs.c.library_id == lib["id"],
-                        jobs.c.epoch == lib["epoch"],
-                    )
-                )
-                .mappings()
-                .first()
-            )
-            require(j, "NOT_FOUND", "任务不存在", 404)
-            result = {
-                k: j[k] for k in ["id", "state", "phase", "attempt", "last_error", "result_json"]
-            }
-            result.update(
-                current=str(j["progress_current"]),
-                total=str(j["progress_total"]),
-                can_cancel=j["type"] != "delete" and j["state"] not in TERMINAL,
-            )
+            result = queue.detail(c, lib, job_id)
         return response(request, result, lib["epoch"])
 
     @app.get("/api/v1/jobs")
@@ -384,41 +365,7 @@ def create_app(config=None, management=False, lan=False):
 
     @app.post("/api/v1/jobs/{job_id}/cancel")
     def cancel_job(job_id: str, command: Empty, request: Request):
-        def execute(tx):
-            j = (
-                tx.conn.execute(
-                    select(jobs).where(
-                        jobs.c.id == job_id, jobs.c.library_id == tx.lid, jobs.c.epoch == tx.epoch
-                    )
-                )
-                .mappings()
-                .first()
-            )
-            require(j, "NOT_FOUND", "任务不存在", 404)
-            require(
-                j["type"] != "delete", "CANCEL_NOT_ALLOWED", "已确认的删除只能继续清理，不能撤销"
-            )
-            if j["state"] not in TERMINAL:
-                tx.conn.execute(
-                    update(jobs)
-                    .where(jobs.c.id == job_id)
-                    .values(state="cancelled", cancel_requested=True)
-                )
-                if j["type"] == "export":
-                    from app.modules.transfer.service import release_pins
-                    from app.modules.transfer.schema import transfers
-
-                    tid = j["payload_json"]["transfer_id"]
-                    release_pins(tx, tid)
-                    tx.conn.execute(
-                        update(transfers).where(transfers.c.id == tid).values(state="cancelled")
-                    )
-            return {
-                "job_id": job_id,
-                "state": "cancelled" if j["state"] not in TERMINAL else j["state"],
-            }
-
-        return write_command(request, command, execute)
+        return write_command(request, command, lambda tx: queue.cancel(tx, job_id))
 
     for name in MODULES:
         import_module(f"app.modules.{name}.routes").register(app)

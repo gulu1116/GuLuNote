@@ -1,6 +1,6 @@
 from datetime import timedelta
-from sqlalchemy import select, update
-from app.core.errors import Problem
+from sqlalchemy import case, select, update
+from app.core.errors import Problem, require
 from app.core.types import uid, now
 from app.infrastructure.schema import jobs
 from app.modules import features
@@ -8,8 +8,49 @@ from app.infrastructure.uow import internal, locked_library
 
 from .jobs import enqueue, enqueue_many, fenced, publish
 
-__all__ = ["TERMINAL", "claim", "renew", "fail", "enqueue", "enqueue_many", "fenced", "publish"]
+__all__ = [
+    "TERMINAL", "detail", "cancel", "claim", "renew", "fail",
+    "enqueue", "enqueue_many", "fenced", "publish",
+]
 TERMINAL = {"succeeded", "failed", "cancelled", "needs_confirmation"}
+
+
+def _job(conn, library, job_id, *columns):
+    row = conn.execute(select(jobs.c.id, jobs.c.type, jobs.c.state, *columns).where(
+        jobs.c.id == job_id, jobs.c.library_id == library["id"], jobs.c.epoch == library["epoch"],
+    )).mappings().first()
+    require(row, "NOT_FOUND", "任务不存在", 404)
+    return row
+
+
+def detail(conn, library, job_id):
+    row = _job(conn, library, job_id, jobs.c.phase, jobs.c.attempt, jobs.c.last_error,
+               jobs.c.result_json, jobs.c.progress_current, jobs.c.progress_total)
+    return dict(
+        id=row["id"], state=row["state"], phase=row["phase"], attempt=row["attempt"],
+        last_error=row["last_error"], result_json=row["result_json"],
+        current=str(row["progress_current"]), total=str(row["progress_total"]),
+        can_cancel=row["type"] != "delete" and row["state"] not in TERMINAL,
+    )
+
+
+def _end_attempt(tx, job, state, **values):
+    tx.conn.execute(update(jobs).where(jobs.c.id == job["id"]).values(state=state, **values))
+    if job["type"] == "export" and state in TERMINAL:
+        from app.modules.transfer.service import settle_export
+
+        settle_export(tx, job["payload_json"]["transfer_id"], state)
+
+
+def cancel(tx, job_id):
+    payload = case((jobs.c.type == "export", jobs.c.payload_json)).label("payload_json")
+    row = _job(tx.conn, tx.library, job_id, payload)
+    require(row["type"] != "delete", "CANCEL_NOT_ALLOWED", "已确认的删除只能继续清理，不能撤销")
+    state = row["state"]
+    if state not in TERMINAL:
+        state = "cancelled"
+        _end_attempt(tx, row, state, cancel_requested=True)
+    return {"job_id": job_id, "state": state}
 
 
 def failure_state(job):
@@ -117,25 +158,8 @@ def renew(db, job):
 def fail(db, job, code):
     def command(tx):
         j = fenced(tx, job)
-        state = failure_state(j)
-        tx.conn.execute(
-            update(jobs)
-            .where(jobs.c.id == job["id"])
-            .values(
-                state=state,
-                phase="error",
-                last_error=code,
-                lease_token=None,
-                run_after=now() + timedelta(seconds=2 if j["attempt"] == 1 else 10),
-            )
-        )
-        if j["type"] == "export" and state in TERMINAL:
-            from app.modules.transfer.service import release_pins
-            from app.modules.transfer.schema import transfers
-
-            tid = j["payload_json"]["transfer_id"]
-            release_pins(tx, tid)
-            tx.conn.execute(update(transfers).where(transfers.c.id == tid).values(state="failed"))
+        _end_attempt(tx, j, failure_state(j), phase="error", last_error=code, lease_token=None,
+                     run_after=now() + timedelta(seconds=2 if j["attempt"] == 1 else 10))
 
     try:
         internal(db, job["epoch"], command)

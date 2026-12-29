@@ -39,6 +39,38 @@ def seed_jobs(db, kinds):
     return rows, questions
 
 
+def test_job_details_and_cancellation_read_separate_payloads_and_recheck_library(client, db, sql_calls):
+    from api_client import API, data
+
+    rows, _ = seed_jobs(db, ["thumbnail", "delete", "asset_delete", "provider_test", "export"])
+    paths = ["/jobs/" + row["id"] for row in rows]
+    active, deletion, old_epoch, other, terminal = paths
+    with db.engine.begin() as conn:
+        for row, values in zip(rows, (
+            dict(result_json={"result": "保留"}, progress_current=2, progress_total=7),
+            {}, dict(epoch=uid()), dict(library_id=uid()), dict(state="succeeded", phase="completed"),
+        ), strict=True):
+            if values:
+                conn.execute(update(jobs).where(jobs.c.id == row["id"]).values(**values))
+
+    for path in (old_epoch, other, "/jobs/" + uid()):
+        assert client.get(API + path).status_code == post(client, path + "/cancel").status_code == 404
+    assert not data(client.get(API + deletion))["can_cancel"]
+    denied = post(client, deletion + "/cancel")
+    assert denied.status_code == 409 and denied.json()["error"]["code"] == "CANCEL_NOT_ALLOWED"
+    for path, state in ((active, "cancelled"), (active, "cancelled"), (terminal, "succeeded")):
+        sql_calls.clear()
+        assert data(post(client, path + "/cancel")) == {"job_id": path.split("/")[-1], "state": state}
+        assert not any("jobs.result_json" in q for q in sql_calls)
+
+    sql_calls.clear()
+    assert data(client.get(API + active)) == dict(
+        id=rows[0]["id"], state="cancelled", phase="queued", attempt=0, last_error=None,
+        result_json={"result": "保留"}, current="2", total="7", can_cancel=False,
+    )
+    assert not any("jobs.payload_json" in q for q in sql_calls)
+
+
 def test_offset_and_seek_cursors_match_v088_wire_format(db):
     from datetime import datetime
     from hashlib import sha256

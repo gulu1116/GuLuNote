@@ -114,6 +114,11 @@ def release_pins(tx, tid):
         enqueue_assets(tx, "asset_delete", ({"asset_id": aid} for aid in released))
 
 
+def settle_export(tx, tid, state):
+    release_pins(tx, tid)
+    tx.conn.execute(update(transfers).where(transfers.c.id == tid).values(state=state))
+
+
 def check_notes(conn, lid, snapshots):
     notes.require_notes(conn, lid, *(n["id"] for n in snapshots))
 
