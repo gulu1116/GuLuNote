@@ -40,6 +40,49 @@ def seed_jobs(db, kinds):
     return rows, questions
 
 
+def test_offset_and_seek_cursors_match_v088_wire_format(db):
+    from datetime import datetime
+    from hashlib import sha256
+
+    import pytest
+    from sqlalchemy import literal, select
+
+    from app.core.errors import Problem
+    from app.infrastructure.pagination import query_page
+    from app.modules.search.cursor import decode, encode
+
+    # Byte-for-byte fixtures generated with v0.8.8 and a synthetic key.
+    secret = bytes(range(32))
+    query = select(literal(1).label("n")).union_all(select(literal(2)), select(literal(3)))
+    with db.engine.connect() as conn:
+        first = query_page(conn, query, None, 2, "中文", secret)["next_cursor"]
+        assert sha256(first.encode()).hexdigest() == (
+            "db5a17adca4ea664f76c362b6436bcfb9a0558bd703592bd98f28e395d35dad9"
+        )
+        assert query_page(conn, query, first, 2, "中文", secret) == {
+            "items": [{"n": 3}], "next_cursor": None, "has_more": False,
+        }
+        with pytest.raises(Problem) as stale:
+            query_page(conn, query, first, 2, "其他", secret)
+        assert (stale.value.code, stale.value.status, stale.value.message) == (
+            "SEARCH_CHANGED", 409, "列表或筛选条件已变化，请重新查询"
+        )
+
+    row = {"updated_at": "2026-01-02T03:04:05.123456Z", "id": "item"}
+    for rank, fingerprint in [
+        (None, "07eef58e3cb59828b6e17813e8b660e697e803af29754d0af283ae0d609c98b2"),
+        (3, "440e7e67a634fa0d40988ed541dd5312eca8460843cb01a82011fa890ab933c9"),
+    ]:
+        token = encode(secret, "中文", row if rank is None else dict(row, rank=rank))
+        assert sha256(token.encode()).hexdigest() == fingerprint
+        assert decode(secret, "中文", token) == (rank, datetime(2026, 1, 2, 3, 4, 5, 123456), "item")
+        with pytest.raises(Problem) as stale:
+            decode(secret, "其他", token)
+        assert (stale.value.code, stale.value.status, stale.value.message) == (
+            "SEARCH_CHANGED", 409, "内容或筛选已变化，请重新查询"
+        )
+
+
 def test_job_pages_keep_order_summary_cursor_and_cancellation(client, db):
     from sqlalchemy import delete
 

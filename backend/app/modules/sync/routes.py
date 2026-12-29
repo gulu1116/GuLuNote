@@ -1,11 +1,8 @@
-import base64
-import json
-import hmac
-import hashlib
 from fastapi import Request
 from sqlalchemy import select
 from app.core.errors import require
-from app.core.types import canonical, Command
+from app.core.types import Command
+from app.infrastructure.pagination import decode_cursor, encode_cursor
 from app.infrastructure.schema import changes, heads, id_key
 from app.infrastructure.runtime_gate import atomic_json
 from app.http import response, write_command
@@ -39,26 +36,7 @@ def register(app):
 
             return write_command(request, cmd, action)
 
-    def encode(d):
-        raw = base64.urlsafe_b64encode(canonical(d).encode()).decode()
-        return raw + "." + hmac.new(secret, raw.encode(), hashlib.sha256).hexdigest()
-
-    def decode(token):
-        try:
-            raw, sig = token.split(".")
-            require(
-                hmac.compare_digest(
-                    sig, hmac.new(secret, raw.encode(), hashlib.sha256).hexdigest()
-                ),
-                "INVALID_CURSOR",
-                "游标无效",
-                422,
-            )
-            return json.loads(base64.urlsafe_b64decode(raw))
-        except (ValueError, KeyError):
-            require(False, "INVALID_CURSOR", "游标无效", 422)
-
-    register_catalog(app, encode)
+    register_catalog(app, secret)
 
     @app.get("/api/v1/sync/changes")
     def pull(
@@ -71,10 +49,10 @@ def register(app):
         with db.engine.connect() as c:
             lib = db.identity(c)
             head = c.scalar(select(heads.c.last_change_seq).where(heads.c.library_id == lib["id"]))
-            previous = decode(cursor) if cursor else {"epoch": lib["epoch"], "seq": 0}
+            previous = decode_cursor(secret, cursor) if cursor else {"epoch": lib["epoch"], "seq": 0}
             require("seq" in previous and "epoch" in previous, "INVALID_CURSOR", "同步游标无效", 422)
             require(previous["epoch"] == lib["epoch"], "LIBRARY_EPOCH_CHANGED", "旧同步游标已隔离")
-            w = decode(window_token) if window_token else {"epoch": lib["epoch"], "upper": head}
+            w = decode_cursor(secret, window_token) if window_token else {"epoch": lib["epoch"], "upper": head}
             require(
                 w.get("epoch") == lib["epoch"] and previous["seq"] <= w.get("upper", -1) <= head,
                 "RESYNC_REQUIRED",
@@ -104,8 +82,8 @@ def register(app):
             request,
             {
                 "items": rows,
-                "next_cursor": encode({"epoch": lib["epoch"], "seq": seq}),
-                "window_token": encode(w),
+                "next_cursor": encode_cursor(secret, {"epoch": lib["epoch"], "seq": seq}),
+                "window_token": encode_cursor(secret, w),
                 "has_more": more,
                 "safe_watermark": str(w["upper"]),
             },

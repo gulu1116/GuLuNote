@@ -4,6 +4,7 @@ from fastapi import Request
 from sqlalchemy import select
 from app.core.types import iso
 from app.http import response
+from app.infrastructure.pagination import encode_cursor
 from app.infrastructure.schema import heads
 from app.modules.catalog.queries import blocked_descendants
 from app.modules.catalog.schema import folders, closure, tags
@@ -12,7 +13,7 @@ from app.modules.assets.schema import assets
 from app.modules.notes.schema import notes
 
 
-def register(app, encode):
+def register(app, secret):
     db = app.state.db
 
     @app.get("/api/v1/sync/catalog")
@@ -21,7 +22,7 @@ def register(app, encode):
             lib = db.identity(conn)
             lid = lib["id"]
             head = conn.scalar(select(heads.c.last_change_seq).where(heads.c.library_id == lid))
-            cursor = encode({"epoch": lib["epoch"], "seq": head})
+            cursor = encode_cursor(secret, {"epoch": lib["epoch"], "seq": head})
             blocked = blocked_descendants().where(folders.c.library_id == lid)
             opened = []
             if partial:
