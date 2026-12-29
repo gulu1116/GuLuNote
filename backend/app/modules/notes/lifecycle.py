@@ -12,7 +12,7 @@ from app.modules.catalog.schema import folders, sections
 from app.modules.tasks.service import set_note_availability
 from app.worker.jobs import enqueue
 from .schema import notes, previews
-from . import impact, service
+from . import editing, impact, service
 from .previews import issue, matches
 
 
@@ -72,19 +72,25 @@ def mark_deleting(tx, scope, operation_id):
     return {"deletion_job_id": jid, "state": "deleting"}
 
 
-def archive(tx, note, value, *, batch_id=None, undo_of=None):
-    id, revision = note["id"], int(note["revision"])
+def archive(tx, note, value, *, undo_of=None):
     require(bool(note["archived_at"]) != value, "NO_CHANGES", "归档状态未变化", 422)
-    delta = ({"archived": [not value, value], "undo_of": undo_of} if undo_of else
-             {"value": value, "previous": note["archived_at"], "batch_id": batch_id,
-              "folder_id": note["folder_id"]})
-    tx.event("note", id, "metadata" if undo_of else "archive", revision, revision + 1, delta=delta)
-    tx.conn.execute(update(notes).where(notes.c.id == id).values(
-        archived_at=now() if value else None, revision=revision + 1
-    ))
-    tx.head["search_revision"] += 1
-    tx.change("note", id, revision + 1)
-    return {"id": id, "revision": str(revision + 1), "library_epoch": tx.epoch}
+    archive_many(tx, [note], value, undo_of=undo_of)
+    return {"id": note["id"], "revision": str(int(note["revision"]) + 1), "library_epoch": tx.epoch}
+
+
+def archive_many(tx, rows, value, *, batch_id=None, undo_of=None):
+    for group in batched(rows, 256):
+        stamps = {}
+        with tx.batch_log():
+            for note in group:
+                nid, revision = note["id"], int(note["revision"])
+                delta = ({"archived": [not value, value], "undo_of": undo_of} if undo_of else
+                         {"value": value, "previous": note["archived_at"], "batch_id": batch_id,
+                          "folder_id": note["folder_id"]})
+                tx.event("note", nid, "metadata" if undo_of else "archive", revision, revision + 1, delta=delta)
+                stamps[nid] = now() if value else None
+                tx.change("note", nid, revision + 1)
+            editing.revise_many(tx, stamps, {"archived_at": case(stamps, value=notes.c.id) if value else None})
 
 
 def trash(tx, id, kind, cmd):

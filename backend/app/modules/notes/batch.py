@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 from datetime import timedelta
+from itertools import batched
 from types import SimpleNamespace
 from typing import Literal
 
@@ -153,28 +154,57 @@ def preview(tx, cmd):
                 revisions=selected, expires_at=iso(expiry))
 
 
-def apply_item(tx, params, row, batch_id, resolved):
-    nid, revision = row["id"], row["revision"]
-    require_folder(row["folder_owner"] == tx.lid, row["blocked"])
-    action, target, value = params["action"], params["target"], params["value"]
+def change_tags(tx, params, rows, result, batch_id):
+    labels = editing.labels(tx.conn, tx.lid, rows)
+    resolved = None
+    for nid, row in rows.items():
+        before = tx.head.copy()
+        try:
+            with tx.conn.begin_nested():
+                row["tag_ids"] = labels[nid]["tag_ids"]
+                if params["action"] == "add":
+                    target = resolved or editing.tag_id(tx, params["target"])
+                    editing.amend(tx, row, {}, {target}, set(), batch_id=batch_id)
+                else:
+                    target = params["target"]
+                    editing.amend(tx, row, {}, set(), {target}, batch_id=batch_id)
+            # A failed savepoint must never publish a speculative tag ID.
+            resolved = target
+        except Problem as exc:
+            tx.head = before
+            result[nid] = exc.code
+
+
+def change_fields(tx, params, rows, result, batch_id):
+    action, value = params["action"], params["value"]
     if action == "archive":
-        row["archived_at"] = iso(row["archived_at"])
-        lifecycle.archive(tx, row, value, batch_id=batch_id)
-    elif action == "favorite":
-        # The locked selection already checked both the section and the previous flag.
-        editing.revise(tx, row, {"is_favorite": value})
-        tx.event("note", nid, action, revision, revision + 1,
-                 delta={"is_favorite": value, "previous": row["is_favorite"], "batch_id": batch_id})
-    elif action == "move":
-        editing.check_tree(tx, params["tree_revision"])
-        resolved = resolved or location(tx, target)
-        editing.amend(tx, row, editing.move_values(row, resolved), set(), set(), batch_id=batch_id)
-    elif action == "add":
-        resolved = resolved or editing.tag_id(tx, target)
-        editing.amend(tx, row, {}, {resolved}, set(), batch_id=batch_id)
-    elif action == "remove":
-        editing.amend(tx, row, {}, set(), {target}, batch_id=batch_id)
-    return resolved
+        for row in rows.values():
+            row["archived_at"] = iso(row["archived_at"])
+        lifecycle.archive_many(tx, rows.values(), value, batch_id=batch_id)
+        return
+    if action == "move":
+        try:
+            editing.check_tree(tx, params["tree_revision"])
+            target = location(tx, params["target"])
+        except Problem as exc:
+            result.update(dict.fromkeys(rows, exc.code))
+            return
+        values = editing.move_values(target)
+    else:
+        values = {"is_favorite": value}
+    for group in batched(rows, 256):
+        with tx.batch_log():
+            editing.revise_many(tx, group, values)
+            for nid in group:
+                row = rows[nid]
+                revision = row["revision"]
+                tx.change("note", nid, revision + 1)
+                if action == "move":
+                    delta = editing.metadata_delta(row, values, batch_id=batch_id)
+                    tx.event("note", nid, "metadata", revision, revision + 1, delta=delta)
+                else:
+                    tx.event("note", nid, action, revision, revision + 1,
+                             delta={"is_favorite": value, "previous": row["is_favorite"], "batch_id": batch_id})
 
 
 def confirm(tx, cmd):
@@ -193,25 +223,23 @@ def confirm(tx, cmd):
     reasons, current = eligibility(tx, params, pending)
     result.update(reasons)
     ready = {nid: rev for nid, rev in pending.items() if nid not in reasons}
-    successful = []
-    if params["action"] == "trash":
+    action = params["action"]
+    if action == "trash":
         trash(tx, params, result, [current[nid] for nid in ready])
     else:
-        labels = editing.labels(tx.conn, tx.lid, ready) if params["action"] in {"add", "remove"} else {}
-        resolved = None
+        rows = {}
         for nid in ready:
-            before = tx.head.copy()
+            row = current[nid]
             try:
-                with tx.conn.begin_nested():
-                    row = dict(current[nid]._mapping, tag_ids=labels[nid]["tag_ids"] if labels else [])
-                    target = apply_item(tx, params, row, cmd.batch_id, resolved)
-                # A failed savepoint must never publish a speculative tag ID.
-                resolved = target
+                require_folder(row.folder_owner == tx.lid, row.blocked)
+                rows[nid] = dict(row._mapping)
                 result[nid] = "success"
-                successful.append(nid)
             except Problem as exc:
-                tx.head = before
                 result[nid] = exc.code
+        if rows and action in {"add", "remove"}:
+            change_tags(tx, params, rows, result, cmd.batch_id)
+        elif rows and action in {"move", "archive", "favorite"}:
+            change_fields(tx, params, rows, result, cmd.batch_id)
     # Publish only newly processed statuses. Earlier confirmations stay immutable.
     statuses = defaultdict(list)
     for nid in pending:
@@ -220,10 +248,10 @@ def confirm(tx, cmd):
         tx.conn.execute(update(batch_items).where(
             batch_items.c.batch_id == cmd.batch_id, batch_items.c.note_id.in_(ids)).values(status=status))
     data = {"items": result, "batch_id": cmd.batch_id}
-    if params["action"] == "export" and successful:
+    if action == "export" and rows:
         from app.modules.transfer.service import create_export
         data.update(create_export(tx, SimpleNamespace(
-            kind="note_markdown", target_ids=successful, operation_id=tx.operation_id, include_assets=True)))
+            kind="note_markdown", target_ids=list(rows), operation_id=tx.operation_id, include_assets=True)))
     return data
 
 

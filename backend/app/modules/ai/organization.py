@@ -158,14 +158,14 @@ def _apply(tx, cmd, a, n, operation_id, existing_tags=None, *, automatic=False):
     if automatic:
         after = n
         if moving:
-            after = editing.revise(tx, n, editing.move_values(n, target, manual=False))
+            after = editing.revise(tx, n, editing.move_values(target, manual=False))
         if tag_ids:
             editing.validate_tags(tx, existing_tags | added, "标签不存在")
             editing.apply_tags(tx, n["id"], added, set())
             after = editing.revise(tx, after, {})
     else:
         editing.validate_tags(tx, set(cmd.tag_ids), "Missing tags")
-        move = editing.move_values(n, target) if moving else {}
+        move = editing.move_values(target) if moving else {}
         after = {**n, **editing.amend(tx, n, move, set(tag_ids) - set(n["tag_ids"]), set())}
     tx.conn.execute(update(analyses).where(analyses.c.id == a["id"]).values(state="applied"))
     paths = paths_for(tx.conn, tx.lid, [n["folder_id"], after["folder_id"]])
@@ -231,7 +231,7 @@ def undo(tx, id):
     added = set(payload["added_tag_ids"])
     require(added <= existing, "UNDO_CONFLICT", "部分标签之后已改变，请先核对标签")
     if moved:
-        values = editing.move_values(note, location(tx, before["folder_id"]), conflict="UNDO_CONFLICT")
+        values = editing.move_values(location(tx, before["folder_id"]), undo=note, conflict="UNDO_CONFLICT")
         note = editing.revise(tx, note, values)
     if added:
         editing.validate_tags(tx, existing - added, "标签不存在")

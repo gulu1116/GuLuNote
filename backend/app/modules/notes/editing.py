@@ -75,19 +75,23 @@ def check_tree(tx, revision):
     require(revision == str(tx.head["tree_revision"]), "TREE_CHANGED", "Recheck the destination")
 
 
-def move_values(note, target, *, manual=True, conflict=None):
+def move_values(target, *, manual=True, undo=None, conflict="FIELD_CHANGED"):
     values = {"folder_id": target.id, "manual_folder": manual}
     if target.code == "inbox":
-        if conflict:
-            require(not note["is_favorite"], conflict, "移动会清除收藏，请先处理收藏")
+        if undo is not None:
+            require(not undo["is_favorite"], conflict, "移动会清除收藏，请先处理收藏")
         values["is_favorite"] = False
     return values
 
 
+def revise_many(tx, ids, values):
+    tx.conn.execute(update(notes).where(notes.c.id.in_(ids)).values(**values, revision=notes.c.revision + 1))
+    tx.head["search_revision"] += len(ids)
+
+
 def revise(tx, note, values):
     nid, revision = note["id"], int(note["revision"]) + 1
-    tx.conn.execute(update(notes).where(notes.c.id == nid).values(**values, revision=revision))
-    tx.head["search_revision"] += 1
+    revise_many(tx, [nid], values)
     tx.change("note", nid, revision)
     return {**note, **values, "revision": revision}
 
@@ -126,10 +130,9 @@ def patch(db, tx, original, cmd, *, undo_of=None, manual=True):
         values["title"] = cmd.title.strip() or "未命名笔记"
         values["content_hash"] = content_hash(values["title"], original["markdown"])
     if cmd.target_folder_id is not None:
-        target = location(tx, cmd.target_folder_id) if undo_of else None
-        undo_move = move_values(original, target, manual=manual, conflict="FIELD_CHANGED") if undo_of else None
+        undo_move = move_values(location(tx, cmd.target_folder_id), manual=manual, undo=original) if undo_of else None
         check_tree(tx, cmd.expected_tree_revision)
-        values.update(undo_move or move_values(original, location(tx, cmd.target_folder_id)))
+        values.update(undo_move or move_values(location(tx, cmd.target_folder_id)))
     changes = amend(tx, original, values, add - before, remove, undo_of=undo_of)
     if not changes:
         return original
@@ -138,6 +141,17 @@ def patch(db, tx, original, cmd, *, undo_of=None, manual=True):
         result.update(labels(tx.conn, tx.lid, [original["id"]])[original["id"]])
     result.update(note_proof(db, tx.conn, tx.library, result))
     return result
+
+
+def metadata_delta(original, values, *, batch_id=None, undo_of=None):
+    fields = [*NOTE_FIELDS, "title", "folder_id", "tag_ids", "is_favorite", "manual_folder"]
+    delta = {k: [original[k], values[k]] for k in fields if k in values and original[k] != values[k]}
+    require(delta, "NO_CHANGES", "No metadata changed", 422)
+    if undo_of:
+        delta["undo_of"] = undo_of
+    if batch_id:
+        delta["batch_id"] = batch_id
+    return delta
 
 
 def amend(tx, original, values, add, remove, *, batch_id=None, undo_of=None):
@@ -152,13 +166,7 @@ def amend(tx, original, values, add, remove, *, batch_id=None, undo_of=None):
         index(tx, updated)
     if add or remove:
         values["tag_ids"] = sorted((set(original["tag_ids"]) | add) - remove)
-    fields = [*NOTE_FIELDS, "title", "folder_id", "tag_ids", "is_favorite", "manual_folder"]
-    delta = {k: [original[k], values[k]] for k in fields if k in values and original[k] != values[k]}
-    require(delta, "NO_CHANGES", "No metadata changed", 422)
-    if undo_of:
-        delta["undo_of"] = undo_of
-    if batch_id:
-        delta["batch_id"] = batch_id
+    delta = metadata_delta(original, values, batch_id=batch_id, undo_of=undo_of)
     values["revision"] = str(revision)
     values["event_id"] = tx.event("note", nid, "metadata", revision - 1, revision, delta=delta)
     return values
