@@ -1,3 +1,4 @@
+import { useLatest } from "../hooks/latest";
 import { mapRange, type Range } from "../lib/body-history";
 import { shortcut, type WritingCommand } from "../lib/writing-commands";
 import { useEffect, useRef, useState } from "react";
@@ -58,18 +59,7 @@ function RawBlock({ node, updateAttributes }: NodeViewProps) {
     </NodeViewWrapper>
   );
 }
-export function RichEditor({
-  initial,
-  initialRange,
-  history,
-  onChange,
-  onSelection,
-  onReady,
-  onCommand,
-  onFiles,
-  onPaste,
-  onError,
-}: {
+export function RichEditor(props: {
   onReady: (insert: ((text: string) => void) | null) => void;
   onCommand?: (c: WritingCommand) => void;
   onFiles: (files: File[]) => void;
@@ -85,22 +75,8 @@ export function RichEditor({
   onChange: (value: string) => void;
   onSelection?: (from: number, to: number) => void;
 }) {
-  const callbacks = useRef({
-    onChange,
-    onSelection,
-    onCommand,
-    onFiles,
-    onPaste,
-    onError,
-  });
-  callbacks.current = {
-    onCommand,
-    onChange,
-    onSelection,
-    onFiles,
-    onPaste,
-    onError,
-  };
+  const { initial, initialRange, history, onReady } = props;
+  const callbacks = useLatest(props);
   const [document] = useState(() => richDocument(initial));
   const value = useRef(initial);
   const originalJSON = useRef("");

@@ -1,3 +1,4 @@
+import { useLatest } from "../hooks/latest";
 import "../styles/note-workspace.css";
 import { WritingPanel, useSprint } from "../writing/Panel";
 import { rememberNote } from "../resources/model";
@@ -900,8 +901,7 @@ function NoteEditor({
   const assistantPage =
     assistantOpen &&
     (viewport < 1280 || editorRegion - assistantWidth - 6 < 600);
-  const assistantCallback = useRef(onAssistantChange);
-  assistantCallback.current = onAssistantChange;
+  const assistantCallback = useLatest(onAssistantChange);
   useEffect(() => {
     assistantCallback.current(assistantOpen);
   }, [assistantOpen]);
@@ -950,8 +950,7 @@ function NoteEditor({
   const blocker = useBlocker(
     () => dirty.current || blank || leaveState.current.composing,
   );
-  const navigation = useRef(blocker);
-  navigation.current = blocker;
+  const navigation = useLatest(blocker);
   useEffect(() => {
     if (blocker.state !== "blocked") return;
     let active = true;

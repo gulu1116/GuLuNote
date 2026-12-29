@@ -1,3 +1,4 @@
+import { useLatest } from "../hooks/latest";
 import {
   useEffect,
   useMemo,
@@ -49,8 +50,7 @@ export function useSprint(id: string, enabled: boolean, body: string) {
     }
   });
   const active = useRef(sprint);
-  const latestBody = useRef(body);
-  latestBody.current = body;
+  const latestBody = useLatest(body);
   useEffect(() => {
     if (!enabled || sprint?.status !== "写作中") return;
     const timer = setTimeout(

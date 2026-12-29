@@ -1,3 +1,4 @@
+import { useLatest } from "./latest";
 import { useEffect, useRef, useState } from "react";
 import { api, write } from "../data/session";
 import { uid } from "../data/types";
@@ -35,8 +36,7 @@ export function useAnalysisSelection(
   const [saving, setSaving] = useState(false);
   const revision = useRef("0"),
     queue = useRef(Promise.resolve());
-  const latest = useRef(onChange);
-  latest.current = onChange;
+  const latest = useLatest(onChange);
   const key = `gulunote.selection.${result.id}`;
   const persist = (pending: Pending) => {
     setSaving(true);

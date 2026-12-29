@@ -1,3 +1,4 @@
+import { useLatest } from "../hooks/latest";
 import { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { api } from "../data/session";
@@ -19,10 +20,8 @@ export function ProviderChoice({
       () => localStorage.getItem("gulunote.provider") || "",
     ),
     [error, setError] = useState("");
-  const frozen = useRef(disabled);
-  frozen.current = disabled;
-  const latest = useRef(onSelect);
-  latest.current = onSelect;
+  const frozen = useLatest(disabled);
+  const latest = useLatest(onSelect);
   const navigate = useNavigate();
   const location = useLocation();
   const generation = useRef(0);

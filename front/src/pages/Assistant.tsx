@@ -1,3 +1,4 @@
+import { useLatest } from "../hooks/latest";
 import { discard } from "../lib/confirm";
 import { useQuestionRuns } from "../hooks/question-runs";
 import { TaskSourcesPicker } from "../components/TaskSourcesPicker";
@@ -228,8 +229,7 @@ export function Assistant() {
   const scroll = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const followBottom = useRef(true);
-  const activeSession = useRef(sessionId);
-  activeSession.current = sessionId;
+  const activeSession = useLatest(sessionId);
   const notesKey = data!.notes.map((n) => n.id).join(",");
   const waiting = entries.some((e) =>
     ["queued", "generating"].includes(e.status),

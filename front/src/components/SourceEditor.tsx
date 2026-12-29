@@ -1,3 +1,4 @@
+import { useLatest } from "../hooks/latest";
 import { shortcut, type WritingCommand } from "../lib/writing-commands";
 import { useEffect, useRef } from "react";
 import { EditorView, keymap, placeholder } from "@codemirror/view";
@@ -139,24 +140,7 @@ function watchMobileCaret(editor: EditorView) {
   };
 }
 
-export function SourceEditor({
-  value,
-  onChange,
-  onHistory,
-  onComposition,
-  onSave,
-  highlight,
-  line,
-  onCommand,
-  onFiles,
-  onPaste,
-  onError,
-  onReady,
-  onSelectionChange,
-  initialRange,
-  onDraftDrop,
-  onRange,
-}: {
+export function SourceEditor(props: {
   initialRange?: { from: number; to: number };
   onDraftDrop?: (id: string, pos: number) => void;
   onRange?: (from: number, to: number) => void;
@@ -181,36 +165,12 @@ export function SourceEditor({
   ) => void;
   onReady?: (insert: ((text: string) => void) | null) => void;
 }) {
+  const { value, highlight, line, initialRange, onReady } = props;
   const ref = useRef<HTMLDivElement>(null),
     view = useRef<EditorView | null>(null);
   const source = useRef(value);
   const lineBreak = useRef(value.match(/\r\n?|\n/)?.[0] ?? "\n");
-  const latest = useRef({
-    onChange,
-    onHistory,
-    onComposition,
-    onSave,
-    onCommand,
-    onFiles,
-    onPaste,
-    onError,
-    onSelectionChange,
-    onDraftDrop,
-    onRange,
-  });
-  latest.current = {
-    onChange,
-    onHistory,
-    onComposition,
-    onSave,
-    onCommand,
-    onFiles,
-    onPaste,
-    onError,
-    onSelectionChange,
-    onDraftDrop,
-    onRange,
-  };
+  const latest = useLatest(props);
   useEffect(() => {
     const editor = new EditorView({
       parent: ref.current!,

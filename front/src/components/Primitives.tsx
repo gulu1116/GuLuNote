@@ -1,3 +1,4 @@
+import { useLatest } from "../hooks/latest";
 import {
   useEffect,
   useId,
@@ -145,8 +146,7 @@ export function AnchoredMenu({
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  const closeRef = useRef(onClose);
-  closeRef.current = onClose;
+  const closeRef = useLatest(onClose);
   const [position, setPosition] = useState({ left: 0, top: 0 });
   useLayoutEffect(() => {
     const menu = ref.current!;
@@ -338,8 +338,7 @@ export function Modal({
     if (!(target as Element).closest?.("[data-transient]"))
       dirty.current = true;
   };
-  const closeRef = useRef(onClose);
-  closeRef.current = close;
+  const closeRef = useLatest(close);
   useEffect(() => {
     const d = ref.current!;
     const active = document.activeElement as HTMLElement | null;
