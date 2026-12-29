@@ -133,6 +133,70 @@ def test_cross_folder_links_roundtrip_preserves_code_and_references(client, db, 
     assert copies["来源"]["markdown"] == body.replace(url, "note:" + copies["甲 乙"]["id"], 2)
 
 
+def test_import_uses_first_existing_peer_and_keeps_both_new_names(client, db, tmp_path, sql_calls):
+    from sqlalchemy import select
+    from app.modules.notes.schema import notes
+    from test_review_regressions import portable
+
+    c = client
+    inbox = next(s["root_folder_id"] for s in c.get("/api/v1/sections").json()["data"]["items"]
+                 if s["code"] == "inbox")
+    parent = post(c, "/folders", parent_id=inbox, name="ABC").json()["data"]["id"]
+    peers = [post(c, "/notes", title="既有", folder_id=parent).json()["data"]["id"] for _ in range(2)]
+    entries = [
+        {"path": "a.md", "title": "既有", "folder": ["abc"]},
+        {"path": "b.md", "title": "新建", "folder": ["ABC "]},
+        {"path": "c.md", "title": "新建", "folder": ["abc"]},
+        {"path": "d.md", "title": "既有"},
+        {"path": "e.md", "title": "既有 ", "folder": ["abc"]},
+    ]
+    files = {item["path"]: (b"[link](a.md)" if i == 1 else str(i).encode())
+             for i, item in enumerate(entries)}
+    archive = portable(tmp_path, entries, files)
+    plan = post(c, "/imports/prepare", archive_base64=archive).json()["data"]
+    sql_calls.clear()
+    result = post(c, f"/imports/{plan['transfer_id']}/commit", preview_token=plan["preview_token"],
+                  conflict_policy="skip").json()["data"]
+    assert result["skipped"] == ["a.md"]
+    assert sum("FROM sections " in q for q in sql_calls) == 1
+    assert sum("FROM notes " in q for q in sql_calls) == 1
+    assert sum("folders.name_key_hash =" in q for q in sql_calls) == 1
+    with db.engine.connect() as conn:
+        rows = {r["id"]: r for r in conn.execute(select(notes).where(
+            notes.c.id.in_(result["imported"]))).mappings()}
+    assert [(rows[i]["title"], rows[i]["folder_id"], rows[i]["manual_folder"], rows[i]["markdown"])
+            for i in result["imported"]] == [
+        ("新建", parent, True, f"[link](note:{min(peers)})"),
+        ("新建", parent, True, "2"),
+        ("既有", inbox, False, "3"),
+        ("既有", parent, True, "4"),
+    ]
+
+
+def test_import_keeps_trashed_name_reserved_and_rolls_back_new_paths(client, db, tmp_path):
+    from sqlalchemy import select
+    from app.modules.catalog.schema import folders
+    from app.modules.notes.schema import notes
+    from test_review_regressions import portable
+
+    c = client
+    root = c.get("/api/v1/sections").json()["data"]["items"][0]["root_folder_id"]
+    trash = post(c, "/folders", parent_id=root, name="旧目录").json()["data"]["id"]
+    assert recycle(c, "folder", trash, "1").status_code == 200
+    entries = [
+        {"path": "a.md", "title": "尚未写入", "folder": ["新目录"]},
+        {"path": "b.md", "title": "重名冲突", "folder": ["旧目录 "]},
+    ]
+    archive = portable(tmp_path, entries, {"a.md": b"A", "b.md": b"B"})
+    plan = post(c, "/imports/prepare", archive_base64=archive, target_folder_id=root).json()["data"]
+    result = post(c, f"/imports/{plan['transfer_id']}/commit", preview_token=plan["preview_token"])
+    assert result.status_code == 409 and result.json()["error"]["code"] == "NAME_CONFLICT"
+    with db.engine.connect() as conn:
+        assert not conn.scalar(select(folders.c.id).where(folders.c.name == "新目录"))
+        assert not conn.scalar(select(notes.c.id).where(notes.c.title.in_(["尚未写入", "重名冲突"])))
+        assert conn.scalar(select(folders.c.state).where(folders.c.id == trash)) == "trashed"
+
+
 def test_import_hash_matches_normalized_stored_title(client, tmp_path):
     from app.core.types import content_hash
     from test_review_regressions import portable

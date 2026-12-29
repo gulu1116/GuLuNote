@@ -1,14 +1,10 @@
-from app.modules.captures.diary import import_markdown
 from typing import Literal
 from fastapi import Request
 from fastapi.responses import FileResponse
 from pydantic import Field
-from sqlalchemy import select
 from app.core.types import Command
 from app.core.errors import require
 from app.http import response, write_command
-from app.modules.notes import service as notes
-from app.modules.notes.commands import NoteDraft
 from .schema import transfers
 from . import service
 
@@ -92,36 +88,4 @@ def register(app):
 
     @app.post("/api/v1/imports/markdown")
     def import_md(cmd: ImportMarkdown, request: Request):
-        def action(tx):
-            from app.modules.notes.schema import notes as nt
-            from app.modules.catalog.schema import sections
-
-            target = cmd.target_folder_id or tx.conn.scalar(
-                select(sections.c.root_folder_id).where(
-                    sections.c.library_id == tx.lid, sections.c.code == "inbox"
-                )
-            )
-
-            existing = tx.conn.scalar(
-                select(nt.c.id)
-                .where(
-                    nt.c.library_id == tx.lid,
-                    nt.c.folder_id == target,
-                    nt.c.title == cmd.title,
-                    nt.c.state == "active",
-                )
-                .order_by(nt.c.id)
-                .limit(1)
-            )
-            if existing and cmd.conflict_policy == "skip":
-                return {"skipped": True}
-            return notes.create(
-                tx,
-                NoteDraft(
-                    folder_id=cmd.target_folder_id,
-                    title=cmd.title[:508] + "（导入）" if existing else cmd.title,
-                    markdown=import_markdown(tx.conn, tx.lid, cmd.markdown.removeprefix("\ufeff")),
-                ),
-            )
-
-        return write_command(request, cmd, action)
+        return write_command(request, cmd, lambda tx: importer.markdown(tx, cmd))

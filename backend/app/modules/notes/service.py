@@ -3,9 +3,9 @@ from app.core.errors import require, Problem
 from app.core.types import uid, now, iso, content_hash
 from app.infrastructure.schema import cursors, id_key, tombstones
 from app.modules import features
-from app.modules.catalog.schema import folders, sections, closure, note_tags
+from app.modules.catalog.schema import folders, closure, note_tags
 from app.modules.catalog.queries import blocked_descendants
-from app.modules.catalog.service import folder, require_folder
+from app.modules.catalog.service import NoteDestinations, require_folder
 from app.modules.search.indexing import index
 from app.worker.jobs import publish
 from app.modules.writing.progress import achieve, record
@@ -104,14 +104,9 @@ def run_save_hooks(tx, n, *, previous=None, edited_at=None):
     return document.asset_ids
 
 
-def create(tx, cmd: NoteDraft, id=None):
-    inbox_root = tx.conn.scalar(
-        select(sections.c.root_folder_id).where(
-            sections.c.library_id == tx.lid, sections.c.code == "inbox"
-        )
-    )
-    fid = cmd.folder_id or inbox_root
-    folder(tx.conn, tx.lid, fid)
+def create(tx, cmd: NoteDraft, id=None, *, destinations=None):
+    targets = destinations or NoteDestinations(tx)
+    fid = targets.resolve(cmd.folder_id)
     id = id or uid()
     title = cmd.title.strip() or "未命名笔记"
     n = dict(
@@ -124,7 +119,7 @@ def create(tx, cmd: NoteDraft, id=None):
         revision=1,
         is_favorite=False,
         is_pinned=False,
-        manual_folder=fid != inbox_root,
+        manual_folder=fid != targets.inbox,
         state="active",
         created_at=now(),
         updated_at=now(),

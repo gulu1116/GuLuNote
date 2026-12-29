@@ -71,6 +71,40 @@ def folder(c, lid, id):
     return {k: v for k, v in row.items() if k != "blocked"}
 
 
+class NoteDestinations:
+    """One creation or import under the library lock. Imports only add folders."""
+
+    def __init__(self, tx):
+        self.tx = tx
+        self.inbox = tx.conn.scalar(select(sections.c.root_folder_id).where(
+            sections.c.library_id == tx.lid, sections.c.code == "inbox"
+        ))
+        self.sections = {}
+        self.children = {}
+
+    def resolve(self, id):
+        fid = id or self.inbox
+        if fid not in self.sections:
+            self.sections[fid] = folder(self.tx.conn, self.tx.lid, fid)["section_id"]
+        return fid
+
+    def descend(self, parent, names):
+        for name in names:
+            parts = name_parts(name)
+            key = parent, parts[2]
+            if key not in self.children:
+                found = _child(self.tx, *key)
+                if found and found.state == "active":
+                    self.children[key] = found.id
+                else:
+                    section = self.sections[self.resolve(parent)]
+                    child = _add_folder(self.tx, parent, section, parts, found)
+                    self.sections[child] = section
+                    self.children[key] = child
+            parent = self.children[key]
+        return parent
+
+
 def location(tx, id):
     """Return a verified folder and its section in the same read."""
     row = tx.conn.execute(
@@ -107,27 +141,34 @@ def path(c, lid, id):
     return paths_for(c, lid, [id], verify=True)[id]
 
 
+def _child(tx, parent, name_hash, *, exclude=None):
+    query = select(folders.c.id, folders.c.state).where(
+        folders.c.library_id == tx.lid, folders.c.parent_id == parent,
+        folders.c.name_key_hash == name_hash,
+    )
+    if exclude is not None:
+        query = query.where(folders.c.id != exclude)
+    return tx.conn.execute(query).first()
+
+
 def create(tx, parent_id, name):
     p = folder(tx.conn, tx.lid, parent_id)
-    n, k, h = name_parts(name)
-    require(
-        not tx.conn.scalar(
-            select(folders.c.id).where(
-                folders.c.library_id == tx.lid,
-                folders.c.parent_id == parent_id,
-                folders.c.name_key_hash == h,
-            )
-        ),
-        "NAME_CONFLICT",
-        "同一目录下已有同名目录",
-    )
+    parts = name_parts(name)
+    found = _child(tx, parent_id, parts[2])
+    id = _add_folder(tx, parent_id, p["section_id"], parts, found)
+    return {"id": id, "revision": "1"}
+
+
+def _add_folder(tx, parent_id, section_id, parts, existing):
+    require(not existing, "NAME_CONFLICT", "同一目录下已有同名目录")
+    n, k, h = parts
     id = uid()
     tx.conn.execute(
         folders.insert().values(
             id=id,
             library_id=tx.lid,
             parent_id=parent_id,
-            section_id=p["section_id"],
+            section_id=section_id,
             name=n,
             name_key=k,
             name_key_hash=h,
@@ -158,7 +199,7 @@ def create(tx, parent_id, name):
     )
     tx.bump_tree()
     tx.change("folder", id, 1)
-    return {"id": id, "revision": "1"}
+    return id
 
 
 def modify(tx, id, cmd, moving=False, *, recovering=False):
@@ -186,18 +227,7 @@ def modify(tx, id, cmd, moving=False, *, recovering=False):
             "不能移到自身或下级目录",
         )
     n, k, h = name_parts(f["name"] if moving else cmd.name)
-    require(
-        not tx.conn.scalar(
-            select(folders.c.id).where(
-                folders.c.parent_id == parent,
-                folders.c.name_key_hash == h,
-                folders.c.id != id,
-                folders.c.library_id == tx.lid,
-            )
-        ),
-        "NAME_CONFLICT",
-        "目标已有同名目录",
-    )
+    require(not _child(tx, parent, h, exclude=id), "NAME_CONFLICT", "目标已有同名目录")
     if moving:
         sub = list(tx.conn.execute(select(closure).where(closure.c.ancestor_id == id)).mappings())
         ids = [s["descendant_id"] for s in sub]

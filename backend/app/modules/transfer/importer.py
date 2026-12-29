@@ -6,21 +6,52 @@ import base64
 import hashlib
 import io
 import mimetypes
+from itertools import batched
 from pathlib import PurePosixPath
-from sqlalchemy import select, update
+from sqlalchemy import func, select, tuple_, update
 from app.core.types import uid, now, name_parts
 from app.core.errors import require
 from app.infrastructure.runtime_gate import durable_write
+from app.infrastructure.schema import id_key
 from app.modules.notes import service as notes
 from app.modules.notes.commands import NoteDraft
 from app.modules.notes.schema import notes as nt
 from app.modules.catalog import service as catalog
-from app.modules.catalog.schema import folders, sections
 from app.modules.assets.schema import assets, refs
 from .schema import transfers
 from .service import find
 from .archive import unpack, verify
 from .links import local_links, rewrite
+
+
+def _existing(tx, keys):
+    # Decide every conflict before writing. Use the lowest ID among existing peers.
+    result = {}
+    for batch in batched(dict.fromkeys(keys), 500):
+        rows = tx.conn.execute(
+            select(nt.c.folder_id, nt.c.title, func.min(nt.c.id))
+            .where(nt.c.library_id == tx.lid, nt.c.state == "active",
+                   tuple_(nt.c.folder_id, nt.c.title).in_(batch))
+            .group_by(nt.c.folder_id, nt.c.title)
+        )
+        result.update({(fid, title): id for fid, title, id in rows})
+    return [result.get((id_key(fid), title)) for fid, title in keys]
+
+
+def _title(title, existing):
+    return title[:508] + "（导入）" if existing else title
+
+
+def markdown(tx, cmd):
+    targets = catalog.NoteDestinations(tx)
+    [exists] = _existing(tx, [(cmd.target_folder_id or targets.inbox, cmd.title)])
+    if exists and cmd.conflict_policy == "skip":
+        return {"skipped": True}
+    draft = NoteDraft(
+        folder_id=cmd.target_folder_id, title=_title(cmd.title, exists),
+        markdown=import_markdown(tx.conn, tx.lid, cmd.markdown.removeprefix("\ufeff")),
+    )
+    return notes.create(tx, draft, destinations=targets)
 
 
 def prepare(db, tx, cmd):
@@ -166,47 +197,22 @@ def commit(db, tx, id, cmd):
         require(cmd.conflict_policy == "rename", "INVALID_INPUT", "项目副本需独立导入笔记", 422)
     elif not p["notes"]:
         require(False, "INVALID_ARCHIVE", "此包没有笔记，请选择导入项目", 422)
-    root = p["target_folder_id"] or tx.conn.scalar(
-        select(sections.c.root_folder_id).where(
-            sections.c.library_id == tx.lid, sections.c.code == "inbox"
-        )
-    )
-    catalog.folder(tx.conn, tx.lid, root)
-    mapping = {n["path"]: n["id"] for n in p["notes"]}
+    targets = catalog.NoteDestinations(tx)
+    root = targets.resolve(p["target_folder_id"])
+    entries = p["notes"]
+    keys = [(targets.descend(root, n["folder"]), n["title"]) for n in entries]
+    existing = _existing(tx, keys)
+    mapping = {n["path"]: n["id"] for n in entries}
     made = []
     skipped = []
     planned = []
-    for n in p["notes"]:
-        parent = root
-        for name in n["folder"]:
-            display, key, h = name_parts(name)
-            existing = tx.conn.scalar(
-                select(folders.c.id).where(
-                    folders.c.parent_id == parent,
-                    folders.c.name_key_hash == h,
-                    folders.c.library_id == tx.lid,
-                    folders.c.state == "active",
-                )
-            )
-            parent = existing or catalog.create(tx, parent, name)["id"]
-        exists = tx.conn.scalar(
-            select(nt.c.id)
-            .where(
-                nt.c.folder_id == parent,
-                nt.c.title == n["title"],
-                nt.c.library_id == tx.lid,
-                nt.c.state == "active",
-            )
-            .order_by(nt.c.id)
-            .limit(1)
-        )
+    for n, (parent, _), exists in zip(entries, keys, existing, strict=True):
         if exists and cmd.conflict_policy == "skip":
             skipped.append(n["path"])
             mapping[n["path"]] = exists
         else:
-            planned.append((n, parent, exists))
-    for n, parent, exists in planned:
-        title = n["title"][:508] + "（导入）" if exists else n["title"]
+            planned.append((n, parent, _title(n["title"], exists)))
+    for n, parent, title in planned:
         body = import_markdown(tx.conn, tx.lid, n["markdown"])
         replacements = {}
         for url, target in local_links(body, n["path"]).items():
@@ -242,9 +248,8 @@ def commit(db, tx, id, cmd):
         # Materialize originals first so normal creation validates and indexes the final text once.
         notes.create(
             tx,
-            NoteDraft(folder_id=parent,
-                title=title, markdown=rewrite(body, replacements)),
-            id=n["id"],
+            NoteDraft(folder_id=parent, title=title, markdown=rewrite(body, replacements)),
+            id=n["id"], destinations=targets,
         )
         made.append(n["id"])
     tx.conn.execute(update(transfers).where(transfers.c.id == id).values(state="succeeded"))
