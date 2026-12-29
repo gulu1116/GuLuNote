@@ -1,7 +1,9 @@
 """手动版本按原 ID 预览。恢复快照、未分类版本和仍在确认的内容不参与清理。"""
 
-from collections import defaultdict
-from sqlalchemy import select, delete
+from itertools import groupby
+from operator import itemgetter
+
+from sqlalchemy import delete, or_, select
 from app.core.types import now, digest
 from app.core.errors import require
 from app.modules.assets.schema import refs
@@ -10,52 +12,53 @@ from app.modules.features import DEFAULTS
 from .schema import notes, previews, versions
 
 
-def plan(tx, limit, targets=None):
-    query = select(
-        versions.c.note_id, versions.c.id, versions.c.kind, versions.c.content_hash,
-        notes.c.revision, notes.c.state,
+def inventory(tx):
+    pending = select(previews.c.target_id).where(
+        previews.c.library_id == tx.lid, previews.c.epoch == tx.epoch, previews.c.expires_at > now(),
+    )
+    pins = refs.alias()
+    pinned = select(refs.c.ref_owner_id).join(pins, pins.c.asset_id == refs.c.asset_id).where(
+        refs.c.ref_kind == "version", pins.c.ref_kind.in_(["export", "draft", "pending_insert"]),
+    )
+    protected = or_(
+        versions.c.kind != "manual", notes.c.state == "trashed",
+        versions.c.note_id.in_(pending), versions.c.id.in_(pinned),
+    )
+    return select(
+        versions.c.note_id, protected.label("protected"), versions.c.id, versions.c.kind,
+        versions.c.content_hash, notes.c.revision, notes.c.state,
     ).join(notes, notes.c.id == versions.c.note_id).where(
         versions.c.library_id == tx.lid, notes.c.library_id == tx.lid,
     ).order_by(versions.c.note_id, versions.c.created_at.desc(), versions.c.id.desc())
+
+
+def plan(tx, limit, targets=None):
+    query = inventory(tx)
     if targets is not None:
         query = query.where(versions.c.note_id.in_(targets))
-    rows = defaultdict(list)
-    for nid, *row in tx.conn.execute(query):
-        rows[nid].append(row)
-    pending = set(tx.conn.scalars(select(previews.c.target_id).where(
-        previews.c.library_id == tx.lid, previews.c.epoch == tx.epoch,
-        previews.c.expires_at > now(),
-    )))
-    pins = refs.alias()
-    pinned = set(tx.conn.scalars(select(refs.c.ref_owner_id).join(
-        pins, pins.c.asset_id == refs.c.asset_id
-    ).join(versions, versions.c.id == refs.c.ref_owner_id).where(
-        versions.c.library_id == tx.lid, refs.c.ref_kind == "version",
-        pins.c.ref_kind.in_(["export", "draft", "pending_insert"]),
-        versions.c.note_id.in_(rows),
-    )))
     result = {}
-    for nid, items in rows.items():
-        manual = [vid for vid, kind, *_ in items if kind == "manual"]
-        protected = [
-            vid for vid, kind, _, _, state in items
-            if kind != "manual" or state == "trashed" or nid in pending or vid in pinned
-        ]
-        result[nid] = dict(
-            dependency=digest(items), protected=protected,
-            remove=[v for v in manual[limit:] if v not in protected],
-            excess=max(0, len(manual) - limit),
-        )
+    with tx.conn.execute(query.execution_options(yield_per=256)) as rows:
+        for nid, group in groupby(rows, key=itemgetter(0)):
+            items, protected, remove = [], [], []
+            manual = 0
+            for row in group:
+                # Keep the signed preview's original [id, kind, hash, revision, state] order.
+                items.append(row[2:])
+                if row.kind == "manual":
+                    manual += 1
+                if row.protected:
+                    protected.append(row.id)
+                elif manual > limit:
+                    remove.append(row.id)
+            result[nid] = dict(
+                dependency=digest(items), protected=protected, remove=remove, excess=max(0, manual - limit),
+            )
     return result
 
 
 def discard(tx, ids):
-    from .service import version_hooks
-
-    for vid in ids:
-        for hook in version_hooks:
-            hook(tx, None, vid)
     if ids:
+        tx.conn.execute(delete(refs).where(refs.c.ref_kind == "version", refs.c.ref_owner_id.in_(ids)))
         tx.conn.execute(delete(versions).where(
             versions.c.library_id == tx.lid, versions.c.kind == "manual", versions.c.id.in_(ids)
         ))
@@ -63,9 +66,11 @@ def discard(tx, ids):
 
 def rotate(tx, nid, limit):
     # 新增一版只允许正常轮换一版，不能顺带清掉未核对的积压。
-    current = plan(tx, limit, [nid])[nid]
-    if current["excess"] == 1:
-        discard(tx, current["remove"])
+    excess = tx.conn.execute(inventory(tx).where(
+        versions.c.note_id == nid, versions.c.kind == "manual",
+    ).offset(limit).limit(2)).all()
+    if len(excess) == 1 and not excess[0].protected:
+        discard(tx, [excess[0].id])
 
 
 def execute(tx, job):

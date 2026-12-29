@@ -334,3 +334,45 @@ def test_history_only_is_a_receipted_write_even_at_default(client, db):
     changed = snapshot()
     batch(client, stale, 409)
     assert snapshot() == changed
+
+
+def test_history_checks_live_attachment_pins_and_tied_dates(client, db):
+    from app.core.types import content_hash
+    from app.infrastructure.uow import locked_tx
+    from app.modules.assets.schema import refs
+    from app.modules.notes import history_limit, service
+    from app.modules.notes.schema import versions
+    from test_notes import post
+    from test_review_regressions import upload
+
+    nid = post(client, "/notes", title="history").json()["data"]["id"]
+    aid = upload(client, nid)
+    with db.engine.begin() as conn:
+        tx = locked_tx(db, conn)
+        note = service.get(conn, tx.lid, nid)
+        note["markdown"] = f"![原件](asset:{aid})"
+        note["content_hash"] = content_hash(note["title"], note["markdown"])
+        ids = sorted(service.snapshot_version(tx, note, uid(), "manual") for _ in range(4))
+        conn.execute(versions.update().where(versions.c.note_id == nid).values(created_at=now()))
+
+    before = preview(client, {"version_limit": 1})
+    with db.engine.begin() as conn:
+        tx = locked_tx(db, conn)
+        for kind in ("export", "draft", "pending_insert"):
+            conn.execute(refs.insert().values(asset_id=aid, ref_kind=kind, ref_owner_id=uid()))
+            history_limit.rotate(tx, nid, 3)
+            entry = history_limit.plan(tx, 1)[nid]
+            assert entry["protected"] == ids[::-1] and entry["remove"] == []
+            if kind != "pending_insert":
+                conn.execute(refs.delete().where(refs.c.asset_id == aid, refs.c.ref_kind == kind))
+    batch(client, before, 409)
+    with db.engine.begin() as conn:
+        tx = locked_tx(db, conn)
+        conn.execute(refs.delete().where(refs.c.asset_id == aid, refs.c.ref_kind == "pending_insert"))
+        history_limit.rotate(tx, nid, 1)
+        assert history_limit.plan(tx, 1)[nid]["remove"] == ids[-2::-1]
+        history_limit.rotate(tx, nid, 3)
+        assert set(conn.scalars(select(versions.c.id).where(versions.c.note_id == nid))) == set(ids[1:])
+        assert set(conn.scalars(select(refs.c.ref_owner_id).where(
+            refs.c.asset_id == aid, refs.c.ref_kind == "version"
+        ))) == set(ids[1:])

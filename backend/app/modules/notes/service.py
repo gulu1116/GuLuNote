@@ -7,8 +7,9 @@ from app.modules.catalog.queries import blocked_descendants
 from app.modules.catalog.service import folder, require_folder
 from app.modules.search.indexing import index
 from app.worker.jobs import enqueue, publish
-from .commands import NoteDraft
 from app.modules.writing.progress import achieve, record
+from .commands import NoteDraft
+from .history_limit import rotate
 from .document_parser import Markdown, linked_assets
 from .schema import notes, versions, previews
 
@@ -172,8 +173,6 @@ def save(tx, original, markdown, *, title=None, writer_id=None, client_seq="1",
         )
         if latest != n["content_hash"]:
             snapshot = snapshot_version(tx, n, tx.operation_id, "manual", asset_ids)
-            from .history_limit import rotate
-
             rotate(tx, id, setting(tx.conn, tx.lid, "version_limit", 20))
     if last is None:
         tx.conn.execute(

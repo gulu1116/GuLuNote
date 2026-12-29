@@ -186,8 +186,7 @@ def complete(db, tx, u):
     return {"asset_id": aid, "state": "ready"}
 
 
-def replace_refs(tx, kind, owner, ids):
-    tx.conn.execute(delete(refs).where(refs.c.ref_kind == kind, refs.c.ref_owner_id == owner))
+def add_refs(tx, kind, owner, ids):
     if ids:
         tx.conn.execute(refs.insert(), [
             dict(asset_id=id, ref_kind=kind, ref_owner_id=owner) for id in ids
@@ -202,7 +201,8 @@ def saved(tx, n, document):
             assets.c.owner_note_id == n["id"], assets.c.state == "ready"
         ))
         require(set(ready) == ids, "ASSET_NOT_READY", "图片或附件不属于当前笔记，或已不可用", 422)
-    replace_refs(tx, "current", n["id"], ids)
+    tx.conn.execute(delete(refs).where(refs.c.ref_kind == "current", refs.c.ref_owner_id == n["id"]))
+    add_refs(tx, "current", n["id"], ids)
     if ids:
         tx.conn.execute(delete(refs).where(refs.c.asset_id.in_(ids), refs.c.ref_kind == "pending_insert"))
     tx.conn.execute(delete(links).where(links.c.source_id == n["id"]))
@@ -213,7 +213,7 @@ def saved(tx, n, document):
 
 
 def version(tx, ids, vid):
-    replace_refs(tx, "version", vid, ids)
+    add_refs(tx, "version", vid, ids)
 
 
 def deleted(tx, ids):
