@@ -113,11 +113,11 @@ def capture(conn, root):
                 "Missing or unsafe original",
             )
             files["assets/" + a["storage_key"]] = path.read_bytes()
-    check(tables, files, revision)
+    check(tables, {k: (len(data), sha(data)) for k, data in files.items()}, revision)
     return revision, tables, files
 
 
-def check(tables, files, revision):
+def check(tables, originals, revision):
     fields = columns(revision)
     valid(set(tables) == set(fields), "Table mismatch")
     for name, cols in fields.items():
@@ -144,13 +144,11 @@ def check(tables, files, revision):
             key = "assets/" + asset["storage_key"]
             valid(
                 (asset["owner_note_id"] in owners or bool(asset.get("capture_id")))
-                and key in files
-                and len(files[key]) == asset["bytes"]
-                and sha(files[key]) == asset["sha256"],
+                and originals.get(key) == (asset["bytes"], asset["sha256"]),
                 "Original file mismatch",
             )
             expected.add(key)
-    valid(set(files) == expected, "Undeclared originals")
+    valid(originals.keys() == expected, "Undeclared originals")
 
 
 def strip_job_authority(value):
@@ -219,21 +217,36 @@ def read_package(path):
         if revision not in REVISIONS[REVISIONS.index(OLD):]:
             data, manifest = upgrade_snapshot(data, manifest, OLD)
             revision = OLD
-        check(data, files, revision)
-        inventory(data, files)
+        # verify() has already checked the size and digest of these exact bytes.
+        originals = {
+            entry["path"]: (entry["bytes"], entry["sha256"])
+            for entry in manifest["files"] if entry["path"] in files
+        }
+        check(data, originals, revision)
+        for name, rows in sorted(data.items()):
+            _key_rows(name, rows, _check_encoding)
         strip_authority(data)
         return revision, data, files
     except (TypeError, ValueError, KeyError, IndexError, AttributeError, RecursionError):
         valid(False, "Invalid typed snapshot")
 
 
+def _check_encoding(row):
+    # JSON can contain escaped lone surrogates. Reject them even without a digest report.
+    canonical(row).encode()
+
+
+def _key_rows(name, rows, value):
+    pk = metadata.tables[name].primary_key
+    items = {canonical([row[c.name] for c in pk]): value(row) for row in rows}
+    valid(len(items) == len(rows), "Duplicate primary key: " + name)
+    return items
+
+
 def inventory(tables, files):
     report = {}
     for name, rows in sorted(tables.items()):
-        pk = metadata.tables[name].primary_key
-        items = {canonical([row[c.name] for c in pk]): digest(row) for row in rows}
-        valid(len(items) == len(rows), "Duplicate primary key: " + name)
-        report[name] = dict(sorted(items.items()))
+        report[name] = dict(sorted(_key_rows(name, rows, digest).items()))
     report["originals"] = {name: sha(data) for name, data in sorted(files.items())}
     return report
 

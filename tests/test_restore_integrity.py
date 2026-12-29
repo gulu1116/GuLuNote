@@ -6,7 +6,9 @@ from app.core.types import uid
 from test_notes import post
 
 
-@pytest.mark.parametrize("damage", ["history", "tag", "asset_ref", "task", "counts"])
+@pytest.mark.parametrize(
+    "damage", ["history", "tag", "asset_ref", "task", "counts", "original", "duplicate", "encoding"]
+)
 def test_restore_rejects_broken_relationships_before_changing_library(client, db, tmp_path, damage):
     from app.supervisor import backup
     from app.supervisor.cutover import current, preview
@@ -52,6 +54,16 @@ def test_restore_rejects_broken_relationships_before_changing_library(client, db
         assert any(r["ref_kind"] == "version" for r in tables["asset_refs"])
         tables["asset_refs"] = [r for r in tables["asset_refs"] if r["ref_kind"] != "version"]
         manifest["counts"]["asset_refs"] = len(tables["asset_refs"])
+    elif damage == "original":
+        files[f"assets/{aid}/original"] = b"lost"  # Same length, with a matching ZIP manifest.
+    elif damage == "duplicate":
+        tables["notes"].append(tables["notes"][0])
+        manifest["counts"]["notes"] += 1
+    elif damage == "encoding":
+        tables["app_settings"].append(
+            dict(library_id=row["library_id"], key="example", value_json=["\ud800"], revision=1)
+        )
+        manifest["counts"]["app_settings"] += 1
     elif damage == "task":
         tables["task_note_links"][0]["task_id"] = uid()
     else:
@@ -62,7 +74,14 @@ def test_restore_rejects_broken_relationships_before_changing_library(client, db
     with pytest.raises(Problem) as failure:
         preview(db, "restore", target)
     assert current(db) == before
-    assert failure.value.code == "INVALID_BACKUP"
+    assert (failure.value.code, failure.value.status) == ("INVALID_BACKUP", 422)
+    expected = {
+        "original": "Original file mismatch",
+        "duplicate": "Duplicate primary key: notes",
+        "encoding": "Invalid typed snapshot",
+    }
+    if damage in expected:
+        assert failure.value.message == expected[damage]
     assert not db.gate.intent.exists() and not db.gate.active.exists()
     assert client.get(f"/api/v1/notes/{nid}").status_code == 200
     assert client.get(f"/api/v1/assets/{aid}/download").content == b"data"
