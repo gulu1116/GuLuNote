@@ -34,8 +34,30 @@ def test_save_history_delete(client, db):
         )
 
     op = uid()
-    assert save(1, "A", op=op).status_code == 200
-    assert save(1, "A", op=op).headers["x-operation-replayed"] == "true"
+    from unittest.mock import patch
+    from app.modules.notes.document_parser import parser
+
+    with patch.object(parser, "parse", wraps=parser.parse) as parsed:
+        first = save(1, "A", op=op)
+        assert first.status_code == 200
+        replay = save(1, "A", op=op)
+        assert replay.headers["x-operation-replayed"] == "true"
+        parsed.assert_called_once_with("A")
+    receipt = first.json()["data"]
+    assert replay.json()["data"] == receipt
+    current = c.get(f"/api/v1/notes/{id}").json()["data"]
+    assert current["markdown"] == "A" and current["revision"] == "2"
+    assert receipt == {
+        **{k: current[k] for k in (
+            "id", "library_id", "library_epoch", "authorization_version", "revision",
+            "state_hash", "edit_token", "property_fields", "content_hash"
+        )},
+        "note_id": id, "accepted_client_seq": "1", "writer_id": writer, "operation_id": op,
+        "saved_at": receipt["saved_at"], "snapshot_created": True,
+        "snapshot_id": c.get(f"/api/v1/notes/{id}/versions").json()["data"]["items"][0]["id"],
+        "overwrote_newer_revision": False,
+    }
+    assert receipt["saved_at"].endswith("Z")
     assert save(1, "B", op=op).status_code == 409
     assert save(0, "old").status_code == 409
     assert save(2, "B").status_code == 200

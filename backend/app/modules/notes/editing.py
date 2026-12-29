@@ -107,7 +107,9 @@ def recovery(db, tx, nid, cmd, confirm=False):
         versions.c.library_id == tx.lid)).mappings().first()
     require(version and content_hash(version["title"], version["markdown"]) == version["content_hash"],
             "NOT_FOUND", "Invalid history version", 404)
-    ids = set(parse(current["markdown"])[1]) | set(parse(version["markdown"])[1])
+    previous_ids = parse(current["markdown"]).asset_ids
+    document = parse(version["markdown"])
+    ids = previous_ids | document.asset_ids
 
     originals = {}
     for aid, key, expected in tx.conn.execute(select(
@@ -135,5 +137,5 @@ def recovery(db, tx, nid, cmd, confirm=False):
         previews.c.target_id == nid, previews.c.dependency_hash == signature,
         previews.c.expires_at > now()))
     require(token and not missing, "PREVIEW_CHANGED", "Recheck the version and attachments")
-    result = service.restore(tx, nid, cmd)
+    result = service.restore(tx, current, version, cmd.operation_id, previous_ids, document)
     return {**result, **detail(db, tx.conn, tx.library, nid)}

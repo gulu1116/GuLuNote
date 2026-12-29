@@ -156,7 +156,7 @@ def submit(db, tx, nid, cmd):
             )
         if action in ("add", "copy", "cut", "edit"):
             require(
-                cmd.body.strip() and not parse(cmd.body)[1],
+                cmd.body.strip() and not parse(cmd.body).asset_ids,
                 "INVALID_INPUT",
                 "Enter text without attachment links",
                 422,
@@ -201,7 +201,7 @@ def submit(db, tx, nid, cmd):
             require(text.startswith(old, offset), "SOURCE_CHANGED", "Check the original range")
             changed = text[:offset] + new + text[offset + len(old) :]
             require(
-                parse(text)[1] == parse(changed)[1],
+                parse(text).asset_ids == parse(changed).asset_ids,
                 "INVALID_INPUT",
                 "Keep attachment references intact",
                 422,

@@ -1,12 +1,64 @@
+import re
 from markdown_it import MarkdownIt
 from markdown_it.rules_inline import link, autolink
+from typing import NamedTuple
 from uuid import UUID
 from hashlib import sha256
+from app.core.types import digest
 
 parser = MarkdownIt("commonmark", {"html": False})
 
 
-def parse(markdown):
+BOX = re.compile(r"^((?:[ \t]*>[ \t]*)*[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+)?)\[([ xX])\](?:[ \t]+|$)(.*)")
+TEMPLATES = {"模板", "模板示例", "模板示范", "Templates", "Template"}
+
+
+def checkboxes(markdown, tokens=None):
+    if "[" not in markdown:
+        return
+    lines = markdown.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    heading = ""
+    template_level = 0
+    if tokens is None:
+        tokens = parser.parse(markdown)
+    for i, token in enumerate(tokens):
+        if token.type != "inline" or not token.map:
+            continue
+        if i and tokens[i - 1].type == "heading_open":
+            level = int(tokens[i - 1].tag[1])
+            heading = token.content
+            if template_level >= level:
+                template_level = 0
+            if heading in TEMPLATES:
+                template_level = template_level or level
+            continue
+        if template_level:
+            continue
+        for offset, fragment in enumerate(token.content.split("\n")):
+            if not re.match(r"^\[[ xX]\](?:[ \t]|$)", fragment):
+                continue
+            pos = token.map[0] + offset
+            raw = lines[pos]
+            match = BOX.match(raw)
+            if not match or not match[1].strip():
+                continue
+            if offset and (">" not in match[1] or any(
+                child.type == "code_inline" for child in token.children or []
+            )):
+                continue
+            text = match[3]
+            yield dict(position=pos, heading=heading, excerpt=text,
+                       checked=match[2] != " ", line_hash=digest([match[1], heading, text]))
+
+
+class Document(NamedTuple):
+    note_ids: set[str]
+    asset_ids: set[str]
+    blocks: list[dict]
+    todos: list[dict]
+
+
+def parse(markdown, *, with_todos=False):
     note_ids = set()
     asset_ids = set()
     blocks = []
@@ -15,7 +67,8 @@ def parse(markdown):
     for line in lines:
         positions.append(positions[-1] + len(line))
     counts = {}
-    for token in parser.parse(markdown):
+    tokens = parser.parse(markdown)
+    for token in tokens:
         if token.map and token.type in {"inline", "fence", "code_block"}:
             start, end = map(lambda x: positions[x], token.map)
             raw = markdown[start:end]
@@ -41,7 +94,8 @@ def parse(markdown):
                         (note_ids if kind == "note" else asset_ids).add(id)
                 except ValueError:
                     pass
-    return note_ids, asset_ids, blocks
+    todos = list(checkboxes(markdown, tokens)) if with_todos else []
+    return Document(note_ids, asset_ids, blocks, todos)
 
 
 def located(rule):

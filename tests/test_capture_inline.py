@@ -1,4 +1,5 @@
-from app.modules.captures.inline import parse, toggle
+from app.modules.captures.inline import toggle
+from app.modules.notes.document_parser import checkboxes
 
 
 def test_only_real_markdown_checkboxes_are_indexed():
@@ -23,7 +24,7 @@ def test_only_real_markdown_checkboxes_are_indexed():
 ## 正文末尾
 * [X] 收尾
 """
-    items = list(parse(source))
+    items = list(checkboxes(source))
     assert [r["excerpt"] for r in items] == ["同名", "同名", "引用", "收尾"]
     assert [r["checked"] for r in items] == [False, True, False, True]
     assert toggle(source, items[1], False) == source.replace("> - [x]", "> - [ ]")

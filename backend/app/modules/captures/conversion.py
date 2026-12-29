@@ -21,7 +21,7 @@ from app.modules.assets.service import intact_original
 from app.modules.catalog import service as catalog
 from app.modules.catalog.schema import tags
 from app.modules.notes import editing, lifecycle, service as notes
-from app.modules.notes.document_parser import parse
+from app.modules.notes.document_parser import TEMPLATES, parse
 from app.modules.notes.routes import Metadata, New as NewNote
 from app.modules.properties import NoteType
 from app.modules.tasks import service as tasks
@@ -78,7 +78,7 @@ def source(db, tx, kind, sid):
         return row, service.detail(db, tx.conn, tx.library, row)
     access.permit(tx, "inline_todos")
     row = notes.get(tx.conn, tx.lid, sid)
-    require(not row["archived_at"] and not inline.TEMPLATES.intersection(
+    require(not row["archived_at"] and not TEMPLATES.intersection(
         inline.path_of(tx.conn, tx.lid, row["folder_id"]).split("/")),
         "NOT_FOUND", "Source unavailable", 404)
     state = note_proof(db, tx.conn, tx.library, notes.public(row))
@@ -108,7 +108,7 @@ def selected_content(db, tx, cmd, state, line):
         return state["markdown"], state["assets"]
     # 摘录来自已核对的原行。整篇附件清单不能充当这行的引用清单。
     body = line_markdown(line["excerpt"], state["markdown"])
-    ids = parse(body)[1]
+    ids = parse(body).asset_ids
     if not ids:
         return body, []
     if cmd.source_type == "note":
@@ -127,7 +127,7 @@ def selected_content(db, tx, cmd, state, line):
                    size=a["bytes"]) for a in originals]
     # 目标使用需复核原属主读取权限的下载链接，不能将原件登记为目标自有。
     body = rewrite(body, {"asset:" + aid: f"/api/v1/assets/{aid}/download" for aid in ids})
-    require(not parse(body)[1], "ASSET_NOT_READY", "Check the attachment link", 422)
+    require(not parse(body).asset_ids, "ASSET_NOT_READY", "Check the attachment link", 422)
     return body, linked
 
 

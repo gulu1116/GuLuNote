@@ -105,7 +105,8 @@ def display(db, conn, lib, row, workflows):
         indexed = inline.rows(conn, lib["id"], "capture", row["capture_id"])
         # 禁用扫描时写入的条目没有定位凭据，显示需先按原文解析，转化另取已核行。
         if not indexed or indexed[0]["source_revision"] != row["revision"]:
-            indexed = inline.parse(row["body"])
+            from app.modules.notes.document_parser import checkboxes
+            indexed = checkboxes(row["body"])
         state["checkboxes"] = [
             dict(position=item["position"], checked=item["checked"], excerpt=item["excerpt"],
                  line_id=item.get("line_id")) for item in indexed

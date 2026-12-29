@@ -71,7 +71,7 @@ def validate_relationships(tables):
             protected.add((clip["asset_id"], "clip", clip["id"]))
     for delivery in tables.get("outcomes", []):
         if delivery["kind"] == "fixed":
-            valid(set(delivery["asset_ids"]) == parse(delivery["content"])[1], "Missing snapshot files")
+            valid(set(delivery["asset_ids"]) == parse(delivery["content"]).asset_ids, "Missing snapshot files")
         for aid in delivery["asset_ids"]:
             protected.add((aid, "delivery", delivery["id"]))
     valid(protected <= refs, "Missing protected file reference")
@@ -119,7 +119,7 @@ def validate_relationships(tables):
             if v["note_id"] == n["id"]
         ]
         for kind, owner, body in documents:
-            for aid in parse(body)[1]:
+            for aid in parse(body).asset_ids:
                 a = assets.get(aid)
                 valid(
                     a is not None

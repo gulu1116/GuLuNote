@@ -302,7 +302,7 @@ def deliver(tx, cmd):
         )
         if cmd.kind == "fixed":
             content = n["markdown"]
-            ids = sorted(parse(content)[1])
+            ids = sorted(parse(content).asset_ids)
             for aid in ids:
                 require(
                     asset(tx, aid)["owner_note_id"] == n["id"],

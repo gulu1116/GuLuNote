@@ -129,7 +129,7 @@ def schedule(tx, rule, note, nonce=None):
     return jid
 
 
-def on_save(tx, note):
+def on_save(tx, note, document):
     from app.infrastructure.uow import access
 
     session = access.get()

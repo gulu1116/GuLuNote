@@ -7,57 +7,20 @@ from fastapi import Query, Request
 from sqlalchemy import delete, select
 
 from app.core.errors import require
-from app.core.types import digest, uid
+from app.core.types import uid
 from app.infrastructure.edit import note_proof
 from app.infrastructure.uow import locked_tx
 from app.main import response
 from app.modules.catalog.queries import blocked_folders
 from app.modules.catalog.schema import closure, folders
-from app.modules.notes.document_parser import parser
+from app.modules.notes.document_parser import BOX, TEMPLATES, checkboxes
 from app.modules.notes.schema import notes
 from app.modules.notes import service as note_service
 
 from . import access, service
 from .schema import captures, inline_todos as t
 
-BOX = re.compile(r"^((?:[ \t]*>[ \t]*)*[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+)?)\[([ xX])\](?:[ \t]+|$)(.*)")
-TEMPLATES = {"模板", "模板示例", "模板示范", "Templates", "Template"}
 TOOLS = {"工具区", "系统工具区", "系统工具", "Tools"}
-
-
-def parse(markdown):
-    lines = markdown.replace("\r\n", "\n").replace("\r", "\n").split("\n")
-    heading = ""
-    template_level = 0
-    tokens = parser.parse(markdown)
-    for i, token in enumerate(tokens):
-        if token.type != "inline" or not token.map:
-            continue
-        if i and tokens[i - 1].type == "heading_open":
-            level = int(tokens[i - 1].tag[1])
-            heading = token.content
-            if template_level >= level:
-                template_level = 0
-            if heading in TEMPLATES:
-                template_level = template_level or level
-            continue
-        if template_level:
-            continue
-        for offset, fragment in enumerate(token.content.split("\n")):
-            if not re.match(r"^\[[ xX]\](?:[ \t]|$)", fragment):
-                continue
-            pos = token.map[0] + offset
-            raw = lines[pos]
-            match = BOX.match(raw)
-            if not match or not match[1].strip():
-                continue
-            if offset and (">" not in match[1] or any(
-                child.type == "code_inline" for child in token.children or []
-            )):
-                continue
-            text = match[3]
-            yield dict(position=pos, heading=heading, excerpt=text,
-                       checked=match[2] != " ", line_hash=digest([match[1], heading, text]))
 
 
 def path_of(conn, lid, fid):
@@ -76,9 +39,9 @@ def rows(conn, lid, kind, sid):
                         .order_by(t.c.position)).mappings().all()
 
 
-def rebuild(tx, kind, sid, revision, body, path, *, trusted_toggle=False):
+def rebuild(tx, kind, sid, revision, body, path, *, trusted_toggle=False, indexed=None):
     before = rows(tx.conn, tx.lid, kind, sid)
-    after = list(parse(body))
+    after = list(checkboxes(body)) if indexed is None else indexed
     counts = Counter(r["line_hash"] for r in after)
     by_state = Counter((r["line_hash"], r["checked"]) for r in after)
     previous = defaultdict(list)
@@ -112,12 +75,12 @@ def rebuild(tx, kind, sid, revision, body, path, *, trusted_toggle=False):
     return after
 
 
-def saved(tx, n):
+def saved(tx, n, document):
     if not access.enabled(tx, "inline_todos"):
         return
-    path = path_of(tx.conn, tx.lid, n["folder_id"])
+    path = path_of(tx.conn, tx.lid, n["folder_id"]) if document.todos else ""
     rebuild(tx, "note", n["id"], n["revision"], n["markdown"], path,
-            trusted_toggle=getattr(tx, "checkbox_source", None) == n["id"])
+            indexed=document.todos, trusted_toggle=getattr(tx, "checkbox_source", None) == n["id"])
 
 
 def saved_capture(tx, row):
@@ -134,7 +97,7 @@ def verified_line(conn, lid, kind, sid, revision, body, cmd):
         t.c.line_hash == cmd.line_hash, t.c.checked == cmd.checked_before,
         t.c.source_revision == revision,
     )).mappings().first()
-    current = next((r for r in parse(body) if row and r["position"] == row["position"]), None)
+    current = next((r for r in checkboxes(body) if row and r["position"] == row["position"]), None)
     require(row and current and current["line_hash"] == row["line_hash"]
             and current["excerpt"] == row["excerpt"] and current["checked"] == row["checked"],
             "REVISION_CONFLICT",

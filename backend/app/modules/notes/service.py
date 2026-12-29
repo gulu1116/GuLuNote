@@ -8,6 +8,7 @@ from app.modules.catalog.schema import folders, sections, closure, note_tags
 from app.modules.catalog.queries import blocked_descendants
 from app.modules.catalog.service import folder, require_folder
 from app.worker.queue import enqueue, publish
+from .document_parser import parse
 from .schema import notes, versions, previews
 
 save_hooks = []
@@ -70,6 +71,13 @@ def setting(c, lid, key, default):
     return r[0] if r else default
 
 
+def run_save_hooks(tx, n):
+    document = parse(n["markdown"], with_todos=True)
+    for hook in save_hooks:
+        hook(tx, n, document)
+    return document.asset_ids
+
+
 def create(tx, cmd, id=None):
     inbox_root = tx.conn.scalar(
         select(sections.c.root_folder_id).where(
@@ -97,8 +105,7 @@ def create(tx, cmd, id=None):
     )
     n["content_updated_at"] = n["updated_at"]
     tx.conn.execute(notes.insert().values(**n))
-    for hook in save_hooks:
-        hook(tx, n)
+    run_save_hooks(tx, n)
     tx.head["search_revision"] += 1
     tx.event("note", id, "create", None, 1)
     tx.change("note", id, 1)
@@ -139,11 +146,12 @@ def save(tx, id, cmd, *, user_edit=False):
             from app.modules.writing.service import achieve
             record(tx, id, previous, n["markdown"], edited_at=cmd.edited_at)
             achieve(tx, n)
-        for hook in save_hooks:
-            hook(tx, n)
+        asset_ids = run_save_hooks(tx, n)
     else:
         from app.modules.search.service import index
-        index(tx, n)
+        document = parse(n["markdown"])
+        index(tx, n, document)
+        asset_ids = document.asset_ids
     tx.conn.execute(update(notes).where(notes.c.id == id).values(**n))
     snapshot = None
     if cmd.save_kind == "manual":
@@ -154,7 +162,7 @@ def save(tx, id, cmd, *, user_edit=False):
             .limit(1)
         )
         if latest != n["content_hash"]:
-            snapshot = snapshot_version(tx, n, cmd.operation_id, "manual")
+            snapshot = snapshot_version(tx, n, cmd.operation_id, "manual", asset_ids)
             from .history_limit import rotate
 
             rotate(tx, id, setting(tx.conn, tx.lid, "version_limit", 20))
@@ -187,56 +195,40 @@ def save(tx, id, cmd, *, user_edit=False):
     )
 
 
-def snapshot_version(tx, n, op, kind):
+def snapshot_version(tx, n, op, kind, asset_ids=None):
     vid = uid()
     tx.conn.execute(versions.insert().values(
         id=vid, note_id=n["id"], library_id=tx.lid, title=n["title"], markdown=n["markdown"],
         content_hash=n["content_hash"], operation_id=op, created_at=now(), kind=kind,
     ))
+    if asset_ids is None:
+        asset_ids = parse(n["markdown"]).asset_ids
     for hook in version_hooks:
-        hook(tx, n, vid)
+        hook(tx, asset_ids, vid)
     return vid
 
 
-def restore(tx, id, cmd):
-    n = get(tx.conn, tx.lid, id)
-    require(
-        n["revision"] == int(cmd.current_revision),
-        "REVISION_CONFLICT",
-        "笔记已变化，请重新确认恢复",
-    )
-    v = (
-        tx.conn.execute(
-            select(versions).where(
-                versions.c.id == cmd.version_id,
-                versions.c.note_id == id,
-                versions.c.library_id == tx.lid,
-            )
-        )
-        .mappings()
-        .first()
-    )
-    require(v, "NOT_FOUND", "历史版本不存在", 404)
-    snapshot = snapshot_version(tx, n, cmd.operation_id, "before_restore")
+def restore(tx, current, version, op, previous_ids, document):
     from app.modules.assets.service import saved
     from app.modules.search.service import index
 
-    n.update(
-        title=v["title"],
-        markdown=v["markdown"],
-        content_hash=v["content_hash"],
-        revision=n["revision"] + 1,
-        updated_at=now(),
+    id = current["id"]
+    revision = int(current["revision"]) + 1
+    snapshot = snapshot_version(tx, current, op, "before_restore", previous_ids)
+    stamp = now()
+    values = dict(
+        title=version["title"], markdown=version["markdown"], content_hash=version["content_hash"],
+        revision=revision, updated_at=stamp, content_updated_at=stamp, content_inferred=False,
     )
-    n.update(content_updated_at=n["updated_at"], content_inferred=False)
-    saved(tx, n)
-    index(tx, n)
-    tx.conn.execute(update(notes).where(notes.c.id == id).values(**n))
+    restored = {**current, **values}
+    saved(tx, restored, document)
+    index(tx, restored, document)
+    tx.conn.execute(update(notes).where(notes.c.id == id).values(**values))
     tx.head["search_revision"] += 1
-    tx.change("note", id, n["revision"])
-    event_id = tx.event("note", id, "restore", n["revision"] - 1, n["revision"],
-             delta={"version_id": cmd.version_id, "snapshot_id": snapshot})
-    return {"id": id, "revision": str(n["revision"]), "snapshot_id": snapshot, "event_id": event_id}
+    tx.change("note", id, revision)
+    event_id = tx.event("note", id, "restore", revision - 1, revision,
+             delta={"version_id": version["id"], "snapshot_id": snapshot})
+    return {"id": id, "revision": str(revision), "snapshot_id": snapshot, "event_id": event_id}
 
 
 def check_undo_move(tx, note, target_id, conflict):

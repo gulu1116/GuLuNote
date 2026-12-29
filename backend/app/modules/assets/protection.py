@@ -51,10 +51,10 @@ def dependencies(tx, asset):
         return [reason], digest([aid, reason, asset["capture_id"]])
     n = notes.get(tx.conn, tx.lid, owner)
     reasons = set(tx.conn.scalars(select(refs.c.ref_kind).where(refs.c.asset_id == aid)))
-    if aid in parse(n["markdown"])[1]:
+    if aid in parse(n["markdown"]).asset_ids:
         reasons.add("current")
     for body in tx.conn.scalars(select(versions.c.markdown).where(versions.c.note_id == owner)):
-        if aid in parse(body)[1]:
+        if aid in parse(body).asset_ids:
             reasons.add("version")
     return sorted(reasons), digest([owner, aid, asset["sha256"], n["revision"], sorted(reasons)])
 

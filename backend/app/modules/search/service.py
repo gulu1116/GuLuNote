@@ -18,7 +18,7 @@ def norm(s):
     return unicodedata.normalize("NFC", s).casefold()
 
 
-def index(tx, n):
+def index(tx, n, document=None):
     tx.conn.execute(delete(documents).where(documents.c.note_id == n["id"]))
     tx.conn.execute(
         documents.insert().values(
@@ -32,7 +32,8 @@ def index(tx, n):
         )
     )
     tx.conn.execute(delete(blocks).where(blocks.c.note_id == n["id"]))
-    rows = [dict(note_id=n["id"], block_no=i, **b) for i, b in enumerate(parse(n["markdown"])[2])]
+    parsed = document or parse(n["markdown"])
+    rows = [dict(note_id=n["id"], block_no=i, **b) for i, b in enumerate(parsed.blocks)]
     if rows:
         tx.conn.execute(blocks.insert(), rows)
 

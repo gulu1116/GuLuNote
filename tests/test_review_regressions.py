@@ -210,7 +210,7 @@ def test_interrupted_import_files_are_compensated_and_retry_keeps_ids(client, db
     )
     p = post(client, "/imports/prepare", archive_base64=blob).json()["data"]
 
-    def fail_on_asset(tx, n):
+    def fail_on_asset(tx, n, document):
         if "asset:" in n["markdown"]:
             raise RuntimeError("simulated rollback")
 

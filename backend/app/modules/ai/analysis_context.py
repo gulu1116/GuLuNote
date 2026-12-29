@@ -85,7 +85,7 @@ def directory_context(tx, note):
 
 def split_document(text, max_parts=MAX_PARTS):
     """Prefer parsed block boundaries, retaining every character including whitespace."""
-    boundaries = sorted({b["source_end"] for b in parse(text)[2]})
+    boundaries = sorted({b["source_end"] for b in parse(text).blocks})
     parts, start = [], 0
     while start < len(text) and len(parts) < max_parts:
         limit = min(start + PART_SIZE, len(text))

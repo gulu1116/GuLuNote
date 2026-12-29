@@ -15,6 +15,7 @@ from app.modules.ai.action_routes import CreateAction
 from app.modules.ai.history import readable
 from app.modules.ai.schema import requests, citations
 from app.modules.captures import inline, conversion
+from app.modules.notes.document_parser import TEMPLATES
 from app.modules.captures.models import Id
 from app.modules.notes import service as notes
 from app.modules.notes.schema import notes as note_table
@@ -85,7 +86,7 @@ def preview(db, tx, id):
     require(not row["archived_at"], "INACTIVE_NOTE", "Restore note first")
     path = inline.path_of(tx.conn, tx.lid, row["folder_id"])
     items = []
-    if flags["inline_todos_enabled"]["value"] and not inline.TEMPLATES.intersection(
+    if flags["inline_todos_enabled"]["value"] and not TEMPLATES.intersection(
         path.split("/")
     ):
         document = inline.document(db, tx, "note", row, path, local=True)

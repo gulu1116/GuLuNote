@@ -11,7 +11,6 @@ from app.core.errors import Problem, require
 from app.core.types import uid, now
 from app.infrastructure.schema import heads, jobs
 from app.modules.notes import service as notes
-from app.modules.notes.document_parser import parse
 from app.worker.queue import enqueue, publish
 from .schema import uploads, assets, refs, links
 
@@ -196,8 +195,8 @@ def replace_refs(tx, kind, owner, ids):
         ])
 
 
-def saved(tx, n):
-    ns, ids, _ = parse(n["markdown"])
+def saved(tx, n, document):
+    ns, ids = document.note_ids, document.asset_ids
     if ids:
         ready = tx.conn.scalars(select(assets.c.id).where(
             assets.c.id.in_(ids), assets.c.library_id == tx.lid,
@@ -214,8 +213,8 @@ def saved(tx, n):
         )
 
 
-def version(tx, n, vid):
-    replace_refs(tx, "version", vid, parse(n["markdown"])[1] if n else ())
+def version(tx, ids, vid):
+    replace_refs(tx, "version", vid, ids)
 
 
 def deleted(tx, id):
