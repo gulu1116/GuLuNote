@@ -54,7 +54,7 @@ def register(app):
         request_id: str | None = None,
         include_summary: bool = False,
     ):
-        with db.engine.connect() as conn:
+        with db.snapshot() as conn:
             library = db.identity(conn)
             term = q.strip().casefold()
             q = select(cards).where(
@@ -106,7 +106,7 @@ def register(app):
     def detail(id: str, request: Request):
         from types import SimpleNamespace
 
-        with db.engine.connect() as conn:
+        with db.snapshot() as conn:
             library = db.identity(conn)
             row = service.get(SimpleNamespace(conn=conn, lid=library["id"], library=library), id)
             return response(request, service.detail(conn, library, row))

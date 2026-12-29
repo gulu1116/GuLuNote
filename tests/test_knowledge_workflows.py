@@ -433,3 +433,46 @@ def test_saved_answer_keeps_source_watch_and_requires_confirmation_to_refresh(
         == 200
     )
     assert client.get("/api/v1/ai/cards/" + watch["id"]).json()["data"]["state"] == "current"
+
+
+def test_card_read_keeps_source_title_and_folder_in_one_snapshot(client, db, monkeypatch):
+    from sqlalchemy import event, update
+    from app.core.types import content_hash, name_parts
+    from app.modules.catalog.schema import folders
+    from app.modules.notes.schema import notes
+
+    _, provider = setup(client)
+    sections = client.get("/api/v1/bootstrap").json()["data"]["sections"]
+    root = next(s["root_folder_id"] for s in sections if s["code"] == "work")
+    folder = post(client, "/folders", parent_id=root, name="原目录").json()["data"]["id"]
+    note = post(client, "/notes", folder_id=folder, title="原标题", markdown="测试知识工作流").json()["data"]
+    monkeypatch.setattr(service, "invoke", lambda *args: {"answer": "核对[E1]", "citations": ["E1"]})
+    result = ask(client, db, provider, note, "general")
+    saved = post(client, "/ai/requests/" + result["id"] + "/actions", kind="note").json()["data"]
+    card, = client.get("/api/v1/ai/cards?kind=summary&note_id=" + saved["id"]).json()["data"]["items"]
+    path = "/api/v1/ai/cards/" + card["id"]
+    renamed = False
+
+    def rename_after_read(conn, cursor, statement, *args):
+        nonlocal renamed
+        if not renamed and statement.startswith("SELECT") and "notes.markdown" in statement:
+            renamed = True
+            name, key, hashed = name_parts("新目录")
+            with db.engine.begin() as other:
+                other.execute(update(folders).where(folders.c.id == folder).values(
+                    name=name, name_key=key, name_key_hash=hashed, revision=2))
+                other.execute(update(notes).where(notes.c.id == note["id"]).values(
+                    title="新标题", content_hash=content_hash("新标题", note["markdown"]), revision=2))
+
+    def read():
+        source, = client.get(path).json()["data"]["sources"]
+        return source["current_title"], source["current_path"][-1], source["metadata_changed"]
+
+    engine = client.app.state.db.engine
+    event.listen(engine, "after_cursor_execute", rename_after_read)
+    try:
+        assert read() == ("原标题", "原目录", False)
+    finally:
+        event.remove(engine, "after_cursor_execute", rename_after_read)
+    assert renamed
+    assert read() == ("新标题", "新目录", True)
