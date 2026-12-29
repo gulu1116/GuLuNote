@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { features, featureValues, featureSummary } from "../src/data/features";
+import { features, featureValues, featureSummary, readFeatures } from "../src/data/features";
 import { defaultPreferences } from "../src/data/types";
 import { previewText, excerpt } from "../src/lib/domain";
 
@@ -34,4 +34,35 @@ it("does not expose internal anchors in search or list previews", () => {
   expect(previewText(body)).toBe("## 快速捕捉\n速记\n汇总结束");
   expect(excerpt(body)).toBe("汇总结束");
   expect(previewText("[示例](#user-chapter)")).toBe("[示例](#user-chapter)");
+});
+
+it("reads every stored switch in recovery order and uses the effective AI grant", () => {
+  const order = [
+    "captureEnabled",
+    "periodEnabled",
+    "inlineTodosEnabled",
+    "projectsEnabled",
+    "templatesEnabled",
+    "clipsEnabled",
+    "viewsEnabled",
+    "reportsEnabled",
+    "remindersEnabled",
+    "focusEnabled",
+    "habitsEnabled",
+    "writingEnabled",
+    "occasionsEnabled",
+    "handoffEnabled",
+    "wordHistoryEnabled",
+    "activityHistoryEnabled",
+    "aiEnabled",
+    "automationEnabled",
+  ];
+  expect(Object.keys(readFeatures({}))).toEqual(order);
+  expect(Object.values(readFeatures({})).every((flag) => flag === false)).toBe(true);
+  for (const [key, field] of features) {
+    const p = readFeatures({ [field]: { value: true, effective: false } });
+    expect(p[key]).toBe(field !== "ai_enabled");
+    expect(Object.values(p).filter(Boolean)).toHaveLength(field === "ai_enabled" ? 0 : 1);
+  }
+  expect(readFeatures({ ai_enabled: { value: false, effective: true } }).aiEnabled).toBe(true);
 });

@@ -13,6 +13,7 @@ import {
 import { answerSources, exactScope } from "../lib/question-materials";
 import { confirmScope, type SendPreview } from "../lib/scope-preview";
 import { mergeTask, readTask, sameScope, submitTask } from "./tasks";
+import { readFeatures } from "./features";
 import { readDevice, mergeDevice } from "./device-settings";
 import {
   CancelledSettings,
@@ -654,24 +655,7 @@ async function fetchServer(): Promise<LibraryData> {
       settingsRevision,
       settingsScope: libraryScope(),
       retentionDays: nextSettings.trash_retention_days?.value ?? 0,
-      captureEnabled: nextSettings.capture_enabled?.value ?? false,
-      periodEnabled: nextSettings.period_enabled?.value ?? false,
-      inlineTodosEnabled: nextSettings.inline_todos_enabled?.value ?? false,
-      projectsEnabled: nextSettings.projects_enabled?.value ?? false,
-      templatesEnabled: nextSettings.templates_enabled?.value ?? false,
-      clipsEnabled: nextSettings.clips_enabled?.value ?? false,
-      viewsEnabled: nextSettings.views_enabled?.value ?? false,
-      reportsEnabled: nextSettings.reports_enabled?.value ?? false,
-      remindersEnabled: nextSettings.reminders_enabled?.value ?? false,
-      focusEnabled: nextSettings.focus_enabled?.value ?? false,
-      habitsEnabled: nextSettings.habits_enabled?.value ?? false,
-      writingEnabled: nextSettings.writing_enabled?.value ?? false,
-      occasionsEnabled: nextSettings.occasions_enabled?.value ?? false,
-      handoffEnabled: nextSettings.handoff_enabled?.value ?? false,
-      wordHistoryEnabled: nextSettings.word_history_enabled?.value ?? false,
-      activityHistoryEnabled: nextSettings.activity_history_enabled?.value ?? false,
-      aiEnabled: nextSettings.ai_enabled?.effective ?? false,
-      automationEnabled: nextSettings.automation_enabled?.value ?? false,
+      ...readFeatures(nextSettings),
       historyLimit: nextSettings.version_limit.value,
       attachmentLimit: nextSettings.attachment_max_bytes.value / 1048576,
       timezone: nextSettings.timezone?.value || "Asia/Shanghai",

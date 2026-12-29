@@ -102,27 +102,9 @@ export type Asset = {
   url?: string;
   createdAt: string;
 };
-export type Preferences = {
+export type Preferences = import("./features").FeaturePreferences & {
   deviceOrigin?: import("./device-settings").DeviceOrigin;
   retentionDays?: number;
-  captureEnabled?: boolean;
-  periodEnabled?: boolean;
-  inlineTodosEnabled?: boolean;
-  projectsEnabled?: boolean;
-  templatesEnabled?: boolean;
-  clipsEnabled?: boolean;
-  viewsEnabled?: boolean;
-  reportsEnabled?: boolean;
-  remindersEnabled?: boolean;
-  focusEnabled?: boolean;
-  habitsEnabled?: boolean;
-  writingEnabled?: boolean;
-  occasionsEnabled?: boolean;
-  handoffEnabled?: boolean;
-  wordHistoryEnabled?: boolean;
-  activityHistoryEnabled?: boolean;
-  aiEnabled?: boolean;
-  automationEnabled?: boolean;
   settingsRevision?: string;
   settingsScope?: string;
   fontSize: number;
