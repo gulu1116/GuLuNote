@@ -6,10 +6,9 @@ import json
 import re
 from unicodedata import unidata_version
 
+from sqlalchemy import and_, func, or_, select, true
 
-from sqlalchemy import and_, func, or_, select
-
-from app.core.errors import require
+from app.core.errors import Problem, require
 from app.core.types import canonical, digest
 from . import dates
 from .links import signed_rows
@@ -19,18 +18,6 @@ from .schema import task_links, tasks
 def revision(conn, lid):
     # Tasks are retained. Every insertion or effective change advances this sum.
     return str(conn.scalar(select(func.sum(tasks.c.revision)).where(tasks.c.library_id == lid)) or 0)
-
-
-def date_filter(conn, query, view, anchor, zone):
-    # 按库区逐项判交集，只读时间列，避免全量加载说明正文或依赖 MySQL 时区表。
-    if view == "none":
-        return and_(tasks.c.plan_kind == "none", tasks.c.start_date.is_(None),
-                    tasks.c.due_date.is_(None), tasks.c.start_utc.is_(None), tasks.c.end_utc.is_(None))
-    keys = ("id","plan_kind","plan_start","start_date","start_utc","due_date","end_utc")
-    projection = query.with_only_columns(*(tasks.c[k] for k in keys))
-    with conn.execute(projection.execution_options(yield_per=128)) as stream:
-        ids = [r["id"] for r in stream.mappings() if dates.in_view(r, view, anchor, zone)]
-    return tasks.c.id.in_(ids)
 
 
 def signature(key, raw):
@@ -49,28 +36,40 @@ def after(cursor, key, binding):
     return or_(tasks.c.updated_at < stamp, and_(tasks.c.updated_at == stamp, tasks.c.id > id))
 
 
-def keyword_page(conn, query, q, boundary, limit):
+def keyword_candidate(text, needle):
     # Unicode 15.0 折叠不删除字符，且下列汉字仅能由自身产生。因此匹配
     # 必含同一连续原文。仅取短片段作必要条件，最终仍以完整 casefold 为准。
-    needle = q.casefold()
-    text = func.concat(tasks.c.title, " ", tasks.c.description)
     if unidata_version == "15.0.0" and (han := re.search(r"[\u4e00-\u9fff]{1,16}", needle)):
-        candidate = func.locate(han.group(), text) > 0
-    else:
-        # LOWER 不能替代 casefold（如 ß→ss），保留所有非 ASCII 候选。
-        candidate = func.length(text) != func.char_length(text)
-        if needle.isascii():
-            candidate = or_(candidate, func.locate(needle, func.lower(text)) > 0)
-    ordered = query.order_by(tasks.c.updated_at.desc(), tasks.c.id)
-    scan = ordered.where(candidate).with_only_columns(tasks.c.id, text, boundary)
-    total = 0
-    ids = []
-    with conn.execute(scan.execution_options(yield_per=32)) as stream:
-        for tid, content, in_page in stream:
-            if needle in content.casefold():
-                total += 1
-                if in_page and len(ids) < limit + 1:
-                    ids.append(tid)
+        return func.locate(han.group(), text) > 0
+    # LOWER 不能替代 casefold（如 ß→ss），保留所有非 ASCII 候选。
+    candidate = func.length(text) != func.char_length(text)
+    if needle.isascii():
+        return or_(candidate, func.locate(needle, func.lower(text)) > 0)
+    return candidate
+
+
+def filtered_page(conn, ordered, q, window, zone, boundary, limit):
+    # 日期和全文折叠在同一有序流中判断。只保留当前页和一条续页记录。
+    fields = [tasks.c.id, boundary.label("in_page")]
+    if window:
+        fields.extend((tasks.c.plan_kind, tasks.c.plan_start, tasks.c.start_date,
+                       tasks.c.start_utc, tasks.c.due_date, tasks.c.end_utc))
+    scan = ordered
+    if q:
+        needle = q.casefold()
+        text = func.concat(tasks.c.title, " ", tasks.c.description)
+        scan = scan.where(keyword_candidate(text, needle))
+        fields.append(text.label("content"))
+    total, ids = 0, []
+    with conn.execute(scan.with_only_columns(*fields).execution_options(yield_per=32)) as stream:
+        for task in stream.mappings():
+            if window and not window.matches(task, dates.bounds(task, zone)):
+                continue
+            if q and needle not in task["content"].casefold():
+                continue
+            total += 1
+            if task["in_page"] and len(ids) <= limit:
+                ids.append(task["id"])
     rows = conn.execute(ordered.where(tasks.c.id.in_(ids))).mappings().all() if ids else []
     return total, rows
 
@@ -96,18 +95,28 @@ def page(db, conn, view, anchor_date, completed, q, note_id, cursor, limit, stat
     if completed is not None:
         query = query.where(tasks.c.completed_at.is_not(None) if completed
                             else tasks.c.completed_at.is_(None))
-    if view != "all":
-        query = query.where(date_filter(conn, query, view, anchor_date or today, timezone))
+    window = None
+    if view == "none":
+        query = query.where(tasks.c.plan_kind == "none", tasks.c.start_date.is_(None),
+                            tasks.c.due_date.is_(None), tasks.c.start_utc.is_(None),
+                            tasks.c.end_utc.is_(None))
+    elif view != "all":
+        try:
+            window = dates.view_window(view, anchor_date or today, timezone)
+        except (Problem, OverflowError):
+            # 空列表从未解析过日期。维持先判断状态、再校验日期、最后过滤笔记的顺序。
+            if conn.scalar(query.with_only_columns(tasks.c.id).limit(1)) is not None:
+                raise
     if note_id:
         query = query.where(tasks.c.id.in_(select(task_links.c.task_id)
                                           .where(task_links.c.note_id == note_id)))
-    boundary = after(cursor, key, binding) if cursor else True
-    if q:
-        total, rows = keyword_page(conn, query, q, boundary, limit)
+    boundary = after(cursor, key, binding) if cursor else true()
+    ordered = query.order_by(tasks.c.updated_at.desc(), tasks.c.id)
+    if q or window:
+        total, rows = filtered_page(conn, ordered, q, window, timezone, boundary, limit)
     else:
         total = conn.scalar(select(func.count()).select_from(query.subquery()))
-        rows = conn.execute(query.where(boundary).order_by(tasks.c.updated_at.desc(), tasks.c.id)
-                           .limit(limit + 1)).mappings().all()
+        rows = conn.execute(ordered.where(boundary).limit(limit + 1)).mappings().all()
     token = None
     if len(rows) > limit:
         last = rows[limit - 1]

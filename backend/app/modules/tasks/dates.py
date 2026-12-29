@@ -187,14 +187,18 @@ class Window:
         return start < self.stop and self.start < stop
 
 
+def view_window(view, anchor, zone):
+    start, stop = period(view, first_day(view, anchor))
+    return Window(start, stop, zone, view)
+
+
 def in_view(t, view, anchor, zone="Asia/Shanghai"):
     if view == "all":
         return True
     if view == "none":
         s, e = bounds(t, zone)
         return not s and not e and t["plan_kind"] == "none"
-    start, stop = period(view, first_day(view, anchor))
-    return Window(start, stop, zone, view).matches(t, bounds(t, zone))
+    return view_window(view, anchor, zone).matches(t, bounds(t, zone))
 
 
 def period(kind, start):

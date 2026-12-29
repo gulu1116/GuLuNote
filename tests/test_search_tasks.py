@@ -133,3 +133,37 @@ def test_deadline_only_and_long_term_goals_are_visible_in_date_views(client):
     rows = client.get("/api/v1/tasks?view=day&anchor_date=2027-01-01").json()["data"]["items"]
     assert [r["id"] for r in rows] == [due["id"]]
     assert not client.get("/api/v1/tasks?view=week&anchor_date=2027-01-04").json()["data"]["items"]
+
+
+def test_task_date_pages_count_before_cursor_and_filter_before_limit(client, db):
+    from datetime import datetime
+
+    from app.core.types import uid
+    from app.modules.tasks.schema import task_links, tasks
+
+    params = dict(view="month", anchor_date="9999-12-31", limit=2)
+    assert client.get("/api/v1/tasks", params=params).json()["data"]["total"] == 0
+    note = post(client, "/notes", title="资料").json()["data"]["id"]
+    stamp = datetime(2026, 12, 1)
+    ids = sorted(uid() for _ in range(41))
+    rows = [
+        dict(id=tid, title="月度", description="Straße" if i % 2 else "摘要",
+             plan_kind="none", due_date=date(2026, 11 if i % 3 == 0 else 12, 30),
+             revision=1, created_at=stamp, updated_at=stamp)
+        for i, tid in enumerate(ids)
+    ]
+    with db.engine.begin() as conn:
+        conn.execute(tasks.insert().values(library_id=db.identity(conn)["id"]), rows)
+        conn.execute(task_links.insert(), [
+            dict(task_id=tid, note_id=note, is_broken=False) for tid in ids[:35]
+        ])
+    params.update(q="月度 STRASSE", note_id=note)
+    assert client.get("/api/v1/tasks", params=params).status_code == 422
+    params["anchor_date"] = "2026-12-17"
+    expected = [tid for i, tid in enumerate(ids[:35]) if i % 2 and i % 3]
+    for start in range(0, len(expected), 2):
+        page = client.get("/api/v1/tasks", params=params).json()["data"]
+        assert page["total"] == len(expected)
+        assert [r["id"] for r in page["items"]] == expected[start:start + 2]
+        assert page["has_more"] == bool(page["next_cursor"]) == (start + 2 < len(expected))
+        params["cursor"] = page["next_cursor"]
