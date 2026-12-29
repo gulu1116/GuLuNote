@@ -46,7 +46,7 @@ def register(app):
             access.permit(tx, "capture")
             access.verify(tx, cmd)
             row, state = service.original(db, tx, id, cmd)
-            return response(request, service.time_preview(db, tx, row, state, cmd), tx.epoch)
+            return response(request, service.time_preview(tx, row, state, cmd), tx.epoch)
 
     @app.post("/api/v1/captures/{id}/attach-day")
     def attach(request: Request, id: str, cmd: Attach):

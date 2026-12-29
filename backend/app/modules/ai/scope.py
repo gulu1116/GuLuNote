@@ -10,7 +10,6 @@ from app.platform.files import file_sha256
 from app.core.types import digest
 from app.core.errors import Problem, require
 from app.infrastructure import lan_scope
-from app.infrastructure.edit import proof
 from app.infrastructure.schema import jobs
 from app.infrastructure.uow import internal, access
 from app.modules import features
@@ -170,7 +169,7 @@ def review(db, tx, cmd, preview=False):
         "服务或权限": ("provider", "authorization_version", "feature_version"),
     }
     checks = [digest([[v[k] for k in keys] for v in views]) for keys in groups.values()]
-    signature = proof(db, tx.conn, tx.library, "ai-scope", p, binding)["edit_token"]
+    signature = tx.sign("ai-scope", p, binding)["edit_token"]
     token = ".".join([*checks, signature])
     if preview:
         return dict(expires=expires, confirmation=token, previews=views)

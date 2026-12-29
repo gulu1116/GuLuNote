@@ -12,7 +12,7 @@ from sqlalchemy import select, update
 
 from app.core.errors import Problem, require
 from app.core.types import Id, Input, digest, iso, now, uid
-from app.infrastructure.edit import check, proof
+from app.infrastructure.edit import check
 from app.modules.notes.proofs import note_proof
 from app.modules.tasks.links import task_proof
 from app.infrastructure.schema import events
@@ -176,7 +176,7 @@ def preview(db, tx, cmd):
         dependencies["tags"] = [list(r) for r in selected]
         require(len(dependencies["tags"]) == len(fields.tag_ids), "INVALID_INPUT", "Check tags", 422)
     inputs = cmd.model_dump(mode="json", exclude={"operation_id", "preview_token"}, exclude_unset=True)
-    sign = proof(db, tx.conn, tx.library, "conversion_preview", state,
+    sign = tx.sign("conversion_preview", state,
                  [inputs, dependencies, state["targets"], body, linked, title])
     result = dict(title=title.strip(), markdown=body, assets=linked,
                   existing=existing if not cmd.another else None, preview_token=sign["edit_token"])
@@ -287,7 +287,7 @@ def undo_state(db, tx, cid):
             raise
         current = None
     relationships = state["targets"]
-    signed = proof(db, tx.conn, tx.library, "conversion_undo", {"id": cid, "revision": 1},
+    signed = tx.sign("conversion_undo", {"id": cid, "revision": 1},
                    [result(row), state["edit_token"], relationships, current])
     return ({**signed, "can_recycle": row["target_type"] != "project" and current == row["target_hash"], "available": current is not None},
             row, source_row, relationships)

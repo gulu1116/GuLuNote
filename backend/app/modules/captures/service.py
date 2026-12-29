@@ -8,7 +8,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.core.errors import Problem, require
 from app.core.types import digest, now
-from app.infrastructure.edit import check, proof
+from app.infrastructure.edit import check
 from app.infrastructure.schema import events
 from app.modules.assets.jobs import enqueue_assets
 from app.modules.assets.schema import assets, refs, uploads
@@ -135,14 +135,14 @@ def create(db, tx, cmd):
     return receipt(db, tx, row)
 
 
-def time_preview(db, tx, row, state, cmd):
+def time_preview(tx, row, state, cmd):
     require(cmd.captured_at, "INVALID_INPUT", "Choose the corrected time", 422)
     day = day_key(cmd.captured_at, row["timezone"])
     dest = diary.projection(tx.conn, tx.lid, {**row, "day_key": day})
     values = dict(before=state["day_key"], after=str(day), note_id=state["note_id"],
                   target_id=dest["note_id"], target_revision=dest["note_revision"],
                   captured_at=cmd.captured_at.isoformat(), source_token=state["edit_token"])
-    token = proof(db, tx.conn, tx.library, "capture_time", state, values)
+    token = tx.sign("capture_time", state, values)
     return {**values, "preview_token": token["edit_token"]}
 
 
@@ -171,7 +171,7 @@ def mutate(db, tx, cid, cmd, action):
         if cmd.processed is not None:
             values["processed"] = cmd.processed
         if cmd.captured_at is not None:
-            preview = time_preview(db, tx, row, state, cmd)
+            preview = time_preview(tx, row, state, cmd)
             require(cmd.preview_token and hmac.compare_digest(cmd.preview_token.encode(),
                     preview["preview_token"].encode()), "PREVIEW_CHANGED", "Review the affected days")
             day = day_key(cmd.captured_at, row["timezone"])

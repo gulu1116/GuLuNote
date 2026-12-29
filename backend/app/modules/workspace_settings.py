@@ -9,7 +9,7 @@ from pydantic import Field, StrictInt
 from sqlalchemy import select, update
 from app.core.errors import Problem, require
 from app.core.types import Counter, Expected, Input, Write
-from app.infrastructure.edit import proof, check
+from app.infrastructure.edit import check
 from app.infrastructure.schema import libraries, jobs
 from app.infrastructure.uow import locked_tx
 from app.http import response, write_command
@@ -61,7 +61,7 @@ def valid(key, value):
     return False
 
 
-def review(db, tx, cmd, expires):
+def review(tx, cmd, expires):
     current, state = features.read(tx.conn, tx.library)
     changes = {}
     for item in cmd.changes:
@@ -116,14 +116,14 @@ def review(db, tx, cmd, expires):
     )
     if history_only:
         impact["history_only"] = True
-    signature = proof(db, tx.conn, tx.library, "settings", {
+    signature = tx.sign("settings", {
         "id": tx.lid, "revision": state["revision"]
     }, impact)
     return impact, signature
 
 
-def commit(db, tx, cmd):
-    impact, signature = review(db, tx, cmd, cmd.expires)
+def commit(tx, cmd):
+    impact, signature = review(tx, cmd, cmd.expires)
     check(cmd, signature, cmd.expected_revision)
     require(cmd.expires > time.time() and cmd.confirmed == impact["confirmed"],
             "PREVIEW_CHANGED", "Review the impact and confirm each scope")
@@ -188,12 +188,12 @@ def register(app):
                     "LIBRARY_EPOCH_CHANGED", "Reconnect to the library")
             require(cmd.authorization_version == str(tx.head["authorization_version"]),
                     "AUTHORIZATION_CHANGED", "Review permissions", 403)
-            impact, signature = review(db, tx, cmd, int(time.time()) + 300)
+            impact, signature = review(tx, cmd, int(time.time()) + 300)
             return response(request, {**impact, "edit_token": signature["edit_token"]}, tx.epoch)
 
     @app.post("/api/v1/settings/batch")
     def batch(cmd: Batch, request: Request):
-        return write_command(request, cmd, lambda tx: commit(db, tx, cmd))
+        return write_command(request, cmd, lambda tx: commit(tx, cmd))
 
 
 def register_legacy(app):

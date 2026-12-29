@@ -6,7 +6,7 @@ from pydantic import Field
 from sqlalchemy import select
 from app.core.errors import require
 from app.core.types import Id, Input, Expected, uid, digest, name_parts
-from app.infrastructure.edit import check, proof
+from app.infrastructure.edit import check
 from app.modules.notes.proofs import note_proof
 from app.infrastructure.uow import locked_tx
 from app.http import response, write_command
@@ -134,7 +134,7 @@ def preview(db, tx, id):
     )
     for item in items:
         item["duplicate"] = item["title"] in duplicates
-    token = proof(db, tx.conn, tx.library, "handoff", row, [row["content_hash"], items, options])
+    token = tx.sign("handoff", row, [row["content_hash"], items, options])
     return row, dict(
         proof=token,
         title=row["title"],

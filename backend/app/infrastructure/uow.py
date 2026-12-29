@@ -6,6 +6,7 @@ from sqlalchemy import select, update
 from app.core.errors import require
 from app.core.types import now, uid
 from . import lan_scope
+from .edit import proof_factory
 from .schema import heads, changes, events
 
 
@@ -28,21 +29,22 @@ def locked_tx(db, conn):
         require(
             session[:2] == (lib["id"], lib["epoch"]), "LIBRARY_EPOCH_CHANGED", "Refresh the library"
         )
-    return Tx(conn, current, head)
+    return Tx(db, conn, current, head)
 
 
 class ReadContext:
     """Library identity and connection for read-only operations."""
 
-    def __init__(self, conn, library):
+    def __init__(self, conn, library, head=None):
         self.conn, self.library = conn, dict(library)
+        self.head = dict(head) if head is not None else None
         self.lid, self.epoch = library["id"], library["epoch"]
 
 
 class Tx(ReadContext):
-    def __init__(self, conn, library, head):
-        super().__init__(conn, library)
-        self.head = dict(head)
+    def __init__(self, db, conn, library, head):
+        super().__init__(conn, library, head)
+        self.sign = proof_factory(db, conn, self.library, head=self.head)
         self.operation_id = uid()
         self.source = "worker"
         self._log = None

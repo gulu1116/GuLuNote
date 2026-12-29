@@ -6,7 +6,7 @@ from sqlalchemy import select, update
 from app.core.types import Command, Empty, Counter, uid, now, iso, name_parts
 from app.core.errors import require
 from app.http import response, write_command
-from app.infrastructure.uow import Tx
+from app.infrastructure.uow import ReadContext
 from app.infrastructure.schema import jobs, heads
 from app.modules.catalog.service import folder
 from . import configuration
@@ -36,8 +36,9 @@ def register(app):
         with db.snapshot() as conn:
             library = db.identity(conn)
             lid = library["id"]
-            head = conn.execute(select(heads).where(heads.c.library_id == lid)).mappings().one()
-            tx = Tx(conn, library, head)
+            head = conn.execute(select(heads.c.tree_revision, heads.c.authorization_version)
+                                .where(heads.c.library_id == lid)).mappings().one()
+            tx = ReadContext(conn, library, head)
             state = features.read(conn, library)[1]
             if preview:
                 require(app.state.management, "LOCAL_ONLY", "请在服务电脑管理自动整理规则", 403)

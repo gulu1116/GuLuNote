@@ -12,26 +12,25 @@ def proof(db, conn, library, kind, row, state):
     return proof_factory(db, conn, library)(kind, row, state)
 
 
-def proof_factory(db, conn, library):
-    """只在当前读事务内复用授权版本。单项写入仍在锁内重新创建。"""
-    version = conn.scalar(select(heads.c.authorization_version).where(heads.c.library_id == library["id"]))
-    return _signer(db, conn, library, version)
-
-
 def library_proof(db, conn, library, kind, state, head=None):
     """目录页从同一行取得授权与修订。写入入口传入刚锁定的库头。"""
     if head is None:
         head = conn.execute(
-            select(heads.c.last_change_seq, heads.c.authorization_version)
+            select(heads.c.library_id, heads.c.last_change_seq, heads.c.authorization_version)
             .where(heads.c.library_id == library["id"])
         ).mappings().first()
     require(head is not None, "LIBRARY_EPOCH_CHANGED", "Refresh the library")
-    sign = _signer(db, conn, library, head["authorization_version"])
+    sign = proof_factory(db, conn, library, head=head)
     return sign(kind, dict(id=library["id"], revision=head["last_change_seq"]), state)
 
 
-def _signer(db, conn, library, version):
+def proof_factory(db, conn, library, *, head=None):
+    """Bind only the current transaction's authorization, never its signing key or LAN scope."""
     lid, epoch = library["id"], library["epoch"]
+    if head is None:
+        version = conn.scalar(select(heads.c.authorization_version).where(heads.c.library_id == lid))
+    else:
+        version = head["authorization_version"]
     require(version is not None, "LIBRARY_EPOCH_CHANGED", "Refresh the library")
     transaction = conn.get_transaction()
 
@@ -40,7 +39,8 @@ def _signer(db, conn, library, version):
             transaction is not None
             and transaction.is_active
             and conn.get_transaction() is transaction
-            and (library["id"], library["epoch"]) == (lid, epoch),
+            and (library["id"], library["epoch"]) == (lid, epoch)
+            and (head is None or (head["library_id"], head["authorization_version"]) == (lid, version)),
             "LIBRARY_EPOCH_CHANGED",
             "Refresh the library",
         )

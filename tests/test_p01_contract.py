@@ -6,6 +6,32 @@ from app.main import create_app
 from app.infrastructure.runtime_gate import atomic_json
 
 
+def test_locked_signer_has_the_original_scope_and_expires_with_the_transaction(db, sql_calls):
+    import pytest
+    from app.core.errors import Problem
+    from app.infrastructure.edit import proof
+    from app.infrastructure.uow import locked_tx
+
+    with db.engine.connect() as conn:
+        with conn.begin():
+            tx = locked_tx(db, conn)
+            row = dict(id=uid(), revision=2)
+            original = proof(db, conn, tx.library, "task", row, ["范围"])
+            sql_calls.clear()
+            assert tx.sign("task", row, ["范围"]) == original
+            assert tx.sign("note", row, ["范围"])["edit_token"] != original["edit_token"]
+            assert tx.sign("task", row, [])["edit_token"] != original["edit_token"]
+            assert not sql_calls
+            tx.head["authorization_version"] += 1
+            with pytest.raises(Problem, match="Refresh the library"):
+                tx.sign("task", row, ["范围"])
+            tx.head["authorization_version"] -= 1
+        with conn.begin():
+            assert proof(db, conn, tx.library, "task", row, ["范围"]) == original
+            with pytest.raises(Problem, match="Refresh the library"):
+                tx.sign("task", row, ["范围"])
+
+
 def test_protection(db):
     def counts():
         with db.engine.connect() as conn:

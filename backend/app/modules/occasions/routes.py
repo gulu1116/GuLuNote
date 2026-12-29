@@ -71,13 +71,13 @@ def signed(sign, row):
     )
 
 
-def original(db, tx, id, cmd):
+def original(tx, id, cmd):
     options = permit(tx.conn, tx.library)
     old = (
         tx.conn.execute(select(o).where(o.c.id == id, o.c.library_id == tx.lid)).mappings().first()
     )
     require(old, "NOT_FOUND", "Occasion unavailable", 404)
-    check(cmd, signed(proof_factory(db, tx.conn, tx.library), old), cmd.expected_revision)
+    check(cmd, signed(tx.sign, old), cmd.expected_revision)
     return old, options
 
 
@@ -105,8 +105,8 @@ def can_move(task, day, today):
     )
 
 
-def edit(db, tx, id, cmd):
-    old, options = original(db, tx, id, cmd)
+def edit(tx, id, cmd):
+    old, options = original(tx, id, cmd)
     values = info(cmd)
     if cmd.sync:
         today = dates.Clock(options["timezone"]).today
@@ -144,8 +144,8 @@ def rules(cmd, clock):
     return valid, missed
 
 
-def schedule(db, tx, id, cmd):
-    old, options = original(db, tx, id, cmd)
+def schedule(tx, id, cmd):
+    old, options = original(tx, id, cmd)
     clock = dates.Clock(options["timezone"])
     day = occurrence(old["target_date"], old["recurrence"], clock.today)
     require(old["state"] == "active" and day == cmd.day, "REVISION_CONFLICT", "Review occurrence")
@@ -244,8 +244,8 @@ def register(app):
 
     @app.patch("/api/v1/occasions/{id}")
     def change(request: Request, id: str, cmd: Edit):
-        return write_command(request, cmd, lambda tx: edit(db, tx, id, cmd))
+        return write_command(request, cmd, lambda tx: edit(tx, id, cmd))
 
     @app.post("/api/v1/occasions/{id}/schedule")
     def link(request: Request, id: str, cmd: Schedule):
-        return write_command(request, cmd, lambda tx: schedule(db, tx, id, cmd))
+        return write_command(request, cmd, lambda tx: schedule(tx, id, cmd))
