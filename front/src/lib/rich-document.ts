@@ -92,10 +92,31 @@ export function serializeRichDocument(doc: JSONContent): string {
 export function richDocument(source: string) {
   const content = parseRichDocument(source);
   const original = JSON.stringify(content);
+  const last = content.content?.at(-1);
+  const tail = last?.type === "paragraph" ? undefined : JSON.stringify(last);
   return {
     content,
-    serialize: (doc: JSONContent) =>
-      JSON.stringify(doc) === original ? source : serializeRichDocument(doc),
+    serialize(doc: JSONContent) {
+      const end = doc.content?.at(-1);
+      // Tiptap adds an empty caret paragraph after a terminal block. Only
+      // suppress it while that block is unchanged and nothing follows it.
+      if (
+        tail &&
+        end?.type === "paragraph" &&
+        !end.content?.length &&
+        JSON.stringify(doc.content?.at(-2)) === tail
+      ) {
+        doc = { ...doc, content: doc.content!.slice(0, -1) };
+        if (JSON.stringify(doc) === original) return source;
+        return (
+          serializeRichDocument(doc).trimEnd() +
+          source.slice(source.trimEnd().length)
+        );
+      }
+      return JSON.stringify(doc) === original
+        ? source
+        : serializeRichDocument(doc);
+    },
   };
 }
 
