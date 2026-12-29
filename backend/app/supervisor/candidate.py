@@ -4,13 +4,12 @@ from contextlib import contextmanager
 from pathlib import Path
 import re
 
-from alembic import command
 from sqlalchemy import and_, create_engine, inspect, select
 from app.core.types import digest
-from app.desktop.roles import alembic_config
 from app.infrastructure.schema import metadata
 from app.infrastructure.runtime_gate import atomic_json
 from app.platform.files import durable_write
+from .migrations import upgrade
 from .inventory import HEAD, capture, columns, convert, decode, encode, inventory, schema, valid
 
 
@@ -38,14 +37,6 @@ def isolated(db, name):
         yield engine
     finally:
         engine.dispose()
-
-
-def upgrade(engine, version):
-    with engine.begin() as conn:
-        cfg = alembic_config()
-        cfg.attributes["connection"] = conn
-        command.upgrade(cfg, version)
-        valid(schema(conn) == version, "Unexpected migration head")
 
 
 def quarantine(tables, epoch):

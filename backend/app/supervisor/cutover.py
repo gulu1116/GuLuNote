@@ -10,7 +10,8 @@ from app.core.types import uid, digest, now
 from app.infrastructure.db import Database
 from app.infrastructure.runtime_gate import atomic_json
 from app.platform.files import durable_write, file_sha256
-from .backup import maintenance, models, publish_backup
+from app.modules import models
+from .backup import maintenance, publish_backup
 from .candidate import build, isolated, load, collection_hits
 from .inventory import (
     HEAD,

@@ -2,7 +2,7 @@ from alembic import context
 from app.core.config import Config
 from app.infrastructure.db import Database
 from app.infrastructure.schema import metadata
-from app.supervisor.backup import models
+from app.modules import models
 
 
 # The installed trial-schema CLI starts in a fresh process, without the API.

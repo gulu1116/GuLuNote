@@ -11,20 +11,11 @@ from app.core.config import Config
 from app.core.errors import require
 from app.core.types import iso, now
 from app.infrastructure.db import Database
-from app.infrastructure.schema import metadata as metadata
+from app.modules import models
 from app.infrastructure.runtime_gate import atomic_json
 from app.modules.transfer.archive import pack
 from app.platform import locks
-from .inventory import capture, encode as encode, read_package, OLD, strip_authority
-
-
-def models():
-    from importlib import import_module
-    from app.modules import MODULES
-
-    for name in MODULES:
-        if name != "sync":
-            import_module(f"app.modules.{name}.schema")
+from .inventory import capture, read_package, OLD, strip_authority
 
 
 @contextmanager

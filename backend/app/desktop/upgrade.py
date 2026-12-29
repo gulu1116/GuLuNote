@@ -58,7 +58,7 @@ def connection_config(config):
 def needs_upgrade(config, target):
     from app.infrastructure.db import Database
     from app.supervisor.inventory import HEAD, OLD, SAFETY, schema, valid
-    from app.supervisor.backup import models
+    from app.modules import models
 
     models()
 

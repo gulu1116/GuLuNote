@@ -5,35 +5,14 @@ import runpy
 import sys
 from pathlib import Path
 
-from app.platform.processes import MODULES, resource_root
-
-
-def alembic_config():
-    from alembic.config import Config
-    from alembic.script import ScriptDirectory
-    from app.supervisor.inventory import HEAD
-
-    # Wheels and source installs place migrations alongside app. PyInstaller
-    # stages the same tree under the bundle's backend directory.
-    backend = (
-        resource_root() / "backend" if hasattr(sys, "_MEIPASS")
-        else Path(__file__).resolve().parents[2]
-    )
-    migrations = backend / "migrations"
-    if not all((migrations / name).is_file() for name in ("env.py", "script.py.mako")):
-        raise RuntimeError("Missing migration resources")
-    config = Config()
-    config.set_main_option("script_location", str(migrations).replace("%", "%%"))
-    if ScriptDirectory.from_config(config).get_heads() != [HEAD]:
-        raise RuntimeError("Migration head does not match this build")
-    return config
+from app.platform.processes import MODULES
+from app.supervisor.migrations import alembic_config, upgrade
 
 
 def migrate(*, initialize_empty=False, cfg=None):
     from sqlalchemy import inspect
-    from app.supervisor.candidate import upgrade
     from app.supervisor.inventory import HEAD, valid, schema
-    from app.supervisor.backup import models
+    from app.modules import models
     from app.core.config import Config
     from app.infrastructure.db import Database
     from app.modules.catalog.service import initialize
@@ -101,7 +80,6 @@ def main(argv=None):
         from sqlalchemy import inspect
         from app.core.config import Config
         from app.infrastructure.db import Database
-        from app.supervisor.candidate import upgrade
         from app.supervisor.inventory import HEAD, valid
 
         db = Database(Config.load())

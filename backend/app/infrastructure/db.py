@@ -39,7 +39,7 @@ class Database:
 
     def verify(self):
         from app.supervisor.inventory import HEAD, schema
-        from app.supervisor.backup import models
+        from app.modules import models
 
         models()
         with self.engine.connect() as conn:

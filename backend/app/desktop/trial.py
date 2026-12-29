@@ -157,7 +157,7 @@ class SourceDatabase(Database):
     def __init__(self, cfg, config, mysql):
         super().__init__(cfg)
         try:
-            from app.supervisor.backup import models
+            from app.modules import models
             from app.supervisor.inventory import schema
 
             models()
