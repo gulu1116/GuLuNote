@@ -1,5 +1,6 @@
 """以库头锁保护的选择快照限制确认范围。"""
 
+from collections import defaultdict
 from datetime import timedelta
 from types import SimpleNamespace
 from typing import Literal
@@ -10,6 +11,8 @@ from sqlalchemy import select, update
 
 from app.core.errors import Problem, require
 from app.core.types import Command, Counter, Input, uid, now, iso, name_parts
+from app.modules.catalog.queries import blocked_descendants
+from app.modules.catalog.service import require_folder
 from app.main import respond
 from app.infrastructure.uow import transact
 from app.modules.catalog.schema import folders, note_tags, sections, tags
@@ -79,7 +82,9 @@ def eligibility(tx, params, selected):
     action, target, value = params["action"], params["target"], params["value"]
     current = {r.id: r for r in tx.conn.execute(
         select(notes.c.id, notes.c.revision, notes.c.folder_id, notes.c.is_favorite,
-               notes.c.archived_at, sections.c.code)
+               notes.c.archived_at, notes.c.manual_folder, sections.c.code,
+               folders.c.library_id.label("folder_owner"),
+               folders.c.id.in_(blocked_descendants()).label("blocked"))
         .join(folders, folders.c.id == notes.c.folder_id)
         .join(sections, sections.c.id == folders.c.section_id)
         .where(notes.c.library_id == tx.lid, notes.c.state == "active",
@@ -111,7 +116,7 @@ def eligibility(tx, params, selected):
                 or action == "favorite" and bool(row.is_favorite) == value):
             return "NO_CHANGES"
 
-    return {nid: why for nid, rev in selected.items() if (why := reason(nid, rev))}
+    return {nid: why for nid, rev in selected.items() if (why := reason(nid, rev))}, current
 
 
 def preview(tx, cmd):
@@ -128,7 +133,7 @@ def preview(tx, cmd):
     if cmd.matching:
         params["matching"] = cmd.matching.model_dump()
     bid, expiry = uid(), now() + timedelta(minutes=5)
-    reasons = eligibility(tx, params, selected)
+    reasons, _ = eligibility(tx, params, selected)
     groups = {"ready": [], "conflict": [], "skipped": []}
     rows, impacts = [], {}
     for nid, rev in selected.items():
@@ -146,20 +151,18 @@ def preview(tx, cmd):
                 revisions=selected, expires_at=iso(expiry))
 
 
-def apply_item(db, tx, params, item, batch_id):
-
-    nid, revision = item["note_id"], str(item["revision"])
-    row = editing.detail(db, tx.conn, tx.library, nid)
-    require(row["revision"] == revision, "REVISION_CONFLICT", "Recheck this note")
-    action, target = params["action"], params["target"]
-    value = params["value"]
+def apply_item(tx, params, row, batch_id):
+    nid, revision = row["id"], row["revision"]
+    require_folder(row["folder_owner"] == tx.lid, row["blocked"])
+    action, target, value = params["action"], params["target"], params["value"]
     if action == "archive":
+        row["archived_at"] = iso(row["archived_at"])
         lifecycle.archive(tx, row, value, batch_id=batch_id)
     elif action == "favorite":
-        if row["is_favorite"] != value:
-            editing.flag(tx, row, "is_favorite", value)
-            tx.event("note", nid, action, int(revision), int(revision)+1,
-                     delta={"is_favorite": value, "previous": row["is_favorite"], "batch_id": batch_id})
+        # The locked selection already checked both the section and the previous flag.
+        editing.revise(tx, row, {"is_favorite": value})
+        tx.event("note", nid, action, revision, revision + 1,
+                 delta={"is_favorite": value, "previous": row["is_favorite"], "batch_id": batch_id})
     elif action != "export":
         fields = {
             "move": dict(target_folder_id=target, expected_tree_revision=params["tree_revision"]),
@@ -168,10 +171,10 @@ def apply_item(db, tx, params, item, batch_id):
         }
         editing.amend(tx, row, Metadata(
             operation_id=tx.operation_id, library_id=tx.lid, library_epoch=tx.epoch,
-            expected_revision=revision, edit_token=row["edit_token"], **fields[action]), batch_id=batch_id)
+            expected_revision=str(revision), **fields[action]), batch_id=batch_id)
 
 
-def confirm(db, tx, cmd):
+def confirm(tx, cmd):
     params = tx.conn.scalar(select(batches.c.parameters).where(
         batches.c.library_id == tx.lid, batches.c.epoch == tx.epoch,
         batches.c.id == cmd.batch_id, batches.c.expires_at > now()))
@@ -182,36 +185,34 @@ def confirm(db, tx, cmd):
         batch_items.c.batch_id == cmd.batch_id, batch_items.c.note_id.in_(cmd.note_ids))).mappings().all()
     require(len(items) == len(cmd.note_ids) and all(i["status"] not in {"conflict", "skipped"} for i in items),
             "INVALID_INPUT", "Confirm only available items", 422)
-    result = {}
-    ready = []
-    for item in items:
-        if item["status"] != "ready":
-            result[item["note_id"]] = item["status"]
-        else:
-            ready.append(item)
-    reasons = eligibility(tx, params, {i["note_id"]: i["revision"] for i in ready})
-    for nid, why in reasons.items():
-        tx.conn.execute(update(batch_items).where(
-            batch_items.c.batch_id == cmd.batch_id, batch_items.c.note_id == nid).values(status=why))
-        result[nid] = why
-    ready = [i for i in ready if i["note_id"] not in reasons]
-    if params["action"] == "trash":
-        return trash(tx, cmd, params, result, ready)
+    result = {i["note_id"]: i["status"] for i in items if i["status"] != "ready"}
+    pending = {i["note_id"]: i["revision"] for i in items if i["status"] == "ready"}
+    reasons, current = eligibility(tx, params, pending)
+    result.update(reasons)
+    ready = {nid: rev for nid, rev in pending.items() if nid not in reasons}
     successful = []
-    for item in ready:
-        nid = item["note_id"]
-        before = tx.head.copy()
-        try:
-            with tx.conn.begin_nested():
-                apply_item(db, tx, params, item, cmd.batch_id)
-            status = "success"
-            successful.append(nid)
-        except Problem as exc:
-            tx.head = before
-            status = exc.code
-        result[nid] = status
+    if params["action"] == "trash":
+        trash(tx, params, result, ready)
+    else:
+        labels = editing.labels(tx.conn, tx.lid, ready) if params["action"] in {"add", "remove"} else {}
+        for nid in ready:
+            before = tx.head.copy()
+            try:
+                with tx.conn.begin_nested():
+                    row = dict(current[nid]._mapping, tag_ids=labels[nid]["tag_ids"] if labels else [])
+                    apply_item(tx, params, row, cmd.batch_id)
+                result[nid] = "success"
+                successful.append(nid)
+            except Problem as exc:
+                tx.head = before
+                result[nid] = exc.code
+    # Publish only newly processed statuses. Earlier confirmations stay immutable.
+    statuses = defaultdict(list)
+    for nid in pending:
+        statuses[result[nid]].append(nid)
+    for status, ids in statuses.items():
         tx.conn.execute(update(batch_items).where(
-            batch_items.c.batch_id == cmd.batch_id, batch_items.c.note_id == nid).values(status=status))
+            batch_items.c.batch_id == cmd.batch_id, batch_items.c.note_id.in_(ids)).values(status=status))
     data = {"items": result, "batch_id": cmd.batch_id}
     if params["action"] == "export" and successful:
         from app.modules.transfer.service import create_export
@@ -220,26 +221,20 @@ def confirm(db, tx, cmd):
     return data
 
 
-def trash(tx, cmd, params, result, items):
+def trash(tx, params, result, items):
     # 在改变任何成员前复核全部依赖，同一任务跨多篇只更新一次。
     valid = {}
-    for item in items:
-        nid = item["note_id"]
+    for nid, revision in items.items():
         try:
             signature, _ = lifecycle.impact(tx, "note", nid, recycling=True)
             require(signature == params["dependencies"][nid], "PREVIEW_CHANGED", "Recheck links")
-            valid[nid] = SimpleNamespace(expected_revision=str(item["revision"]))
+            valid[nid] = SimpleNamespace(expected_revision=str(revision))
         except Problem as exc:
             result[nid] = exc.code
     with lifecycle.availability(tx, valid, False):
         for nid, command in valid.items():
             lifecycle.recycle(tx, nid, "note", command)
             result[nid] = "success"
-    for item in items:
-        nid = item["note_id"]
-        tx.conn.execute(update(batch_items).where(
-            batch_items.c.batch_id == cmd.batch_id, batch_items.c.note_id == nid).values(status=result[nid]))
-    return {"items": result, "batch_id": cmd.batch_id}
 
 
 def register(app):
@@ -251,4 +246,4 @@ def register(app):
 
     @app.post("/api/v1/notes/batch")
     def confirm_batch(cmd: Confirm, request: Request):
-        return respond(request, transact(db, cmd, "POST /notes/batch", lambda tx: confirm(db, tx, cmd)))
+        return respond(request, transact(db, cmd, "POST /notes/batch", lambda tx: confirm(tx, cmd)))

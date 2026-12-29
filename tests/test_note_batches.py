@@ -5,7 +5,7 @@ from app.modules.catalog.schema import closure, note_tags
 from app.modules.notes.schema import notes
 
 
-def test_batches(client, db):
+def test_batches(client, db, sql_calls):
     boot = client.get("/api/v1/bootstrap").json()["data"]
     client.headers["x-csrf-token"] = boot["csrf_token"]
 
@@ -30,9 +30,12 @@ def test_batches(client, db):
             expected_revision="1", edit_token=row["edit_token"], value=True)).status_code == 200
     preview = post("notes/batch-preview", selected=selection, action="add", target="batch").json()["data"]
     assert len(preview["ready"]) == 48 and set(preview["conflicts"]) == set(list(selection)[:2])
-    for _ in range(2):
+    for attempt in range(2):
+        sql_calls.clear()
         result = post("notes/batch", batch_id=preview["batch_id"], note_ids=preview["ready"]).json()["data"]
         assert set(result["items"].values()) == {"success"}
+        assert not any("notes.markdown" in sql for sql in sql_calls)
+        assert sum(sql.startswith("UPDATE note_batch_items ") for sql in sql_calls) == (1 if attempt == 0 else 0)
     with db.engine.connect() as conn:
         assert set(conn.scalars(select(note_tags.c.note_id).where(
             note_tags.c.note_id.in_(list(selection))))) == set(preview["ready"])
@@ -175,3 +178,26 @@ def test_mixed_eligibility(client):
                       batch_id=fav["batch_id"], note_ids=fav["ready"]).json()["data"]
         assert result["items"] == {a["id"]: "success", b["id"]: "REVISION_CONFLICT"}
     assert client.get("/api/v1/notes/"+a["id"]).json()["data"]["revision"] == "3"
+
+
+def test_confirm_rechecks_ancestors_without_revising_blocked_notes(client, db):
+    from app.modules.catalog.schema import folders
+    from test_notes import post
+
+    boot = client.get("/api/v1/bootstrap").json()["data"]
+    root = next(s["root_folder_id"] for s in boot["sections"] if s["code"] == "work")
+    parent = post(client, "/folders", parent_id=root, name="parent").json()["data"]["id"]
+    child = post(client, "/folders", parent_id=parent, name="child").json()["data"]["id"]
+    ids = [post(client, "/notes", folder_id=fid, title="keep").json()["data"]["id"] for fid in [child, root]]
+    preview = post(client, "/notes/batch-preview", action="add", library_id=boot["library_id"],
+                   selected=dict.fromkeys(ids, "1"), target="checked").json()["data"]
+    assert set(preview["ready"]) == set(ids)
+    with db.engine.begin() as conn:
+        conn.execute(update(folders).where(folders.c.id == parent).values(state="deleting"))
+    for _ in range(2):
+        result = post(client, "/notes/batch", library_id=boot["library_id"],
+                      batch_id=preview["batch_id"], note_ids=ids).json()["data"]
+        assert result["items"] == {ids[0]: "NOTE_DELETED", ids[1]: "success"}
+    with db.engine.connect() as conn:
+        assert dict(conn.execute(select(notes.c.id, notes.c.revision)).all()) == {ids[0]: 1, ids[1]: 2}
+        assert list(conn.scalars(select(note_tags.c.note_id))) == [ids[1]]
