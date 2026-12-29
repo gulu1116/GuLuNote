@@ -9,6 +9,7 @@ from app.infrastructure.edit import check
 from app.infrastructure.schema import events, heads
 from app.modules.assets.schema import assets
 from app.modules.assets.references import write_links
+from app.modules.catalog.queries import tag_details
 from app.modules.catalog.schema import note_tags, tags
 from app.modules.catalog.service import location
 from app.modules.search.indexing import index
@@ -38,23 +39,10 @@ def describe(db, conn, library, note):
 def with_details(conn, row, proof, event_id, tree_revision):
     nid = row["id"]
     return {
-        **row, **proof, "event_id": event_id, **labels(conn, row["library_id"], [nid])[nid],
+        **row, **proof, "event_id": event_id,
+        **tag_details(conn, [nid], tag_library=row["library_id"])[nid],
         "tree_revision": str(tree_revision),
     }
-
-
-def labels(conn, lid, ids):
-    """Return visible tags, independently of the raw links covered by the edit proof."""
-    result = {nid: {"tags": [], "tag_ids": []} for nid in ids}
-    if result:
-        for nid, tid, name in conn.execute(
-            select(note_tags.c.note_id, tags.c.id, tags.c.name).join(tags, note_tags.c.tag_id == tags.c.id)
-            .where(note_tags.c.note_id.in_(result), tags.c.library_id == lid)
-            .order_by(tags.c.id)
-        ):
-            result[nid]["tags"].append(name)
-            result[nid]["tag_ids"].append(tid)
-    return result
 
 
 def tag_id(tx, name, *, create_only=False):
@@ -139,7 +127,7 @@ def patch(db, tx, original, cmd, *, undo_of=None, manual=True):
         return original
     result = {**original, **changes}
     if "tag_ids" in changes:
-        result.update(labels(tx.conn, tx.lid, [original["id"]])[original["id"]])
+        result.update(tag_details(tx.conn, [original["id"]], tag_library=tx.lid)[original["id"]])
     result.update(note_proof(db, tx.conn, tx.library, result))
     return result
 

@@ -12,7 +12,7 @@ from sqlalchemy import select, update
 
 from app.core.errors import Problem, require
 from app.core.types import Command, Counter, Input, uid, now, iso, name_parts
-from app.modules.catalog.queries import blocked_descendants
+from app.modules.catalog.queries import blocked_descendants, tag_details
 from app.modules.catalog.service import location, require_folder
 from app.http import write_command
 from app.modules.catalog.schema import folders, note_tags, sections, tags
@@ -186,7 +186,7 @@ def change_fields(tx, params, rows, result, batch_id, tag):
             result.update(dict.fromkeys(rows, exc.code))
             return
     else:
-        for nid, labels in editing.labels(tx.conn, tx.lid, rows).items():
+        for nid, labels in tag_details(tx.conn, rows, tag_library=tx.lid).items():
             rows[nid]["tag_ids"] = labels["tag_ids"]
         if not tag:
             tag = first_tag(tx, params["target"], rows, result, batch_id)

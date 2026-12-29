@@ -4,6 +4,7 @@ from sqlalchemy import select, update, delete
 from app.core.errors import Problem, require
 from app.core.types import uid, now, name_parts
 from app.modules.notes import editing, service as notes
+from app.modules.catalog.queries import tag_details
 from app.modules.catalog.schema import note_tags, folders, closure
 from app.modules.catalog.service import create, location, path, paths_for
 from .schema import analyses, operations
@@ -101,7 +102,7 @@ def apply_analysis(db, tx, id, cmd):
     note = check_apply(db, tx, id, cmd)
     analysis = tx.conn.execute(select(analyses).where(analyses.c.id == id)).mappings().first()
     _applicable(tx, analysis, cmd, note)
-    note.update(editing.labels(tx.conn, tx.lid, [note["id"]])[note["id"]])
+    note.update(tag_details(tx.conn, [note["id"]], tag_library=tx.lid)[note["id"]])
     return _apply(tx, cmd, analysis, note, cmd.operation_id)
 
 
@@ -127,7 +128,7 @@ def apply_group(db, tx, items):
             ready.append((rid, cmd, a, note))
         except Problem as exc:
             results[rid] = {"error": exc.code}
-    labels = editing.labels(tx.conn, tx.lid, notes_seen)
+    labels = tag_details(tx.conn, notes_seen, tag_library=tx.lid)
     existing = current_tags(tx, notes_seen)
     for rid, cmd, a, note in ready:
         note.update(labels[note["id"]])

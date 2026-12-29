@@ -134,8 +134,8 @@ def register(app):
         from app.modules.notes.proofs import note_proofs
         from app.modules.assets.queries import public_assets
         from app.modules.assets.schema import assets
-        from app.modules.catalog.queries import blocked_descendants
-        from app.modules.catalog.schema import folders, tags, note_tags
+        from app.modules.catalog.queries import blocked_descendants, tag_details
+        from app.modules.catalog.schema import folders
         from app.core.types import iso
 
         ids = sorted(set(note_ids.split(",")))
@@ -155,24 +155,16 @@ def register(app):
                             notes.c.state == "active",
                             folders.c.state == "active",
                             notes.c.folder_id.not_in(blocked_descendants()),
-
                         )
                     ).mappings()
                 ]
+                if not rows:
+                    return response(request, {"notes": [], "versions": [], "assets": []})
                 visible = [n["id"] for n in rows]
-                names = {}
-                tag_ids = {}
-                for nid, tid, name in c.execute(
-                    select(note_tags.c.note_id, tags.c.id, tags.c.name)
-                    .join(tags, tags.c.id == note_tags.c.tag_id)
-                    .where(note_tags.c.note_id.in_(visible))
-                ):
-                    names.setdefault(nid, []).append(name)
-                    tag_ids.setdefault(nid, []).append(tid)
+                labels = tag_details(c, visible, tag_library=None)
                 tree = str(c.scalar(select(heads.c.tree_revision).where(heads.c.library_id == lid)))
                 for n, proof in zip(rows, note_proofs(db, c, library, rows), strict=True):
-                    n["tags"] = names.get(n["id"], [])
-                    n["tag_ids"] = tag_ids.get(n["id"], [])
+                    n.update(labels[n["id"]])
                     n["tree_revision"] = tree
                     n.update(proof)
                 vv = [] if not include_versions else [

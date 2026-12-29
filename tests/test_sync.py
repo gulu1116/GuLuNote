@@ -53,6 +53,58 @@ def test_entity_page_preserves_client_keys_and_reports_deleted_sources(client, s
     assert not any("notes.markdown" in query for query in sql_calls)
 
 
+def test_visible_tag_names_keep_display_order_and_raw_links_stay_in_the_edit_proof(client, db):
+    from app.core.types import name_parts, uid
+    from app.modules.catalog.schema import note_tags, tags
+
+    row = post(client, "/notes", title="TagOrdering").json()["data"]
+    nid, lid = row["id"], row["library_id"]
+    first, last = sorted((uid(), uid()))
+    with db.engine.begin() as conn:
+        for tid, label in ((first, "Zulu"), (last, "Alpha")):
+            name, key, hashed = name_parts(label, 128)
+            conn.execute(tags.insert().values(
+                id=tid, library_id=lid, name=name, name_key=key, name_key_hash=hashed, revision=1,
+            ))
+            conn.execute(note_tags.insert().values(note_id=nid, tag_id=tid, library_id=lid))
+    path = "/api/v1/notes/" + nid
+    detail = client.get(path).json()["data"]
+    assert detail["tags"] == ["Zulu", "Alpha"]
+    assert detail["tag_ids"] == [first, last]
+    with db.engine.begin() as conn:
+        conn.execute(note_tags.insert().values(note_id=nid, tag_id=uid(), library_id=lid))
+    after = client.get(path).json()["data"]
+    assert after["state_hash"] != detail["state_hash"]
+    assert after["tags"] == detail["tags"]
+    bundle = client.get("/api/v1/sync/note-bundles", params={"note_ids": nid}).json()["data"]
+    note, = bundle["notes"]
+    assert note["edit_token"] == after["edit_token"]
+    assert dict(zip(note["tag_ids"], note["tags"], strict=True)) == {first: "Zulu", last: "Alpha"}
+    assert client.get("/api/v1/notes?home=true").json()["data"]["recent"][0]["tags"] == ["Alpha", "Zulu"]
+    assert client.get("/api/v1/search?q=TagOrdering").json()["data"]["items"][0]["tags"] == ["Alpha", "Zulu"]
+    assert set(client.get("/api/v1/notes").json()["data"]["items"][0]["tags"]) == {"Alpha", "Zulu"}
+
+
+def test_empty_note_pages_do_not_fetch_related_rows(client, sql_calls):
+    from app.core.types import uid
+
+    sql_calls.clear()
+    url = "/api/v1/sync/note-bundles"
+    data = client.get(url, params={"note_ids": uid()}).json()["data"]
+    assert data == {"notes": [], "versions": [], "assets": []}
+    assert len(sql_calls) <= 2
+
+    sql_calls.clear()
+    assert client.get("/api/v1/notes").json()["data"]["items"] == []
+    assert len(sql_calls) <= 3
+
+    sql_calls.clear()
+    home = client.get("/api/v1/notes?home=true").json()["data"]
+    assert home["recent"] == home["pinned"] == []
+    assert home["totals"] == {"recent": 0, "pinned": 0, "inbox": 0}
+    assert len(sql_calls) <= 4
+
+
 def test_batch_edit_proofs_keep_each_notes_tag_scope(client):
     from sqlalchemy import event
     from app.core.types import uid

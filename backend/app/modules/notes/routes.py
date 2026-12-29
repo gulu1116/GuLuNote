@@ -14,7 +14,7 @@ from app.modules.catalog.schema import tags, note_tags
 from .commands import Metadata, NoteDraft
 from . import service, editing, lifecycle
 from .schema import notes, versions
-from app.modules.catalog.queries import blocked_descendants
+from app.modules.catalog.queries import blocked_descendants, tag_names
 from app.modules.catalog.schema import folders, closure
 
 
@@ -188,14 +188,9 @@ def register(app):
             if count:
                 result["total"] = c.scalar(q.with_only_columns(func.count(notes.c.id)))
             rows = [service.public(r, False) for r in result["items"]]
-            names = {}
-            for nid, name in c.execute(
-                select(note_tags.c.note_id, tags.c.name).join(tags, tags.c.id == note_tags.c.tag_id)
-                .where(note_tags.c.library_id == lid, note_tags.c.note_id.in_([r["id"] for r in rows]))
-            ):
-                names.setdefault(nid, []).append(name)
+            names = tag_names(c, (r["id"] for r in rows), link_library=lid, by_name=False)
             for row in rows:
-                row["tags"] = names.get(row["id"], [])
+                row["tags"] = names[row["id"]]
         return response(request, {**result, "items": rows, "library_epoch": library["epoch"],
                                   "library_id": lid, "tree_revision": str(tree)})
 

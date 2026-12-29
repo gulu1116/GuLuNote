@@ -4,7 +4,7 @@ from sqlalchemy import select, or_, func, case, and_
 from app.core.errors import require
 from app.modules.notes import service as notes
 from app.modules.notes.schema import notes as nt
-from app.modules.catalog.queries import blocked_folders
+from app.modules.catalog.queries import blocked_folders, tag_names
 from app.modules.catalog.schema import folders, closure, note_tags, tags, sections
 from app.modules.catalog.service import paths_for, folder
 from app.modules.assets.queries import linked_note_asset
@@ -155,16 +155,11 @@ def search(
         folder(c, lid, next(iter(folder_ids)))
     paths = {fid: [f["name"] for f in parts] for fid, parts in paths_for(c, lid, folder_ids).items()}
     matches = {nid: [] for nid in note_ids}
-    labels = {nid: [] for nid in note_ids}
     if filenames and note_ids:
         for nid, aid, name in c.execute(linked.where(
                 assets.c.owner_note_id.in_(note_ids), or_(*filenames)).order_by(assets.c.id)):
             matches[nid].append({"asset_id": aid, "name": name})
-    if note_ids:
-        for nid, name in c.execute(select(note_tags.c.note_id, tags.c.name)
-                .join(tags, tags.c.id == note_tags.c.tag_id)
-                .where(note_tags.c.note_id.in_(note_ids)).order_by(tags.c.name)):
-            labels[nid].append(name)
+    labels = tag_names(c, note_ids, link_library=None)
     out = []
     for n in rows:
         text = n["markdown"]
