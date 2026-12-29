@@ -2,11 +2,10 @@
 
 from sqlalchemy import select, update, delete
 from app.core.errors import Problem, require
-from app.core.types import uid, now
+from app.core.types import uid, now, name_parts
 from app.modules.notes import editing, service as notes
 from app.modules.catalog.schema import note_tags, folders, closure
-from app.modules.catalog.service import path, paths_for
-from app.modules.notes.commands import Metadata
+from app.modules.catalog.service import create, location, path, paths_for
 from .schema import analyses, operations
 
 
@@ -53,47 +52,42 @@ def current_tags(tx, ids):
 
 def _target(tx, a, cmd):
     from .classification import destination
-    if cmd.folder_id or cmd.new_folder_proposal:
-        parent = destination(tx, cmd.folder_id or cmd.new_folder_proposal.get("parent_id"))
+    if not cmd.new_folder_proposal:
+        return destination(tx, cmd.folder_id) if cmd.folder_id else None, []
+    parent = destination(tx, cmd.folder_id or cmd.new_folder_proposal.get("parent_id"))
     created_folders = []
-    target = cmd.folder_id
-    if cmd.new_folder_proposal:
-        from app.modules.catalog import service as catalog
-        from app.modules.catalog.schema import folders
-        from app.core.types import name_parts
-
-        proposal = cmd.new_folder_proposal
-        require(
-            not target
-            and (cmd.manual_selection or any(
-                proposal.get("parent_id") == p.get("parent_id")
-                and proposal.get("segments") == p.get("segments")
-                for p in a["result_json"].get("new_folder_proposals", [])
-            )),
-            "INVALID_INPUT",
-            "请确认有效的新建目录建议",
-            422,
-        )
-        target = parent.id
-        require(isinstance(proposal.get("segments"), list) and 1 <= len(proposal["segments"]) <= 3
-                and all(isinstance(s, str) and 0 < len(s) <= 255 for s in proposal["segments"]),
-                "INVALID_INPUT", "每次最多新建三级目录，请核对名称", 422)
-        for segment in proposal["segments"]:
-            display, key, h = name_parts(segment)
-            existing = tx.conn.scalar(
-                select(folders.c.id).where(
-                    folders.c.library_id == tx.lid,
-                    folders.c.parent_id == target,
-                    folders.c.name_key_hash == h,
-                    folders.c.state == "active",
-                )
+    proposal = cmd.new_folder_proposal
+    require(
+        not cmd.folder_id
+        and (cmd.manual_selection or any(
+            proposal.get("parent_id") == p.get("parent_id")
+            and proposal.get("segments") == p.get("segments")
+            for p in a["result_json"].get("new_folder_proposals", [])
+        )),
+        "INVALID_INPUT",
+        "请确认有效的新建目录建议",
+        422,
+    )
+    target = parent.id
+    require(isinstance(proposal.get("segments"), list) and 1 <= len(proposal["segments"]) <= 3
+            and all(isinstance(s, str) and 0 < len(s) <= 255 for s in proposal["segments"]),
+            "INVALID_INPUT", "每次最多新建三级目录，请核对名称", 422)
+    for segment in proposal["segments"]:
+        display, _, h = name_parts(segment)
+        existing = tx.conn.scalar(
+            select(folders.c.id).where(
+                folders.c.library_id == tx.lid,
+                folders.c.parent_id == target,
+                folders.c.name_key_hash == h,
+                folders.c.state == "active",
             )
-            if existing:
-                target = existing
-            else:
-                target = catalog.create(tx, target, display)["id"]
-                created_folders.append(target)
-    return target, created_folders
+        )
+        if existing:
+            target = existing
+        else:
+            target = create(tx, target, display)["id"]
+            created_folders.append(target)
+    return location(tx, target), created_folders
 
 
 def apply_automatic(tx, analysis, cmd, note):
@@ -155,27 +149,25 @@ def _apply(tx, cmd, a, n, existing_tags=None, *, automatic=False):
     tag_ids = [*cmd.tag_ids, *(editing.tag_id(tx, name) for name in cmd.tag_names)]
     target, created_folders = _target(tx, a, cmd)
     added = set(tag_ids) - existing_tags
+    moving = target and target.id != n["folder_id"]
     require(
-        (target and target != n["folder_id"]) or added,
+        moving or added,
         "NO_CHANGES",
         "所选目录和标签已经应用，无需重复操作",
         422,
     )
     if automatic:
         after = n
-        if target and target != n["folder_id"]:
-            after = editing.revise(tx, n, editing.move_values(tx, n, target, manual=False))
+        if moving:
+            after = editing.revise(tx, n, editing.move_values(n, target, manual=False))
         if tag_ids:
             editing.validate_tags(tx, existing_tags | added, "标签不存在")
             editing.apply_tags(tx, n["id"], added, set())
             after = editing.revise(tx, after, {})
     else:
-        patch = Metadata(
-            operation_id=cmd.operation_id, library_id=cmd.library_id, library_epoch=tx.epoch,
-            expected_revision=n["revision"], edit_token=cmd.edit_token,
-            expected_tree_revision=str(tx.head["tree_revision"]),
-            target_folder_id=target if target != n["folder_id"] else None, add_tag_ids=tag_ids)
-        after = {**n, **editing.amend(tx, n, patch)}
+        editing.validate_tags(tx, set(cmd.tag_ids), "Missing tags")
+        move = editing.move_values(n, target) if moving else {}
+        after = {**n, **editing.amend(tx, n, move, set(tag_ids) - set(n["tag_ids"]), set())}
     tx.conn.execute(update(analyses).where(analyses.c.id == a["id"]).values(state="applied"))
     paths = paths_for(tx.conn, tx.lid, [n["folder_id"], after["folder_id"]])
 
@@ -240,7 +232,7 @@ def undo(tx, id):
     added = set(payload["added_tag_ids"])
     require(added <= existing, "UNDO_CONFLICT", "部分标签之后已改变，请先核对标签")
     if moved:
-        values = editing.move_values(tx, note, before["folder_id"], conflict="UNDO_CONFLICT")
+        values = editing.move_values(note, location(tx, before["folder_id"]), conflict="UNDO_CONFLICT")
         note = editing.revise(tx, note, values)
     if added:
         editing.validate_tags(tx, existing - added, "标签不存在")

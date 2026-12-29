@@ -35,6 +35,7 @@ def test_batches(client, db, sql_calls):
         result = post("notes/batch", batch_id=preview["batch_id"], note_ids=preview["ready"]).json()["data"]
         assert set(result["items"].values()) == {"success"}
         assert not any("notes.markdown" in sql for sql in sql_calls)
+        assert sum(sql.startswith("SELECT") for sql in sql_calls) <= 12
         assert sum(sql.startswith("UPDATE note_batch_items ") for sql in sql_calls) == (1 if attempt == 0 else 0)
     with db.engine.connect() as conn:
         assert set(conn.scalars(select(note_tags.c.note_id).where(
@@ -201,3 +202,44 @@ def test_confirm_rechecks_ancestors_without_revising_blocked_notes(client, db):
     with db.engine.connect() as conn:
         assert dict(conn.execute(select(notes.c.id, notes.c.revision)).all()) == {ids[0]: 1, ids[1]: 2}
         assert list(conn.scalars(select(note_tags.c.note_id))) == [ids[1]]
+
+
+def test_tag_created_inside_failed_savepoint_is_not_reused(client, db, monkeypatch):
+    from app.core.errors import Problem
+    from app.infrastructure.schema import events
+    from app.modules.catalog.schema import tags
+    from app.modules.notes import editing
+    from test_notes import post
+
+    rows = [post(client, "/notes", title=str(i)).json()["data"] for i in range(3)]
+    selected = {r["id"]: r["revision"] for r in rows}
+    lid = rows[0]["library_id"]
+    batch = post(client, "/notes/batch-preview", action="add", library_id=lid,
+                 selected=selected, target="共享").json()["data"]
+    write = editing.amend
+    attempts = {}
+
+    def fail_first(tx, row, values, add, remove, **kwargs):
+        changed = write(tx, row, values, add, remove, **kwargs)
+        attempts[row["id"]], = add
+        if len(attempts) == 1:
+            raise Problem("REVISION_CONFLICT", "trigger rollback")
+        return changed
+
+    monkeypatch.setattr(editing, "amend", fail_first)
+    op = uid()
+    args = dict(operation_id=op, library_id=lid, batch_id=batch["batch_id"], note_ids=list(selected))
+    result = post(client, "/notes/batch", **args).json()["data"]
+    assert post(client, "/notes/batch", **args).json()["data"] == result
+    failed, second, third = attempts
+    assert result["items"] == {failed: "REVISION_CONFLICT", second: "success", third: "success"}
+    assert attempts[failed] != attempts[second] == attempts[third]
+    with db.engine.connect() as conn:
+        assert list(conn.scalars(select(tags.c.id))) == [attempts[second]]
+        assert dict(conn.execute(select(note_tags.c.note_id, note_tags.c.tag_id)).all()) == {
+            second: attempts[second], third: attempts[third]}
+        audit = conn.execute(select(events.c.entity_id, events.c.delta).where(events.c.operation_id == op))
+        assert dict(audit.all()) == {
+            nid: {"tag_ids": [[], [attempts[nid]]], "batch_id": batch["batch_id"]}
+            for nid in [second, third]}
+    assert client.get("/api/v1/notes/" + failed).json()["data"]["revision"] == "1"

@@ -65,8 +65,11 @@ def tag_id(tx, name, *, create_only=False):
     return tid
 
 
-def move_values(tx, note, target_id, *, manual=True, conflict=None):
-    target = location(tx, target_id)
+def check_tree(tx, revision):
+    require(revision == str(tx.head["tree_revision"]), "TREE_CHANGED", "Recheck the destination")
+
+
+def move_values(note, target, *, manual=True, conflict=None):
     values = {"folder_id": target.id, "manual_folder": manual}
     if target.code == "inbox":
         if conflict:
@@ -105,9 +108,7 @@ def apply_tags(tx, nid, add, remove):
             dict(note_id=nid, tag_id=tid, library_id=tx.lid) for tid in sorted(add)])
 
 
-def amend(tx, original, cmd, *, batch_id=None, undo_of=None, manual=True):
-    """Apply a verified delta under the head lock. Only an interactive response needs a new proof."""
-    nid = original["id"]
+def patch(db, tx, original, cmd, *, undo_of=None, manual=True):
     before = set(original["tag_ids"])
     add, remove = set(cmd.add_tag_ids), set(cmd.remove_tag_ids)
     require(remove <= before and not add & remove, "INVALID_INPUT", "Invalid tag delta", 422)
@@ -119,12 +120,23 @@ def amend(tx, original, cmd, *, batch_id=None, undo_of=None, manual=True):
         values["title"] = cmd.title.strip() or "未命名笔记"
         values["content_hash"] = content_hash(values["title"], original["markdown"])
     if cmd.target_folder_id is not None:
-        undo_move = move_values(tx, original, cmd.target_folder_id, manual=manual,
-                                conflict="FIELD_CHANGED") if undo_of else None
-        require(cmd.expected_tree_revision == str(tx.head["tree_revision"]),
-                "TREE_CHANGED", "Recheck the destination")
-        values.update(undo_move or move_values(tx, original, cmd.target_folder_id))
-    add -= before
+        target = location(tx, cmd.target_folder_id) if undo_of else None
+        undo_move = move_values(original, target, manual=manual, conflict="FIELD_CHANGED") if undo_of else None
+        check_tree(tx, cmd.expected_tree_revision)
+        values.update(undo_move or move_values(original, location(tx, cmd.target_folder_id)))
+    changes = amend(tx, original, values, add - before, remove, undo_of=undo_of)
+    if not changes:
+        return original
+    result = {**original, **changes}
+    if "tag_ids" in changes:
+        result.update(labels(tx.conn, tx.lid, [original["id"]])[original["id"]])
+    result.update(note_proof(db, tx.conn, tx.library, result))
+    return result
+
+
+def amend(tx, original, values, add, remove, *, batch_id=None, undo_of=None):
+    """Write a checked delta, preserving event order and binary tag ID ordering."""
+    nid = original["id"]
     if not (add or remove or any(original[k] != v for k, v in values.items())):
         return {}
     apply_tags(tx, nid, add, remove)
@@ -133,7 +145,7 @@ def amend(tx, original, cmd, *, batch_id=None, undo_of=None, manual=True):
     if "title" in values:
         index(tx, updated)
     if add or remove:
-        values.update(labels(tx.conn, tx.lid, [nid])[nid])
+        values["tag_ids"] = sorted((set(original["tag_ids"]) | add) - remove)
     fields = [*NOTE_FIELDS, "title", "folder_id", "tag_ids", "is_favorite", "manual_folder"]
     delta = {k: [original[k], values[k]] for k in fields if k in values and original[k] != values[k]}
     require(delta, "NO_CHANGES", "No metadata changed", 422)
@@ -144,15 +156,6 @@ def amend(tx, original, cmd, *, batch_id=None, undo_of=None, manual=True):
     values["revision"] = str(revision)
     values["event_id"] = tx.event("note", nid, "metadata", revision - 1, revision, delta=delta)
     return values
-
-
-def patch(db, tx, original, cmd, *, undo_of=None, manual=True):
-    changes = amend(tx, original, cmd, undo_of=undo_of, manual=manual)
-    if not changes:
-        return original
-    result = {**original, **changes}
-    result.update(note_proof(db, tx.conn, tx.library, result))
-    return result
 
 
 def recovery(db, tx, note, cmd, confirm=False):

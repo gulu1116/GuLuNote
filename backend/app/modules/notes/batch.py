@@ -12,11 +12,10 @@ from sqlalchemy import select, update
 from app.core.errors import Problem, require
 from app.core.types import Command, Counter, Input, uid, now, iso, name_parts
 from app.modules.catalog.queries import blocked_descendants
-from app.modules.catalog.service import require_folder
+from app.modules.catalog.service import location, require_folder
 from app.main import respond
 from app.infrastructure.uow import transact
 from app.modules.catalog.schema import folders, note_tags, sections, tags
-from .commands import Metadata
 from . import lifecycle, editing
 from .schema import batches, batch_items, notes
 
@@ -151,7 +150,7 @@ def preview(tx, cmd):
                 revisions=selected, expires_at=iso(expiry))
 
 
-def apply_item(tx, params, row, batch_id):
+def apply_item(tx, params, row, batch_id, resolved):
     nid, revision = row["id"], row["revision"]
     require_folder(row["folder_owner"] == tx.lid, row["blocked"])
     action, target, value = params["action"], params["target"], params["value"]
@@ -163,15 +162,16 @@ def apply_item(tx, params, row, batch_id):
         editing.revise(tx, row, {"is_favorite": value})
         tx.event("note", nid, action, revision, revision + 1,
                  delta={"is_favorite": value, "previous": row["is_favorite"], "batch_id": batch_id})
-    elif action != "export":
-        fields = {
-            "move": dict(target_folder_id=target, expected_tree_revision=params["tree_revision"]),
-            "add": dict(new_tag_names=[target]),
-            "remove": dict(remove_tag_ids=[target]),
-        }
-        editing.amend(tx, row, Metadata(
-            operation_id=tx.operation_id, library_id=tx.lid, library_epoch=tx.epoch,
-            expected_revision=str(revision), **fields[action]), batch_id=batch_id)
+    elif action == "move":
+        editing.check_tree(tx, params["tree_revision"])
+        resolved = resolved or location(tx, target)
+        editing.amend(tx, row, editing.move_values(row, resolved), set(), set(), batch_id=batch_id)
+    elif action == "add":
+        resolved = resolved or editing.tag_id(tx, target)
+        editing.amend(tx, row, {}, {resolved}, set(), batch_id=batch_id)
+    elif action == "remove":
+        editing.amend(tx, row, {}, set(), {target}, batch_id=batch_id)
+    return resolved
 
 
 def confirm(tx, cmd):
@@ -195,12 +195,15 @@ def confirm(tx, cmd):
         trash(tx, params, result, ready)
     else:
         labels = editing.labels(tx.conn, tx.lid, ready) if params["action"] in {"add", "remove"} else {}
+        resolved = None
         for nid in ready:
             before = tx.head.copy()
             try:
                 with tx.conn.begin_nested():
                     row = dict(current[nid]._mapping, tag_ids=labels[nid]["tag_ids"] if labels else [])
-                    apply_item(tx, params, row, cmd.batch_id)
+                    target = apply_item(tx, params, row, cmd.batch_id, resolved)
+                # A failed savepoint must never publish a speculative tag ID.
+                resolved = target
                 result[nid] = "success"
                 successful.append(nid)
             except Problem as exc:
