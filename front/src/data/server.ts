@@ -1,3 +1,4 @@
+import type { IDBPObjectStore } from "idb";
 import { submit } from "./requests";
 import {
   bodyIndex,
@@ -810,13 +811,21 @@ export async function draftClear(id: string, epoch?: string) {
     ).delete("drafts", (epoch || boot.library_epoch) + ":" + writer + ":" + id);
 }
 export async function exportLocalDrafts() {
-  const db = await local;
-  return {
-    drafts: await listDrafts(),
-    outbox: await db.getAll("outbox"),
-  };
+  const tx = (await local).transaction(["drafts", "outbox"]);
+  const [drafts, outbox] = await Promise.all([
+    readDrafts(tx.objectStore("drafts")),
+    tx.objectStore("outbox").getAll(),
+  ]);
+  return { drafts, outbox };
 }
-export async function listDrafts(): Promise<
+
+export async function listDrafts() {
+  return readDrafts((await local).transaction("drafts").store);
+}
+
+async function readDrafts<Stores extends string[]>(
+  store: IDBPObjectStore<unknown, Stores, "drafts", "readonly">,
+): Promise<
   Array<{
     key: string;
     seq?: number;
@@ -827,10 +836,7 @@ export async function listDrafts(): Promise<
     noteId: string;
   }>
 > {
-  const db = await local;
-  const tx = db.transaction("drafts");
-  const keys = await tx.store.getAllKeys();
-  const values = await tx.store.getAll();
+  const [keys, values] = await Promise.all([store.getAllKeys(), store.getAll()]);
   return values
     .map((d, i) => ({
       ...d,
