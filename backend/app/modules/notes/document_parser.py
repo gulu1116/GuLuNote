@@ -14,7 +14,7 @@ TEMPLATES = {"模板", "模板示例", "模板示范", "Templates", "Template"}
 
 
 def checkboxes(markdown, tokens=None):
-    if "[" not in markdown:
+    if "[ ]" not in markdown and "[x]" not in markdown and "[X]" not in markdown:
         return
     lines = markdown.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     heading = ""

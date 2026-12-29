@@ -15,8 +15,9 @@ def verify(tx, cmd):
             "AUTHORIZATION_CHANGED", "Check permissions", 403)
 
 
-def enabled(tx, key):
-    return features.local(tx.conn, tx.library)[key + "_enabled"]["value"] is True
+def enabled(tx, *keys):
+    values = features.local(tx.conn, tx.library)
+    return all(values[key + "_enabled"]["value"] is True for key in keys)
 
 
 def permit(tx, key):

@@ -142,6 +142,32 @@ def test_inline_document_groups_and_tool_scope(client):
     assert len(data(client.get(API + "/tasks"))["items"]) == 1
 
 
+def test_inline_rebuild_after_disabled_scanning_preserves_distinct_sources(client):
+    from test_capture_records import configure
+
+    configure(client, inline_todos_enabled=False)
+    origin = scope(client)
+    body = "- [ ] 同名\n- [x] 同名\n\n```\n- [ ] 示例\n```"
+    payload = command(origin, body=body)
+    data(client.post(API + "/captures", json=payload))
+    note = data(client.post(API + "/notes", json={
+        **origin, "operation_id": uid(), "title": "同名", "markdown": body,
+    }))
+    url = API + "/inline-todos"
+    assert client.get(url).status_code == 403
+    configure(client, inline_todos_enabled=True)
+    pending = data(client.get(API + "/captures"))["items"][0]
+    assert [item["line_id"] for item in pending["checkboxes"]] == [None, None]
+    listing = data(client.get(url))
+    assert listing == data(client.get(url))
+    assert listing["total"] == 4 and listing["pending"] == 2
+    assert {doc["source_id"] for doc in listing["items"]} == {note["id"], payload["capture_id"]}
+    assert len({line["line_id"] for doc in listing["items"] for line in doc["items"]}) == 4
+    for doc in listing["items"]:
+        assert doc == group(client, doc["source_id"], doc["source_type"])
+        assert [line["checked"] for line in doc["items"]] == [False, True]
+
+
 def test_moved_same_text_keeps_link_without_authorizing_undo_write(client):
     source = capture(client, "- [ ] 同名\n- [ ] 同名")
     doc = group(client, source["id"])

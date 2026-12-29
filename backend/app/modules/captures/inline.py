@@ -1,6 +1,7 @@
 """使用既有 Markdown 结构解析器建立可重建的行索引。"""
 
 from collections import Counter, defaultdict
+from itertools import batched
 import re
 
 from fastapi import Query, Request
@@ -8,14 +9,12 @@ from sqlalchemy import delete, select
 
 from app.core.errors import require
 from app.core.types import uid
-from app.modules.notes.proofs import note_proof
 from app.infrastructure.uow import locked_tx
 from app.http import response
 from app.modules.catalog.queries import blocked_folders
-from app.modules.catalog.schema import closure, folders
+from app.modules.catalog.service import paths_for
 from app.modules.notes.document_parser import BOX, TEMPLATES, checkboxes
 from app.modules.notes.schema import notes
-from app.modules.notes import service as note_service
 
 from . import access, queries
 from .schema import captures, inline_todos as t
@@ -23,11 +22,13 @@ from .schema import captures, inline_todos as t
 TOOLS = {"工具区", "系统工具区", "系统工具", "Tools"}
 
 
+def paths(conn, lid, ids):
+    return {fid: "/".join(f["name"] for f in path)
+            for fid, path in paths_for(conn, lid, ids).items()}
+
+
 def path_of(conn, lid, fid):
-    return "/".join(conn.scalars(select(folders.c.name)
-        .join(closure, closure.c.ancestor_id == folders.c.id)
-        .where(closure.c.library_id == lid, closure.c.descendant_id == fid)
-        .order_by(closure.c.depth.desc())))
+    return paths(conn, lid, [fid])[fid]
 
 
 def scope(lid, kind, sid):
@@ -38,9 +39,7 @@ def rows(conn, lid, kind, sid):
     return queries.lines(conn, lid, kind, [sid])[sid]
 
 
-def rebuild(tx, kind, sid, revision, body, path, *, trusted_toggle=False, indexed=None):
-    before = rows(tx.conn, tx.lid, kind, sid)
-    after = list(checkboxes(body)) if indexed is None else indexed
+def rebuild(tx, kind, sid, revision, path, before, after, *, trusted_toggle=False):
     counts = Counter(r["line_hash"] for r in after)
     by_state = Counter((r["line_hash"], r["checked"]) for r in after)
     previous = defaultdict(list)
@@ -78,14 +77,17 @@ def saved(tx, n, document):
     if not access.enabled(tx, "inline_todos"):
         return
     path = path_of(tx.conn, tx.lid, n["folder_id"]) if document.todos else ""
-    rebuild(tx, "note", n["id"], n["revision"], n["markdown"], path,
-            indexed=document.todos, trusted_toggle=getattr(tx, "checkbox_source", None) == n["id"])
+    sid = n["id"]
+    rebuild(tx, "note", sid, n["revision"], path, rows(tx.conn, tx.lid, "note", sid),
+            document.todos, trusted_toggle=getattr(tx, "checkbox_source", None) == sid)
 
 
 def saved_capture(tx, row):
-    if access.enabled(tx, "inline_todos") and access.enabled(tx, "capture"):
-        rebuild(tx, "capture", row["capture_id"], row["revision"], row["body"], str(row["day_key"]),
-                trusted_toggle=getattr(tx, "checkbox_source", None) == row["capture_id"])
+    if access.enabled(tx, "inline_todos", "capture"):
+        sid = row["capture_id"]
+        rebuild(tx, "capture", sid, row["revision"], str(row["day_key"]),
+                rows(tx.conn, tx.lid, "capture", sid), list(checkboxes(row["body"])),
+                trusted_toggle=getattr(tx, "checkbox_source", None) == sid)
 
 
 def verified_line(conn, lid, kind, sid, revision, body, cmd):
@@ -118,30 +120,34 @@ def toggle(body, line, checked):
     return "".join(lines)
 
 
-def document(db, tx, kind, source, path, *, local):
-    if kind == "capture":
-        sid, body = source["capture_id"], source["body"]
-    else:
-        sid, body = source["id"], source["markdown"]
-    items = rows(tx.conn, tx.lid, kind, sid)
-    if not items or items[0]["source_revision"] != source["revision"]:
-        items = rebuild(tx, kind, sid, source["revision"], body, path)
-    links = queries.targets(tx.conn, tx.lid, kind, [sid])[sid]
-    promoted = {link["line_id"] for link in links if link["target_type"] == "task"}
-    shown = [{k: row[k] for k in ("position", "line_hash", "block_id", "line_id", "heading",
-                                   "checked", "excerpt")}
-             for row in items if local or row["line_id"] not in promoted]
-    if not shown and not local:
-        return None
-    if kind == "capture":
-        origin = queries.detail(db, tx.conn, tx.library, source)
-        title = f"速记 · {source['day_key']}"
-    else:
-        origin = note_proof(db, tx.conn, tx.library, note_service.public(source))
-        origin.update(markdown=body, targets=links, assets=[])
-        title = source["title"]
-    return dict(source_type=kind, source_id=sid, origin=origin, title=title, path=path,
-                items=shown, total=len(shown), pending=sum(not r["checked"] for r in shown))
+def documents(db, tx, kind, sources, *, local):
+    if not sources:
+        return []
+    capture = kind == "capture"
+    key, text = ("capture_id", "body") if capture else ("id", "markdown")
+    ids = [row[key] for row, _ in sources]
+    indexed = queries.lines(tx.conn, tx.lid, kind, ids)
+    links = queries.targets(tx.conn, tx.lid, kind, ids)
+    selected, result = [], []
+    for source, path in sources:
+        sid = source[key]
+        items = indexed[sid]
+        if not items or items[0]["source_revision"] != source["revision"]:
+            items = rebuild(tx, kind, sid, source["revision"], path, items, list(checkboxes(source[text])))
+        promoted = {link["line_id"] for link in links[sid] if link["target_type"] == "task"}
+        shown = [{k: row[k] for k in ("position", "line_hash", "block_id", "line_id", "heading",
+                                       "checked", "excerpt")}
+                 for row in items if local or row["line_id"] not in promoted]
+        if shown or local:
+            selected.append(source)
+            title = f"速记 · {source['day_key']}" if capture else source["title"]
+            result.append(dict(source_type=kind, source_id=sid, origin=None, title=title, path=path,
+                               items=shown, total=len(shown), pending=sum(not r["checked"] for r in shown)))
+    origins = (queries.details(db, tx.conn, tx.library, selected, relationships=links) if capture
+               else queries.note_origins(db, tx, selected, links))
+    for item, origin in zip(result, origins, strict=True):
+        item["origin"] = origin
+    return result
 
 
 def groups(db, tx, kind, sid, excluded):
@@ -152,23 +158,26 @@ def groups(db, tx, kind, sid, excluded):
         q = select(notes).where(notes.c.library_id == tx.lid, notes.c.state == "active",
             notes.c.archived_at.is_(None), notes.c.folder_id.not_in(blocked))
         q = q.where(notes.c.id == sid) if sid else q.where(notes.c.markdown.contains("["))
-        for n in tx.conn.execute(q).mappings():
-            path = path_of(tx.conn, tx.lid, n["folder_id"])
-            if any(part in TEMPLATES for part in path.split("/")):
-                continue
-            if not sid and (any(part in TOOLS for part in path.split("/"))
-                            or any(path == prefix or path.startswith(prefix + "/") for prefix in excluded)):
-                continue
-            item = document(db, tx, "note", n, path, local=bool(sid))
-            if item:
-                result.append(item)
+        for batch in batched(tx.conn.execute(q).mappings(), 512):
+            folders = paths(tx.conn, tx.lid, (n["folder_id"] for n in batch))
+            sources = []
+            for n in batch:
+                path = folders[n["folder_id"]]
+                parts = path.split("/")
+                if TEMPLATES.intersection(parts):
+                    continue
+                if not sid and (TOOLS.intersection(parts) or any(
+                    path == prefix or path.startswith(prefix + "/") for prefix in excluded
+                )):
+                    continue
+                sources.append((n, path))
+            result.extend(documents(db, tx, "note", sources, local=bool(sid)))
     if kind in (None, "capture") and access.enabled(tx, "capture"):
         q = select(captures).where(captures.c.library_id == tx.lid, captures.c.trashed_at.is_(None))
         q = q.where(captures.c.capture_id == sid) if sid else q.where(captures.c.body.contains("["))
-        for row in tx.conn.execute(q).mappings():
-            item = document(db, tx, "capture", row, str(row["day_key"]), local=bool(sid))
-            if item:
-                result.append(item)
+        for batch in batched(tx.conn.execute(q).mappings(), 512):
+            sources = [(r, str(r["day_key"])) for r in batch]
+            result.extend(documents(db, tx, "capture", sources, local=bool(sid)))
     result.sort(key=lambda r: (not r["pending"], r["path"], r["title"], r["source_id"]))
     return dict(items=result, total=sum(r["total"] for r in result),
                 pending=sum(r["pending"] for r in result))

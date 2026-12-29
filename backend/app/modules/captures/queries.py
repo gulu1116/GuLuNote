@@ -10,7 +10,9 @@ from app.core.errors import require
 from app.core.types import iso, now
 from app.infrastructure.edit import proof_factory
 from app.modules.assets.schema import assets, refs
+from app.modules.notes import service as notes
 from app.modules.notes.document_parser import checkboxes
+from app.modules.notes.proofs import note_proofs
 from . import diary
 from .calendar import day_key
 from .schema import captures as c, conversions as v, inline_todos as t
@@ -49,14 +51,21 @@ def lines(conn, lid, kind, ids):
     return grouped
 
 
-def details(db, conn, lib, rows, workflows=None):
+def note_origins(db, tx, rows, links):
+    origins = note_proofs(db, tx.conn, tx.library, [notes.public(row) for row in rows])
+    for origin, row in zip(origins, rows, strict=True):
+        origin.update(markdown=row["markdown"], targets=links[row["id"]], assets=[])
+    return origins
+
+
+def details(db, conn, lib, rows, workflows=None, *, relationships=None):
     lid = lib["id"]
     scan = workflows and workflows["inline_todos_enabled"]["value"] and workflows["capture_enabled"]["value"]
     result = []
     for batch in batched(rows, 512):
         ids = [r["capture_id"] for r in batch]
         files = attachments(conn, lid, ids)
-        links = targets(conn, lid, "capture", ids)
+        links = targets(conn, lid, "capture", ids) if relationships is None else relationships
         projections = diary.projections(conn, lid, batch)
         selected = {r["capture_id"] for r in batch if scan and not r["trashed_at"] and "[" in r["body"]}
         indexed = lines(conn, lid, "capture", selected) if selected else {}

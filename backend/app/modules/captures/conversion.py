@@ -83,10 +83,8 @@ def source(db, tx, kind, sid):
     require(not row["archived_at"] and not TEMPLATES.intersection(
         inline.path_of(tx.conn, tx.lid, row["folder_id"]).split("/")),
         "NOT_FOUND", "Source unavailable", 404)
-    state = note_proof(db, tx.conn, tx.library, notes.public(row))
-    state.update(markdown=row["markdown"], targets=queries.targets(tx.conn, tx.lid, kind, [sid])[sid],
-                 assets=[])
-    return row, state
+    links = queries.targets(tx.conn, tx.lid, kind, [sid])
+    return row, queries.note_origins(db, tx, [row], links)[0]
 
 
 def line_markdown(text, markdown):
@@ -287,7 +285,7 @@ def undo_state(db, tx, cid):
         if exc.status not in (404, 410):
             raise
         current = None
-    relationships = queries.targets(tx.conn, tx.lid, row["source_type"], [row["source_id"]])[row["source_id"]]
+    relationships = state["targets"]
     signed = proof(db, tx.conn, tx.library, "conversion_undo", {"id": cid, "revision": 1},
                    [result(row), state["edit_token"], relationships, current])
     return ({**signed, "can_recycle": row["target_type"] != "project" and current == row["target_hash"], "available": current is not None},

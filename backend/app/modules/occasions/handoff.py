@@ -90,7 +90,7 @@ def preview(db, tx, id):
     if flags["inline_todos_enabled"]["value"] and not TEMPLATES.intersection(
         path.split("/")
     ):
-        document = inline.document(db, tx, "note", row, path, local=True)
+        document, = inline.documents(db, tx, "note", [(row, path)], local=True)
         existing = {x["line_id"]: x for x in document["origin"]["targets"]}
         for line in document["items"]:
             if line["checked"] or not line["excerpt"].strip():
