@@ -7,7 +7,7 @@ from pydantic import Field
 from sqlalchemy import select, update
 from app.core.errors import require
 from app.core.types import Command, Expected, uid, name_parts, now
-from app.infrastructure.edit import proof, check
+from app.infrastructure.edit import proof_factory, check
 from app.http import response, write_command
 from app.modules import features
 from app.modules.tasks import dates, service
@@ -50,16 +50,13 @@ def info(cmd):
 
 
 def permit(conn, lib):
-    options = features.local(conn, lib, "occasions_enabled", "reminders_enabled")
+    options = features.local(conn, lib, "occasions_enabled", "reminders_enabled", "timezone")
     require(options["occasions_enabled"], "FEATURE_DISABLED", "Dates disabled", 403)
-    return options["reminders_enabled"]
+    return options
 
 
-def signed(db, c, lib, row):
-    return proof(
-        db,
-        c,
-        lib,
+def signed(sign, row):
+    return sign(
         "occasion",
         row,
         [
@@ -75,13 +72,13 @@ def signed(db, c, lib, row):
 
 
 def original(db, tx, id, cmd):
-    permit(tx.conn, tx.library)
+    options = permit(tx.conn, tx.library)
     old = (
         tx.conn.execute(select(o).where(o.c.id == id, o.c.library_id == tx.lid)).mappings().first()
     )
     require(old, "NOT_FOUND", "Occasion unavailable", 404)
-    check(cmd, signed(db, tx.conn, tx.library, old), cmd.expected_revision)
-    return old
+    check(cmd, signed(proof_factory(db, tx.conn, tx.library), old), cmd.expected_revision)
+    return old, options
 
 
 def revise(tx, old, action, **fields):
@@ -109,10 +106,10 @@ def can_move(task, day, today):
 
 
 def edit(db, tx, id, cmd):
-    old = original(db, tx, id, cmd)
+    old, options = original(db, tx, id, cmd)
     values = info(cmd)
     if cmd.sync:
-        today = dates.Clock.read(tx.conn, tx.library).today
+        today = dates.Clock(options["timezone"]).today
         day = occurrence(old["target_date"], old["recurrence"], today)
         new = occurrence(cmd.target_date, cmd.recurrence, today)
         links = dict(old["bindings"])
@@ -148,15 +145,15 @@ def rules(cmd, clock):
 
 
 def schedule(db, tx, id, cmd):
-    old = original(db, tx, id, cmd)
-    clock = dates.Clock.read(tx.conn, tx.library)
+    old, options = original(db, tx, id, cmd)
+    clock = dates.Clock(options["timezone"])
     day = occurrence(old["target_date"], old["recurrence"], clock.today)
     require(old["state"] == "active" and day == cmd.day, "REVISION_CONFLICT", "Review occurrence")
     if existing := old["bindings"].get(str(day)):
         return {"task_id": existing, "existing": True}
     valid, missed = rules(cmd, clock)
     if cmd.offsets:
-        require(permit(tx.conn, tx.library), "FEATURE_DISABLED", "Reminders disabled", 403)
+        require(options["reminders_enabled"], "FEATURE_DISABLED", "Reminders disabled", 403)
     task = service.save(
         tx,
         TaskDraft(
@@ -179,20 +176,18 @@ def register(app):
     def listing(request: Request):
         with db.snapshot() as c:
             lib = db.identity(c)
-            enabled = permit(c, lib)
-            clock = dates.Clock.read(c, lib)
+            options = permit(c, lib)
+            clock = dates.Clock(options["timezone"])
             items = c.execute(select(o).where(o.c.library_id == lib["id"])).mappings().all()
             ids = {tid for row in items for tid in row["bindings"].values()}
-            linked = (
-                {
-                    r["id"]: r
-                    for r in c.execute(
-                        select(tasks).where(tasks.c.library_id == lib["id"], tasks.c.id.in_(ids))
-                    ).mappings()
-                }
-                if ids
-                else {}
-            )
+            linked = {}
+            if ids:
+                query = select(
+                    tasks.c.id, *reminders.active_fields(tasks), tasks.c.task_type,
+                    tasks.c.start_date, tasks.c.due_date, tasks.c.end_utc, tasks.c.plan_kind,
+                ).where(tasks.c.library_id == lib["id"], tasks.c.id.in_(ids))
+                linked = {r["id"]: r for r in c.execute(query).mappings()}
+            sign = proof_factory(db, c, lib) if items else None
             result = []
             for row in items:
                 target = row["target_date"]
@@ -211,7 +206,7 @@ def register(app):
                     )
                 result.append(
                     {
-                        **signed(db, c, lib, row),
+                        **signed(sign, row),
                         **{k: row[k] for k in ("title", "mode", "recurrence", "state", "pinned")},
                         "target_date": str(target),
                         "day": str(day),
@@ -220,7 +215,9 @@ def register(app):
                         "entries": entries,
                     }
                 )
-            return response(request, dict(items=result, reminders=enabled, **clock.public()))
+            return response(request, dict(
+                items=result, reminders=options["reminders_enabled"], **clock.public()
+            ))
 
     @app.post("/api/v1/occasions")
     def create(request: Request, cmd: Occasion):

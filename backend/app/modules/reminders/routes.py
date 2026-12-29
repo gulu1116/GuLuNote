@@ -76,11 +76,15 @@ def register(app):
             lib = db.identity(c)
             stamp = now()
             items = []
+            enabled = service.permissions(c, lib)
             for kind, table in [("task", tasks), ("project", projects)]:
-                if not service.allowed(c, lib, kind):
+                if not enabled[kind]:
                     continue
                 query = (
-                    select(table, r.c.id.label("rid"), r.c.due_at)
+                    select(
+                        table.c.id, table.c.revision, table.c.title, *service.active_fields(table),
+                        r.c.id.label("rid"), r.c.due_at,
+                    )
                     .join(r, table.c.id == r.c.entity_id)
                     .where(
                         service.scope(lib),

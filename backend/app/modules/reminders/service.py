@@ -44,22 +44,25 @@ def fields(instances):
     )
 
 
-def allowed(conn, library, kind):
+def permissions(conn, library):
     values = features.local(conn, library, "reminders_enabled", "projects_enabled")
-    return values["reminders_enabled"] and (
-        kind != "project" or values["projects_enabled"]
-    )
+    enabled = values["reminders_enabled"]
+    return {"task": enabled, "project": enabled and values["projects_enabled"]}
+
+
+def allowed(conn, library, kind):
+    return permissions(conn, library)["project" if kind == "project" else "task"]
+
+
+INACTIVE_FIELDS = ("completed_at", "cancelled_at", "trashed_at", "promoted_project_id")
+
+
+def active_fields(table):
+    return [table.c.status, *(table.c[key] for key in INACTIVE_FIELDS if key in table.c)]
 
 
 def active(row):
-    return (
-        row
-        and row["status"] in ("Doing", "Todo")
-        and not any(
-            row.get(key)
-            for key in ("completed_at", "cancelled_at", "trashed_at", "promoted_project_id")
-        )
-    )
+    return row and row["status"] in ("Doing", "Todo") and not any(row.get(k) for k in INACTIVE_FIELDS)
 
 
 def due(rule, row, zone):

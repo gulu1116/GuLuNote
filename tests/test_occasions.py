@@ -1,11 +1,12 @@
 from datetime import date, datetime
 from app.core.types import uid
-from app.modules.occasions.dates import occurrence
 from app.modules.occasions.routes import rules, Schedule
 from app.modules.tasks.dates import Clock
 
 
 def test_leap_preview_and_past_alert():
+    from app.modules.occasions.dates import occurrence
+
     target = date(2024, 2, 29)
     today = date(2025, 2, 19)
     assert occurrence(target, "yearly", today) == date(2025, 2, 28)
@@ -31,6 +32,94 @@ def expected(row):
         "expected_revision": row["revision"],
         "operation_id": uid(),
     }
+
+
+def test_occasion_page_and_reminders_use_current_task_state_and_individual_proofs(
+    client, db, sql_calls, monkeypatch,
+):
+    from sqlalchemy import select, update
+
+    from app.infrastructure.edit import proof
+    from app.modules.occasions.schema import occasions
+    from app.modules.reminders import routes
+    from app.modules.tasks.schema import tasks
+    from test_notes import post
+
+    url = "/api/v1/occasions"
+    day = "2032-02-29"
+    stamp = datetime(2032, 2, 29, 1, 1)
+    changes = {
+        "active": {}, "done": {"completed_at": stamp}, "cancelled": {"cancelled_at": stamp},
+        "trashed": {"trashed_at": stamp}, "promoted": {"promoted_project_id": uid()},
+        "moved": {"start_date": date(2032, 3, 1)}, "due": {"due_date": date(2032, 3, 1)},
+    }
+    for title in changes:
+        assert post(client, "/occasions", title=title, target_date=day).is_success
+    tasks_by_title = {}
+    for row in client.get(url).json()["data"]["items"]:
+        created = client.post(url + "/" + row["id"] + "/schedule", json=dict(
+            expected(row), day=day, offsets=[0],
+        )).json()["data"]
+        tasks_by_title[row["title"]] = created["task_id"]
+    with db.engine.begin() as conn:
+        lib = db.identity(conn)
+        for title, fields in changes.items():
+            conn.execute(update(tasks).where(tasks.c.id == tasks_by_title[title]).values(
+                description="独立正文" * 200, **fields))
+        raw = conn.execute(select(occasions)).mappings().all()
+        proofs = {
+            r["id"]: proof(db, conn, lib, "occasion", r, [
+                r["title"], day, r["mode"], r["state"], r["pinned"], r["recurrence"], r["bindings"],
+            ]) for r in raw
+        }
+
+    sql_calls.clear()
+    data = client.get(url).json()["data"]
+    listing = list(sql_calls)
+    assert data["reminders"] and len(data["items"]) == len(proofs)
+    for item in data["items"]:
+        ident, title = item["id"], item["title"]
+        assert proofs[ident].items() <= item.items()
+        assert item["entries"] == [dict(
+            id=tasks_by_title[title], day=day, trashed=title == "trashed",
+            moved=title == "moved", can_sync=title == "active",
+        )]
+
+    sql_calls.clear()
+    monkeypatch.setattr(routes, "now", lambda: stamp)
+    due = client.get("/api/v1/reminders").json()["data"]["items"]
+    assert {row["entity_id"] for row in due} == {tasks_by_title[t] for t in ["active", "moved", "due"]}
+    assert all(row["missed"] for row in due)
+    assert sum("library_heads.authorization_version" in q for q in listing) == 1
+    for batch in (listing, sql_calls):
+        assert sum("app_settings" in q for q in batch) == 1
+        assert not any("tasks.description" in q or "projects.description" in q for q in batch)
+
+
+def test_disabled_reminders_preserve_existing_bindings_and_reject_new_offsets(client):
+    from test_notes import post
+    from test_workspace import batch, preview
+
+    day = "2032-02-29"
+    url = "/api/v1/occasions"
+    for title in ("linked", "new"):
+        assert post(client, "/occasions", title=title, target_date=day).is_success
+
+    def schedule(title, offsets):
+        data = client.get(url).json()["data"]
+        row = next(item for item in data["items"] if item["title"] == title)
+        return client.post(url + "/" + row["id"] + "/schedule", json=dict(
+            expected(row), day=day, offsets=offsets,
+        ))
+
+    tid = schedule("linked", [0]).json()["data"]["task_id"]
+    batch(client, preview(client, dict(reminders_enabled=False)))
+    assert not client.get(url).json()["data"]["reminders"]
+    assert schedule("linked", [0]).json()["data"] == {"existing": True, "task_id": tid}
+    blocked = schedule("new", [0])
+    assert blocked.status_code == 403 and blocked.json()["error"]["message"] == "Reminders disabled"
+    assert [t["id"] for t in client.get("/api/v1/tasks").json()["data"]["items"]] == [tid]
+    assert schedule("new", []).is_success
 
 
 def test_one_schedule_per_day(client, db):
