@@ -1,5 +1,7 @@
 """Shared lexical retrieval. Scores are ranking hints, never confidence probabilities."""
 
+from heapq import nsmallest
+from math import ceil
 import re
 import unicodedata
 
@@ -68,19 +70,22 @@ def excerpt(text, words, limit=6000):
     """Select multiple relevant windows, retaining their order and showing omissions."""
     if len(text) <= limit:
         return text
+    if limit <= 0:
+        return ""
     size = min(1400, limit)
-    windows = [(i, text[i : i + size]) for i in range(0, len(text), max(1, size - 150))]
-    ranked = sorted(windows, key=lambda w: (-score(w[1], words), w[0]))
-    selected, used = [], 0
-    for start, part in ranked:
-        if selected and not score(part, words):
-            continue
-        if any(abs(start - old) < size - 150 for old, _ in selected):
-            continue
-        room = limit - used - (5 if selected else 0)
-        if room <= 0:
+    if not words:
+        return text[:size]
+    step = max(1, size - 150)
+    # Starts are already a full step apart. Keep enough scores to fill the
+    # budget with full windows, plus every possibly shorter window at the end.
+    count = ceil(limit / size) + ceil(size / step)
+    scores = ((-score(text[i : i + size], words), i) for i in range(0, len(text), step))
+    separator = "\n[…]\n"
+    selected, room = [], limit
+    for weight, start in nsmallest(count, scores):
+        if room <= 0 or (selected and not weight):
             break
-        part = part[:room]
+        part = text[start : start + min(room, size)]
         selected.append((start, part))
-        used += len(part) + (5 if len(selected) > 1 else 0)
-    return "\n[…]\n".join(part for _, part in sorted(selected))[:limit]
+        room -= len(part) + len(separator)
+    return separator.join(part for _, part in sorted(selected))

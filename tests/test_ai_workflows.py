@@ -212,6 +212,17 @@ def test_sessions_remember_titles_and_history_is_scoped(client, db):
     assert history[0]["created_at"].endswith("Z")
 
 
+def test_excerpt_keeps_tail_windows_ties_and_the_first_zero_score():
+    from app.modules.ai.retrieval import excerpt
+
+    text = "a" * 480 + "X" * 30 + "z" * 30
+    assert excerpt(text, ["xxx", "z"], 400) == text[250:] + "\n[…]\n" + text[500:]
+    assert excerpt(text, ["xyz"], 400) == text[:400]
+    assert excerpt(text, ["a"], 0) == ""
+    assert excerpt(text, ["z"], 1) == "z"
+    assert excerpt("abc" * 3000, [], 6000) == ("abc" * 3000)[:1400]
+
+
 def test_lexical_retrieval_explains_synonyms_and_multiple_parts():
     from app.modules.ai.retrieval import terms, rank, excerpt
 
