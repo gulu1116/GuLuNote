@@ -39,28 +39,33 @@ def validate_relationships(tables):
     uploads = {u["id"]: u for u in tables.get("uploads", [])}
     for row in uploads.values():
         valid(bool(row["note_id"]) != bool(row.get("capture_id")), "Invalid upload owner")
+    referenced = None
     for row in assets.values():
         valid(bool(row["owner_note_id"]) != bool(row.get("capture_id")), "Invalid asset owner")
         if row.get("capture_id") and row["state"] == "ready":
             cid = row["capture_id"]
             upload = uploads.get(row["upload_id"])
             if upload and upload["state"] == "cancelled":
+                if referenced is None:
+                    referenced = {aid for aid, _, _ in refs}
                 valid(upload["capture_id"] == cid and upload["library_id"] == row["library_id"]
                       and upload["reserved_asset_id"] == row["id"] and upload["sha256"] == row["sha256"]
                       and upload["received_bytes"] == row["bytes"]
-                      and not any(ref[0] == row["id"] for ref in refs), "Invalid detached original")
+                      and row["id"] not in referenced, "Invalid detached original")
                 continue
             valid((row["id"], "pending_insert", cid) in refs
                   or (row["id"], "capture", cid) in refs, "Missing capture asset reference")
     batches = {b["id"] for b in tables["note_batches"]}
     for item in tables["note_batch_items"]:
         valid(item["batch_id"] in batches, "Missing note batch")
+    history = {}
     for v in versions.values():
         valid(v.get("kind") in ("manual", "protected", "before_restore"), "Invalid version kind")
         valid(
             v["note_id"] in notes and content_hash(v["title"], v["markdown"]) == v["content_hash"],
             "历史版本所属笔记或正文校验不一致",
         )
+        history.setdefault(v["note_id"], []).append(v)
     for row in tables["note_tags"]:
         valid(row["note_id"] in notes and row["tag_id"] in tags, "笔记标签关联不完整")
     for row in tables["task_note_links"]:
@@ -113,22 +118,22 @@ def validate_relationships(tables):
             valid(owner in transfers, "导出资源保护记录不完整")
         else:
             valid(False, "未知资源引用类型")
-    for n in notes.values():
-        documents = [("current", n["id"], n["markdown"])] + [
-            ("version", v["id"], v["markdown"])
-            for v in versions.values()
-            if v["note_id"] == n["id"]
-        ]
-        for kind, owner, body in documents:
-            for aid in linked_assets(body):
-                a = assets.get(aid)
-                valid(
-                    a is not None
-                    and a["owner_note_id"] == n["id"]
-                    and a["state"] == "ready"
-                    and (aid, kind, owner) in refs,
-                    "正文或历史所需的附件关联不完整",
-                )
+
+    def check_assets(nid, document, kind):
+        for aid in linked_assets(document["markdown"]):
+            asset = assets.get(aid)
+            valid(
+                asset is not None
+                and asset["owner_note_id"] == nid
+                and asset["state"] == "ready"
+                and (aid, kind, document["id"]) in refs,
+                "正文或历史所需的附件关联不完整",
+            )
+
+    for nid, note in notes.items():
+        check_assets(nid, note, "current")
+        for version in history.get(nid, ()):
+            check_assets(nid, version, "version")
 
 
 def validate_tree(tables):
