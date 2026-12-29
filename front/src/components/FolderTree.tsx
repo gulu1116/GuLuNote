@@ -304,6 +304,16 @@ export function FolderTree({
       setBusy(false);
     }
   };
+  function renameFolder(folder: Folder) {
+    setEdit({ ...folder });
+    setNew(false);
+    setMenu(null);
+    setError("");
+  }
+  function cancelFolderEdit() {
+    setEdit(null);
+    setError("");
+  }
   const input = (
     <form
       className="inline-create"
@@ -323,8 +333,7 @@ export function FolderTree({
         onKeyDown={(e) => {
           if (e.key === "Escape") {
             e.preventDefault();
-            setEdit(null);
-            setError("");
+            cancelFolderEdit();
           }
         }}
       />
@@ -332,10 +341,7 @@ export function FolderTree({
         className="text-button"
         type="button"
         disabled={busy}
-        onClick={() => {
-          setEdit(null);
-          setError("");
-        }}
+        onClick={cancelFolderEdit}
       >
         取消
       </button>
@@ -348,9 +354,23 @@ export function FolderTree({
       ) || [],
     );
     const index = rows.indexOf(current);
-    if (index < 0 || !rows.length) return;
+    if (index < 0) return;
     rows[(index + delta + rows.length) % rows.length]?.focus();
   };
+  function stepRow(e: React.KeyboardEvent<HTMLButtonElement>) {
+    if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+    e.preventDefault();
+    moveTreeFocus(e.currentTarget, e.key === "ArrowDown" ? 1 : -1);
+  }
+  function focusRow(kind: "folder" | "note", id: string) {
+    treeRef.current
+      ?.querySelector<HTMLButtonElement>(`[data-${kind}-id="${id}"]`)
+      ?.focus();
+  }
+  function finishRename(id: string) {
+    setRenaming(null);
+    requestAnimationFrame(() => focusRow("note", id));
+  }
   const noteNodes = (parent: string | null, depth: number) =>
     (notesByParent.get(parent) || [])
       .sort((a, b) => a.title.localeCompare(b.title, "zh"))
@@ -369,14 +389,7 @@ export function FolderTree({
                   id: n.id,
                   title: noteName,
                 });
-                setRenaming(null);
-                requestAnimationFrame(() =>
-                  treeRef.current
-                    ?.querySelector<HTMLButtonElement>(
-                      `[data-note-id="${n.id}"]`,
-                    )
-                    ?.focus(),
-                );
+                finishRename(n.id);
               } catch (e) {
                 setError((e as Error).message);
               }
@@ -393,14 +406,7 @@ export function FolderTree({
               onKeyDown={(e) => {
                 if (e.key === "Escape") {
                   e.preventDefault();
-                  setRenaming(null);
-                  requestAnimationFrame(() =>
-                    treeRef.current
-                      ?.querySelector<HTMLButtonElement>(
-                        `[data-note-id="${n.id}"]`,
-                      )
-                      ?.focus(),
-                  );
+                  finishRename(n.id);
                 }
               }}
             />
@@ -428,20 +434,10 @@ export function FolderTree({
               if (e.key === "F2") {
                 e.preventDefault();
                 rename(n);
-              } else if (e.key === "ArrowDown") {
-                e.preventDefault();
-                moveTreeFocus(e.currentTarget, 1);
-              } else if (e.key === "ArrowUp") {
-                e.preventDefault();
-                moveTreeFocus(e.currentTarget, -1);
               } else if (e.key === "ArrowLeft" && n.folderId) {
                 e.preventDefault();
-                treeRef.current
-                  ?.querySelector<HTMLButtonElement>(
-                    `[data-folder-id="${n.folderId}"]`,
-                  )
-                  ?.focus();
-              }
+                focusRow("folder", n.folderId);
+              } else stepRow(e);
             }}
           >
             <Icon name="book" />
@@ -518,10 +514,7 @@ export function FolderTree({
                   onKeyDown={(e) => {
                     if (e.key === "F2") {
                       e.preventDefault();
-                      setEdit({ ...f });
-                      setNew(false);
-                      setMenu(null);
-                      setError("");
+                      renameFolder(f);
                     } else if (e.key === "ArrowRight" && hasChildren) {
                       e.preventDefault();
                       if (!expanded) expand(f.id);
@@ -529,19 +522,8 @@ export function FolderTree({
                     } else if (e.key === "ArrowLeft") {
                       e.preventDefault();
                       if (hasChildren && expanded) setClosed([...closed, f.id]);
-                      else if (f.parentId)
-                        treeRef.current
-                          ?.querySelector<HTMLButtonElement>(
-                            `[data-folder-id="${f.parentId}"]`,
-                          )
-                          ?.focus();
-                    } else if (e.key === "ArrowDown") {
-                      e.preventDefault();
-                      moveTreeFocus(e.currentTarget, 1);
-                    } else if (e.key === "ArrowUp") {
-                      e.preventDefault();
-                      moveTreeFocus(e.currentTarget, -1);
-                    }
+                      else if (f.parentId) focusRow("folder", f.parentId);
+                    } else stepRow(e);
                   }}
                 >
                   <span className="tree-label">{f.name}</span>
@@ -592,15 +574,7 @@ export function FolderTree({
                 <button role="menuitem" onClick={() => begin(f.id)}>
                   新建子文件夹
                 </button>
-                <button
-                  role="menuitem"
-                  onClick={() => {
-                    setEdit({ ...f });
-                    setNew(false);
-                    setMenu(null);
-                    setError("");
-                  }}
-                >
+                <button role="menuitem" onClick={() => renameFolder(f)}>
                   重命名
                 </button>
                 <button
