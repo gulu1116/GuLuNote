@@ -162,39 +162,36 @@ def check(tables, originals, revision):
     valid(originals.keys() == expected, "Undeclared originals")
 
 
-def strip_job_authority(value):
+def job_export(value):
     if isinstance(value, dict):
-        for key in list(value):
-            if key.endswith(("_token", "_secret", "_credential")) or key in {
-                "token", "feature_version", "secret_ref", "api_key", "authorization_version", "authorization",
-                "cookie", "password", "confirmation", "execution_grant", "tool_session",
-                "apply_origin", "frozen",
-            }:
-                del value[key]
-            else:
-                strip_job_authority(value[key])
-    elif isinstance(value, list):
-        for item in value:
-            strip_job_authority(item)
+        return {k: job_export(v) for k, v in value.items()
+                if not k.endswith(("_token", "_secret", "_credential")) and k not in {
+                    "token", "feature_version", "secret_ref", "api_key", "authorization_version",
+                    "authorization", "cookie", "password", "confirmation", "execution_grant",
+                    "tool_session", "apply_origin", "frozen",
+                }}
+    if isinstance(value, list):
+        return [job_export(item) for item in value]
+    return value
 
 
 def strip_authority(tables):
+    """Replace affected tables without mutating the source snapshot's rows."""
     if "app_settings" in tables:
         tables["app_settings"] = [
             row for row in tables["app_settings"] if not row["key"].startswith("rule_scope_")
         ]
-    for provider in tables["provider_configs"]:
-        provider["secret_ref"] = None
-    for job in tables["jobs"]:
-        strip_job_authority(job.get("payload_json"))
-        strip_job_authority(job.get("result_json"))
-        job["lease_token"] = None
-        job["lease_until"] = None
-    for transfer in tables["transfer_requests"]:
-        if transfer["kind"] == "import":
-            transfer["payload_json"].pop("token", None)
-    for upload in tables["uploads"]:
-        upload["receive_token"] = None
+    tables["provider_configs"] = [dict(r, secret_ref=None) for r in tables["provider_configs"]]
+    # Drop the old list before projecting rows so package reads retain at most one extra job.
+    jobs = tables["jobs"] = tables["jobs"].copy()
+    for i, row in enumerate(jobs):
+        jobs[i] = dict(row, lease_token=None, lease_until=None,
+                       payload_json=job_export(row["payload_json"]), result_json=job_export(row["result_json"]))
+    tables["transfer_requests"] = [
+        dict(r, payload_json={k: v for k, v in r["payload_json"].items() if k != "token"})
+        if r["kind"] == "import" else r for r in tables["transfer_requests"]
+    ]
+    tables["uploads"] = [dict(r, receive_token=None) for r in tables["uploads"]]
     # 回执和预览可包含令牌。换代均失效，不导出可执行授权。
     if "note_batches" in tables:
         tables["note_batches"] = []

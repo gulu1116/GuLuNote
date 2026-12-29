@@ -60,6 +60,46 @@ def test_roundtrip(db, tmp_path):
         read_package(tmp_path / "bad.zip")
 
 
+def test_backup_redaction_is_independent_of_source_rows():
+    from copy import deepcopy
+    from app.supervisor.inventory import strip_authority
+
+    private = {
+        "id": "retained", "items": [{"title": "kept", "review_token": "private"}],
+        "frozen": {"text": "private"}, "feature_version": "private", "secret_ref": "private",
+        "api_key": "private", "provider_credential": "private", "authorization": "private",
+        "nested": [{"service_secret": "private", "key": 0, "execution_grant": "private"}],
+    }
+    original = {
+        "jobs": [dict(payload_json=private, result_json=[private], lease_token="private", lease_until=1)],
+        "provider_configs": [{"secret_ref": "private"}],
+        "app_settings": [{"key": "rule_scope_a"}, {"key": "safe"}],
+        "transfer_requests": [
+            {"kind": "import", "payload_json": {"token": "private", "encoding": "utf8"}},
+            {"kind": "export", "payload_json": {"title": "x"}},
+        ],
+        "uploads": [{"receive_token": "private"}],
+        "operation_receipts": [private], "note_batches": [private], "note_batch_items": [private],
+        "deletion_previews": [private], "notes": [{"markdown": "untouched"}],
+    }
+    before = deepcopy(original)
+    exported = original.copy()
+    strip_authority(exported)
+    assert original == before
+    public = {"id": "retained", "items": [{"title": "kept"}], "nested": [{"key": 0}]}
+    assert exported == {
+        "jobs": [dict(payload_json=public, result_json=[public], lease_token=None, lease_until=None)],
+        "provider_configs": [{"secret_ref": None}],
+        "app_settings": [{"key": "safe"}],
+        "transfer_requests": [
+            {"kind": "import", "payload_json": {"encoding": "utf8"}},
+            {"kind": "export", "payload_json": {"title": "x"}},
+        ],
+        "uploads": [{"receive_token": None}], "notes": before["notes"],
+        "operation_receipts": [], "deletion_previews": [], "note_batches": [], "note_batch_items": [],
+    }
+
+
 def test_backup_preserves_typed_text_in_both_exports(db, tmp_path):
     from app.supervisor.backup import publish_backup
     from app.supervisor.cutover import current

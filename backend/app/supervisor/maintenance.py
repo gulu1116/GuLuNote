@@ -2,7 +2,6 @@
 
 import json
 from contextlib import contextmanager
-from copy import deepcopy
 from io import BytesIO
 
 from app import __version__
@@ -77,7 +76,7 @@ def sql_export(tables):
 
 def publish_backup(snapshot, target, *, program=None):
     schema, tables, originals = snapshot
-    tables = deepcopy(tables)
+    tables = tables.copy()
     files = dict(originals)
     strip_authority(tables)
     counts = {name: len(rows) for name, rows in tables.items()}
