@@ -61,6 +61,104 @@ def test_portable_roundtrip(client, db, tmp_path):
     assert c.get("/api/v1/notes/" + result["imported"][0]).json()["data"]["markdown"] == "原始正文"
 
 
+def test_archive_roundtrip_preserves_literal_targets_and_relinks_references(client, db, tmp_path):
+    import base64
+
+    target = post(client, "/notes", title="B", markdown="目标").json()["data"]["id"]
+    old = f"note:{target}"
+    path = f"B__{target[:8]}.md"
+
+    def body(url):
+        return (f'字面]({old}) [正文]({url} "标题 [旧]({old})")\r\n'
+                f'示例]({path}) [引用][ref] `[示例]({path})`\r\n\r\n'
+                f'> [ref]: <{url}> "示例 [文]({path})"\r\n')
+
+    source = post(client, "/notes", title="A", markdown=body(old)).json()["data"]["id"]
+    export = post(client, "/exports", kind="note_markdown", target_ids=[source, target]).json()["data"]
+    assert run_once(db)
+    archive = client.get(f"/api/v1/transfers/{export['transfer_id']}/download").content
+    bundle = tmp_path / "notes.zip"
+    bundle.write_bytes(archive)
+    files = unpack(bundle)
+    entries = verify(files, "gulunote-export")["notes"]
+    assert files[f"notes/A__{source[:8]}.md"] == body(path).encode()
+    plan = post(client, "/imports/prepare", archive_base64=base64.b64encode(archive).decode()).json()["data"]
+    result = post(client, f"/imports/{plan['transfer_id']}/commit", preview_token=plan["preview_token"])
+    imported = result.json()["data"]["imported"]
+    ids = {entry["source_id"]: new for entry, new in zip(entries, imported, strict=True)}
+    with db.engine.connect() as conn:
+        rows = dict(conn.execute(select(notes.c.id, notes.c.markdown)).all())
+    assert rows[source] == body(old)
+    assert rows[ids[source]] == body("note:" + ids[target])
+    assert rows[target] == rows[ids[target]] == "目标"
+
+
+@pytest.mark.parametrize("literal", [
+    '记录](asset:a)',
+    r"\[字面](asset:a)",
+    '<span title="](asset:a)">备注</span>',
+    '[第二篇](b "提示 [示例](asset:a)")',
+    '[当前](示例 "多行\r\n[代码](asset:a)")',
+    '[说明][ref]',
+])
+def test_only_real_destinations_change_within_the_same_block(literal):
+    from app.modules.transfer.links import rewrite
+
+    def body(target):
+        return (f'{literal} [![图](<{target}>)]({target} "示例 [图](asset:a)")\r\n'
+                f'\r\n[ref]: {target} "只读 [图](asset:a)"\r\n')
+
+    assert rewrite(body("asset:a"), {"asset:a": "img/picture.png"}) == body("img/picture.png")
+
+
+def test_rewrite_resolves_multiline_and_encoded_destinations_by_raw_offsets():
+    from app.modules.transfer.links import rewrite
+
+    source = (
+        "> [图](\r\n>   <asset&#58;a> '说明')\r\n\r\n"
+        "- 🌠 [相对](<相对 路径.md>)\r\n"
+        "- ![图](asset\\:a)\r\n\r\n"
+        "行内\u2028标记 [引用](asset:a)\r\n"
+    )
+    assert rewrite(source, {"asset:a": "new", "%E7%9B%B8%E5%AF%B9%20%E8%B7%AF%E5%BE%84.md": "note:b"}) == (
+        "> [图](\r\n>   <new> '说明')\r\n\r\n"
+        "- 🌠 [相对](<note:b>)\r\n"
+        "- ![图](new)\r\n\r\n"
+        "行内\u2028标记 [引用](new)\r\n"
+    )
+
+
+def test_rewrite_allows_leading_whitespace_lines_trimmed_by_commonmark():
+    from app.modules.transfer.links import rewrite
+
+    source = "> \f\r\n> \u3000\r\n> [标题](a)\r\n> ![图](a)\r\n"
+    assert rewrite(source, {"a": "asset:b"}) == source.replace("(a)", "(asset:b)")
+
+
+def test_rewrite_matches_block_start_before_repeated_target_on_next_line():
+    from app.modules.transfer.links import rewrite
+
+    source = "> \f\r\n> `[示例](a)` [正文](\r\n>   a)\r\n"
+    assert rewrite(source, {"a": "asset:b"}) == source.replace("  a)", "  asset:b)")
+
+
+def test_rewrite_uses_the_first_reference_definition_even_in_blockquotes_and_lists():
+    from app.modules.transfer.links import rewrite
+
+    source = (
+        "[文档][A] [图][B]\r\n\r\n"
+        "> [a]:\r\n>   <entry.md> 'entry.md'\r\n\r\n"
+        "- [b]: pic.png\r\n\r\n"
+        "[A]: ignored.md\r\n"
+    )
+    assert rewrite(source, {"entry.md": "note:a", "pic.png": "asset:b", "ignored.md": "unused"}) == (
+        "[文档][A] [图][B]\r\n\r\n"
+        "> [a]:\r\n>   <note:a> 'entry.md'\r\n\r\n"
+        "- [b]: asset:b\r\n\r\n"
+        "[A]: ignored.md\r\n"
+    )
+
+
 def test_rewrite_preserves_literal_code():
     from app.modules.transfer.links import rewrite
 
