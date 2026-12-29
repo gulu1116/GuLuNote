@@ -125,10 +125,14 @@ def asset_query(tx, ids):
     )
 
 
+def require_asset(found):
+    require(found, "ASSET_DELETED", "PDF 已删除或不再属于当前资料", 410)
+
+
 def asset(tx, id):
     row = tx.conn.execute(asset_query(tx, [id])).mappings().first()
-    require(row, "ASSET_DELETED", "PDF 已删除或不再属于当前资料", 410)
-    return dict(row)
+    require_asset(row)
+    return row
 
 
 def source_hashes(tx, scope, evidence, *, members=None):

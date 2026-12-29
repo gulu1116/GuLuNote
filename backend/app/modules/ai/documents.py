@@ -12,26 +12,37 @@ from app.core.errors import require
 from app.http import response, write_command
 from app.infrastructure.uow import internal, locked_epoch
 from app.infrastructure.schema import jobs
+from app.modules.assets.schema import assets
 from app.modules.notes import service as notes
 from app.worker.jobs import enqueue, fenced, publish
 from .schema import documents
 from . import sources, retrieval
 
 
+def owned_asset(tx, id):
+    row = sources.asset(tx, id)
+    notes.get_many(tx.conn, tx.lid, [row["owner_note_id"]], check_only=True)
+    return row
+
+
 def queue(tx, id, cmd):
-    a = sources.asset(tx, id)
-    notes.get(tx.conn, tx.lid, a["owner_note_id"])
+    a = owned_asset(tx, id)
     require(
         a["original_name"].lower().endswith(".pdf") and a["bytes"] <= 20 * 1024 * 1024,
         "PDF_INVALID",
         "请选择不超过 20 MB 的 PDF",
         422,
     )
-    row = tx.conn.execute(select(documents).where(documents.c.asset_id == id)).mappings().first()
-    if row and row["sha256"] == a["sha256"]:
-        job_state = tx.conn.scalar(select(jobs.c.state).where(jobs.c.id == row["job_id"]))
-        if row["state"] == "ready" or job_state in {"pending", "running", "retry_wait"}:
-            return {"job_id": row["job_id"], "state": row["state"]}
+    d = documents.c
+    row = tx.conn.execute(
+        select(d.sha256, d.job_id, d.state, jobs.c.state.label("job_state"))
+        .outerjoin(jobs, jobs.c.id == d.job_id)
+        .where(d.asset_id == id)
+    ).first()
+    if row and row.sha256 == a["sha256"] and (
+        row.state == "ready" or row.job_state in {"pending", "running", "retry_wait"}
+    ):
+        return {"job_id": row.job_id, "state": row.state}
     jid = enqueue(
         tx,
         "pdf_extract",
@@ -59,8 +70,7 @@ def run(db, job):
 
     def prepare(tx):
         fenced(tx, job)
-        a = sources.asset(tx, id)
-        notes.get(tx.conn, tx.lid, a["owner_note_id"])
+        a = owned_asset(tx, id)
         require(a["sha256"] == job["payload_json"]["sha256"], "SOURCES_CHANGED", "PDF 已变化")
         return a
 
@@ -168,34 +178,32 @@ def register(app):
         require(len(ids) <= 50, "INVALID_INPUT", "一次最多查看 50 份 PDF", 422)
 
         def read(tx):
-            items = []
+            if not ids:
+                return {"items": []}
+            a, d, j = assets.c, documents.c, jobs.c
+            query = (
+                sources.asset_query(tx, ids)
+                .outerjoin(documents, d.asset_id == a.id)
+                .outerjoin(jobs, j.id == d.job_id)
+                .with_only_columns(a.id, a.owner_note_id, d.state, d.coverage_json,
+                                   j.state.label("job_state"), j.last_error)
+            )
+            found = {row.id: row for row in tx.conn.execute(query)}
+            items, owners = [], []
             for id in ids:
-                a = sources.asset(tx, id)
-                notes.get(tx.conn, tx.lid, a["owner_note_id"])
-                row = (
-                    tx.conn.execute(select(documents).where(documents.c.asset_id == id))
-                    .mappings()
-                    .first()
-                )
-                job = (
-                    tx.conn.execute(select(jobs).where(jobs.c.id == row["job_id"]))
-                    .mappings()
-                    .first()
-                    if row
-                    else None
-                )
-                items.append(
-                    {
-                        "asset_id": id,
-                        "state": "ready"
-                        if row and row["state"] == "ready"
-                        else job["state"]
-                        if job
-                        else "not_extracted",
-                        "error": job["last_error"] if job else None,
-                        "coverage": row["coverage_json"] if row else {},
-                    }
-                )
+                # Match the ID column's PAD SPACE comparison but echo the caller's spelling.
+                row = found.get(id.rstrip(" "))
+                if row is None:
+                    break
+                owners.append(row.owner_note_id)
+                state = row.job_state if row.job_state is not None else "not_extracted"
+                items.append(dict(
+                    asset_id=id, state="ready" if row.state == "ready" else state,
+                    error=row.last_error, coverage=row.coverage_json if row.state is not None else {},
+                ))
+            # A hidden owner before the first missing asset must still report its own error.
+            notes.get_many(tx.conn, tx.lid, owners, check_only=True)
+            sources.require_asset(len(items) == len(ids))
             return {"items": items}
 
         return response(request, read_current(read))
@@ -203,8 +211,7 @@ def register(app):
     @app.get("/api/v1/assets/{id}/pdf")
     def preview(id: str):
         def read(tx):
-            a = sources.asset(tx, id)
-            notes.get(tx.conn, tx.lid, a["owner_note_id"])
+            a = owned_asset(tx, id)
             require(
                 a["original_name"].lower().endswith(".pdf"), "PDF_INVALID", "此附件不是 PDF", 422
             )

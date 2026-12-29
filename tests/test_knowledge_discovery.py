@@ -123,6 +123,33 @@ def test_real_pdf_extraction_page_citations_and_saved_sources(client, db, monkey
     assert client.get("/api/v1/notes/" + note["id"]).json()["data"]["markdown"] == note["markdown"]
 
 
+def test_pdf_status_keeps_duplicates_and_first_owner_error(client, db, sql_calls):
+    from test_note_lifecycle import recycle
+
+    enable(client)
+    _, ready, _ = setup_pdf(client, db)
+    other = post(client, "/notes", title="另一个所有者").json()["data"]
+    pending = upload(client, other["id"], pdf_bytes(["Not extracted"]))
+
+    def read(*ids):
+        return client.get("/api/v1/ai/documents", params={"asset_ids": ",".join(ids)})
+
+    ids = [ready, pending, ready + " ", pending] * 12
+    sql_calls.clear()
+    rows = read(*ids).json()["data"]["items"]
+    assert [r["asset_id"] for r in rows] == ids
+    assert [r["state"] for r in rows] == ["ready", "not_extracted"] * 24
+    assert len(sql_calls) <= 7
+    assert not any("pages_json" in sql or "notes.markdown" in sql for sql in sql_calls)
+
+    current = client.get("/api/v1/notes/" + other["id"]).json()["data"]
+    assert recycle(client, "note", other["id"], current["revision"]).is_success
+    missing = uid()
+    for items, code in [([ready, pending, missing], "NOTE_DELETED"), ([missing, pending], "ASSET_DELETED")]:
+        response = read(*items)
+        assert response.status_code == 410 and response.json()["error"]["code"] == code
+
+
 def test_pdf_status_and_preview_leave_the_library_write_marker_unchanged(client, db):
     from app.infrastructure.schema import heads
 
