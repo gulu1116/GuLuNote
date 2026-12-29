@@ -81,6 +81,28 @@ def test_template_project_replay(client):
     assert {t["plan_start"] for t in tasks} == {s["day"] for s in chosen}
 
 
+def test_republish_only_changes_the_chosen_template_and_rejects_wrong_kind(client, sql_calls):
+    first = read(client)
+    parent = first["folders"][0]["id"]
+    args = dict(action="publish", kind="note", title="  刊发  ", body="文本" * 3000, folder_id=parent)
+    created = save(client, first["proof"], **args).json()["data"]
+    page = read(client)
+    original = dict(**created, library_id=page["proof"]["library_id"], kind="note",
+                    title="刊发", body=args["body"], folder_id=parent, steps=[])
+    assert page["items"] == [original]
+    assert set(page["folders"][0]) == {"id", "name", "parent_id"}
+    wrong = save(client, page["proof"], id=created["id"], **{**args, "kind": "task"})
+    assert wrong.status_code == 404 and wrong.json()["error"]["code"] == "NOT_FOUND"
+    sql_calls.clear()
+    edit = save(client, page["proof"], id=created["id"], **{**args, "body": "新"})
+    assert edit.json()["data"] == {"id": created["id"], "revision": 2}
+    assert all("templates.body" not in q for q in sql_calls if "FROM templates" in q)
+    after = read(client)
+    assert after["items"] == [{**original, "revision": 2, "body": "新"}]
+    conflict = save(client, after["proof"], **args)
+    assert conflict.status_code == 409 and conflict.json()["error"]["code"] == "NAME_CONFLICT"
+
+
 def test_template_replace_guard(client, db):
     c = client
     draft = dict(action="apply", kind="note", title="标题", body="原稿")

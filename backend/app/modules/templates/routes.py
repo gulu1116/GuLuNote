@@ -53,12 +53,12 @@ def stamp(db, c, lib, head=None):
 
 
 def publish(tx, cmd, original):
-    name = name_parts(cmd.title, 512)[0]
+    name, key, _ = name_parts(cmd.title, 512)
     others = select(t.c.title, t.c.folder_id).where(
         t.c.library_id == tx.lid, t.c.kind == cmd.kind, t.c.id != cmd.id
     )
     for row in tx.conn.execute(others):
-        require(row.title.casefold() != name.casefold(), "NAME_CONFLICT", "Template already exists")
+        require(row.title.casefold() != key, "NAME_CONFLICT", "Template already exists")
         require(
             not cmd.folder_id or row.folder_id != cmd.folder_id,
             "BINDING_CONFLICT",
@@ -66,7 +66,7 @@ def publish(tx, cmd, original):
         )
     if cmd.folder_id:
         folder(tx.conn, tx.lid, cmd.folder_id)
-    revision = original["revision"] + 1 if original else 1
+    revision = (original or 0) + 1
     data = dict(
         title=name,
         body=cmd.body,
@@ -76,7 +76,7 @@ def publish(tx, cmd, original):
         steps=[dict(title=name_parts(s.title, 512)[0], offset=s.offset) for s in cmd.steps],
     )
     id = cmd.id or uid()
-    if original:
+    if original is not None:
         tx.conn.execute(update(t).where(t.c.id == id).values(**data))
     else:
         tx.conn.execute(t.insert().values(library_id=tx.lid, id=id, kind=cmd.kind, **data))
@@ -166,29 +166,20 @@ def register(app):
             if binding_only:
                 return response(request, {"nearest": nearest})
             blocked = blocked_folders(lid)
-            choices = [
-                dict(id=r.id, name=r.name, parent_id=r.parent_id)
-                for r in c.execute(
-                    select(folders)
-                    .where(
-                        folders.c.library_id == lid,
-                        folders.c.state == "active",
-                        folders.c.id.not_in(blocked),
-                    )
-                    .order_by(folders.c.name)
-                )
-            ]
-            items = [
-                {key: v for key, v in row.items() if key != "updated_at"}
-                for row in c.execute(
-                    select(t).where(t.c.library_id == lid).order_by(t.c.updated_at.desc())
-                ).mappings()
-            ]
+            choices = select(folders.c.id, folders.c.name, folders.c.parent_id).where(
+                folders.c.library_id == lid,
+                folders.c.state == "active",
+                folders.c.id.not_in(blocked),
+            ).order_by(folders.c.name)
+            items = select(*(col for col in t.c if col.name != "updated_at")).where(
+                t.c.library_id == lid
+            ).order_by(t.c.updated_at.desc())
+            folders_list = [dict(row) for row in c.execute(choices).mappings()]
             return response(
                 request,
                 dict(
-                    items=items,
-                    folders=choices,
+                    items=[dict(row) for row in c.execute(items).mappings()],
+                    folders=folders_list,
                     proof=token,
                     nearest=nearest,
                     today=str(Clock.read(c, lib).today),
@@ -202,28 +193,22 @@ def register(app):
             require(
                 not cmd.steps or cmd.kind == "project", "INVALID_INPUT", "Unexpected tasks", 422
             )
-            row = None
+            revision = None
             if cmd.id:
-                row = (
-                    tx.conn.execute(
-                        select(t).where(
-                            t.c.library_id == tx.lid, t.c.id == cmd.id, t.c.kind == cmd.kind
-                        )
-                    )
-                    .mappings()
-                    .first()
-                )
-                require(row, "NOT_FOUND", "Template unavailable", 404)
+                revision = tx.conn.scalar(select(t.c.revision).where(
+                    t.c.library_id == tx.lid, t.c.id == cmd.id, t.c.kind == cmd.kind
+                ))
+                require(revision is not None, "NOT_FOUND", "Template unavailable", 404)
             if cmd.action == "publish":
-                return publish(tx, cmd, row)
+                return publish(tx, cmd, revision)
             result = apply(db, tx, cmd)
-            if row:
+            if revision is not None:
                 tx.event(
                     "template",
                     cmd.id,
                     "apply",
-                    row["revision"],
-                    row["revision"],
+                    revision,
+                    revision,
                     delta={"target_id": result["id"], "kind": cmd.kind},
                 )
             return result
