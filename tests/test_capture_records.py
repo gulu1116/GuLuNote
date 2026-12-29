@@ -240,6 +240,7 @@ def test_changing_diary_preserves_the_capture_assets_and_targets(client, sql_cal
         receipt = data(response)
         assert sum("FROM conversions" in q for q in sql_calls) == 1
         assert sum("assets.capture_id" in q and "JOIN asset_refs" in q for q in sql_calls) == 1
+        assert not any(q.startswith("SELECT") and "FROM capture_entries" in q for q in sql_calls)
         item, = data(client.get(API + "/day-records/" + day["day_key"]))["items"]
         assert item["projection_state"] == "attached" and item["note_id"] != current["note_id"]
         assert item["assets"] == original["assets"] and item["targets"] == original["targets"]
@@ -255,6 +256,7 @@ def test_capture_attachment_validates_once_then_signs_the_saved_diary(client, sq
     sql_calls.clear()
     item = data(client.post(API + "/captures", json=cmd))
     assert item["note_id"] == opened["note_id"]
+    assert sum("FROM capture_entries" in q for q in sql_calls) == 1
     assert sum("FROM period_bindings" in q for q in sql_calls) == 2
     assert sum("notes.markdown" in q for q in sql_calls) == 2
     diary = data(client.get(path))
@@ -271,6 +273,28 @@ def test_capture_attachment_validates_once_then_signs_the_saved_diary(client, sq
     latest, = data(client.get(path))["items"]
     assert latest["id"] == current["id"] and latest["markdown"] == current["markdown"]
     assert latest["edit_token"] == replaced["edit_token"] and latest["projection_state"] == "attached"
+
+
+def test_rolled_back_attach_never_publishes_an_entry_in_the_capture_receipt(client, monkeypatch):
+    from app.core.errors import Problem
+    from app.modules.captures import service
+
+    cmd = command(scope(client))
+    url = API + "/captures"
+    first = data(client.post(url, json=command(scope(client))))
+    path = API + "/day-records/by-note/" + first["note_id"]
+    before = data(client.get(path))
+
+    def fail_progress(*args, **kwargs):
+        raise Problem("REVISION_CONFLICT", "rollback")
+
+    monkeypatch.setattr(service, "record", fail_progress)
+    saved = data(client.post(url, json=cmd))
+    assert saved["projection_state"] == "pending" and saved["block_id"] is None
+    assert data(client.get(path)) == before
+    current = next(row for row in data(client.get(url))["items"] if row["id"] == saved["id"])
+    assert saved == {key: current[key] for key in saved}
+    assert data(client.post(url, json=cmd)) == saved
 
 
 def test_capture_reusing_an_intact_orphan_entry_keeps_the_diary_unchanged(client, db):

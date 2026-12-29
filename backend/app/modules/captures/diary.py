@@ -22,10 +22,14 @@ def binding(conn, lid, day, kind="day"):
     )).mappings().first()
 
 
-def entry(conn, lid, cid):
-    return conn.execute(select(e.c.note_id, e.c.block_id).where(
-        e.c.library_id == lid, e.c.capture_id == cid,
-    )).mappings().first()
+def _entries(conn, lid, rows, *, replaced=False):
+    # A new capture can have an orphan entry. Replacing a diary may delete an existing one.
+    if replaced or "block_id" not in rows[0]:
+        ids = [row["capture_id"] for row in rows]
+        rows = conn.execute(select(e.c.capture_id, e.c.note_id, e.c.block_id).where(
+            e.c.library_id == lid, e.c.capture_id.in_(ids)
+        )).mappings()
+    return {r["capture_id"]: r for r in rows if r["block_id"] is not None}
 
 
 def marker(block, kind="capture"):
@@ -114,12 +118,7 @@ def projections(conn, lid, rows, boundary=None):
         cid = row["capture_id"]
         by_day[row["day_key"]].append(cid)
         result[cid] = PENDING.copy()
-    # Lists already joined the entry. A write may have just changed it under the library lock.
-    if "block_id" not in rows[0]:
-        rows = conn.execute(select(e.c.capture_id, e.c.note_id, e.c.block_id).where(
-            e.c.library_id == lid, e.c.capture_id.in_(result)
-        )).mappings()
-    items = {r["capture_id"]: r for r in rows if r["block_id"] is not None}
+    items = _entries(conn, lid, rows)
     for day, (common, located) in _day_states(conn, lid, set(by_day), boundary):
         if boundary is not None and day == last:
             boundary[day] = common, located
@@ -214,27 +213,28 @@ def attach(tx, row, repair=None):
                 "CHECK_SOURCE", "Check the capture section")
         body += "\n\n" + heading(block) + "\n"
         located = locator(body)
-    item = entry(tx.conn, tx.lid, row["capture_id"])
+    cid = row["capture_id"]
+    item = _entries(tx.conn, tx.lid, [row], replaced=repair == "replace").get(cid)
+    if item:
+        item = dict(note_id=item["note_id"], block_id=item["block_id"])
     if not item or not located(item["block_id"]):
         if item:
             require(repair == "repair" and marker(item["block_id"]) not in body,
                     "CHECK_SOURCE", "Check the original entry")
-            block_id = item["block_id"]
         else:
-            block_id = uid()
-            tx.conn.execute(e.insert().values(
-                library_id=tx.lid, capture_id=row["capture_id"], note_id=note["id"],
-                block_id=block_id, revision=1))
+            item = dict(note_id=note["id"], block_id=uid())
+            tx.conn.execute(e.insert().values(library_id=tx.lid, capture_id=cid, revision=1, **item))
         # 锚点只包含标识，按时刻和 ID 在读时排序。
-        body += f"\n[速记]({marker(block_id)})\n"
+        body += f"\n[速记]({marker(item['block_id'])})\n"
     elif section and item["note_id"] == note["id"]:
-        return  # A pre-existing entry was already intact.
+        return item  # A pre-existing entry was already intact.
     save_body(tx, note, body)
     tx.conn.execute(update(p).where(p.c.library_id == tx.lid, p.c.block_id == block)
                     .values(revision=bound["revision"] + 1))
     tx.change("period", block, bound["revision"] + 1)
     tx.event("period", block, "attach", bound["revision"], bound["revision"] + 1,
-             delta={"capture_id": row["capture_id"]})
+             delta={"capture_id": cid})
+    return item
 
 
 def entries(lid, note_id, *columns):

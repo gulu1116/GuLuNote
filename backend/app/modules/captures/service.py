@@ -122,9 +122,11 @@ def create(tx, cmd):
     from .inline import saved_capture
     saved_capture(tx, row)
     if not cmd.timeline_only and access.enabled(tx, "period"):
-        with suppress(Problem, IntegrityError), tx.savepoint():
-            diary.attach(tx, row)
-            record(tx, cid, "", Markdown(row["body"]), edited_at=cmd.captured_at)
+        with suppress(Problem, IntegrityError):
+            with tx.savepoint():
+                item = diary.attach(tx, row)
+                record(tx, cid, "", Markdown(row["body"]), edited_at=cmd.captured_at)
+            row.update(item)  # Publish only after the whole savepoint succeeded.
     return receipt(queries.detail(tx, row))
 
 
@@ -146,19 +148,19 @@ def time_preview(tx, row, state, cmd):
 def mutate(tx, cid, cmd, action):
     access.permit(tx, "capture")
     row, state = original(tx, cid, cmd, trash=action == "restore")
-    # The public state hides entries on unavailable days. Never reuse a pre-write binding.
-    linked = row.pop("block_id") is not None
-    row.pop("note_id")
+    # The public state hides entries on unavailable days.
+    linked = row["block_id"] is not None
     attached = state["projection_state"] == "attached"
     values = {}
     if action == "attach-day":
         access.permit(tx, "period")
         if cmd.repair == "detach":
             diary.remove_link(tx, state, broken_only=True)
+            row.update(block_id=None, note_id=None)
         elif attached:
             return receipt(state)
         else:
-            diary.attach(tx, row, cmd.repair)
+            row.update(diary.attach(tx, row, cmd.repair))
     elif action == "trash":
         require(attached or not linked, "CHECK_SOURCE", "Check the original entry")
         values["trashed_at"] = now()
@@ -178,7 +180,7 @@ def mutate(tx, cid, cmd, action):
             if row["day_key"] != day and linked:
                 access.permit(tx, "period")
                 diary.remove_link(tx, state)
-                diary.attach(tx, {**row, **values})
+                row.update(diary.attach(tx, dict(capture_id=cid, day_key=day, block_id=None)))
         require(values, "INVALID_INPUT", "Specify the change", 422)
 
     previous = row["body"] if attached and not row["trashed_at"] else ""
