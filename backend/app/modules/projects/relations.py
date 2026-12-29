@@ -71,6 +71,7 @@ def bump_task(tx, old, action, **fields):
         sync(tx, "task", {**old, **fields})
     tx.change("task", old["id"], rev)
     tx.event("task", old["id"], action, rev - 1, rev, item=rev, delta=fields)
+    return rev
 
 
 def require_active(row):
@@ -142,22 +143,29 @@ def modify(tx, kind, old, action, **fields):
     )
 
 
-def primary(tx, tid):
-    return tx.conn.scalar(
-        select(links.c.owner_id).where(
-            links.c.library_id == tx.lid,
-            links.c.owner_type == "project",
-            links.c.kind == "task",
-            links.c.role == "member",
-            links.c.target_id == tid,
-        )
+def task_members(lid):
+    return (
+        (links.c.library_id == lid)
+        & (links.c.owner_type == "project")
+        & (links.c.kind == "task")
+        & (links.c.role == "member")
     )
 
 
-def attach(tx, owner, id, kind, target, role="member", remove=False, transfer=False):
+def primary(tx, tid):
+    return select(links.c.owner_id).where(task_members(tx.lid), links.c.target_id == tid).limit(1)
+
+
+def task_owners(tx, query):
+    owner = primary(tx, tasks.c.id).scalar_subquery()
+    rows = tx.conn.execute(query.add_columns(tasks.c.revision, owner.label("owner")))
+    return {row["id"]: row for row in rows.mappings()}
+
+
+def attach(tx, owner, id, kind, target, role="member", remove=False, transfer=False, *, previous=...):
     key = dict(library_id=tx.lid, owner_type=owner, owner_id=id, kind=kind, target_id=target)
     if owner == "project" and kind == "task" and not remove and role == "member":
-        prev = primary(tx, target)
+        prev = tx.conn.scalar(primary(tx, target)) if previous is ... else previous
         if prev and prev != id:
             require(transfer, "TRANSFER_REQUIRED", "Confirm transfer")
             attach(tx, "project", prev, "task", target, remove=True)
