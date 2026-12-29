@@ -58,12 +58,9 @@ def scope_ids(tx, scope):
     return tx.conn.scalars(query.with_only_columns(note_table.c.id)).all()
 
 
-def get(tx, id):
-    row = (
-        tx.conn.execute(select(cards).where(cards.c.id == id, readable(cards, tx.library)))
-        .mappings()
-        .first()
-    )
+def get(tx, id, *columns):
+    query = select(*(columns or (cards,))).where(cards.c.id == id, readable(cards, tx.library))
+    row = tx.conn.execute(query).mappings().first()
     require(row, "NOT_FOUND", "卡片不存在", 404)
     return row
 

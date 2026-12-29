@@ -25,11 +25,8 @@ def public(t):
     return d
 
 
-def find(conn, lid, id):
-    row = (
-        conn.execute(select(tasks).where(tasks.c.id == id, tasks.c.library_id == lid))
-        .mappings()
-        .first()
-    )
+def find(conn, lid, id, *columns):
+    query = select(*(columns or (tasks,))).where(tasks.c.id == id, tasks.c.library_id == lid)
+    row = conn.execute(query).mappings().first()
     require(row, "NOT_FOUND", "Task not found", 404)
     return row

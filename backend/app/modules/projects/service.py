@@ -10,6 +10,7 @@ from app.modules.tasks.commands import TaskDraft
 from app.modules.tasks.read import OPEN_TASK, find
 from app.modules.tasks.schema import tasks, task_links
 from app.modules.ai.knowledge_cards import get as card
+from app.modules.ai.schema import knowledge_cards as cards
 from app.modules.resources.schema import clips, outcomes
 from . import relations as edges, properties
 from .commands import ProjectChange
@@ -18,29 +19,22 @@ from .schema import areas, projects, project_links as links, values
 CLOSED = ("Done", "Cancelled")
 
 
-def existing(tx, kind, id):
+def require_target(tx, kind, id):
     if kind == "note":
-        return note_service.get(tx.conn, tx.lid, id)
-    if kind == "card":
-        c = card(tx, id)
-        require(c["kind"] == "project", "NOT_FOUND", "Not a project card", 404)
-        return c
-    if kind == "task":
-        t = find(tx.conn, tx.lid, id)
-        require(
-            not t["trashed_at"] and not t["promoted_project_id"], "INACTIVE_TASK", "Inactive task"
-        )
-        return t
-    if kind in ("project", "area"):
-        return edges.subject(tx, kind, id)
-    table = clips if kind == "clip" else outcomes
-    obj = (
-        tx.conn.execute(select(table).where(table.c.library_id == tx.lid, table.c.id == id))
-        .mappings()
-        .first()
-    )
-    require(obj, "NOT_FOUND", "Material unavailable", 404)
-    return obj
+        note_service.require_notes(tx.conn, tx.lid, id)
+    elif kind == "card":
+        row = card(tx, id, cards.c.kind)
+        require(row["kind"] == "project", "NOT_FOUND", "Not a project card", 404)
+    elif kind == "task":
+        row = find(tx.conn, tx.lid, id, tasks.c.trashed_at, tasks.c.promoted_project_id)
+        edges.require_active(row)
+    elif kind in ("project", "area"):
+        edges.subject(tx, kind, id, "id")
+    else:
+        table = clips if kind == "clip" else outcomes
+        query = select(table.c.id).where(table.c.library_id == tx.lid, table.c.id == id)
+        obj = tx.conn.scalar(query)
+        require(obj is not None, "NOT_FOUND", "Material unavailable", 404)
 
 
 def schedule(start, end):
@@ -71,7 +65,7 @@ def details(tx, cmd):
     else:
         schedule(cmd.start_date, cmd.end_date)
         if cmd.parent_id:
-            parent = existing(tx, "project", cmd.parent_id)
+            parent = edges.subject(tx, "project", cmd.parent_id, "status")
             require(parent["status"] not in CLOSED, "CLOSED_PROJECT", "Reopen parent first")
             edges.acyclic(
                 cmd.id,
@@ -94,11 +88,11 @@ def create(tx, cmd: ProjectChange):
     if cmd.owner_type == "project":
         info.update(milestones=[])
         if cmd.area_id:
-            existing(tx, "area", cmd.area_id)
+            area = edges.subject(tx, "area", cmd.area_id)
             edges.attach(tx, "area", cmd.area_id, "project", id)
-            edges.modify(tx, "area", existing(tx, "area", cmd.area_id), "link")
+            edges.modify(tx, "area", area, "link")
         if cmd.card_id:
-            existing(tx, "card", cmd.card_id)
+            require_target(tx, "card", cmd.card_id)
             edges.attach(tx, "project", id, "card", cmd.card_id)
     tx.conn.execute(
         table.insert().values(
@@ -135,7 +129,7 @@ def close_check(tx, project):
 
 
 def upgrade(tx, cmd):
-    old = existing(tx, "task", cmd.id)
+    old = edges.require_active(find(tx.conn, tx.lid, cmd.id))
     require(
         not old["completed_at"] and not old["cancelled_at"], "INACTIVE_TASK", "Reopen task first"
     )
@@ -219,7 +213,7 @@ def undo(tx, project, keep):
                 "Child task changed",
             )
             if entry["move"] and entry["previous"]:
-                dest = existing(tx, "project", entry["previous"])
+                dest = edges.subject(tx, "project", entry["previous"])
                 require(dest["status"] not in CLOSED, "CLOSED_PROJECT", "Reopen previous project")
                 edges.attach(tx, "project", entry["previous"], "task", child, transfer=True)
                 edges.modify(tx, "project", dest, "restore_child")
@@ -241,18 +235,15 @@ def execute(tx, cmd, enabled):
         if not target and cmd.relation == "parent" and not cmd.remove:
             target = task_service.save(tx, TaskDraft(title=cmd.title))["id"]
             if enabled and (pid := edges.primary(tx, id)):
-                require(
-                    existing(tx, "project", pid)["status"] not in CLOSED,
-                    "CLOSED_PROJECT",
-                    "Reopen project",
-                )
+                project = edges.subject(tx, "project", pid)
+                require(project["status"] not in CLOSED, "CLOSED_PROJECT", "Reopen project")
                 edges.attach(tx, "project", pid, "task", target)
-                edges.modify(tx, "project", existing(tx, "project", pid), "add_child")
+                edges.modify(tx, "project", project, "add_child")
         a, b = (target, id) if cmd.relation == "parent" else (id, target)
         edges.relate(tx, a, b, cmd.relation, cmd.remove)
         return {"id": target}
     if action == "complete":
-        old = existing(tx, "task", id)
+        old = edges.require_active(find(tx.conn, tx.lid, id))
         task_service.transition(
             tx, old, "reopen" if old["completed_at"] else "complete", cmd.reason
         )
@@ -264,9 +255,9 @@ def execute(tx, cmd, enabled):
         return {"id": upgrade(tx, cmd)}
     if action in ("field", "value"):
         if action == "value":
-            existing(tx, cmd.kind, cmd.target_id)
+            require_target(tx, cmd.kind, cmd.target_id)
         return properties.apply(tx, cmd)
-    old = existing(tx, kind, id)
+    old = edges.subject(tx, kind, id)
     if action == "undo" and kind == "project":
         return {"id": undo(tx, old, cmd.keep)}
     if action == "status":
@@ -323,9 +314,10 @@ def execute(tx, cmd, enabled):
                 if cmd.kind == "task"
                 else note_service.create(tx, NoteDraft(title=name_parts(cmd.title, 512)[0]))
             )["id"]
-        require(target, "INVALID_INPUT", "Choose a target", 422)
-        if not cmd.remove:
-            existing(tx, cmd.kind, target)
+        else:
+            require(target, "INVALID_INPUT", "Choose a target", 422)
+            if not cmd.remove:
+                require_target(tx, cmd.kind, target)
         edges.attach(tx, kind, id, cmd.kind, target, cmd.role, cmd.remove, cmd.transfer)
         fields = {}
     edges.modify(tx, kind, old, action, **fields)

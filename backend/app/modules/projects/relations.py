@@ -73,12 +73,18 @@ def bump_task(tx, old, action, **fields):
     tx.event("task", old["id"], action, rev - 1, rev, item=rev, delta=fields)
 
 
-def relate(tx, src, target, kind, remove):
-    row = find(tx.conn, tx.lid, src)
-    other = find(tx.conn, tx.lid, target)
+def require_active(row):
     require(
         not row["promoted_project_id"] and not row["trashed_at"], "INACTIVE_TASK", "Inactive task"
     )
+    return row
+
+
+def relate(tx, src, target, kind, remove):
+    state = (tasks.c.trashed_at, tasks.c.promoted_project_id)
+    row = find(tx.conn, tx.lid, src, *state, tasks.c.id, tasks.c.revision)
+    other = find(tx.conn, tx.lid, target, *state, tasks.c.cancelled_at, tasks.c.completed_at)
+    require_active(row)
     key = dict(library_id=tx.lid, task_id=src, kind=kind, target_id=target)
     if remove:
         tx.conn.execute(delete(relations).filter_by(**key))
@@ -105,13 +111,11 @@ def relate(tx, src, target, kind, remove):
     bump_task(tx, row, ("unlink_" if remove else "link_") + kind)
 
 
-def subject(tx, kind, id):
+def subject(tx, kind, id, *fields):
     table = areas if kind == "area" else projects
-    item = (
-        tx.conn.execute(select(table).where(table.c.library_id == tx.lid, table.c.id == id))
-        .mappings()
-        .first()
-    )
+    query = select(*(table.c[name] for name in fields)) if fields else select(table)
+    result = tx.conn.execute(query.where(table.c.library_id == tx.lid, table.c.id == id))
+    item = result.mappings().first()
     require(item, "NOT_FOUND", "Subject not found", 404)
     return item
 

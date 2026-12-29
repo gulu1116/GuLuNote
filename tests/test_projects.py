@@ -120,6 +120,44 @@ def test_active_members_focus_and_waiting_have_distinct_completion_rules(client,
     send(client, "status", id=project, status="Done")
 
 
+def test_project_links_validate_targets_without_changing_materials(client, db, sql_calls):
+    from sqlalchemy import update
+    from app.core.types import now
+    from app.modules.notes.schema import notes
+    from app.modules.tasks.schema import tasks
+    from test_resources import submit
+
+    c = client
+    area = send(c, "create", title="出版", owner_type="area")["id"]
+    pid = send(c, "create", title="随笔", area_id=area)["id"]
+    task = send(c, "link", id=pid, title="翻译")["target_id"]
+    title = "终审"
+    child = send(c, "relation", id=task, title=title)["id"]
+    note = send(c, "link", id=pid, title="素材", kind="note")["target_id"]
+    clip = submit(c, "clips", title="背景", excerpt="资料" * 500)["id"]
+
+    for kind, target in (("note", note), ("task", child), ("clip", clip)):
+        proof = view(c)["proof"]
+        sql_calls.clear()
+        assert send(c, "link", proof=proof, id=pid, kind=kind, target_id=target)["target_id"] == target
+        assert not any(field in statement for statement in sql_calls
+                       for field in ("notes.markdown", "tasks.description", "clips.excerpt"))
+    for kind in ("task", "note", "clip", "delivery", "card"):
+        send(c, "link", id=pid, kind=kind, target_id=uid(), error="NOT_FOUND")
+    send(c, "link", id=pid, kind="task", remove=True, error="INVALID_INPUT")
+
+    with db.engine.begin() as conn:
+        conn.execute(update(tasks).where(tasks.c.id == child).values(trashed_at=now()))
+        conn.execute(update(notes).where(notes.c.id == note).values(state="trashed"))
+    send(c, "link", id=pid, kind="task", target_id=child, error="INACTIVE_TASK")
+    send(c, "link", id=pid, kind="note", target_id=note, error="NOTE_DELETED")
+    send(c, "link", id=pid, kind="note", target_id=note, remove=True)
+    data = view(c)
+    assert {link["target_id"] for link in data["links"]} == {pid, task, child, clip}
+    assert next(row for row in data["tasks"] if row["id"] == child)["title"] == title
+    assert c.get("/api/v1/resources/clips/" + clip).json()["data"]["excerpt"] == "资料" * 500
+
+
 def test_upgrade_chain(client, db):
     c = client
     pid = send(c, "create", title="论文")["id"]
