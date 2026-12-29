@@ -1,7 +1,7 @@
 import { ask } from "../lib/confirm";
 import { useEffect, useState } from "react";
 import { Modal, ErrorMessage } from "./Primitives";
-import { structureHistory, undoStructure } from "../data/server";
+import { structureHistory, undoStructure } from "../data/commands";
 import { savePendingEditor } from "../data/pending-editor";
 import type { Note } from "../data/types";
 import { useLibrary } from "../data/context";

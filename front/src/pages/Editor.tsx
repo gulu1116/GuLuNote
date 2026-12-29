@@ -31,7 +31,7 @@ import {
   discardDraft,
   type Draft,
 } from "../data/edit-session";
-import { previewRestore, resolveCreated } from "../data/server";
+import { previewRestore, resolveCreated } from "../data/commands";
 import { useBlocker, useLocation } from "react-router-dom";
 import { uid } from "../data/types";
 import { copyText } from "../lib/clipboard";
@@ -409,7 +409,6 @@ function NoteEditor({
         type: "note.content",
         session: activeSession,
         id: note.id,
-        libraryEpoch: note.libraryEpoch,
         ...payload,
         manual,
       });

@@ -16,7 +16,8 @@ import {
   type ReactNode,
 } from "react";
 import { type LibraryData } from "./types";
-import { loadLibrary, execute, type Command, demoMode } from "./repository";
+import { loadLibrary, execute, demoMode } from "./repository";
+import { type Command } from "./commands";
 type Context = {
   data: LibraryData | null;
   loading: boolean;

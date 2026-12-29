@@ -7,7 +7,7 @@ import { workspace, shortcut, type WorkspacePosition } from "../data/workspace";
 import { api, capabilities, recoveryScope } from "../data/session";
 import { prepareLeave } from "../data/pending-editor";
 import { routeLabel } from "../lib/routes";
-import { resolveCreated } from "../data/repository";
+import { resolveCreated } from "../data/commands";
 import {
   lazy,
   Suspense,

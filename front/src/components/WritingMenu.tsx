@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useLibrary } from "../data/context";
-import { resolveCreated } from "../data/repository";
+import { resolveCreated } from "../data/commands";
 import { prepareLeave } from "../data/pending-editor";
 import { type Note, uid } from "../data/types";
 import { folderPath } from "../lib/domain";

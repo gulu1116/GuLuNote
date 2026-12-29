@@ -1,21 +1,12 @@
-import { applyDemoTask, type TaskCommand } from "./tasks";
-import {
-  loadServer,
-  executeServer,
-  draftPut,
-  draftGet,
-  draftClear,
-} from "./server";
+import { applyDemoTask } from "./tasks";
+import { loadServer, draftPut, draftGet, draftClear } from "./server";
+import { executeServer, type Command } from "./commands";
 import { uploadServer } from "./uploads";
 import { askServer } from "./ai";
-export { resolveCreated } from "./server";
 import { openDB } from "idb";
 import { seed } from "./seed";
 import {
   type LibraryData,
-  type Note,
-  type Folder,
-  type Preferences,
   type Answer,
   uid,
 } from "./types";
@@ -33,56 +24,6 @@ const db = openDB("gulunote-front-v1", 1, {
     db.createObjectStore("drafts");
   },
 });
-export type Command =
-  | { type: "note.create"; note: Note; recover?: boolean }
-  | {
-      type: "note.content";
-      session?: import("./edit-session").EditSession;
-      id: string;
-      libraryEpoch?: string;
-      title: string;
-      body: string;
-      manual: boolean;
-    }
-  | {
-      type: "note.meta";
-      original?: Note;
-      id: string;
-      patch: Partial<
-        Pick<
-          Note,
-          | "note_type"
-          | "remark"
-          | "next_step"
-          | "section"
-          | "folderId"
-          | "tags"
-          | "pinned"
-          | "favorite"
-          | "archivedAt"
-        >
-      >;
-    }
-  | { type: "note.rename"; original?: Note; id: string; title: string }
-  | { type: "note.delete"; id: string }
-  | { type: "folder.save"; folder: Folder }
-  | { type: "folder.delete"; id: string }
-  | TaskCommand
-  | { type: "task.page"; cursor: string }
-  | {
-      type: "history.restore";
-      original?: Note;
-      token?: string;
-      id: string;
-      versionId: string;
-    }
-  | {
-      type: "preferences";
-      preferences: Preferences;
-      form?: string;
-      review?: (lines: string[]) => Promise<boolean>;
-    }
-  | { type: "asset.delete"; id: string; note: Note };
 export async function loadLibrary(): Promise<LibraryData> {
   if (!demoMode) return loadServer();
   const database = await db;

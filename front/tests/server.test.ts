@@ -17,6 +17,7 @@ async function loadClient() {
     ...(await import("../src/data/ai")),
     ...(await import("../src/data/exports")),
     ...(await import("../src/data/uploads")),
+    ...(await import("../src/data/commands")),
   };
 }
 let server: Awaited<ReturnType<typeof loadClient>>;
@@ -351,6 +352,7 @@ it("keeps a live editor's old epoch after a background reconnect and restore", a
   const opened = (await server.loadServer()).notes[0];
   epoch = "epoch-b";
   await server.synchronize();
+  expect(openEditor(opened).epoch).toBe("epoch-a");
   await server.draftPut(
     note.id,
     "恢复前草稿",
@@ -363,7 +365,6 @@ it("keeps a live editor's old epoch after a background reconnect and restore", a
       type: "note.content",
       session: openEditor(opened),
       id: note.id,
-      libraryEpoch: opened.libraryEpoch,
       title: "恢复前草稿",
       body: "不能写入新库",
       manual: true,
@@ -733,7 +734,7 @@ it.each(["Home", "Planner"])(
         data,
         // SSR 没有 effect，取本地已读原行。写入仍走真实服务及回执路径。
         mode: "demo",
-        runTask: (cmd: import("../src/data/repository").Command) => {
+        runTask: (cmd: import("../src/data/commands").Command) => {
           action = server.executeServer(cmd);
           return action;
         },
@@ -3835,7 +3836,7 @@ it.each(["offline", "receipt", "503", "wrong id", "empty", "epoch", "revoked"])(
         type: "note.create",
         note: { ...input, id },
       });
-      navigation.push(repo.resolveCreated(id));
+      navigation.push(server.resolveCreated(id));
       return data;
     };
     async function reload() {
@@ -3853,7 +3854,7 @@ it.each(["offline", "receipt", "503", "wrong id", "empty", "epoch", "revoked"])(
       () => "resolved",
       (error: Error) => error.message,
     );
-    const target = repo.resolveCreated("first");
+    const target = server.resolveCreated("first");
     const slot = slots.mock.calls.find(([key]) =>
       key.startsWith("gulunote.create."),
     )![0];

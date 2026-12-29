@@ -1,9 +1,7 @@
-import { downloadTransfer } from "./exports";
 import { submit } from "./requests";
 import {
   bodyIndex,
   checkListing,
-  folderHeads,
   openBranch,
   publish,
   readAsset,
@@ -11,7 +9,6 @@ import {
   readFolder,
   readNote,
   state,
-  tagOptions,
 } from "./listing";
 import {
   api,
@@ -20,25 +17,17 @@ import {
   connection,
   libraryScope,
   restoreSession,
-  write,
 } from "./session";
-import { mergeTask, readTask, submitTask } from "./tasks";
-import { authorization, checkScope, editGrant, sameScope } from "./operations";
+import { mergeTask, readTask } from "./tasks";
+import { checkScope, sameScope } from "./operations";
 import { readFeatures } from "./features";
-import { readDevice, mergeDevice } from "./device-settings";
-import {
-  CancelledSettings,
-  saveSettings,
-  settingsKey,
-  pendingSettings,
-} from "./settings";
-import { checksum } from "./upload-anchor";
+import { readDevice } from "./device-settings";
 import {
   persist,
   requireReceipt,
-  originalNote,
   acknowledge,
-  assertSettled,
+  type EditSession,
+  type Input,
   type Origin,
 } from "./edit-session";
 import { isNetworkError } from "../lib/network-errors";
@@ -57,25 +46,20 @@ import {
   type OfflinePin,
 } from "./note-cache";
 import { descendants } from "../lib/domain";
-import { ask, cancelled } from "../lib/confirm";
 import {
   defaultPreferences,
   type LibraryData,
-  type Task,
   type Note,
   type Folder,
   type Section,
   uid,
 } from "./types";
-import type { Command } from "./repository";
-const hydrated = new Set<string>();
-let settings: any = {};
+export const hydrated = new Set<string>();
+export let settings: Record<string, { revision: string }> = {};
 // A different document can commit its cursor without updating this module.
 let applied: { library: string; epoch: string; cursor: string } | undefined;
 let listingGeneration = 0;
-let refreshing: Promise<LibraryData> | undefined;
-const aliases = new Map<string, string>();
-export const resolveCreated = (id: string) => aliases.get(id) || id;
+export let refreshing: Promise<LibraryData> | undefined;
 // Browsers clone sessionStorage when duplicating a tab. Each document needs its
 // own writer identity; older drafts remain available through explicit recovery.
 const writer = uid();
@@ -549,7 +533,7 @@ export async function refreshNotes(
 }
 
 // 后台同步可能在读回时推进缓存。只重读同一篇笔记，不重放创建请求。
-async function readBackNote(id: string, creation?: Origin) {
+export async function readBackNote(id: string, creation?: Origin) {
   try {
     return await refreshNotes([id], undefined, creation);
   } catch (error) {
@@ -658,461 +642,21 @@ export async function unpinOfflineFolder(
     "offline_pins",
   );
 }
-const root = (section: string) =>
-  boot.sections.find((r: any) => r.code === section).root_folder_id;
-export async function previewRestore(note: Note, versionId: string) {
-  const origin = originalNote(note);
-  await assertSettled(note.id, origin);
-  checkScope(await connect(), origin);
-  return submit("/notes/" + note.id + "/restore-preview", "POST", {
-    ...editGrant(origin),
-    operation_id: uid(),
-    version_id: versionId,
-    current_revision: origin.base_revision,
-  });
-}
-async function property(
-  c: Extract<Command, { type: "note.meta" | "note.rename" }>,
-) {
-  const note = c.original,
-    origin = originalNote(note);
-  if (!note || note.id !== c.id) throw Error("请重新打开笔记");
-  const base = {
-    ...editGrant(origin),
-    operation_id: uid(),
-    expected_revision: origin.base_revision,
-  };
-  const url = "/notes/" + c.id;
-  const patch = c.type === "note.meta" ? c.patch : {};
-  const flags = {
-    favorite: "favorite",
-    pinned: "pin",
-    archivedAt: "archive",
-  } as const;
-  for (const field of Object.keys(flags) as (keyof typeof flags)[]) {
-    if (!(field in patch)) continue;
-    if (
-      Object.keys(patch).length !== 1 ||
-      (field !== "archivedAt" && typeof patch[field] !== "boolean")
-    )
-      throw Error("一次只能更改一个标志");
-    const value = !!patch[field];
-    checkScope(await connect(), origin);
-    const result = await submit(url + "/" + flags[field], "PUT", {
-      ...base,
-      value,
-    });
-    if (result.id !== c.id || result.library_epoch !== origin.library_epoch)
-      throw Error("标志回执不匹配");
-    return;
-  }
-  const fields: Record<string, unknown> = {};
-  if (c.type === "note.rename") fields.title = c.title.trim();
-  if (
-    "folderId" in patch &&
-    (note.folderId !== patch.folderId || note.section !== patch.section)
-  ) {
-    fields.target_folder_id =
-      patch.folderId || root(patch.section || note.section);
-    fields.expected_tree_revision = note.treeRevision;
-  }
-  for (const key of ["note_type", "remark", "next_step"] as const)
-    if (key in patch) fields[key] = patch[key];
-  if (patch.tags) {
-    if (!note.tagIds || note.tagIds.length !== note.tags.length)
-      throw Error("请重新读取标签");
-    fields.remove_tag_ids = note.tagIds.filter(
-      (_, i) => !patch.tags!.includes(note.tags[i]),
-    );
-    fields.new_tag_names = patch.tags.filter((t) => !note.tags.includes(t));
-  }
-  await assertSettled(c.id, origin);
-  checkScope(await connect(), origin);
-  await submit(url + "/metadata", "PATCH", { ...base, ...fields });
-}
-
-const creating = new Map<string, Promise<{ id: string; data: LibraryData }>>();
-export function createOnce(note: Note) {
-  const scope = authorization(boot);
-  const params = {
-    ...scope,
-    folder_id: note.folderId || root(note.section),
-    title: note.title.trim(),
-    markdown: note.body,
-  };
-  const key = JSON.stringify(params);
-  let intent = creating.get(key);
-  if (!intent) {
-    intent = (async () => {
-      // The local placeholder ID changes on another click. Only persist the
-      // scope, operation number and committed ID, never the title or body.
-      const slot =
-        "gulunote.create." +
-        (await checksum(
-          new Blob([
-            JSON.stringify([
-              note.section,
-              note.folderId || null,
-              params.title,
-              params.markdown,
-            ]),
-          ]),
-        ));
-      const saved = sessionStorage.getItem(slot);
-      const proof = saved
-        ? JSON.parse(saved)
-        : {
-            ...scope,
-            folder_id: params.folder_id,
-            operation_id: uid(),
-          };
-      const current = await connect();
-      checkScope(current, scope);
-      if (saved) checkScope(current, proof);
-      if (proof.folder_id !== params.folder_id || !proof.operation_id)
-        throw Error("未确认的新建目标已变化，请核对后另建");
-      if (!proof.created_id) {
-        const body = { ...params, operation_id: proof.operation_id };
-        sessionStorage.setItem(slot, JSON.stringify(proof));
-        const result = await submit("/notes", "POST", body, !!saved);
-        if (
-          result.library_id !== scope.library_id ||
-          result.library_epoch !== scope.library_epoch ||
-          typeof result.id !== "string" ||
-          !result.id
-        )
-          throw Error("知识库已变化");
-        proof.created_id = result.id;
-        sessionStorage.setItem(slot, JSON.stringify(proof));
-      }
-      const id: string = proof.created_id;
-      try {
-        const data = await readBackNote(id, proof);
-        checkScope(boot, proof);
-        checkScope(boot, originalNote(data.notes.find((n) => n.id === id)));
-        hydrated.add(id);
-        sessionStorage.removeItem(slot);
-        return { id, data };
-      } catch (cause) {
-        throw new Error(
-          "笔记已创建，暂时无法在线读回。请核对连接和权限后重试，将继续打开原笔记。",
-          { cause },
-        );
-      }
-    })().finally(() => creating.delete(key));
-    creating.set(key, intent);
-  }
-  return intent.then(({ id, data }) => {
-    aliases.set(note.id, id);
-    return data;
+export function saveContent(session: EditSession, input: Input, manual: boolean) {
+  const saved = persist(session, input, manual);
+  const { seq, noteId } = session;
+  return saved.then(async (id) => {
+    const db = await local;
+    if (sending) await sending;
+    if (await db.get("outbox", id!)) await flush();
+    const remaining = await db.get("outbox", id!);
+    if (remaining)
+      throw Error(remaining.blocked_reason || "请先处理前一笔未确认的保存");
+    await requireReceipt(session, id!, seq);
+    return refreshNotes([noteId]);
   });
 }
 
-// 撤销可能在上次写回很久后才重试。只读同一个已提交窗口，不改变本页的同步位置。
-async function checkUndoCache(c: Extract<Command, { type: "task.patch" }>) {
-  const tx = (await local).transaction("state");
-  const [savedBoot, cache] = await Promise.all([
-    tx.store.get("bootstrap"),
-    tx.store.get("cache"),
-    tx.done,
-  ]);
-  if (
-    sameScope(c.task.scope, savedBoot) &&
-    cache?.epoch === c.task.scope?.library_epoch &&
-    sameScope(c.task.scope, cache?.data?.taskScope) &&
-    Array.isArray(cache?.data?.tasks)
-  )
-    c.batch?.observe(cache.data.tasks);
-}
-
-let commands: Promise<unknown> = Promise.resolve();
-export function executeServer(c: Command): Promise<LibraryData> {
-  if (c.type === "note.create") return createOnce(c.note);
-  if (c.type === "note.content") {
-    if (!c.session || c.id !== c.session.noteId)
-      return Promise.reject(Error("缺少原编辑会话，输入已隔离"));
-    const saved = persist(
-      c.session,
-      { title: c.title, body: c.body },
-      c.manual,
-    );
-    const session = c.session,
-      seq = session.seq;
-    return saved.then(async (id) => {
-      const db = await local;
-      if (sending) await sending;
-      if (await db.get("outbox", id!)) await flush();
-      const remaining = await db.get("outbox", id!);
-      if (remaining)
-        throw Error(remaining.blocked_reason || "请先处理前一笔未确认的保存");
-      await requireReceipt(session, id!, seq);
-      return refreshNotes([c.id]);
-    });
-  }
-  const operation = commands.catch(() => {}).then(() => applyServer(c));
-  commands = operation;
-  return operation;
-}
-async function applyServer(c: Exclude<Command, { type: "note.content" }>) {
-  if (refreshing) await refreshing;
-  if (!boot) await connect();
-  const id = "id" in c ? c.id : "";
-
-  switch (c.type) {
-    case "note.rename":
-    case "note.meta":
-      await property(c);
-      return refreshNotes([id]);
-    case "folder.save": {
-      const f = c.folder;
-      const old = folderHeads.get(f.id);
-      const parent = f.parentId || root(f.section);
-      if (!old) {
-        const r = await write("/folders", { parent_id: parent, name: f.name });
-        aliases.set(f.id, r.id);
-      } else {
-        if (
-          f.libraryEpoch !== boot.library_epoch ||
-          f.revision !== String(old.revision)
-        )
-          throw Error("目录已变化，请重新打开");
-        let rev = f.revision;
-        let tree = f.treeRevision;
-        if (old.name !== f.name) {
-          const r = await write(
-            `/folders/${f.id}/name`,
-            { name: f.name, expected_revision: rev },
-            "PUT",
-          );
-          rev = r.revision;
-          tree = r.tree_revision;
-        }
-        if (old.parent_id !== parent) {
-          const preview = await api("/folders/" + f.id + "/impact");
-          if (preview.tree_revision !== tree)
-            throw Error("请重新核对目录影响");
-          // 拖放也会走到这里：有内容的目录先说明影响范围，空目录直接移动。
-          const contents = [
-            [preview.descendants, "个子目录"],
-            [preview.notes, "篇笔记"],
-          ]
-            .filter(([n]) => Number(n) > 0)
-            .map(([n, unit]) => n + " " + unit);
-          if (
-            contents.length &&
-            !(await ask({
-              title: "移动文件夹",
-              message: `将「${f.name}」连同其中内容一起移动。`,
-              detail: ["包含 " + contents.join("、")],
-              confirm: "移动",
-            }))
-          )
-            throw cancelled("已取消移动");
-          await write(`/folders/${f.id}/move`, {
-            library_epoch: f.libraryEpoch,
-            expected_revision: rev,
-            expected_tree_revision: tree,
-            target_parent_id: parent,
-          });
-        }
-      }
-      break;
-    }
-    case "note.delete":
-    case "folder.delete": {
-      const kind = c.type === "note.delete" ? "notes" : "folders";
-      const current =
-        kind === "notes"
-          ? state.notes.find((n) => n.id === id)
-          : folderHeads.get(id);
-      if (!current) throw Error("对象已变化，请重新核对");
-      const scope = {
-        library_id: boot.library_id,
-        library_epoch: boot.library_epoch,
-      };
-      const preview = await write("/recycle-previews", {
-        ...scope,
-        target_type: kind === "notes" ? "note" : "folder",
-        target_id: id,
-      });
-      if (preview.expected_revision !== String(current.revision))
-        throw Error("对象已变化，请刷新核对");
-      const count = (n: unknown, unit: string) =>
-        Number(n) > 0 ? [n + " " + unit] : [];
-      const contents =
-        kind === "folders"
-          ? [
-              ...count(Number(preview.folders) - 1, "个子目录"),
-              ...count(preview.notes, "篇笔记"),
-            ]
-          : [];
-      const related = [
-        ...count(preview.assets, "个原件"),
-        ...count(preview.tasks, "条任务关联"),
-        ...count(preview.backlinks, "条反链"),
-        ...count(preview.rules, "条规则"),
-      ];
-      const earlier = [
-        ...count(preview.previously_trashed, "篇笔记"),
-        ...count(preview.previously_trashed_folders, "个目录"),
-      ];
-      const name = kind === "notes" ? current.title : current.name;
-      // 只涉及笔记本身时直接移入回收站，可在回收站恢复，不再逐项确认。
-      if (
-        (kind === "folders" || related.length) &&
-        !(await ask({
-          title: kind === "notes" ? "移入回收站" : "删除文件夹",
-          message: `将「${name || "未命名"}」移入回收站，之后可在回收站恢复。`,
-          detail: [
-            ...(contents.length ? ["包含 " + contents.join("、")] : []),
-            ...(related.length ? ["涉及 " + related.join("、")] : []),
-            ...(earlier.length
-              ? ["不含此前回收的 " + earlier.join("和")]
-              : []),
-          ],
-          confirm: "移入回收站",
-          danger: true,
-        }))
-      )
-        throw cancelled("已取消回收");
-      await write("/" + kind + "/" + id + "/trash", {
-        ...scope,
-        expected_revision: preview.expected_revision,
-        preview_token: preview.preview_token,
-      });
-      break;
-    }
-    case "history.restore": {
-      const origin = originalNote(c.original);
-      await assertSettled(id, origin);
-      if (!c.token || c.original?.id !== id) throw Error("请先预览恢复");
-      checkScope(await connect(), origin);
-      await submit("/notes/" + id + "/restore", "POST", {
-        ...editGrant(origin),
-        operation_id: uid(),
-        current_revision: origin.base_revision,
-        preview_token: c.token,
-        version_id: c.versionId,
-      });
-      return refreshNotes([id]);
-    }
-    case "asset.delete": {
-      const a = state.assets.find((a) => a.id === id)!;
-      const n = c.note;
-      if (!n.origin || n.id !== a.noteId) throw Error("请重新打开原笔记");
-      checkScope(boot, n.origin);
-      await write(`/notes/${a.noteId}/assets/${id}/detach`, {
-        ...editGrant(n.origin),
-        expected_revision: n.revision,
-      });
-      break;
-    }
-    case "task.page": {
-      if (state.taskPageChanged || state.taskCursor !== c.cursor)
-        throw Error("列表已变化，请刷新后继续。");
-      const page = await api(
-        "/tasks?limit=100&cursor=" + encodeURIComponent(c.cursor),
-      );
-      if (
-        state.taskPageChanged ||
-        state.taskCursor !== c.cursor ||
-        page.list_revision !== state.taskListRevision
-      )
-        throw Error("列表已变化，请刷新后继续。");
-      const tasks = page.items.map(readTask);
-      if (tasks.some((t: Task) => !sameScope(t.scope, state.taskScope)))
-        throw Error("知识库已变化，请刷新。");
-      const ids = new Set(state.tasks.map((t) => t.id));
-      return publish({
-        ...state,
-        tasks: [...state.tasks, ...tasks.filter((t: Task) => !ids.has(t.id))],
-        taskCursor: page.next_cursor,
-      });
-    }
-    case "task.create":
-    case "task.patch":
-    case "task.transition":
-    case "task.complete": {
-      const scope = c.type === "task.create" ? c.scope : c.task.scope;
-      if (
-        !sameScope(scope, boot) ||
-        !sameScope(scope, state.taskScope) ||
-        !boot.capabilities.edit_token_v1
-      )
-        throw Error("知识库或写入能力已变化，请保留输入并重新打开。");
-      const panel = c.type === "task.patch" ? c.batch : undefined;
-      const row = await submitTask(
-        c,
-        api,
-        () => {
-          if (c.type === "task.patch")
-            c.verifySelection?.(state, panel?.stale.has(c.task));
-        },
-        c.type === "task.patch" && panel?.restoring
-          ? () => checkUndoCache(c).catch(() => {})
-          : undefined,
-      );
-      if (refreshing) await refreshing;
-      if (c.type === "task.create") aliases.set(c.task.id, row.id);
-      if (!sameScope(scope, boot))
-        throw Error("知识库已变化，请先核对原库回执。");
-      // 原号确认成功与采用哪个版本分开。撤销只能使用原回执，不能借用本页较新行。
-      if (panel) panel.confirmed = readTask(row);
-      publish(mergeTask(state, row, !!panel));
-      if (c.type === "task.create" && state.taskTotal !== undefined)
-        state.taskTotal++;
-      const shared = await rememberBodies(
-        { notes: [], versions: [], assets: [] },
-        scope!.library_epoch,
-        {
-          data: state,
-          library: scope!.library_id,
-          patch: true,
-          mergeTasks: (data) => mergeTask(data, row, !!panel),
-        },
-      ).catch(() => {
-        connection.notice = "事项写入已确认，本机缓存未更新。";
-      });
-      if (c.type === "task.patch" && shared) c.batch?.observe(shared);
-      return state;
-    }
-    case "preferences": {
-      const form = c.form || "editor";
-      const previous = state.preferences;
-      const result = await saveSettings(
-        c.preferences,
-        previous,
-        settings,
-        form,
-        c.review,
-      );
-      if (result === false) throw new CancelledSettings("已取消，输入已保留");
-      const key = settingsKey(c.preferences.settingsScope || "", form);
-      try {
-        const skipped = await mergeDevice(c.preferences, previous);
-        if (skipped.length)
-          connection.notice = "其他页面已修改相同的设备偏好，已保留较新值。";
-      } catch {
-        const reason = result
-          ? "库设置已保存，本机显示偏好未保存"
-          : "本机显示偏好未保存";
-        if (!pendingSettings(key))
-          localStorage.setItem(
-            key,
-            JSON.stringify({ values: c.preferences, reason, deviceOnly: true }),
-          );
-        throw Error(reason);
-      }
-
-      if (result?.job_ids.length)
-        connection.notice = "设置已保存，历史清理请查看后台任务";
-      break;
-    }
-    default:
-      throw Error("此功能尚未接入真实服务");
-  }
-  return loadServer();
-}
 let sending: Promise<number> | undefined;
 export function flush() {
   if (sending) return sending;
@@ -1435,92 +979,6 @@ async function synchronizeOnce() {
     pending: count,
     message: count ? "存在待同步或已隔离的内容，请检查本机草稿" : connection.notice,
   };
-}
-
-export async function noteBatch(
-  action: "batch" | "batch-preview",
-  params: Record<string, unknown>,
-) {
-  const scope = authorization(boot);
-  checkScope(await connect(), scope);
-  const result = await submit("/notes/" + action, "POST", {
-    ...params,
-    ...scope,
-    operation_id: uid(),
-  });
-  if (result.transfer_id) await downloadTransfer(result);
-  return result;
-}
-
-export function selectNotes(
-  section: Section | undefined,
-  folderId: string,
-  tag: string,
-  archived: boolean,
-) {
-  const section_id =
-    section && boot.sections.find((s: any) => s.code === section)?.id;
-  const tag_id = tag ? tagOptions().find((t) => t.name === tag)?.id : undefined;
-  if ((section && !section_id) || (tag && !tag_id))
-    throw Error("所选范围已变化，请重新选择");
-  return noteBatch("batch-preview", {
-    action: "select",
-    matching: {
-      section_id,
-      folder_id: ["root", "favorites"].includes(folderId)
-        ? undefined
-        : folderId,
-      tag_id,
-      favorite: folderId === "favorites",
-      archived,
-    },
-  });
-}
-
-type StructureItem = {
-  event_id: string;
-  field: string;
-  before: unknown;
-  after: unknown;
-  time: string;
-  source: string;
-  batch_id?: string;
-  available: boolean;
-};
-export async function structureHistory(note: Note) {
-  const origin = originalNote(note);
-  const result = await api<{
-    revision: string;
-    library_epoch: string;
-    library_id: string;
-    tree_revision: string;
-    items: StructureItem[];
-  }>("/notes/" + note.id + "/structure");
-  if (
-    result.library_id !== origin.library_id ||
-    result.library_epoch !== origin.library_epoch ||
-    result.revision !== origin.base_revision
-  )
-    throw Error("笔记已变化，请重新打开核对");
-  return result;
-}
-export async function undoStructure(
-  note: Note,
-  treeRevision: string,
-  item: StructureItem,
-) {
-  const origin = originalNote(note);
-  await assertSettled(note.id, origin);
-  checkScope(await connect(), origin);
-  await submit("/notes/" + note.id + "/structure/undo", "POST", {
-    ...editGrant(origin),
-    operation_id: uid(),
-    expected_revision: origin.base_revision,
-    expected_tree_revision: treeRevision,
-    event_id: item.event_id,
-    field: item.field,
-  });
-  return refreshNotes([note.id]);
 }
 
 function completeBody(body: Note, header: Note, origin: any) {
