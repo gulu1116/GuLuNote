@@ -126,3 +126,19 @@ it("浏览器拒绝访问本地草稿时仍用前一次回执提交选择", asyn
   });
   await ack("2");
 });
+
+it("单次选中只写一次本地副本，上一笔失败不阻塞后续提交", async () => {
+  const store = vi.spyOn(localStorage, "setItem");
+  write.mockRejectedValueOnce(new Error("offline"));
+  await choose("A");
+  expect(store).toHaveBeenCalledTimes(1);
+  expect(fields.error).toBe("offline");
+  expect(read().selection.folder).toBe("A");
+  await choose("B");
+  expect(store).toHaveBeenCalledTimes(2);
+  expect(write.mock.calls[1][1]).toEqual(read());
+  expect(read().expected_revision).toBe("0");
+  await ack("1");
+  expect(fields.error).toBe("");
+  expect(read()).toBeNull();
+});

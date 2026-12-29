@@ -46,36 +46,29 @@ export function useAnalysisSelection(
     queue = useRef(Promise.resolve());
   const latest = useLatest(onChange);
   const key = `gulunote.selection.${result.id}`;
+  const path = `/ai/analyses/${result.id}/selection`;
   const persist = (pending: Pending) => {
     setSaving(true);
     queue.current = queue.current
       .catch(() => {})
       .then(async () => {
         try {
-          const response = await write(
-            `/ai/analyses/${result.id}/selection`,
-            pending,
-            "PUT",
-            undefined,
-            true,
-          );
+          const response = await write(path, pending, "PUT", undefined, true);
           revision.current = response.revision;
           if (localStorage.getItem(key) === JSON.stringify(pending))
             localStorage.removeItem(key);
           setError("");
         } catch (e) {
           setError((e as Error).message);
-          throw e;
         } finally {
           setSaving(false);
         }
       });
-    void queue.current.catch(() => {});
   };
   useEffect(() => {
     const load =
       draft === undefined
-        ? api(`/ai/analyses/${result.id}/selection`)
+        ? api(path)
         : Promise.resolve(draft ?? { revision: "0", selection: null });
     return observeResult(
       load,
@@ -112,15 +105,15 @@ export function useAnalysisSelection(
     } catch {
       setError("浏览器未能保存草稿，请等待服务器保存完成");
     }
-    // Serialize rapid changes; the next operation uses the preceding acknowledgement.
-    queue.current = queue.current
-      .catch(() => {})
-      .then(() => {
-        pending.expected_revision = revision.current;
-        // An intervening edit (including another tab) owns its own recovery copy.
-        if (localStorage.getItem(key) === stored)
-          localStorage.setItem(key, JSON.stringify(pending));
-      });
+    // Rebase only new edits, never a recovered operation's saved proof.
+    queue.current = queue.current.then(() => {
+      if (stored !== null && pending.expected_revision === revision.current)
+        return;
+      pending.expected_revision = revision.current;
+      // An intervening edit (including another tab) owns its own recovery copy.
+      if (localStorage.getItem(key) === stored)
+        localStorage.setItem(key, JSON.stringify(pending));
+    });
     persist(pending);
   };
   return { change, saving, error };
