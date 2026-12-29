@@ -1,3 +1,4 @@
+import { preventComposingEnter } from "../lib/keyboard";
 import { observeResult } from "../lib/observe";
 import { groupBy } from "../lib/group-by";
 import { taskPlan } from "../components/task-plan";
@@ -625,13 +626,7 @@ export function Planner() {
               <input
                 ref={quickInput}
                 readOnly={!!busy}
-                onKeyDown={(e) => {
-                  if (
-                    e.key === "Enter" &&
-                    (e.nativeEvent.isComposing || e.keyCode === 229)
-                  )
-                    e.preventDefault();
-                }}
+                onKeyDown={preventComposingEnter}
                 maxLength={512}
                 autoComplete="off"
                 className="form-input"

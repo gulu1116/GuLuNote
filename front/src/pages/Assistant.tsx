@@ -1,3 +1,4 @@
+import { isEnter } from "../lib/keyboard";
 import { useLatest } from "../hooks/latest";
 import { discard } from "../lib/confirm";
 import { useQuestionRuns } from "../hooks/question-runs";
@@ -1309,12 +1310,7 @@ export function Assistant() {
               aria-label="问题"
               maxLength={8000}
               onKeyDown={(e) => {
-                if (
-                  e.key === "Enter" &&
-                  !e.shiftKey &&
-                  !e.nativeEvent.isComposing &&
-                  e.keyCode !== 229
-                ) {
+                if (isEnter(e) && !e.shiftKey) {
                   e.preventDefault();
                   void submit();
                 }

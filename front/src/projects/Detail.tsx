@@ -1,3 +1,4 @@
+import { preventComposingEnter } from "../lib/keyboard";
 import { useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { AnchoredMenu, Icon, Modal } from "../components/Primitives";
@@ -534,13 +535,7 @@ export function Detail({
                 name="title"
                 aria-label={"新建" + (labels[kind] || "里程碑")}
                 autoComplete="off"
-                onKeyDown={(e) => {
-                  if (
-                    e.key === "Enter" &&
-                    (e.nativeEvent.isComposing || e.keyCode === 229)
-                  )
-                    e.preventDefault();
-                }}
+                onKeyDown={preventComposingEnter}
                 className="pj-grow"
                 placeholder={
                   "新建" + (labels[kind] || "里程碑") + "，按回车添加"

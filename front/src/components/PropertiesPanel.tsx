@@ -1,3 +1,4 @@
+import { isComposing } from "../lib/keyboard";
 import { useSubmission } from "../hooks/submission";
 import { useState, useRef } from "react";
 import { createPortal } from "react-dom";
@@ -160,9 +161,7 @@ export function PropertiesPanel<T extends Note | Task>({
               onKeyDown={(e) => {
                 const action = propertyKey(
                   e.key,
-                  composing.current ||
-                    e.nativeEvent.isComposing ||
-                    e.keyCode === 229,
+                  composing.current || isComposing(e),
                   e.shiftKey,
                 );
                 if (

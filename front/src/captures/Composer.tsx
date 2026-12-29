@@ -1,3 +1,4 @@
+import { isComposing } from "../lib/keyboard";
 import { ask } from "../lib/confirm";
 import { asChecklist } from "./checklist";
 import { useEffect, useRef, useState } from "react";
@@ -235,12 +236,7 @@ export function Composer({
           }
         }}
         onKeyDown={(e) => {
-          if (
-            e.nativeEvent.isComposing ||
-            e.keyCode === 229 ||
-            composing.current
-          )
-            return;
+          if (isComposing(e) || composing.current) return;
           if (
             flags().inline_todos_enabled &&
             (e.ctrlKey || e.metaKey) &&

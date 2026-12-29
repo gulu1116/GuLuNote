@@ -1,3 +1,4 @@
+import { isEnter } from "../lib/keyboard";
 import { groupBy } from "../lib/group-by";
 import { isNetworkError } from "../lib/network-errors";
 import { Periods } from "./Periods";
@@ -457,10 +458,8 @@ export function CaptureEntry({
                 if (
                   !prefs.timestamps ||
                   !prefs.continue ||
-                  e.key !== "Enter" ||
+                  !isEnter(e) ||
                   e.shiftKey ||
-                  e.nativeEvent.isComposing ||
-                  e.keyCode === 229 ||
                   area.selectionStart !== text.length ||
                   text.split(/^(?:```|~~~)/m).length % 2 === 0
                 )

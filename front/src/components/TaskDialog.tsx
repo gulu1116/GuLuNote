@@ -1,3 +1,4 @@
+import { isEnter } from "../lib/keyboard";
 import { reminderError } from "./Reminders";
 import { Link } from "react-router-dom";
 import { Timing, confirmSchedule } from "./Timing";
@@ -349,9 +350,7 @@ function TaskEditor({
             placeholder="想做的一件小事"
             onKeyDown={(e) => {
               if (
-                e.key === "Enter" &&
-                !e.nativeEvent.isComposing &&
-                e.keyCode !== 229 &&
+                isEnter(e) &&
                 dirty &&
                 !invalid &&
                 !stale &&

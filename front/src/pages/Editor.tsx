@@ -1,3 +1,4 @@
+import { isEnter } from "../lib/keyboard";
 import { observeResult } from "../lib/observe";
 import { useLatest } from "../hooks/latest";
 import "../styles/note-workspace.css";
@@ -1100,12 +1101,7 @@ function NoteEditor({
               }}
               onKeyDown={async (e) => {
                 // 与常见笔记应用一致：标题里回车直接进入正文。
-                if (
-                  e.key !== "Enter" ||
-                  e.nativeEvent.isComposing ||
-                  e.keyCode === 229
-                )
-                  return;
+                if (!isEnter(e)) return;
                 const body = e.currentTarget
                   .closest("article")
                   ?.querySelector<HTMLElement>(

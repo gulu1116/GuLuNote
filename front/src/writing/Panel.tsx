@@ -1,3 +1,4 @@
+import { isEnter } from "../lib/keyboard";
 import { useLatest } from "../hooks/latest";
 import {
   useEffect,
@@ -285,12 +286,7 @@ export function WritingPanel({
                 rows={3}
                 onChange={(e) => type(e.target.value)}
                 onKeyDown={(e) => {
-                  if (
-                    e.key === "Enter" &&
-                    !e.shiftKey &&
-                    !e.nativeEvent.isComposing &&
-                    e.keyCode !== 229
-                  ) {
+                  if (isEnter(e) && !e.shiftKey) {
                     e.preventDefault();
                     e.currentTarget.form?.requestSubmit();
                   }

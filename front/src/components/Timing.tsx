@@ -1,3 +1,4 @@
+import { isEnter } from "../lib/keyboard";
 import { ReminderEditor, reminderError } from "./Reminders";
 import { useState } from "react";
 import { type Task, today, uid } from "../data/types";
@@ -286,11 +287,7 @@ export function CreateTask({
           disabled={busy}
           className="form-input"
           onKeyDown={(e) => {
-            if (
-              e.key === "Enter" &&
-              !e.nativeEvent.isComposing &&
-              e.keyCode !== 229
-            ) {
+            if (isEnter(e)) {
               e.preventDefault();
               void save();
             }

@@ -213,6 +213,32 @@ it.each([
   expect(button("保存属性")).toBeUndefined();
   expect(lib.runTask).toHaveBeenCalledTimes(1);
 });
+it("keeps local property edits during IME input and Shift+Enter", async () => {
+  await open(0);
+  const group = nodes.find((e) => e.type === "fieldset").props;
+  const press = (key: string, options = {}) => {
+    const preventDefault = vi.fn();
+    group.onKeyDown({
+      key,
+      nativeEvent: {},
+      preventDefault,
+      stopPropagation: vi.fn(),
+      ...options,
+    });
+    expect(preventDefault).not.toHaveBeenCalled();
+  };
+  for (const key of ["Enter", "Escape", "ArrowDown"]) {
+    press(key, { keyCode: 229 });
+    press(key, { nativeEvent: { isComposing: true } });
+    group.onCompositionStart();
+    press(key);
+    group.onCompositionEnd();
+  }
+  press("Enter", { shiftKey: true });
+  expect(lib.runTask).not.toHaveBeenCalled();
+  expect(field(0).value).toBe("local");
+  expect(button("保存属性").disabled).toBeFalsy();
+});
 it("keeps switched objects separate", async () => {
   await open(1);
   task = readTask({ ...fresh, id: "another" });
