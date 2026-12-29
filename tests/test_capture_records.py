@@ -272,6 +272,30 @@ def test_day_timeline_and_inline_origins_share_the_joined_entry(client, db, sql_
     assert len(rows) == 2 and all(r["block_id"] is None for r in rows)
 
 
+def test_batched_diary_reads_only_once_per_day_and_refreshes_after_writes(client, sql_calls, monkeypatch):
+    from itertools import batched
+    from app.modules.captures import queries
+
+    lib = scope(client)
+    commands = [command(lib, age) for age in (1, 1, 1, 1, 1, 2, 2)]
+    url = API + "/captures"
+    for payload in commands:
+        data(client.post(url, json=payload))
+    day = API + "/day-records/" + commands[0]["day_key"]
+    before = {path: data(client.get(path)) for path in (day, url)}
+    assert [len(before[path]["items"]) for path in (day, url)] == [5, 7]
+
+    monkeypatch.setattr(queries, "batched", lambda rows, size: batched(rows, 2))
+    for path, reads in ((day, 1), (url, 2)):
+        sql_calls.clear()
+        assert data(client.get(path)) == before[path]
+        assert sum("notes.markdown" in q for q in sql_calls) == reads
+    assert recycle(client, "note", before[day]["note_id"], before[day]["revision"]).is_success
+    assert [row["projection_state"] for row in data(client.get(url))["items"]] == [
+        *(["trashed"] * 5), "attached", "attached",
+    ]
+
+
 def test_day_and_by_note_lookups_load_the_bound_diary_body_once(client, sql_calls):
     cmd = command(scope(client))
     row = data(client.post(API + "/captures", json=cmd))

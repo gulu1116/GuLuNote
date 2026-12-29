@@ -82,7 +82,31 @@ def day_header(conn, lid, condition):
 PENDING = dict(projection_state="pending", note_id=None, block_id=None, note_revision=None)
 
 
-def projections(conn, lid, rows):
+def _day_states(conn, lid, keys, boundary):
+    if boundary:
+        key, state = boundary.popitem()
+        if key in keys:
+            keys.remove(key)
+            yield key, state
+    if keys:
+        query = day_notes(lid, p.c.day_key.in_(keys), nt.c.markdown)
+        with conn.execute(query.execution_options(yield_per=8)) as days:
+            for note in days:
+                if not note.folder or note.blocked:
+                    yield note.day_key, (dict(projection_state="trashed"), None)
+                    continue
+                common = dict(note_id=note.id, note_revision=str(note.revision))
+                located = locator(note.markdown)
+                if not located(note.block_id, "day"):
+                    common["projection_state"] = "missing_block"
+                    located = None
+                yield note.day_key, (common, located)
+
+
+def projections(conn, lid, rows, boundary=None):
+    if not rows:
+        return {}
+    last = rows[-1]["day_key"]
     by_day = defaultdict(list)
     result = {}
     for row in rows:
@@ -90,30 +114,23 @@ def projections(conn, lid, rows):
         by_day[row["day_key"]].append(cid)
         result[cid] = PENDING.copy()
     # Lists already joined the entry. A write may have just changed it under the library lock.
-    if rows and "block_id" not in rows[0]:
+    if "block_id" not in rows[0]:
         rows = conn.execute(select(e.c.capture_id, e.c.note_id, e.c.block_id).where(
             e.c.library_id == lid, e.c.capture_id.in_(result)
         )).mappings()
     items = {r["capture_id"]: r for r in rows if r["block_id"] is not None}
-    query = day_notes(lid, p.c.day_key.in_(by_day), nt.c.markdown)
-    with conn.execute(query.execution_options(yield_per=8)) as days:
-        for note in days:
-            ids = by_day[note.day_key]
-            if not note.folder or note.blocked:
-                for cid in ids:
-                    result[cid]["projection_state"] = "trashed"
-                continue
-            located = locator(note.markdown)
-            section = located(note.block_id, "day")
-            for cid in ids:
-                info = result[cid]
-                info.update(note_id=note.id, note_revision=str(note.revision))
-                if not section:
-                    info["projection_state"] = "missing_block"
-                elif item := items.get(cid):
-                    info["block_id"] = item["block_id"]
-                    valid = item["note_id"] == note.id and located(item["block_id"])
-                    info["projection_state"] = "attached" if valid else "missing_entry"
+    for day, (common, located) in _day_states(conn, lid, set(by_day), boundary):
+        if boundary is not None and day == last:
+            boundary[day] = common, located
+        for cid in by_day[day]:
+            result[cid].update(common)
+            item = items.get(cid)
+            if located and item:
+                valid = item["note_id"] == common["note_id"] and located(item["block_id"])
+                result[cid].update(block_id=item["block_id"],
+                                   projection_state="attached" if valid else "missing_entry")
+    if boundary is not None and not boundary:
+        boundary[last] = {}, None
     return result
 
 

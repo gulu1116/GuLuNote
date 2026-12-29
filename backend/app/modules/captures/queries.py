@@ -59,16 +59,18 @@ def note_origins(tx, rows, links):
 
 
 def read_details(db, conn, lib, query, workflows):
+    # Only the last day can continue in the next batch of this read snapshot.
+    boundary = {}
     snapshot = None
     result = []
     for batch in batched(conn.execute(query).mappings(), 512):
         if snapshot is None:
             snapshot = SignedSnapshot(db, conn, lib)
-        result.extend(details(snapshot, batch, workflows))
+        result.extend(details(snapshot, batch, workflows, boundary=boundary))
     return result
 
 
-def details(tx, batch, workflows=None, *, relationships=None):
+def details(tx, batch, workflows=None, *, relationships=None, boundary=None):
     if not batch:
         return []
     conn, lid = tx.conn, tx.lid
@@ -77,7 +79,7 @@ def details(tx, batch, workflows=None, *, relationships=None):
     ids = [r["capture_id"] for r in batch]
     files = attachments(conn, lid, ids)
     links = targets(conn, lid, "capture", ids) if relationships is None else relationships
-    projections = diary.projections(conn, lid, batch)
+    projections = diary.projections(conn, lid, batch, boundary)
     selected = {r["capture_id"] for r in batch if scan and not r["trashed_at"] and "[" in r["body"]}
     indexed = lines(conn, lid, "capture", selected) if selected else {}
     for row in batch:
