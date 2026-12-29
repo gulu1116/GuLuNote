@@ -147,17 +147,20 @@ def edit_day(tx, day, *, create=True, replace=False):
     return bound, notes.get(tx.conn, tx.lid, bound["note_id"])
 
 
+def create_binding(tx, kind, day, block, *, title, markdown):
+    note = notes.create(tx, NoteDraft(title=title, markdown=markdown))
+    bound = dict(library_id=tx.lid, kind=kind, day_key=day, note_id=note["id"],
+                 block_id=block, revision=1)
+    tx.conn.execute(p.insert().values(**bound))
+    return bound
+
+
 def _create_day(tx, day):
     block = uid()
-    result = notes.create(tx, NoteDraft(
-        title=day.isoformat(), markdown=heading(block) + "\n",
-    ))
-    values = dict(library_id=tx.lid, kind="day", day_key=day, note_id=result["id"],
-                  block_id=block, revision=1)
-    tx.conn.execute(p.insert().values(**values))
-    tx.event("period", block, "bind", None, 1, delta={"note_id": result["id"], "day": str(day)})
+    bound = create_binding(tx, "day", day, block, title=day.isoformat(), markdown=heading(block) + "\n")
+    tx.event("period", block, "bind", None, 1, delta={"note_id": bound["note_id"], "day": str(day)})
     tx.change("period", block, 1)
-    return values
+    return bound
 
 
 def remove_link(tx, info, *, broken_only=False):

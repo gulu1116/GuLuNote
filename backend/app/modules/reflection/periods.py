@@ -13,7 +13,6 @@ from app.infrastructure.schema import events
 from app.modules.captures import diary
 from app.modules.captures.schema import period_bindings as bindings, captures
 from app.modules.notes import service
-from app.modules.notes.commands import NoteDraft
 from app.modules.notes.schema import notes
 from app.modules.tasks import dates
 from app.modules.tasks.schema import tasks
@@ -200,18 +199,8 @@ def change(db, tx, cmd, kind, day):
         block = uid()
         text = None if cmd.action == "blank" else block_text(facts(tx.conn, tx.library, start, end, flags))
         body = text + "\n\n## 回顾\n\n\n## 下一步\n" if text else ""
-        nid = service.create(tx, NoteDraft(title=label, markdown=body))["id"]
-        tx.conn.execute(
-            bindings.insert().values(
-                library_id=tx.lid,
-                kind=kind,
-                day_key=start,
-                block_id=block,
-                note_id=nid,
-                revision=1,
-            )
-        )
-        rev = 1
+        bound = diary.create_binding(tx, kind, start, block, title=label, markdown=body)
+        nid, rev = bound["note_id"], bound["revision"]
     else:
         require(b, "REVISION_CONFLICT", "绑定已改变")
         info = _summary(tx.conn, tx.library, window, flags)
