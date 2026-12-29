@@ -84,7 +84,7 @@ def publish(tx, cmd, original):
     return {"id": id, "revision": revision}
 
 
-def apply(db, tx, cmd):
+def apply(tx, cmd):
     title = name_parts(cmd.title, 512)[0]
     if cmd.kind == "note":
         if not cmd.note_id:
@@ -94,7 +94,7 @@ def apply(db, tx, cmd):
         row = notes.get(tx.conn, tx.lid, cmd.note_id)
         check(
             cmd.model_copy(update={"edit_token": cmd.note_token}),
-            note_proof(db, tx.conn, tx.library, row),
+            note_proof(tx, row),
             cmd.note_revision,
         )
         text = (
@@ -201,7 +201,7 @@ def register(app):
                 require(revision is not None, "NOT_FOUND", "Template unavailable", 404)
             if cmd.action == "publish":
                 return publish(tx, cmd, revision)
-            result = apply(db, tx, cmd)
+            result = apply(tx, cmd)
             if revision is not None:
                 tx.event(
                     "template",

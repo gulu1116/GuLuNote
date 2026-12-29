@@ -35,16 +35,29 @@ def locked_tx(db, conn):
 class ReadContext:
     """Library identity and connection for read-only operations."""
 
-    def __init__(self, conn, library, head=None):
+    def __init__(self, conn, library):
         self.conn, self.library = conn, dict(library)
-        self.head = dict(head) if head is not None else None
         self.lid, self.epoch = library["id"], library["epoch"]
 
 
-class Tx(ReadContext):
-    def __init__(self, db, conn, library, head):
-        super().__init__(conn, library, head)
+class SignedSnapshot(ReadContext):
+    """Tree and edit proofs share one read snapshot or the already locked head."""
+
+    def __init__(self, db, conn, library, head=None):
+        if head is None:
+            head = conn.execute(
+                select(heads.c.library_id, heads.c.tree_revision, heads.c.authorization_version)
+                .where(heads.c.library_id == library["id"])
+            ).mappings().first()
+            require(head is not None, "LIBRARY_EPOCH_CHANGED", "Refresh the library")
+        super().__init__(conn, library)
+        self.head = dict(head)
         self.sign = proof_factory(db, conn, self.library, head=self.head)
+
+
+class Tx(SignedSnapshot):
+    def __init__(self, db, conn, library, head):
+        super().__init__(db, conn, library, head)
         self.operation_id = uid()
         self.source = "worker"
         self._log = None

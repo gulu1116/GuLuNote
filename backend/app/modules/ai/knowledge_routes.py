@@ -118,7 +118,7 @@ def register(app):
         from .scope import check_apply
 
         def action(tx):
-            check_apply(db, tx, cmd.request_id, cmd)
+            check_apply(tx, cmd.request_id, cmd)
             return selection_edit.apply(tx, cmd)
 
         return write_command(request, cmd, action)

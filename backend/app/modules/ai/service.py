@@ -70,7 +70,7 @@ def persist(tx, prepared):
     return {"request_id": rid, "session_id": sid, "state": "queued", "job_id": jid}
 
 
-def prepare_automatic(db, tx, job):
+def prepare_automatic(tx, job):
     payload = job["payload_json"]
     try:
         approval = rule_access.validate_job(tx, payload)
@@ -117,7 +117,7 @@ def prepare_automatic(db, tx, job):
     plan.payload.update(rule_id=rule["id"], rule_revision=rule["revision"])
     scope.freeze(tx, cmd, plan, approval.feature_version)
     # Suggestions may be applied manually later. Bind approval to the original revision.
-    plan.payload["apply_origin"] = scope.apply_origin(scope.edit_rows(db, tx, [note])[note["id"]])
+    plan.payload["apply_origin"] = scope.apply_origin(scope.edit_rows(tx, [note])[note["id"]])
     plan.payload["rule_target_path"] = approval.target_path
     created = persist(tx, plan)
     if created.get("reused"):
@@ -126,7 +126,7 @@ def prepare_automatic(db, tx, job):
 
 
 def run_prepare(db, job):
-    return publish(db, job, lambda tx: prepare_automatic(db, tx, job))
+    return publish(db, job, lambda tx: prepare_automatic(tx, job))
 
 
 def run(db, job):

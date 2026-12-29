@@ -6,7 +6,7 @@ from app.platform.files import file_sha256
 from app.core.errors import require
 from app.core.types import content_hash, digest, iso, name_parts, now, uid
 from app.infrastructure.edit import check
-from app.infrastructure.schema import events, heads
+from app.infrastructure.schema import events
 from app.modules.assets.schema import assets
 from app.modules.assets.references import write_links
 from app.modules.catalog.queries import tag_details
@@ -21,19 +21,18 @@ from .proofs import note_proof, note_signer
 from .schema import notes, versions
 
 
-def detail(db, conn, library, nid):
-    return describe(db, conn, library, service.get(conn, library["id"], nid))
+def detail(tx, nid):
+    return describe(tx, service.get(tx.conn, tx.lid, nid))
 
 
-def describe(db, conn, library, note):
-    nid, row = note["id"], service.public(note)
-    proof = note_proof(db, conn, library, row)
-    event_id = conn.scalar(select(events.c.id).where(
-        events.c.library_id == library["id"], events.c.epoch == library["epoch"],
-        events.c.entity_type == "note", events.c.entity_id == nid,
+def describe(tx, note):
+    row = service.public(note)
+    proof = note_proof(tx, row)
+    event_id = tx.conn.scalar(select(events.c.id).where(
+        events.c.library_id == tx.lid, events.c.epoch == tx.epoch,
+        events.c.entity_type == "note", events.c.entity_id == note["id"],
         events.c.after_revision == int(row["revision"])))
-    tree = conn.scalar(select(heads.c.tree_revision).where(heads.c.library_id == library["id"]))
-    return with_details(conn, row, proof, event_id, tree)
+    return with_details(tx.conn, row, proof, event_id, tx.head["tree_revision"])
 
 
 def with_details(conn, row, proof, event_id, tree_revision):
@@ -107,7 +106,7 @@ def apply_tags(tx, ids, add, remove):
             dict(note_id=nid, tag_id=tid, library_id=tx.lid) for nid in ids for tid in ordered])
 
 
-def patch(db, tx, original, cmd, *, undo_of=None, manual=True):
+def patch(tx, original, cmd, *, undo_of=None, manual=True):
     before = set(original["tag_ids"])
     add, remove = set(cmd.add_tag_ids), set(cmd.remove_tag_ids)
     require(remove <= before and not add & remove, "INVALID_INPUT", "Invalid tag delta", 422)
@@ -128,7 +127,7 @@ def patch(db, tx, original, cmd, *, undo_of=None, manual=True):
     result = {**original, **changes}
     if "tag_ids" in changes:
         result.update(tag_details(tx.conn, [original["id"]], tag_library=tx.lid)[original["id"]])
-    result.update(note_proof(db, tx.conn, tx.library, result))
+    result.update(note_proof(tx, result))
     return result
 
 
@@ -167,7 +166,7 @@ def amend(tx, original, values, add, remove, *, batch_id=None, undo_of=None):
 
 def recovery(db, tx, note, cmd, confirm=False):
     nid = note["id"]
-    sign = note_signer(db, tx.conn, tx.library, [nid])
+    sign = note_signer(tx, [nid])
     current = sign(service.public(note))
     check(cmd, current, cmd.current_revision)
     version = tx.conn.execute(select(versions).where(

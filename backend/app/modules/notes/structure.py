@@ -5,6 +5,7 @@ from sqlalchemy import select
 from app.core.types import Expected, Counter, iso
 from app.core.errors import require
 from app.infrastructure.edit import check
+from app.infrastructure.uow import SignedSnapshot
 from app.infrastructure.schema import events
 from app.http import response
 from app.modules.properties import NOTE_FIELDS
@@ -67,9 +68,9 @@ def history(conn, library, row):
         expected = event["before_revision"]
 
 
-def undo(db, tx, note, cmd):
+def undo(tx, note, cmd):
     nid = note["id"]
-    row = editing.describe(db, tx.conn, tx.library, note)
+    row = editing.describe(tx, note)
     check(cmd, row, cmd.expected_revision)
     change = next((item for item in history(tx.conn, tx.library, row)
                    if item["event_id"] == cmd.event_id and item["field"] == cmd.field), None)
@@ -102,8 +103,8 @@ def undo(db, tx, note, cmd):
             delta = tx.conn.scalar(select(events.c.delta).where(
                 events.c.library_id == tx.lid, events.c.id == cmd.event_id))
             manual = delta.get("manual_folder", [row["manual_folder"]])[0]
-        return editing.patch(db, tx, row, patch, undo_of=link, manual=manual)
-    return editing.detail(db, tx.conn, tx.library, nid)
+        return editing.patch(tx, row, patch, undo_of=link, manual=manual)
+    return editing.detail(tx, nid)
 
 
 def register(app, write):
@@ -113,11 +114,11 @@ def register(app, write):
     def listing(id: str, request: Request):
         with db.snapshot() as conn:
             library = db.identity(conn)
-            row = editing.detail(db, conn, library, id)
+            row = editing.detail(SignedSnapshot(db, conn, library), id)
             return response(request, dict(items=list(history(conn, library, row)),
                                          revision=row["revision"], library_epoch=library["epoch"],
                                          tree_revision=row["tree_revision"], library_id=library["id"]))
 
     @app.post("/api/v1/notes/{id}/structure/undo")
     def apply(id: str, cmd: Undo, request: Request):
-        return write(request, cmd, id, lambda tx, note: undo(db, tx, note, cmd))
+        return write(request, cmd, id, lambda tx, note: undo(tx, note, cmd))

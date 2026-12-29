@@ -148,7 +148,7 @@ def preview(db, tx, id):
 
 def convert_line(db, tx, row, item, choice):
     # conversions.operation_id 对单条转化唯一；整批仍只写一次外层回执。
-    state = note_proof(db, tx.conn, tx.library, notes.public(row))
+    state = note_proof(tx, notes.public(row))
     operation = tx.operation_id
     tx.operation_id = uid()
     try:

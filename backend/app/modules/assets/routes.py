@@ -153,7 +153,7 @@ def register(app):
 
     @app.post("/api/v1/uploads")
     def create(cmd: New, request: Request):
-        return write_command(request, cmd, lambda tx: service.create(db, tx, cmd))
+        return write_command(request, cmd, lambda tx: service.create(tx, cmd))
 
     @app.get("/api/v1/uploads/{id}")
     def status(id: str, request: Request, library_id: str, library_epoch: str, note_id: str | None = None, capture_id: str | None = None):

@@ -146,7 +146,7 @@ def documents(db, tx, kind, sources, *, local):
             result.append(dict(source_type=kind, source_id=sid, origin=None, title=title, path=path,
                                items=shown, total=len(shown), pending=sum(not r["checked"] for r in shown)))
     origins = (queries.details(db, tx.conn, tx.library, selected, relationships=links) if capture
-               else queries.note_origins(db, tx, selected, links))
+               else queries.note_origins(tx, selected, links))
     for item, origin in zip(result, origins, strict=True):
         item["origin"] = origin
     return result

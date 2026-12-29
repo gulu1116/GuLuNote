@@ -85,7 +85,7 @@ def source(db, tx, kind, sid):
         inline.path_of(tx.conn, tx.lid, row["folder_id"]).split("/")),
         "NOT_FOUND", "Source unavailable", 404)
     links = queries.targets(tx.conn, tx.lid, kind, [sid])
-    return row, queries.note_origins(db, tx, [row], links)[0]
+    return row, queries.note_origins(tx, [row], links)[0]
 
 
 def line_markdown(text, markdown):
@@ -183,7 +183,7 @@ def preview(db, tx, cmd):
     return result, row, line
 
 
-def new_target(db, tx, cmd, view):
+def new_target(tx, cmd, view):
     common = dict(operation_id=tx.operation_id, library_id=tx.lid, library_epoch=tx.epoch)
     body = view["markdown"]
     if not cmd.line_id:
@@ -203,14 +203,14 @@ def new_target(db, tx, cmd, view):
     result = notes.create(tx, NoteDraft(title=view["title"], markdown=body,
                                       folder_id=f.folder_id))
     if f.note_type or f.tag_ids:
-        state = editing.detail(db, tx.conn, tx.library, result["id"])
-        result = editing.patch(db, tx, state, Metadata(
+        state = editing.detail(tx, result["id"])
+        result = editing.patch(tx, state, Metadata(
             **common, expected_revision=state["revision"], edit_token=state["edit_token"],
             note_type=f.note_type, add_tag_ids=f.tag_ids))
     return result
 
 
-def target_hash(db, tx, kind, tid):
+def target_hash(tx, kind, tid):
     row = access.target(tx, kind, tid)
     if kind == "project":
         return digest([tid, row["revision"]])
@@ -223,7 +223,7 @@ def target_hash(db, tx, kind, tid):
         v.c.source_type == "note", v.c.source_id == tid, v.c.undone_at.is_(None)).order_by(v.c.id)))
     scope = impact.Scope.note(tid, row["revision"])
     signature, _ = impact.evaluate(tx, [scope])[tid]
-    return digest([note_proof(db, tx.conn, tx.library, notes.public(row))["state_hash"],
+    return digest([note_proof(tx, notes.public(row))["state_hash"],
                    signature, linked, derived])
 
 
@@ -256,7 +256,7 @@ def confirm(db, tx, cmd):
             "PREVIEW_CHANGED", "Review the selected source and target")
     if existing := view["existing"]:
         return result(access.conversion(tx, existing["conversion_id"]))
-    target = new_target(db, tx, cmd, view)
+    target = new_target(tx, cmd, view)
     cid = uid()
     converted = dict(id=cid, operation_id=tx.operation_id, library_id=tx.lid,
                      source_type=cmd.source_type, source_id=cmd.source_id,
@@ -267,7 +267,7 @@ def confirm(db, tx, cmd):
     converted["source_revision"] = apply_source(
         tx, cmd.source_type, cmd.source_id, row, line, {"processed": True},
         True if cmd.check_source else None, "convert")
-    converted["target_hash"] = target_hash(db, tx, cmd.target_type, target["id"])
+    converted["target_hash"] = target_hash(tx, cmd.target_type, target["id"])
     tx.conn.execute(v.insert().values(**converted))
     for asset in view["assets"]:
         tx.conn.execute(refs.insert().values(asset_id=asset["id"], ref_kind="conversion", ref_owner_id=cid))
@@ -281,7 +281,7 @@ def undo_state(db, tx, cid):
     require(not row["undone_at"], "REVISION_CONFLICT", "Conversion already removed")
     source_row, state = source(db, tx, row["source_type"], row["source_id"])
     try:
-        current = target_hash(db, tx, row["target_type"], row["target_id"])
+        current = target_hash(tx, row["target_type"], row["target_id"])
     except Problem as exc:
         if exc.status not in (404, 410):
             raise

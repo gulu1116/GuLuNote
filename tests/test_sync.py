@@ -105,8 +105,7 @@ def test_empty_note_pages_do_not_fetch_related_rows(client, sql_calls):
     assert len(sql_calls) <= 4
 
 
-def test_batch_edit_proofs_keep_each_notes_tag_scope(client):
-    from sqlalchemy import event
+def test_batch_edit_proofs_keep_each_notes_tag_scope(client, sql_calls):
     from app.core.types import uid
 
     ids = []
@@ -122,20 +121,13 @@ def test_batch_edit_proofs_keep_each_notes_tag_scope(client):
             ))
             assert changed.status_code == 200
         ids.append(n["id"])
+        sql_calls.clear()
         expected[n["id"]] = client.get(url).json()["data"]
+        assert sum("FROM library_heads" in s for s in sql_calls) == 1
 
     def query_count(subset):
-        statements = []
-
-        def observe(conn, cursor, statement, *args):
-            statements.append(statement)
-
-        engine = client.app.state.db.engine
-        event.listen(engine, "before_cursor_execute", observe)
-        try:
-            page = client.get("/api/v1/sync/note-bundles", params={"note_ids": ",".join(subset)})
-        finally:
-            event.remove(engine, "before_cursor_execute", observe)
+        sql_calls.clear()
+        page = client.get("/api/v1/sync/note-bundles", params={"note_ids": ",".join(subset)})
         rows = page.json()["data"]["notes"]
         assert {r["id"] for r in rows} == set(subset)
         for row in rows:
@@ -143,8 +135,9 @@ def test_batch_edit_proofs_keep_each_notes_tag_scope(client):
             for k in ("state_hash", "edit_token", "authorization_version", "revision", "tree_revision"):
                 assert row[k] == detail[k]
             assert sorted(zip(row["tag_ids"], row["tags"])) == sorted(zip(detail["tag_ids"], detail["tags"]))
-        assert sum("library_heads.authorization_version" in s for s in statements) == 1
-        return len(statements)
+        assert sum("library_heads.authorization_version" in s for s in sql_calls) == 1
+        assert sum("FROM library_heads" in s for s in sql_calls) == 1
+        return len(sql_calls)
 
     assert query_count(ids[:1]) == query_count(ids)
 

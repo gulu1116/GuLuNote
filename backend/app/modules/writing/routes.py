@@ -6,8 +6,6 @@ from . import service
 
 
 def register(app):
-    db = app.state.db
-
     @app.get("/api/v1/writing/{nid}")
     def read(nid: str, request: Request):
         def snapshot(conn, lib):
@@ -24,6 +22,6 @@ def register(app):
     def modify(nid: str, cmd: service.Edit, request: Request):
         return write_command(
             request, cmd,
-            lambda tx, note: service.submit(db, tx, note, cmd),
+            lambda tx, note: service.submit(tx, note, cmd),
             read_guard=lambda tx: service.get_note(tx, nid, cmd),
         )

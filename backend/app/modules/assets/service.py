@@ -95,10 +95,10 @@ def require_id(value, label):
         raise Problem("INVALID_INPUT", f"Invalid {label}", 422) from None
 
 
-def create(db, tx, cmd):
+def create(tx, cmd):
     if cmd.writer_id is not None:
         owner = notes.get(tx.conn, tx.lid, cmd.note_id, body=False)
-        current = note_proof(db, tx.conn, tx.library, owner)
+        current = note_proof(tx, owner)
         check(cmd, current, current["revision"])
         require(cmd.authorization_version == current["authorization_version"] and cmd.writer_id,
                 "AUTHORIZATION_CHANGED", "请核对上传授权", 403)

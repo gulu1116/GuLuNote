@@ -133,7 +133,7 @@ def review(db, tx, cmd, preview=False):
         rows = notes.get_many(tx.conn, tx.lid, cmd.note_ids)
         paths = paths_for(tx.conn, tx.lid, [n["folder_id"] for n in rows])
         directories = directory_index(tx)
-        originals_by_id = edit_rows(db, tx, rows)
+        originals_by_id = edit_rows(tx, rows)
         selections = [(Analysis(
             operation_id=str(UUID(digest([cmd.operation_id, row["id"]])[:32], version=4)),
             library_epoch=tx.epoch, library_id=tx.lid, provider_id=p["id"],
@@ -151,7 +151,7 @@ def review(db, tx, cmd, preview=False):
         originals(db, plan.evidence)
         if isinstance(item, Analysis) or plan.payload["selection"]:
             nid = item.note_id if isinstance(item, Analysis) else plan.payload["selection"]["note_id"]
-            original = originals_by_id.get(nid) or edit_rows(db, tx, [plan.members[nid]])[nid]
+            original = originals_by_id.get(nid) or edit_rows(tx, [plan.members[nid]])[nid]
             plan.payload["apply_origin"] = apply_origin(original)
             view["origin_digest"] = digest(plan.payload["apply_origin"])
         prepared.append(plan)
@@ -268,14 +268,14 @@ def apply_origin(original):
     )}
 
 
-def edit_rows(db, tx, notes_to_sign):
+def edit_rows(tx, notes_to_sign):
     rows = [notes.public(n) for n in notes_to_sign]
-    for row, signed in zip(rows, note_proofs(db, tx.conn, tx.library, rows), strict=True):
+    for row, signed in zip(rows, note_proofs(tx, rows), strict=True):
         row.update(signed, tree_revision=str(tx.head["tree_revision"]))
     return {row["id"]: row for row in rows}
 
 
-def apply_inputs(db, tx, ids):
+def apply_inputs(tx, ids):
     """Read original grants and current notes before any changes under this head lock."""
     payload = jobs.c.payload_json
     grants = {r.id: r for r in tx.conn.execute(select(
@@ -289,24 +289,24 @@ def apply_inputs(db, tx, ids):
     state = features.read(tx.conn, tx.library)[1]
     note_ids = {r.origin["id"] for r in grants.values() if r.origin and r.version == state["version"]}
     try:
-        current = edit_rows(db, tx, notes.get_many(tx.conn, tx.lid, note_ids, body=False))
+        current = edit_rows(tx, notes.get_many(tx.conn, tx.lid, note_ids, body=False))
     except Problem:
         # Preserve each item's own error and the original order of checks.
         current = {}
     return grants, state, current
 
 
-def check_apply(db, tx, rid, cmd, inputs=None):
+def check_apply(tx, rid, cmd, inputs=None):
     from app.infrastructure.edit import check
 
-    grants, state, rows = inputs or apply_inputs(db, tx, [rid])
+    grants, state, rows = inputs or apply_inputs(tx, [rid])
     grant = grants.get(rid)
     origin = grant and grant.origin
     require(origin and grant.version == state["version"] and grant.request_id == rid
             and cmd.edit_token == origin["edit_token"] and cmd.library_id == origin["library_id"]
             and tx.epoch == origin["library_epoch"] and cmd.authorization_version == origin["authorization_version"],
             "EDIT_TOKEN_INVALID", "请保留输入并重新预览")
-    current = rows.get(origin["id"]) or editing.detail(db, tx.conn, tx.library, origin["id"])
+    current = rows.get(origin["id"]) or editing.detail(tx, origin["id"])
     check(cmd, current, origin["revision"])
     require(current["content_hash"] == origin["content_hash"]
             and current["tree_revision"] == origin["tree_revision"], "PREVIEW_CHANGED", CHANGED)

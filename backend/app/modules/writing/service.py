@@ -56,9 +56,9 @@ def read(conn, lib, nid):
     return goal, rows
 
 
-def submit(db, tx, n, cmd):
+def submit(tx, n, cmd):
     nid = n["id"]
-    proof = note_proof(db, tx.conn, tx.library, notes.public(n))
+    proof = note_proof(tx, notes.public(n))
     check(cmd, proof, cmd.expected_revision)
     action = cmd.action
     remove = action in ("insert", "replace", "delete")

@@ -4,6 +4,7 @@ from app.core.errors import require
 from app.core.types import Command
 from app.infrastructure.pagination import decode_cursor, encode_cursor
 from app.infrastructure.schema import changes, heads, id_key
+from app.infrastructure.uow import SignedSnapshot
 from app.infrastructure.runtime_gate import atomic_json
 from app.http import response, write_command
 from app.modules.notes.schema import notes, versions
@@ -140,11 +141,9 @@ def register(app):
                     return response(request, {"notes": [], "versions": [], "assets": []})
                 visible = [n["id"] for n in rows]
                 labels = tag_details(c, visible, tag_library=None)
-                tree = str(c.scalar(select(heads.c.tree_revision).where(heads.c.library_id == lid)))
-                for n, proof in zip(rows, note_proofs(db, c, library, rows), strict=True):
-                    n.update(labels[n["id"]])
-                    n["tree_revision"] = tree
-                    n.update(proof)
+                tx = SignedSnapshot(db, c, library)
+                for n, proof in zip(rows, note_proofs(tx, rows), strict=True):
+                    n.update(labels[n["id"]], tree_revision=str(tx.head["tree_revision"]), **proof)
                 vv = [] if not include_versions else [
                     dict(v)
                     for v in c.execute(

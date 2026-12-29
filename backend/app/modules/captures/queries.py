@@ -51,8 +51,8 @@ def lines(conn, lid, kind, ids):
     return grouped
 
 
-def note_origins(db, tx, rows, links):
-    origins = note_proofs(db, tx.conn, tx.library, [notes.public(row) for row in rows])
+def note_origins(tx, rows, links):
+    origins = note_proofs(tx, [notes.public(row) for row in rows])
     for origin, row in zip(origins, rows, strict=True):
         origin.update(markdown=row["markdown"], targets=links[row["id"]], assets=[])
     return origins

@@ -8,6 +8,7 @@ from app.http import response, valid_session, write_command
 from app.infrastructure import lan_scope
 from app.infrastructure.runtime_gate import session_secret
 from app.infrastructure.edit import check
+from app.infrastructure.uow import SignedSnapshot
 from app.modules.notes.proofs import note_proof, note_signer
 from app.infrastructure.schema import heads
 from app.modules.catalog.schema import tags, note_tags
@@ -105,7 +106,7 @@ def register(app):
     def create(cmd: New, request: Request):
         def action(tx):
             result = service.create(tx, cmd)
-            return editing.detail(db, tx.conn, tx.library, result["id"])
+            return editing.detail(tx, result["id"])
         return write_command(request, cmd, action)
 
     @app.get("/api/v1/notes")
@@ -202,7 +203,7 @@ def register(app):
     def archive(id: str, cmd: Flag, request: Request):
         def action(tx, note):
             row = service.public(note)
-            check(cmd, note_proof(db, tx.conn, tx.library, row), cmd.expected_revision)
+            check(cmd, note_proof(tx, row), cmd.expected_revision)
             return lifecycle.archive(tx, row, cmd.value)
 
         return write_note(request, cmd, id, action)
@@ -305,13 +306,13 @@ def register(app):
     def get(id: str, request: Request):
         with db.snapshot() as c:
             library = db.identity(c)
-            data = editing.detail(db, c, library, id)
+            data = editing.detail(SignedSnapshot(db, c, library), id)
         return response(request, data)
 
     @app.put("/api/v1/notes/{id}/content")
     def save(id: str, cmd: Save, request: Request):
         def action(tx, note):
-            sign = note_signer(db, tx.conn, tx.library, [note["id"]])
+            sign = note_signer(tx, [note["id"]])
             original = sign(service.public(note))
             check(cmd, original, cmd.base_revision)
             require(cmd.base_content_hash == original["content_hash"], "REVISION_CONFLICT",
@@ -368,9 +369,9 @@ def register(app):
     @app.patch("/api/v1/notes/{id}/metadata")
     def metadata(id: str, cmd: Metadata, request: Request):
         def action(tx, note):
-            row = editing.describe(db, tx.conn, tx.library, note)
+            row = editing.describe(tx, note)
             check(cmd, row, cmd.expected_revision)
-            return editing.patch(db, tx, row, cmd)
+            return editing.patch(tx, row, cmd)
 
         return write_note(request, cmd, id, action)
 
@@ -389,7 +390,7 @@ def register(app):
     def flag(request, id, cmd, kind, field):
         def action(tx, note):
             row = service.public(note)
-            sign = note_signer(db, tx.conn, tx.library, [note["id"]])
+            sign = note_signer(tx, [note["id"]])
             original = sign(row)
             check(cmd, original, cmd.expected_revision)
             if row[field] == cmd.value:

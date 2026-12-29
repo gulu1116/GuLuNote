@@ -397,13 +397,13 @@ def register(app):
     def apply(id: str, cmd: Apply, request: Request):
         from .organization import apply_analysis
 
-        return write_command(request, cmd, lambda tx: apply_analysis(db, tx, id, cmd))
+        return write_command(request, cmd, lambda tx: apply_analysis(tx, id, cmd))
 
     @app.post("/api/v1/ai/organization/apply")
     def apply_selected(cmd: ApplyGroup, request: Request):
         from .organization import apply_group
 
-        return write_command(request, cmd, lambda tx: apply_group(db, tx, cmd.items))
+        return write_command(request, cmd, lambda tx: apply_group(tx, cmd.items))
 
     from .organization_routes import register as register_organization
 

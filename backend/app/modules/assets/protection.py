@@ -60,10 +60,10 @@ def release(tx, nid, writer):
             assets.c.library_id == tx.lid, assets.c.owner_note_id == nid))))
 
 
-def device_guard(db, tx, nid, cmd):
+def device_guard(tx, nid, cmd):
     """Persist a conservative owner scope until an explicit, scoped recheck."""
     note = notes.get(tx.conn, tx.lid, nid, body=cmd.action != "hold")
-    row = note_proof(db, tx.conn, tx.library, notes.public(note))
+    row = note_proof(tx, notes.public(note))
     check(cmd, row, cmd.expected_revision)
     require(cmd.library_id == tx.lid and cmd.authorization_version == row["authorization_version"],
             "EDIT_TOKEN_INVALID", "Reopen the original note")
@@ -120,7 +120,7 @@ def register(app):
             if cmd.action:
                 if cmd.action != "hold":
                     require(app.state.management, "LOCAL_ONLY", "Use the management endpoint", 403)
-                return device_guard(db, tx, id, cmd)
+                return device_guard(tx, id, cmd)
             require(not cmd.device_id, "INVALID_INPUT", "Specify device action", 422)
             notes.require_notes(tx.conn, tx.lid, id)
             ids = set(cmd.asset_ids)

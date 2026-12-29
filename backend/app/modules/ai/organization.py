@@ -96,21 +96,21 @@ def apply_automatic(tx, analysis, cmd, note, operation_id):
     return _apply(tx, cmd, analysis, note, operation_id, automatic=True)
 
 
-def apply_analysis(db, tx, id, cmd):
+def apply_analysis(tx, id, cmd):
     from .scope import check_apply
 
-    note = check_apply(db, tx, id, cmd)
+    note = check_apply(tx, id, cmd)
     analysis = tx.conn.execute(select(analyses).where(analyses.c.id == id)).mappings().first()
     _applicable(tx, analysis, cmd, note)
     note.update(tag_details(tx.conn, [note["id"]], tag_library=tx.lid)[note["id"]])
     return _apply(tx, cmd, analysis, note, cmd.operation_id)
 
 
-def apply_group(db, tx, items):
+def apply_group(tx, items):
     """在同一个库头锁内先核对原始目录树，避免同组新建目录使其余建议过期。"""
     from .scope import apply_inputs, check_apply
 
-    inputs = apply_inputs(db, tx, items)
+    inputs = apply_inputs(tx, items)
     analyses_by_id = {a["id"]: a for a in tx.conn.execute(
         select(analyses).where(analyses.c.id.in_(items))
     ).mappings()}
@@ -120,7 +120,7 @@ def apply_group(db, tx, items):
             require(cmd.library_epoch == tx.epoch
                     and cmd.authorization_version == str(tx.head["authorization_version"]),
                     "AUTHORIZATION_CHANGED", "资料库或权限已变化，请重新核对")
-            note = check_apply(db, tx, rid, cmd, inputs)
+            note = check_apply(tx, rid, cmd, inputs)
             a = analyses_by_id.get(rid)
             _applicable(tx, a, cmd, note)
             require(note["id"] not in notes_seen, "DUPLICATE_NOTE", "同一篇只能应用一次")
