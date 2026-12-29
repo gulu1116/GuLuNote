@@ -13,7 +13,7 @@ from app.modules.catalog.queries import blocked_folders
 from app.modules.notes.schema import notes
 from app.modules.resources.schema import clips, outcomes
 from app.modules.tasks import dates, read as task_read
-from app.modules.tasks.schema import tasks, task_links
+from app.modules.tasks.schema import tasks
 from . import service
 from .commands import ProjectChange
 from .schema import areas, projects, project_links, relations, fields, values
@@ -81,13 +81,7 @@ def snapshot(db, c, task_id):
     if task_id:
         task = task_read.find(c, lid, task_id)
         data["task"] = task_read.public(task)
-        data["task"]["note_ids"] = list(
-            c.scalars(
-                select(task_links.c.note_id).where(
-                    task_links.c.task_id == task_id, task_links.c.is_broken.is_(False)
-                )
-            )
-        )
+        data["task"]["note_ids"] = list(c.scalars(task_read.linked_note_ids(task_id)))
     return data
 
 

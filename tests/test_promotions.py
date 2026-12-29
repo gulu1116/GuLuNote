@@ -35,11 +35,13 @@ def test_promotion_restores_each_owner_child_revision_and_claimed_reminders(clie
     send(c, "link", id=first, target_id=children[2], role="reference")
     previous = dict(zip(children, [first, first, second, second, None, None], strict=True))
     actions = {key: "move" if i in (0, 1, 2, 4) else "detach" for i, key in enumerate(children)}
-    note, broken = [post(c, "/notes", title=name).json()["data"]["id"] for name in ("摘录", "历史")]
+    note, draft, broken = (
+        post(c, "/notes", title=name).json()["data"]["id"] for name in ("摘录", "草稿", "历史")
+    )
     with db.engine.begin() as conn:
         lib = db.identity(conn)
         conn.execute(task_links.insert(), [
-            dict(task_id=tid, note_id=key, is_broken=key == broken) for key in (note, broken)])
+            dict(task_id=tid, note_id=key, is_broken=key == broken) for key in (note, draft, broken)])
         reminder = dict(
             id=uid(), library_id=lib["id"], epoch=lib["epoch"], entity_type="project",
             entity_id=first, due_at=datetime(2040, 3, 1, 12), devices=[{"device": uid()}],
@@ -54,7 +56,12 @@ def test_promotion_restores_each_owner_child_revision_and_claimed_reminders(clie
     old = revisions(before, "tasks")
     projects = revisions(before, "projects")
     op = dict(proof=before["proof"], op=uid(), id=tid, child_actions=actions)
+    task = c.get("/api/v1/projects", params={"task_id": tid}).json()["data"]["task"]
+    assert set(task["note_ids"]) == {note, draft}
+    sql_calls.clear()
     pid = send(c, "upgrade", **op)["id"]
+    copies = [q for q in sql_calls if "FROM task_note_links" in q]
+    assert len(copies) == 1 and copies[0].startswith("INSERT INTO project_links")
     assert send(c, "upgrade", **op)["id"] == pid
     promoted = membership_snapshot(c)
     project = next(p for p in promoted["projects"] if p["id"] == pid)
@@ -63,7 +70,7 @@ def test_promotion_restores_each_owner_child_revision_and_claimed_reminders(clie
         for key, mode in actions.items()
     }}
     assert {r["target_id"] for r in promoted["links"] if r["owner_id"] == pid} == {
-        note, *(k for k, mode in actions.items() if mode == "move")
+        note, draft, *(k for k, mode in actions.items() if mode == "move")
     }
     assert revisions(promoted, "projects") == {first: projects[first] + 2, second: projects[second] + 1, pid: 1}
 

@@ -1,15 +1,16 @@
 """领域和项目的写入口，任务和笔记仍通过各自服务写入。"""
 
-from sqlalchemy import delete, exists, select, update
+from sqlalchemy import delete, exists, literal, select, update
+
 from app.core.errors import require
+from app.core.types import name_parts, now, uid
 from app.infrastructure.schema import id_key
-from app.core.types import uid, now, name_parts
 from app.modules.notes import service as note_service
 from app.modules.notes.commands import NoteDraft
 from app.modules.tasks import service as task_service
 from app.modules.tasks.commands import TaskDraft
-from app.modules.tasks.read import OPEN_TASK, find
-from app.modules.tasks.schema import tasks, task_links
+from app.modules.tasks.read import OPEN_TASK, find, linked_note_ids
+from app.modules.tasks.schema import tasks
 from app.modules.ai.knowledge_cards import get as card
 from app.modules.ai.schema import knowledge_cards as cards
 from app.modules.resources.schema import clips, outcomes
@@ -149,12 +150,12 @@ def upgrade(tx, cmd):
             relations.c.kind == "parent", relations.c.task_id.in_(children),
         ))
         edges.move_children(tx, pid, children, history)
-    for nid in tx.conn.scalars(
-        select(task_links.c.note_id).where(
-            task_links.c.task_id == tid, task_links.c.is_broken.is_(False)
-        )
-    ):
-        edges.attach(tx, "project", pid, "note", nid)
+    notes = linked_note_ids(tid).add_columns(
+        literal(tx.lid), literal("project"), literal(pid), literal("note"), literal("member"),
+    )
+    tx.conn.execute(links.insert().from_select(
+        ["target_id", "library_id", "owner_type", "owner_id", "kind", "role"], notes,
+    ))
     origin = dict(task_id=tid, children=history)
     tx.conn.execute(update(projects).where(projects.c.id == pid).values(origin=origin))
     edges.bump_task(tx, old, "promote", promoted_project_id=pid)

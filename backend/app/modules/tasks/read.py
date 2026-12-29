@@ -5,13 +5,19 @@ from sqlalchemy import select
 from app.core.errors import require
 from app.core.types import iso
 from . import dates
-from .schema import tasks
+from .schema import task_links, tasks
 
 
 # Current tasks may be cancelled. Linking also excludes cancelled tasks.
 CURRENT_TASK = tasks.c.trashed_at.is_(None) & tasks.c.promoted_project_id.is_(None)
 AVAILABLE_TASK = CURRENT_TASK & tasks.c.cancelled_at.is_(None)
 OPEN_TASK = AVAILABLE_TASK & tasks.c.completed_at.is_(None)
+
+
+def linked_note_ids(task_id):
+    return select(task_links.c.note_id).where(
+        task_links.c.task_id == task_id, task_links.c.is_broken.is_(False)
+    )
 
 
 def public(t):
