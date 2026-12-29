@@ -16,6 +16,16 @@ version_hooks = []
 delete_hooks = []
 
 
+def with_folder_status(query, lid):
+    """Keep unavailable rows in the snapshot so callers can report the first error in order."""
+    return query.add_columns(
+        folders.c.id.label("folder"),
+        notes.c.folder_id.in_(blocked_descendants()).label("blocked"),
+    ).outerjoin(
+        folders, (folders.c.id == notes.c.folder_id) & (folders.c.library_id == lid)
+    ).where(notes.c.library_id == lid)
+
+
 def get_many(c, lid, ids, *, check_only=False, body=True):
     """One snapshot, with the same first error as reading notes in caller order."""
     ids = list(ids)
@@ -25,13 +35,7 @@ def get_many(c, lid, ids, *, check_only=False, body=True):
         query = select(notes.c.id, notes.c.state)
     else:
         query = select(notes) if body else select(*(col for col in notes.c if col.name != "markdown"))
-    rows = c.execute(
-        query.add_columns(
-            folders.c.id.label("folder"),
-            notes.c.folder_id.in_(blocked_descendants()).label("blocked"),
-        ).outerjoin(folders, (folders.c.id == notes.c.folder_id) & (folders.c.library_id == lid))
-        .where(notes.c.library_id == lid, notes.c.id.in_(ids))
-    ).mappings()
+    rows = c.execute(with_folder_status(query, lid).where(notes.c.id.in_(ids))).mappings()
     found = {n["id"]: n for n in rows}
     result = []
     for id in ids:

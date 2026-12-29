@@ -384,6 +384,67 @@ def test_related_explains_duplicates_and_rejects_legacy_hidden_archive(client, d
     assert restored["folder_id"] == duplicate["folder_id"] and restored["markdown"] == first["markdown"]
 
 
+def test_related_keeps_rank_ties_and_validates_matches_outside_the_eight_rows(client, db):
+    from app.modules.catalog.schema import folders
+
+    root = next(
+        s["root_folder_id"]
+        for s in client.get("/api/v1/bootstrap").json()["data"]["sections"]
+        if s["code"] == "work"
+    )
+    parent = post(client, "/folders", parent_id=root, name="原件").json()["data"]["id"]
+    child = post(client, "/folders", parent_id=parent, name="子目录").json()["data"]["id"]
+    text = "数据库连接池 timeout 日志检查，备份与恢复。" * 24
+    first = post(client, "/notes", title="连接池", markdown=text).json()["data"]
+    ids = sorted(
+        post(client, "/notes", title="案例", markdown=text, folder_id=root).json()["data"]["id"]
+        for _ in range(10)
+    )
+    url = "/api/v1/notes/" + first["id"] + "/related"
+    data = client.get(url).json()["data"]
+    assert data["source_revision"] == "1" and data["method"] == "lexical"
+    assert [r["id"] for r in data["items"]] == ids[:8]
+    assert all(r["duplicate"] and "rank" not in r and len(r["excerpt"]) <= 400
+               for r in data["items"])
+    # Invalid folders of lower-ranked matches must still interrupt the read.
+    # A non-match in such a folder must not block otherwise valid results.
+    other = post(client, "/notes", title="连接池", markdown="timeout 日志", folder_id=child).json()["data"]
+    assert client.get(url).json()["data"] == data
+    with db.engine.begin() as conn:
+        conn.execute(update(folders).where(folders.c.id == parent).values(state="trashed"))
+    rejected = client.get(url)
+    assert rejected.status_code == 410 and rejected.json()["error"]["code"] == "NOTE_DELETED"
+    with db.engine.begin() as conn:
+        conn.execute(update(notes).where(notes.c.id == other["id"]).values(
+            title="unrelated", markdown="garden"
+        ))
+    assert client.get(url).json()["data"] == data
+
+
+def test_related_fetches_only_result_paths_and_excerpts(client, sql_calls, monkeypatch):
+    from app.modules.ai import retrieval
+
+    text = "数据库 connection pool 已备份并记录日志，timeout。"
+    source = post(client, "/notes", title="数据库", markdown=text).json()["data"]
+    url = "/api/v1/notes/" + source["id"] + "/related"
+    excerpts = []
+    original = retrieval.excerpt
+
+    def track(*args):
+        excerpts.append(args[0])
+        return original(*args)
+
+    monkeypatch.setattr(retrieval, "excerpt", track)
+    for count in (1, 15):
+        for i in range(count):
+            post(client, "/notes", title=f"样本 {i}", markdown=text)
+        sql_calls.clear()
+        excerpts.clear()
+        items = client.get(url).json()["data"]["items"]
+        assert len(excerpts) == len(items) == min(count, 8)
+        assert len(sql_calls) <= 6
+
+
 def test_agent_adds_note_evidence_without_overwriting_pdf_pages(client, db, monkeypatch):
     enable(client)
     note, aid, p = setup_pdf(client, db)
