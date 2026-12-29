@@ -1,7 +1,7 @@
 """库级设置的唯一读模型。授权按世代和开关修订隔离，不改变正文草稿的原读取。"""
 
 from contextvars import ContextVar
-from sqlalchemy import select
+from sqlalchemy import func, select
 from app.core.errors import require
 from app.core.types import digest
 from app.infrastructure.schema import settings
@@ -72,33 +72,35 @@ def read(conn, library):
     lid = library["id"]
     values, epoch = _settings(conn, library)
     # 升级只认同世代、同一配置修订最近成功的基础验证。绝不在此探测服务。
-    candidates = [
-        p for p in conn.execute(select(providers).where(providers.c.library_id == lid)).mappings()
+    c = providers.c
+    rows = conn.execute(select(c.id, c.revision, c.kind, c.model, c.secret_ref).where(c.library_id == lid))
+    candidates = (
+        p for p in rows.mappings()
         if p["kind"] == "mock" or (p["model"] and (p["secret_ref"] or p["kind"] == "codex"))
-    ]
+    )
     statuses = test_statuses(conn, library, candidates, completed_only=True)
-    configured = {id for id, tests in statuses.items() if tests.get(False) == "succeeded"}
-    enabled = list(conn.scalars(select(rules.c.provider_id).where(
+    configured = sorted(id for id, tests in statuses.items() if tests.get(False) == "succeeded")
+    enabled = dict(conn.execute(select(rules.c.provider_id, func.count()).where(
         rules.c.library_id == lid, rules.c.enabled.is_(True)
-    )))
+    ).group_by(rules.c.provider_id)).all())
     ai, auto = (values[k] for k in SCOPES)
     if epoch is None and ai["source"] == "default":
         ai["value"] = bool(configured)
     if epoch is None and auto["source"] == "default":
-        auto["value"] = bool(set(enabled) & configured) and ai["value"] is True
+        auto["value"] = not enabled.keys().isdisjoint(configured) and ai["value"] is True
     same = epoch is None or epoch == library["epoch"]
     ai["effective"] = same and ai["value"] is True
     auto["effective"] = ai["effective"] and auto["value"] is True and bool(configured)
     ai["reason"] = "review" if not same else "configure" if not configured else ""
     auto["reason"] = "requires_verified_ai" if not ai["effective"] or not configured else ""
-    version = digest([lid, library["epoch"], epoch, ai, auto, sorted(configured)])
+    version = digest([lid, library["epoch"], epoch, ai, auto, configured])
     return values, {
         "revision": str(sum(int(v["revision"]) for v in values.values())),
         "version": version,
         "ai": ai["effective"],
         "automation": auto["effective"],
-        "verified": sorted(configured),
-        "enabled_rules": len(enabled),
+        "verified": configured,
+        "enabled_rules": sum(enabled.values()),
         "reasons": {key: values[key]["reason"] for key in SCOPES},
     }
 

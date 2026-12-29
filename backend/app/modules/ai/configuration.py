@@ -1,6 +1,6 @@
 """Model configuration lookup and checks shared by local management and jobs."""
 
-from sqlalchemy import func, select, tuple_, update
+from sqlalchemy import String, cast, func, select, tuple_, update
 from app.core.errors import require
 from app.infrastructure.schema import jobs
 from .schema import providers, requests
@@ -26,22 +26,24 @@ def test_statuses(conn, library, rows, *, completed_only=False):
         return result
     pid = jobs.c.payload_json["provider_id"].as_string()
     revision = jobs.c.payload_json["revision"].as_integer()
+    agent = jobs.c.payload_json["agent_test"]
     latest = jobs.c.created_at.desc(), jobs.c.id.desc()
+    # For upgrades only the last completed check for each flag value matters.
+    # Preserve the original JSON truth test (including old missing/null flags).
+    partition = (pid, cast(agent, String)) if completed_only else pid
     query = select(
-        pid.label("provider_id"), jobs.c.state, jobs.c.payload_json["agent_test"].label("agent")
+        pid.label("provider_id"), jobs.c.state, agent.label("agent"), jobs.c.created_at, jobs.c.id,
+        func.row_number().over(partition_by=partition, order_by=latest).label("position"),
     ).where(
         jobs.c.library_id == library["id"], jobs.c.epoch == library["epoch"],
         jobs.c.type == "provider_test", tuple_(pid, revision).in_(versions),
     )
     if completed_only:
-        query = query.where(jobs.c.state.in_(["succeeded", "failed"])).order_by(*latest)
-    else:
-        ranked = query.add_columns(func.row_number().over(
-            partition_by=pid, order_by=latest
-        ).label("position")).subquery()
-        query = select(ranked.c.provider_id, ranked.c.state, ranked.c.agent).where(
-            ranked.c.position <= 50
-        ).order_by(ranked.c.position)
+        query = query.where(jobs.c.state.in_(["succeeded", "failed"]))
+    ranked = query.subquery().c
+    query = select(ranked.provider_id, ranked.state, ranked.agent).where(
+        ranked.position <= (1 if completed_only else 50)
+    ).order_by(ranked.created_at.desc(), ranked.id.desc())
     for id, state, agent in conn.execute(query):
         result[id].setdefault(bool(agent), state)
     return result

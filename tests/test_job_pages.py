@@ -112,13 +112,51 @@ def test_provider_list_window_and_completed_checks_have_distinct_scopes(client, 
         assert Clock.read(conn, library).timezone == "Asia/Shanghai"
         assert len(calls) == 1 and "settings" in calls[0]
         calls.clear()
+        counts = []
+        event.listen(conn, "after_cursor_execute", lambda c, cur, *args: counts.append(cur.rowcount))
         assert features.read(conn, library)[1]["verified"] == [a]
         assert len(calls) == 4
+        # One recent completed result per provider and flag, even beyond the management window.
+        assert [n for n, sql in zip(counts, calls) if "FROM jobs" in sql] == [3]
     listing = {r["id"]: r for r in client.get("/api/v1/providers").json()["data"]["items"]}
     assert listing[a]["last_test_status"] is None
     assert listing[a]["agent_test_status"] == "failed"
     assert listing[b]["last_test_status"] == "pending"
     assert listing[b]["agent_test_status"] is None
+
+
+def test_tied_provider_checks_preserve_legacy_flags_and_finished_state(client, db):
+    from app.modules import features
+
+    flags = [False, True, None, "false", 0, 1, "", [], {}, [1], {"agent": False}, "missing"]
+    ids = [post(client, "/providers", display_name=f"P{i}", kind="mock").json()["data"]["id"]
+           for i in range(len(flags))]
+    checks, _ = seed_jobs(db, ["provider_test"] * (len(ids) * len(flags)))
+    expected, verified = {}, []
+    with db.engine.begin() as conn:
+        for i, pid in enumerate(ids):
+            flags = flags[1:] + flags[:1]
+            rows, checks = checks[:len(flags)], checks[len(flags):]
+            visible, completed = {}, {}
+            for j, row in enumerate(sorted(rows, key=lambda r: r["id"], reverse=True)):
+                flag = flags[j]
+                payload = {"provider_id": pid, "revision": 1}
+                if flag != "missing":
+                    payload["agent_test"] = flag
+                state = "pending" if j == 0 else ("failed" if (i + j) % 2 else "succeeded")
+                conn.execute(update(jobs).where(jobs.c.id == row["id"]).values(
+                    payload_json=payload, state=state, created_at=rows[0]["created_at"]))
+                agent = bool(payload.get("agent_test"))
+                visible.setdefault(agent, state)
+                if state != "pending":
+                    completed.setdefault(agent, state)
+            if completed[False] == "succeeded":
+                verified.append(pid)
+            expected[pid] = visible[False], visible[True]
+        assert 0 < len(verified) < len(ids)
+        assert features.read(conn, db.identity(conn))[1]["verified"] == sorted(verified)
+    listing = client.get("/api/v1/providers").json()["data"]["items"]
+    assert {r["id"]: (r["last_test_status"], r["agent_test_status"]) for r in listing} == expected
 
 
 def test_job_poll_reads_only_one_page(client, db):
