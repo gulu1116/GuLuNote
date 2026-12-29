@@ -135,8 +135,12 @@
 .conversation-open small {
   display: block;
   color: var(--sub);
-  font-size: 11px;
+  font-size: var(--text-muted);
   margin-top: 5px;
+}
+.conversation-open small strong {
+  color: var(--accent);
+  font-weight: 500;
 }
 .conversation-link .icon-btn {
   width: 30px;
@@ -145,7 +149,7 @@
 }
 .conversation-caption {
   color: var(--sub);
-  font-size: 11px;
+  font-size: var(--text-muted);
 }
 .assistant-main {
   min-width: 0;
@@ -269,7 +273,7 @@
   border-radius: 14px 14px 3px 14px;
 }
 .assistant-page .conversation-entry > .inline-note {
-  font-size: 11px;
+  font-size: var(--text-muted);
   margin: 10px 0;
 }
 .assistant-page .answer-body {
@@ -316,6 +320,7 @@
   background: rgb(var(--paper));
 }
 .assistant-page .question-input textarea {
+  font-size: var(--text-body);
   height: 54px;
   margin-bottom: 0;
   min-height: 48px;
@@ -334,7 +339,7 @@
 }
 .composer-help {
   color: var(--sub);
-  font-size: 11px;
+  font-size: var(--text-muted);
   text-align: center;
   margin: 7px 0 9px;
 }
@@ -754,10 +759,6 @@
   min-width: 0;
   margin: 0;
 }
-.answer-tools .analysis-actions summary {
-  font-size: 13px;
-  color: var(--sub);
-}
 @media (max-width: 767px) {
   .composer-help span {
     display: none;
@@ -775,9 +776,6 @@
   .answer-sources > summary,
   .answer-inventory > summary {
     min-height: 44px;
-  }
-  .assistant-page .question-input textarea {
-    font-size: 16px;
   }
   .source-filters .form-input {
     font-size: 16px;

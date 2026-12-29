@@ -41,14 +41,14 @@
   .sidebar .nav,
   .sidebar .nav-tail .nav {
     padding: 6px 10px;
-    min-height: 36px;
+    min-height: 2.5em;
     gap: 10px;
     border-radius: 7px;
   }
   .sidebar .nav svg {
     color: var(--sub);
-    width: 18px;
-    height: 18px;
+    width: 1.25em;
+    height: 1.25em;
   }
   .sidebar .nav:is(:hover, .active) svg {
     color: currentColor;
@@ -301,10 +301,6 @@
   .sidebar .nav-scroll {
     scrollbar-gutter: stable;
     scrollbar-color: var(--line) transparent;
-  }
-  .sidebar .nav-scroll .nav {
-    min-height: 34px;
-    padding-block: 5px;
   }
   .sidebar .nav-scroll .nav-title {
     margin-top: 12px;

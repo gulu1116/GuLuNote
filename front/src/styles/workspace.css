@@ -1,10 +1,13 @@
 /* 日常工作区：内容随窗口变化，导航与工具面板可调整。 */
+:root {
+  /* 跟随浏览器默认字号。窄屏通过换行与重排留出空间，编辑器保留独立字号。 */
+  --text-muted: 0.75rem;
+  --text-control: 0.875rem;
+  --text-body: 1rem;
+  --text-section: 1.125rem;
+  --text-page: 1.75rem;
+}
 @media screen {
-  :root {
-    --text-control: 13px;
-    --text-body: 14px;
-    --text-muted: 12px;
-  }
   .settings-layout {
     display: grid;
     gap: 0;
@@ -94,8 +97,9 @@
     border-bottom: 1px solid var(--line);
     margin-bottom: 20px;
   }
-  .conversation-entry .answer-body {
-    font-size: 15px;
+  .conversation-entry .answer-body,
+  .conversation-entry .question-bubble {
+    font-size: var(--text-body);
   }
   .conversation-entry .reading-block {
     display: block;
@@ -180,6 +184,7 @@
     height: 100%;
   }
   body {
+    font-size: var(--text-control);
     background: #f6f6f7;
   }
   body.dark {
@@ -281,14 +286,15 @@
   .rich-tools button {
     font-size: var(--text-control);
   }
-  .task-main .task-title {
-    font-size: 15px;
+  .task-main .task-title,
+  .note-row .row-title {
+    font-size: var(--text-body);
   }
   .note-row p {
-    font-size: 13px;
+    font-size: var(--text-control);
   }
   .note-meta {
-    font-size: 12px;
+    font-size: var(--text-muted);
   }
   .note-more .svg-icon,
   .note-more > svg {
@@ -321,7 +327,7 @@
   }
   .page-head h1 {
     font:
-      600 25px/1.4 Ui,
+      600 var(--text-page)/1.4 Ui,
       system-ui,
       sans-serif;
     margin: 0 0 8px;
