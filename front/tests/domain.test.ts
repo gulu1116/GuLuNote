@@ -25,6 +25,19 @@ describe("目录和笔记不变量", () => {
       validateFolder(d.folders, { ...d.folders[0], parentId: "f-ui" }),
     ).toThrow("自身");
   });
+  it("目录乱序、缺父节点和环不会改变路径边界，重新排序不会复用错误目录", () => {
+    const f = (id: string, parentId: string | null) =>
+      ({ id, name: id.toUpperCase(), parentId, section: "work" as const });
+    const folders = [f("c", "b"), f("a", "c"), f("b", "a"), f("d", "missing")];
+    expect(folderPath(folders, "b", "work")).toBe("工作 / C / A / B");
+    expect(descendants(folders, "a")).toEqual(new Set(["a", "b", "c"]));
+    expect(folderPath(folders, "d", "work")).toBe("工作 / D");
+    expect(folderPath(folders, "missing", "work")).toBe("工作");
+    folders.reverse();
+    folders[0] = { ...folders[0], name: "别名", parentId: "c" };
+    expect(folderPath(folders, "d", "work")).toBe("工作 / A / B / C / 别名");
+    expect(folderPath(folders, "b", "work")).toBe("工作 / C / A / B");
+  });
   it("拒绝同层重名，允许不同父目录下同名", () => {
     const d = seed();
     expect(() =>
@@ -147,6 +160,19 @@ describe("检索、计划与原文保护", () => {
     for (const q of ["保存", "C++", "run_id", "WBC"])
       expect(searchNotes(notes, q).map((n) => n.id)).toContain("note-1");
     expect(searchNotes(notes, "C++ missing")).toHaveLength(0);
+  });
+  it("多词标题与正文分别计分，同分稳定，空查找保留顺序", () => {
+    const source = seed().notes[0];
+    const notes = [
+      { ...source, id: "a", title: "问答", body: "Text" },
+      { ...source, id: "b", title: "问答 Text", body: "问答" },
+      { ...source, id: "c", title: "问答", body: "问答文本" },
+      { ...source, id: "d", title: "TEXT", body: "问答" },
+    ];
+    expect(searchNotes(notes, "问答 tExt").map((n) => n.id)).toEqual(["b", "a", "d"]);
+    expect(searchNotes(notes, "text 问答 TEXT").map((n) => n.id)).toEqual(["b", "d", "a"]);
+    expect(searchNotes(notes, "  ")).toEqual(notes);
+    expect(notes[0].id).toBe("a");
   });
   it("今天只包含日事项，不把年度与未定日期塞入今天", () => {
     const d = seed();

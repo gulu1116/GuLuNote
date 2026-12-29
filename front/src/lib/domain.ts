@@ -1,3 +1,4 @@
+import { groupBy } from "./group-by";
 import { localFacts, occupies } from "./task-time";
 import {
   type Folder,
@@ -7,17 +8,12 @@ import {
   sectionNames,
   today,
 } from "../data/types";
-export function descendants(folders: Folder[], id: string): Set<string> {
-  const out = new Set([id]);
-  let changed = true;
-  while (changed) {
-    changed = false;
-    for (const f of folders)
-      if (f.parentId && out.has(f.parentId) && !out.has(f.id)) {
-        out.add(f.id);
-        changed = true;
-      }
-  }
+export function descendants(folders: Folder[], root: string | string[]): Set<string> {
+  const out = new Set(Array.isArray(root) ? root : [root]);
+  if (!out.size) return out;
+  const children = groupBy(folders, (f) => f.parentId);
+  for (const id of out)
+    if (id) for (const child of children.get(id) || []) out.add(child.id);
   return out;
 }
 export function notesInScope(
@@ -28,18 +24,29 @@ export function notesInScope(
 ) {
   const ids = Array.isArray(scope)
     ? new Set(scope)
-    : descendants(folders, scope);
-  return notes
-    .filter((n) => includeArchived || !n.archivedAt)
-    .filter((n) =>
-      Array.isArray(scope)
-        ? ids.has(n.id)
-        : scope === "all" ||
-          scope === n.section ||
-          scope === n.id ||
-          (!!n.folderId && ids.has(n.folderId)),
-    );
+    : scope === "all" ? undefined : descendants(folders, scope);
+  return notes.filter((n) =>
+    (includeArchived || !n.archivedAt) &&
+    (!ids || (Array.isArray(scope)
+      ? ids.has(n.id)
+      : scope === n.section || scope === n.id || (!!n.folderId && ids.has(n.folderId)))),
+  );
 }
+
+// Store positions only. A replaced or reordered row must always be read from this snapshot.
+const positions = new WeakMap<Folder[], Map<string, number>>();
+export function folderById(folders: Folder[], id: string | null) {
+  if (id === null) return;
+  let index = positions.get(folders);
+  if (!index) {
+    index = new Map();
+    for (let i = folders.length - 1; i >= 0; i--) index.set(folders[i].id, i);
+    positions.set(folders, index);
+  }
+  const item = folders[index.get(id) ?? -1];
+  return item?.id === id ? item : folders.find((f) => f.id === id);
+}
+
 export function folderPath(
   folders: Folder[],
   id: string | null,
@@ -47,18 +54,18 @@ export function folderPath(
 ) {
   const names: string[] = [];
   const seen = new Set<string>();
-  let f = folders.find((x) => x.id === id);
+  let f = folderById(folders, id);
   while (f && !seen.has(f.id)) {
-    names.unshift(f.name);
+    names.push(f.name);
     seen.add(f.id);
-    f = folders.find((x) => x.id === f!.parentId);
+    f = folderById(folders, f.parentId);
   }
-  return [sectionNames[section], ...names].join(" / ");
+  return [sectionNames[section], ...names.reverse()].join(" / ");
 }
 export function validateFolder(folders: Folder[], folder: Folder) {
   if (!folder.name.trim()) throw Error("请输入目录名称");
   if (folder.parentId) {
-    const parent = folders.find((f) => f.id === folder.parentId);
+    const parent = folderById(folders, folder.parentId);
     if (!parent) throw Error("目标目录不存在");
     if (parent.section !== folder.section) throw Error("目标目录与分区不一致");
     if (descendants(folders, folder.id).has(folder.parentId))
@@ -157,26 +164,23 @@ export function relativeTime(value: string) {
 }
 export function searchNotes(notes: Note[], q: string) {
   const words = q.toLocaleLowerCase().trim().split(/\s+/).filter(Boolean);
-  return notes
-    .map((n) => ({
-      note: n,
-      score: words.reduce(
-        (s, w) =>
-          s +
-          (n.title.toLocaleLowerCase().includes(w) ? 5 : 0) +
-          (n.body.toLocaleLowerCase().includes(w) ? 1 : 0),
-        0,
-      ),
-    }))
-    .filter(
-      (x) =>
-        words.length === 0 ||
-        words.every((w) =>
-          (x.note.title + "\n" + x.note.body).toLocaleLowerCase().includes(w),
-        ),
-    )
-    .sort((a, b) => b.score - a.score)
-    .map((x) => x.note);
+  if (!words.length) return [...notes];
+  const matches: { note: Note; score: number }[] = [];
+  for (const note of notes) {
+    const title = note.title.toLocaleLowerCase();
+    const body = note.body.toLocaleLowerCase();
+    let score = 0;
+    for (const word of words) {
+      const points = (title.includes(word) ? 5 : 0) + (body.includes(word) ? 1 : 0);
+      if (!points) {
+        score = 0;
+        break;
+      }
+      score += points;
+    }
+    if (score) matches.push({ note, score });
+  }
+  return matches.sort((a, b) => b.score - a.score).map((m) => m.note);
 }
 export function taskInView(
   t: Task,

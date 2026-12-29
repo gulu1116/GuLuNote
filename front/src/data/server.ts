@@ -438,19 +438,13 @@ async function fetchServer(): Promise<LibraryData> {
     headers = [...byId.values()];
   } else {
     headers = await all(basePath);
-    for (const h of headers)
-      if (
-        pins.some((p) =>
-          p.folderId
-            ? descendants(fs, p.folderId).has(h.folder_id)
-            : roots.some(
-                (r: any) =>
-                  r.code === p.section && r.root_folder_id === h.folder_id,
-              ) ||
-              fs.some((f) => f.id === h.folder_id && f.section === p.section),
-        )
-      )
-        pinned.add(h.id);
+    if (pins.length) {
+      const sections = new Set(pins.filter((p) => !p.folderId).map((p) => p.section));
+      const folders = descendants(fs, pins.flatMap((p) => p.folderId ? [p.folderId] : []));
+      for (const r of roots) if (sections.has(r.code)) folders.add(r.root_folder_id);
+      for (const f of fs) if (sections.has(f.section)) folders.add(f.id);
+      for (const h of headers) if (folders.has(h.folder_id)) pinned.add(h.id);
+    }
   }
   const directory = { roots, folders: nextFolders };
   const keepLoaded = new Set(hydrated);

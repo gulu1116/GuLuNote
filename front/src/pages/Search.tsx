@@ -5,7 +5,7 @@ import { searchServer } from "../data/listing";
 import { useEffect, useState, useRef } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useLibrary } from "../data/context";
-import { sectionNames } from "../data/types";
+import { sectionNames, type Note } from "../data/types";
 import {
   searchNotes,
   previewText,
@@ -205,38 +205,36 @@ export function Search() {
           area.scrollTop = Number(sessionStorage.getItem(scrollKey) || 0);
       } catch {}
   }, [serverMatches, scrollKey]);
-  const scoped = data!.notes
-    .filter(
+  const byId = new Map(serverMatches.map((n) => [n.id, n]));
+  const assetIds = new Set<string>();
+  if (q && (demoMode || serverMatches.some((m) => m.reason === "filter"))) {
+    const keyword = q.toLocaleLowerCase();
+    for (const file of data!.assets)
+      if (file.name.toLocaleLowerCase().includes(keyword)) assetIds.add(file.noteId);
+  }
+  let results: Note[] = serverMatches;
+  if (demoMode) {
+    const folders = scope === "all" ? undefined : descendants(data!.folders, scope);
+    const scoped = data!.notes.filter(
       (n) =>
-        scope === "all" ||
-        n.section === scope ||
-        (n.folderId && descendants(data!.folders, scope).has(n.folderId)),
-    )
-    .filter(
-      (n) =>
+        (!folders || n.section === scope || (n.folderId && folders.has(n.folderId))) &&
         (!tag || n.tags.includes(tag)) &&
         (!favorite || n.favorite) &&
         (createdDays === "all" ||
-          new Date(n.createdAt).getTime() >=
-            Date.now() - Number(createdDays) * 86400000) &&
+          new Date(n.createdAt).getTime() >= Date.now() - Number(createdDays) * 86400000) &&
         (days === "all" ||
-          new Date(n.updatedAt).getTime() >=
-            Date.now() - Number(days) * 86400000),
+          new Date(n.updatedAt).getTime() >= Date.now() - Number(days) * 86400000),
     );
-  const assetIds = new Set(
-    data!.assets
-      .filter(
-        (a) => q && a.name.toLocaleLowerCase().includes(q.toLocaleLowerCase()),
-      )
-      .map((a) => a.noteId),
-  );
-  let results = demoMode ? searchNotes(scoped, q) : [...serverMatches];
-  const byId = new Map(serverMatches.map((n) => [n.id, n]));
-  for (const n of demoMode ? scoped : [])
-    if (assetIds.has(n.id) && !results.some((x) => x.id === n.id))
-      results.push(n);
-  if (demoMode && sort === "time")
-    results.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    results = searchNotes(scoped, q);
+    const found = new Set(results.map((n) => n.id));
+    for (const n of scoped)
+      if (assetIds.has(n.id) && !found.has(n.id)) {
+        results.push(n);
+        found.add(n.id);
+      }
+    if (sort === "time")
+      results.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }
   if (invalid)
     return (
       <section className="content-panel glass search-page">
