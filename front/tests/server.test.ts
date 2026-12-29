@@ -912,16 +912,15 @@ it("never borrows a fresh credential or epoch for old intent", async () => {
 });
 
 it("does not accept an old receipt over a later revision", async () => {
-  const { mergeTask } = await import("../src/data/tasks");
+  const { taskPatch } = await import("../src/data/tasks");
   const { scope } = mockTasks();
   const data = await server.loadServer();
-  expect(() =>
-    mergeTask(data, { ...scope, id: "T", revision: "6", note_ids: [] }),
-  ).toThrow("更新版本");
+  const old = { ...scope, id: "T", revision: "6", note_ids: [] };
+  expect(() => taskPatch([old], "receipt")(data)).toThrow("更新版本");
 });
 
 it("keeps T1's receipt but reloads N after T2 and ignores an old continuation", async () => {
-  const { mergeTask, submitTask, reverseTaskQuery } = await import(
+  const { taskPatch, submitTask, reverseTaskQuery } = await import(
     "../src/data/tasks"
   );
   const { scope } = mockTasks();
@@ -945,11 +944,11 @@ it("keeps T1's receipt but reloads N after T2 and ignores an old continuation", 
     add: ["N"],
   };
   await expect(submitTask(command, api)).rejects.toThrow("结果未确认");
-  const afterT2 = mergeTask(data, second);
+  const afterT2 = taskPatch([second], "receipt")(data);
   const saved = await submitTask(command, api);
   expect(saved.note_task_counts.N).toBe(1);
   expect(api).toHaveBeenCalledTimes(3);
-  expect(mergeTask(afterT2, saved).taskCounts).toBeUndefined();
+  expect(taskPatch([saved], "receipt")(afterT2).taskCounts).toBeUndefined();
 
   const accept = vi.fn(),
     fail = vi.fn();
@@ -986,7 +985,7 @@ it("keeps T1's receipt but reloads N after T2 and ignores an old continuation", 
 });
 
 it("keeps the replayed T1 receipt out of N after another client unlinks it", async () => {
-  const { mergeTask, noteTaskRows, reverseTaskQuery, submitTask } =
+  const { taskPatch, noteTaskRows, reverseTaskQuery, submitTask } =
     await import("../src/data/tasks");
   const { scope } = mockTasks();
   const data = await server.loadServer();
@@ -1022,7 +1021,8 @@ it("keeps the replayed T1 receipt out of N after another client unlinks it", asy
   const op = JSON.parse(api.mock.calls[0][1].body).operation_id;
   expect(api.mock.calls[2][0]).toBe(api.mock.calls[1][0]);
   expect(api.mock.calls[2][0]).toContain("/operations/" + op);
-  const cache = mergeTask(mergeTask(data, other), saved).tasks;
+  const updated = taskPatch([other], "receipt")(data);
+  const cache = taskPatch([saved], "receipt")(updated).tasks;
   const accept = vi.fn();
   const read = vi
     .fn()
@@ -1254,6 +1254,58 @@ it("retains a confirmed conflict for the exact note and task version while reloa
       scope: { ...task.scope!, library_epoch: "other" },
     }),
   ).not.toBe(noteTaskVersion("A", task));
+});
+
+it("applies a task window in original front-insert order and keeps newer shared rows", async () => {
+  const { scope } = mockTasks();
+  const first = await server.synchronize();
+  const db = await (await import("../src/data/note-cache")).local;
+  const cache = await db.get("state", "cache");
+  const task = first.data!.tasks[0];
+  const ids = ["T", "new", "removed", "last", "old", "new"];
+  const row = (id: string, revision: string) => ({ ...task, id, revision });
+  const existing = [task, row("removed", "1"), row("old", "8")];
+  first.data!.tasks = existing;
+  cache.data.tasks = [row("new", "10"), ...existing];
+  await db.put("state", cache, "cache");
+  const base = fetch;
+  const requests: string[] = [];
+  vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+    if (url.includes("/sync/changes?"))
+      return Response.json({
+        data: {
+          items: ids.map((entity_id) => ({ entity_type: "task", entity_id })),
+          next_cursor: "two",
+          has_more: false,
+        },
+      });
+    if (!url.includes("/tasks/")) return base(url, options);
+    const id = url.split("/").at(-1)!;
+    requests.push(id);
+    return Response.json({
+      data: {
+        ...scope,
+        id,
+        title: "updated " + id,
+        revision: id === "removed" ? "2" : "7",
+        note_ids: [],
+        cancelled_at: id === "removed" ? "now" : null,
+      },
+    });
+  });
+  const next = (await server.synchronize()).data!;
+  expect(requests).toEqual(ids.slice(0, 5));
+  expect(next.tasks.map((t) => t.id)).toEqual(["last", "new", "T", "old"]);
+  expect(next.tasks[2].title).toBe("T");
+  expect(next.tasks[3].revision).toBe("8");
+  expect(next.taskCounts).toBeUndefined();
+  const shared = await db.get("state", "cache");
+  expect(shared.data.tasks.map((t: typeof task) => [t.id, t.revision])).toEqual([
+    ["last", "7"],
+    ["new", "10"],
+    ["T", "7"],
+    ["old", "8"],
+  ]);
 });
 
 it("checks synchronized task state again when a queued panel patch reaches the transport", async () => {

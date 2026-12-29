@@ -18,7 +18,7 @@ import {
   libraryScope,
   restoreSession,
 } from "./session";
-import { mergeTask, readTask } from "./tasks";
+import { readTask, taskPatch } from "./tasks";
 import { checkScope, sameScope } from "./operations";
 import { readFeatures } from "./features";
 import { readDevice } from "./device-settings";
@@ -953,22 +953,13 @@ async function synchronizeOnce() {
         throw Error("知识库已变化，请重新加载。");
       updates.push(row);
     }
-    const mergeTasks = (data: LibraryData) => {
-      for (const row of updates) {
-        const current = data.tasks.find((t) => t.id === row.id);
-        if (current && BigInt(current.revision!) >= BigInt(row.revision))
-          continue;
-        data = mergeTask(data, row);
-      }
-      return data;
-    };
     await refreshNotes([...affected], {
       cursor,
       prior,
       library,
       epoch,
       tree,
-      mergeTasks: updates.length ? mergeTasks : undefined,
+      mergeTasks: updates.length ? taskPatch(updates, "sync") : undefined,
     });
   } else if ((await sharedCursor(epoch)) !== prior)
     throw new SnapshotChanged("同步水位已变化");

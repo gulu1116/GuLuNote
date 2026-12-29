@@ -342,24 +342,59 @@ export async function submitTask(
   }
 }
 
-export function mergeTask(data: LibraryData, row: any, keepNewer = false) {
-  const task = readTask(row);
-  if (!sameScope(task.scope, data.taskScope))
-    throw Error("知识库已变化，请保留输入并刷新。");
-  const existing = data.tasks.find((t) => t.id === task.id);
-  if (existing && BigInt(existing.revision!) > BigInt(task.revision!)) {
-    if (keepNewer) return data;
-    throw Error("已有更新版本，请重新核对。");
-  }
-  return {
-    ...data,
-    tasks: [
-      ...(task.trashedAt || task.cancelledAt ? [] : [task]),
-      ...data.tasks.filter((t) => t.id !== task.id),
-    ],
-    taskPageChanged: !!data.taskCursor,
-    // 回执中的计数只反映提交时刻，其他任务也可能已改变同一笔记。
-    taskCounts: undefined,
+// 同步窗口按事项去重。页面与共享缓存各自比较版本，只解析一次被采用的行。
+export function taskPatch(
+  rows: { id: string; revision: string }[],
+  source: "sync" | "receipt" | ReturnType<typeof taskSelectionBatch>,
+) {
+  const parsed = new Map<string, Task | undefined>();
+  for (const row of rows) parsed.set(row.id, undefined);
+  return (data: LibraryData) => {
+    const current = rows.length > 1 ? new Map<string, Task>() : undefined;
+    if (current) {
+      for (const t of data.tasks)
+        if (parsed.has(t.id) && !current.has(t.id)) current.set(t.id, t);
+    }
+    const changed = new Set<string>();
+    const added: Task[] = [];
+    for (const row of rows) {
+      const previous = current
+        ? current.get(row.id)
+        : data.tasks.find((t) => t.id === row.id);
+      if (
+        source === "sync" &&
+        previous &&
+        BigInt(previous.revision!) >= BigInt(row.revision)
+      )
+        continue;
+      let task = parsed.get(row.id);
+      if (!task) {
+        task = readTask(row);
+        parsed.set(row.id, task);
+        // 撤销必须沿用原回执，不能借用页面或共享缓存中的较新行。
+        if (typeof source !== "string") source.confirmed = task;
+      }
+      if (!sameScope(task.scope, data.taskScope))
+        throw Error("知识库已变化，请保留输入并刷新。");
+      if (
+        source !== "sync" &&
+        previous &&
+        BigInt(previous.revision!) > BigInt(task.revision!)
+      ) {
+        if (source === "receipt") throw Error("已有更新版本，请重新核对。");
+        continue;
+      }
+      changed.add(task.id);
+      if (!task.trashedAt && !task.cancelledAt) added.push(task);
+    }
+    if (!changed.size) return data;
+    return {
+      ...data,
+      tasks: added.reverse().concat(data.tasks.filter((t) => !changed.has(t.id))),
+      taskPageChanged: !!data.taskCursor,
+      // 回执中的计数只反映提交时刻，其他任务也可能已改变同一笔记。
+      taskCounts: undefined,
+    };
   };
 }
 

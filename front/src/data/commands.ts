@@ -22,7 +22,7 @@ import {
   settingsKey,
   pendingSettings,
 } from "./settings";
-import { mergeTask, readTask, submitTask, type TaskCommand } from "./tasks";
+import { readTask, submitTask, taskPatch, type TaskCommand } from "./tasks";
 import {
   type Folder,
   type LibraryData,
@@ -473,9 +473,8 @@ async function applyServer(
       if (c.type === "task.create") aliases.set(c.task.id, row.id);
       if (!sameScope(scope, boot))
         throw Error("知识库已变化，请先核对原库回执。");
-      // 原号确认成功与采用哪个版本分开。撤销只能使用原回执，不能借用本页较新行。
-      if (panel) panel.confirmed = readTask(row);
-      publish(mergeTask(state, row, !!panel));
+      const mergeTasks = taskPatch([row], panel ?? "receipt");
+      publish(mergeTasks(state));
       if (c.type === "task.create" && state.taskTotal !== undefined)
         state.taskTotal++;
       const shared = await rememberBodies(
@@ -485,7 +484,7 @@ async function applyServer(
           data: state,
           library: scope!.library_id,
           patch: true,
-          mergeTasks: (data) => mergeTask(data, row, !!panel),
+          mergeTasks,
         },
       ).catch(() => {
         connection.notice = "事项写入已确认，本机缓存未更新。";
