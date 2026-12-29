@@ -1,6 +1,7 @@
 import type { Proof } from "../captures/client";
+import { groupBy } from "../lib/group-by";
 export type Item = { id: string; title: string };
-type Task = Item & {
+export type Task = Item & {
   status: string;
   trashed_at?: string;
   cancelled_at?: string;
@@ -85,39 +86,56 @@ export const href = (kind: Kind, id: string) =>
     delivery: "/resources/outcomes/",
     card: "/knowledge?card=",
   })[kind] + id;
-export function progress(board: Board, id: string, recursive = false) {
-  const owners = new Set([id]);
-  if (recursive)
-    for (const owner of owners)
-      for (const p of board.projects)
-        if (p.parent_id === owner) owners.add(p.id);
-  const ids = new Set(
-    board.links
-      .filter(
-        (l) =>
-          owners.has(l.owner_id) && l.kind === "task" && l.role === "member",
-      )
-      .map((l) => l.target_id),
-  );
-  const all = board.tasks.filter((t) => ids.has(t.id) && active(t));
-  const done = all.filter((t) => t.status === "Done").length;
+const member = (link: Edge) => link.kind === "task" && link.role === "member";
+
+// Index all cards together, retaining task order even if link order differs.
+export function projectTasks(board: Board) {
+  const links = groupBy(board.links.filter(member), (l) => l.target_id);
+  const tasks = new Map<string, Task[]>();
+  for (const task of board.tasks) {
+    const owners = links.get(task.id);
+    if (!owners || !active(task)) continue;
+    for (const { owner_id } of owners) {
+      const group = tasks.get(owner_id);
+      if (!group) tasks.set(owner_id, [task]);
+      else if (group.at(-1) !== task) group.push(task);
+    }
+  }
+  return tasks;
+}
+
+export function summary(all: Task[] = []) {
+  let done = 0;
+  for (const t of all) if (t.status === "Done") done++;
   return {
     all,
     done,
     label: all.length ? done + " / " + all.length : "无可计任务",
   };
 }
+export function progress(board: Board, id: string, recursive = false) {
+  const owners = recursive ? new Set([id]) : null;
+  if (owners) {
+    const children = groupBy(board.projects, (p) => p.parent_id);
+    for (const owner of owners)
+      for (const child of children.get(owner) ?? []) owners.add(child.id);
+  }
+  const ids = new Set<string>();
+  for (const l of board.links)
+    if ((l.owner_id === id || owners?.has(l.owner_id)) && member(l))
+      ids.add(l.target_id);
+  return summary(board.tasks.filter((t) => ids.has(t.id) && active(t)));
+}
+
 export function matches(board: Board, id: string, kind: Kind) {
-  const owners = new Map(
-    board.projects
-      .filter((p) =>
-        board.links.some(
-          (l) =>
-            l.owner_id === id && l.kind === "project" && l.target_id === p.id,
-        ),
-      )
-      .map((p) => [p.id, p.title]),
-  );
+  const linked = new Set<string>();
+  for (const link of board.links)
+    if (link.owner_id === id && link.kind === "project")
+      linked.add(link.target_id);
+  const owners = new Map<string, string>();
+  if (linked.size)
+    for (const p of board.projects)
+      if (linked.has(p.id)) owners.set(p.id, p.title);
   const result = new Map<string, { reasons: string[]; direct?: Edge }>();
   for (const link of board.links) {
     if (

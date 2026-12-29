@@ -4,6 +4,7 @@ import { MemoryRouter } from "react-router-dom";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Clippings } from "../src/resources/Clippings";
 import type { Controls } from "../src/resources/model";
+import { TaskDetail } from "../src/projects/TaskDetail";
 import { Detail } from "../src/projects/Detail";
 import type { Project, Board } from "../src/projects/model";
 
@@ -55,6 +56,75 @@ it("keeps unread and reading links directly accessible before opening clip filte
   expect(html).not.toContain("全部载体");
 });
 
+const emptyBoard = {
+  projects: [],
+  areas: [],
+  tasks: [],
+  notes: [],
+  clips: [],
+  cards: [],
+  deliveries: [],
+  links: [],
+  fields: [],
+  values: [],
+  enabled: true,
+  relations: [],
+  today: "2026-12-21",
+  proof: {
+    library_id: "lib",
+    library_epoch: "epoch",
+    authorization_version: "1",
+    revision: "1",
+    edit_token: "test",
+    id: "board",
+  },
+} satisfies Board;
+
+it("按列表原序显示任务依赖，保留已取消的前置任务，隐藏已取消的子任务", () => {
+  const task = {
+    id: "main",
+    title: "主体",
+    status: "Todo",
+    description: "",
+    note_ids: ["y", "x"],
+  };
+  const b = {
+    ...emptyBoard,
+    task,
+    enabled: false,
+    notes: [
+      { id: "x", title: "甲记录" },
+      { id: "y", title: "乙记录" },
+    ],
+    tasks: [
+      task,
+      { id: "a", title: "甲项", status: "Done" },
+      { id: "b", title: "乙项", status: "Todo" },
+      { id: "c", title: "丙项", status: "Todo", cancelled_at: "now" },
+      { id: "d", title: "丁项", status: "Todo", trashed_at: "now" },
+    ],
+    relations: [
+      { kind: "parent", task_id: "b", target_id: "main" },
+      { kind: "parent", task_id: "a", target_id: "main" },
+      { kind: "parent", task_id: "d", target_id: "main" },
+      { kind: "wait", task_id: "main", target_id: "c" },
+      { kind: "wait", task_id: "main", target_id: "a" },
+    ],
+  } satisfies Board;
+  const html = renderToStaticMarkup(
+    <MemoryRouter>
+      <TaskDetail b={b} run={vi.fn()} />
+    </MemoryRouter>,
+  );
+  expect(html).toMatch(
+    /甲记录.*乙记录.*子任务 · 1 \/ 2.*甲项.*乙项.*等待完成 · 1 \/ 2.*甲项.*丙项.*需重新确认/,
+  );
+  expect(html).toContain("仍要完成？请说明原因");
+  expect(html).not.toContain("丁项");
+  expect(html).not.toContain('<option value="a"');
+  expect(html).toContain('<option value="b"');
+});
+
 it("keeps the project completion deep link while leaving secondary actions out of the daily view", () => {
   const p = {
     id: "p",
@@ -65,29 +135,7 @@ it("keeps the project completion deep link while leaving secondary actions out o
     description: "",
     next_step: "",
   } satisfies Project;
-  const b = {
-    projects: [p],
-    areas: [],
-    tasks: [],
-    notes: [],
-    clips: [],
-    cards: [],
-    deliveries: [],
-    links: [],
-    fields: [],
-    values: [],
-    enabled: true,
-    relations: [],
-    today: "2026-12-21",
-    proof: {
-      library_id: "lib",
-      library_epoch: "epoch",
-      authorization_version: "1",
-      revision: "1",
-      edit_token: "test",
-      id: "board",
-    },
-  } satisfies Board;
+  const b = { ...emptyBoard, projects: [p] };
   const show = (query: string) =>
     renderToStaticMarkup(
       <MemoryRouter initialEntries={["/projects/p" + query]}>

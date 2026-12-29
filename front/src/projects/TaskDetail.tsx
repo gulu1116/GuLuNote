@@ -14,20 +14,16 @@ export function TaskDetail({ b, run }: { b: Board; run: Run }) {
   const [choices, choose] = useState<Record<string, string>>({});
   const [title, rename] = useState("");
   const dest = t.promoted_project_id;
-  const linked = b.notes.filter((n) => t.note_ids.includes(n.id));
-  const children = b.tasks.filter(
-    (x) =>
-      active(x) &&
-      b.relations.some(
-        (r) =>
-          r.kind === "parent" && r.target_id === t.id && r.task_id === x.id,
-      ),
-  );
-  const waiting = b.tasks.filter((x) =>
-    b.relations.some(
-      (r) => r.kind === "wait" && r.task_id === t.id && r.target_id === x.id,
-    ),
-  );
+  const notes = new Set(t.note_ids);
+  const linked = b.notes.filter((n) => notes.has(n.id));
+  const childIds = new Set<string>();
+  const dependencies = new Set<string>();
+  for (const r of b.relations) {
+    if (r.kind === "parent" && r.target_id === t.id) childIds.add(r.task_id);
+    if (r.kind === "wait" && r.task_id === t.id) dependencies.add(r.target_id);
+  }
+  const children = b.tasks.filter((x) => childIds.has(x.id) && active(x));
+  const waiting = b.tasks.filter((x) => dependencies.has(x.id));
   const blocked = waiting.some((x) => x.status !== "Done");
   return (
     <>
@@ -72,6 +68,7 @@ export function TaskDetail({ b, run }: { b: Board; run: Run }) {
         <>
           {(["parent", "wait"] as const).map((kind) => {
             const list = kind === "parent" ? children : waiting;
+            const ids = kind === "parent" ? childIds : dependencies;
             const label = kind === "parent" ? "子任务" : "等待完成";
             const pick = selected[kind] || "";
             return (
@@ -142,7 +139,7 @@ export function TaskDetail({ b, run }: { b: Board; run: Run }) {
                     </option>
                     {b.tasks
                       .filter(
-                        (x) => active(x) && x.id !== t.id && !list.includes(x),
+                        (x) => active(x) && x.id !== t.id && !ids.has(x.id),
                       )
                       .map((x) => (
                         <option key={x.id} value={x.id}>

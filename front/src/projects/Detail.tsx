@@ -15,6 +15,7 @@ import {
   href,
   type Item,
   type Project,
+  type Task,
   type Board,
   type Kind,
   type Run,
@@ -85,15 +86,16 @@ function Attributes({
   id: string;
   kind: string;
 }) {
+  const values = new Map<string, Board["values"][number]>();
+  for (const row of b.values)
+    if (row.target_id === id) values.set(row.field_id, row);
   return (
     <details>
       <summary>自定义属性</summary>
       {b.fields
         .filter((f) => f.kind === kind)
         .map((f) => {
-          const v = b.values.find(
-            (x) => x.field_id === f.id && x.target_id === id,
-          );
+          const v = values.get(f.id);
           return (
             <form
               key={f.id + f.type}
@@ -217,7 +219,6 @@ export function Detail({
   const own = area ? "area" : "project",
     id = p.id;
   const options: Record<string, Item[]> = {
-    task: b.tasks.filter(active),
     project: b.projects,
     note: b.notes,
     clip: b.clips,
@@ -233,23 +234,28 @@ export function Detail({
   ] as Kind[];
   const tab: string = tabs.find((k) => k === params.get("tab")) || tabs[0],
     kind = tab as Kind;
-  const data = matches(b, id, kind),
-    items = options[kind] || [];
+  const data = matches(b, id, kind);
+  const items =
+    kind === "task" ? b.tasks.filter(active) : (options[kind] ?? []);
+  const needle = query.trim().toLocaleLowerCase();
   const selected = items.filter(
     (x) =>
       data.has(x.id) &&
-      x.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()),
+      (!needle || x.title.toLocaleLowerCase().includes(needle)),
   );
-  const available = items.filter((x) => !data.get(x.id)?.direct);
-  const summary = progress(b, id, all),
-    direct = progress(b, id);
-  const children = b.projects.filter((c) => c.parent_id === id);
-  const outstanding = [
-    ...direct.all.filter((t) => t.status !== "Done"),
-    ...(p.milestones ?? []).filter((m) => !m.done),
-    ...children.filter(open),
-  ];
   const can = b.enabled && open(p);
+  const available = can ? items.filter((x) => !data.get(x.id)?.direct) : [];
+  const summary = area ? null : progress(b, id, all);
+  const children = b.projects.filter((c) => c.parent_id === id);
+  const outstanding = archive &&
+    can &&
+    summary && [
+      ...(all ? progress(b, id) : summary).all.filter(
+        (t) => t.status !== "Done",
+      ),
+      ...(p.milestones ?? []).filter((m) => !m.done),
+      ...children.filter(open),
+    ];
   const status = (status: string) =>
     run({ id, owner_type: own, action: "status", status }, () => ask(false));
   const link = { id, owner_type: own, action: "link", kind };
@@ -330,7 +336,7 @@ export function Detail({
             {area ? "复核" : "目标"} {p.end_date}
           </small>
         )}
-        {!area && (
+        {summary && (
           <>
             {summary.all.length > 0 && (
               <>
@@ -420,7 +426,7 @@ export function Detail({
           )}
         </div>
       )}
-      {archive && can && !area && (
+      {outstanding && (
         <section className="pj-banner">
           {outstanding.length ? (
             <>
@@ -649,7 +655,7 @@ export function Detail({
           )}
           {selected.map((x) => {
             const hit = data.get(x.id)!,
-              t = kind === "task" ? b.tasks.find((t) => x.id === t.id) : null;
+              t = kind === "task" ? (x as Task) : null;
             return (
               <div className="pj-row pj-item" key={x.id}>
                 {t && (

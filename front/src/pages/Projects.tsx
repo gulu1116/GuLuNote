@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useMemo, useState, useRef } from "react";
 import {
   Link,
   useLocation,
@@ -15,9 +15,11 @@ import { TaskDetail } from "../projects/TaskDetail";
 import {
   open,
   states,
-  progress,
+  projectTasks,
+  summary,
   type Board,
   type Project,
+  type Task,
   type Run,
 } from "../projects/model";
 import "../styles/projects.css";
@@ -57,6 +59,10 @@ function Workspace({ path }: { path: string }) {
     [query, search] = useState(""),
     [finding, find] = useState(false);
   const posting = useRef(false);
+  const tasks = useMemo(
+    () => (board && !area && !task && !id ? projectTasks(board) : undefined),
+    [board, area, task, id],
+  );
   const load = () =>
     api<Board>("/projects" + (task ? "?task_id=" + encodeURIComponent(id) : ""))
       .then((data) => {
@@ -119,12 +125,10 @@ function Workspace({ path }: { path: string }) {
   const selected = params.get("view") || "open";
   const view = Object.hasOwn(views, selected) ? selected : "open",
     month = params.get("month") || b.today.slice(0, 7);
-  const visible = list
+  const needle = query.trim().toLocaleLowerCase();
+  const visible = (task || id ? [] : list)
     .filter((x) => {
-      if (
-        !x.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())
-      )
-        return false;
+      if (needle && !x.title.toLocaleLowerCase().includes(needle)) return false;
       if (view === "closed") return !open(x);
       if (!open(x)) return false;
       const start = x.start_date || x.end_date || "",
@@ -147,7 +151,7 @@ function Workspace({ path }: { path: string }) {
     );
   const current = form === "edit" ? p : undefined;
   const editingArea = area && form !== "project";
-  const parents = b.projects.filter(
+  const parents = (form && !editingArea ? b.projects : []).filter(
     (x) => x.id !== current?.id && (open(x) || x.id === current?.parent_id),
   );
   const canBindCard = !current && b.cards.length > 0;
@@ -284,7 +288,7 @@ function Workspace({ path }: { path: string }) {
             </div>
           )}
           {visible.map((x) => (
-            <Summary key={x.id} b={b} p={x} area={area} />
+            <Summary key={x.id} tasks={tasks?.get(x.id)} p={x} area={area} />
           ))}
         </>
       )}
@@ -439,8 +443,16 @@ function Workspace({ path }: { path: string }) {
     </section>
   );
 }
-function Summary({ b, p, area }: { b: Board; p: Project; area: boolean }) {
-  const count = progress(b, p.id);
+function Summary({
+  tasks,
+  p,
+  area,
+}: {
+  tasks?: Task[];
+  p: Project;
+  area: boolean;
+}) {
+  const count = tasks && summary(tasks);
   return (
     <Link
       className="pj-item pj-summary"
@@ -463,7 +475,7 @@ function Summary({ b, p, area }: { b: Board; p: Project; area: boolean }) {
           </small>
         )}
       </div>
-      {!area && count.all.length > 0 && (
+      {count && (
         <div className="pj-progress">
           <progress
             aria-label="行动进度"
