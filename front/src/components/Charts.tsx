@@ -177,6 +177,28 @@ export type Bin = {
   to?: string;
 };
 
+function legendItem(
+  { key, tone }: { key: string; tone: Tone },
+  body: ReactNode,
+  select?: (key: string) => void,
+  pressed = false,
+) {
+  const Entry = select ? "button" : "span";
+  return (
+    <li key={key}>
+      <Entry
+        type={select ? "button" : undefined}
+        data-tone={tone}
+        aria-pressed={select ? pressed : undefined}
+        onClick={select && (() => select(key))}
+      >
+        <i aria-hidden="true" />
+        {body}
+      </Entry>
+    </li>
+  );
+}
+
 export function Legend({
   items,
   onSelect,
@@ -188,31 +210,17 @@ export function Legend({
 }) {
   return (
     <ul className="chart-legend">
-      {items.map((item) => {
-        const body = (
+      {items.map((item) =>
+        legendItem(
+          item,
           <>
-            <i aria-hidden="true" />
             {item.name}
             {item.value !== undefined && <b>{item.value}</b>}
-          </>
-        );
-        return (
-          <li key={item.key}>
-            {onSelect ? (
-              <button
-                type="button"
-                data-tone={item.tone}
-                aria-pressed={selected === item.key}
-                onClick={() => onSelect(item.key)}
-              >
-                {body}
-              </button>
-            ) : (
-              <span data-tone={item.tone}>{body}</span>
-            )}
-          </li>
-        );
-      })}
+          </>,
+          onSelect,
+          selected === item.key,
+        ),
+      )}
     </ul>
   );
 }
@@ -248,20 +256,26 @@ export function BarChart({
   onSelect?: (bin: number, series: number) => void;
   isSelected?: (bin: number, series: number) => boolean;
 }) {
-  const all = bins.flatMap((b) => b.values);
   const columns = useLatestPeriod(bins[0]?.key, bins.at(-1)?.key);
-  const integer = all.every(Number.isInteger);
-  const signed = all.some((v) => v < 0);
-  const top = niceCeiling(Math.max(0, ...all.map(Math.abs)), integer);
+  const Slot = onSelect ? "button" : "span";
+  let peak = 0;
+  let integer = true;
+  let signed = false;
+  let inline = bins.length * series.length <= 16;
+  const labels = bins.map((bin) =>
+    bin.values.map((v) => {
+      peak = Math.max(peak, Math.abs(v));
+      if (v < 0) signed = true;
+      if (!Number.isInteger(v)) integer = false;
+      const label = formatNumber(v);
+      if (label.length > 3) inline = false;
+      return label;
+    }),
+  );
+  const top = niceCeiling(peak, integer);
   const ticks = signed ? [top, 0, -top] : [top, top / 2, 0];
   // 让最新一列总有标签，其余每隔若干列标注一次。
   const every = Math.max(1, Math.ceil(bins.length / 8));
-  const inline =
-    bins.length * series.length <= 16 &&
-    all.every((v) => formatNumber(v).length <= 3);
-  const blank = !all.some((v) => v !== 0);
-  const text = (bin: Bin, v: number, s: number) =>
-    `${bin.title} · ${series[s].name} ${formatNumber(v)}${unit}`;
   return (
     <div
       className="bar-chart"
@@ -286,36 +300,30 @@ export function BarChart({
           data-multi={series.length > 1 || undefined}
         >
           {bins.map((bin, i) => {
+            const captions = labels[i].map(
+              (value, s) => series[s].name + " " + value,
+            );
             const slots = bin.values.map((v, s) => {
-              const props = {
-                className: "bar-slot",
-                "data-tone": series[s].tone,
-                "data-zero": v === 0 || undefined,
-                "data-negative": v < 0 || undefined,
-                style: vars({ "--v": Math.min(1, Math.abs(v) / top) }),
-              };
-              const inner = (
-                <>
-                  <i className="bar-fill" />
-                  <b className="bar-value">{formatNumber(v)}</b>
-                </>
-              );
-              return onSelect ? (
-                <button
+              const title = `${bin.title} · ${captions[s]}${unit}`;
+              return (
+                <Slot
                   key={s}
-                  type="button"
-                  {...props}
-                  title={text(bin, v, s)}
-                  aria-label={text(bin, v, s)}
-                  aria-pressed={isSelected?.(i, s) ?? false}
-                  onClick={() => onSelect(i, s)}
+                  type={onSelect ? "button" : undefined}
+                  className="bar-slot"
+                  data-tone={series[s].tone}
+                  data-zero={v === 0 || undefined}
+                  data-negative={v < 0 || undefined}
+                  style={vars({ "--v": Math.min(1, Math.abs(v) / top) })}
+                  title={title}
+                  aria-label={onSelect ? title : undefined}
+                  aria-pressed={
+                    onSelect ? (isSelected?.(i, s) ?? false) : undefined
+                  }
+                  onClick={onSelect && (() => onSelect(i, s))}
                 >
-                  {inner}
-                </button>
-              ) : (
-                <span key={s} {...props} title={text(bin, v, s)}>
-                  {inner}
-                </span>
+                  <i className="bar-fill" />
+                  <b className="bar-value">{labels[i][s]}</b>
+                </Slot>
               );
             });
             const column = (
@@ -333,10 +341,7 @@ export function BarChart({
                 </span>
                 {!onSelect && (
                   <span className="sr">
-                    {bin.title}：
-                    {bin.values
-                      .map((v, s) => series[s].name + " " + formatNumber(v))
-                      .join("，")}
+                    {bin.title}：{captions.join("，")}
                   </span>
                 )}
               </>
@@ -358,7 +363,7 @@ export function BarChart({
             );
           })}
         </div>
-        {blank && <p className="chart-empty">{empty}</p>}
+        {peak === 0 && <p className="chart-empty">{empty}</p>}
       </div>
     </div>
   );
@@ -422,34 +427,20 @@ export function Donut({
         </div>
       </div>
       <ul className="donut-legend" aria-label={label}>
-        {segments.map((s) => {
-          const body = (
+        {segments.map((s) =>
+          legendItem(
+            s,
             <>
-              <i aria-hidden="true" />
               <span className="donut-name">{s.name}</span>
               <b>{formatNumber(s.value)}</b>
               <small>
                 {total ? Math.round((s.value * 100) / total) + "%" : "—"}
               </small>
-            </>
-          );
-          return (
-            <li key={s.key}>
-              {onSelect ? (
-                <button
-                  type="button"
-                  data-tone={s.tone}
-                  aria-pressed={isSelected?.(s.key) ?? false}
-                  onClick={() => onSelect(s.key)}
-                >
-                  {body}
-                </button>
-              ) : (
-                <span data-tone={s.tone}>{body}</span>
-              )}
-            </li>
-          );
-        })}
+            </>,
+            onSelect,
+            onSelect && isSelected?.(s.key),
+          ),
+        )}
       </ul>
     </div>
   );
@@ -483,7 +474,7 @@ export function HBars({
   empty?: string;
 }) {
   if (!rows.length) return <p className="chart-note">{empty}</p>;
-  const peak = Math.max(1, ...rows.map((r) => r.value));
+  const peak = rows.reduce((max, row) => Math.max(max, row.value), 1);
   return (
     <ul className="hbars" aria-label={label}>
       {rows.map((r, i) => {
