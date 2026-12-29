@@ -157,9 +157,8 @@ def register(app):
 
     @app.get("/api/v1/uploads/{id}")
     def status(id: str, request: Request, library_id: str, library_epoch: str, note_id: str | None = None, capture_id: str | None = None):
-        from app.infrastructure.uow import locked_tx
-        with db.gate.shared(), db.engine.begin() as conn:
-            tx = locked_tx(db, conn)
+        from app.infrastructure.uow import locked_library
+        with locked_library(db) as tx:
             require(tx.lid == library_id and tx.epoch == library_epoch,
                     "LIBRARY_EPOCH_CHANGED", "Check the upload source")
             upload = service.get_upload(tx, id)
@@ -168,7 +167,7 @@ def register(app):
             if capture_id:
                 data["capture_id"] = capture_id
             if upload["state"] == "finalized":
-                aid = conn.scalar(select(assets.c.id).where(
+                aid = tx.conn.scalar(select(assets.c.id).where(
                     assets.c.id == upload["reserved_asset_id"], assets.c.library_id == tx.lid,
                     assets.c.owner_note_id == note_id, assets.c.capture_id == capture_id, assets.c.state == "ready",
                     assets.c.sha256 == upload["sha256"]))

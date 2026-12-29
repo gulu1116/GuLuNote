@@ -6,7 +6,7 @@ from app.modules.properties import TextFields
 
 from app.core.types import Command, Expected
 from app.core.errors import require
-from app.infrastructure.uow import locked_tx
+from app.infrastructure.uow import locked_library
 from app.http import response, write_command
 
 from app.infrastructure.edit import check
@@ -107,9 +107,8 @@ def register(app):
 
     @app.post("/api/v1/tasks/{id}/schedule-preview")
     def schedule_preview(id: str, cmd: Patch, request: Request):
-        with db.gate.shared(), db.engine.begin() as conn:
-            tx = locked_tx(db, conn)
-            old = find(conn, tx.lid, id)
+        with locked_library(db) as tx:
+            old = find(tx.conn, tx.lid, id)
             require(cmd.library_epoch == tx.epoch and not old["cancelled_at"] and not old["trashed_at"],
                     "REVISION_CONFLICT", "Refresh the task")
             check(cmd, links.task_proof(tx.conn, tx.lid, old, tx.sign), cmd.expected_revision)

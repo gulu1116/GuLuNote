@@ -5,7 +5,7 @@ import re
 import time
 from sqlalchemy import select, update
 from app.infrastructure.runtime_gate import atomic_json
-from app.infrastructure.uow import internal, locked_tx
+from app.infrastructure.uow import internal, locked_library
 from app.infrastructure.schema import jobs
 from app.modules.assets.schema import assets, uploads
 from app.modules.assets.jobs import enqueue_assets, pending_images
@@ -36,9 +36,8 @@ def _rebuild_thumbnails(db):
         return
 
     # 锁内重新核对原件、可见性与本代任务。空轮询和并发落后者不推进首写。
-    with db.gate.shared(), db.engine.begin() as conn:
-        tx = locked_tx(db, conn)
-        current = conn.execute(query.where(assets.c.id.in_(checked)))
+    with locked_library(db) as tx:
+        current = tx.conn.execute(query.where(assets.c.id.in_(checked)))
         payloads = ({"asset_id": r.id, "sha256": r.sha256} for r in current if checked[r.id] == r)
         if enqueue_assets(tx, "thumbnail", payloads):
             tx.flush_head()

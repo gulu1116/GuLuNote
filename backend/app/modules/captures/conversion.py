@@ -16,7 +16,7 @@ from app.infrastructure.edit import check
 from app.modules.notes.proofs import note_proof
 from app.modules.tasks.links import task_proof
 from app.infrastructure.schema import events
-from app.infrastructure.uow import locked_tx
+from app.infrastructure.uow import locked_library
 from app.http import response, write_command
 from app.modules.assets.schema import assets, refs
 from app.modules.assets.service import intact_original
@@ -347,8 +347,7 @@ def register(app):
 
     @app.post("/api/v1/conversions/preview")
     def review(request: Request, cmd: Preview):
-        with db.gate.shared(), db.engine.begin() as conn:
-            tx = locked_tx(db, conn)
+        with locked_library(db) as tx:
             return response(request, preview(db, tx, cmd)[0], tx.epoch)
 
     @app.post("/api/v1/conversions")
@@ -357,8 +356,7 @@ def register(app):
 
     @app.get("/api/v1/conversions/{id}")
     def current(request: Request, id: str):
-        with db.gate.shared(), db.engine.begin() as conn:
-            tx = locked_tx(db, conn)
+        with locked_library(db) as tx:
             return response(request, undo_state(tx, id)[0], tx.epoch)
 
     @app.post("/api/v1/conversions/{id}/undo")

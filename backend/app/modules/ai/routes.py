@@ -260,10 +260,9 @@ def register(app):
 
     @app.post("/api/v1/ai/scope-preview")
     def preview(cmd: Question | Analysis | Batch, request: Request):
-        from app.infrastructure.uow import locked_tx
+        from app.infrastructure.uow import locked_library
 
-        with db.gate.shared(), db.engine.begin() as conn:
-            tx = locked_tx(db, conn)
+        with locked_library(db) as tx:
             tx.source = "api"
             return response(request, scope.review(db, tx, cmd, preview=True))
 

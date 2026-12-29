@@ -8,7 +8,7 @@ from app.core.errors import require
 from app.core.types import Id, Input, Expected, uid, digest, name_parts
 from app.infrastructure.edit import check
 from app.modules.notes.proofs import note_proof
-from app.infrastructure.uow import locked_tx
+from app.infrastructure.uow import locked_library
 from app.http import response, write_command
 from app.modules import features
 from app.modules.ai import actions
@@ -259,8 +259,7 @@ def register(app):
 
     @app.get("/api/v1/handoff/{id}")
     def offers(request: Request, id: str):
-        with db.gate.shared(), db.engine.begin() as conn:
-            tx = locked_tx(db, conn)
+        with locked_library(db) as tx:
             _, data = preview(tx, id)
             return response(request, data)
 
@@ -271,8 +270,7 @@ def register(app):
     @app.post("/api/v1/handoff/{id}/copy")
     def copy(request: Request, id: str, cmd: Expected):
         # 明确点击下载或比对时才取得原文。不把原文保存在操作回执中。
-        with db.gate.shared(), db.engine.begin() as conn:
-            tx = locked_tx(db, conn)
+        with locked_library(db) as tx:
             row, data = preview(tx, id)
             require(
                 (tx.lid, tx.epoch) == (cmd.library_id, cmd.library_epoch),

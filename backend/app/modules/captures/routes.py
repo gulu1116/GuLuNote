@@ -3,7 +3,7 @@ from fastapi import Query, Request
 
 from app.core.errors import require
 from app.core.types import Write
-from app.infrastructure.uow import locked_tx
+from app.infrastructure.uow import locked_library
 from app.http import read_snapshot, response, write_command
 from app.modules import features
 
@@ -39,8 +39,7 @@ def register(app):
 
     @app.post("/api/v1/captures/{id}/time-preview")
     def time_preview(request: Request, id: str, cmd: Patch):
-        with db.gate.shared(), db.engine.begin() as conn:
-            tx = locked_tx(db, conn)
+        with locked_library(db) as tx:
             access.permit(tx, "capture")
             access.verify(tx, cmd)
             row, state = service.original(tx, id, cmd)

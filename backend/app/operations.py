@@ -107,8 +107,7 @@ def transact(db, command, route, action, *, status=200, read_guard=None):
     if not session:
         _parts(actual)
     request_hash = digest({"route": actual, "payload": payload})
-    with db.gate.shared(), db.engine.begin() as conn:
-        tx = uow.locked_tx(db, conn)
+    with uow.locked_library(db) as tx:
         tx.operation_id = payload["operation_id"]
         tx.source = "api"
         require(
@@ -151,7 +150,7 @@ def transact(db, command, route, action, *, status=200, read_guard=None):
             )
         result = action(tx, guarded) if read_guard else action(tx)
         tx.flush_head()
-        conn.execute(
+        tx.conn.execute(
             receipts.insert().values(
                 library_id=tx.lid,
                 epoch=tx.epoch,

@@ -156,9 +156,15 @@ class Tx(SignedSnapshot):
 
 
 @contextmanager
-def locked_epoch(db, epoch):
+def locked_library(db):
+    """Keep the runtime gate through commit or rollback. Callers decide when to flush the head."""
     with db.gate.shared(), db.engine.begin() as conn:
-        tx = locked_tx(db, conn)
+        yield locked_tx(db, conn)
+
+
+@contextmanager
+def locked_epoch(db, epoch):
+    with locked_library(db) as tx:
         require(tx.epoch == epoch, "LIBRARY_EPOCH_CHANGED", "Job library changed")
         yield tx
 

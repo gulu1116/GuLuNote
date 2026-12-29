@@ -11,7 +11,7 @@ from app.core.errors import Problem, require
 from app.core.types import Counter, Expected, Input, Write
 from app.infrastructure.edit import check
 from app.infrastructure.schema import libraries, jobs
-from app.infrastructure.uow import locked_tx
+from app.infrastructure.uow import locked_library
 from app.http import response, write_command
 from app.modules import features
 from app.modules.ai.schema import rules, requests
@@ -181,8 +181,7 @@ def register(app):
 
     @app.post("/api/v1/settings/preview")
     def preview(cmd: Preview, request: Request):
-        with db.gate.shared(), db.engine.begin() as conn:
-            tx = locked_tx(db, conn)
+        with locked_library(db) as tx:
             # Batch submissions already pass both checks inside write_command.
             require((cmd.library_id, cmd.library_epoch) == (tx.lid, tx.epoch),
                     "LIBRARY_EPOCH_CHANGED", "Reconnect to the library")

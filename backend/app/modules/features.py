@@ -7,7 +7,7 @@ from app.core.errors import require
 from app.core.types import digest
 from app.infrastructure.schema import settings
 from app.modules.ai.configuration import test_statuses
-from app.infrastructure.uow import locked_tx
+from app.infrastructure.uow import locked_library
 from app.modules.ai.schema import providers, rules
 
 RECORDING = ("word_history_enabled", "activity_history_enabled")
@@ -129,8 +129,8 @@ def require_access(state, *, automatic=False):
 
 
 def check_probe(db):
-    with db.gate.shared(), db.engine.begin() as conn:
-        authorize(locked_tx(db, conn))
+    with locked_library(db) as tx:
+        authorize(tx)
 
 
 def outbound(kind):

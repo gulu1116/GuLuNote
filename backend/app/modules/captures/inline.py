@@ -9,7 +9,7 @@ from sqlalchemy import delete, select
 
 from app.core.errors import require
 from app.core.types import uid
-from app.infrastructure.uow import locked_tx
+from app.infrastructure.uow import locked_library
 from app.http import response
 from app.modules.catalog.queries import blocked_folders
 from app.modules.catalog.service import paths_for
@@ -191,6 +191,5 @@ def register(app):
     @app.get("/api/v1/inline-todos")
     def listing(request: Request, source_type: str | None = None, source_id: str | None = None,
                 exclude: list[str] = Query(default=[])):
-        with db.gate.shared(), db.engine.begin() as conn:
-            tx = locked_tx(db, conn)
+        with locked_library(db) as tx:
             return response(request, groups(tx, source_type, source_id, exclude), tx.epoch)

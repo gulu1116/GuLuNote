@@ -4,7 +4,7 @@ from app.core.errors import Problem
 from app.core.types import uid, now
 from app.infrastructure.schema import jobs
 from app.modules import features
-from app.infrastructure.uow import internal, locked_tx
+from app.infrastructure.uow import internal, locked_library
 
 from .jobs import enqueue, enqueue_many, fenced, publish
 
@@ -19,11 +19,10 @@ def failure_state(job):
 
 
 def claim(db):
-    with db.gate.shared(), db.engine.begin() as c:
-        tx = locked_tx(db, c)
+    with locked_library(db) as tx:
         # Expired AI requests are not silently re-dispatched.
         expired = (
-            c.execute(
+            tx.conn.execute(
                 select(jobs.c.id, jobs.c.type, jobs.c.attempt, jobs.c.max_attempts)
                 .where(
                     jobs.c.library_id == tx.lid,
@@ -37,7 +36,7 @@ def claim(db):
             .all()
         )
         for j in expired:
-            c.execute(
+            tx.conn.execute(
                 update(jobs)
                 .where(jobs.c.id == j["id"])
                 .values(
@@ -45,7 +44,7 @@ def claim(db):
                 )
             )
         j = (
-            c.execute(
+            tx.conn.execute(
                 select(jobs)
                 .where(
                     jobs.c.library_id == tx.lid,
@@ -76,7 +75,7 @@ def claim(db):
         elif not features.authorized_job(tx, j):
             reason = "AUTHORIZATION_CHANGED"
         if reason:
-            c.execute(update(jobs).where(jobs.c.id == j["id"]).values(
+            tx.conn.execute(update(jobs).where(jobs.c.id == j["id"]).values(
                 state="needs_confirmation", last_error=reason
             ))
             tx.flush_head()
@@ -88,17 +87,16 @@ def claim(db):
             lease_until=now() + timedelta(seconds=60),
             heartbeat_at=now(),
         )
-        c.execute(update(jobs).where(jobs.c.id == j["id"]).values(**lease))
+        tx.conn.execute(update(jobs).where(jobs.c.id == j["id"]).values(**lease))
         tx.flush_head()
         return {**j, **lease}
 
 
 def renew(db, job):
-    with db.gate.shared(), db.engine.begin() as c:
-        tx = locked_tx(db, c)
+    with locked_library(db) as tx:
         if tx.epoch != job["epoch"]:
             return False
-        changed = c.execute(
+        changed = tx.conn.execute(
             update(jobs)
             .where(
                 jobs.c.id == job["id"],

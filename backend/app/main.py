@@ -21,7 +21,7 @@ from app.infrastructure.db import Database
 from app.infrastructure import lan_scope
 from app.infrastructure.runtime_gate import session_secret
 from app.infrastructure.schema import jobs, heads
-from app.infrastructure.uow import access, locked_tx
+from app.infrastructure.uow import access, locked_library
 from app.http import response, valid_session, write_command
 from app.operations import lookup
 from app.worker.queue import TERMINAL
@@ -304,8 +304,7 @@ def create_app(config=None, management=False, lan=False):
 
     @app.get("/api/v1/operations/{operation_id}")
     def operation(operation_id: str, library_epoch: str, request: Request):
-        with db.gate.shared(), db.engine.begin() as conn:
-            tx = locked_tx(db, conn)
+        with locked_library(db) as tx:
             require(library_epoch == tx.epoch, "LIBRARY_EPOCH_CHANGED", "Reconnect to the library")
             row = lookup(tx, operation_id)
             if not row:

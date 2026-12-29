@@ -11,6 +11,51 @@ from ai_commands import confirmed_post, enable
 from test_notes import post
 
 
+def test_runtime_gate_covers_commit_rollback_and_receipt_replay(client, db, monkeypatch):
+    from contextlib import contextmanager
+
+    import pytest
+    from sqlalchemy import event
+
+    order = []
+    shared = db.gate.shared
+
+    @contextmanager
+    def observe():
+        with shared():
+            order.append("acquired")
+            try:
+                yield
+            finally:
+                order.append("release")
+
+    monkeypatch.setattr(db.gate, "shared", observe)
+    for name in ("begin", "rollback", "commit"):
+        event.listen(db.engine, name, lambda conn, name=name: order.append(name))
+
+    key = uid()
+    cmd = Empty(operation_id=uid(), library_epoch=client.epoch)
+
+    def write(tx):
+        order.append("action")
+        tx.change("probe", key, 1)
+        return {"id": key}
+
+    def interrupted(tx):
+        write(tx)
+        raise RuntimeError("interrupted before receipt")
+
+    with pytest.raises(RuntimeError, match="interrupted before receipt"):
+        transact(db, cmd, "probe", interrupted)
+    assert order == ["acquired", "begin", "action", "rollback", "release"]
+    order.clear()
+    assert transact(db, cmd, "probe", write).data == {"id": key}
+    assert order == ["acquired", "begin", "action", "commit", "release"]
+    order.clear()
+    assert transact(db, cmd, "probe", interrupted).replayed
+    assert order == ["acquired", "begin", "commit", "release"]
+
+
 def test_change_cursor_never_passes_an_uncommitted_writer(client, db):
     entered, release, started = Event(), Event(), Event()
     first_id, second_id = uid(), uid()
