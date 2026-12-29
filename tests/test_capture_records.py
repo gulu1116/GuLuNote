@@ -73,6 +73,40 @@ def test_capture_day_and_replay(client):
     assert len(data(client.get(path))["items"]) == 2
 
 
+def test_capture_timeline_distinguishes_broken_and_unavailable_days(client):
+    from test_note_lifecycle import recycle
+
+    origin = scope(client)
+    url = API + "/captures"
+    for age in range(1, 6):
+        payload = command(origin, age, f"记录 {age}")
+        row = data(client.post(url, json={**payload, "timeline_only": age == 5}))
+        if age == 3:
+            assert recycle(client, "note", row["note_id"], "2").is_success
+        if age not in (1, 2):
+            continue
+        note_url = API + "/notes/" + row["note_id"]
+        note = data(client.get(note_url))
+        body = note["markdown"]
+        if age == 1:
+            body += "\n重复引用 #capture-" + row["block_id"]
+        else:
+            body = "```\n" + body + "\n```"
+        data(client.put(note_url + "/content", json={
+            **origin, "operation_id": uid(), "edit_token": note["edit_token"],
+            "base_revision": note["revision"], "base_content_hash": note["content_hash"],
+            "writer_id": uid(), "client_seq": "1", "save_kind": "auto",
+            "title": note["title"], "markdown": body,
+        }))
+    items = data(client.get(url))["items"]
+    assert [r["projection_state"] for r in items] == [
+        "missing_entry", "missing_block", "trashed", "attached", "pending",
+    ]
+    assert items[0]["block_id"] and items[1]["block_id"] is None
+    assert items[2]["note_id"] is items[4]["note_id"] is None
+    assert items[3]["note_id"] and items[3]["block_id"]
+
+
 def test_capture_windows_and_untrusted_zone(client):
     url = API + "/captures"
     origin = scope(client)

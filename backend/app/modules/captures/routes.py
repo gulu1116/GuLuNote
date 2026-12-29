@@ -8,7 +8,7 @@ from app.http import response, write_command
 from app.modules import features
 from app.modules.notes import service as notes
 
-from . import diary, service, access, inline, conversion
+from . import diary, service, access, inline, conversion, queries
 from .models import Attach, Create, Modify, Patch, Write
 from .schema import period_bindings as p
 
@@ -32,7 +32,7 @@ def register(app):
             workflows = features.local(conn, lib)
             require(workflows["capture_enabled"]["value"],
                     "FEATURE_DISABLED", "Enable capture first", 403)
-            return service.timeline(db, conn, lib, workflows, before, days, limit, q, unprocessed, manage, trash)
+            return queries.timeline(db, conn, lib, workflows, before, days, limit, q, unprocessed, manage, trash)
         return read(request, query)
 
     @app.post("/api/v1/captures")
@@ -80,7 +80,7 @@ def register(app):
             return dict(note_id=None, items=[], projection_state="trashed")
         rows = diary.entries(conn, lib["id"], nid)
         return dict(note_id=nid, day_key=str(bound["day_key"]), revision=str(note["revision"]),
-                    items=[service.display(db, conn, lib, row, workflows) for row in rows])
+                    items=queries.details(db, conn, lib, rows, workflows))
 
     @app.get("/api/v1/day-records/by-note/{id}")
     def by_note(request: Request, id: str):

@@ -1,23 +1,23 @@
 """速记原文、归日、附件引用、修订和补投影。"""
 
 import hmac
-from datetime import UTC, timedelta
+from datetime import UTC
 
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
 from app.core.errors import Problem, require
-from app.core.types import digest, iso, now
+from app.core.types import digest, now
 from app.infrastructure.edit import check, proof
 from app.infrastructure.schema import events
+from app.modules.assets.jobs import enqueue_assets
 from app.modules.assets.schema import assets, refs, uploads
 from app.modules.notes import service as notes
 
-from app.modules.assets.jobs import enqueue_assets
-
 from . import access, diary
 from .calendar import CaptureTime, day_key
-from .schema import captures as c, conversions as v
+from .queries import detail
+from .schema import captures as c
 
 
 def original_timezone(tx, at):
@@ -33,14 +33,6 @@ def original_timezone(tx, at):
                 return None
             zone = delta.get("timezone_before")
     return zone
-
-
-def attachments(conn, lid, cid):
-    return [dict(id=a.id, name=a.original_name, mime=a.mime, sha256=a.sha256, size=a.bytes)
-            for a in conn.execute(select(assets).join(refs, refs.c.asset_id == assets.c.id).where(
-                assets.c.library_id == lid, assets.c.capture_id == cid,
-                refs.c.ref_kind == "capture", refs.c.ref_owner_id == cid,
-                assets.c.state == "ready").order_by(assets.c.id))]
 
 
 def claim(tx, cmd):
@@ -73,45 +65,6 @@ def claim(tx, cmd):
     enqueue_assets(tx, "thumbnail", (
         {"asset_id": aid} for aid, status in found.items() if status == "pending"
     ))
-
-
-def targets(conn, lid, kind, sid):
-    return [dict(conversion_id=t.id, target_id=t.target_id, target_type=t.target_type,
-                 line_id=t.line_id, created_at=iso(t.created_at))
-            for t in conn.execute(select(v).where(
-                v.c.library_id == lid, v.c.source_type == kind, v.c.source_id == sid,
-                v.c.undone_at.is_(None)).order_by(v.c.created_at.desc()))]
-
-
-def detail(db, conn, lib, row):
-    lid, cid = lib["id"], row["capture_id"]
-    state = dict(
-        capture_id=cid, markdown=row["body"], day_key=str(row["day_key"]),
-        captured_at=iso(row["captured_at"]), synced_at=iso(row["synced_at"]),
-        timezone=row["timezone"], trashed_at=iso(row["trashed_at"]),
-        source=row["source_id"], processed=row["processed"],
-        assets=attachments(conn, lid, cid), targets=targets(conn, lid, "capture", cid),
-        **diary.projection(conn, lid, row),
-    )
-    return {**state, **proof(db, conn, lib, "capture", {"id": cid, "revision": row["revision"]}, state)}
-
-
-def display(db, conn, lib, row, workflows):
-    state = detail(db, conn, lib, row)
-    if (workflows["inline_todos_enabled"]["value"] and workflows["capture_enabled"]["value"]
-            and not row["trashed_at"] and "[" in row["body"]):
-        from . import inline
-
-        indexed = inline.rows(conn, lib["id"], "capture", row["capture_id"])
-        # 禁用扫描时写入的条目没有定位凭据，显示需先按原文解析，转化另取已核行。
-        if not indexed or indexed[0]["source_revision"] != row["revision"]:
-            from app.modules.notes.document_parser import checkboxes
-            indexed = checkboxes(row["body"])
-        state["checkboxes"] = [
-            dict(position=item["position"], checked=item["checked"], excerpt=item["excerpt"],
-                 line_id=item.get("line_id")) for item in indexed
-        ]
-    return state
 
 
 def original(db, tx, cid, cmd, *, trash=False):
@@ -237,25 +190,3 @@ def mutate(db, tx, cid, cmd, action):
         new_body = row["body"] if attached and not row["trashed_at"] else ""
         record(tx, cid, previous, new_body, active="body" in values)
     return receipt(db, tx, row)
-
-
-def timeline(db, conn, lib, workflows, before, days, limit, q, unprocessed, manage, trash):
-    today = day_key(now(), lib["timezone"])
-    query = select(c).where(c.c.library_id == lib["id"],
-                            c.c.trashed_at.is_not(None) if trash else c.c.trashed_at.is_(None))
-    if q:
-        query = query.where(c.c.body.contains(q, autoescape=True))
-    if unprocessed:
-        query = query.where(c.c.processed.is_(False))
-    start = None
-    if not manage and not trash:
-        require(limit in (30, 60, 90, 120, 180, 365), "INVALID_INPUT", "Invalid day limit", 422)
-        end = min(before, today + timedelta(days=1)) if before else today + timedelta(days=1)
-        floor = today - timedelta(days=limit - 1)
-        start = max(floor, end - timedelta(days=days)) if end > floor else floor
-        query = query.where(c.c.day_key >= start, c.c.day_key < end)
-        if start == floor:
-            start = None
-    query = query.order_by(c.c.day_key.desc(), c.c.captured_at.desc(), c.c.capture_id.desc())
-    return dict(today=str(today), timezone=lib["timezone"], next_before=str(start) if start else None,
-                items=[display(db, conn, lib, r, workflows) for r in conn.execute(query).mappings()])

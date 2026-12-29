@@ -30,7 +30,7 @@ from app.modules.tasks import service as tasks
 from app.modules.tasks.commands import TaskDraft
 from app.modules.transfer.links import rewrite
 
-from . import access, diary, inline, service
+from . import access, diary, inline, service, queries
 from .models import Id, Modify
 from .schema import conversions as v, captures
 
@@ -77,14 +77,14 @@ def source(db, tx, kind, sid):
     if kind == "capture":
         access.permit(tx, "capture")
         row = access.capture(tx, sid)
-        return row, service.detail(db, tx.conn, tx.library, row)
+        return row, queries.detail(db, tx.conn, tx.library, row)
     access.permit(tx, "inline_todos")
     row = notes.get(tx.conn, tx.lid, sid)
     require(not row["archived_at"] and not TEMPLATES.intersection(
         inline.path_of(tx.conn, tx.lid, row["folder_id"]).split("/")),
         "NOT_FOUND", "Source unavailable", 404)
     state = note_proof(db, tx.conn, tx.library, notes.public(row))
-    state.update(markdown=row["markdown"], targets=service.targets(tx.conn, tx.lid, kind, sid),
+    state.update(markdown=row["markdown"], targets=queries.targets(tx.conn, tx.lid, kind, [sid])[sid],
                  assets=[])
     return row, state
 
@@ -287,7 +287,7 @@ def undo_state(db, tx, cid):
         if exc.status not in (404, 410):
             raise
         current = None
-    relationships = service.targets(tx.conn, tx.lid, row["source_type"], row["source_id"])
+    relationships = queries.targets(tx.conn, tx.lid, row["source_type"], [row["source_id"]])[row["source_id"]]
     signed = proof(db, tx.conn, tx.library, "conversion_undo", {"id": cid, "revision": 1},
                    [result(row), state["edit_token"], relationships, current])
     return ({**signed, "can_recycle": row["target_type"] != "project" and current == row["target_hash"], "available": current is not None},

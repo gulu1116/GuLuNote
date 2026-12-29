@@ -17,7 +17,7 @@ from app.modules.notes.document_parser import BOX, TEMPLATES, checkboxes
 from app.modules.notes.schema import notes
 from app.modules.notes import service as note_service
 
-from . import access, service
+from . import access, queries
 from .schema import captures, inline_todos as t
 
 TOOLS = {"工具区", "系统工具区", "系统工具", "Tools"}
@@ -35,8 +35,7 @@ def scope(lid, kind, sid):
 
 
 def rows(conn, lid, kind, sid):
-    return conn.execute(select(t).where(scope(lid, kind, sid))
-                        .order_by(t.c.position)).mappings().all()
+    return queries.lines(conn, lid, kind, [sid])[sid]
 
 
 def rebuild(tx, kind, sid, revision, body, path, *, trusted_toggle=False, indexed=None):
@@ -127,7 +126,7 @@ def document(db, tx, kind, source, path, *, local):
     items = rows(tx.conn, tx.lid, kind, sid)
     if not items or items[0]["source_revision"] != source["revision"]:
         items = rebuild(tx, kind, sid, source["revision"], body, path)
-    links = service.targets(tx.conn, tx.lid, kind, sid)
+    links = queries.targets(tx.conn, tx.lid, kind, [sid])[sid]
     promoted = {link["line_id"] for link in links if link["target_type"] == "task"}
     shown = [{k: row[k] for k in ("position", "line_hash", "block_id", "line_id", "heading",
                                    "checked", "excerpt")}
@@ -135,7 +134,7 @@ def document(db, tx, kind, source, path, *, local):
     if not shown and not local:
         return None
     if kind == "capture":
-        origin = service.detail(db, tx.conn, tx.library, source)
+        origin = queries.detail(db, tx.conn, tx.library, source)
         title = f"速记 · {source['day_key']}"
     else:
         origin = note_proof(db, tx.conn, tx.library, note_service.public(source))

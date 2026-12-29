@@ -1,14 +1,16 @@
 """笔记只保留可移动的引用标记。读日记和导出时以捕捉 ID 投影原文。"""
 
+from collections import defaultdict
 from datetime import UTC
 from zoneinfo import ZoneInfo
 import re
 
 from sqlalchemy import delete, select, update
-from app.core.errors import Problem, require
+from app.core.errors import require
 from app.core.types import uid
 from app.modules.notes import service as notes
 from app.modules.notes.commands import NoteDraft
+from app.modules.notes.schema import notes as nt
 from .schema import captures as c, capture_entries as e, period_bindings as p
 
 
@@ -28,38 +30,64 @@ def marker(block, kind="capture"):
     return f"#{kind}-{block}"
 
 
-def located(body, block, kind="capture"):
-    # 仅整行链接作为位置依据，重复或移入代码块均要求核对。
+def locator(body):
+    """Parse one immutable diary only once. Duplicates or links inside code remain invalid."""
     from app.modules.notes.document_parser import parser
 
-    url = marker(block, kind)
-    if body.count(url) != 1:
-        return False
-    return any(
-        child.type == "link_open" and child.attrGet("href") == url
-        for token in parser.parse(body)
-        for child in (token.children or [])
+    links = None
+
+    def located(block, kind="capture"):
+        nonlocal links
+        url = marker(block, kind)
+        if body.count(url) != 1:
+            return False
+        if links is None:
+            links = {child.attrGet("href") for token in parser.parse(body)
+                     for child in token.children or () if child.type == "link_open"}
+        return url in links
+
+    return located
+
+
+def projections(conn, lid, rows):
+    by_day = defaultdict(list)
+    result = {}
+    for row in rows:
+        cid = row["capture_id"]
+        by_day[row["day_key"]].append(cid)
+        result[cid] = dict(projection_state="pending", note_id=None, block_id=None, note_revision=None)
+    items = {r.capture_id: r for r in conn.execute(select(e).where(
+        e.c.library_id == lid, e.c.capture_id.in_(result)
+    ))}
+    active = notes.with_folder_status(
+        select(nt.c.id, nt.c.revision, nt.c.markdown).where(nt.c.state == "active"), lid
+    ).subquery()
+    query = select(p.c.day_key, p.c.block_id, active).outerjoin(active, active.c.id == p.c.note_id).where(
+        p.c.library_id == lid, p.c.kind == "day", p.c.day_key.in_(by_day)
     )
+    with conn.execute(query.execution_options(yield_per=8)) as days:
+        for note in days:
+            ids = by_day[note.day_key]
+            if not note.folder or note.blocked:
+                for cid in ids:
+                    result[cid]["projection_state"] = "trashed"
+                continue
+            located = locator(note.markdown)
+            section = located(note.block_id, "day")
+            for cid in ids:
+                info = result[cid]
+                info.update(note_id=note.id, note_revision=str(note.revision))
+                if not section:
+                    info["projection_state"] = "missing_block"
+                elif item := items.get(cid):
+                    info["block_id"] = item.block_id
+                    valid = item.note_id == note.id and located(item.block_id)
+                    info["projection_state"] = "attached" if valid else "missing_entry"
+    return result
 
 
 def projection(conn, lid, row):
-    bound = binding(conn, lid, row["day_key"])
-    item = entry(conn, lid, row["capture_id"])
-    info = dict(projection_state="pending", note_id=None, block_id=None, note_revision=None)
-    if not bound:
-        return info
-    try:
-        note = notes.get(conn, lid, bound["note_id"])
-    except Problem:
-        return {**info, "projection_state": "trashed"}
-    info.update(note_id=note["id"], note_revision=str(note["revision"]))
-    if not located(note["markdown"], bound["block_id"], "day"):
-        return {**info, "projection_state": "missing_block"}
-    if item:
-        info["block_id"] = item["block_id"]
-        valid = item["note_id"] == note["id"] and located(note["markdown"], item["block_id"])
-        info["projection_state"] = "attached" if valid else "missing_entry"
-    return info
+    return projections(conn, lid, [row])[row["capture_id"]]
 
 
 def save_body(tx, note, body):
@@ -129,12 +157,14 @@ def attach(tx, row, repair=None):
     note = notes.get(tx.conn, tx.lid, bound["note_id"])
     body = note["markdown"]
     block = bound["block_id"]
-    if not located(body, block, "day"):
+    located = locator(body)
+    if not located(block, "day"):
         require(repair == "repair" and marker(block, "day") not in body,
                 "CHECK_SOURCE", "Check the capture section")
         body += "\n\n" + heading(block) + "\n"
+        located = locator(body)
     item = entry(tx.conn, tx.lid, row["capture_id"])
-    if not item or not located(body, item["block_id"]):
+    if not item or not located(item["block_id"]):
         if item:
             require(repair == "repair" and marker(item["block_id"]) not in body,
                     "CHECK_SOURCE", "Check the original entry")
@@ -165,9 +195,10 @@ def export_markdown(conn, lid, note_id, markdown):
     if "[速记](#capture-" not in markdown:
         return markdown
     result = markdown
+    located = locator(markdown)
     for row in entries(conn, lid, note_id):
         key = marker(row["block_id"])
-        if not located(markdown, row["block_id"]):
+        if not located(row["block_id"]):
             continue
         stamp = row["captured_at"].replace(tzinfo=UTC).astimezone(ZoneInfo(row["timezone"]))
         link = f"[{stamp:%H:%M}](#capture-source-{row['capture_id']})"
