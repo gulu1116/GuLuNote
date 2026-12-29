@@ -12,7 +12,7 @@ import {
   Donut,
   HBars,
   Insight,
-  Kpi,
+  Kpis,
   Legend,
   Meter,
   type Bin,
@@ -969,29 +969,18 @@ export default function Reports() {
             </p>
           ))}
           {kind === "all" && <h2 className="report-caption">当前概况</h2>}
-          <div
-            className="kpis"
-            style={
-              {
-                "--cols": Math.max(3, Math.min(6, headline.length)),
-              } as CSSProperties
-            }
-          >
-            {headline.map((c, i) => (
-              <Kpi
-                key={c.name}
-                index={i}
-                label={c.name}
-                value={c.value ?? c.items.length}
-                hint={c.hint}
-                icon={c.icon}
-                tone={c.tone}
-                ring={c.ratio}
-                pressed={current?.name === c.name}
-                onClick={() => chosen(c)}
-              />
-            ))}
-          </div>
+          <Kpis
+            items={headline.map((c) => ({
+              label: c.name,
+              value: c.value ?? c.items.length,
+              hint: c.hint,
+              icon: c.icon,
+              tone: c.tone,
+              ring: c.ratio,
+            }))}
+            selected={current?.name}
+            onSelect={(i) => chosen(headline[i])}
+          />
           <div className="insights">
             {kind === "area" || kind === "project" ? ranking(kind) : trend(2)}
             {kind === "area" ? (

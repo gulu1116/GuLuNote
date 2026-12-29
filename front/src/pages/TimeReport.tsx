@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { getLibraryId, libraryScope } from "../data/session";
 import { balance, loadLife, saveLife, type Life } from "../lib/life";
@@ -12,7 +12,7 @@ import {
   HeatLegend,
   HourStrip,
   Insight,
-  Kpi,
+  Kpis,
   Legend,
   Meter,
   formatNumber,
@@ -74,29 +74,6 @@ const duration = (seconds: number) => {
   return Math.floor(minutes / 60) + " 小时" + (rest ? " " + rest + " 分" : "");
 };
 const DAY = 86400000;
-type KpiItem = {
-  label: string;
-  value: ReactNode;
-  hint?: ReactNode;
-  icon?: string;
-  tone?: Tone;
-  ring?: number | null;
-};
-function Kpis({ items }: { items: KpiItem[] }) {
-  return (
-    <dl
-      className="kpis"
-      style={
-        { "--cols": Math.max(3, Math.min(6, items.length)) } as CSSProperties
-      }
-    >
-      {items.map((k, i) => (
-        <Kpi key={k.label} index={i} {...k} />
-      ))}
-    </dl>
-  );
-}
-
 /** 把逐日数据按区间长度汇总为日、周、月或年，返回柱状图的列。 */
 function series(
   rows: [string, ...number[]][],

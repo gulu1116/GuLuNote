@@ -112,63 +112,55 @@ function Ring({
   );
 }
 
-/** 指标卡。可点选时是按钮，静态时用于 dl 列表。 */
-export function Kpi({
-  label,
-  value,
-  hint,
-  icon,
-  tone = "accent",
-  ring,
-  pressed,
-  onClick,
-  index = 0,
+/** 可选择的指标使用按钮，静态指标保留描述列表语义。 */
+export function Kpis({
+  items,
+  selected,
+  onSelect,
 }: {
-  label: ReactNode;
-  value: ReactNode;
-  hint?: ReactNode;
-  icon?: string;
-  tone?: Tone;
-  ring?: number | null;
-  pressed?: boolean;
-  onClick?: () => void;
-  index?: number;
+  items: {
+    label: string;
+    value: ReactNode;
+    hint?: ReactNode;
+    icon?: string;
+    tone?: Tone;
+    ring?: number | null;
+  }[];
+  selected?: string;
+  onSelect?: (index: number) => void;
 }) {
-  const style = vars({ "--i": index });
-  const gauge = ring !== undefined && <Ring value={ring} tone={tone} />;
-  if (onClick)
-    return (
-      <button
-        type="button"
-        className="kpi rise-in"
-        data-tone={tone}
-        aria-pressed={pressed}
-        onClick={onClick}
-        style={style}
-      >
-        <span className="kpi-head">
-          {icon && <CardIcon name={icon} tone={tone} small />}
-          <span>{label}</span>
-        </span>
-        <span className="kpi-main">
-          <strong>{value}</strong>
-          {gauge}
-        </span>
-        {hint !== undefined && <small className="kpi-hint">{hint}</small>}
-      </button>
-    );
+  const Group = onSelect ? "div" : "dl";
+  const Card = onSelect ? "button" : "div";
+  const Head = onSelect ? "span" : "dt";
+  const Main = onSelect ? "span" : "dd";
+  const Hint = onSelect ? "small" : "dd";
   return (
-    <div className="kpi rise-in" data-tone={tone} style={style}>
-      <dt className="kpi-head">
-        {icon && <CardIcon name={icon} tone={tone} small />}
-        <span>{label}</span>
-      </dt>
-      <dd className="kpi-main">
-        <strong>{value}</strong>
-        {gauge}
-      </dd>
-      {hint !== undefined && <dd className="kpi-hint">{hint}</dd>}
-    </div>
+    <Group
+      className="kpis"
+      style={vars({ "--cols": Math.max(3, Math.min(6, items.length)) })}
+    >
+      {items.map(({ label, value, icon, tone = "accent", ring, hint }, i) => (
+        <Card
+          key={label}
+          type={onSelect ? "button" : undefined}
+          className="kpi rise-in"
+          data-tone={tone}
+          aria-pressed={onSelect ? selected === label : undefined}
+          onClick={onSelect && (() => onSelect(i))}
+          style={vars({ "--i": i })}
+        >
+          <Head className="kpi-head">
+            {icon && <CardIcon name={icon} tone={tone} small />}
+            <span>{label}</span>
+          </Head>
+          <Main className="kpi-main">
+            <strong>{value}</strong>
+            {ring !== undefined && <Ring value={ring} tone={tone} />}
+          </Main>
+          {hint !== undefined && <Hint className="kpi-hint">{hint}</Hint>}
+        </Card>
+      ))}
+    </Group>
   );
 }
 
