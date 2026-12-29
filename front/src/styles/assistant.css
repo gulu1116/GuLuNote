@@ -636,17 +636,22 @@
   color: var(--sub);
   overflow-wrap: anywhere;
 }
-.answer-body .reading-block {
+.reading-block.ai-markdown {
+  display: block;
+  max-width: 100%;
+  padding: 0;
+  font-size: var(--text-body);
   line-height: 1.8;
 }
-.answer-body .reading-block > :first-child {
-  margin-top: 0;
-}
-.answer-body .reading-block :is(h1, h2, h3) {
-  font-family: inherit;
-  font-size: 1.12em;
-  font-weight: 600;
+.reading-block.ai-markdown :is(h1, h2, h3) {
+  font-size: 1.125em;
   margin: 1.25em 0 0.4em;
+}
+.reading-block.ai-markdown h1 {
+  font-size: 1.25em;
+}
+.reading-block.ai-markdown > :first-child {
+  margin-top: 0;
 }
 .answer-totals {
   display: grid;

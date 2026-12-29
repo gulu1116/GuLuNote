@@ -101,9 +101,6 @@
   .conversation-entry .question-bubble {
     font-size: var(--text-body);
   }
-  .conversation-entry .reading-block {
-    display: block;
-  }
   .conversation-entry .question-bubble {
     padding: 12px 16px;
     border-radius: 6px;

@@ -2,7 +2,7 @@ import "fake-indexeddb/auto";
 import { beforeEach, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
-import { MarkdownView } from "../src/components/MarkdownView";
+import { AnswerMarkdown, MarkdownView } from "../src/components/MarkdownView";
 
 const preferences = vi.hoisted(() => ({
   footnotes: false,
@@ -22,6 +22,16 @@ const render = (body: string) =>
       <MarkdownView body={body} />
     </MemoryRouter>,
   );
+
+it("keeps generated headings and tables in the answer reading layout", () => {
+  const html = renderToStaticMarkup(
+    <MemoryRouter>
+      <AnswerMarkdown body={"# 年度回顾\n\n| 项目 |\n| --- |\n| 读书 |"} />
+    </MemoryRouter>,
+  );
+  expect(html).toMatch(/^<div class="reading-block ai-markdown"><h1\b/);
+  expect(html).toContain("<table>");
+});
 
 it("highlights declared code languages while preserving literal HTML and unknown languages", () => {
   const code = render(

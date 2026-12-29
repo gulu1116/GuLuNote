@@ -8,7 +8,7 @@ import type { Answer, Evidence } from "../data/types";
 import { aiErrorMessage } from "../lib/ai-errors";
 import { aiPhase } from "../lib/providers";
 import { ErrorMessage, Icon } from "./Primitives";
-import { MarkdownView } from "./MarkdownView";
+import { AnswerMarkdown } from "./MarkdownView";
 import { AnalysisActions } from "./AnalysisActions";
 export type Entry = {
   id: string;
@@ -207,11 +207,11 @@ function Reply({
           </div>
         </section>
       )}
-      <MarkdownView body={display.lead ?? display.text} />
+      <AnswerMarkdown body={display.lead ?? display.text} />
       {display.details && (
         <details className="answer-inventory">
           <summary>展开详细清单</summary>
-          <MarkdownView body={display.details} />
+          <AnswerMarkdown body={display.details} />
         </details>
       )}
       {answer.mock && <p className="inline-note">模拟结果 · 未调用外部模型</p>}

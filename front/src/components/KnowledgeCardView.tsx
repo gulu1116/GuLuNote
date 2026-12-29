@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { type KnowledgeCard } from "../lib/knowledge";
 import { write } from "../data/server";
 import { SourceDetails } from "./SourceWatch";
-import { MarkdownView } from "./MarkdownView";
+import { AnswerMarkdown } from "./MarkdownView";
 import { ErrorMessage } from "./Primitives";
 export function KnowledgeCardView({
   card,
@@ -76,7 +76,7 @@ export function KnowledgeCardView({
       </p>
       {card.kind === "project" && (
         <>
-          <MarkdownView body={card.body} />
+          <AnswerMarkdown body={card.body} />
           {card.scope_warning && <p role="status">{card.scope_warning}</p>}
           {!!card.history?.length && (
             <details>
@@ -85,7 +85,7 @@ export function KnowledgeCardView({
                 <details key={h.revision}>
                   <summary>{new Date(h.updated_at).toLocaleString()}</summary>
                   {h.body ? (
-                    <MarkdownView body={h.body} />
+                    <AnswerMarkdown body={h.body} />
                   ) : (
                     <p>来源不可用，旧内容已隐藏。</p>
                   )}

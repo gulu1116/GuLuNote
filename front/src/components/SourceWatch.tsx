@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, writeRecoverable } from "../data/server";
 import { type KnowledgeCard, type KnowledgeSource } from "../lib/knowledge";
-import { MarkdownView } from "./MarkdownView";
+import { AnswerMarkdown } from "./MarkdownView";
 import { WorkflowRunner } from "./WorkflowRunner";
 import { ErrorMessage } from "./Primitives";
 import { useLibrary } from "../data/context";
@@ -148,7 +148,7 @@ export function SourceWatch({ note }: { note: Note }) {
               >
                 {(job) => (
                   <>
-                    <MarkdownView body={job.result_json?.answer || ""} />
+                    <AnswerMarkdown body={job.result_json?.answer || ""} />
                     <button
                       className="primary"
                       disabled={saving}

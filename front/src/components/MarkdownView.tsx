@@ -110,6 +110,15 @@ function Diagram({ code }: { code: string }) {
     <div className="diagram" ref={ref} />
   );
 }
+
+export function AnswerMarkdown({ body }: { body: string }) {
+  return (
+    <div className="reading-block ai-markdown">
+      <MarkdownView body={body} />
+    </div>
+  );
+}
+
 export function MarkdownView({ body }: { body: string }) {
   const { data, notify, disconnected, mode } = useLibrary();
   const [lookup, setLookup] = useState<{

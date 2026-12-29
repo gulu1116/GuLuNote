@@ -26,10 +26,6 @@
   width: 100%;
   min-height: 80px;
 }
-.knowledge-card .reading-block {
-  font-size: 16px;
-  max-width: 900px;
-}
 .workflow-runner {
   margin: 16px 0;
   padding: 14px 0;

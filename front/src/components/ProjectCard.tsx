@@ -5,7 +5,7 @@ import { TaskSourcesPicker } from "./TaskSourcesPicker";
 import { writeRecoverable } from "../data/server";
 import { type KnowledgeCard } from "../lib/knowledge";
 import { WorkflowRunner } from "./WorkflowRunner";
-import { MarkdownView } from "./MarkdownView";
+import { AnswerMarkdown } from "./MarkdownView";
 import { ErrorMessage } from "./Primitives";
 export function ProjectCard({
   scope,
@@ -50,7 +50,7 @@ export function ProjectCard({
       >
         {(job) => (
           <>
-            <MarkdownView body={job.result_json?.answer || ""} />
+            <AnswerMarkdown body={job.result_json?.answer || ""} />
             <ErrorMessage message={error} />
             <button
               className="primary"
