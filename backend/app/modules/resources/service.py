@@ -10,7 +10,7 @@ from app.core.types import Command, Counter, Expected, digest, now, uid
 from app.modules.assets.schema import assets, refs
 from app.modules.notes import service as notes
 from app.modules.notes.document_parser import parse
-from app.modules.notes.routes import New
+from app.modules.notes.commands import NoteDraft
 from app.modules.projects.schema import areas, project_links, projects
 from app.modules.tasks.service import find
 from .schema import clips, outcomes
@@ -263,9 +263,7 @@ def change_clip(tx, ident, cmd):
         body = "\n\n".join(filter(None, [cmd.excerpt, cmd.annotation, f"来源：{source}"]))
         note = notes.create(
             tx,
-            New(
-                operation_id=cmd.operation_id,
-                library_epoch=tx.epoch,
+            NoteDraft(
                 folder_id=cmd.folder_id,
                 title=cmd.title.strip() or row["title"],
                 markdown=body,

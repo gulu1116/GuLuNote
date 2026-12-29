@@ -6,28 +6,9 @@ from app.core.types import uid, now
 from app.core.errors import require
 from app.infrastructure.schema import jobs
 from app.modules.notes import service as notes
-from app.modules.notes.routes import Save
 from . import actions
 from .schema import knowledge_cards as cards
 from .knowledge_cards import get
-
-
-def save_text(tx, n, body, operation):
-    notes.snapshot_version(tx, n, operation, "protected")
-    return notes.save(
-        tx,
-        n,
-        Save(
-            operation_id=operation,
-            library_epoch=tx.epoch,
-            writer_id=operation,
-            client_seq="1",
-            base_revision=str(n["revision"]),
-            save_kind="auto",
-            title=n["title"],
-            markdown=body,
-        ),
-    )
 
 
 def apply(tx, cmd):
@@ -69,8 +50,7 @@ def apply(tx, cmd):
     end = s["end"]
     inserted = replacement if cmd.action == "replace" else "\n\n" + replacement
     body = n["markdown"][:start] + inserted + n["markdown"][end:]
-    result = save_text(tx, n, body, cmd.operation_id)
-    current = notes.get(tx.conn, tx.lid, n["id"])
+    current, result = notes.save(tx, n, body, save_kind="protected")
     id = uid()
     tx.conn.execute(
         cards.insert().values(
@@ -116,12 +96,8 @@ def undo(tx, id, cmd):
         "REVISION_CONFLICT",
         "之后已有其他编辑，请使用版本历史核对，不能直接覆盖",
     )
-    result = save_text(
-        tx,
-        n,
-        n["markdown"][: p["start"]] + p["before"] + n["markdown"][p["end"] :],
-        cmd.operation_id,
-    )
+    body = n["markdown"][: p["start"]] + p["before"] + n["markdown"][p["end"] :]
+    _, result = notes.save(tx, n, body, save_kind="protected")
     tx.conn.execute(
         update(cards)
         .where(cards.c.id == id)

@@ -14,7 +14,7 @@ from app.modules.captures import access, diary
 from app.modules.captures.models import Write
 from app.modules.captures.schema import period_bindings as bindings, captures
 from app.modules.notes import service
-from app.modules.notes.routes import New
+from app.modules.notes.commands import NoteDraft
 from app.modules.notes.schema import notes
 from app.modules.tasks.schema import tasks
 
@@ -200,9 +200,7 @@ def change(db, tx, cmd, kind, day):
         )
         nid = service.create(
             tx,
-            New(
-                library_epoch=tx.epoch,
-                operation_id=tx.operation_id,
+            NoteDraft(
                 title=label,
                 markdown=body,
             ),

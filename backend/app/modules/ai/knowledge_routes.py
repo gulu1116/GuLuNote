@@ -200,7 +200,7 @@ def register(app):
             body += "\n\n## 原始资料\n\n" + "\n".join(
                 f"- [来源 {i+1}](note:{e['note_id']})" for i, e in enumerate(evidence)
             )
-            result = selection_edit.save_text(tx, n, body, cmd.operation_id)
+            _, result = notes.save(tx, n, body, save_kind="protected")
             payload = dict(row["payload_json"])
             payload.pop("source_deleted", None)
             tx.conn.execute(

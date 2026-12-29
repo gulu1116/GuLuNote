@@ -4,7 +4,7 @@ from sqlalchemy import select, update, delete
 from app.core.errors import require
 from app.core.types import uid, now, name_parts
 from app.modules.notes import service as note_service
-from app.modules.notes.routes import New as NewNote
+from app.modules.notes.commands import NoteDraft
 from app.modules.tasks import service as task_service
 from app.modules.tasks.routes import New as NewTask
 from app.modules.tasks.schema import tasks, task_links
@@ -340,7 +340,7 @@ def execute(tx, cmd, enabled):
             target = (
                 task_service.save(tx, NewTask(**base, title=cmd.title))
                 if cmd.kind == "task"
-                else note_service.create(tx, NewNote(**base, title=name_parts(cmd.title, 512)[0]))
+                else note_service.create(tx, NoteDraft(title=name_parts(cmd.title, 512)[0]))
             )["id"]
         require(target, "INVALID_INPUT", "Choose a target", 422)
         if not cmd.remove:

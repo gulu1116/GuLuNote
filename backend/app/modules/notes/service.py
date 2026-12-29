@@ -8,6 +8,7 @@ from app.modules.catalog.schema import folders, sections, closure, note_tags
 from app.modules.catalog.queries import blocked_descendants
 from app.modules.catalog.service import folder, require_folder
 from app.worker.queue import enqueue, publish
+from .commands import NoteDraft
 from .document_parser import parse
 from .schema import notes, versions, previews
 
@@ -81,7 +82,7 @@ def run_save_hooks(tx, n):
     return document.asset_ids
 
 
-def create(tx, cmd, id=None):
+def create(tx, cmd: NoteDraft, id=None):
     inbox_root = tx.conn.scalar(
         select(sections.c.root_folder_id).where(
             sections.c.library_id == tx.lid, sections.c.code == "inbox"
@@ -115,37 +116,40 @@ def create(tx, cmd, id=None):
     return {"id": id, "revision": "1"}
 
 
-def save(tx, original, cmd, *, user_edit=False):
+def save(tx, original, markdown, *, title=None, writer_id=None, client_seq="1",
+         save_kind="auto", edited_at=None, user_edit=False):
+    """Save against the row verified by the caller under this library head lock."""
+    if save_kind == "protected":
+        snapshot_version(tx, original, tx.operation_id, "protected")
+    if writer_id is None:
+        writer_id = tx.operation_id
     id, revision = original["id"], int(original["revision"])
     key = (
         (cursors.c.library_id == tx.lid)
         & (cursors.c.epoch == tx.epoch)
-        & (cursors.c.writer_id == cmd.writer_id)
+        & (cursors.c.writer_id == writer_id)
         & (cursors.c.note_id == id)
     )
     last = tx.conn.scalar(select(cursors.c.last_seq).where(key))
     require(
-        last is None or int(cmd.client_seq) > last,
+        last is None or int(client_seq) > last,
         "STALE_CLIENT_OPERATION",
         "旧保存序号已停止，草稿仍可取出",
     )
-    require(
-        int(cmd.base_revision) == revision, "REVISION_CONFLICT", "Export the draft and refresh"
-    )
-    title = cmd.title.strip() or "未命名笔记"
+    title = (original["title"] if title is None else title).strip() or "未命名笔记"
     title_changed = original["title"] != title
     previous = original["markdown"]
-    changed = previous != cmd.markdown
-    values = dict(title=title, revision=revision + 1, content_hash=content_hash(title, cmd.markdown))
+    changed = previous != markdown
+    values = dict(title=title, revision=revision + 1, content_hash=content_hash(title, markdown))
     if changed:
         stamp = now()
-        values.update(markdown=cmd.markdown, updated_at=stamp, content_updated_at=stamp, content_inferred=False)
+        values.update(markdown=markdown, updated_at=stamp, content_updated_at=stamp, content_inferred=False)
     n = {**original, **values}
     if changed:
         if user_edit:
             from app.modules.reflection.activity import record
             from app.modules.writing.service import achieve
-            record(tx, id, previous, n["markdown"], edited_at=cmd.edited_at)
+            record(tx, id, previous, n["markdown"], edited_at=edited_at)
             achieve(tx, n)
         asset_ids = run_save_hooks(tx, n)
     else:
@@ -155,7 +159,7 @@ def save(tx, original, cmd, *, user_edit=False):
         asset_ids = document.asset_ids
     tx.conn.execute(update(notes).where(notes.c.id == id).values(**values))
     snapshot = None
-    if cmd.save_kind == "manual":
+    if save_kind == "manual":
         latest = tx.conn.scalar(
             select(versions.c.content_hash)
             .where(versions.c.note_id == id, versions.c.kind == "manual")
@@ -163,7 +167,7 @@ def save(tx, original, cmd, *, user_edit=False):
             .limit(1)
         )
         if latest != n["content_hash"]:
-            snapshot = snapshot_version(tx, n, cmd.operation_id, "manual", asset_ids)
+            snapshot = snapshot_version(tx, n, tx.operation_id, "manual", asset_ids)
             from .history_limit import rotate
 
             rotate(tx, id, setting(tx.conn, tx.lid, "version_limit", 20))
@@ -172,24 +176,24 @@ def save(tx, original, cmd, *, user_edit=False):
             cursors.insert().values(
                 library_id=tx.lid,
                 epoch=tx.epoch,
-                writer_id=cmd.writer_id,
+                writer_id=writer_id,
                 note_id=id,
-                last_seq=int(cmd.client_seq),
+                last_seq=int(client_seq),
             )
         )
     else:
-        tx.conn.execute(update(cursors).where(key).values(last_seq=int(cmd.client_seq)))
+        tx.conn.execute(update(cursors).where(key).values(last_seq=int(client_seq)))
     tx.head["search_revision"] += 1
     tx.change("note", id, n["revision"])
     stamp = now()
     tx.event("note", id, "save", n["revision"] - 1, n["revision"],
              delta={"content_hash": n["content_hash"] , "body_changed": changed, "title_changed": title_changed}, at=stamp)
-    return dict(
+    return n, dict(
         note_id=id,
         revision=str(n["revision"]),
-        accepted_client_seq=cmd.client_seq,
+        accepted_client_seq=client_seq,
         saved_at=iso(stamp),
-        writer_id=cmd.writer_id, operation_id=cmd.operation_id,
+        writer_id=writer_id, operation_id=tx.operation_id,
         snapshot_created=bool(snapshot),
         snapshot_id=snapshot,
         overwrote_newer_revision=False,

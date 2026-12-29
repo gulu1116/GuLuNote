@@ -6,7 +6,7 @@ from sqlalchemy import select
 from app.core.types import uid, now, digest
 from app.core.errors import require
 from app.modules.notes import service as notes
-from app.modules.notes.routes import New as NewNote
+from app.modules.notes.commands import NoteDraft
 from app.modules.tasks.routes import New as NewTask
 from app.modules.tasks import service as tasks
 from . import sources
@@ -174,9 +174,7 @@ def create(tx, id, cmd):
         )
         created = notes.create(
             tx,
-            NewNote(
-                operation_id=cmd.operation_id,
-                library_epoch=tx.epoch,
+            NoteDraft(
                 folder_id=cmd.folder_id,
                 title=cmd.title or "资料总结",
                 markdown=body,

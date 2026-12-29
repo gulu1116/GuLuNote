@@ -9,7 +9,7 @@ from app.core.errors import require
 from app.main import response, respond
 from app.infrastructure.uow import transact
 from app.modules.notes import service as notes
-from app.modules.notes.routes import New
+from app.modules.notes.commands import NoteDraft
 from .schema import transfers
 from . import service
 
@@ -134,9 +134,7 @@ def register(app):
                 return {"skipped": True}
             return notes.create(
                 tx,
-                New(
-                    operation_id=cmd.operation_id,
-                    library_epoch=tx.epoch,
+                NoteDraft(
                     folder_id=cmd.target_folder_id,
                     title=cmd.title[:508] + "（导入）" if existing else cmd.title,
                     markdown=import_markdown(tx.conn, tx.lid, cmd.markdown.removeprefix("\ufeff")),

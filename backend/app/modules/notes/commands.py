@@ -1,7 +1,13 @@
 from pydantic import Field
 
-from app.core.types import Counter, Expected
+from app.core.types import Counter, Expected, Input
 from app.modules.properties import NoteType, TextFields
+
+
+class NoteDraft(Input):
+    folder_id: str | None = None
+    title: str = Field(default="", max_length=512)
+    markdown: str = ""
 
 
 class Metadata(Expected, TextFields):

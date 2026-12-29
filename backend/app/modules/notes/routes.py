@@ -12,17 +12,15 @@ from app.infrastructure.edit import check
 from app.modules.notes.proofs import note_proof
 from app.infrastructure.schema import heads
 from app.modules.catalog.schema import tags, note_tags
-from .commands import Metadata
+from .commands import Metadata, NoteDraft
 from . import service, editing, lifecycle
 from .schema import notes, versions
 from app.modules.catalog.queries import blocked_descendants
 from app.modules.catalog.schema import folders, closure
 
 
-class New(Command):
-    folder_id: str | None = None
-    title: str = Field(default="", max_length=512)
-    markdown: str = ""
+class New(NoteDraft, Command):
+    pass
 
 
 class Save(Command):
@@ -352,9 +350,11 @@ def register(app):
             check(cmd, original, cmd.base_revision)
             require(cmd.base_content_hash == original["content_hash"], "REVISION_CONFLICT",
                     "Export your input and compare the original content")
-            result = service.save(tx, note, cmd, user_edit=True)
-            updated = service.public(service.get(tx.conn, tx.lid, id))
-            return {**result, **note_proof(db, tx.conn, tx.library, updated)}
+            updated, receipt = service.save(
+                tx, note, cmd.markdown, title=cmd.title, writer_id=cmd.writer_id, client_seq=cmd.client_seq,
+                save_kind=cmd.save_kind, edited_at=cmd.edited_at, user_edit=True,
+            )
+            return {**receipt, **note_proof(db, tx.conn, tx.library, service.public(updated))}
 
         return write_note(request, cmd, f"PUT /notes/{id}/content", id, action)
 

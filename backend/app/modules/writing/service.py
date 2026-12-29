@@ -14,7 +14,6 @@ from app.modules import features
 from app.modules.notes import service as notes
 from app.modules.notes.document_parser import parse, parser
 from app.modules.notes.editing import detail
-from app.modules.notes.routes import Save
 from app.modules.tasks.dates import Clock
 from .schema import drafts, goals
 
@@ -206,21 +205,7 @@ def submit(db, tx, nid, cmd):
                 "Keep attachment references intact",
                 422,
             )
-            saved = notes.save(
-                tx,
-                n,
-                Save(
-                    operation_id=cmd.operation_id,
-                    library_epoch=tx.epoch,
-                    writer_id=cmd.operation_id,
-                    client_seq="1",
-                    base_revision=cmd.expected_revision,
-                    save_kind="manual",
-                    title=n["title"],
-                    markdown=changed,
-                ),
-                user_edit=True,
-            )
+            _, saved = notes.save(tx, n, changed, save_kind="manual", user_edit=True)
             result["note_revision"] = saved["revision"]
     tx.change(
         "writing",

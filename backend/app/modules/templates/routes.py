@@ -17,7 +17,7 @@ from app.modules.catalog.queries import blocked_folders
 from app.modules.catalog.schema import folders, closure
 from app.modules.catalog.service import folder
 from app.modules.notes import service as notes
-from app.modules.notes.routes import New as NewNote, Save
+from app.modules.notes.commands import NoteDraft
 from app.modules.projects import service as projects
 from app.modules.projects.relations import attach
 from app.modules.projects.routes import Edit
@@ -94,7 +94,7 @@ def apply(db, tx, cmd):
     if cmd.kind == "note":
         if not cmd.note_id:
             return notes.create(
-                tx, NewNote(**base, title=title, markdown=cmd.body, folder_id=cmd.folder_id)
+                tx, NoteDraft(title=title, markdown=cmd.body, folder_id=cmd.folder_id)
             )
         row = notes.get(tx.conn, tx.lid, cmd.note_id)
         check(
@@ -102,25 +102,10 @@ def apply(db, tx, cmd):
             note_proof(db, tx.conn, tx.library, row),
             cmd.note_revision,
         )
-        if cmd.replace:
-            notes.snapshot_version(tx, row, tx.operation_id, "protected")
         text = (
             cmd.body if cmd.replace or not row["markdown"] else row["markdown"] + "\n\n" + cmd.body
         )
-        notes.save(
-            tx,
-            row,
-            Save(
-                **base,
-                writer_id=uid(),
-                client_seq="1",
-                base_revision=cmd.note_revision,
-                base_content_hash=row["content_hash"],
-                save_kind="auto",
-                title=row["title"],
-                markdown=text,
-            ),
-        )
+        notes.save(tx, row, text, writer_id=uid(), save_kind="protected" if cmd.replace else "auto")
         return {"id": cmd.note_id}
     if cmd.kind == "task":
         return tasks.save(

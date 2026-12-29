@@ -24,8 +24,7 @@ from app.modules.catalog import service as catalog
 from app.modules.catalog.schema import tags
 from app.modules.notes import editing, lifecycle, service as notes
 from app.modules.notes.document_parser import TEMPLATES, parse
-from app.modules.notes.commands import Metadata
-from app.modules.notes.routes import New as NewNote
+from app.modules.notes.commands import Metadata, NoteDraft
 from app.modules.properties import NoteType
 from app.modules.tasks import service as tasks
 from app.modules.tasks.routes import New as NewTask
@@ -205,7 +204,7 @@ def new_target(db, tx, cmd, view):
         return tasks.save(tx, NewTask(
             **common, title=view["title"], description=body, note_ids=f.note_ids,
             plan_kind=f.plan_kind, plan_start=f.plan_start, start_at=f.start_at, end_at=f.end_at))
-    result = notes.create(tx, NewNote(**common, title=view["title"], markdown=body,
+    result = notes.create(tx, NoteDraft(title=view["title"], markdown=body,
                                       folder_id=f.folder_id))
     if f.note_type or f.tag_ids:
         state = editing.detail(db, tx.conn, tx.library, result["id"])

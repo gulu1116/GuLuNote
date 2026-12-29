@@ -12,7 +12,7 @@ from app.core.types import uid, now, name_parts
 from app.core.errors import require
 from app.infrastructure.runtime_gate import durable_write
 from app.modules.notes import service as notes
-from app.modules.notes.routes import New
+from app.modules.notes.commands import NoteDraft
 from app.modules.notes.schema import notes as nt
 from app.modules.catalog import service as catalog
 from app.modules.catalog.schema import folders, sections
@@ -242,7 +242,7 @@ def commit(db, tx, id, cmd):
         # Materialize originals first so normal creation validates and indexes the final text once.
         notes.create(
             tx,
-            New(operation_id=cmd.operation_id, library_epoch=tx.epoch, folder_id=parent,
+            NoteDraft(folder_id=parent,
                 title=title, markdown=rewrite(body, replacements)),
             id=n["id"],
         )

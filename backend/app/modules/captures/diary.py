@@ -8,7 +8,7 @@ from sqlalchemy import delete, select, update
 from app.core.errors import Problem, require
 from app.core.types import uid
 from app.modules.notes import service as notes
-from app.modules.notes.routes import New, Save
+from app.modules.notes.commands import NoteDraft
 from .schema import captures as c, capture_entries as e, period_bindings as p
 
 
@@ -64,12 +64,8 @@ def projection(conn, lid, row):
 
 def save_body(tx, note, body):
     """仅供已在同一库头锁内校验的受管差量与转化命令调用。"""
-    return notes.save(tx, note, Save(
-        library_epoch=tx.epoch, library_id=tx.lid, operation_id=tx.operation_id,
-        writer_id=tx.operation_id, client_seq=str(note["revision"] + 1),
-        base_revision=str(note["revision"]), base_content_hash=note["content_hash"],
-        title=note["title"], markdown=body, save_kind="auto",
-    ))
+    _, receipt = notes.save(tx, note, body, client_seq=str(note["revision"] + 1))
+    return receipt
 
 
 def heading(block):
@@ -91,8 +87,7 @@ def open_day(tx, day, *, replace=False):
             notes.get(tx.conn, tx.lid, bound["note_id"])
             return bound
     block = uid()
-    result = notes.create(tx, New(
-        operation_id=tx.operation_id, library_epoch=tx.epoch, library_id=tx.lid,
+    result = notes.create(tx, NoteDraft(
         title=day.isoformat(), markdown=heading(block) + "\n",
     ))
     values = dict(library_id=tx.lid, kind="day", day_key=day, note_id=result["id"],
