@@ -30,7 +30,7 @@ export function AppShell() {
   useCaptureSync();
   const { data, loading, error, disconnected, reload, run, mode, notify } =
     useLibrary();
-  const { prefs, setPrefs, storageError } = useAppearance();
+  const { colorMode, setColorMode, storageError } = useAppearance();
   const themeGroup = useId();
   const navigate = useNavigate(),
     location = useLocation();
@@ -447,8 +447,8 @@ export function AppShell() {
                     type="radio"
                     name={themeGroup}
                     value={value}
-                    checked={prefs.colorMode === value}
-                    onChange={() => setPrefs({ ...prefs, colorMode: value })}
+                    checked={colorMode === value}
+                    onChange={() => setColorMode(value)}
                   />
                   <span>{label}</span>
                 </label>

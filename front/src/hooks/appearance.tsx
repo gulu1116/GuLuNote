@@ -6,78 +6,65 @@ import {
   type ReactNode,
 } from "react";
 import type { Appearance } from "../data/types";
-const defaults: Appearance = {
-  glassEnabled: false,
-  backgroundId: "wild",
-  transparency: 28,
-  colorMode: "system",
-  titleAssetId: "fengyue-final",
-  subtitleVisible: true,
-  clickPhraseEnabled: false,
-  reduceMotion: false,
-  nextPhraseIndex: 0,
+import { useMediaState } from "./media";
+
+// 旧外观备份仍需保留这些选项，但已不再加载背景资源。
+const backgrounds: Record<Appearance["backgroundId"], true> = {
+  wild: true,
+  forest: true,
+  cloud: true,
+  lake: true,
 };
-// 仅兼容历史备份的字段；装饰组件已归档，不参与当前界面。
-const scenes = {
-  wild: { name: "山野", position: "50% 48%" },
-  forest: { name: "林间", position: "50% 22%" },
-  cloud: { name: "暮云", position: "50% 56%" },
-  lake: { name: "湖山", position: "50% 50%" },
-};
-export function normalizeAppearance(x: Partial<Appearance>): Appearance {
-  return {
-    ...defaults,
-    ...Object.fromEntries(
-      Object.entries(x).filter(
-        ([k, v]) =>
-          k in defaults && typeof v === typeof defaults[k as keyof Appearance],
-      ),
-    ),
-    backgroundId:
-      x.backgroundId && x.backgroundId in scenes ? x.backgroundId : "wild",
-    transparency:
-      Number.isFinite(x.transparency) &&
-      x.transparency! >= 0 &&
-      x.transparency! <= 60
-        ? x.transparency!
-        : 28,
-    colorMode: ["light", "dark", "system"].includes(x.colorMode || "")
-      ? x.colorMode!
-      : "system",
-    nextPhraseIndex:
-      Number.isInteger(x.nextPhraseIndex) &&
-      x.nextPhraseIndex! >= 0 &&
-      x.nextPhraseIndex! < 11
-        ? x.nextPhraseIndex!
-        : 0,
-    titleAssetId: "fengyue-final",
-    glassEnabled: false,
-    clickPhraseEnabled: false,
-  } as Appearance;
+
+function mode(value?: string): Appearance["colorMode"] {
+  return value === "light" || value === "dark" ? value : "system";
 }
+
+export function normalizeAppearance(x: Partial<Appearance>): Appearance {
+  const { backgroundId, transparency = 28, nextPhraseIndex = 0 } = x;
+  return {
+    glassEnabled: false,
+    backgroundId:
+      backgroundId && backgroundId in backgrounds ? backgroundId : "wild",
+    transparency:
+      Number.isFinite(transparency) && transparency >= 0 && transparency <= 60
+        ? transparency
+        : 28,
+    colorMode: mode(x.colorMode),
+    titleAssetId: "fengyue-final",
+    subtitleVisible:
+      typeof x.subtitleVisible === "boolean" ? x.subtitleVisible : true,
+    clickPhraseEnabled: false,
+    reduceMotion: x.reduceMotion === true,
+    nextPhraseIndex:
+      Number.isInteger(nextPhraseIndex) &&
+      nextPhraseIndex >= 0 &&
+      nextPhraseIndex < 11
+        ? nextPhraseIndex
+        : 0,
+  };
+}
+
 function load() {
   try {
     return normalizeAppearance(
       JSON.parse(localStorage.getItem("gulunote.appearance") || "{}"),
     );
   } catch {
-    return defaults;
+    return normalizeAppearance({});
   }
 }
 const Context = createContext<{
-  prefs: Appearance;
-  setPrefs: (p: Appearance) => void;
-  dark: boolean;
+  colorMode: Appearance["colorMode"];
+  setColorMode: (value: string) => void;
   storageError: string;
 }>(null!);
 export function AppearanceProvider({ children }: { children: ReactNode }) {
-  const [prefs, update] = useState(load),
-    [systemDark, setSystemDark] = useState(
-      matchMedia("(prefers-color-scheme: dark)").matches,
-    ),
-    [storageError, setStorageError] = useState("");
-  const setPrefs = (p: Appearance) => {
-    const next = normalizeAppearance(p);
+  const [prefs, update] = useState(load);
+  const [systemDark] = useMediaState("(prefers-color-scheme: dark)");
+  const [storageError, setStorageError] = useState("");
+  const setColorMode = (value: string) => {
+    const next = { ...prefs, colorMode: mode(value) };
     update(next);
     try {
       localStorage.setItem("gulunote.appearance", JSON.stringify(next));
@@ -86,14 +73,8 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
       setStorageError("外观设置未能保存在此浏览器，刷新后可能恢复默认值");
     }
   };
-  const dark =
-    prefs.colorMode === "dark" || (prefs.colorMode === "system" && systemDark);
-  useEffect(() => {
-    const mq = matchMedia("(prefers-color-scheme: dark)");
-    const fn = () => setSystemDark(mq.matches);
-    mq.addEventListener("change", fn);
-    return () => mq.removeEventListener("change", fn);
-  }, []);
+  const { colorMode } = prefs;
+  const dark = colorMode === "dark" || (colorMode === "system" && systemDark);
   useEffect(() => {
     document.documentElement.style.colorScheme = dark ? "dark" : "light";
     document.documentElement.style.backgroundColor = dark
@@ -111,7 +92,7 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
     document.body.style.setProperty("--alpha", "1");
   }, [dark, prefs.reduceMotion]);
   return (
-    <Context.Provider value={{ prefs, setPrefs, dark, storageError }}>
+    <Context.Provider value={{ colorMode, setColorMode, storageError }}>
       {children}
     </Context.Provider>
   );

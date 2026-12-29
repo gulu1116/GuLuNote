@@ -1,5 +1,6 @@
 import { isEnter } from "../lib/keyboard";
 import { observeResult } from "../lib/observe";
+import { useMediaState } from "../hooks/media";
 import { useLatest } from "../hooks/latest";
 import "../styles/note-workspace.css";
 import { WritingPanel, useSprint } from "../writing/Panel";
@@ -97,15 +98,7 @@ const RichEditor = lazy(() =>
 );
 export function Editor() {
   const { id } = useParams();
-  const [treeOpen, setTreeOpen] = useState(
-    () => !window.matchMedia("(max-width: 1100px)").matches,
-  );
-  useEffect(() => {
-    const media = window.matchMedia("(max-width: 1100px)");
-    const update = () => setTreeOpen(!media.matches);
-    media.addEventListener("change", update);
-    return () => media.removeEventListener("change", update);
-  }, []);
+  const [treeOpen, setTreeOpen] = useMediaState("(max-width: 1100px)", true);
   const availableWidth = useAvailableWidth(".workspace");
   const [width, setWidth] = usePanelWidth(
     "editor.folders",

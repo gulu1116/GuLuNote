@@ -7,7 +7,7 @@ import type { Preferences } from "../data/types";
 import { ErrorMessage } from "./Primitives";
 
 export function ReadingSettings() {
-  const { prefs, setPrefs } = useAppearance();
+  const { colorMode, setColorMode } = useAppearance();
   const { data, run, notify } = useLibrary();
   const saved = data!.preferences;
   const [pending, setPending] = useState<Preferences | null>(null);
@@ -32,15 +32,8 @@ export function ReadingSettings() {
           <select
             className="form-input"
             aria-label="明暗模式"
-            value={prefs.colorMode}
-            onChange={(e) =>
-              setPrefs({
-                ...prefs,
-                colorMode: e.target.value as typeof prefs.colorMode,
-                glassEnabled: false,
-                clickPhraseEnabled: false,
-              })
-            }
+            value={colorMode}
+            onChange={(e) => setColorMode(e.target.value)}
           >
             <option value="light">浅色</option>
             <option value="dark">深色</option>

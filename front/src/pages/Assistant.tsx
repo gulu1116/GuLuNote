@@ -1,4 +1,5 @@
 import { isEnter } from "../lib/keyboard";
+import { useMediaState } from "../hooks/media";
 import { useLatest } from "../hooks/latest";
 import { discard } from "../lib/confirm";
 import { useQuestionRuns } from "../hooks/question-runs";
@@ -199,15 +200,7 @@ export function Assistant() {
     providerRevision: initial?.providerRevision,
   });
   const [sessionTitle, setSessionTitle] = useState(initial?.title || "");
-  const [historyOpen, setHistoryOpen] = useState(
-    () => window.matchMedia("(min-width: 1100px)").matches,
-  );
-  useEffect(() => {
-    const wide = window.matchMedia("(min-width: 1100px)");
-    const resize = () => setHistoryOpen(wide.matches);
-    wide.addEventListener("change", resize);
-    return () => wide.removeEventListener("change", resize);
-  }, []);
+  const [historyOpen, setHistoryOpen] = useMediaState("(min-width: 1100px)");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [historyLoading, setHistoryLoading] = useState(!!initial?.id);
   const cursorInitialized = useRef(false);
