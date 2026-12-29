@@ -69,15 +69,21 @@ class Document(NamedTuple):
     todos: list[dict]
 
 
-# 与编辑端相同，API 2 等英文编号视作一个词。
+# 连续的中日韩文字按字符计，其他匹配只计一词（包括 API 2 等编号）。
 WORDS = re.compile(
-    r"[\u3400-\u9fff\uf900-\ufaff\U00020000-\U000323af\u3040-\u30ff\uac00-\ud7a3]|[A-Za-zÀ-ÖØ-öø-ÿ]+[0-9]*(?:[ \t]+[0-9]+)?|[0-9]+"
+    r"([\u3400-\u9fff\uf900-\ufaff\U00020000-\U000323af\u3040-\u30ff\uac00-\ud7a3]+)|[A-Za-zÀ-ÖØ-öø-ÿ]+[0-9]*(?:[ \t]+[0-9]+)?|[0-9]+"
 )
 URL = re.compile(r"https?://[^\s<>]+", re.I)
+# Skip parsing only for a single line without block openers, escapes or inline markup.
+PLAIN_LINE = re.compile(r"(?![\s\d>#+~-])[^\\\x00\r\n`*_&<\[]+")
 
 
 def count_parts(parts):
-    return sum(len(WORDS.findall(URL.sub(" ", content))) for content in parts)
+    return sum(
+        match.end() - match.start() if match.lastindex else 1
+        for content in parts
+        for match in WORDS.finditer(URL.sub(" ", content))
+    )
 
 
 @dataclass(frozen=True)
@@ -91,6 +97,9 @@ class Markdown:
         return parser.parse(self.source)
 
     def word_parts(self):
+        if PLAIN_LINE.fullmatch(self.source):
+            yield self.source
+            return
         for token in self.tokens:
             if token.type == "inline":
                 for part in token.children or ():

@@ -11,6 +11,25 @@ def test_visible_words():
     assert word_count("中文 カタ 한글 123 hello") == 8
 
 
+def test_word_count_distinguishes_plain_lines_from_markdown_blocks():
+    from unittest.mock import patch
+    from app.modules.notes.document_parser import parser
+
+    with patch.object(parser, "parse", wraps=parser.parse) as parsed:
+        assert word_count("漢字かな한글𠮷\U000323af abc 1 23") == 10
+        assert word_count("x  https://site/abc123 世界") == 3
+        assert word_count("Café 42!") == 1
+        assert word_count("👩‍💻📆🐈") == 0
+        parsed.assert_not_called()
+    assert word_count("    四个空格缩进的代码块") == 0
+    assert word_count("~~~中文") == 0
+    assert word_count("1. 任务 API 2") == 3
+    assert word_count(" ![标](asset:123) [原](test)") == 1
+    assert word_count("参考&#20013;文") == 4
+    assert word_count("正文 <https://a.test/甲> 外部") == 4
+    assert word_count("a\r\n    b\x00中") == 3
+
+
 def state(client, nid):
     return client.get("/api/v1/writing/" + nid).json()["data"]
 
