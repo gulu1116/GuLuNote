@@ -230,3 +230,33 @@ def test_task_summary_counts_beyond_cutoff_and_breaks_ties_by_id(client, db):
                                                cancelled=cancelled, pending=102)
         assert context["tasks_available"] == len(selected) and context["tasks_read"] == 80
         assert [r["source_id"] for r in page["sources"]] == selected[:80]
+
+
+def test_named_project_ranking_keeps_family_count_and_evidence_order(client, db):
+    from app.core.types import uid
+    from app.modules.projects.schema import projects
+
+    args = dict(setup(client), question="银河站项目状态")
+    lid = client.get("/api/v1/bootstrap").json()["data"]["library_id"]
+    ids = sorted(uid() for _ in range(33))
+    stages = [dict(title=f"阶段{i}", done=False, date=None) for i in range(21)]
+    common = dict(library_id=lid, description="说明", next_step="", status="Doing", revision=1,
+                  updated_at=datetime(2026, 12, 12), milestones=stages)
+    # Old imports can contain parent cycles. Count each related project only once.
+    with db.engine.begin() as conn:
+        conn.execute(projects.insert(), [
+            dict(common, id=id, title="银河站" if id == ids[-1] else "中继", parent_id=ids[(i + 1) % len(ids)])
+            for i, id in reversed(list(enumerate(ids)))
+        ])
+        conn.execute(projects.insert().values(**common, id=uid(), title="无关"))
+    _, preview = review(client, scope=GLOBAL, **args)
+    assert preview["context"]["projects_available"] == len(ids)
+    assert preview["context"]["projects_read"] == 16
+    sources = preview["sources"]
+    assert [s["source_id"] for s in sources] == ids[:15] + [ids[-1]]
+    assert sources[0]["metadata_json"]["parent_ids"] == [ids[1]]
+    assert sources[14]["metadata_json"]["parent_ids"] == []
+    assert sources[-1]["metadata_json"]["parent_ids"] == [ids[0]]
+    for item in sources:
+        assert item["metadata_json"]["milestone_count"] == 21 and item["metadata_json"]["partial"]
+        assert "阶段19" in item["excerpt"] and "阶段20" not in item["excerpt"]

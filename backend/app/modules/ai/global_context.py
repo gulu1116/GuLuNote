@@ -7,7 +7,7 @@ from sqlalchemy import select
 
 from app.modules import features
 from app.modules.captures.schema import period_bindings
-from app.modules.projects.schema import project_links
+from app.modules.projects.schema import project_links, projects
 from app.modules.tasks import dates
 from app.modules.tasks.schema import task_links, tasks
 from . import global_extras, materials, retrieval, sources
@@ -69,14 +69,17 @@ def collect(tx, cmd, notes, terms):
     task_summary = bool(summary and re.search(r"任务|待办|事项|tasks?", question))
     tasks_only = task_summary and not re.search(r"笔记|日记|速记|项目|领域|关联|全局", question)
     extras = global_extras.evidence(tx, cmd.question, today, limit=EXTRA_LIMIT)
-    projects, links = [], []
+    titles, children, links = {}, {}, []
     if settings["projects_enabled"]["value"]:
-        projects = list(tx.conn.execute(materials.project_query(tx.lid)).mappings())
-        links = list(
-            tx.conn.execute(
-                select(project_links).where(project_links.c.library_id == tx.lid)
-            ).mappings()
-        )
+        headers = materials.project_query(tx.lid).with_only_columns(
+            projects.c.id, projects.c.title, projects.c.parent_id)
+        for id, title, parent in tx.conn.execute(headers):
+            titles[id] = retrieval.norm(title)
+            if parent:
+                children.setdefault(parent, []).append(id)
+        links = tx.conn.execute(select(
+            project_links.c.owner_id, project_links.c.kind, project_links.c.target_id
+        ).where(project_links.c.library_id == tx.lid)).all()
     area_ids = {
         e["source_id"]
         for e in extras
@@ -84,9 +87,8 @@ def collect(tx, cmd, notes, terms):
     }
     # A project called “计划” or “本周” must not narrow a general calendar question.
     named = {
-        p["id"]
-        for p in projects
-        if (name := retrieval.norm(p["title"])) in question
+        id for id, name in titles.items()
+        if name in question
         and (
             project_intent
             or (
@@ -97,17 +99,18 @@ def collect(tx, cmd, notes, terms):
         )
     }
     named.update(
-        link["target_id"]
-        for link in links
-        if link["owner_id"] in area_ids and link["kind"] == "project"
+        link.target_id for link in links if link.owner_id in area_ids and link.kind == "project"
     )
     # Include nested projects, not just the root's direct members.
-    family = named.copy()
-    while children := {p["id"] for p in projects if p["parent_id"] in family} - family:
-        family.update(children)
+    family, pending_projects = set(), list(named)
+    while pending_projects:
+        parent = pending_projects.pop()
+        if parent not in family:
+            family.add(parent)
+            pending_projects.extend(children.get(parent, ()))
     owners = family | area_ids
-    related = {link["target_id"] for link in links if link["owner_id"] in owners}
-    names = [retrieval.norm(p["title"]) for p in projects if p["id"] in named]
+    related = {link.target_id for link in links if link.owner_id in owners}
+    names = {titles[id] for id in named if id in titles}
     stats = dict(total=0, completed=0, cancelled=0, pending=0)
 
     def ranked_tasks():
@@ -139,45 +142,43 @@ def collect(tx, cmd, notes, terms):
     if task_summary:
         context["task_summary"] = stats
     task_ids = {t["id"] for t in selected_tasks}
-    task_projects = {
-        link["owner_id"]
-        for link in links
-        if link["kind"] == "task" and link["target_id"] in task_ids
+    linked_projects = family | {
+        link.owner_id for link in links if link.kind == "task" and link.target_id in task_ids
     }
-    ranked_projects = []
-    for p in (() if tasks_only else projects):
-        score = retrieval.score(p["title"], terms) * 4 + retrieval.score(
-            p["description"] + p["next_step"], terms
-        )
-        if p["id"] not in family | task_projects and (
-            owners or not (project_intent or summary or score)
-        ):
-            continue
-        ranked_projects.append(
-            (
-                p["id"] not in named,
-                p["id"] not in family | task_projects,
-                -score,
-                -p["updated_at"].timestamp(),
-                p["id"],
-            )
-        )
-    project_ids = [row[-1] for row in sorted(ranked_projects)[:PROJECT_LIMIT]]
-    project_map = {p["id"]: p for p in projects}
-    # Match the ID order of project_evidence using the already authorized snapshot.
-    project_sources = [materials.project_source(project_map[id]) for id in sorted(project_ids)]
-    chosen = {e["source_id"] for e in project_sources} | {e["source_id"] for e in extras}
+    project_count = 0
+
+    def ranked_projects():
+        nonlocal project_count
+        if tasks_only or not titles:
+            return
+        query = materials.project_query(tx.lid)
+        if owners:
+            query = query.where(projects.c.id.in_(linked_projects))
+        with tx.conn.execute(query.execution_options(yield_per=16)) as result:
+            for p in result.mappings():
+                linked = p["id"] in linked_projects
+                score = retrieval.score(p["title"], terms) * 4 + retrieval.score(
+                    p["description"] + p["next_step"], terms)
+                if linked or project_intent or summary or score:
+                    project_count += 1
+                    yield p["id"] not in named, not linked, -score, -p["updated_at"].timestamp(), p["id"], p
+
+    # Keep the evidence ID order of project_evidence, independent of ranking.
+    selected_projects = sorted((row[-1] for row in nsmallest(PROJECT_LIMIT, ranked_projects())),
+                               key=lambda p: p["id"])
+    chosen = {p["id"] for p in selected_projects} | {e["source_id"] for e in extras}
     memberships = {}
     for link in links:
-        if link["owner_id"] in chosen:
-            memberships.setdefault(link["target_id"], set()).add(link["owner_id"])
-    for p in projects:
-        if p["parent_id"] in chosen:
-            memberships.setdefault(p["id"], set()).add(p["parent_id"])
-    for e in project_sources:
-        project = project_map[e["source_id"]]
-        if project["milestones"]:
-            stages = project["milestones"]
+        if link.owner_id in chosen:
+            memberships.setdefault(link.target_id, set()).add(link.owner_id)
+    for parent in chosen:
+        for child in children.get(parent, ()):
+            memberships.setdefault(child, set()).add(parent)
+    project_sources = []
+    for project in selected_projects:
+        e = materials.project_source(project)
+        stages = project["milestones"]
+        if stages:
             e["metadata_json"]["milestone_count"] = len(stages)
             for stage in stages[:20]:
                 label = "已完成" if stage["done"] else "待完成"
@@ -187,6 +188,7 @@ def collect(tx, cmd, notes, terms):
             if len(stages) > 20:
                 e["metadata_json"]["partial"] = True
         e["metadata_json"]["parent_ids"] = sorted(memberships.get(e["source_id"], ()))
+        project_sources.append(e)
     task_sources = []
     for t in selected_tasks:
         start_at, end_at = dates.endpoint(t, "start", zone), dates.endpoint(t, "end", zone)
@@ -220,7 +222,7 @@ def collect(tx, cmd, notes, terms):
         tasks_read=len(selected_tasks),
         tasks_available=stats["total"],
         projects_read=len(project_sources),
-        projects_available=len(ranked_projects),
+        projects_available=project_count,
         extras_read=len(extras),
     )
     if recent and not period:
