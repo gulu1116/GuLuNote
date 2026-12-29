@@ -74,7 +74,7 @@ def needs_upgrade(config, target):
     try:
         with db.engine.connect() as connection:
             revision = schema(connection)
-            db.identity(connection)
+            db.identity(connection, identity_only=True)
             valid(revision in (HEAD, SAFETY, OLD), "Unsupported schema")
             return revision != HEAD
     finally:

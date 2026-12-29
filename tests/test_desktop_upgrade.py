@@ -6,6 +6,7 @@ import pytest
 from app.desktop.config import DesktopConfig
 from app.desktop.upgrade import confirm, recover, rollback
 from app.infrastructure.runtime_gate import atomic_json
+from app.supervisor.inventory import HEAD, OLD, RECOVERY, SAFETY
 
 
 def switched(tmp_path):
@@ -26,6 +27,32 @@ def switched(tmp_path):
         ),
     )
     return config, old, new
+
+
+@pytest.mark.parametrize("revision", [OLD, SAFETY, RECOVERY, HEAD])
+def test_startup_checks_only_identity_before_the_schema_decision(offline_copy, revision, monkeypatch):
+    from types import SimpleNamespace
+
+    from app import __version__
+    from app.core.errors import Problem
+    from app.core.types import uid
+    from app.desktop import upgrade
+    from app.supervisor.cutover import current
+
+    with offline_copy(revision) as (db, _, before):
+        config = SimpleNamespace(library=db.config.root, bundle=db.config.root / "bundle",
+                                 values={"active_version": __version__})
+        monkeypatch.setattr(upgrade, "connection_config", lambda cfg: db.config)
+        if revision == RECOVERY:
+            with pytest.raises(Problem, match="Unsupported schema"):
+                upgrade.needs_upgrade(config, __version__)
+        else:
+            assert upgrade.needs_upgrade(config, __version__) is (revision != HEAD)
+        assert not db.gate.read_active() and current(db) == before
+        atomic_json(db.gate.active, {"epoch": uid()})
+        with pytest.raises(Problem, match="Active library identity changed") as error:
+            upgrade.needs_upgrade(config, __version__)
+        assert error.value.status == 423
 
 
 def test_unconfirmed_startup_preserves_both_stores_and_holds_writes(tmp_path):
