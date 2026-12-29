@@ -20,6 +20,13 @@ from .archive import pack
 from .links import rewrite
 
 
+def find(conn, library, id, *columns):
+    return conn.execute(select(*(columns or (transfers,))).where(
+        transfers.c.id == id, transfers.c.library_id == library["id"],
+        transfers.c.epoch == library["epoch"],
+    )).mappings().first()
+
+
 def create_export(tx, cmd, db=None):
     ids = set(cmd.target_ids)
     project = None
@@ -110,6 +117,11 @@ def release_pins(tx, tid):
             and not tx.conn.scalar(select(refs.c.asset_id).where(refs.c.asset_id == aid).limit(1))
         ):
             enqueue(tx, "asset_delete", {"asset_id": aid}, "asset_delete:" + aid)
+
+
+def check_notes(conn, lid, snapshots):
+    for note in snapshots:
+        notes.get(conn, lid, note["id"])
 
 
 def export(db, job):
@@ -203,8 +215,7 @@ def export(db, job):
         )
 
     def finish(tx):
-        for n in t["payload_json"]["notes"]:
-            notes.get(tx.conn, tx.lid, n["id"])
+        check_notes(tx.conn, tx.lid, t["payload_json"]["notes"])
         durable_replace(out, db.config.root / "exports" / key)
         tx.conn.execute(
             update(transfers).where(transfers.c.id == tid).values(state="succeeded", result_key=key)

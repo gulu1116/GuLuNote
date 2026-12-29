@@ -84,59 +84,25 @@ def register(app):
     @app.get("/api/v1/transfers/{id}")
     def get(id: str, request: Request):
         with db.engine.connect() as c:
-            lib = db.identity(c)
-            t = (
-                c.execute(
-                    select(transfers).where(
-                        transfers.c.id == id,
-                        transfers.c.library_id == lib["id"],
-                        transfers.c.epoch == lib["epoch"],
-                    )
-                )
-                .mappings()
-                .first()
-            )
-            require(t, "NOT_FOUND", "任务不存在", 404)
-        return response(request, {k: t[k] for k in ["id", "kind", "state", "job_id"]})
+            row = service.find(c, db.identity(c), id, transfers.c.id, transfers.c.kind,
+                               transfers.c.state, transfers.c.job_id)
+            require(row, "NOT_FOUND", "任务不存在", 404)
+        return response(request, dict(row))
 
     @app.get("/api/v1/transfers/{id}/render")
     def render(id: str, request: Request):
         with db.engine.connect() as c:
-            lib = db.identity(c)
-            t = (
-                c.execute(
-                    select(transfers).where(
-                        transfers.c.id == id,
-                        transfers.c.library_id == lib["id"],
-                        transfers.c.epoch == lib["epoch"],
-                    )
-                )
-                .mappings()
-                .first()
-            )
+            t = service.find(c, db.identity(c), id)
             require(t and t["kind"] == "note_pdf", "NOT_FOUND", "渲染任务不存在", 404)
-            for n in t["payload_json"]["notes"]:
-                notes.get(c, lib["id"], n["id"])
+            service.check_notes(c, t["library_id"], t["payload_json"]["notes"])
         return response(request, {"notes": t["payload_json"]["notes"]})
 
     @app.get("/api/v1/transfers/{id}/download")
     def download(id: str):
         with db.engine.connect() as c:
-            lib = db.identity(c)
-            t = (
-                c.execute(
-                    select(transfers).where(
-                        transfers.c.id == id,
-                        transfers.c.library_id == lib["id"],
-                        transfers.c.epoch == lib["epoch"],
-                    )
-                )
-                .mappings()
-                .first()
-            )
+            t = service.find(c, db.identity(c), id)
             require(t and t["state"] == "succeeded", "TRANSFER_NOT_READY", "文件未就绪", 409)
-            for n in t["payload_json"]["notes"]:
-                notes.get(c, lib["id"], n["id"])
+            service.check_notes(c, t["library_id"], t["payload_json"]["notes"])
         return FileResponse(
             db.config.root / "exports" / t["result_key"],
             filename="GuLuNote-export.pdf" if t["kind"] == "note_pdf" else "GuLuNote-export.zip",

@@ -19,6 +19,7 @@ from app.modules.catalog import service as catalog
 from app.modules.catalog.schema import folders, sections
 from app.modules.assets.schema import assets, refs
 from .schema import transfers
+from .service import find
 from .archive import unpack, verify
 from .links import rewrite
 
@@ -150,17 +151,7 @@ def prepare(db, tx, cmd):
 
 
 def commit(db, tx, id, cmd):
-    t = (
-        tx.conn.execute(
-            select(transfers).where(
-                transfers.c.id == id,
-                transfers.c.library_id == tx.lid,
-                transfers.c.epoch == tx.epoch,
-            )
-        )
-        .mappings()
-        .first()
-    )
+    t = find(tx.conn, tx.library, id)
     require(t and t["kind"] == "import", "NOT_FOUND", "导入预览不存在", 404)
     p = t["payload_json"]
     require(
