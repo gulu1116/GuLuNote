@@ -10,7 +10,12 @@ import { rememberTaskSource } from "../data/tasks";
 import { NoteTasks } from "../components/NoteTasks";
 import { backlinkRange } from "../lib/backlink";
 import { StructureHistory } from "../components/StructureHistory";
-import { BodyHistory } from "../lib/body-history";
+import {
+  BodyHistory,
+  selectedText,
+  type EditorSelection,
+  type Range,
+} from "../lib/body-history";
 import { NoteTools } from "../components/WorkspaceTools";
 import { WritingMenu } from "../components/WritingMenu";
 import { type WritingCommand } from "../lib/writing-commands";
@@ -69,10 +74,7 @@ import {
   Icon,
   AnchoredMenu,
 } from "../components/Primitives";
-import {
-  SelectionRewrite,
-  type EditorSelection,
-} from "../components/SelectionRewrite";
+import { SelectionRewrite } from "../components/SelectionRewrite";
 import { ensureServerNote } from "../data/server";
 import { SourceWatch } from "../components/SourceWatch";
 import { SourceEditor } from "../components/SourceEditor";
@@ -306,11 +308,12 @@ function NoteEditor({
   const sourceInsert = useRef<((text: string) => void) | null>(null);
   const richInsert = useRef<((text: string) => void) | null>(null);
   const history = useRef(new BodyHistory());
-  const hasRange = useRef(false);
-  const richSelection = useRef<{ from: number; to: number }>({
-    from: 0,
-    to: 0,
-  });
+  const range = useRef<Range | undefined>(undefined);
+  function rememberRange(from: number, to: number) {
+    if (selectionLocked.current) return false;
+    range.current = { from, to };
+    return true;
+  }
   // The route identifies a positioning request, not an enduring selection.
   // Commit consumption after render so abandoned renders can't swallow a hit.
   useEffect(() => {
@@ -319,8 +322,7 @@ function NoteEditor({
       : null;
     if (!fresh) return;
     if (!hit) setRewriteSelection(null);
-    hasRange.current = !!hit;
-    richSelection.current = hit ?? { from: 0, to: 0 };
+    range.current = hit ?? undefined;
     if (hit && (mode === "rich" || mode === "read")) setMode("source");
   }, [request, expired, note.body]);
   const uploadController = useRef<AbortController | undefined>(undefined);
@@ -525,6 +527,14 @@ function NoteEditor({
       active = false;
     };
   }, [recoveredDraft, mergeText, note.title, note.body, note.revision]);
+  function resetToNote() {
+    history.current = new BodyHistory();
+    range.current = undefined;
+    setRewriteSelection(null);
+    setTitle(note.title);
+    setBody(note.body);
+    current.current = { title: note.title, body: note.body };
+  }
   useEffect(() => {
     if (dirty.current) {
       if (
@@ -569,27 +579,20 @@ function NoteEditor({
       current.current.title !== note.title ||
       current.current.body !== note.body
     ) {
-      history.current = new BodyHistory();
-      hasRange.current = false;
-      richSelection.current = { from: 0, to: 0 };
-      setRewriteSelection(null);
-      setTitle(note.title);
-      setBody(note.body);
-      current.current = { title: note.title, body: note.body };
+      resetToNote();
       setRichKey((k) => k + 1);
       setStatus("已接收服务端更新");
     }
   }, [note.revision, note.title, note.body, note.origin?.edit_token, busy]);
   const frame = () => ({
     body: current.current.body,
-    ...richSelection.current,
+    ...(range.current ?? { from: 0, to: 0 }),
   });
   const step = (redo: boolean) => {
     if (leaveState.current.composing) return;
     const target = history.current.step(frame(), redo);
     if (!target) return;
-    richSelection.current = { from: target.from, to: target.to };
-    hasRange.current = true;
+    range.current = { from: target.from, to: target.to };
     setRewriteSelection(null);
     edit({ ...current.current, body: target.body }, true);
     setRichKey((k) => k + 1);
@@ -694,8 +697,7 @@ function NoteEditor({
     } else if (mode === "rich" && richInsert.current) {
       richInsert.current(text);
     } else {
-      const { from, to } = richSelection.current;
-      const body = current.current.body;
+      const { body, from, to } = frame();
       edit({
         ...current.current,
         body: body.slice(0, from) + text + body.slice(to),
@@ -1053,13 +1055,7 @@ function NoteEditor({
     if (merged !== null) edit({ title: comparison.title, body: merged });
     else {
       dirty.current = false;
-      history.current = new BodyHistory();
-      hasRange.current = false;
-      richSelection.current = { from: 0, to: 0 };
-      setRewriteSelection(null);
-      setTitle(note.title);
-      setBody(note.body);
-      current.current = { title: note.title, body: note.body };
+      resetToNote();
       setStatus("已使用服务版本");
     }
     setRichKey((k) => k + 1);
@@ -1484,9 +1480,7 @@ function NoteEditor({
                   canUndo: history.current.canUndo,
                   canRedo: history.current.canRedo,
                 }}
-                initialRange={
-                  hasRange.current ? richSelection.current : undefined
-                }
+                initialRange={range.current}
                 onReady={(fn) => {
                   richInsert.current = fn;
                 }}
@@ -1494,20 +1488,10 @@ function NoteEditor({
                 onPaste={paste}
                 onError={setError}
                 onSelection={(from, to) => {
-                  if (!selectionLocked.current) {
-                    hasRange.current = true;
-                    richSelection.current = { from, to };
+                  if (rememberRange(from, to))
                     setRewriteSelection(
-                      to > from
-                        ? {
-                            from,
-                            to,
-                            text: current.current.body.slice(from, to),
-                            prefix: current.current.body.slice(0, from),
-                          }
-                        : null,
+                      selectedText(current.current.body, from, to),
                     );
-                  }
                 }}
                 onChange={(body) => edit({ ...current.current, body })}
               />
@@ -1516,20 +1500,9 @@ function NoteEditor({
             <>
               <SourceEditor
                 key={richKey + ":" + request}
-                initialRange={
-                  fresh
-                    ? (hit ?? undefined)
-                    : hasRange.current
-                      ? richSelection.current
-                      : undefined
-                }
+                initialRange={fresh ? (hit ?? undefined) : range.current}
                 onDraftDrop={(id, pos) => draftDrop.current?.(id, pos)}
-                onRange={(from, to) => {
-                  if (!selectionLocked.current) {
-                    hasRange.current = true;
-                    richSelection.current = { from, to };
-                  }
-                }}
+                onRange={rememberRange}
                 onCommand={setCommand}
                 onSelectionChange={setRewriteSelection}
                 value={body}

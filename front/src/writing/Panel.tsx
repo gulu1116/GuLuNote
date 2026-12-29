@@ -1,3 +1,4 @@
+import type { Frame } from "../lib/body-history";
 import { codePointLength } from "../lib/unicode";
 import { isEnter } from "../lib/keyboard";
 import { useLatest } from "../hooks/latest";
@@ -39,7 +40,6 @@ type State = {
     achieved?: string;
   };
 };
-type Frame = { from: number; to: number; body: string };
 
 export function useSprint(id: string, enabled: boolean, body: string) {
   const key = "gulunote.sprint." + libraryScope() + "." + id;

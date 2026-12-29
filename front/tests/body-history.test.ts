@@ -1,7 +1,21 @@
 import { expect, it } from "vitest";
 import { getSchema } from "@tiptap/core";
-import { BodyHistory, selectionMap } from "../src/lib/body-history";
+import { BodyHistory, selectedText, selectionMap } from "../src/lib/body-history";
 import { richDocument, richExtensions } from "../src/lib/rich-document";
+
+it("keeps the exact prefix of the second match for rewriting, including raw line breaks", () => {
+  const text = "重复🦉片段";
+  const prefix = "星光🙂甲\r\n" + text + "\r";
+  const body = prefix + text + "\n尾段";
+  const from = prefix.length;
+  expect(selectedText(body, from, from + text.length)).toEqual({
+    from,
+    to: from + text.length,
+    text,
+    prefix,
+  });
+  expect(selectedText(body, from, from)).toBeNull();
+});
 
 it("maps a second identical selection and caret between source and the actual rich schema without edits", () => {
   const raw = "# 标题\r\n\r\n**重复**\r\n\r\n重复正文";

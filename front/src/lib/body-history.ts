@@ -1,7 +1,18 @@
 import type { Node } from "@tiptap/pm/model";
 
 export type Range = { from: number; to: number };
-type Frame = Range & { body: string };
+export type Frame = Range & { body: string };
+export type EditorSelection = Range & { text: string; prefix: string };
+
+export function selectedText(
+  body: string,
+  from: number,
+  to: number,
+): EditorSelection | null {
+  return to > from
+    ? { from, to, text: body.slice(from, to), prefix: body.slice(0, from) }
+    : null;
+}
 
 // One stack per open editor, independent of the lifetime of either view.
 export class BodyHistory {

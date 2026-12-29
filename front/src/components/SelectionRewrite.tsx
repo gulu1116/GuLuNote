@@ -12,12 +12,8 @@ import { WorkflowRunner } from "./WorkflowRunner";
 import { Inspector } from "./Inspector";
 import { ErrorMessage } from "./Primitives";
 import { type WorkflowJob } from "../hooks/workflow-job";
-export type EditorSelection = {
-  from: number;
-  to: number;
-  text: string;
-  prefix: string;
-};
+import type { EditorSelection } from "../lib/body-history";
+
 function RewritePreview({ job, note }: { job: WorkflowJob; note: Note }) {
   const { reload, notify } = useLibrary();
   const [draft, setDraft] = useState(job.result_json?.replacement || ""),

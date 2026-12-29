@@ -1,3 +1,8 @@
+import {
+  selectedText,
+  type EditorSelection,
+  type Range,
+} from "../lib/body-history";
 import { useLatest } from "../hooks/latest";
 import { shortcut, type WritingCommand } from "../lib/writing-commands";
 import { useEffect, useRef } from "react";
@@ -43,7 +48,7 @@ function orderedOffsets(raw: string) {
     return offset + extra;
   };
 }
-function editorRange(raw: string, range: { from: number; to: number }) {
+function editorRange(raw: string, range: Range) {
   const offset = (x: number) => normalized(raw.slice(0, Math.max(0, x))).length;
   return { anchor: offset(range.from), head: offset(range.to) };
 }
@@ -141,7 +146,7 @@ function watchMobileCaret(editor: EditorView) {
 }
 
 export function SourceEditor(props: {
-  initialRange?: { from: number; to: number };
+  initialRange?: Range;
   onDraftDrop?: (id: string, pos: number) => void;
   onRange?: (from: number, to: number) => void;
   value: string;
@@ -155,14 +160,7 @@ export function SourceEditor(props: {
   onFiles: (files: File[]) => void;
   onPaste?: (text: string) => Promise<string>;
   onError?: (message: string) => void;
-  onSelectionChange?: (
-    selection: {
-      from: number;
-      to: number;
-      text: string;
-      prefix: string;
-    } | null,
-  ) => void;
+  onSelectionChange?: (selection: EditorSelection | null) => void;
   onReady?: (insert: ((text: string) => void) | null) => void;
 }) {
   const { value, highlight, line, initialRange, onReady } = props;
@@ -272,16 +270,7 @@ export function SourceEditor(props: {
               const from = sourceOffset(selection.from);
               const to = sourceOffset(selection.to);
               latest.current.onRange?.(from, to);
-              latest.current.onSelectionChange?.(
-                from === to
-                  ? null
-                  : {
-                      from,
-                      to,
-                      text: raw.slice(from, to),
-                      prefix: raw.slice(0, from),
-                    },
-              );
+              latest.current.onSelectionChange?.(selectedText(raw, from, to));
             }
           }),
           EditorView.inputHandler.of((view, from, to, text) => {
