@@ -11,7 +11,7 @@ from app.infrastructure.schema import jobs, heads
 from app.modules.catalog.service import folder
 from . import configuration
 from .schema import rules
-from . import automation
+from . import automation, rule_access
 
 
 class Rule(Command):
@@ -33,7 +33,7 @@ def register(app):
 
     @app.get("/api/v1/ai/organization/rules")
     def listing(request: Request, preview: str | None = None):
-        with db.engine.connect() as conn:
+        with db.snapshot() as conn:
             library = db.identity(conn)
             lid = library["id"]
             head = conn.execute(select(heads).where(heads.c.library_id == lid)).mappings().one()
@@ -41,8 +41,8 @@ def register(app):
             state = features.read(conn, library)[1]
             if preview:
                 require(app.state.management, "LOCAL_ONLY", "请在服务电脑管理自动整理规则", 403)
-                features.authorize(tx, automatic=True)
-                result, _ = automation.preview(db, tx, automation.get_rule(tx, preview))
+                features.require_access(state, automatic=True)
+                result, _ = automation.preview(db, tx, rule_access.get_rule(tx, preview), state)
                 return response(request, result)
             rows = [
                 dict(r)
@@ -53,7 +53,7 @@ def register(app):
                     r["enabled"]
                     and state["automation"]
                     and r["provider_id"] in state["verified"]
-                    and automation.approved(tx, r)
+                    and rule_access.approved(tx, r, state)
                 )
                 r["revision"] = str(r["revision"])
                 r["created_at"] = iso(r["created_at"])
@@ -81,7 +81,7 @@ def register(app):
                     "请先测试当前服务的连接",
                     403,
                 )
-            old = automation.get_rule(tx, cmd.id) if cmd.id else None
+            old = rule_access.get_rule(tx, cmd.id) if cmd.id else None
             # It must remain possible to pause a rule after removing its service or folder.
             pausing = (
                 old
@@ -170,7 +170,7 @@ def register(app):
             store(
                 tx,
                 "rule_scope_" + id,
-                automation.grant(tx, dict(id=id, **values)) if cmd.enabled else "",
+                rule_access.grant(tx, dict(id=id, **values)).token if cmd.enabled else "",
             )
             return {"id": id, "revision": str(values["revision"])}
 
@@ -181,10 +181,10 @@ def register(app):
         require(app.state.management, "LOCAL_ONLY", "请在服务电脑管理自动整理规则", 403)
 
         def action(tx):
-            features.authorize(tx, automatic=True)
-            rule = automation.get_rule(tx, id)
+            state = features.authorize(tx, automatic=True)
+            rule = rule_access.get_rule(tx, id)
             require(rule["enabled"], "RULE_PAUSED", "请先启用规则", 422)
-            view, selected = automation.preview(db, tx, rule)
+            view, selected = automation.preview(db, tx, rule, state)
             require(
                 (not selected and not cmd.edit_token) or cmd.edit_token == view["edit_token"],
                 "PREVIEW_CHANGED",

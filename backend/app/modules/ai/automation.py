@@ -12,19 +12,8 @@ from app.worker.queue import enqueue, publish
 from app.worker.registry import handlers
 from app.modules.notes import service as notes
 from app.modules.catalog.schema import closure, note_tags, tags
-from app.modules.catalog.service import folder, path
-from . import configuration
+from .rule_access import approved, validate_job
 from .schema import rules, requests, analyses
-
-
-def get_rule(tx, id):
-    rule = (
-        tx.conn.execute(select(rules).where(rules.c.id == id, rules.c.library_id == tx.lid))
-        .mappings()
-        .first()
-    )
-    require(rule, "NOT_FOUND", "自动整理规则不存在", 404)
-    return dict(rule)
 
 
 def keywords_match(rule, note):
@@ -51,45 +40,11 @@ def matches(tx, rule, note):
     )
 
 
-def grant(tx, rule):
-    p = configuration.provider(tx, rule["provider_id"])
-    paths = [
-        [(f["id"], f["name"]) for f in path(tx.conn, tx.lid, folder_id)]
-        for folder_id in (rule["source_folder_id"], rule["target_folder_id"])
-        if folder_id
-    ]
-    return digest(
-        [
-            tx.lid,
-            tx.epoch,
-            rule["id"],
-            rule["revision"],
-            p["id"],
-            p["revision"],
-            rule["mode"],
-            rule["keywords_json"],
-            rule["tag_names_json"],
-            paths,
-            rule["daily_limit"],
-            str(tx.head["authorization_version"]),
-            features.read(tx.conn, tx.library)[1]["version"],
-        ]
-    )
-
-
-def approved(tx, rule):
-    saved = notes.setting(tx.conn, tx.lid, "rule_scope_" + rule["id"], None)
-    try:
-        return saved and saved == grant(tx, rule)
-    except Problem:
-        return False
-
-
 def schedule(tx, rule, note, nonce=None):
     state = features.read(tx.conn, tx.library)[1]
     if not state["automation"] or rule["provider_id"] not in state["verified"]:
         return None
-    if not rule["enabled"] or not approved(tx, rule) or not matches(tx, rule, note):
+    if not rule["enabled"] or not approved(tx, rule, state) or not matches(tx, rule, note):
         return None
     if rule["mode"] == "organize" and note.get("manual_folder"):
         return None
@@ -141,25 +96,6 @@ def on_save(tx, note, document):
         schedule(tx, rule, note)
 
 
-def validate_job(tx, payload):
-    if not payload.get("rule_id"):
-        return None
-    rule = get_rule(tx, payload["rule_id"])
-    require(
-        rule["enabled"] and rule["revision"] == payload["rule_revision"] and approved(tx, rule),
-        "RULE_PAUSED",
-        "规则已暂停或变更",
-    )
-    if payload.get("rule_target_path"):
-        require(
-            [r["name"] for r in path(tx.conn, tx.lid, rule["target_folder_id"])]
-            == payload["rule_target_path"],
-            "RULE_CHANGED",
-            "规则目标位置已变化，请重新确认",
-        )
-    return rule
-
-
 def remaining(tx, rule):
     zone = ZoneInfo(notes.setting(tx.conn, tx.lid, "timezone", tx.library["timezone"]))
     start = (
@@ -183,13 +119,14 @@ def remaining(tx, rule):
     return max(0, rule["daily_limit"] - used)
 
 
-def preview(db, tx, rule):
+def preview(db, tx, rule, state):
     """Bind manual runs to the displayed revisions, skipping in-flight or finished work."""
     from app.infrastructure.edit import proof
     from .sources import eligible
 
+    approval = rule["enabled"] and approved(tx, rule, state)
     require(
-        rule["enabled"] and approved(tx, rule),
+        approval,
         "RULE_CHANGED",
         "规则已暂停或授权已变化，请重新确认规则",
     )
@@ -251,7 +188,7 @@ def preview(db, tx, rule):
         "run-rule",
         rule,
         [
-            grant(tx, rule),
+            approval.token,
             items,
             tx.head["tree_revision"],
             available,
@@ -270,7 +207,8 @@ def prepare(db, tx, job):
 
     payload = job["payload_json"]
     try:
-        rule = validate_job(tx, payload)
+        approval = validate_job(tx, payload)
+        rule = approval.rule
         note = notes.get(tx.conn, tx.lid, payload["note_id"])
     except Problem as exc:
         return {"skipped": exc.code}
@@ -283,7 +221,7 @@ def prepare(db, tx, job):
         or (rule["mode"] == "organize" and note["manual_folder"])
     ):
         return {"skipped": "笔记内容或位置已变化"}
-    provider = configuration.provider(tx, rule["provider_id"])
+    provider = approval.provider
     if provider["kind"] != "mock":
         test_state = tx.conn.scalar(
             select(jobs.c.state)
@@ -306,43 +244,25 @@ def prepare(db, tx, job):
         )
     if not remaining(tx, rule):
         return {"skipped": "已达到本规则每日篇数上限"}
-    if rule["target_folder_id"]:
-        folder(tx.conn, tx.lid, rule["target_folder_id"])
     from .scope import apply_origin, edit_rows, freeze
 
     cmd = Analysis(operation_id=uid(), library_epoch=tx.epoch, note_id=note["id"],
                    source_revision=str(note["revision"]), provider_id=provider["id"])
     plan = service.plan(tx, cmd, "analysis", config=provider, source=note)
     plan.payload.update(rule_id=rule["id"], rule_revision=rule["revision"])
-    freeze(tx, cmd, plan, features.read(tx.conn, tx.library)[1]["version"])
+    freeze(tx, cmd, plan, approval.feature_version)
     # Suggestions may be applied manually later. Bind approval to the original revision.
     plan.payload["apply_origin"] = apply_origin(edit_rows(db, tx, [note])[note["id"]])
+    plan.payload["rule_target_path"] = approval.target_path
     created = service.persist(tx, plan)
     if created.get("reused"):
         return {"skipped": "这篇笔记已有分析任务", "request_id": created["request_id"]}
-    current = tx.conn.scalar(select(jobs.c.payload_json).where(jobs.c.id == created["job_id"]))
-    tx.conn.execute(
-        update(jobs)
-        .where(jobs.c.id == created["job_id"])
-        .values(
-            payload_json={
-                **current,
-                "rule_id": rule["id"],
-                "rule_revision": int(rule["revision"]),
-                "rule_target_path": [
-                    r["name"] for r in path(tx.conn, tx.lid, rule["target_folder_id"])
-                ]
-                if rule["target_folder_id"]
-                else None,
-            }
-        )
-    )
     return {"request_id": created["request_id"]}
 
 
 def after_analysis(tx, job, result):
-    rule = validate_job(tx, job["payload_json"])
-    if not rule or rule["mode"] != "organize" or not result.get("coverage", {}).get("complete"):
+    approval = validate_job(tx, job["payload_json"])
+    if not approval or approval.rule["mode"] != "organize" or not result.get("coverage", {}).get("complete"):
         return
     enqueue(
         tx,
@@ -356,7 +276,7 @@ def after_analysis(tx, job, result):
 def apply_rule(tx, job):
     from .organization import apply_automatic
 
-    rule = validate_job(tx, job["payload_json"])
+    rule = validate_job(tx, job["payload_json"]).rule
     a = (
         tx.conn.execute(select(analyses).where(analyses.c.id == job["payload_json"]["request_id"]))
         .mappings()

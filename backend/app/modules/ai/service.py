@@ -17,7 +17,7 @@ from .configuration import provider
 from .schema import requests, citations, analyses, events, operations, batches, sessions
 from .history import grouped_citations, readable_requests
 from .provider import invoke
-from . import automation, retrieval, sources, documents, workflow_generation, global_context
+from . import automation, rule_access, retrieval, sources, documents, workflow_generation, global_context
 
 NO_MATCHES = "本次检索未找到足够依据，请补充关键词或调整范围。"
 
@@ -331,7 +331,7 @@ def previous_turns(tx, request, members):
             excluded.append(dict(id=old["id"], reason="历史范围不一致"))
             continue
         try:
-            automation.validate_job(tx, old["payload_json"] or {})
+            rule_access.validate_job(tx, old["payload_json"] or {})
             evidence = citations_by_turn[old["id"]]
             allowed = sources.source_hashes(tx, scope, evidence, members=members)
             sources.validate(tx, request, evidence, allowed=allowed)

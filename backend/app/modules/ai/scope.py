@@ -20,7 +20,7 @@ from app.modules.notes.proofs import note_proofs
 from app.worker.queue import fenced
 from .commands import Analysis, BatchSelection, Question
 from . import configuration, sources
-from . import service, provider, codex, agent, automation
+from . import service, provider, codex, agent, rule_access
 from .analysis_context import directory_index, split_document, part_messages, MAX_PARTS
 from .schema import requests, citations, collections
 
@@ -207,7 +207,7 @@ def recheck(tx, job, db):
             and features.authorized_job(tx, job), "AUTHORIZATION_CHANGED", CHANGED, 403)
     if frozen.get("opening"):
         require(lan_scope.current(db.config.root) == frozen["opening"], "LAN_DISABLED", CHANGED, 403)
-    rule = automation.validate_job(tx, payload)
+    approval = rule_access.validate_job(tx, payload)
     row = tx.conn.execute(select(requests).where(
         requests.c.id == payload["request_id"], requests.c.library_id == tx.lid,
         requests.c.epoch == tx.epoch, requests.c.job_id == job["id"])).mappings().first()
@@ -222,7 +222,8 @@ def recheck(tx, job, db):
         cmd = Analysis(**options)
     prepared = service.plan(tx, cmd, row["kind"])
     r, meta, p, ev, _ = prepared
-    if rule:
+    if approval:
+        rule = approval.rule
         meta.update(rule_id=rule["id"], rule_revision=rule["revision"])
     view, messages, folders = describe(tx, prepared, payload["feature_version"])
     originals(db, ev)
