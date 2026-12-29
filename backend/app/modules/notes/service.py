@@ -223,8 +223,22 @@ def snapshot_version(tx, n, op, kind, asset_ids=None):
     return vid
 
 
+def _clear_todos(tx, ids):
+    from app.modules.captures.schema import inline_todos
+
+    tx.conn.execute(delete(inline_todos).where(
+        inline_todos.c.library_id == tx.lid, inline_todos.c.source_type == "note",
+        inline_todos.c.source_id.in_(ids)))
+
+
+def prepare_import(tx, ids):
+    # The old empty-note pass discarded orphan line identities before indexing the imported body.
+    if ids and features.setting(tx.conn, tx.library, "inline_todos_enabled") is True:
+        _clear_todos(tx, ids)
+
+
 def cleanup(db, job):
-    from app.modules.captures.schema import capture_entries, period_bindings, inline_todos
+    from app.modules.captures.schema import capture_entries, period_bindings
 
     def action(tx):
         ids = job["payload_json"]["notes"]
@@ -236,9 +250,7 @@ def cleanup(db, job):
             # Only remove diary projections. Captures and their original files remain independent.
             for table in (capture_entries, period_bindings):
                 tx.conn.execute(delete(table).where(table.c.library_id == tx.lid, table.c.note_id.in_(ids)))
-            tx.conn.execute(delete(inline_todos).where(
-                inline_todos.c.library_id == tx.lid, inline_todos.c.source_type == "note",
-                inline_todos.c.source_id.in_(ids)))
+            _clear_todos(tx, ids)
             for table in (versions, note_tags):
                 tx.conn.execute(delete(table).where(table.c.note_id.in_(ids)))
             tx.conn.execute(delete(notes).where(notes.c.id.in_(ids)))

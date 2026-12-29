@@ -1,4 +1,5 @@
 import base64
+import pytest
 from app.modules.transfer.archive import unpack, verify
 from app.worker.main import run_once
 from test_notes import post
@@ -6,7 +7,6 @@ from test_note_lifecycle import recycle
 
 
 def test_export_checks_visible_notes_in_one_read_and_reports_first_failure(client, db):
-    import pytest
     from sqlalchemy import event
     from app.core.errors import Problem
     from app.core.types import uid
@@ -195,6 +195,61 @@ def test_import_keeps_trashed_name_reserved_and_rolls_back_new_paths(client, db,
         assert not conn.scalar(select(folders.c.id).where(folders.c.name == "新目录"))
         assert not conn.scalar(select(notes.c.id).where(notes.c.title.in_(["尚未写入", "重名冲突"])))
         assert conn.scalar(select(folders.c.state).where(folders.c.id == trash)) == "trashed"
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_import_replaces_only_its_own_derived_data_and_keeps_event_order(client, db, tmp_path, enabled):
+    from sqlalchemy import select
+    from app.core.types import uid
+    from app.infrastructure.schema import events, changes
+    from app.modules.assets.schema import links, refs
+    from app.modules.captures.schema import inline_todos as todos
+    from app.modules.search.schema import blocks
+    from app.modules.transfer.schema import transfers
+    from test_review_regressions import portable
+
+    c = client
+    outside = post(c, "/notes", title="保留", markdown="- [ ] 勾选").json()["data"]["id"]
+    if not enabled:
+        from test_capture_records import configure
+
+        configure(c, inline_todos_enabled=False)
+    entries = [{"path": p + ".md", "title": p} for p in ("a", "b", "c")]
+    files = {"a.md": b"[B](b.md)", "b.md": "- [ ] 勾选".encode(),
+             "c.md": b"![img](img.png)", "img.png": b"original"}
+    preview = post(c, "/imports/prepare", archive_base64=portable(tmp_path, entries, files)).json()["data"]
+    with db.engine.begin() as conn:
+        payload = conn.scalar(select(transfers.c.payload_json).where(transfers.c.id == preview["transfer_id"]))
+        a, b, d = [n["id"] for n in payload["notes"]]
+        old = dict(conn.execute(select(todos).where(todos.c.source_id == outside)).mappings().one())
+        lid = old["library_id"]
+        residual, removed = uid(), uid()
+        conn.execute(todos.insert().values({**old, "source_id": b, "line_id": residual}))
+        conn.execute(todos.insert().values({**old, "source_id": a, "line_id": removed}))
+        stale = uid()
+        for nid in (a, b, d, outside):
+            conn.execute(blocks.insert().values(note_id=nid, block_no=73, anchor="a", raw_excerpt="旧",
+                                                source_start=0, source_end=1))
+            conn.execute(links.insert().values(source_id=nid, target_id=stale, library_id=lid))
+            conn.execute(refs.insert().values(asset_id=stale, ref_kind="current", ref_owner_id=nid))
+    result = post(c, f"/imports/{preview['transfer_id']}/commit", preview_token=preview["preview_token"])
+    assert result.json()["data"]["imported"] == [a, b, d]
+    with db.engine.connect() as conn:
+        assert list(conn.scalars(select(blocks.c.note_id).where(blocks.c.block_no == 73))) == [outside]
+        assert set(conn.execute(select(links.c.source_id, links.c.target_id))) == {(outside, stale), (a, b)}
+        lines = conn.execute(select(todos.c.source_id, todos.c.line_id)).all()
+        if enabled:
+            assert len(lines) == 2 and (outside, old["line_id"]) in lines
+            assert dict(lines)[b] not in {old["line_id"], residual, removed}
+        else:
+            assert set(lines) == {(outside, old["line_id"]), (a, removed), (b, residual)}
+        asset = payload["asset_ids"][d]["img.png"]
+        assert set(conn.execute(select(refs))) == {
+            (stale, "current", outside), (asset, "current", d), (asset, "explicit", d)}
+        assert list(conn.scalars(select(changes.c.entity_id).where(
+            changes.c.entity_id.in_([a, b, d])).order_by(changes.c.seq))) == [a, b, d]
+        recorded = conn.scalars(select(events.c.entity_id).where(events.c.entity_id.in_([a, b, d])))
+        assert sorted(recorded) == sorted([a, b, d])
 
 
 def test_import_hash_matches_normalized_stored_title(client, tmp_path):

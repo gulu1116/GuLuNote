@@ -212,6 +212,7 @@ def commit(db, tx, id, cmd):
             mapping[n["path"]] = exists
         else:
             planned.append((n, parent, _title(n["title"], exists)))
+    notes.prepare_import(tx, [n["id"] for n, _, _ in planned])
     for n, parent, title in planned:
         body = import_markdown(tx.conn, tx.lid, n["markdown"])
         replacements = {}
