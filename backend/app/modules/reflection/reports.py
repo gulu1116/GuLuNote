@@ -15,7 +15,7 @@ from app.modules.resources.schema import clips
 
 
 def report_context(conn, lib):
-    flags = features.read(conn, lib)[0]
+    flags = features.local(conn, lib)
     require(flags["reports_enabled"]["value"], "FEATURE_DISABLED", "报表已停用", 403)
     return flags, Clock(flags["timezone"]["value"], now())
 

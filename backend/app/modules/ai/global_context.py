@@ -125,7 +125,7 @@ def collect(tx, cmd, notes, terms):
     project_intent = bool(re.search(r"项目|领域|project", question))
     task_summary = bool(summary and re.search(r"任务|待办|事项|tasks?", question))
     tasks_only = task_summary and not re.search(r"笔记|日记|速记|项目|领域|关联|全局", question)
-    settings = features.read(tx.conn, tx.library)[0]
+    settings = features.local(tx.conn, tx.library)
     extras = global_extras.evidence(tx, cmd.question, today, limit=EXTRA_LIMIT)
     projects, links = [], []
     if settings["projects_enabled"]["value"]:

@@ -64,7 +64,7 @@ def info(cmd):
 
 
 def permit(conn, lib):
-    options = features.read(conn, lib)[0]
+    options = features.local(conn, lib)
     require(options["occasions_enabled"]["value"], "FEATURE_DISABLED", "Dates disabled", 403)
     return options["reminders_enabled"]["value"]
 

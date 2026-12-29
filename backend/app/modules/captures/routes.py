@@ -31,7 +31,7 @@ def register(app):
                 limit: int = 365, q: str = "", unprocessed: bool = False,
                 manage: bool = False, trash: bool = False):
         def query(conn, lib):
-            workflows = features.read(conn, lib)[0]
+            workflows = features.local(conn, lib)
             require(workflows["capture_enabled"]["value"],
                     "FEATURE_DISABLED", "Enable capture first", 403)
             return service.timeline(db, conn, lib, workflows, before, days, limit, q, unprocessed, manage, trash)
@@ -67,7 +67,7 @@ def register(app):
         return write(request, cmd, lambda tx: service.mutate(db, tx, id, cmd, "restore"))
 
     def day_record(conn, lib, condition, *, existing=False):
-        workflows = features.read(conn, lib)[0]
+        workflows = features.local(conn, lib)
         if not existing:
             require(workflows["period_enabled"]["value"],
                     "FEATURE_DISABLED", "Enable day records first", 403)

@@ -62,7 +62,7 @@ class Edit(Expected):
 
 
 def stamp(db, c, lib, seq):
-    enabled = features.read(c, lib)[0]["projects_enabled"]["value"]
+    enabled = features.local(c, lib)["projects_enabled"]["value"]
     return enabled, proof(
         db, c, lib, "projects", dict(id=lib["id"], revision=seq), {"enabled": enabled}
     )

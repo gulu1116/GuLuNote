@@ -67,7 +67,7 @@ def achieve(tx, n):
     if (
         goal
         and not goal["achieved"]
-        and features.read(tx.conn, tx.library)[0]["writing_enabled"]["value"]
+        and features.local(tx.conn, tx.library)["writing_enabled"]["value"]
         and word_count(n["markdown"]) >= goal["target"]
     ):
         tx.conn.execute(
@@ -79,7 +79,7 @@ def achieve(tx, n):
 
 def enabled(conn, lib):
     require(
-        features.read(conn, lib)[0]["writing_enabled"]["value"],
+        features.local(conn, lib)["writing_enabled"]["value"],
         "FEATURE_DISABLED",
         "Writing disabled",
         403,

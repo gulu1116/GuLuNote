@@ -121,27 +121,10 @@ def register(app):
                     select(providers).where(providers.c.library_id == library["id"])
                 ).mappings()
             ]
+            statuses = configuration.test_statuses(c, library, rows)
             for r in rows:
-                tests = list(
-                    c.execute(
-                        select(jobs.c.state, jobs.c.payload_json)
-                        .where(
-                            jobs.c.library_id == r["library_id"],
-                            jobs.c.epoch == library["epoch"],
-                            jobs.c.type == "provider_test",
-                            jobs.c.payload_json["provider_id"].as_string() == r["id"],
-                            jobs.c.payload_json["revision"].as_integer() == r["revision"],
-                        )
-                        .order_by(jobs.c.created_at.desc(), jobs.c.id.desc())
-                        .limit(50)
-                    ).mappings()
-                )
-                basic = next(
-                    (t["state"] for t in tests if not t["payload_json"].get("agent_test")), None
-                )
-                agent_state = next(
-                    (t["state"] for t in tests if t["payload_json"].get("agent_test")), None
-                )
+                basic = statuses[r["id"]].get(False)
+                agent_state = statuses[r["id"]].get(True)
                 r["revision"] = str(r["revision"])
                 r["key_configured"] = bool(r.pop("secret_ref"))
                 r["verified"] = basic == "succeeded"

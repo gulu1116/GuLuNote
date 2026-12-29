@@ -18,7 +18,7 @@ from . import sources
 
 def project_query(tx):
     require(
-        features.read(tx.conn, tx.library)[0]["projects_enabled"]["value"],
+        features.local(tx.conn, tx.library)["projects_enabled"]["value"],
         "FEATURE_DISABLED",
         "项目已停用，请重新选择资料",
         403,

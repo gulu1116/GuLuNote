@@ -9,7 +9,7 @@ from .schema import captures, conversions
 
 
 def enabled(tx, key):
-    return features.read(tx.conn, tx.library)[0][key + "_enabled"]["value"] is True
+    return features.local(tx.conn, tx.library)[key + "_enabled"]["value"] is True
 
 
 def permit(tx, key):

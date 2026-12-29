@@ -56,7 +56,7 @@ def record(tx, ident, before, after, *, edited_at=None, active=True):
 
 
 def stats(conn, lib, start, end):
-    flags = features.read(conn, lib)[0]
+    flags = features.local(conn, lib)
     require(flags["reports_enabled"]["value"], "FEATURE_DISABLED", "报表已停用", 403)
     stamp = now()
     today = local(stamp, lib["timezone"]).date()

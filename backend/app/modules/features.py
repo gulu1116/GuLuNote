@@ -4,7 +4,8 @@ from contextvars import ContextVar
 from sqlalchemy import select
 from app.core.errors import require
 from app.core.types import digest
-from app.infrastructure.schema import settings, jobs
+from app.infrastructure.schema import settings
+from app.modules.ai.configuration import test_statuses
 from app.infrastructure.uow import locked_tx
 from app.modules.ai.schema import providers, rules
 
@@ -28,7 +29,7 @@ SCOPES = ("ai_enabled", "automation_enabled")
 requested_version = ContextVar("feature_version", default=None)
 
 
-def read(conn, library):
+def _settings(conn, library):
     lid = library["id"]
     values = {
         k: {"value": v, "revision": "0", "source": "default"} for k, v in DEFAULTS.items()
@@ -44,26 +45,27 @@ def read(conn, library):
         elif key in values:
             values[key] = dict(value=row["value_json"], revision=str(row["revision"]), source="saved")
 
+    return values, epoch
+
+
+def local(conn, library):
+    """Local feature reads never imply that an external service is authorized."""
+    values, _ = _settings(conn, library)
+    for key in SCOPES:
+        del values[key]
+    return values
+
+
+def read(conn, library):
+    lid = library["id"]
+    values, epoch = _settings(conn, library)
     # 升级只认同世代、同一配置修订最近成功的基础验证。绝不在此探测服务。
-    configured = set()
-    for p in conn.execute(select(providers).where(providers.c.library_id == lid)).mappings():
-        if p["kind"] != "mock" and not (
-            p["model"] and (p["secret_ref"] or p["kind"] == "codex")
-        ):
-            continue
-        tests = conn.execute(
-            select(jobs.c.state, jobs.c.payload_json)
-            .where(
-                jobs.c.library_id == lid, jobs.c.epoch == library["epoch"],
-                jobs.c.type == "provider_test",
-                jobs.c.state.in_(["succeeded", "failed"]),
-                jobs.c.payload_json["provider_id"].as_string() == p["id"],
-                jobs.c.payload_json["revision"].as_integer() == p["revision"],
-            )
-            .order_by(jobs.c.created_at.desc(), jobs.c.id.desc())
-        )
-        if next((s for s, data in tests if not data.get("agent_test")), None) == "succeeded":
-            configured.add(p["id"])
+    candidates = [
+        p for p in conn.execute(select(providers).where(providers.c.library_id == lid)).mappings()
+        if p["kind"] == "mock" or (p["model"] and (p["secret_ref"] or p["kind"] == "codex"))
+    ]
+    statuses = test_statuses(conn, library, candidates, completed_only=True)
+    configured = {id for id, tests in statuses.items() if tests.get(False) == "succeeded"}
     enabled = list(conn.scalars(select(rules.c.provider_id).where(
         rules.c.library_id == lid, rules.c.enabled.is_(True)
     )))

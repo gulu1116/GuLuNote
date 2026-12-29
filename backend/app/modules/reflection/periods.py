@@ -138,7 +138,7 @@ def managed_block(conn, b, body):
 def preview(db, conn, lib, kind, day):
     from app.modules import features
 
-    flags = features.read(conn, lib)[0]
+    flags = features.local(conn, lib)
     require(flags["period_enabled"]["value"], "FEATURE_DISABLED", "周期笔记已停用", 403)
     start, end, label = span(kind, day)
     lid = lib["id"]

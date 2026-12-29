@@ -87,6 +87,40 @@ def test_job_pages_keep_order_summary_cursor_and_cancellation(client, db):
     assert next(item for item in fresh if item["id"] == rows[0]["id"])["state"] == "cancelled"
 
 
+def test_provider_list_window_and_completed_checks_have_distinct_scopes(client, db):
+    from app.modules import features
+    from app.modules.tasks.dates import Clock
+
+    a, b = [post(client, "/providers", display_name=k, kind="mock").json()["data"]["id"]
+            for k in ("A", "B")]
+    checks, _ = seed_jobs(db, ["provider_test"] * 56)
+    with db.engine.begin() as conn:
+        library = db.identity(conn)
+        for i, row in enumerate(checks):
+            payload = {"provider_id": a if i < 51 else b, "revision": 1}
+            if i < 50:
+                payload["agent_test"] = True
+            if i == 52:
+                payload["revision"] = 2
+            state = {50: "succeeded", 51: "pending", 52: "succeeded",
+                     53: "succeeded"}.get(i, "failed")
+            conn.execute(update(jobs).where(jobs.c.id == row["id"]).values(
+                payload_json=payload, state=state, epoch=uid() if i == 53 else library["epoch"],
+                created_at=row["created_at"] - timedelta(seconds=i)))
+        calls = []
+        event.listen(conn, "before_cursor_execute", lambda c, cur, query, *args: calls.append(query))
+        assert Clock.read(conn, library).timezone == "Asia/Shanghai"
+        assert len(calls) == 1 and "settings" in calls[0]
+        calls.clear()
+        assert features.read(conn, library)[1]["verified"] == [a]
+        assert len(calls) == 4
+    listing = {r["id"]: r for r in client.get("/api/v1/providers").json()["data"]["items"]}
+    assert listing[a]["last_test_status"] is None
+    assert listing[a]["agent_test_status"] == "failed"
+    assert listing[b]["last_test_status"] == "pending"
+    assert listing[b]["agent_test_status"] is None
+
+
 def test_job_poll_reads_only_one_page(client, db):
     seed_jobs(db, ["ai_question"] * 105)
     engine = client.app.state.db.engine

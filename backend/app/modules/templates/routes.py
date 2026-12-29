@@ -50,7 +50,7 @@ class Definition(Expected):
 
 
 def stamp(db, c, lib, seq):
-    settings = features.read(c, lib)[0]
+    settings = features.local(c, lib)
     require(settings["templates_enabled"]["value"], "FEATURE_DISABLED", "Templates disabled", 403)
     return proof(db, c, lib, "templates", dict(id=lib["id"], revision=seq), {})
 
@@ -134,7 +134,7 @@ def apply(db, tx, cmd):
             ),
         )
     require(
-        features.read(tx.conn, tx.library)[0]["projects_enabled"]["value"],
+        features.local(tx.conn, tx.library)["projects_enabled"]["value"],
         "FEATURE_DISABLED",
         "Projects disabled",
         403,
