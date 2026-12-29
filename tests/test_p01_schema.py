@@ -43,6 +43,21 @@ def test_schema_verification_rechecks_base_tables_before_fields(offline_copy, re
         assert count <= 2
 
 
+@pytest.mark.parametrize("mode", ["preview", "backup"])
+def test_maintenance_verifies_the_captured_library_once(db, mode):
+    from sqlalchemy import event
+    from app.supervisor.backup import backup
+    from app.supervisor.cutover import current
+
+    calls = []
+    event.listen(db.engine, "before_cursor_execute", lambda c, cur, q, *a: calls.append(q))
+    if mode == "preview":
+        current(db)
+    else:
+        backup(db, db.config.root / "backups" / "one-read.zip")
+    assert len([s for s in calls if "FROM libraries" in s]) == 1
+
+
 def test_legacy_heads_and_receipts():
     lid, epoch, operation = uid(), uid(), uid()
     head = dict(library_id=lid, last_change_seq=12, tree_revision=3, search_revision=4)

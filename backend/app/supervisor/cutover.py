@@ -18,6 +18,7 @@ from .inventory import (
     OLD,
     archive_report,
     capture,
+    capture_active,
     convert,
     difference,
     inventory,
@@ -37,9 +38,7 @@ def current(db):
             conn.exec_driver_sql("SELECT DATABASE()").scalar_one() == db.engine.url.database,
             "Database resolution mismatch",
         )
-        snapshot = capture(conn, db.asset_root)
-        db.identity(conn, identity_only=True)
-        return snapshot
+        return capture_active(conn, db)
 
 
 def describe(db, snapshot, mode, source, preview_id):

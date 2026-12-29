@@ -11,7 +11,7 @@ from app.infrastructure.db import Database
 from app.modules import models
 from app.infrastructure.runtime_gate import atomic_json
 from app.platform import locks
-from .inventory import capture
+from .inventory import capture_active
 from .validation import valid
 from .maintenance import maintenance, publish_backup
 
@@ -52,8 +52,7 @@ def backup(db, target):
             db.gate.read_active() == db.gate.original, "MAINTENANCE", "Active suite changed", 423
         )
         with db.snapshot() as conn:
-            snapshot = capture(conn, db.asset_root)
-            db.identity(conn, identity_only=True)
+            snapshot = capture_active(conn, db)
         publish_backup(snapshot, target)
         atomic_json(journal, {"phase": "completed", "sha256": file_sha256(target)})
     return target

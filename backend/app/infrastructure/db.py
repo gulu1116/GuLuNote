@@ -1,4 +1,5 @@
 from sqlalchemy import create_engine, select
+from app import __version__
 from app.core.types import uid, now
 from app.core.errors import require
 from .schema import libraries, heads
@@ -6,6 +7,8 @@ from .runtime_gate import RuntimeGate
 
 
 class Database:
+    program_version = __version__
+
     def __init__(self, config):
         self.config = config
         config.prepare()
@@ -76,14 +79,14 @@ class Database:
                 )
 
     def identity(self, conn, *, identity_only=False):
-        from app import __version__
-
-        return self._identity(conn, __version__, identity_only=identity_only)
-
-    def _identity(self, conn, program, *, identity_only=False):
         # 离线维护读取的旧库可能还没有新版业务列。
         query = select(libraries.c.id, libraries.c.epoch) if identity_only else select(libraries)
         lib = conn.execute(query).mappings().one()
+        self.verify_identity(conn, lib)
+        return lib
+
+    def verify_identity(self, conn, lib):
+        """Verify an identity read in this transaction against the installed suite."""
         target = self.gate.original
         if target:
             require(
@@ -101,11 +104,10 @@ class Database:
                 schema == target["db_schema"]
                 and server == target["server_uuid"]
                 and revision == target["revision"]
-                and target["version"] == program
+                and target["version"] == self.program_version
                 and self.asset_root.resolve() == self.asset_root
                 and str(self.asset_root.stat().st_dev) == target["asset_device"],
                 "MAINTENANCE",
                 "Active suite mismatch",
                 423,
             )
-        return lib

@@ -165,9 +165,10 @@ class SourceDatabase(Database):
             with self.engine.connect() as connection:
                 revision = schema(connection)
             self.trial_program = Trial(config, self.gate, mysql, revision, cfg.mode)
+            self.program_version = self.trial_program.identity["version"]
         except BaseException:
             self.engine.dispose()
             raise
 
     def identity(self, conn, *, identity_only=True):
-        return self._identity(conn, self.trial_program.identity["version"], identity_only=identity_only)
+        return super().identity(conn, identity_only=identity_only)

@@ -100,6 +100,13 @@ def schema(conn):
     return revision
 
 
+def capture_active(conn, db):
+    snapshot = capture(conn, db.asset_root)
+    # check() already requires exactly one library in this same repeatable-read snapshot.
+    db.verify_identity(conn, snapshot[1]["libraries"][0])
+    return snapshot
+
+
 def capture(conn, root):
     revision = schema(conn)
     tables = {}
