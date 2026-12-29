@@ -47,6 +47,19 @@ export function folderById(folders: Folder[], id: string | null) {
   return item?.id === id ? item : folders.find((f) => f.id === id);
 }
 
+export function addAncestors(
+  folders: Folder[],
+  id: string | null,
+  seen = new Set<string>(),
+) {
+  let item = folderById(folders, id);
+  while (item && !seen.has(item.id)) {
+    seen.add(item.id);
+    item = folderById(folders, item.parentId);
+  }
+  return seen;
+}
+
 export function folderPath(
   folders: Folder[],
   id: string | null,

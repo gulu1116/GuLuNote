@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { useLibrary } from "../data/context";
 import { sectionNames, type Section } from "../data/types";
-import { folderPath, notesInScope } from "../lib/domain";
+import { addAncestors, folderPath, notesInScope } from "../lib/domain";
+import { groupBy } from "../lib/group-by";
 import { Icon } from "./Primitives";
 
 export function ScopePicker({
@@ -20,42 +21,40 @@ export function ScopePicker({
   const { data } = useLibrary();
   const [query, setQuery] = useState("");
   const search = query.trim().toLocaleLowerCase();
-  const notes = data!.notes.filter((n) => includeArchived || !n.archivedAt);
-  const matches = notes.filter((n) =>
-    `${n.title} ${folderPath(data!.folders, n.folderId, n.section)}`
-      .toLocaleLowerCase()
-      .includes(search),
+  const matches = data!.notes.filter(
+    (n) =>
+      (includeArchived || !n.archivedAt) &&
+      (!search ||
+        `${n.title} ${folderPath(data!.folders, n.folderId, n.section)}`
+          .toLocaleLowerCase()
+          .includes(search)),
   );
-  const noteIds = new Set(matches.map((n) => n.id));
-  const visibleFolders = new Set<string>();
-  const revealFolders = new Set<string>();
-  const addAncestors = (id: string | null, set: Set<string>) => {
-    let folder = data!.folders.find((f) => f.id === id);
-    while (folder && !set.has(folder.id)) {
-      set.add(folder.id);
-      folder = data!.folders.find((f) => f.id === folder!.parentId);
-    }
-  };
-  addAncestors(
+  const revealFolders = addAncestors(
+    data!.folders,
     data!.notes.find((n) => n.id === value)?.folderId || value,
-    revealFolders,
   );
-  for (const n of matches) addAncestors(n.folderId, visibleFolders);
-  for (const f of data!.folders) {
-    if (
-      !search ||
-      folderPath(data!.folders, f.id, f.section)
-        .toLocaleLowerCase()
-        .includes(search)
-    )
-      addAncestors(f.id, visibleFolders);
-  }
-  const noteRows = (section: Section, parent: string | null) =>
-    notes
-      .filter(
-        (n) =>
-          n.section === section && n.folderId === parent && noteIds.has(n.id),
+  const visibleFolders = new Set<string>();
+  if (search) {
+    for (const n of matches)
+      addAncestors(data!.folders, n.folderId, visibleFolders);
+    for (const f of data!.folders)
+      if (
+        folderPath(data!.folders, f.id, f.section)
+          .toLocaleLowerCase()
+          .includes(search)
       )
+        addAncestors(data!.folders, f.id, visibleFolders);
+  }
+  const notesByParent = groupBy(matches, (n) => n.folderId);
+  const foldersByParent = groupBy(
+    search
+      ? data!.folders.filter((f) => visibleFolders.has(f.id))
+      : data!.folders,
+    (f) => f.parentId,
+  );
+  const noteRows = (section: Section, parent: string | null) =>
+    (notesByParent.get(parent) || [])
+      .filter((n) => n.section === section)
       .map((n) => {
         const path = folderPath(data!.folders, n.folderId, n.section);
         return value === "selected" ? (
@@ -97,13 +96,8 @@ export function ScopePicker({
         );
       });
   const folders = (section: Section, parent: string | null): React.ReactNode =>
-    data!.folders
-      .filter(
-        (f) =>
-          f.section === section &&
-          f.parentId === parent &&
-          visibleFolders.has(f.id),
-      )
+    (foldersByParent.get(parent) || [])
+      .filter((f) => f.section === section)
       .map((f) => (
         <details
           key={`${f.id}:${!!search}`}

@@ -14,7 +14,13 @@ import {
   sectionNames,
   uid,
 } from "../data/types";
-import { descendants, folderPath } from "../lib/domain";
+import {
+  addAncestors,
+  descendants,
+  folderById,
+  folderPath,
+} from "../lib/domain";
+import { groupBy } from "../lib/group-by";
 import { isCancelled } from "../lib/confirm";
 import { AnchoredMenu, ErrorMessage, Icon, Modal } from "./Primitives";
 import { FolderSelect } from "./FolderPicker";
@@ -120,9 +126,11 @@ export function FolderTree({
     ? data!.notes.find((n) => n.id === currentNoteId)
     : undefined;
   const selectedFolderId = currentNote?.folderId || currentId;
+  const opened = new Set(data!.openedBranches);
+  const folded = new Set(closed);
   const expand = (id: string) => {
     setClosed((old) => old.filter((x) => x !== id));
-    if (data!.listingGeneration && !data!.openedBranches?.includes(id))
+    if (data!.listingGeneration && !opened.has(id))
       void openBranch(id)
         .then(replace)
         .catch((e) => setError(e.message));
@@ -136,21 +144,16 @@ export function FolderTree({
       expand(selectedFolderId);
   }, [selectedFolderId, data!.listingGeneration]);
   const reveal = () => {
-    const ancestors = new Set<string>();
-    let folder = data!.folders.find((f) => f.id === selectedFolderId);
-    while (folder && !ancestors.has(folder.id)) {
-      ancestors.add(folder.id);
-      folder = data!.folders.find((f) => f.id === folder!.parentId);
-    }
+    const ancestors = addAncestors(data!.folders, selectedFolderId);
     setClosed((old) => old.filter((id) => !ancestors.has(id)));
   };
   useEffect(() => {
     const ancestors = new Set<string>();
-    let folder = data!.folders.find((f) => f.id === selectedFolderId);
+    let folder = folderById(data!.folders, selectedFolderId);
     if (currentNoteId && folder) ancestors.add(folder.id);
     while (folder?.parentId && !ancestors.has(folder.parentId)) {
       ancestors.add(folder.parentId);
-      folder = data!.folders.find((f) => f.id === folder!.parentId);
+      folder = folderById(data!.folders, folder.parentId);
     }
     setClosed((old) => old.filter((id) => !ancestors.has(id)));
   }, [selectedFolderId, currentNoteId, section, data!.openedBranches]);
@@ -182,36 +185,37 @@ export function FolderTree({
   };
   const search = query.trim().toLocaleLowerCase();
   const matchingFolders = new Set<string>();
-  if (search) {
-    const matches = [
-      ...data!.folders
-        .filter(
-          (f) =>
-            f.section === section &&
-            folderPath(data!.folders, f.id, section)
-              .toLocaleLowerCase()
-              .includes(search),
-        )
-        .map((f) => f.id),
-      ...data!.notes
-        .filter(
-          (n) =>
-            !n.archivedAt &&
-            n.section === section &&
-            `${folderPath(data!.folders, n.folderId, section)} / ${n.title}`
-              .toLocaleLowerCase()
-              .includes(search),
-        )
-        .map((n) => n.folderId),
-    ];
-    for (const id of matches) {
-      let folder = data!.folders.find((f) => f.id === id);
-      while (folder && !matchingFolders.has(folder.id)) {
-        matchingFolders.add(folder.id);
-        folder = data!.folders.find((f) => f.id === folder!.parentId);
-      }
-    }
+  const populated = new Set<string>();
+  const sectionFolders = data!.folders.filter((f) => f.section === section);
+  for (const f of sectionFolders) {
+    if (f.parentId) populated.add(f.parentId);
+    if (
+      search &&
+      folderPath(data!.folders, f.id, section)
+        .toLocaleLowerCase()
+        .includes(search)
+    )
+      addAncestors(data!.folders, f.id, matchingFolders);
   }
+  const notePath = (n: Note) =>
+    `${folderPath(data!.folders, n.folderId, section)} / ${n.title}`;
+  const visibleNotes = data!.notes.filter((n) => {
+    if (n.section !== section) return false;
+    // Hidden and archived children still count for the collapse/expand controls.
+    if (n.folderId) populated.add(n.folderId);
+    if (n.archivedAt) return false;
+    if (!search) return peek || !hidden.has(n.id);
+    if (!notePath(n).toLocaleLowerCase().includes(search)) return false;
+    addAncestors(data!.folders, n.folderId, matchingFolders);
+    return true;
+  });
+  const notesByParent = groupBy(visibleNotes, (n) => n.folderId);
+  const foldersByParent = groupBy(
+    sectionFolders.filter((f) =>
+      search ? matchingFolders.has(f.id) : peek || !hidden.has(f.id),
+    ),
+    (f) => f.parentId,
+  );
   const dragNote = useRef<Note | undefined>(undefined);
   const dragStart = (event: DragEvent, kind: "folder" | "note", id: string) => {
     dragNote.current =
@@ -246,7 +250,7 @@ export function FolderTree({
       );
       setBusy(true);
       if (item.kind === "folder") {
-        const folder = data!.folders.find((f) => f.id === item.id);
+        const folder = folderById(data!.folders, item.id);
         if (!folder) throw Error("文件夹不存在，请刷新后重试");
         if (parentId && descendants(data!.folders, folder.id).has(parentId))
           throw Error("不能将文件夹移入自身或它的子文件夹");
@@ -356,18 +360,7 @@ export function FolderTree({
     rows[(index + delta + rows.length) % rows.length]?.focus();
   };
   const noteNodes = (parent: string | null, depth: number) =>
-    data!.notes
-      .filter(
-        (n) =>
-          n.section === section &&
-          !n.archivedAt &&
-          (peek || search || !hidden.has(n.id)) &&
-          n.folderId === parent &&
-          (!search ||
-            `${folderPath(data!.folders, n.folderId, section)} / ${n.title}`
-              .toLocaleLowerCase()
-              .includes(search)),
-      )
+    (notesByParent.get(parent) || [])
       .sort((a, b) => a.title.localeCompare(b.title, "zh"))
       .map((n) =>
         renaming?.id === n.id ? (
@@ -433,7 +426,7 @@ export function FolderTree({
             role="treeitem"
             aria-level={depth + 1}
             aria-selected={currentNoteId === n.id}
-            title={`${folderPath(data!.folders, n.folderId, section)} / ${n.title}`}
+            title={notePath(n)}
             onClick={() => navigate(`/notes/${n.id}`)}
             onContextMenu={(e) => {
               e.preventDefault();
@@ -464,31 +457,18 @@ export function FolderTree({
           </button>
         ),
       );
-  const sectionFolders = data!.folders.filter((f) => f.section === section);
-  const populated = new Set<string>();
-  for (const folder of sectionFolders)
-    if (folder.parentId) populated.add(folder.parentId);
-  for (const note of data!.notes)
-    if (note.section === section && note.folderId) populated.add(note.folderId);
   const foldable = [...populated].filter(
-    (id) => !data!.listingGeneration || data!.openedBranches?.includes(id),
+    (id) => !data!.listingGeneration || opened.has(id),
   );
-  const fold = !!search || foldable.some((id) => !closed.includes(id));
+  const fold = !!search || foldable.some((id) => !folded.has(id));
   const tree = (parent: string | null, depth = 0): React.ReactNode =>
-    sectionFolders
-      .filter(
-        (f) =>
-          f.parentId === parent &&
-          (peek || search || !hidden.has(f.id)) &&
-          (!search || matchingFolders.has(f.id)),
-      )
+    (foldersByParent.get(parent) || [])
       .sort((a, b) => a.name.localeCompare(b.name, "zh"))
       .map((f) => {
-        const unread =
-          data!.listingGeneration && !data!.openedBranches?.includes(f.id);
+        const unread = data!.listingGeneration && !opened.has(f.id);
         const hasChildren = !!unread || populated.has(f.id);
         const expanded =
-          hasChildren && !unread && (!!search || !closed.includes(f.id));
+          hasChildren && !unread && (!!search || !folded.has(f.id));
         const toggleName = !hasChildren
           ? "空文件夹"
           : search && expanded
@@ -682,7 +662,7 @@ export function FolderTree({
           aria-label="新建文件夹"
           onClick={() =>
             begin(
-              data!.folders.some((f) => f.id === selectedFolderId)
+              folderById(data!.folders, selectedFolderId)
                 ? selectedFolderId
                 : null,
             )

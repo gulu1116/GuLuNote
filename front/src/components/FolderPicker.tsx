@@ -19,6 +19,7 @@ export function FolderSelect({
 }) {
   const { data, replace, notify } = useLibrary();
   const [query, setQuery] = useState("");
+  const needle = query.toLowerCase();
   return (
     <div className="folder-picker">
       <label>
@@ -66,9 +67,10 @@ export function FolderSelect({
             (f) =>
               f.section === section &&
               !exclude?.has(f.id) &&
-              folderPath(data!.folders, f.id, section)
-                .toLowerCase()
-                .includes(query.toLowerCase()),
+              (!needle ||
+                folderPath(data!.folders, f.id, section)
+                  .toLowerCase()
+                  .includes(needle)),
           )
           .map((f) => (
             <button
