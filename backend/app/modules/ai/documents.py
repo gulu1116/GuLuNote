@@ -10,7 +10,7 @@ from fastapi.responses import FileResponse
 from app.core.types import Empty
 from app.core.errors import require
 from app.http import response, write_command
-from app.infrastructure.uow import internal
+from app.infrastructure.uow import internal, locked_epoch
 from app.infrastructure.schema import jobs
 from app.modules.notes import service as notes
 from app.worker.jobs import enqueue, fenced, publish
@@ -151,6 +151,13 @@ def evidence(tx, scope, allowed, words):
 def register(app):
     db = app.state.db
 
+    def read_current(action):
+        # Keep the epoch and maintenance checks without recording a library write.
+        with db.engine.connect() as conn:
+            epoch = db.identity(conn)["epoch"]
+        with locked_epoch(db, epoch) as tx:
+            return action(tx)
+
     @app.post("/api/v1/assets/{id}/ai-text")
     def extract(id: str, cmd: Empty, request: Request):
         return write_command(request, cmd, lambda tx: queue(tx, id, cmd))
@@ -191,9 +198,7 @@ def register(app):
                 )
             return {"items": items}
 
-        with db.engine.connect() as conn:
-            epoch = db.identity(conn)["epoch"]
-        return response(request, internal(db, epoch, read))
+        return response(request, read_current(read))
 
     @app.get("/api/v1/assets/{id}/pdf")
     def preview(id: str):
@@ -205,9 +210,7 @@ def register(app):
             )
             return a
 
-        with db.engine.connect() as conn:
-            epoch = db.identity(conn)["epoch"]
-        a = internal(db, epoch, read)
+        a = read_current(read)
         return FileResponse(
             db.asset_root / a["storage_key"],
             media_type="application/pdf",

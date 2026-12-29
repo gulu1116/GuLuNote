@@ -127,10 +127,16 @@ class Tx(ReadContext):
         )
 
 
-def internal(db, epoch, action):
+@contextmanager
+def locked_epoch(db, epoch):
     with db.gate.shared(), db.engine.begin() as conn:
         tx = locked_tx(db, conn)
         require(tx.epoch == epoch, "LIBRARY_EPOCH_CHANGED", "Job library changed")
+        yield tx
+
+
+def internal(db, epoch, action):
+    with locked_epoch(db, epoch) as tx:
         result = action(tx)
         tx.flush_head()
         return result

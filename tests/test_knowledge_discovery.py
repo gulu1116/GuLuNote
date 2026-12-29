@@ -123,6 +123,26 @@ def test_real_pdf_extraction_page_citations_and_saved_sources(client, db, monkey
     assert client.get("/api/v1/notes/" + note["id"]).json()["data"]["markdown"] == note["markdown"]
 
 
+def test_pdf_status_and_preview_leave_the_library_write_marker_unchanged(client, db):
+    from app.infrastructure.schema import heads
+
+    note = post(client, "/notes", title="PDF").json()["data"]
+    content = pdf_bytes(["Read only"])
+    aid = upload(client, note["id"], content)
+
+    def marker():
+        with db.engine.connect() as conn:
+            return tuple(conn.execute(select(heads.c.write_seq, heads.c.first_write_seq)).one())
+
+    before = marker()
+    status = client.get("/api/v1/ai/documents", params={"asset_ids": aid})
+    assert status.json()["data"]["items"][0]["state"] == "not_extracted"
+    after_status = marker()
+    preview = client.get(f"/api/v1/assets/{aid}/pdf")
+    assert preview.status_code == 200 and preview.content == content
+    assert [after_status, marker()] == [before, before]
+
+
 def test_pdf_card_sources_require_the_linked_owner_and_visible_ancestors(client, db):
     from hashlib import sha256
     from app.infrastructure.uow import locked_tx
