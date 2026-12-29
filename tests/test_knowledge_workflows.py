@@ -358,6 +358,9 @@ def test_selection_conflict_never_overwrites_later_edits(client, db, monkeypatch
 
 
 def test_deleted_selection_is_not_exposed_by_request_recovery(client, db, monkeypatch):
+    from sqlalchemy import select, update
+    from app.infrastructure.schema import jobs
+
     n, p = setup(client)
     quote = "不能直接提高连接数。"
     monkeypatch.setattr(
@@ -374,18 +377,30 @@ def test_deleted_selection_is_not_exposed_by_request_recovery(client, db, monkey
         selection={"start": 0, "end": len(quote), "quote": quote, "source_revision": "1"},
     )
     assert r["selection"]["quote"] == quote
+    other = post(client, "/notes", title="unrelated", markdown=quote).json()["data"]
+    control = ask(client, db, p, other, "rewrite",
+                  selection={"start": 0, "end": len(quote), "quote": quote, "source_revision": "1"})
+
+    def payload(conn, job_id):
+        return conn.scalar(select(jobs.c.payload_json).where(jobs.c.id == job_id))
+
+    with db.engine.begin() as conn:
+        untouched = payload(conn, control["job_id"])
+        original = payload(conn, r["job_id"])
+        original.update(nested={"selection": "keep", "frozen": [1, True, None]}, context_summary={"count": 3})
+        conn.execute(update(jobs).where(jobs.c.id == r["job_id"]).values(payload_json=original))
     assert recycle(client, "note", n["id"], "1").status_code == 200
     preview = post(client, "/trash/previews", target_type="note", target_id=n["id"]).json()["data"]
     post(client, "/deletions", preview_token=preview["preview_token"])
     assert run_once(db)
     current = client.get("/api/v1/ai/requests/" + r["id"])
     assert current.json()["data"]["state"] == "sources_deleted" and quote not in current.text
-    from sqlalchemy import select
-    from app.infrastructure.schema import jobs
-
     with db.engine.connect() as conn:
-        payload = conn.scalar(select(jobs.c.payload_json).where(jobs.c.id == r["job_id"]))
-        assert "selection" not in payload
+        cleaned = payload(conn, r["job_id"])
+        assert "selection" not in cleaned
+        assert cleaned == {k: v for k, v in original.items()
+                           if k not in {"selection", "apply_origin", "context_summary", "frozen"}}
+        assert payload(conn, control["job_id"]) == untouched
 
 
 def test_saved_answer_keeps_source_watch_and_requires_confirmation_to_refresh(

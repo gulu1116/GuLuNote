@@ -162,7 +162,7 @@ def test_expired_ai_jobs_need_confirmation_even_with_attempts_left(db):
 
 
 def test_background_registration_keeps_api_hook_order(client):
-    from app.modules.ai import automation, documents, service as ai
+    from app.modules.ai import automation, service as ai, withdrawal
     from app.modules.assets import service as assets
     from app.modules.captures import inline
     from app.modules.notes import service as notes
@@ -181,7 +181,7 @@ def test_background_registration_keeps_api_hook_order(client):
         assert notes.version_hooks == [assets.version]
         assert notes.delete_hooks == [
             indexing.remove, tasks.note_deleted, assets.deleted, writing.deleted,
-            documents.cleanup_note, ai.invalidate,
+            withdrawal.delete_notes,
         ]
 
 

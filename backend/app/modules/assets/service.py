@@ -8,6 +8,7 @@ from pathlib import Path
 from sqlalchemy import select, update, delete, or_
 from app.core.errors import Problem, require
 from app.core.types import uid, now, uuid_v4
+from app.modules.ai.withdrawal import invalidate
 from app.modules.notes import service as notes
 from app.worker.jobs import publish
 from .dependencies import dependencies
@@ -403,9 +404,7 @@ def remove(db, job):
                     "FILE_CORRUPT", "Original changed after confirmation")
             source.unlink()
         (db.config.root / "thumbnails" / f"{aid}.png").unlink(missing_ok=True)
-        from app.modules.ai.documents import cleanup_asset
-
-        cleanup_asset(tx, aid)
+        invalidate(tx, "pdf", [aid])
         tx.conn.execute(update(assets).where(assets.c.id == aid).values(state="deleted"))
         return {"deleted": True}
 

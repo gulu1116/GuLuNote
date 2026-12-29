@@ -1,13 +1,11 @@
 """Source snapshots and local change detection for confirmed knowledge outputs."""
 
-from sqlalchemy import select, update
 from app.core.types import digest
 from app.core.errors import Problem
 from app.modules.notes import service as notes
 from app.modules.catalog.service import path
 from . import task_history
 from . import global_extras, retrieval, sources
-from .schema import knowledge_cards
 
 
 def snapshot(tx, evidence):
@@ -68,47 +66,3 @@ def inspect(tx, snapshots, request_id=None):
             )
         result.append(item)
     return result
-
-
-def forget(tx, kind, ids):
-    """Withdraw generated text but retain user notes and the original per-source revision steps."""
-    order = {id: i for i, id in enumerate(ids)}
-
-    def key(source):
-        if kind == "note":
-            return source.get("note_id")
-        if source.get("kind") == kind:
-            return source.get("id")
-
-    table = knowledge_cards
-    for card in tx.conn.execute(select(
-        table.c.id, table.c.note_id, table.c.kind, table.c.sources_json, table.c.payload_json, table.c.revision
-    ).where(table.c.library_id == tx.lid)):
-        current = {key(s) for s in card.sources_json} & order.keys()
-        if kind == "note" and card.note_id in order:
-            current.add(card.note_id)
-        payload = card.payload_json
-        history, changed = [], current.copy()
-        for entry in payload.get("history", []):
-            removed = {key(s) for s in entry["sources"]} & order.keys()
-            if removed:
-                # A shared snapshot used to disappear on the first matching deletion.
-                changed.add(min(removed, key=order.get))
-            else:
-                history.append(entry)
-        if not changed:
-            continue
-        values = {}
-        if current:
-            values["body"] = ""
-            values["sources_json"] = [
-                {**s, "excerpt": "", "title": "来源已删除", "path": []} if key(s) in order else s
-                for s in card.sources_json
-            ]
-            if card.kind == "study":
-                values["title"] = "来源不可用的回顾卡"
-            payload = {k: v for k, v in payload.items()
-                       if k in {"user_notes", "paused", "due_date", "interval", "scope_ref"}}
-            payload["source_deleted"] = True
-        tx.conn.execute(update(table).where(table.c.id == card.id).values(
-            **values, revision=card.revision + len(changed), payload_json={**payload, "history": history}))

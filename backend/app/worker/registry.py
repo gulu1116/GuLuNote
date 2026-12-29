@@ -6,7 +6,7 @@ handlers = {}
 def load_handlers(*, api=False):
     if handlers and not api:
         return
-    from app.modules.ai import automation, documents, service as ai
+    from app.modules.ai import automation, documents, service as ai, withdrawal
     from app.modules.assets import service as assets
     from app.modules.notes import history_limit, service as notes
     from app.modules.search import indexing
@@ -21,11 +21,11 @@ def load_handlers(*, api=False):
             return
         notes.save_hooks[:] = [indexing.index, assets.saved, automation.on_save, inline.saved]
         notes.delete_hooks[:] = [indexing.remove, tasks.note_deleted, assets.deleted, writing.deleted,
-                                 documents.cleanup_note, ai.invalidate]
+                                 withdrawal.delete_notes]
     else:
         notes.save_hooks[:] = [assets.saved, automation.on_save, indexing.index]
         notes.delete_hooks[:] = [assets.deleted, tasks.note_deleted, indexing.remove,
-                                 documents.cleanup_note, ai.invalidate, writing.deleted]
+                                 withdrawal.delete_notes, writing.deleted]
     notes.version_hooks[:] = [assets.version]
     handlers.update(
         delete=notes.cleanup, thumbnail=assets.thumbnail, asset_delete=assets.remove,

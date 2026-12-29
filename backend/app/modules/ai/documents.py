@@ -148,21 +148,6 @@ def evidence(tx, scope, allowed, words):
     return rows, coverage
 
 
-def cleanup_note(tx, ids):
-    from app.modules.assets.schema import assets
-
-    tx.conn.execute(
-        delete(documents).where(
-            documents.c.asset_id.in_(select(assets.c.id).where(assets.c.owner_note_id.in_(ids)))
-        )
-    )
-
-
-def cleanup_asset(tx, id):
-    tx.conn.execute(delete(documents).where(documents.c.asset_id == id))
-    sources.invalidate(tx, "pdf", [id])
-
-
 def register(app):
     db = app.state.db
 

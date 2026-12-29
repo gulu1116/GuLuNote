@@ -1,6 +1,6 @@
 """Source access and revision checks shared by answers, tools and confirmed actions."""
 
-from sqlalchemy import select, update, delete
+from sqlalchemy import select
 from app.core.errors import require
 from app.core.types import digest
 from app.modules.search.service import scope_query
@@ -233,28 +233,3 @@ def task_source(t, limit=2000):
         state="active",
         excerpt=f"事项：{t['title']}\n状态：{'已完成' if t['completed_at'] else '未完成'}\n计划类型：{t['plan_kind']}\n计划起始：{t['plan_start'] or '未安排'}\n截止：{t['due_date'] or '未设置'}\n最近修改：{t['updated_at']}\n说明：{t['description'][:limit]}",
     )
-
-
-def invalidate(tx, kind, ids):
-    from app.infrastructure.schema import jobs
-    from .schema import events
-    from .knowledge_sources import forget
-
-    forget(tx, kind, ids)
-    # Note deletion also withdraws citations of an attached PDF.
-    affected = (citations.c.note_id.in_(ids) if kind == "note" else
-                (citations.c.source_kind == kind) & citations.c.source_id.in_(ids))
-    request_ids = set(tx.conn.scalars(select(citations.c.request_id).where(affected)))
-    if not request_ids:
-        return
-    by_request = requests.c.id.in_(request_ids)
-    for jid, payload in tx.conn.execute(select(jobs.c.id, jobs.c.payload_json).where(
-        jobs.c.id.in_(select(requests.c.job_id).where(by_request))
-    )):
-        for key in ("selection", "apply_origin", "frozen", "context_summary"):
-            payload.pop(key, None)
-        tx.conn.execute(update(jobs).where(jobs.c.id == jid).values(payload_json=payload))
-
-    tx.conn.execute(update(requests).where(by_request).values(state="sources_deleted", result_json=None))
-    tx.conn.execute(delete(events).where(events.c.request_id.in_(request_ids)))
-    tx.conn.execute(update(citations).where(affected).values(state="deleted", excerpt="", title="", path_json=[]))

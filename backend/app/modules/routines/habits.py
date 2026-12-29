@@ -10,6 +10,7 @@ from sqlalchemy.dialects.mysql import insert
 
 from app.core.errors import require
 from app.core.types import Command, digest, uid
+from app.modules.ai.withdrawal import invalidate
 from app.modules.captures import diary
 from app.modules.notes import service as notes
 from app.modules.projects.schema import areas
@@ -323,8 +324,6 @@ def change(tx, cmd, clock, flags):
             "PREVIEW_REQUIRED",
             "请先归档并核对清除范围。",
         )
-        from app.modules.ai.sources import invalidate
-
         invalidate(tx, "habit", [cmd.id])
         tx.conn.execute(delete(c).where(c.c.library_id == tx.lid, c.c.habit_id == cmd.id))
         tx.conn.execute(delete(h).where(h.c.library_id == tx.lid, h.c.id == cmd.id))

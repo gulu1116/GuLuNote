@@ -1,7 +1,7 @@
 """Submit reviewed AI requests and run fenced worker jobs."""
 
 from app.modules import features
-from sqlalchemy import select, update, delete
+from sqlalchemy import select, update
 from app.core.types import now, uid
 from app.core.errors import require, Problem
 from app.infrastructure.uow import internal
@@ -10,9 +10,9 @@ from app.worker.jobs import enqueue, publish, fenced
 from app.infrastructure.schema import jobs
 from .analysis_context import analyze_parts, MAX_PARTS
 from .configuration import provider
-from .schema import requests, citations, analyses, events, operations, batches, sessions
+from .schema import requests, citations, analyses, events, sessions
 from .provider import invoke
-from . import automation, rule_access, preparation, scope, sources, workflow_generation, global_context
+from . import automation, rule_access, preparation, scope, workflow_generation, global_context
 from .commands import Analysis
 
 NO_MATCHES = "本次检索未找到足够依据，请补充关键词或调整范围。"
@@ -327,20 +327,6 @@ def run(db, job):
             ).values(dispatch_state="late", state="needs_confirmation", result_json=result))
         internal(db, job["epoch"], late)
         raise
-
-
-def invalidate(tx, ids):
-    sources.invalidate(tx, "note", ids)
-    tx.conn.execute(delete(operations).where(operations.c.note_id.in_(ids)))
-    selected = set(ids)
-    for bid, items in tx.conn.execute(select(batches.c.id, batches.c.items_json)
-                                      .where(batches.c.library_id == tx.lid)):
-        if any(item["note_id"] in selected for item in items):
-            tx.conn.execute(update(batches).where(batches.c.id == bid).values(items_json=[
-                {**item, "title": "已删除笔记"} if item["note_id"] in selected else item
-                for item in items
-            ]))
-    tx.conn.execute(delete(analyses).where(analyses.c.note_id.in_(ids)))
 
 
 def test_provider(db, job):
