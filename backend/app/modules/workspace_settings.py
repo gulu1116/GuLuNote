@@ -8,7 +8,7 @@ from fastapi import Request
 from pydantic import Field, StrictInt
 from sqlalchemy import select, update
 from app.core.errors import Problem, require
-from app.core.types import Input, Command, Counter
+from app.core.types import Counter, Input, Write
 from app.infrastructure.edit import proof, check
 from app.infrastructure.schema import libraries, jobs, settings
 from app.infrastructure.uow import locked_tx
@@ -25,9 +25,7 @@ class Change(Input):
     expected_revision: Counter
 
 
-class Preview(Command):
-    library_id: str
-    authorization_version: Counter
+class Preview(Write):
     expected_revision: Counter
     changes: list[Change] = Field(min_length=1, max_length=len(features.DEFAULTS))
     preset: Literal["custom"] = "custom"

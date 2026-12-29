@@ -6,9 +6,8 @@ from pydantic import Field, ValidationError
 from sqlalchemy import select
 
 from app.core.errors import require
-from app.core.types import Input, canonical
+from app.core.types import Id, Input, canonical
 from app.modules.captures.access import permit
-from app.modules.captures.models import Id
 from app.modules.notes.schema import notes
 from app.modules.projects import relations
 from app.modules.projects.schema import project_links as edges, projects

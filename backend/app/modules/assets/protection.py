@@ -14,6 +14,7 @@ from app.infrastructure.edit import check
 from .dependencies import dependencies, protections
 from app.worker.jobs import enqueue
 from .schema import refs, assets
+from .service import require_id
 
 
 class Pin(Command):
@@ -66,12 +67,7 @@ def device_guard(db, tx, nid, cmd):
     check(cmd, row, cmd.expected_revision)
     require(cmd.library_id == tx.lid and cmd.authorization_version == row["authorization_version"],
             "EDIT_TOKEN_INVALID", "Reopen the original note")
-    try:
-        device = UUID(cmd.device_id or "")
-        require(str(device) == cmd.device_id and device.version == 4,
-                "INVALID_INPUT", "Invalid device", 422)
-    except ValueError:
-        require(False, "INVALID_INPUT", "Invalid device", 422)
+    require_id(cmd.device_id, "device")
     # v5 keeps owner-scope holds disjoint from legacy v4 writer-only pins.
     holder = str(uuid5(UUID(tx.epoch), ":".join((tx.lid, nid, cmd.device_id, cmd.writer_id))))
     files = tx.conn.execute(select(assets).where(
@@ -120,11 +116,7 @@ def register(app):
     @app.put("/api/v1/notes/{id}/draft-assets")
     def draft_assets(id: str, cmd: Pin, request: Request):
         def action(tx):
-            try:
-                require(str(UUID(cmd.writer_id)) == cmd.writer_id and UUID(cmd.writer_id).version == 4,
-                        "INVALID_INPUT", "Invalid writer", 422)
-            except ValueError:
-                require(False, "INVALID_INPUT", "Invalid writer", 422)
+            require_id(cmd.writer_id, "writer")
             if cmd.action:
                 if cmd.action != "hold":
                     require(app.state.management, "LOCAL_ONLY", "Use the management endpoint", 403)

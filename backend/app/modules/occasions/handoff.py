@@ -5,7 +5,7 @@ from fastapi import Request
 from pydantic import Field
 from sqlalchemy import select
 from app.core.errors import require
-from app.core.types import Input, Expected, uid, digest, name_parts
+from app.core.types import Id, Input, Expected, uid, digest, name_parts
 from app.infrastructure.edit import check, proof
 from app.modules.notes.proofs import note_proof
 from app.infrastructure.uow import locked_tx
@@ -17,7 +17,6 @@ from app.modules.ai.history import readable
 from app.modules.ai.schema import requests, citations
 from app.modules.captures import inline, conversion
 from app.modules.notes.document_parser import TEMPLATES
-from app.modules.captures.models import Id
 from app.modules.notes import service as notes
 from app.modules.notes.schema import notes as note_table
 from app.modules.catalog.queries import blocked_folders

@@ -7,7 +7,7 @@ from app.platform import locks
 from pathlib import Path
 from sqlalchemy import select, update, delete, or_
 from app.core.errors import Problem, require
-from app.core.types import uid, now
+from app.core.types import uid, now, uuid_v4
 from app.modules.notes import service as notes
 from app.worker.jobs import publish
 from .dependencies import dependencies
@@ -75,17 +75,21 @@ def video_allowed(tx, name, mime):
         )
 
 
+def require_id(value, label):
+    try:
+        uuid_v4(value or "")
+    except ValueError:
+        raise Problem("INVALID_INPUT", f"Invalid {label}", 422) from None
+
+
 def create(tx, cmd):
     cid = getattr(cmd, "capture_id", None)
     require((cid is None) != (cmd.note_id is None), "INVALID_INPUT", "Choose one owner", 422)
     if cid is not None:
-        from app.modules.captures import access, models
+        from app.modules.captures import access
         from app.modules.captures.schema import captures
         access.permit(tx, "capture")
-        try:
-            models.uuid4(cid)
-        except ValueError:
-            require(False, "INVALID_INPUT", "Invalid capture ID", 422)
+        require_id(cid, "capture ID")
         require(cmd.library_id == tx.lid and cmd.authorization_version == str(tx.head["authorization_version"]),
                 "AUTHORIZATION_CHANGED", "Check capture permissions", 403)
         require(not tx.conn.scalar(select(captures.c.capture_id).where(captures.c.capture_id == cid)),

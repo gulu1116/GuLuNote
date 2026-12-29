@@ -7,11 +7,10 @@ from typing import Literal
 from sqlalchemy import delete, select, update
 
 from app.core.errors import require
-from app.core.types import digest, uid
+from app.core.types import Write, digest, uid
 from app.infrastructure.edit import proof, check
 from app.infrastructure.schema import events
 from app.modules.captures import access, diary
-from app.modules.captures.models import Write
 from app.modules.captures.schema import period_bindings as bindings, captures
 from app.modules.notes import service
 from app.modules.notes.commands import NoteDraft

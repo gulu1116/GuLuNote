@@ -11,7 +11,7 @@ from pydantic import Field, StrictBool, model_validator
 from sqlalchemy import select, update
 
 from app.core.errors import Problem, require
-from app.core.types import Input, digest, iso, now, uid
+from app.core.types import Id, Input, digest, iso, now, uid
 from app.infrastructure.edit import check, proof
 from app.modules.notes.proofs import note_proof
 from app.modules.tasks.links import task_proof
@@ -31,7 +31,7 @@ from app.modules.tasks.commands import TaskDraft
 from app.modules.transfer.links import rewrite
 
 from . import access, diary, inline, service, queries
-from .models import Id, Modify
+from .models import Modify
 from .schema import conversions as v, captures
 
 

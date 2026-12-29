@@ -3,13 +3,14 @@ from fastapi import Query, Request
 from sqlalchemy import select
 
 from app.core.errors import Problem, require
+from app.core.types import Write
 from app.infrastructure.uow import locked_tx
 from app.http import response, write_command
 from app.modules import features
 from app.modules.notes import service as notes
 
 from . import diary, service, access, inline, conversion, queries
-from .models import Attach, Create, Modify, Patch, Write
+from .models import Attach, Create, Modify, Patch
 from .schema import period_bindings as p
 
 

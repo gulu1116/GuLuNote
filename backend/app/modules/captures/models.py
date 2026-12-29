@@ -1,31 +1,14 @@
 from datetime import date
-from typing import Annotated, Literal
-from uuid import UUID
+from typing import Literal
 
-from pydantic import AfterValidator, AwareDatetime, Field, StrictBool, field_validator
+from pydantic import AwareDatetime, Field, StrictBool, field_validator
 
-from app.core.types import Command, Counter, Expected
-
-
-def uuid4(value: str):
-    parsed = UUID(value)
-    if str(parsed) != value or parsed.version != 4:
-        raise ValueError("Expected UUIDv4")
-    return value
+from app.core.types import Counter, Id, Write
 
 
-Id = Annotated[str, AfterValidator(uuid4)]
-
-
-class Write(Command):
-    library_id: str
-    authorization_version: Counter
-
-
-class Modify(Expected):
-    library_id: str
-    authorization_version: Counter
+class Modify(Write):
     edit_token: str
+    expected_revision: Counter
 
 
 class Create(Write):

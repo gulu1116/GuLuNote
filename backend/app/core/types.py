@@ -16,6 +16,16 @@ def uint64(value):
 Counter = Annotated[str, Field(pattern=r"^(0|[1-9][0-9]{0,19})$"), AfterValidator(uint64)]
 
 
+def uuid_v4(value: str, *, message="Expected UUIDv4"):
+    parsed = UUID(value)
+    if str(parsed) != value or parsed.version != 4:
+        raise ValueError(message)
+    return value
+
+
+Id = Annotated[str, AfterValidator(uuid_v4)]
+
+
 def uid():
     return str(uuid4())
 
@@ -70,10 +80,12 @@ class Command(Input):
     def uuid_string(cls, value):
         if value is None:
             raise ValueError("UUID required")
-        parsed = UUID(value)
-        if str(parsed) != value or parsed.version != 4:
-            raise ValueError("必须使用小写标准 UUIDv4")
-        return value
+        return uuid_v4(value, message="必须使用小写标准 UUIDv4")
+
+
+class Write(Command):
+    library_id: str
+    authorization_version: Counter
 
 
 class Expected(Command):
