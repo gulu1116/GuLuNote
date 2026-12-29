@@ -7,8 +7,6 @@ from . import service
 
 def register(app):
     db = app.state.db
-    if service.deleted not in notes.delete_hooks:
-        notes.delete_hooks.append(service.deleted)
 
     @app.get("/api/v1/writing/{nid}")
     def read(nid: str, request: Request):

@@ -39,7 +39,7 @@ def run_once(db):
 def load_handlers():
     from importlib import import_module
 
-    for name in ("notes", "assets", "tasks", "ai", "transfer"):
+    for name in ("notes", "assets", "tasks", "ai", "transfer", "writing"):
         import_module(f"app.modules.{name}.service")
 
 

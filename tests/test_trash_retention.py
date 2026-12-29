@@ -190,3 +190,51 @@ def test_existing_retention_uses_newest_member_and_does_not_starve_others(client
         assert internal(db, client.epoch, lambda tx: expire(tx, stamp+31*86400)) == expected
     drain(db)
     assert not client.get("/api/v1/trash").json()["data"]["items"]
+
+
+def test_worker_expiry_cleans_only_writing_data_of_permanently_deleted_notes(client, db):
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    import app
+    from app.modules.writing.schema import drafts, goals
+    from test_writing import original
+
+    old, recent, active = [post(client, "/notes", title=t).json()["data"]["id"]
+                           for t in ("old", "recent", "active")]
+    for nid in (old, recent, active):
+        proof = original(client, nid)
+        path = "/writing/" + nid
+        assert post(client, path, **proof, action="add", body="keep-" + nid).is_success
+        assert post(client, path, **proof, action="goal", target=2000).is_success
+    for nid in (old, recent):
+        assert recycle(client, "note", nid, "1").is_success
+    with db.engine.begin() as conn:
+        conn.execute(update(notes).where(notes.c.id == old).values(trashed_at=now() - timedelta(days=60)))
+    assert configure(client, 30).is_success
+
+    # The API has already registered its handlers in the test process. Start a worker without it.
+    subprocess.run([sys.executable, "-c", """
+from app.core.config import Config
+from app.infrastructure.db import Database
+from app.worker.main import load_handlers, run_once
+
+db = Database(Config.load())
+assert db.config.mode == "test" and "test" in db.config.root.parts
+assert db.engine.url.database.startswith("gulunote_test")
+db.verify()
+load_handlers()
+from app.worker.maintenance import collect
+collect(db)
+for _ in range(10):
+    if not run_once(db):
+        break
+db.engine.dispose()
+"""], cwd=Path(app.__file__).resolve().parents[1], check=True, timeout=60)
+
+    with db.engine.connect() as conn:
+        assert dict(conn.execute(select(notes.c.id, notes.c.state)).all()) == {active: "active", recent: "trashed"}
+        assert dict(conn.execute(select(drafts.c.note_id, drafts.c.body)).all()) == {
+            nid: "keep-" + nid for nid in (active, recent)}
+        assert set(conn.scalars(select(goals.c.note_id))) == {active, recent}
