@@ -23,17 +23,11 @@ def task_proof(db, conn, library, row):
         notes.c.state == "active",
         notes.c.folder_id.not_in(blocked),
     )
-    links = list(
-        conn.execute(
-            select(
-                edges.c.note_id, edges.c.is_broken, edges.c.note_id.in_(available)
-            )
-            .where(edges.c.task_id == row["id"])
-            .order_by(edges.c.note_id)
-        )
-    )
-    state = public(row)
-    state["links"] = [list(r) for r in links]
+    query = select(edges.c.note_id, edges.c.is_broken, edges.c.note_id.in_(available)).where(
+        edges.c.task_id == row["id"]
+    ).order_by(edges.c.note_id)
+    links = [list(r) for r in conn.execute(query)]
+    state = dict(public(row), links=links)
     return {**proof(db, conn, library, "task", row, state), "note_ids": [r[0] for r in links]}
 
 

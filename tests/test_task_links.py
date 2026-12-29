@@ -24,6 +24,32 @@ def origin(row):
     }
 
 
+def test_task_edit_keeps_unavailable_links_until_explicit_removal(client, sql_calls):
+    from test_note_lifecycle import recycle
+    from test_notes import post
+
+    a, b = [post(client, "/notes", title=k).json()["data"]["id"] for k in ("可用", "删除")]
+    task = post(client, "/tasks", title="联动", note_ids=[a, b]).json()["data"]
+    path = "/api/v1/tasks/" + task["id"]
+    assert recycle(client, "note", b, "1").status_code == 200
+    current = client.get(path).json()["data"]
+    only = {"note_ids": [a], "title": "不可丢失隐藏的关联"}
+    stale = client.put(path, json={**origin(task), "operation_id": uid(), **only})
+    assert stale.status_code == 409 and stale.json()["error"]["code"] == "REVISION_CONFLICT"
+    dropped = client.put(path, json={**origin(current), "operation_id": uid(), **only})
+    assert dropped.status_code == 409 and dropped.json()["error"]["message"] == "Keep all links and refresh"
+    sql_calls.clear()
+    changed = client.put(path, json={**origin(current), "operation_id": uid(), "title": "更名"}).json()["data"]
+    assert changed["note_ids"] == sorted([a, b])
+    assert [r["note_id"] for r in changed["note_links"] if r["is_broken"]] == [b]
+    keep = dict(fields=dict(description="保留其他关联"), remove_note_ids=[b])
+    removed = client.patch(path, json={**origin(changed), "operation_id": uid(), **keep}).json()["data"]
+    assert removed["note_ids"] == [a] and removed["note_task_counts"] == {a: 1, b: 0}
+    assert int(removed["revision"]) == int(changed["revision"]) + 1
+    assert not any("SELECT task_note_links.note_id FROM task_note_links" in " ".join(q.split())
+                   for q in sql_calls)
+
+
 def test_task_links(db):
     with TestClient(create_app(db.config, management=True)) as client:
         boot = client.get("/api/v1/bootstrap").json()["data"]

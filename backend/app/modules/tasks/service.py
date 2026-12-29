@@ -3,12 +3,14 @@ from itertools import batched, groupby
 from sqlalchemy import delete, select, update
 from app.core.types import uid, now
 from app.core.errors import require
+from app.infrastructure.edit import check
 from app.modules.notes import service as notes
 from app.modules.properties import TASK_FIELDS
 from app.modules.reminders import service as reminders
 from .commands import TaskDraft
 from .graph import check_blockers
-from .links import projected, update_availability
+from .links import projected, signed, task_proof, update_availability
+from .read import find
 from .schema import tasks, task_links
 from . import dates, schedule
 
@@ -83,11 +85,22 @@ def create_tasks(tx, drafts):
         yield from (row["id"] for row, _, _ in batch)
 
 
-def edit(tx, old, cmd, *, patch, db=None):
+def execute(db, tx, id, cmd, action):
+    """One locked edit proof, including unavailable note links. Sign the result after applying changes."""
+    old = find(tx.conn, tx.lid, id)
+    current = task_proof(db, tx.conn, tx.library, old)
+    check(cmd, current, cmd.expected_revision)
+    if action in ("edit", "patch"):
+        edit(db, tx, old, cmd, set(current["note_ids"]), patch=action == "patch")
+    elif action == "undo":
+        undo(tx, old, cmd.event_id)
+    else:
+        transition(tx, old, action, getattr(cmd, "reason", None))
+    return signed(db, tx, id, cmd.remove_note_ids if action == "patch" else ())
+
+
+def edit(db, tx, old, cmd, existing, *, patch):
     require(not old["trashed_at"] and not old["cancelled_at"], "REVISION_CONFLICT", "Inactive task")
-    existing = set(tx.conn.scalars(
-        select(task_links.c.note_id).where(task_links.c.task_id == old["id"])
-    ))
     if patch:
         add, remove = set(cmd.add_note_ids), set(cmd.remove_note_ids)
         require(not add & remove, "INVALID_INPUT", "Conflicting link changes", 422)

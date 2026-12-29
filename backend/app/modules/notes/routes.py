@@ -284,12 +284,9 @@ def register(app):
     def restore_trash(kind: Literal["note", "folder", "task"], id: str, cmd: RecoverGroup, request: Request):
         def action(tx):
             if kind == "task":
-                from app.modules.tasks import links, service as task_service
-                from app.modules.tasks.read import find
-                old = find(tx.conn, tx.lid, id)
-                check(cmd, links.task_proof(db, tx.conn, tx.library, old), cmd.expected_revision)
-                task_service.transition(tx, old, "restore")
-                return links.signed(db, tx, id)
+                from app.modules.tasks.service import execute
+
+                return execute(db, tx, id, cmd, "restore")
             # transact has already checked any supplied version against the locked head.
             # Older requests may omit it only when replaying a committed result.
             require(cmd.authorization_version is not None, "AUTHORIZATION_CHANGED",

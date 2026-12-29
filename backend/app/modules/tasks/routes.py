@@ -106,22 +106,16 @@ def register(app):
             details={"recovery": "refresh"},
         )
 
-    def modify(id, cmd, request, *, patch):
-        def execute(tx):
-            old = find(tx.conn, tx.lid, id)
-            check(cmd, links.task_proof(db, tx.conn, tx.library, old), cmd.expected_revision)
-            service.edit(tx, old, cmd, patch=patch, db=db)
-            return links.signed(db, tx, id, cmd.remove_note_ids if patch else ())
-
-        return write_command(request, cmd, execute)
+    def change(request, id, cmd, action):
+        return write_command(request, cmd, lambda tx: service.execute(db, tx, id, cmd, action))
 
     @app.put("/api/v1/tasks/{id}")
     def edit(id: str, cmd: Edit, request: Request):
-        return modify(id, cmd, request, patch=False)
+        return change(request, id, cmd, "edit")
 
     @app.patch("/api/v1/tasks/{id}")
     def patch_task(id: str, cmd: Patch, request: Request):
-        return modify(id, cmd, request, patch=True)
+        return change(request, id, cmd, "patch")
 
     @app.post("/api/v1/tasks/{id}/schedule-preview")
     def schedule_preview(id: str, cmd: Patch, request: Request):
@@ -133,41 +127,29 @@ def register(app):
             check(cmd, links.task_proof(db, conn, tx.library, old), cmd.expected_revision)
             return response(request, schedule.preview(db, tx, old, cmd), tx.epoch)
 
-    def transition(request, id, cmd, action):
-        def execute(tx):
-            old = find(tx.conn, tx.lid, id)
-            check(cmd, links.task_proof(db, tx.conn, tx.library, old), cmd.expected_revision)
-            if action == "undo":
-                service.undo(tx, old, cmd.event_id)
-            else:
-                service.transition(tx, old, action, getattr(cmd, "reason", None))
-            return links.signed(db, tx, id)
-
-        return write_command(request, cmd, execute)
-
     @app.put("/api/v1/tasks/{id}/completion")
     def completion(id: str, cmd: Complete, request: Request):
-        return transition(request, id, cmd, "complete" if cmd.completed else "reopen")
+        return change(request, id, cmd, "complete" if cmd.completed else "reopen")
 
     @app.post("/api/v1/tasks/{id}/cancel")
     def cancel(id: str, cmd: Cancel, request: Request):
-        return transition(request, id, cmd, "cancel")
+        return change(request, id, cmd, "cancel")
 
     @app.post("/api/v1/tasks/{id}/reopen")
     def reopen(id: str, cmd: Expected, request: Request):
-        return transition(request, id, cmd, "reopen_cancelled")
+        return change(request, id, cmd, "reopen_cancelled")
 
     @app.post("/api/v1/tasks/{id}/undo")
     def undo(id: str, cmd: Undo, request: Request):
-        return transition(request, id, cmd, "undo")
+        return change(request, id, cmd, "undo")
 
     @app.post("/api/v1/tasks/{id}/delete")
     def remove(id: str, cmd: Expected, request: Request):
-        return transition(request, id, cmd, "delete")
+        return change(request, id, cmd, "delete")
 
     @app.post("/api/v1/tasks/{id}/restore")
     def restore(id: str, cmd: Expected, request: Request):
-        return transition(request, id, cmd, "restore")
+        return change(request, id, cmd, "restore")
 
     @app.get("/api/v1/settings")
     def get_settings(request: Request):
