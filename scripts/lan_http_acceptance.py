@@ -16,12 +16,48 @@ from app.modules.ai.schema import requests
 from workspace_browser import ensure_test_origin
 
 
-def run(origin, lan_origin, output):
-    ensure_test_origin(origin)
-    output.mkdir(parents=True, exist_ok=True)
-    local = httpx.Client(base_url=origin + "/api/v1", trust_env=False, timeout=15)
-    boot = local.get("/bootstrap").json()["data"]
-    local.headers["x-csrf-token"] = boot["csrf_token"]
+def check_browser(local, lan_origin, output):
+    errors = []
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        page = browser.new_page(viewport={"width": 1100, "height": 900})
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.goto(lan_origin + "/inbox")
+        expect(page.get_by_role("button", name="新建笔记", exact=True).first).to_be_visible()
+        assert page.evaluate("isSecureContext") is False
+        assert page.evaluate("typeof crypto.randomUUID") == "undefined"
+        page.get_by_role("button", name="新建笔记", exact=True).first.click()
+        expect(page.get_by_label("笔记标题", exact=True)).to_be_visible()
+        page.get_by_label("笔记标题", exact=True).fill("HTTP局域网验收")
+        page.get_by_role("tab", name="富文本", exact=True).click()
+        rich = page.get_by_role("textbox", name="富文本正文", exact=True)
+        rich.fill("无需证书的局域网输入")
+        page.get_by_role("button", name="笔记更多操作", exact=True).click()
+        page.get_by_role("menuitem", name="创建历史版本", exact=True).click()
+        nid = page.url.rsplit("/", 1)[1]
+        for _ in range(100):
+            if local.get("/notes/" + nid).json()["data"]["markdown"] == "无需证书的局域网输入":
+                break
+            time.sleep(0.1)
+        else:
+            raise AssertionError("HTTP write did not persist")
+        page.reload()
+        expect(page.locator('.writing-grid[data-mode="read"] .reading-block')).to_contain_text(
+            "无需证书的局域网输入"
+        )
+        page.goto(lan_origin + "/settings/connection")
+        expect(page.get_by_role("button", name="关闭局域网访问", exact=True)).to_be_disabled()
+        expect(page.get_by_role("link", name=lan_origin, exact=True)).to_be_visible()
+        expect(page.locator(".lan-address svg").first).to_have_css("stroke", "none")
+        page.get_by_role("button", name="复制地址", exact=True).first.click()
+        assert not errors, errors
+        page.screenshot(path=str(output / "lan-http-browser.png"), full_page=True)
+        browser.close()
+    return errors
+
+
+def check_lan(local, boot, lan_origin, *, headers=None, output=None):
+    """Verify the advertised HTTP listener with a synthetic AI request."""
 
     def toggle(action):
         r = local.post(
@@ -42,18 +78,19 @@ def run(origin, lan_origin, output):
             time.sleep(0.1)
         raise AssertionError("LAN did not reach requested state")
 
-    errors = []
-    results = {}
     try:
         status = toggle("enable")
-        assert lan_origin in status["urls"]
-        with httpx.Client(base_url=lan_origin + "/api/v1", trust_env=False) as remote:
+        advertised = headers["Origin"] if headers else lan_origin
+        assert advertised in status["urls"]
+        with httpx.Client(
+            base_url=lan_origin + "/api/v1", headers=headers, trust_env=False
+        ) as remote:
             b = remote.get("/bootstrap").json()["data"]
             assert (
                 b["library_id"] == boot["library_id"] and b["capabilities"]["management"] is False
             )
             remote.headers["x-csrf-token"] = b["csrf_token"]
-            remote.headers["origin"] = lan_origin
+            remote.headers["origin"] = advertised
             for path, data in [
                 ("/runtime/lan", {"action": "disable"}),
                 ("/providers", {"kind": "mock", "display_name": "forbidden"}),
@@ -80,42 +117,7 @@ def run(origin, lan_origin, output):
                 ).status_code
                 == 403
             )
-        with sync_playwright() as p:
-            browser = p.chromium.launch(headless=True)
-            page = browser.new_page(viewport={"width": 1100, "height": 900})
-            page.on("pageerror", lambda e: errors.append(str(e)))
-            page.goto(lan_origin + "/inbox")
-            expect(page.get_by_role("button", name="新建笔记", exact=True).first).to_be_visible()
-            assert page.evaluate("isSecureContext") is False
-            assert page.evaluate("typeof crypto.randomUUID") == "undefined"
-            page.get_by_role("button", name="新建笔记", exact=True).first.click()
-            expect(page.get_by_label("笔记标题", exact=True)).to_be_visible()
-            page.get_by_label("笔记标题", exact=True).fill("HTTP局域网验收")
-            page.get_by_role("tab", name="富文本", exact=True).click()
-            rich = page.get_by_role("textbox", name="富文本正文", exact=True)
-            rich.fill("无需证书的局域网输入")
-            page.get_by_role("button", name="笔记更多操作", exact=True).click()
-            page.get_by_role("menuitem", name="创建历史版本", exact=True).click()
-            nid = page.url.rsplit("/", 1)[1]
-            for _ in range(100):
-                if local.get("/notes/" + nid).json()["data"]["markdown"] == "无需证书的局域网输入":
-                    break
-                time.sleep(0.1)
-            else:
-                raise AssertionError("HTTP write did not persist")
-            page.reload()
-            expect(page.locator('.writing-grid[data-mode="read"] .reading-block')).to_contain_text("无需证书的局域网输入")
-            page.goto(lan_origin + "/settings/connection")
-            expect(page.get_by_role("button", name="关闭局域网访问", exact=True)).to_be_disabled()
-            expect(page.get_by_role("link", name=lan_origin, exact=True)).to_be_visible()
-            expect(page.locator(".lan-address svg").first).to_have_css("stroke", "none")
-            page.get_by_role("button", name="复制地址", exact=True).first.click()
-            assert not errors, errors
-            page.screenshot(path=str(output / "lan-http-browser.png"), full_page=True)
-            browser.close()
-        results["http_insecure_context_uuid_write_save_reload_copy_and_management_boundary"] = (
-            "passed"
-        )
+        errors = check_browser(local, lan_origin, output) if output is not None else []
         # Hold one synthetic request open so disabling is tested against an existing SSE connection too.
         db = Database(Config.load())
         with db.engine.begin() as c:
@@ -125,7 +127,7 @@ def run(origin, lan_origin, output):
         started = Event()
 
         def consume():
-            with httpx.Client(trust_env=False, timeout=15) as client:
+            with httpx.Client(headers=headers, trust_env=False, timeout=15) as client:
                 try:
                     with client.stream(
                         "GET", lan_origin + f"/api/v1/ai/requests/{old['id']}/events"
@@ -150,23 +152,33 @@ def run(origin, lan_origin, output):
                 )
             db.engine.dispose()
         try:
-            httpx.get(lan_origin + "/api/v1/health/live", trust_env=False, timeout=2)
+            httpx.get(
+                lan_origin + "/api/v1/health/live", headers=headers, trust_env=False, timeout=2
+            )
         except httpx.HTTPError:
             pass
         else:
             raise AssertionError("disabled LAN still accepts requests")
         assert local.get("/health/ready").is_success
-        results["disable_terminates_existing_stream_and_new_connections_local_remains_ready"] = (
-            "passed"
-        )
-        results["page_errors"] = errors
-        (output / "lan-http-results.json").write_text(
-            json.dumps(results, ensure_ascii=False, indent=2)
-        )
-        print("LAN HTTP browser, management boundary and disable checks passed", flush=True)
+        return errors
     finally:
-        toggle("disable")
-        local.close()
+        if local.get("/runtime/access").json()["data"]["state"] != "disabled":
+            toggle("disable")
+
+
+def run(origin, lan_origin, output):
+    ensure_test_origin(origin)
+    output.mkdir(parents=True, exist_ok=True)
+    with httpx.Client(base_url=origin + "/api/v1", trust_env=False, timeout=15) as local:
+        boot = local.get("/bootstrap").json()["data"]
+        local.headers["x-csrf-token"] = boot["csrf_token"]
+        errors = check_lan(local, boot, lan_origin, output=output)
+    results = {}
+    results["http_insecure_context_uuid_write_save_reload_copy_and_management_boundary"] = "passed"
+    results["disable_terminates_existing_stream_and_new_connections_local_remains_ready"] = "passed"
+    results["page_errors"] = errors
+    (output / "lan-http-results.json").write_text(json.dumps(results, ensure_ascii=False, indent=2))
+    print("LAN HTTP browser, management boundary and disable checks passed", flush=True)
 
 
 if __name__ == "__main__":

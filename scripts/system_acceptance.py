@@ -6,15 +6,12 @@ from pathlib import Path
 import subprocess
 import sys
 import time
-import ipaddress
-from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 import httpx
 from playwright.sync_api import sync_playwright, expect
 from app.core.config import Config
-from cryptography import x509
-from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
+from workspace_browser import ensure_test_origin
+from lan_http_acceptance import check_lan
 
 cfg = Config.load()
 assert cfg.mode == "test" and "test" in cfg.root.parts
@@ -22,38 +19,19 @@ evidence = Path(os.getenv("GULUNOTE_EVIDENCE_DIR", str(cfg.root / "evidence")))
 evidence.mkdir(parents=True, exist_ok=True)
 origin = "http://127.0.0.1:8000"
 
-key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "localhost")])
-cert = (
-    x509.CertificateBuilder()
-    .subject_name(name)
-    .issuer_name(name)
-    .public_key(key.public_key())
-    .serial_number(x509.random_serial_number())
-    .not_valid_before(datetime.now(timezone.utc) - timedelta(minutes=1))
-    .not_valid_after(datetime.now(timezone.utc) + timedelta(days=1))
-    .add_extension(
-        x509.SubjectAlternativeName(
-            [x509.DNSName("localhost"), x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]
-        ),
-        critical=False,
-    )
-    .sign(key, hashes.SHA256())
-)
-cert_path, key_path = cfg.root / "runtime/test-cert.pem", cfg.root / "runtime/test-key.pem"
-cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
-key_path.write_bytes(
-    key.private_bytes(
-        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
-    )
-)
-key_path.chmod(0o600)
+# Exercise the actual LAN listener through loopback, with its private address as the HTTP host.
+lan_host = "192.168.53.40:18082"
+lan_origin = "http://127.0.0.1:18082"
+lan_headers = {"Host": lan_host, "Origin": "http://" + lan_host}
 env = {
     **os.environ,
     "GULUNOTE_PORT": "8000",
-    "GULUNOTE_ORIGINS": origin + ",https://127.0.0.1:8443",
-    "GULUNOTE_TLS_CERT": str(cert_path),
-    "GULUNOTE_TLS_KEY": str(key_path),
+    "GULUNOTE_RENDER_ORIGIN": origin,
+    "GULUNOTE_ORIGINS": origin,
+    "GULUNOTE_LAN_ADDRESSES": lan_host.split(":")[0],
+    "GULUNOTE_LAN_BIND": "127.0.0.1",
+    "GULUNOTE_LAN_PORT": "18082",
+    "GULUNOTE_LAN_PUBLIC_PORT": "18082",
 }
 log = open(evidence / "system-server.log", "w")
 process = subprocess.Popen(
@@ -61,44 +39,66 @@ process = subprocess.Popen(
 )
 results = {}
 try:
-    with httpx.Client(base_url=origin, trust_env=False) as api:
+    with httpx.Client(base_url=origin + "/api/v1", trust_env=False) as api:
         for _ in range(150):
             try:
-                boot = api.get("/api/v1/bootstrap").json()["data"]
+                boot = api.get("/bootstrap").json()["data"]
                 break
             except (httpx.HTTPError, KeyError):
                 assert process.poll() is None, "Supervisor exited before ready"
                 time.sleep(0.1)
         else:
             raise AssertionError("API readiness timeout")
+        ensure_test_origin(origin)
         api.headers["X-CSRF-Token"] = boot["csrf_token"]
 
-        def post(path, **fields):
+        def post(path, *, conflict=None, **fields):
             r = api.post(
-                "/api/v1" + path,
+                path,
                 json={
                     "operation_id": str(uuid4()),
                     "library_epoch": boot["library_epoch"],
                     **fields,
                 },
             )
-            r.raise_for_status()
+            if conflict:
+                assert r.status_code == 409 and r.json()["error"]["code"] == conflict
+                return
+            assert r.is_success, (path, r.status_code, r.json().get("error", {}).get("code"))
             return r.json()["data"]
 
         def current(nid):
-            return api.get("/api/v1/notes/" + nid).json()["data"]
+            return api.get("/notes/" + nid).json()["data"]
 
         def wait_body(nid, body):
             for _ in range(180):
                 if current(nid)["markdown"] == body:
                     return
-                time.sleep(0.1)
+                page.wait_for_timeout(100)
             raise AssertionError(f"Server body mismatch: {current(nid)['markdown']!r}")
 
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(headless=True, args=["--no-sandbox"])
             context = browser.new_context(accept_downloads=True)
             page = context.new_page()
+            page.set_default_timeout(10000)
+
+            def button(name):
+                return page.get_by_role("button", name=name, exact=True)
+
+            def tool(name):
+                button("笔记更多操作").click()
+                page.get_by_role("menuitem", name=name, exact=True).click()
+
+            def attachments(count):
+                name = f"附件 {count}"
+                expect(button("笔记更多操作")).to_be_visible()
+                if button(name).is_visible():
+                    button(name).click()
+                else:
+                    tool(name)
+                return page.get_by_role("dialog", name="附件")
+
             errors = []
             page.on("pageerror", lambda e: errors.append(str(e)))
             page.goto(origin + "/api/v1/health/live")
@@ -110,17 +110,17 @@ try:
             cache_names = page.evaluate("caches.keys()")
             assert "gulunote-shell-obsolete" not in cache_names and "unrelated-cache" in cache_names
             results["service_worker_removes_only_old_application_caches"] = "passed"
-            page.get_by_role("button", name="新建笔记", exact=True).first.click()
+            button("新建笔记").first.click()
             page.locator(".cm-content").wait_for()
             nid = page.url.rsplit("/", 1)[-1]
             page.get_by_label("笔记标题").fill("系统闭环验收")
             page.locator(".cm-content").fill("第一版正文")
             wait_body(nid, "第一版正文")
-            page.get_by_role("button", name="保存版本", exact=True).click()
+            tool("创建历史版本")
             expect(page.get_by_role("status").filter(has_text="留下手动版本")).to_be_visible(
                 timeout=15000
             )
-            assert api.get(f"/api/v1/notes/{nid}/versions").json()["data"]["items"]
+            assert api.get(f"/notes/{nid}/versions").json()["data"]["items"]
             results["create_autosave_manual_history"] = "passed"
 
             second_context = browser.new_context()
@@ -146,47 +146,71 @@ try:
             page.locator(".cm-content").wait_for()
             context.set_offline(True)
             page.locator(".cm-content").fill("新标签页可恢复的离线草稿")
-            page.wait_for_timeout(500)
+            expect(page.get_by_text("有本机修改", exact=True)).to_be_visible()
             page.close()
             page = context.new_page()
+            page.set_default_timeout(10000)
             page.on("pageerror", lambda e: errors.append(str(e)))
             page.goto(origin + "/notes/" + nid)
-            page.get_by_role("button", name="恢复此草稿", exact=True).wait_for(timeout=20000)
-            page.get_by_role("button", name="恢复此草稿", exact=True).click()
+            versions = page.locator(".draft-comparison pre")
+            expect(versions.first).to_contain_text("新标签页可恢复的离线草稿", timeout=20000)
+            expect(versions.last).to_contain_text("另一设备修改")
+            button("核对并手工合并").click()
+            expect(page.get_by_label("核对并编辑合并正文")).to_have_value(
+                "新标签页可恢复的离线草稿"
+            )
+            button("采用合并正文").click()
+            button("采用所选内容").click()
+            expect(versions).to_have_count(0)
             page.get_by_role("tab", name="Markdown", exact=True).click()
             expect(page.locator(".cm-content")).to_have_text("新标签页可恢复的离线草稿")
             context.set_offline(False)
             wait_body(nid, "新标签页可恢复的离线草稿")
             results["offline_new_tab_draft_recovery"] = "passed"
 
-            page.evaluate(
-                """() => {const original=window.fetch;window.fetch=(url,options)=>original(url,options).then(r=>String(url).endsWith('/content')?new Promise(resolve=>setTimeout(()=>resolve(r),1800)):r)}"""
-            )
+            # Hold only the first reply after the server committed the save.
+            replies = []
+
+            def hold(route):
+                response = route.fetch()
+                assert response.ok
+                replies.append((route, response))
+
+            expect(page.get_by_text("已保存到本地服务", exact=True)).to_be_visible(timeout=15000)
+            page.route("**/notes/*/content", hold, times=1)
             page.locator(".cm-content").fill("慢响应中的第一稿")
-            wait_body(nid, "慢响应中的第一稿")
+            for _ in range(200):
+                if replies:
+                    break
+                page.wait_for_timeout(50)
+            assert len(replies) == 1
+            assert current(nid)["markdown"] == "慢响应中的第一稿"
             page.locator(".cm-content").fill("慢响应返回前继续输入的新稿")
+            route, response = replies.pop()
+            route.fulfill(response=response)
+            page.unroute("**/notes/*/content", hold)
             wait_body(nid, "慢响应返回前继续输入的新稿")
             expect(page.locator(".cm-content")).to_have_text("慢响应返回前继续输入的新稿")
             results["late_save_response_preserves_new_input"] = "passed"
 
-            page.get_by_role("button", name="附件 0", exact=True).click()
-            page.get_by_role("dialog").locator('input[type="file"]').set_input_files(
+            attachments(0).locator('input[type="file"]').set_input_files(
                 {"name": "验收附件.txt", "mimeType": "text/plain", "buffer": b"attachment bytes"}
             )
-            expect(
-                page.get_by_role("dialog").get_by_text("验收附件.txt", exact=True)
-            ).to_be_visible(timeout=15000)
-            page.get_by_role("button", name="插入正文", exact=True).click()
+            expect(page.locator(".cm-content")).to_contain_text(
+                "[验收附件.txt](asset:", timeout=15000
+            )
+            expect(attachments(1).get_by_text("验收附件.txt", exact=True)).to_be_visible()
+            button("插入正文").click()
             current_body = page.locator(".cm-content").inner_text()
             page.locator(".cm-content").fill(
                 current_body + "\n\n```mermaid\ngraph TD\nA[输入] --> B[验证]\n```\n"
             )
-            page.get_by_role("button", name="保存版本", exact=True).click()
+            tool("创建历史版本")
             expect(page.get_by_role("status").filter(has_text="留下手动版本")).to_be_visible(
                 timeout=20000
             )
             with page.expect_download(timeout=30000) as download:
-                page.get_by_role("button", name="导出 Markdown", exact=True).click()
+                tool("导出 Markdown")
             target = evidence / "browser-export.zip"
             download.value.save_as(target)
             import zipfile
@@ -200,7 +224,7 @@ try:
             results["browser_attachment_export"] = "passed"
 
             with page.expect_download(timeout=90000) as download:
-                page.get_by_role("button", name="导出 PDF", exact=True).click()
+                tool("导出 PDF")
             pdf = evidence / "browser-export.pdf"
             download.value.save_as(pdf)
             assert pdf.read_bytes().startswith(b"%PDF")
@@ -213,21 +237,32 @@ try:
             print_page.close()
             results["browser_pdf_export"] = "passed"
 
-            post("/providers", display_name="本机模拟服务", kind="mock")
+            if not boot["capabilities"]["ai"]:
+                page.goto(origin + "/settings/ai")
+                button("开启 AI 调用").click()
+                button("确认保存").click()
+                expect(button("登录 Codex")).to_be_visible()
+            boot = api.get("/bootstrap").json()["data"]
+            api.headers["X-Feature-Version"] = boot["capabilities"]["feature_state"]["version"]
+            provider = post("/providers", display_name="本机模拟服务", kind="mock")
             page.goto(origin + "/settings/ai")
-            page.get_by_role("button", name="测试连接", exact=True).click()
+            button("测试连接").click()
             expect(page.get_by_text("连接测试通过。", exact=True)).to_be_visible(timeout=15000)
             results["provider_connection_test_ui"] = "passed"
-            page.goto(origin + "/settings/data")
+            page.goto(origin + "/inbox")
+            button("目录操作").click()
+            page.get_by_role("menuitem", name="导入笔记", exact=True).click()
+            button("GuLuNote 笔记包").click()
             page.get_by_label("选择便携笔记包").set_input_files(target)
-            page.get_by_role("button", name="确认导入", exact=True).click(timeout=15000)
+            button("确认导入").click(timeout=15000)
             expect(page.get_by_role("status").filter(has_text="已导入 1 篇")).to_be_visible(
                 timeout=20000
             )
             results["portable_import_preview_commit_ui"] = "passed"
 
             page.goto(origin + "/notes/" + nid)
-            page.get_by_role("button", name="附件 1", exact=True).click()
+            page.get_by_role("tab", name="Markdown", exact=True).click()
+            attachments(1)
             intercepted = []
             page.route("**/uploads/*/body", lambda route: intercepted.append(route))
             page.get_by_role("dialog").locator('input[type="file"]').set_input_files(
@@ -238,13 +273,13 @@ try:
                     break
                 page.wait_for_timeout(50)
             assert intercepted, "Upload request was not started"
-            page.get_by_role("button", name="取消上传", exact=True).click()
-            expect(
-                page.get_by_role("dialog").get_by_text("已取消.txt：上传已取消", exact=True)
-            ).to_be_visible(timeout=10000)
+            button("取消上传").click()
+            expect(page.get_by_text("已取消.txt #1 上传已取消", exact=True).first).to_be_visible()
             for blocked_route in intercepted:
                 blocked_route.abort()
             page.unroute("**/uploads/*/body")
+            button("取消占位").click()
+            expect(button("取消占位")).to_have_count(0)
             from app.infrastructure.db import Database
             from app.modules.assets.schema import uploads
             from sqlalchemy import select
@@ -261,10 +296,11 @@ try:
                     == "cancelled"
                 )
             check_db.engine.dispose()
-            assert len(api.get(f"/api/v1/notes/{nid}/assets").json()["data"]["items"]) == 1
+            assert len(api.get(f"/notes/{nid}/assets").json()["data"]["items"]) == 1
             results["upload_cancel_has_no_visible_attachment"] = "passed"
+            attachments(1)
             before_preview = current(nid)["markdown"]
-            page.get_by_role("button", name="只读查看", exact=True).click()
+            button("只读查看").click()
             expect(page.get_by_label("验收附件.txt 只读内容")).to_have_text("attachment bytes")
             assert current(nid)["markdown"] == before_preview
             results["text_attachment_read_only_preview"] = "passed"
@@ -286,7 +322,7 @@ try:
                 expected_bytes=len(image_bytes),
             )["upload_id"]
             response = api.put(
-                f"/api/v1/uploads/{upload}/body",
+                f"/uploads/{upload}/body",
                 content=image_bytes,
                 headers={
                     "Content-Type": "application/octet-stream",
@@ -295,6 +331,21 @@ try:
             )
             response.raise_for_status()
             source_asset = post(f"/uploads/{upload}/complete")["asset_id"]
+            source_body = f"![复制图](asset:{source_asset})"
+            # The original upload stays protected until inserted into its own note.
+            page.goto(origin + "/notes/" + source)
+            page.get_by_role("tab", name="Markdown", exact=True).click()
+            page.locator(".cm-content").fill(source_body)
+            wait_body(source, source_body)
+            held = post("/deletion-previews", target_type="note", target_id=source)
+            post("/deletions", preview_token=held["preview_token"], conflict="ASSET_IN_USE")
+            assert api.get(f"/assets/{source_asset}/download").content == image_bytes
+            panel = attachments(1)
+            button("核对本设备离线占用").click()
+            expect(page.get_by_role("dialog", name="解除离线占用")).to_contain_text(source_asset)
+            button("解除占用").click()
+            expect(panel.locator("p").filter(has_text=source_asset)).to_be_visible()
+            results["offline_original_requires_review_before_deletion"] = "passed"
             target_note = post("/notes", title="独立图片副本")["id"]
             page.goto(origin + "/notes/" + target_note)
             page.get_by_role("tab", name="Markdown", exact=True).click()
@@ -304,7 +355,7 @@ try:
                 const clipboard = new DataTransfer(); clipboard.setData('text/plain', text);
                 element.dispatchEvent(new ClipboardEvent('paste', {clipboardData: clipboard, bubbles: true, cancelable: true}));
             }""",
-                f"![复制图](asset:{source_asset})",
+                source_body,
             )
             expect(page.locator(".cm-content")).to_contain_text("![复制图](asset:", timeout=20000)
             copied_body = page.locator(".cm-content").inner_text().strip()
@@ -313,18 +364,18 @@ try:
             wait_body(target_note, copied_body)
             preview = post("/deletion-previews", target_type="note", target_id=source)
             post("/deletions", preview_token=preview["preview_token"])
-            assert api.get(f"/api/v1/assets/{source_asset}/download").status_code == 410
-            assert api.get(f"/api/v1/assets/{copied_asset}/download").content == image_bytes
+            assert api.get(f"/assets/{source_asset}/download").status_code == 410
+            assert api.get(f"/assets/{copied_asset}/download").content == image_bytes
             results["clipboard_image_copy_survives_source_deletion"] = "passed"
             page.get_by_role("tab", name="预览", exact=True).click()
-            page.get_by_role("button", name="查看图片：复制图", exact=True).click()
+            button("查看图片：复制图").click()
             page.get_by_label("图片缩放", exact=True).fill("200")
             expect(page.get_by_role("dialog")).to_contain_text("缩放：200%")
             assert (
                 page.get_by_role("dialog").locator("img").evaluate("image => image.style.width")
                 == "2px"
             )
-            page.get_by_role("button", name="关闭图片预览", exact=True).click()
+            button("关闭图片预览").click()
             assert current(target_note)["markdown"] == copied_body
             results["image_preview_zoom_preserves_original"] = "passed"
 
@@ -339,7 +390,7 @@ try:
             page.get_by_label("显示脚注", exact=True).check()
             page.get_by_label("预览顶部显示自动目录", exact=True).check()
             page.get_by_label("显示安全的 HTML 排版", exact=True).check()
-            page.get_by_role("button", name="保存设置", exact=True).click()
+            button("保存设置").click()
             expect(page.get_by_role("status").filter(has_text="设置已保存")).to_be_visible()
             page.goto(origin + "/notes/" + reading_note)
             page.get_by_role("tab", name="预览", exact=True).click()
@@ -349,7 +400,7 @@ try:
             assert page.evaluate("window.acceptanceUnsafe") is None
             page.get_by_role("tab", name="富文本", exact=True).click()
             page.locator(".rich-editor").wait_for()
-            page.get_by_role("tab", name="编辑", exact=True).click()
+            page.get_by_role("tab", name="Markdown", exact=True).click()
             page.wait_for_timeout(3500)
             assert current(reading_note)["markdown"] == sample
             assert current(reading_note)["revision"] == "1"
@@ -361,7 +412,11 @@ try:
             )["id"]
             page.goto(origin + "/notes/" + editable)
             page.get_by_role("tab", name="富文本", exact=True).click()
-            page.get_by_role("textbox", name="富文本内容块", exact=True).fill("真实修改后的段落")
+            page.get_by_role("textbox", name="富文本正文", exact=True).locator("p").first.click()
+            page.keyboard.press("Home")
+            page.keyboard.press("Shift+End")
+            assert page.evaluate("getSelection().toString()") == "简单段落"
+            page.keyboard.insert_text("真实修改后的段落")
             page.get_by_role("tab", name="分栏", exact=True).click()
             expect(page.locator(".cm-content")).to_contain_text("真实修改后的段落")
             expect(page.locator(".reading-block .hljs-built_in")).to_have_text("print")
@@ -374,20 +429,24 @@ try:
             results["attachment_filename_search_ui"] = "passed"
 
             page.goto(origin + "/settings/storage")
-            expect(page.get_by_label("服务端存储占用")).to_contain_text("数据库估算")
+            page.locator(".storage-breakdown summary").click()
+            expect(page.locator(".storage-breakdown")).to_contain_text("数据库估算")
             page.get_by_label("允许的视频扩展名", exact=False).fill(".mp4, .webm, .mov")
-            page.get_by_role("button", name="保存设置", exact=True).click()
-            expect(page.get_by_role("status").filter(has_text="附件设置已保存")).to_be_visible()
-            assert api.get("/api/v1/settings").json()["data"]["video_extensions"]["value"] == [
+            button("保存设置").click()
+            button("确认保存").click()
+            expect(page.get_by_role("status").filter(has_text="设置已保存")).to_be_visible()
+            assert api.get("/settings").json()["data"]["video_extensions"]["value"] == [
                 ".mp4",
                 ".webm",
                 ".mov",
             ]
             page.goto(origin + "/settings/editor")
             page.get_by_label("知识库时区", exact=True).fill("America/Los_Angeles")
-            page.get_by_role("button", name="保存设置", exact=True).click()
+            button("保存设置").click()
+            button("确认保存").click()
             expect(page.get_by_role("status").filter(has_text="设置已保存")).to_be_visible()
             page.goto(origin + "/planner")
+            page.get_by_label("切换清单", exact=True).select_option(label="指定日")
             expected_date = page.evaluate(
                 "new Date().toLocaleDateString('sv-SE', {timeZone:'America/Los_Angeles'})"
             )
@@ -399,17 +458,19 @@ try:
                 for i in range(3)
             ]
             page.goto(origin + "/assistant")
-            page.get_by_label("服务商与模型", exact=True).select_option(index=1)
-            page.get_by_role("button", name="调整范围", exact=True).click()
-            page.get_by_role("combobox", name="问答范围", exact=True).select_option("selected")
+            page.get_by_label("服务商与模型", exact=True).select_option(provider["id"])
+            button("问答设置").click()
+            button("调整范围").click()
+            button("指定多篇笔记").click()
             page.get_by_role("checkbox", name=re.compile("^范围验证0")).check()
             page.get_by_role("checkbox", name=re.compile("^范围验证1")).check()
-            page.get_by_role("button", name="确认范围", exact=True).click()
+            button("确认范围").click()
             page.get_by_label("问题", exact=True).fill("范围验证")
             with page.expect_request("**/api/v1/ai/questions") as question_request:
-                page.get_by_role("button", name="发送问题", exact=True).click()
+                button("发送问题").click()
             assert question_request.value.post_data_json["scope"] == {
                 "kind": "selected_notes",
+                "include_archived": False,
                 "note_ids": sorted(scope_notes[:2]),
             }
             expect(page.get_by_text("模拟结果 · 未调用外部模型", exact=True)).to_be_visible(
@@ -417,12 +478,16 @@ try:
             )
             results["selected_notes_question_scope_mock_answer"] = "passed"
             page.goto(origin + "/notes/" + scope_notes[0])
-            page.get_by_role("button", name="AI 分析", exact=True).click()
-            page.get_by_role("button", name="确认分析", exact=True).click()
-            checkbox = page.get_by_role("dialog").get_by_label("模拟", exact=True)
+            tool("AI 归类")
+            button("确认分析").click()
+            checkbox = page.get_by_label("模拟", exact=True)
             expect(checkbox).not_to_be_checked(timeout=15000)
-            page.get_by_role("button", name="确认应用所选目录与标签", exact=True).click()
-            expect(page.get_by_role("dialog")).to_have_count(0)
+            checkbox.check()
+            expect(button("确认归类（0 个位置、1 个标签）")).to_be_enabled()
+            checkbox.uncheck()
+            expect(button("确认归类")).to_be_disabled()
+            button("关闭笔记助手").click()
+            expect(checkbox).to_have_count(0)
             assert current(scope_notes[0])["tags"] == []
             assert current(scope_notes[0])["markdown"] == "范围验证内容0"
             results["reject_ai_tag_suggestions_preserves_note"] = "passed"
@@ -442,77 +507,10 @@ try:
             results["real_phone"] = "not_verified"
             results["browser"] = browser.version
             browser.close()
-        post("/runtime/lan", action="enable")
-        for _ in range(100):
-            if api.get("/api/v1/runtime/access").json()["data"]["state"] == "running":
-                break
-            time.sleep(0.1)
-        else:
-            raise AssertionError("LAN failed readiness probe")
-        with httpx.Client(base_url="https://127.0.0.1:8443", verify=False, trust_env=False) as lan:
-            b = lan.get("/api/v1/bootstrap").json()["data"]
-            assert b["capabilities"]["management"] is False
-            lan.headers["X-CSRF-Token"] = b["csrf_token"]
-            assert (
-                lan.post(
-                    "/api/v1/providers",
-                    json={
-                        "operation_id": str(uuid4()),
-                        "library_epoch": b["library_epoch"],
-                        "kind": "mock",
-                        "display_name": "LAN must reject",
-                    },
-                ).status_code
-                == 403
-            )
-            # Hold a synthetic AI request open to verify closing a real TLS/SSE connection.
-            from concurrent.futures import ThreadPoolExecutor
-            from threading import Event
-            from sqlalchemy import update
-            from app.modules.ai.schema import requests
-
-            check_db = Database(cfg)
-            with check_db.engine.begin() as connection:
-                request_id = connection.scalar(select(requests.c.id).limit(1))
-                assert request_id
-                connection.execute(
-                    update(requests).where(requests.c.id == request_id).values(state="generating")
-                )
-            check_db.engine.dispose()
-            streaming = Event()
-
-            def read_stream():
-                with httpx.Client(verify=False, trust_env=False, timeout=15) as listener:
-                    try:
-                        with listener.stream(
-                            "GET", f"https://127.0.0.1:8443/api/v1/ai/requests/{request_id}/events"
-                        ) as stream:
-                            stream.raise_for_status()
-                            for line in stream.iter_lines():
-                                if line.startswith(": heartbeat"):
-                                    streaming.set()
-                    except httpx.RemoteProtocolError:
-                        pass  # Terminating the listener closes an in-flight chunked response.
-
-            with ThreadPoolExecutor(1) as pool:
-                stream_result = pool.submit(read_stream)
-                assert streaming.wait(5), "SSE connection did not become active"
-                post("/runtime/lan", action="disable")
-                stream_result.result(timeout=12)
-            for _ in range(100):
-                if api.get("/api/v1/runtime/access").json()["data"]["state"] == "disabled":
-                    break
-                time.sleep(0.1)
-            try:
-                lan.get("/api/v1/health/live")
-            except httpx.HTTPError:
-                pass
-            else:
-                raise AssertionError("Disabled LAN still accepts connections")
-            assert api.get("/api/v1/health/ready").status_code == 200
-        results["lan_https_enable_disable_management_boundary"] = "passed"
+        check_lan(api, boot, lan_origin, headers=lan_headers)
+        results["lan_http_enable_disable_management_boundary"] = "passed"
         results["disabling_lan_closes_existing_sse_connection"] = (
-            "passed (real TLS connection; held-open AI state is a test fixture)"
+            "passed (real HTTP connection, held-open AI state is a test fixture)"
         )
     (evidence / "system-acceptance.json").write_text(
         json.dumps(results, ensure_ascii=False, indent=2)
