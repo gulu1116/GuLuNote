@@ -6,6 +6,7 @@ from sqlalchemy import LargeBinary, cast, select
 
 from app.core.types import digest
 from app.core.errors import Problem
+from app.modules.assets.schema import assets
 from app.modules.notes import service as notes
 from app.modules.notes.schema import notes as note_table
 from app.modules.catalog.service import paths_for
@@ -85,6 +86,23 @@ def inspect_notes(tx, items):
             item["current_path"] = names
 
 
+def inspect_assets(tx, items):
+    if not items:
+        return
+    a, n = assets.c, note_table.c
+    query = sources.asset_query(tx, {item["id"] for item in items}).with_only_columns(
+        a.id, a.owner_note_id, a.sha256
+    ).join(note_table, n.id == a.owner_note_id).where(n.state == "active")
+    rows = tx.conn.execute(notes.with_folder_status(query, tx.lid))
+    current = {(aid, nid): sha for aid, nid, sha, folder, blocked in rows if folder and not blocked}
+    for item in items:
+        key = item["id"], item["note_id"]
+        if key not in current:
+            missing(item)
+        elif current[key] != item["content_hash"]:
+            item["status"] = "changed"
+
+
 def inspect(tx, snapshots, request_id=None):
     items = [dict(s) for s in snapshots]
     inspect_groups(tx, [(request_id, items)])
@@ -94,6 +112,7 @@ def inspect(tx, snapshots, request_id=None):
 def inspect_groups(tx, groups):
     """Fill the display copies in one read snapshot. Task grants stay bound to their request."""
     by_note = defaultdict(list)
+    attachments = []
     tasks = {}
     project_lookup = None
     for request_id, items in groups:
@@ -122,12 +141,8 @@ def inspect_groups(tx, groups):
                             status="changed", current_excerpt=t["title"] + "\n" + t["description"]
                         )
                 else:
-                    a = sources.asset(tx, item["id"])
-                    if a["owner_note_id"] != item["note_id"]:
-                        raise Problem("NOT_FOUND", "来源已变化", 410)
-                    notes.get_many(tx.conn, tx.lid, [a["owner_note_id"]], check_only=True)
-                    if a["sha256"] != item["content_hash"]:
-                        item["status"] = "changed"
+                    attachments.append(item)
             except Problem:
                 missing(item)
     inspect_notes(tx, by_note)
+    inspect_assets(tx, attachments)

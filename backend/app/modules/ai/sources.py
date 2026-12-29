@@ -117,18 +117,16 @@ def task_hash(task):
     return digest([task["id"], str(task["revision"]), task["title"], task["description"]])
 
 
-def asset(tx, id):
-    row = (
-        tx.conn.execute(
-            select(assets).where(
-                assets.c.id == id,
-                assets.c.library_id == tx.lid,
-                linked_note_asset(refs.c.ref_owner_id == assets.c.owner_note_id),
-            )
-        )
-        .mappings()
-        .first()
+def asset_query(tx, ids):
+    return select(assets).where(
+        assets.c.id.in_(ids),
+        assets.c.library_id == tx.lid,
+        linked_note_asset(refs.c.ref_owner_id == assets.c.owner_note_id),
     )
+
+
+def asset(tx, id):
+    row = tx.conn.execute(asset_query(tx, [id])).mappings().first()
     require(row, "ASSET_DELETED", "PDF 已删除或不再属于当前资料", 410)
     return dict(row)
 

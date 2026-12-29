@@ -123,6 +123,33 @@ def test_real_pdf_extraction_page_citations_and_saved_sources(client, db, monkey
     assert client.get("/api/v1/notes/" + note["id"]).json()["data"]["markdown"] == note["markdown"]
 
 
+def test_pdf_card_sources_require_the_linked_owner_and_visible_ancestors(client, db):
+    from hashlib import sha256
+    from app.infrastructure.uow import locked_tx
+    from app.modules.ai.knowledge_sources import inspect
+    from app.modules.catalog.schema import folders
+
+    sections = client.get("/api/v1/bootstrap").json()["data"]["sections"]
+    root = next(s["root_folder_id"] for s in sections if s["code"] == "work")
+    parent = post(client, "/folders", parent_id=root, name="上级").json()["data"]["id"]
+    folder = post(client, "/folders", parent_id=parent, name="资料").json()["data"]["id"]
+    nid = post(client, "/notes", folder_id=folder, title="资料").json()["data"]["id"]
+    body = pdf_bytes(["First", "Second"])
+    aid = upload(client, nid, body)
+    item = dict(kind="pdf", id=aid, note_id=nid, content_hash=sha256(body).hexdigest(),
+                title="pdf", excerpt="private", path=["资料"])
+    sources = [item, dict(item, note_id=uid()), dict(item, content_hash="old"), dict(item, id=uid()), item]
+    with db.engine.begin() as conn:
+        tx = locked_tx(db, conn)
+        live = inspect(tx, sources)
+        assert [s["status"] for s in live] == ["current", "missing", "changed", "missing", "current"]
+        assert live[1]["excerpt"] == live[3]["current_excerpt"] == ""
+        conn.execute(update(folders).where(folders.c.id == parent).values(state="deleting"))
+        hidden = inspect(tx, sources)
+        assert all(s["status"] == "missing" and not s["excerpt"] and not s["path"] for s in hidden)
+        assert "status" not in item and item["excerpt"] == "private"
+
+
 def test_pdf_failure_states_and_partial_coverage(client, db):
     note = post(client, "/notes").json()["data"]
     for body, code in [
