@@ -36,6 +36,7 @@ type Cell = {
   next_cursor?: string;
 };
 type Snapshot = {
+  period: string;
   days: Record<string, Cell>;
   visible: number;
   done: number;
@@ -135,6 +136,9 @@ export function Planning({
   const unit = year ? "year" : week ? "week" : "month";
   const anchor = view === "future" && date < now ? now : date;
   const periodStart = normalizePlanDate(unit, anchor);
+  const period = view + ":" + periodStart;
+  // 换周、月、年时不要让新日期标题下的旧日历接收点击。跨期拖放保留源格。
+  const currentPeriod = snapshot?.period === period || !!held;
   const selected = year ? normalizePlanDate("month", anchor) : anchor;
   const zone = data!.preferences.timezone || "Asia/Shanghai";
   const disabled = busy || accessDenied || loading;
@@ -183,7 +187,7 @@ export function Planning({
           days[d].next_cursor = more.days[d].next_cursor;
         }
       }
-      show({ ...result, days });
+      show({ ...result, days, period });
       fail("");
     } catch (e) {
       if (id !== request.current) return;
@@ -742,8 +746,8 @@ export function Planning({
           </button>
         </p>
       )}
-      {loading && !snapshot && <small role="status">正在更新…</small>}
-      {snapshot && !accessDenied && (
+      {loading && !currentPeriod && <small role="status">正在更新…</small>}
+      {snapshot && currentPeriod && !accessDenied && (
         <>
           <div className="plan-stats">
             <span>
