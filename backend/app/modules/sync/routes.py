@@ -132,7 +132,8 @@ def register(app):
         from app.modules.notes.schema import notes, versions
         from app.infrastructure.edit import note_proof
         from app.modules.notes.service import public
-        from app.modules.assets.schema import assets, refs
+        from app.modules.assets.queries import public_assets
+        from app.modules.assets.schema import assets
         from app.modules.catalog.queries import blocked_descendants
         from app.modules.catalog.schema import folders, tags, note_tags
         from app.core.types import iso
@@ -182,26 +183,11 @@ def register(app):
                         )
                     ).mappings()
                 ]
-                aa = [
-                    dict(a)
-                    for a in c.execute(
-                        select(assets).where(
-                            assets.c.owner_note_id.in_(visible),
-                            assets.c.library_id == lid,
-                            assets.c.state == "ready",
-                            assets.c.id.in_(
-                                select(refs.c.asset_id).where(
-                                    refs.c.ref_kind.in_(["explicit", "current", "pending_insert"])
-                                )
-                            ),
-                        )
-                    ).mappings()
-                ]
+                aa = public_assets(
+                    c, select(assets).where(assets.c.owner_note_id.in_(visible), assets.c.library_id == lid)
+                )
                 for v in vv:
                     v["created_at"] = iso(v["created_at"])
-                for a in aa:
-                    a["created_at"] = iso(a["created_at"])
-                    a.pop("storage_key")
         return response(request, {"notes": rows, "versions": vv, "assets": aa})
 
     @app.get("/api/v1/runtime/access")

@@ -11,12 +11,13 @@ from fastapi.responses import FileResponse
 from starlette.concurrency import run_in_threadpool
 from pydantic import Field
 from sqlalchemy import select, update, delete
-from app.core.types import Command, Empty, Expected, uid, iso
+from app.core.types import Command, Empty, Expected, uid
 from app.core.errors import require, Problem
 from app.main import response, respond
 from app.infrastructure.uow import transact, internal, lookup
 from app.modules.notes import service as notes
 from . import service
+from .queries import public_assets
 from .schema import uploads, assets, refs, links
 
 
@@ -292,23 +293,7 @@ def register(app):
         with db.engine.connect() as c:
             lid = db.identity(c)["id"]
             notes.get(c, lid, id)
-            rows = [
-                dict(r)
-                for r in c.execute(
-                    select(assets).where(
-                        assets.c.owner_note_id == id,
-                        assets.c.state == "ready",
-                        assets.c.id.in_(
-                            select(refs.c.asset_id).where(
-                                refs.c.ref_kind.in_(["explicit", "current", "pending_insert"])
-                            )
-                        ),
-                    )
-                ).mappings()
-            ]
-            for r in rows:
-                r["created_at"] = iso(r["created_at"])
-                r.pop("storage_key")
+            rows = public_assets(c, select(assets).where(assets.c.owner_note_id == id))
         return response(request, {"items": rows})
 
     def downloadable(id):

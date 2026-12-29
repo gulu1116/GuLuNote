@@ -4,6 +4,7 @@ from sqlalchemy import select, update, delete
 from app.core.errors import require
 from app.core.types import digest
 from app.modules.search.service import scope_query
+from app.modules.assets.queries import linked_note_asset
 from app.modules.assets.schema import assets, refs
 from app.modules.tasks.schema import tasks, task_links
 
@@ -90,13 +91,7 @@ def asset(tx, id):
             select(assets).where(
                 assets.c.id == id,
                 assets.c.library_id == tx.lid,
-                assets.c.state == "ready",
-                assets.c.id.in_(
-                    select(refs.c.asset_id).where(
-                        refs.c.ref_owner_id == assets.c.owner_note_id,
-                        refs.c.ref_kind.in_(["current", "explicit", "pending_insert"])
-                    )
-                ),
+                linked_note_asset(refs.c.ref_owner_id == assets.c.owner_note_id),
             )
         )
         .mappings()

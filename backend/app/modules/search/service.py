@@ -9,7 +9,8 @@ from app.modules.notes.document_parser import parse
 from app.modules.catalog.queries import blocked_folders
 from app.modules.catalog.schema import folders, closure, note_tags, tags, sections
 from app.modules.catalog.service import path, folder
-from app.modules.assets.schema import assets, refs
+from app.modules.assets.queries import linked_note_asset
+from app.modules.assets.schema import assets
 from .schema import documents, blocks
 
 
@@ -152,9 +153,8 @@ def search(
                 "INDEX_INCOMPLETE", "索引尚未就绪，可选择只查标题", 503)
     title = func.lower(nt.c.title) if title_only else documents.c.title_search
     linked = select(assets.c.owner_note_id, assets.c.id, assets.c.original_name).where(
-        assets.c.library_id == lid, assets.c.state == "ready",
-        assets.c.id.in_(select(refs.c.asset_id).where(
-            refs.c.ref_kind.in_(["current", "explicit", "pending_insert"]))))
+        assets.c.library_id == lid, linked_note_asset()
+    )
     titles, texts, filenames = [], [], []
     for word in words:
         escaped = "%" + word.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"

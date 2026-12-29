@@ -24,6 +24,17 @@ def test_upload_hash_replay_and_history(client, db):
     aid = post(c, f"/uploads/{u}/complete").json()["data"]["asset_id"]
     assert post(c, f"/uploads/{u}/complete").json()["data"]["asset_id"] == aid
     assert c.get(f"/api/v1/assets/{aid}/download").content == b"picture"
+
+    def check_lists(visible):
+        listed = c.get(f"/api/v1/notes/{nid}/assets").json()["data"]["items"]
+        catalog = c.get("/api/v1/sync/catalog").json()["data"]["assets"]
+        bundle = c.get("/api/v1/sync/note-bundles", params={"note_ids": nid}).json()["data"]
+        assert catalog == bundle["assets"] == listed
+        assert [item["id"] for item in listed] == ([aid] if visible else [])
+        assert all("storage_key" not in item and isinstance(item["created_at"], str) for item in listed)
+        assert c.get("/api/v1/sync/catalog?partial=true").json()["data"]["assets"] == []
+
+    check_lists(True)  # 待插入
     candidates = f"/api/v1/deletion-previews/originals/{nid}"
     # 上传待用、正文引用和历史版本引用时都不能清理原件。
     assert not c.get(candidates).json()["data"]["items"]
@@ -47,8 +58,10 @@ def test_upload_hash_replay_and_history(client, db):
         )
 
     snapshot = save(1, f"![图](asset:{aid})").json()["data"]["snapshot_id"]
+    check_lists(True)  # 正文引用
     assert not c.get(candidates).json()["data"]["items"]
     assert save(2, "removed").status_code == 200
+    check_lists(False)  # 仅历史版本引用
     assert not c.get(candidates).json()["data"]["items"]
     from test_note_recovery import scope
     url = f"/api/v1/notes/{nid}"
