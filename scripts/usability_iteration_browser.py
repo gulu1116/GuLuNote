@@ -8,14 +8,14 @@ from pathlib import Path
 from uuid import uuid4
 import httpx
 from playwright.sync_api import sync_playwright, expect
-from workspace_browser import ensure_test_origin
+from workspace_browser import ensure_test_origin, mock_bootstrap
 
 
 def run(origin, output):
     ensure_test_origin(origin)
     output.mkdir(parents=True, exist_ok=True)
     api = httpx.Client(base_url=origin + "/api/v1", trust_env=False, timeout=30)
-    boot = api.get("/bootstrap").json()["data"]
+    boot = mock_bootstrap(api, origin)
     api.headers["X-CSRF-Token"] = boot["csrf_token"]
     suffix = uuid4().hex[:6]
     results = {}
@@ -47,7 +47,16 @@ def run(origin, output):
     nid = post("/notes", folder_id=folder, title="富文本验收-" + suffix, markdown=source)["id"]
     post("/notes", folder_id=child, title="子目录笔记", markdown="子目录内容")
     trashed = post("/notes", folder_id=folder, title="不应导出", markdown="trash")["id"]
-    post(f"/notes/{trashed}/trash", expected_revision="1")
+    preview = post(
+        "/recycle-previews", target_type="note", target_id=trashed, library_id=boot["library_id"]
+    )
+    assert preview["expected_revision"] == "1"
+    post(
+        f"/notes/{trashed}/trash",
+        library_id=boot["library_id"],
+        expected_revision="1",
+        preview_token=preview["preview_token"],
+    )
     task = post(
         "/tasks",
         title="唯一日程-" + suffix,
@@ -55,6 +64,8 @@ def run(origin, output):
         plan_start="2031-01-06",
         due_date="2031-01-10",
     )
+    for name in ("服务甲", "服务乙"):
+        post("/providers", display_name=name + suffix, kind="mock")
     errors = []
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
@@ -62,6 +73,11 @@ def run(origin, output):
         page.set_default_timeout(30000)
         page.on("pageerror", lambda error: errors.append(str(error)))
         try:
+
+            def directory_action(name):
+                page.get_by_role("button", name="目录操作", exact=True).click()
+                page.get_by_role("menuitem", name=name, exact=True).click()
+
             page.goto(origin + "/notes/" + nid)
             page.get_by_role("button", name="收藏笔记", exact=True).click()
             expect(page.get_by_role("button", name="取消收藏", exact=True)).to_have_attribute(
@@ -88,14 +104,17 @@ def run(origin, output):
             expect(rich).not_to_contain_text("追加验收文字")
             page.get_by_role("button", name="重做", exact=True).click()
             expect(rich).to_contain_text("追加验收文字")
+            rich.locator("p").filter(has_text="追加验收文字").click()
             page.keyboard.press("Home")
             page.keyboard.press("Shift+End")
+            assert page.evaluate("getSelection().toString()") == "追加验收文字"
             page.get_by_role("button", name="加粗", exact=True).click()
             expect(rich.locator("strong").filter(has_text="追加验收文字")).to_be_visible()
             rich.locator("td").first.click()
             page.get_by_role("button", name="增加行", exact=True).click()
             expect(rich.locator("tr")).to_have_count(3)
-            page.get_by_role("button", name="创建历史版本", exact=True).click()
+            page.get_by_role("button", name="笔记更多操作", exact=True).click()
+            page.get_by_role("menuitem", name="创建历史版本", exact=True).click()
             poll(lambda: "**追加验收文字**" in note(nid)["markdown"])
             actual = note(nid)["markdown"]
             for keep in ["首段保留文字", "列表甲", "x^2+y^2", "graph TD; A-->B", "[^x]: 保留脚注"]:
@@ -108,7 +127,7 @@ def run(origin, output):
             print("favorite and rich editor passed", flush=True)
 
             page.goto(origin + f"/sections/work/folders/{folder}")
-            page.get_by_role("button", name="导入笔记", exact=True).click()
+            directory_action("导入笔记")
             page.get_by_label("选择要导入的笔记").set_input_files(
                 [
                     {
@@ -127,7 +146,7 @@ def run(origin, output):
             expect(page.get_by_role("dialog")).to_contain_text("2 篇已导入")
             page.get_by_role("button", name="完成", exact=True).click()
             expect(page.locator(".note-row").filter(has_text="批量甲")).to_be_visible()
-            page.get_by_role("button", name="导入笔记", exact=True).click()
+            directory_action("导入笔记")
             page.get_by_label("选择要导入的笔记").set_input_files(
                 {
                     "name": "响应丢失重试.md",
@@ -154,7 +173,7 @@ def run(origin, output):
             page.unroute("**/api/v1/imports/markdown", drop_receipt)
             page.get_by_role("button", name="完成", exact=True).click()
             expect(page.locator(".note-row").filter(has_text="响应丢失重试")).to_have_count(1)
-            page.get_by_role("button", name="导出目录", exact=True).click()
+            directory_action("导出目录")
             with page.expect_download(timeout=120000) as download:
                 page.get_by_role("button", name="导出目录 ZIP", exact=True).click()
             archive = output / "directory.zip"
@@ -172,13 +191,16 @@ def run(origin, output):
                     "folder"
                 ] == ["子目录"]
             page.goto(origin + f"/sections/work/folders/{target}")
-            page.get_by_role("button", name="导入笔记", exact=True).click()
+            directory_action("导入笔记")
             page.get_by_role("button", name="GuLuNote 笔记包", exact=True).click()
             page.get_by_label("选择便携笔记包").set_input_files(archive)
-            expect(page.get_by_role("dialog")).to_contain_text("预检通过：5 篇笔记")
+            expect(page.get_by_role("dialog")).to_contain_text("已核对 5 篇笔记")
             page.get_by_role("button", name="确认导入", exact=True).click()
-            expect(page.get_by_role("dialog")).not_to_contain_text("预检通过")
-            page.get_by_role("button", name="关闭导入到此目录", exact=True).click()
+            expect(
+                page.get_by_role("status").filter(has_text="已导入 5 篇，跳过 0 篇")
+            ).to_be_visible()
+            expect(page.get_by_role("dialog")).not_to_contain_text("已核对 5 篇笔记")
+            page.get_by_role("button", name="关闭", exact=True).click()
             expect(page.locator(".note-row").filter(has_text="批量甲")).to_be_visible()
             page.goto(origin + "/notes/" + nid)
             page.get_by_role("button", name="笔记更多操作", exact=True).click()
@@ -199,11 +221,13 @@ def run(origin, output):
             page.goto(origin + "/planner?view=week&date=2031-01-06")
             card = page.locator(".planner-item").filter(has_text="唯一日程-" + suffix)
             expect(card).to_have_count(1)
-            expect(page.locator('.week-day[aria-label="2031-01-06"]')).to_contain_text(
+            days = page.get_by_role("group", name="本周安排").get_by_role("button")
+            expect(days).to_have_count(7)
+            expect(page.get_by_label("2031-01-06 事项", exact=True)).to_contain_text(
                 "唯一日程-" + suffix
             )
             expect(card).to_contain_text("截止")
-            card.drag_to(page.locator('.week-day[aria-label="2031-01-08"]'))
+            card.drag_to(days.nth(2))
             poll(
                 lambda: next(
                     t
@@ -224,17 +248,21 @@ def run(origin, output):
                 )["due_date"]
                 == "2031-01-10"
             )
-            page.get_by_role("button", name="添加 2031-01-09 的事项", exact=True).click()
+            days.nth(3).click()
+            page.get_by_role("button", name="2031-01-09 添加", exact=True).click()
             page.get_by_label("2031-01-09 的新事项").fill("日内新增-" + suffix)
             page.get_by_label("2031-01-09 的新事项").press("Enter")
-            expect(page.locator('.week-day[aria-label="2031-01-09"]')).to_contain_text(
+            expect(page.get_by_label("2031-01-09 事项", exact=True)).to_contain_text(
                 "日内新增-" + suffix
             )
+            days.nth(2).click()
+            page.get_by_label("显示已完成", exact=True).uncheck()
             page.get_by_role("button", name="完成唯一日程-" + suffix, exact=True).click()
             expect(card).to_have_count(0)
             page.get_by_label("显示已完成").check()
             expect(card).to_have_count(1)
             page.reload()
+            days.nth(2).click()
             page.get_by_label("显示已完成").check()
             expect(card).to_have_count(1)
             page.screenshot(path=str(output / "week-desktop.png"), full_page=True)
@@ -264,21 +292,25 @@ def run(origin, output):
             handle.dblclick()
             expect(handle).to_have_attribute("aria-valuenow", "250")
             page.goto(origin + "/settings/ai")
-            expect(page.locator(".provider-card")).to_have_count(1)
-            buttons = page.locator(".provider-list button")
+            expect(page.locator(".service-block")).to_have_count(1)
+            buttons = page.locator(".service-picker button")
             assert buttons.count() > 1
             buttons.nth(1).click()
             expect(buttons.nth(1)).to_have_attribute("aria-current", "true")
-            page.get_by_role("button", name="添加服务", exact=True).click()
+            expect(page.locator(".service-title h3")).to_have_text(buttons.nth(1).inner_text())
             page.get_by_role("button", name="添加 API 服务", exact=True).click()
             dialog = page.get_by_role("dialog", name="添加 API 服务", exact=True)
             expect(dialog).to_be_visible()
             dialog.get_by_label("服务名称", exact=True).fill("API验收-" + suffix)
-            dialog.get_by_label("HTTPS API 地址", exact=True).fill("https://example.com/v1")
+            dialog.get_by_label("HTTPS API 地址", exact=True).fill(
+                "https://service.example.invalid/v1"
+            )
+            # Supply only synthetic input, never test a connection to this saved entry.
+            dialog.get_by_label("API Key", exact=True).fill(uuid4().hex)
             dialog.get_by_label("模型", exact=True).fill("test-model")
             dialog.get_by_role("button", name="保存服务配置", exact=True).click()
             expect(dialog).to_have_count(0)
-            expect(page.locator(".provider-card")).to_contain_text("API验收-" + suffix)
+            expect(page.locator(".service-block")).to_contain_text("API验收-" + suffix)
             expect(page.get_by_role("button", name="删除配置", exact=True)).not_to_be_visible()
             page.screenshot(path=str(output / "services.png"), full_page=True)
             results["assistant_resize_pointer_keyboard_persistence_and_service_master_detail"] = (
@@ -295,8 +327,8 @@ def run(origin, output):
                 expect(
                     page.locator(
                         {
-                            "week": ".week-grid",
-                            "services": ".provider-workspace",
+                            "week": ".period-grid",
+                            "services": ".service-block",
                             "note": ".title-input",
                             "assistant": ".assistant-page",
                         }[name]
