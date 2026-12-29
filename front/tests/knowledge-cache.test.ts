@@ -181,6 +181,48 @@ test("unavailable notes, tasks and PDFs redact generated answers and older proje
   }
 });
 
+test("redacts every matching card cache with one visibility snapshot per reload", async () => {
+  const { sanitizeKnowledgeCache } = await import("../src/lib/knowledge-cache");
+  const { vi } = await import("vitest");
+  const card = (id: string) => ({
+    kind: "study", sources: [{ kind: "note", id, note_id: id, status: "current" }],
+    body: "saved", payload: { user_notes: "我的备注" },
+  });
+  const raw = JSON.stringify([card("n1"), card("n2")]);
+  const prefix = "gulunote.cards.epoch.";
+  const cache = new Map([
+    [prefix + "study.false", raw],
+    [prefix + "study.true", "damaged"],
+    [prefix + "review.false", raw],
+    ["gulunote.cards.another.study.false", raw],
+  ]);
+  vi.stubGlobal("localStorage", {
+    length: cache.size,
+    key: (i: number) => [...cache.keys()][i],
+    getItem: (key: string) => cache.get(key),
+    setItem: (key: string, value: string) => cache.set(key, value),
+  });
+  try {
+    let reads = 0;
+    const n = { ...note, get id() { reads++; return "n1"; } };
+    const visible = { notes: [n], assets: [], tasks: [] };
+    sanitizeKnowledgeCache(visible, "epoch");
+    expect(reads).toBe(1);
+    for (const suffix of ["study.false", "review.false"]) {
+      const [a, b] = JSON.parse(cache.get(prefix + suffix)!);
+      expect(a).toEqual(card("n1"));
+      expect(b).toMatchObject({ body: "", payload: { user_notes: "我的备注" } });
+    }
+    expect(cache.get(prefix + "study.true")).toBe("damaged");
+    expect(cache.get("gulunote.cards.another.study.false")).toBe(raw);
+    sanitizeKnowledgeCache({ ...visible, notes: [] }, "epoch");
+    expect(cache.get(prefix + "study.false")).not.toContain("saved");
+    expect(cache.get(prefix + "review.false")).not.toContain("saved");
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 test("a partial task page masks unknown sources without destroying their saved card", async () => {
   const { sanitizeKnowledgeCache } = await import("../src/lib/knowledge-cache");
   const { vi } = await import("vitest");

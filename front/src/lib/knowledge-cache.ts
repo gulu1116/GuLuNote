@@ -1,19 +1,25 @@
+import { idSet } from "./group-by";
 import { type KnowledgeCard, type KnowledgeSource } from "./knowledge";
 import { type LibraryData, uid } from "../data/types";
 type Visible = Pick<LibraryData, "notes" | "tasks" | "assets" | "taskCursor">;
-export function sanitizeCards(cards: KnowledgeCard[], data: Visible) {
-  return redactCards(cards, data, false);
-}
-function redactCards(cards: KnowledgeCard[], data: Visible, persist = false) {
-  const ids = new Set(data.notes.map((n) => n.id)),
-    tasks = new Set(data.tasks.map((t) => t.id)),
-    assets = new Set(data.assets.map((a) => a.id));
-  const unavailable = (s: KnowledgeSource) =>
-    !!(s.note_id && !ids.has(s.note_id)) ||
+// Each reload can cover several cached filters. Share only the indexes this
+// snapshot actually needs and never carry visibility over to the next one.
+function checkSources(data: Visible, persist = false) {
+  let notes: Set<string> | undefined,
+    tasks: Set<string> | undefined,
+    assets: Set<string> | undefined;
+  const unavailable = (s: KnowledgeSource) => {
+    if (s.note_id && !(notes ??= idSet(data.notes)).has(s.note_id)) return true;
     // 缺页时展示仍遮蔽未核实来源，避免把暂时缺页固化为永久删除。
-    (s.kind === "task" && !tasks.has(s.id) && !(persist && data.taskCursor)) ||
-    (s.kind === "pdf" && !assets.has(s.id));
-  return cards.map((c) => redactCard(c, unavailable));
+    if (s.kind === "task" && !(persist && data.taskCursor))
+      return !(tasks ??= idSet(data.tasks)).has(s.id);
+    return s.kind === "pdf" && !(assets ??= idSet(data.assets)).has(s.id);
+  };
+  return (card: KnowledgeCard) => redactCard(card, unavailable);
+}
+
+export function sanitizeCards(cards: KnowledgeCard[], data: Visible) {
+  return cards.map(checkSources(data));
 }
 
 type Version = NonNullable<KnowledgeCard["history"]>[number];
@@ -77,7 +83,8 @@ function redactCard(
 }
 
 export function sanitizeKnowledgeCache(data: Visible, epoch: string) {
-  updateCaches(epoch, (cards) => redactCards(cards, data, true));
+  const check = checkSources(data, true);
+  updateCaches(epoch, (cards) => cards.map(check));
 }
 
 // Keep only source identities for failed writes, never the rejected text.
@@ -231,7 +238,7 @@ function updateCaches(
           localStorage.getItem(key) || "[]",
         );
         const updated = update(cards);
-        if (updated.some((card, index) => card !== cards[index])) {
+        if (updated !== cards && updated.some((card, index) => card !== cards[index])) {
           const raw = JSON.stringify(updated);
           localStorage.setItem(key, raw);
           if (failed && localStorage.getItem(key) !== raw) failed(key);
