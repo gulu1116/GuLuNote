@@ -8,7 +8,8 @@ from app.core.errors import require
 from app.core.types import Input, Expected, uid, digest, name_parts
 from app.infrastructure.edit import check, proof
 from app.modules.notes.proofs import note_proof
-from app.infrastructure.uow import locked_tx, transact
+from app.infrastructure.uow import locked_tx
+from app.operations import transact
 from app.main import response, respond
 from app.modules import features
 from app.modules.ai import actions

@@ -4,7 +4,7 @@ from fastapi import Request, Query
 from sqlalchemy import select
 from app.core.types import Empty, uid, now, iso
 from app.core.errors import require
-from app.infrastructure.uow import transact
+from app.operations import transact
 from .commands import BATCH_LIMIT, BatchSelection, Confirmed
 from .history import readable, snapshots
 from app.main import response, respond

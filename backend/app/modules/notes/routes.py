@@ -7,7 +7,7 @@ from app.core.errors import require
 from app.main import response, respond, valid_session
 from app.infrastructure import lan_scope
 from app.infrastructure.runtime_gate import session_secret
-from app.infrastructure.uow import transact
+from app.operations import transact
 from app.infrastructure.edit import check
 from app.modules.notes.proofs import note_proof
 from app.infrastructure.schema import heads

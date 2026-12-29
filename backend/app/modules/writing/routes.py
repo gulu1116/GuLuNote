@@ -1,6 +1,6 @@
 from fastapi import Request
 from fastapi.encoders import jsonable_encoder
-from app.infrastructure.uow import transact
+from app.operations import transact
 from app.main import respond, response
 from app.modules.notes import service as notes
 from . import service

@@ -3,7 +3,8 @@ from fastapi import Query, Request
 from sqlalchemy import select
 
 from app.core.errors import Problem, require
-from app.infrastructure.uow import locked_tx, transact
+from app.infrastructure.uow import locked_tx
+from app.operations import transact
 from app.main import respond, response
 from app.modules import features
 from app.modules.notes import service as notes

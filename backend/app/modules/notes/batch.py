@@ -14,7 +14,7 @@ from app.core.types import Command, Counter, Input, uid, now, iso, name_parts
 from app.modules.catalog.queries import blocked_descendants
 from app.modules.catalog.service import location, require_folder
 from app.main import respond
-from app.infrastructure.uow import transact
+from app.operations import transact
 from app.modules.catalog.schema import folders, note_tags, sections, tags
 from . import lifecycle, editing
 from .schema import batches, batch_items, notes

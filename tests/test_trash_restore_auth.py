@@ -5,6 +5,7 @@ from sqlalchemy import select, update
 
 from app.core.types import now, uid
 from app.infrastructure import uow
+from app.operations import transact
 from app.infrastructure.schema import heads, metadata, receipts
 from app.modules.notes import lifecycle
 from app.modules.notes.routes import RecoverGroup
@@ -18,7 +19,7 @@ def commit_old_restore(db, kind, group, command):
     # Execute the pre-version action through its real transaction. No fabricated receipt.
     route = f"POST /trash/{kind}/{group}/restore"
     cmd = RecoverGroup(**command)
-    return uow.transact(db, cmd, route, lambda tx: lifecycle.restore(tx, group, kind, cmd)).data
+    return transact(db, cmd, route, lambda tx: lifecycle.restore(tx, group, kind, cmd)).data
 
 
 def snapshot(db):

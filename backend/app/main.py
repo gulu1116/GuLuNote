@@ -20,7 +20,8 @@ from app.infrastructure.db import Database
 from app.infrastructure import lan_scope
 from app.infrastructure.runtime_gate import session_secret
 from app.infrastructure.schema import jobs, heads
-from app.infrastructure.uow import Ack, transact, access, locked_tx, lookup
+from app.infrastructure.uow import access, locked_tx
+from app.operations import Ack, transact, lookup
 from app.worker.queue import TERMINAL
 
 

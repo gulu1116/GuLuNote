@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 from sqlalchemy import select, update, delete, exists
 from app.core.types import Command, Expected, Counter, uid, now, iso
 from app.core.errors import require
-from app.infrastructure.uow import transact
+from app.operations import transact
 from app.main import response, respond
 from app.modules.notes.schema import notes
 from app.modules.catalog.queries import blocked_descendants

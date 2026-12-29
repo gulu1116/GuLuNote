@@ -4,7 +4,7 @@ import pytest
 from sqlalchemy import select, update, func
 from app.core.types import Empty, uid, now
 from app.core.errors import Problem
-from app.infrastructure.uow import transact
+from app.operations import transact
 from app.infrastructure.schema import changes, jobs, heads
 from app.worker.queue import enqueue, claim, publish
 

@@ -5,7 +5,7 @@ from pydantic import Field
 from sqlalchemy import select, update, delete
 from app.core.errors import require
 from app.core.types import Expected, Command, Counter, uid, now, iso
-from app.infrastructure.uow import transact
+from app.operations import transact
 from app.main import response, respond
 from app.modules.catalog import service as catalog
 from app.modules.catalog.queries import blocked_folders

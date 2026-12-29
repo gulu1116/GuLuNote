@@ -6,7 +6,7 @@ from sqlalchemy import select, update, func
 from app.core.types import Command, now, iso
 from app.core.errors import require
 from app.main import response, respond
-from app.infrastructure.uow import transact
+from app.operations import transact
 from .history import readable
 from .schema import requests, sessions
 from app.infrastructure.schema import jobs

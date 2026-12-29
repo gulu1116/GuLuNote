@@ -1,13 +1,13 @@
-from ai_commands import confirmed_post, enable
 """Deterministic barriers for commit ordering and delayed worker publication."""
 
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 from sqlalchemy import select
 from app.core.types import Empty, uid
-from app.infrastructure.uow import transact
+from app.operations import transact
 from app.modules.catalog.schema import closure
 from app.worker.main import run_once
+from ai_commands import confirmed_post, enable
 from test_notes import post
 
 

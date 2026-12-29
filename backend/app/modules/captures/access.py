@@ -57,10 +57,10 @@ def conversion(tx, conversion_id):
     return row
 
 
-def check_receipt(tx, path: str, data: dict):
-    kind = path.split("/")[1]
+def check_receipt(tx, parts, data):
+    kind = parts[0]
     if kind == "captures":
-        capture(tx, data["id"], trash=path.endswith("/trash"))
+        capture(tx, data["id"], trash=parts[-1] == "trash")
         if data.get("note_id"):
             notes.get(tx.conn, tx.lid, data["note_id"])
     if kind == "day-records":
@@ -71,5 +71,5 @@ def check_receipt(tx, path: str, data: dict):
             capture(tx, row["source_id"])
         else:
             notes.get(tx.conn, tx.lid, row["source_id"])
-        if not (path.endswith("/undo") and data.get("recycled")):
+        if not (parts[-1] == "undo" and data.get("recycled")):
             target(tx, row["target_type"], row["target_id"])

@@ -7,7 +7,7 @@ from sqlalchemy import select
 from app.core.types import Command
 from app.core.errors import require
 from app.main import response, respond
-from app.infrastructure.uow import transact
+from app.operations import transact
 from app.modules.notes import service as notes
 from app.modules.notes.commands import NoteDraft
 from .schema import transfers

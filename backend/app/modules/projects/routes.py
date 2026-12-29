@@ -6,7 +6,7 @@ from sqlalchemy import select
 from app.core.types import Expected, iso
 from app.infrastructure.edit import proof, check
 from app.infrastructure.schema import heads
-from app.infrastructure.uow import transact
+from app.operations import transact
 from app.main import response, respond
 from app.modules import features
 from app.modules.ai.history import readable

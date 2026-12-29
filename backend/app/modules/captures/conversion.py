@@ -16,7 +16,8 @@ from app.infrastructure.edit import check, proof
 from app.modules.notes.proofs import note_proof
 from app.modules.tasks.links import task_proof
 from app.infrastructure.schema import events
-from app.infrastructure.uow import locked_tx, transact
+from app.infrastructure.uow import locked_tx
+from app.operations import transact
 from app.main import respond, response
 from app.modules.assets.schema import assets, refs
 from app.modules.assets.service import intact_original

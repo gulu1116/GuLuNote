@@ -8,7 +8,7 @@ from sqlalchemy import select, update
 from app.core.errors import require
 from app.core.types import Command, Expected, uid, name_parts, now
 from app.infrastructure.edit import proof, check
-from app.infrastructure.uow import transact
+from app.operations import transact
 from app.main import response, respond
 from app.modules import features
 from app.modules.tasks import dates, service

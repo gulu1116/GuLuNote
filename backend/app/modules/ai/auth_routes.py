@@ -6,7 +6,7 @@ from app.modules import features
 from sqlalchemy import update
 from app.core.errors import require
 from app.core.types import Expected
-from app.infrastructure.uow import transact
+from app.operations import transact
 from app.main import response
 from . import configuration
 from . import codex

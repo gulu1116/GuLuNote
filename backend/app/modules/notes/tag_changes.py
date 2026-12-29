@@ -6,7 +6,7 @@ from sqlalchemy import delete, select, update
 
 from app.core.errors import require
 from app.core.types import Expected, digest, name_parts
-from app.infrastructure.uow import transact
+from app.operations import transact
 from app.main import respond
 from app.modules.catalog.schema import tags, note_tags
 from .schema import notes

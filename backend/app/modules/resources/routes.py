@@ -4,7 +4,7 @@ from fastapi.encoders import jsonable_encoder
 from sqlalchemy import select
 from app.core.errors import require
 from app.core.types import Expected, iso
-from app.infrastructure.uow import transact
+from app.operations import transact
 from app.main import respond, response
 from app.modules.ai.collections import query
 from app.modules import features

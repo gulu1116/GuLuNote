@@ -7,7 +7,7 @@ from sqlalchemy import select, update, delete
 from app.core.types import Command, Expected, now, iso
 from app.core.errors import require
 from app.infrastructure.edit import proof, check
-from app.infrastructure.uow import transact
+from app.operations import transact
 from app.main import response, respond
 from app.modules.projects.schema import projects
 from app.modules.projects.relations import modify, project_hooks

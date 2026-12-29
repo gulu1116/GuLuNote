@@ -8,7 +8,7 @@ from app.core.errors import require, Problem
 from app.core.types import canonical, Command
 from app.infrastructure.schema import changes, heads
 from app.infrastructure.runtime_gate import atomic_json
-from app.infrastructure.uow import transact
+from app.operations import transact
 from app.main import response, respond
 from app.modules.notes.service import get
 from typing import Literal

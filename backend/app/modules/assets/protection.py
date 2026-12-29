@@ -7,7 +7,7 @@ from fastapi import Request
 from sqlalchemy import select, delete, update
 from app.core.types import Command, uid, now, digest
 from app.core.errors import require
-from app.infrastructure.uow import transact
+from app.operations import transact
 from app.main import respond, response
 from app.modules.notes import service as notes
 from app.modules.notes.schema import previews, versions

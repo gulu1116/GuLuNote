@@ -14,7 +14,8 @@ from sqlalchemy import select, update, delete
 from app.core.types import Command, Empty, Expected, uid
 from app.core.errors import require, Problem
 from app.main import response, respond
-from app.infrastructure.uow import transact, internal, lookup
+from app.infrastructure.uow import internal
+from app.operations import transact, lookup
 from app.modules.notes import service as notes
 from . import service
 from .queries import public_assets

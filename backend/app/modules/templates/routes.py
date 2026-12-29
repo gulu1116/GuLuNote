@@ -10,7 +10,7 @@ from app.core.types import Input, Expected, now, uid, name_parts
 from app.infrastructure.edit import proof, check
 from app.modules.notes.proofs import note_proof
 from app.infrastructure.schema import heads
-from app.infrastructure.uow import transact
+from app.operations import transact
 from app.main import respond, response
 from app.modules import features
 from app.modules.catalog.queries import blocked_folders

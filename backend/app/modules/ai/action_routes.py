@@ -2,7 +2,7 @@ from fastapi import Request
 from sqlalchemy import select
 from app.core.types import Command, iso
 from app.core.errors import require
-from app.infrastructure.uow import transact
+from app.operations import transact
 from app.main import response, respond
 from .schema import artifacts, requests, citations
 from .commands import ActionInput

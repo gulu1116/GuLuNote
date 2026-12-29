@@ -2,7 +2,7 @@ from fastapi import Request
 from sqlalchemy import select
 from app.core.types import Command, Expected, Counter
 from app.main import response, respond
-from app.infrastructure.uow import transact
+from app.operations import transact
 from .schema import sections, folders
 from . import service
 

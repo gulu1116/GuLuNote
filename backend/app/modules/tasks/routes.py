@@ -7,7 +7,7 @@ from app.modules import features
 
 from app.core.types import Command, Expected
 from app.core.errors import Problem, require
-from app.infrastructure.uow import transact
+from app.operations import transact
 from app.infrastructure.uow import locked_tx
 from app.main import response, respond
 

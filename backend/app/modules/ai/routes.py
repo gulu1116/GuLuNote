@@ -10,7 +10,7 @@ from sqlalchemy import select, update, delete
 from app.core.types import Command, Expected, Empty, Counter, uid
 from app.core.errors import require
 from app.main import response, respond
-from app.infrastructure.uow import transact
+from app.operations import transact
 from . import configuration
 from .commands import Analysis, ApplySelection, Question
 from .history import readable, snapshots
