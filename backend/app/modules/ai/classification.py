@@ -63,6 +63,16 @@ class PreferenceEdit(Preference):
     expected_revision: Counter
 
 
+def preference(tx, id, expected_revision):
+    row = tx.conn.execute(select(preferences).where(
+        preferences.c.id == id, preferences.c.library_id == tx.lid
+    )).mappings().first()
+    require(row, "NOT_FOUND", "分类偏好不存在", 404)
+    require(expected_revision is None or row["revision"] == int(expected_revision),
+            "REVISION_CONFLICT", "偏好已变化，请刷新后核对")
+    return row
+
+
 def register(app):
     db = app.state.db
 
@@ -179,21 +189,7 @@ def register(app):
     @app.put("/api/v1/ai/classification/preferences/{id}")
     def edit(id: str, cmd: PreferenceEdit, request: Request):
         def action(tx):
-            row = (
-                tx.conn.execute(
-                    select(preferences).where(
-                        preferences.c.id == id, preferences.c.library_id == tx.lid
-                    )
-                )
-                .mappings()
-                .first()
-            )
-            require(row, "NOT_FOUND", "分类偏好不存在", 404)
-            require(
-                row["revision"] == int(cmd.expected_revision),
-                "REVISION_CONFLICT",
-                "偏好已变化，请刷新后核对",
-            )
+            row = preference(tx, id, cmd.expected_revision)
             destination(tx, cmd.folder_id)
             require(cmd.keyword.strip(), "INVALID_INPUT", "请输入分类关键词", 422)
             tx.conn.execute(
@@ -229,21 +225,7 @@ def register(app):
     @app.put("/api/v1/ai/classification/preferences/{id}/state")
     def state(id: str, cmd: PreferenceState, request: Request):
         def action(tx):
-            row = (
-                tx.conn.execute(
-                    select(preferences).where(
-                        preferences.c.id == id, preferences.c.library_id == tx.lid
-                    )
-                )
-                .mappings()
-                .first()
-            )
-            require(row, "NOT_FOUND", "分类偏好不存在", 404)
-            require(
-                cmd.expected_revision is None or row["revision"] == int(cmd.expected_revision),
-                "REVISION_CONFLICT",
-                "偏好已变化，请刷新后核对",
-            )
+            row = preference(tx, id, cmd.expected_revision)
             if cmd.enabled:
                 destination(tx, row["folder_id"])
             tx.conn.execute(

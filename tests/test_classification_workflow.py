@@ -170,5 +170,14 @@ def test_preferences_are_explicit_and_removable(client, db):
         assert change.is_success, change.text
         rows = client.get("/api/v1/ai/classification/preferences").json()["data"]["items"]
         assert rows[0]["enabled"] is enabled
+    assert client.put(endpoint, json={k: v for k, v in payload.items()
+                                     if k != "expected_revision"}).status_code == 422
+    toggle = dict(operation_id=uid(), library_epoch=client.epoch, enabled=False)
+    assert client.put(endpoint + "/state", json=dict(toggle, expected_revision="3")).status_code == 409
+    assert client.put(endpoint + "/state", json=toggle).status_code == 200
+    rows = client.get("/api/v1/ai/classification/preferences").json()["data"]["items"]
+    assert rows[0]["revision"] == "5" and rows[0]["enabled"] is False
     post(client, f"/ai/classification/preferences/{p['id']}/delete")
+    assert client.put(endpoint + "/state", json=dict(toggle, operation_id=uid())).status_code == 404
+    assert client.put(endpoint, json=dict(payload, operation_id=uid())).status_code == 404
     assert not client.get("/api/v1/ai/classification/preferences").json()["data"]["items"]
