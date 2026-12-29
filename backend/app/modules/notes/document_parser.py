@@ -210,6 +210,38 @@ def source_spans(block, line_at, spans, *, single_line=False):
         yield index, a - start + (shift or 0), b - a, shift is not None, value
 
 
+exchange = MarkdownIt("commonmark")
+exchange.inline.ruler.at("link", located(link))
+
+
+def replace_links(markdown, pattern, replace):
+    """Match whole links on the original source, never inside replacement text."""
+    offsets = [0, *(m.end() for m in re.finditer(r"\r\n?|\n", markdown)), len(markdown)]
+
+    def line_at(index):
+        return markdown[offsets[index]:offsets[index+1]]
+
+    pieces = []
+    end = 0
+    for block in exchange.parse(markdown):
+        if block.type != "inline" or not block.map:
+            continue
+        spans = []
+        for token in block.children or ():
+            if span := token.meta.get("span"):
+                if match := pattern.fullmatch(block.content, *span):
+                    spans.append((span, match))
+        if not spans:
+            continue
+        for i, column, width, aligned, match in source_spans(block, line_at, spans, single_line=True):
+            if aligned and (value := replace(match)) != match[0]:
+                start = offsets[i] + column
+                pieces.extend((markdown[end:start], value))
+                end = start + width
+    pieces.append(markdown[end:])
+    return "".join(pieces)
+
+
 def locations(markdown, target):
     """Locate real links at their source lines. Columns use browser UTF-16 offsets."""
     heading, result = "", []

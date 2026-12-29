@@ -32,6 +32,70 @@ def command(origin, days=1, body="相同内容"):
                 timezone=zone, day_key=str(day_key(at, zone)), markdown=body)
 
 
+def test_export_does_not_expand_a_second_diary_marker_inside_capture_text(client, db, tmp_path):
+    import zipfile
+    from test_notes import post
+    from app.worker.main import run_once
+
+    payload = command(scope(client))
+    for record in (payload, command(scope(client))):
+        data(client.post(API + "/captures", json=record))
+    diary = data(client.get(API + "/day-records/" + payload["day_key"]))
+    first, second = diary["items"]
+    example = "保留 `[速记](#capture-" + second["block_id"] + ")` 示例"
+    data(client.patch(API + "/captures/" + first["id"], json={**expected(first), "markdown": example}))
+    nid = diary["note_id"]
+    original = data(client.get(API + "/notes/" + nid))["markdown"]
+    result = data(post(client, "/exports", kind="note_markdown", target_ids=[nid]))
+    assert run_once(db)
+    bundle = tmp_path / "day.zip"
+    bundle.write_bytes(client.get(API + "/transfers/" + result["transfer_id"] + "/download").content)
+    with zipfile.ZipFile(bundle) as archive:
+        path, = [p for p in archive.namelist() if p.endswith(".md")]
+        text = archive.read(path).decode()
+    assert example in text
+    for item in (first, second):
+        assert text.count("#capture-source-" + item["id"]) == 1
+    assert data(client.get(API + "/notes/" + nid))["markdown"] == original
+
+
+def test_import_changes_only_real_links_to_missing_capture_sources(client):
+    from test_notes import post
+
+    record = command(scope(client))
+    data(client.post(API + "/captures", json=record))
+    active = f"[16:30](#capture-source-{record['capture_id']})"
+    missing = f"[17:45](#capture-source-{uid()})"
+
+    def body(link):
+        return (f"> {active} {link} `{missing}` !{missing} \\{missing}\r\n"
+                f"\r\n[说明](entry.md '标题 {missing}')\r\n\r\n"
+                f'~~~md\r\n{missing}\r\n~~~\r\n\r\n<span title="{missing}">备注</span>\r\n')
+
+    nid = data(post(client, "/imports/markdown", title="读入", markdown=body(missing)))["id"]
+    assert data(client.get(API + "/notes/" + nid))["markdown"] == body("17:45")
+
+
+def test_day_exchange_preserves_duplicate_markers_and_checks_source_visibility(client, db):
+    from app.modules.captures.diary import export_markdown, import_markdown
+
+    lib = scope(client)
+    cmd = command(lib)
+    row = data(client.post(API + "/captures", json=cmd))
+    entry = f"[速记](#capture-{row['block_id']})"
+    source = f"[12:00](#capture-source-{cmd['capture_id']})"
+    with db.engine.connect() as conn:
+        for text in (entry + " " + entry, entry + " `" + entry + "`", "[速记](#capture-示\x00例)"):
+            assert export_markdown(conn, lib["library_id"], row["note_id"], text) == text
+        assert import_markdown(conn, lib["library_id"], source) == source
+        assert import_markdown(conn, uid(), source) == "12:00"
+    current = data(client.get(API + "/captures?manage=true"))["items"][0]
+    data(client.post(API + "/captures/" + current["id"] + "/trash", json=expected(current)))
+    with db.engine.connect() as conn:
+        assert import_markdown(conn, lib["library_id"], source) == "12:00"
+        assert export_markdown(conn, lib["library_id"], row["note_id"], entry) == entry
+
+
 def test_capture_day_and_replay(client):
     url = API + "/captures"
     origin = scope(client)

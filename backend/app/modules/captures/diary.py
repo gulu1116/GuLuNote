@@ -192,27 +192,37 @@ def entries(conn, lid, note_id):
       .order_by(c.c.captured_at, c.c.capture_id)).mappings().all()
 
 
+ENTRY = re.compile(r"\[速记\]\(#capture-([^\s)]+)\)")
+SOURCE = re.compile(r"\[(\d\d:\d\d)\]\(#capture-source-([0-9a-f-]{36})\)")
+
+
 def export_markdown(conn, lid, note_id, markdown):
+    from app.modules.notes.document_parser import replace_links
+
     if "[速记](#capture-" not in markdown:
         return markdown
-    result = markdown
-    located = locator(markdown)
-    for row in entries(conn, lid, note_id):
-        key = marker(row["block_id"])
-        if not located(row["block_id"]):
-            continue
+    items = {row["block_id"]: row for row in entries(conn, lid, note_id)}
+
+    def expand(match):
+        block = match[1]
+        row = items.get(block)
+        if not row or markdown.count(marker(block)) != 1:
+            return match[0]
         stamp = row["captured_at"].replace(tzinfo=UTC).astimezone(ZoneInfo(row["timezone"]))
-        link = f"[{stamp:%H:%M}](#capture-source-{row['capture_id']})"
-        result = result.replace(f"[速记]({key})", link + " " + row["body"])
-    return result
+        return f"[{stamp:%H:%M}](#capture-source-{row['capture_id']}) {row['body']}"
+
+    return replace_links(markdown, ENTRY, expand)
 
 
 def import_markdown(conn, lid, markdown):
     # 交换包中的来源只能识别为同库有效原件的只读链接，不能认领日键或写回。
+    from app.modules.notes.document_parser import replace_links
     from .access import readable
 
-    def identify(match):
-        time, cid = match.groups()
-        return f"[{time}](#capture-source-{cid})" if readable(conn, lid, cid) else time
+    if "#capture-source-" not in markdown:
+        return markdown
 
-    return re.sub(r"\[(\d\d:\d\d)\]\(#capture-source-([0-9a-f-]{36})\)", identify, markdown)
+    def identify(match):
+        return match[0] if readable(conn, lid, match[2]) else match[1]
+
+    return replace_links(markdown, SOURCE, identify)
