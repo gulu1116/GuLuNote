@@ -126,6 +126,34 @@ def batch(client, body, status=200):
     return result.json().get("data")
 
 
+def test_legacy_settings_and_review_keep_their_own_validation_errors(client):
+    path = API + "/settings"
+    old = client.get(path).json()["data"]
+    intent = dict(operation_id=uid(), library_epoch=client.epoch, expected_revision="0")
+    invalid = client.put(path + "/timezone", json={**intent, "value": "invalid/zone"})
+    assert invalid.status_code == 422 and invalid.json()["error"]["message"] == "Invalid timezone"
+    for key, value in [("timezone", "Asia/Taipei"), ("version_limit", 15)]:
+        result = client.put(path + "/" + key, json={**intent, "value": value})
+        assert result.status_code == 409 and result.json()["error"] == dict(
+            code="REVISION_CONFLICT", message="Keep your input and refresh before editing",
+            retryable=False, details={"recovery": "refresh"},
+        )
+    payload = preview(client, {"timezone": "Asia/Taipei"})
+    for route, mismatch, version in (
+        ("preview", "Reconnect to the library", "Review permissions"),
+        ("batch", "Export the draft before reconnecting", "Refresh permissions and confirm again"),
+    ):
+        data = payload.copy()
+        if route == "preview":
+            for key in ("expires", "edit_token", "confirmed"):
+                del data[key]
+        wrong = client.post(path + "/" + route, json={**data, "library_id": uid()})
+        assert wrong.status_code == 409 and wrong.json()["error"]["message"] == mismatch
+        stale = client.post(path + "/" + route, json={**data, "authorization_version": "0"})
+        assert stale.status_code == 403 and stale.json()["error"]["message"] == version
+    assert client.get(path).json()["data"] == old
+
+
 def test_workspace_batch(client, db):
     from app.infrastructure.schema import settings, heads, libraries, receipts, events, changes
     from app.modules.notes.schema import versions

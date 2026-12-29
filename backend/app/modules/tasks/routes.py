@@ -1,12 +1,11 @@
 from datetime import date
-from typing import Literal, Any
+from typing import Literal
 from fastapi import Request
 from pydantic import Field
 from app.modules.properties import TextFields
-from app.modules import features
 
 from app.core.types import Command, Expected
-from app.core.errors import Problem, require
+from app.core.errors import require
 from app.infrastructure.uow import locked_tx
 from app.http import response, write_command
 
@@ -58,10 +57,6 @@ class Complete(Expected):
     completed: bool
 
 
-class Setting(Expected):
-    value: Any
-
-
 def register(app):
     from app.modules import workspace_settings
 
@@ -98,13 +93,6 @@ def register(app):
     @app.post("/api/v1/tasks")
     def create(cmd: New, request: Request):
         return write_command(request, cmd, lambda tx: links.signed(db, tx, service.save(tx, cmd)["id"]))
-
-    def refresh(tx):
-        raise Problem(
-            "REVISION_CONFLICT",
-            "Keep your input and refresh before editing",
-            details={"recovery": "refresh"},
-        )
 
     def change(request, id, cmd, action):
         return write_command(request, cmd, lambda tx: service.execute(db, tx, id, cmd, action))
@@ -151,14 +139,4 @@ def register(app):
     def restore(id: str, cmd: Expected, request: Request):
         return change(request, id, cmd, "restore")
 
-    @app.get("/api/v1/settings")
-    def get_settings(request: Request):
-        with db.engine.connect() as c:
-            values, _ = features.read(c, db.identity(c))
-        return response(request, values)
-
-    @app.put("/api/v1/settings/{key}")
-    def put_setting(key: str, cmd: Setting, request: Request):
-        if key == "timezone":
-            require(workspace_settings.valid(key, cmd.value), "INVALID_INPUT", "Invalid timezone", 422)
-        return write_command(request, cmd, refresh)
+    workspace_settings.register_legacy(app)

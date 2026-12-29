@@ -8,7 +8,7 @@ from fastapi import Request
 from pydantic import Field, StrictInt
 from sqlalchemy import select, update
 from app.core.errors import Problem, require
-from app.core.types import Counter, Input, Write
+from app.core.types import Counter, Expected, Input, Write
 from app.infrastructure.edit import proof, check
 from app.infrastructure.schema import libraries, jobs, settings
 from app.infrastructure.uow import locked_tx
@@ -17,6 +17,10 @@ from app.modules import features
 from app.modules.ai.schema import rules, requests
 from app.modules.notes.history_limit import plan
 from app.worker.jobs import enqueue
+
+
+class Setting(Expected):
+    value: Any
 
 
 class Change(Input):
@@ -58,10 +62,6 @@ def valid(key, value):
 
 
 def review(db, tx, cmd, expires):
-    require((cmd.library_id, cmd.library_epoch) == (tx.lid, tx.epoch),
-            "LIBRARY_EPOCH_CHANGED", "Reconnect to the library")
-    require(cmd.authorization_version == str(tx.head["authorization_version"]),
-            "AUTHORIZATION_CHANGED", "Review permissions", 403)
     current, state = features.read(tx.conn, tx.library)
     changes = {}
     for item in cmd.changes:
@@ -197,9 +197,37 @@ def register(app):
     def preview(cmd: Preview, request: Request):
         with db.gate.shared(), db.engine.begin() as conn:
             tx = locked_tx(db, conn)
+            # Batch submissions already pass both checks inside write_command.
+            require((cmd.library_id, cmd.library_epoch) == (tx.lid, tx.epoch),
+                    "LIBRARY_EPOCH_CHANGED", "Reconnect to the library")
+            require(cmd.authorization_version == str(tx.head["authorization_version"]),
+                    "AUTHORIZATION_CHANGED", "Review permissions", 403)
             impact, signature = review(db, tx, cmd, int(time.time()) + 300)
             return response(request, {**impact, "edit_token": signature["edit_token"]}, tx.epoch)
 
     @app.post("/api/v1/settings/batch")
     def batch(cmd: Batch, request: Request):
         return write_command(request, cmd, lambda tx: commit(db, tx, cmd))
+
+
+def register_legacy(app):
+    db = app.state.db
+
+    def refresh(tx):
+        raise Problem(
+            "REVISION_CONFLICT",
+            "Keep your input and refresh before editing",
+            details={"recovery": "refresh"},
+        )
+
+    @app.get("/api/v1/settings")
+    def get_settings(request: Request):
+        with db.engine.connect() as c:
+            values, _ = features.read(c, db.identity(c))
+        return response(request, values)
+
+    @app.put("/api/v1/settings/{key}")
+    def put_setting(key: str, cmd: Setting, request: Request):
+        if key == "timezone":
+            require(valid(key, cmd.value), "INVALID_INPUT", "Invalid timezone", 422)
+        return write_command(request, cmd, refresh)
