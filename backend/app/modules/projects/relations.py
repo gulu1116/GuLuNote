@@ -1,12 +1,17 @@
 """主归属、前置和层级各自独立。所有变更由库头锁串行化。"""
 
 from collections import defaultdict
-from sqlalchemy import select, delete, update
+from itertools import batched
+
+from sqlalchemy import delete, select, update
+
 from app.core.errors import require
 from app.core.types import now
+from app.infrastructure.schema import id_key
 from app.modules.reminders.service import sync
+from app.modules.tasks.links import touch_tasks
+from app.modules.tasks.read import OPEN_TASK, require_task
 from app.modules.tasks.schema import tasks
-from app.modules.tasks.read import OPEN_TASK, find
 from .schema import relations, projects, areas, project_links as links
 
 
@@ -45,33 +50,40 @@ def open_children(tx, tid):
     )
 
 
-def acyclic(src, dst, pairs):
+def ancestry(target, pairs):
     graph = defaultdict(set)
-    for a, b in pairs:
-        if b:
-            graph[a].add(b)
-    queue = [dst]
+    for src, dst in pairs:
+        graph[src].add(dst)
+    queue = [target]
     seen = set()
     while queue:
         node = queue.pop()
-        require(node != src, "CYCLE", "Circular relationship")
         if node not in seen:
             seen.add(node)
-            queue.extend(graph[node])
+            queue.extend(parent for parent in graph.get(node, ()) if parent)
+    return graph, seen
 
 
-def bump_task(tx, old, action, **fields):
+def acyclic(src, ancestors):
+    require(src not in ancestors, "CYCLE", "Circular relationship")
+
+
+def task_event(tx, old, action, fields=None):
     rev = old["revision"] + 1
-    tx.conn.execute(
-        update(tasks)
-        .where(tasks.c.id == old["id"])
-        .values(**fields, revision=rev, updated_at=now())
-    )
-    if fields.get("promoted_project_id"):
-        sync(tx, "task", {**old, **fields})
     tx.change("task", old["id"], rev)
     tx.event("task", old["id"], action, rev - 1, rev, item=rev, delta=fields)
     return rev
+
+
+def bump_task(tx, old, action, **fields):
+    tx.conn.execute(
+        update(tasks)
+        .where(tasks.c.id == old["id"])
+        .values(**fields, revision=old["revision"] + 1, updated_at=now())
+    )
+    if fields.get("promoted_project_id"):
+        sync(tx, "task", {**old, **fields})
+    return task_event(tx, old, action, fields)
 
 
 def require_active(row):
@@ -82,34 +94,62 @@ def require_active(row):
 
 
 def relate(tx, src, target, kind, remove):
-    state = (tasks.c.trashed_at, tasks.c.promoted_project_id)
-    row = find(tx.conn, tx.lid, src, *state, tasks.c.id, tasks.c.revision)
-    other = find(tx.conn, tx.lid, target, *state, tasks.c.cancelled_at, tasks.c.completed_at)
-    require_active(row)
-    key = dict(library_id=tx.lid, task_id=src, kind=kind, target_id=target)
+    query = select(
+        tasks.c.id, tasks.c.revision, tasks.c.trashed_at, tasks.c.promoted_project_id,
+        tasks.c.cancelled_at, tasks.c.completed_at,
+    ).where(tasks.c.library_id == tx.lid, tasks.c.id.in_([src, target]))
+    rows = {row["id"]: row for row in tx.conn.execute(query).mappings()}
+    row = require_task(rows.get(id_key(src)))
+    other = require_task(rows.get(id_key(target)))
     if remove:
-        tx.conn.execute(delete(relations).filter_by(**key))
+        require_active(row)
+        tx.conn.execute(delete(relations).filter_by(
+            library_id=tx.lid, task_id=src, kind=kind, target_id=target,
+        ))
+        bump_task(tx, row, "unlink_" + kind)
     else:
-        require(
-            not other["promoted_project_id"]
-            and not other["trashed_at"]
-            and not other["cancelled_at"],
-            "INACTIVE_TASK",
-            "Inactive target",
-        )
-        edges = tx.conn.execute(
-            select(relations.c.task_id, relations.c.target_id).where(
+        connect(tx, [(src, row)], target, other, kind)
+
+
+def new_relations(tx, sources, target, other, kind):
+    # All new edges point at the same target. An accepted source cannot be
+    # reachable from it, so adding the edge does not change its ancestors.
+    graph = None
+    for src, row in sources:
+        require_active(row)
+        if graph is None:
+            require(
+                not other["promoted_project_id"] and not other["trashed_at"]
+                and not other["cancelled_at"],
+                "INACTIVE_TASK",
+                "Inactive target",
+            )
+            pairs = select(relations.c.task_id, relations.c.target_id).where(
                 relations.c.library_id == tx.lid, relations.c.kind == kind
             )
-        ).all()
-        if (src, target) in edges:
-            return
-        acyclic(src, target, edges)
+            graph, ancestors = ancestry(target, tx.conn.execute(pairs))
+        parents = graph.get(src, ())
+        if target in parents:
+            continue
+        acyclic(src, ancestors)
         if kind == "parent":
             require(not other["completed_at"], "INACTIVE_TASK", "Parent already completed")
-            require(not any(a == src for a, _ in edges), "HAS_PARENT", "Detach previous parent")
-        tx.conn.execute(relations.insert().values(**key))
-    bump_task(tx, row, ("unlink_" if remove else "link_") + kind)
+            require(not parents, "HAS_PARENT", "Detach previous parent")
+        yield src, row
+
+
+def connect(tx, sources, target, other, kind):
+    for batch in batched(new_relations(tx, sources, target, other, kind), 32):
+        tx.conn.execute(relations.insert(), [
+            dict(library_id=tx.lid, task_id=src, kind=kind, target_id=target)
+            for src, _ in batch
+        ])
+        stamps = {}
+        with tx.batch_log():
+            for _, row in batch:
+                stamps[row["id"]] = now()
+                task_event(tx, row, "link_" + kind)
+            touch_tasks(tx, stamps)
 
 
 def subject(tx, kind, id, *fields):

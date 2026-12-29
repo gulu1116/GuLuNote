@@ -68,15 +68,12 @@ def details(tx, cmd):
         if cmd.parent_id:
             parent = edges.subject(tx, "project", cmd.parent_id, "status")
             require(parent["status"] not in CLOSED, "CLOSED_PROJECT", "Reopen parent first")
-            edges.acyclic(
-                cmd.id,
-                cmd.parent_id,
-                tx.conn.execute(
-                    select(projects.c.id, projects.c.parent_id).where(
-                        projects.c.library_id == tx.lid
-                    )
-                ),
-            )
+            if cmd.id:
+                pairs = select(projects.c.id, projects.c.parent_id).where(
+                    projects.c.library_id == tx.lid, projects.c.parent_id.is_not(None)
+                )
+                _, ancestors = edges.ancestry(cmd.parent_id, tx.conn.execute(pairs))
+                edges.acyclic(cmd.id, ancestors)
         info.update(start_date=cmd.start_date, parent_id=cmd.parent_id)
     return info
 
@@ -191,7 +188,9 @@ def undo(tx, project, keep):
             "Keep the edited project",
         )
         children = source["children"]
-        query = select(tasks.c.id).where(tasks.c.library_id == tx.lid, tasks.c.id.in_(children))
+        query = select(tasks.c.id, tasks.c.trashed_at, tasks.c.promoted_project_id).where(
+            tasks.c.library_id == tx.lid, tasks.c.id.in_(children)
+        )
         rows = edges.task_owners(tx, query) if children else {}
         for child, entry in children.items():
             row = require_task(rows.get(id_key(child)))
@@ -212,8 +211,8 @@ def undo(tx, project, keep):
         tx.event("project", pid, "undo_promotion", 1, None)
     edges.bump_task(tx, old, "restore_task", promoted_project_id=None)
     if not keep:
-        for child in source["children"]:
-            edges.relate(tx, child, tid, "parent", False)
+        sources = ((child, rows[id_key(child)]) for child in children)
+        edges.connect(tx, sources, tid, dict(old, promoted_project_id=None), "parent")
     return tid
 
 

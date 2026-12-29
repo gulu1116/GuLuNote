@@ -23,7 +23,7 @@ def membership_snapshot(client):
     return data
 
 
-def test_promotion_restores_each_owner_child_revision_and_claimed_reminders(client, db):
+def test_promotion_restores_each_owner_child_revision_and_claimed_reminders(client, db, sql_calls):
     c = client
     first, second = [send(c, "create", title=title)["id"] for title in ("研究", "合著")]
     tid = send(c, "link", id=first, title="成书")["target_id"]
@@ -73,7 +73,11 @@ def test_promotion_restores_each_owner_child_revision_and_claimed_reminders(clie
     assert membership_snapshot(c) == closed
     send(c, "status", id=second, status="Doing")
     undo = dict(id=pid, proof=membership_snapshot(c)["proof"], op=uid())
-    assert send(c, "undo", **undo)["id"] == send(c, "undo", **undo)["id"] == tid
+    sql_calls.clear()
+    assert send(c, "undo", **undo)["id"] == tid
+    assert sum("FROM task_relations" in q for q in sql_calls) == 1
+    assert sum("FROM tasks" in q for q in sql_calls) == 2
+    assert send(c, "undo", **undo)["id"] == tid
     restored = membership_snapshot(c)
     assert restored["relations"] == before["relations"] and restored["links"] == before["links"]
     assert revisions(restored, "tasks") == {key: rev + 2 for key, rev in old.items()}

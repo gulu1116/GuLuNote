@@ -158,6 +158,39 @@ def test_project_links_validate_targets_without_changing_materials(client, db, s
     assert c.get("/api/v1/resources/clips/" + clip).json()["data"]["excerpt"] == "资料" * 500
 
 
+def test_parent_edits_and_repeated_task_relations_keep_original_guard_order(client, db):
+    from sqlalchemy import update
+    from app.core.types import now
+    from app.modules.tasks.schema import tasks
+    from test_notes import post
+
+    c = client
+    root = send(c, "create", title="主项目")["id"]
+    sub = send(c, "create", title="子项目", parent_id=root)["id"]
+    leaf = send(c, "create", title="分支", parent_id=sub)["id"]
+    for pid in (root, sub, leaf):
+        send(c, "edit", id=root, title="重新归类", parent_id=pid, error="CYCLE")
+    send(c, "edit", id=leaf, title="移动", parent_id=root)
+
+    a, b = (post(c, "/tasks", title=k).json()["data"]["id"] for k in ("记录", "反馈"))
+    send(c, "relation", id=a, target_id=b)
+    first = view(c)
+    send(c, "relation", id=a, target_id=b)
+    assert view(c) == first
+    send(c, "relation", id=b, target_id=b, error="CYCLE")
+    for _ in range(2):
+        send(c, "relation", id=a + " ", target_id=b + " ", remove=True)
+    rows = {t["id"]: t["revision"] for t in view(c)["tasks"]}
+    assert rows == {a: 1, b: 4}
+    send(c, "complete", id=a)
+    send(c, "relation", id=a, target_id=b, error="INACTIVE_TASK")
+    send(c, "relation", id=b, target_id=a, relation="wait")
+    with db.engine.begin() as conn:
+        conn.execute(update(tasks).where(tasks.c.id == b).values(trashed_at=now()))
+    send(c, "relation", id=uid(), target_id=b, error="NOT_FOUND")
+    send(c, "relation", id=a, target_id=b, error="INACTIVE_TASK")
+
+
 def test_upgrade_chain(client, db):
     c = client
     pid = send(c, "create", title="论文")["id"]

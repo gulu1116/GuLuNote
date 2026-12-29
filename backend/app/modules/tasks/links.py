@@ -144,10 +144,14 @@ def update_availability(tx, before, after, available):
                 stamps[tid] = now()
                 tx.event("task", tid, "edit", rev, rev + 1, delta={"availability": delta}, at=stamps[tid])
                 tx.change("task", tid, rev + 1)
-            if stamps:
-                tx.conn.execute(update(tasks).where(tasks.c.id.in_(stamps)).values(
-                    revision=tasks.c.revision + 1, updated_at=case(stamps, value=tasks.c.id),
-                ))
+            touch_tasks(tx, stamps)
+
+
+def touch_tasks(tx, stamps):
+    if stamps:
+        tx.conn.execute(update(tasks).where(tasks.c.id.in_(stamps)).values(
+            revision=tasks.c.revision + 1, updated_at=case(stamps, value=tasks.c.id),
+        ))
 
 
 def signed(db, tx, id, removed=()):
