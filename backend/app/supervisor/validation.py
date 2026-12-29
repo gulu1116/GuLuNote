@@ -2,7 +2,7 @@
 
 from app.core.errors import require
 from app.core.types import content_hash
-from app.modules.notes.document_parser import parse
+from app.modules.notes.document_parser import linked_assets
 
 
 def validate_relationships(tables):
@@ -71,7 +71,7 @@ def validate_relationships(tables):
             protected.add((clip["asset_id"], "clip", clip["id"]))
     for delivery in tables.get("outcomes", []):
         if delivery["kind"] == "fixed":
-            valid(set(delivery["asset_ids"]) == parse(delivery["content"]).asset_ids, "Missing snapshot files")
+            valid(set(delivery["asset_ids"]) == linked_assets(delivery["content"]), "Missing snapshot files")
         for aid in delivery["asset_ids"]:
             protected.add((aid, "delivery", delivery["id"]))
     valid(protected <= refs, "Missing protected file reference")
@@ -119,7 +119,7 @@ def validate_relationships(tables):
             if v["note_id"] == n["id"]
         ]
         for kind, owner, body in documents:
-            for aid in parse(body).asset_ids:
+            for aid in linked_assets(body):
                 a = assets.get(aid)
                 valid(
                     a is not None

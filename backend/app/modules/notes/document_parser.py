@@ -109,6 +109,13 @@ def parse(markdown):
     return Markdown(markdown).document()
 
 
+def linked_assets(markdown):
+    # CommonMark links start with [ or <. Character references can encode the scheme.
+    if ("[" not in markdown and "<" not in markdown) or ("asset" not in markdown and "&" not in markdown):
+        return set()
+    return parse(markdown).asset_ids
+
+
 def located(rule):
     def parse_link(state, silent):
         # Capture the parser's consumed source, including reference and auto links.

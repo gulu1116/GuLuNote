@@ -9,7 +9,7 @@ from app.modules.search.indexing import index
 from app.worker.jobs import enqueue, publish
 from .commands import NoteDraft
 from app.modules.writing.progress import achieve, record
-from .document_parser import Markdown, parse
+from .document_parser import Markdown, linked_assets
 from .schema import notes, versions, previews
 
 save_hooks = []
@@ -211,7 +211,7 @@ def snapshot_version(tx, n, op, kind, asset_ids=None):
         content_hash=n["content_hash"], operation_id=op, created_at=now(), kind=kind,
     ))
     if asset_ids is None:
-        asset_ids = parse(n["markdown"]).asset_ids
+        asset_ids = linked_assets(n["markdown"])
     for hook in version_hooks:
         hook(tx, asset_ids, vid)
     return vid

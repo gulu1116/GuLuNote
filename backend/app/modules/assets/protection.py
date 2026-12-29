@@ -10,7 +10,7 @@ from app.core.errors import require
 from app.http import response, write_command
 from app.modules.notes import service as notes
 from app.modules.notes.schema import previews, versions
-from app.modules.notes.document_parser import parse
+from app.modules.notes.document_parser import linked_assets
 from app.worker.jobs import enqueue
 from .schema import refs, assets
 
@@ -50,10 +50,10 @@ def dependencies(tx, asset):
         return [reason], digest([aid, reason, asset["capture_id"]])
     n = notes.get(tx.conn, tx.lid, owner)
     reasons = set(tx.conn.scalars(select(refs.c.ref_kind).where(refs.c.asset_id == aid)))
-    if aid in parse(n["markdown"]).asset_ids:
+    if aid in linked_assets(n["markdown"]):
         reasons.add("current")
     for body in tx.conn.scalars(select(versions.c.markdown).where(versions.c.note_id == owner)):
-        if aid in parse(body).asset_ids:
+        if aid in linked_assets(body):
             reasons.add("version")
     return sorted(reasons), digest([owner, aid, asset["sha256"], n["revision"], sorted(reasons)])
 

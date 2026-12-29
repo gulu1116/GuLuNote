@@ -376,3 +376,23 @@ def test_cancel_insert_allows_reviewed_purge(client, db):
     assert recycle(client, "note", nid, "1").status_code == 200
     review = post(client, "/trash/previews", target_type="note", target_id=nid).json()["data"]
     assert post(client, "/deletions", preview_token=review["preview_token"]).status_code == 200
+
+
+def test_attachment_checks_follow_the_full_markdown_parser():
+    from app.modules.notes.document_parser import linked_assets
+
+    aid = uid()
+    for body in [
+        f"<asset:{aid}>",
+        f"![图][id]\n\n[id]: <asset:{aid}>",
+        f"[引用](a&#x73;set&#58;{aid})",
+        f"[链接](asset\\:{aid})",
+    ]:
+        assert linked_assets(body) == parse(body).asset_ids == {aid}
+    for body in [
+        f"asset:{aid}",
+        "[ ] 普通文本 [链接](https://site.invalid/)",
+        f"`![图](asset:{aid})`",
+        f"![图](asset:{aid}-invalid)",
+    ]:
+        assert linked_assets(body) == parse(body).asset_ids == set()

@@ -16,7 +16,7 @@ from app.modules.catalog.service import location
 from app.modules.search.indexing import index
 from app.modules.properties import NOTE_FIELDS
 from . import service
-from .document_parser import parse
+from .document_parser import linked_assets, parse
 from .schema import notes, previews, versions
 
 
@@ -167,7 +167,7 @@ def recovery(db, tx, note, cmd, confirm=False):
         versions.c.library_id == tx.lid)).mappings().first()
     require(version and content_hash(version["title"], version["markdown"]) == version["content_hash"],
             "NOT_FOUND", "Invalid history version", 404)
-    previous_ids = parse(current["markdown"]).asset_ids
+    previous_ids = linked_assets(current["markdown"])
     document = parse(version["markdown"])
     ids = previous_ids | document.asset_ids
 

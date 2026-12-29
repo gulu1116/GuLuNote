@@ -11,7 +11,7 @@ from app.core.types import Counter, Expected, iso, now, uid
 from app.infrastructure.edit import check
 from app.modules import features
 from app.modules.notes import service as notes
-from app.modules.notes.document_parser import Markdown, parse
+from app.modules.notes.document_parser import Markdown, linked_assets
 from app.modules.notes.proofs import note_proof
 from .progress import achieve, latest, word_count as word_count
 from .schema import drafts, goals
@@ -109,7 +109,7 @@ def submit(db, tx, n, cmd):
             )
         if action in ("add", "copy", "cut", "edit"):
             require(
-                cmd.body.strip() and not parse(cmd.body).asset_ids,
+                cmd.body.strip() and not linked_assets(cmd.body),
                 "INVALID_INPUT",
                 "Enter text without attachment links",
                 422,
@@ -154,7 +154,7 @@ def submit(db, tx, n, cmd):
             require(text.startswith(old, offset), "SOURCE_CHANGED", "Check the original range")
             changed = text[:offset] + new + text[offset + len(old) :]
             require(
-                parse(text).asset_ids == parse(changed).asset_ids,
+                linked_assets(text) == linked_assets(changed),
                 "INVALID_INPUT",
                 "Keep attachment references intact",
                 422,

@@ -23,7 +23,7 @@ from app.modules.assets.service import intact_original
 from app.modules.catalog import service as catalog
 from app.modules.catalog.schema import tags
 from app.modules.notes import editing, impact, lifecycle, service as notes
-from app.modules.notes.document_parser import TEMPLATES, parse
+from app.modules.notes.document_parser import TEMPLATES, linked_assets
 from app.modules.notes.commands import Metadata, NoteDraft
 from app.modules.properties import NoteType
 from app.modules.tasks import service as tasks
@@ -108,7 +108,7 @@ def selected_content(db, tx, cmd, state, line):
         return state["markdown"], state["assets"]
     # 摘录来自已核对的原行。整篇附件清单不能充当这行的引用清单。
     body = line_markdown(line["excerpt"], state["markdown"])
-    ids = parse(body).asset_ids
+    ids = linked_assets(body)
     if not ids:
         return body, []
     if cmd.source_type == "note":
@@ -127,7 +127,7 @@ def selected_content(db, tx, cmd, state, line):
                    size=a["bytes"]) for a in originals]
     # 目标使用需复核原属主读取权限的下载链接，不能将原件登记为目标自有。
     body = rewrite(body, {"asset:" + aid: f"/api/v1/assets/{aid}/download" for aid in ids})
-    require(not parse(body).asset_ids, "ASSET_NOT_READY", "Check the attachment link", 422)
+    require(not linked_assets(body), "ASSET_NOT_READY", "Check the attachment link", 422)
     return body, linked
 
 

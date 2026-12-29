@@ -9,7 +9,7 @@ from app.core.errors import require
 from app.core.types import Command, Counter, Expected, digest, now, uid
 from app.modules.assets.schema import assets, refs
 from app.modules.notes import service as notes
-from app.modules.notes.document_parser import parse
+from app.modules.notes.document_parser import linked_assets
 from app.modules.notes.commands import NoteDraft
 from app.modules.projects.schema import areas, project_links, projects
 from app.modules.tasks.service import find
@@ -300,7 +300,7 @@ def deliver(tx, cmd):
         )
         if cmd.kind == "fixed":
             content = n["markdown"]
-            ids = sorted(parse(content).asset_ids)
+            ids = sorted(linked_assets(content))
             for aid in ids:
                 require(
                     asset(tx, aid)["owner_note_id"] == n["id"],
