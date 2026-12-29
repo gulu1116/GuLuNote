@@ -1,3 +1,4 @@
+import { codePointLength } from "../lib/unicode";
 import { isComposing } from "../lib/keyboard";
 import { useSubmission } from "../hooks/submission";
 import { useState, useRef } from "react";
@@ -28,7 +29,7 @@ export function propertyKey(key: string, composing: boolean, shift = false) {
 }
 export function propertyError(key: keyof Values, value?: string | null) {
   const max = key === "remark" ? 4096 : 512;
-  return value && Array.from(value).length > max
+  return value && codePointLength(value) > max
     ? names[key] + "最多 " + max + " 字"
     : "";
 }

@@ -1,3 +1,4 @@
+import { codePointLength } from "../lib/unicode";
 import { isEnter } from "../lib/keyboard";
 import { useLatest } from "../hooks/latest";
 import {
@@ -207,7 +208,7 @@ export function WritingPanel({
       lock(false);
     }
   }
-  const offset = (pos: number) => Array.from(body.slice(0, pos)).length;
+  const offset = (pos: number) => codePointLength(body.slice(0, pos));
   useEffect(() => {
     drop.current = (draftId, pos) => {
       const row = data?.drafts.find((x) => x.id === draftId);

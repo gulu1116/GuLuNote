@@ -11,6 +11,8 @@ import {
 import { checksum, describeFile, uploadStatusPath } from "../data/upload-anchor";
 import { today, uid } from "../data/types";
 
+export const CAPTURE_LIMIT = 20_000;
+
 export type Proof = EditGrant & {
   id: string;
   revision: string;

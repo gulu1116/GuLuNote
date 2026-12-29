@@ -1,3 +1,4 @@
+import { codePointLength } from "../lib/unicode";
 import { isComposing } from "../lib/keyboard";
 import { ask } from "../lib/confirm";
 import { asChecklist } from "./checklist";
@@ -10,6 +11,7 @@ import { copyText } from "../lib/clipboard";
 import {
   draft,
   enqueue,
+  CAPTURE_LIMIT,
   flags,
   freeze,
   message,
@@ -109,12 +111,13 @@ export function Composer({
   const [issue, setIssue] = useState("");
   const composing = useRef(false);
   const active = useRef(false);
-  const count = Array.from(input.markdown).length;
+  const count = codePointLength(input.markdown);
+  const tooLong = count > CAPTURE_LIMIT;
   const invalid =
     !ready ||
     busy ||
     (!input.markdown.trim() && !input.files.length) ||
-    count > 20000;
+    tooLong;
   function change(next: Input) {
     setInput(next);
     void saveDraft(key, next).catch(() =>
@@ -311,9 +314,9 @@ export function Composer({
         </button>
         {alone && flags().period_enabled && <small>只存时间线</small>}
         {count > 18000 ? (
-          <small className={count > 20000 ? "capture-alert" : ""}>
+          <small className={tooLong ? "capture-alert" : ""}>
             {count.toLocaleString()} / 20,000
-            {count > 20000 ? " · 请拆分记录" : ""}
+            {tooLong ? " · 请拆分记录" : ""}
           </small>
         ) : (
           <small className="capture-key">

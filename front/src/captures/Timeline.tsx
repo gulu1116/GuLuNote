@@ -1,3 +1,4 @@
+import { codePointLength } from "../lib/unicode";
 import { isEnter } from "../lib/keyboard";
 import { groupBy } from "../lib/group-by";
 import { isNetworkError } from "../lib/network-errors";
@@ -18,6 +19,7 @@ import { copyText } from "../lib/clipboard";
 import {
   expected,
   toggleLine,
+  CAPTURE_LIMIT,
   flags,
   timeLabel,
   updated,
@@ -484,7 +486,7 @@ export function CaptureEntry({
             )}
             <button
               className="primary"
-              disabled={busy || Array.from(text).length > 20000}
+              disabled={busy || codePointLength(text) > CAPTURE_LIMIT}
               onClick={() => void patch({ markdown: text })}
             >
               保存修改

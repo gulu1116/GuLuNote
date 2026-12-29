@@ -1,3 +1,4 @@
+import { codePointLength } from "../lib/unicode";
 import { useSubmission } from "../hooks/submission";
 import { copyText } from "../lib/clipboard";
 import { useState } from "react";
@@ -156,14 +157,18 @@ export function SelectionRewrite({
         disabled={!selection?.text}
         prepare={async () => {
           await savePendingEditor(note.id);
-          if (!note.body.startsWith(selection!.prefix + selection!.text))
+          const { prefix, text } = selection!;
+          if (
+            !note.body.startsWith(prefix) ||
+            !note.body.startsWith(text, prefix.length)
+          )
             throw Error("原文已变化，请重新选择选段");
-          const start = Array.from(selection!.prefix).length;
+          const start = codePointLength(prefix);
           return {
             selection: {
               start,
-              end: start + Array.from(selection!.text).length,
-              quote: selection!.text,
+              end: start + codePointLength(text),
+              quote: text,
               source_revision: String(note.revision),
               include_context: context,
             },
