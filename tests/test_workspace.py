@@ -154,6 +154,39 @@ def test_legacy_settings_and_review_keep_their_own_validation_errors(client):
     assert client.get(path).json()["data"] == old
 
 
+def test_settings_commit_increments_each_saved_key_once_and_keeps_hidden_state(client, db, sql_calls):
+    from app.infrastructure.schema import settings
+
+    path = API + "/settings"
+    first = batch(client, preview(client, {"timezone": "Asia/Taipei", "ai_enabled": True}))
+    assert first["values"]["timezone"]["revision"] == "1"
+    with db.engine.begin() as conn:
+        lid = db.identity(conn)["id"]
+        conn.execute(settings.insert().values(
+            library_id=lid, key="unrelated", value_json=["保留"], revision=5
+        ))
+    body = preview(client, dict(
+        timezone="UTC", ai_enabled=False, video_extensions=[".mp4", ".mov"],
+        attachment_max_bytes=456789, projects_enabled=False,
+    ))
+    sql_calls.clear()
+    saved = batch(client, body)
+    assert saved == batch(client, body)
+    assert sum(q.startswith("INSERT INTO app_settings") for q in sql_calls) == 1
+    assert sum("FROM app_settings" in q for q in sql_calls) == 2
+    values = saved["values"]
+    assert client.get(path).json()["data"] == values
+    assert values["timezone"]["revision"] == values["ai_enabled"]["revision"] == "2"
+    assert values["video_extensions"] == dict(value=[".mp4", ".mov"], revision="1", source="saved")
+    assert values["attachment_max_bytes"]["value"] == 456789
+    assert values["projects_enabled"]["value"] is False and not saved["feature_state"]["ai"]
+    with db.engine.connect() as conn:
+        rows = {r.key: (r.value_json, r.revision) for r in conn.execute(select(settings))}
+        assert rows["unrelated"] == (["保留"], 5)
+        assert rows["feature_epoch"] == (client.epoch, 2)
+        assert rows["automation_enabled"] == (False, 1)
+
+
 def test_workspace_batch(client, db):
     from app.infrastructure.schema import settings, heads, libraries, receipts, events, changes
     from app.modules.notes.schema import versions

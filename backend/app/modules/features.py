@@ -2,6 +2,7 @@
 
 from contextvars import ContextVar
 from sqlalchemy import func, select
+from sqlalchemy.dialects.mysql import insert
 from app.core.errors import require
 from app.core.types import digest
 from app.infrastructure.schema import settings
@@ -27,6 +28,18 @@ DEFAULTS = {
 }
 SCOPES = ("ai_enabled", "automation_enabled")
 requested_version = ContextVar("feature_version", default=None)
+
+
+def store(tx, values):
+    """Write reviewed settings under the library lock. Even an unchanged value advances its key."""
+    # MySQL 8 uses a row alias. PyMySQL executemany can repeat that alias inside VALUES.
+    statement = insert(settings).values([
+        dict(library_id=tx.lid, key=key, value_json=value, revision=1)
+        for key, value in values.items()
+    ])
+    tx.conn.execute(statement.on_duplicate_key_update(
+        value_json=statement.inserted.value_json, revision=settings.c.revision + 1,
+    ))
 
 
 def _default(library, key):

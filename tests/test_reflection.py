@@ -73,7 +73,7 @@ def test_week_counts_unique_visible_notes_across_new_year(client, db, monkeypatc
     from datetime import datetime
     from app.infrastructure.uow import locked_tx
     from app.modules.reflection import reports
-    from app.modules.workspace_settings import store
+    from app.modules.features import store
     from test_notes import post
 
     note = post(client, "/notes", title="跨年笔记").json()["data"]["id"]
@@ -93,5 +93,5 @@ def test_week_counts_unique_visible_notes_across_new_year(client, db, monkeypatc
     assert (week["start"], week["end"]) == ("2026-12-28", "2027-01-01")
     assert week["edited"] == {"total": 1, "days": {"2026-12-28": 1, "2027-01-01": 1}}
     with db.engine.begin() as conn:
-        store(locked_tx(db, conn), "reports_enabled", False)
+        store(locked_tx(db, conn), {"reports_enabled": False})
     assert client.get("/api/v1/reports/week").status_code == 403

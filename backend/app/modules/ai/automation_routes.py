@@ -165,13 +165,8 @@ def register(app):
                 tx.conn.execute(
                     rules.insert().values(id=id, library_id=tx.lid, created_at=now(), **values)
                 )
-            from app.modules.workspace_settings import store
-
-            store(
-                tx,
-                "rule_scope_" + id,
-                rule_access.grant(tx, dict(id=id, **values)).token if cmd.enabled else "",
-            )
+            token = rule_access.grant(tx, dict(id=id, **values)).token if cmd.enabled else ""
+            features.store(tx, {"rule_scope_" + id: token})
             return {"id": id, "revision": str(values["revision"])}
 
         return write_command(request, cmd, action)

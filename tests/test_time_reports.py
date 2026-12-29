@@ -5,7 +5,7 @@ from sqlalchemy import select
 
 from app.infrastructure.schema import events
 from app.infrastructure.uow import locked_tx
-from app.modules.workspace_settings import store
+from app.modules.features import store
 from app.core.types import uid
 from test_capture_records import command, data, expected, scope, API
 from test_notes import post
@@ -14,8 +14,7 @@ from test_notes import post
 def history(db, enabled):
     with db.engine.begin() as c:
         tx = locked_tx(db, c)
-        for key in ("word_history_enabled", "activity_history_enabled"):
-            store(tx, key, enabled)
+        store(tx, dict(word_history_enabled=enabled, activity_history_enabled=enabled))
 
 
 def stats(c):
@@ -107,7 +106,7 @@ def test_range_before_opt_in_explains_missing_history(client, db):
     earlier = day - timedelta(days=1)
     with db.engine.begin() as conn:
         tx = locked_tx(db, conn)
-        store(tx, key, True)
+        store(tx, {key: True})
         tx.event("recording", tx.lid, key, None, None, delta={"enabled": True})
     time = data(client.get(API + f"/reports/time?start={earlier}&end={earlier}"))["time"]
     assert time["history"] == {key: str(day)}

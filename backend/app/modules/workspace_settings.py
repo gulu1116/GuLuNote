@@ -10,7 +10,7 @@ from sqlalchemy import select, update
 from app.core.errors import Problem, require
 from app.core.types import Counter, Expected, Input, Write
 from app.infrastructure.edit import proof, check
-from app.infrastructure.schema import libraries, jobs, settings
+from app.infrastructure.schema import libraries, jobs
 from app.infrastructure.uow import locked_tx
 from app.http import response, write_command
 from app.modules import features
@@ -122,28 +122,15 @@ def review(db, tx, cmd, expires):
     return impact, signature
 
 
-def store(tx, key, value):
-    where = (settings.c.library_id == tx.lid) & (settings.c.key == key)
-    old = tx.conn.scalar(select(settings.c.revision).where(where))
-    if old is None:
-        tx.conn.execute(settings.insert().values(
-            library_id=tx.lid, key=key, value_json=value, revision=1
-        ))
-    else:
-        tx.conn.execute(update(settings).where(where).values(value_json=value, revision=old + 1))
-    return (old or 0) + 1
-
-
 def commit(db, tx, cmd):
     impact, signature = review(db, tx, cmd, cmd.expires)
     check(cmd, signature, cmd.expected_revision)
     require(cmd.expires > time.time() and cmd.confirmed == impact["confirmed"],
             "PREVIEW_CHANGED", "Review the impact and confirm each scope")
     changes = {**impact["inherited"], **impact["changes"]}
-    if impact.get("history_only"):
-        revisions = {"version_limit": int(cmd.changes[0].expected_revision)}
-    else:
-        revisions = {k: store(tx, k, v) for k, v in changes.items()}
+    if not impact.get("history_only"):
+        saved = dict(changes, feature_epoch=tx.epoch) if "permissions" in cmd.confirmed else changes
+        features.store(tx, saved)
     if "timezone" in changes:
         tx.conn.execute(update(libraries).where(libraries.c.id == tx.lid)
                         .values(timezone=changes["timezone"]))
@@ -160,7 +147,6 @@ def commit(db, tx, cmd):
 
         tx.head["authorization_version"] += 1
     if "permissions" in cmd.confirmed:
-        store(tx, "feature_epoch", tx.epoch)
         # 旧规则须逐条重审，不从停用状态自动恢复。
         tx.conn.execute(update(rules).where(
             rules.c.library_id == tx.lid, rules.c.enabled.is_(True)
@@ -170,14 +156,14 @@ def commit(db, tx, cmd):
             state="needs_confirmation", lease_token=None, last_error="AUTHORIZATION_CHANGED"
         ))
         tx.conn.execute(update(requests).where(requests.c.job_id.in_(ids)).values(state="cancelled"))
+    values, state = features.read(tx.conn, tx.library)
     job_ids = []
     pending = [(nid, item) for nid, item in impact["history"].items() if item["remove"]]
     for start in range(0, len(pending), 20):
         job_ids.append(enqueue(tx, "history_prune", {
-            "revision": revisions["version_limit"], "limit": changes["version_limit"],
+            "revision": int(values["version_limit"]["revision"]), "limit": changes["version_limit"],
             "confirmed": dict(pending[start:start + 20]),
         }, f"prune:{cmd.operation_id}:{start}", max_attempts=1))
-    values, state = features.read(tx.conn, tx.library)
     rev = int(state["revision"])
     if impact.get("history_only"):
         tx.event("settings", tx.lid, "history_prune", rev, rev, delta={"batches": len(job_ids)})
