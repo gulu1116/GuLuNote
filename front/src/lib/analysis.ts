@@ -8,6 +8,10 @@ import { api, write } from "../data/session";
 export const analysisNotice =
   "分析时会向所选模型发送已保存的笔记标题、正文和候选目录路径。确认建议后才会移动笔记或更改标签。";
 
+export type AnalysisSelection = { folder: string; tags: string[] };
+export type SelectionDraft = { selection: AnalysisSelection; revision: string };
+export type Suggestion = AnalysisSelection & { result: AnalysisResult };
+
 type FolderProposal = {
   parent_id: string;
   segments: string[];
@@ -136,9 +140,7 @@ export async function applyAnalysis(
   return response;
 }
 
-export async function applySuggestions(
-  choices: { result: AnalysisResult; folder: string; tags: string[] }[],
-) {
+export async function applySuggestions(choices: Suggestion[]) {
   const entries = choices.map(({ result, folder, tags }) => ({
     result,
     payload: application(result, folder, tags),

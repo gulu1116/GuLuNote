@@ -9,6 +9,7 @@ import { capabilities, recoveryScope } from "../data/session";
 import { organizeNotes } from "../data/organization";
 import {
   useOrganizationBatches,
+  useOrganizationChecks,
   useOrganizationNotes,
 } from "../hooks/organization";
 import { type Provider, providerReady } from "../lib/providers";
@@ -34,24 +35,14 @@ function Selection({
   stop: () => void;
 }) {
   const { notes, error } = useOrganizationNotes(ids);
-  const [excluded, exclude] = useState<Set<string>>(() => new Set());
+  const { isChecked, check } = useOrganizationChecks(true);
   const [search, filter] = useState("");
+  const query = search.trim().toLowerCase();
   const visible = ids.filter((id) =>
-    (notes.get(id)?.title ?? "")
-      .toLowerCase()
-      .includes(search.trim().toLowerCase()),
+    (notes.get(id)?.title ?? "").toLowerCase().includes(query),
   );
-  const selected = ids.filter((id) => !excluded.has(id));
-  const all = visible.every((id) => !excluded.has(id));
-  function toggle(ids: string[], checked: boolean) {
-    exclude((old) => {
-      const next = new Set(old);
-      for (const id of ids)
-        if (checked) next.delete(id);
-        else next.add(id);
-      return next;
-    });
-  }
+  const selected = ids.filter(isChecked);
+  const all = visible.every(isChecked);
   const count = limit ? Math.ceil(selected.length / limit) : 0;
   return (
     <>
@@ -74,10 +65,10 @@ function Selection({
           <button
             className="text-button"
             disabled={!!busy || !visible.length}
-            onClick={() => toggle(visible, !all)}
+            onClick={() => check(visible, !all)}
           >
             {all ? "取消全选" : "全选"}
-            {search.trim() ? "匹配项" : ""}
+            {query ? "匹配项" : ""}
           </button>
         </div>
       )}
@@ -87,9 +78,9 @@ function Selection({
             <label>
               <input
                 type="checkbox"
-                checked={!excluded.has(id)}
+                checked={isChecked(id)}
                 disabled={!!busy}
-                onChange={(e) => toggle([id], e.target.checked)}
+                onChange={(e) => check([id], e.target.checked)}
               />
               {notes.get(id)?.title || "暂未读取标题"}
             </label>

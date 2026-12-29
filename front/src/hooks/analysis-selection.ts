@@ -3,10 +3,11 @@ import { useLatest } from "./latest";
 import { useEffect, useRef, useState } from "react";
 import { api, write } from "../data/session";
 import { uid } from "../data/types";
-import { type AnalysisResult } from "../lib/analysis";
-
-export type AnalysisSelection = { folder: string; tags: string[] };
-export type SelectionDraft = { selection: AnalysisSelection; revision: string };
+import type {
+  AnalysisResult,
+  AnalysisSelection,
+  SelectionDraft,
+} from "../lib/analysis";
 
 export function savedSelection(
   value: Partial<AnalysisSelection>,
@@ -14,13 +15,19 @@ export function savedSelection(
   return { folder: value.folder ?? "", tags: value.tags ?? [] };
 }
 
-export function suggestedSelection(result: AnalysisResult): AnalysisSelection {
+export function suggestedSelection(
+  result: AnalysisResult,
+  existingTags?: string[],
+): AnalysisSelection {
   const output = result.result_json;
   return {
     folder:
       output?.folder_candidates[0]?.folder_id ||
       (output?.new_folder_proposals?.length ? "new:0" : ""),
-    tags: [],
+    tags:
+      existingTags && output
+        ? output.tag_suggestions.filter((t) => !existingTags.includes(t))
+        : [],
   };
 }
 type Pending = {

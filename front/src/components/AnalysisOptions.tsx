@@ -2,16 +2,15 @@ import { useState } from "react";
 import { useLibrary } from "../data/context";
 import { rootOptions } from "../data/listing";
 import { type Note, type Section, sectionNames } from "../data/types";
-import { type AnalysisResult } from "../lib/analysis";
+import type {
+  AnalysisResult,
+  AnalysisSelection,
+  SelectionDraft,
+} from "../lib/analysis";
 import { folderPath } from "../lib/domain";
 import { FolderSelect } from "./FolderPicker";
 import { ErrorMessage } from "./Primitives";
-import {
-  useAnalysisSelection,
-  type AnalysisSelection,
-  type SelectionDraft,
-} from "../hooks/analysis-selection";
-export type { AnalysisSelection } from "../hooks/analysis-selection";
+import { useAnalysisSelection } from "../hooks/analysis-selection";
 
 export function analysisDestination(
   output: NonNullable<AnalysisResult["result_json"]>,

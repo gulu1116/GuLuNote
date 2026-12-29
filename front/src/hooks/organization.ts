@@ -12,16 +12,36 @@ import {
   type BatchHistory,
 } from "../data/organization";
 
+// 提交前默认全选，审核建议默认不选。保留当前筛选范围以外的选择。
+export function useOrganizationChecks(initial: boolean) {
+  const [changed, setChanged] = useState(() => new Set<string>());
+  function check(ids: string[], checked: boolean) {
+    setChanged((old) => {
+      const next = new Set(old);
+      for (const id of ids)
+        if (checked === initial) next.delete(id);
+        else next.add(id);
+      return next;
+    });
+  }
+  return {
+    isChecked: (id: string) => changed.has(id) !== initial,
+    check,
+    hasChanges: !!changed.size,
+    clear: () => setChanged(new Set()),
+  };
+}
+
 // 选择全部匹配时，部分笔记不在当前分页。只补标题、标签和目录，不下载正文。
 export function useOrganizationNotes(ids: string[]) {
   const { data } = useLibrary();
-  const [additional, setAdditional] = useState<Note[]>([]);
+  const [additional, setAdditional] = useState<Note[]>();
   const [error, setError] = useState("");
   const known = useMemo(() => indexById(data!.notes), [data!.notes]);
   const missing = ids.filter((id) => !known.has(id)).join(",");
   useEffect(() => {
     setError("");
-    setAdditional([]);
+    setAdditional(undefined);
     if (!missing) return;
     return observeResult(noteHeaders(missing.split(",")), setAdditional, (e) =>
       setError(e.message),
@@ -29,7 +49,7 @@ export function useOrganizationNotes(ids: string[]) {
   }, [missing]);
   return {
     notes: useMemo(
-      () => (additional.length ? indexById(additional, data!.notes) : known),
+      () => (additional?.length ? indexById(additional, data!.notes) : known),
       [known, additional, data!.notes],
     ),
     error,
@@ -42,6 +62,10 @@ export function useOrganizationBatches(batchKey: string, submitting: boolean) {
   const [error, setError] = useState("");
   const [attempt, retry] = useState(0);
   const refresh = () => retry((n) => n + 1);
+  const ids = useMemo(
+    () => new Set(batchKey.split(",").filter(Boolean)),
+    [batchKey],
+  );
   useEffect(() => {
     window.addEventListener("gulunote:organization", refresh);
     return () => window.removeEventListener("gulunote:organization", refresh);
@@ -50,7 +74,6 @@ export function useOrganizationBatches(batchKey: string, submitting: boolean) {
     if (submitting) return;
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
-    const ids = [...new Set(batchKey.split(",").filter(Boolean))];
     setError("");
     const finished = new Map<string, Batch>();
     async function poll(first = false) {
@@ -75,7 +98,7 @@ export function useOrganizationBatches(batchKey: string, submitting: boolean) {
             finished.set(id, group);
         }
         setGroups(next);
-        if (finished.size < ids.length) timer = setTimeout(poll, 1500);
+        if (finished.size < ids.size) timer = setTimeout(poll, 1500);
       } catch (e) {
         if (active) setError((e as Error).message);
       }
@@ -85,10 +108,10 @@ export function useOrganizationBatches(batchKey: string, submitting: boolean) {
       active = false;
       clearTimeout(timer);
     };
-  }, [batchKey, attempt, submitting]);
-  const items = useMemo(() => {
-    const ids = new Set(batchKey.split(","));
-    return groups.filter((g) => ids.has(g.id)).flatMap((g) => g.items);
-  }, [groups, batchKey]);
+  }, [ids, attempt, submitting]);
+  const items = useMemo(
+    () => groups.filter((g) => ids.has(g.id)).flatMap((g) => g.items),
+    [groups, ids],
+  );
   return { items, history, error, refresh };
 }
