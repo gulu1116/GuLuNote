@@ -81,8 +81,7 @@ def register(app):
     def open_record(request: Request, day_key: date, cmd: Write):
         def action(tx):
             access.permit(tx, "period")
-            bound = diary.open_day(tx, day_key)
-            return dict(note_id=bound["note_id"], day_key=str(day_key))
+            return dict(note_id=diary.open_day(tx, day_key), day_key=str(day_key))
         return write(request, cmd, action)
 
     from app.modules.reflection import routes as reflection

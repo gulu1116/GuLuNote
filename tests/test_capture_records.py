@@ -222,6 +222,51 @@ def test_capture_reuses_unchanged_diary_and_returns_fresh_proofs(client, sql_cal
         assert changed == {k: current[k] for k in changed}
 
 
+def test_capture_attachment_validates_once_then_signs_the_saved_diary(client, sql_calls):
+    from test_note_lifecycle import recycle
+
+    lib = scope(client)
+    cmd = command(lib)
+    path = API + "/day-records/" + cmd["day_key"]
+    opened = data(client.post(path + "/open", json={**lib, "operation_id": uid()}))
+    sql_calls.clear()
+    item = data(client.post(API + "/captures", json=cmd))
+    assert item["note_id"] == opened["note_id"]
+    assert sum("FROM period_bindings" in q for q in sql_calls) == 2
+    assert sum("notes.markdown" in q for q in sql_calls) == 2
+    diary = data(client.get(path))
+    current, = diary["items"]
+    assert current["edit_token"] == item["edit_token"]
+    url = API + "/captures/" + current["id"] + "/attach-day"
+    assert client.post(url, json=dict(expected(current), repair="detach")).status_code == 409
+    assert data(client.get(path)) == diary
+    data(recycle(client, "note", diary["note_id"], diary["revision"]))
+    original, = data(client.get(API + "/captures"))["items"]
+    assert original["projection_state"] == "trashed"
+    replaced = data(client.post(url, json=dict(expected(original), repair="replace")))
+    assert replaced["note_id"] != opened["note_id"]
+    latest, = data(client.get(path))["items"]
+    assert latest["id"] == current["id"] and latest["markdown"] == current["markdown"]
+    assert latest["edit_token"] == replaced["edit_token"] and latest["projection_state"] == "attached"
+
+
+def test_capture_reusing_an_intact_orphan_entry_keeps_the_diary_unchanged(client, db):
+    from sqlalchemy import update
+    from app.modules.captures.schema import capture_entries
+
+    lib = scope(client)
+    existing = data(client.post(API + "/captures", json=command(lib)))
+    payload = command(lib, body="新速记")
+    with db.engine.begin() as conn:
+        conn.execute(update(capture_entries).where(capture_entries.c.capture_id == existing["id"])
+                     .values(capture_id=payload["capture_id"]))
+    note = API + "/notes/" + existing["note_id"]
+    original = data(client.get(note))
+    result = data(client.post(API + "/captures", json=payload))
+    assert result["block_id"] == existing["block_id"] and result["projection_state"] == "attached"
+    assert data(client.get(note)) == original
+
+
 def test_day_and_by_note_lookups_load_the_bound_diary_body_once(client, sql_calls):
     cmd = command(scope(client))
     row = data(client.post(API + "/captures", json=cmd))
@@ -248,7 +293,7 @@ def test_day_projection_starts_with_the_binding_and_hides_unavailable_notes(clie
         folder = conn.scalar(select(notes.c.folder_id).where(notes.c.id == nid))
 
         def project():
-            return diary.projection(conn, lib["library_id"], source)
+            return diary.projections(conn, lib["library_id"], [source])[source["capture_id"]]
 
         sql_calls.clear()
         assert project()["note_id"] == nid

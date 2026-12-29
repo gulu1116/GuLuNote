@@ -22,7 +22,7 @@ def binding(conn, lid, day, kind="day"):
 
 
 def entry(conn, lid, cid):
-    return conn.execute(select(e).where(
+    return conn.execute(select(e.c.note_id, e.c.block_id).where(
         e.c.library_id == lid, e.c.capture_id == cid,
     )).mappings().first()
 
@@ -89,7 +89,7 @@ def projections(conn, lid, rows):
         cid = row["capture_id"]
         by_day[row["day_key"]].append(cid)
         result[cid] = PENDING.copy()
-    items = {r.capture_id: r for r in conn.execute(select(e).where(
+    items = {r.capture_id: r for r in conn.execute(select(e.c.capture_id, e.c.note_id, e.c.block_id).where(
         e.c.library_id == lid, e.c.capture_id.in_(result)
     ))}
     query = day_notes(lid, p.c.day_key.in_(by_day), nt.c.markdown)
@@ -114,10 +114,6 @@ def projections(conn, lid, rows):
     return result
 
 
-def projection(conn, lid, row):
-    return projections(conn, lid, [row])[row["capture_id"]]
-
-
 def save_body(tx, note, body):
     """仅供已在同一库头锁内校验的受管差量与转化命令调用。"""
     _, receipt = notes.save(tx, note, body, client_seq=str(note["revision"] + 1))
@@ -128,18 +124,30 @@ def heading(block):
     return f"## [快速捕捉]({marker(block, 'day')})"
 
 
-def open_day(tx, day, *, replace=False):
+def open_day(tx, day):
     bound = binding(tx.conn, tx.lid, day)
-    if bound:
-        if replace:
-            old = tx.conn.scalar(select(nt.c.state).where(
-                nt.c.id == bound["note_id"], nt.c.library_id == tx.lid))
-            require(old == "trashed", "REVISION_CONFLICT", "Recheck the original diary")
-            tx.conn.execute(delete(e).where(e.c.library_id == tx.lid, e.c.note_id == bound["note_id"]))
-            tx.conn.execute(delete(p).where(p.c.library_id == tx.lid, p.c.note_id == bound["note_id"]))
-        else:
-            notes.require_notes(tx.conn, tx.lid, bound["note_id"])
-            return bound
+    if not bound:
+        return _create_day(tx, day)["note_id"]
+    notes.require_notes(tx.conn, tx.lid, bound["note_id"])
+    return bound["note_id"]
+
+
+def edit_day(tx, day, *, create=True, replace=False):
+    bound = binding(tx.conn, tx.lid, day)
+    if bound and replace:
+        old = tx.conn.scalar(select(nt.c.state).where(
+            nt.c.id == bound["note_id"], nt.c.library_id == tx.lid))
+        require(old == "trashed", "REVISION_CONFLICT", "Recheck the original diary")
+        tx.conn.execute(delete(e).where(e.c.library_id == tx.lid, e.c.note_id == bound["note_id"]))
+        tx.conn.execute(delete(p).where(p.c.library_id == tx.lid, p.c.note_id == bound["note_id"]))
+        bound = None
+    if not bound and not create:
+        return None
+    bound = bound or _create_day(tx, day)
+    return bound, notes.get(tx.conn, tx.lid, bound["note_id"])
+
+
+def _create_day(tx, day):
     block = uid()
     result = notes.create(tx, NoteDraft(
         title=day.isoformat(), markdown=heading(block) + "\n",
@@ -172,15 +180,12 @@ def remove_link(tx, info, *, broken_only=False):
 
 
 def attach(tx, row, repair=None):
-    info = projection(tx.conn, tx.lid, row)
-    if info["projection_state"] == "attached":
-        return
-    bound = open_day(tx, row["day_key"], replace=repair == "replace")
-    note = notes.get(tx.conn, tx.lid, bound["note_id"])
+    bound, note = edit_day(tx, row["day_key"], replace=repair == "replace")
     body = note["markdown"]
     block = bound["block_id"]
     located = locator(body)
-    if not located(block, "day"):
+    section = located(block, "day")
+    if not section:
         require(repair == "repair" and marker(block, "day") not in body,
                 "CHECK_SOURCE", "Check the capture section")
         body += "\n\n" + heading(block) + "\n"
@@ -198,6 +203,8 @@ def attach(tx, row, repair=None):
                 block_id=block_id, revision=1))
         # 锚点只包含标识，按时刻和 ID 在读时排序。
         body += f"\n[速记]({marker(block_id)})\n"
+    elif section and item["note_id"] == note["id"]:
+        return  # A pre-existing entry was already intact.
     save_body(tx, note, body)
     tx.conn.execute(update(p).where(p.c.library_id == tx.lid, p.c.block_id == block)
                     .values(revision=bound["revision"] + 1))

@@ -125,7 +125,7 @@ def test_weekdays_rules_and_undo(client, clock):
     assert goal(client)["current"] == 2
 
 
-def test_streak_repair_and_diary_consent(client, clock, db):
+def test_streak_repair_and_diary_consent(client, clock, db, sql_calls):
     post(client, H, action="create", title="Walk", start_day="2026-11-19")
     for day in [19, 20, 22, 23, 24]:
         assert change(client, "check", day=f"2026-11-{day}", done=True)["diary"] == "off"
@@ -141,7 +141,10 @@ def test_streak_repair_and_diary_consent(client, clock, db):
     assert goal(client)["current"] == 3
     key = post(client, H + "/diary", day="2026-11-21", create=True)["id"]
     assert change(client, "check", day="2026-11-21", done=True)["diary"] == "write"
+    sql_calls.clear()
     post(client, H + "/diary", day="2026-11-21")
+    assert sum("FROM period_bindings" in q for q in sql_calls) == 1
+    assert sum("FROM notes " in q and "notes.state" in q for q in sql_calls) == 1
     change(client, "archive")
     impact = goal(client)["impact"]
     assert impact["count"] == 6 and impact["dates"] == ["2026-11-21"]

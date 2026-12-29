@@ -12,7 +12,6 @@ from app.core.errors import require
 from app.core.types import Command, digest, uid
 from app.modules.ai.withdrawal import invalidate
 from app.modules.captures import diary
-from app.modules.notes import service as notes
 from app.modules.projects.schema import areas
 from app.modules.tasks.dates import midnight
 from .schema import habits as h, habit_checks as c, routine_preferences as p
@@ -398,14 +397,9 @@ def journal(tx, cmd, clock, flags):
         403,
     )
     day = cmd.day
-    require(
-        day <= clock.today
-        and (diary.binding(tx.conn, tx.lid, day) or mode == "ask" and cmd.create),
-        "PREVIEW_REQUIRED",
-        "请确认是否为这一天创建日记。",
-    )
-    binding = diary.open_day(tx, day)
-    note = notes.get(tx.conn, tx.lid, binding["note_id"])
+    opened = diary.edit_day(tx, day, create=mode == "ask" and cmd.create) if day <= clock.today else None
+    require(opened, "PREVIEW_REQUIRED", "请确认是否为这一天创建日记。")
+    _, note = opened
     body = note["markdown"]
     key = "day/" + str(day)
     old = prefs(tx.conn, tx.lid, key)
