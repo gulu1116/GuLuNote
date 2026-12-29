@@ -188,28 +188,25 @@ def complete(db, tx, id):
     return {"asset_id": aid, "state": "ready"}
 
 
+def replace_refs(tx, kind, owner, ids):
+    tx.conn.execute(delete(refs).where(refs.c.ref_kind == kind, refs.c.ref_owner_id == owner))
+    if ids:
+        tx.conn.execute(refs.insert(), [
+            dict(asset_id=id, ref_kind=kind, ref_owner_id=owner) for id in ids
+        ])
+
+
 def saved(tx, n):
     ns, ids, _ = parse(n["markdown"])
-    for id in ids:
-        a = (
-            tx.conn.execute(select(assets).where(assets.c.id == id, assets.c.library_id == tx.lid))
-            .mappings()
-            .first()
-        )
-        require(
-            a and a["owner_note_id"] == n["id"] and a["state"] == "ready",
-            "ASSET_NOT_READY",
-            "图片或附件不属于当前笔记，或已不可用",
-            422,
-        )
-    tx.conn.execute(
-        delete(refs).where(refs.c.ref_kind == "current", refs.c.ref_owner_id == n["id"])
-    )
-    for id in ids:
-        tx.conn.execute(refs.insert().values(asset_id=id, ref_kind="current", ref_owner_id=n["id"]))
-        tx.conn.execute(
-            delete(refs).where(refs.c.asset_id == id, refs.c.ref_kind == "pending_insert")
-        )
+    if ids:
+        ready = tx.conn.scalars(select(assets.c.id).where(
+            assets.c.id.in_(ids), assets.c.library_id == tx.lid,
+            assets.c.owner_note_id == n["id"], assets.c.state == "ready"
+        ))
+        require(set(ready) == ids, "ASSET_NOT_READY", "图片或附件不属于当前笔记，或已不可用", 422)
+    replace_refs(tx, "current", n["id"], ids)
+    if ids:
+        tx.conn.execute(delete(refs).where(refs.c.asset_id.in_(ids), refs.c.ref_kind == "pending_insert"))
     tx.conn.execute(delete(links).where(links.c.source_id == n["id"]))
     if ns:
         tx.conn.execute(
@@ -218,10 +215,7 @@ def saved(tx, n):
 
 
 def version(tx, n, vid):
-    tx.conn.execute(delete(refs).where(refs.c.ref_kind == "version", refs.c.ref_owner_id == vid))
-    if n:
-        for id in parse(n["markdown"])[1]:
-            tx.conn.execute(refs.insert().values(asset_id=id, ref_kind="version", ref_owner_id=vid))
+    replace_refs(tx, "version", vid, parse(n["markdown"])[1] if n else ())
 
 
 def deleted(tx, id):

@@ -7,28 +7,13 @@ from app.core.errors import require
 from app.infrastructure.schema import jobs
 from app.modules.notes import service as notes
 from app.modules.notes.routes import Save
-from app.modules.notes.schema import versions
 from . import actions
 from .schema import knowledge_cards as cards
 from .knowledge_cards import get
 
 
 def save_text(tx, n, body, operation):
-    vid = uid()
-    tx.conn.execute(
-        versions.insert().values(
-            id=vid,
-            note_id=n["id"],
-            library_id=tx.lid,
-            title=n["title"],
-            markdown=n["markdown"],
-            content_hash=n["content_hash"],
-            operation_id=operation,
-            created_at=now(),
-        )
-    )
-    for hook in notes.version_hooks:
-        hook(tx, n, vid)
+    notes.snapshot_version(tx, n, operation, "protected")
     return notes.save(
         tx,
         n["id"],
@@ -70,7 +55,10 @@ def apply(tx, cmd):
         "正文或选区已变化，请重新选择",
     )
     replacement = r["result_json"]["replacement"] if cmd.replacement is None else cmd.replacement
-    references = lambda text: sorted(re.findall(r"(?:asset|note):[a-zA-Z0-9-]+", text))
+
+    def references(text):
+        return sorted(re.findall(r"(?:asset|note):[a-zA-Z0-9-]+", text))
+
     require(
         references(replacement) == references(s["quote"]),
         "INVALID_INPUT",

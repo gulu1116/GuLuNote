@@ -34,6 +34,34 @@ def body(client, upload_id):
     )
 
 
+def test_mixed_asset_owners_reject_entire_save_and_allow_retry(client):
+    def original(upload_id):
+        assert body(client, upload_id).status_code == 200
+        return post(client, f"/uploads/{upload_id}/complete").json()["data"]["asset_id"]
+
+    nid, first = upload(client)
+    one = original(first)
+    second = post(client, "/uploads", note_id=nid, category="image", file_name="second.img",
+                  expected_bytes=7).json()["data"]["upload_id"]
+    two = original(second)
+    foreign = original(upload(client)[1])
+    path = f"/api/v1/notes/{nid}"
+    note = client.get(path).json()["data"]
+    data = dict(operation_id=uid(), library_epoch=client.epoch, library_id=note["library_id"],
+                edit_token=note["edit_token"], base_revision=note["revision"],
+                base_content_hash=note["content_hash"], writer_id=uid(), client_seq="1",
+                save_kind="manual", title="合成资料")
+    text = f"![a](asset:{one}) ![b](asset:{two}) ![a](asset:{one})"
+    rejected = client.put(path + "/content", json=dict(data, markdown=text + f" ![c](asset:{foreign})"))
+    assert rejected.status_code == 422 and rejected.json()["error"]["code"] == "ASSET_NOT_READY"
+    assert client.get(path).json()["data"] == note
+    assert not client.get(path + "/versions").json()["data"]["items"]
+    accepted = client.put(path + "/content", json=dict(data, markdown=text))
+    assert accepted.status_code == 200 and accepted.json()["data"]["snapshot_created"]
+    assert client.get(path).json()["data"]["markdown"] == text
+    assert sorted(a["id"] for a in client.get(path + "/assets").json()["data"]["items"]) == sorted([one, two])
+
+
 def test_asset_info_for_paste_checks_owner_and_excludes_storage_details(client):
     from test_note_recovery import scope
 
