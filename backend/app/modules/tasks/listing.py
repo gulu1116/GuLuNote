@@ -12,6 +12,7 @@ from app.core.errors import Problem, require
 from app.core.types import canonical, digest
 from . import dates
 from .links import signed_rows
+from .read import AVAILABLE_TASK, CURRENT_TASK
 from .schema import task_links, tasks
 
 
@@ -84,12 +85,13 @@ def page(db, conn, view, anchor_date, completed, q, note_id, cursor, limit, stat
     binding = digest([lid, library["epoch"], str(today), timezone, version, view,
                       str(anchor_date), completed, q, note_id, state, priority])
     key = (db.config.root / "secrets/session.key").read_bytes()
-    query = select(tasks).where(tasks.c.library_id == lid, tasks.c.promoted_project_id.is_(None))
+    query = select(tasks).where(tasks.c.library_id == lid)
     if state == "trash":
-        query = query.where(tasks.c.trashed_at.is_not(None))
+        query = query.where(tasks.c.promoted_project_id.is_(None), tasks.c.trashed_at.is_not(None))
+    elif state == "cancelled":
+        query = query.where(CURRENT_TASK, tasks.c.cancelled_at.is_not(None))
     else:
-        query = query.where(tasks.c.trashed_at.is_(None), tasks.c.cancelled_at.is_not(None)
-                            if state == "cancelled" else tasks.c.cancelled_at.is_(None))
+        query = query.where(AVAILABLE_TASK)
     if priority:
         query = query.where(tasks.c.priority == priority)
     if completed is not None:

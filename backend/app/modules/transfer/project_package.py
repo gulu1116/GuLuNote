@@ -13,6 +13,7 @@ from app.modules.projects import relations
 from app.modules.projects.schema import project_links as edges, projects
 from app.modules.tasks import service
 from app.modules.tasks.commands import TaskDraft
+from app.modules.tasks.read import AVAILABLE_TASK
 from app.modules.tasks.schema import tasks, task_links
 
 
@@ -81,9 +82,7 @@ def snapshot(db, tx, pid):
         ).where(
             tasks.c.library_id == tx.lid,
             tasks.c.id.in_(members("task")),
-            tasks.c.trashed_at.is_(None),
-            tasks.c.cancelled_at.is_(None),
-            tasks.c.promoted_project_id.is_(None),
+            AVAILABLE_TASK,
         )
     ).mappings()
     info = {

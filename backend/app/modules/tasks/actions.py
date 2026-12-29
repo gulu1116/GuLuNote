@@ -17,6 +17,7 @@ from app.infrastructure import lan_scope
 from app.infrastructure.runtime_gate import session_secret
 from app.http import response
 from . import dates, links, listing
+from .read import AVAILABLE_TASK, OPEN_TASK
 from .schema import tasks
 
 MAIN = ("overdue", "ending", "starting")
@@ -119,13 +120,8 @@ def sort_key(t, group, times):
 
 def collect(conn, lid, text="", include_done=False):
     query = select(*(tasks.c[k] for k in COLUMNS)).where(
-        tasks.c.library_id == lid,
-        tasks.c.promoted_project_id.is_(None),
-        tasks.c.cancelled_at.is_(None),
-        tasks.c.trashed_at.is_(None),
+        tasks.c.library_id == lid, AVAILABLE_TASK if include_done else OPEN_TASK
     )
-    if not include_done:
-        query = query.where(tasks.c.completed_at.is_(None))
     if text:
         query = query.where(
             or_(

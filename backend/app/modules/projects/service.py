@@ -7,7 +7,7 @@ from app.modules.notes import service as note_service
 from app.modules.notes.commands import NoteDraft
 from app.modules.tasks import service as task_service
 from app.modules.tasks.commands import TaskDraft
-from app.modules.tasks.read import find
+from app.modules.tasks.read import OPEN_TASK, find
 from app.modules.tasks.schema import tasks, task_links
 from app.modules.ai.knowledge_cards import get as card
 from app.modules.resources.schema import clips, outcomes
@@ -119,14 +119,7 @@ def close_check(tx, project):
         links.c.owner_id == pid,
         links.c.role == "member",
     )
-    active = select(tasks.c.id).where(
-        tasks.c.library_id == tx.lid,
-        tasks.c.id.in_(direct),
-        tasks.c.cancelled_at.is_(None),
-        tasks.c.completed_at.is_(None),
-        tasks.c.trashed_at.is_(None),
-        tasks.c.promoted_project_id.is_(None),
-    )
+    active = select(tasks.c.id).where(tasks.c.library_id == tx.lid, tasks.c.id.in_(direct), OPEN_TASK)
     children = select(projects.c.id).where(
         projects.c.library_id == tx.lid,
         projects.c.parent_id == pid,
@@ -147,18 +140,7 @@ def upgrade(tx, cmd):
         not old["completed_at"] and not old["cancelled_at"], "INACTIVE_TASK", "Reopen task first"
     )
     tid = old["id"]
-    children = list(
-        tx.conn.scalars(
-            select(tasks.c.id).where(
-                tasks.c.id.in_(edges.children(tx, tid)),
-                tasks.c.library_id == tx.lid,
-                tasks.c.completed_at.is_(None),
-                tasks.c.cancelled_at.is_(None),
-                tasks.c.trashed_at.is_(None),
-                tasks.c.promoted_project_id.is_(None),
-            )
-        )
-    )
+    children = list(tx.conn.scalars(edges.open_children(tx, tid)))
     require(
         set(children) == cmd.child_actions.keys(),
         "OPEN_CHILDREN",

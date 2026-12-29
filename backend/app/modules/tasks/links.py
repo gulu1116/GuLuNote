@@ -12,7 +12,7 @@ from app.modules.catalog.queries import blocked_folders
 from app.modules.notes.schema import notes
 from app.modules.reminders import service as reminders
 from .schema import task_links as edges, tasks
-from .read import find, public
+from .read import AVAILABLE_TASK, find, public
 from app.modules.properties import TASK_FIELDS
 
 
@@ -100,8 +100,7 @@ def counts(tx, ids):
         values.update(tx.conn.execute(
             select(edges.c.note_id, func.count())
             .join(tasks, tasks.c.id == edges.c.task_id)
-            .where(tasks.c.library_id == tx.lid, tasks.c.trashed_at.is_(None),
-                   tasks.c.cancelled_at.is_(None), tasks.c.promoted_project_id.is_(None), edges.c.note_id.in_(ids))
+            .where(tasks.c.library_id == tx.lid, AVAILABLE_TASK, edges.c.note_id.in_(ids))
             .group_by(edges.c.note_id)
         ).all())
     return values

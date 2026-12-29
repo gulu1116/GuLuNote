@@ -6,21 +6,14 @@ from app.core.errors import require
 from app.core.types import now
 from app.modules.reminders.service import sync
 from app.modules.tasks.schema import tasks
-from app.modules.tasks.read import find
+from app.modules.tasks.read import OPEN_TASK, find
 from .schema import relations, projects, areas, project_links as links
 
 
 def check_blockers(tx, tid, finishing, reason=None):
-    active = select(tasks.c.id).where(
-        tasks.c.library_id == tx.lid,
-        tasks.c.completed_at.is_(None),
-        tasks.c.cancelled_at.is_(None),
-        tasks.c.trashed_at.is_(None),
-        tasks.c.promoted_project_id.is_(None),
-    )
     if finishing:
         require(
-            not tx.conn.scalar(active.where(tasks.c.id.in_(children(tx, tid))).limit(1)),
+            not tx.conn.scalar(open_children(tx, tid).limit(1)),
             "OPEN_CHILDREN",
             "Finish or detach subtasks first",
         )
@@ -43,9 +36,12 @@ def check_blockers(tx, tid, finishing, reason=None):
     )
 
 
-def children(tx, tid):
-    return select(relations.c.task_id).where(
+def open_children(tx, tid):
+    children = select(relations.c.task_id).where(
         relations.c.library_id == tx.lid, relations.c.target_id == tid, relations.c.kind == "parent"
+    )
+    return select(tasks.c.id).where(
+        tasks.c.library_id == tx.lid, tasks.c.id.in_(children), OPEN_TASK
     )
 
 

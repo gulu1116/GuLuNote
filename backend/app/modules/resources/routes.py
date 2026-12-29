@@ -9,6 +9,7 @@ from app.modules.ai.schema import collections
 from app.modules.assets.schema import assets, refs
 from app.modules.notes.schema import notes
 from app.modules.projects.schema import projects, areas, project_links
+from app.modules.tasks.read import AVAILABLE_TASK
 from app.modules.tasks.schema import tasks
 from .schema import clips, outcomes, saved_views, favorite_groups, favorite_members
 from . import service, views
@@ -47,12 +48,7 @@ def overview(conn, library):
             tasks.c.due_date,
             tasks.c.end_utc,
         )
-        .where(
-            tasks.c.library_id == lid,
-            tasks.c.trashed_at.is_(None),
-            tasks.c.cancelled_at.is_(None),
-            tasks.c.promoted_project_id.is_(None),
-        )
+        .where(tasks.c.library_id == lid, AVAILABLE_TASK)
         .order_by(tasks.c.updated_at.desc()),
         utc=("end_utc",),
     )

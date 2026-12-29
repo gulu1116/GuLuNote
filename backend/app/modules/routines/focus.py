@@ -12,6 +12,7 @@ from app.modules.catalog.queries import blocked_folders
 from app.modules.notes.schema import notes
 from app.modules.projects.schema import projects
 from app.modules.tasks.dates import local, midnight
+from app.modules.tasks.read import OPEN_TASK
 from app.modules.tasks.schema import tasks
 from .schema import focus_sessions as f
 
@@ -33,14 +34,7 @@ class Timer(Command):
 def choices(conn, lid, flags, search="", target_id=None):
     blocked = blocked_folders(lid)
     sources = [
-        (
-            "task",
-            tasks,
-            tasks.c.trashed_at.is_(None)
-            & tasks.c.promoted_project_id.is_(None)
-            & tasks.c.completed_at.is_(None)
-            & tasks.c.cancelled_at.is_(None),
-        ),
+        ("task", tasks, OPEN_TASK),
         ("note", notes, (notes.c.state == "active") & notes.c.folder_id.not_in(blocked)),
     ]
     if flags["projects_enabled"]:

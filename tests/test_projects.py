@@ -81,6 +81,45 @@ def test_project_close_and_membership(client):
     assert all(p["completed_at"] for p in view(c)["projects"])
 
 
+def test_active_members_focus_and_waiting_have_distinct_completion_rules(client, db):
+    from sqlalchemy import update
+    from app.core.types import now
+    from app.modules.tasks.schema import tasks
+
+    project = send(client, "create", title="进度")["id"]
+    main = send(client, "link", id=project, title="起草")["target_id"]
+    children = [send(client, "relation", id=main, title=title)["id"]
+                for title in ("进行中", "已完成", "已取消", "回收站", "已提升")]
+    active, done, cancelled, trashed, promoted = children
+    send(client, "relation", id=main, target_id=cancelled, relation="wait")
+    with db.engine.begin() as conn:
+        for tid, fields in (
+            (done, dict(completed_at=now(), status="Done")),
+            (cancelled, dict(cancelled_at=now())),
+            (trashed, dict(trashed_at=now())),
+            (promoted, dict(promoted_project_id=uid())),
+        ):
+            conn.execute(update(tasks).where(tasks.c.id == tid).values(**fields))
+
+    targets = client.get("/api/v1/focus/targets").json()["data"]
+    assert {r["id"] for r in targets if r["kind"] == "task"} == {active, main}
+    resources = client.get("/api/v1/resources").json()["data"]
+    assert {r["id"] for r in resources["tasks"]} == {active, main, done}
+    send(client, "complete", id=main, error="OPEN_CHILDREN")
+    send(client, "upgrade", id=main, child_actions={active: "detach", done: "move"},
+         error="OPEN_CHILDREN")
+    pid = send(client, "upgrade", id=main, child_actions={active: "detach"})["id"]
+    snapshot = view(client)
+    assert {r["task_id"] for r in snapshot["relations"] if r["kind"] == "parent"} == {
+        done, cancelled, trashed, promoted
+    }
+    send(client, "undo", id=pid)
+    send(client, "complete", id=active)
+    send(client, "complete", id=main, error="BLOCKED_TASK")
+    send(client, "complete", id=main, reason="取消的前置任务已确认")
+    send(client, "status", id=project, status="Done")
+
+
 def test_upgrade_chain(client, db):
     c = client
     pid = send(c, "create", title="论文")["id"]

@@ -7,6 +7,7 @@ from app.infrastructure.schema import id_key
 from app.modules.search.service import scope_query
 from app.modules.assets.queries import linked_note_asset
 from app.modules.assets.schema import assets, refs
+from app.modules.tasks.read import CURRENT_TASK
 from app.modules.tasks.schema import tasks, task_links
 from app.modules.notes.schema import notes
 from . import global_extras, materials
@@ -99,8 +100,7 @@ def canonical_scope(scope):
 
 
 def task_query(tx, scope, allowed):
-    query = select(tasks).where(tasks.c.library_id == tx.lid, tasks.c.trashed_at.is_(None),
-                                tasks.c.promoted_project_id.is_(None))
+    query = select(tasks).where(tasks.c.library_id == tx.lid, CURRENT_TASK)
     if scope["kind"] == "selected_objects":
         return query.where(tasks.c.id.in_(scope.get("task_ids", [])))
     if scope["kind"] != "all":
