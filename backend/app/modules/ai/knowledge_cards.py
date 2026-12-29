@@ -1,6 +1,7 @@
 """Confirmed project/study cards and source watches; no model calls in read paths."""
 
 from datetime import timedelta, timezone
+from itertools import batched
 from zoneinfo import ZoneInfo
 from sqlalchemy import select, update
 from app.core.errors import require, Problem
@@ -52,60 +53,87 @@ def local_today(tx):
     return now().replace(tzinfo=timezone.utc).astimezone(zone).date()
 
 
+def missing_title(kind, title):
+    return "来源不可用的回顾卡" if kind == "study" else title
+
+
+def matches(tx, query, term):
+    # Stream the searchable fields only. Keep Python casefold and the original sort order.
+    c = cards.c
+    fields = query.with_only_columns(
+        c.id, c.kind, c.title, c.body, c.payload_json["user_notes"], c.payload_json["source_deleted"]
+    )
+    candidates = {}
+    with tx.conn.execute(fields.execution_options(yield_per=32)) as rows:
+        for id, kind, title, body, personal, deleted in rows:
+            own = term in (personal or "").casefold()
+            hidden = own or term in missing_title(kind, title).casefold()
+            shown = hidden if deleted else own or term in title.casefold() or term in body.casefold()
+            if shown or hidden:
+                # None matches either way. Otherwise the source status decides membership.
+                candidates[id] = None if shown and hidden else hidden
+
+    proofs = query.with_only_columns(c.id, c.request_id, c.sources_json)
+    for group in batched(candidates, 128):
+        uncertain = [id for id in group if candidates[id] is not None]
+        inspected = {}
+        if uncertain:
+            checks = []
+            for id, request, evidence in tx.conn.execute(proofs.where(c.id.in_(uncertain))):
+                inspected[id] = evidence
+                checks.append((request, evidence))
+            knowledge_sources.inspect_groups(tx, checks)
+        for id in group:
+            if candidates[id] is None:
+                yield id, None
+            elif unavailable(inspected[id]) == candidates[id]:
+                yield id, inspected[id]
+
+
 def page(tx, query, term, offset, limit):
+    checked = {}
     if term:
-        # Match only visible content, then paginate. Discard matches before the requested page.
-        matches = (
-            item
-            for batch in tx.conn.execute(query).mappings().partitions(32)
-            for item in details(tx, batch)
-            if any(term in text.casefold() for text in (
-                item["title"], item["body"], item["payload"].get("user_notes") or ""
-            ))
-        )
-        items = []
-        for index, item in enumerate(matches):
-            if index >= offset:
-                items.append(item)
-                if len(items) > limit:
-                    break
-        more = len(items) > limit
+        more = False
+        for index, (id, proof) in enumerate(matches(tx, query, term)):
+            if index < offset:
+                continue
+            if len(checked) == limit:
+                more = True
+                break
+            checked[id] = proof
+        rows = tx.conn.execute(query.where(cards.c.id.in_(checked))).mappings() if checked else ()
     else:
-        rows = tx.conn.execute(query.offset(offset).limit(limit + 1)).mappings().all()
-        items = details(tx, rows[:limit])
-        more = len(rows) > limit
-    return {"items": items[:limit], "next_offset": offset + limit if more else None}
+        page_rows = tx.conn.execute(query.offset(offset).limit(limit + 1)).mappings().all()
+        rows, more = page_rows[:limit], len(page_rows) > limit
+    return {"items": details(tx, rows, checked), "next_offset": offset + limit if more else None}
 
 
-def details(tx, rows):
+def details(tx, rows, checked=None):
+    # Fresh JSON from a read-only result. Reuse current proofs checked during search.
+    rows = [dict(r) for r in rows]
     groups = []
-
-    def collect(request_id, snapshots):
-        items = [dict(s) for s in snapshots]
-        groups.append((request_id, items))
-        return items
-
-    prepared = []
     for row in rows:
-        evidence = collect(row["request_id"], row["sources_json"])
-        history = [
-            (h, collect(h.get("request_id"), h["sources"]))
-            for h in row["payload_json"].get("history", [])
-        ]
-        prepared.append((row, evidence, history))
+        evidence = checked.get(row["id"]) if checked else None
+        if evidence is not None:
+            row["sources_json"] = evidence
+        else:
+            groups.append((row["request_id"], row["sources_json"]))
+        for h in row["payload_json"].get("history", []):
+            groups.append((h.get("request_id"), h["sources"]))
     knowledge_sources.inspect_groups(tx, groups)
-    return [_detail(tx, row, evidence, history) for row, evidence, history in prepared]
+    return [_detail(tx, row) for row in rows]
 
 
 def unavailable(evidence):
     return any(s["status"] == "missing" for s in evidence)
 
 
-def _detail(tx, row, evidence, history):
+def _detail(tx, row):
+    evidence = row["sources_json"]
     missing = bool(row["payload_json"].get("source_deleted")) or unavailable(evidence)
     changed = any(e["status"] == "changed" for e in evidence)
     payload = dict(row["payload_json"])
-    payload.pop("history", None)
+    history = payload.pop("history", [])
     if missing:
         payload = {
             k: v
@@ -113,8 +141,8 @@ def _detail(tx, row, evidence, history):
             if k in {"user_notes", "paused", "due_date", "interval", "scope_ref"}
         }
     data = {k: row[k] for k in ["id", "kind", "title", "note_id", "request_id", "scope_json"]}
-    if missing and row["kind"] == "study":
-        data["title"] = "来源不可用的回顾卡"
+    if missing:
+        data["title"] = missing_title(row["kind"], row["title"])
     data.update(
         body="" if missing else row["body"],
         payload=payload,
@@ -125,8 +153,8 @@ def _detail(tx, row, evidence, history):
         tasks=[],
         history=[
             dict(revision=h["revision"], updated_at=h["updated_at"],
-                 body="" if unavailable(items) else h["body"], sources=items)
-            for h, items in history
+                 body="" if unavailable(h["sources"]) else h["body"], sources=h["sources"])
+            for h in history
         ],
     )
     if row["kind"] == "project":

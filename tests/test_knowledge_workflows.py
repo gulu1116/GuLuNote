@@ -313,6 +313,53 @@ def test_study_pagination_checks_only_visible_content_and_keeps_user_notes(
     assert personal["id"] == ids[1] and personal["payload"]["user_notes"] == "仅个人笔记"
 
 
+def test_card_search_matches_displayed_fields_across_tied_and_hidden_rows(client, db, monkeypatch, sql_calls):
+    from sqlalchemy import select
+    from app.modules.ai.schema import knowledge_cards as cards
+
+    note, provider = setup(client)
+    text = "应先看日志。"
+    question = dict(question="排查", answer=text, quote=text, evidence_id="E1")
+    monkeypatch.setattr(service, "invoke", lambda *a: dict(answer="自测", citations=["E1"], cards=[question]))
+    request = ask(client, db, provider, note, "study")
+    initial = post(client, "/ai/cards", request_id=request["id"], kind="study").json()["data"]["ids"][0]
+    with db.engine.begin() as conn:
+        template = conn.execute(select(cards).where(cards.c.id == initial)).mappings().one()
+        entries = []
+        for i in range(141):
+            source = dict(template["sources_json"][0])
+            if i % 11 == 0:
+                source["id"] = uid()
+            payload = dict(template["payload_json"], source_deleted=i % 13 == 0)
+            if i % 5 == 0:
+                payload["user_notes"] = "Straße" if i % 2 else "null"
+            entries.append(dict(template, id=uid(), slot=f"x{i}", sources_json=[source],
+                                title=f"第{i}题", body="Straße 原文", payload_json=payload))
+        conn.execute(cards.insert(), entries)
+
+    def page(q="", offset=0, limit=100):
+        params = dict(kind="study", q=q, offset=offset, limit=limit)
+        return client.get("/api/v1/ai/cards", params=params).json()["data"]
+
+    sql_calls.clear()
+    assert page("无匹配内容") == {"items": [], "next_offset": None}
+    assert len(sql_calls) <= 2  # Identity and searchable fields only, regardless of history length.
+    assert not any("sources_json" in statement for statement in sql_calls)
+    rendered = page()["items"] + page(offset=100)["items"]
+    assert len(rendered) == 142
+    for term, offset in (("strasse", 100), ("来源不可用", 4), ("NULL", 9), ("原文", 117)):
+        matches = [
+            row for row in rendered
+            if any(term.casefold() in field.casefold() for field in (
+                row["title"], row["body"], row["payload"].get("user_notes", "")
+            ))
+        ]
+        assert page(term, offset, 7) == {
+            "items": matches[offset:offset + 7],
+            "next_offset": offset + 7 if len(matches) > offset + 7 else None,
+        }
+
+
 def selection_apply(result):
     origin = result["apply_origin"]
     return dict(request_id=result["id"], expected_revision=origin["revision"], action="replace",
