@@ -7,6 +7,7 @@ from uuid import UUID, uuid5
 from sqlalchemy import select, update
 from pydantic import StrictInt
 
+from app.platform.files import file_sha256
 from app.core.types import Command, Counter, digest
 from app.core.errors import Problem, require
 from app.infrastructure import lan_scope
@@ -129,7 +130,7 @@ def originals(db, evidence):
         try:
             require(str(UUID(key)) == key and not target.parent.is_symlink()
                     and not target.is_symlink() and target.stat().st_size <= 20 * 1024 * 1024
-                    and sha256(target.read_bytes()).hexdigest() == item["content_hash"],
+                    and file_sha256(target) == item["content_hash"],
                     "SOURCES_CHANGED", CHANGED)
         except (OSError, ValueError):
             require(False, "SOURCES_CHANGED", CHANGED)

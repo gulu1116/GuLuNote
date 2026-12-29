@@ -6,13 +6,14 @@ import argparse
 import json
 
 from app import __version__
+from app.platform.files import file_sha256
 from app.core.config import Config
 from app.core.errors import require
 from app.core.types import iso, now
 from app.infrastructure.db import Database
 from app.infrastructure.schema import metadata as metadata
 from app.infrastructure.runtime_gate import atomic_json
-from app.modules.transfer.archive import pack, sha
+from app.modules.transfer.archive import pack
 from app.platform import locks
 from .inventory import capture, encode as encode, read_package, OLD, strip_authority
 
@@ -100,7 +101,7 @@ def backup(db, target):
             snapshot = capture(conn, db.asset_root)
             db.identity(conn)
         publish_backup(snapshot, target)
-        atomic_json(journal, {"phase": "completed", "sha256": sha(target.read_bytes())})
+        atomic_json(journal, {"phase": "completed", "sha256": file_sha256(target)})
     return target
 
 
@@ -224,7 +225,7 @@ def main():
                 "active": db.gate.read_active(),
             }
             if args.path:
-                report["package"] = sha(args.path.read_bytes())
+                report["package"] = file_sha256(args.path)
             print(
                 json.dumps(
                     restore(

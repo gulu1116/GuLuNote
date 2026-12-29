@@ -3,6 +3,7 @@
 import hashlib
 import json
 
+from app.platform.files import file_sha256
 from app.infrastructure.runtime_gate import atomic_json
 
 
@@ -23,9 +24,7 @@ def verify(config, *, fresh=False):
         source = config.bundle.joinpath(*relative.parts)
         if not source.is_file() or source.stat().st_size != entry["size_bytes"]:
             raise RuntimeError(f"安装内容缺失或损坏：{relative}，请使用完整安装包修复")
-        with source.open("rb") as file:
-            digest = hashlib.file_digest(file, "sha256").hexdigest()
-        if digest != entry["sha256"]:
+        if file_sha256(source) != entry["sha256"]:
             raise RuntimeError(f"安装内容校验失败：{relative}，请使用完整安装包修复")
     if not fresh:
         atomic_json(marker, {"sha256": identity, "version": manifest["version"]})

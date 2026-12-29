@@ -1,5 +1,5 @@
 from app.platform.processes import runtime_command, limited_run
-from app.platform.files import durable_replace
+from app.platform.files import durable_replace, file_sha256
 from app.worker.registry import handlers
 import hashlib
 import os
@@ -147,14 +147,14 @@ def complete(db, tx, id):
         # Stable ID and final key were committed when the upload was created.
         if dest.exists():
             require(
-                hashlib.sha256(dest.read_bytes()).hexdigest() == u["sha256"],
+                file_sha256(dest) == u["sha256"],
                 "FILE_CORRUPT",
                 "文件完整性不符",
                 422,
             )
         else:
             require(src.exists(), "UPLOAD_NOT_READY", "暂存文件缺失，请重新上传", 422)
-            require(hashlib.sha256(src.read_bytes()).hexdigest() == u["sha256"],
+            require(file_sha256(src) == u["sha256"],
                     "FILE_CORRUPT", "Check the staged file", 422)
             durable_replace(src, dest)
         tx.conn.execute(
@@ -412,9 +412,8 @@ def remove(db, job):
                 return {"deleted": False}
         source = db.asset_root / a["storage_key"]
         if source.exists():
-            with source.open("rb") as stream:
-                require(hashlib.file_digest(stream, "sha256").hexdigest() == a["sha256"],
-                        "FILE_CORRUPT", "Original changed after confirmation")
+            require(file_sha256(source) == a["sha256"],
+                    "FILE_CORRUPT", "Original changed after confirmation")
             source.unlink()
         (db.config.root / "thumbnails" / f"{aid}.png").unlink(missing_ok=True)
         from app.modules.ai.documents import cleanup_asset

@@ -1,6 +1,5 @@
 """Run only the pinned source build's migration and backup tools on an isolated copy."""
 
-import hashlib
 import os
 from pathlib import Path
 import re
@@ -8,6 +7,7 @@ import shutil
 from tempfile import TemporaryDirectory
 from uuid import UUID
 
+from app.platform.files import file_sha256
 from app.core.types import digest
 from app.infrastructure.db import Database
 from app.supervisor.cutover import read
@@ -107,7 +107,7 @@ class Trial:
         if directory.name == version:
             valid("trial_builds" not in read(payload), "Missing source build slot")
         else:
-            manifest = hashlib.sha256(payload.read_bytes()).hexdigest()
+            manifest = file_sha256(payload)
             valid(directory.name == version + "-b" + source["cli"][:16] + manifest[:16],
                   "Source build slot mismatch")
         current = directory == self.config.bundle.parent and "active_build" in self.config.values

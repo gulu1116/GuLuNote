@@ -1,5 +1,6 @@
 """Portable export import with deterministic IDs fixed in a persisted preview."""
 
+from app.platform.files import file_sha256
 from app.modules.captures.diary import import_markdown
 import base64
 import posixpath
@@ -163,7 +164,7 @@ def commit(db, tx, id, cmd):
     )
     source = db.config.root / "staging" / p["file"]
     require(
-        hashlib.sha256(source.read_bytes()).hexdigest() == p["hash"],
+        file_sha256(source) == p["hash"],
         "INVALID_ARCHIVE",
         "预览后输入发生改变",
         422,

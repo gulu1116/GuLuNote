@@ -4,6 +4,7 @@ from datetime import timedelta
 
 from sqlalchemy import delete, select, update
 
+from app.platform.files import file_sha256
 from app.core.errors import require
 from app.core.types import content_hash, digest, iso, name_parts, now, uid
 from app.infrastructure.edit import note_proof, check
@@ -107,7 +108,6 @@ def recovery(db, tx, nid, cmd, confirm=False):
     require(version and content_hash(version["title"], version["markdown"]) == version["content_hash"],
             "NOT_FOUND", "Invalid history version", 404)
     ids = set(parse(current["markdown"])[1]) | set(parse(version["markdown"])[1])
-    from hashlib import file_digest
 
     originals = {}
     for aid, key, expected in tx.conn.execute(select(
@@ -115,9 +115,8 @@ def recovery(db, tx, nid, cmd, confirm=False):
     ).where(assets.c.owner_note_id == nid, assets.c.library_id == tx.lid,
             assets.c.id.in_(ids), assets.c.state == "ready")):
         try:
-            with (db.asset_root / key).open("rb") as source:
-                if file_digest(source, "sha256").hexdigest() == expected:
-                    originals[aid] = expected
+            if file_sha256(db.asset_root / key) == expected:
+                originals[aid] = expected
         except OSError:
             continue
     missing = sorted(ids - originals.keys())

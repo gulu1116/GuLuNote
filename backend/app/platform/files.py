@@ -1,9 +1,15 @@
 """Private paths and durable, same-volume publication of completed files."""
 
+from hashlib import file_digest
 from pathlib import Path
 import os
 import time
 from uuid import uuid4
+
+
+def file_sha256(path):
+    with path.open("rb") as stream:
+        return file_digest(stream, "sha256").hexdigest()
 
 
 def restrict_private_path(path):

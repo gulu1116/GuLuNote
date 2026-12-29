@@ -9,8 +9,7 @@ from app.core.errors import require
 from app.core.types import uid, digest, now
 from app.infrastructure.db import Database
 from app.infrastructure.runtime_gate import atomic_json
-from app.modules.transfer.archive import sha
-from app.platform.files import durable_write
+from app.platform.files import durable_write, file_sha256
 from .backup import maintenance, models, publish_backup
 from .candidate import build, isolated, load, collection_hits
 from .inventory import (
@@ -51,9 +50,9 @@ def describe(db, snapshot, mode, source, preview_id):
     package = None
     if source:
         valid(source.is_file() and not source.is_symlink(), "Missing or linked package")
-        package = sha(source.read_bytes())
+        package = file_sha256(source)
         selected = read_package(source)
-        valid(sha(source.read_bytes()) == package, "Package changed")
+        valid(file_sha256(source) == package, "Package changed")
     expected = inventory(selected[1], selected[2])
     mapped = inventory(convert(*selected[:2]), selected[2])
     with db.engine.connect() as conn:
@@ -176,7 +175,7 @@ def prepare(db, report, confirmation, *, candidate, trial, source=None, resume=F
             if not resume:
                 durable_write(staged, source.read_bytes())
                 staged.chmod(0o400)
-            valid(sha(source.read_bytes()) == report["package"], "Source package replaced")
+            valid(file_sha256(source) == report["package"], "Source package replaced")
         bound = describe(db, snapshot, report["mode"], staged, preview_id)
         valid(bound["confirmation"] == confirmation, "Refresh the maintenance preview")
         protection = directory / "before.zip"
@@ -189,7 +188,7 @@ def prepare(db, report, confirmation, *, candidate, trial, source=None, resume=F
                 and record["old"] == db.gate.original
                 and record["source"] == bound["manifest"]
                 and read(directory / "preview.json") == bound
-                and record["protected"] == sha(protection.read_bytes())
+                and record["protected"] == file_sha256(protection)
                 and (directory / "interrupted.json").is_file(),
                 "Cannot resume this candidate",
             )
@@ -206,7 +205,7 @@ def prepare(db, report, confirmation, *, candidate, trial, source=None, resume=F
             )
             atomic_json(directory / "journal.json", record)
             publish_backup(snapshot, protection, program=bound["program"])
-            record.update(protected=sha(protection.read_bytes()), trial=trial)
+            record.update(protected=file_sha256(protection), trial=trial)
         protected = read_package(protection)
         with isolated(db, trial) as engine:
             trial_root = directory / "trial-originals"
@@ -244,7 +243,7 @@ def prepare(db, report, confirmation, *, candidate, trial, source=None, resume=F
         )
         valid(bound["manifest"] == digest(inventory(*current(db)[1:])), "Source changed")
         if source:
-            valid(sha(source.read_bytes()) == bound["package"], "Source package replaced")
+            valid(file_sha256(source) == bound["package"], "Source package replaced")
         record.update(baseline=digest(baseline))
         if bound["mode"] == "rollback":
             atomic_json(directory / "delta.json", bound["delta"])
@@ -324,8 +323,8 @@ def finish_rollback(db, record, directory):
     valid(digest(read(directory / "delta.json")) == record["delta"], "Delta changed")
     retained = directory / "before.zip"
     valid(
-        sha(retained.read_bytes()) == record["protected"]
-        and sha((directory / "input.zip").read_bytes()) == record["package"],
+        file_sha256(retained) == record["protected"]
+        and file_sha256(directory / "input.zip") == record["package"],
         "Protected package changed",
     )
     with isolated(db, record["trial"]) as trial, trial.connect() as conn:

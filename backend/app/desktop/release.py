@@ -1,10 +1,10 @@
 """显式许可已验真的安装版套件。调用方持有启动器、实例和写锁。"""
 
-import hashlib
 import re
 from uuid import UUID
 
 from app import __version__
+from app.platform.files import file_sha256
 from app.core.types import digest
 from app.infrastructure.runtime_gate import atomic_json
 from app.supervisor.cutover import read
@@ -47,7 +47,7 @@ def release(config, db, identity, confirmation, request_path):
     if before["package"]:
         package = directory / "input.zip"
         valid(package.resolve() == package
-              and hashlib.sha256(package.read_bytes()).hexdigest() == before["package"], "Input changed")
+              and file_sha256(package) == before["package"], "Input changed")
     if record["mode"] == "rollback":
         valid(digest(read(directory / "delta.json")) == record["delta"] == digest(before["delta"]),
               "Delta changed")
@@ -59,7 +59,7 @@ def release(config, db, identity, confirmation, request_path):
           and read(config.path) == values, "Original slot changed")
     payload = config.bundle / "payload-manifest.json"
     target_build = fingerprint(slot)
-    manifest = hashlib.sha256(payload.read_bytes()).hexdigest()
+    manifest = file_sha256(payload)
     valid(target_build["version"] == __version__ and target_build["schema"] == HEAD
           and slot.name == __version__ + "-b" + target_build["cli"][:16] + manifest[:16]
           and before["target_build"] == slot.name, "Target build changed")

@@ -1,13 +1,12 @@
 """只读核验未放写套件。导出在私有新目录完成，不改变活动指针或许可。"""
 
 import errno
-import hashlib
 import os
 from uuid import UUID
 
 from app.core.types import digest, uid
 from app.modules.transfer.archive import sha
-from app.platform.files import durable_replace, durable_write, restrict_private_path
+from app.platform.files import durable_replace, durable_write, restrict_private_path, file_sha256
 from app.supervisor.candidate import isolated
 from app.supervisor.cutover import current, read
 from app.supervisor.inventory import capture, inventory, read_package, valid
@@ -54,7 +53,7 @@ def retrieve(db, identity, confirmation, *, for_release=False):
         original = capture(conn, originals)
         valid(digest(inventory(*original[1:])) == record["source"], "Original changed")
     package = directory / "before.zip"
-    valid(package.resolve() == package and sha(package.read_bytes()) == record["protected"],
+    valid(package.resolve() == package and file_sha256(package) == record["protected"],
           "Protection package changed")
     protected = read_package(package)
     trial_root = directory / "trial-originals"
@@ -101,9 +100,8 @@ def publish(directory, notes, originals, package):
             write(name, content)
         write("before.zip", package)
         for name, checksum in expected.items():
-            with (pending / name).open("rb") as stream:
-                if hashlib.file_digest(stream, "sha256").hexdigest() != checksum:
-                    raise OSError(errno.EIO, "Retrieval verification failed")
+            if file_sha256(pending / name) != checksum:
+                raise OSError(errno.EIO, "Retrieval verification failed")
         if os.path.lexists(destination):
             raise FileExistsError(destination)
         durable_replace(pending, destination)

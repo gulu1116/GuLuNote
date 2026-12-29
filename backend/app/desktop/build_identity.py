@@ -6,6 +6,8 @@ from pathlib import Path
 import re
 import stat
 
+from app.platform.files import file_sha256
+
 
 def _bundle(files):
     return hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()
@@ -20,10 +22,7 @@ def _inspect(directory):
         if path.resolve() != path:
             raise ValueError("Unexpected build link")
         if path.is_file():
-            with path.open("rb") as stream:
-                files[path.relative_to(directory).as_posix()] = hashlib.file_digest(
-                    stream, "sha256"
-                ).hexdigest()
+            files[path.relative_to(directory).as_posix()] = file_sha256(path)
     manifest = directory / "_internal/payload-manifest.json"
     info = json.loads(manifest.read_text(encoding="utf-8"))
     if info["dirty"] is not False or not re.fullmatch("[a-f0-9]{40}", info["source_commit"]):
