@@ -46,7 +46,7 @@ def conflicting_edits(browser, desktop, url, original, errors):
     expect(panel).to_have_count(0)
     expect(phone.get_by_text("已保存到本地服务", exact=True)).to_be_visible(timeout=15000)
     desktop.reload()
-    expect(desktop.locator(".cm-content")).to_contain_text(merged)
+    expect(desktop.locator('.writing-grid[data-mode="read"] .reading-block')).to_contain_text(merged)
     phone.close()
 
 
@@ -100,7 +100,8 @@ def run(origin, lan_origin, output):
         context.route("**/api/v1/**", offline)
         page.reload()
         expect(page.get_by_label("笔记标题", exact=True)).to_have_value(title)
-        expect(page.locator(".cm-content")).to_contain_text("服务器原文")
+        expect(page.locator('.writing-grid[data-mode="read"] .reading-block')).to_contain_text("服务器原文")
+        page.get_by_role("tab", name="Markdown", exact=True).click()
         editor = page.locator(".cm-content")
         text = "断线期间的完整草稿，恢复后只能保存一次。"
         editor.fill(text)
@@ -169,7 +170,7 @@ def run(origin, lan_origin, output):
         expect(page.get_by_text("暂时无法连接服务器", exact=False)).to_have_count(0, timeout=10000)
         context.unroute("**/api/v1/notes/" + note_id + "/content", uncertain)
         page.reload()
-        expect(page.locator(".cm-content")).to_contain_text(final_text)
+        expect(page.locator('.writing-grid[data-mode="read"] .reading-block')).to_contain_text(final_text)
         page.get_by_role("button", name="收藏笔记", exact=True).click()
         expect(page.get_by_role("button", name="取消收藏", exact=True)).to_be_visible()
         results["lost_save_receipt_reuses_operation_and_survives_reload"] = True

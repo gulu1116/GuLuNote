@@ -220,6 +220,7 @@ try:
                 visit("/notes/" + note["id"])
                 reference = post("/notes", title="引用目标", markdown="参考原文")
                 page.reload()
+                page.get_by_role("tab", name="Markdown", exact=True).click()
                 expect(page.locator(".cm-content")).to_be_visible()
                 original = "第一段\n\n第二段\n\n第三段"
                 for position in [0, 2, len(original)]:
@@ -449,7 +450,7 @@ try:
                 assert model.calls == calls
                 button("关闭笔记助手").click()
                 page.reload()
-                expect(page.locator(".cm-content")).to_be_visible()
+                expect(page.locator('.writing-grid[data-mode="read"] .reading-block')).to_be_visible()
                 open_analysis()
                 page.locator("summary").filter(has_text="摘要与依据").click()
                 expect(page.locator(".analysis-result")).to_be_visible()
@@ -501,7 +502,7 @@ try:
                 visit("/home")
                 expect(page.locator(".home-inbox")).to_have_count(0)
                 page.locator(".notes-panel [data-note-id]").first.click()
-                expect(page.locator(".cm-content")).to_contain_text("第一段", timeout=20000)
+                expect(page.locator('.writing-grid[data-mode="read"] .reading-block')).to_contain_text("第一段", timeout=20000)
                 assert len(retired) == 1
                 assert "/notes/" + note["id"] in page.url
                 expect(page.get_by_text("Unexpected Application Error!", exact=True)).to_have_count(0)
@@ -558,7 +559,7 @@ try:
                 assert page.locator(".reading-block").bounding_box()["width"] > before + 40
                 reference = post("/notes", title="富文本引用目标", markdown="参考资料")
                 page.reload()
-                expect(page.locator(".cm-content")).to_be_visible()
+                expect(page.locator('.writing-grid[data-mode="read"] .reading-block')).to_be_visible()
                 page.get_by_role("tab", name="富文本", exact=True).click()
                 block = page.get_by_role("textbox", name="富文本正文", exact=True).first
                 block.fill("abcdef")

@@ -223,7 +223,15 @@ function NoteEditor({
     useState<EditorSelection | null>(null);
   const [title, setTitle] = useState(note.title),
     [body, setBody] = useState(note.body),
-    [mode, setMode] = useState<"source" | "read" | "split" | "rich">("source"),
+    // 只在打开笔记时决定初始模式。定位链接依赖 Markdown 原文的字符位置。
+    [mode, setMode] = useState<"source" | "read" | "split" | "rich">(() =>
+      note.body.trim() &&
+      !params.get("highlight") &&
+      !params.has("line") &&
+      !params.has("column")
+        ? "read"
+        : "source",
+    ),
     [panel, setPanel] = useState(params.has("asset") ? "attachments" : ""),
     [mergeText, setMergeText] = useState<string | null>(null),
     [status, setStatus] = useState(
@@ -1088,7 +1096,7 @@ function NoteEditor({
               onFocus={(e) => {
                 if (title === "未命名笔记") e.currentTarget.select();
               }}
-              onKeyDown={(e) => {
+              onKeyDown={async (e) => {
                 // 与常见笔记应用一致：标题里回车直接进入正文。
                 if (
                   e.key !== "Enter" ||
@@ -1103,7 +1111,12 @@ function NoteEditor({
                   );
                 if (!body) return;
                 e.preventDefault();
-                body.focus();
+                if (activeMode === "read") {
+                  await changeMode("source");
+                  requestAnimationFrame(() => {
+                    if (document.activeElement === titleRef.current) body.focus();
+                  });
+                } else body.focus();
               }}
               value={title}
               onCompositionStart={() => setComposing(true)}

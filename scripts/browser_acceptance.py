@@ -79,6 +79,7 @@ try:
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.goto("http://127.0.0.1:8000/notes/" + nid)
+        page.get_by_role("tab", name="Markdown", exact=True).click()
         page.locator(".cm-content").wait_for(timeout=30000)
         page.locator(".cm-content").fill("真实前后端保存测试")
         page.wait_for_timeout(4200)
@@ -86,11 +87,13 @@ try:
             assert c.get("/api/v1/notes/" + nid).json()["data"]["markdown"] == "真实前后端保存测试"
         page.evaluate("navigator.serviceWorker.ready")
         page.reload()
+        page.get_by_role("tab", name="Markdown", exact=True).click()
         page.locator(".cm-content").wait_for()
         context.set_offline(True)
         page.locator(".cm-content").fill("离线草稿必须保留")
         page.wait_for_timeout(600)
         page.reload()
+        page.get_by_role("tab", name="Markdown", exact=True).click()
         page.locator(".cm-content").wait_for(timeout=30000)
         assert "离线草稿必须保留" in page.locator(".cm-content").inner_text()
         context.set_offline(False)
@@ -99,7 +102,7 @@ try:
             assert c.get("/api/v1/notes/" + nid).json()["data"]["markdown"] == "离线草稿必须保留"
         page.set_viewport_size({"width": 390, "height": 844})
         page.reload()
-        page.locator(".cm-content").wait_for()
+        page.locator('.writing-grid[data-mode="read"] .reading-block').wait_for()
         assert not errors, errors
         result = {
             "pdf_real_render": "passed",

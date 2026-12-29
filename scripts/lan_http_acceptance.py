@@ -104,7 +104,7 @@ def run(origin, lan_origin, output):
             else:
                 raise AssertionError("HTTP write did not persist")
             page.reload()
-            expect(page.locator(".cm-content")).to_contain_text("无需证书的局域网输入")
+            expect(page.locator('.writing-grid[data-mode="read"] .reading-block')).to_contain_text("无需证书的局域网输入")
             page.goto(lan_origin + "/settings/connection")
             expect(page.get_by_role("button", name="关闭局域网访问", exact=True)).to_be_disabled()
             expect(page.get_by_role("link", name=lan_origin, exact=True)).to_be_visible()

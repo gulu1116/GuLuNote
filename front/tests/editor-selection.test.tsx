@@ -166,6 +166,29 @@ async function open(body: string, query = new URLSearchParams()) {
   await render();
 }
 const render = () => act(async () => root.render(<Page />));
+it.each([
+  ["# 阅读正文", "", "read"],
+  ["已有正文", "analysis=1", "read"],
+  ["", "", "source"],
+  ["  \n", "", "source"],
+  ["已有正文", "highlight=正文", "source"],
+  ["已有正文", "line=1", "source"],
+] as const)("正文 %j，入口 %s，初始模式为 %s", async (body, query, mode) => {
+  await open(body, new URLSearchParams(query));
+  expect(grid["data-mode"]).toBe(mode);
+  expect(testPage.drafts).toHaveLength(0);
+});
+it("首次输入和重新渲染都不会切走当前编辑模式", async () => {
+  await open("");
+  await enter("正在写作");
+  await render();
+  expect(grid["data-mode"]).toBe("source");
+  await act(async () => tabs[2].props.onClick());
+  expect(grid["data-mode"]).toBe("read");
+  await act(async () => tabs[1].props.onClick());
+  expect(grid["data-mode"]).toBe("source");
+  expect(source.props.value).toBe("正在写作");
+});
 const view = () => testPage.view!;
 const lf = (text: string) => text.replace(/\r\n/g, "\n");
 function check(body: string, from: number, to = from) {

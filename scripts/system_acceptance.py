@@ -126,6 +126,7 @@ try:
             second_context = browser.new_context()
             other = second_context.new_page()
             other.goto(origin + "/notes/" + nid)
+            other.get_by_role("tab", name="Markdown", exact=True).click()
             other.locator(".cm-content").wait_for()
             other.locator(".cm-content").fill("另一设备修改")
             wait_body(nid, "另一设备修改")
@@ -141,6 +142,7 @@ try:
 
             page.evaluate("navigator.serviceWorker.ready")
             page.reload()
+            page.get_by_role("tab", name="Markdown", exact=True).click()
             page.locator(".cm-content").wait_for()
             context.set_offline(True)
             page.locator(".cm-content").fill("新标签页可恢复的离线草稿")
@@ -151,6 +153,7 @@ try:
             page.goto(origin + "/notes/" + nid)
             page.get_by_role("button", name="恢复此草稿", exact=True).wait_for(timeout=20000)
             page.get_by_role("button", name="恢复此草稿", exact=True).click()
+            page.get_by_role("tab", name="Markdown", exact=True).click()
             expect(page.locator(".cm-content")).to_have_text("新标签页可恢复的离线草稿")
             context.set_offline(False)
             wait_body(nid, "新标签页可恢复的离线草稿")
@@ -294,6 +297,7 @@ try:
             source_asset = post(f"/uploads/{upload}/complete")["asset_id"]
             target_note = post("/notes", title="独立图片副本")["id"]
             page.goto(origin + "/notes/" + target_note)
+            page.get_by_role("tab", name="Markdown", exact=True).click()
             page.locator(".cm-content").wait_for()
             page.locator(".cm-content").evaluate(
                 """(element, text) => {
@@ -428,7 +432,7 @@ try:
                 page.locator(".content-panel").first.wait_for()
                 page.wait_for_timeout(300)
             page.goto(origin + "/notes/" + nid)
-            page.locator(".cm-content").wait_for()
+            page.locator('.writing-grid[data-mode="read"] .reading-block').wait_for()
             page.screenshot(path=str(evidence / "desktop-editor.png"), full_page=True)
             page.set_viewport_size({"width": 390, "height": 844})
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 2")

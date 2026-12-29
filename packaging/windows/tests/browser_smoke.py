@@ -53,8 +53,8 @@ def run(origin, output, provider=None):
             page.wait_for_url("**/notes/**")
             url = page.url
             page.get_by_label("笔记标题", exact=True).fill(name)
-            page.get_by_role("tab", name="Markdown", exact=True).click()
             editor = page.get_by_label("笔记 Markdown 内容", exact=True)
+            expect(editor).to_be_visible()
             editor.click()
             page.keyboard.insert_text("# 中文输入与保存\n\n校验值 UI-42。\n\n公式：$a^2+b^2=c^2$\n\n```mermaid\ngraph LR\nA-->B\n```")
             page.get_by_text("已保存到本地服务", exact=True).wait_for()
@@ -63,16 +63,20 @@ def run(origin, output, provider=None):
             page.get_by_text("已保存，并留下手动版本", exact=True).wait_for()
             page.reload()
             expect(page.get_by_label("笔记标题", exact=True)).to_have_value(name)
-            expect(page.get_by_label("笔记 Markdown 内容", exact=True)).to_contain_text("UI-42")
-            page.get_by_role("tab", name="预览", exact=True).click()
+            preview = page.locator('.writing-grid[data-mode="read"] .reading-block')
+            expect(preview).to_be_visible()
+            expect(preview).to_contain_text("UI-42")
+            expect(editor).to_be_hidden()
             page.locator(".katex").first.wait_for()
             page.locator(".diagram svg").first.wait_for()
             page.screenshot(path=str(output / "editor.png"), full_page=True)
             page.goto(origin + "/home")
             page.locator(".notes-panel [data-note-id]").filter(has_text=name).first.click()
             expect(page.get_by_label("笔记标题", exact=True)).to_have_value(name)
+            expect(preview).to_be_visible()
             page.get_by_role("tab", name="Markdown", exact=True).click()
-            expect(page.locator(".cm-content").first).to_be_visible()
+            expect(editor).to_be_visible()
+            expect(editor).to_contain_text("UI-42")
         if url:
             with case("offline_draft_survives_reload_and_reconnects"):
                 try:
@@ -99,10 +103,10 @@ def run(origin, output, provider=None):
                     }""",
                     arg=url.split("?")[0].rsplit("/", 1)[-1], polling=500, timeout=20000,
                 )
-                expect(page.get_by_label("笔记 Markdown 内容", exact=True)).to_contain_text("OFFLINE-42")
+                expect(preview).to_contain_text("OFFLINE-42")
                 expect(page.get_by_text("请核对本机与服务版本", exact=True)).to_have_count(0)
                 page.reload()
-                expect(page.get_by_label("笔记 Markdown 内容", exact=True)).to_contain_text("OFFLINE-42")
+                expect(preview).to_contain_text("OFFLINE-42")
             with case("restore_once_preserving_offline_version"):
                 def history():
                     button = page.get_by_role("button", name="版本历史", exact=True)
@@ -138,12 +142,17 @@ def run(origin, output, provider=None):
                 expect(row).to_have_count(0)
                 page.goto(url)
                 expect(page.get_by_label("笔记标题", exact=True)).to_have_value(name)
-                expect(page.get_by_label("笔记 Markdown 内容", exact=True)).to_contain_text("UI-42")
+                expect(preview).to_contain_text("UI-42")
         with case("planner_create_complete_and_edit"):
             page.goto(origin + "/planner")
             task = name + "-待办"
-            page.get_by_label("新任务标题", exact=True).fill(task)
-            page.get_by_label("新任务标题", exact=True).press("Enter")
+            quick = page.get_by_label("新任务标题", exact=True)
+            quick.fill(task)
+            quick.press("Enter")
+            expect(quick).to_have_value("")
+            # A populated library can put the new task on a later page.
+            search = page.get_by_placeholder("搜索事项", exact=True)
+            search.fill(name)
             page.get_by_role("button", name="完成" + task, exact=True).click()
             page.get_by_role("button", name="撤销完成" + task, exact=True).wait_for()
             page.get_by_role("button", name=task, exact=True).click()
@@ -167,6 +176,7 @@ def run(origin, output, provider=None):
                 else:
                     page.keyboard.press("Escape")
                 page.wait_for_url(origin + "/planner")
+                search.fill(name)
                 expect(page.get_by_role("button", name=updated, exact=True)).to_be_visible()
                 expect(dialog).to_have_count(0)
         with case("reading_settings_cancel_navigation_save_twice_and_reload"):
