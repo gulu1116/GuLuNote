@@ -8,12 +8,8 @@ import {
 import { Inspector } from "../components/Inspector";
 import { ask, discard } from "../lib/confirm";
 import { ErrorMessage } from "../components/Primitives";
-import {
-  api,
-  ensureServerNote,
-  libraryScope,
-  writeRecoverable,
-} from "../data/server";
+import { api, libraryScope } from "../data/session";
+import { ensureServerNote, writeRecoverable } from "../data/server";
 import { savePendingEditor } from "../data/pending-editor";
 import { useLibrary } from "../data/context";
 import { copyText } from "../lib/clipboard";

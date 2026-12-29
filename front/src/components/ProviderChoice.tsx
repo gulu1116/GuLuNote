@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { api } from "../data/server";
+import { api } from "../data/session";
 import { type Provider, providerReady, providerStatus } from "../lib/providers";
 import { ErrorMessage } from "./Primitives";
 export function ProviderChoice({

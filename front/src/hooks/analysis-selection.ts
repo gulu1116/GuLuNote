@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api, write } from "../data/server";
+import { api, write } from "../data/session";
 import { uid } from "../data/types";
 import { type AnalysisResult } from "../lib/analysis";
 

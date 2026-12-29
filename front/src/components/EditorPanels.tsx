@@ -2,12 +2,8 @@ import { ask } from "../lib/confirm";
 import { backlinkURL, type BacklinkHit } from "../lib/backlink";
 import { savePendingEditor } from "../data/pending-editor";
 import { downloadBlob, safeName } from "../lib/export";
-import {
-  api,
-  write,
-  canReviewOriginals,
-  reviewDeviceAssets,
-} from "../data/server";
+import { api, write } from "../data/session";
+import { canReviewOriginals, reviewDeviceAssets } from "../data/server";
 import { Inspector } from "./Inspector";
 import { ServerAnalysis } from "./ServerAI";
 import { useState, useEffect } from "react";

@@ -14,10 +14,9 @@ import {
   getLibraryEpoch,
   getAuthorizationVersion,
   libraryScope,
-  recoveryGroup,
   recoveryScope,
-  type RecoveryGroup,
-} from "../data/server";
+} from "../data/session";
+import { recoveryGroup, type RecoveryGroup } from "../data/server";
 import { workspace, remember } from "../data/workspace";
 import { sectionNames, type LibraryData, uid } from "../data/types";
 import { isNetworkError } from "../lib/network-errors";

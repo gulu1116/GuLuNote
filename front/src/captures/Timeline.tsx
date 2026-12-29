@@ -7,13 +7,8 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { AnchoredMenu, CardIcon, Icon, Modal } from "../components/Primitives";
 import { ask as askConfirm } from "../lib/confirm";
 import { useLibrary } from "../data/context";
-import {
-  api,
-  ensureServerNote,
-  libraryScope,
-  write,
-  writeRecoverable,
-} from "../data/server";
+import { api, libraryScope, write } from "../data/session";
+import { ensureServerNote, writeRecoverable } from "../data/server";
 import { today } from "../data/types";
 import { copyText } from "../lib/clipboard";
 import {

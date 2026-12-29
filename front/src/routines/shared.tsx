@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, libraryScope, write } from "../data/server";
+import { api, libraryScope, write } from "../data/session";
 import "./routines.css";
 
 export const moveDay = (iso: string, n: number) =>

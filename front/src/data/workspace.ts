@@ -1,4 +1,4 @@
-import { libraryScope } from "./server";
+import { libraryScope } from "./session";
 
 // Per-history-entry view state. Keep private filters in memory, out of URLs and storage.
 export type WorkspacePosition = {

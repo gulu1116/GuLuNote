@@ -8,9 +8,11 @@ const { preview, review, send, scope } = vi.hoisted(() => ({
   send: vi.fn(),
   scope: vi.fn(),
 }));
+vi.mock("../src/data/session", () => ({
+  recoveryScope: scope,
+}));
 vi.mock("../src/data/server", () => ({
   prepareAI: preview,
-  recoveryScope: scope,
 }));
 vi.mock("../src/lib/scope-preview", () => ({ confirmScope: review }));
 

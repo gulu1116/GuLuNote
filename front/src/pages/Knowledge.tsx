@@ -2,7 +2,7 @@ import { readDenied, isNetworkError } from "../lib/network-errors";
 import { useCallback, useEffect, useState, useRef } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useLibrary } from "../data/context";
-import { api, getLibraryEpoch, write, recoveryScope } from "../data/server";
+import { api, getLibraryEpoch, write, recoveryScope } from "../data/session";
 import { beginCardRead, cachedCards, saveCards } from "../lib/knowledge-cache";
 import { type KnowledgeCard } from "../lib/knowledge";
 import { SmartCollections } from "../components/SmartCollections";

@@ -4,7 +4,8 @@ import { CardIcon, Icon } from "../components/Primitives";
 import { useLibrary } from "../data/context";
 import { persist, proof } from "../data/edit-session";
 import { savePendingEditor } from "../data/pending-editor";
-import { api, draftGet, flush, libraryScope, write } from "../data/server";
+import { api, libraryScope, write } from "../data/session";
+import { draftGet, flush } from "../data/server";
 import { type Note, uid } from "../data/types";
 import {
   expected,

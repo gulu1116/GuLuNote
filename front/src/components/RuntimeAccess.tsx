@@ -1,6 +1,6 @@
 import { memo, useEffect, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
-import { api, capabilities, write } from "../data/server";
+import { api, capabilities, write } from "../data/session";
 import { copyText } from "../lib/clipboard";
 import { ErrorMessage } from "./Primitives";
 

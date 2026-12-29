@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { type KnowledgeCard } from "../lib/knowledge";
-import { write } from "../data/server";
+import { write } from "../data/session";
 import { SourceDetails } from "./SourceWatch";
 import { AnswerMarkdown } from "./MarkdownView";
 import { ErrorMessage } from "./Primitives";

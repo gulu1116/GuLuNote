@@ -2,12 +2,8 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useLibraryDay } from "../hooks/library-day";
 import { useLibrary } from "../data/context";
-import {
-  api,
-  capabilities,
-  ensureServerNote,
-  writeRecoverable,
-} from "../data/server";
+import { api, capabilities } from "../data/session";
+import { ensureServerNote, writeRecoverable } from "../data/server";
 import { workspace } from "../data/workspace";
 import { normalizePlanDate, shiftPlanDate } from "../lib/domain";
 import { scope, message } from "../captures/client";

@@ -3,7 +3,7 @@ import { asChecklist } from "./checklist";
 import { useEffect, useRef, useState } from "react";
 import { Icon, Modal } from "../components/Primitives";
 import { useLibrary } from "../data/context";
-import { libraryScope } from "../data/server";
+import { libraryScope } from "../data/session";
 import { isNetworkError } from "../lib/network-errors";
 import { copyText } from "../lib/clipboard";
 import {

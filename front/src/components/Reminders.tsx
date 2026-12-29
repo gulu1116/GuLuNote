@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useLibrary } from "../data/context";
-import { api, capabilities, libraryScope, write } from "../data/server";
+import { api, capabilities, libraryScope, write } from "../data/session";
 import { readTask, sameScope } from "../data/tasks";
 import { type ReminderRule, type Task, uid } from "../data/types";
 import { inZone, offsets } from "../lib/task-time";

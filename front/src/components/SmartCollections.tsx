@@ -2,7 +2,7 @@ import { ask } from "../lib/confirm";
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useLibrary } from "../data/context";
-import { api, write } from "../data/server";
+import { api, write } from "../data/session";
 import { sectionNames, type Section } from "../data/types";
 import { folderPath, relativeTime } from "../lib/domain";
 import { type Collection, type SmartFilters } from "../lib/knowledge";

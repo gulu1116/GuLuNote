@@ -7,7 +7,14 @@ vi.mock("../src/lib/scope-preview", async (load) => ({
   confirmScope: async () => window.confirm("核对本次发送"),
 }));
 
-let server: typeof import("../src/data/server");
+// A fresh page needs a new module graph, including a distinct writer and in-flight state.
+async function loadClient() {
+  return {
+    ...(await import("../src/data/server")),
+    ...(await import("../src/data/session")),
+  };
+}
+let server: Awaited<ReturnType<typeof loadClient>>;
 let offline: boolean;
 let epoch: string;
 let changed: boolean;
@@ -142,7 +149,7 @@ beforeEach(async () => {
       return Response.json({ data });
     }),
   );
-  server = await import("../src/data/server");
+  server = await loadClient();
   openEditor = (await import("../src/data/edit-session")).openEditor;
   await server.loadServer();
 });
@@ -279,7 +286,7 @@ it("discovers another writer draft with its identity and requires explicit recov
   await server.draftPut(note.id, "遗留草稿", "新标签页仍可取出");
   vi.resetModules();
   sessionStorage.removeItem("gulunote-writer");
-  server = await import("../src/data/server");
+  server = await loadClient();
   openEditor = (await import("../src/data/edit-session")).openEditor;
   await server.connect();
   const draft = await server.draftGet(note.id);
@@ -370,7 +377,7 @@ it("assigns separate writers even when a duplicated tab inherits sessionStorage"
   sessionStorage.setItem("gulunote-writer", "copied-writer");
   await server.draftPut(note.id, "第一页", "第一份未提交草稿");
   vi.resetModules();
-  const second = await import("../src/data/server");
+  const second = await loadClient();
   await second.loadServer();
   await second.draftPut(note.id, "第二页", "第二份未提交草稿");
   const drafts = await second.listDrafts();
@@ -559,7 +566,7 @@ it("recovers a newly loaded page even with a saved unchanged sync cursor", async
   await server.synchronize();
   changed = false;
   vi.resetModules();
-  server = await import("../src/data/server");
+  server = await loadClient();
   openEditor = (await import("../src/data/edit-session")).openEditor;
   const recovered = await server.synchronize();
   expect(recovered.data?.notes[0].id).toBe(note.id);
@@ -1554,7 +1561,7 @@ it("retains a later input and promotes only the matching chain on a delayed rece
   release();
   await request;
   vi.resetModules();
-  server = await import("../src/data/server");
+  server = await loadClient();
   await server.loadServer();
   const drafts = await server.listDrafts();
   expect(drafts.find((d) => d.key === a.key)).toMatchObject({
@@ -1623,7 +1630,7 @@ it("saves an unsent successor after lost A, without rebasing it on C", async () 
   note.revision = "3";
   note.markdown = "C";
   vi.resetModules();
-  server = await import("../src/data/server");
+  server = await loadClient();
   await server.loadServer();
   await server.flush();
   const saved = await server.exportLocalDrafts();
@@ -1676,7 +1683,7 @@ it("sends each flag independently and preserves the draft across reload and epoc
   expect(flags.map((r) => r.body.value)).toEqual([true, false, true, false]);
   expect(calls.some((c) => c.path.endsWith("/content"))).toBe(false);
   vi.resetModules();
-  server = await import("../src/data/server");
+  server = await loadClient();
   epoch = "epoch-b";
   await server.loadServer();
   await expect(
@@ -1846,7 +1853,7 @@ it("promotes the complete A/B/C offline suffix through reload and persists the r
     await persist(editor, { body, title: body }, false);
   await expect(server.flush()).rejects.toThrow();
   vi.resetModules();
-  server = await import("../src/data/server");
+  server = await loadClient();
   offline = false;
   await server.loadServer();
   expect(await server.flush()).toBe(3);
@@ -1860,7 +1867,7 @@ it("promotes the complete A/B/C offline suffix through reload and persists the r
     ["C", "t3", "3"],
   ]);
   vi.resetModules();
-  server = await import("../src/data/server");
+  server = await loadClient();
   expect((await server.loadServer()).notes[0].body).toBe("C");
   expect(await server.pending()).toBe(0);
   expect(await server.listDrafts()).toHaveLength(0);
@@ -2589,7 +2596,7 @@ it("atomically commits B when a late A+B sync races an equal or newer A and surv
     (await server.synchronize()).data?.notes.find((n) => n.id === b)?.revision,
   ).toBe("2");
   vi.resetModules();
-  server = await import("../src/data/server");
+  server = await loadClient();
   const reloaded = await server.synchronize();
   expect(reloaded.data?.notes.find((n) => n.id === b)?.body).toBe("note-b-2");
   revision = 3;
@@ -2732,7 +2739,7 @@ it.each(["same", "late", "advanced"])(
         expect((await db.get("state", "sync_cursor"))?.cursor).toBe("p1"),
       );
       vi.resetModules();
-      const second = await import("../src/data/server");
+      const second = await loadClient();
       await second.loadServer();
       if (mode === "advanced") {
         r = a = 3;
@@ -2973,7 +2980,7 @@ it.each(["committed", "unknown", "changed"])(
     offline = false;
     if (state === "changed") epoch = "epoch-b";
     vi.resetModules();
-    server = await import("../src/data/server");
+    server = await loadClient();
     await server.loadServer();
     const retry = server.createOnce({ ...original, id: "again" });
     if (state === "changed") {
@@ -3063,7 +3070,7 @@ it.each(["late", "empty", "reverse", "single", "local"])(
     await persist(editor, { title: "local", body: "D" });
     const draft = await db.get("drafts", editor.key);
     vi.resetModules();
-    const another = await import("../src/data/server");
+    const another = await loadClient();
     await another.loadServer();
     const [first, second] =
       mode === "reverse" ? [another, server] : [server, another];
@@ -3114,7 +3121,7 @@ it.each(["late", "empty", "reverse", "single", "local"])(
     );
     offline = true;
     vi.resetModules();
-    const reloaded = await import("../src/data/server");
+    const reloaded = await loadClient();
     await reloaded.loadServer();
     const bodies = [];
     for (const id of ids)
@@ -3427,7 +3434,7 @@ it.each([
     await persist(editor, { title: "本机", body: "D" });
     const draft = await db.get("drafts", editor.key);
     vi.resetModules();
-    const peer = await import("../src/data/server");
+    const peer = await loadClient();
     const other = await (await import("../src/data/note-cache")).local;
     expect(other).not.toBe(db);
     await peer.loadServer();
@@ -3551,7 +3558,7 @@ it.each([
       if (memberFault) {
         offline = true;
         vi.resetModules();
-        const reload = await import("../src/data/server");
+        const reload = await loadClient();
         await reload.loadServer();
         await expect(reload.ensureServerNote(note.id)).rejects.toThrow(
           "尚未缓存",
@@ -3570,7 +3577,7 @@ it.each([
     expect(outcome).toEqual(current);
     offline = true;
     vi.resetModules();
-    const reload = await import("../src/data/server");
+    const reload = await loadClient();
     await reload.loadServer();
     for (const id of ids) {
       const loaded = await reload.ensureServerNote(id);
@@ -3734,7 +3741,7 @@ it.each(["offline", "receipt", "503", "wrong id", "empty", "epoch", "revoked"])(
     };
     async function reload() {
       vi.resetModules();
-      server = await import("../src/data/server");
+      server = await loadClient();
       repo = await import("../src/data/repository");
       await server.loadServer();
     }
@@ -3837,7 +3844,7 @@ it.each(["header", "version", "asset", "body id", "body title", "index"])(
     }
     offline = true;
     vi.resetModules();
-    const reload = await import("../src/data/server");
+    const reload = await loadClient();
     await reload.loadServer();
     await expect(reload.ensureServerNote(note.id)).rejects.toThrow("尚未缓存");
     expect(await db.get("bodies", key)).toEqual(bundle);
@@ -3849,7 +3856,7 @@ it.each(["own", "foreign list", "foreign detail"])(
   async (mode) => {
     offline = true;
     vi.resetModules();
-    const reload = await import("../src/data/server");
+    const reload = await loadClient();
     await reload.loadServer();
     const data = await reload.ensureServerNote(note.id);
     const React = await import("react");
@@ -3973,7 +3980,7 @@ it.each(["complete", "changed"])(
     );
     offline = true;
     vi.resetModules();
-    const reload = await import("../src/data/server");
+    const reload = await loadClient();
     await reload.loadServer();
     const { cachedBody } = await import("../src/data/note-cache");
     expect(!!(await cachedBody(epoch, note.id))).toBe(mode === "complete");
@@ -4221,7 +4228,7 @@ it.each([
     await server.pinOfflineFolder("inbox", null);
     await server.unpinOfflineFolder("inbox", null);
     vi.resetModules();
-    server = await import("../src/data/server");
+    server = await loadClient();
     data = await server.loadServer();
   }
   if (fault) {
@@ -4250,7 +4257,7 @@ it.each([
   const cached = ui.published?.notes.find((n) => n.id === note.id)?.cached;
   offline = true;
   vi.resetModules();
-  const cold = await import("../src/data/server");
+  const cold = await loadClient();
   await cold.loadServer();
   const open = async (id: string) =>
     cold.ensureServerNote(id).then(
@@ -4564,7 +4571,7 @@ it("checks an uncertain question by original receipt across renewal and reload, 
     });
     grant = "renewed";
     vi.resetModules();
-    server = await import("../src/data/server");
+    server = await loadClient();
     await server.connect();
     await expect(send()).rejects.toThrow("待核对");
     await expect(send(true)).rejects.toThrow("待核对");
@@ -5013,7 +5020,7 @@ it.each([false, true])(
       });
       await vi.waitFor(() => expect(release).toBeTypeOf("function"));
       vi.resetModules();
-      const b = await import("../src/data/server");
+      const b = await loadClient();
       const p = (await b.loadServer()).preferences;
       const saved = await b.executeServer({
         type: "preferences",
@@ -5033,7 +5040,7 @@ it.each([false, true])(
       expect(result.preferences).toMatchObject(expected);
       expect(confirm).toHaveBeenCalledTimes(2);
       vi.resetModules();
-      const after = await import("../src/data/server");
+      const after = await loadClient();
       expect((await after.loadServer()).preferences).toMatchObject(expected);
     } finally {
       vi.unstubAllGlobals();
@@ -5239,7 +5246,7 @@ it.each([403, 410])(
       const other = await import("../src/data/note-cache");
       await other.rememberBodies(data, epoch);
       await other.cacheHeaders(data, epoch);
-      const reloaded = await import("../src/data/server");
+      const reloaded = await loadClient();
       await reloaded.connect();
       const retry = await import("../src/components/WorkspaceRoute");
       release(Response.json({ data: detail }));

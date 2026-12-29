@@ -5,7 +5,7 @@ import {
   useNavigate,
   useSearchParams,
 } from "react-router-dom";
-import { capabilities, recoveryScope } from "../data/server";
+import { capabilities, recoveryScope } from "../data/session";
 import { organizeNotes } from "../data/organization";
 import {
   useOrganizationBatches,

@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { api, capabilities } from "../data/server";
+import { api, capabilities } from "../data/session";
 import {
   workspace,
   remember,

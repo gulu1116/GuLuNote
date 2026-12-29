@@ -1,6 +1,6 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { getLibraryId, libraryScope } from "../data/server";
+import { getLibraryId, libraryScope } from "../data/session";
 import { balance, loadLife, saveLife, type Life } from "../lib/life";
 import { normalizePlanDate } from "../lib/domain";
 import { reportBuckets, spanDays } from "../lib/report-periods";

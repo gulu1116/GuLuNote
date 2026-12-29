@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { useLibrary } from "../data/context";
-import { api, capabilities, libraryScope } from "../data/server";
+import { api, capabilities, libraryScope } from "../data/session";
 import { remember, workspace } from "../data/workspace";
 import { sectionNames, type Section } from "../data/types";
 import { availableTools } from "../lib/tools";

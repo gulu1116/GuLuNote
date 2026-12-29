@@ -1,7 +1,7 @@
 import { ask } from "../lib/confirm";
 import { featureSummary, features } from "./features";
 import { defaultPreferences, type Preferences, uid } from "./types";
-import { api, connect } from "./server";
+import { api, connect } from "./session";
 
 export function targets(p: Preferences) {
   return {

@@ -1,7 +1,8 @@
 import { discard } from "../lib/confirm";
 import { savePendingEditors } from "../data/pending-editor";
 import { useEffect, useRef, useState } from "react";
-import { api, exportFolderServer, write } from "../data/server";
+import { api, write } from "../data/session";
+import { exportFolderServer } from "../data/server";
 import { demoMode } from "../data/repository";
 import { type Section, uid } from "../data/types";
 import { useLibrary } from "../data/context";

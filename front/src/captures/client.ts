@@ -6,7 +6,7 @@ import {
   getAuthorizationVersion,
   libraryScope,
   write,
-} from "../data/server";
+} from "../data/session";
 import { checksum } from "../data/upload-anchor";
 import { today, uid } from "../data/types";
 

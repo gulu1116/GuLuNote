@@ -18,7 +18,8 @@ import {
   replaceAnchor,
   type UploadAnchor,
 } from "../data/upload-anchor";
-import { protectAssets, resolveUploadSlot, capabilities } from "../data/server";
+import { protectAssets, resolveUploadSlot } from "../data/server";
+import { capabilities } from "../data/session";
 import { local } from "../data/note-cache";
 import { isNetworkError } from "../lib/network-errors";
 import {

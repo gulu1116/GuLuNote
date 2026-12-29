@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useLibrary } from "../data/context";
-import { api, noteHeaders } from "../data/server";
+import { api } from "../data/session";
+import { noteHeaders } from "../data/server";
 import type { Note } from "../data/types";
 import {
   batchesPath,

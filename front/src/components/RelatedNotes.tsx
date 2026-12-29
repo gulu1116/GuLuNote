@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { api } from "../data/server";
+import { api } from "../data/session";
 import { savePendingEditor } from "../data/pending-editor";
 import { type Note } from "../data/types";
 import { ErrorMessage } from "./Primitives";

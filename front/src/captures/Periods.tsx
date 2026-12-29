@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Modal } from "../components/Primitives";
 import { useLibrary } from "../data/context";
-import { api, ensureServerNote, writeRecoverable } from "../data/server";
+import { api } from "../data/session";
+import { ensureServerNote, writeRecoverable } from "../data/server";
 import { scope, message, type Proof, expected } from "./client";
 
 type Period = Partial<Proof> & {

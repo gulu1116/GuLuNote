@@ -16,7 +16,7 @@ import {
   SupersededSettings,
   settleSettings,
 } from "../data/settings";
-import { api, capabilities } from "../data/server";
+import { api, capabilities } from "../data/session";
 import { ProviderSettings } from "../components/ServerSettings";
 import { RuntimeAccess } from "../components/RuntimeAccess";
 import { useEffect, useRef, useState } from "react";
@@ -901,7 +901,7 @@ export function Activity() {
               <button
                 className="secondary"
                 onClick={() =>
-                  void import("../data/server")
+                  void import("../data/session")
                     .then((s) => s.write(`/jobs/${j.id}/cancel`))
                     .then(load)
                     .catch((e) => setError(e.message))

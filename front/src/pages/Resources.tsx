@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { api, write, libraryScope } from "../data/server";
+import { api, write, libraryScope } from "../data/session";
 import { Icon, PageHead, ErrorMessage } from "../components/Primitives";
 import { type Snapshot } from "../resources/model";
 import { Clippings, Collect } from "../resources/Clippings";

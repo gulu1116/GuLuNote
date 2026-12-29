@@ -1,5 +1,5 @@
 import { CaptureTrash } from "../captures";
-import { capabilities } from "../data/server";
+import { capabilities } from "../data/session";
 import { InactiveTasks } from "../components/InactiveTasks";
 import { Link } from "react-router-dom";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -11,12 +11,10 @@ import {
   getLibraryEpoch,
   getAuthorizationVersion,
   write,
-  rootOptions,
-  recoveryGroup,
   libraryScope,
   recoveryScope,
-  type RecoveryGroup,
-} from "../data/server";
+} from "../data/session";
+import { rootOptions, recoveryGroup, type RecoveryGroup } from "../data/server";
 import { local } from "../data/note-cache";
 import { useLibrary } from "../data/context";
 import { ErrorMessage, Icon, Modal, PageHead } from "../components/Primitives";

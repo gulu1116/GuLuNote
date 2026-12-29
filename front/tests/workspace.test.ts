@@ -4,7 +4,7 @@ import { workspace, remember, shortcut } from "../src/data/workspace";
 import { startup } from "../src/components/WorkspaceRoute";
 import { defaultPreferences } from "../src/data/types";
 import { local } from "../src/data/note-cache";
-vi.mock("../src/data/server", () => ({
+vi.mock("../src/data/session", () => ({
   libraryScope: () => "library.epoch",
   getLibraryEpoch: () => "epoch",
   api: async (path: string) => {

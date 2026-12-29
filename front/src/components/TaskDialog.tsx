@@ -18,7 +18,7 @@ import {
   readTask,
   type TaskCommand,
 } from "../data/tasks";
-import { api, capabilities } from "../data/server";
+import { api, capabilities } from "../data/session";
 import { useState, useEffect } from "react";
 import { useLibrary } from "../data/context";
 import { type Task, today } from "../data/types";

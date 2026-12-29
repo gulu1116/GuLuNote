@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { write, submitAI } from "../data/server";
+import { write } from "../data/session";
+import { submitAI } from "../data/server";
 import { Inspector } from "./Inspector";
 import { ErrorMessage } from "./Primitives";
 import { type Note } from "../data/types";

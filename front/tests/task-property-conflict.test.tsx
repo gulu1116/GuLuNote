@@ -14,7 +14,7 @@ const lib = vi.hoisted(() => ({
   data: {} as any,
 }));
 vi.mock("../src/data/context", () => ({ useLibrary: () => lib }));
-vi.mock("../src/data/server", () => ({
+vi.mock("../src/data/session", () => ({
   api: lib.api,
   capabilities: () => ({ projects_enabled: true }),
 }));

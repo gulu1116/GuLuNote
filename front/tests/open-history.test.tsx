@@ -33,13 +33,15 @@ const page = vi.hoisted(() => ({
 vi.mock("../src/data/context", () => ({
   useLibrary: () => ({ data: page.data }),
 }));
-vi.mock("../src/data/server", () => ({
+vi.mock("../src/data/session", () => ({
   api: page.api,
   write: page.write,
-  writeRecoverable: page.saveProject,
   recoveryScope: () => page.scope,
   getLibraryEpoch: () => page.epoch,
   capabilities: () => ({ ai: page.ai }),
+}));
+vi.mock("../src/data/server", () => ({
+  writeRecoverable: page.saveProject,
 }));
 vi.mock("../src/data/repository", () => ({
   demoMode: false,
@@ -604,8 +606,8 @@ for (const sample of samples)
       }));
       page.data.tasks = sample.tasks.map((id) => ({ id }));
       const { api } =
-        await vi.importActual<typeof import("../src/data/server")>(
-          "../src/data/server",
+        await vi.importActual<typeof import("../src/data/session")>(
+          "../src/data/session",
         );
       page.api.mockImplementation(api);
       let phase:
@@ -999,8 +1001,8 @@ for (const sample of transitions)
       }));
       page.data.tasks = sample.tasks.map((id) => ({ id }));
       const { api } =
-        await vi.importActual<typeof import("../src/data/server")>(
-          "../src/data/server",
+        await vi.importActual<typeof import("../src/data/session")>(
+          "../src/data/session",
         );
       page.api.mockImplementation(api);
       const fetch = vi.fn().mockRejectedValue(TypeError("offline"));

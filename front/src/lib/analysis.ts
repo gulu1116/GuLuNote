@@ -2,7 +2,7 @@ import { originalProof, type ApplyOrigin } from "./scope-preview";
 import { savePendingEditor } from "../data/pending-editor";
 import { uid } from "../data/types";
 import { useCallback, useEffect, useState } from "react";
-import { api, write } from "../data/server";
+import { api, write } from "../data/session";
 
 export const analysisNotice =
   "分析时会向所选模型发送已保存的笔记标题、正文和候选目录路径。确认建议后才会移动笔记或更改标签。";

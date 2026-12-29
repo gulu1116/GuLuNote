@@ -6,7 +6,7 @@ import {
   useParams,
   useSearchParams,
 } from "react-router-dom";
-import { capabilities } from "../data/server";
+import { capabilities } from "../data/session";
 import { availableTools } from "../lib/tools";
 import { Icon } from "../components/Primitives";
 import "../styles/tools.css";

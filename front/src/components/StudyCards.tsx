@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { WorkflowRunner } from "./WorkflowRunner";
-import { api, writeRecoverable } from "../data/server";
+import { api } from "../data/session";
+import { writeRecoverable } from "../data/server";
 import { type Note } from "../data/types";
 import { savePendingEditor } from "../data/pending-editor";
 import { ErrorMessage } from "./Primitives";

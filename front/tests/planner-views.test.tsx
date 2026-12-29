@@ -10,7 +10,7 @@ const model = vi.hoisted(() => ({
   mode: "demo",
   state: null as string | null,
 }));
-vi.mock("../src/data/server", () => ({
+vi.mock("../src/data/session", () => ({
   capabilities: () => ({}),
   libraryScope: () => "planner-test",
 }));

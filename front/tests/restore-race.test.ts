@@ -38,7 +38,7 @@ const scope = { library_id: "lib", library_epoch: "epoch" };
 // 两页各有独立连接和确认回调，只共享本机 IndexedDB。
 async function page(group: Group, link: boolean, current = () => true) {
   vi.resetModules();
-  const server = await import("../src/data/server");
+  const server = await import("../src/data/session");
   const trash = await import("../src/pages/Trash");
   await server.connect();
   const args = [

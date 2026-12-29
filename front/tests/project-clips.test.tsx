@@ -7,7 +7,7 @@ import type { Controls } from "../src/resources/model";
 import { Detail } from "../src/projects/Detail";
 import type { Project, Board } from "../src/projects/model";
 
-vi.mock("../src/data/server", () => ({
+vi.mock("../src/data/session", () => ({
   capabilities: () => ({ clips_enabled: true }),
 }));
 

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { recoveryScope } from "../data/server";
+import { recoveryScope } from "../data/session";
 
 type Run = {
   id: string;

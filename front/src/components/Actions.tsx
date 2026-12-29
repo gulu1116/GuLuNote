@@ -3,7 +3,7 @@ import { ask } from "../lib/confirm";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useLibrary } from "../data/context";
-import { api, libraryScope, capabilities } from "../data/server";
+import { api, libraryScope, capabilities } from "../data/session";
 import { readTask, sameScope, type TaskCommand } from "../data/tasks";
 import { type Task, today } from "../data/types";
 import {

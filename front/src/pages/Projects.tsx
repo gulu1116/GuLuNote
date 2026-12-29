@@ -6,7 +6,8 @@ import {
   useSearchParams,
 } from "react-router-dom";
 import { useLibrary } from "../data/context";
-import { api, writeRecoverable, capabilities } from "../data/server";
+import { api, capabilities } from "../data/session";
+import { writeRecoverable } from "../data/server";
 import { expected } from "../captures/client";
 import { Icon, Modal, PageHead } from "../components/Primitives";
 import { Detail } from "../projects/Detail";

@@ -16,7 +16,7 @@ import {
 import { initialMaterials, type Choice } from "../lib/question-materials";
 import { ProviderChoice } from "../components/ProviderChoice";
 import { readDenied } from "../lib/network-errors";
-import { api, write, capabilities, recoveryScope } from "../data/server";
+import { api, write, capabilities, recoveryScope } from "../data/session";
 import { useLibrary } from "../data/context";
 import { type QuestionOptions, sectionNames, uid } from "../data/types";
 import { askLibrary, demoMode } from "../data/repository";

@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Icon, Modal, Empty } from "../components/Primitives";
-import { api } from "../data/server";
+import { api } from "../data/session";
 import { useLibrary } from "../data/context";
 import { type Controls, type Clip, scope } from "./model";
 import { Star, Options, Attachment } from "./Common";

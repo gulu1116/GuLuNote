@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { api, connect, write } from "../data/server";
+import { api, connect, write } from "../data/session";
 import "../styles/providers.css";
 import { AnchoredMenu, ErrorMessage, Icon, Modal } from "./Primitives";
 import { CodexAccount } from "./CodexAccount";

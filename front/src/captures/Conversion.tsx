@@ -2,14 +2,13 @@ import { useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Modal } from "../components/Primitives";
 import { useLibrary } from "../data/context";
+import { api, write } from "../data/session";
 import {
-  api,
   draftGet,
   ensureServerNote,
   loadServer,
   rootOptions,
   tagOptions,
-  write,
   writeRecoverable,
 } from "../data/server";
 import { savePendingEditor } from "../data/pending-editor";

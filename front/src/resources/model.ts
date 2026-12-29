@@ -1,4 +1,4 @@
-import { libraryScope } from "../data/server";
+import { libraryScope } from "../data/session";
 export type Entry = {
   id: string;
   title: string;

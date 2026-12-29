@@ -1,3 +1,15 @@
+import {
+  api,
+  boot,
+  capabilities,
+  connect,
+  connection,
+  getLibraryEpoch,
+  libraryScope,
+  recoveryScope,
+  restoreSession,
+  write,
+} from "./session";
 import { answerSources, exactScope } from "../lib/question-materials";
 import { confirmScope, type SendPreview } from "../lib/scope-preview";
 import { mergeTask, readTask, sameScope, submitTask } from "./tasks";
@@ -18,7 +30,7 @@ import {
   assertSettled,
   type Origin,
 } from "./edit-session";
-import { isNetworkError, requestError } from "../lib/network-errors";
+import { isNetworkError } from "../lib/network-errors";
 import { sanitizeKnowledgeCache } from "../lib/knowledge-cache";
 import {
   local,
@@ -49,7 +61,6 @@ import {
 import type { Command } from "./repository";
 const hydrated = new Set<string>();
 let settings: any = {};
-let boot: any;
 let state: LibraryData;
 // A different document can commit its cursor without updating this module.
 let applied: { library: string; epoch: string; cursor: string } | undefined;
@@ -57,90 +68,11 @@ let listingGeneration = 0;
 let tags: any[] = [];
 let folderHeads = new Map<string, any>();
 let refreshing: Promise<LibraryData> | undefined;
-let syncNotice = "";
-let online = true;
-export const capabilities = () => boot?.capabilities;
-export const getLibraryId = (): string => boot?.library_id || "demo";
-export const libraryScope = () =>
-  boot ? boot.library_id + "." + boot.library_epoch : "demo";
-export const getAuthorizationVersion = () => boot?.authorization_version;
-export const getLibraryEpoch = () => boot?.library_epoch || "";
-export const getSyncNotice = () => syncNotice;
 const aliases = new Map<string, string>();
 export const resolveCreated = (id: string) => aliases.get(id) || id;
 // Browsers clone sessionStorage when duplicating a tab. Each document needs its
 // own writer identity; older drafts remain available through explicit recovery.
 const writer = uid();
-export async function api<T = any>(
-  path: string,
-  options: RequestInit = {},
-  retrySession = true,
-): Promise<T> {
-  const fail = (cause: unknown): never => {
-    const error = requestError(cause, options.signal || undefined);
-    if (isNetworkError(error)) online = false;
-    throw error;
-  };
-  const featureVersion = boot?.capabilities?.feature_state?.version;
-  const accountStatus = /^\/providers\/[^/]+\/codex\/status$/.test(path);
-  const outbound =
-    /^\/(ai\/(scope-preview|questions|analyses|selection\/apply|organization\/(rules|batches|apply))|providers\/[^/]+\/(test|models|codex\/(models|login)))/.test(
-      path,
-    ) &&
-    (options.method === "POST" || path.endsWith("/models"));
-  if (outbound && retrySession) {
-    const current = (await connect()).capabilities;
-    if (!featureVersion || featureVersion !== current?.feature_state?.version)
-      throw Error("权限已变化，请刷新并重新确认");
-    if (!current.ai && !path.endsWith("/organization/rules"))
-      throw Error("AI 调用已停用，输入仍保留");
-  }
-  const res = await fetch("/api/v1" + path, {
-    ...options,
-    signal: options.signal || AbortSignal.timeout(15000),
-    headers: {
-      "Content-Type": "application/json",
-      ...(boot ? { "X-CSRF-Token": boot.csrf_token } : {}),
-      ...((outbound || accountStatus) && featureVersion
-        ? { "X-Feature-Version": featureVersion }
-        : {}),
-      ...options.headers,
-    },
-  }).catch(fail);
-  const body = await res.json().catch((cause) => {
-    if (cause?.name === "SyntaxError")
-      return { error: { message: "服务返回了无法解析的响应" } };
-    return fail(cause);
-  });
-  if (
-    !res.ok &&
-    body.error?.code === "CSRF_FAILED" &&
-    retrySession &&
-    path !== "/bootstrap"
-  ) {
-    const fresh = await connect();
-    if (
-      outbound &&
-      featureVersion !== fresh.capabilities?.feature_state?.version
-    )
-      throw Error("权限已变化，请重新确认");
-    return api<T>(path, options, false);
-  }
-  if (!res.ok)
-    throw Object.assign(new Error(body.error?.message || "请求失败"), {
-      code: body.error?.code,
-      status: res.status,
-    });
-  if (!Object.prototype.hasOwnProperty.call(body, "data"))
-    throw Error("服务返回了无效响应，请重试");
-  return body.data;
-}
-export const recoveryScope = () =>
-  JSON.stringify([
-    libraryScope(),
-    boot?.authorization_version,
-    boot?.capabilities?.management,
-  ]);
 export type RecoveryGroup = { kind: "note" | "folder"; id: string };
 
 // 只接受按原库、世代和笔记定点授权的组。旧服务忽略参数返回的列表没有此含义。
@@ -182,39 +114,6 @@ export async function recoveryGroup(
   }
 }
 
-let connecting: Promise<any> | undefined;
-export function connect(): Promise<any> {
-  if (!connecting)
-    connecting = (async () => {
-      boot = await api("/bootstrap");
-      if (!online) syncNotice = "";
-      online = true;
-      await (await local).put("state", boot, "bootstrap");
-      return boot;
-    })().finally(() => {
-      connecting = undefined;
-    });
-  return connecting;
-}
-export async function write(
-  path: string,
-  data: object = {},
-  method = "POST",
-  signal?: AbortSignal,
-  keepalive = false,
-) {
-  if (!boot) await connect();
-  return api(path, {
-    method,
-    signal,
-    keepalive,
-    body: JSON.stringify({
-      operation_id: uid(),
-      library_epoch: boot.library_epoch,
-      ...data,
-    }),
-  });
-}
 // 只为这次用户确认生成登录请求。新增服务要等本地记录落库后才有服务 ID。
 export async function confirmCodexLogin(method: "browser" | "device") {
   const scope = recoveryScope(),
@@ -448,6 +347,18 @@ async function all(path: string) {
   } while (cursor);
   return rows;
 }
+function restoreLibrary(cached: { data: LibraryData; epoch: string; cursor?: string }) {
+  state = { ...cached.data, listingGeneration: undefined };
+  applied = {
+    library: boot.library_id,
+    epoch: cached.epoch,
+    cursor: cached.cursor || "",
+  };
+  connection.online = false;
+  connection.notice = "当前使用浏览器缓存，修改将在连接恢复后同步";
+  return state;
+}
+
 export function loadServer(): Promise<LibraryData> {
   if (!refreshing)
     refreshing = fetchServer()
@@ -461,15 +372,7 @@ export function loadServer(): Promise<LibraryData> {
         // A connection can fail after bootstrap too. Only reuse this library's cache.
         const cached = isNetworkError(error) ? await migrateCache() : undefined;
         if (!cached || cached.epoch !== boot?.library_epoch) throw error;
-        state = { ...cached.data, listingGeneration: undefined };
-        applied = {
-          library: boot.library_id,
-          epoch: cached.epoch,
-          cursor: cached.cursor || "",
-        };
-        online = false;
-        syncNotice = "当前使用浏览器缓存，修改将在连接恢复后同步";
-        return state;
+        return restoreLibrary(cached);
       })
       .finally(() => {
         refreshing = undefined;
@@ -483,19 +386,11 @@ async function fetchServer(): Promise<LibraryData> {
   } catch (e) {
     const db = await local;
     if (!cached) throw e;
-    boot = {
+    restoreSession({
       ...(await db.get("state", "bootstrap")),
       library_epoch: cached.epoch,
-    };
-    state = { ...cached.data, listingGeneration: undefined };
-    applied = {
-      library: boot.library_id,
-      epoch: cached.epoch,
-      cursor: cached.cursor || "",
-    };
-    online = false;
-    syncNotice = "当前使用浏览器缓存，修改将在连接恢复后同步";
-    return state;
+    });
+    return restoreLibrary(cached);
   }
   const scope = boot;
   const roots = boot.sections;
@@ -1039,7 +934,7 @@ async function refreshNotes(
     });
   } catch (e) {
     if (e instanceof SnapshotChanged) throw e;
-    syncNotice =
+    connection.notice =
       "正文已从服务读取，但浏览器缓存写入失败；请先不要离线，检查可用存储空间。";
     if (window) throw e;
     cached = false;
@@ -1167,7 +1062,7 @@ export async function pinOfflineFolder(
     // An earlier listing may already have read the old pin set.
     if (refreshing) await refreshing;
     const data = await loadServer();
-    if (!online) throw Error("缓存尚未完成，连接已中断。请联网后重试。");
+    if (!connection.online) throw Error("缓存尚未完成，连接已中断。请联网后重试。");
     return data;
   } catch (e) {
     await db.put("state", pins, "offline_pins");
@@ -1651,7 +1546,7 @@ async function applyServer(c: Exclude<Command, { type: "note.content" }>) {
           mergeTasks: (data) => mergeTask(data, row, !!panel),
         },
       ).catch(() => {
-        syncNotice = "事项写入已确认，本机缓存未更新。";
+        connection.notice = "事项写入已确认，本机缓存未更新。";
       });
       if (c.type === "task.patch" && shared) c.batch?.observe(shared);
       return state;
@@ -1671,7 +1566,7 @@ async function applyServer(c: Exclude<Command, { type: "note.content" }>) {
       try {
         const skipped = await mergeDevice(c.preferences, previous);
         if (skipped.length)
-          syncNotice = "其他页面已修改相同的设备偏好，已保留较新值。";
+          connection.notice = "其他页面已修改相同的设备偏好，已保留较新值。";
       } catch {
         const reason = result
           ? "库设置已保存，本机显示偏好未保存"
@@ -1685,7 +1580,7 @@ async function applyServer(c: Exclude<Command, { type: "note.content" }>) {
       }
 
       if (result?.job_ids.length)
-        syncNotice = "设置已保存，历史清理请查看后台任务";
+        connection.notice = "设置已保存，历史清理请查看后台任务";
       break;
     }
     default:
@@ -1807,7 +1702,7 @@ export async function draftPut(
   body: string,
   epoch?: string,
 ) {
-  if (!boot) boot = await (await local).get("state", "bootstrap");
+  if (!boot) restoreSession(await (await local).get("state", "bootstrap"));
   if (!boot) throw Error("无法确定知识库身份");
   await (
     await local
@@ -1818,7 +1713,7 @@ export async function draftPut(
   );
 }
 export async function draftGet(id: string, epoch?: string) {
-  if (!boot) boot = await (await local).get("state", "bootstrap");
+  if (!boot) restoreSession(await (await local).get("state", "bootstrap"));
   if (!boot) return undefined;
   epoch ||= boot.library_epoch;
   const db = await local;
@@ -1904,7 +1799,7 @@ async function synchronizeOnce() {
     !applied ||
     applied.library !== library ||
     applied.epoch !== epoch ||
-    !online
+    !connection.online
   )
     throw Error("知识库已切换，请重新读取");
   const prior = await sharedCursor(epoch);
@@ -1936,7 +1831,7 @@ async function synchronizeOnce() {
         throw error;
       await invalidateCursor(epoch, initial);
       const data = await loadServer();
-      if (!online) throw error;
+      if (!connection.online) throw error;
 
       return {
         data,
@@ -1966,18 +1861,18 @@ async function synchronizeOnce() {
   for (const op of await db.getAll("outbox"))
     if (op.library_epoch === epoch) affected.add(op.note_id);
   const sent = await flush();
-  if (!online || epoch !== boot.library_epoch || library !== boot.library_id)
+  if (!connection.online || epoch !== boot.library_epoch || library !== boot.library_id)
     throw Error("连接或知识库已改变，稍后重新同步");
   if (changed || sent) {
     if (full) await loadServer();
     else if (tree) await openBranch("");
-    if (!online || epoch !== boot.library_epoch || library !== boot.library_id)
+    if (!connection.online || epoch !== boot.library_epoch || library !== boot.library_id)
       throw Error("知识库已切换，请重新同步");
     const savedNow = await db.get("state", "sync_cursor");
     if (!prior && savedNow?.epoch === epoch && savedNow.cursor) {
       if (applied.cursor !== savedNow.cursor)
         throw new SnapshotChanged("同步水位已变化");
-      return { data: state, pending: await pending(), message: syncNotice };
+      return { data: state, pending: await pending(), message: connection.notice };
     }
     const updates: { id: string; revision: string }[] = [];
     for (const id of affectedTasks) {
@@ -2013,7 +1908,7 @@ async function synchronizeOnce() {
   return {
     data: data || state,
     pending: count,
-    message: count ? "存在待同步或已隔离的内容，请检查本机草稿" : syncNotice,
+    message: count ? "存在待同步或已隔离的内容，请检查本机草稿" : connection.notice,
   };
 }
 

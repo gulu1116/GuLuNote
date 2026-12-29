@@ -2,7 +2,7 @@ import { ask } from "../lib/confirm";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import "../styles/automation.css";
-import { api, write, connect, recoveryScope } from "../data/server";
+import { api, write, connect, recoveryScope } from "../data/session";
 import { useLibrary } from "../data/context";
 import { folderPath } from "../lib/domain";
 import { type Provider } from "../lib/providers";

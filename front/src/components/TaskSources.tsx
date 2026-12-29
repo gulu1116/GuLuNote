@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useLibrary } from "../data/context";
-import { api } from "../data/server";
+import { api } from "../data/session";
 import { taskLinks, sameScope, recentTaskSources } from "../data/tasks";
 import { sectionNames, type Task, type NoteLink } from "../data/types";
 

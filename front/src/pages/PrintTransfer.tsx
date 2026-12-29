@@ -1,7 +1,7 @@
 import { useLibrary } from "../data/context";
 import { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
-import { api } from "../data/server";
+import { api } from "../data/session";
 import { MarkdownView } from "../components/MarkdownView";
 export function PrintTransfer() {
   const { data } = useLibrary();

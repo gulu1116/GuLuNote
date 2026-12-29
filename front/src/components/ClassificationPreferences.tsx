@@ -1,6 +1,6 @@
 import { ask } from "../lib/confirm";
 import { useEffect, useState } from "react";
-import { api, write, capabilities } from "../data/server";
+import { api, write, capabilities } from "../data/session";
 import { useLibrary } from "../data/context";
 import { folderPath } from "../lib/domain";
 import { ErrorMessage } from "./Primitives";

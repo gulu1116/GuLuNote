@@ -3,14 +3,12 @@ import "../styles/note-workspace.css";
 import { moveNoteFocus, toggleSelection } from "./note-list";
 import { NoteBatch } from "../components/NoteBatch";
 import { DirectoryTransfer } from "../components/DirectoryTransfer";
+import { api, recoveryScope, write } from "../data/session";
 import {
-  api,
   readNotePage,
-  recoveryScope,
   openBranch,
   tagOptions,
   selectNotes,
-  write,
   pinOfflineFolder,
   unpinOfflineFolder,
   offlinePins,

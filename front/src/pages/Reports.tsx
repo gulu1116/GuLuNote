@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { api, capabilities } from "../data/server";
+import { api, capabilities } from "../data/session";
 import { useLibrary } from "../data/context";
 import { useLibraryDay } from "../hooks/library-day";
 import { reportBuckets } from "../lib/report-periods";

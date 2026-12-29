@@ -1,4 +1,4 @@
-import { capabilities } from "./server";
+import { capabilities } from "./session";
 import { local } from "./note-cache";
 import { uid, type Note } from "./types";
 

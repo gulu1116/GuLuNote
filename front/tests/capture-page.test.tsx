@@ -16,7 +16,7 @@ const flags = vi.hoisted(() => ({
   period_enabled: true,
   inline_todos_enabled: true,
 }));
-vi.mock("../src/data/server", () => ({
+vi.mock("../src/data/session", () => ({
   capabilities: () => flags,
   libraryScope: () => "test.epoch",
 }));

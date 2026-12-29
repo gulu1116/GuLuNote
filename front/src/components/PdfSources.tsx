@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, write } from "../data/server";
+import { api, write } from "../data/session";
 import { type Asset } from "../data/types";
 import { aiErrorMessage } from "../lib/ai-errors";
 import { ErrorMessage } from "./Primitives";

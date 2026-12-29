@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useLibrary } from "../data/context";
-import { api, libraryScope } from "../data/server";
+import { api, libraryScope } from "../data/session";
 import {
   checkRemoval,
   linkedToNote as linked,

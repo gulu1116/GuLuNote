@@ -1,7 +1,7 @@
 import { ask } from "../lib/confirm";
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { api, write } from "../data/server";
+import { api, write } from "../data/session";
 import { expected, scope, type Proof } from "../captures/client";
 import { uid } from "../data/types";
 import { useLibrary } from "../data/context";

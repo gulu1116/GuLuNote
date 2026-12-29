@@ -1,6 +1,6 @@
 import { previewText } from "../lib/domain";
 import { useEffect, useState } from "react";
-import { api, recoveryScope } from "../data/server";
+import { api, recoveryScope } from "../data/session";
 import {
   type Choice,
   type MaterialKind,

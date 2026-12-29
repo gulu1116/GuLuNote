@@ -2,7 +2,8 @@ import { useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { AnchoredMenu, Icon, Modal } from "../components/Primitives";
 import { ask as askConfirm, discard } from "../lib/confirm";
-import { capabilities, exportProject } from "../data/server";
+import { capabilities } from "../data/session";
+import { exportProject } from "../data/server";
 import {
   active,
   open,

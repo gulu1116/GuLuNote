@@ -1,7 +1,8 @@
 import { ask } from "../lib/confirm";
 import { useEffect, useState } from "react";
 import { copyText } from "../lib/clipboard";
-import { api, write, confirmCodexLogin } from "../data/server";
+import { api, write } from "../data/session";
+import { confirmCodexLogin } from "../data/server";
 import { ErrorMessage } from "./Primitives";
 import type { Provider } from "../lib/providers";
 

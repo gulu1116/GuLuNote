@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { connect, write } from "../data/server";
+import { connect, write } from "../data/session";
 import { BackupGuide } from "./BackupGuide";
 import { ErrorMessage } from "./Primitives";
 

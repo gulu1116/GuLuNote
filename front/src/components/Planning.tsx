@@ -8,7 +8,7 @@ import {
 } from "react";
 import { Link } from "react-router-dom";
 import { useLibrary } from "../data/context";
-import { api, capabilities } from "../data/server";
+import { api, capabilities } from "../data/session";
 import { readTask, sameScope, taskKey } from "../data/tasks";
 import type { Task } from "../data/types";
 import {

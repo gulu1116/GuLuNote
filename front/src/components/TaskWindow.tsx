@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useLibrary } from "../data/context";
-import { api, libraryScope } from "../data/server";
+import { api, libraryScope } from "../data/session";
 import { readTask, sameScope } from "../data/tasks";
 import type { Task } from "../data/types";
 
