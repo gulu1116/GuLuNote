@@ -1,10 +1,7 @@
 """共用清单与原快照凭据，结项确认时新增的成员也会使凭据失效。"""
 
-from datetime import date
-from typing import Literal
 from fastapi import Request
 from fastapi.encoders import jsonable_encoder
-from pydantic import Field
 from sqlalchemy import select
 from app.core.types import Expected, iso
 from app.infrastructure.edit import proof, check
@@ -20,45 +17,12 @@ from app.modules.resources.schema import clips, outcomes
 from app.modules.tasks import dates, service as task_service
 from app.modules.tasks.schema import tasks, task_links
 from . import service
+from .commands import ProjectChange
 from .schema import areas, projects, project_links, relations, fields, values
 
 
-class Edit(Expected):
-    action: Literal[
-        "create",
-        "edit",
-        "link",
-        "milestone",
-        "status",
-        "upgrade",
-        "undo",
-        "relation",
-        "complete",
-        "field",
-        "value",
-    ]
-    owner_type: Literal["project", "area"] = "project"
-    id: str | None = None
-    title: str = Field("", max_length=512)
-    description: str = Field("", max_length=65536)
-    next_step: str = Field("", max_length=512)
-    start_date: date | None = None
-    end_date: date | None = None
-    status: str | None = None
-    parent_id: str | None = None
-    area_id: str | None = None
-    card_id: str | None = None
-    target_id: str | None = None
-    kind: Literal["project", "area", "note", "task", "card", "clip", "delivery"] = "task"
-    role: Literal["member", "reference"] = "member"
-    relation: Literal["parent", "wait"] = "parent"
-    transfer: bool = False
-    remove: bool = False
-    keep: bool = False
-    reason: str | None = Field(None, max_length=4096)
-    child_actions: dict[str, Literal["move", "detach"]] = {}
-    field_type: Literal["text", "number", "boolean"] = "text"
-    value: str | float | bool | None = None
+class Edit(ProjectChange, Expected):
+    pass
 
 
 def stamp(db, c, lib, seq):

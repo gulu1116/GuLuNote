@@ -27,7 +27,7 @@ from app.modules.notes.document_parser import TEMPLATES, parse
 from app.modules.notes.commands import Metadata, NoteDraft
 from app.modules.properties import NoteType
 from app.modules.tasks import service as tasks
-from app.modules.tasks.routes import New as NewTask
+from app.modules.tasks.commands import TaskDraft
 from app.modules.transfer.links import rewrite
 
 from . import access, diary, inline, service
@@ -194,15 +194,14 @@ def new_target(db, tx, cmd, view):
             body += f"\n\n[附件 · {asset['name']}](/api/v1/assets/{asset['id']}/download)"
     f = cmd.fields
     if cmd.target_type == "project":
-        from app.modules.projects.routes import Edit
+        from app.modules.projects.commands import ProjectChange
         from app.modules.projects.service import create
         require(len(body)<=65536, "INVALID_INPUT", "项目说明过长",422)
-        pid = create(tx, Edit(**common, expected_revision="0", action="create",
-                              title=view["title"], description=body))
+        pid = create(tx, ProjectChange(action="create", title=view["title"], description=body))
         return {"id":pid, "revision":"1"}
     if cmd.target_type == "task":
-        return tasks.save(tx, NewTask(
-            **common, title=view["title"], description=body, note_ids=f.note_ids,
+        return tasks.save(tx, TaskDraft(
+            title=view["title"], description=body, note_ids=f.note_ids,
             plan_kind=f.plan_kind, plan_start=f.plan_start, start_at=f.start_at, end_at=f.end_at))
     result = notes.create(tx, NoteDraft(title=view["title"], markdown=body,
                                       folder_id=f.folder_id))

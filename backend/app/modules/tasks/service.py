@@ -7,6 +7,7 @@ from app.modules.notes import service as notes
 from app.worker.queue import publish
 from app.modules.properties import TASK_FIELDS
 from app.modules.reminders import service as reminders
+from .commands import TaskDraft
 from .schema import tasks, task_links
 
 
@@ -42,14 +43,14 @@ def find(conn, lid, id):
     return row
 
 
-def save(tx, cmd):
+def save(tx, cmd: TaskDraft):
     """普通入口、转化和 AI 共用的新建路径。"""
     fields = {k: getattr(cmd, k) for k in EDITABLE if k != "due_date"}
     fields.update(status=cmd.status or "Doing", priority=cmd.priority, task_type=cmd.task_type)
     zone = dates.Clock.read(tx.conn, tx.library).timezone
     fields.update(dates.apply_endpoints({}, cmd.model_dump(exclude_unset=True), zone))
     dates.validate(fields, zone)
-    return apply(tx, None, fields, set(cmd.note_ids), set(), rules=getattr(cmd, "reminders", None))
+    return apply(tx, None, fields, set(cmd.note_ids), set(), rules=cmd.reminders)
 
 
 def edit(tx, old, cmd, *, patch, db=None):

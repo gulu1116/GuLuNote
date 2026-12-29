@@ -13,7 +13,7 @@ from app.modules.notes.schema import notes
 from app.modules.projects import relations
 from app.modules.projects.schema import project_links as edges, projects
 from app.modules.tasks import service
-from app.modules.tasks.routes import New
+from app.modules.tasks.commands import TaskDraft
 from app.modules.tasks.schema import tasks, task_links
 
 
@@ -133,7 +133,7 @@ def can_update(db, tx, bundle):
 
 
 def apply(db, tx, data, mapping, mode):
-    from app.modules.projects.routes import Edit
+    from app.modules.projects.commands import ProjectChange
     from app.modules.projects.service import create
 
     permit(tx, "projects")
@@ -144,25 +144,14 @@ def apply(db, tx, data, mapping, mode):
         require(b.title.strip(), "INVALID_INPUT", "项目标题不能为空", 422)
         relations.modify(tx, "project", relations.subject(tx, "project", b.id), "edit", **detail)
         return b.id
-    pid = create(
-        tx,
-        Edit(
-            **detail,
-            operation_id=tx.operation_id,
-            library_epoch=tx.epoch,
-            expected_revision="0",
-            action="create",
-        ),
-    )
+    pid = create(tx, ProjectChange(action="create", **detail))
     for nid in mapping.values():
         relations.attach(tx, "project", pid, "note", nid)
     for item in b.tasks:
         require(item.title.strip(), "INVALID_INPUT", "任务标题不能为空", 422)
         result = service.save(
             tx,
-            New(
-                operation_id=tx.operation_id,
-                library_epoch=tx.epoch,
+            TaskDraft(
                 title=item.title,
                 description=item.description,
                 status="Todo" if item.status == "Done" else item.status,

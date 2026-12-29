@@ -6,11 +6,12 @@ from app.core.types import uid, now, name_parts
 from app.modules.notes import service as note_service
 from app.modules.notes.commands import NoteDraft
 from app.modules.tasks import service as task_service
-from app.modules.tasks.routes import New as NewTask
+from app.modules.tasks.commands import TaskDraft
 from app.modules.tasks.schema import tasks, task_links
 from app.modules.ai.knowledge_cards import get as card
 from app.modules.resources.schema import clips, outcomes
 from . import relations as edges, properties
+from .commands import ProjectChange
 from .schema import areas, projects, project_links as links, values
 
 CLOSED = ("Done", "Cancelled")
@@ -84,7 +85,7 @@ def details(tx, cmd):
     return info
 
 
-def create(tx, cmd):
+def create(tx, cmd: ProjectChange):
     require(not cmd.id, "INVALID_INPUT", "Do not supply an ID", 422)
     id = uid()
     info = details(tx, cmd)
@@ -254,11 +255,10 @@ def undo(tx, project, keep):
 
 def execute(tx, cmd, enabled):
     kind, id, action = cmd.owner_type, cmd.id, cmd.action
-    base = dict(operation_id=tx.operation_id, library_id=tx.lid, library_epoch=tx.epoch)
     if action == "relation":
         target = cmd.target_id
         if not target and cmd.relation == "parent" and not cmd.remove:
-            target = task_service.save(tx, NewTask(**base, title=cmd.title))["id"]
+            target = task_service.save(tx, TaskDraft(title=cmd.title))["id"]
             if enabled and (pid := edges.primary(tx, id)):
                 require(
                     existing(tx, "project", pid)["status"] not in CLOSED,
@@ -338,7 +338,7 @@ def execute(tx, cmd, enabled):
         )
         if not target and cmd.kind in ("task", "note") and not cmd.remove:
             target = (
-                task_service.save(tx, NewTask(**base, title=cmd.title))
+                task_service.save(tx, TaskDraft(title=cmd.title))
                 if cmd.kind == "task"
                 else note_service.create(tx, NoteDraft(title=name_parts(cmd.title, 512)[0]))
             )["id"]

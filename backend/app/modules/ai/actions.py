@@ -7,7 +7,7 @@ from app.core.types import uid, now, digest
 from app.core.errors import require
 from app.modules.notes import service as notes
 from app.modules.notes.commands import NoteDraft
-from app.modules.tasks.routes import New as NewTask
+from app.modules.tasks.commands import TaskDraft
 from app.modules.tasks import service as tasks
 from . import sources
 from .schema import requests, citations, artifacts
@@ -131,9 +131,7 @@ def create(tx, id, cmd):
         item = items[cmd.item_index]
         created = tasks.save(
             tx,
-            NewTask(
-                operation_id=cmd.operation_id,
-                library_epoch=tx.epoch,
+            TaskDraft(
                 title=cmd.title or item["title"],
                 description="来自笔记分析\n原文：" + item["quote"],
                 plan_kind="day" if cmd.plan_date else "none",

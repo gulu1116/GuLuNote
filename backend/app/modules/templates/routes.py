@@ -20,10 +20,10 @@ from app.modules.notes import service as notes
 from app.modules.notes.commands import NoteDraft
 from app.modules.projects import service as projects
 from app.modules.projects.relations import attach
-from app.modules.projects.routes import Edit
+from app.modules.projects.commands import ProjectChange
 from app.modules.tasks import service as tasks
 from app.modules.tasks.dates import Clock
-from app.modules.tasks.routes import New as NewTask
+from app.modules.tasks.commands import TaskDraft
 from .schema import templates as t
 
 
@@ -90,7 +90,6 @@ def publish(tx, cmd, original):
 
 def apply(db, tx, cmd):
     title = name_parts(cmd.title, 512)[0]
-    base = dict(operation_id=tx.operation_id, library_id=tx.lid, library_epoch=tx.epoch)
     if cmd.kind == "note":
         if not cmd.note_id:
             return notes.create(
@@ -110,8 +109,7 @@ def apply(db, tx, cmd):
     if cmd.kind == "task":
         return tasks.save(
             tx,
-            NewTask(
-                **base,
+            TaskDraft(
                 title=title,
                 description=cmd.body,
                 plan_kind="day" if cmd.start else "none",
@@ -126,21 +124,19 @@ def apply(db, tx, cmd):
     )
     pid = projects.create(
         tx,
-        Edit(
-            **base,
+        ProjectChange(
             action="create",
             owner_type=cmd.kind,
             title=title,
             description=cmd.body,
             start_date=cmd.start,
             end_date=cmd.end,
-            expected_revision=cmd.expected_revision,
         ),
     )
     for step in cmd.steps:
         require(step.day and 1000 <= step.day.year < 9999, "INVALID_INPUT", "Check task date", 422)
         task = tasks.save(
-            tx, NewTask(**base, title=step.title, plan_kind="day", plan_start=step.day)
+            tx, TaskDraft(title=step.title, plan_kind="day", plan_start=step.day)
         )
         attach(tx, "project", pid, "task", task["id"])
     return {"id": pid, "count": len(cmd.steps)}

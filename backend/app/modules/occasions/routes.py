@@ -12,7 +12,7 @@ from app.infrastructure.uow import transact
 from app.main import response, respond
 from app.modules import features
 from app.modules.tasks import dates, service
-from app.modules.tasks.routes import New as NewTask
+from app.modules.tasks.commands import TaskDraft
 from app.modules.tasks.schema import tasks
 from app.modules.reminders import service as reminders
 from .schema import occasions as o
@@ -173,9 +173,7 @@ def schedule(db, tx, id, cmd):
         require(permit(tx.conn, tx.library), "FEATURE_DISABLED", "Reminders disabled", 403)
     task = service.save(
         tx,
-        NewTask(
-            operation_id=tx.operation_id,
-            library_epoch=tx.epoch,
+        TaskDraft(
             title=old["title"],
             description=f"纪念日 · {old['title']} · {day}\n/tools/dates?item={id}",
             task_type="schedule",
