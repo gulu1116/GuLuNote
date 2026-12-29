@@ -9,6 +9,39 @@ from app.infrastructure.schema import changes, jobs, heads
 from app.worker.queue import enqueue, claim, publish
 
 
+def test_catalog_initialization_only_adds_missing_roots(db):
+    from app.modules.catalog.schema import sections, folders, closure
+    from app.modules.catalog.service import initialize
+
+    def contents():
+        with db.engine.connect() as conn:
+            return {r.code: (r.root_folder_id, r.name, r.section_id, r.revision, r.depth)
+                    for r in conn.execute(
+                        select(sections.c.code, sections.c.root_folder_id, folders.c.name,
+                               folders.c.section_id, folders.c.revision, closure.c.depth)
+                        .join(folders, folders.c.id == sections.c.root_folder_id)
+                        .join(closure, closure.c.descendant_id == folders.c.id)
+                        .where(folders.c.section_id == sections.c.id, folders.c.is_root.is_(True),
+                               closure.c.ancestor_id == folders.c.id)
+                    )}
+
+    expected = contents()
+    assert {k: row[1] for k, row in expected.items()} == {
+        "work": "工作", "study": "学习", "life": "生活", "inbox": "待整理",
+    }
+    with db.engine.begin() as conn:
+        root = expected.pop("study")[0]
+        conn.execute(closure.delete().where(closure.c.descendant_id == root))
+        conn.execute(folders.delete().where(folders.c.id == root))
+        conn.execute(sections.delete().where(sections.c.code == "study"))
+    initialize(db)
+    restored = contents()
+    assert restored["study"][0] != root and restored["study"][3:] == (1, 0)
+    assert {code: restored[code] for code in expected} == expected
+    initialize(db)
+    assert contents() == restored
+
+
 def test_atomic_replay_and_epoch(db):
     from test_trash_restore_auth import snapshot
 

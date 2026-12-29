@@ -10,47 +10,40 @@ from .queries import blocked_descendants
 from .schema import sections, folders, closure
 
 
+def _new_folder(lid, section, parent, parts):
+    name, key, digest = parts
+    return dict(
+        id=uid(), library_id=lid, parent_id=parent, section_id=section,
+        name=name, name_key=key, name_key_hash=digest,
+        is_root=parent is None, state="active", revision=1,
+    )
+
+
 def initialize(db):
     with db.engine.connect() as c:
         epoch = db.identity(c)["epoch"]
 
     def action(tx):
+        existing = set(tx.conn.scalars(select(sections.c.code).where(sections.c.library_id == tx.lid)))
+        missing, roots, paths = [], [], []
         for code, name in [
             ("work", "工作"),
             ("study", "学习"),
             ("life", "生活"),
             ("inbox", "待整理"),
         ]:
-            if tx.conn.scalar(
-                select(sections.c.id).where(
-                    sections.c.library_id == tx.lid, sections.c.code == code
-                )
-            ):
+            if code in existing:
                 continue
-            sid, fid = uid(), uid()
-            n, k, h = name_parts(name)
-            tx.conn.execute(
-                sections.insert().values(id=sid, library_id=tx.lid, code=code, root_folder_id=fid)
-            )
-            tx.conn.execute(
-                folders.insert().values(
-                    id=fid,
-                    library_id=tx.lid,
-                    parent_id=None,
-                    section_id=sid,
-                    name=n,
-                    name_key=k,
-                    name_key_hash=h,
-                    is_root=True,
-                    state="active",
-                    revision=1,
-                )
-            )
-            tx.conn.execute(
-                closure.insert().values(
-                    library_id=tx.lid, ancestor_id=fid, descendant_id=fid, depth=0
-                )
-            )
+            sid = uid()
+            root = _new_folder(tx.lid, sid, None, name_parts(name))
+            fid = root["id"]
+            missing.append(dict(id=sid, library_id=tx.lid, code=code, root_folder_id=fid))
+            roots.append(root)
+            paths.append(dict(library_id=tx.lid, ancestor_id=fid, descendant_id=fid, depth=0))
+        if missing:
+            tx.conn.execute(sections.insert(), missing)
+            tx.conn.execute(folders.insert(), roots)
+            tx.conn.execute(closure.insert(), paths)
 
     internal(db, epoch, action)
 
@@ -179,22 +172,9 @@ _PATH_COLUMNS = ("library_id", "ancestor_id", "descendant_id", "depth")
 
 def _add_folder(tx, parent_id, section_id, parts, existing):
     require(not existing, "NAME_CONFLICT", "同一目录下已有同名目录")
-    n, k, h = parts
-    id = uid()
-    tx.conn.execute(
-        folders.insert().values(
-            id=id,
-            library_id=tx.lid,
-            parent_id=parent_id,
-            section_id=section_id,
-            name=n,
-            name_key=k,
-            name_key_hash=h,
-            is_root=False,
-            state="active",
-            revision=1,
-        )
-    )
+    row = _new_folder(tx.lid, section_id, parent_id, parts)
+    tx.conn.execute(folders.insert(), row)
+    id = row["id"]
     paths = select(
         literal(tx.lid), closure.c.ancestor_id, literal(id), closure.c.depth + 1
     ).where(closure.c.library_id == tx.lid, closure.c.descendant_id == parent_id)
