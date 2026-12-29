@@ -203,6 +203,22 @@ def test_move_keeps_internal_paths_and_replaces_ancestors_on_every_branch(client
     check()
 
 
+@pytest.mark.parametrize(("source_suffix", "target_suffix"), [("", " "), ("  ", ""), ("", "")])
+def test_self_move_matches_stored_folder_id(client, source_suffix, target_suffix):
+    root = client.get("/api/v1/sections").json()["data"]["items"][0]["root_folder_id"]
+    folder = post(client, "/folders", parent_id=root, name="资料").json()["data"]["id"]
+    path = f"/api/v1/folders/{folder}/path"
+    before = client.get(path).json()["data"]
+    tree = client.get("/api/v1/bootstrap").json()["data"]["tree_revision"]
+    response = post(client, f"/folders/{folder}{source_suffix}/move",
+                    target_parent_id=folder + target_suffix,
+                    expected_revision="1", expected_tree_revision=tree)
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "FOLDER_CYCLE"
+    assert client.get(path).json()["data"] == before
+    assert client.get("/api/v1/bootstrap").json()["data"]["tree_revision"] == tree
+
+
 def test_tree_cycle_and_inbox(client):
     c = client
     roots = c.get("/api/v1/sections").json()["data"]["items"]

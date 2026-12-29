@@ -255,12 +255,10 @@ def modify(tx, id, cmd, moving=False, *, recovering=False):
             "目录结构已变化",
         )
         require(
-            not tx.conn.scalar(
-                select(closure.c.depth).where(
-                    closure.c.ancestor_id == id, closure.c.descendant_id == parent
-                )
-            )
-            and id != parent,
+            # A depth-zero match is the folder itself, including MySQL CHAR padding.
+            tx.conn.scalar(select(closure.c.depth).where(
+                closure.c.ancestor_id == id, closure.c.descendant_id == parent
+            )) is None and id != parent,
             "FOLDER_CYCLE",
             "不能移到自身或下级目录",
         )
