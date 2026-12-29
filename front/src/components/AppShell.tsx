@@ -349,12 +349,31 @@ export function AppShell() {
       {creating ? "正在新建" : "新建笔记"}
     </button>
   );
+  const searchButton = (
+    <button
+      className="icon-btn"
+      aria-label="搜索笔记"
+      onClick={() => navigate("/search")}
+    >
+      <Icon name="search" />
+    </button>
+  );
+  const settingsButton = (
+    <button
+      className="icon-btn"
+      aria-label="打开设置"
+      onClick={() => navigate("/settings")}
+    >
+      <Icon name="settings" />
+    </button>
+  );
   const quick = capabilities()?.capture_enabled && (
     <CaptureButton
       sourceId={path.startsWith("/notes/") ? path.split("/")[2] : undefined}
     />
   );
   const navigation = <Sidebar nav={nav} count={count} />;
+  const searchLink = nav("搜索", "search", "/search", path === "/search");
   const settings = nav(
     "设置与数据",
     "settings",
@@ -490,15 +509,7 @@ export function AppShell() {
               </button>
             </div>
             <div>
-              {viewport >= 768 && (
-                <button
-                  className="icon-btn"
-                  aria-label="搜索笔记"
-                  onClick={() => navigate("/search")}
-                >
-                  <Icon name="search" />
-                </button>
-              )}
+              {viewport >= 768 && searchButton}
               {viewport >= 768 && quick}
               {toggleTools}
               <button
@@ -509,13 +520,7 @@ export function AppShell() {
               >
                 <Icon name="plus" />
               </button>{" "}
-              <button
-                className="icon-btn"
-                aria-label="打开设置"
-                onClick={() => navigate("/settings")}
-              >
-                <Icon name="settings" />
-              </button>
+              {settingsButton}
             </div>
           </div>
           <div className="topbar">
@@ -541,27 +546,11 @@ export function AppShell() {
               <span className="breadcrumb">{label}</span>
             </div>
             <div className="top-actions">
-              {folded && (
-                <button
-                  className="icon-btn"
-                  aria-label="搜索笔记"
-                  onClick={() => navigate("/search")}
-                >
-                  <Icon name="search" />
-                </button>
-              )}
+              {folded && searchButton}
               {quick}
               {toggleTools}
               {newButton}
-              {folded && (
-                <button
-                  className="icon-btn"
-                  aria-label="打开设置"
-                  onClick={() => navigate("/settings")}
-                >
-                  <Icon name="settings" />
-                </button>
-              )}
+              {folded && settingsButton}
             </div>
           </div>
           <ConflictNotice />
@@ -671,7 +660,7 @@ export function AppShell() {
             path.startsWith("/sections/") ||
             path === "/inbox",
         )}
-        {nav("搜索", "search", "/search", path === "/search")}
+        {searchLink}
         {quick}
         {local.planner !== false
           ? nav("计划", "calendar", "/planner", path === "/planner")
@@ -693,7 +682,7 @@ export function AppShell() {
       {menu && (
         <Modal title="我的知识库" onClose={() => setMenu(false)}>
           <nav className="mobile-menu-grid" aria-label="知识库导航">
-            {nav("搜索", "search", "/search", path === "/search")}
+            {searchLink}
             {navigation}
             {settings}
           </nav>
