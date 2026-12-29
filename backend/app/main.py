@@ -11,7 +11,7 @@ from app.modules import features
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from sqlalchemy import select, text, update
+from sqlalchemy import case, select, text, update
 from sqlalchemy.exc import SQLAlchemyError
 from app.core.config import Config
 from app.core.errors import Problem, require
@@ -397,58 +397,24 @@ def create_app(config=None, management=False, lan=False):
 
     @app.get("/api/v1/jobs")
     def list_jobs(request: Request, cursor: str | None = None, limit: int = 30):
-        from app.infrastructure.pagination import page
+        from app.infrastructure.pagination import query_page
+        from app.modules.ai.history import summarize_jobs
 
         with db.engine.connect() as c:
             lib = db.identity(c)
-            rows = [
-                dict(r)
-                for r in c.execute(
-                    select(
-                        jobs.c.id,
-                        jobs.c.type,
-                        jobs.c.state,
-                        jobs.c.phase,
-                        jobs.c.last_error,
-                        jobs.c.result_json,
-                        jobs.c.created_at,
-                        jobs.c.payload_json,
-                    )
-                    .where(jobs.c.library_id == lib["id"], jobs.c.epoch == lib["epoch"])
-                    .order_by(jobs.c.created_at.desc(), jobs.c.id)
-                ).mappings()
-            ]
-            for r in rows:
-                r["created_at"] = iso(r["created_at"])
-                payload = r.pop("payload_json")
-                if r["type"] in {"ai_question", "ai_analysis"}:
-                    from app.modules.ai.schema import requests as ai_requests
-
-                    title = c.scalar(
-                        select(ai_requests.c.question).where(ai_requests.c.job_id == r["id"])
-                    )
-                    scope = c.scalar(
-                        select(ai_requests.c.scope_json).where(ai_requests.c.job_id == r["id"])
-                    )
-                    if r["type"] == "ai_analysis" and scope and scope.get("note_ids"):
-                        r["result_url"] = "/notes/" + scope["note_ids"][0] + "?analysis=1"
-                    r["summary"] = ("问答：" if r["type"] == "ai_question" else "笔记分析：") + (
-                        title or "已失效的资料"
-                    )[:100]
-                elif r["type"] == "provider_test":
-                    from app.modules.ai.schema import providers
-
-                    title = c.scalar(
-                        select(providers.c.display_name).where(
-                            providers.c.id == payload.get("provider_id")
-                        )
-                    )
-                    r["summary"] = (
-                        "知识库能力测试：" if payload.get("agent_test") else "连接测试："
-                    ) + (title or "已删除的服务")
-        return response(
-            request, page(rows, cursor, limit, "jobs", session_secret(config.root)), lib["epoch"]
-        )
+            query = (
+                select(
+                    jobs.c.id, jobs.c.type, jobs.c.state, jobs.c.phase, jobs.c.last_error,
+                    jobs.c.result_json, jobs.c.created_at,
+                    case((jobs.c.type == "provider_test", jobs.c.payload_json)).label("provider"),
+                )
+                .where(jobs.c.library_id == lib["id"], jobs.c.epoch == lib["epoch"])
+                .order_by(jobs.c.created_at.desc(), jobs.c.id)
+            )
+            result = query_page(c, query, cursor, limit, "jobs", session_secret(config.root))
+            rows = [dict(row, created_at=iso(row.created_at)) for row in result["items"]]
+            summarize_jobs(c, lib, rows)
+        return response(request, {**result, "items": rows}, lib["epoch"])
 
     @app.post("/api/v1/jobs/{job_id}/cancel")
     def cancel_job(job_id: str, command: Empty, request: Request):

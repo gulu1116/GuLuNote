@@ -2,7 +2,7 @@
 
 from sqlalchemy import select
 from app.infrastructure.schema import history_epochs, jobs
-from .schema import requests, sessions, knowledge_cards, operations, analyses
+from .schema import providers, requests, sessions, knowledge_cards, operations, analyses
 
 
 def readable(table, library):
@@ -31,3 +31,33 @@ def readable(table, library):
                 requests.c.epoch == table.c.epoch, analyses.c.note_id == table.c.note_id)
         return origin & parent.correlate(table).exists()
     return origin
+
+
+def summarize_jobs(conn, library, rows):
+    prefixes = {"ai_question": "问答：", "ai_analysis": "笔记分析："}
+    ids = [r["id"] for r in rows if r["type"] in prefixes]
+    provider_ids = {r["provider"].get("provider_id") for r in rows if r["provider"]}
+    questions = {}
+    if ids:
+        for job_id, question, scope in conn.execute(
+            select(requests.c.job_id, requests.c.question, requests.c.scope_json).where(
+                requests.c.library_id == library["id"], requests.c.epoch == library["epoch"],
+                requests.c.job_id.in_(ids),
+            )
+        ):
+            questions.setdefault(job_id, (question, scope))
+    names = dict(conn.execute(
+        select(providers.c.id, providers.c.display_name).where(
+            providers.c.library_id == library["id"], providers.c.id.in_(provider_ids))
+    ).all()) if provider_ids else {}
+    for row in rows:
+        provider = row.pop("provider")
+        kind = row["type"]
+        if kind in prefixes:
+            title, scope = questions.get(row["id"], (None, None))
+            row["summary"] = prefixes[kind] + (title or "已失效的资料")[:100]
+            if kind == "ai_analysis" and scope and scope.get("note_ids"):
+                row["result_url"] = "/notes/" + scope["note_ids"][0] + "?analysis=1"
+        elif kind == "provider_test":
+            prefix = "知识库能力测试：" if provider.get("agent_test") else "连接测试："
+            row["summary"] = prefix + (names.get(provider.get("provider_id")) or "已删除的服务")
