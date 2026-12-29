@@ -44,7 +44,19 @@ def setting(conn, library, key):
     return row[0] if row else _default(library, key)
 
 
-def _settings(conn, library):
+def local(conn, library, *keys):
+    """Read just the named local values. Outbound permissions require read()."""
+    values = {k: _default(library, k) for k in keys if k in DEFAULTS and k not in SCOPES}
+    if values:
+        c = settings.c
+        values.update(conn.execute(select(c.key, c.value_json).where(
+            c.library_id == library["id"], c.key.in_(values)
+        )).all())
+    return values
+
+
+def read(conn, library):
+    lid = library["id"]
     values = {
         k: {"value": _default(library, k), "revision": "0", "source": "default"} for k in DEFAULTS
     }
@@ -57,20 +69,6 @@ def _settings(conn, library):
             epoch = value
         else:
             values[key] = dict(value=value, revision=str(revision), source="saved")
-    return values, epoch
-
-
-def local(conn, library):
-    """Local feature reads never imply that an external service is authorized."""
-    values, _ = _settings(conn, library)
-    for key in SCOPES:
-        del values[key]
-    return values
-
-
-def read(conn, library):
-    lid = library["id"]
-    values, epoch = _settings(conn, library)
     # 升级只认同世代、同一配置修订最近成功的基础验证。绝不在此探测服务。
     c = providers.c
     rows = conn.execute(select(c.id, c.revision, c.kind, c.model, c.secret_ref).where(c.library_id == lid))

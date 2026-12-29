@@ -19,25 +19,50 @@ def test_setting_defaults_and_overrides_match_the_local_workspace(client, db):
         library = dict(db.identity(conn), timezone="Asia/Taipei")
         for enabled in (True, False):
             library["action_defaults"] = enabled
-            local = features.local(conn, library)
-            assert local["timezone"]["value"] == "Asia/Taipei"
-            assert local["projects_enabled"]["value"] is enabled
-            assert all(local[key]["value"] is False for key in features.RECORDING)
-            assert not set(local).intersection(features.SCOPES)
-            for key, entry in local.items():
-                assert features.setting(conn, library, key) == entry["value"]
+            local = features.local(conn, library, *features.DEFAULTS)
+            assert local["timezone"] == "Asia/Taipei"
+            assert local["projects_enabled"] is enabled
+            assert all(local[key] is False for key in features.RECORDING)
+            assert set(local) == set(features.DEFAULTS) - set(features.SCOPES)
+            full = features.read(conn, library)[0]
+            for key, value in local.items():
+                assert features.setting(conn, library, key) == full[key]["value"] == value
         private = "rule_scope_" + uid()
         values = {"timezone": "UTC", "video_extensions": [], "writing_enabled": True, private: "grant"}
         conn.execute(settings.insert(), [
             dict(key=key, library_id=library["id"], value_json=value, revision=3)
             for key, value in values.items()
         ])
-        local = features.local(conn, library)
-        assert private not in local
+        local = features.local(conn, library, *values, *features.SCOPES)
+        assert set(local) == set(values) - {private}
+        full = features.read(conn, library)[0]
+        assert private not in full
         for key, value in values.items():
             assert features.setting(conn, library, key) == value
             if key != private:
-                assert local[key] == {"value": value, "source": "saved", "revision": "3"}
+                assert local[key] == value
+                assert full[key] == {"value": value, "source": "saved", "revision": "3"}
+
+
+def test_local_reads_skip_unrequested_settings_and_authority(client, db):
+    from sqlalchemy import event
+    from app.infrastructure.schema import settings
+    from app.modules import features
+
+    with db.engine.connect() as conn:
+        library = db.identity(conn)
+        conn.execute(settings.insert(), [
+            dict(library_id=library["id"], key=k, value_json=True, revision=2)
+            for k in [*features.ACTIONS, *features.SCOPES, "rule_scope_" + uid()]
+        ])
+        counts = []
+        event.listen(conn, "after_cursor_execute", lambda c, cur, *args: counts.append(cur.rowcount))
+        assert features.local(conn, library, *features.SCOPES, "feature_epoch") == {}
+        assert not counts
+        assert features.local(conn, library, "clips_enabled", "projects_enabled", "ai_enabled") == {
+            "clips_enabled": True, "projects_enabled": True,
+        }
+        assert counts == [2]
 
 
 def test_features(client, db):

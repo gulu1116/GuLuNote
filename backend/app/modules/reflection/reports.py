@@ -15,9 +15,12 @@ from app.modules.resources.schema import clips
 
 
 def report_context(conn, lib):
-    flags = features.local(conn, lib)
-    require(flags["reports_enabled"]["value"], "FEATURE_DISABLED", "报表已停用", 403)
-    return flags, Clock(flags["timezone"]["value"], now())
+    flags = features.local(
+        conn, lib,
+        "reports_enabled", "timezone", "projects_enabled", "clips_enabled",
+    )
+    require(flags["reports_enabled"], "FEATURE_DISABLED", "报表已停用", 403)
+    return flags, Clock(flags["timezone"], now())
 
 
 def week(conn, lib):
@@ -63,9 +66,9 @@ def snapshot(conn, lib, start, end):
     lid = lib["id"]
     version = conn.scalar(select(heads.c.last_change_seq).where(heads.c.library_id == lid))
     groups = {"task": {}, "note": {}}
-    if flags["projects_enabled"]["value"]:
+    if flags["projects_enabled"]:
         groups.update(project={}, area={})
-    if flags["clips_enabled"]["value"]:
+    if flags["clips_enabled"]:
         groups["clip"] = {}
 
     def rows(table, *columns, where=True):

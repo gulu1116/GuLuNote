@@ -1,6 +1,6 @@
 """库区决定日历边界。日期不作时区换算，分钟按 UTC 时刻比较。"""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from functools import cached_property
 import re
@@ -15,15 +15,11 @@ from app.modules.captures.calendar import day_key
 @dataclass(frozen=True)
 class Clock:
     timezone: str
-    as_of: datetime
+    as_of: datetime = field(default_factory=lambda: now())
 
     @classmethod
     def read(cls, conn, library):
-        return cls(features.setting(conn, library, "timezone"), now())
-
-    @classmethod
-    def from_settings(cls, settings):
-        return cls(settings["timezone"]["value"], now())
+        return cls(features.setting(conn, library, "timezone"))
 
     @cached_property
     def today(self):

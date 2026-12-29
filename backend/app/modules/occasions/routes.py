@@ -50,9 +50,9 @@ def info(cmd):
 
 
 def permit(conn, lib):
-    options = features.local(conn, lib)
-    require(options["occasions_enabled"]["value"], "FEATURE_DISABLED", "Dates disabled", 403)
-    return options["reminders_enabled"]["value"]
+    options = features.local(conn, lib, "occasions_enabled", "reminders_enabled")
+    require(options["occasions_enabled"], "FEATURE_DISABLED", "Dates disabled", 403)
+    return options["reminders_enabled"]
 
 
 def signed(db, c, lib, row):

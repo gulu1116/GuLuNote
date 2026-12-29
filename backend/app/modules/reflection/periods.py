@@ -56,7 +56,7 @@ def facts(conn, lib, start, end, flags):
         .order_by(tasks.c.title, tasks.c.id)
     )
     result = [("完成", i, title) for i, title in rows]
-    if flags["capture_enabled"]["value"]:
+    if flags["capture_enabled"]:
         rows = conn.execute(
             select(captures.c.capture_id, captures.c.day_key)
             .where(
@@ -68,7 +68,7 @@ def facts(conn, lib, start, end, flags):
             .order_by(captures.c.captured_at, captures.c.capture_id)
         )
         result.extend(("速记", i, str(d)) for i, d in rows)
-    if flags.get("projects_enabled", {}).get("value"):
+    if flags["projects_enabled"]:
         from app.modules.resources.schema import outcomes
 
         rows = conn.execute(
@@ -82,13 +82,13 @@ def facts(conn, lib, start, end, flags):
         )
         result.extend(("成果", i, title) for i, title in rows)
     last = end - timedelta(days=1)
-    if flags["habits_enabled"]["value"]:
+    if flags["habits_enabled"]:
         from app.modules.routines import habits
 
         checks = habits.summary(conn, lib, start, last)
         if checks["due"]:
             result.append(("打卡", lid, f'{checks["done"]}/{checks["due"]} · 全勤 {checks["full_days"]} 天'))
-    if flags["focus_enabled"]["value"]:
+    if flags["focus_enabled"]:
         from app.modules.routines import focus
 
         timer = focus.summary(conn, lib, start, last)
@@ -137,8 +137,11 @@ def managed_block(conn, b, body):
 def preview(db, conn, lib, kind, day):
     from app.modules import features
 
-    flags = features.local(conn, lib)
-    require(flags["period_enabled"]["value"], "FEATURE_DISABLED", "周期笔记已停用", 403)
+    flags = features.local(
+        conn, lib,
+        "period_enabled", "capture_enabled", "habits_enabled", "focus_enabled", "projects_enabled",
+    )
+    require(flags["period_enabled"], "FEATURE_DISABLED", "周期笔记已停用", 403)
     start, end, label = span(kind, day)
     lid = lib["id"]
     b = (

@@ -10,11 +10,14 @@ from . import focus, habits
 
 
 def context(conn, library, name):
-    flags = features.local(conn, library)
-    require(
-        flags[name + "_enabled"]["value"], "FEATURE_DISABLED", "请先在功能设置中开启该工具。", 403
+    flags = features.local(
+        conn, library,
+        name + "_enabled", "timezone", "period_enabled", "projects_enabled",
     )
-    return Clock(flags["timezone"]["value"], now()), flags
+    require(
+        flags[name + "_enabled"], "FEATURE_DISABLED", "请先在功能设置中开启该工具。", 403
+    )
+    return Clock(flags["timezone"], now()), flags
 
 
 def register(app):

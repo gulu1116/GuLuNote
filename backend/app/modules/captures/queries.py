@@ -60,7 +60,7 @@ def note_origins(db, tx, rows, links):
 
 def details(db, conn, lib, rows, workflows=None, *, relationships=None):
     lid = lib["id"]
-    scan = workflows and workflows["inline_todos_enabled"]["value"] and workflows["capture_enabled"]["value"]
+    scan = workflows and workflows["inline_todos_enabled"] and workflows["capture_enabled"]
     result = []
     for batch in batched(rows, 512):
         ids = [r["capture_id"] for r in batch]

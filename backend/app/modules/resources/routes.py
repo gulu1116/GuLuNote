@@ -17,8 +17,8 @@ from . import service, views
 
 
 def switches(conn, library):
-    settings = features.local(conn, library)
-    return {k: settings[k + "_enabled"]["value"] for k in ("projects", "clips", "views")}
+    settings = features.local(conn, library, "projects_enabled", "clips_enabled", "views_enabled")
+    return {k: settings[k + "_enabled"] for k in ("projects", "clips", "views")}
 
 
 def overview(conn, lid, enabled):

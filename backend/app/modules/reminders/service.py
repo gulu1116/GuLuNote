@@ -45,9 +45,9 @@ def fields(instances):
 
 
 def allowed(conn, library, kind):
-    values = features.local(conn, library)
-    return values["reminders_enabled"]["value"] and (
-        kind != "project" or values["projects_enabled"]["value"]
+    values = features.local(conn, library, "reminders_enabled", "projects_enabled")
+    return values["reminders_enabled"] and (
+        kind != "project" or values["projects_enabled"]
     )
 
 

@@ -41,8 +41,8 @@ def task_in_period(task, period, zone, summary, interval=None):
 
 
 def collect(tx, cmd, notes, terms):
-    settings = features.local(tx.conn, tx.library)
-    clock = dates.Clock.from_settings(settings)
+    settings = features.local(tx.conn, tx.library, "timezone", "projects_enabled")
+    clock = dates.Clock(settings["timezone"])
     today, zone = clock.today, clock.timezone
     question = retrieval.norm(cmd.question)
     period = window(question, today)
@@ -70,7 +70,7 @@ def collect(tx, cmd, notes, terms):
     tasks_only = task_summary and not re.search(r"笔记|日记|速记|项目|领域|关联|全局", question)
     extras = global_extras.evidence(tx, cmd.question, today, limit=EXTRA_LIMIT)
     titles, children, links = {}, {}, []
-    if settings["projects_enabled"]["value"]:
+    if settings["projects_enabled"]:
         headers = materials.project_query(tx.lid).with_only_columns(
             projects.c.id, projects.c.title, projects.c.parent_id)
         for id, title, parent in tx.conn.execute(headers):

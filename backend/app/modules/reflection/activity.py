@@ -13,8 +13,11 @@ from app.modules.tasks.dates import local
 
 
 def stats(conn, lib, start, end):
-    flags = features.local(conn, lib)
-    require(flags["reports_enabled"]["value"], "FEATURE_DISABLED", "报表已停用", 403)
+    flags = features.local(
+        conn, lib,
+        "reports_enabled", "focus_enabled", "habits_enabled", "occasions_enabled", *features.RECORDING,
+    )
+    require(flags["reports_enabled"], "FEATURE_DISABLED", "报表已停用", 403)
     stamp = now()
     today = local(stamp, lib["timezone"]).date()
     require(
@@ -35,15 +38,15 @@ def stats(conn, lib, start, end):
         time={},
     )
     out = result["time"]
-    if flags["focus_enabled"]["value"]:
+    if flags["focus_enabled"]:
         from app.modules.routines.focus import summary
 
         out["focus"] = summary(conn, lib, start, end)
-    if flags["habits_enabled"]["value"]:
+    if flags["habits_enabled"]:
         from app.modules.routines.habits import summary
 
         out["habits"] = summary(conn, lib, start, end)
-    if flags["occasions_enabled"]["value"]:
+    if flags["occasions_enabled"]:
         from app.modules.occasions.dates import occurrence
         from app.modules.occasions.schema import occasions as o
 
@@ -63,8 +66,8 @@ def stats(conn, lib, start, end):
                 )
             )
         out["dates"] = sorted(days, key=lambda x: (x["left"] < 0, abs(x["left"]), x["title"]))
-    include_words = flags["word_history_enabled"]["value"]
-    include_activity = flags["activity_history_enabled"]["value"]
+    include_words = flags["word_history_enabled"]
+    include_activity = flags["activity_history_enabled"]
     if include_words or include_activity:
         history = select(
             events.c.library_day, events.c.effective_at, events.c.timezone, events.c.delta

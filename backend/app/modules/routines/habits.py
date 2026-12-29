@@ -187,7 +187,7 @@ def snapshot(conn, library, clock, flags, week, month):
             }
         )
     groups = None
-    if flags["projects_enabled"]["value"]:
+    if flags["projects_enabled"]:
         groups = [
             dict(id=k, title=t)
             for k, t in conn.execute(
@@ -201,7 +201,7 @@ def snapshot(conn, library, clock, flags, week, month):
         calendar=list(map(str, calendar)),
         targets=targets,
         areas=groups,
-        period=flags["period_enabled"]["value"],
+        period=flags["period_enabled"],
         diary=prefs(conn, lid) or "off",
         week={k: v for k, v in info.items() if k != "targets"},
     )
@@ -212,7 +212,7 @@ def change(tx, cmd, clock, flags):
     goals = rows(tx.conn, tx.lid)
     if cmd.action == "settings":
         require(
-            cmd.diary == "off" or flags["period_enabled"]["value"],
+            cmd.diary == "off" or flags["period_enabled"],
             "FEATURE_DISABLED",
             "请先开启周期笔记。",
             403,
@@ -250,7 +250,7 @@ def change(tx, cmd, clock, flags):
         )
         if cmd.area_id and (cmd.action == "create" or cmd.area_id != row["area_id"]):
             require(
-                flags["projects_enabled"]["value"]
+                flags["projects_enabled"]
                 and tx.conn.scalar(
                     select(areas.c.id).where(
                         areas.c.library_id == tx.lid,
@@ -378,7 +378,7 @@ def change(tx, cmd, clock, flags):
             delta=dict(area_id=row["area_id"], day=str(day)),
             at=midnight(day, clock.timezone),
         )
-        mode = prefs(tx.conn, tx.lid) if flags["period_enabled"]["value"] else None
+        mode = prefs(tx.conn, tx.lid) if flags["period_enabled"] else None
         if mode in ("ask", "existing"):
             if diary.binding(tx.conn, tx.lid, day):
                 return {"diary": "write"}
@@ -392,7 +392,7 @@ def change(tx, cmd, clock, flags):
 def journal(tx, cmd, clock, flags):
     mode = prefs(tx.conn, tx.lid)
     require(
-        flags["period_enabled"]["value"] and mode in ("ask", "existing"),
+        flags["period_enabled"] and mode in ("ask", "existing"),
         "FEATURE_DISABLED",
         "请先开启周期笔记和写入日记。",
         403,

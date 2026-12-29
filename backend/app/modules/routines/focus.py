@@ -43,7 +43,7 @@ def choices(conn, lid, flags, search="", target_id=None):
         ),
         ("note", notes, (notes.c.state == "active") & notes.c.folder_id.not_in(blocked)),
     ]
-    if flags["projects_enabled"]["value"]:
+    if flags["projects_enabled"]:
         sources.append(("project", projects, projects.c.status.not_in(("Done", "Cancelled"))))
     result = []
     for kind, table, available in sources:
