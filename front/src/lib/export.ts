@@ -27,14 +27,23 @@ export async function exportNote(note: Note, data: LibraryData) {
   }
   const files: Record<string, Uint8Array> = {};
   const entries = [];
-  let body = note.body;
+  const paths = new Map<string, string>();
   for (const a of assets) {
     if (!a.blob) throw Error("附件原文件未缓存，请连接服务后导出");
     const name = `assets/${a.id}-${safeName(a.name)}`;
     entries.push({ id: a.id, name: a.name, path: name });
     files[name] = new Uint8Array(await a.blob.arrayBuffer());
-    body = body.replaceAll(`asset:${a.id}`, name);
+    // Keep the original ZIP path. Escape only Markdown and URL delimiters.
+    paths.set(
+      a.id,
+      name.replace(
+        /[ %#&()]/g,
+        (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase(),
+      ),
+    );
   }
+  const { exportAssetLinks } = await import("./asset-copy");
+  const body = exportAssetLinks(note.body, paths);
   files[title + ".md"] = strToU8(body);
   files["manifest.json"] = strToU8(
     JSON.stringify(

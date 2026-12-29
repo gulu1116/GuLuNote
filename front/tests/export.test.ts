@@ -5,8 +5,24 @@ import { exportNote } from "../src/lib/export";
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
+
+function captureDownloads() {
+  const blobs: Blob[] = [];
+  vi.spyOn(URL, "createObjectURL").mockImplementation((blob) => {
+    if (!(blob instanceof Blob)) throw Error("Expected a file");
+    return "blob:" + blobs.push(blob);
+  });
+  const revokeObjectURL = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+  const link = { href: "", download: "", click: vi.fn(), remove: vi.fn() };
+  vi.stubGlobal("document", {
+    createElement: () => link,
+    body: { append: vi.fn() },
+  });
+  return { blobs, link, revokeObjectURL };
+}
 
 it("exports only this note's bytes, with the same paths in Markdown and manifest", async () => {
   vi.useFakeTimers();
@@ -14,17 +30,7 @@ it("exports only this note's bytes, with the same paths in Markdown and manifest
     note = data.notes[0];
   note.title = "测/试";
   note.body = "![图](asset:one) [再看](asset:one) [二](asset:two)";
-  const blobs: Blob[] = [];
-  const revokeObjectURL = vi.fn();
-  vi.stubGlobal("URL", {
-    createObjectURL: (blob: Blob) => "blob:" + blobs.push(blob),
-    revokeObjectURL,
-  });
-  const link = { href: "", download: "", click: vi.fn(), remove: vi.fn() };
-  vi.stubGlobal("document", {
-    createElement: () => link,
-    body: { append: vi.fn() },
-  });
+  const { blobs, link, revokeObjectURL } = captureDownloads();
 
   await exportNote(note, data);
   expect(link.download).toBe("测_试.md");
@@ -72,4 +78,73 @@ it("exports only this note's bytes, with the same paths in Markdown and manifest
   expect(revokeObjectURL).not.toHaveBeenCalled();
   vi.advanceTimersByTime(1);
   expect(revokeObjectURL.mock.calls).toEqual([["blob:1"], ["blob:2"]]);
+});
+
+it("exports only complete destinations, keeping code, titles, plain text and CRLF byte-for-byte", async () => {
+  vi.useFakeTimers();
+  const { blobs } = captureDownloads();
+  const data = seed();
+  const note = data.notes[0];
+  const example = "[示例](asset:one)";
+  const text = (first: string, second: string) =>
+    [
+      "原文 asset:one",
+      `[![图](${first})](<${second}> "${example}")`,
+      "",
+      `[\`${example}\`](${first}) ${example.replace("one", "one-more")}`,
+      "",
+      "~~~md",
+      example,
+      "~~~",
+      "",
+      "[附件][x]",
+      "",
+      `[x]: <${first}> "asset:one"`,
+    ].join("\r\n");
+  note.title = "观测";
+  note.body = text("asset:one", "asset:one2");
+  for (const id of ["one", "one2"])
+    data.assets.push({
+      id,
+      name: "资料.bin",
+      noteId: note.id,
+      type: "application/octet-stream",
+      size: id.length,
+      createdAt: note.createdAt,
+      blob: new Blob([id]),
+    });
+  await exportNote(note, data);
+  const files = unzipSync(new Uint8Array(await blobs[0].arrayBuffer()));
+  const a = "assets/one-资料.bin",
+    b = "assets/one2-资料.bin";
+  expect(strFromU8(files["观测.md"])).toBe(text(a, b));
+  expect(strFromU8(files[a])).toBe("one");
+  expect(strFromU8(files[b])).toBe("one2");
+  expect(note.body).toBe(text("asset:one", "asset:one2"));
+});
+
+it("preserves ZIP member names and encodes Markdown path delimiters", async () => {
+  vi.useFakeTimers();
+  const { blobs } = captureDownloads();
+  const data = seed();
+  const note = data.notes[0];
+  note.title = "原稿";
+  note.body = "[附件](asset:one)";
+  data.assets.push({
+    id: "one",
+    name: "记录 #1 (100%&).txt",
+    noteId: note.id,
+    type: "text/plain",
+    size: 3,
+    createdAt: note.createdAt,
+    blob: new Blob(["abc"]),
+  });
+  await exportNote(note, data);
+  const files = unzipSync(new Uint8Array(await blobs[0].arrayBuffer()));
+  const url = "assets/one-记录%20%231%20%28100%25%26%29.txt";
+  expect(strFromU8(files["原稿.md"])).toBe(`[附件](${url})`);
+  expect(strFromU8(files[decodeURIComponent(url)])).toBe("abc");
+  expect(JSON.parse(strFromU8(files["manifest.json"])).assets[0].path).toBe(
+    decodeURIComponent(url),
+  );
 });
