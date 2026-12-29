@@ -1,6 +1,6 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { useLibrary } from "../data/context";
-import { api } from "../data/server";
+import { rootOptions } from "../data/server";
 import { type Note, type Section, sectionNames } from "../data/types";
 import { type AnalysisResult } from "../lib/analysis";
 import { folderPath } from "../lib/domain";
@@ -9,47 +9,19 @@ import { ErrorMessage } from "./Primitives";
 import {
   useAnalysisSelection,
   type AnalysisSelection,
+  type SelectionDraft,
 } from "../hooks/analysis-selection";
 export type { AnalysisSelection } from "../hooks/analysis-selection";
 
-export function AnalysisOptions({
-  result,
-  note,
-  value,
-  onChange,
-  disabled = false,
-}: {
-  result: AnalysisResult;
-  note: Note;
-  value: AnalysisSelection;
-  onChange: (v: AnalysisSelection) => void;
-  disabled?: boolean;
-}) {
-  const { data } = useLibrary();
-  const { change, saving, error } = useAnalysisSelection(result, onChange);
-  const [editing, setEditing] = useState(false),
-    [section, setSection] = useState<Section>(
-      note.section === "inbox" ? "work" : note.section,
-    );
-  const [folder, setFolder] = useState<string | null>(null),
-    [segments, setSegments] = useState("");
-  const [roots, setRoots] = useState<Record<string, string>>({});
-  useEffect(() => {
-    api("/sections")
-      .then((r) =>
-        setRoots(
-          Object.fromEntries(
-            r.items.map((s: any) => [s.code, s.root_folder_id]),
-          ),
-        ),
-      )
-      .catch(() => {});
-  }, []);
-  const output = result.result_json;
-  if (!output) return null;
+export function analysisDestination(
+  output: NonNullable<AnalysisResult["result_json"]>,
+  value: AnalysisSelection,
+  folders: Parameters<typeof folderPath>[0],
+  section: Section,
+) {
   const path = (id: string) =>
     output.folder_context?.find((f) => f.folder_id === id)?.path.join(" / ") ||
-    folderPath(data!.folders, id, note.section);
+    folderPath(folders, id, section);
   const proposal = value.folder.startsWith("new:")
     ? output.new_folder_proposals?.[Number(value.folder.slice(4))]
     : undefined;
@@ -61,8 +33,15 @@ export function AnalysisOptions({
       }
     | undefined;
   try {
-    if (value.folder.startsWith("custom:"))
-      custom = JSON.parse(value.folder.slice(7));
+    if (value.folder.startsWith("custom:")) {
+      const parsed = JSON.parse(value.folder.slice(7));
+      if (
+        Array.isArray(parsed?.target_path) &&
+        (!parsed.new_folder_proposal ||
+          Array.isArray(parsed.new_folder_proposal.segments))
+      )
+        custom = parsed;
+    }
   } catch {
     /* Invalid saved choices remain unapplied. */
   }
@@ -76,6 +55,47 @@ export function AnalysisOptions({
       : value.folder
         ? path(value.folder)
         : "暂不改变位置";
+  return { path, proposal, custom, target };
+}
+
+export function AnalysisOptions({
+  result,
+  note,
+  value,
+  onChange,
+  draft,
+  disabled = false,
+}: {
+  result: AnalysisResult;
+  note: Note;
+  value: AnalysisSelection;
+  onChange: (v: AnalysisSelection) => void;
+  draft?: SelectionDraft | null;
+  disabled?: boolean;
+}) {
+  const { data } = useLibrary();
+  const { change, saving, error } = useAnalysisSelection(
+    result,
+    onChange,
+    draft,
+  );
+  const [editing, setEditing] = useState(false),
+    [section, setSection] = useState<Section>(
+      note.section === "inbox" ? "work" : note.section,
+    );
+  const [folder, setFolder] = useState<string | null>(null),
+    [segments, setSegments] = useState("");
+  const roots = Object.fromEntries(
+    rootOptions().map(({ code, id }) => [code, id]),
+  );
+  const output = result.result_json;
+  if (!output) return null;
+  const { path, proposal, custom, target } = analysisDestination(
+    output,
+    value,
+    data!.folders,
+    note.section,
+  );
   const reason =
     proposal?.reason ||
     output.folder_candidates.find((f) => f.folder_id === value.folder)?.reason;

@@ -84,7 +84,7 @@ export async function api<T = any>(
   const featureVersion = boot?.capabilities?.feature_state?.version;
   const accountStatus = /^\/providers\/[^/]+\/codex\/status$/.test(path);
   const outbound =
-    /^\/(ai\/(scope-preview|questions|analyses|selection\/apply|organization\/(rules|batches))|providers\/[^/]+\/(test|models|codex\/(models|login)))/.test(
+    /^\/(ai\/(scope-preview|questions|analyses|selection\/apply|organization\/(rules|batches|apply))|providers\/[^/]+\/(test|models|codex\/(models|login)))/.test(
       path,
     ) &&
     (options.method === "POST" || path.endsWith("/models"));
@@ -278,6 +278,19 @@ export async function submitAI(
   path = "/ai/questions",
   delivery?: DeliveryOptions,
 ) {
+  const request = await prepareAI(key, data, path, delivery?.signal);
+  if (request.preview && (delivery?.review ?? true) && !(await confirmScope(request.preview)))
+    throw new DOMException("已取消发送，请核对范围后重新预览", "PreviewCancelled");
+  return request.send();
+}
+
+// 预览与提交共用同一份输入、授权及回执。多批整理先取得各批预览，再统一确认。
+export async function prepareAI(
+  key: string,
+  data: object,
+  path: string,
+  signal?: AbortSignal,
+) {
   if (!isOnline()) throw Error("离线时仅保留输入，请联网后重新预览");
   if (!boot) await connect();
   const raw = sessionStorage.getItem(key);
@@ -315,8 +328,14 @@ export async function submitAI(
         ? receipt.result?.id
         : receipt.result?.request_id)
     ) {
-      save(pending.filter((p) => p.operation !== entry.operation));
-      return receipt.result;
+      return {
+        preview: null,
+        async send() {
+          if (!current()) throw Error("原请求已变化，请重新核对");
+          save(pending.filter((p) => p.operation !== entry.operation));
+          return receipt.result;
+        },
+      };
     }
     if (receipt.state !== "unknown") throw Error("问题回执待核对，未重发");
   }
@@ -343,53 +362,53 @@ export async function submitAI(
   );
   const preview = await api<SendPreview>(
     "/ai/scope-preview",
-    { method: "POST", body: JSON.stringify(original), signal: delivery?.signal },
+    { method: "POST", body: JSON.stringify(original), signal },
     false,
   );
   if (!allowed()) throw Error("权限已变化，请重新确认");
   if (!preview.confirmation || !preview.expires || !preview.previews?.length)
     throw Error("预览不可用，已保留输入");
-  // 单篇分析和直接提问仍使用服务端核定的资料范围与版本。
-  if ((delivery?.review ?? true) && !(await confirmScope(preview)))
-    throw new DOMException("已取消发送，请核对范围后重新预览", "PreviewCancelled");
-  if (delivery?.signal?.aborted) throw new DOMException("已停止", "AbortError");
-  if (!allowed() || !isOnline()) throw Error("连接或权限已变化，请重新确认");
-  const rows = [{ operation, library, version, authorization }, ...pending];
-  save(rows);
-  const clear = () => {
-    if (sessionStorage.getItem(key) === JSON.stringify(rows)) save(pending);
-  };
-  try {
-    // 已刷新过授权，禁用通用的 CSRF 自动重试，避免在换证后重送原号。
-    const result = await api(
-      path,
-      {
-        method: "POST",
-        body: JSON.stringify({
-          ...original,
-          confirmation: preview.confirmation,
-          expires: preview.expires,
-        }),
-      },
-      false,
-    );
-    if (
-      !(path === "/ai/organization/batches"
-        ? result?.id
-        : result?.request_id) ||
-      libraryScope() !== library
-    )
-      throw Error();
-    clear();
-    return result;
-  } catch (error) {
-    const status = (error as { status?: number }).status;
-    if (status && status < 500 && status !== 408) {
+  const send = async () => {
+    if (signal?.aborted) throw new DOMException("已停止", "AbortError");
+    if (!allowed() || !isOnline()) throw Error("连接或权限已变化，请重新确认");
+    const rows = [{ operation, library, version, authorization }, ...pending];
+    save(rows);
+    const clear = () => {
+      if (sessionStorage.getItem(key) === JSON.stringify(rows)) save(pending);
+    };
+    try {
+      // 已刷新过授权，禁用通用的 CSRF 自动重试，避免在换证后重送原号。
+      const result = await api(
+        path,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            ...original,
+            confirmation: preview.confirmation,
+            expires: preview.expires,
+          }),
+        },
+        false,
+      );
+      if (
+        !(path === "/ai/organization/batches"
+          ? result?.id
+          : result?.request_id) ||
+        libraryScope() !== library
+      )
+        throw Error();
       clear();
-      throw error;
+      return result;
+    } catch (error) {
+      const status = (error as { status?: number }).status;
+      if (status && status < 500 && status !== 408) {
+        clear();
+        throw error;
+      }
+      throw Error("原问题待核对，再次提交相同输入时会先查原回执。");
     }
-    throw Error("原问题待核对，再次提交相同输入时会先查原回执。");
-  }
+  };
+  return { preview, send };
 }
 
 // Keep the same operation after an uncertain response; a retry recovers its receipt.
@@ -2728,17 +2747,32 @@ function checkListing(page: any, origin: any) {
   )
     throw Error("目录或知识库已变化，请刷新后重新选择");
 }
-export async function referenceTitles(ids: string[]) {
+async function* referencePages(ids: string[]) {
   const origin = boot;
-  const titles = new Map<string, string | null>(ids.map((id) => [id, null]));
   for (let i = 0; i < ids.length; i += 50) {
     const page = await api(
       "/notes?include_archived=true&limit=50&note_ids=" +
-        ids.slice(i, i + 50).join(","),
+        ids.slice(i, i + 50).map(encodeURIComponent).join(","),
     );
     checkListing(page, origin);
-    for (const row of page.items) titles.set(row.id, row.title);
+    yield page.items;
   }
+}
+export async function noteHeaders(ids: string[]) {
+  const headers: Note[] = [];
+  for await (const notes of referencePages(ids)) {
+    appendBundle(
+      { notes, assets: [], versions: [] },
+      boot.sections, headers, [], [],
+    );
+  }
+  return headers.map((n) => ({ ...n, body: "", bodyLoaded: false, cached: false }));
+}
+
+export async function referenceTitles(ids: string[]) {
+  const titles = new Map<string, string | null>(ids.map((id) => [id, null]));
+  for await (const page of referencePages(ids))
+    for (const row of page) titles.set(row.id, row.title);
   return titles;
 }
 

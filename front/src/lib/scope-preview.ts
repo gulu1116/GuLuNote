@@ -52,7 +52,11 @@ export type SendPreview = {
 };
 
 // Use text nodes for untrusted note titles, excerpts and history.
-export function confirmScope(preview: SendPreview) {
+export function confirmScope(
+  preview: Pick<SendPreview, "previews" | "expires">,
+  signal?: AbortSignal,
+) {
+  if (signal?.aborted) return Promise.resolve(false);
   const previous = document.activeElement as HTMLElement | null;
   const dialog = document.createElement("dialog");
   dialog.className = "detail-dialog";
@@ -65,16 +69,45 @@ export function confirmScope(preview: SendPreview) {
     return node;
   };
   add(dialog, "h2", "核对本次发送", "dialog-head");
-  const body = add(dialog, "div", "", "detail-body");
-  body.style.overflowWrap = "anywhere";
+  const content = add(dialog, "div", "", "detail-body");
+  content.style.overflowWrap = "anywhere";
+  const bulk = preview.previews.length > 1;
+  if (bulk) {
+    const p = preview.previews[0].provider;
+    add(content, "h3", `整理 ${preview.previews.length} 篇笔记`);
+    add(content, "p", [p.display_name, p.model].filter(Boolean).join(" · "));
+    add(
+      content,
+      "p",
+      "将逐篇发送标题、正文和候选目录路径，可能产生多次模型调用。生成建议后由你选择是否应用。",
+    );
+  }
   add(
-    body,
+    content,
     "p",
     "确认有效至 " +
       new Date(preview.expires * 1000).toLocaleTimeString("zh-CN") +
       "。提交后可停止后续发送，已交付的内容无法撤回。",
   );
   for (const view of preview.previews) {
+    const body = bulk ? add(content, "details") : content;
+    if (bulk) {
+      const source = view.sources[0];
+      add(
+        body,
+        "summary",
+        (source?.title || view.scope_label) +
+          (source?.metadata_json?.partial ? "（部分内容）" : ""),
+      );
+      body.addEventListener("toggle", () => renderView(body, view), {
+        once: true,
+      });
+    } else renderView(body, view);
+  }
+  function renderView(
+    body: HTMLElement,
+    view: SendPreview["previews"][number],
+  ) {
     const p = view.provider;
     add(
       body,
@@ -149,10 +182,13 @@ export function confirmScope(preview: SendPreview) {
     cancel.onclick = () => dialog.close("cancel");
     accept.onclick = () => dialog.close("send");
     dialog.onclose = () => {
+      signal?.removeEventListener("abort", cancelSend);
       dialog.remove();
       if (previous?.isConnected) previous.focus();
       resolve(dialog.returnValue === "send");
     };
+    const cancelSend = () => dialog.close("cancel");
+    signal?.addEventListener("abort", cancelSend, { once: true });
     document.body.append(dialog);
     dialog.showModal();
     cancel.focus();

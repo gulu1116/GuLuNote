@@ -24,6 +24,12 @@ const messages: Record<string, string> = {
   UNDO_CONFLICT: "资料之后已有改动，请核对后再撤销",
   SOURCES_CHANGED: "资料已变化或不在当前范围，请重新分析",
   STALE_ANALYSIS: "笔记或目标已变化，请重新确认",
+  DUPLICATE_NOTE: "同一篇笔记只能选择一条建议。",
+  REVISION_CONFLICT: "笔记已有新版本，请核对后重新分析。",
+  PREVIEW_CHANGED: "资料或目录已变化，请核对后重新分析。",
+  EDIT_TOKEN_INVALID: "笔记授权已更新，请重新分析。",
+  AUTHORIZATION_CHANGED: "资料库或权限已变化，请重新核对。",
+  INVALID_INPUT: "请重新核对所选内容。",
 
   CODEX_UNAVAILABLE: "Codex 授权服务未启动，请检查本机 Codex 服务。",
   CODEX_REQUEST_FAILED:

@@ -4,6 +4,23 @@ import { uid } from "../data/types";
 import { type AnalysisResult } from "../lib/analysis";
 
 export type AnalysisSelection = { folder: string; tags: string[] };
+export type SelectionDraft = { selection: AnalysisSelection; revision: string };
+
+export function savedSelection(
+  value: Partial<AnalysisSelection>,
+): AnalysisSelection {
+  return { folder: value.folder ?? "", tags: value.tags ?? [] };
+}
+
+export function suggestedSelection(result: AnalysisResult): AnalysisSelection {
+  const output = result.result_json;
+  return {
+    folder:
+      output?.folder_candidates[0]?.folder_id ||
+      (output?.new_folder_proposals?.length ? "new:0" : ""),
+    tags: [],
+  };
+}
 type Pending = {
   selection: AnalysisSelection;
   expected_revision: string;
@@ -12,6 +29,7 @@ type Pending = {
 export function useAnalysisSelection(
   result: AnalysisResult,
   onChange: (v: AnalysisSelection) => void,
+  draft?: SelectionDraft | null,
 ) {
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -48,7 +66,11 @@ export function useAnalysisSelection(
   };
   useEffect(() => {
     let active = true;
-    api(`/ai/analyses/${result.id}/selection`)
+    const load =
+      draft === undefined
+        ? api(`/ai/analyses/${result.id}/selection`)
+        : Promise.resolve(draft ?? { revision: "0", selection: null });
+    load
       .then((r) => {
         if (!active) return;
         revision.current = r.revision;
@@ -56,18 +78,13 @@ export function useAnalysisSelection(
           localStorage.getItem(key) || "null",
         ) as Pending | null;
         if (pending) {
-          latest.current(pending.selection);
+          latest.current(savedSelection(pending.selection));
           persist(pending);
         } else
           latest.current(
-            r.selection || {
-              folder:
-                result.result_json?.folder_candidates[0]?.folder_id ||
-                (result.result_json?.new_folder_proposals?.length
-                  ? "new:0"
-                  : ""),
-              tags: [],
-            },
+            r.selection
+              ? savedSelection(r.selection)
+              : suggestedSelection(result),
           );
       })
       .catch((e) => {

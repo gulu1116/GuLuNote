@@ -1,169 +1,225 @@
-import { useEffect, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
-import { useLibrary } from "../data/context";
-import { api, write, submitAI, capabilities } from "../data/server";
-import { type Provider, providerReady, aiPhase } from "../lib/providers";
+import { useEffect, useRef, useState } from "react";
 import {
-  type AnalysisResult,
-  analysisNotice,
-  applyAnalysis,
-} from "../lib/analysis";
-import { aiErrorMessage } from "../lib/ai-errors";
+  Link,
+  useLocation,
+  useNavigate,
+  useSearchParams,
+} from "react-router-dom";
+import { capabilities, recoveryScope } from "../data/server";
+import { organizeNotes } from "../data/organization";
 import {
-  AnalysisOptions,
-  type AnalysisSelection,
-} from "../components/AnalysisOptions";
+  useOrganizationBatches,
+  useOrganizationNotes,
+} from "../hooks/organization";
+import { type Provider, providerReady } from "../lib/providers";
+import { analysisNotice } from "../lib/analysis";
 import { OrganizationHistory } from "../components/OrganizationHistory";
+import { OrganizationReview } from "../components/OrganizationReview";
 import { ProviderChoice } from "../components/ProviderChoice";
 import { PageHead, ErrorMessage, Icon } from "../components/Primitives";
 
-type Item = {
-  note_id: string;
-  title: string;
-  request_id: string;
-  result: AnalysisResult;
-};
-type Batch = { id: string; items: Item[]; created_at: string };
-type Previous = { id: string; count: number; created_at: string };
-const running = (item: Item) =>
-  ["queued", "generating"].includes(item.result.state);
+function Selection({
+  ids,
+  limit,
+  disabled,
+  busy,
+  submit,
+  stop,
+}: {
+  ids: string[];
+  limit?: number;
+  disabled: boolean;
+  busy: string;
+  submit: (selected: string[]) => void;
+  stop: () => void;
+}) {
+  const { notes, error } = useOrganizationNotes(ids);
+  const [excluded, exclude] = useState<Set<string>>(() => new Set());
+  const [search, filter] = useState("");
+  const visible = ids.filter((id) =>
+    (notes.get(id)?.title ?? "")
+      .toLowerCase()
+      .includes(search.trim().toLowerCase()),
+  );
+  const selected = ids.filter((id) => !excluded.has(id));
+  const all = visible.every((id) => !excluded.has(id));
+  function toggle(ids: string[], checked: boolean) {
+    exclude((old) => {
+      const next = new Set(old);
+      for (const id of ids)
+        if (checked) next.delete(id);
+        else next.add(id);
+      return next;
+    });
+  }
+  const count = limit ? Math.ceil(selected.length / limit) : 0;
+  return (
+    <>
+      <div className="organize-tools">
+        <h2>已选 {selected.length} 篇笔记</h2>
+        {count > 1 && (
+          <span className="inline-note">自动分为 {count} 批，一次确认</span>
+        )}
+      </div>
+      {ids.length > 1 && (
+        <div className="organize-tools">
+          <input
+            className="form-input"
+            type="search"
+            aria-label="筛选已选笔记"
+            placeholder="搜索笔记标题"
+            value={search}
+            onChange={(e) => filter(e.target.value)}
+          />
+          <button
+            className="text-button"
+            disabled={!!busy || !visible.length}
+            onClick={() => toggle(visible, !all)}
+          >
+            {all ? "取消全选" : "全选"}
+            {search.trim() ? "匹配项" : ""}
+          </button>
+        </div>
+      )}
+      <ul className="organize-selected">
+        {visible.map((id) => (
+          <li key={id}>
+            <label>
+              <input
+                type="checkbox"
+                checked={!excluded.has(id)}
+                disabled={!!busy}
+                onChange={(e) => toggle([id], e.target.checked)}
+              />
+              {notes.get(id)?.title || "暂未读取标题"}
+            </label>
+            <Link to={"/notes/" + id}>查看笔记</Link>
+          </li>
+        ))}
+        {!visible.length && <li>没有匹配的笔记。</li>}
+      </ul>
+      <ErrorMessage message={error} />
+      <div className="organize-actions">
+        {busy && (
+          <button className="text-button" onClick={stop}>
+            停止后续提交
+          </button>
+        )}
+        <button
+          className="primary"
+          disabled={disabled || !!busy || !selected.length || !limit}
+          onClick={() => submit(selected)}
+        >
+          {busy || "生成整理建议"}
+        </button>
+      </div>
+    </>
+  );
+}
 
 export function Organize() {
-  const { data, reload } = useLibrary();
-  const [params, setParams] = useSearchParams();
-  const batchId = params.get("batch");
-  const enabled = capabilities()?.ai;
-  const ids = (params.get("notes") || "").split(",").filter(Boolean);
-  const selectedTitles = new Map(data!.notes.map((n) => [n.id, n.title]));
-  const [provider, setProvider] = useState<Provider>();
-  const [batch, setBatch] = useState<Batch | null>(null);
-  const [previous, setPrevious] = useState<Previous[]>([]);
-  const [choices, setChoices] = useState<Record<string, AnalysisSelection>>({});
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const enabled = !!capabilities()?.ai;
+  const scope = recoveryScope();
+  const saved = location.state?.organize;
+  // 列表多选通过历史条目传递，避免几百个笔记编号占满网址。兼容旧收藏链接。
+  const ids = [
+    ...new Set<string>(
+      saved?.scope === scope
+        ? saved.ids
+        : (params.get("notes") || "").split(",").filter(Boolean),
+    ),
+  ];
+  const batchKey = params.get("batch") || "";
+  const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState("");
-  const load = async () => {
-    setError("");
-    if (batchId)
-      setBatch(await api<Batch>(`/ai/organization/batches/${batchId}`));
-    setPrevious(
-      (await api<{ items: Previous[] }>("/ai/organization/batches")).items,
-    );
-  };
+  const [provider, setProvider] = useState<Provider>();
+  const {
+    history,
+    items,
+    error: loadError,
+    refresh,
+  } = useOrganizationBatches(batchKey, !!busy);
+  const current = useRef<AbortController | null>(null);
   useEffect(() => {
-    setError("");
-    setBatch(null);
-    setChoices({});
-    setErrors({});
-    setMessage("");
-    let active = true;
-    let timer: ReturnType<typeof setTimeout>;
-    const poll = async () => {
-      try {
-        const history = await api<{ items: Previous[] }>(
-          "/ai/organization/batches",
-        );
-        if (active) setPrevious(history.items);
-        if (batchId) {
-          const next = await api<Batch>(`/ai/organization/batches/${batchId}`);
-          if (active) {
-            setBatch(next);
-            setError("");
-          }
-          if (active && next.items.some(running))
-            timer = setTimeout(poll, 1500);
-        }
-      } catch (e) {
-        if (active) setError((e as Error).message);
-      }
+    const leave = () => {
+      current.current?.abort();
+      current.current = null;
     };
-    const update = () => void load().catch((e) => setError(e.message));
-    window.addEventListener("gulunote:organization", update);
-    void poll();
+    function back() {
+      leave();
+      setBusy("");
+      setError("");
+    }
+    window.addEventListener("popstate", back);
     return () => {
-      window.removeEventListener("gulunote:organization", update);
-      active = false;
-      clearTimeout(timer);
+      window.removeEventListener("popstate", back);
+      leave();
     };
-  }, [batchId]);
-  const create = async (noteIds = ids) => {
-    if (!enabled || !provider || !noteIds.length || busy) return;
-    setBusy(true);
+  }, []);
+  const active = !!batchKey || !!ids.length;
+  const ready = enabled && providerReady(provider, false);
+  async function create(selected: string[]) {
+    if (!ready || !provider || current.current || !history) return;
+    const attempt = new AbortController();
+    current.current = attempt;
+    // 部分批次完成后继续，保留已收到的批次。单篇重新分析则另开一条记录。
+    const batches = ids.length && batchKey ? batchKey.split(",") : [];
+    let remaining = selected;
     setError("");
     try {
-      const key = `gulunote.batch.${provider.id}.${provider.revision}.${noteIds.join(",")}`;
-      const result = await submitAI(
-        key,
-        {
-          note_ids: noteIds,
-          provider_id: provider.id,
-          expected_provider_revision: String(provider.revision),
+      await organizeNotes(
+        selected,
+        history.batch_limit,
+        provider,
+        attempt.signal,
+        setBusy,
+        (id, submitted) => {
+          if (current.current !== attempt) return;
+          batches.push(id);
+          remaining = remaining.slice(submitted.length);
+          navigate("/organize?batch=" + batches.join(","), {
+            replace: !!ids.length || batches.length > 1,
+            state: remaining.length
+              ? { organize: { ids: remaining, scope } }
+              : null,
+          });
         },
-        "/ai/organization/batches",
-        { review: noteIds.length > 1 },
       );
-      setParams({ batch: result.id });
     } catch (e) {
-      if ((e as Error).name === "PreviewCancelled") return;
-      setError((e as Error).message);
+      if (current.current === attempt && (e as Error).name !== "AbortError")
+        setError(
+          (remaining.length < selected.length
+            ? `已提交 ${selected.length - remaining.length} 篇，请继续处理剩余 ${remaining.length} 篇。 `
+            : "") + (e as Error).message,
+        );
     } finally {
-      setBusy(false);
-    }
-  };
-  const pending =
-    batch?.items.filter((item) => {
-      const choice = choices[item.request_id];
-      return (
-        item.result.state === "completed" &&
-        item.result.analysis?.state === "completed" &&
-        choice &&
-        (choice.folder || choice.tags.length)
-      );
-    }) || [];
-  const apply = async () => {
-    setBusy(true);
-    setMessage("");
-    let succeeded = 0,
-      failed = 0;
-    for (const item of pending) {
-      const choice = choices[item.request_id];
-      try {
-        await applyAnalysis(item.result, choice.folder, choice.tags);
-        succeeded++;
-        setErrors((old) => ({ ...old, [item.request_id]: "" }));
-      } catch (e) {
-        failed++;
-        setErrors((old) => ({
-          ...old,
-          [item.request_id]: (e as Error).message,
-        }));
+      if (current.current === attempt) {
+        current.current = null;
+        setBusy("");
       }
     }
-    try {
-      await reload();
-      await load();
-    } catch (e) {
-      setError((e as Error).message);
-    }
-    setMessage(
-      failed
-        ? `已应用 ${succeeded} 篇，失败 ${failed} 篇。可单独调整后重试。`
-        : `已应用 ${succeeded} 篇建议。`,
-    );
-    setBusy(false);
-  };
+  }
   return (
     <section className="content-panel organize-page">
       <PageHead
         kicker=""
         title="整理笔记"
         action={
-          batchId || ids.length ? (
-            <Link className="text-button" to="/organize">
+          active ? (
+            <button
+              className="text-button"
+              disabled={!!busy}
+              onClick={() => {
+                setError("");
+                navigate("/organize");
+              }}
+            >
               <Icon name="history" />
               整理记录
-            </Link>
+            </button>
           ) : (
             <Link className="text-button" to="/settings/ai?tab=rules">
               <Icon name="settings" />
@@ -178,11 +234,13 @@ export function Organize() {
           <Link to="/settings/features?feature=ai">前往开启</Link>
         </p>
       )}
-      {!batchId && !ids.length && (
+      {!active && (
         <div className="organize-start">
           <div>
             <h2>选择要整理的笔记</h2>
-            <p>每次最多选 20 篇。确认后才会更改目录和标签。</p>
+            <p>
+              可以多选或全选，系统会自动分批。先查看建议，再决定移动到哪里、添加哪些标签。
+            </p>
           </div>
           <div className="action-row">
             <Link className="primary" to="/inbox?select=organize">
@@ -195,202 +253,72 @@ export function Organize() {
           </div>
         </div>
       )}
-      {enabled && (!!ids.length || !!batchId) && (
+      {enabled && active && (
         <>
           <ProviderChoice
             onSelect={setProvider}
             needsAgent={false}
-            disabled={busy}
+            disabled={!!busy}
           />
           <p className="inline-note">{analysisNotice}</p>
-        </>
-      )}
-      <ErrorMessage
-        message={error}
-        retry={() => void load().catch((e) => setError(e.message))}
-      />
-      {!batchId && !!ids.length && (
-        <>
-          <h2>已选 {ids.length} 篇笔记</h2>
-          {ids.length > 20 && (
-            <p role="alert">每批最多 20 篇，请移除多余的笔记。</p>
-          )}
-          <ul className="organize-selected">
-            {ids.map((id) => (
-              <li key={id}>
-                <Link to={`/notes/${id}`}>
-                  {selectedTitles.get(id) || "打开笔记"}
-                </Link>
-                <button
-                  className="icon-btn"
-                  disabled={busy}
-                  aria-label={"移除 " + (selectedTitles.get(id) || "笔记")}
-                  onClick={() =>
-                    setParams(
-                      { notes: ids.filter((n) => n !== id).join(",") },
-                      { replace: true },
-                    )
-                  }
-                >
-                  <Icon name="close" />
-                </button>
-              </li>
-            ))}
-          </ul>
-          {enabled && !providerReady(provider, false) && (
+          {!ready && (
             <p className="inline-note">
-              请先选择模型并通过连接测试。
+              请选择已通过连接测试的模型。
               <Link to="/settings/ai">配置服务</Link>
             </p>
           )}
-          <button
-            className="primary"
-            disabled={
-              busy ||
-              !enabled ||
-              !ids.length ||
-              ids.length > 20 ||
-              !providerReady(provider, false)
-            }
-            onClick={() => void create()}
-          >
-            {busy ? "正在提交" : "生成整理建议"}
-          </button>
         </>
       )}
-      {batch && (
+      <ErrorMessage message={loadError} retry={refresh} />
+      <ErrorMessage message={error} />
+      {!!ids.length && (
+        <Selection
+          key={location.key}
+          ids={ids}
+          limit={history?.batch_limit}
+          disabled={!ready}
+          busy={busy}
+          submit={create}
+          stop={() => current.current?.abort()}
+        />
+      )}
+      {!!batchKey && !ids.length && busy && <p role="status">{busy}</p>}
+      {!!batchKey && !busy && !items.length && !loadError && (
+        <p role="status">正在读取整理建议…</p>
+      )}
+      {!!batchKey && !busy && (
+        <OrganizationReview
+          key={batchKey}
+          items={items}
+          enabled={enabled}
+          canRetry={ready && !ids.length}
+          retry={create}
+          refresh={refresh}
+        />
+      )}
+      {!active && (
         <>
-          <p role="status">
-            本批 {batch.items.length} 篇 · 处理中{" "}
-            {batch.items.filter(running).length} 篇 · 已应用{" "}
-            {
-              batch.items.filter((i) => i.result.analysis?.state === "applied")
-                .length
-            }{" "}
-            篇
-          </p>
-          {batch.items.map((item) => {
-            const note = data!.notes.find((n) => n.id === item.note_id);
-            const ready =
-              item.result.state === "completed" &&
-              item.result.analysis?.state === "completed";
-            const choice = choices[item.request_id] || { folder: "", tags: [] };
-            return (
-              <details
-                className="organization-item"
-                key={item.request_id}
-                open={ready || !!errors[item.request_id]}
-              >
-                <summary>
-                  <Link to={`/notes/${item.note_id}`}>{item.title}</Link> ·{" "}
-                  {running(item)
-                    ? aiPhase(item.result.phase)
-                    : item.result.analysis?.state === "applied"
-                      ? "已应用"
-                      : item.result.analysis?.state === "reverted"
-                        ? "已撤销，需要重新分析"
-                        : item.result.state === "completed"
-                          ? "建议已生成"
-                          : "处理未完成"}
-                </summary>
-                <ErrorMessage message={errors[item.request_id]} />
-                {enabled &&
-                  (errors[item.request_id] ||
-                    item.result.analysis?.state === "reverted") && (
-                    <button
-                      className="secondary"
-                      disabled={busy || !providerReady(provider, false)}
-                      onClick={() => void create([item.note_id])}
-                    >
-                      重新分析这篇
-                    </button>
-                  )}
-                {ready && !note && (
-                  <p className="inline-note">
-                    当前列表没有这篇笔记。打开来源笔记可核对最新内容及建议。
-                  </p>
-                )}
-                {ready && note ? (
-                  <AnalysisOptions
-                    result={item.result}
-                    note={note}
-                    value={choice}
-                    disabled={busy}
-                    onChange={(value) =>
-                      setChoices((old) => ({
-                        ...old,
-                        [item.request_id]: value,
-                      }))
-                    }
-                  />
-                ) : (
-                  !running(item) &&
-                  item.result.state !== "completed" && (
-                    <>
-                      <p role="alert">
-                        {aiErrorMessage(item.result.error || item.result.state)}
-                      </p>
-                      <button
-                        className="secondary"
-                        disabled={
-                          busy || !enabled || !providerReady(provider, false)
-                        }
-                        onClick={() => void create([item.note_id])}
-                      >
-                        重新分析这篇
-                      </button>
-                    </>
-                  )
-                )}
-              </details>
-            );
-          })}
-          <button
-            className="primary"
-            disabled={busy || !enabled || !pending.length}
-            onClick={() => void apply()}
-          >
-            {busy ? "正在应用" : `应用选中的 ${pending.length} 篇建议`}
-          </button>
-          {!!batch.items.filter(running).length && (
-            <button
-              className="secondary"
-              disabled={busy}
-              onClick={async () => {
-                setBusy(true);
-                try {
-                  for (const item of batch.items.filter(running))
-                    await write(`/ai/requests/${item.request_id}/cancel`);
-                  await load();
-                } catch (e) {
-                  setError((e as Error).message);
-                } finally {
-                  setBusy(false);
-                }
-              }}
-            >
-              停止本批分析
-            </button>
+          {!!history?.items.length && (
+            <section>
+              <h2>最近的整理批次</h2>
+              {history.items.map((item) => (
+                <Link
+                  className="organize-history-link"
+                  key={item.id}
+                  to={"/organize?batch=" + item.id}
+                >
+                  <span>{item.first_title || "查看整理建议"}</span>
+                  <small>
+                    {item.count} 篇 ·{" "}
+                    {new Date(item.created_at).toLocaleString("zh-CN")}
+                  </small>
+                  <Icon name="arrow" />
+                </Link>
+              ))}
+            </section>
           )}
-          {message && <p role="status">{message}</p>}
+          <OrganizationHistory />
         </>
-      )}
-      <OrganizationHistory />
-      {!!previous.length && (
-        <section>
-          <h3>最近的整理批次</h3>
-          {previous.map((item) => (
-            <p key={item.id}>
-              <button
-                className="text-button"
-                onClick={() => setParams({ batch: item.id })}
-              >
-                {new Date(item.created_at).toLocaleString("zh-CN")} ·{" "}
-                {item.count} 篇
-              </button>
-            </p>
-          ))}
-        </section>
       )}
     </section>
   );

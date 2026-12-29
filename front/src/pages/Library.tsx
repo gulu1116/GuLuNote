@@ -578,7 +578,9 @@ export function Library() {
                     className={organizing ? "primary" : "secondary"}
                     disabled={matching || !selected.length}
                     onClick={() =>
-                      navigate("/organize?notes=" + selected.join(","))
+                      navigate("/organize", {
+                        state: { organize: { ids: selected, scope } },
+                      })
                     }
                   >
                     整理选中笔记

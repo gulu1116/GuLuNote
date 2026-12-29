@@ -5535,6 +5535,27 @@ it.each(["note", "folder"] as const)(
   },
 );
 
+it("批量应用整理建议前重新核对权限并随请求发送版本", async () => {
+  await server.connect();
+  const baseFetch = globalThis.fetch;
+  const path = "/ai/organization/apply";
+  const transport = vi.fn(async (url: string, options: RequestInit) => {
+    if (!url.endsWith(path)) return baseFetch(url, options);
+    expect(new Headers(options.headers).get("X-Feature-Version")).toBe("test-grant");
+    return Response.json({ data: { items: {} } });
+  });
+  vi.stubGlobal("fetch", transport);
+  try {
+    await server.write(path, { items: {} });
+    expect(transport.mock.calls.map(([url]) => url)).toEqual([
+      "/api/v1/bootstrap",
+      "/api/v1" + path,
+    ]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it("binds local Codex status polling to the current AI permission without replaying login", async () => {
   await server.connect();
   const transport = vi.fn(async (_url: string, _options: RequestInit) =>

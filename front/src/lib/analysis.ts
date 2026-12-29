@@ -95,15 +95,10 @@ export function useNoteAnalysis(noteId: string) {
   return { ...state, result: state.latest_success, refresh, loadError: error };
 }
 
-export async function applyAnalysis(
-  result: AnalysisResult,
-  folder: string,
-  tags: string[],
-) {
+function application(result: AnalysisResult, folder: string, tags: string[]) {
   const output = result.result_json;
-  await savePendingEditor(result.analysis.note_id);
   if (!output) throw Error("分析结果不可用");
-  const payload = {
+  return {
     source_revision: result.analysis.source_revision,
     tree_revision: result.analysis.tree_revision,
     content_hash: result.analysis.content_hash,
@@ -119,17 +114,63 @@ export async function applyAnalysis(
           ? { folder_id: folder }
           : {}),
   };
+}
+
+export async function applyAnalysis(
+  result: AnalysisResult,
+  folder: string,
+  tags: string[],
+) {
+  await savePendingEditor(result.analysis.note_id);
+  const payload = application(result, folder, tags);
   const key = `gulunote.apply.${result.id}.${JSON.stringify(payload)}`;
+  const response = await submitApplication(key, (operation_id) =>
+    write(`/ai/analyses/${result.id}/apply`, {
+      ...payload,
+      ...originalProof(result.apply_origin),
+      operation_id,
+    }),
+  );
+  window.dispatchEvent(new Event("gulunote:organization"));
+  return response;
+}
+
+export async function applySuggestions(
+  choices: { result: AnalysisResult; folder: string; tags: string[] }[],
+) {
+  const entries = choices.map(({ result, folder, tags }) => ({
+    result,
+    payload: application(result, folder, tags),
+  }));
+  for (const { result } of entries)
+    await savePendingEditor(result.analysis.note_id);
+  const key =
+    "gulunote.apply.group." +
+    JSON.stringify(entries.map(({ result, payload }) => [result.id, payload]));
+  return submitApplication<{
+    items: Record<string, { applied?: boolean; error?: string }>;
+  }>(key, (operation_id) =>
+    write("/ai/organization/apply", {
+      operation_id,
+      items: Object.fromEntries(
+        entries.map(({ result, payload }) => [
+          result.id,
+          { ...payload, ...originalProof(result.apply_origin), operation_id },
+        ]),
+      ),
+    }),
+  );
+}
+
+async function submitApplication<T>(
+  key: string,
+  send: (id: string) => Promise<T>,
+) {
   const operation = sessionStorage.getItem(key) || uid();
   sessionStorage.setItem(key, operation);
   try {
-    const response = await write(`/ai/analyses/${result.id}/apply`, {
-      ...payload,
-      ...originalProof(result.apply_origin),
-      operation_id: operation,
-    });
+    const response = await send(operation);
     sessionStorage.removeItem(key);
-    window.dispatchEvent(new Event("gulunote:organization"));
     return response;
   } catch (e) {
     if (
