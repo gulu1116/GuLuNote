@@ -1,7 +1,5 @@
 """Build note edit proofs from one read snapshot, including every in-scope tag link."""
 
-from collections import defaultdict
-
 from sqlalchemy import select
 
 from app.infrastructure.edit import proof_factory
@@ -32,19 +30,25 @@ def sign_note(sign, row, tags):
     }
 
 
-def note_proofs(db, conn, library, rows):
-    if not rows:
-        return []
-    grouped = defaultdict(list)
+def note_signer(db, conn, library, ids):
+    """Reuse only within the transaction while tags and authorization stay unchanged."""
+    grouped = {nid: [] for nid in ids}
     for nid, tid in conn.execute(
         select(note_tags.c.note_id, note_tags.c.tag_id)
-        .where(note_tags.c.library_id == library["id"], note_tags.c.note_id.in_([r["id"] for r in rows]))
+        .where(note_tags.c.library_id == library["id"], note_tags.c.note_id.in_(grouped))
         .order_by(note_tags.c.tag_id)
     ):
         grouped[nid].append(tid)
     sign = proof_factory(db, conn, library)
-    return [sign_note(sign, row, grouped[row["id"]]) for row in rows]
+    return lambda row: sign_note(sign, row, grouped[row["id"]])
+
+
+def note_proofs(db, conn, library, rows):
+    if not rows:
+        return []
+    sign = note_signer(db, conn, library, (row["id"] for row in rows))
+    return [sign(row) for row in rows]
 
 
 def note_proof(db, conn, library, row):
-    return note_proofs(db, conn, library, [row])[0]
+    return note_signer(db, conn, library, [row["id"]])(row)

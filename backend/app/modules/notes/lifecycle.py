@@ -6,10 +6,10 @@ from app.core.errors import require
 from app.core.types import now, iso
 from app.modules.catalog import service as catalog
 from app.modules.catalog.schema import folders, sections
+from app.worker.jobs import enqueue
 from .schema import notes, previews
 from . import impact, service
 from .previews import issue, matches
-from app.worker.jobs import enqueue
 
 
 @contextmanager

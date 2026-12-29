@@ -4,11 +4,11 @@ from sqlalchemy import delete, select, update
 
 from app.platform.files import file_sha256
 from app.core.errors import require
-from app.core.types import content_hash, digest, iso, name_parts, uid
+from app.core.types import content_hash, digest, iso, name_parts, now, uid
 from app.infrastructure.edit import check
-from app.modules.notes.proofs import note_proof
 from app.infrastructure.schema import events, heads
 from app.modules.assets.schema import assets
+from app.modules.assets.service import write_links
 from app.modules.catalog.schema import note_tags, tags
 from app.modules.catalog.service import location
 from app.modules.search.indexing import index
@@ -16,6 +16,7 @@ from app.modules.properties import NOTE_FIELDS
 from . import service
 from .document_parser import linked_assets, parse
 from .previews import issue, matches
+from .proofs import note_proof, note_signer
 from .schema import notes, versions
 
 
@@ -25,15 +26,21 @@ def detail(db, conn, library, nid):
 
 def describe(db, conn, library, note):
     nid, row = note["id"], service.public(note)
-    row.update(note_proof(db, conn, library, row))
-    row["event_id"] = conn.scalar(select(events.c.id).where(
+    proof = note_proof(db, conn, library, row)
+    event_id = conn.scalar(select(events.c.id).where(
         events.c.library_id == library["id"], events.c.epoch == library["epoch"],
         events.c.entity_type == "note", events.c.entity_id == nid,
         events.c.after_revision == int(row["revision"])))
-    row.update(labels(conn, library["id"], [nid])[nid])
-    row["tree_revision"] = str(conn.scalar(select(heads.c.tree_revision).where(
-        heads.c.library_id == library["id"])))
-    return row
+    tree = conn.scalar(select(heads.c.tree_revision).where(heads.c.library_id == library["id"]))
+    return with_details(conn, row, proof, event_id, tree)
+
+
+def with_details(conn, row, proof, event_id, tree_revision):
+    nid = row["id"]
+    return {
+        **row, **proof, "event_id": event_id, **labels(conn, row["library_id"], [nid])[nid],
+        "tree_revision": str(tree_revision),
+    }
 
 
 def labels(conn, lid, ids):
@@ -159,27 +166,29 @@ def amend(tx, original, values, add, remove, *, batch_id=None, undo_of=None):
 
 def recovery(db, tx, note, cmd, confirm=False):
     nid = note["id"]
-    current = describe(db, tx.conn, tx.library, note)
+    sign = note_signer(db, tx.conn, tx.library, [nid])
+    current = sign(service.public(note))
     check(cmd, current, cmd.current_revision)
     version = tx.conn.execute(select(versions).where(
         versions.c.note_id == nid, versions.c.id == cmd.version_id,
         versions.c.library_id == tx.lid)).mappings().first()
     require(version and content_hash(version["title"], version["markdown"]) == version["content_hash"],
             "NOT_FOUND", "Invalid history version", 404)
-    previous_ids = linked_assets(current["markdown"])
+    previous_ids = linked_assets(note["markdown"])
     document = parse(version["markdown"])
     ids = previous_ids | document.asset_ids
 
     originals = {}
-    for aid, key, expected in tx.conn.execute(select(
-        assets.c.id, assets.c.storage_key, assets.c.sha256
-    ).where(assets.c.owner_note_id == nid, assets.c.library_id == tx.lid,
-            assets.c.id.in_(ids), assets.c.state == "ready")):
-        try:
-            if file_sha256(db.asset_root / key) == expected:
-                originals[aid] = expected
-        except OSError:
-            continue
+    if ids:
+        for aid, key, expected in tx.conn.execute(select(
+            assets.c.id, assets.c.storage_key, assets.c.sha256
+        ).where(assets.c.owner_note_id == nid, assets.c.library_id == tx.lid,
+                assets.c.id.in_(ids), assets.c.state == "ready")):
+            try:
+                if file_sha256(db.asset_root / key) == expected:
+                    originals[aid] = expected
+            except OSError:
+                continue
     missing = sorted(ids - originals.keys())
     signature = digest([current["edit_token"], version["id"], version["content_hash"], originals])
     if not confirm:
@@ -189,5 +198,18 @@ def recovery(db, tx, note, cmd, confirm=False):
                     title=version["title"], content_hash=version["content_hash"])
     require(matches(tx, cmd.preview_token, "restore", nid, signature) and not missing,
             "PREVIEW_CHANGED", "Recheck the version and attachments")
-    result = service.restore(tx, current, version, cmd.operation_id, previous_ids, document)
-    return {**result, **detail(db, tx.conn, tx.library, nid)}
+
+    snapshot = service.snapshot_version(tx, note, cmd.operation_id, "before_restore", previous_ids)
+    stamp = now()
+    values = dict(
+        title=version["title"], markdown=version["markdown"], content_hash=version["content_hash"],
+        updated_at=stamp, content_updated_at=stamp, content_inferred=False,
+    )
+    write_links(tx, nid, document)
+    restored = revise(tx, note, values)
+    index(tx, restored)
+    event_id = tx.event("note", nid, "restore", note["revision"], restored["revision"],
+                        delta={"version_id": version["id"], "snapshot_id": snapshot})
+    row = service.public(restored)
+    result = dict(id=nid, revision=row["revision"], snapshot_id=snapshot, event_id=event_id)
+    return {**result, **with_details(tx.conn, row, sign(row), event_id, tx.head["tree_revision"])}

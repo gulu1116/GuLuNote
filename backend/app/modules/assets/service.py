@@ -199,21 +199,27 @@ def add_refs(tx, kind, owner, ids):
 
 
 def saved(tx, n, document):
-    ns, ids = document.note_ids, document.asset_ids
+    ids = document.asset_ids
     if ids:
         ready = tx.conn.scalars(select(assets.c.id).where(
             assets.c.id.in_(ids), assets.c.library_id == tx.lid,
             assets.c.owner_note_id == n["id"], assets.c.state == "ready"
         ))
         require(set(ready) == ids, "ASSET_NOT_READY", "图片或附件不属于当前笔记，或已不可用", 422)
-    tx.conn.execute(delete(refs).where(refs.c.ref_kind == "current", refs.c.ref_owner_id == n["id"]))
-    add_refs(tx, "current", n["id"], ids)
+    write_links(tx, n["id"], document)
+
+
+def write_links(tx, nid, document):
+    """Replace links after ownership and readiness have been checked under the head lock."""
+    ns, ids = document.note_ids, document.asset_ids
+    tx.conn.execute(delete(refs).where(refs.c.ref_kind == "current", refs.c.ref_owner_id == nid))
+    add_refs(tx, "current", nid, ids)
     if ids:
         tx.conn.execute(delete(refs).where(refs.c.asset_id.in_(ids), refs.c.ref_kind == "pending_insert"))
-    tx.conn.execute(delete(links).where(links.c.source_id == n["id"]))
+    tx.conn.execute(delete(links).where(links.c.source_id == nid))
     if ns:
         tx.conn.execute(
-            links.insert(), [dict(source_id=n["id"], target_id=id, library_id=tx.lid) for id in ns]
+            links.insert(), [dict(source_id=nid, target_id=id, library_id=tx.lid) for id in ns]
         )
 
 

@@ -216,28 +216,6 @@ def snapshot_version(tx, n, op, kind, asset_ids=None):
     return vid
 
 
-def restore(tx, current, version, op, previous_ids, document):
-    from app.modules.assets.service import saved
-
-    id = current["id"]
-    revision = int(current["revision"]) + 1
-    snapshot = snapshot_version(tx, current, op, "before_restore", previous_ids)
-    stamp = now()
-    values = dict(
-        title=version["title"], markdown=version["markdown"], content_hash=version["content_hash"],
-        revision=revision, updated_at=stamp, content_updated_at=stamp, content_inferred=False,
-    )
-    restored = {**current, **values}
-    saved(tx, restored, document)
-    index(tx, restored)
-    tx.conn.execute(update(notes).where(notes.c.id == id).values(**values))
-    tx.head["search_revision"] += 1
-    tx.change("note", id, revision)
-    event_id = tx.event("note", id, "restore", revision - 1, revision,
-             delta={"version_id": version["id"], "snapshot_id": snapshot})
-    return {"id": id, "revision": str(revision), "snapshot_id": snapshot, "event_id": event_id}
-
-
 def cleanup(db, job):
     from app.modules.captures.schema import capture_entries, period_bindings, inline_todos
 

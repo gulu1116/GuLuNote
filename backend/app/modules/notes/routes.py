@@ -8,7 +8,7 @@ from app.http import response, valid_session, write_command
 from app.infrastructure import lan_scope
 from app.infrastructure.runtime_gate import session_secret
 from app.infrastructure.edit import check
-from app.modules.notes.proofs import note_proof
+from app.modules.notes.proofs import note_proof, note_signer
 from app.infrastructure.schema import heads
 from app.modules.catalog.schema import tags, note_tags
 from .commands import Metadata, NoteDraft
@@ -327,7 +327,8 @@ def register(app):
     @app.put("/api/v1/notes/{id}/content")
     def save(id: str, cmd: Save, request: Request):
         def action(tx, note):
-            original = note_proof(db, tx.conn, tx.library, service.public(note))
+            sign = note_signer(db, tx.conn, tx.library, [id])
+            original = sign(service.public(note))
             check(cmd, original, cmd.base_revision)
             require(cmd.base_content_hash == original["content_hash"], "REVISION_CONFLICT",
                     "Export your input and compare the original content")
@@ -335,7 +336,7 @@ def register(app):
                 tx, note, cmd.markdown, title=cmd.title, writer_id=cmd.writer_id, client_seq=cmd.client_seq,
                 save_kind=cmd.save_kind, edited_at=cmd.edited_at, user_edit=True,
             )
-            return {**receipt, **note_proof(db, tx.conn, tx.library, service.public(updated))}
+            return {**receipt, **sign(service.public(updated))}
 
         return write_note(request, cmd, id, action)
 
@@ -403,7 +404,8 @@ def register(app):
     def flag(request, id, cmd, kind, field):
         def action(tx, note):
             row = service.public(note)
-            original = note_proof(db, tx.conn, tx.library, row)
+            sign = note_signer(db, tx.conn, tx.library, [id])
+            original = sign(row)
             check(cmd, original, cmd.expected_revision)
             if row[field] == cmd.value:
                 return {**original, field: cmd.value}
@@ -412,7 +414,7 @@ def register(app):
                 "note", id, kind, int(row["revision"]), int(updated["revision"]),
                 delta={field: cmd.value, "previous": row[field]},
             )
-            return {**note_proof(db, tx.conn, tx.library, updated), field: updated[field]}
+            return {**sign(updated), field: updated[field]}
 
         return write_note(request, cmd, id, action)
 
