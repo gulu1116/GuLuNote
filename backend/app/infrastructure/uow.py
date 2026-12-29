@@ -31,12 +31,18 @@ def locked_tx(db, conn):
     return Tx(conn, current, head)
 
 
-class Tx:
-    def __init__(self, conn, library, head):
+class ReadContext:
+    """Library identity and connection for read-only operations."""
+
+    def __init__(self, conn, library):
         self.conn, self.library = conn, dict(library)
-        self.head = dict(head)
         self.lid, self.epoch = library["id"], library["epoch"]
 
+
+class Tx(ReadContext):
+    def __init__(self, conn, library, head):
+        super().__init__(conn, library)
+        self.head = dict(head)
         self.operation_id = uid()
         self.source = "worker"
         self._log = None

@@ -1,9 +1,9 @@
 """历史映射只供读取，执行命令仍须核对当前世代。"""
 
 from collections import defaultdict
-from types import SimpleNamespace
 
 from sqlalchemy import func, select
+from app.infrastructure.uow import ReadContext
 from app.core.errors import Problem, require
 from app.core.types import iso
 from app.infrastructure.schema import history_epochs, jobs
@@ -120,7 +120,7 @@ def snapshots(conn, library, ids, *, include_evidence=True):
     results = {a["id"]: a for a in conn.execute(
         select(analyses).where(analyses.c.id.in_(found))
     ).mappings()}
-    tx = SimpleNamespace(conn=conn, lid=library["id"], library=library)
+    tx = ReadContext(conn, library)
     hashes = selected_hashes(tx, (found[id] for id in evidence))
     for id in ids:
         r = found.get(id)

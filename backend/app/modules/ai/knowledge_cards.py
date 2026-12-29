@@ -1,7 +1,6 @@
 """Confirmed project/study cards and source watches; no model calls in read paths."""
 
 from datetime import timedelta, timezone
-from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 from sqlalchemy import select, update
 from app.core.errors import require, Problem
@@ -10,6 +9,7 @@ from app.infrastructure.schema import jobs
 from app.modules.notes import service as notes
 from app.modules.notes.schema import notes as note_table
 from app.modules.search.service import scope_query
+from app.modules.tasks.schema import tasks
 from . import knowledge_sources, sources
 from .history import readable
 from .schema import knowledge_cards as cards, collections
@@ -22,18 +22,19 @@ def project_scope(tx, row):
         return row["scope_json"]
     from .collections import query
 
-    collection = (
-        tx.conn.execute(
-            select(collections).where(
-                collections.c.id == collection_id, collections.c.library_id == tx.lid
-            )
+    collection = tx.conn.execute(
+        select(collections.c.filters_json).where(
+            collections.c.id == collection_id, collections.c.library_id == tx.lid
         )
-        .mappings()
-        .first()
-    )
+    ).first()
     require(collection, "NOT_FOUND", "原合集已删除，请重新选择范围", 404)
-    ids = list(tx.conn.execute(query(tx.conn, tx.lid, collection["filters_json"])).scalars())
+    ids = tx.conn.scalars(query(tx.conn, tx.lid, collection.filters_json)).all()
     return {"kind": "selected_notes", "note_ids": ids, "include_tasks": True}
+
+
+def scope_ids(tx, scope):
+    query = scope_query(tx.conn, tx.lid, sources.note_scope(scope))
+    return tx.conn.scalars(query.with_only_columns(note_table.c.id)).all()
 
 
 def get(tx, id):
@@ -43,7 +44,7 @@ def get(tx, id):
         .first()
     )
     require(row, "NOT_FOUND", "卡片不存在", 404)
-    return dict(row)
+    return row
 
 
 def local_today(tx):
@@ -66,8 +67,7 @@ def history_detail(tx, history):
     return result
 
 
-def detail(conn, library, row):
-    tx = SimpleNamespace(conn=conn, lid=library["id"], epoch=library["epoch"], library=library)
+def detail(tx, row):
     evidence = knowledge_sources.inspect(tx, row["sources_json"], row["request_id"])
     missing = bool(row["payload_json"].get("source_deleted")) or any(
         e["status"] == "missing" for e in evidence
@@ -97,21 +97,17 @@ def detail(conn, library, row):
     if row["kind"] == "project":
         try:
             scope = project_scope(tx, row)
-            ids = list(
-                conn.execute(
-                    scope_query(conn, tx.lid, sources.note_scope(scope)).with_only_columns(
-                        note_table.c.id
-                    )
-                ).scalars()
-            )
-            allowed = {id: None for id in ids}
+            ids = scope_ids(tx, scope)
             data["scope_count"] = len(ids)
             data["scope_changed"] = bool(
                 payload.get("scope_signature") and payload["scope_signature"] != digest(sorted(ids))
             )
             if data["scope_changed"] and data["state"] == "current":
                 data["state"] = "changed"
-            task_rows = conn.execute(sources.task_query(tx, scope, allowed).limit(100)).mappings()
+            query = sources.task_query(tx, scope, ids).with_only_columns(
+                tasks.c.id, tasks.c.title, tasks.c.completed_at
+            )
+            task_rows = tx.conn.execute(query.limit(100)).mappings()
             data["tasks"] = [
                 {"id": t["id"], "title": t["title"], "done": bool(t["completed_at"])}
                 for t in task_rows
@@ -130,7 +126,6 @@ def confirm(tx, cmd):
     )
     require(payload.get("workflow") == cmd.kind, "INVALID_INPUT", "生成结果与卡片类型不符", 422)
     snapshots = knowledge_sources.snapshot(tx, evidence)
-    require(snapshots, "INVALID_INPUT", "没有可保存的来源", 422)
     result = request["result_json"]
     items = result["cards"] if cmd.kind == "study" else [{"answer": result["answer"]}]
     ids = []
@@ -171,14 +166,8 @@ def confirm(tx, cmd):
         data.update(scope_ref=cmd.scope_ref)
         data.pop("source_deleted", None)
         if cmd.kind == "project":
-            scope_ids = list(
-                tx.conn.execute(
-                    scope_query(
-                        tx.conn, tx.lid, sources.note_scope(request["scope_json"])
-                    ).with_only_columns(note_table.c.id)
-                ).scalars()
-            )
-            data.update(scope_signature=digest(sorted(scope_ids)), scope_count=len(scope_ids))
+            members = scope_ids(tx, request["scope_json"])
+            data.update(scope_signature=digest(sorted(members)), scope_count=len(members))
         if cmd.kind == "study":
             data.update(
                 question=item["question"],

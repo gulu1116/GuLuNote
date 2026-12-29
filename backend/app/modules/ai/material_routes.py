@@ -1,11 +1,11 @@
 """Local-only source lookup. Never traverse project links."""
 
-from types import SimpleNamespace
 from typing import Literal
 
 from fastapi import Query, Request
 from sqlalchemy import func
 
+from app.infrastructure.uow import ReadContext
 from app.core.errors import require
 from app.http import response
 from app.modules import features
@@ -27,7 +27,7 @@ def register(app):
         db = app.state.db
         with db.engine.connect() as conn:
             lib = db.identity(conn)
-            tx = SimpleNamespace(library=lib, lid=lib["id"], conn=conn)
+            tx = ReadContext(conn, lib)
             settings, state = features.read(conn, lib)
             require(state["ai"], "FEATURE_DISABLED", "请先开启 AI 问答", 403)
             scope = dict(kind="all", include_archived=include_archived)

@@ -6,6 +6,7 @@ from pydantic import Field
 from sqlalchemy import select, delete
 from app.core.types import Command, Expected, Counter
 from app.core.errors import require
+from app.infrastructure.uow import ReadContext
 from app.http import response, write_command
 from .history import readable
 from .schema import knowledge_cards as cards
@@ -55,10 +56,10 @@ def register(app):
         include_summary: bool = False,
     ):
         with db.snapshot() as conn:
-            library = db.identity(conn)
+            tx = ReadContext(conn, db.identity(conn))
             term = q.strip().casefold()
             q = select(cards).where(
-                readable(cards, library),
+                readable(cards, tx.library),
                 cards.c.kind.in_(
                     [kind]
                     if kind
@@ -72,11 +73,7 @@ def register(app):
             if request_id:
                 q = q.where(cards.c.request_id == request_id)
             if due:
-                from types import SimpleNamespace
-
-                today = service.local_today(
-                    SimpleNamespace(conn=conn, lid=library["id"], library=library)
-                ).isoformat()
+                today = service.local_today(tx).isoformat()
                 q = q.where(
                     cards.c.kind == "study",
                     cards.c.payload_json["paused"].as_boolean().is_(False),
@@ -87,7 +84,7 @@ def register(app):
                 # 只检索当前可见投影；过滤完成后再计分页。
                 items = []
                 for row in conn.execute(rows).mappings():
-                    item = service.detail(conn, library, row)
+                    item = service.detail(tx, row)
                     if any(term in text.casefold() for text in (
                         item["title"], item["body"], item["payload"].get("user_notes") or ""
                     )):
@@ -96,7 +93,7 @@ def register(app):
                             break
                 items = items[offset:]
             else:
-                items = [service.detail(conn, library, row) for row in
+                items = [service.detail(tx, row) for row in
                          conn.execute(rows.offset(offset).limit(limit + 1)).mappings()]
         return response(
             request, {"items": items[:limit], "next_offset": offset + limit if len(items) > limit else None}
@@ -104,12 +101,9 @@ def register(app):
 
     @app.get("/api/v1/ai/cards/{id}")
     def detail(id: str, request: Request):
-        from types import SimpleNamespace
-
         with db.snapshot() as conn:
-            library = db.identity(conn)
-            row = service.get(SimpleNamespace(conn=conn, lid=library["id"], library=library), id)
-            return response(request, service.detail(conn, library, row))
+            tx = ReadContext(conn, db.identity(conn))
+            return response(request, service.detail(tx, service.get(tx, id)))
 
     @app.post("/api/v1/ai/cards")
     def confirm(cmd: Confirm, request: Request):
@@ -177,7 +171,7 @@ def register(app):
             )
             allowed = {s["note_id"] for s in row["sources_json"] if s.get("note_id")}
             require(
-                evidence and all(e["note_id"] in allowed for e in evidence),
+                all(e["note_id"] in allowed for e in evidence),
                 "INVALID_INPUT",
                 "更新资料超出原来源，请另存新笔记",
                 422,
