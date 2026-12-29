@@ -1,3 +1,4 @@
+import { observeResult } from "../lib/observe";
 import { useState, useEffect, useMemo, type ReactNode } from "react";
 import {
   Link,
@@ -32,16 +33,12 @@ export function ConflictNotice() {
   const { mode, data } = useLibrary();
   const [blocked, setBlocked] = useState(false);
   useEffect(() => {
-    let active = true;
-    if (mode === "api" && data)
-      void conflict()
-        .then((id) => {
-          if (active) setBlocked(!!id);
-        })
-        .catch(() => {});
-    return () => {
-      active = false;
-    };
+    if (mode !== "api" || !data) return;
+    return observeResult(
+      conflict(),
+      (id) => setBlocked(!!id),
+      () => {},
+    );
   }, [mode, data]);
   return blocked ? (
     <button
@@ -146,17 +143,9 @@ export function Startup() {
   const [target, setTarget] = useState("");
   const [failed, setFailed] = useState(false);
   useEffect(() => {
-    let live = true;
-    void startup(data!, mode === "demo")
-      .then((path) => {
-        if (live) setTarget(path);
-      })
-      .catch(() => {
-        if (live) setFailed(true);
-      });
-    return () => {
-      live = false;
-    };
+    return observeResult(startup(data!, mode === "demo"), setTarget, () =>
+      setFailed(true),
+    );
   }, []);
   if (failed)
     return <Navigate replace to="/home" state={{ startupFailed: true }} />;

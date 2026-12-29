@@ -1,3 +1,4 @@
+import { observeResult } from "../lib/observe";
 import { useState, useEffect } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, capabilities } from "../data/session";
@@ -87,18 +88,14 @@ export function FeatureSettings({
   }
   useEffect(() => {
     if (mode === "demo") return;
-    let live = true;
-    api("/ai/collections")
-      .then((r) => {
-        if (live) setCollections(r.items);
-      })
-      .catch(() => {
-        if (live && workspace().start?.startsWith("collection:"))
+    return observeResult(
+      api("/ai/collections"),
+      (r) => setCollections(r.items),
+      () => {
+        if (workspace().start?.startsWith("collection:"))
           notify("暂时无法读取合集，已保留启动页");
-      });
-    return () => {
-      live = false;
-    };
+      },
+    );
   }, [mode]);
   const q = query.trim().toLowerCase();
   const matches = (text: string, on: boolean, hidden = false) =>

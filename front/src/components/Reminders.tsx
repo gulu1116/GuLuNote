@@ -1,3 +1,4 @@
+import { observeResult } from "../lib/observe";
 import { editGrant, type EditGrant } from "../data/operations";
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -296,17 +297,7 @@ function ProjectReminder({ id, close }: { id: string; close: () => void }) {
   const [error, fail] = useState("");
   const [busy, wait] = useState(false);
   useEffect(() => {
-    let live = true;
-    void api<ProjectTarget>(path)
-      .then((r) => {
-        if (live) set(r);
-      })
-      .catch((e) => {
-        if (live) fail(e.message);
-      });
-    return () => {
-      live = false;
-    };
+    return observeResult(api<ProjectTarget>(path), set, (e) => fail(e.message));
   }, [path]);
   async function save() {
     if (!row || busy) return;

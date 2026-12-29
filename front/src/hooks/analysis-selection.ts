@@ -1,3 +1,4 @@
+import { observeResult } from "../lib/observe";
 import { useLatest } from "./latest";
 import { useEffect, useRef, useState } from "react";
 import { api, write } from "../data/session";
@@ -65,14 +66,13 @@ export function useAnalysisSelection(
     void queue.current.catch(() => {});
   };
   useEffect(() => {
-    let active = true;
     const load =
       draft === undefined
         ? api(`/ai/analyses/${result.id}/selection`)
         : Promise.resolve(draft ?? { revision: "0", selection: null });
-    load
-      .then((r) => {
-        if (!active) return;
+    return observeResult(
+      load,
+      (r) => {
         revision.current = r.revision;
         const pending = JSON.parse(
           localStorage.getItem(key) || "null",
@@ -86,13 +86,9 @@ export function useAnalysisSelection(
               ? savedSelection(r.selection)
               : suggestedSelection(result),
           );
-      })
-      .catch((e) => {
-        if (active) setError(e.message);
-      });
-    return () => {
-      active = false;
-    };
+      },
+      (e) => setError(e.message),
+    );
   }, [result.id]);
   const change = (selection: AnalysisSelection) => {
     latest.current(selection);

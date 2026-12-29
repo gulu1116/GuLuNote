@@ -1,3 +1,4 @@
+import { observeResult } from "../lib/observe";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useLibrary } from "../data/context";
@@ -13,15 +14,13 @@ function Source({ edge, task }: { edge: NoteLink; task: Task }) {
   const current = sameScope(data!.taskScope, task.scope);
   useEffect(() => {
     if (!current || note || edge.is_broken || mode === "demo") return;
-    let live = true;
-    void api("/notes/" + edge.note_id)
-      .then((row) => {
-        if (live && sameScope(row, task.scope)) setTitle(row.title);
-      })
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
+    return observeResult(
+      api("/notes/" + edge.note_id),
+      (row) => {
+        if (sameScope(row, task.scope)) setTitle(row.title);
+      },
+      () => {},
+    );
   }, [current, note, edge, mode, task]);
   if (!current) return <span>原知识库 · {edge.note_id}</span>;
   if (edge.is_broken)

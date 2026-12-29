@@ -1,3 +1,4 @@
+import { observeResult } from "../lib/observe";
 import { useEffect, useMemo, useState } from "react";
 import { useLibrary } from "../data/context";
 import { api } from "../data/session";
@@ -21,20 +22,12 @@ export function useOrganizationNotes(ids: string[]) {
   );
   const missing = ids.filter((id) => !known.has(id)).join(",");
   useEffect(() => {
-    let active = true;
     setError("");
     setAdditional([]);
-    if (missing)
-      void noteHeaders(missing.split(","))
-        .then((rows) => {
-          if (active) setAdditional(rows);
-        })
-        .catch((e) => {
-          if (active) setError(e.message);
-        });
-    return () => {
-      active = false;
-    };
+    if (!missing) return;
+    return observeResult(noteHeaders(missing.split(",")), setAdditional, (e) =>
+      setError(e.message),
+    );
   }, [missing]);
   return {
     notes: useMemo(

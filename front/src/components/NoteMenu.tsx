@@ -1,3 +1,4 @@
+import { observeResult } from "../lib/observe";
 import { patchNote } from "../data/commands";
 import { NoteFlags } from "./NoteActions";
 import { copyText } from "../lib/clipboard";
@@ -37,17 +38,9 @@ export function NoteMenu({
   const [error, setError] = useState("");
   useEffect(() => {
     if (demoMode || current.origin) return;
-    let active = true;
-    void ensureServerNote(note.id)
-      .then((next) => {
-        if (active) replace(next);
-      })
-      .catch((e) => {
-        if (active) setError(e.message);
-      });
-    return () => {
-      active = false;
-    };
+    return observeResult(ensureServerNote(note.id), replace, (e) =>
+      setError(e.message),
+    );
   }, [note.id]);
   const act = async (action: () => Promise<unknown>) => {
     setBusy(true);

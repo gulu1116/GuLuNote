@@ -1,3 +1,4 @@
+import { observeResult } from "../lib/observe";
 import { ask } from "../lib/confirm";
 import { useEffect, useState } from "react";
 import { Modal, ErrorMessage } from "./Primitives";
@@ -27,19 +28,11 @@ export function StructureHistory({
     [busy, setBusy] = useState(false);
   const { replace } = useLibrary();
   useEffect(() => {
-    let active = true;
     setResult(undefined);
     setError("");
-    void structureHistory(note)
-      .then((r) => {
-        if (active) setResult(r);
-      })
-      .catch((e) => {
-        if (active) setError(e.message);
-      });
-    return () => {
-      active = false;
-    };
+    return observeResult(structureHistory(note), setResult, (e) =>
+      setError(e.message),
+    );
   }, [note.id, note.origin?.edit_token]);
   async function undo(item: NonNullable<typeof result>["items"][number]) {
     if (

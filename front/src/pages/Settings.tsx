@@ -1,3 +1,4 @@
+import { observeResult } from "../lib/observe";
 import { discard } from "../lib/confirm";
 import "../styles/settings.css";
 import { featureValues } from "../data/features";
@@ -157,19 +158,10 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
     (prefs.videoExtensions || [".mp4", ".webm"]).join(", "),
   );
   useEffect(() => {
-    let active = true;
-    if (tab === "storage" && !demoMode) {
-      api("/storage/usage")
-        .then((value) => {
-          if (active) setUsage(value);
-        })
-        .catch((e) => {
-          if (active) setUsageError((e as Error).message);
-        });
-    }
-    return () => {
-      active = false;
-    };
+    if (tab !== "storage" || demoMode) return;
+    return observeResult(api("/storage/usage"), setUsage, (e) =>
+      setUsageError(e.message),
+    );
   }, [tab]);
 
   const readOnly =

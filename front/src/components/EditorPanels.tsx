@@ -1,3 +1,4 @@
+import { observeResult } from "../lib/observe";
 import { authorization } from "../data/operations";
 import { ask } from "../lib/confirm";
 import { backlinkURL, type BacklinkHit } from "../lib/backlink";
@@ -361,11 +362,10 @@ export function History({
   const v = versions.find((v) => v.id === selected);
   useEffect(() => {
     if (!v || v.body !== undefined) return;
-    let active = true;
     setError("");
-    void api(url + "/" + v.id)
-      .then((row) => {
-        if (!active) return;
+    return observeResult(
+      api(url + "/" + v.id),
+      (row) => {
         if (
           row.library_epoch !== note.libraryEpoch ||
           row.library_id !== note.origin?.library_id ||
@@ -379,13 +379,9 @@ export function History({
             item.id === v.id ? { ...item, body: row.markdown } : item,
           ),
         );
-      })
-      .catch((e) => {
-        if (active) setError(e.message);
-      });
-    return () => {
-      active = false;
-    };
+      },
+      (e) => setError(e.message),
+    );
   }, [v, url, note.libraryEpoch]);
   return (
     <Modal side title="历史版本" onClose={onClose}>
@@ -502,19 +498,13 @@ export function References({
     >([]),
     [referenceError, setReferenceError] = useState("");
   useEffect(() => {
-    let active = true;
     setReferenceError("");
-    if (!demoMode)
-      void api("/notes/" + note.id + "/backlinks")
-        .then((r) => {
-          if (active) setBacklinks(r.items);
-        })
-        .catch((e) => {
-          if (active) setReferenceError(e.message);
-        });
-    return () => {
-      active = false;
-    };
+    if (demoMode) return;
+    return observeResult(
+      api("/notes/" + note.id + "/backlinks"),
+      (r) => setBacklinks(r.items),
+      (e) => setReferenceError(e.message),
+    );
   }, [note.id, note.revision]);
   return (
     <Modal side title="内部引用与反向引用" onClose={onClose}>

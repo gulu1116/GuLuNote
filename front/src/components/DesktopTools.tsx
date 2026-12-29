@@ -1,3 +1,4 @@
+import { observeResult } from "../lib/observe";
 import { useEffect, useState } from "react";
 import { connect, write } from "../data/session";
 import { BackupGuide } from "./BackupGuide";
@@ -7,17 +8,11 @@ export function DesktopTools({ connection = false }: { connection?: boolean }) {
   const [desktop, setDesktop] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
-    let active = true;
-    void connect()
-      .then((b) => {
-        if (active) setDesktop(!!b.capabilities.desktop_management);
-      })
-      .catch((e) => {
-        if (active) setError(e.message);
-      });
-    return () => {
-      active = false;
-    };
+    return observeResult(
+      connect(),
+      (b) => setDesktop(!!b.capabilities.desktop_management),
+      (e) => setError(e.message),
+    );
   }, []);
   if (!desktop) return connection ? null : <BackupGuide />;
   const open = (action: string) => {

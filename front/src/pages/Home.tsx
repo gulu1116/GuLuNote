@@ -1,3 +1,4 @@
+import { observeResult } from "../lib/observe";
 import { WeekStrip } from "../components/WeekStrip";
 import { Actions, type ActionSummary } from "../components/Actions";
 import { WeekRhythm } from "../components/WeekRhythm";
@@ -137,22 +138,16 @@ export function Home() {
   const version = data!.listingGeneration;
   useEffect(() => {
     if (demoMode || !version) return;
-    let active = true;
     setError("");
 
-    void readHome()
-      .then((r) => {
-        if (active) {
-          setResult(r);
-          setStamp(new Date().toLocaleString("zh-CN"));
-        }
-      })
-      .catch((e) => {
-        if (active) setError(e.message);
-      });
-    return () => {
-      active = false;
-    };
+    return observeResult(
+      readHome(),
+      (r) => {
+        setResult(r);
+        setStamp(new Date().toLocaleString("zh-CN"));
+      },
+      (e) => setError(e.message),
+    );
   }, [version, attempt]);
   if (!demoMode && version)
     return (

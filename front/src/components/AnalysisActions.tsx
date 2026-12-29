@@ -1,3 +1,4 @@
+import { observeResult } from "../lib/observe";
 import { useEffect, useId, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, write } from "../data/session";
@@ -54,10 +55,9 @@ export function AnalysisActions({
   // 历史问答按需读取，避免打开长对话时每条回答都请求一次。
   useEffect(() => {
     if ((defer && !open) || created) return;
-    let active = true;
-    api(`/ai/requests/${requestId}/actions`)
-      .then((r) => {
-        if (!active) return;
+    return observeResult(
+      api(`/ai/requests/${requestId}/actions`),
+      (r) => {
         const rows: Created[] = r.items.map((a: any) => ({
           id: a.entity_id,
           kind: a.entity_kind,
@@ -68,15 +68,12 @@ export function AnalysisActions({
           setOpen(false);
           notify("这条回答已保存，可直接打开笔记");
         }
-      })
-      .catch((e) => {
-        if (!active) return;
+      },
+      (e) => {
         setOpen(false);
         setError(e.message);
-      });
-    return () => {
-      active = false;
-    };
+      },
+    );
   }, [requestId, open, created, defer, notify]);
   const save = async (kind: "note" | "task", index = 0) => {
     setBusy(`${kind}:${index}`);

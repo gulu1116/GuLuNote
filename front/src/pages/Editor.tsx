@@ -1,3 +1,4 @@
+import { observeResult } from "../lib/observe";
 import { useLatest } from "../hooks/latest";
 import "../styles/note-workspace.css";
 import { WritingPanel, useSprint } from "../writing/Panel";
@@ -129,21 +130,15 @@ export function Editor() {
   }, [note?.id, note?.bodyLoaded]);
   useEffect(() => {
     if (!demoMode && (missing || note?.bodyLoaded === false)) {
-      let active = true;
       setLoadError("");
-      void ensureServerNote(id!)
-        .then((d) => {
-          if (active) {
-            replace(d);
-            setLoadError("");
-          }
-        })
-        .catch((e) => {
-          if (active) setLoadError(e.message);
-        });
-      return () => {
-        active = false;
-      };
+      return observeResult(
+        ensureServerNote(id!),
+        (d) => {
+          replace(d);
+          setLoadError("");
+        },
+        (e) => setLoadError(e.message),
+      );
     }
   }, [id, note?.bodyLoaded, missing]);
   if (missing || note?.bodyLoaded === false)

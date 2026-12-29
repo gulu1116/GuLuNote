@@ -1,3 +1,4 @@
+import { observeResult } from "../lib/observe";
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api } from "../data/session";
@@ -28,17 +29,11 @@ export function RelatedNotes({
   const [ignored, setIgnored] = useState<string[]>([]),
     [busy, setBusy] = useState(false);
   useEffect(() => {
-    let active = true;
-    api(`/notes/${note.id}/related?include_archived=false`)
-      .then((r) => {
-        if (active) setItems(r.items);
-      })
-      .catch((e) => {
-        if (active) setError(e.message);
-      });
-    return () => {
-      active = false;
-    };
+    return observeResult(
+      api(`/notes/${note.id}/related?include_archived=false`),
+      (r) => setItems(r.items),
+      (e) => setError(e.message),
+    );
   }, [note.id, note.revision]);
   const compare = async (target: string, workflow: string) => {
     setBusy(true);

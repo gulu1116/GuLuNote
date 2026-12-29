@@ -1,3 +1,4 @@
+import { observeResult } from "../lib/observe";
 import { readDenied } from "../lib/network-errors";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
@@ -66,26 +67,20 @@ export function SourceWatch({ note }: { note: Note }) {
     [error, setError] = useState("");
   useEffect(() => {
     if (disconnected) return;
-    let active = true;
-    api("/ai/cards?kind=summary&note_id=" + note.id)
-      .then((r) => {
-        if (active) {
-          setCards(r.items);
-          setError("");
+    return observeResult(
+      api("/ai/cards?kind=summary&note_id=" + note.id),
+      (r) => {
+        setCards(r.items);
+        setError("");
+      },
+      (e) => {
+        if (readDenied(e)) {
+          setCards([]);
+          setRefreshing("");
         }
-      })
-      .catch((e) => {
-        if (active) {
-          if (readDenied(e)) {
-            setCards([]);
-            setRefreshing("");
-          }
-          setError(e.message);
-        }
-      });
-    return () => {
-      active = false;
-    };
+        setError(e.message);
+      },
+    );
   }, [note.id, note.revision, disconnected]);
   if (!cards.length) return error ? <ErrorMessage message={error} /> : null;
   const changed = cards.some((c) => c.state !== "current");

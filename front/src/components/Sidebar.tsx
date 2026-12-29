@@ -1,3 +1,4 @@
+import { observeResult } from "../lib/observe";
 import { useEffect, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { useLibrary } from "../data/context";
@@ -20,18 +21,14 @@ export function useSectionCounts() {
   const key = scope + "/" + generation;
   useEffect(() => {
     if (disconnected || !generation) return;
-    let live = true;
-    void api("/notes?section_counts=true")
-      .then((r) => {
-        if (live && r.counts && r.library_id + "." + r.library_epoch === scope)
+    return observeResult(
+      api("/notes?section_counts=true"),
+      (r) => {
+        if (r.counts && r.library_id + "." + r.library_epoch === scope)
           setSummary({ key, counts: r.counts });
-      })
-      .catch(() => {
-        if (live) setSummary(undefined);
-      });
-    return () => {
-      live = false;
-    };
+      },
+      () => setSummary(undefined),
+    );
   }, [key, disconnected, generation, scope]);
   return (section: Section) =>
     mode === "demo"

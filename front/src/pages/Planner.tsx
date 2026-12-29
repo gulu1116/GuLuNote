@@ -1,3 +1,4 @@
+import { observeResult } from "../lib/observe";
 import { groupBy } from "../lib/group-by";
 import { taskPlan } from "../components/task-plan";
 import { ReminderPanel } from "../components/Reminders";
@@ -129,10 +130,10 @@ export function Planner() {
       return;
     }
     if (mode === "demo") return;
-    let live = true;
-    void api("/tasks/" + encodeURIComponent(taskId))
-      .then((row) => {
-        if (!live || !sameScope(row, data!.taskScope)) return;
+    return observeResult(
+      api("/tasks/" + encodeURIComponent(taskId)),
+      (row) => {
+        if (!sameScope(row, data!.taskScope)) return;
         if (row.promoted_project_id) {
           if (capabilities()?.projects_enabled) {
             navigate("/projects/" + row.promoted_project_id, { replace: true });
@@ -142,13 +143,9 @@ export function Planner() {
           return;
         }
         setEditing(readTask(row));
-      })
-      .catch((e) => {
-        if (live) setError(e.message);
-      });
-    return () => {
-      live = false;
-    };
+      },
+      (e) => setError(e.message),
+    );
   }, [taskId, data, editing, mode, navigate]);
   const scope = useRef(data!.taskScope);
   const [title, setTitle] = useState(""),
