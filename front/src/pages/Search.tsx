@@ -15,7 +15,7 @@ import {
   relativeTime,
   descendants,
 } from "../lib/domain";
-import { indexById } from "../lib/group-by";
+import { idSet, indexById } from "../lib/group-by";
 import { folderOptions } from "../components/FolderPicker";
 import { PageHead, Icon, Empty } from "../components/Primitives";
 
@@ -209,7 +209,7 @@ export function Search() {
     );
     results = searchNotes(scoped, q);
     if (assetIds.size) {
-      const found = new Set(results.map((n) => n.id));
+      const found = idSet(results);
       for (const n of scoped)
         if (assetIds.has(n.id) && !found.has(n.id)) {
           results.push(n);

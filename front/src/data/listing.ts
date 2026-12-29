@@ -1,4 +1,4 @@
-import { indexById } from "../lib/group-by";
+import { idSet, indexById } from "../lib/group-by";
 import { proof } from "./edit-session";
 import { local, cacheMatches, type BodyIndex } from "./note-cache";
 import { api, boot, connect, recoveryScope } from "./session";
@@ -452,7 +452,7 @@ export async function readHome(): Promise<HomeData> {
     if (
       !Array.isArray(rows) ||
       rows.length !== Math.min(totals[key], 6) ||
-      new Set(rows.map((r) => r.id)).size !== rows.length
+      idSet(rows).size !== rows.length
     )
       throw Error("工作台列表不完整，请重新读取");
     const directory = { roots: origin.sections, folders: folderHeads };

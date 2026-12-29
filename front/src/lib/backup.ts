@@ -1,3 +1,4 @@
+import { idSet } from "./group-by";
 import { zipSync, unzipSync, strToU8, strFromU8 } from "fflate";
 import { type LibraryData } from "../data/types";
 import { downloadBlob } from "./export";
@@ -62,7 +63,7 @@ export async function inspectBackup(file: File): Promise<LibraryData> {
     )
   )
     throw Error("笔记字段不合法");
-  if (new Set(d.notes.map((n) => n.id)).size !== d.notes.length)
+  if (idSet(d.notes).size !== d.notes.length)
     throw Error("备份包含重复笔记标识");
   for (const a of d.assets) {
     const bytes = files[`assets/${a.id}`];

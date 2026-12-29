@@ -1,3 +1,4 @@
+import { idSet } from "../lib/group-by";
 import { ask, cancelled } from "../lib/confirm";
 import { mergeDevice } from "./device-settings";
 import { assertSettled } from "./drafts";
@@ -443,7 +444,7 @@ async function applyServer(
       const tasks = page.items.map(readTask);
       if (tasks.some((t: Task) => !sameScope(t.scope, state.taskScope)))
         throw Error("知识库已变化，请刷新。");
-      const ids = new Set(state.tasks.map((t) => t.id));
+      const ids = idSet(state.tasks);
       return publish({
         ...state,
         tasks: [...state.tasks, ...tasks.filter((t: Task) => !ids.has(t.id))],

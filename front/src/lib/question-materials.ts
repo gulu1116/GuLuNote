@@ -1,3 +1,4 @@
+import { idSet } from "./group-by";
 import type { AIContext, Evidence } from "../data/types";
 
 export type MaterialKind = "note" | "task" | "project";
@@ -111,7 +112,7 @@ export function answerSources(row: any): Evidence[] {
 // Keep code, Markdown links and ordinary identifiers intact. The original reply
 // stays in history, including the inline references produced by older models.
 export function answerPresentation(text: string, evidence: Evidence[]) {
-  const ids = new Set(evidence.map((e) => e.id));
+  const ids = idSet(evidence);
   if (!ids.size) return { text };
   const cleaned =
     text

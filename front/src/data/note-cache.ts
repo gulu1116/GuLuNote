@@ -1,5 +1,5 @@
 import { sameScope, type Authorization, type LibraryScope } from "./operations";
-import { groupBy, indexById } from "../lib/group-by";
+import { idSet, groupBy, indexById } from "../lib/group-by";
 import { openDB, type IDBPObjectStore } from "idb";
 import { checksum } from "./upload-anchor";
 import { uid, type LibraryData, type Note } from "./types";
@@ -200,7 +200,7 @@ export async function rememberBodies(
     }
     const removed = new Set(snapshot?.removed);
     if (snapshot?.prune) {
-      const visible = new Set(snapshot.data.notes.map((n) => n.id));
+      const visible = idSet(snapshot.data.notes);
       for (const id of Object.keys(index))
         if (!visible.has(id)) removed.add(id);
     }
