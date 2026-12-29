@@ -7,7 +7,7 @@ import time
 import json
 from pathlib import Path
 import httpx
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 assert os.environ.get("GULUNOTE_MODE") == "test"
 env = {**os.environ, "GULUNOTE_ORIGINS": "http://127.0.0.1:8000"}
@@ -81,8 +81,11 @@ try:
         page.goto("http://127.0.0.1:8000/notes/" + nid)
         page.get_by_role("tab", name="Markdown", exact=True).click()
         page.locator(".cm-content").wait_for(timeout=30000)
-        page.locator(".cm-content").fill("真实前后端保存测试")
-        page.wait_for_timeout(4200)
+        with page.expect_response(
+            lambda r: r.request.method == "PUT" and r.url.endswith("/content")
+        ) as saved:
+            page.locator(".cm-content").fill("真实前后端保存测试")
+        assert saved.value.ok
         with httpx.Client(trust_env=False, base_url="http://127.0.0.1:8000") as c:
             assert c.get("/api/v1/notes/" + nid).json()["data"]["markdown"] == "真实前后端保存测试"
         page.evaluate("navigator.serviceWorker.ready")
@@ -91,18 +94,21 @@ try:
         page.locator(".cm-content").wait_for()
         context.set_offline(True)
         page.locator(".cm-content").fill("离线草稿必须保留")
-        page.wait_for_timeout(600)
+        expect(page.get_by_text("有本机修改，等待核对", exact=True)).to_be_visible()
         page.reload()
-        page.get_by_role("tab", name="Markdown", exact=True).click()
-        page.locator(".cm-content").wait_for(timeout=30000)
-        assert "离线草稿必须保留" in page.locator(".cm-content").inner_text()
+        # 刷新后先并列展示草稿与原件。不能把旧窗口的草稿直接当作服务端正文。
+        versions = page.locator(".draft-comparison pre")
+        expect(versions.first).to_contain_text("离线草稿必须保留")
+        expect(versions.last).to_contain_text("真实前后端保存测试")
         context.set_offline(False)
-        page.wait_for_timeout(7000)
+        preview = page.locator('.writing-grid[data-mode="read"] .reading-block')
+        expect(preview).to_contain_text("离线草稿必须保留", timeout=20000)
+        expect(versions).to_have_count(0)
         with httpx.Client(trust_env=False, base_url="http://127.0.0.1:8000") as c:
             assert c.get("/api/v1/notes/" + nid).json()["data"]["markdown"] == "离线草稿必须保留"
         page.set_viewport_size({"width": 390, "height": 844})
         page.reload()
-        page.locator('.writing-grid[data-mode="read"] .reading-block').wait_for()
+        expect(preview).to_contain_text("离线草稿必须保留")
         assert not errors, errors
         result = {
             "pdf_real_render": "passed",
