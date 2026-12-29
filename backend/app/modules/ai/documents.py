@@ -13,6 +13,7 @@ from app.http import response, write_command
 from app.infrastructure.uow import internal, locked_epoch
 from app.infrastructure.schema import jobs
 from app.modules.assets.schema import assets
+from app.modules.catalog.service import path, paths_for
 from app.modules.notes import service as notes
 from app.worker.jobs import enqueue, fenced, publish
 from .schema import documents
@@ -101,48 +102,55 @@ def run(db, job):
     publish(db, job, finish)
 
 
-def evidence(tx, scope, allowed, words):
+def evidence(tx, scope, allowed, words, paths):
     ids = scope.get("pdf_asset_ids", [])
     require(sources.valid_ids(ids), "INVALID_INPUT", "每次最多选择 4 份 PDF", 422)
     pages = scope.get("pdf_pages", {})
     require(isinstance(pages, dict) and set(pages) == set(ids),
             "INVALID_INPUT", "请明确选择每份 PDF 的页码", 422)
-    from app.modules.catalog.service import path
-    attachments = sources.asset_rows(tx, ids, select(assets))
+    if not ids:
+        return [], []
+    c = assets.c
+    attachments = sources.asset_rows(tx, ids, select(c.id, c.owner_note_id, c.original_name, c.sha256))
+    d = documents.c
+    query = select(d.sha256, d.pages_json, d.coverage_json).where(
+        d.library_id == tx.lid, d.state == "ready"
+    )
+    if scope.get("kind") in {"selected_notes", "selected_objects"}:
+        # Explicit owners passed get_many, including all ancestors, in this locked plan.
+        folders = (allowed[a.owner_note_id]["folder_id"] for a in attachments.values()
+                   if a and a.owner_note_id in allowed)
+        paths.update(paths_for(tx.conn, tx.lid, folders))
     rows, coverage = [], []
-    for id in ids:
+
+    # Release each decoded document (up to 120,000 characters) before reading the next.
+    def add(id):
         a = attachments[id]
         sources.require_asset(a)
+        owner = allowed.get(a.owner_note_id)
+        require(owner is not None, "AGENT_SCOPE_VIOLATION", "PDF 不在本次笔记范围内", 422)
+        doc = tx.conn.execute(query.where(d.asset_id == a.id)).first()
         require(
-            a.owner_note_id in allowed, "AGENT_SCOPE_VIOLATION", "PDF 不在本次笔记范围内", 422
-        )
-        doc = (
-            tx.conn.execute(select(documents).where(documents.c.asset_id == id)).mappings().first()
-        )
-        require(
-            doc and doc["library_id"] == tx.lid and doc["state"] == "ready" and doc["sha256"] == a.sha256,
+            doc and doc.sha256 == a.sha256,
             "PDF_NOT_READY",
             "请先读取所选 PDF 的文字",
             422,
         )
-        owner = allowed[a.owner_note_id]
-        original_path = [f["name"] for f in path(tx.conn, tx.lid, owner["folder_id"])]
-        by_page = {p["page"]: p for p in doc["pages_json"]}
+        fid = owner["folder_id"]
+        if fid not in paths:
+            paths[fid] = path(tx.conn, tx.lid, fid)
+        original_path = [f["name"] for f in paths[fid]]
+        by_page = {p["page"]: p for p in doc.pages_json}
         selected = pages[id]
         require(isinstance(selected, list) and 0 < len(selected) <= 4 - len(rows)
                 and all(type(i) is int and i in by_page for i in selected)
                 and len(set(selected)) == len(selected),
                 "INVALID_INPUT", "请选择可读取的页码，合计最多四页", 422)
-        chosen = [by_page[i] for i in selected]
         coverage.append(
-            {
-                "asset_id": id,
-                "name": a.original_name,
-                **doc["coverage_json"],
-                "selected_pages": [p["page"] for p in chosen],
-            }
+            {"asset_id": id, "name": a.original_name, **doc.coverage_json, "selected_pages": selected.copy()}
         )
-        for page in chosen:
+        for number in selected:
+            text = by_page[number]["text"]
             rows.append(
                 dict(
                     note_id=a.owner_note_id,
@@ -150,14 +158,17 @@ def evidence(tx, scope, allowed, words):
                     source_id=id,
                     source_revision=owner["revision"],
                     content_hash=a.sha256,
-                    title=a.original_name + f" · 第 {page['page']} 页",
+                    title=a.original_name + f" · 第 {number} 页",
                     path_json=[*original_path, owner["title"], "PDF"],
-                    metadata_json={"partial": len(page["text"]) > 4000},
-                    anchor=str(page["page"]),
+                    metadata_json={"partial": len(text) > 4000},
+                    anchor=str(number),
                     state="active",
-                    excerpt=retrieval.excerpt(page["text"], words, 4000),
+                    excerpt=retrieval.excerpt(text, words, 4000),
                 )
             )
+
+    for id in ids:
+        add(id)
     return rows, coverage
 
 

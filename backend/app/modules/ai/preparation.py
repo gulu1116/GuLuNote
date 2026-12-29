@@ -92,13 +92,14 @@ def plan(tx, cmd, kind, *, config=None, source=None, paths=None):
         target = {"note_id": target_note["id"], "revision": cmd.target_revision}
     question = cmd.question if kind == "question" else "分析摘要、关键词、目录及标签候选"
     terms = retrieval.terms(question) if kind == "question" else []
-    extra_evidence, document_coverage = (
-        documents.evidence(tx, scope, scoped, terms) if kind == "question" else ([], [])
-    )
-    task_evidence, task_count = (
-        sources.task_evidence(tx, scope, scoped) if kind == "question" else ([], 0)
-    )
-    extra_evidence += task_evidence
+    if paths is None:
+        paths = {}
+    if kind == "question":
+        extra_evidence, document_coverage = documents.evidence(tx, scope, scoped, terms, paths)
+        task_evidence, task_count = sources.task_evidence(tx, scope, scoped)
+        extra_evidence += task_evidence
+    else:
+        extra_evidence, document_coverage, task_evidence, task_count = [], [], [], 0
     if exact and (ids := scope.get("project_ids")):
         project = materials.project_lookup(tx, ids)
         extra_evidence.extend(project(id) for id in sorted(ids))
@@ -168,11 +169,12 @@ def plan(tx, cmd, kind, *, config=None, source=None, paths=None):
                     if len(existing) == note_limit:
                         break
             candidates.extend(notes.get_many(tx.conn, tx.lid, recalled))
-    if paths is None:
-        folders_needed = [scope["folder_id"]] if scope["kind"] == "folder" else []
-        folders_needed.extend(n["folder_id"] for n in candidates)
-        # Explicit notes have already passed get_many, including ancestor checks.
-        paths = paths_for(tx.conn, tx.lid, folders_needed, verify=not selected_notes)
+    folders_needed = [scope["folder_id"]] if scope["kind"] == "folder" else []
+    folders_needed.extend(n["folder_id"] for n in candidates)
+    # Reuse paths checked for PDF owners or prefetched by a batch analysis.
+    paths.update(paths_for(
+        tx.conn, tx.lid, (fid for fid in folders_needed if fid not in paths), verify=not selected_notes
+    ))
     scope_label = "全局依据" if global_search else "全知识库"
     if scope["kind"] == "folder":
         scope_label = " / ".join(f["name"] for f in paths[scope["folder_id"]])
