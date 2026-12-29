@@ -1,4 +1,4 @@
-from collections import defaultdict
+from itertools import chain
 from fastapi import Request
 from fastapi.encoders import jsonable_encoder
 from sqlalchemy import select
@@ -62,13 +62,13 @@ def overview(conn, lid, enabled):
         )
         .where(clips.c.library_id == lid)
         .order_by(clips.c.created_at.desc(), clips.c.id.desc())
-    )
+    ) if enabled["clips"] else []
     delivery_rows = rows(
         select(*[col for col in outcomes.c if col.name != "content"])
         .where(outcomes.c.library_id == lid)
         .order_by(outcomes.c.created_at.desc())
     )
-    for row in clip_rows + delivery_rows:
+    for row in chain(clip_rows, delivery_rows):
         row["created_at"] = iso(row["created_at"])
     files = rows(
         select(
@@ -88,16 +88,17 @@ def overview(conn, lid, enabled):
         )
         .order_by(assets.c.created_at.desc())
     )
-    dependencies = defaultdict(list)
-    for ref in conn.execute(
-        select(refs).join(assets, assets.c.id == refs.c.asset_id).where(assets.c.library_id == lid)
-    ):
-        dependencies[ref.asset_id].append(ref.ref_kind)
-    for file in files:
-        file["references"] = dependencies[file["id"]]
+    if files:
+        references = {f["id"]: [] for f in files}
+        for aid, kind in conn.execute(select(refs.c.asset_id, refs.c.ref_kind).where(
+            refs.c.asset_id.in_(references)
+        )):
+            references[aid].append(kind)
+        for file in files:
+            file["references"] = references[file["id"]]
     return dict(
         enabled=enabled,
-        clips=clip_rows if enabled["clips"] else [],
+        clips=clip_rows,
         outcomes=delivery_rows,
         notes=note_rows,
         tasks=task_rows,

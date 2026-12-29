@@ -61,6 +61,69 @@ def test_clip_comparison_and_reading(client):
         assert post(client, "/resources/clips", url=url).status_code == 422
 
 
+def test_resource_index_keeps_visible_references_and_public_timestamps(client, db, sql_calls):
+    from datetime import date, datetime
+
+    from sqlalchemy import event, update
+    from app.infrastructure.schema import settings
+    from app.modules.assets.schema import assets, refs
+    from app.modules.notes.schema import notes
+    from app.modules.resources.schema import clips
+
+    nid = post(client, "/notes", title="可见").json()["data"]["id"]
+    other = post(client, "/notes", title="隐藏").json()["data"]["id"]
+    clip = submit(client, "clips", excerpt="不在摘要里", annotation="保留",
+                  published="2023-01-02", tags=["甲", "乙"])["id"]
+    stamp = datetime(2024, 5, 2, 1, 2, 3, 42000)
+    a, b, c = uid(), uid(), uid()
+    with db.engine.begin() as conn:
+        lid = db.identity(conn)["id"]
+        conn.execute(update(notes).where(notes.c.id == nid).values(updated_at=stamp))
+        conn.execute(update(notes).where(notes.c.id == other).values(state="trashed"))
+        conn.execute(update(clips).where(clips.c.id == clip).values(
+            read_at=stamp, created_at=stamp, published=date(2023, 1, 2)))
+        common = dict(library_id=lid, original_name="文件", bytes=0, sha256="0" * 64,
+                      mime="text/plain", thumbnail_status="none", created_at=stamp)
+        conn.execute(assets.insert(), [
+            dict(common, id=key, storage_key=key, owner_note_id=owner, state=state)
+            for key, owner, state in [(a, nid, "ready"), (b, nid, "deleted"), (c, other, "ready")]
+        ])
+        conn.execute(refs.insert(), [
+            dict(asset_id=key, ref_kind=kind, ref_owner_id=uid())
+            for key in [a, b, c] for kind in ["version", "current", "version", "explicit"]
+        ])
+
+    seen = []
+
+    def count_refs(conn, cursor, query, *args):
+        if "FROM asset_refs" in query:
+            seen.append(cursor.rowcount)
+
+    engine = client.app.state.db.engine
+    event.listen(engine, "after_cursor_execute", count_refs)
+    try:
+        data = listing(client)
+    finally:
+        event.remove(engine, "after_cursor_execute", count_refs)
+    file, = data["files"]
+    assert file["id"] == a and file["references"] == ["current", "explicit", "version", "version"]
+    note, = data["notes"]
+    assert note["id"] == nid and note["updated_at"] == file["created_at"] == stamp.isoformat()
+    row, = data["clips"]
+    assert row["tags"] == ["甲", "乙"] and row["published"] == "2023-01-02"
+    assert row["created_at"] == "2024-05-02T01:02:03.042000Z" and row["read_at"] == stamp.isoformat()
+    assert row.keys().isdisjoint({"excerpt", "annotation", "duplicate_key"})
+    with db.engine.begin() as conn:
+        conn.execute(update(assets).where(assets.c.id == a).values(state="deleted"))
+        conn.execute(settings.insert().values(
+            library_id=lid, key="clips_enabled", value_json=False, revision=1))
+    sql_calls.clear()
+    hidden = listing(client)
+    assert not hidden["files"] and not hidden["clips"]
+    assert seen == [4]
+    assert not any("FROM clips" in q or "FROM asset_refs" in q for q in sql_calls)
+
+
 def test_fixed_delivery_protects_original(client):
     n = post(client, "/notes", title="原文").json()["data"]
     task = post(client, "/tasks", title="交付").json()["data"]
