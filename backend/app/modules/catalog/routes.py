@@ -37,48 +37,33 @@ def register(app):
 
     @app.get("/api/v1/folders/{id}/children")
     def children(id: str, request: Request, cursor: str | None = None, limit: int = 30):
-        from app.infrastructure.pagination import page
-        from app.infrastructure.schema import heads
+        from app.infrastructure.pagination import query_page
 
         with db.snapshot() as c:
-            lib = db.identity(c)
-            service.folder(c, lib["id"], id)
-            rows = [
-                dict(r)
-                for r in c.execute(
-                    select(folders)
-                    .where(folders.c.parent_id == id, folders.c.state == "active")
-                    .order_by(folders.c.name_key_hash, folders.c.id)
-                ).mappings()
-            ]
-            for r in rows:
-                r["revision"] = str(r["revision"])
-            rev = c.scalar(select(heads.c.tree_revision).where(heads.c.library_id == lib["id"]))
-        return response(
-            request,
-            page(
-                rows,
-                cursor,
-                limit,
-                [id, str(rev)],
+            revision = service.tree_revision(c, db.identity(c)["id"], id)
+            query = select(folders).where(
+                folders.c.parent_id == id, folders.c.state == "active"
+            ).order_by(folders.c.name_key_hash, folders.c.id)
+            result = query_page(
+                c, query, cursor, limit, [id, revision],
                 (db.config.root / "secrets/session.key").read_bytes(),
-            ),
-        )
+            )
+        result["items"] = [dict(r, revision=str(r["revision"])) for r in result["items"]]
+        return response(request, result)
 
     @app.get("/api/v1/folders/{id}/impact")
     def impact(id: str, request: Request):
         from sqlalchemy import func
-        from app.infrastructure.schema import heads
         from app.modules.notes.schema import notes
         from .schema import closure
 
         with db.snapshot() as c:
             lid = db.identity(c)["id"]
-            service.folder(c, lid, id)
+            revision = service.tree_revision(c, lid, id)
             ids = select(closure.c.descendant_id).where(
                 closure.c.library_id == lid, closure.c.ancestor_id == id)
             return response(request, {
-                "tree_revision": str(c.scalar(select(heads.c.tree_revision).where(heads.c.library_id == lid))),
+                "tree_revision": revision,
                 "descendants": c.scalar(select(func.count()).select_from(ids.subquery())) - 1,
                 "notes": c.scalar(select(func.count()).select_from(notes).where(notes.c.folder_id.in_(ids))),
             })

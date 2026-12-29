@@ -157,6 +157,60 @@ def test_folder_children_use_the_same_tree_revision_as_their_cursor(client, db):
     assert [row["id"] for row in client.get(url).json()["data"]["items"]] == [second, first]
 
 
+def test_folder_pages_preserve_cursor_scope_order_and_errors(client, db):
+    from sqlalchemy import event, select
+
+    root = client.get("/api/v1/sections").json()["data"]["items"][0]["root_folder_id"]
+    parent, other = [
+        post(client, "/folders", parent_id=root, name=name).json()["data"]["id"]
+        for name in ["parent", "other"]
+    ]
+    ids = [
+        post(client, "/folders", parent_id=parent, name=str(i)).json()["data"]["id"]
+        for i in range(7)
+    ]
+    with db.engine.begin() as conn:
+        conn.execute(update(folders).where(folders.c.id == ids[0]).values(state="trashed"))
+        rows = conn.execute(select(folders).where(
+            folders.c.parent_id == parent, folders.c.state == "active"
+        ).order_by(folders.c.name_key_hash, folders.c.id)).mappings()
+        expected = [dict(row, revision=str(row["revision"])) for row in rows]
+
+    def read(folder=parent, **params):
+        return client.get(f"/api/v1/folders/{folder}/children", params=params)
+
+    fetched = []
+
+    def capture(conn, cursor, query, *args):
+        if "ORDER BY folders.name_key_hash" in query:
+            fetched.append(cursor.rowcount)
+
+    engine = client.app.state.db.engine
+    event.listen(engine, "after_cursor_execute", capture)
+    try:
+        page = read(limit=2).json()["data"]
+        assert page["items"] == expected[:2] and page["has_more"]
+        token = page["next_cursor"]
+        following = read(limit=3, cursor=token).json()["data"]
+        assert following["items"] == expected[2:5] and following["has_more"]
+        assert read(limit=3, cursor=following["next_cursor"]).json()["data"] == {
+            "items": expected[5:], "has_more": False, "next_cursor": None,
+        }
+    finally:
+        event.remove(engine, "after_cursor_execute", capture)
+    assert read(other).json()["data"] == {"items": [], "next_cursor": None, "has_more": False}
+    assert read(other, cursor=token).status_code == 409
+    assert read(ids[0], limit=0).status_code == 410
+    assert read(uid(), cursor="bad").status_code == 404
+    assert read(limit=0, cursor="bad").json()["error"]["code"] == "INVALID_INPUT"
+    assert read(cursor="bad").json()["error"]["code"] == "INVALID_CURSOR"
+    assert read(parent + " ").json()["data"]["items"] == expected
+    assert read(parent + " ", cursor=token).status_code == 409
+    assert post(client, "/folders", parent_id=parent, name="new").is_success
+    assert read(cursor=token).json()["error"]["code"] == "SEARCH_CHANGED"
+    assert fetched == [3, 4, 1]
+
+
 def test_scoped_branches_and_pages(client):
     boot = client.get("/api/v1/bootstrap").json()["data"]
     work = next(s for s in boot["sections"] if s["code"] == "work")

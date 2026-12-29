@@ -5,7 +5,6 @@ from datetime import timedelta
 from sqlalchemy import event, update
 
 from app.core.types import iso, now, uid
-from app.infrastructure.pagination import page
 from app.infrastructure.runtime_gate import session_secret
 from app.infrastructure.schema import jobs
 from app.modules.ai.schema import requests
@@ -85,6 +84,7 @@ def test_offset_and_seek_cursors_match_v088_wire_format(db):
 
 def test_job_pages_keep_order_summary_cursor_and_cancellation(client, db):
     from sqlalchemy import delete
+    from app.infrastructure.pagination import encode_cursor
 
     assert client.get("/api/v1/jobs").json()["data"] == {
         "items": [], "has_more": False, "next_cursor": None,
@@ -117,10 +117,15 @@ def test_job_pages_keep_order_summary_cursor_and_cancellation(client, db):
     expected.sort(key=lambda r: r["created_at"], reverse=True)
     secret = session_secret(db.config.root)
     cursor = None
-    for _ in range(3):
+    for offset in range(0, 6, 2):
         params = {"limit": 2, "cursor": cursor or ""}
         result = client.get("/api/v1/jobs", params=params).json()["data"]
-        assert result == page(expected, cursor, 2, "jobs", secret)
+        following = offset + 2
+        more = following < len(expected)
+        token = encode_cursor(secret, {"binding": "jobs", "offset": following}) if more else None
+        assert result == {
+            "items": expected[offset:following], "next_cursor": token, "has_more": more,
+        }
         cursor = result["next_cursor"]
     assert cursor is None
     assert client.get("/api/v1/jobs?cursor=invalid").status_code == 422

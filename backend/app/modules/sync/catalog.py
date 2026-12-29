@@ -21,7 +21,9 @@ def register(app, secret):
         with db.snapshot() as conn:
             lib = db.identity(conn)
             lid = lib["id"]
-            head = conn.scalar(select(heads.c.last_change_seq).where(heads.c.library_id == lid))
+            head, tree = conn.execute(select(heads.c.last_change_seq, heads.c.tree_revision).where(
+                heads.c.library_id == lid
+            )).one()
             cursor = encode_cursor(secret, {"epoch": lib["epoch"], "seq": head})
             blocked = blocked_descendants().where(folders.c.library_id == lid)
             opened = []
@@ -65,6 +67,5 @@ def register(app, secret):
                 t["revision"] = str(t["revision"])
             scope = {}
             if partial:
-                scope = dict(opened=opened, library_id=lid, tree_revision=str(conn.scalar(
-                    select(heads.c.tree_revision).where(heads.c.library_id == lid))))
+                scope = dict(opened=opened, library_id=lid, tree_revision=str(tree))
         return response(request, {**scope, "start_cursor": cursor, "library_epoch": lib["epoch"], "folders": ff, "tags": tt, "assets": aa})

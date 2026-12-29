@@ -3,7 +3,7 @@ from collections import defaultdict
 from sqlalchemy import select, delete, update
 from app.core.types import uid, name_parts
 from app.core.errors import require
-from app.infrastructure.schema import id_key
+from app.infrastructure.schema import heads, id_key
 from app.infrastructure.uow import internal
 from .queries import blocked_descendants
 from .schema import sections, folders, closure
@@ -65,10 +65,22 @@ def _folder_query(lid, *columns):
     )
 
 
+def _visible(c, query, id):
+    row = c.execute(query.where(folders.c.id == id)).first()
+    require_folder(row, row and row.blocked)
+    return row
+
+
 def folder(c, lid, id):
-    row = c.execute(_folder_query(lid, folders).where(folders.c.id == id)).mappings().first()
-    require_folder(row, row and row["blocked"])
-    return {k: v for k, v in row.items() if k != "blocked"}
+    row = _visible(c, _folder_query(lid, folders), id)
+    return {k: v for k, v in row._mapping.items() if k != "blocked"}
+
+
+def tree_revision(c, lid, id):
+    query = _folder_query(lid, heads.c.tree_revision).outerjoin(
+        heads, heads.c.library_id == folders.c.library_id
+    )
+    return str(_visible(c, query, id).tree_revision)
 
 
 class NoteDestinations:
@@ -107,13 +119,10 @@ class NoteDestinations:
 
 def location(tx, id):
     """Return a verified folder and its section in the same read."""
-    row = tx.conn.execute(
-        _folder_query(tx.lid, folders.c.id, sections.c.code)
-        .outerjoin(sections, sections.c.id == folders.c.section_id)
-        .where(folders.c.id == id)
-    ).first()
-    require_folder(row, row and row.blocked)
-    return row
+    query = _folder_query(tx.lid, folders.c.id, sections.c.code).outerjoin(
+        sections, sections.c.id == folders.c.section_id
+    )
+    return _visible(tx.conn, query, id)
 
 
 def paths_for(c, lid, ids, *, verify=False):

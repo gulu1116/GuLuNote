@@ -35,21 +35,12 @@ def offset_for(cursor, limit, binding, secret):
         require(False, "INVALID_CURSOR", "游标无效", 422)
 
 
-def result_for(items, offset, limit, binding, secret):
-    more = len(items) > limit
-    token = None
-    if more:
-        token = encode_cursor(secret, {"offset": offset + limit, "binding": binding})
-    return {"items": items[:limit], "next_cursor": token, "has_more": more}
-
-
-def page(items, cursor, limit, binding, secret):
-    offset = offset_for(cursor, limit, binding, secret)
-    return result_for(items[offset : offset + limit + 1], offset, limit, binding, secret)
-
-
 def query_page(conn, query, cursor, limit, binding, secret):
     """Read only this page from SQL while retaining signed, revision-bound cursors."""
     offset = offset_for(cursor, limit, binding, secret)
-    rows = list(conn.execute(query.offset(offset).limit(limit + 1)).mappings())
-    return result_for(rows, offset, limit, binding, secret)
+    rows = conn.execute(query.offset(offset).limit(limit + 1)).mappings().all()
+    more = len(rows) > limit
+    token = None
+    if more:
+        token = encode_cursor(secret, {"offset": offset + limit, "binding": binding})
+    return {"items": rows[:limit], "next_cursor": token, "has_more": more}
