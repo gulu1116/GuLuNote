@@ -31,7 +31,7 @@ def register(app):
     @app.get("/api/v1/focus")
     def timer(request: Request, day: date | None = None):
         require(not day or 1001 <= day.year <= 9998, "INVALID_DATE", "请检查日期。", 422)
-        with db.engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
+        with db.snapshot() as conn:
             lib = db.identity(conn)
             clock, _ = context(conn, lib, "focus")
             return response(
@@ -54,7 +54,7 @@ def register(app):
             "请检查日期。",
             422,
         )
-        with db.engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
+        with db.snapshot() as conn:
             lib = db.identity(conn)
             clock, flags = context(conn, lib, "habits")
             return response(

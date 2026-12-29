@@ -150,7 +150,7 @@ def register(app):
     ):
         from app.infrastructure.pagination import query_page
 
-        with db.engine.connect().execution_options(isolation_level="REPEATABLE READ") as c:
+        with db.snapshot() as c:
             library = db.identity(c)
             lid = library["id"]
             q = select(
@@ -250,7 +250,7 @@ def register(app):
 
     def visible_group(request, note_id, library_id, library_epoch):
         # A missing body (including a sync tombstone) is not evidence of recovery.
-        with db.gate.shared(), db.engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
+        with db.gate.shared(), db.snapshot() as conn:
             library = db.identity(conn)
             if not note_id or (library_id, library_epoch) != (library["id"], library["epoch"]):
                 return None
@@ -280,7 +280,7 @@ def register(app):
         if kind == "task":
             from app.modules.tasks import links
             from app.modules.tasks.schema import tasks
-            with db.engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
+            with db.snapshot() as conn:
                 lib = db.identity(conn)
                 rows = conn.execute(select(tasks).where(
                     tasks.c.library_id == lib["id"], tasks.c.trashed_at.is_not(None)
@@ -350,7 +350,7 @@ def register(app):
 
     @app.get("/api/v1/notes/{id}")
     def get(id: str, request: Request):
-        with db.engine.connect().execution_options(isolation_level="REPEATABLE READ") as c:
+        with db.snapshot() as c:
             library = db.identity(c)
             data = editing.detail(db, c, library, id)
         return response(request, data)
@@ -370,7 +370,7 @@ def register(app):
 
     @app.get("/api/v1/notes/{id}/versions")
     def history(id: str, request: Request):
-        with db.engine.connect().execution_options(isolation_level="REPEATABLE READ") as c:
+        with db.snapshot() as c:
             lib = db.identity(c)
             lid = lib["id"]
             service.get(c, lid, id)
@@ -389,7 +389,7 @@ def register(app):
 
     @app.get("/api/v1/notes/{id}/versions/{vid}")
     def version(id: str, vid: str, request: Request):
-        with db.engine.connect().execution_options(isolation_level="REPEATABLE READ") as c:
+        with db.snapshot() as c:
             lib = db.identity(c)
             lid = lib["id"]
             service.get(c, lid, id)

@@ -218,10 +218,10 @@ def register(app):
         limit: int = 10,
         q: str = "",
     ):
-        with db.engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
+        with db.snapshot() as conn:
             return response(request, today(db, conn, states, group, cursor, limit, q=q))
 
     @app.get("/api/v1/dashboard/summary")
     def dashboard(request: Request, states: str = "Doing,Todo"):
-        with db.engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
+        with db.snapshot() as conn:
             return response(request, today(db, conn, states, summary=True))

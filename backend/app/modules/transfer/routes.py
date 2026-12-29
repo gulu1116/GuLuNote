@@ -47,9 +47,7 @@ def register(app):
         from .diagnostics import counts
 
         require(app.state.management, "LOCAL_ONLY", "Use the management endpoint", 403)
-        with db.gate.shared(), db.engine.connect().execution_options(
-            isolation_level="REPEATABLE READ"
-        ) as conn:
+        with db.gate.shared(), db.snapshot() as conn:
             lib = db.identity(conn)
             return response(request, counts(db, conn, lib["id"]), lib["epoch"])
 

@@ -324,7 +324,7 @@ def register(app):
         )
 
     def snapshot(id):
-        with db.engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
+        with db.snapshot() as conn:
             return next(snapshots(conn, db.identity(conn), [id]))
 
     @app.get("/api/v1/ai/history")
@@ -334,7 +334,7 @@ def register(app):
         before_id: str | None = None,
         limit: int = Query(50, ge=1, le=100),
     ):
-        with db.engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
+        with db.snapshot() as conn:
             lib = db.identity(conn)
             filters = [
                 requests.c.library_id == lib["id"],
@@ -373,7 +373,7 @@ def register(app):
 
     @app.get("/api/v1/notes/{note_id}/ai-state")
     def note_ai_state(note_id: str, request: Request):
-        with db.engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
+        with db.snapshot() as conn:
             lib = db.identity(conn)
             notes.get(conn, lib["id"], note_id)
             query = (
@@ -405,7 +405,7 @@ def register(app):
 
     @app.get("/api/v1/notes/{note_id}/analysis")
     def latest_analysis(note_id: str, request: Request):
-        with db.engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
+        with db.snapshot() as conn:
             lib = db.identity(conn)
             notes.get(conn, lib["id"], note_id)
             id = conn.execute(

@@ -193,7 +193,7 @@ def register(app):
 
     @app.get("/api/v1/occasions")
     def listing(request: Request):
-        with db.engine.connect().execution_options(isolation_level="REPEATABLE READ") as c:
+        with db.snapshot() as c:
             lib = db.identity(c)
             enabled = permit(c, lib)
             clock = dates.Clock.read(c, lib)

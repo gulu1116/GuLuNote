@@ -45,7 +45,7 @@ def register(app):
             created = created.astimezone(timezone.utc).replace(tzinfo=None)
         require(1 <= limit <= 100, "INVALID_INPUT", "分页数量无效", 422)
         secret = (db.config.root / "secrets/session.key").read_bytes()
-        with db.engine.connect().execution_options(isolation_level="REPEATABLE READ") as c:
+        with db.snapshot() as c:
             lib = db.identity(c)
             lid = lib["id"]
             head = c.execute(select(heads).where(heads.c.library_id == lid)).mappings().one()

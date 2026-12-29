@@ -17,7 +17,7 @@ def register(app, encode):
 
     @app.get("/api/v1/sync/catalog")
     def catalog(request: Request, partial: bool = False, path_id: str | None = None):
-        with db.engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
+        with db.snapshot() as conn:
             lib = db.identity(conn)
             lid = lib["id"]
             head = conn.scalar(select(heads.c.last_change_seq).where(heads.c.library_id == lid))

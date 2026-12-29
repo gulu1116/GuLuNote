@@ -111,7 +111,7 @@ def register(app, write):
 
     @app.get("/api/v1/notes/{id}/structure")
     def listing(id: str, request: Request):
-        with db.engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
+        with db.snapshot() as conn:
             library = db.identity(conn)
             row = editing.detail(db, conn, library, id)
             return response(request, dict(items=list(history(conn, library, row)),

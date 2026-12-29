@@ -31,7 +31,7 @@ def read(path):
 
 def current(db):
     models()
-    with db.engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
+    with db.snapshot() as conn:
         valid(
             conn.exec_driver_sql("SELECT DATABASE()").scalar_one() == db.engine.url.database,
             "Database resolution mismatch",

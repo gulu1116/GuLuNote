@@ -83,7 +83,7 @@ def register(app):
 
     @app.get("/api/v1/ai/organization/batches/{id}")
     def get(id: str, request: Request):
-        with db.engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
+        with db.snapshot() as conn:
             lib = db.identity(conn)
             batch = (
                 conn.execute(

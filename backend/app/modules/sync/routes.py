@@ -140,7 +140,7 @@ def register(app):
 
         ids = sorted(set(note_ids.split(",")))
         require(1 <= len(ids) <= 50, "INVALID_INPUT", "每批最多50篇", 422)
-        with db.engine.connect().execution_options(isolation_level="REPEATABLE READ") as c:
+        with db.snapshot() as c:
             with c.begin():
                 library = db.identity(c)
                 lid = library["id"]

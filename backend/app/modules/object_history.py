@@ -45,7 +45,7 @@ def register(app):
     db = app.state.db
 
     def listing(request, kind, id, cursor, limit):
-        with db.engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
+        with db.snapshot() as conn:
             lib = db.identity(conn)
             row = (get if kind == "note" else find)(conn, lib["id"], id)
             auth = conn.scalar(select(heads.c.authorization_version).where(

@@ -73,7 +73,7 @@ def register(app):
         from app.modules.notes.schema import notes
         from .schema import closure
 
-        with db.engine.connect().execution_options(isolation_level="REPEATABLE READ") as c:
+        with db.snapshot() as c:
             lid = db.identity(c)["id"]
             service.folder(c, lid, id)
             ids = select(closure.c.descendant_id).where(

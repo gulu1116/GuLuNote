@@ -15,7 +15,7 @@ def register(app):
     def read(nid: str, request: Request):
         with (
             db.gate.shared(),
-            db.engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn,
+            db.snapshot() as conn,
         ):
             lib = db.identity(conn)
             return response(request, jsonable_encoder(service.read(conn, lib, nid)), lib["epoch"])

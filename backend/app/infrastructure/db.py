@@ -33,6 +33,10 @@ class Database:
             423,
         )
 
+    def snapshot(self):
+        """Keep related reads on a single committed version until the connection closes."""
+        return self.engine.connect().execution_options(isolation_level="REPEATABLE READ")
+
     def verify(self):
         from app.supervisor.inventory import HEAD, schema
         from app.supervisor.backup import models

@@ -119,7 +119,7 @@ def register(app):
     def read(request, fn):
         with (
             db.gate.shared(),
-            db.engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn,
+            db.snapshot() as conn,
         ):
             lib = db.identity(conn)
             return response(

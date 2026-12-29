@@ -97,13 +97,13 @@ def register(app):
         cursor: str | None = None,
         limit: int = 30,
     ):
-        with db.engine.connect().execution_options(isolation_level="REPEATABLE READ") as c:
+        with db.snapshot() as c:
             return response(request, page(db, c, view, anchor_date, completed, q, note_id,
                                           cursor, limit, state, priority))
 
     @app.get("/api/v1/tasks/{id}")
     def detail(id: str, request: Request):
-        with db.engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
+        with db.snapshot() as conn:
             library = db.identity(conn)
             row = service.find(conn, library["id"], id)
             return response(request, {**links.signed_rows(db, conn, library, [row])[0],

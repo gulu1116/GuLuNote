@@ -12,7 +12,7 @@ def register(app):
     def read(request, action):
         with (
             db.gate.shared(),
-            db.engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn,
+            db.snapshot() as conn,
         ):
             lib = db.identity(conn)
             return response(request, action(conn, lib), lib["epoch"])

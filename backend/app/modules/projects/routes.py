@@ -141,7 +141,7 @@ def register(app):
 
     @app.get("/api/v1/projects")
     def listing(request: Request, task_id: str | None = None):
-        with db.engine.connect().execution_options(isolation_level="REPEATABLE READ") as c:
+        with db.snapshot() as c:
             return response(request, snapshot(db, c, task_id))
 
     @app.post("/api/v1/projects")

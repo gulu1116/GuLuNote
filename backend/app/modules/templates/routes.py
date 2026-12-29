@@ -166,7 +166,7 @@ def register(app):
 
     @app.get("/api/v1/templates")
     def listing(request: Request, folder_id: str | None = None, binding_only: bool = False):
-        with db.engine.connect().execution_options(isolation_level="REPEATABLE READ") as c:
+        with db.snapshot() as c:
             lib = db.identity(c)
             lid = lib["id"]
             seq = c.scalar(select(heads.c.last_change_seq).where(heads.c.library_id == lid))

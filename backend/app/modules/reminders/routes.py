@@ -58,7 +58,7 @@ def register(app):
 
     @app.get("/api/v1/reminders/projects/{key}")
     def read_project(key: str, request: Request):
-        with db.engine.connect().execution_options(isolation_level="REPEATABLE READ") as c:
+        with db.snapshot() as c:
             return response(request, project_data(db, c, db.identity(c), key)[1])
 
     @app.put("/api/v1/reminders/projects/{key}")
@@ -74,7 +74,7 @@ def register(app):
 
     @app.get("/api/v1/reminders")
     def pending(request: Request):
-        with db.engine.connect().execution_options(isolation_level="REPEATABLE READ") as c:
+        with db.snapshot() as c:
             lib = db.identity(c)
             stamp = now()
             items = []

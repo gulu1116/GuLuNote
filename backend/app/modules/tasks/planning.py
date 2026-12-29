@@ -214,7 +214,7 @@ def register(app):
         q: str = "",
         include_done: bool = False,
     ):
-        with db.engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
+        with db.snapshot() as conn:
             return response(
                 request, plan(db, conn, view, anchor_date, limit, day, cursor, q, include_done)
             )

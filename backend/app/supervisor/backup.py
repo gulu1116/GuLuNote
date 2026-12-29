@@ -97,7 +97,7 @@ def backup(db, target):
         require(
             db.gate.read_active() == db.gate.original, "MAINTENANCE", "Active suite changed", 423
         )
-        with db.engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
+        with db.snapshot() as conn:
             snapshot = capture(conn, db.asset_root)
             db.identity(conn)
         publish_backup(snapshot, target)
