@@ -57,10 +57,14 @@ def has_link_markup(text):
     return "[" in text or "<" in text
 
 
+def link_url(token):
+    return token.attrGet("href") or token.attrGet("src")
+
+
 def link_urls(block):
     for token in block.children or ():
         if token.type in {"link_open", "image"}:
-            yield token.attrGet("href") or token.attrGet("src")
+            yield link_url(token)
 
 
 class Document(NamedTuple):
@@ -146,16 +150,19 @@ def linked_assets(markdown):
     return Markdown(markdown).assets
 
 
-def located(rule):
+def located(rule, mark=None):
     def parse_link(state, silent):
-        # Capture the parser's consumed source, including reference and auto links.
+        # MarkdownIt flushes pending text before the opening link/image token.
         start, first = state.pos, len(state.tokens)
         ok = rule(state, silent)
         if ok and not silent:
-            for token in state.tokens[first:]:
-                if token.type == "link_open":
-                    token.meta["span"] = start, state.pos
-                    break
+            token = state.tokens[first]
+            if token.type == "text":
+                token = state.tokens[first + 1]
+            if mark is None:
+                token.meta["span"] = start, state.pos
+            else:
+                mark(state, token, start)
         return ok
 
     return parse_link
