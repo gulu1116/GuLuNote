@@ -77,8 +77,7 @@ class Confirm(Preview):
 def source(tx, kind, sid):
     if kind == "capture":
         access.permit(tx, "capture")
-        row = access.capture(tx, sid)
-        return row, queries.detail(tx, row)
+        return queries.source(tx, sid)
     access.permit(tx, "inline_todos")
     row = notes.get(tx.conn, tx.lid, sid)
     require(not row["archived_at"] and not TEMPLATES.intersection(

@@ -174,6 +174,25 @@ def test_capture_edit_checks_and_signs_under_one_locked_head(client, sql_calls):
     assert data(client.get(path))["items"] == [current]
 
 
+def test_capture_commands_check_hidden_entries_but_replays_only_check_visibility(client, sql_calls):
+    origin = scope(client)
+    command_data = command(origin)
+    path = API + "/captures"
+    first = data(client.post(path, json=command_data))
+    sql_calls.clear()
+    assert data(client.post(path, json=command_data)) == first
+    assert not any("captures.body" in q for q in sql_calls)
+    day = data(client.get(API + "/day-records/" + command_data["day_key"]))
+    assert recycle(client, "note", day["note_id"], day["revision"]).is_success
+    hidden, = data(client.get(path))["items"]
+    assert hidden["block_id"] is None and hidden["projection_state"] == "trashed"
+    url = path + "/" + first["id"] + "/trash"
+    sql_calls.clear()
+    assert client.post(url, json=expected(hidden)).status_code == 409
+    assert not any("FROM capture_entries" in q for q in sql_calls)
+    assert data(client.get(path))["items"] == [hidden]
+
+
 def test_capture_reuses_unchanged_diary_and_returns_fresh_proofs(client, sql_calls):
     cmd = command(scope(client))
     data(client.post(API + "/captures", json=cmd))
@@ -189,6 +208,7 @@ def test_capture_reuses_unchanged_diary_and_returns_fresh_proofs(client, sql_cal
         changed = data(client.post(url + "/" + action, json=request) if action else client.patch(url, json=request))
         assert sum("notes.markdown" in q for q in sql_calls) == 1
         assert sum("FROM conversions" in q for q in sql_calls) == 1
+        assert not any("FROM capture_entries" in q for q in sql_calls)
         if action == "attach-day":
             assert changed["revision"] == current["revision"]
         current, = data(client.get(path, params={"trash": action == "trash"}))["items"]

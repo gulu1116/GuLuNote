@@ -17,9 +17,8 @@ from app.modules.notes import service as notes
 from app.modules.notes.document_parser import Markdown
 from app.modules.writing.progress import record
 
-from . import access, diary
+from . import access, diary, queries
 from .calendar import CaptureTime, day_key
-from .queries import detail
 from .schema import captures as c, period_bindings
 
 
@@ -71,8 +70,7 @@ def claim(tx, cmd):
 
 
 def original(tx, cid, cmd, *, trash=False):
-    row = access.capture(tx, cid, trash=trash)
-    state = detail(tx, row)
+    row, state = queries.source(tx, cid, trash=trash)
     check(cmd, state, cmd.expected_revision)
     return row, state
 
@@ -110,7 +108,7 @@ def create(tx, cmd):
     if old:
         require(old["library_id"] == tx.lid and old["initial_hash"] == fingerprint
                 and old["trashed_at"] is None, "CAPTURE_ID_CONFLICT", "Check the original capture")
-        return receipt(detail(tx, old))
+        return receipt(queries.detail(tx, old))
     snapshot = CaptureTime(cid, cmd.captured_at, cmd.timezone, cmd.day_key)
     row = snapshot.verified(original_timezone(tx, cmd.captured_at))
     if cmd.source:
@@ -127,7 +125,7 @@ def create(tx, cmd):
         with suppress(Problem, IntegrityError), tx.savepoint():
             diary.attach(tx, row)
             record(tx, cid, "", Markdown(row["body"]), edited_at=cmd.captured_at)
-    return receipt(detail(tx, row))
+    return receipt(queries.detail(tx, row))
 
 
 def time_preview(tx, row, state, cmd):
@@ -148,6 +146,9 @@ def time_preview(tx, row, state, cmd):
 def mutate(tx, cid, cmd, action):
     access.permit(tx, "capture")
     row, state = original(tx, cid, cmd, trash=action == "restore")
+    # The public state hides entries on unavailable days. Never reuse a pre-write binding.
+    linked = row.pop("block_id") is not None
+    row.pop("note_id")
     attached = state["projection_state"] == "attached"
     values = {}
     if action == "attach-day":
@@ -159,7 +160,7 @@ def mutate(tx, cid, cmd, action):
         else:
             diary.attach(tx, row, cmd.repair)
     elif action == "trash":
-        require(attached or not diary.entry(tx.conn, tx.lid, cid), "CHECK_SOURCE", "Check the original entry")
+        require(attached or not linked, "CHECK_SOURCE", "Check the original entry")
         values["trashed_at"] = now()
     elif action == "restore":
         values["trashed_at"] = None
@@ -174,7 +175,7 @@ def mutate(tx, cid, cmd, action):
             require(cmd.preview_token and hmac.compare_digest(cmd.preview_token.encode(),
                     preview["preview_token"].encode()), "PREVIEW_CHANGED", "Review the affected days")
             values.update(day_key=day, captured_at=cmd.captured_at.astimezone(UTC).replace(tzinfo=None))
-            if row["day_key"] != day and (attached or diary.entry(tx.conn, tx.lid, cid)):
+            if row["day_key"] != day and linked:
                 access.permit(tx, "period")
                 diary.remove_link(tx, state)
                 diary.attach(tx, {**row, **values})
@@ -184,7 +185,7 @@ def mutate(tx, cid, cmd, action):
     change(tx, row, action, **values)
     # Moving days or changing bindings can rewrite notes under this same lock.
     reload = action == "attach-day" or str(row["day_key"]) != state["day_key"]
-    current = detail(tx, row, unchanged_links=None if reload else state)
+    current = queries.detail(tx, row, unchanged_links=None if reload else state)
     if action in {"attach-day", "restore", "trash"} or "body" in values:
         visible = current["projection_state"] == "attached" and not row["trashed_at"]
         record(tx, cid, previous, Markdown(row["body"] if visible else ""), active="body" in values)

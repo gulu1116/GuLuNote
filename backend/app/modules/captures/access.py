@@ -6,7 +6,7 @@ from app.core.errors import require
 from app.modules import features
 from app.modules.notes import service as notes
 from app.modules.tasks.read import find
-from .schema import captures, conversions
+from .schema import capture_entries, captures, conversions
 
 
 def verify(tx, cmd):
@@ -37,10 +37,18 @@ def readable(conn, lid, capture_id):
     return any(readable_ids(conn, lid, [capture_id]))
 
 
-def capture(tx, cid, *, trash=False):
-    row = tx.conn.execute(select(captures).where(
-        captures.c.library_id == tx.lid, captures.c.capture_id == cid,
-    )).mappings().first()
+def with_entries(lid, *columns):
+    c, e = captures, capture_entries
+    # One optional entry per (library, capture). Timeline-only rows must survive.
+    return select(*(columns or (c, e.c.note_id)), e.c.block_id).select_from(c).outerjoin(
+        e, (c.c.capture_id == e.c.capture_id) & (c.c.library_id == e.c.library_id)
+    ).where(c.c.library_id == lid)
+
+
+def capture(tx, cid, *, trash=False, check_only=False):
+    query = (select(captures.c.trashed_at).where(captures.c.library_id == tx.lid)
+             if check_only else with_entries(tx.lid))
+    row = tx.conn.execute(query.where(captures.c.capture_id == cid)).mappings().first()
     require(row and bool(row["trashed_at"]) == trash, "NOT_FOUND", "Capture unavailable", 404)
     return dict(row)
 
@@ -67,7 +75,7 @@ def conversion(tx, conversion_id):
 def check_receipt(tx, parts, data):
     kind = parts[0]
     if kind == "captures":
-        capture(tx, data["id"], trash=parts[-1] == "trash")
+        capture(tx, data["id"], trash=parts[-1] == "trash", check_only=True)
         if data.get("note_id"):
             notes.require_notes(tx.conn, tx.lid, data["note_id"])
     if kind == "day-records":
@@ -75,7 +83,7 @@ def check_receipt(tx, parts, data):
     if kind == "conversions":
         row = conversion(tx, data["conversion_id"])
         if row["source_type"] == "capture":
-            capture(tx, row["source_id"])
+            capture(tx, row["source_id"], check_only=True)
         else:
             notes.require_notes(tx.conn, tx.lid, row["source_id"])
         if not (parts[-1] == "undo" and data.get("recycled")):

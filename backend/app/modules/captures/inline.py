@@ -16,7 +16,7 @@ from app.modules.catalog.service import paths_for
 from app.modules.notes.document_parser import BOX, TEMPLATES, checkboxes
 from app.modules.notes.schema import notes
 
-from . import access, diary, queries
+from . import access, queries
 from .schema import captures, inline_todos as t
 
 TOOLS = {"工具区", "系统工具区", "系统工具", "Tools"}
@@ -175,7 +175,7 @@ def groups(tx, kind, sid, excluded):
                 sources.append((n, path))
             result.extend(documents(tx, "note", sources, local=bool(sid)))
     if kind in (None, "capture") and access.enabled(tx, "capture"):
-        q = diary.with_entries(tx.lid).where(captures.c.trashed_at.is_(None))
+        q = access.with_entries(tx.lid).where(captures.c.trashed_at.is_(None))
         q = q.where(captures.c.capture_id == sid) if sid else q.where(captures.c.body.contains("["))
         for batch in batched(tx.conn.execute(q).mappings(), 512):
             sources = [(r, str(r["day_key"])) for r in batch]

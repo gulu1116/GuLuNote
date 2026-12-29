@@ -12,6 +12,7 @@ from app.modules.notes import service as notes
 from app.modules.notes.commands import NoteDraft
 from app.modules.notes.document_parser import matching_links, parser, replace_ranges
 from app.modules.notes.schema import notes as nt
+from . import access
 from .schema import captures as c, capture_entries as e, period_bindings as p
 
 
@@ -236,15 +237,8 @@ def attach(tx, row, repair=None):
              delta={"capture_id": row["capture_id"]})
 
 
-def with_entries(lid, *columns):
-    # One optional entry per (library, capture). Timeline-only rows must survive.
-    return select(*(columns or (c, e.c.note_id)), e.c.block_id).select_from(c).outerjoin(
-        e, (c.c.capture_id == e.c.capture_id) & (c.c.library_id == e.c.library_id)
-    ).where(c.c.library_id == lid)
-
-
 def entries(lid, note_id, *columns):
-    return with_entries(lid, *columns).where(e.c.note_id == note_id, c.c.trashed_at.is_(None)).order_by(
+    return access.with_entries(lid, *columns).where(e.c.note_id == note_id, c.c.trashed_at.is_(None)).order_by(
         c.c.captured_at, c.c.capture_id
     )
 
@@ -276,12 +270,10 @@ def export_markdown(conn, lid, note_id, markdown):
 
 def import_markdown(conn, lid, markdown):
     # 交换包中的来源只能识别为同库有效原件的只读链接，不能认领日键或写回。
-    from .access import readable_ids
-
     if "#capture-source-" not in markdown:
         return markdown
     links = list(matching_links(markdown, SOURCE))
-    active = readable_ids(conn, lid, {match[2] for _, _, match in links})
+    active = access.readable_ids(conn, lid, {match[2] for _, _, match in links})
     return replace_ranges(markdown, (
         (start, end, match[1]) for start, end, match in links if match[2] not in active
     ))

@@ -13,7 +13,7 @@ from app.modules.assets.schema import assets, refs
 from app.modules.notes import service as notes
 from app.modules.notes.document_parser import checkboxes
 from app.modules.notes.proofs import note_proofs
-from . import diary
+from . import access, diary
 from .calendar import day_key
 from .schema import captures as c, conversions as v, inline_todos as t
 
@@ -111,6 +111,11 @@ def signed(tx, row, files, links, projection):
     return state
 
 
+def source(tx, cid, *, trash=False):
+    row = access.capture(tx, cid, trash=trash)
+    return row, detail(tx, row)
+
+
 def detail(tx, row, *, unchanged_links=None):
     if unchanged_links is None:
         return details(tx, [row])[0]
@@ -121,7 +126,7 @@ def detail(tx, row, *, unchanged_links=None):
 
 def timeline(db, conn, lib, workflows, before, days, limit, q, unprocessed, manage, trash):
     today = day_key(now(), lib["timezone"])
-    query = diary.with_entries(lib["id"]).where(
+    query = access.with_entries(lib["id"]).where(
         c.c.trashed_at.is_not(None) if trash else c.c.trashed_at.is_(None)
     )
     if q:
