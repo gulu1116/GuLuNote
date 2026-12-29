@@ -47,15 +47,18 @@ def describe(db, snapshot, mode, source, preview_id):
     lib = tables["libraries"][0]
     head = tables["library_heads"][0]
     before = inventory(tables, files)
-    selected = snapshot
+    manifest = digest(before)
+    selected, expected = snapshot, before
     package = None
     if source:
         valid(source.is_file() and not source.is_symlink(), "Missing or linked package")
         package = file_sha256(source)
         selected = read_package(source)
         valid(file_sha256(source) == package, "Package changed")
-    expected = inventory(selected[1], selected[2])
-    mapped = inventory(convert(*selected[:2]), selected[2])
+        expected = inventory(*selected[1:])
+    conversions = {}
+    if selected[0] != HEAD:
+        conversions = difference(expected, inventory(convert(*selected[:2]), selected[2]))
     with db.engine.connect() as conn:
         server = conn.exec_driver_sql("SELECT @@server_uuid").scalar_one()
     result = dict(
@@ -75,12 +78,12 @@ def describe(db, snapshot, mode, source, preview_id):
         database=db.engine.url.database,
         active=db.gate.read_active(),
         write_seq=head.get("write_seq", head["last_change_seq"]),
-        manifest=digest(before),
-        target_manifest=digest(expected),
+        manifest=manifest,
+        target_manifest=digest(expected) if source else manifest,
         counts={name: len(items) for name, items in expected.items()},
         archives=archive_report(selected[1]),
-        impact=difference(before, expected),
-        conversions=difference(expected, mapped),
+        impact=difference(before, expected) if source else {},
+        conversions=conversions,
         invalidates=["sessions", "receipts", "execution grants", "old jobs"],
         warning="Sync or export all browser drafts. Record unreachable devices before continuing.",
         recovery="backups/" + preview_id + "/before.zip",
@@ -207,6 +210,7 @@ def prepare(db, report, confirmation, *, candidate, trial, source=None, resume=F
             atomic_json(directory / "journal.json", record)
             publish_backup(snapshot, protection, program=bound["program"])
             record.update(protected=file_sha256(protection), trial=trial)
+        del snapshot
         protected = read_package(protection)
         with isolated(db, trial) as engine:
             trial_root = directory / "trial-originals"
@@ -217,6 +221,7 @@ def prepare(db, report, confirmation, *, candidate, trial, source=None, resume=F
                 record.update(source_build=program.identity, trial_readback=readback)
             expected_hits = collection_hits_for_source(engine, protected)
         selected = read_package(staged) if staged else protected
+        del protected
         if resume:
             target = record["new"]
         else:

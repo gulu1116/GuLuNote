@@ -111,6 +111,7 @@ def load(engine, snapshot, root: Path, checkpoints: Path, *, resume=False, progr
     valid(root.resolve() == root and root.is_dir(), "Unsafe candidate root")
     with engine.connect() as conn:
         valid(schema(conn) == revision, "Uncertain DDL, allocate a new candidate")
+    fields = columns(revision)
     for name, rows in tables.items():
         table = metadata.tables[name]
         keys = [c.name for c in table.primary_key]
@@ -127,7 +128,7 @@ def load(engine, snapshot, root: Path, checkpoints: Path, *, resume=False, progr
                 source=digest(batch),
             )
             with engine.begin() as conn:
-                query = select(*columns(revision)[name]).order_by(*table.primary_key).offset(offset)
+                query = select(*fields[name]).order_by(*table.primary_key).offset(offset)
                 if not path.exists() and not (resume and conn.execute(query.limit(1)).first()):
                     conn.execute(table.insert(), [decode(table, row) for row in batch])
                 read = conn.execute(query.limit(len(batch))).mappings()
@@ -177,17 +178,19 @@ def build(db, snapshot, target, directory, *, at, resume=False):
         lid = data["libraries"][0]["id"]
         data["search_documents"] = [document(lid, row) for row in data["notes"]]
         with engine.begin() as conn:
-            _, before, originals = capture(conn, root)
+            before = capture(conn, root)[1]
+            fields = columns(revision)
             for name, rows in source.items():
-                old = [
-                    {col.name: row[col.name] for col in columns(revision)[name]}
-                    for row in before[name]
-                ]
+                old = before[name]
+                if revision != HEAD:
+                    keys = [col.name for col in fields[name]]
+                    old = [{k: row[k] for k in keys} for row in old]
                 valid(
                     inventory({name: old}, {}) == inventory({name: rows}, {}),
                     "Unexpected DDL changes: " + name,
                 )
             apply_changes(conn, before, data)
+            del before
             _, actual, originals = capture(conn, root)
             result = inventory(actual, originals)
             valid(inventory(data, files) == result, "Candidate readback mismatch")
