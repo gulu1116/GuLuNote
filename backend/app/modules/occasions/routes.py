@@ -11,6 +11,7 @@ from app.infrastructure.edit import proof, check
 from app.http import response, write_command
 from app.modules import features
 from app.modules.tasks import dates, service
+from app.modules.tasks.read import find
 from app.modules.tasks.commands import TaskDraft
 from app.modules.tasks.schema import tasks
 from app.modules.reminders import service as reminders
@@ -124,7 +125,7 @@ def edit(db, tx, id, cmd):
             "Check linked schedule",
         )
         tid = links.pop(str(day))
-        task = service.find(tx.conn, tx.lid, tid)
+        task = find(tx.conn, tx.lid, tid)
         require(can_move(task, day, today), "SCHEDULE_CHANGED", "Review the edited schedule")
         service.apply(
             tx, task, {**{k: task[k] for k in service.EDITABLE}, "start_date": new}, set(), set()

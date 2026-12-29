@@ -1,0 +1,29 @@
+"""Task rows shared by edits, link projections and project relations."""
+
+from sqlalchemy import select
+
+from app.core.errors import require
+from app.core.types import iso
+from . import dates
+from .schema import tasks
+
+
+def public(t):
+    d = dict(t)
+    d["revision"] = str(d["revision"])
+    for k in ["created_at", "updated_at", "completed_at", "cancelled_at", "trashed_at", "start_utc", "end_utc"]:
+        d[k] = iso(d[k])
+    for k in ["plan_start", "due_date", "start_date"]:
+        d[k] = d[k].isoformat() if d[k] else None
+    d.update(dates.stamp(t))
+    return d
+
+
+def find(conn, lid, id):
+    row = (
+        conn.execute(select(tasks).where(tasks.c.id == id, tasks.c.library_id == lid))
+        .mappings()
+        .first()
+    )
+    require(row, "NOT_FOUND", "Task not found", 404)
+    return row

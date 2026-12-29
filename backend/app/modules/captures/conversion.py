@@ -27,6 +27,7 @@ from app.modules.notes.document_parser import TEMPLATES, linked_assets
 from app.modules.notes.commands import Metadata, NoteDraft
 from app.modules.properties import NoteType
 from app.modules.tasks import service as tasks
+from app.modules.tasks.read import find
 from app.modules.tasks.commands import TaskDraft
 from app.modules.transfer.links import rewrite
 
@@ -324,7 +325,7 @@ def undo(db, tx, cid, cmd):
     tid = row["target_id"]
     if snapshot["can_recycle"]:
         if row["target_type"] == "task":
-            tasks.transition(tx, tasks.find(tx.conn, tx.lid, tid), "delete")
+            tasks.transition(tx, find(tx.conn, tx.lid, tid), "delete")
         else:
             scope = impact.load(tx, "note", tid, recycling=True)
             require(scope.revision == int(row["target_revision"]), "REVISION_CONFLICT", "对象已变化，请刷新")

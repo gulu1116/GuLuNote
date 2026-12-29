@@ -9,6 +9,7 @@ from app.core.errors import require
 from app.modules.assets.schema import refs
 from app.infrastructure.schema import settings
 from app.modules.features import DEFAULTS
+from app.worker.jobs import publish
 from .schema import notes, previews, versions
 
 
@@ -71,6 +72,10 @@ def rotate(tx, nid, limit):
     ).offset(limit).limit(2)).all()
     if len(excess) == 1 and not excess[0].protected:
         discard(tx, [excess[0].id])
+
+
+def prune(db, job):
+    publish(db, job, lambda tx: execute(tx, job))
 
 
 def execute(tx, job):

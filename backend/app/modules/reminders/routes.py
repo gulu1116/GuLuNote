@@ -9,13 +9,12 @@ from app.core.errors import require
 from app.infrastructure.edit import proof, check
 from app.http import response, write_command
 from app.modules.projects.schema import projects
-from app.modules.projects.relations import modify, project_hooks
+from app.modules.projects.relations import modify
 from app.modules.tasks.schema import tasks
 from app.modules.tasks.dates import local
 from . import service
 from .schema import reminders as r
 
-project_hooks.append(service.sync_project)
 
 
 class Resolve(Command):

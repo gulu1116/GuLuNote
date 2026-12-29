@@ -7,6 +7,7 @@ from app.modules.notes import service as note_service
 from app.modules.notes.commands import NoteDraft
 from app.modules.tasks import service as task_service
 from app.modules.tasks.commands import TaskDraft
+from app.modules.tasks.read import find
 from app.modules.tasks.schema import tasks, task_links
 from app.modules.ai.knowledge_cards import get as card
 from app.modules.resources.schema import clips, outcomes
@@ -25,7 +26,7 @@ def existing(tx, kind, id):
         require(c["kind"] == "project", "NOT_FOUND", "Not a project card", 404)
         return c
     if kind == "task":
-        t = task_service.find(tx.conn, tx.lid, id)
+        t = find(tx.conn, tx.lid, id)
         require(
             not t["trashed_at"] and not t["promoted_project_id"], "INACTIVE_TASK", "Inactive task"
         )
@@ -106,8 +107,6 @@ def create(tx, cmd: ProjectChange):
     )
     tx.event(cmd.owner_type, id, "create", None, 1)
     tx.change(cmd.owner_type, id, 1)
-    if cmd.owner_type == "project":
-        edges.notify_project(tx, id)
     return id
 
 
@@ -187,7 +186,7 @@ def upgrade(tx, cmd):
         history["children"][child] = {
             "previous": prev,
             "move": chosen == "move",
-            "revision": task_service.find(tx.conn, tx.lid, child)["revision"],
+            "revision": find(tx.conn, tx.lid, child)["revision"],
         }
     for nid in tx.conn.scalars(
         select(task_links.c.note_id).where(
@@ -205,7 +204,7 @@ def undo(tx, project, keep):
     source = project["origin"]
     require(source, "NOT_FOUND", "No active promotion", 404)
     tid = source["task_id"]
-    old = task_service.find(tx.conn, tx.lid, tid)
+    old = find(tx.conn, tx.lid, tid)
     require(old["promoted_project_id"] == pid, "PROMOTION_CHANGED", "Task changed")
     if keep:
         edges.modify(tx, "project", project, "detach_origin", origin=None)
@@ -230,7 +229,7 @@ def undo(tx, project, keep):
             "Keep the edited project",
         )
         for child, entry in source["children"].items():
-            row = task_service.find(tx.conn, tx.lid, child)
+            row = find(tx.conn, tx.lid, child)
             require(
                 row["revision"] == entry["revision"]
                 and edges.primary(tx, child) == (pid if entry["move"] else entry["previous"]),

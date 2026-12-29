@@ -4,7 +4,7 @@ from sqlalchemy import select
 from app.core.errors import require
 from app.modules import features
 from app.modules.notes import service as notes
-from app.modules.tasks import service as tasks
+from app.modules.tasks.read import find
 from .schema import captures, conversions
 
 
@@ -45,7 +45,7 @@ def target(tx, kind, tid):
         return subject(tx, kind, tid)
     if kind == "note":
         return notes.get(tx.conn, tx.lid, tid)
-    row = tasks.find(tx.conn, tx.lid, tid)
+    row = find(tx.conn, tx.lid, tid)
     require(not row.get("trashed_at"), "NOT_FOUND", "Task unavailable", 404)
     return row
 

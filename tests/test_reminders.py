@@ -139,3 +139,28 @@ def test_promoted_task_stops_reminding(client, db):
     project(client, "upgrade", id=task["id"])
     with db.engine.connect() as conn:
         assert not conn.scalar(select(reminders.c.id).where(reminders.c.entity_id == task["id"]))
+
+
+def test_project_title_preserves_delivery_and_date_change_reschedules(client, db):
+    from sqlalchemy import select
+    from app.modules.reminders.schema import reminders
+    from test_projects import send as project
+
+    key = project(client, "create", title="Review", start_date="2099-12-06")["id"]
+    path = URL + "/projects/" + key
+
+    def delivery():
+        with db.engine.connect() as conn:
+            return conn.execute(select(reminders).where(
+                reminders.c.entity_type == "project", reminders.c.entity_id == key
+            )).mappings().one()
+
+    row = client.get(path).json()["data"]
+    send(client, path, "PUT", **origin(row), reminders=[dict(anchor="start", clock="09:00")])
+    first = delivery()
+    project(client, "edit", id=key, title="New title", start_date="2099-12-06")
+    assert delivery() == first
+    project(client, "edit", id=key, title="New title", start_date="2099-12-07")
+    next_day = delivery()
+    assert next_day["id"] != first["id"] and next_day["rules"] == first["rules"]
+    assert (next_day["due_at"] - first["due_at"]).total_seconds() == 86400

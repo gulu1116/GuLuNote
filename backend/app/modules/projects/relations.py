@@ -4,17 +4,10 @@ from collections import defaultdict
 from sqlalchemy import select, delete, update
 from app.core.errors import require
 from app.core.types import now
+from app.modules.reminders.service import sync
 from app.modules.tasks.schema import tasks
-from app.modules.tasks.service import find
+from app.modules.tasks.read import find
 from .schema import relations, projects, areas, project_links as links
-
-
-project_hooks = []
-
-
-def notify_project(tx, id):
-    for hook in project_hooks:
-        hook(tx, subject(tx, "project", id))
 
 
 def check_blockers(tx, tid, finishing, reason=None):
@@ -79,8 +72,6 @@ def bump_task(tx, old, action, **fields):
         .values(**fields, revision=rev, updated_at=now())
     )
     if fields.get("promoted_project_id"):
-        from app.modules.reminders.service import sync
-
         sync(tx, "task", {**old, **fields})
     tx.change("task", old["id"], rev)
     tx.event("task", old["id"], action, rev - 1, rev, item=rev, delta=fields)
@@ -137,8 +128,8 @@ def modify(tx, kind, old, action, **fields):
         .where(table.c.id == old["id"])
         .values(**fields, revision=rev, updated_at=now())
     )
-    if kind == "project":
-        notify_project(tx, old["id"])
+    if kind == "project" and action != "reminders":
+        sync(tx, "project", {**old, **fields, "revision": rev})
     tx.change(kind, old["id"], rev)
     tx.event(
         kind,

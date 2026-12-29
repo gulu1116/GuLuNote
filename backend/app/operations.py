@@ -31,7 +31,7 @@ def _restored(tx, parts):
         case ["trash", "note", id, "restore"]:
             _note(tx, id)
         case ["trash", "task", id, "restore"]:
-            from app.modules.tasks.service import find
+            from app.modules.tasks.read import find
 
             find(tx.conn, tx.lid, id)
         case ["trash", "folder", id, "restore"]:

@@ -13,7 +13,7 @@ from app.modules.ai.schema import knowledge_cards as cards
 from app.modules.catalog.queries import blocked_folders
 from app.modules.notes.schema import notes
 from app.modules.resources.schema import clips, outcomes
-from app.modules.tasks import dates, service as task_service
+from app.modules.tasks import dates, read as task_read
 from app.modules.tasks.schema import tasks, task_links
 from . import service
 from .commands import ProjectChange
@@ -85,8 +85,8 @@ def snapshot(db, c, task_id):
         deliveries=rows(outcomes, outcomes.c.id, outcomes.c.title),
     )
     if task_id:
-        task = task_service.find(c, lid, task_id)
-        data["task"] = task_service.public(task)
+        task = task_read.find(c, lid, task_id)
+        data["task"] = task_read.public(task)
         data["task"]["note_ids"] = list(
             c.scalars(
                 select(task_links.c.note_id).where(

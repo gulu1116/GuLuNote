@@ -149,10 +149,6 @@ def sync(tx, kind, row, rules=None, expected=None):
         )
 
 
-def sync_project(tx, row):
-    sync(tx, "project", row)
-
-
 def disable(tx, changes):
     if changes.get("reminders_enabled") is False:
         tx.conn.execute(delete(r).where(scope(tx.library)))

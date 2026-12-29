@@ -9,7 +9,7 @@ from app.infrastructure.schema import events, heads
 from app.http import response
 from app.modules.ai.history import readable
 from app.modules.notes.service import get
-from app.modules.tasks.service import find
+from app.modules.tasks.read import find
 
 
 def coverage(conn, query, revision):

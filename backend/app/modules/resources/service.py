@@ -12,7 +12,7 @@ from app.modules.notes import service as notes
 from app.modules.notes.document_parser import linked_assets
 from app.modules.notes.commands import NoteDraft
 from app.modules.projects.schema import areas, project_links, projects
-from app.modules.tasks.service import find
+from app.modules.tasks.read import find
 from .schema import clips, outcomes
 
 

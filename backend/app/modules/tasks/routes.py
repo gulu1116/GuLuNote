@@ -14,6 +14,7 @@ from app.infrastructure.edit import check
 from . import actions, dates, links, planning, schedule, service
 from .commands import TaskDraft, Timing
 from .listing import page
+from .read import find
 
 
 class New(TaskDraft, Command):
@@ -90,7 +91,7 @@ def register(app):
     def detail(id: str, request: Request):
         with db.snapshot() as conn:
             library = db.identity(conn)
-            row = service.find(conn, library["id"], id)
+            row = find(conn, library["id"], id)
             return response(request, {**links.signed_rows(db, conn, library, [row])[0],
                                       **dates.Clock.read(conn, library).public()})
 
@@ -107,7 +108,7 @@ def register(app):
 
     def modify(id, cmd, request, *, patch):
         def execute(tx):
-            old = service.find(tx.conn, tx.lid, id)
+            old = find(tx.conn, tx.lid, id)
             check(cmd, links.task_proof(db, tx.conn, tx.library, old), cmd.expected_revision)
             service.edit(tx, old, cmd, patch=patch, db=db)
             return links.signed(db, tx, id, cmd.remove_note_ids if patch else ())
@@ -126,7 +127,7 @@ def register(app):
     def schedule_preview(id: str, cmd: Patch, request: Request):
         with db.gate.shared(), db.engine.begin() as conn:
             tx = locked_tx(db, conn)
-            old = service.find(conn, tx.lid, id)
+            old = find(conn, tx.lid, id)
             require(cmd.library_epoch == tx.epoch and not old["cancelled_at"] and not old["trashed_at"],
                     "REVISION_CONFLICT", "Refresh the task")
             check(cmd, links.task_proof(db, conn, tx.library, old), cmd.expected_revision)
@@ -134,7 +135,7 @@ def register(app):
 
     def transition(request, id, cmd, action):
         def execute(tx):
-            old = service.find(tx.conn, tx.lid, id)
+            old = find(tx.conn, tx.lid, id)
             check(cmd, links.task_proof(db, tx.conn, tx.library, old), cmd.expected_revision)
             if action == "undo":
                 service.undo(tx, old, cmd.event_id)

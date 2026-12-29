@@ -1,39 +1,19 @@
 from contextlib import contextmanager
 from sqlalchemy import delete, select, update
-from app.core.types import uid, now, iso
+from app.core.types import uid, now
 from app.core.errors import require
 from app.modules.notes import service as notes
-from app.worker.jobs import publish
+from app.modules.projects.relations import check_blockers
 from app.modules.properties import TASK_FIELDS
 from app.modules.reminders import service as reminders
 from .commands import TaskDraft
+from .links import projected, update_availability
 from .schema import tasks, task_links
-from . import dates
-
-
-def public(t):
-    d = dict(t)
-    d["revision"] = str(d["revision"])
-    for k in ["created_at", "updated_at", "completed_at", "cancelled_at", "trashed_at", "start_utc", "end_utc"]:
-        d[k] = iso(d[k])
-    for k in ["plan_start", "due_date", "start_date"]:
-        d[k] = d[k].isoformat() if d[k] else None
-    d.update(dates.stamp(t))
-    return d
+from . import dates, schedule
 
 
 EDITABLE = ("title", "description", "plan_kind", "plan_start", "due_date")
 SCHEDULE = {"plan_kind", "plan_start", "due_date", "start_date", "start_utc", "end_utc"}
-
-
-def find(conn, lid, id):
-    row = (
-        conn.execute(select(tasks).where(tasks.c.id == id, tasks.c.library_id == lid))
-        .mappings()
-        .first()
-    )
-    require(row, "NOT_FOUND", "Task not found", 404)
-    return row
 
 
 def save(tx, cmd: TaskDraft):
@@ -47,8 +27,6 @@ def save(tx, cmd: TaskDraft):
 
 
 def edit(tx, old, cmd, *, patch, db=None):
-    from . import schedule
-
     require(not old["trashed_at"] and not old["cancelled_at"], "REVISION_CONFLICT", "Inactive task")
     existing = set(tx.conn.scalars(
         select(task_links.c.note_id).where(task_links.c.task_id == old["id"])
@@ -72,7 +50,6 @@ def edit(tx, old, cmd, *, patch, db=None):
             values[k] = getattr(fields, k)
     if "status" in fields.model_fields_set:
         if fields.status != "Todo" and old["status"] == "Todo":
-            from app.modules.projects.relations import check_blockers
             check_blockers(tx, old["id"], False)
         require(not old["completed_at"], "REVISION_CONFLICT", "Reopen the task first")
         values["status"] = fields.status or "Doing"
@@ -87,7 +64,6 @@ def edit(tx, old, cmd, *, patch, db=None):
 
 def transition(tx, old, action, reason=None):
     """在原凭据或转化撤销依赖已核验的同一事务内变更。"""
-    from app.modules.projects.relations import check_blockers
     require(not old["promoted_project_id"], "TASK_PROMOTED", "Task converted to project")
     if action == "complete" and not old["completed_at"]:
         check_blockers(tx, old["id"], True, reason)
@@ -129,8 +105,7 @@ def transition(tx, old, action, reason=None):
 
 
 def undo(tx, old, event_id):
-    from .schedule import event
-    row = event(tx, old, event_id)
+    row = schedule.event(tx, old, event_id)
     require(row["after_revision"] == old["revision"] and row["epoch"] == tx.epoch,
             "REVISION_CONFLICT", "Task changed since the operation")
     if row["action"] == "complete":
@@ -200,17 +175,9 @@ def apply(tx, old, values, add, remove, existing=frozenset(), *, archive=False,
     return {"id": id, "revision": str(rev)}
 
 
-def prune(db, job):
-    from app.modules.notes.history_limit import execute
-
-    publish(db, job, lambda tx: execute(tx, job))
-
-
 @contextmanager
 def set_note_availability(tx, note_ids, available):
     """03 在此上下文内一次更新本批成员与目录，退出时只推进仍在的关系。"""
-    from .links import projected, update_availability
-
     ids = frozenset(note_ids)
     if hasattr(tx, "task_note_batch"):
         require(ids <= tx.task_note_batch, "INVALID_LINK", "Missing batch members")

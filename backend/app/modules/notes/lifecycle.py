@@ -6,6 +6,7 @@ from app.core.errors import require
 from app.core.types import now, iso
 from app.modules.catalog import service as catalog
 from app.modules.catalog.schema import folders, sections
+from app.modules.tasks.service import set_note_availability
 from app.worker.jobs import enqueue
 from .schema import notes, previews
 from . import impact, service
@@ -14,8 +15,6 @@ from .previews import issue, matches
 
 @contextmanager
 def availability(tx, ids, available):
-    from app.modules.tasks.service import set_note_availability
-
     members = frozenset(ids)
     parent = getattr(tx, "availability_scope", None)
     if parent is not None:

@@ -298,9 +298,9 @@ def register(app):
         def action(tx):
             if kind == "task":
                 from app.modules.tasks import links, service as task_service
-                from app.modules.tasks.links import task_proof
-                old = task_service.find(tx.conn, tx.lid, id)
-                check(cmd, task_proof(db, tx.conn, tx.library, old), cmd.expected_revision)
+                from app.modules.tasks.read import find
+                old = find(tx.conn, tx.lid, id)
+                check(cmd, links.task_proof(db, tx.conn, tx.library, old), cmd.expected_revision)
                 task_service.transition(tx, old, "restore")
                 return links.signed(db, tx, id)
             # transact has already checked any supplied version against the locked head.

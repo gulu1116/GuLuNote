@@ -1,16 +1,17 @@
 """任务关联按目标当前可用性投影，保留原始位供 01 原行签名验证。"""
 from collections import defaultdict
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from app.core.errors import require
+from app.core.types import now
 from app.infrastructure.edit import proof, proof_factory
-from app.infrastructure.schema import tombstones
+from app.infrastructure.schema import events, tombstones
 from app.modules.catalog.queries import blocked_folders
 from app.modules.notes.schema import notes
 from app.modules.reminders import service as reminders
 from .schema import task_links as edges, tasks
-from .service import public
+from .read import find, public
 from app.modules.properties import TASK_FIELDS
 
 
@@ -106,10 +107,6 @@ def counts(tx, ids):
 
 
 def update_availability(tx, before, after, available):
-    from sqlalchemy import update
-    from app.core.types import now
-    from app.infrastructure.schema import events
-
     changes = defaultdict(list)
     for (tid, nid), (raw, reason) in after.items():
         require((reason is None) == available, "INVALID_LINK", "Check note availability")
@@ -145,11 +142,8 @@ def update_availability(tx, before, after, available):
 
 
 def signed(db, tx, id, removed=()):
-    from .service import find
     row = find(tx.conn, tx.lid, id)
     result = signed_rows(db, tx.conn, tx.library, [row])[0]
-    from app.infrastructure.schema import events
-
     result["event_id"] = tx.conn.scalar(select(events.c.id).where(
         events.c.library_id == tx.lid, events.c.epoch == tx.epoch,
         events.c.entity_type == "task", events.c.entity_id == id,
