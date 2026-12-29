@@ -1,5 +1,29 @@
+import pytest
+from sqlalchemy import update
+
+from app.core.errors import Problem
+from app.modules.catalog.schema import folders
+from app.modules.catalog.service import paths_for
 from test_notes import post
 from app.core.types import uid
+
+
+def test_breadcrumb_checks_keep_first_folder_error_and_reject_deleted_ancestors(client, db):
+    root = client.get("/api/v1/sections").json()["data"]["items"][0]["root_folder_id"]
+    parent = post(client, "/folders", parent_id=root, name="parent").json()["data"]["id"]
+    child = post(client, "/folders", parent_id=parent, name="child").json()["data"]["id"]
+    missing = uid()
+    with db.engine.begin() as conn:
+        lid = db.identity(conn)["id"]
+        before = paths_for(conn, lid, [child, root, child], verify=True)
+        assert [f["id"] for f in before[child]] == [root, parent, child]
+        conn.execute(update(folders).where(folders.c.id == parent).values(state="trashed"))
+        for ids, code in [([root, child, missing], "NOTE_DELETED"), ([missing, child], "NOT_FOUND")]:
+            with pytest.raises(Problem) as rejected:
+                paths_for(conn, lid, ids, verify=True)
+            assert rejected.value.code == code
+    assert client.get(f"/api/v1/folders/{child}/path").status_code == 410
+    assert client.get(f"/api/v1/folders/{missing}/path").status_code == 404
 
 
 def test_catalog_and_headers_are_lightweight_and_backlinks_are_authoritative(client):

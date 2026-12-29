@@ -56,11 +56,14 @@ def require_folder(found, blocked):
     require(not blocked, "NOTE_DELETED", "目录在回收站或正在删除，请先恢复目录", 410)
 
 
+def _folder_query(lid, *columns):
+    return select(*columns, folders.c.id.in_(blocked_descendants()).label("blocked")).where(
+        folders.c.library_id == lid
+    )
+
+
 def folder(c, lid, id):
-    row = c.execute(
-        select(folders, folders.c.id.in_(blocked_descendants()).label("blocked"))
-        .where(folders.c.id == id, folders.c.library_id == lid)
-    ).mappings().first()
+    row = c.execute(_folder_query(lid, folders).where(folders.c.id == id)).mappings().first()
     require_folder(row, row and row["blocked"])
     return {k: v for k, v in row.items() if k != "blocked"}
 
@@ -68,18 +71,23 @@ def folder(c, lid, id):
 def location(tx, id):
     """Return a verified folder and its section in the same read."""
     row = tx.conn.execute(
-        select(folders.c.id, sections.c.code, folders.c.id.in_(blocked_descendants()).label("blocked"))
+        _folder_query(tx.lid, folders.c.id, sections.c.code)
         .outerjoin(sections, sections.c.id == folders.c.section_id)
-        .where(folders.c.id == id, folders.c.library_id == tx.lid)
+        .where(folders.c.id == id)
     ).first()
     require_folder(row, row and row.blocked)
     return row
 
 
-def paths_for(c, lid, ids):
-    """Read breadcrumbs for folders already checked in this snapshot."""
+def paths_for(c, lid, ids, *, verify=False):
+    """Verify in caller order when the folders were not checked in this snapshot."""
     result = {id: [] for id in ids}
     if result:
+        if verify:
+            query = _folder_query(lid, folders.c.id).where(folders.c.id.in_(result))
+            blocked = dict(c.execute(query).all())
+            for fid in result:
+                require_folder(fid in blocked, blocked.get(fid))
         for fid, id, name in c.execute(
             select(closure.c.descendant_id, folders.c.id, folders.c.name)
             .join(closure, closure.c.ancestor_id == folders.c.id)
@@ -91,8 +99,7 @@ def paths_for(c, lid, ids):
 
 
 def path(c, lid, id):
-    folder(c, lid, id)
-    return paths_for(c, lid, [id])[id]
+    return paths_for(c, lid, [id], verify=True)[id]
 
 
 def create(tx, parent_id, name):

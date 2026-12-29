@@ -8,7 +8,7 @@ from app.core.types import now, digest, iso
 from app.core.errors import require, Problem
 from app.infrastructure.uow import internal
 from app.modules.notes import service as notes
-from app.modules.catalog.service import path
+from app.modules.catalog.service import paths_for
 from app.worker.queue import enqueue, publish, fenced
 from app.infrastructure.schema import jobs
 from .analysis_context import directory_context, analyze_parts, MAX_PARTS
@@ -63,7 +63,8 @@ def plan(tx, cmd, kind, *, config=None, source=None, paths=None):
     if exact or global_search:
         require(cmd.workflow in {"general", "weekly", "compare", "decisions"},
                 "INVALID_INPUT", "请使用问答方式核对所选资料", 422)
-    if exact or scope["kind"] == "selected_notes":
+    selected_notes = exact or scope["kind"] == "selected_notes"
+    if selected_notes:
         ids = scope.get("note_ids", [])
         require(len(set(ids)) == len(ids) == len(scoped),
                 "SCOPE_CHANGED", "所选笔记不可用，请重新选择")
@@ -120,7 +121,7 @@ def plan(tx, cmd, kind, *, config=None, source=None, paths=None):
                 .replace(tzinfo=None)
             )
             candidates = (n for n in candidates if n["updated_at"] >= start)
-        keep_all = agent_mode or cmd.workflow != "general" or exact or scope["kind"] == "selected_notes"
+        keep_all = agent_mode or cmd.workflow != "general" or selected_notes
         candidates = retrieval.best_notes(candidates, terms, note_limit, keep_all)
     rid = str(UUID(digest([tx.lid, tx.epoch, cmd.operation_id])[:32], version=4))
     scope_hash = digest(
@@ -172,9 +173,14 @@ def plan(tx, cmd, kind, *, config=None, source=None, paths=None):
                     existing.add(nid)
                     if len(candidates) == note_limit:
                         break
+    if paths is None:
+        folders_needed = [scope["folder_id"]] if scope["kind"] == "folder" else []
+        folders_needed.extend(n["folder_id"] for n in candidates)
+        # Explicit notes have already passed get_many, including ancestor checks.
+        paths = paths_for(tx.conn, tx.lid, folders_needed, verify=not selected_notes)
     scope_label = "全局依据" if global_search else "全知识库"
     if scope["kind"] == "folder":
-        scope_label = " / ".join(f["name"] for f in path(tx.conn, tx.lid, scope["folder_id"]))
+        scope_label = " / ".join(f["name"] for f in paths[scope["folder_id"]])
     elif scope["kind"] == "section":
         from app.modules.catalog.schema import sections, folders
 
@@ -243,8 +249,7 @@ def plan(tx, cmd, kind, *, config=None, source=None, paths=None):
                 source_revision=n["revision"],
                 content_hash=n["content_hash"],
                 title=n["title"],
-                path_json=[f["name"] for f in (paths[n["folder_id"]] if paths is not None
-                                                else path(tx.conn, tx.lid, n["folder_id"]))],
+                path_json=[f["name"] for f in paths[n["folder_id"]]],
                 metadata_json={
                     **metadata.get(n["id"], {}),
                     "created_at": iso(n["created_at"]),

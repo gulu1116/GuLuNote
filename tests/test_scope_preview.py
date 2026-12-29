@@ -147,6 +147,41 @@ def test_unmatched_notes_require_explicit_selection_or_an_unchanged_citation(cli
     assert [e["note_id"] for e in view["sources"]] == [second["id"]]
 
 
+def test_preview_reads_paths_once_across_folders_and_global_sources(client, sql_calls):
+    _, data = question(client)
+    root = next(s["root_folder_id"] for s in bootstrap(client)["sections"] if s["code"] == "work")
+    expected = {}
+    for i in range(11):
+        name = f"Part {i}"
+        fid = post(client, "/folders", parent_id=root, name=name).json()["data"]["id"]
+        n = post(client, "/notes", title=name, markdown="science", folder_id=fid).json()["data"]
+        expected[n["id"]] = ["工作", name]
+    for selection, size in [({"kind": "folder", "folder_id": root}, 8),
+                        ({"kind": "selected_notes", "note_ids": list(expected)[:5]}, 5),
+                        ({"kind": "all", "include_global": True}, 11)]:
+        sql_calls.clear()
+        _, view = review(client, **dict(data, scope=selection, question="science"))
+        if selection["kind"] == "folder":
+            assert view["scope_label"] == "工作"
+        chosen = [e for e in view["sources"] if e["source_kind"] == "note"]
+        assert len(chosen) == size
+        assert all(e["path_json"] == expected[e["note_id"]] for e in chosen)
+        assert sum("ORDER BY folder_closure.depth DESC" in q for q in sql_calls) == 1
+
+
+def test_preview_checks_missing_folder_only_for_included_notes(client, db):
+    note, data = question(client)
+    data["scope"] = {"kind": "all"}
+    body, _ = review(client, **data)
+    with db.engine.begin() as conn:
+        conn.execute(update(notes).where(notes.c.id == note["id"]).values(folder_id=uid()))
+    result = client.post(API+"scope-preview", json=body)
+    assert result.status_code == 404
+    assert result.json()["error"]["message"] == "目录不存在"
+    _, view = review(client, **dict(data, question="unrelated"))
+    assert not view["sources"]
+
+
 def test_changed_scope(client, db):
     note, data = question(client)
     body, _ = review(client, **data)
