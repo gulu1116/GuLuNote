@@ -70,15 +70,15 @@ def claim(tx, cmd):
     ))
 
 
-def original(db, tx, cid, cmd, *, trash=False):
+def original(tx, cid, cmd, *, trash=False):
     row = access.capture(tx, cid, trash=trash)
-    state = detail(db, tx.conn, tx.library, row)
+    state = detail(tx, row)
     check(cmd, state, cmd.expected_revision)
     return row, state
 
 
-def receipt(db, tx, row):
-    state = detail(db, tx.conn, tx.library, row)
+def receipt(tx, row):
+    state = detail(tx, row)
     return {k: state[k] for k in (
         "id", "revision", "day_key", "edit_token", "projection_state", "note_id", "block_id",
         "library_id", "library_epoch", "authorization_version")}
@@ -102,7 +102,7 @@ def change(tx, row, action, **values):
                         t.c.source_revision == before).values(source_revision=row["revision"]))
 
 
-def create(db, tx, cmd):
+def create(tx, cmd):
     access.permit(tx, "capture")
     require(cmd.markdown.strip() or cmd.asset_ids, "INVALID_INPUT", "Enter text or add a file", 422)
     cid = cmd.capture_id
@@ -111,7 +111,7 @@ def create(db, tx, cmd):
     if old:
         require(old["library_id"] == tx.lid and old["initial_hash"] == fingerprint
                 and old["trashed_at"] is None, "CAPTURE_ID_CONFLICT", "Check the original capture")
-        return receipt(db, tx, old)
+        return receipt(tx, old)
     snapshot = CaptureTime(cid, cmd.captured_at, cmd.timezone, cmd.day_key)
     row = snapshot.verified(original_timezone(tx, cmd.captured_at))
     if cmd.source:
@@ -128,7 +128,7 @@ def create(db, tx, cmd):
         with suppress(Problem, IntegrityError), tx.savepoint():
             diary.attach(tx, row)
             record(tx, cid, "", Markdown(row["body"]), edited_at=cmd.captured_at)
-    return receipt(db, tx, row)
+    return receipt(tx, row)
 
 
 def time_preview(tx, row, state, cmd):
@@ -142,16 +142,16 @@ def time_preview(tx, row, state, cmd):
     return {**values, "preview_token": token["edit_token"]}
 
 
-def mutate(db, tx, cid, cmd, action):
+def mutate(tx, cid, cmd, action):
     access.permit(tx, "capture")
-    row, state = original(db, tx, cid, cmd, trash=action == "restore")
+    row, state = original(tx, cid, cmd, trash=action == "restore")
     values = {}
     if action == "attach-day":
         access.permit(tx, "period")
         if cmd.repair == "detach":
             diary.remove_link(tx, row, broken_only=True)
         elif state["projection_state"] == "attached":
-            return receipt(db, tx, row)
+            return receipt(tx, row)
         else:
             diary.attach(tx, row, cmd.repair)
     elif action == "trash":
@@ -185,4 +185,4 @@ def mutate(db, tx, cid, cmd, action):
         attached = diary.projection(tx.conn, tx.lid, row)["projection_state"] == "attached"
         new_body = row["body"] if attached and not row["trashed_at"] else ""
         record(tx, cid, previous, Markdown(new_body), active="body" in values)
-    return receipt(db, tx, row)
+    return receipt(tx, row)

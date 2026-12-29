@@ -122,7 +122,7 @@ def toggle(body, line, checked):
     return "".join(lines)
 
 
-def documents(db, tx, kind, sources, *, local):
+def documents(tx, kind, sources, *, local):
     if not sources:
         return []
     capture = kind == "capture"
@@ -145,14 +145,14 @@ def documents(db, tx, kind, sources, *, local):
             title = f"速记 · {source['day_key']}" if capture else source["title"]
             result.append(dict(source_type=kind, source_id=sid, origin=None, title=title, path=path,
                                items=shown, total=len(shown), pending=sum(not r["checked"] for r in shown)))
-    origins = (queries.details(db, tx.conn, tx.library, selected, relationships=links) if capture
+    origins = (queries.details(tx, selected, relationships=links) if capture
                else queries.note_origins(tx, selected, links))
     for item, origin in zip(result, origins, strict=True):
         item["origin"] = origin
     return result
 
 
-def groups(db, tx, kind, sid, excluded):
+def groups(tx, kind, sid, excluded):
     access.permit(tx, "inline_todos")
     result = []
     if kind in (None, "note"):
@@ -173,13 +173,13 @@ def groups(db, tx, kind, sid, excluded):
                 )):
                     continue
                 sources.append((n, path))
-            result.extend(documents(db, tx, "note", sources, local=bool(sid)))
+            result.extend(documents(tx, "note", sources, local=bool(sid)))
     if kind in (None, "capture") and access.enabled(tx, "capture"):
         q = select(captures).where(captures.c.library_id == tx.lid, captures.c.trashed_at.is_(None))
         q = q.where(captures.c.capture_id == sid) if sid else q.where(captures.c.body.contains("["))
         for batch in batched(tx.conn.execute(q).mappings(), 512):
             sources = [(r, str(r["day_key"])) for r in batch]
-            result.extend(documents(db, tx, "capture", sources, local=bool(sid)))
+            result.extend(documents(tx, "capture", sources, local=bool(sid)))
     result.sort(key=lambda r: (not r["pending"], r["path"], r["title"], r["source_id"]))
     return dict(items=result, total=sum(r["total"] for r in result),
                 pending=sum(r["pending"] for r in result))
@@ -193,4 +193,4 @@ def register(app):
                 exclude: list[str] = Query(default=[])):
         with db.gate.shared(), db.engine.begin() as conn:
             tx = locked_tx(db, conn)
-            return response(request, groups(db, tx, source_type, source_id, exclude), tx.epoch)
+            return response(request, groups(tx, source_type, source_id, exclude), tx.epoch)

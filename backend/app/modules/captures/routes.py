@@ -31,11 +31,11 @@ def register(app):
 
     @app.post("/api/v1/captures")
     def create(request: Request, cmd: Create):
-        return write(request, cmd, lambda tx: service.create(db, tx, cmd))
+        return write(request, cmd, lambda tx: service.create(tx, cmd))
 
     @app.patch("/api/v1/captures/{id}")
     def patch(request: Request, id: str, cmd: Patch):
-        return write(request, cmd, lambda tx: service.mutate(db, tx, id, cmd, "edit"))
+        return write(request, cmd, lambda tx: service.mutate(tx, id, cmd, "edit"))
 
     @app.post("/api/v1/captures/{id}/time-preview")
     def time_preview(request: Request, id: str, cmd: Patch):
@@ -43,20 +43,20 @@ def register(app):
             tx = locked_tx(db, conn)
             access.permit(tx, "capture")
             access.verify(tx, cmd)
-            row, state = service.original(db, tx, id, cmd)
+            row, state = service.original(tx, id, cmd)
             return response(request, service.time_preview(tx, row, state, cmd), tx.epoch)
 
     @app.post("/api/v1/captures/{id}/attach-day")
     def attach(request: Request, id: str, cmd: Attach):
-        return write(request, cmd, lambda tx: service.mutate(db, tx, id, cmd, "attach-day"))
+        return write(request, cmd, lambda tx: service.mutate(tx, id, cmd, "attach-day"))
 
     @app.post("/api/v1/captures/{id}/trash")
     def trash(request: Request, id: str, cmd: Modify):
-        return write(request, cmd, lambda tx: service.mutate(db, tx, id, cmd, "trash"))
+        return write(request, cmd, lambda tx: service.mutate(tx, id, cmd, "trash"))
 
     @app.post("/api/v1/captures/{id}/restore")
     def restore(request: Request, id: str, cmd: Modify):
-        return write(request, cmd, lambda tx: service.mutate(db, tx, id, cmd, "restore"))
+        return write(request, cmd, lambda tx: service.mutate(tx, id, cmd, "restore"))
 
     def day_record(conn, lib, condition, *, existing=False):
         workflows = features.local(conn, lib, "capture_enabled", "inline_todos_enabled", "period_enabled")
@@ -68,9 +68,9 @@ def register(app):
             return dict(note_id=None, items=[])
         if not note.folder or note.blocked:
             return dict(note_id=None, items=[], projection_state="trashed")
-        rows = conn.execute(diary.entries(lib["id"], note.id, captures)).mappings()
+        query = diary.entries(lib["id"], note.id, captures)
         return dict(note_id=note.id, day_key=str(note.day_key), revision=str(note.revision),
-                    items=queries.details(db, conn, lib, rows, workflows))
+                    items=queries.read_details(db, conn, lib, query, workflows))
 
     @app.get("/api/v1/day-records/by-note/{id}")
     def by_note(request: Request, id: str):

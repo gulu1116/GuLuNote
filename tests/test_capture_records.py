@@ -183,6 +183,24 @@ def test_capture_day_and_replay(client):
     assert len(data(client.get(path))["items"]) == 2
 
 
+def test_capture_edit_checks_and_signs_under_one_locked_head(client, sql_calls):
+    origin = scope(client)
+    cmd = command(origin)
+    data(client.post(API + "/captures", json=cmd))
+    path = API + "/captures"
+    original, = data(client.get(path))["items"]
+    url = path + "/" + original["id"]
+    sql_calls.clear()
+    receipt = data(client.patch(url, json=dict(expected(original), markdown="- [ ] 改写")))
+    reads = [q for q in sql_calls if "library_heads.authorization_version" in q]
+    assert len(reads) == 1 and "FOR UPDATE" in reads[0]
+    current, = data(client.get(path))["items"]
+    assert receipt == {k: current[k] for k in receipt}
+    assert current["markdown"] == "- [ ] 改写"
+    assert client.patch(url, json=dict(expected(original), processed=True)).status_code == 409
+    assert data(client.get(path))["items"] == [current]
+
+
 def test_day_and_by_note_lookups_load_the_bound_diary_body_once(client, sql_calls):
     cmd = command(scope(client))
     row = data(client.post(API + "/captures", json=cmd))

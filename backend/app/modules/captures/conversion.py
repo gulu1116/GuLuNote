@@ -74,11 +74,11 @@ class Confirm(Preview):
     preview_token: str
 
 
-def source(db, tx, kind, sid):
+def source(tx, kind, sid):
     if kind == "capture":
         access.permit(tx, "capture")
         row = access.capture(tx, sid)
-        return row, queries.detail(db, tx.conn, tx.library, row)
+        return row, queries.detail(tx, row)
     access.permit(tx, "inline_todos")
     row = notes.get(tx.conn, tx.lid, sid)
     require(not row["archived_at"] and not TEMPLATES.intersection(
@@ -134,7 +134,7 @@ def selected_content(db, tx, cmd, state, line):
 
 def preview(db, tx, cmd):
     access.verify(tx, cmd)
-    row, state = source(db, tx, cmd.source_type, cmd.source_id)
+    row, state = source(tx, cmd.source_type, cmd.source_id)
     check(cmd, state, cmd.expected_revision)
     if cmd.line_id:
         access.permit(tx, "inline_todos")
@@ -281,10 +281,10 @@ def confirm(db, tx, cmd):
     return result(converted)
 
 
-def undo_state(db, tx, cid):
+def undo_state(tx, cid):
     row = access.conversion(tx, cid)
     require(not row["undone_at"], "REVISION_CONFLICT", "Conversion already removed")
-    source_row, state = source(db, tx, row["source_type"], row["source_id"])
+    source_row, state = source(tx, row["source_type"], row["source_id"])
     try:
         current = target_hash(tx, row["target_type"], row["target_id"])
     except Problem as exc:
@@ -313,8 +313,8 @@ def processed_unchanged(tx, row, revision):
     return previous == revision
 
 
-def undo(db, tx, cid, cmd):
-    snapshot, row, origin, related = undo_state(db, tx, cid)
+def undo(tx, cid, cmd):
+    snapshot, row, origin, related = undo_state(tx, cid)
     check(cmd, snapshot, cmd.expected_revision)
     sid, kind = row["source_id"], row["source_type"]
     other = [item for item in related if item["conversion_id"] != cid]
@@ -359,8 +359,8 @@ def register(app):
     def current(request: Request, id: str):
         with db.gate.shared(), db.engine.begin() as conn:
             tx = locked_tx(db, conn)
-            return response(request, undo_state(db, tx, id)[0], tx.epoch)
+            return response(request, undo_state(tx, id)[0], tx.epoch)
 
     @app.post("/api/v1/conversions/{id}/undo")
     def remove(request: Request, id: str, cmd: Modify):
-        return write_command(request, cmd, lambda tx: undo(db, tx, id, cmd))
+        return write_command(request, cmd, lambda tx: undo(tx, id, cmd))

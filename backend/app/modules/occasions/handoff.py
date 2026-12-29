@@ -79,7 +79,7 @@ def saved_analysis(tx, row):
                 )
 
 
-def preview(db, tx, id):
+def preview(tx, id):
     flags, state = features.read(tx.conn, tx.library)
     require(flags["handoff_enabled"]["value"], "FEATURE_DISABLED", "Local handoff disabled", 403)
     row = notes.get(tx.conn, tx.lid, id)
@@ -89,7 +89,7 @@ def preview(db, tx, id):
     if flags["inline_todos_enabled"]["value"] and not TEMPLATES.intersection(
         path.split("/")
     ):
-        document, = inline.documents(db, tx, "note", [(row, path)], local=True)
+        document, = inline.documents(tx, "note", [(row, path)], local=True)
         existing = {x["line_id"]: x for x in document["origin"]["targets"]}
         for line in document["items"]:
             if line["checked"] or not line["excerpt"].strip():
@@ -184,7 +184,7 @@ def convert_line(db, tx, row, item, choice):
 
 
 def apply(db, tx, id, cmd):
-    row, data = preview(db, tx, id)
+    row, data = preview(tx, id)
     check(cmd, data["proof"], cmd.expected_revision)
     offers = {item["key"]: item for item in data["items"]}
     selected = {x.key for x in cmd.choices}
@@ -261,7 +261,7 @@ def register(app):
     def offers(request: Request, id: str):
         with db.gate.shared(), db.engine.begin() as conn:
             tx = locked_tx(db, conn)
-            _, data = preview(db, tx, id)
+            _, data = preview(tx, id)
             return response(request, data)
 
     @app.post("/api/v1/handoff/{id}")
@@ -273,7 +273,7 @@ def register(app):
         # 明确点击下载或比对时才取得原文。不把原文保存在操作回执中。
         with db.gate.shared(), db.engine.begin() as conn:
             tx = locked_tx(db, conn)
-            row, data = preview(db, tx, id)
+            row, data = preview(tx, id)
             require(
                 (tx.lid, tx.epoch) == (cmd.library_id, cmd.library_epoch),
                 "LIBRARY_EPOCH_CHANGED",

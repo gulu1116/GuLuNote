@@ -8,7 +8,7 @@ from sqlalchemy import select
 
 from app.core.errors import require
 from app.core.types import iso, now
-from app.infrastructure.edit import proof_factory
+from app.infrastructure.uow import SignedSnapshot
 from app.modules.assets.schema import assets, refs
 from app.modules.notes import service as notes
 from app.modules.notes.document_parser import checkboxes
@@ -58,43 +58,53 @@ def note_origins(tx, rows, links):
     return origins
 
 
-def details(db, conn, lib, rows, workflows=None, *, relationships=None):
-    lid = lib["id"]
-    scan = workflows and workflows["inline_todos_enabled"] and workflows["capture_enabled"]
+def read_details(db, conn, lib, query, workflows):
+    snapshot = None
     result = []
-    for batch in batched(rows, 512):
-        ids = [r["capture_id"] for r in batch]
-        files = attachments(conn, lid, ids)
-        links = targets(conn, lid, "capture", ids) if relationships is None else relationships
-        projections = diary.projections(conn, lid, batch)
-        selected = {r["capture_id"] for r in batch if scan and not r["trashed_at"] and "[" in r["body"]}
-        indexed = lines(conn, lid, "capture", selected) if selected else {}
-        sign = proof_factory(db, conn, lib)
-        for row in batch:
-            cid = row["capture_id"]
-            state = dict(
-                capture_id=cid, markdown=row["body"], day_key=str(row["day_key"]),
-                captured_at=iso(row["captured_at"]), synced_at=iso(row["synced_at"]),
-                timezone=row["timezone"], trashed_at=iso(row["trashed_at"]),
-                source=row["source_id"], processed=row["processed"],
-                assets=files[cid], targets=links[cid], **projections[cid],
-            )
-            state.update(sign("capture", {"id": cid, "revision": row["revision"]}, state))
-            if cid in selected:
-                items = indexed[cid]
-                # A capture written with scanning disabled has no trusted line IDs.
-                if not items or items[0]["source_revision"] != row["revision"]:
-                    items = checkboxes(row["body"])
-                state["checkboxes"] = [
-                    dict(position=i["position"], checked=i["checked"], excerpt=i["excerpt"],
-                         line_id=i.get("line_id")) for i in items
-                ]
-            result.append(state)
+    for batch in batched(conn.execute(query).mappings(), 512):
+        if snapshot is None:
+            snapshot = SignedSnapshot(db, conn, lib)
+        result.extend(details(snapshot, batch, workflows))
     return result
 
 
-def detail(db, conn, lib, row):
-    return details(db, conn, lib, [row])[0]
+def details(tx, batch, workflows=None, *, relationships=None):
+    if not batch:
+        return []
+    conn, lid = tx.conn, tx.lid
+    scan = workflows and workflows["inline_todos_enabled"] and workflows["capture_enabled"]
+    result = []
+    ids = [r["capture_id"] for r in batch]
+    files = attachments(conn, lid, ids)
+    links = targets(conn, lid, "capture", ids) if relationships is None else relationships
+    projections = diary.projections(conn, lid, batch)
+    selected = {r["capture_id"] for r in batch if scan and not r["trashed_at"] and "[" in r["body"]}
+    indexed = lines(conn, lid, "capture", selected) if selected else {}
+    for row in batch:
+        cid = row["capture_id"]
+        state = dict(
+            capture_id=cid, markdown=row["body"], day_key=str(row["day_key"]),
+            captured_at=iso(row["captured_at"]), synced_at=iso(row["synced_at"]),
+            timezone=row["timezone"], trashed_at=iso(row["trashed_at"]),
+            source=row["source_id"], processed=row["processed"],
+            assets=files[cid], targets=links[cid], **projections[cid],
+        )
+        state.update(tx.sign("capture", {"id": cid, "revision": row["revision"]}, state))
+        if cid in selected:
+            items = indexed[cid]
+            # A capture written with scanning disabled has no trusted line IDs.
+            if not items or items[0]["source_revision"] != row["revision"]:
+                items = checkboxes(row["body"])
+            state["checkboxes"] = [
+                dict(position=i["position"], checked=i["checked"], excerpt=i["excerpt"],
+                     line_id=i.get("line_id")) for i in items
+            ]
+        result.append(state)
+    return result
+
+
+def detail(tx, row):
+    return details(tx, [row])[0]
 
 
 def timeline(db, conn, lib, workflows, before, days, limit, q, unprocessed, manage, trash):
@@ -116,4 +126,4 @@ def timeline(db, conn, lib, workflows, before, days, limit, q, unprocessed, mana
             start = None
     query = query.order_by(c.c.day_key.desc(), c.c.captured_at.desc(), c.c.capture_id.desc())
     return dict(today=str(today), timezone=lib["timezone"], next_before=str(start) if start else None,
-                items=details(db, conn, lib, conn.execute(query).mappings(), workflows))
+                items=read_details(db, conn, lib, query, workflows))
