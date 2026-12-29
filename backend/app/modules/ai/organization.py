@@ -132,13 +132,11 @@ def apply_group(tx, items):
     existing = current_tags(tx, notes_seen)
     for rid, cmd, a, note in ready:
         note.update(labels[note["id"]])
-        head = tx.head.copy()
         try:
-            with tx.conn.begin_nested():
+            with tx.savepoint():
                 # 外层命令统一去重，每篇保留独立的可撤销记录。
                 results[rid] = _apply(tx, cmd, a, note, uid(), existing[note["id"]])
         except Problem as exc:
-            tx.head = head
             results[rid] = {"error": exc.code}
     return {"items": results}
 

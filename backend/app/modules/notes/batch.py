@@ -158,14 +158,12 @@ def first_tag(tx, name, rows, result, batch_id):
     """Create a tag with the first successful link, never retaining a rolled-back ID."""
     for nid in list(rows):
         row = rows.pop(nid)
-        before = tx.head.copy()
         try:
-            with tx.conn.begin_nested():
+            with tx.savepoint():
                 tag = editing.tag_id(tx, name)
                 editing.amend(tx, row, {}, {tag}, set(), batch_id=batch_id)
             return tag
         except Problem as exc:
-            tx.head = before
             result[nid] = exc.code
 
 

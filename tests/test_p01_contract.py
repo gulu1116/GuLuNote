@@ -32,6 +32,36 @@ def test_locked_signer_has_the_original_scope_and_expires_with_the_transaction(d
                 tx.sign("task", row, ["范围"])
 
 
+def test_savepoint_restores_changes_and_the_authorization_bound_to_the_signer(db):
+    import pytest
+    from app.core.errors import Problem
+    from app.infrastructure.schema import changes
+    from app.infrastructure.uow import locked_tx
+
+    with db.engine.connect() as conn:
+        tx = locked_tx(db, conn)
+        start = tx.head.copy()
+        row = dict(id=uid(), revision=1)
+        original = tx.sign("note", row, [])
+        with pytest.raises(Problem, match="Refresh the library"):
+            with tx.savepoint():
+                tx.change("note", row["id"], 1)
+                tx.bump_tree()
+                tx.head["authorization_version"] += 1
+                tx.sign("note", row, [])
+        assert tx.head == start
+        assert tx.sign("note", row, []) == original
+        with tx.savepoint():
+            tx.change("note", row["id"], 2)
+        seq = start["last_change_seq"] + 1
+        assert tx.head["last_change_seq"] == seq
+        assert conn.execute(select(changes.c.seq, changes.c.revision).where(
+            changes.c.entity_id == row["id"])).all() == [(seq, 2)]
+        tx.head["authorization_version"] += 1
+        with pytest.raises(Problem, match="Refresh the library"):
+            tx.sign("note", row, [])
+
+
 def test_protection(db):
     def counts():
         with db.engine.connect() as conn:

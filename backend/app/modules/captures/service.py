@@ -1,6 +1,7 @@
 """速记原文、归日、附件引用、修订和补投影。"""
 
 import hmac
+from contextlib import suppress
 from datetime import UTC
 
 from sqlalchemy import select, update
@@ -124,14 +125,9 @@ def create(db, tx, cmd):
     from .inline import saved_capture
     saved_capture(tx, row)
     if not cmd.timeline_only and access.enabled(tx, "period"):
-        # 投影失败只撤销子事务，同时还原内存里的变更序列。
-        head = tx.head.copy()
-        try:
-            with tx.conn.begin_nested():
-                diary.attach(tx, row)
-                record(tx, cid, "", Markdown(row["body"]), edited_at=cmd.captured_at)
-        except (Problem, IntegrityError):
-            tx.head = head
+        with suppress(Problem, IntegrityError), tx.savepoint():
+            diary.attach(tx, row)
+            record(tx, cid, "", Markdown(row["body"]), edited_at=cmd.captured_at)
     return receipt(db, tx, row)
 
 

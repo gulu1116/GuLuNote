@@ -63,6 +63,19 @@ class Tx(SignedSnapshot):
         self._log = None
 
     @contextmanager
+    def savepoint(self):
+        """Roll the locked counters back in place so signers still see the same head."""
+        if self._log is not None:
+            raise RuntimeError("Flush the log before opening a savepoint")
+        before = self.head.copy()
+        try:
+            with self.conn.begin_nested():
+                yield
+        except BaseException:
+            self.head.update(before)
+            raise
+
+    @contextmanager
     def batch_log(self):
         """Group adjacent log writes. Flush before any read, savepoint or subsequent batch."""
         if self._log is not None:
