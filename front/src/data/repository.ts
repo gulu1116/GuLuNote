@@ -18,15 +18,18 @@ import {
   notesInScope,
 } from "../lib/domain";
 export const demoMode = import.meta.env.VITE_DATA_MODE === "demo";
-const db = openDB("gulunote-front-v1", 1, {
-  upgrade(db) {
-    db.createObjectStore("library");
-    db.createObjectStore("drafts");
-  },
-});
+let store: ReturnType<typeof openDB>;
+function demoDB() {
+  return store ??= openDB("gulunote-front-v1", 1, {
+    upgrade(db) {
+      db.createObjectStore("library");
+      db.createObjectStore("drafts");
+    },
+  });
+}
 export async function loadLibrary(): Promise<LibraryData> {
   if (!demoMode) return loadServer();
-  const database = await db;
+  const database = await demoDB();
   let data = await database.get("library", "state");
   if (!data) {
     data = seed();
@@ -35,85 +38,90 @@ export async function loadLibrary(): Promise<LibraryData> {
   return data;
 }
 export function applyCommand(data: LibraryData, c: Command): LibraryData {
-  const d = structuredClone(data);
-  const n = "id" in c ? d.notes.find((x) => x.id === c.id) : undefined;
+  // IndexedDB 已返回独立副本。仅复制命令写入的行，保留调用方持有的旧快照。
+  const d = { ...data };
   switch (c.type) {
     case "note.create":
-      d.notes.unshift(c.note);
+      d.notes = [c.note, ...data.notes];
       break;
-    case "note.content": {
-      if (!n) throw Error("原笔记已删除，本机草稿仍保留");
-      n.title = c.title.trim() || "未命名笔记";
-      n.body = c.body;
-      n.updatedAt = new Date().toISOString();
-      n.revision = String(BigInt(n.revision) + 1n);
-      if (c.manual) {
-        const latest = d.versions.find((v) => v.noteId === n.id);
-        if (!latest || latest.title !== n.title || latest.body !== n.body)
-          d.versions.unshift({
-            id: uid(),
-            noteId: n.id,
-            title: n.title,
-            body: n.body,
-            createdAt: n.updatedAt,
-          });
-        const keep = d.versions
-          .filter((v) => v.noteId === n.id)
-          .slice(0, d.preferences.historyLimit)
-          .map((v) => v.id);
-        d.versions = d.versions.filter(
-          (v) => v.noteId !== n.id || keep.includes(v.id),
-        );
-      }
-      break;
-    }
+    case "note.content":
     case "note.rename":
-      if (!n) throw Error("笔记不存在");
-      n.title = c.title.trim() || "未命名笔记";
-      n.revision = String(BigInt(n.revision) + 1n);
-      n.updatedAt = new Date().toISOString();
-      break;
-    case "note.meta":
-      if (!n) throw Error("笔记不存在");
-      Object.assign(n, c.patch);
-      if (n.section === "inbox") n.favorite = false;
-      if (n.folderId) {
-        const folder = d.folders.find((f) => f.id === n.folderId);
-        if (!folder || folder.section !== n.section)
-          throw Error("请选择当前分区中的有效目录");
+    case "history.restore":
+    case "note.meta": {
+      const i = data.notes.findIndex((n) => n.id === c.id);
+      if (i < 0) {
+        if (c.type === "note.content") throw Error("原笔记已删除，本机草稿仍保留");
+        if (c.type === "history.restore") throw Error("版本或笔记已不存在");
+        throw Error("笔记不存在");
       }
-      break;
-    case "note.delete":
-      d.notes = d.notes.filter((x) => x.id !== c.id);
-      d.versions = d.versions.filter((x) => x.noteId !== c.id);
-      d.assets = d.assets.filter((x) => x.noteId !== c.id);
-      break;
-    case "folder.save": {
-      validateFolder(d.folders, c.folder);
-      const existing = d.folders.find((f) => f.id === c.folder.id);
-      if (existing) {
-        const ids = descendants(d.folders, existing.id);
-        d.folders.forEach((f) => {
-          if (ids.has(f.id)) f.section = c.folder.section;
-        });
-        d.notes.forEach((n) => {
-          if (n.folderId && ids.has(n.folderId)) {
-            n.section = c.folder.section;
-            if (n.section === "inbox") n.favorite = false;
-          }
-        });
-        Object.assign(existing, c.folder);
-      } else d.folders.push(c.folder);
+      const n = { ...data.notes[i] };
+      d.notes = data.notes.slice();
+      d.notes[i] = n;
+      if (c.type === "note.meta") {
+        Object.assign(n, c.patch);
+        if (n.section === "inbox") n.favorite = false;
+        if (n.folderId) {
+          const folder = d.folders.find((f) => f.id === n.folderId);
+          if (!folder || folder.section !== n.section)
+            throw Error("请选择当前分区中的有效目录");
+        }
+        break;
+      }
+      if (c.type === "history.restore") {
+        const v = d.versions.find((v) => v.id === c.versionId && v.noteId === c.id);
+        if (!v) throw Error("版本或笔记已不存在");
+        n.title = v.title;
+        n.body = v.body;
+      } else {
+        n.title = c.title.trim() || "未命名笔记";
+        if (c.type === "note.content") n.body = c.body;
+      }
+      n.updatedAt = new Date().toISOString();
+      n.revision = String(BigInt(n.revision) + 1n);
+      if (c.type !== "note.content" || !c.manual) break;
+      const { id: noteId, title, body, updatedAt: createdAt } = n;
+      const latest = d.versions.find((v) => v.noteId === noteId);
+      if (!latest || latest.title !== title || latest.body !== body)
+        d.versions = [{ id: uid(), noteId, title, body, createdAt }, ...d.versions];
+      const keep = new Set(
+        d.versions
+          .filter((v) => v.noteId === noteId)
+          .slice(0, d.preferences.historyLimit)
+          .map((v) => v.id),
+      );
+      d.versions = d.versions.filter((v) => v.noteId !== noteId || keep.has(v.id));
       break;
     }
+    case "folder.save": {
+      const { folder } = c;
+      validateFolder(data.folders, folder);
+      const existing = data.folders.find((f) => f.id === folder.id);
+      if (!existing) {
+        d.folders = [...data.folders, folder];
+        break;
+      }
+      const { section } = folder;
+      const ids = descendants(data.folders, existing.id);
+      d.folders = data.folders.map((f) => {
+        if (f === existing) return { ...f, ...folder };
+        return ids.has(f.id) ? { ...f, section } : f;
+      });
+      d.notes = data.notes.map((n) => {
+        if (!n.folderId || !ids.has(n.folderId)) return n;
+        return { ...n, section, favorite: section === "inbox" ? false : n.favorite };
+      });
+      break;
+    }
+    case "note.delete":
     case "folder.delete": {
-      const ids = descendants(d.folders, c.id);
-      const notes = new Set(
-        d.notes
-          .filter((n) => n.folderId && ids.has(n.folderId))
-          .map((n) => n.id),
-      );
-      d.folders = d.folders.filter((f) => !ids.has(f.id));
+      const notes = new Set<string>();
+      if (c.type === "note.delete") notes.add(c.id);
+      else {
+        const ids = descendants(d.folders, c.id);
+        d.folders = d.folders.filter((f) => !ids.has(f.id));
+        for (const n of d.notes)
+          if (n.folderId && ids.has(n.folderId)) notes.add(n.id);
+      }
       d.notes = d.notes.filter((n) => !notes.has(n.id));
       d.versions = d.versions.filter((v) => !notes.has(v.noteId));
       d.assets = d.assets.filter((a) => !notes.has(a.noteId));
@@ -123,21 +131,9 @@ export function applyCommand(data: LibraryData, c: Command): LibraryData {
     case "task.patch":
     case "task.transition":
     case "task.complete":
+      d.tasks = data.tasks.map((t) => (t.id === c.task.id ? { ...t } : t));
       applyDemoTask(d, c);
       break;
-    case "task.page":
-      break;
-    case "history.restore": {
-      const v = d.versions.find(
-        (v) => v.id === c.versionId && v.noteId === c.id,
-      );
-      if (!v || !n) throw Error("版本或笔记已不存在");
-      n.title = v.title;
-      n.body = v.body;
-      n.revision = String(BigInt(n.revision) + 1n);
-      n.updatedAt = new Date().toISOString();
-      break;
-    }
     case "preferences":
       d.preferences = c.preferences;
       break;
@@ -148,10 +144,8 @@ export function applyCommand(data: LibraryData, c: Command): LibraryData {
   return d;
 }
 export async function execute(c: Command) {
-  if (!demoMode) {
-    return executeServer(c);
-  }
-  const database = await db;
+  if (!demoMode) return executeServer(c);
+  const database = await demoDB();
   const tx = database.transaction("library", "readwrite");
   const data = (await tx.store.get("state")) || seed();
   const next = applyCommand(data, c);
@@ -166,20 +160,19 @@ export async function putDraft(
   epoch?: string,
 ) {
   if (!demoMode) return draftPut(id, title, body, epoch);
-  await (
-    await db
-  ).put("drafts", { id, title, body, updatedAt: Date.now() }, id);
+  const database = await demoDB();
+  await database.put("drafts", { id, title, body, updatedAt: Date.now() }, id);
 }
 export async function getDraft(
   id: string,
   epoch?: string,
 ): Promise<{ title: string; body: string; updatedAt: number } | undefined> {
   if (!demoMode) return draftGet(id, epoch);
-  return (await db).get("drafts", id);
+  return (await demoDB()).get("drafts", id);
 }
 export async function clearDraft(id: string, epoch?: string) {
   if (!demoMode) return draftClear(id, epoch);
-  await (await db).delete("drafts", id);
+  await (await demoDB()).delete("drafts", id);
 }
 export async function uploadAsset(
   noteId: string,
@@ -192,7 +185,7 @@ export async function uploadAsset(
   }
   if (options.signal?.aborted)
     throw new DOMException("上传已取消", "AbortError");
-  const database = await db;
+  const database = await demoDB();
   const tx = database.transaction("library", "readwrite");
   const d: LibraryData = await tx.store.get("state");
   if (!d.notes.some((n) => n.id === noteId)) throw Error("笔记不存在");
@@ -271,7 +264,7 @@ export async function askLibrary(
 }
 export async function restoreDemo(data: LibraryData) {
   if (!demoMode) throw Error("真实知识库恢复需通过服务端预检与恢复任务");
-  const database = await db;
+  const database = await demoDB();
   const tx = database.transaction(["library", "drafts"], "readwrite");
   await tx.objectStore("library").put(data, "state");
   await tx.objectStore("drafts").clear();

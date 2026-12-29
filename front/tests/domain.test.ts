@@ -67,6 +67,37 @@ describe("目录和笔记不变量", () => {
     expect(n.folders.find((f) => f.id === "f-ui")?.section).toBe("study");
     expect(d.folders[0].section).toBe("work");
   });
+  it("修改演示数据保留先前快照，切换事项或目录不污染旧版本", () => {
+    const start = seed();
+    start.notes[0].favorite = true;
+    const before = structuredClone(start);
+    const edited = applyCommand(start, {
+      type: "note.content",
+      id: start.notes[0].id,
+      title: " 手动 ",
+      body: "新内容",
+      manual: true,
+    });
+    const first = structuredClone(edited);
+    const renamed = applyCommand(edited, {
+      type: "note.rename",
+      id: edited.notes[0].id,
+      title: "  ",
+    });
+    expect(renamed.notes[0].title).toBe("未命名笔记");
+    const task = start.tasks[0];
+    const completed = applyCommand(start, { type: "task.complete", task, completed: !task.done });
+    expect(completed.tasks[0].done).toBe(!task.done);
+    const moved = applyCommand(start, {
+      type: "folder.save",
+      folder: { ...start.folders[0], section: "study" },
+    });
+    expect(moved.folders[0].section).toBe("study");
+    expect(start).toEqual(before);
+    expect(edited).toEqual(first);
+    expect(edited.versions[0].title).toBe("手动");
+    expect(edited.versions[0].body).toBe("新内容");
+  });
   it("移入待整理取消收藏，元数据不改正文时间", () => {
     const d = seed();
     d.notes[0].favorite = true;
