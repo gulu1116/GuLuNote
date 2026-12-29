@@ -4,7 +4,7 @@ from fastapi.encoders import jsonable_encoder
 from sqlalchemy import select
 from app.core.errors import require
 from app.core.types import Expected, iso
-from app.http import response, write_command
+from app.http import read_snapshot, write_command
 from app.modules.ai.collections import query
 from app.modules import features
 from app.modules.ai.schema import collections
@@ -113,17 +113,10 @@ def overview(conn, lid, enabled):
 
 
 def register(app):
-    db = app.state.db
-
     def read(request, fn):
-        with (
-            db.gate.shared(),
-            db.snapshot() as conn,
-        ):
-            lib = db.identity(conn)
-            return response(
-                request, jsonable_encoder(fn(conn, lib["id"], switches(conn, lib))), lib["epoch"]
-            )
+        return read_snapshot(
+            request, lambda conn, lib: jsonable_encoder(fn(conn, lib["id"], switches(conn, lib)))
+        )
 
     def write(request, cmd, fn, *args):
         def check(tx):

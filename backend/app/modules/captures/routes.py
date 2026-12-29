@@ -5,7 +5,7 @@ from sqlalchemy import select
 from app.core.errors import Problem, require
 from app.core.types import Write
 from app.infrastructure.uow import locked_tx
-from app.http import response, write_command
+from app.http import read_snapshot, response, write_command
 from app.modules import features
 from app.modules.notes import service as notes
 
@@ -16,11 +16,6 @@ from .schema import period_bindings as p
 
 def register(app):
     db = app.state.db
-
-    def read(request, action):
-        with db.gate.shared(), db.snapshot() as conn:
-            lib = db.identity(conn)
-            return response(request, action(conn, lib), lib["epoch"])
 
     def write(request, cmd, action):
         return write_command(request, cmd, action, legacy_route=request.method + " " + request.url.path)
@@ -34,7 +29,7 @@ def register(app):
             require(workflows["capture_enabled"]["value"],
                     "FEATURE_DISABLED", "Enable capture first", 403)
             return queries.timeline(db, conn, lib, workflows, before, days, limit, q, unprocessed, manage, trash)
-        return read(request, query)
+        return read_snapshot(request, query)
 
     @app.post("/api/v1/captures")
     def create(request: Request, cmd: Create):
@@ -85,11 +80,11 @@ def register(app):
 
     @app.get("/api/v1/day-records/by-note/{id}")
     def by_note(request: Request, id: str):
-        return read(request, lambda conn, lib: day_record(conn, lib, p.c.note_id == id, existing=True))
+        return read_snapshot(request, lambda conn, lib: day_record(conn, lib, p.c.note_id == id, existing=True))
 
     @app.get("/api/v1/day-records/{day_key}")
     def day(request: Request, day_key: date):
-        return read(request, lambda conn, lib: day_record(conn, lib, p.c.day_key == day_key))
+        return read_snapshot(request, lambda conn, lib: day_record(conn, lib, p.c.day_key == day_key))
 
     @app.post("/api/v1/day-records/{day_key}/open")
     def open_record(request: Request, day_key: date, cmd: Write):

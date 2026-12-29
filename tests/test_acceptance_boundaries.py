@@ -8,6 +8,36 @@ from test_notes import post
 from test_capture_records import configure
 
 
+def test_epoch_reads_keep_response_headers_and_maintenance_guards(client, monkeypatch):
+    from app.core.errors import Problem
+
+    nid = post(client, "/notes", title="只读").json()["data"]["id"]
+    cid = post(client, "/resources/clips", excerpt="保留").json()["data"]["id"]
+    paths = [
+        "/captures", "/day-records/2026-12-28", f"/day-records/by-note/{nid}",
+        "/periods/week/2026-12-28", "/reports", "/reports/week",
+        "/reports/time?start=2026-12-28&end=2026-12-28",
+        "/resources", f"/resources/clips/{cid}", f"/writing/{nid}", "/maintenance/check",
+    ]
+    for path in paths:
+        result = client.get("/api/v1" + path)
+        assert result.status_code == 200, path
+        meta = result.json()["meta"]
+        assert meta["library_epoch"] == client.epoch and meta["request_id"]
+        assert result.headers["X-Operation-Replayed"] == "false"
+        assert result.headers["Cache-Control"] == "no-store"
+
+    def unavailable():
+        raise Problem("MAINTENANCE", "Maintenance pending", 423, True)
+
+    monkeypatch.setattr(client.app.state.db.gate, "shared", unavailable)
+    for path in paths:
+        result = client.get("/api/v1" + path)
+        assert result.status_code == 423, path
+        error = result.json()["error"]
+        assert error["code"] == "MAINTENANCE" and error["retryable"] is True
+
+
 def test_deleted_note_does_not_prevent_editing_linked_task(client, db):
     nid = post(client, "/notes", title="临时资料").json()["data"]["id"]
     tid = post(client, "/tasks", title="继续处理", note_ids=[nid]).json()["data"]["id"]

@@ -4,7 +4,7 @@ from fastapi.responses import FileResponse
 from pydantic import Field
 from app.core.types import Command
 from app.core.errors import require
-from app.http import response, write_command
+from app.http import read_snapshot, response, write_command
 from .schema import transfers
 from . import service
 
@@ -42,9 +42,7 @@ def register(app):
         from .diagnostics import counts
 
         require(app.state.management, "LOCAL_ONLY", "Use the management endpoint", 403)
-        with db.gate.shared(), db.snapshot() as conn:
-            lib = db.identity(conn)
-            return response(request, counts(db, conn, lib["id"]), lib["epoch"])
+        return read_snapshot(request, lambda conn, lib: counts(db, conn, lib["id"]))
 
     @app.post("/api/v1/imports/prepare")
     def prepare(cmd: ImportArchive, request: Request):

@@ -27,6 +27,14 @@ def response(request, data, epoch=None, status=200, replayed=False):
     )
 
 
+def read_snapshot(request, action):
+    """Serialize the result and its epoch before maintenance may replace the library."""
+    db = request.app.state.db
+    with db.gate.shared(), db.snapshot() as conn:
+        library = db.identity(conn)
+        return response(request, action(conn, library), library["epoch"])
+
+
 def write_command(request, command, action, *, status=200, read_guard=None, legacy_route=None):
     # Middleware binds the actual method and path. Only older digests sometimes used a full URL path.
     route = legacy_route or access.get()[3]

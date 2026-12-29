@@ -1,6 +1,6 @@
 from fastapi import Request
 from fastapi.encoders import jsonable_encoder
-from app.http import response, write_command
+from app.http import read_snapshot, write_command
 from . import service
 
 
@@ -9,12 +9,7 @@ def register(app):
 
     @app.get("/api/v1/writing/{nid}")
     def read(nid: str, request: Request):
-        with (
-            db.gate.shared(),
-            db.snapshot() as conn,
-        ):
-            lib = db.identity(conn)
-            return response(request, jsonable_encoder(service.read(conn, lib, nid)), lib["epoch"])
+        return read_snapshot(request, lambda conn, lib: jsonable_encoder(service.read(conn, lib, nid)))
 
     @app.post("/api/v1/writing/{nid}")
     def modify(nid: str, cmd: service.Edit, request: Request):
