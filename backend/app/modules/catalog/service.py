@@ -1,6 +1,9 @@
+from collections import defaultdict
+
 from sqlalchemy import select, delete, update
 from app.core.types import uid, name_parts
 from app.core.errors import require
+from app.infrastructure.schema import id_key
 from app.infrastructure.uow import internal
 from .queries import blocked_descendants
 from .schema import sections, folders, closure
@@ -81,21 +84,23 @@ def location(tx, id):
 
 def paths_for(c, lid, ids, *, verify=False):
     """Verify in caller order when the folders were not checked in this snapshot."""
-    result = {id: [] for id in ids}
-    if result:
+    requested = dict.fromkeys(ids)
+    paths = defaultdict(list)
+    if requested:
         if verify:
-            query = _folder_query(lid, folders.c.id).where(folders.c.id.in_(result))
+            query = _folder_query(lid, folders.c.id).where(folders.c.id.in_(requested))
             blocked = dict(c.execute(query).all())
-            for fid in result:
-                require_folder(fid in blocked, blocked.get(fid))
+            for fid in requested:
+                key = id_key(fid)
+                require_folder(key in blocked, blocked.get(key))
         for fid, id, name in c.execute(
             select(closure.c.descendant_id, folders.c.id, folders.c.name)
             .join(closure, closure.c.ancestor_id == folders.c.id)
-            .where(closure.c.library_id == lid, closure.c.descendant_id.in_(result))
+            .where(closure.c.library_id == lid, closure.c.descendant_id.in_(requested))
             .order_by(closure.c.depth.desc())
         ):
-            result[fid].append(dict(id=id, name=name))
-    return result
+            paths[fid].append(dict(id=id, name=name))
+    return {fid: paths[id_key(fid)] for fid in requested}
 
 
 def path(c, lid, id):

@@ -19,6 +19,11 @@ TIME = DATETIME(fsp=6)
 TEXT = LONGTEXT(charset="utf8mb4", collation="utf8mb4_0900_bin")
 
 
+def id_key(value):
+    """Match returned CHAR(36) IDs to caller keys using ascii_bin's PAD SPACE rule."""
+    return value.rstrip(" ") if isinstance(value, str) else value
+
+
 def table(name, *cols, **kw):
     return Table(
         name,

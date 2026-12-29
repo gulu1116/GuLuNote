@@ -1,7 +1,7 @@
 from sqlalchemy import delete, func, select, update
 from app.core.errors import require, Problem
 from app.core.types import uid, now, iso, content_hash
-from app.infrastructure.schema import cursors, tombstones
+from app.infrastructure.schema import cursors, id_key, tombstones
 from app.modules import features
 from app.modules.catalog.schema import folders, sections, closure, note_tags
 from app.modules.catalog.queries import blocked_descendants
@@ -42,7 +42,7 @@ def get_many(c, lid, ids, *, check_only=False, body=True):
     found = {n["id"]: n for n in rows}
     result = []
     for id in ids:
-        n = found.get(id)
+        n = found.get(id_key(id))
         if not n:
             deleted = c.scalar(select(tombstones.c.entity_id).where(
                 tombstones.c.library_id == lid, tombstones.c.entity_id == id

@@ -3,6 +3,7 @@
 from sqlalchemy import select
 from app.core.errors import require
 from app.core.types import digest
+from app.infrastructure.schema import id_key
 from app.modules.search.service import scope_query
 from app.modules.assets.queries import linked_note_asset
 from app.modules.assets.schema import assets, refs
@@ -127,8 +128,7 @@ def asset_rows(tx, ids, query):
         linked_note_asset(refs.c.ref_owner_id == assets.c.owner_note_id),
     ))
     found = {row.id: row for row in rows}
-    # MySQL compares these CHAR identifiers with PAD SPACE.
-    return {id: found.get(id.rstrip(" ") if isinstance(id, str) else id) for id in ids}
+    return {id: found.get(id_key(id)) for id in ids}
 
 
 def require_asset(found):

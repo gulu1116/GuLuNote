@@ -6,6 +6,23 @@ def post(c, path, **data):
     return c.post("/api/v1" + path, json={"operation_id": uid(), "library_epoch": c.epoch, **data})
 
 
+def test_note_and_folder_reads_match_database_id_padding(client):
+    note = post(client, "/notes", title="附件与历史", markdown="A").json()["data"]
+    pairs = [
+        ("folders", note["folder_id"], "path"),
+        ("notes", note["id"], "versions"),
+        ("notes", note["id"], "assets"),
+    ]
+    for resource, id, tail in pairs:
+        base = f"/api/v1/{resource}/{id}"
+        plain = client.get(f"{base}/{tail}")
+        padded = client.get(f"{base}%20%20/{tail}")
+        assert plain.status_code == padded.status_code == 200, tail
+        assert padded.json()["data"] == plain.json()["data"]
+        assert client.get(f"{base}%09/{tail}").status_code == 404
+        assert client.get(f"/api/v1/{resource}/%20{id}/{tail}").status_code == 404
+
+
 def test_save_history_delete(client, db):
     c = client
     n = post(c, "/notes", title="原文", markdown="A\r\n  ").json()["data"]

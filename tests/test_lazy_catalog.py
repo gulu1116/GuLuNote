@@ -17,6 +17,9 @@ def test_breadcrumb_checks_keep_first_folder_error_and_reject_deleted_ancestors(
         lid = db.identity(conn)["id"]
         before = paths_for(conn, lid, [child, root, child], verify=True)
         assert [f["id"] for f in before[child]] == [root, parent, child]
+        padded = paths_for(conn, lid, iter([child + "  ", root, child]), verify=True)
+        assert list(padded) == [child + "  ", root, child]
+        assert padded[child] == padded[child + "  "] == before[child]
         conn.execute(update(folders).where(folders.c.id == parent).values(state="trashed"))
         for ids, code in [([root, child, missing], "NOTE_DELETED"), ([missing, child], "NOT_FOUND")]:
             with pytest.raises(Problem) as rejected:
