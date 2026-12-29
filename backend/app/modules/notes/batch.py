@@ -246,11 +246,11 @@ def trash(tx, params, result, items):
         if signatures[scope.id][0] != params["dependencies"][scope.id]:
             result[scope.id] = "PREVIEW_CHANGED"
         else:
-            valid[scope.id] = scope
+            valid[scope.id] = scope.revision
     with lifecycle.availability(tx, valid, False):
-        for nid, scope in valid.items():
-            lifecycle.recycle(tx, scope)
-            result[nid] = "success"
+        lifecycle.trash_members(tx, notes, valid.items())
+        tx.head["search_revision"] += len(valid)
+        result.update(dict.fromkeys(valid, "success"))
 
 
 def register(app):
