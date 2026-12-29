@@ -153,20 +153,7 @@ def register(app):
 
     @app.post("/api/v1/uploads")
     def create(cmd: New, request: Request):
-        def action(tx):
-            if cmd.writer_id is not None:
-                from app.infrastructure.edit import check
-                from app.modules.notes.proofs import note_proof
-                current = note_proof(db, tx.conn, tx.library, notes.get(tx.conn, tx.lid, cmd.note_id))
-                check(cmd, current, current["revision"])
-                require(cmd.authorization_version == current["authorization_version"] and cmd.writer_id,
-                        "AUTHORIZATION_CHANGED", "请核对上传授权", 403)
-            result = service.create(tx, cmd)
-            if cmd.writer_id is not None:
-                result.update(writer_id=cmd.writer_id, authorization_version=cmd.authorization_version)
-            return result
-
-        return write_command(request, cmd, action)
+        return write_command(request, cmd, lambda tx: service.create(db, tx, cmd))
 
     @app.get("/api/v1/uploads/{id}")
     def status(id: str, request: Request, library_id: str, library_epoch: str, note_id: str | None = None, capture_id: str | None = None):
@@ -339,44 +326,7 @@ def register(app):
 
     @app.post("/api/v1/notes/{id}/assets/{aid}/detach")
     def detach(id: str, aid: str, cmd: Expected, request: Request):
-        def action(tx):
-            n = notes.get(tx.conn, tx.lid, id)
-            require(n["revision"] == int(cmd.expected_revision), "REVISION_CONFLICT", "笔记已变化")
-            a = (
-                tx.conn.execute(
-                    select(assets).where(assets.c.id == aid, assets.c.owner_note_id == id)
-                )
-                .mappings()
-                .first()
-            )
-            require(a, "NOT_FOUND", "附件不存在", 404)
-            require(
-                not tx.conn.scalar(
-                    select(refs.c.asset_id).where(
-                        refs.c.asset_id == aid, refs.c.ref_kind == "current"
-                    )
-                ),
-                "ASSET_IN_USE",
-                "请先从正文移除引用",
-            )
-            require(not tx.conn.scalar(select(refs.c.asset_id).where(
-                refs.c.asset_id == aid, refs.c.ref_kind != "explicit"
-            )), "ASSET_IN_USE", "Draft, upload, history or export still needs the file")
-            tx.conn.execute(
-                delete(refs).where(
-                    refs.c.asset_id == aid, refs.c.ref_kind.in_(["explicit", "pending_insert"])
-                )
-            )
-            tx.change("asset", aid, 1, "detached")
-            tx.head["search_revision"] += 1
-            return {
-                "detached": True,
-                "history_retained": bool(
-                    tx.conn.scalar(select(refs.c.asset_id).where(refs.c.asset_id == aid).limit(1))
-                ),
-            }
-
-        return write_command(request, cmd, action)
+        return write_command(request, cmd, lambda tx: service.detach(tx, id, aid, cmd.expected_revision))
 
     @app.get("/api/v1/notes/{id}/backlinks")
     def backlinks(id: str, request: Request):

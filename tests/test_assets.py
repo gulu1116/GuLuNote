@@ -96,6 +96,62 @@ def test_upload_hash_replay_and_history(client, db):
     assert other.status_code == 422
 
 
+def test_upload_rechecks_policy_and_detach_preserves_all_other_uses(client, db):
+    from sqlalchemy import delete, select
+    from sqlalchemy.dialects.mysql import insert
+
+    from app.infrastructure.schema import settings
+    from app.modules.assets.schema import refs
+
+    note = post(client, "/notes", title="附件所有者", markdown="原文").json()["data"]
+    nid = note["id"]
+    scope = {k: note[k] for k in ("library_id", "authorization_version", "edit_token")}
+    request = dict(scope, note_id=nid, category="attachment", writer_id=uid(),
+                   file_name="clip.MP4", declared_mime="video/mp4", expected_bytes=4, operation_id=uid())
+    first = post(client, "/uploads", **request).json()["data"]
+    assert post(client, "/uploads", **request).json()["data"] == first
+    path = "/uploads/" + first["upload_id"]
+    assert client.put("/api/v1" + path + "/body", content=b"data", headers={
+        "content-type": "application/octet-stream", "x-library-epoch": client.epoch,
+    }).status_code == 200
+
+    def policy(key, value):
+        with db.engine.begin() as conn:
+            conn.execute(insert(settings).values(
+                library_id=note["library_id"], key=key, value_json=value, revision=1,
+            ).on_duplicate_key_update(value_json=value, revision=settings.c.revision + 1))
+
+    policy("attachment_max_bytes", 3)
+    policy("video_extensions", [".webm"])
+    result = post(client, path + "/complete")
+    assert result.status_code == 422 and result.json()["error"]["code"] == "VIDEO_FORMAT_DISABLED"
+    policy("video_extensions", [".mp4"])
+    result = post(client, path + "/complete")
+    assert result.status_code == 413 and result.json()["error"]["code"] == "ATTACHMENT_TOO_LARGE"
+    policy("attachment_max_bytes", 4)
+    aid = post(client, path + "/complete").json()["data"]["asset_id"]
+    detach = f"/notes/{nid}/assets/{aid}/detach"
+
+    def release():
+        return post(client, detach, expected_revision=note["revision"])
+
+    kinds = ("current", "pending_insert", "draft", "version", "export")
+    with db.engine.begin() as conn:
+        conn.execute(refs.insert(), [dict(asset_id=aid, ref_kind=k, ref_owner_id=nid) for k in kinds])
+    for kind in kinds:
+        error = release().json()["error"]
+        assert error["code"] == "ASSET_IN_USE"
+        assert error["message"] == (
+            "请先从正文移除引用" if kind == "current" else "Draft, upload, history or export still needs the file"
+        )
+        with db.engine.begin() as conn:
+            assert conn.scalar(select(refs.c.asset_id).where(refs.c.asset_id == aid, refs.c.ref_kind == "explicit"))
+            conn.execute(delete(refs).where(refs.c.asset_id == aid, refs.c.ref_kind == kind))
+    for _ in range(2):
+        assert release().json()["data"] == {"detached": True, "history_retained": False}
+    assert (db.asset_root / aid / "original").read_bytes() == b"data"
+
+
 def test_parser_excludes_code():
     id = uid()
     assert parse(f"```md\n![fake](asset:{id})\n```")[1] == set()

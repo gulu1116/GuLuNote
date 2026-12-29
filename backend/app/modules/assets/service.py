@@ -11,7 +11,9 @@ from app.core.types import uid, now, uuid_v4
 from app.modules.ai.withdrawal import invalidate
 from app.modules import features
 from app.modules.notes import service as notes
+from app.infrastructure.edit import check
 from app.modules.notes.document_parser import locations
+from app.modules.notes.proofs import note_proof
 from app.modules.notes.schema import notes as note_table, versions
 from app.worker.jobs import publish
 from .dependencies import dependencies
@@ -55,7 +57,7 @@ def get_upload(tx, id):
     return dict(u)
 
 
-def video_allowed(tx, name, mime):
+def check_attachment(tx, name, mime, size):
     extension = Path(name).suffix.lower()
     if mime.lower().startswith("video/") or extension in {
         ".mp4",
@@ -77,6 +79,12 @@ def video_allowed(tx, name, mime):
             "此视频格式未启用，可在文件与存储设置中调整",
             422,
         )
+    require(
+        size <= features.setting(tx.conn, tx.library, "attachment_max_bytes"),
+        "ATTACHMENT_TOO_LARGE",
+        "附件超过当前大小上限",
+        413,
+    )
 
 
 def require_id(value, label):
@@ -86,8 +94,14 @@ def require_id(value, label):
         raise Problem("INVALID_INPUT", f"Invalid {label}", 422) from None
 
 
-def create(tx, cmd):
-    cid = getattr(cmd, "capture_id", None)
+def create(db, tx, cmd):
+    if cmd.writer_id is not None:
+        owner = notes.get(tx.conn, tx.lid, cmd.note_id, body=False)
+        current = note_proof(db, tx.conn, tx.library, owner)
+        check(cmd, current, current["revision"])
+        require(cmd.authorization_version == current["authorization_version"] and cmd.writer_id,
+                "AUTHORIZATION_CHANGED", "请核对上传授权", 403)
+    cid = cmd.capture_id
     require((cid is None) != (cmd.note_id is None), "INVALID_INPUT", "Choose one owner", 422)
     if cid is not None:
         from app.modules.captures import access
@@ -98,16 +112,10 @@ def create(tx, cmd):
                 "AUTHORIZATION_CHANGED", "Check capture permissions", 403)
         require(not tx.conn.scalar(select(captures.c.capture_id).where(captures.c.capture_id == cid)),
                 "REVISION_CONFLICT", "Capture already exists")
-    else:
+    elif cmd.writer_id is None:
         notes.require_notes(tx.conn, tx.lid, cmd.note_id)
     if cmd.category == "attachment":
-        video_allowed(tx, cmd.file_name, cmd.declared_mime)
-        require(
-            cmd.expected_bytes <= features.setting(tx.conn, tx.library, "attachment_max_bytes"),
-            "ATTACHMENT_TOO_LARGE",
-            "附件超过当前大小上限",
-            413,
-        )
+        check_attachment(tx, cmd.file_name, cmd.declared_mime, cmd.expected_bytes)
     id, aid = uid(), uid()
     tx.conn.execute(
         uploads.insert().values(
@@ -126,7 +134,10 @@ def create(tx, cmd):
             final_key=aid + "/original",
         )
     )
-    return {"upload_id": id}
+    result = {"upload_id": id}
+    if cmd.writer_id is not None:
+        result.update(writer_id=cmd.writer_id, authorization_version=cmd.authorization_version)
+    return result
 
 
 def complete(db, tx, u):
@@ -135,13 +146,7 @@ def complete(db, tx, u):
         return {"asset_id": u["reserved_asset_id"], "state": "ready"}
     require(u["state"] == "received", "UPLOAD_NOT_READY", "上传尚未完整接收", 422)
     if u["category"] == "attachment":
-        video_allowed(tx, u["original_name"], u["declared_mime"])
-        require(
-            u["received_bytes"] <= features.setting(tx.conn, tx.library, "attachment_max_bytes"),
-            "ATTACHMENT_TOO_LARGE",
-            "附件超过当前大小上限",
-            413,
-        )
+        check_attachment(tx, u["original_name"], u["declared_mime"], u["received_bytes"])
     aid = u["reserved_asset_id"]
     dest = db.asset_root / u["final_key"]
     src = db.config.root / u["temp_key"]
@@ -211,6 +216,22 @@ def saved(tx, n, document):
         ))
         require(set(ready) == ids, "ASSET_NOT_READY", "图片或附件不属于当前笔记，或已不可用", 422)
     write_links(tx, n["id"], document)
+
+
+def detach(tx, nid, aid, revision):
+    owner = notes.get(tx.conn, tx.lid, nid, body=False)
+    require(owner["revision"] == int(revision), "REVISION_CONFLICT", "笔记已变化")
+    # The head lock protects this set until commit. A row with no references is still detachable.
+    kinds = set(tx.conn.scalars(select(refs.c.ref_kind).distinct().select_from(
+        assets.outerjoin(refs, assets.c.id == refs.c.asset_id)
+    ).where(assets.c.id == aid, assets.c.owner_note_id == nid)))
+    require(kinds, "NOT_FOUND", "附件不存在", 404)
+    require("current" not in kinds, "ASSET_IN_USE", "请先从正文移除引用")
+    require(kinds <= {None, "explicit"}, "ASSET_IN_USE", "Draft, upload, history or export still needs the file")
+    tx.conn.execute(delete(refs).where(refs.c.asset_id == aid, refs.c.ref_kind == "explicit"))
+    tx.change("asset", aid, 1, "detached")
+    tx.head["search_revision"] += 1
+    return {"detached": True, "history_retained": False}
 
 
 def backlinks(conn, lid, target):
