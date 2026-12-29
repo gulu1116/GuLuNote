@@ -15,6 +15,28 @@ def test_summary_anchors_are_content_checked():
     assert span("quarter", date(2026, 12, 17)) == (date(2026, 10, 1), date(2027, 1, 1), "2026-Q4")
 
 
+def test_leading_summary_skips_unrelated_markdown_but_embedded_blocks_still_parse(monkeypatch):
+    from app.modules.notes.document_parser import parser
+
+    text = block_text([("完成", uid(), "发布计划")])
+    previous = digest(text)
+    parsed = []
+    original = parser.parse
+
+    def read(body):
+        parsed.append(len(body))
+        return original(body)
+
+    monkeypatch.setattr(parser, "parse", read)
+    assert locate(text + "\n\n" + "手写内容\n\n" * 1024, previous)[0] == "intact"
+    assert locate(text + "\n\n" + text, previous)[0] == "edited"
+    assert locate(text.replace("发布", "改过"), previous)[0] == "edited"
+    assert not parsed
+    fenced = f"前置文字\n\n```\n{text}\n```"
+    assert locate(fenced, previous)[0] == "edited"
+    assert locate("前置文字\n\n" + text, previous)[0] == "intact"
+
+
 def test_one_iso_week_and_protected_updates(client):
     boot = client.get("/api/v1/bootstrap").json()["data"]
     scope = {k: boot[k] for k in ("library_id", "library_epoch", "authorization_version")}

@@ -109,16 +109,18 @@ def block_text(rows):
 
 def locate(body, previous_hash):
     # 只覆盖独立、唯一、未经手改的 Markdown 段落，散列不混入可编辑正文。
-    from app.modules.notes.document_parser import parser
-
     if not re.search(r"^## 周期汇总$", body, re.M):
         return "missing", None
     match = re.search(r"^## 周期汇总\n\n.*?\n\n---$", body, re.M | re.S)
     if not match or body.count("## 周期汇总") != 1 or digest(match[0]) != previous_hash:
         return "edited", None
-    line = body.count("\n", 0, match.start())
-    if not any(t.type == "heading_open" and t.map[0] == line for t in parser.parse(body)):
-        return "edited", None
+    # The exact first-line ATX heading cannot be inside a fenced block.
+    if match.start():
+        from app.modules.notes.document_parser import parser
+
+        line = body.count("\n", 0, match.start())
+        if not any(t.type == "heading_open" and t.map[0] == line for t in parser.parse(body)):
+            return "edited", None
     return "intact", match
 
 
