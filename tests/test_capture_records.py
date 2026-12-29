@@ -1,40 +1,15 @@
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime, timedelta
-from zoneinfo import ZoneInfo
+from datetime import UTC, datetime
 
 from app.core.types import uid
-from app.modules.captures.calendar import day_key
-
-
-API = "/api/v1"
-
-
-def data(response):
-    assert response.status_code < 300, response.text
-    return response.json()["data"]
-
-
-def scope(client):
-    boot = data(client.get(API + "/bootstrap"))
-    return {k: boot[k] for k in ("library_id", "library_epoch", "authorization_version")}
-
-
-def expected(item):
-    return {"operation_id": uid(), "expected_revision": item["revision"],
-            **{k: item[k] for k in ("library_id", "library_epoch", "authorization_version", "edit_token")}}
-
-
-def command(origin, days=1, body="相同内容"):
-    zone = "Asia/Shanghai"
-    at = datetime.now(ZoneInfo(zone)).replace(hour=23, minute=59, second=0, microsecond=0)
-    at -= timedelta(days=days)
-    return dict(**origin, capture_id=uid(), operation_id=uid(), captured_at=at.isoformat(),
-                timezone=zone, day_key=str(day_key(at, zone)), markdown=body)
+from api_client import API, data, expected, post
+from settings_commands import configure
+from trash_commands import recycle
+from capture_commands import command, scope
 
 
 def test_export_does_not_expand_a_second_diary_marker_inside_capture_text(client, db, tmp_path):
     import zipfile
-    from test_notes import post
     from app.worker.main import run_once
 
     payload = command(scope(client))
@@ -60,8 +35,6 @@ def test_export_does_not_expand_a_second_diary_marker_inside_capture_text(client
 
 
 def test_import_changes_only_real_links_to_missing_capture_sources(client):
-    from test_notes import post
-
     record = command(scope(client))
     data(client.post(API + "/captures", json=record))
     active = f"[16:30](#capture-source-{record['capture_id']})"
@@ -223,8 +196,6 @@ def test_capture_reuses_unchanged_diary_and_returns_fresh_proofs(client, sql_cal
 
 
 def test_capture_attachment_validates_once_then_signs_the_saved_diary(client, sql_calls):
-    from test_note_lifecycle import recycle
-
     lib = scope(client)
     cmd = command(lib)
     path = API + "/day-records/" + cmd["day_key"]
@@ -316,8 +287,6 @@ def test_day_projection_starts_with_the_binding_and_hides_unavailable_notes(clie
 
 
 def test_capture_timeline_distinguishes_broken_and_unavailable_days(client):
-    from test_note_lifecycle import recycle
-
     origin = scope(client)
     url = API + "/captures"
     for age in range(1, 6):
@@ -365,18 +334,6 @@ def test_capture_windows_and_untrusted_zone(client):
     assert [x["markdown"] for x in second["items"]] == ["31", "60"]
     assert not second["next_before"]
     assert len(data(client.get(url, params={"manage": True}))["items"]) == 4
-
-
-def configure(client, **changes):
-    boot = data(client.get(API + "/bootstrap"))
-    settings = data(client.get(API + "/settings"))
-    payload = dict(**scope(client), operation_id=uid(),
-                   expected_revision=boot["capabilities"]["feature_state"]["revision"],
-                   changes=[dict(key=k, value=v, expected_revision=settings[k]["revision"])
-                            for k, v in changes.items()])
-    preview = data(client.post(API + "/settings/preview", json=payload))
-    payload.update({k: preview[k] for k in ("edit_token", "confirmed", "expires")})
-    data(client.post(API + "/settings/batch", json=payload))
 
 
 def test_capture_workflows_and_current_readability(client):

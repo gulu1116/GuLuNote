@@ -9,10 +9,10 @@ import pytest
 from app.core.types import now, uid
 from app.modules.assets import routes
 from app.modules.assets.schema import assets
-from test_note_lifecycle import recycle
-from test_notes import post
-from test_p01_thumbnails import upload_image
-from test_trash_restore_auth import snapshot
+from api_client import post
+from trash_commands import recycle
+from asset_commands import upload_image
+from library_state import snapshot
 
 
 @pytest.mark.parametrize("change", ["missing", "short", "long", "digest"])

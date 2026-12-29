@@ -10,9 +10,9 @@ from app.modules.projects.schema import relations
 from app.modules.reminders.schema import reminders
 from app.modules.resources.schema import outcomes
 from app.modules.tasks.schema import task_links
-from test_notes import post
-from test_projects import send, view
-from test_resources import submit
+from api_client import post
+from note_commands import submit_resource as submit
+from project_commands import send, view
 
 
 def membership_snapshot(client):

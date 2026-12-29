@@ -1,18 +1,19 @@
 """Recovery authorizes the first write, including when an older client reconnects."""
 from unittest.mock import patch
 
-from sqlalchemy import select, update
+from sqlalchemy import update
 
 from app.core.types import now, uid
 from app.infrastructure import uow
 from app.operations import transact
-from app.infrastructure.schema import heads, metadata, receipts
+from app.infrastructure.schema import heads, receipts
 from app.modules.notes import lifecycle
 from app.modules.notes.routes import RecoverGroup
 from app.modules.tasks import service as task_service
 from app.modules.tasks.schema import task_links, tasks
-from test_note_lifecycle import read_restore, recycle
-from test_notes import post
+from api_client import post
+from trash_commands import read_restore, recycle
+from library_state import snapshot
 
 
 def commit_old_restore(db, kind, group, command):
@@ -20,12 +21,6 @@ def commit_old_restore(db, kind, group, command):
     route = f"POST /trash/{kind}/{group}/restore"
     cmd = RecoverGroup(**command)
     return transact(db, cmd, route, lambda tx: lifecycle.restore(tx, group, kind, cmd)).data
-
-
-def snapshot(db):
-    with db.engine.connect() as conn:
-        return {name: conn.execute(select(table).order_by(*table.primary_key)).all()
-                for name, table in metadata.tables.items()}
 
 
 def exercise_restore(client, db, kind):

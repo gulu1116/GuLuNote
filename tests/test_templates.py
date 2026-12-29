@@ -1,6 +1,7 @@
 from app.core.types import uid
 from sqlalchemy import select
 from app.modules.notes.schema import versions
+from project_commands import send, view
 
 
 def save(c, proof, *, op=None, **data):
@@ -25,7 +26,6 @@ def read(c):
 def test_project_and_template_proofs_use_the_same_snapshot_but_stay_scoped(client, db, sql_calls):
     from app.infrastructure.edit import proof
     from app.infrastructure.schema import heads
-    from test_projects import send, view
 
     sql_calls.clear()
     templates = read(client)["proof"]
@@ -106,7 +106,6 @@ def test_republish_only_changes_the_chosen_template_and_rejects_wrong_kind(clien
 def test_template_tasks_keep_failure_order_atomicity_events_and_replay(client, db, sql_calls):
     from app.infrastructure.schema import changes, events
     from app.modules.tasks.schema import tasks
-    from test_projects import view
 
     steps = [dict(title=f"  步骤 {i} ", day="2026-12-26") for i in range(100)]
     proof = read(client)["proof"]

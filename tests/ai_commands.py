@@ -1,7 +1,11 @@
 """Exercise the feature and review steps through the same API used by the editor."""
 
 from app.core.types import uid
-from test_workspace import batch, bootstrap, preview
+from api_client import bootstrap, post
+from library_state import drain_automation
+from settings_commands import batch, preview
+
+API = "/api/v1/ai/"
 
 
 def enable(client, value=True):
@@ -20,3 +24,66 @@ def confirmed_post(client, route, **body):
     review = response.json()["data"]
     body.update(expires=review["expires"], confirmation=review["confirmation"])
     return client.post("/api/v1" + route, json=body)
+
+
+def send(client, route, **body):
+    result = confirmed_post(client, route, **body)
+    assert result.status_code == 202, result.text
+    return result.json()["data"]
+
+
+def review(client, route="questions", **values):
+    boot = bootstrap(client)
+    body = dict(operation_id=uid(), library_epoch=client.epoch, library_id=boot["library_id"],
+                authorization_version=boot["authorization_version"],
+                expected_provider_revision="1", **values)
+    result = client.post(API+"scope-preview", json=body)
+    assert result.status_code == 200, result.text
+    data = result.json()["data"]
+    return dict(body, confirmation=data["confirmation"], expires=data["expires"]), data["previews"][0]
+
+
+def submit(client, body, route="questions"):
+    result = client.post(API+route, json=body)
+    assert result.status_code == 202, result.text
+    return result.json()["data"]
+
+
+def application(result):
+    origin = result["apply_origin"]
+    return dict(source_revision=origin["revision"], **{
+        key: origin[key] for key in (
+            "library_id", "authorization_version", "edit_token", "tree_revision", "content_hash"
+        )
+    })
+
+
+def rule_setup(client, db, mode="suggest", limit=20):
+    enable(client)
+    roots = {
+        s["code"]: s["root_folder_id"]
+        for s in client.get("/api/v1/sections").json()["data"]["items"]
+    }
+    provider = post(client, "/providers", display_name="模拟", kind="mock").json()["data"]
+    check = post(client, f"/providers/{provider['id']}/test", expected_revision="1")
+    assert check.status_code == 200
+    drain_automation(db)
+    state = batch(client, preview(client, {"automation_enabled": True}))["feature_state"]
+    assert state["automation"]
+    client.headers["X-Feature-Version"] = state["version"]
+    values = dict(
+        name="数据库整理",
+        source_folder_id=roots["inbox"],
+        provider_id=provider["id"],
+        mode=mode,
+        keywords=["MySQL"],
+        enabled=True,
+        daily_limit=limit,
+        **(
+            {"target_folder_id": roots["work"], "tag_names": ["数据库"]}
+            if mode == "organize"
+            else {}
+        ),
+    )
+    rule = post(client, "/ai/organization/rules", **values).json()["data"]
+    return rule, values, roots

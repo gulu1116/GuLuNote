@@ -2,14 +2,13 @@ import json
 from datetime import date, datetime
 
 
-from ai_commands import confirmed_post, enable
 from app.modules.ai import service
 from app.modules.ai.global_context import window
 from app.modules.tasks import dates
-from test_knowledge_discovery import drain
-from test_notes import post
-from test_projects import send
-from test_scope_preview import review, submit
+from api_client import post
+from ai_commands import confirmed_post, enable, review, submit
+from library_state import drain
+from project_commands import send
 
 GLOBAL = dict(kind="all", include_global=True)
 API = "/api/v1/ai/"

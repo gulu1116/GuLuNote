@@ -2,14 +2,10 @@ import json
 from app.core.types import uid
 from app.modules.ai import service
 from app.worker.main import run_once
-from test_notes import post
-from test_note_lifecycle import recycle
-from test_object_fields import command
-from test_readable_history import enable, send
-
-
-def put(c, path, **fields):
-    return c.put("/api/v1" + path, json={"operation_id": uid(), "library_epoch": c.epoch, **fields})
+from api_client import command, post
+from trash_commands import recycle
+from ai_commands import enable, send
+from note_commands import edit, put
 
 
 def setup(c):
@@ -35,24 +31,6 @@ def ask(c, db, p, n, workflow, **fields):
     id = r["request_id"]
     assert run_once(db)
     return c.get("/api/v1/ai/requests/" + id).json()["data"]
-
-
-def edit(c, n, text):
-    current = c.get("/api/v1/notes/" + n["id"]).json()["data"]
-    r = put(
-        c,
-        f"/notes/{n['id']}/content",
-        writer_id=uid(),
-        client_seq="1",
-        base_revision=current["revision"],
-        library_id=current["library_id"],
-        edit_token=current["edit_token"],
-        base_content_hash=current["content_hash"],
-        save_kind="auto",
-        title=current["title"],
-        markdown=text,
-    )
-    assert r.status_code == 200, r.text
 
 
 def test_smart_collection_preview_is_whitelisted_and_never_moves_notes(client):

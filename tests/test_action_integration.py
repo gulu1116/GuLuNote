@@ -1,8 +1,10 @@
 from hashlib import sha256
 from app.core.types import uid
 from app.supervisor.inventory import capture
-from test_capture_records import API, data, scope, command, expected
-from test_workspace import preview, batch, bootstrap
+from api_client import API, bootstrap, data, expected, post
+from settings_commands import batch, preview
+from trash_commands import recycle, restore_group
+from capture_commands import command, group, prepare, scope
 
 
 def original_attachment(client, db):
@@ -81,8 +83,6 @@ def test_purge_day_keeps_capture_and_original(client, db, tmp_path):
     from app.supervisor.backup import backup
     from app.supervisor.inventory import read_package
     from app.worker.main import run_once
-    from test_note_lifecycle import recycle, restore_group
-    from test_notes import post
 
     row, item, download = original_attachment(client, db)
     nid = row["note_id"]
@@ -119,7 +119,6 @@ def test_p02_trial_restore_with_capture_and_history(client, db, tmp_path):
     from restore_trial import restore_trial
     from app.supervisor.backup import backup
     from app.supervisor.inventory import read_package
-    from test_capture_conversions import prepare
 
     row, item, _ = original_attachment(client, db)
     source = data(client.get(API + "/captures?manage=true"))["items"][0]
@@ -165,7 +164,6 @@ def test_p02_trial_restore_with_capture_and_history(client, db, tmp_path):
 def _note_image(client, nid, color):
     from io import BytesIO
     from PIL import Image
-    from test_notes import post
 
     stream = BytesIO()
     Image.new("RGB", (12, 8), color).save(stream, format="PNG")
@@ -193,8 +191,6 @@ def _note_image(client, nid, color):
 
 
 def _convert_note_line(client):
-    from test_capture_conversions import group, prepare
-    from test_notes import post
 
     note = data(post(client, "/notes", title="图文来源"))
     nid = note["id"]

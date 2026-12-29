@@ -4,19 +4,10 @@ from app.modules.ai import service
 from app.modules.ai.organization_routes import Batch
 from app.modules.ai.schema import operations
 from app.worker.main import run_once
-from test_notes import post
-from test_note_lifecycle import recycle
-from test_object_fields import command
-from test_readable_history import enable, send
-
-
-def application(result):
-    origin = result["apply_origin"]
-    return dict(source_revision=origin["revision"], **{
-        key: origin[key] for key in (
-            "library_id", "authorization_version", "edit_token", "tree_revision", "content_hash"
-        )
-    })
+from api_client import command, post
+from trash_commands import recycle
+from ai_commands import application, enable, send
+from library_state import snapshot
 
 
 def prepare(client, db, monkeypatch):
@@ -121,8 +112,6 @@ def test_undo_refuses_to_overwrite_later_move(client, db, monkeypatch):
 
 
 def test_undo_to_inbox_preserves_later_favorite(client, db, monkeypatch):
-    from test_trash_restore_auth import snapshot
-
     note, target, applied = prepare(client, db, monkeypatch)
     path = "/api/v1/notes/" + note["id"]
     current = client.get(path).json()["data"]

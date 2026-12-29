@@ -7,19 +7,9 @@ from app.infrastructure.schema import events
 from app.infrastructure.uow import locked_tx
 from app.modules.features import store
 from app.core.types import uid
-from test_capture_records import command, data, expected, scope, API
-from test_notes import post
-
-
-def history(db, enabled):
-    with db.engine.begin() as c:
-        tx = locked_tx(db, c)
-        store(tx, dict(word_history_enabled=enabled, activity_history_enabled=enabled))
-
-
-def stats(c):
-    day = datetime.now(ZoneInfo("Asia/Shanghai")).date()
-    return data(c.get(API + f"/reports/time?start={day}&end={day}"))["time"]
+from api_client import API, data, expected, post
+from capture_commands import command, scope
+from time_commands import history, stats
 
 
 def test_capture_words_replay_trash_restore(client, db):

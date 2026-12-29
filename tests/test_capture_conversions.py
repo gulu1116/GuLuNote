@@ -5,29 +5,16 @@ from app.core.types import uid
 from app.modules.assets.schema import assets, refs
 from app.modules.captures.schema import conversions
 from app.modules.tasks.schema import tasks
-from test_capture_records import API, command, data, expected, scope
-from test_capture_selection import upload_image
+from api_client import API, data, edit_scope, expected, post
+from settings_commands import configure
+from trash_commands import recycle
+from capture_commands import command, group, prepare, scope, upload_image
+from project_commands import view
 
 
 def capture(client, text):
     data(client.post(API + "/captures", json=command(scope(client), body=text)))
     return data(client.get(API + "/captures?manage=true"))["items"][0]
-
-
-def group(client, sid, kind="capture"):
-    return data(client.get(API + "/inline-todos", params={
-        "source_type": kind, "source_id": sid}))["items"][0]
-
-
-def prepare(client, source, *, kind="capture", target="task", line=None, another=False, fields=None):
-    payload = {**expected(source), "source_id": source["id"], "source_type": kind,
-               "target_type": target, "fields": fields or {}, "another": another,
-               "asset_ids": [a["id"] for a in source.get("assets", [])]}
-    if line:
-        payload.update(block_id=line["block_id"], line_id=line["line_id"],
-                       line_hash=line["line_hash"], checked_before=line["checked"])
-    preview = data(client.post(API + "/conversions/preview", json=payload))
-    return {**payload, "operation_id": uid(), "preview_token": preview["preview_token"]}
 
 
 def undo(client, row):
@@ -164,8 +151,6 @@ def test_concurrent_line_change_and_document_reorder(client):
 
 
 def test_conversion_batches_link_checks_and_keeps_the_signed_order(client, sql_calls):
-    from test_notes import post
-
     ids = [data(post(client, "/notes", title=f"目标{i}", markdown="正文" * 500))["id"] for i in range(12)]
     source = capture(client, "新任务")
     links = ids[::-1] + [ids[3], ids[1]]
@@ -202,10 +187,6 @@ def test_empty_conversion_tags_are_signed_without_fetching_the_tag_table(client,
 
 
 def test_linked_notes_are_rechecked_on_confirm_with_original_failure_order(client):
-    from test_notes import post
-    from test_note_lifecycle import recycle
-    from test_note_recovery import scope as edit_scope
-
     doc = data(post(client, "/notes", title="关联", markdown="不可改"))
     key = doc["id"]
     source = capture(client, "待转换")
@@ -250,8 +231,6 @@ def test_inline_document_groups_and_tool_scope(client):
 
 
 def test_inline_rebuild_after_disabled_scanning_preserves_distinct_sources(client):
-    from test_capture_records import configure
-
     configure(client, inline_todos_enabled=False)
     origin = scope(client)
     body = "- [ ] 同名\n- [x] 同名\n\n```\n- [ ] 示例\n```"
@@ -437,7 +416,6 @@ def test_capture_attachment_only_follows_whole_record(client):
 
 
 def test_capture_project_retry_and_unlink(client):
-    from test_projects import view
     source = capture(client, "开题准备\n整理大纲")
     cmd = prepare(client, source, target="project")
     result = data(client.post(API + "/conversions", json=cmd))

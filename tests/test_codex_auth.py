@@ -5,7 +5,7 @@ from app.infrastructure.schema import receipts
 from app.main import create_app
 from app.modules.ai import codex
 from app.core.types import uid
-from test_notes import post
+from api_client import post
 from ai_commands import confirmed_post, enable
 
 

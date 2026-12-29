@@ -1,11 +1,12 @@
-from ai_commands import confirmed_post, enable
 from sqlalchemy import select
 from app.core.types import uid
 from app.modules.notes.schema import notes
 from app.modules.assets.schema import assets
 from app.supervisor.backup_compat import upgrade_snapshot
 from app.worker.main import run_once
-from test_notes import post
+from api_client import post
+from trash_commands import recycle, restore_group
+from ai_commands import confirmed_post, enable
 
 
 def test_old_archive_client_is_rejected_and_note_remains_in_question_scope(client, db):
@@ -42,28 +43,6 @@ def test_old_archive_client_is_rejected_and_note_remains_in_question_scope(clien
     ).json()["data"]
     assert run_once(db)
     assert client.get(f"/api/v1/ai/requests/{request['request_id']}").json()["data"]["evidence"]
-
-
-def recycle(client, kind, id, revision):
-    token = post(client, "/recycle-previews", target_type=kind, target_id=id).json()["data"]
-    return post(client, f"/{kind}s/{id}/trash", expected_revision=revision,
-                preview_token=token["preview_token"])
-
-
-def read_restore(client, kind, group_id, revision):
-    boot = client.get("/api/v1/bootstrap").json()["data"]
-    groups = client.get("/api/v1/trash").json()["data"]["items"]
-    item = next(g for g in groups if g["kind"] == kind and g["id"] == group_id)
-    assert item["revision"] == revision
-    assert item["library_id"] == boot["library_id"]
-    assert item["library_epoch"] == boot["library_epoch"] == client.epoch
-    return dict(library_id=item["library_id"], library_epoch=item["library_epoch"],
-                authorization_version=boot["authorization_version"], expected_revision=revision)
-
-
-def restore_group(client, kind, group_id, revision, **options):
-    scope = read_restore(client, kind, group_id, revision)
-    return post(client, f"/trash/{kind}/{group_id}/restore", **scope, **options)
 
 
 def test_trash_preserves_content_and_restores_whole_folder(client, db):

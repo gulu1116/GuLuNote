@@ -1,95 +1,16 @@
 """Regression coverage uses real PDF extraction and deterministic model replies."""
 
-from io import BytesIO
 from datetime import timedelta
 from sqlalchemy import select, update
-from pypdf import PdfWriter
-from pypdf.generic import DictionaryObject, NameObject, DecodedStreamObject
 from app.core.types import uid, now
 from app.modules.ai import service
 from app.modules.ai.schema import citations, documents, providers
 from app.modules.notes.schema import notes
-from app.worker.main import run_once
-from test_notes import post
-from ai_commands import confirmed_post, enable
-
-
-def pdf_bytes(texts, encrypted=False):
-    writer = PdfWriter()
-    for text in texts:
-        page = writer.add_blank_page(width=612, height=792)
-        if text:
-            font = DictionaryObject(
-                {
-                    NameObject("/Type"): NameObject("/Font"),
-                    NameObject("/Subtype"): NameObject("/Type1"),
-                    NameObject("/BaseFont"): NameObject("/Helvetica"),
-                }
-            )
-            page[NameObject("/Resources")] = DictionaryObject(
-                {
-                    NameObject("/Font"): DictionaryObject(
-                        {NameObject("/F1"): writer._add_object(font)}
-                    )
-                }
-            )
-            stream = DecodedStreamObject()
-            escaped = text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
-            stream.set_data(f"BT /F1 12 Tf 50 700 Td ({escaped}) Tj ET".encode("ascii"))
-            page[NameObject("/Contents")] = writer._add_object(stream)
-    if encrypted:
-        writer.encrypt("synthetic-only")
-    out = BytesIO()
-    writer.write(out)
-    return out.getvalue()
-
-
-def upload(client, note_id, body, name="manual.pdf"):
-    u = post(
-        client,
-        "/uploads",
-        note_id=note_id,
-        category="attachment",
-        file_name=name,
-        declared_mime="application/pdf",
-        expected_bytes=len(body),
-    ).json()["data"]["upload_id"]
-    r = client.put(
-        f"/api/v1/uploads/{u}/body",
-        content=body,
-        headers={"x-library-epoch": client.epoch, "content-type": "application/octet-stream"},
-    )
-    assert r.status_code == 200
-    return post(client, f"/uploads/{u}/complete").json()["data"]["asset_id"]
-
-
-def drain(db):
-    for _ in range(30):
-        if not run_once(db):
-            return
-    raise AssertionError("jobs did not converge")
-
-
-def setup_pdf(client, db):
-    note = post(
-        client, "/notes", title="PDF database notes", markdown="MySQL note body remains separate."
-    ).json()["data"]
-    aid = upload(
-        client,
-        note["id"],
-        pdf_bytes(
-            ["First page: connection pool limits.", "Second page: timeout requires checking logs."]
-        ),
-    )
-    queued = post(client, f"/assets/{aid}/ai-text").json()["data"]
-    duplicate = post(client, f"/assets/{aid}/ai-text").json()["data"]
-    assert queued["job_id"] == duplicate["job_id"]
-    drain(db)
-    state = client.get("/api/v1/ai/documents?asset_ids=" + aid).json()["data"]["items"][0]
-    assert state["state"] == "ready" and state["coverage"]["processed_pages"] == 2
-    p = post(client, "/providers", display_name="模拟", kind="mock").json()["data"]
-    note = client.get("/api/v1/notes/" + note["id"]).json()["data"]
-    return note, aid, p
+from api_client import bootstrap, edit_scope as scope, post
+from trash_commands import recycle
+from ai_commands import confirmed_post, enable, review, submit
+from library_state import drain, snapshot
+from pdf_commands import pdf_bytes, setup_pdf, upload_pdf as upload
 
 
 def test_real_pdf_extraction_page_citations_and_saved_sources(client, db, monkeypatch):
@@ -124,8 +45,6 @@ def test_real_pdf_extraction_page_citations_and_saved_sources(client, db, monkey
 
 
 def test_pdf_status_keeps_duplicates_and_first_owner_error(client, db, sql_calls):
-    from test_note_lifecycle import recycle
-
     enable(client)
     _, ready, _ = setup_pdf(client, db)
     other = post(client, "/notes", title="另一个所有者").json()["data"]
@@ -222,8 +141,6 @@ def test_pdf_failure_states_and_partial_coverage(client, db):
 
 def test_pdf_scope_and_detach_invalidate_results_and_cache(client, db):
     from app.worker.queue import claim
-    from test_scope_preview import review, submit
-    from test_workspace import bootstrap
 
     note, aid, p = setup_pdf(client, db)
     outside = post(client, "/notes", title="outside").json()["data"]
@@ -388,9 +305,6 @@ def test_task_version_changes_block_use_and_delete_is_disabled(client, db):
 
 
 def test_related_explains_duplicates_and_rejects_legacy_hidden_archive(client, db):
-    from test_note_recovery import scope
-    from test_trash_restore_auth import snapshot
-
     first = post(
         client,
         "/notes",

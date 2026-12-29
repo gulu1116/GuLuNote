@@ -3,7 +3,7 @@ from sqlalchemy import update
 
 from app.core.errors import Problem
 from app.modules.catalog.schema import folders
-from test_notes import post
+from api_client import edit_scope as scope, post
 from app.core.types import uid
 
 
@@ -103,7 +103,6 @@ def test_header_pagination_is_complete_and_rejects_changed_results(client):
         },
     )
     assert changed.status_code == 409
-    from test_note_recovery import scope
     path = "/api/v1/notes/"+seen[0]
     original = client.get(path).json()["data"]
     assert client.patch(path+"/metadata", json=dict(scope(original), operation_id=uid(),

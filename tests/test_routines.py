@@ -1,48 +1,10 @@
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta
 
-import pytest
 from sqlalchemy import select
 from app.core.types import uid
-from app.modules.routines import focus, routes
 from app.modules.notes.schema import notes
-from app.modules.tasks import dates
-from test_workspace import preview, batch
-
-F = "/api/v1/focus"
-H = "/api/v1/habits"
-
-
-@pytest.fixture
-def clock(client, monkeypatch):
-    boot = client.get("/api/v1/bootstrap").json()["data"]
-    flags = {
-        key: True
-        for key in ("focus_enabled", "habits_enabled", "period_enabled")
-        if not boot["capabilities"][key]
-    }
-    if flags:
-        batch(client, preview(client, flags))
-
-    def set_time(at):
-        stamp = datetime.fromisoformat(at) - timedelta(hours=8)
-        for module in (routes, focus, dates):
-            monkeypatch.setattr(module, "now", lambda: stamp)
-
-    set_time("2026-11-24T12:00")
-    return set_time
-
-
-def post(client, path, expected=200, **fields):
-    res = client.post(path, json=dict(operation_id=uid(), library_epoch=client.epoch, **fields))
-    assert res.status_code == expected, res.text
-    return res.json().get("data")
-
-
-def get(client, path):
-    res = client.get(path)
-    assert res.status_code == 200, res.text
-    return res.json()["data"]
+from api_client import get, origin
+from time_commands import F, H, change, goal, post
 
 
 def test_serial_focus_and_midnight(client, clock):
@@ -98,15 +60,6 @@ def test_focus_cancel_stop_and_overlap(client, clock):
     assert get(client, F)["details"]["seconds"] == 36 * 60
 
 
-def goal(client):
-    return get(client, H)["targets"][0]
-
-
-def change(client, action, expected=200, **data):
-    row = goal(client)
-    return post(client, H, expected, action=action, id=row["id"], revision=row["revision"], **data)
-
-
 def test_weekdays_rules_and_undo(client, clock):
     clock("2026-11-26T12:00")
     post(client, H, action="create", title="Reading", weekdays=[0, 2, 4], start_day="2026-11-23")
@@ -155,8 +108,7 @@ def test_streak_repair_and_diary_consent(client, clock, db, sql_calls):
 
 
 def test_focus_targets_exclude_finished_tasks(client, clock):
-    from test_notes import post
-    from test_task_links import origin
+    from api_client import post
 
     task = post(client, "/tasks", title="温习课程").json()["data"]
     note = post(client, "/notes", title="温习材料").json()["data"]

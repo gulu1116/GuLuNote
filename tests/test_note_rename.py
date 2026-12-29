@@ -1,5 +1,5 @@
 from app.core.types import uid
-from test_notes import post
+from api_client import post
 
 
 def test_rename_preserves_body_links_and_checks_revision(client):

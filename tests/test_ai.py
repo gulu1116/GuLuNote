@@ -1,7 +1,7 @@
 import httpx
 from app.worker.main import run_once
 from app.modules.ai.provider import invoke
-from test_notes import post
+from api_client import post
 from ai_commands import confirmed_post, enable
 
 

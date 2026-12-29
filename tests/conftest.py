@@ -7,6 +7,12 @@ from app.infrastructure.schema import metadata
 from app.main import create_app
 from fastapi.testclient import TestClient
 
+pytest.register_assert_rewrite(
+    "api_client", "ai_commands", "asset_commands", "capture_commands", "library_state",
+    "note_commands", "pdf_commands", "project_commands", "settings_commands", "time_commands",
+    "trash_commands",
+)
+
 
 @pytest.fixture
 def db():
@@ -78,3 +84,29 @@ def restore_copy(db):
         with db.engine.begin() as conn:
             for name in created:
                 conn.exec_driver_sql(f"DROP DATABASE `{name}`")
+
+
+@pytest.fixture
+def clock(client, monkeypatch):
+    from datetime import datetime, timedelta
+    from app.modules.routines import focus, routes
+    from app.modules.tasks import dates
+    from api_client import bootstrap
+    from settings_commands import batch, preview
+
+    boot = bootstrap(client)
+    flags = {
+        key: True
+        for key in ("focus_enabled", "habits_enabled", "period_enabled")
+        if not boot["capabilities"][key]
+    }
+    if flags:
+        batch(client, preview(client, flags))
+
+    def set_time(at):
+        stamp = datetime.fromisoformat(at) - timedelta(hours=8)
+        for module in (routes, focus, dates):
+            monkeypatch.setattr(module, "now", lambda: stamp)
+
+    set_time("2026-11-24T12:00")
+    return set_time

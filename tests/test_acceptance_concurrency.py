@@ -7,8 +7,8 @@ from app.core.types import Empty, uid
 from app.operations import transact
 from app.modules.catalog.schema import closure
 from app.worker.main import run_once
+from api_client import post
 from ai_commands import confirmed_post, enable
-from test_notes import post
 
 
 def test_runtime_gate_covers_commit_rollback_and_receipt_replay(client, db, monkeypatch):

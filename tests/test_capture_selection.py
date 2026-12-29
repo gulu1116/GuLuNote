@@ -1,30 +1,10 @@
-from hashlib import sha256
-from io import BytesIO
 
-from PIL import Image
 from sqlalchemy import select
 
 from app.core.types import uid
 from app.modules.assets.schema import refs
-from test_capture_records import API, command, data, scope
-
-
-def upload_image(client, origin, cid, color, *, note_id=None):
-    image = BytesIO()
-    Image.new("RGB", (4, 4), color).save(image, "PNG")
-    body = image.getvalue()
-    owner = {**origin, "note_id": note_id} if note_id else {**origin, "capture_id": cid}
-    operation = uid()
-    upload = data(client.post(API + "/uploads", json={
-        **owner, "operation_id": operation, "file_name": color + ".png", "category": "image",
-        "declared_mime": "image/png", "expected_bytes": len(body)}))
-    url = API + "/uploads/" + upload["upload_id"]
-    data(client.put(url + "/body", content=body, headers={
-        "content-type": "application/octet-stream", "x-library-epoch": origin["library_epoch"]}))
-    result = data(client.post(url + "/complete", json={**origin, "operation_id": uid()}))
-    cancel = {**owner, "operation_id": uid(), "upload_operation_id": operation,
-              "asset_id": result["asset_id"], "sha256": sha256(body).hexdigest()}
-    return url + "/cancel", cancel
+from api_client import API, data
+from capture_commands import command, scope, upload_image
 
 
 def test_claim_selected_assets_only(client, db):

@@ -3,6 +3,10 @@ from datetime import date
 
 from app.core.types import uid, digest
 from app.modules.reflection.periods import block_text, locate, span
+from api_client import data, expected, post
+from trash_commands import recycle
+from capture_commands import command, scope
+from project_commands import send
 
 
 def test_summary_anchors_are_content_checked():
@@ -71,9 +75,6 @@ def test_one_iso_week_and_protected_updates(client):
 
 
 def test_period_protects_manual_edits_and_rechecks_facts_on_commit(client):
-    from test_capture_records import command, data, expected, scope
-    from test_note_lifecycle import recycle
-
     origin = scope(client)
     capture = command(origin, body="周期内容")
     url = "/api/v1/periods/week/" + capture["day_key"]
@@ -120,8 +121,6 @@ def test_period_protects_manual_edits_and_rechecks_facts_on_commit(client):
 
 
 def test_period_commands_read_only_the_required_inputs(client, sql_calls):
-    from test_capture_records import data, expected, scope
-
     url = "/api/v1/periods/month/2026-12-29"
     origin = scope(client)
     created = data(client.post(url, json=dict(**origin, operation_id=uid(), action="open")))
@@ -146,7 +145,6 @@ def test_period_commands_read_only_the_required_inputs(client, sql_calls):
 
 
 def test_report_period_and_detail_use_identical_task_events(client):
-    from test_projects import send
     pid = send(client, "create", title="阅读")["id"]
     target = send(client, "link", id=pid, title="第二章")["target_id"]
     for _ in range(3):
@@ -171,7 +169,6 @@ def test_week_counts_unique_visible_notes_across_new_year(client, db, monkeypatc
     from app.infrastructure.uow import locked_tx
     from app.modules.reflection import reports
     from app.modules.features import store
-    from test_notes import post
 
     note = post(client, "/notes", title="跨年笔记").json()["data"]["id"]
     # UTC 的周日 16:00 已是此测试库（东八区）的周一。

@@ -3,8 +3,9 @@ from concurrent.futures import ThreadPoolExecutor
 
 from app.core.types import uid
 from app.modules.reminders import routes, service
-from test_task_links import origin
-from test_workspace import preview, batch
+from api_client import origin
+from settings_commands import batch, preview
+from project_commands import send as project
 
 URL = "/api/v1/reminders"
 TASKS = "/api/v1/tasks"
@@ -135,8 +136,6 @@ def test_invalid_and_disabled_rules_do_not_replay(client):
 
 
 def test_project_reminder_with_padded_key_cannot_clear_unseen_deliveries(client, sql_calls):
-    from test_projects import send as project
-
     key = project(client, "create", title="回顾", start_date="2099-12-06")["id"]
     path = URL + "/projects/" + key
     row = client.get(path).json()["data"]
@@ -153,8 +152,6 @@ def test_project_reminder_with_padded_key_cannot_clear_unseen_deliveries(client,
 
 
 def test_project_paused_reminders_do_not_reappear(client):
-    from test_projects import send as project
-
     key = project(client, "create", title="Review", start_date="2099-12-06")["id"]
     path = URL + "/projects/" + key
     row = client.get(path).json()["data"]
@@ -169,7 +166,6 @@ def test_project_paused_reminders_do_not_reappear(client):
 def test_promoted_task_stops_reminding(client, db):
     from sqlalchemy import select
     from app.modules.reminders.schema import reminders
-    from test_projects import send as project
 
     task = send(client, TASKS, title="Draft", start_at="2041-11-24T14:30+08:00",
                 reminders=[dict(anchor="start", minutes=-15)])
@@ -182,7 +178,6 @@ def test_promoted_task_stops_reminding(client, db):
 def test_project_title_preserves_delivery_and_date_change_reschedules(client, db):
     from sqlalchemy import select
     from app.modules.reminders.schema import reminders
-    from test_projects import send as project
 
     key = project(client, "create", title="Review", start_date="2099-12-06")["id"]
     path = URL + "/projects/" + key

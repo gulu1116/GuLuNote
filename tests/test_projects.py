@@ -1,34 +1,8 @@
 from app.core.types import uid
 from app.supervisor.backup import backup
-
-
-def view(c):
-    r = c.get("/api/v1/projects")
-    assert r.status_code == 200, r.text
-    return r.json()["data"]
-
-
-def send(c, action, *, proof=None, error=None, op=None, **payload):
-    p = proof or view(c)["proof"]
-    body = {
-        key: p[key]
-        for key in ("library_epoch", "library_id", "authorization_version", "edit_token")
-    }
-    r = c.post(
-        "/api/v1/projects",
-        json=dict(
-            **body,
-            expected_revision=p["revision"],
-            operation_id=op or uid(),
-            action=action,
-            **payload,
-        ),
-    )
-    if error:
-        assert r.status_code >= 400 and r.json()["error"]["code"] == error, r.text
-        return
-    assert r.status_code == 200, r.text
-    return r.json()["data"]
+from api_client import post
+from note_commands import submit_resource as submit
+from project_commands import send, view
 
 
 def test_project_response_keeps_calendar_dates_nested_values_and_distinct_utc_formats(client, db):
@@ -37,7 +11,6 @@ def test_project_response_keeps_calendar_dates_nested_values_and_distinct_utc_fo
     from sqlalchemy import update
     from app.modules.projects.schema import projects
     from app.modules.tasks.schema import tasks
-    from test_notes import post
 
     pid = send(client, "create", title="项目")["id"]
     tid = post(client, "/tasks", title="计划").json()["data"]["id"]
@@ -125,7 +98,6 @@ def test_project_links_validate_targets_without_changing_materials(client, db, s
     from app.core.types import now
     from app.modules.notes.schema import notes
     from app.modules.tasks.schema import tasks
-    from test_resources import submit
 
     c = client
     area = send(c, "create", title="出版", owner_type="area")["id"]
@@ -162,7 +134,6 @@ def test_parent_edits_and_repeated_task_relations_keep_original_guard_order(clie
     from sqlalchemy import update
     from app.core.types import now
     from app.modules.tasks.schema import tasks
-    from test_notes import post
 
     c = client
     root = send(c, "create", title="主项目")["id"]

@@ -3,8 +3,8 @@ from app.core.types import uid
 from app.infrastructure.schema import events, heads
 from app.modules.catalog.schema import closure, folders
 from app.modules.notes.schema import notes
-from test_notes import post
-from test_note_lifecycle import recycle, restore_group
+from api_client import post
+from trash_commands import recycle, restore_group
 
 
 def lookup(client, row, **changes):

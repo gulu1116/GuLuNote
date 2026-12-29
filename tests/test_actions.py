@@ -7,7 +7,7 @@ from sqlalchemy import select, func
 from app.core.types import uid
 from app.infrastructure.schema import events
 from app.modules.tasks import dates
-from test_task_links import origin
+from api_client import origin
 
 
 @pytest.fixture

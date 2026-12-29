@@ -3,6 +3,8 @@ from sqlalchemy import select, update
 from app.core.types import uid
 from app.modules.catalog.schema import closure, note_tags
 from app.modules.notes.schema import notes
+from api_client import post
+from trash_commands import recycle, restore_group
 
 
 def test_batches(client, db, sql_calls):
@@ -58,7 +60,6 @@ def test_batches(client, db, sql_calls):
 def test_archived_identity(client, db):
     from app.modules.ai.schema import legacy_archives
     from app.core.types import now
-    from test_notes import post
     old, ordinary = [post(client, "/notes", title="same").json()["data"] for _ in range(2)]
     with db.engine.begin() as c:
         stamp = now()
@@ -83,7 +84,6 @@ def test_archived_identity(client, db):
 
 
 def test_tag_impact(client):
-    from test_notes import post
     row = post(client, "/notes", title="tags").json()["data"]
     payload = dict(library_id=row["library_id"], library_epoch=client.epoch, edit_token=row["edit_token"],
                    expected_revision="1", operation_id=uid(), new_tag_names=["left","right"])
@@ -97,7 +97,6 @@ def test_tag_impact(client):
 
 
 def test_fixed_selection(client):
-    from test_notes import post
     root = client.get("/api/v1/sections").json()["data"]["items"][0]["root_folder_id"]
     folder = post(client, "/folders", parent_id=root, name=uid()).json()["data"]["id"]
     a, b = [post(client, "/notes", folder_id=folder).json()["data"] for _ in range(2)]
@@ -120,8 +119,6 @@ def test_fixed_selection(client):
 
 
 def test_restore_outside_trashed_parent(client):
-    from test_notes import post
-    from test_note_lifecycle import recycle, restore_group
     root = client.get("/api/v1/sections").json()["data"]["items"][0]["root_folder_id"]
     parent = post(client, "/folders", parent_id=root, name=uid()).json()["data"]["id"]
     nid = post(client, "/notes", folder_id=parent).json()["data"]["id"]
@@ -134,7 +131,6 @@ def test_restore_outside_trashed_parent(client):
 
 
 def test_mixed_eligibility(client):
-    from test_notes import post
     root = next(s["root_folder_id"] for s in client.get("/api/v1/bootstrap").json()["data"]["sections"]
                 if s["code"] == "work")
     inbox = post(client, "/notes").json()["data"]
@@ -183,7 +179,6 @@ def test_mixed_eligibility(client):
 
 def test_confirm_rechecks_ancestors_without_revising_blocked_notes(client, db):
     from app.modules.catalog.schema import folders
-    from test_notes import post
 
     boot = client.get("/api/v1/bootstrap").json()["data"]
     root = next(s["root_folder_id"] for s in boot["sections"] if s["code"] == "work")
@@ -209,7 +204,6 @@ def test_tag_created_inside_failed_savepoint_is_not_reused(client, db, monkeypat
     from app.infrastructure.schema import events
     from app.modules.catalog.schema import tags
     from app.modules.notes import editing
-    from test_notes import post
 
     rows = [post(client, "/notes", title=str(i)).json()["data"] for i in range(3)]
     selected = {r["id"]: r["revision"] for r in rows}
@@ -252,8 +246,6 @@ def test_tag_created_inside_failed_savepoint_is_not_reused(client, db, monkeypat
 
 
 def test_trash_checks_current_links_once_for_the_whole_selection(client, db, sql_calls):
-    from test_notes import post
-
     reads = []
     for size in (2, 12):
         rows = [post(client, "/notes", title=str(i), markdown=f"keep-{i}").json()["data"]
@@ -286,7 +278,6 @@ def test_existing_tag_batch_keeps_rejected_item_unchanged_across_chunks(client, 
     from app.core.errors import Problem
     from app.infrastructure.schema import changes, events
     from app.modules.notes import editing
-    from test_notes import post
 
     original = post(client, "/notes", title="keep", markdown="body").json()["data"]
     lid = original["library_id"]

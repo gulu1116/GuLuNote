@@ -6,8 +6,8 @@ from sqlalchemy.exc import OperationalError
 from app.core.types import uid
 from app.infrastructure.schema import jobs
 from app.modules.search.schema import documents
-from test_notes import post
-from test_note_lifecycle import recycle, restore_group
+from api_client import edit_scope as scope, post
+from trash_commands import recycle, restore_group
 
 
 def test_keyword_pages(client, db):
@@ -71,7 +71,6 @@ def test_backlink_locations(client):
     link = "[旧名](note:"+target["id"]+")"
     source = post(client, "/notes", title="引用", markdown="# 小节\n\n"+link+" "+link+"\n\n`"+link+"`").json()["data"]
     url = "/api/v1/notes/"+target["id"]
-    from test_note_recovery import scope
     assert client.patch(url+"/metadata", json=dict(scope(target), expected_revision="1",
                         operation_id=uid(), title="新题")).status_code == 200
     def rows():
@@ -88,7 +87,6 @@ def test_backlink_locations(client):
 
 def test_search_replaces_legacy_excerpts_without_duplicating_content(client, db):
     from app.modules.search.schema import blocks
-    from test_note_recovery import scope
 
     note = post(client, "/notes", markdown="旧版索引").json()["data"]
     nid = note["id"]
@@ -115,7 +113,6 @@ def test_time_and_filter_seek(client, db):
     from sqlalchemy import event, update
     from app.modules.notes.schema import notes
     from app.core.types import now
-    from test_note_recovery import scope
     boot = client.get("/api/v1/bootstrap").json()["data"]
     root = next(s["root_folder_id"] for s in boot["sections"] if s["code"] == "work")
     folder = post(client, "/folders", parent_id=root, name=uid()).json()["data"]["id"]
@@ -155,7 +152,6 @@ def test_time_and_filter_seek(client, db):
 
 
 def test_literal_paths(client):
-    from test_note_recovery import scope
     root = next(s["root_folder_id"] for s in client.get("/api/v1/sections").json()["data"]["items"] if s["code"]=="work")
     samples = [("orion's", "orions"), (r"D:\alpha\memo.md", "D:alphamemo.md")]
     results = []
@@ -198,7 +194,6 @@ def test_backlink_locations_match_raw_markdown_after_trimmed_lines_and_expanded_
 
 
 def test_multiline_backlink_positions(client):
-    from test_note_recovery import scope
     target = post(client, "/notes", title="原题").json()["data"]
     url = "/api/v1/notes/"+target["id"]
     from app.modules.notes.document_parser import locations

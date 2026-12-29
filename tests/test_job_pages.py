@@ -8,7 +8,7 @@ from app.core.types import iso, now, uid
 from app.infrastructure.runtime_gate import session_secret
 from app.infrastructure.schema import jobs
 from app.modules.ai.schema import requests
-from test_notes import post
+from api_client import post
 
 
 def seed_jobs(db, kinds):

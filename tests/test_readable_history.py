@@ -6,30 +6,10 @@ from app.main import create_app
 from app.core.types import now, uid
 from app.infrastructure.schema import jobs
 from app.modules.ai.schema import batches, operations, requests
-from app.supervisor.candidate import quarantine, apply_changes
-from app.supervisor.inventory import capture
 from app.worker.queue import claim
-from test_notes import post
-from test_workspace import bootstrap
-from ai_commands import confirmed_post, enable
-from test_knowledge_discovery import drain
-
-
-def rotate(db):
-    from copy import deepcopy
-    with db.engine.begin() as conn:
-        _, before, _ = capture(conn, db.asset_root)
-        after = deepcopy(before)
-        epoch = uid()
-        quarantine(after, epoch)
-        apply_changes(conn, before, after)
-        return epoch
-
-
-def send(client, route, **body):
-    result = confirmed_post(client, route, **body)
-    assert result.status_code == 202, result.text
-    return result.json()["data"]
+from api_client import bootstrap, post
+from ai_commands import enable, send
+from library_state import drain, rotate
 
 
 def test_mapped_history(client, db):

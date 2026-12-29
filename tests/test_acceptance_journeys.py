@@ -2,8 +2,7 @@
 
 from app.core.types import uid
 from app.worker.main import run_once
-from test_notes import post
-from test_object_fields import command
+from api_client import command, post
 
 
 def put(client, path, **fields):

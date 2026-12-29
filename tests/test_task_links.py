@@ -5,6 +5,8 @@ from sqlalchemy import select
 from app.core.types import uid
 from app.infrastructure.schema import metadata, events
 from app.main import create_app
+from api_client import origin, post
+from trash_commands import recycle
 
 
 def snapshot(db):
@@ -15,19 +17,7 @@ def snapshot(db):
         }
 
 
-def origin(row):
-    return {
-        "library_epoch": row["library_epoch"],
-        "library_id": row["library_id"],
-        "expected_revision": row["revision"],
-        "edit_token": row["edit_token"],
-    }
-
-
 def test_task_edit_keeps_unavailable_links_until_explicit_removal(client, sql_calls):
-    from test_note_lifecycle import recycle
-    from test_notes import post
-
     a, b = [post(client, "/notes", title=k).json()["data"]["id"] for k in ("可用", "删除")]
     task = post(client, "/tasks", title="联动", note_ids=[a, b]).json()["data"]
     path = "/api/v1/tasks/" + task["id"]
@@ -499,7 +489,6 @@ def test_availability_rollback_after_first_chunk(client, db):
     from app.modules.notes.schema import notes
     from app.modules.tasks.schema import tasks, task_links
     from app.modules.tasks.service import set_note_availability
-    from test_notes import post
 
     row = post(client, "/notes", title="links").json()["data"]
     nid, ids = row["id"], sorted(uid() for _ in range(260))

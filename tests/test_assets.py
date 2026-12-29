@@ -1,6 +1,8 @@
 from app.core.types import uid
 from app.modules.notes.document_parser import parse
-from test_notes import post
+from api_client import edit_scope as scope, post
+from trash_commands import recycle
+from asset_commands import upload
 
 
 def test_upload_hash_replay_and_history(client, db):
@@ -63,7 +65,6 @@ def test_upload_hash_replay_and_history(client, db):
     assert save(2, "removed").status_code == 200
     check_lists(False)  # 仅历史版本引用
     assert not c.get(candidates).json()["data"]["items"]
-    from test_note_recovery import scope
     url = f"/api/v1/notes/{nid}"
     row = c.get(url).json()["data"]
     args = dict(scope(row), version_id=snapshot, current_revision=row["revision"])
@@ -268,7 +269,6 @@ def test_same_name_retry(client):
 def test_lost_device_release_rescans_and_preserves_unknown(client, db):
     from sqlalchemy import delete, select
     from app.modules.assets.schema import refs
-    from test_note_recovery import scope
 
     row = post(client, "/notes").json()["data"]
     nid = row["id"]
@@ -412,7 +412,6 @@ def test_cancel_finalized_owner(client, db):
 
 
 def test_cancel_insert_allows_reviewed_purge(client, db):
-    from test_note_lifecycle import recycle
     row = post(client, "/notes").json()["data"]
     nid = row["id"]
     scope = dict(library_id=row["library_id"], authorization_version=row["authorization_version"])
@@ -461,8 +460,6 @@ def test_draft_release_recovers_missing_current_and_version_links(client, db):
     from app.modules.assets.schema import refs
     from app.modules.notes import service
     from app.modules.notes.schema import notes
-    from test_note_recovery import scope
-    from test_review_regressions import upload
 
     nid = post(client, "/notes", title="originals").json()["data"]["id"]
     path = "/api/v1/notes/" + nid

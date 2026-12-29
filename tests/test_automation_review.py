@@ -1,7 +1,7 @@
 from app.modules.ai import service
-from test_ai_workflows import drain, rule_setup
-from test_notes import post
-from test_organization import application
+from api_client import post
+from ai_commands import application, rule_setup
+from library_state import drain_automation as drain
 
 RULES = "/ai/organization/rules"
 

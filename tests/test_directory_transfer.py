@@ -2,8 +2,10 @@ import base64
 import pytest
 from app.modules.transfer.archive import unpack, verify
 from app.worker.main import run_once
-from test_notes import post
-from test_note_lifecycle import recycle
+from api_client import post
+from settings_commands import configure
+from trash_commands import recycle
+from asset_commands import portable
 
 
 def test_export_checks_visible_notes_in_one_read_and_reports_first_failure(client, db):
@@ -136,7 +138,6 @@ def test_cross_folder_links_roundtrip_preserves_code_and_references(client, db, 
 def test_import_uses_first_existing_peer_and_keeps_both_new_names(client, db, tmp_path, sql_calls):
     from sqlalchemy import select
     from app.modules.notes.schema import notes
-    from test_review_regressions import portable
 
     c = client
     inbox = next(s["root_folder_id"] for s in c.get("/api/v1/sections").json()["data"]["items"]
@@ -177,7 +178,6 @@ def test_import_keeps_trashed_name_reserved_and_rolls_back_new_paths(client, db,
     from sqlalchemy import select
     from app.modules.catalog.schema import folders
     from app.modules.notes.schema import notes
-    from test_review_regressions import portable
 
     c = client
     root = c.get("/api/v1/sections").json()["data"]["items"][0]["root_folder_id"]
@@ -206,12 +206,10 @@ def test_import_replaces_only_its_own_derived_data_and_keeps_event_order(client,
     from app.modules.captures.schema import inline_todos as todos
     from app.modules.search.schema import blocks
     from app.modules.transfer.schema import transfers
-    from test_review_regressions import portable
 
     c = client
     outside = post(c, "/notes", title="保留", markdown="- [ ] 勾选").json()["data"]["id"]
     if not enabled:
-        from test_capture_records import configure
 
         configure(c, inline_todos_enabled=False)
     entries = [{"path": p + ".md", "title": p} for p in ("a", "b", "c")]
@@ -268,7 +266,6 @@ def test_import_late_asset_failure_rolls_back_earlier_notes_and_logs(client, db,
     from app.modules.assets.schema import links
     from app.modules.notes.schema import notes
     from app.modules.transfer.schema import transfers
-    from test_review_regressions import portable
 
     entries = [{"path": f"{i}.md", "title": str(i)} for i in range(257)]
     files = {row["path"]: b"[first](0.md)" for row in entries}
@@ -287,7 +284,6 @@ def test_import_late_asset_failure_rolls_back_earlier_notes_and_logs(client, db,
 
 def test_import_resolves_links_once_per_stage_and_skips_plain_text(client, tmp_path, monkeypatch):
     from app.modules.transfer import links
-    from test_review_regressions import portable
 
     parsed = []
     parse = links.parser.parse
@@ -311,7 +307,6 @@ def test_import_resolves_links_once_per_stage_and_skips_plain_text(client, tmp_p
 
 def test_import_hash_matches_normalized_stored_title(client, tmp_path):
     from app.core.types import content_hash
-    from test_review_regressions import portable
 
     entries = [{"path": "a.md", "title": "  标题  "}, {"path": "b.md", "title": "  "}]
     blob = portable(tmp_path, entries, {"a.md": b"a\r\n", "b.md": b"b\n"})

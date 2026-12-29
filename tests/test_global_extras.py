@@ -6,11 +6,13 @@ from app.core.types import uid
 from app.infrastructure.uow import locked_tx
 from app.modules.ai import global_extras as extras, knowledge_sources
 from app.modules.ai.schema import citations
-from test_projects import send
-from test_readable_history import enable, drain, send as ask
-from test_resources import submit
-from test_routines import F, H, change, clock, get, goal, post  # noqa: F401
-from test_workspace import batch, preview
+from api_client import get
+from settings_commands import batch, preview
+from ai_commands import enable, send as ask
+from library_state import drain
+from note_commands import submit_resource as submit
+from project_commands import send
+from time_commands import F, H, change, goal, post
 
 TODAY = date(2026, 11, 24)
 

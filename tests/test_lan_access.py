@@ -1,8 +1,8 @@
 from fastapi.testclient import TestClient
 from app.main import create_app
 from app.platform.lan import private_address, addresses, access_status
-from test_notes import post
 from app.infrastructure.runtime_gate import atomic_json
+from api_client import post
 from app.core.types import uid
 
 

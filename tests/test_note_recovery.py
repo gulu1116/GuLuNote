@@ -6,10 +6,7 @@ from app.core.errors import Problem
 from app.infrastructure.schema import metadata, libraries
 from app.main import create_app
 from app.modules.notes import service
-
-
-def scope(row):
-    return {k: row[k] for k in ("library_epoch", "library_id", "edit_token", "authorization_version")}
+from api_client import edit_scope as scope
 
 
 def test_recovery(db):

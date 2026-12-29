@@ -4,7 +4,8 @@ from sqlalchemy import select
 
 from app.core.types import uid
 from app.modules.assets.schema import refs
-from test_capture_records import API, command, data, scope
+from api_client import API, data
+from capture_commands import command, scope
 
 
 def test_release_capture_pending(client, db, tmp_path):

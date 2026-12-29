@@ -1,12 +1,6 @@
 from app.core.types import uid
-from test_knowledge_workflows import edit
-from test_notes import post
-
-
-def submit(client, path, **fields):
-    response = post(client, "/resources/" + path, **fields)
-    assert response.status_code == 200, response.text
-    return response.json()["data"]
+from api_client import post
+from note_commands import edit, submit_resource as submit
 
 
 def listing(client):

@@ -7,20 +7,10 @@ from sqlalchemy import select
 from app.core.types import uid
 from app.modules.assets.schema import uploads, assets
 from app.worker.main import run_once
-from test_notes import post
-
-
-def upload(client, size=7):
-    note = post(client, "/notes").json()["data"]["id"]
-    result = post(
-        client,
-        "/uploads",
-        note_id=note,
-        category="image",
-        file_name="sample.img",
-        expected_bytes=size,
-    ).json()["data"]
-    return note, result["upload_id"]
+from api_client import edit_scope as scope, post
+from settings_commands import batch, preview
+from asset_commands import start_image as upload
+from library_state import drain_cleanup as drain
 
 
 def body(client, upload_id):
@@ -63,8 +53,6 @@ def test_mixed_asset_owners_reject_entire_save_and_allow_retry(client):
 
 
 def test_asset_info_for_paste_checks_owner_and_excludes_storage_details(client):
-    from test_note_recovery import scope
-
     note, upload_id = upload(client)
     assert body(client, upload_id).is_success
     aid = post(client, f"/uploads/{upload_id}/complete").json()["data"]["asset_id"]
@@ -145,8 +133,6 @@ def test_retry_after_file_rename_reuses_reserved_asset(client, db, monkeypatch):
 
 
 def test_history_pruning_keeps_latest_checkpoints_and_referenced_image(client, db):
-    from test_workspace import preview, batch
-
     note, upload_id = upload(client)
     assert body(client, upload_id).status_code == 200
     asset_id = post(client, f"/uploads/{upload_id}/complete").json()["data"]["asset_id"]
@@ -255,8 +241,6 @@ def test_deleting_a_folder_never_confuses_sibling_asset_owners(client, db):
     from sqlalchemy import delete
     from app.modules.assets.schema import refs
     from app.modules.notes.schema import versions
-    from test_note_recovery import scope
-    from test_trash_retention import drain
 
     root = client.get("/api/v1/sections").json()["data"]["items"][0]["root_folder_id"]
     folder = post(client, "/folders", parent_id=root, name="owners").json()["data"]["id"]

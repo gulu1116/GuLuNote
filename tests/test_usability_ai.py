@@ -1,4 +1,3 @@
-from ai_commands import confirmed_post, enable
 import os
 import json
 import threading
@@ -13,7 +12,8 @@ from app.modules.ai import codex
 from app.modules.ai.probe import run as probe
 from app.modules.ai.provider import normalize_endpoint, list_models
 from app.worker.main import run_once
-from test_notes import post
+from api_client import post
+from ai_commands import confirmed_post, enable
 
 
 def test_history_retains_question_source_model_and_latest_analysis(client, db):

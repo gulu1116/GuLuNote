@@ -2,7 +2,10 @@ import pytest
 
 from app.core.types import uid
 from app.modules.writing.service import word_count
-from test_notes import post
+from api_client import post
+from capture_commands import scope, upload_image
+from note_commands import original
+from time_commands import history, stats
 
 
 def test_visible_words():
@@ -32,16 +35,6 @@ def test_word_count_distinguishes_plain_lines_from_markdown_blocks():
 
 def state(client, nid):
     return client.get("/api/v1/writing/" + nid).json()["data"]
-
-
-def original(client, nid):
-    note = client.get("/api/v1/notes/" + nid).json()["data"]
-    return dict(
-        expected_revision=note["revision"],
-        edit_token=note["edit_token"],
-        library_id=note["library_id"],
-        authorization_version=note["authorization_version"],
-    )
 
 
 def test_move_replay_restores_one_draft_and_one_copy(client):
@@ -157,9 +150,6 @@ def test_draft_cut_keeps_encoded_asset_and_respects_word_history(client, db, ena
 
     from sqlalchemy import select
     from app.modules.assets.schema import refs
-    from test_capture_records import scope
-    from test_capture_selection import upload_image
-    from test_time_reports import history, stats
 
     row = post(client, "/notes", title="附件").json()["data"]
     nid = row["id"]
@@ -219,8 +209,6 @@ def test_draft_cut_keeps_encoded_asset_and_respects_word_history(client, db, ena
 
 
 def test_diary_marker_counts_for_goal_but_not_word_history(client, db):
-    from test_time_reports import history, stats
-
     history(db, True)
     nid = post(client, "/notes", markdown="甲").json()["data"]["id"]
     path = "/writing/" + nid

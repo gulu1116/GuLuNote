@@ -4,8 +4,8 @@ from sqlalchemy import select
 from app.core.types import uid
 from app.modules.tasks.schema import task_links
 from app.worker.main import run_once
-from test_notes import post
-from test_capture_records import configure
+from api_client import post
+from settings_commands import configure
 
 
 def test_epoch_reads_keep_response_headers_and_maintenance_guards(client, monkeypatch):

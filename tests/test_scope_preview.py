@@ -12,29 +12,13 @@ from app.modules.catalog.schema import folders
 from app.modules.notes.schema import notes
 from app.worker.queue import claim
 from app.worker.main import run_once
-from test_notes import post
-from test_workspace import bootstrap
-from test_readable_history import enable, send
-from test_knowledge_discovery import setup_pdf, drain
+from api_client import bootstrap, command, post
+from settings_commands import batch, preview
+from ai_commands import enable, review, send, submit
+from library_state import drain, release
+from pdf_commands import setup_pdf
 
 API = "/api/v1/ai/"
-
-
-def review(client, route="questions", **values):
-    boot = bootstrap(client)
-    body = dict(operation_id=uid(), library_epoch=client.epoch, library_id=boot["library_id"],
-                authorization_version=boot["authorization_version"],
-                expected_provider_revision="1", **values)
-    result = client.post(API+"scope-preview", json=body)
-    assert result.status_code == 200, result.text
-    data = result.json()["data"]
-    return dict(body, confirmation=data["confirmation"], expires=data["expires"]), data["previews"][0]
-
-
-def submit(client, body, route="questions"):
-    result = client.post(API+route, json=body)
-    assert result.status_code == 202, result.text
-    return result.json()["data"]
 
 
 def question(client):
@@ -339,8 +323,6 @@ def test_transport_boundary(client, db):
 
 
 def test_task_confirmation(client, db):
-    from test_object_fields import command
-
     note, data = question(client)
     task = post(client, "/tasks", title="same", note_ids=[note["id"]]).json()["data"]
     data["scope"].update(include_tasks=True, task_ids=[task["id"]])
@@ -383,8 +365,6 @@ def test_batch_and_apply(client, db):
 
 
 def test_explicit_rule(client, db):
-    from test_workspace import batch, preview
-    from test_ai_workflows import release
     from app.supervisor.inventory import capture, strip_authority
 
     note, data = question(client)

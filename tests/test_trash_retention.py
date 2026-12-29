@@ -6,13 +6,13 @@ from app.infrastructure.schema import settings
 from app.modules.notes.schema import notes
 from app.modules.catalog.schema import folders
 from app.modules.notes.retention import expire
-from app.worker.main import run_once
-from test_notes import post
-from test_note_lifecycle import recycle
+from api_client import bootstrap, post
+from trash_commands import recycle
+from library_state import drain_cleanup as drain
+from note_commands import original
 
 
 def configure(client, days, revision="0"):
-    from test_workspace import bootstrap
 
     boot = bootstrap(client)
     body = dict(
@@ -40,13 +40,6 @@ def legacy_configure(client, days, revision="0"):
             "value": days,
         },
     )
-
-
-def drain(db):
-    for _ in range(100):
-        if not run_once(db):
-            return
-    raise AssertionError("cleanup did not converge")
 
 
 def test_trash_expiry_requires_opt_in_and_preserves_notes_after_rejected_legacy_archive(client, db):
@@ -199,7 +192,6 @@ def test_worker_expiry_cleans_only_writing_data_of_permanently_deleted_notes(cli
 
     import app
     from app.modules.writing.schema import drafts, goals
-    from test_writing import original
 
     old, recent, active = [post(client, "/notes", title=t).json()["data"]["id"]
                            for t in ("old", "recent", "active")]

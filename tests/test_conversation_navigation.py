@@ -3,7 +3,7 @@ from sqlalchemy import select
 from app.core.types import uid
 from app.infrastructure.schema import jobs
 from app.modules.ai.schema import requests, sessions
-from test_notes import post
+from api_client import post
 from ai_commands import confirmed_post, enable
 
 

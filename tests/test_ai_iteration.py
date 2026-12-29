@@ -3,9 +3,8 @@ import json
 from app.modules.ai import service
 from app.modules.ai.analysis_context import split_document
 from app.worker.main import run_once
-from test_notes import post
-from ai_commands import confirmed_post, enable
-from test_organization import application
+from api_client import post
+from ai_commands import application, confirmed_post, enable
 
 
 def setup_analysis(client, text="正文"):

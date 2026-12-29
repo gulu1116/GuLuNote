@@ -9,8 +9,8 @@ from app.modules.notes.schema import notes
 from app.modules.tasks import service as task_service
 from app.modules.tasks.schema import tasks, task_links
 from app.worker.main import run_once
-from test_notes import post
-from test_note_lifecycle import recycle, restore_group
+from api_client import post
+from trash_commands import recycle, restore_group
 
 
 def test_note_availability(client, db):

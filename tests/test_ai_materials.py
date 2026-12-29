@@ -1,11 +1,11 @@
 import json
 
-from ai_commands import enable, confirmed_post
 from app.modules.ai import service
-from test_knowledge_discovery import drain
-from test_notes import post
-from test_projects import send as project
-from test_scope_preview import review, submit
+from api_client import post
+from settings_commands import batch, preview
+from ai_commands import confirmed_post, enable, review, submit
+from library_state import drain
+from project_commands import send as project
 
 API = "/api/v1/ai/"
 
@@ -104,8 +104,6 @@ def test_project_revision_is_fenced_at_preview_dispatch_and_save(client, db, mon
 
 
 def test_disabled_projects_and_promoted_tasks_cannot_be_selected(client):
-    from test_workspace import batch, preview
-
     data, pid, tid, _ = prepare(client)
     project(client, "upgrade", id=tid)
     stale_task = dict(kind="selected_objects", include_tasks=True, task_ids=[tid])

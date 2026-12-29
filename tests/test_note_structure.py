@@ -4,6 +4,9 @@ from app.core.types import uid
 
 from sqlalchemy import select
 from app.infrastructure.schema import events
+from api_client import command, post
+from library_state import snapshot
+from note_commands import linked_task as create
 
 
 def test_structure(client, db, sql_calls):
@@ -76,7 +79,6 @@ def test_structure(client, db, sql_calls):
 def test_structure_respects_history_limit_revision_gaps_and_legacy_saves(client, db):
     from app.infrastructure.uow import locked_tx
     from app.modules.notes.schema import notes
-    from test_notes import post
 
     row = post(client, "/notes", title="现在", markdown="正文").json()["data"]
     nid = row["id"]
@@ -117,9 +119,6 @@ def test_structure_respects_history_limit_revision_gaps_and_legacy_saves(client,
 @pytest.mark.parametrize("rename", [False, True])
 def test_undo_batch_tag_preserves_later_edits_and_task_links(client, db, rename):
     from app.core.types import content_hash
-    from test_notes import post
-    from test_object_fields import command, create
-    from test_trash_restore_auth import snapshot
 
     def read(path):
         return client.get(path).json()["data"]

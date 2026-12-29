@@ -7,8 +7,9 @@ from app.modules.notes.schema import notes
 from app.modules.transfer.archive import unpack, verify
 from app.supervisor.backup import backup
 from app.worker.main import run_once
-from test_notes import post
-from test_object_fields import command
+from api_client import command, post
+from trash_commands import recycle
+from asset_commands import upload
 
 
 def test_archive_paths(tmp_path):
@@ -231,7 +232,6 @@ def test_transfer_read_guards_and_epoch(client, db):
     from sqlalchemy import update
     from app.core.types import uid
     from app.modules.transfer.schema import transfers
-    from test_note_lifecycle import recycle
 
     def rejected(path, status, code):
         result = client.get(path)
@@ -262,7 +262,6 @@ def test_transfer_read_guards_and_epoch(client, db):
 def test_pdf_worker_checks_original_before_rendering(client, db, monkeypatch):
     from app.modules.transfer import service
     from app.worker.queue import claim
-    from test_review_regressions import upload
 
     note = post(client, "/notes", markdown="渲染前核对原件").json()["data"]
     aid = upload(client, note["id"])

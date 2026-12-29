@@ -1,61 +1,12 @@
-from datetime import timedelta
-from sqlalchemy import select, update
-from app.core.types import uid, now
+from sqlalchemy import select
+from app.core.types import uid
 from app.infrastructure.schema import jobs
 from app.modules.ai.schema import rules
 from app.modules.ai import service
 from app.worker.main import run_once
-from test_notes import post
-from test_readable_history import enable, send
-from test_object_fields import command
-from test_workspace import batch, preview
-
-
-def rule_setup(client, db, mode="suggest", limit=20):
-    enable(client)
-    roots = {
-        s["code"]: s["root_folder_id"]
-        for s in client.get("/api/v1/sections").json()["data"]["items"]
-    }
-    provider = post(client, "/providers", display_name="模拟", kind="mock").json()["data"]
-    check = post(client, f"/providers/{provider['id']}/test", expected_revision="1")
-    assert check.status_code == 200
-    drain(db)
-    state = batch(client, preview(client, {"automation_enabled": True}))["feature_state"]
-    assert state["automation"]
-    client.headers["X-Feature-Version"] = state["version"]
-    values = dict(
-        name="数据库整理",
-        source_folder_id=roots["inbox"],
-        provider_id=provider["id"],
-        mode=mode,
-        keywords=["MySQL"],
-        enabled=True,
-        daily_limit=limit,
-        **(
-            {"target_folder_id": roots["work"], "tag_names": ["数据库"]}
-            if mode == "organize"
-            else {}
-        ),
-    )
-    rule = post(client, "/ai/organization/rules", **values).json()["data"]
-    return rule, values, roots
-
-
-def release(db):
-    with db.engine.begin() as conn:
-        conn.execute(
-            update(jobs)
-            .where(jobs.c.type == "ai_auto_prepare", jobs.c.state == "pending")
-            .values(run_after=now() - timedelta(seconds=1))
-        )
-
-
-def drain(db):
-    for _ in range(20):
-        if not run_once(db):
-            return
-    raise AssertionError("automatic processing did not converge")
+from api_client import command, post
+from ai_commands import enable, rule_setup, send
+from library_state import drain_automation as drain, release
 
 
 def test_automatic_rule_debounces_and_user_move_is_protected(client, db):

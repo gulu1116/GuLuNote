@@ -1,4 +1,5 @@
-from test_notes import post
+from api_client import edit_scope as scope, post
+from trash_commands import recycle, restore_group
 
 
 def test_fixed_watermark(client):
@@ -17,8 +18,6 @@ def test_fixed_watermark(client):
 
 
 def test_bulk_snapshot_excludes_deleted(client):
-    from test_notes import post
-
     c = client
     n = post(c, "/notes", title="批量原文", markdown="保留\r\n").json()["data"]["id"]
     result = c.get("/api/v1/sync/note-bundles", params={"note_ids": n})
@@ -155,7 +154,6 @@ def test_catalog_watermark(client):
 
 def test_two_note_window_and_pin_revision(client):
     from app.core.types import uid
-    from test_note_recovery import scope
     a, b = [post(client,"/notes",title=name,markdown=name).json()["data"] for name in ("A","B")]
     start = client.get("/api/v1/sync/catalog?partial=true").json()["data"]["start_cursor"]
     def pin(row,value):
@@ -187,7 +185,6 @@ def test_moved_parent_recovery_window(client, db):
     from app.core.types import uid
     from app.infrastructure.schema import events
     from sqlalchemy import select
-    from test_note_lifecycle import recycle, restore_group
     roots = {s["code"]:s["root_folder_id"] for s in client.get("/api/v1/sections").json()["data"]["items"]}
     folder = post(client,"/folders",parent_id=roots["work"],name=uid()).json()["data"]["id"]
     nested = post(client,"/folders",parent_id=folder,name=uid()).json()["data"]["id"]

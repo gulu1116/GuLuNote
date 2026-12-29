@@ -3,12 +3,9 @@ from sqlalchemy import select
 from app.core.types import uid, now
 from app.infrastructure.schema import jobs
 from app.modules.ai.schema import providers, rules
-
-API = "/api/v1"
-
-
-def bootstrap(client):
-    return client.get(API + "/bootstrap").json()["data"]
+from api_client import API, bootstrap, post
+from settings_commands import batch, preview
+from asset_commands import upload
 
 
 def test_setting_defaults_and_overrides_match_the_local_workspace(client, db):
@@ -103,29 +100,6 @@ def test_features(client, db):
         assert not call.called and not models.called
 
 
-def preview(client, changes):
-    boot = bootstrap(client)
-    values = client.get(API + "/settings").json()["data"]
-    body = {
-        "operation_id": uid(), "library_epoch": client.epoch, "library_id": boot["library_id"],
-        "authorization_version": boot["authorization_version"],
-        "expected_revision": boot["capabilities"]["feature_state"]["revision"],
-        "changes": [
-            dict(key=k, value=v, expected_revision=values[k]["revision"]) for k, v in changes.items()
-        ],
-    }
-    response = client.post(API + "/settings/preview", json=body)
-    assert response.status_code == 200, response.text
-    impact = response.json()["data"]
-    return {**body, **{k: impact[k] for k in ("expires", "edit_token", "confirmed")}}
-
-
-def batch(client, body, status=200):
-    result = client.post(API + "/settings/batch", json=body)
-    assert result.status_code == status, result.text
-    return result.json().get("data")
-
-
 def test_legacy_settings_and_review_keep_their_own_validation_errors(client):
     path = API + "/settings"
     old = client.get(path).json()["data"]
@@ -191,7 +165,6 @@ def test_workspace_batch(client, db):
     from app.infrastructure.schema import settings, heads, libraries, receipts, events, changes
     from app.modules.notes.schema import versions
     from app.worker.main import run_once
-    from test_notes import post
 
     nid = post(client, "/notes", title="history").json()["data"]["id"]
     path = API + "/notes/" + nid
@@ -288,7 +261,6 @@ def test_history_requires_the_reviewed_set(client, db):
     from app.modules.notes import service, history_limit
     from app.modules.notes.schema import versions
     from app.worker.main import run_once
-    from test_notes import post
 
     nid = post(client, "/notes", title="candidate").json()["data"]["id"]
 
@@ -313,8 +285,6 @@ def test_history_requires_the_reviewed_set(client, db):
 
 
 def test_collection_target_is_not_reused(client):
-    from test_notes import post
-
     def create():
         return post(client, "/ai/collections", name="same", filters={"section": "work"}).json()["data"]
 
@@ -354,7 +324,6 @@ def test_history_review_preserves_limit_and_rechecks_batches(client, db):
     from app.modules.notes import service
     from app.modules.notes.schema import versions
     from app.worker.main import run_once
-    from test_notes import post
 
     def snapshot(tx, nid, kind="manual"):
         return service.snapshot_version(tx, service.get(tx.conn, tx.lid, nid), uid(), kind)
@@ -410,7 +379,6 @@ def test_history_only_is_a_receipted_write_even_at_default(client, db):
     from app.modules.notes.schema import versions
     from app.modules.workspace_settings import enqueue
     from app.worker.main import run_once
-    from test_notes import post
 
     def snapshot():
         with db.engine.connect() as c:
@@ -457,8 +425,6 @@ def test_history_checks_live_attachment_pins_and_tied_dates(client, db):
     from app.modules.assets.schema import refs
     from app.modules.notes import history_limit, service
     from app.modules.notes.schema import versions
-    from test_notes import post
-    from test_review_regressions import upload
 
     nid = post(client, "/notes", title="history").json()["data"]["id"]
     aid = upload(client, nid)

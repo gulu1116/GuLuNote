@@ -1,7 +1,7 @@
 import base64
 from app.worker.main import run_once
-from test_projects import send, view
-from test_notes import post
+from api_client import post
+from project_commands import send, view
 
 
 def test_portable_project_requires_explicit_copy_and_matching_revision(client, db):

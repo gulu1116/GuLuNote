@@ -1,6 +1,7 @@
 from datetime import date
-from test_notes import post
+from api_client import post
 from app.modules.tasks.dates import in_view
+from asset_commands import upload
 
 
 def test_creation_time_filter_uses_creation_not_last_edit(client, db):
@@ -55,8 +56,6 @@ def test_calendar(client):
 
 
 def test_attachment_filename_filters_cursor_and_detach(client):
-    from test_review_regressions import upload
-
     first = post(client, "/notes", title="第一篇").json()["data"]["id"]
     second = post(client, "/notes", title="第二篇").json()["data"]["id"]
     aid = upload(client, first)

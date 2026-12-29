@@ -4,9 +4,8 @@ from app.core.types import uid
 from app.modules.ai import service
 from app.modules.catalog.schema import folders
 from app.worker.main import run_once
-from test_notes import post
-from ai_commands import confirmed_post, enable
-from test_organization import application
+from api_client import post
+from ai_commands import application, confirmed_post, enable
 
 
 def analysis(client, db, monkeypatch):

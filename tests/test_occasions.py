@@ -2,6 +2,7 @@ from datetime import date, datetime
 from app.core.types import uid
 from app.modules.occasions.routes import rules, Schedule
 from app.modules.tasks.dates import Clock
+from api_client import expected, post
 
 
 def test_leap_preview_and_past_alert():
@@ -23,17 +24,6 @@ def test_leap_preview_and_past_alert():
     assert [r.minutes for r in alerts] == [0, -1440] and skipped == [3]
 
 
-def expected(row):
-    return {
-        **{
-            k: row[k]
-            for k in ("library_id", "library_epoch", "authorization_version", "edit_token")
-        },
-        "expected_revision": row["revision"],
-        "operation_id": uid(),
-    }
-
-
 def test_occasion_page_and_reminders_use_current_task_state_and_individual_proofs(
     client, db, sql_calls, monkeypatch,
 ):
@@ -43,7 +33,6 @@ def test_occasion_page_and_reminders_use_current_task_state_and_individual_proof
     from app.modules.occasions.schema import occasions
     from app.modules.reminders import routes
     from app.modules.tasks.schema import tasks
-    from test_notes import post
 
     url = "/api/v1/occasions"
     day = "2032-02-29"
@@ -97,8 +86,7 @@ def test_occasion_page_and_reminders_use_current_task_state_and_individual_proof
 
 
 def test_disabled_reminders_preserve_existing_bindings_and_reject_new_offsets(client):
-    from test_notes import post
-    from test_workspace import batch, preview
+    from settings_commands import batch, preview
 
     day = "2032-02-29"
     url = "/api/v1/occasions"

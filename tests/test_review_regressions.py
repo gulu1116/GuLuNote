@@ -15,33 +15,8 @@ from app.modules.transfer.importer import recover_imports
 from app.supervisor import backup as maintenance, cutover
 from app.worker.main import run_once
 from app.worker.queue import claim
-from test_notes import post
-
-
-def portable(tmp_path, entries, files):
-    path = tmp_path / "portable.zip"
-    pack(path, files, {"format": "gulunote-export", "notes": entries})
-    return base64.b64encode(path.read_bytes()).decode()
-
-
-def upload(client, note_id):
-    u = post(
-        client,
-        "/uploads",
-        note_id=note_id,
-        category="attachment",
-        file_name="a.txt",
-        expected_bytes=4,
-    ).json()["data"]["upload_id"]
-    assert (
-        client.put(
-            f"/api/v1/uploads/{u}/body",
-            content=b"data",
-            headers={"content-type": "application/octet-stream", "x-library-epoch": client.epoch},
-        ).status_code
-        == 200
-    )
-    return post(client, f"/uploads/{u}/complete").json()["data"]["asset_id"]
+from api_client import post
+from asset_commands import portable, upload
 
 
 @pytest.mark.parametrize(

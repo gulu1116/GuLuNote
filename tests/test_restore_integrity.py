@@ -3,7 +3,8 @@
 import json
 import pytest
 from app.core.types import uid
-from test_notes import post
+from api_client import post
+from asset_commands import upload
 
 
 @pytest.mark.parametrize(
@@ -14,7 +15,6 @@ def test_restore_rejects_broken_relationships_before_changing_library(client, db
     from app.supervisor.cutover import current, preview
     from app.modules.transfer.archive import unpack, pack
     from app.core.errors import Problem
-    from test_review_regressions import upload
 
     nid = post(client, "/notes", title="关系验收", markdown="当前正文").json()["data"]["id"]
     aid = upload(client, nid)

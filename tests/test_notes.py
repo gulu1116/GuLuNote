@@ -2,10 +2,7 @@ import pytest
 
 from app.core.types import uid
 from app.worker.main import run_once
-
-
-def post(c, path, **data):
-    return c.post("/api/v1" + path, json={"operation_id": uid(), "library_epoch": c.epoch, **data})
+from api_client import post
 
 
 def test_note_and_folder_reads_match_database_id_padding(client):

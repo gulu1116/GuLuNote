@@ -7,6 +7,8 @@ from app.core.errors import Problem
 from app.operations import transact
 from app.infrastructure.schema import changes, jobs, heads
 from app.worker.queue import enqueue, claim, publish
+from trash_commands import recycle
+from library_state import snapshot
 
 
 def test_catalog_initialization_only_adds_missing_roots(db):
@@ -43,8 +45,6 @@ def test_catalog_initialization_only_adds_missing_roots(db):
 
 
 def test_atomic_replay_and_epoch(db):
-    from test_trash_restore_auth import snapshot
-
     with db.engine.connect() as c:
         epoch = db.identity(c)["epoch"]
     cmd = Empty(operation_id=uid(), library_epoch=epoch)
@@ -88,9 +88,6 @@ def test_internal_receipt_is_not_an_http_result(client, db):
 
 
 def test_http_atomic_replay_and_epoch(client, db):
-    from test_note_lifecycle import recycle
-    from test_trash_restore_auth import snapshot
-
     command = dict(operation_id=uid(), library_epoch=client.epoch, title="original")
     url = "/api/v1/notes"
     lookup = "/api/v1/operations/" + command["operation_id"]

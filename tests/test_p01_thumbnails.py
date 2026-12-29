@@ -22,18 +22,7 @@ from app.supervisor.backup import backup, restore
 from app.supervisor.cutover import preview, release
 from app.worker.main import run_once
 from app.worker.maintenance import collect
-from test_acceptance_assets import upload
-from test_notes import post
-
-
-def upload_image(client, original):
-    _, upload_id = upload(client, len(original))
-    sent = client.put(
-        f"/api/v1/uploads/{upload_id}/body", content=original,
-        headers={"content-type": "application/octet-stream", "x-library-epoch": client.epoch},
-    )
-    assert sent.status_code == 200
-    return post(client, f"/uploads/{upload_id}/complete").json()["data"]["asset_id"]
+from asset_commands import upload_image
 
 
 @pytest.mark.parametrize("change", ["swap", "missing", "changed", "same"])
