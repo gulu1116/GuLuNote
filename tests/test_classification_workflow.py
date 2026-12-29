@@ -1,3 +1,4 @@
+import pytest
 from sqlalchemy import select
 from app.core.types import uid
 from app.modules.ai import service
@@ -92,6 +93,37 @@ def test_manual_classification_reuses_normalized_prefix_and_undo_keeps_existing_
     assert client.get(path).json()["data"]["folder_id"] == roots["inbox"]
     with db.engine.connect() as conn:
         assert conn.scalars(select(folders.c.id).where(folders.c.is_root.is_(False))).all() == [existing]
+
+
+@pytest.mark.parametrize("change", ["note", "subfolder", "rename"])
+def test_undo_removes_only_empty_suffix_below_later_edits(client, db, monkeypatch, change):
+    roots, note, result = analysis(client, db, monkeypatch)
+    applied = post(client, f"/ai/analyses/{result['id']}/apply", manual_selection=True,
+                   target_path=["工作"], **application(result),
+                   new_folder_proposal=dict(parent_id=roots["work"], segments=["组", "主题", "空层"]))
+    operation = applied.json()["data"]["operation_id"]
+    with db.engine.connect() as conn:
+        ids = dict(conn.execute(select(folders.c.name, folders.c.id)).all())
+    middle = ids["主题"]
+    if change == "note":
+        new = post(client, "/notes", folder_id=middle, markdown="后写的记录").json()["data"]["id"]
+    elif change == "subfolder":
+        child = post(client, "/folders", parent_id=middle, name="自建").json()["data"]["id"]
+    else:
+        assert client.put(f"/api/v1/folders/{middle}/name", json=dict(
+            operation_id=uid(), library_epoch=client.epoch, expected_revision="1", name="改名"
+        )).is_success
+    for _ in range(2):
+        assert post(client, f"/ai/organization/operations/{operation}/undo").is_success
+    assert client.get(f"/api/v1/notes/{note['id']}").json()["data"]["folder_id"] == roots["inbox"]
+    assert client.get(f"/api/v1/folders/{ids['空层']}/path").status_code == 404
+    parts = client.get(f"/api/v1/folders/{middle}/path").json()["data"]["items"]
+    assert [f["name"] for f in parts] == ["工作", "组", "改名" if change == "rename" else "主题"]
+    if change == "note":
+        current = client.get(f"/api/v1/notes/{new}").json()["data"]
+        assert current["folder_id"] == middle and current["markdown"] == "后写的记录"
+    if change == "subfolder":
+        assert client.get(f"/api/v1/folders/{child}/path").is_success
 
 
 def test_manual_path_requires_current_snapshot_and_max_three_new_levels(client, db, monkeypatch):

@@ -1,12 +1,12 @@
 """Apply and undo confirmed suggestions through the normal note/catalog services."""
 
-from sqlalchemy import select, update, delete
+from sqlalchemy import select, update
 from app.core.errors import Problem, require
 from app.core.types import uid, now
 from app.modules.notes import editing, service as notes
 from app.modules.catalog.queries import tag_details
-from app.modules.catalog.schema import note_tags, folders, closure
-from app.modules.catalog.service import NoteDestinations, location, path, paths_for
+from app.modules.catalog.schema import note_tags
+from app.modules.catalog.service import NoteDestinations, location, path, paths_for, undo_created
 from .schema import analyses, operations
 
 
@@ -198,7 +198,7 @@ def undo(tx, id):
     )
     if operation["state"] == "reverted":
         return {"undone": True, "operation_id": id}
-    note = notes.get(tx.conn, tx.lid, operation["note_id"])
+    note = notes.get(tx.conn, tx.lid, operation["note_id"], body=False)
     payload = operation["payload_json"]
     before, after = payload["before"], payload["after"]
     moved = before["folder_id"] != after["folder_id"]
@@ -213,9 +213,10 @@ def undo(tx, id):
         "UNDO_CONFLICT",
         "收藏状态之后已改变",
     )
-    existing = current_tags(tx, [note["id"]])[note["id"]]
     added = set(payload["added_tag_ids"])
-    require(added <= existing, "UNDO_CONFLICT", "部分标签之后已改变，请先核对标签")
+    if added:
+        existing = current_tags(tx, [note["id"]])[note["id"]]
+        require(added <= existing, "UNDO_CONFLICT", "部分标签之后已改变，请先核对标签")
     if moved:
         values = editing.move_values(location(tx, before["folder_id"]), undo=note, conflict="UNDO_CONFLICT")
         note = editing.revise(tx, note, values)
@@ -225,22 +226,7 @@ def undo(tx, id):
         note = editing.revise(tx, note, {})
     if favorite_changed:
         editing.flag(tx, note, "is_favorite", before["favorite"])
-    from app.modules.notes.schema import notes as nt
-
-    for fid in reversed(payload["created_folders"]):
-        row = tx.conn.execute(select(folders).where(folders.c.id == fid)).mappings().first()
-        if (
-            not row
-            or row["state"] != "active"
-            or row["revision"] != 1
-            or tx.conn.scalar(select(nt.c.id).where(nt.c.folder_id == fid).limit(1))
-            or tx.conn.scalar(select(folders.c.id).where(folders.c.parent_id == fid).limit(1))
-        ):
-            continue
-        tx.conn.execute(delete(closure).where(closure.c.descendant_id == fid))
-        tx.conn.execute(delete(folders).where(folders.c.id == fid))
-        tx.change("folder", fid, 0, "delete")
-        tx.bump_tree()
+    undo_created(tx, payload["created_folders"])
     tx.conn.execute(update(operations).where(operations.c.id == id).values(state="reverted"))
     tx.conn.execute(
         update(analyses).where(analyses.c.id == operation["request_id"]).values(state="reverted")

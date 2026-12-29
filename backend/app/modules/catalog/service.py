@@ -1,7 +1,7 @@
-from collections import defaultdict
+from collections import Counter, defaultdict
 from functools import cached_property
 
-from sqlalchemy import select, delete, update, literal, true
+from sqlalchemy import delete, func, literal, select, true, update
 from app.core.types import uid, name_parts
 from app.core.errors import require
 from app.infrastructure.schema import heads, id_key
@@ -203,6 +203,40 @@ def _add_folder(tx, parent_id, section_id, parts, existing):
     tx.bump_tree()
     tx.change("folder", id, 1)
     return id
+
+
+def delete_folders(tx, ids):
+    if ids:
+        tx.conn.execute(delete(closure).where(closure.c.descendant_id.in_(ids)))
+        tx.conn.execute(delete(folders).where(folders.c.id.in_(ids)))
+
+
+def undo_created(tx, created):
+    """Prune only untouched, empty folders. Count children removed earlier in reverse order."""
+    if not created:
+        return
+    from app.modules.notes.schema import notes
+
+    child = folders.alias()
+    size = select(func.count()).where(child.c.parent_id == folders.c.id).scalar_subquery()
+    query = select(folders.c.id, folders.c.parent_id, size.label("children")).where(
+        folders.c.id.in_(created), folders.c.state == "active", folders.c.revision == 1,
+        ~select(notes.c.id).where(notes.c.folder_id == folders.c.id).exists(),
+    )
+    candidates = {r.id: r for r in tx.conn.execute(query)}
+    removed = Counter()
+    empty = []
+    for fid in reversed(created):
+        row = candidates.get(id_key(fid))
+        if row and row.children == removed[row.id]:
+            empty.append(fid)
+            removed[row.parent_id] += 1
+            del candidates[row.id]
+    delete_folders(tx, empty)
+    with tx.batch_log():
+        for fid in empty:
+            tx.change("folder", fid, 0, "delete")
+            tx.bump_tree()
 
 
 def modify(tx, id, cmd, moving=False, *, recovering=False):

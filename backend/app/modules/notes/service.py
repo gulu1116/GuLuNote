@@ -5,9 +5,9 @@ from app.core.errors import require, Problem
 from app.core.types import uid, now, iso, content_hash
 from app.infrastructure.schema import cursors, id_key, tombstones
 from app.modules import features
-from app.modules.catalog.schema import folders, closure, note_tags
+from app.modules.catalog.schema import folders, note_tags
 from app.modules.catalog.queries import blocked_descendants
-from app.modules.catalog.service import NoteDestinations, require_folder
+from app.modules.catalog.service import NoteDestinations, delete_folders, require_folder
 from app.modules.assets.references import clear_links
 from app.modules.search.indexing import clear_blocks, index
 from app.worker.jobs import publish
@@ -286,10 +286,7 @@ def cleanup(db, job):
                 dict(library_id=tx.lid, epoch=tx.epoch, entity_type="note", entity_id=nid,
                      delete_seq=tx.head["last_change_seq"], deleted_at=now()) for nid in ids
             ])
-        fs = job["payload_json"]["folders"]
-        if fs:
-            tx.conn.execute(delete(closure).where(closure.c.descendant_id.in_(fs)))
-            tx.conn.execute(delete(folders).where(folders.c.id.in_(fs)))
+        delete_folders(tx, job["payload_json"]["folders"])
         return {"content_deleted": True}
 
     publish(db, job, action)
