@@ -20,15 +20,16 @@ from . import sources, retrieval
 
 
 def owned_asset(tx, id):
-    row = sources.asset(tx, id)
-    notes.get_many(tx.conn, tx.lid, [row["owner_note_id"]], check_only=True)
+    row = sources.asset_rows(tx, [id], select(assets))[id]
+    sources.require_asset(row)
+    notes.get_many(tx.conn, tx.lid, [row.owner_note_id], check_only=True)
     return row
 
 
 def queue(tx, id, cmd):
     a = owned_asset(tx, id)
     require(
-        a["original_name"].lower().endswith(".pdf") and a["bytes"] <= 20 * 1024 * 1024,
+        a.original_name.lower().endswith(".pdf") and a.bytes <= 20 * 1024 * 1024,
         "PDF_INVALID",
         "请选择不超过 20 MB 的 PDF",
         422,
@@ -39,14 +40,14 @@ def queue(tx, id, cmd):
         .outerjoin(jobs, jobs.c.id == d.job_id)
         .where(d.asset_id == id)
     ).first()
-    if row and row.sha256 == a["sha256"] and (
+    if row and row.sha256 == a.sha256 and (
         row.state == "ready" or row.job_state in {"pending", "running", "retry_wait"}
     ):
         return {"job_id": row.job_id, "state": row.state}
     jid = enqueue(
         tx,
         "pdf_extract",
-        {"asset_id": id, "sha256": a["sha256"]},
+        {"asset_id": id, "sha256": a.sha256},
         "pdf:" + cmd.operation_id,
         max_attempts=1,
     )
@@ -55,7 +56,7 @@ def queue(tx, id, cmd):
         documents.insert().values(
             asset_id=id,
             library_id=tx.lid,
-            sha256=a["sha256"],
+            sha256=a.sha256,
             state="queued",
             job_id=jid,
             pages_json=[],
@@ -71,13 +72,13 @@ def run(db, job):
     def prepare(tx):
         fenced(tx, job)
         a = owned_asset(tx, id)
-        require(a["sha256"] == job["payload_json"]["sha256"], "SOURCES_CHANGED", "PDF 已变化")
+        require(a.sha256 == job["payload_json"]["sha256"], "SOURCES_CHANGED", "PDF 已变化")
         return a
 
     a = internal(db, job["epoch"], prepare)
     try:
         proc = limited_run(
-            runtime_command("pdf-extract", str(db.asset_root / a["storage_key"])),
+            runtime_command("pdf-extract", str(db.asset_root / a.storage_key)),
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             timeout=30,
@@ -86,7 +87,7 @@ def run(db, job):
     except (subprocess.TimeoutExpired, ValueError):
         result = {"error": "PDF_LIMIT"}
     require(not result.get("error"), result.get("error", "PDF_INVALID"), "PDF 文字读取未完成", 422)
-    require(result.get("sha256") == a["sha256"], "SOURCES_CHANGED", "附件校验不一致")
+    require(result.get("sha256") == a.sha256, "SOURCES_CHANGED", "附件校验不一致")
 
     def finish(tx):
         prepare(tx)
@@ -107,22 +108,24 @@ def evidence(tx, scope, allowed, words):
     require(isinstance(pages, dict) and set(pages) == set(ids),
             "INVALID_INPUT", "请明确选择每份 PDF 的页码", 422)
     from app.modules.catalog.service import path
+    attachments = sources.asset_rows(tx, ids, select(assets))
     rows, coverage = [], []
     for id in ids:
-        a = sources.asset(tx, id)
+        a = attachments[id]
+        sources.require_asset(a)
         require(
-            a["owner_note_id"] in allowed, "AGENT_SCOPE_VIOLATION", "PDF 不在本次笔记范围内", 422
+            a.owner_note_id in allowed, "AGENT_SCOPE_VIOLATION", "PDF 不在本次笔记范围内", 422
         )
         doc = (
             tx.conn.execute(select(documents).where(documents.c.asset_id == id)).mappings().first()
         )
         require(
-            doc and doc["library_id"] == tx.lid and doc["state"] == "ready" and doc["sha256"] == a["sha256"],
+            doc and doc["library_id"] == tx.lid and doc["state"] == "ready" and doc["sha256"] == a.sha256,
             "PDF_NOT_READY",
             "请先读取所选 PDF 的文字",
             422,
         )
-        owner = allowed[a["owner_note_id"]]
+        owner = allowed[a.owner_note_id]
         original_path = [f["name"] for f in path(tx.conn, tx.lid, owner["folder_id"])]
         by_page = {p["page"]: p for p in doc["pages_json"]}
         selected = pages[id]
@@ -134,7 +137,7 @@ def evidence(tx, scope, allowed, words):
         coverage.append(
             {
                 "asset_id": id,
-                "name": a["original_name"],
+                "name": a.original_name,
                 **doc["coverage_json"],
                 "selected_pages": [p["page"] for p in chosen],
             }
@@ -142,12 +145,12 @@ def evidence(tx, scope, allowed, words):
         for page in chosen:
             rows.append(
                 dict(
-                    note_id=a["owner_note_id"],
+                    note_id=a.owner_note_id,
                     source_kind="pdf",
                     source_id=id,
                     source_revision=owner["revision"],
-                    content_hash=a["sha256"],
-                    title=a["original_name"] + f" · 第 {page['page']} 页",
+                    content_hash=a.sha256,
+                    title=a.original_name + f" · 第 {page['page']} 页",
                     path_json=[*original_path, owner["title"], "PDF"],
                     metadata_json={"partial": len(page["text"]) > 4000},
                     anchor=str(page["page"]),
@@ -182,17 +185,14 @@ def register(app):
                 return {"items": []}
             a, d, j = assets.c, documents.c, jobs.c
             query = (
-                sources.asset_query(tx, ids)
-                .outerjoin(documents, d.asset_id == a.id)
+                select(a.id, a.owner_note_id, d.state, d.coverage_json, j.state.label("job_state"), j.last_error)
+                .outerjoin_from(assets, documents, d.asset_id == a.id)
                 .outerjoin(jobs, j.id == d.job_id)
-                .with_only_columns(a.id, a.owner_note_id, d.state, d.coverage_json,
-                                   j.state.label("job_state"), j.last_error)
             )
-            found = {row.id: row for row in tx.conn.execute(query)}
+            found = sources.asset_rows(tx, ids, query)
             items, owners = [], []
             for id in ids:
-                # Match the ID column's PAD SPACE comparison but echo the caller's spelling.
-                row = found.get(id.rstrip(" "))
+                row = found[id]
                 if row is None:
                     break
                 owners.append(row.owner_note_id)
@@ -213,13 +213,13 @@ def register(app):
         def read(tx):
             a = owned_asset(tx, id)
             require(
-                a["original_name"].lower().endswith(".pdf"), "PDF_INVALID", "此附件不是 PDF", 422
+                a.original_name.lower().endswith(".pdf"), "PDF_INVALID", "此附件不是 PDF", 422
             )
             return a
 
         a = read_current(read)
         return FileResponse(
-            db.asset_root / a["storage_key"],
+            db.asset_root / a.storage_key,
             media_type="application/pdf",
             headers={"Content-Disposition": "inline", "X-Content-Type-Options": "nosniff"},
         )

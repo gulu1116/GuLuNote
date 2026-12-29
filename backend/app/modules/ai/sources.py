@@ -117,22 +117,22 @@ def task_hash(task):
     return digest([task["id"], str(task["revision"]), task["title"], task["description"]])
 
 
-def asset_query(tx, ids):
-    return select(assets).where(
+def asset_rows(tx, ids, query):
+    """Return one projection per caller ID, deferring errors until the caller visits it."""
+    if not ids:
+        return {}
+    rows = tx.conn.execute(query.where(
         assets.c.id.in_(ids),
         assets.c.library_id == tx.lid,
         linked_note_asset(refs.c.ref_owner_id == assets.c.owner_note_id),
-    )
+    ))
+    found = {row.id: row for row in rows}
+    # MySQL compares these CHAR identifiers with PAD SPACE.
+    return {id: found.get(id.rstrip(" ") if isinstance(id, str) else id) for id in ids}
 
 
 def require_asset(found):
     require(found, "ASSET_DELETED", "PDF 已删除或不再属于当前资料", 410)
-
-
-def asset(tx, id):
-    row = tx.conn.execute(asset_query(tx, [id])).mappings().first()
-    require_asset(row)
-    return row
 
 
 def source_hashes(tx, scope, evidence, *, members=None):
@@ -156,13 +156,13 @@ def validator(tx, request, evidence, allowed=None):
     scope = request["scope_json"]
     if allowed is None:
         allowed = source_hashes(tx, scope, evidence)
-    task_hashes = project = None
+    task_hashes = project = attachments = None
 
     def ids(kind):
         return {e["source_id"] for e in evidence if e.get("source_kind") == kind}
 
     def check(e):
-        nonlocal task_hashes, project
+        nonlocal task_hashes, project, attachments
         require(e["state"] == "active", "SOURCES_CHANGED", "来源已不可用")
         kind = e.get("source_kind", "note")
         if kind == "task":
@@ -186,12 +186,16 @@ def validator(tx, request, evidence, allowed=None):
                     project = materials.project_lookup(tx, selected)
                 valid = project(id)["content_hash"] == e["content_hash"]
         elif kind == "pdf":
-            row = asset(tx, e["source_id"])
+            if attachments is None:
+                a = assets.c
+                attachments = asset_rows(tx, ids(kind), select(a.id, a.owner_note_id, a.sha256))
+            row = attachments[e["source_id"]]
+            require_asset(row)
             valid = (
-                row["id"] in scope.get("pdf_asset_ids", [])
-                and row["owner_note_id"] == e["note_id"]
-                and row["owner_note_id"] in allowed
-                and row["sha256"] == e["content_hash"]
+                row.id in scope.get("pdf_asset_ids", [])
+                and row.owner_note_id == e["note_id"]
+                and row.owner_note_id in allowed
+                and row.sha256 == e["content_hash"]
             )
         elif kind != "note":
             valid = scope.get("include_global") and kind in global_extras.SOURCE_KINDS and global_extras.valid(tx, e)

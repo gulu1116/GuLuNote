@@ -90,16 +90,15 @@ def inspect_assets(tx, items):
     if not items:
         return
     a, n = assets.c, note_table.c
-    query = sources.asset_query(tx, {item["id"] for item in items}).with_only_columns(
-        a.id, a.owner_note_id, a.sha256
-    ).join(note_table, n.id == a.owner_note_id).where(n.state == "active")
-    rows = tx.conn.execute(notes.with_folder_status(query, tx.lid))
-    current = {(aid, nid): sha for aid, nid, sha, folder, blocked in rows if folder and not blocked}
+    query = select(a.id, a.owner_note_id, a.sha256).join(
+        note_table, n.id == a.owner_note_id
+    ).where(n.state == "active")
+    visible = sources.asset_rows(tx, {item["id"] for item in items}, notes.with_folder_status(query, tx.lid))
     for item in items:
-        key = item["id"], item["note_id"]
-        if key not in current:
+        row = visible[item["id"]]
+        if not row or not row.folder or row.blocked or row.owner_note_id != item["note_id"]:
             missing(item)
-        elif current[key] != item["content_hash"]:
+        elif row.sha256 != item["content_hash"]:
             item["status"] = "changed"
 
 
