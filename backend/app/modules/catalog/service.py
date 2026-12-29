@@ -123,9 +123,9 @@ class NoteDestinations:
         return parent
 
 
-def location(tx, id):
+def location(tx, id, *fields):
     """Return a verified folder and its section in the same read."""
-    query = _folder_query(tx.lid, folders.c.id, folders.c.section_id, sections.c.code).outerjoin(
+    query = _folder_query(tx.lid, folders.c.id, folders.c.section_id, sections.c.code, *fields).outerjoin(
         sections, sections.c.id == folders.c.section_id
     )
     return _visible(tx.conn, query, id)
@@ -239,74 +239,94 @@ def undo_created(tx, created):
             tx.bump_tree()
 
 
-def modify(tx, id, cmd, moving=False, *, recovering=False):
-    fields = folders.c.is_root, folders.c.revision, folders.c.parent_id, folders.c.name
-    f = (tx.conn.execute(select(*fields).where(
-        folders.c.library_id == tx.lid, folders.c.id == id, folders.c.state == "active"
-    )).mappings().one() if recovering else folder(tx.conn, tx.lid, id, *fields))
+def modify(tx, id, cmd, moving=False):
+    f = folder(tx.conn, tx.lid, id, folders.c.is_root, folders.c.revision, folders.c.parent_id, folders.c.name)
     require(not f["is_root"], "ROOT_PROTECTED", "系统根目录不可修改")
     require(f["revision"] == int(cmd.expected_revision), "REVISION_CONFLICT", "目录已改变，请刷新")
-    parent = cmd.target_parent_id if moving else f["parent_id"]
     if moving:
-        target = location(tx, parent)
+        parent = cmd.target_parent_id
+        # The depth-zero path also catches self moves with padded CHAR IDs.
+        inside = select(closure.c.depth).where(
+            closure.c.ancestor_id == id, closure.c.descendant_id == parent
+        ).exists()
+        target = location(tx, parent, inside.label("inside"))
         require(
             int(cmd.expected_tree_revision) == tx.head["tree_revision"],
             "TREE_CHANGED",
             "目录结构已变化",
         )
-        require(
-            # A depth-zero match is the folder itself, including MySQL CHAR padding.
-            tx.conn.scalar(select(closure.c.depth).where(
-                closure.c.ancestor_id == id, closure.c.descendant_id == parent
-            )) is None and id != parent,
-            "FOLDER_CYCLE",
-            "不能移到自身或下级目录",
-        )
+        require(not target.inside and id != parent, "FOLDER_CYCLE", "不能移到自身或下级目录")
+        revision = place(tx, id, f, target=target)
     else:
-        folder(tx.conn, tx.lid, parent)
-    n, k, h = name_parts(f["name"] if moving else cmd.name)
-    require(not _child(tx, parent, h, exclude=id), "NAME_CONFLICT", "目标已有同名目录")
-    if moving:
-        subtree = closure.alias("subtree")
-        branch = (subtree.c.library_id == tx.lid) & (subtree.c.ancestor_id == id)
-        # Only ancestors above the moving root have a longer path to the same descendant.
-        tx.conn.execute(delete(closure).where(
-            closure.c.library_id == tx.lid, branch,
-            closure.c.descendant_id == subtree.c.descendant_id, closure.c.depth > subtree.c.depth,
-        ))
-        # Internal paths survive. Pair them with the new parent's ancestors in MySQL.
-        paths = select(
-            literal(tx.lid), closure.c.ancestor_id, subtree.c.descendant_id,
-            closure.c.depth + 1 + subtree.c.depth,
-        ).select_from(closure.join(subtree, true())).where(
-            closure.c.library_id == tx.lid, closure.c.descendant_id == parent, branch
-        )
-        inserted = tx.conn.execute(closure.insert().from_select(_PATH_COLUMNS, paths))
-        if inserted.rowcount == 0:
-            raise RuntimeError("Missing folder closure during move")
-        ids = select(subtree.c.descendant_id).where(branch)
-        tx.conn.execute(
-            update(folders).where(folders.c.id.in_(ids)).values(section_id=target.section_id)
-        )
-        from app.modules.notes.schema import notes
+        folder(tx.conn, tx.lid, f["parent_id"])
+        revision = place(tx, id, f, name=cmd.name)
+    return {
+        "id": id,
+        "revision": str(revision),
+        "tree_revision": str(tx.head["tree_revision"]),
+    }
 
-        vals = {"revision": notes.c.revision + 1}
-        if target.code == "inbox":
-            vals["is_favorite"] = False
-        affected = update(notes).where(notes.c.library_id == tx.lid, notes.c.folder_id.in_(ids))
-        if recovering:
-            # Notes in an independently trashed group keep their revision and flags.
-            affected = affected.where(notes.c.state == "active")
-        tx.conn.execute(affected.values(**vals))
+
+def place(tx, id, source, *, name=None, target=None, recovering=False):
+    """Write a checked move or rename. Recoveries already advanced the source by one revision."""
+    parent = target.id if target else source["parent_id"]
+    n, k, h = name_parts(name if name is not None else source["name"])
+    renaming_on_restore = recovering and name is not None
+    if renaming_on_restore:
+        # The original parent may still be in the trash. Reserve the name at both locations.
+        require(not tx.conn.scalar(select(folders.c.id).where(
+            folders.c.parent_id.in_([source["parent_id"], parent]), folders.c.id != id,
+            folders.c.name_key_hash == h)), "NAME_CONFLICT", "Rename the folder")
+        if not target:
+            tx.conn.execute(update(folders).where(folders.c.id == id).values(
+                name=n, name_key=k, name_key_hash=h))
+            return
+    if recovering:
+        require(not source["is_root"], "ROOT_PROTECTED", "系统根目录不可修改")
+    if not renaming_on_restore:
+        require(not _child(tx, parent, h, exclude=id), "NAME_CONFLICT", "目标已有同名目录")
+    if target:
+        _move_subtree(tx, id, target, recovering)
+    revision = source["revision"] + (2 if recovering else 1)
     tx.conn.execute(
         update(folders)
         .where(folders.c.id == id)
-        .values(name=n, name_key=k, name_key_hash=h, parent_id=parent, revision=f["revision"] + 1)
+        .values(name=n, name_key=k, name_key_hash=h, parent_id=parent, revision=revision)
     )
     tx.bump_tree()
-    tx.change("folder", id, f["revision"] + 1, "scope_invalidated")
-    return {
-        "id": id,
-        "revision": str(f["revision"] + 1),
-        "tree_revision": str(tx.head["tree_revision"]),
-    }
+    tx.change("folder", id, revision, "scope_invalidated")
+    return revision
+
+
+def _move_subtree(tx, id, target, recovering):
+    subtree = closure.alias("subtree")
+    branch = (subtree.c.library_id == tx.lid) & (subtree.c.ancestor_id == id)
+    # Only ancestors above the moving root have a longer path to the same descendant.
+    tx.conn.execute(delete(closure).where(
+        closure.c.library_id == tx.lid, branch,
+        closure.c.descendant_id == subtree.c.descendant_id, closure.c.depth > subtree.c.depth,
+    ))
+    # Internal paths survive. Pair them with the new parent's ancestors in MySQL.
+    paths = select(
+        literal(tx.lid), closure.c.ancestor_id, subtree.c.descendant_id,
+        closure.c.depth + 1 + subtree.c.depth,
+    ).select_from(closure.join(subtree, true())).where(
+        closure.c.library_id == tx.lid, closure.c.descendant_id == target.id, branch
+    )
+    inserted = tx.conn.execute(closure.insert().from_select(_PATH_COLUMNS, paths))
+    if inserted.rowcount == 0:
+        raise RuntimeError("Missing folder closure during move")
+    ids = select(subtree.c.descendant_id).where(branch)
+    tx.conn.execute(
+        update(folders).where(folders.c.id.in_(ids)).values(section_id=target.section_id)
+    )
+    from app.modules.notes.schema import notes
+
+    vals = {"revision": notes.c.revision + 1}
+    if target.code == "inbox":
+        vals["is_favorite"] = False
+    affected = update(notes).where(notes.c.library_id == tx.lid, notes.c.folder_id.in_(ids))
+    if recovering:
+        # Notes in an independently trashed group keep their revision and flags.
+        affected = affected.where(notes.c.state == "active")
+    tx.conn.execute(affected.values(**vals))

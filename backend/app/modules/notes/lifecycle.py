@@ -2,11 +2,10 @@
 
 from contextlib import contextmanager
 from itertools import batched
-from types import SimpleNamespace
 
 from sqlalchemy import case, select, update
 from app.core.errors import require
-from app.core.types import iso, name_parts, now
+from app.core.types import iso, now
 from app.modules.catalog import service as catalog
 from app.modules.catalog.schema import folders
 from app.modules.tasks.service import set_note_availability
@@ -142,7 +141,8 @@ def recycle(tx, scope):
 def restore(tx, id, kind, cmd):
     table = folders if kind == "folder" else notes
     parent_id = folders.c.parent_id if kind == "folder" else notes.c.folder_id
-    root = tx.conn.execute(select(table.c.state, table.c.revision, table.c.trash_group_id, parent_id).where(
+    extra = (folders.c.is_root, folders.c.name) if table is folders else ()
+    root = tx.conn.execute(select(table.c.state, table.c.revision, table.c.trash_group_id, parent_id, *extra).where(
         table.c.id == id, table.c.library_id == tx.lid,
     )).mappings().first()
     require(root and root["state"] == "trashed", "NOT_FOUND", "回收站中没有此对象", 404)
@@ -152,7 +152,8 @@ def restore(tx, id, kind, cmd):
     require(root["trash_group_id"] == id, "INVALID_INPUT", "请先恢复所属文件夹", 422)
     parent = root[parent_id]
     destination = cmd.target_folder_id or parent
-    inbox = catalog.location(tx, destination).code == "inbox"
+    # While this group is still trashed, visibility also rules out a move into its own subtree.
+    target = catalog.location(tx, destination)
     members = {
         current: dict(tx.conn.execute(select(current.c.id, current.c.revision).where(
             current.c.library_id == tx.lid, current.c.trash_group_id == id, current.c.state == "trashed",
@@ -163,42 +164,35 @@ def restore(tx, id, kind, cmd):
             if rows:
                 tx.conn.execute(update(current).where(current.c.id.in_(rows)).values(
                     state="active", trashed_at=None, trash_group_id=None, revision=current.c.revision + 1,
-                    **({"is_favorite": False} if current is notes and inbox else {}),
+                    **({"is_favorite": False} if current is notes and target.code == "inbox" else {}),
                 ))
-        if destination != parent or cmd.new_name:
-            if kind == "note":
-                require(not cmd.new_name, "INVALID_INPUT", "Rename notes after recovery", 422)
-                # The original parent may itself be in another trash group.
+        new_parent = target if destination != parent else None
+        move_revision = None
+        if table is notes:
+            require(not cmd.new_name, "INVALID_INPUT", "Rename notes after recovery", 422)
+            if new_parent:
                 tx.conn.execute(update(notes).where(notes.c.id == id).values(
                     folder_id=destination, manual_folder=True))
-            else:
-                revision = root["revision"] + 1
-                if cmd.new_name:
-                    # 允许已回收父目录下的组改名后移至新的有效位置。
-                    name, key, hashed = name_parts(cmd.new_name)
-                    require(not tx.conn.scalar(select(folders.c.id).where(
-                        folders.c.parent_id.in_([parent, destination]), folders.c.id != id,
-                        folders.c.name_key_hash == hashed)), "NAME_CONFLICT", "Rename the folder")
-                    tx.conn.execute(update(folders).where(folders.c.id == id).values(
-                        name=name, name_key=key, name_key_hash=hashed))
-                if destination != parent:
-                    catalog.modify(tx, id, SimpleNamespace(
-                        expected_revision=revision, expected_tree_revision=tx.head["tree_revision"],
-                        target_parent_id=destination), True, recovering=True)
+        elif new_parent or cmd.new_name:
+            move_revision = catalog.place(
+                tx, id, root, name=cmd.new_name or None, target=new_parent, recovering=True,
+            )
         # Moving a recovered subtree can advance its descendants again.
-        moved = kind == "folder" and destination != parent
         delta = {"group": id, "previous_parent": parent, "destination": destination}
         for current, rows in members.items():
             label = "note" if current is notes else "folder"
-            if moved and rows:
-                final = dict(tx.conn.execute(select(current.c.id, current.c.revision).where(
-                    current.c.library_id == tx.lid, current.c.id.in_(rows),
+            final = None
+            if move_revision is not None and current is notes and rows:
+                final = dict(tx.conn.execute(select(notes.c.id, notes.c.revision).where(
+                    notes.c.library_id == tx.lid, notes.c.id.in_(rows),
                 )).all())
             for group in batched(rows.items(), 256):
                 with tx.batch_log():
                     for key, old in group:
-                        revision = final[key] if moved else old + 1
-                        if not (moved and current is folders and key == id):
+                        if move_revision is not None and current is folders and key == id:
+                            revision = move_revision  # place already recorded the move
+                        else:
+                            revision = final[key] if final is not None else old + 1
                             tx.change(label, key, revision)
                         tx.event(label, key, "recover", old, revision, delta=delta)
     tx.bump_tree()

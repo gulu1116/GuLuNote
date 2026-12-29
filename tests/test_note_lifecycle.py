@@ -84,6 +84,44 @@ def test_trash_preserves_content_and_restores_whole_folder(client, db):
     assert not client.get("/api/v1/trash").json()["data"]["items"]
 
 
+def test_rename_on_recovery_keeps_separate_trash_flags_and_updates_only_this_group(client, db):
+    from app.modules.catalog.schema import folders
+
+    roots = {s["code"]: s["root_folder_id"] for s in client.get("/api/v1/sections").json()["data"]["items"]}
+
+    def add(parent, name):
+        return post(client, "/folders", parent_id=parent, name=name).json()["data"]["id"]
+
+    parent = add(roots["work"], "先前位置")
+    group = add(parent, "专题")
+    child = add(group, "片段")
+    add(roots["inbox"], "已有")
+    ids = []
+    for text in ("恢复", "另行回收"):
+        note = post(client, "/notes", folder_id=child, markdown=text).json()["data"]
+        ids.append(note["id"])
+        assert client.put(f"/api/v1/notes/{note['id']}/favorite", json=dict(
+            operation_id=uid(), library_epoch=client.epoch, library_id=note["library_id"],
+            edit_token=note["edit_token"], expected_revision="1", value=True,
+        )).is_success
+    assert recycle(client, "note", ids[1], "2").is_success
+    assert recycle(client, "folder", group, "1").is_success
+    assert recycle(client, "folder", parent, "1").is_success
+    assert restore_group(client, "folder", group, "2").status_code == 410
+    args = dict(target_folder_id=roots["inbox"])
+    assert restore_group(client, "folder", group, "2", new_name="已有", **args).status_code == 409
+    assert restore_group(client, "folder", group, "2", new_name=" 新主题 ", **args).is_success
+    parts = client.get(f"/api/v1/folders/{child}/path").json()["data"]["items"]
+    assert [p["name"] for p in parts] == ["待整理", "新主题", "片段"]
+    with db.engine.connect() as conn:
+        changes = dict(conn.execute(select(folders.c.id, folders.c.revision).where(
+            folders.c.id.in_([parent, group, child])
+        )).all())
+        stored = {r.id: (r.state, r.revision, r.is_favorite, r.markdown) for r in conn.execute(select(notes))}
+    assert changes == {parent: 2, group: 4, child: 3}
+    assert stored == {ids[0]: ("active", 5, False, "恢复"), ids[1]: ("trashed", 3, True, "另行回收")}
+
+
 def test_trash_purge_requires_fresh_preview(client, db):
     note = post(client, "/notes", title="删除测试", markdown="原文").json()["data"]
     recycle(client, "note", note["id"], "1")
