@@ -376,7 +376,14 @@ def check_planner(origin, ROOT):
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), width
             page.screenshot(path=str(ROOT / f"planner-{width}.png"), full_page=True)
         page.set_viewport_size({"width": 1440, "height": 900})
-        page.get_by_role("button", name="下一周", exact=True).click()
+        # A slow week change must not leave the old dates clickable under the new heading.
+        plan_read = re.compile(r"/actions/plan\?.*anchor_date=2027-01-")
+        pending = []
+        page.route(plan_read, lambda route: pending.append(route), times=1)
+        with page.expect_request(plan_read):
+            page.get_by_role("button", name="下一周", exact=True).click()
+        expect(grid).to_have_count(0)
+        pending[0].continue_()
         next_week = show_day(0, "2027-01-04")
         expect(next_week).to_contain_text(name + "下周事项")
         expect(next_week).not_to_contain_text(name + "仅截止")
