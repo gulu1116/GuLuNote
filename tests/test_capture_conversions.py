@@ -163,6 +163,73 @@ def test_concurrent_line_change_and_document_reorder(client):
     assert data(client.get(path))["markdown"] == "- [ ] A\n- [ ] B\n- [ ] A\n- [ ] 已改"
 
 
+def test_conversion_batches_link_checks_and_keeps_the_signed_order(client, sql_calls):
+    from test_notes import post
+
+    ids = [data(post(client, "/notes", title=f"目标{i}", markdown="正文" * 500))["id"] for i in range(12)]
+    source = capture(client, "新任务")
+    links = ids[::-1] + [ids[3], ids[1]]
+
+    def preview(note_ids):
+        sql_calls.clear()
+        result = prepare(client, source, fields={"note_ids": note_ids})
+        return result, list(sql_calls)
+
+    _, empty = preview([])
+    cmd, batch = preview(links)
+    assert len(batch) == len(empty) + 1
+    assert sum("notes.markdown" in q for q in batch) == sum("notes.markdown" in q for q in empty)
+    changed = {**cmd, "operation_id": uid(), "fields": {"note_ids": sorted(links)}}
+    response = client.post(API + "/conversions", json=changed)
+    assert response.status_code == 409 and response.json()["error"]["code"] == "PREVIEW_CHANGED"
+    sql_calls.clear()
+    created = data(client.post(API + "/conversions", json=cmd))
+    checks = [q for q in sql_calls if q.startswith("SELECT notes.id,") and "FROM notes " in q]
+    assert len(checks) == 1 and checks[0] in batch
+    assert "notes.revision" in checks[0] and "notes.markdown" not in checks[0]
+    task = data(client.get(API + "/tasks/" + created["target_id"]))
+    assert task["note_ids"] == sorted(ids)
+    assert data(client.post(API + "/conversions", json=cmd)) == created
+
+
+def test_empty_conversion_tags_are_signed_without_fetching_the_tag_table(client, sql_calls):
+    source = capture(client, "笔记")
+    sql_calls.clear()
+    cmd = prepare(client, source, target="note", fields={"tag_ids": []})
+    assert not any("FROM tags" in q for q in sql_calls)
+    created = data(client.post(API + "/conversions", json=cmd))
+    assert data(client.get(API + "/notes/" + created["target_id"]))["tag_ids"] == []
+
+
+def test_linked_notes_are_rechecked_on_confirm_with_original_failure_order(client):
+    from test_notes import post
+    from test_note_lifecycle import recycle
+    from test_note_recovery import scope as edit_scope
+
+    doc = data(post(client, "/notes", title="关联", markdown="不可改"))
+    key = doc["id"]
+    source = capture(client, "待转换")
+    cmd = prepare(client, source, fields={"note_ids": [key, key]})
+    url = API + "/notes/" + key
+    doc = data(client.get(url))
+    edited = data(client.patch(url + "/metadata", json={
+        **edit_scope(doc), "expected_revision": doc["revision"], "operation_id": uid(), "title": "新标题",
+    }))
+    refused = client.post(API + "/conversions", json=cmd)
+    assert refused.status_code == 409 and refused.json()["error"]["code"] == "PREVIEW_CHANGED"
+    renewed = prepare(client, source, fields={"note_ids": [key, key]})
+    data(recycle(client, "note", key, edited["revision"]))
+    deleted = client.post(API + "/conversions", json=renewed)
+    assert deleted.status_code == 410 and deleted.json()["error"]["code"] == "NOTE_DELETED"
+    missing = uid()
+    for links, code in (([key, missing], "NOTE_DELETED"), ([missing, key], "NOT_FOUND")):
+        changed = {**renewed, "operation_id": uid(), "fields": {"note_ids": links}}
+        response = client.post(API + "/conversions", json=changed)
+        assert response.json()["error"]["code"] == code
+    assert not data(client.get(API + "/tasks"))["items"]
+    assert data(client.get(API + "/captures?manage=true"))["items"][0]["markdown"] == source["markdown"]
+
+
 def test_inline_document_groups_and_tool_scope(client):
     origin = scope(client)
     section = data(client.get(API + "/bootstrap"))["sections"][0]

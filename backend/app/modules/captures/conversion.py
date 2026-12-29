@@ -163,8 +163,12 @@ def preview(db, tx, cmd):
     elif cmd.target_type == "task":
         require(not fields.folder_id and not fields.note_type and not fields.tag_ids,
                 "INVALID_INPUT", "Check task fields", 422)
-        dependencies["linked"] = [notes.get(tx.conn, tx.lid, nid)["revision"]
-                                  for nid in fields.note_ids]
+        revisions = notes.visible_revisions(tx.conn, tx.lid, fields.note_ids)
+        # Resolve missing entries in request order to preserve the original error.
+        dependencies["linked"] = [
+            revisions[nid] if nid in revisions else notes.get(tx.conn, tx.lid, nid, body=False)["revision"]
+            for nid in fields.note_ids
+        ]
     else:
         require(not fields.note_ids and not fields.start_at and not fields.end_at
                 and not fields.plan_start and fields.plan_kind == "none", "INVALID_INPUT",
@@ -172,7 +176,7 @@ def preview(db, tx, cmd):
         if fields.folder_id:
             dependencies["folder"] = catalog.folder(tx.conn, tx.lid, fields.folder_id, folders.c.revision)["revision"]
         selected = tx.conn.execute(select(tags.c.id, tags.c.name).where(
-            tags.c.library_id == tx.lid, tags.c.id.in_(fields.tag_ids)).order_by(tags.c.id))
+            tags.c.library_id == tx.lid, tags.c.id.in_(fields.tag_ids)).order_by(tags.c.id)) if fields.tag_ids else ()
         dependencies["tags"] = [list(r) for r in selected]
         require(len(dependencies["tags"]) == len(fields.tag_ids), "INVALID_INPUT", "Check tags", 422)
     inputs = cmd.model_dump(mode="json", exclude={"operation_id", "preview_token"}, exclude_unset=True)
@@ -197,9 +201,10 @@ def new_target(tx, cmd, view):
         pid = create(tx, ProjectChange(action="create", title=view["title"], description=body))
         return {"id":pid, "revision":"1"}
     if cmd.target_type == "task":
-        return tasks.save(tx, TaskDraft(
-            title=view["title"], description=body, note_ids=f.note_ids,
-            plan_kind=f.plan_kind, plan_start=f.plan_start, start_at=f.start_at, end_at=f.end_at))
+        draft = TaskDraft(title=view["title"], description=body, note_ids=f.note_ids,
+                          plan_kind=f.plan_kind, plan_start=f.plan_start, start_at=f.start_at, end_at=f.end_at)
+        # confirm just re-read every linked revision under the same library lock.
+        return tasks.save(tx, draft, checked_notes=f.note_ids)
     result = notes.create(tx, NoteDraft(title=view["title"], markdown=body,
                                       folder_id=f.folder_id))
     if f.note_type or f.tag_ids:

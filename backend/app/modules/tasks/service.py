@@ -43,12 +43,12 @@ def add_links(tx, pairs):
         ])
 
 
-def save(tx, cmd: TaskDraft):
-    [id] = create_tasks(tx, [cmd])
+def save(tx, cmd: TaskDraft, *, checked_notes=()):
+    [id] = create_tasks(tx, [cmd], checked_notes=checked_notes)
     return {"id": id, "revision": "1"}
 
 
-def create_tasks(tx, drafts):
+def create_tasks(tx, drafts, *, checked_notes=()):
     """单项和项目共用新建路径。逐项验证后批写，按原顺序产生事件与同步序号。"""
 
     def prepare(cmd: TaskDraft):
@@ -65,7 +65,7 @@ def create_tasks(tx, drafts):
         return row, delta, cmd.reminders
 
     # No note or folder changes between batches under this library lock.
-    checked = set()
+    checked = set(checked_notes)
     for batch in batched(map(prepare, drafts), 32):
         ids = dict.fromkeys(nid for _, delta, _ in batch for nid in delta["added"] if nid not in checked)
         if ids:

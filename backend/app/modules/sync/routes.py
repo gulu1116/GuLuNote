@@ -8,7 +8,7 @@ from app.infrastructure.uow import SignedSnapshot
 from app.infrastructure.runtime_gate import atomic_json
 from app.http import response, write_command
 from app.modules.notes.schema import notes, versions
-from app.modules.notes.service import public, visible_rows
+from app.modules.notes.service import public, visible_revisions
 from typing import Literal
 import os
 from pathlib import Path
@@ -96,12 +96,9 @@ def register(app):
         require(len(ids) <= 100, "INVALID_INPUT", "每批最多100篇", 422)
         with db.engine.connect() as c:
             lid = db.identity(c)["id"]
-            revisions = {
-                row["id"]: str(row["revision"])
-                for row in visible_rows(c, lid, ids, notes.c.id, notes.c.revision)
-            }
+            revisions = visible_revisions(c, lid, ids)
         out = [
-            {"id": nid, "state": "active", "revision": revision}
+            {"id": nid, "state": "active", "revision": str(revision)}
             if (revision := revisions.get(id_key(nid))) is not None else {"id": nid, "state": "deleted"}
             for nid in ids
         ]

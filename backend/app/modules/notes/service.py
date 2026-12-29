@@ -83,6 +83,10 @@ def require_notes(c, lid, *ids):
     _checked(c, lid, ids, select(notes.c.id, notes.c.state))
 
 
+def visible_revisions(c, lid, ids):
+    return {r.id: r.revision for r in visible_rows(c, lid, ids, notes.c.id, notes.c.revision)}
+
+
 def get_many(c, lid, ids, *, body=True):
     ids = list(ids)
     query = select(notes) if body else select(*(col for col in notes.c if col.name != "markdown"))
