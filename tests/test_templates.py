@@ -103,6 +103,57 @@ def test_republish_only_changes_the_chosen_template_and_rejects_wrong_kind(clien
     assert conflict.status_code == 409 and conflict.json()["error"]["code"] == "NAME_CONFLICT"
 
 
+def test_template_tasks_keep_failure_order_atomicity_events_and_replay(client, db, sql_calls):
+    from app.infrastructure.schema import changes, events
+    from app.modules.tasks.schema import tasks
+    from test_projects import view
+
+    steps = [dict(title=f"  步骤 {i} ", day="2026-12-26") for i in range(100)]
+    proof = read(client)["proof"]
+    args = dict(action="apply", kind="project", title="正式", steps=steps)
+    steps[71]["title"], steps[72]["day"] = " ", None
+    for message in ("Check task fields", "Check task date"):
+        failed = save(client, proof, **args)
+        assert failed.status_code == 422 and failed.json()["error"]["message"] == message
+        board = view(client)
+        assert not (board["projects"] or board["links"] or board["tasks"])
+        assert read(client)["proof"] == proof
+        steps[71]["title"] = "步骤 71"
+    steps[72]["day"] = "2026-12-26"
+    op = uid()
+    sql_calls.clear()
+    first = save(client, proof, op=op, **args)
+    assert first.status_code == 200 and first.json()["data"]["count"] == 100
+    assert not any("FROM project_links" in q for q in sql_calls)
+    assert sum(q.startswith("INSERT INTO project_links") for q in sql_calls) == 1
+    pid = first.json()["data"]["id"]
+    again = save(client, proof, op=op, **args)
+    assert again.headers["x-operation-replayed"] == "true"
+    assert again.json()["data"] == first.json()["data"]
+    board = view(client)
+    assert len(board["projects"]) == 1 and len(board["tasks"]) == len(board["links"]) == 100
+    members = {i["target_id"] for i in board["links"]
+               if i["owner_id"] == pid and i["role"] == "member" and i["kind"] == "task"}
+    with db.engine.connect() as conn:
+        created = dict(conn.execute(select(tasks.c.id, tasks.c.title)).all())
+        assert set(created) == members
+        timeline = list(conn.scalars(select(changes.c.entity_id).where(
+            changes.c.seq > int(proof["revision"])
+        ).order_by(changes.c.seq)))
+        assert timeline[0] == pid
+        assert [created[k] for k in timeline[1:]] == [f"步骤 {i}" for i in range(100)]
+        rows = conn.execute(select(events).where(events.c.operation_id == op)).mappings().all()
+        assert len(rows) == 101 and {e["entity_id"] for e in rows} == members | {pid}
+        for e in rows:
+            assert e["action"] == "create" and e["after_revision"] == 1
+            assert e["before_revision"] is None and e["item"] == 0
+            if e["entity_type"] == "task":
+                assert e["delta"] == dict(
+                    fields=["description", "plan_kind", "plan_start", "priority", "status", "task_type", "title"],
+                    added=[], removed=[],
+                )
+
+
 def test_template_replace_guard(client, db):
     c = client
     draft = dict(action="apply", kind="note", title="标题", body="原稿")

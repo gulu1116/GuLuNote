@@ -11,7 +11,6 @@ from app.modules.captures.access import permit
 from app.modules.notes.schema import notes
 from app.modules.projects import relations
 from app.modules.projects.schema import project_links as edges, projects
-from app.modules.tasks import service
 from app.modules.tasks.commands import TaskDraft
 from app.modules.tasks.read import AVAILABLE_TASK
 from app.modules.tasks.schema import tasks, task_links
@@ -142,19 +141,15 @@ def apply(db, tx, data, mapping, mode):
         require(b.title.strip(), "INVALID_INPUT", "项目标题不能为空", 422)
         relations.modify(tx, "project", relations.subject(tx, "project", b.id), "edit", **detail)
         return b.id
-    pid = create(tx, ProjectChange(action="create", **detail))
-    for nid in mapping.values():
-        relations.attach(tx, "project", pid, "note", nid)
-    for item in b.tasks:
-        require(item.title.strip(), "INVALID_INPUT", "任务标题不能为空", 422)
-        result = service.save(
-            tx,
-            TaskDraft(
+
+    def drafts():
+        for item in b.tasks:
+            require(item.title.strip(), "INVALID_INPUT", "任务标题不能为空", 422)
+            yield TaskDraft(
                 title=item.title,
                 description=item.description,
                 status="Todo" if item.status == "Done" else item.status,
                 note_ids=[mapping[n] for n in item.notes],
-            ),
-        )
-        relations.attach(tx, "project", pid, "task", result["id"])
-    return pid
+            )
+
+    return create(tx, ProjectChange(action="create", **detail), drafts=drafts(), note_ids=mapping.values())

@@ -17,7 +17,6 @@ from app.modules.catalog.service import folder
 from app.modules.notes import service as notes
 from app.modules.notes.commands import NoteDraft
 from app.modules.projects import service as projects
-from app.modules.projects.relations import attach
 from app.modules.projects.commands import ProjectChange
 from app.modules.tasks import service as tasks
 from app.modules.tasks.dates import Clock
@@ -119,6 +118,12 @@ def apply(db, tx, cmd):
         "Projects disabled",
         403,
     )
+
+    def drafts():
+        for step in cmd.steps:
+            require(step.day and 1000 <= step.day.year < 9999, "INVALID_INPUT", "Check task date", 422)
+            yield TaskDraft(title=step.title, plan_kind="day", plan_start=step.day)
+
     pid = projects.create(
         tx,
         ProjectChange(
@@ -129,13 +134,8 @@ def apply(db, tx, cmd):
             start_date=cmd.start,
             end_date=cmd.end,
         ),
+        drafts=drafts(),
     )
-    for step in cmd.steps:
-        require(step.day and 1000 <= step.day.year < 9999, "INVALID_INPUT", "Check task date", 422)
-        task = tasks.save(
-            tx, TaskDraft(title=step.title, plan_kind="day", plan_start=step.day)
-        )
-        attach(tx, "project", pid, "task", task["id"])
     return {"id": pid, "count": len(cmd.steps)}
 
 

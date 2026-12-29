@@ -77,7 +77,7 @@ def details(tx, cmd):
     return info
 
 
-def create(tx, cmd: ProjectChange):
+def create(tx, cmd: ProjectChange, *, drafts=(), note_ids=()):
     require(not cmd.id, "INVALID_INPUT", "Do not supply an ID", 422)
     id = uid()
     info = details(tx, cmd)
@@ -86,11 +86,11 @@ def create(tx, cmd: ProjectChange):
         info.update(milestones=[])
         if cmd.area_id:
             area = edges.subject(tx, "area", cmd.area_id)
-            edges.attach(tx, "area", cmd.area_id, "project", id)
+            edges.insert_links(tx, "area", "project", [(cmd.area_id, id)])
             edges.modify(tx, "area", area, "link")
         if cmd.card_id:
             require_target(tx, "card", cmd.card_id)
-            edges.attach(tx, "project", id, "card", cmd.card_id)
+            edges.insert_links(tx, "project", "card", [(id, cmd.card_id)])
     tx.conn.execute(
         table.insert().values(
             **info, id=id, library_id=tx.lid, status="Doing", revision=1, updated_at=now()
@@ -98,6 +98,11 @@ def create(tx, cmd: ProjectChange):
     )
     tx.event(cmd.owner_type, id, "create", None, 1)
     tx.change(cmd.owner_type, id, 1)
+    if note_ids:
+        edges.insert_links(tx, "project", "note", ((id, nid) for nid in note_ids))
+    if drafts:
+        members = ((id, task_service.save(tx, draft)["id"]) for draft in drafts)
+        edges.insert_links(tx, "project", "task", members)
     return id
 
 
@@ -207,7 +212,7 @@ def execute(tx, cmd, enabled):
             if enabled and (pid := tx.conn.scalar(edges.primary(tx, id))):
                 project = edges.subject(tx, "project", pid)
                 require(project["status"] not in edges.CLOSED, "CLOSED_PROJECT", "Reopen project")
-                edges.attach(tx, "project", pid, "task", target)
+                edges.insert_links(tx, "project", "task", [(pid, target)])
                 edges.modify(tx, "project", project, "add_child")
         a, b = (target, id) if cmd.relation == "parent" else (id, target)
         graph.relate(tx, a, b, cmd.relation, cmd.remove)
@@ -284,11 +289,12 @@ def execute(tx, cmd, enabled):
                 if cmd.kind == "task"
                 else note_service.create(tx, NoteDraft(title=name_parts(cmd.title, 512)[0]))
             )["id"]
+            edges.insert_links(tx, kind, cmd.kind, [(id, target)], cmd.role)
         else:
             require(target, "INVALID_INPUT", "Choose a target", 422)
             if not cmd.remove:
                 require_target(tx, cmd.kind, target)
-        edges.attach(tx, kind, id, cmd.kind, target, cmd.role, cmd.remove, cmd.transfer)
+            edges.attach(tx, kind, id, cmd.kind, target, cmd.role, cmd.remove, cmd.transfer)
         fields = {}
     edges.modify(tx, kind, old, action, **fields)
     return {"id": id, "target_id": target}

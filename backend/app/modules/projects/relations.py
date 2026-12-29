@@ -67,6 +67,16 @@ def task_owners(tx, query):
     return {row["id"]: row for row in rows.mappings()}
 
 
+def insert_links(tx, owner, kind, pairs, role="member"):
+    """Only for new pairs or after the caller has resolved any previous membership."""
+    for batch in batched(pairs, 256):
+        tx.conn.execute(links.insert(), [
+            dict(library_id=tx.lid, owner_type=owner, owner_id=pid,
+                 kind=kind, target_id=target, role=role)
+            for pid, target in batch
+        ])
+
+
 def assign(tx, moves):
     """Replace only the old and new project edges, including any destination reference."""
     keys = [(pid, tid) for tid, old, new in moves for pid in (old, new) if pid]
@@ -74,11 +84,7 @@ def assign(tx, moves):
         links.c.library_id == tx.lid, links.c.owner_type == "project", links.c.kind == "task",
         tuple_(links.c.owner_id, links.c.target_id).in_(keys),
     ))
-    tx.conn.execute(links.insert(), [
-        dict(library_id=tx.lid, owner_type="project", owner_id=pid,
-             kind="task", target_id=tid, role="member")
-        for tid, _, pid in moves
-    ])
+    insert_links(tx, "project", "task", ((pid, tid) for tid, _, pid in moves))
 
 
 def attach(tx, owner, id, kind, target, role="member", remove=False, transfer=False):
@@ -91,7 +97,7 @@ def attach(tx, owner, id, kind, target, role="member", remove=False, transfer=Fa
         return assign(tx, [(target, prev, id)])
     tx.conn.execute(delete(links).filter_by(**key))
     if not remove:
-        tx.conn.execute(links.insert().values(**key, role=role))
+        insert_links(tx, owner, kind, [(id, target)], role)
 
 
 def move_children(tx, pid, rows, history, *, undo=None):
