@@ -21,6 +21,7 @@ import {
   folderPath,
   newNote,
 } from "../lib/domain";
+import { startTreeDrag, treeDragType } from "../lib/tree-drag";
 import { groupBy } from "../lib/group-by";
 import { isCancelled } from "../lib/confirm";
 import { AnchoredMenu, ErrorMessage, Icon, Modal } from "./Primitives";
@@ -213,22 +214,12 @@ export function FolderTree({
     dragNote.current = undefined;
     setDropTarget(null);
   };
-  const dragStart = (event: DragEvent, kind: "folder" | "note", id: string) => {
-    dragNote.current =
-      kind === "note" ? data!.notes.find((n) => n.id === id) : undefined;
-    event.dataTransfer.setData(
-      "application/x-gulunote-tree",
-      JSON.stringify({ kind, id }),
-    );
-    event.dataTransfer.effectAllowed = "move";
+  const dragStart = (event: DragEvent, item: Note | string) => {
+    startTreeDrag(event.dataTransfer, item, dragNote);
     setMenu(null);
   };
   const dragOver = (event: DragEvent, id: string | null) => {
-    if (
-      busy ||
-      !event.dataTransfer.types.includes("application/x-gulunote-tree")
-    )
-      return;
+    if (busy || !event.dataTransfer.types.includes(treeDragType)) return;
     event.preventDefault();
     event.stopPropagation();
     event.dataTransfer.dropEffect = "move";
@@ -241,9 +232,7 @@ export function FolderTree({
     if (busy) return;
     setError("");
     try {
-      const item = JSON.parse(
-        event.dataTransfer.getData("application/x-gulunote-tree"),
-      );
+      const item = JSON.parse(event.dataTransfer.getData(treeDragType));
       setBusy(true);
       if (item.kind === "folder") {
         const folder = folderById(data!.folders, item.id);
@@ -419,7 +408,7 @@ export function FolderTree({
             data-tree-hidden={hidden.has(n.id) || undefined}
             style={{ paddingLeft: 26 + depth * 10 }}
             draggable={!busy}
-            onDragStart={(e) => dragStart(e, "note", n.id)}
+            onDragStart={(e) => dragStart(e, n)}
             onDragEnd={dragEnd}
             role="treeitem"
             aria-level={depth + 1}
@@ -503,7 +492,7 @@ export function FolderTree({
                   aria-expanded={hasChildren ? expanded : undefined}
                   aria-selected={!currentNoteId && selectedFolderId === f.id}
                   draggable={!busy}
-                  onDragStart={(e) => dragStart(e, "folder", f.id)}
+                  onDragStart={(e) => dragStart(e, f.id)}
                   onDragEnd={dragEnd}
                   title={folderPath(data!.folders, f.id, section)}
                   type="button"

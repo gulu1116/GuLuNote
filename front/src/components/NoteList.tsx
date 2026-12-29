@@ -1,3 +1,4 @@
+import { startTreeDrag } from "../lib/tree-drag";
 import { useState } from "react";
 import { NoteMenu, RenameNote } from "./NoteMenu";
 import { NoteActions } from "./NoteActions";
@@ -59,14 +60,13 @@ export function NoteList({
                 onDragEnd={() => {
                   if (dragNote) dragNote.current = undefined;
                 }}
-                onDragStart={(e) => {
-                  if (dragNote && !e.defaultPrevented) dragNote.current = n;
-                  e.dataTransfer.setData(
-                    "application/x-gulunote-tree",
-                    JSON.stringify({ kind: "note", id: n.id }),
-                  );
-                  e.dataTransfer.effectAllowed = "move";
-                }}
+                onDragStart={(e) =>
+                  startTreeDrag(
+                    e.dataTransfer,
+                    n,
+                    e.defaultPrevented ? undefined : dragNote,
+                  )
+                }
                 onClick={(e) =>
                   onSelect
                     ? onSelect(n.id, e.shiftKey)

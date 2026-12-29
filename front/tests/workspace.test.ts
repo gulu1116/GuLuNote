@@ -3,6 +3,8 @@ import "fake-indexeddb/auto";
 import { workspace, remember, shortcut } from "../src/data/workspace";
 import { startup } from "../src/components/WorkspaceRoute";
 import { defaultPreferences } from "../src/data/types";
+import { startTreeDrag } from "../src/lib/tree-drag";
+import { newNote } from "../src/lib/domain";
 import { local } from "../src/data/note-cache";
 vi.mock("../src/data/session", () => ({
   libraryScope: () => "library.epoch",
@@ -80,4 +82,20 @@ it("retains navigation, tree and tools preferences when changing the startup pag
   remember(options);
   remember({ start: "home" });
   expect(workspace()).toMatchObject(options);
+});
+
+it("keeps the dragged revision local and puts only the identity on a native drag", () => {
+  const setData = vi.fn();
+  const transfer = { setData } as unknown as DataTransfer;
+  const note = newNote("n", "work", "f", { body: "private text" });
+  const current = { current: note };
+  startTreeDrag(transfer, note, current);
+  expect(current.current).toBe(note);
+  expect(transfer.effectAllowed).toBe("move");
+  startTreeDrag(transfer, "f", current);
+  expect(current.current).toBeUndefined();
+  expect(setData.mock.calls).toEqual([
+    ["application/x-gulunote-tree", '{"kind":"note","id":"n"}'],
+    ["application/x-gulunote-tree", '{"kind":"folder","id":"f"}'],
+  ]);
 });
