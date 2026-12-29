@@ -545,3 +545,30 @@ def test_history_pages(client, db):
     assert older["next_before"] is None
     assert len({i["id"] for i in latest["items"] + older["items"]}) == 61
     assert claim(db) is None
+
+
+def test_followup_keeps_last_three_turns_and_rechecks_each_source(client, db):
+    from app.modules.ai.schema import citations
+
+    _, data = question(client)
+    ids = []
+    for i in range(4):
+        data["question"] = f"sample {i}"
+        result = send(client, "/ai/questions", **data)
+        drain(db)
+        data["session_id"] = result["session_id"]
+        ids.append(result["request_id"])
+    data["question"] = "sample follow-up"
+    _, view = review(client, **data)
+    assert view["history_ids"] == ids[1:]
+    with db.engine.begin() as conn:
+        conn.execute(update(requests).where(requests.c.id == ids[1])
+                     .values(scope_json={"kind": "all"}))
+        conn.execute(update(citations).where(citations.c.request_id == ids[2])
+                     .values(content_hash="0" * 64))
+    _, view = review(client, **data)
+    assert view["history_ids"] == ids[3:]
+    assert view["excluded"] == [
+        {"id": ids[1], "reason": "历史范围不一致"},
+        {"id": ids[2], "reason": "历史来源无法复核"},
+    ]

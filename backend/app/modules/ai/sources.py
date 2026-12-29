@@ -123,12 +123,19 @@ def asset(tx, id):
     return dict(row)
 
 
-def source_hashes(tx, scope, evidence):
-    if scope["kind"] == "all" and not any(e["note_id"] for e in evidence):
+def source_hashes(tx, scope, evidence, *, members=None):
+    # Linked tasks in a restricted scope may depend on any member, even an uncited one.
+    ids = None
+    if scope["kind"] == "all" or not any(e.get("source_kind") == "task" for e in evidence):
+        ids = {e["note_id"] for e in evidence if e["note_id"]}
+    if members is not None:
+        selected = members if ids is None else ids
+        return {nid: members[nid]["content_hash"] for nid in selected if nid in members}
+    if scope["kind"] == "all" and not ids:
         return {}
     query = eligible(tx, scope).with_only_columns(notes.c.id, notes.c.content_hash)
-    if scope["kind"] == "all" or not any(e.get("source_kind") == "task" for e in evidence):
-        query = query.where(notes.c.id.in_({e["note_id"] for e in evidence if e["note_id"]}))
+    if ids is not None:
+        query = query.where(notes.c.id.in_(ids))
     return dict(tx.conn.execute(query).all())
 
 

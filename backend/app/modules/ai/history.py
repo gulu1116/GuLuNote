@@ -94,6 +94,20 @@ def selected_hashes(tx, rows):
     return result
 
 
+def readable_requests(library, *fields):
+    """Join the owning job without fetching a second copy of its frozen review."""
+    summary = func.json_remove(jobs.c.payload_json, "$.frozen", type_=jobs.c.payload_json.type)
+    return (select(*fields, summary.label("payload_json")).select_from(requests)
+            .join(jobs, jobs.c.id == requests.c.job_id).where(readable(requests, library)))
+
+
+def grouped_citations(conn, request_ids):
+    evidence = defaultdict(list)
+    for row in conn.execute(select(citations).where(citations.c.request_id.in_(request_ids))).mappings():
+        evidence[row["request_id"]].append(dict(row))
+    return evidence
+
+
 def snapshots(conn, library, ids, *, include_evidence=True):
     from .sources import source_hashes, validate
     from .task_history import compare
@@ -101,18 +115,12 @@ def snapshots(conn, library, ids, *, include_evidence=True):
     ids = list(ids)
     if not ids:
         return
-    # Keep the job ownership and restored-epoch checks in readable().
-    query = select(
-        requests, jobs.c.state.label("job_state"), jobs.c.last_error, jobs.c.phase,
-        func.json_remove(jobs.c.payload_json, "$.frozen", type_=jobs.c.payload_json.type).label("payload_json"),
+    query = readable_requests(
+        library, requests, jobs.c.state.label("job_state"), jobs.c.last_error, jobs.c.phase,
         jobs.c.progress_current, jobs.c.progress_total,
-    ).join(jobs, jobs.c.id == requests.c.job_id).where(
-        requests.c.id.in_(ids), readable(requests, library)
-    )
+    ).where(requests.c.id.in_(ids))
     found = {r["id"]: r for r in conn.execute(query).mappings()}
-    evidence = defaultdict(list)
-    for row in conn.execute(select(citations).where(citations.c.request_id.in_(found))).mappings():
-        evidence[row["request_id"]].append(dict(row))
+    evidence = grouped_citations(conn, found)
     results = {a["id"]: a for a in conn.execute(
         select(analyses).where(analyses.c.id.in_(found))
     ).mappings()}
