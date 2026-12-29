@@ -238,6 +238,40 @@ def test_capture_reusing_an_intact_orphan_entry_keeps_the_diary_unchanged(client
     assert data(client.get(note)) == original
 
 
+def test_day_timeline_and_inline_origins_share_the_joined_entry(client, db, sql_calls):
+    from sqlalchemy import update
+    from app.modules.captures.schema import capture_entries
+
+    configure(client, inline_todos_enabled=True)
+    lib = scope(client)
+    payload = command(lib, body="- [ ] 记录")
+    attached = data(client.post(API + "/captures", json=payload))
+    pending = data(client.post(API + "/captures", json=dict(command(lib), timeline_only=True)))
+    day = "/day-records/" + payload["day_key"]
+    by_note = "/day-records/by-note/" + attached["note_id"]
+    for url in (day, by_note, "/captures", "/captures?manage=true", "/inline-todos?source_type=capture"):
+        sql_calls.clear()
+        rows = data(client.get(API + url))["items"]
+        if url.startswith("/inline-todos"):
+            rows = [r["origin"] for r in rows]
+        items = {r["id"]: r for r in rows}
+        assert len(items) == len(rows)
+        item = items[attached["id"]]
+        assert item["projection_state"] == "attached" and item["edit_token"] == attached["edit_token"]
+        if url.startswith("/captures"):
+            assert items[pending["id"]]["projection_state"] == "pending"
+        else:
+            assert pending["id"] not in items
+        assert not any("FROM capture_entries" in q for q in sql_calls)
+    with db.engine.begin() as conn:
+        conn.execute(update(capture_entries).where(
+            capture_entries.c.capture_id == attached["id"]
+        ).values(library_id=uid()))
+    assert not data(client.get(API + day))["items"]
+    rows = data(client.get(API + "/captures"))["items"]
+    assert len(rows) == 2 and all(r["block_id"] is None for r in rows)
+
+
 def test_day_and_by_note_lookups_load_the_bound_diary_body_once(client, sql_calls):
     cmd = command(scope(client))
     row = data(client.post(API + "/captures", json=cmd))

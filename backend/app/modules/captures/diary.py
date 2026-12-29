@@ -89,9 +89,12 @@ def projections(conn, lid, rows):
         cid = row["capture_id"]
         by_day[row["day_key"]].append(cid)
         result[cid] = PENDING.copy()
-    items = {r.capture_id: r for r in conn.execute(select(e.c.capture_id, e.c.note_id, e.c.block_id).where(
-        e.c.library_id == lid, e.c.capture_id.in_(result)
-    ))}
+    # Lists already joined the entry. A write may have just changed it under the library lock.
+    if rows and "block_id" not in rows[0]:
+        rows = conn.execute(select(e.c.capture_id, e.c.note_id, e.c.block_id).where(
+            e.c.library_id == lid, e.c.capture_id.in_(result)
+        )).mappings()
+    items = {r["capture_id"]: r for r in rows if r["block_id"] is not None}
     query = day_notes(lid, p.c.day_key.in_(by_day), nt.c.markdown)
     with conn.execute(query.execution_options(yield_per=8)) as days:
         for note in days:
@@ -108,8 +111,8 @@ def projections(conn, lid, rows):
                 if not section:
                     info["projection_state"] = "missing_block"
                 elif item := items.get(cid):
-                    info["block_id"] = item.block_id
-                    valid = item.note_id == note.id and located(item.block_id)
+                    info["block_id"] = item["block_id"]
+                    valid = item["note_id"] == note.id and located(item["block_id"])
                     info["projection_state"] = "attached" if valid else "missing_entry"
     return result
 
@@ -216,10 +219,15 @@ def attach(tx, row, repair=None):
              delta={"capture_id": row["capture_id"]})
 
 
-def entries(lid, note_id, *columns):
-    return select(*columns, e.c.block_id).select_from(c).join(
+def with_entries(lid, *columns):
+    # One optional entry per (library, capture). Timeline-only rows must survive.
+    return select(*(columns or (c, e.c.note_id)), e.c.block_id).select_from(c).outerjoin(
         e, (c.c.capture_id == e.c.capture_id) & (c.c.library_id == e.c.library_id)
-    ).where(c.c.library_id == lid, e.c.note_id == note_id, c.c.trashed_at.is_(None)).order_by(
+    ).where(c.c.library_id == lid)
+
+
+def entries(lid, note_id, *columns):
+    return with_entries(lid, *columns).where(e.c.note_id == note_id, c.c.trashed_at.is_(None)).order_by(
         c.c.captured_at, c.c.capture_id
     )
 

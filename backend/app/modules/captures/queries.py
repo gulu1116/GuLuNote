@@ -119,8 +119,9 @@ def detail(tx, row, *, unchanged_links=None):
 
 def timeline(db, conn, lib, workflows, before, days, limit, q, unprocessed, manage, trash):
     today = day_key(now(), lib["timezone"])
-    query = select(c).where(c.c.library_id == lib["id"],
-                            c.c.trashed_at.is_not(None) if trash else c.c.trashed_at.is_(None))
+    query = diary.with_entries(lib["id"]).where(
+        c.c.trashed_at.is_not(None) if trash else c.c.trashed_at.is_(None)
+    )
     if q:
         query = query.where(c.c.body.contains(q, autoescape=True))
     if unprocessed:
