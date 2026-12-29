@@ -2,48 +2,22 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useLibraryDay } from "../hooks/library-day";
 import { useLibrary } from "../data/context";
-import { api, capabilities } from "../data/session";
-import { ensureServerNote, writeRecoverable } from "../data/server";
+import { capabilities } from "../data/session";
+import { useDiary } from "../captures/Diary";
 import { workspace } from "../data/workspace";
 import { normalizePlanDate, shiftPlanDate } from "../lib/domain";
-import { scope, message } from "../captures/client";
 import { PeriodButton } from "../captures/Periods";
-import { Icon, Modal } from "./Primitives";
+import { Icon } from "./Primitives";
 
 export function WeekStrip() {
-  const { data, replace, notify } = useLibrary();
+  const { data } = useLibrary();
   const navigate = useNavigate();
   const zone = data?.preferences.timezone;
   const now = useLibraryDay(zone);
   const [picked, pick] = useState("");
-  const [busy, lock] = useState(false);
-  const [confirm, ask] = useState("");
+  const { open, opening, confirmation } = useDiary();
   const day = picked || now;
   const monday = normalizePlanDate("week", day);
-  async function diary(key: string, create = false) {
-    if (busy) return;
-    lock(true);
-    try {
-      const result = create
-        ? await writeRecoverable("/day-records/" + key + "/open", scope(), key)
-        : await api("/day-records/" + key);
-      if (result.projection_state === "trashed") {
-        navigate("/trash");
-        return;
-      }
-      if (!result.note_id) {
-        ask(key);
-        return;
-      }
-      replace(await ensureServerNote(result.note_id, true));
-      ask("");
-      navigate("/notes/" + result.note_id);
-    } catch (e) {
-      notify(message(e));
-    } finally {
-      lock(false);
-    }
-  }
   return (
     <section className="week-strip" aria-label="本周日历">
       {day === now ? (
@@ -90,7 +64,7 @@ export function WeekStrip() {
         <Icon name="chevron-right" />
       </button>
       <div className="week-links">
-        <button disabled={busy} onClick={() => void diary(day)}>
+        <button disabled={opening} onClick={() => void open(day)}>
           {day === now
             ? "今日日记"
             : Number(day.slice(5, 7)) + "/" + Number(day.slice(-2)) + " 日记"}
@@ -107,23 +81,7 @@ export function WeekStrip() {
         )}
         <PeriodButton day={day} />
       </div>
-      {confirm && (
-        <Modal title="新建日记" onClose={() => ask("")}>
-          <p>{confirm} 还没有日记。</p>
-          <div className="action-row">
-            <button
-              className="primary"
-              disabled={busy}
-              onClick={() => void diary(confirm, true)}
-            >
-              创建并打开
-            </button>
-            <button className="secondary" onClick={() => ask("")}>
-              取消
-            </button>
-          </div>
-        </Modal>
-      )}
+      {confirmation}
     </section>
   );
 }

@@ -9,14 +9,13 @@ import { ask as askConfirm } from "../lib/confirm";
 import { useLibrary } from "../data/context";
 import { api, libraryScope, write } from "../data/session";
 import { ensureServerNote, writeRecoverable } from "../data/server";
-import { today } from "../data/types";
+import { useDiary } from "./Diary";
+import { useLibraryDay } from "../hooks/library-day";
 import { copyText } from "../lib/clipboard";
 import {
   expected,
-  settleDay,
   toggleLine,
   flags,
-  scope,
   timeLabel,
   updated,
   message,
@@ -545,22 +544,12 @@ export function CaptureEntry({
 }
 
 export function CapturePage() {
-  const { data, notify, replace } = useLibrary();
+  const { data } = useLibrary();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const { capture_enabled: capture, period_enabled: period } = flags();
   const zone = data?.preferences.timezone;
-  const [current, setCurrent] = useState(() => today(zone));
-  useEffect(() => {
-    const check = () => setCurrent(today(zone));
-    check();
-    const timer = setInterval(check, 30000);
-    window.addEventListener("focus", check);
-    return () => {
-      clearInterval(timer);
-      window.removeEventListener("focus", check);
-    };
-  }, [zone]);
+  const current = useLibraryDay(zone, false);
   const day = normalizePlanDate("day", params.get("day") || "") || current;
   const picked = day === current ? "" : day;
   const {
@@ -580,8 +569,7 @@ export function CapturePage() {
   const [menu, setMenu] = useState<HTMLButtonElement>();
   const [filters, setFilters] = useState(false);
   const [periods, setPeriods] = useState(false);
-  const [opening, setOpening] = useState(false);
-  const [confirmDay, ask] = useState("");
+  const { open, opening, confirmation } = useDiary({ capture, current });
   const pageRef = useRef<HTMLDivElement>(null);
   const rows = (page?.items || []).filter(
     (row) => !picked || row.day_key === day,
@@ -590,31 +578,6 @@ export function CapturePage() {
   for (const row of rows) {
     if (!groups.has(row.day_key)) groups.set(row.day_key, []);
     groups.get(row.day_key)!.push(row);
-  }
-  async function open(key: string, create = false) {
-    if (opening) return;
-    setOpening(true);
-    try {
-      if (!create && capture) await settleDay(key);
-      const result = create
-        ? await writeRecoverable("/day-records/" + key + "/open", scope(), key)
-        : await api("/day-records/" + key);
-      if (result.projection_state === "trashed") {
-        navigate("/trash");
-        return;
-      }
-      if (!result.note_id) {
-        ask(key);
-        return;
-      }
-      replace(await ensureServerNote(result.note_id, true));
-      ask("");
-      navigate("/notes/" + result.note_id);
-    } catch (e) {
-      notify(message(e));
-    } finally {
-      setOpening(false);
-    }
   }
   function resetFilters() {
     query("");
@@ -800,27 +763,7 @@ export function CapturePage() {
       {periods && period && (
         <Periods initial={day} close={() => setPeriods(false)} />
       )}
-      {confirmDay && period && (
-        <Modal title="新建日记" onClose={() => ask("")}>
-          <p>{calendarLabel(confirmDay, current)} 还没有日记。</p>
-          <div className="action-row">
-            <button
-              className="primary"
-              disabled={opening}
-              onClick={() => void open(confirmDay, true)}
-            >
-              创建并打开
-            </button>
-            <button
-              className="secondary"
-              disabled={opening}
-              onClick={() => ask("")}
-            >
-              取消
-            </button>
-          </div>
-        </Modal>
-      )}
+      {period && confirmation}
       {!capture ? (
         <section className="capture-only-diary">
           <h2>{picked ? "当日日记" : "今日日记"}</h2>
