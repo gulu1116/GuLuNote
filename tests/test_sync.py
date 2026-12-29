@@ -29,6 +29,30 @@ def test_bulk_snapshot_excludes_deleted(client):
     assert c.get("/api/v1/sync/note-bundles", params={"note_ids": n}).json()["data"]["notes"] == []
 
 
+def test_entity_page_preserves_client_keys_and_reports_deleted_sources(client, sql_calls):
+    from app.core.types import uid
+
+    active, deleted = [
+        post(client, "/notes", title=name, markdown="完整正文").json()["data"]
+        for name in ("甲", "乙")
+    ]
+    ticket = post(client, "/deletion-previews", target_type="note", target_id=deleted["id"])
+    assert post(client, "/deletions", preview_token=ticket.json()["data"]["preview_token"]).is_success
+    nid = active["id"]
+    ids = ["", nid, nid + " ", deleted["id"], *[uid() for _ in range(96)]]
+    url = "/api/v1/sync/entities"
+    assert client.get(url, params={"note_ids": ",".join([*ids, uid()])}).status_code == 422
+    sql_calls.clear()
+    result = client.get(url, params={"note_ids": ",".join([*reversed(ids), nid])})
+    assert result.json()["data"]["items"] == [
+        {"id": key, "state": "active", "revision": active["revision"]}
+        if key in (nid, nid + " ") else {"id": key, "state": "deleted"}
+        for key in sorted(ids)
+    ]
+    assert len(sql_calls) <= 2
+    assert not any("notes.markdown" in query for query in sql_calls)
+
+
 def test_batch_edit_proofs_keep_each_notes_tag_scope(client):
     from sqlalchemy import event
     from app.core.types import uid

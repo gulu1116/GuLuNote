@@ -4,12 +4,13 @@ import hmac
 import hashlib
 from fastapi import Request
 from sqlalchemy import select
-from app.core.errors import require, Problem
+from app.core.errors import require
 from app.core.types import canonical, Command
-from app.infrastructure.schema import changes, heads
+from app.infrastructure.schema import changes, heads, id_key
 from app.infrastructure.runtime_gate import atomic_json
 from app.http import response, write_command
-from app.modules.notes.service import get
+from app.modules.notes.schema import notes, versions
+from app.modules.notes.service import public, visible_rows
 from typing import Literal
 import os
 from pathlib import Path
@@ -114,23 +115,23 @@ def register(app):
     def entities(request: Request, note_ids: str):
         ids = sorted(set(note_ids.split(",")))
         require(len(ids) <= 100, "INVALID_INPUT", "每批最多100篇", 422)
-        out = []
         with db.engine.connect() as c:
             lid = db.identity(c)["id"]
-            for id in ids:
-                try:
-                    n = get(c, lid, id)
-                    out.append({"id": id, "state": "active", "revision": str(n["revision"])})
-                except Problem:
-                    out.append({"id": id, "state": "deleted"})
+            revisions = {
+                row["id"]: str(row["revision"])
+                for row in visible_rows(c, lid, ids, notes.c.id, notes.c.revision)
+            }
+        out = [
+            {"id": nid, "state": "active", "revision": revision}
+            if (revision := revisions.get(id_key(nid))) is not None else {"id": nid, "state": "deleted"}
+            for nid in ids
+        ]
         return response(request, {"items": out})
 
     @app.get("/api/v1/sync/note-bundles")
     def bundles(request: Request, note_ids: str, include_versions: bool = True):
         """Bounded bulk fetch for the existing frontend's library data model."""
-        from app.modules.notes.schema import notes, versions
         from app.modules.notes.proofs import note_proofs
-        from app.modules.notes.service import public
         from app.modules.assets.queries import public_assets
         from app.modules.assets.schema import assets
         from app.modules.catalog.queries import blocked_descendants
