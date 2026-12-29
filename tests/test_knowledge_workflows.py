@@ -476,3 +476,46 @@ def test_card_read_keeps_source_title_and_folder_in_one_snapshot(client, db, mon
         event.remove(engine, "after_cursor_execute", rename_after_read)
     assert renamed
     assert read() == ("新标题", "新目录", True)
+
+
+def test_card_source_body_bytes_and_unavailable_ancestors(client, db):
+    import pytest
+    from sqlalchemy import select, update
+    from app.core.errors import Problem
+    from app.core.types import content_hash, digest
+    from app.infrastructure.uow import locked_tx
+    from app.modules.ai import knowledge_sources
+    from app.modules.catalog.schema import folders
+    from app.modules.notes.schema import notes
+
+    sections = client.get("/api/v1/bootstrap").json()["data"]["sections"]
+    root = next(s["root_folder_id"] for s in sections if s["code"] == "work")
+    parent = post(client, "/folders", parent_id=root, name="父目录").json()["data"]["id"]
+    folder = post(client, "/folders", parent_id=parent, name="笔记").json()["data"]["id"]
+    bodies = ["", "trailing blanks   ", "组合 e\u0301 / é\r\n🐾💡　", "行尾\n引号\"\\\0\t\n"]
+    rows = [post(client, "/notes", folder_id=folder if i else root, title=str(i)).json()["data"]
+            for i in range(len(bodies))]
+    with db.engine.begin() as conn:
+        tx = locked_tx(db, conn)
+        evidence = []
+        for n, body in zip(rows, bodies, strict=True):
+            value = content_hash(n["title"], body)
+            conn.execute(update(notes).where(notes.c.id == n["id"]).values(markdown=body, content_hash=value))
+            evidence.append(dict(note_id=n["id"], source_revision=1, content_hash=value,
+                                 title=n["title"], path_json=[], excerpt="摘录"))
+        snapshots = knowledge_sources.snapshot(tx, evidence)
+        assert [s["body_hash"] for s in snapshots] == [digest(body) for body in bodies]
+        before = knowledge_sources.inspect(tx, snapshots + snapshots[-1:])
+        assert [s["status"] for s in before] == ["current"] * (len(rows) + 1)
+        assert before[-1] == before[-2] and before[-1]["current_path"][-2:] == ["父目录", "笔记"]
+        conn.execute(update(folders).where(folders.c.id == parent).values(state="deleting"))
+        after = knowledge_sources.inspect(tx, snapshots)
+        assert after[0] == before[0]
+        for source in after[1:]:
+            assert source["status"] == "missing" and source["path"] == []
+            assert source["current_excerpt"] == source["excerpt"] == ""
+        with pytest.raises(Problem) as error:
+            knowledge_sources.snapshot(tx, evidence)
+        assert error.value.code == "NOTE_DELETED" and error.value.status == 410
+        stored = dict(conn.execute(select(notes.c.id, notes.c.markdown)).all())
+        assert [stored[n["id"]] for n in rows] == bodies

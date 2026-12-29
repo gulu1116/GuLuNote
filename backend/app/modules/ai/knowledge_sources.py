@@ -1,17 +1,38 @@
 """Source snapshots and local change detection for confirmed knowledge outputs."""
 
-from sqlalchemy import select
+from collections import defaultdict
+
+from sqlalchemy import LargeBinary, cast, select
 
 from app.core.types import digest
 from app.core.errors import Problem
 from app.modules.notes import service as notes
-from app.modules.catalog.service import path
+from app.modules.notes.schema import notes as note_table
+from app.modules.catalog.service import paths_for
 from . import global_extras, materials, retrieval, sources, task_history
 from .history import readable
 from .schema import requests, citations
 
 
+def visible_bodies(tx, ids):
+    """Check the folder and its ancestors with the note and release each body after hashing."""
+    if not ids:
+        return
+    c = note_table.c
+    # This utf8mb4 column can be decoded after the driver releases its packet buffer.
+    query = select(c.id, c.title, cast(c.markdown, LargeBinary)).where(c.id.in_(ids), c.state == "active")
+    with tx.conn.execute(notes.with_folder_status(query, tx.lid).execution_options(yield_per=1)) as rows:
+        for id, title, body, folder, blocked in rows:
+            if folder and not blocked:
+                yield id, title, folder, body.decode("utf-8")
+
+
 def snapshot(tx, evidence):
+    ids = [e["note_id"] for e in evidence if e.get("source_kind", "note") == "note"]
+    hashes = {nid: digest(body) for nid, _, _, body in visible_bodies(tx, ids)}
+    if any(id not in hashes for id in ids):
+        # Preserve the first missing, trashed or inaccessible note's exact error.
+        notes.get_many(tx.conn, tx.lid, ids, check_only=True)
     rows = []
     for e in evidence:
         kind = e.get("source_kind", "note")
@@ -20,7 +41,7 @@ def snapshot(tx, evidence):
         if kind in global_extras.SOURCE_KINDS:
             item["metadata_json"] = e.get("metadata_json")
         if kind == "note":
-            item["body_hash"] = digest(notes.get(tx.conn, tx.lid, e["note_id"])["markdown"])
+            item["body_hash"] = hashes[e["note_id"]]
         rows.append(item)
     return rows
 
@@ -38,23 +59,41 @@ def card_tasks(tx, request_id):
     return task_history.resolve(tx, request, evidence, card=True)
 
 
+def missing(item):
+    item.update(status="missing", excerpt="", current_excerpt="", title="来源当前不可用", path=[])
+
+
+def inspect_notes(tx, items):
+    folders = {}
+    for nid, title, folder, body in visible_bodies(tx, items):
+        folders[nid] = folder
+        current = digest(body)
+        for item in items[nid]:
+            item["metadata_changed"] = title != item["title"]
+            item["current_title"] = title
+            if current != item["body_hash"]:
+                item["status"] = "changed"
+                item["current_excerpt"] = retrieval.excerpt(body, retrieval.terms(item["excerpt"][:300]))
+    paths = paths_for(tx.conn, tx.lid, folders.values())
+    for nid, group in items.items():
+        for item in group:
+            if nid not in folders:
+                missing(item)
+                continue
+            names = [f["name"] for f in paths[folders[nid]]]
+            item["metadata_changed"] |= names != item["path"]
+            item["current_path"] = names
+
+
 def inspect(tx, snapshots, request_id=None):
-    result = []
+    result, by_note = [], defaultdict(list)
     tasks = project_lookup = None
     for old in snapshots:
         item = {**old, "status": "current", "current_excerpt": old.get("excerpt", "")}
+        result.append(item)
         try:
             if old["kind"] == "note":
-                n = notes.get(tx.conn, tx.lid, old["id"])
-                names = [f["name"] for f in path(tx.conn, tx.lid, n["folder_id"])]
-                item["metadata_changed"] = n["title"] != old["title"] or names != old["path"]
-                item["current_title"] = n["title"]
-                item["current_path"] = names
-                if digest(n["markdown"]) != old["body_hash"]:
-                    item["status"] = "changed"
-                    item["current_excerpt"] = retrieval.excerpt(
-                        n["markdown"], retrieval.terms(old["excerpt"][:300])
-                    )
+                by_note[old["id"]].append(item)
             elif old["kind"] in global_extras.SOURCE_KINDS:
                 if not global_extras.valid(tx, dict(old, source_kind=old["kind"], source_id=old["id"])):
                     raise Problem("NOT_FOUND", "来源已变化", 410)
@@ -77,12 +116,10 @@ def inspect(tx, snapshots, request_id=None):
                 a = sources.asset(tx, old["id"])
                 if a["owner_note_id"] != old["note_id"]:
                     raise Problem("NOT_FOUND", "来源已变化", 410)
-                notes.get(tx.conn, tx.lid, a["owner_note_id"])
+                notes.get_many(tx.conn, tx.lid, [a["owner_note_id"]], check_only=True)
                 if a["sha256"] != old["content_hash"]:
                     item["status"] = "changed"
         except Problem:
-            item.update(
-                status="missing", excerpt="", current_excerpt="", title="来源当前不可用", path=[]
-            )
-        result.append(item)
+            missing(item)
+    inspect_notes(tx, by_note)
     return result
