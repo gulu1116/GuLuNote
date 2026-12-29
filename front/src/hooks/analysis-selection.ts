@@ -104,8 +104,11 @@ export function useAnalysisSelection(
       expected_revision: revision.current,
       operation_id: uid(),
     };
+    let stored: string | null = null;
     try {
-      localStorage.setItem(key, JSON.stringify(pending));
+      const value = JSON.stringify(pending);
+      localStorage.setItem(key, value);
+      stored = value;
     } catch {
       setError("浏览器未能保存草稿，请等待服务器保存完成");
     }
@@ -114,7 +117,9 @@ export function useAnalysisSelection(
       .catch(() => {})
       .then(() => {
         pending.expected_revision = revision.current;
-        localStorage.setItem(key, JSON.stringify(pending));
+        // An intervening edit (including another tab) owns its own recovery copy.
+        if (localStorage.getItem(key) === stored)
+          localStorage.setItem(key, JSON.stringify(pending));
       });
     persist(pending);
   };
