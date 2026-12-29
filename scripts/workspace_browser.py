@@ -159,6 +159,50 @@ def check_assistant(origin, ROOT):
             last.get_by_role("button", name="用当前配置重试", exact=True).click()
         expect(page.locator(".answer-body")).to_have_count(4)
         assert len(sent) == before + 2
+
+        # Hold only the progress read. The real receipt already identifies the new conversation.
+        composer.fill("")
+        page.get_by_role("button", name="新对话", exact=True).click()
+        expect(page.locator(".conversation-entry")).to_have_count(0)
+        held = []
+        page.route("**/api/v1/ai/requests/*", lambda route: held.append(route), times=1)
+        question = name + "后台核对交付日期"
+        composer.fill(question)
+        with page.expect_request("**/api/v1/ai/requests/*"):
+            composer.press("Enter")
+        current = page.locator(".conversation-open").filter(has_text=question)
+        expect(current).to_contain_text("生成中")
+        assert len(held) == 1 and not sent[-1].get("session_id")
+        page.locator(".conversation-open").filter(has_text=name + "项目讨论").click()
+        expect(page.locator(".answer-body")).to_have_count(4)
+        composer.fill("浏览其他对话时正在写的内容")
+        held[0].continue_()
+        expect(current).not_to_contain_text("生成中")
+        expect(page.locator(".answer-body")).to_have_count(4)
+        expect(composer).to_have_value("浏览其他对话时正在写的内容")
+        composer.fill("")
+        current.click()
+        expect(page.locator(".answer-body")).to_have_count(1)
+        expect(page.locator(".question-bubble")).to_contain_text(question)
+        assert len(sent) == before + 3
+
+        page.get_by_role("button", name="保存为新笔记", exact=True).click()
+        dialog = page.get_by_role("dialog", name="保存为新笔记")
+        title = dialog.get_by_label("笔记标题")
+        expect(title).to_have_value(question)
+        title.fill(name + "结论")
+        body = dialog.get_by_label("笔记正文")
+        assert body.input_value().strip()
+        body.fill("核对后的交付计划")
+        dialog.get_by_role("button", name="保存笔记", exact=True).click()
+        expect(dialog).to_have_count(0)
+        expect(page.get_by_text("已保存为新笔记", exact=True)).to_be_visible()
+        link = page.get_by_role("link", name="打开保存的笔记")
+        expect(link).to_be_visible()
+        saved = api.get(link.get_attribute("href")).json()["data"]
+        assert saved["title"] == name + "结论" and saved["id"] != n["id"]
+        assert "核对后的交付计划" in saved["markdown"] and n["id"] in saved["markdown"]
+        expect(page.locator(".question-bubble")).to_contain_text(question)
         for w, h in [(1440, 900), (1024, 768), (390, 844)]:
             page.set_viewport_size({"width": w, "height": h})
             if w < 1100 and page.locator(".assistant-history").is_visible():
@@ -210,6 +254,8 @@ def check_assistant(origin, ROOT):
                         "account_filter",
                         "unknown_delivery_not_resent",
                         "recover_committed_answer",
+                        "switch_while_generating",
+                        "save_answer_returns_to_conversation",
                         "desktop_tablet_mobile",
                     ],
                     "history_pagination_exercised": paged,

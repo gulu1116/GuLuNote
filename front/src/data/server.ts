@@ -270,13 +270,13 @@ type QuestionIntent = {
 };
 
 // 问题可能已经外发。原上下文和输入沿用旧存储键，旧版的裸操作号也只能查回执。
-type ChatDelivery = { review: boolean; signal: AbortSignal };
+type DeliveryOptions = { review: boolean; signal?: AbortSignal };
 const isOnline = () => globalThis.navigator?.onLine !== false;
 export async function submitAI(
   key: string,
   data: object,
   path = "/ai/questions",
-  chat?: ChatDelivery,
+  delivery?: DeliveryOptions,
 ) {
   if (!isOnline()) throw Error("离线时仅保留输入，请联网后重新预览");
   if (!boot) await connect();
@@ -343,16 +343,16 @@ export async function submitAI(
   );
   const preview = await api<SendPreview>(
     "/ai/scope-preview",
-    { method: "POST", body: JSON.stringify(original), signal: chat?.signal },
+    { method: "POST", body: JSON.stringify(original), signal: delivery?.signal },
     false,
   );
   if (!allowed()) throw Error("权限已变化，请重新确认");
   if (!preview.confirmation || !preview.expires || !preview.previews?.length)
     throw Error("预览不可用，已保留输入");
-  // A chat send is explicit. Retain the bound server preview for both modes.
-  if ((!chat || chat.review) && !(await confirmScope(preview)))
+  // 单篇分析和直接提问仍使用服务端核定的资料范围与版本。
+  if ((delivery?.review ?? true) && !(await confirmScope(preview)))
     throw new DOMException("已取消发送，请核对范围后重新预览", "PreviewCancelled");
-  if (chat?.signal.aborted) throw new DOMException("已停止", "AbortError");
+  if (delivery?.signal?.aborted) throw new DOMException("已停止", "AbortError");
   if (!allowed() || !isOnline()) throw Error("连接或权限已变化，请重新确认");
   const rows = [{ operation, library, version, authorization }, ...pending];
   save(rows);
@@ -397,11 +397,11 @@ export async function writeRecoverable(
   path: string,
   data: object,
   context: string,
-  chat?: ChatDelivery,
+  delivery?: DeliveryOptions,
 ) {
   if (!boot) await connect();
   const key = `gulunote.request.${JSON.stringify([boot.library_epoch, path, context, data])}`;
-  if (path === "/ai/questions") return submitAI(key, data, path, chat);
+  if (path === "/ai/questions") return submitAI(key, data, path, delivery);
   const operation = sessionStorage.getItem(key) || uid();
   sessionStorage.setItem(key, operation);
   try {
@@ -2527,14 +2527,7 @@ export async function askServer(
     options.workflow || "general",
     options.mode || "basic",
   ]);
-  if (!conversation) {
-    try {
-      conversation =
-        JSON.parse(sessionStorage.getItem("gulunote.conversation") || "null") ||
-        undefined;
-    } catch {}
-  }
-  if (conversation?.key !== key) conversation = undefined;
+  // 只有发送时选中的会话才能接收追问。另一页的回执可能在新对话开始后才到。
   const r = await writeRecoverable(
     "/ai/questions",
     {
@@ -2544,22 +2537,11 @@ export async function askServer(
       scope: scopeValue,
       provider_id: providerId,
       expected_provider_revision: String(provider.revision),
-      ...(sessionId
-        ? { session_id: sessionId }
-        : conversation
-          ? { session_id: conversation.id }
-          : {}),
+      ...(sessionId ? { session_id: sessionId } : {}),
     },
     key,
     { review: !!options.reviewBeforeSend, signal },
   );
-  conversation = { key, id: r.session_id };
-  try {
-    sessionStorage.setItem(
-      "gulunote.conversation",
-      JSON.stringify(conversation),
-    );
-  } catch {}
   // 立即绑定回执，否则在首次轮询返回前停止回答，刷新后会丢失当前会话。
   onProgress?.({ id: r.request_id, session_id: r.session_id, state: r.state });
   const result = await waitAI(r.request_id, signal, onProgress);
@@ -2573,13 +2555,6 @@ export async function askServer(
     evidence: answerSources(result),
   };
 }
-let conversation: { key: string; id: string } | undefined;
-export const resetConversation = () => {
-  conversation = undefined;
-  try {
-    sessionStorage.removeItem("gulunote.conversation");
-  } catch {}
-};
 export async function exportProject(id:string,withAssets:boolean){
   const result=await write("/exports",{kind:"project_zip",target_ids:[id],include_assets:withAssets});
   return downloadExport(await waitExport(result), "GuLuNote-project.zip");

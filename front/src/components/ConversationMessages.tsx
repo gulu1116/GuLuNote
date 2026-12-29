@@ -97,6 +97,7 @@ export function ConversationMessages({
           {item.answer && (
             <Reply
               answer={item.answer}
+              question={item.question}
               global={item.global}
               setEvidence={setEvidence}
               setError={setError}
@@ -164,11 +165,13 @@ export function ConversationMessages({
 
 function Reply({
   answer,
+  question,
   global,
   setEvidence,
   setError,
 }: {
   answer: Answer;
+  question: string;
   global?: boolean;
   setEvidence: (e: Evidence) => void;
   setError: (message: string) => void;
@@ -233,6 +236,7 @@ function Reply({
               key={requestId}
               requestId={requestId}
               text={display.text}
+              suggestedTitle={question}
             />
           )}
       </div>

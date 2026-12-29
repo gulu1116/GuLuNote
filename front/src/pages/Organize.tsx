@@ -97,6 +97,7 @@ export function Organize() {
           expected_provider_revision: String(provider.revision),
         },
         "/ai/organization/batches",
+        { review: noteIds.length > 1 },
       );
       setParams({ batch: result.id });
     } catch (e) {
@@ -191,7 +192,11 @@ export function Organize() {
         </div>
       )}
       {enabled && (!!ids.length || !!batchId) && (
-        <ProviderChoice onSelect={setProvider} needsAgent={false} />
+        <ProviderChoice
+          onSelect={setProvider}
+          needsAgent={false}
+          disabled={busy}
+        />
       )}
       <ErrorMessage
         message={error}
@@ -200,6 +205,11 @@ export function Organize() {
       {!batchId && !!ids.length && (
         <>
           <h2>已选 {ids.length} 篇笔记</h2>
+          {ids.length === 1 && (
+            <p className="inline-note">
+              生成建议时会将这篇笔记的标题和正文发送给所选模型。
+            </p>
+          )}
           {ids.length > 20 && (
             <p role="alert">每批最多 20 篇，请移除多余的笔记。</p>
           )}

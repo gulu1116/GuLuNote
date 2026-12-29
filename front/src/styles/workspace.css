@@ -1051,9 +1051,46 @@
   border: 1px solid var(--line);
   border-radius: 6px;
 }
-.analysis-actions details > summary {
+.analysis-actions .note-action {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   cursor: pointer;
-  padding: 0.6rem 0;
+  font-size: var(--text-control);
+  min-height: 36px;
+}
+.analysis-actions .note-action:hover,
+.save-answer summary span:last-child {
+  color: var(--accent);
+}
+.save-answer fieldset {
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  border: 0;
+}
+.save-answer textarea {
+  line-height: 1.65;
+  height: clamp(110px, 24dvh, 250px);
+  resize: vertical;
+}
+.save-answer summary {
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: var(--soft);
+}
+.save-answer summary span:first-of-type {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.save-answer .folder-picker {
+  margin-top: 12px;
+}
+.save-answer .folder-options {
+  max-height: min(200px, 26dvh);
+}
+.save-answer .inline-note {
+  margin: 8px 0 0;
 }
 .form-input,
 .secondary,

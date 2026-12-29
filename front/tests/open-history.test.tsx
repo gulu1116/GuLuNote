@@ -37,7 +37,6 @@ vi.mock("../src/data/server", () => ({
   api: page.api,
   write: page.write,
   writeRecoverable: page.saveProject,
-  resetConversation: vi.fn(),
   recoveryScope: () => page.scope,
   getLibraryEpoch: () => page.epoch,
   capabilities: () => ({ ai: page.ai }),
@@ -400,6 +399,65 @@ it("evicts only the denied card list across offline remounts until a fresh autho
   await offlineMount("again");
   expect(slot(KnowledgeCardView).card.sources[0].excerpt).toBe("current quote");
 });
+
+it.each(["completed", "no receipt"])(
+  "keeps the second conversation active after a delayed first request (%s)",
+  async (outcome) => {
+    await open();
+    let finish!: () => void;
+    page.ask.mockImplementationOnce(
+      (_q, _scope, _data, _signal, progress) =>
+        new Promise((resolve, reject) => {
+          finish = () => {
+            if (outcome === "no receipt") return reject(network);
+            progress({ id: "late", session_id: "s", state: "completed" });
+            resolve({ requestId: "late", sessionId: "s", answer: "late" });
+          };
+        }),
+    );
+    await act(async () => {
+      void messages().submit("first question");
+    });
+    const firstSignal = page.ask.mock.calls.at(-1)![3];
+    await act(async () =>
+      nodes
+        .find((e) => e.props?.["aria-label"] === "展开对话列表")
+        .props.onClick(),
+    );
+    page.api.mockImplementation(async (path: string) =>
+      path.includes("/ai/history")
+        ? {
+            items: [{ ...turn, id: "two", session_id: "other" }],
+            next_before: null,
+          }
+        : { items: [] },
+    );
+    await act(async () =>
+      slot(Conversations).onSelect({ id: "other", scope: { kind: "all" } }),
+    );
+    expect(firstSignal.aborted).toBe(false);
+    expect(messages().entries.map((e: any) => e.id)).toEqual(["two"]);
+    let stop!: () => void;
+    page.ask.mockReturnValueOnce(
+      new Promise((_, reject) => {
+        stop = () => reject(network);
+      }),
+    );
+    await act(async () => {
+      void messages().submit("second question");
+    });
+    const active = messages().busy;
+    expect(active).toBeTruthy();
+    expect(page.ask.mock.calls.at(-1)![6]).toBe("other");
+    await act(async () => finish());
+    expect(messages().busy).toBe(active);
+    expect(slot(Conversations).current).toBe("other");
+    expect(slot("textarea").value).toBe("local input");
+    expect(messages().entries.map((e: any) => e.id)).toEqual(["two", active]);
+    expect(nodes.includes("找回原问题")).toBe(outcome === "no receipt");
+    await act(async () => stop());
+  },
+);
 
 it("preserves the in-flight draft and current input when paging is denied", async () => {
   await open();

@@ -33,14 +33,14 @@ export type Conversation = {
 };
 export function Conversations({
   current,
-  busy,
+  generating,
   version,
   onSelect,
   onNew,
   onRename,
 }: {
   current: string;
-  busy: boolean;
+  generating: string[];
   version: string;
   onSelect: (c: Conversation) => void;
   onNew?: () => void;
@@ -122,11 +122,7 @@ export function Conversations({
   return (
     <div className="conversation-sidebar">
       {onNew && (
-        <button
-          className="primary new-conversation"
-          disabled={busy}
-          onClick={onNew}
-        >
+        <button className="primary new-conversation" onClick={onNew}>
           <Icon name="plus" />
           新对话
         </button>
@@ -189,7 +185,6 @@ export function Conversations({
               >
                 <button
                   className="conversation-open"
-                  disabled={busy}
                   aria-current={current === c.id ? "page" : undefined}
                   onClick={() => onSelect(c)}
                   title={c.title}
@@ -198,13 +193,12 @@ export function Conversations({
                   <small>
                     {c.scope?.include_global && "全局依据 · "}
                     {conversationPurposes[c.workflow || "general"]} · {c.count}{" "}
-                    轮
+                    轮{generating.includes(c.id) && <strong> · 生成中</strong>}
                   </small>
                 </button>
                 <button
                   className="icon-btn"
                   aria-label={`重命名对话：${c.title}`}
-                  disabled={busy}
                   onClick={() => {
                     setEditing(c);
                     setTitle(c.title);

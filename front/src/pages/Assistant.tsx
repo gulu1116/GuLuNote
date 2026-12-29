@@ -1,4 +1,5 @@
 import { discard } from "../lib/confirm";
+import { useQuestionRuns } from "../hooks/question-runs";
 import { TaskSourcesPicker } from "../components/TaskSourcesPicker";
 import { pageNumbers } from "../lib/scope-preview";
 import {
@@ -15,13 +16,7 @@ import {
 import { initialMaterials, type Choice } from "../lib/question-materials";
 import { ProviderChoice } from "../components/ProviderChoice";
 import { readDenied } from "../lib/network-errors";
-import {
-  api,
-  write,
-  resetConversation,
-  capabilities,
-  recoveryScope,
-} from "../data/server";
+import { api, write, capabilities, recoveryScope } from "../data/server";
 import { useLibrary } from "../data/context";
 import { type QuestionOptions, sectionNames, uid } from "../data/types";
 import { askLibrary, demoMode } from "../data/repository";
@@ -112,7 +107,6 @@ export function Assistant() {
   const [initial] = useState(() => {
     const view = savedView();
     const account = new URLSearchParams(location.search).get("account");
-    if (view && !view.id && location.search) resetConversation();
     if (account) {
       localStorage.setItem("gulunote.provider", account);
     }
@@ -132,6 +126,9 @@ export function Assistant() {
       navigate("/assistant", { replace: true });
   }, [navigate]);
   const [sessionId, setSessionId] = useState(initial?.id || "");
+  const { begin, leave, busy, pending, generating } =
+    useQuestionRuns(sessionId);
+  const selection = useRef(0);
   // 会话绑定的范围与输入框当前选择分开，切换范围后首次发送才另开对话。
   const [globalSession, setGlobalSession] = useState(!!initial?.globalSession);
   const globalKey = "gulunote.assistant.global." + recoveryScope();
@@ -182,7 +179,6 @@ export function Assistant() {
   const [provider, setProvider] = useState<Provider>(),
     [entries, setEntries] = useState<Entry[]>([]),
     [error, setError] = useState(""),
-    [busy, setBusy] = useState(""),
     [elapsed, setElapsed] = useState(0),
     [citation, setCitation] = useState<{ request: string; id: string }>();
   const evidence = entries
@@ -228,12 +224,12 @@ export function Assistant() {
   const [older, setOlder] = useState<string | null>(null);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [notice, setNotice] = useState("");
+  const [unconfirmed, setUnconfirmed] = useState<string[]>([]);
   const scroll = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const followBottom = useRef(true);
   const activeSession = useRef(sessionId);
   activeSession.current = sessionId;
-  const controller = useRef<AbortController | null>(null);
   const notesKey = data!.notes.map((n) => n.id).join(",");
   const waiting = entries.some((e) =>
     ["queued", "generating"].includes(e.status),
@@ -297,15 +293,15 @@ export function Assistant() {
         });
     };
     void load();
-    const timer = waiting ? setInterval(load, 1500) : undefined;
+    // 本页发起的请求已有进度轮询，切回后先读取一次，结束时再取最终结果。
+    const timer = waiting && !pending ? setInterval(load, 1500) : undefined;
     window.addEventListener("focus", load);
     return () => {
       active = false;
       clearInterval(timer);
       window.removeEventListener("focus", load);
     };
-  }, [access, busy, notesKey, waiting, sessionId]);
-  useEffect(() => () => controller.current?.abort(), []);
+  }, [access, busy, notesKey, waiting, sessionId, pending]);
   useEffect(() => {
     const box = scroll.current;
     if (!followBottom.current || !box) return;
@@ -379,6 +375,7 @@ export function Assistant() {
   useEffect(() => {
     if (!initial?.collectionId || initial.id || initial.selected?.length)
       return;
+    const attempt = selection.current;
     let active = true;
     api("/ai/collections")
       .then((r) => {
@@ -387,22 +384,23 @@ export function Assistant() {
         return write("/ai/collections/preview", { filters: c.filters_json });
       })
       .then((r) => {
-        if (active) {
+        if (active && attempt === selection.current) {
           setSelected(r.note_ids);
           setScope("selected");
         }
       })
       .catch((e) => {
-        if (active) setError(e.message);
+        if (active && attempt === selection.current) setError(e.message);
       });
     return () => {
       active = false;
     };
   }, [initial?.collectionId]);
   const newTopic = () => {
+    selection.current++;
+    leave();
     invalidateHistoryReads();
     setCitation(undefined);
-    resetConversation();
     setSessionId("");
     setGlobalSession(false);
     setSessionTitle("");
@@ -439,16 +437,19 @@ export function Assistant() {
     setTimeout(() => input.current?.focus(), 0);
   };
   const selectConversation = async (c: Conversation) => {
+    const attempt = ++selection.current;
     if (c.id === sessionId) {
       if (window.innerWidth < 1100) setHistoryOpen(false);
       return;
     }
-    setHistoryLoading(true);
     try {
       const [sections, configured] = await Promise.all([
         api("/sections"),
         api("/providers"),
       ]);
+      if (attempt !== selection.current || access !== recoveryScope()) return;
+      leave();
+      setHistoryLoading(true);
       const nextScope =
         c.scope.kind === "selected_objects"
           ? "objects"
@@ -466,7 +467,6 @@ export function Assistant() {
       if (p) localStorage.setItem("gulunote.provider", p.id);
       invalidateHistoryReads();
       setCitation(undefined);
-      resetConversation();
       setProvider(p);
       setBinding({
         providerId: c.provider_id,
@@ -503,10 +503,9 @@ export function Assistant() {
       setError("");
       followBottom.current = true;
       if (window.innerWidth < 1100) setHistoryOpen(false);
-      if (c.id === sessionId) setHistoryLoading(false);
     } catch (e) {
+      if (attempt !== selection.current || access !== recoveryScope()) return;
       setError((e as Error).message);
-      setHistoryLoading(false);
     }
   };
   const chooseProvider = (p: Provider | undefined) => {
@@ -606,7 +605,7 @@ export function Assistant() {
     !!sessionId &&
     !!binding.providerId &&
     !sameConversationProvider(binding, provider);
-  const locked = !!busy || waiting || historyLoading;
+  const locked = !!pending || waiting || historyLoading;
   const ready =
     (demoMode ||
       (capabilities()?.ai &&
@@ -617,12 +616,11 @@ export function Assistant() {
   const submit = async (retry?: string) => {
     const text = retry || question.trim();
     if (!text || locked || !ready || empty) return;
-    const id = "draft-" + uid(),
-      abort = new AbortController();
-    controller.current = abort;
+    const id = "draft-" + uid();
+    const previous = changesSession ? undefined : sessionId || undefined;
+    const run = begin(id, previous);
     followBottom.current = true;
     setNotice("");
-    setBusy(id);
     setError("");
     if (!retry || question.trim() === text) setQuestion("");
     const current: Entry = {
@@ -649,11 +647,13 @@ export function Assistant() {
       ),
       current,
     ]);
-    // 预览取消时仍留在原会话。收到服务端新会话后才切换历史。
+    // 回执可能晚于用户切换对话，后台请求只更新自己的运行状态。
     let attached = false;
     const attachSession = (sid?: string) => {
       if (!sid || attached) return;
       attached = true;
+      run.bind(sid);
+      if (!run.visible()) return;
       if (sid !== sessionId) {
         invalidateHistoryReads();
         setCitation(undefined);
@@ -666,14 +666,14 @@ export function Assistant() {
       setSessionId(sid);
     };
     try {
-      if (changesSession) resetConversation();
       const answer = await askLibrary(
         text,
         includeGlobal ? "all" : manual ? selected : scope,
         data!,
-        abort.signal,
+        run.signal,
         (r) => {
           attachSession(r.session_id);
+          if (!run.visible()) return;
           setBinding({
             providerId: provider?.id,
             providerRevision: provider?.revision,
@@ -693,7 +693,7 @@ export function Assistant() {
           );
         },
         !includeGlobal && includeArchived,
-        changesSession ? undefined : sessionId || undefined,
+        previous,
         {
           workflow,
           reviewBeforeSend,
@@ -716,6 +716,7 @@ export function Assistant() {
         },
       );
       attachSession(answer.sessionId);
+      if (!run.visible()) return;
       setSessionTitle((old) => old || text.slice(0, 128));
       setEntries((items) =>
         items.map((e) =>
@@ -725,6 +726,11 @@ export function Assistant() {
         ),
       );
     } catch (e) {
+      if (!run.visible()) {
+        if (!attached && access === recoveryScope() && !run.signal.aborted)
+          setUnconfirmed((old) => [...old, text]);
+        return;
+      }
       setQuestion((current) => current || text);
       if ((e as Error).name === "PreviewCancelled") {
         setEntries((items) => items.filter((item) => item.id !== id));
@@ -740,7 +746,7 @@ export function Assistant() {
                   (e as Error).name === "AbortError"
                     ? "已停止，本次未得到完整回答。"
                     : aiErrorMessage((e as Error).message),
-                status: abort.signal.aborted
+                status: run.signal.aborted
                   ? "cancelled"
                   : item.status === "needs_confirmation"
                     ? item.status
@@ -750,7 +756,7 @@ export function Assistant() {
         ),
       );
     } finally {
-      setBusy("");
+      run.finish();
     }
   };
   const availableNotes = notesInScope(
@@ -781,8 +787,10 @@ export function Assistant() {
           </div>
           <Conversations
             current={sessionId}
-            busy={locked}
-            version={entries.map((e) => e.status).join(",")}
+            generating={generating}
+            version={
+              entries.map((e) => e.status).join(",") + generating.join(",")
+            }
             onSelect={(c) => void selectConversation(c)}
             onNew={enabled ? startNew : undefined}
             onRename={(id, title) => {
@@ -820,7 +828,6 @@ export function Assistant() {
                 className="icon-btn"
                 aria-label="新对话"
                 title="新对话"
-                disabled={locked}
                 onClick={startNew}
               >
                 <Icon name="plus" />
@@ -916,6 +923,29 @@ export function Assistant() {
           <p className="inline-note" role="status">
             {notice}
           </p>
+        )}
+        {unconfirmed.length > 0 && (
+          <div className="assistant-tip" role="status">
+            <span>后台问题未收到回执。请先检查历史对话，避免重复发送。</span>
+            <button
+              className="text-button"
+              disabled={!!question || locked}
+              onClick={() => {
+                setQuestion(unconfirmed[0]);
+                setUnconfirmed((old) => old.slice(1));
+                input.current?.focus();
+              }}
+            >
+              找回原问题
+            </button>
+            <button
+              className="icon-btn"
+              aria-label="忽略未确认的问题"
+              onClick={() => setUnconfirmed((old) => old.slice(1))}
+            >
+              <Icon name="close" />
+            </button>
+          </div>
         )}
         {enabled && sessionReadOnly && (
           <p className="ai-input-hint" role="status">
@@ -1266,7 +1296,7 @@ export function Assistant() {
             </small>
           </div>
         )}
-        {(enabled || !!question || busy || waiting) && (
+        {(enabled || !!question || pending || waiting) && (
           <form
             className="question-input"
             onSubmit={(e) => {
@@ -1299,28 +1329,32 @@ export function Assistant() {
                     : "输入问题…"
               }
             />
-            {busy || waiting ? (
+            {pending || waiting ? (
               <button
                 type="button"
                 className="secondary"
                 onClick={() => {
-                  if (busy) controller.current?.abort();
+                  if (pending) pending.controller.abort();
                   else {
-                    const pending = entries.find((e) =>
+                    const saved = entries.find((e) =>
                       ["queued", "generating"].includes(e.status),
                     );
-                    if (pending)
-                      void write(`/ai/requests/${pending.id}/cancel`)
-                        .then(() =>
+                    if (saved)
+                      void write(`/ai/requests/${saved.id}/cancel`)
+                        .then(() => {
+                          if (sessionId !== activeSession.current) return;
                           setEntries((old) =>
                             old.map((e) =>
-                              e.id === pending.id
+                              e.id === saved.id
                                 ? { ...e, status: "cancelled" }
                                 : e,
                             ),
-                          ),
-                        )
-                        .catch((e) => setError(e.message));
+                          );
+                        })
+                        .catch((e) => {
+                          if (sessionId === activeSession.current)
+                            setError(e.message);
+                        });
                   }
                 }}
               >

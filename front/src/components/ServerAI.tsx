@@ -77,6 +77,7 @@ export function ServerAnalysis({
           mode,
         },
         "/ai/analyses",
+        { review: false },
       );
       await refresh();
     } catch (e) {
@@ -119,10 +120,13 @@ export function ServerAnalysis({
       </div>
       {tab === "归类" && (
         <>
-          <p>分析已保存的标题和正文，摘要独立保存。</p>
+          <p>
+            将已保存的标题和正文发送给所选模型。确认归类后才会更改目录和标签。
+          </p>
           <ProviderChoice
             onSelect={setProvider}
             needsAgent={mode === "agent"}
+            disabled={busy}
           />
           <label>
             分析方式
@@ -276,6 +280,7 @@ export function ServerAnalysis({
           key={result.id}
           requestId={result.id}
           text={output.summary}
+          suggestedTitle={note.title + " · 摘要"}
           items={output.action_items}
           noteId={note.id}
         />
