@@ -1,5 +1,6 @@
 import { useLatest } from "../hooks/latest";
-import { mapRange, type Range } from "../lib/body-history";
+import type { Node } from "@tiptap/pm/model";
+import { selectionMap, type Range } from "../lib/body-history";
 import { shortcut, type WritingCommand } from "../lib/writing-commands";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -78,8 +79,21 @@ export function RichEditor(props: {
   const { initial, initialRange, history, onReady } = props;
   const callbacks = useLatest(props);
   const [document] = useState(() => richDocument(initial));
-  const value = useRef(initial);
-  const originalJSON = useRef("");
+  const original = useRef<Node | null>(null);
+  const cache = useRef<{
+    doc: Node;
+    body: string;
+    map?: ReturnType<typeof selectionMap>;
+  } | null>(null);
+  // A ProseMirror document is immutable. Selection and update events for the
+  // same document share one serialization and, when needed, one position map.
+  function snapshot(doc: Node) {
+    if (cache.current?.doc !== doc) {
+      const body = original.current?.eq(doc) ? initial : document.serialize(doc.toJSON());
+      cache.current = { doc, body };
+    }
+    return cache.current;
+  }
   const [link, setLink] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [, refresh] = useState(0);
@@ -164,9 +178,10 @@ export function RichEditor(props: {
         },
       },
       onCreate: ({ editor }) => {
-        originalJSON.current = JSON.stringify(editor.getJSON());
+        original.current = editor.state.doc;
+        cache.current = null;
         if (initialRange) {
-          const range = mapRange(editor.state.doc, initial, initialRange, true);
+          const range = selectionMap(editor.state.doc, initial)(initialRange, true);
           if (range) editor.chain().setTextSelection(range).focus().run();
         }
       },
@@ -184,22 +199,13 @@ export function RichEditor(props: {
           doc.content.cut(0, before.content.size).eq(before.content)
         )
           return;
-        value.current =
-          JSON.stringify(editor.getJSON()) === originalJSON.current
-            ? initial
-            : document.serialize(editor.getJSON());
-        callbacks.current.onChange(value.current);
+        callbacks.current.onChange(snapshot(doc).body);
       },
       onTransaction: () => refresh((n) => n + 1),
       onSelectionUpdate: ({ editor }) => {
-        const range = mapRange(
-          editor.state.doc,
-          JSON.stringify(editor.getJSON()) === originalJSON.current
-            ? initial
-            : document.serialize(editor.getJSON()),
-          editor.state.selection,
-          false,
-        );
+        const view = snapshot(editor.state.doc);
+        view.map ??= selectionMap(view.doc, view.body);
+        const range = view.map(editor.state.selection);
         if (range) callbacks.current.onSelection?.(range.from, range.to);
         else callbacks.current.onSelection?.(0, 0);
       },

@@ -9,7 +9,7 @@ import { Editor } from "../src/pages/Editor";
 import { SourceEditor } from "../src/components/SourceEditor";
 import { backlinkURL } from "../src/lib/backlink";
 import { getSchema } from "@tiptap/core";
-import { BodyHistory, mapRange } from "../src/lib/body-history";
+import { BodyHistory, selectionMap } from "../src/lib/body-history";
 import { richDocument, richExtensions } from "../src/lib/rich-document";
 
 const testPage = vi.hoisted(() => ({
@@ -266,8 +266,9 @@ for (const eol of ["\n", "\r\n"]) {
       await act(async () => tabs[0].props.onClick());
       const model = richDocument(rich.initial);
       const doc = getSchema(richExtensions).nodeFromJSON(model.content);
-      const position = mapRange(doc, rich.initial, rich.initialRange, true)!;
-      const back = mapRange(doc, rich.initial, position, false)!;
+      const map = selectionMap(doc, rich.initial);
+      const position = map(rich.initialRange, true)!;
+      const back = map(position, false)!;
       expect(back).toEqual({ from: raw.length + 1, to: raw.length + 1 });
       await act(async () => rich.onSelection(back.from, back.to));
       await act(async () => tabs[1].props.onClick());

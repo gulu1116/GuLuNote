@@ -60,12 +60,7 @@ export class BodyHistory {
 
 // Map actual text nodes in document order. Never search a selected substring
 // globally: identical runs in two paragraphs must keep distinct offsets.
-export function mapRange(
-  doc: Node,
-  source: string,
-  range: Range,
-  toRich: boolean,
-): Range | undefined {
+export function selectionMap(doc: Node, source: string) {
   const spans: { rich: number; md: number; length: number }[] = [];
   let cursor = 0,
     reliable = true;
@@ -86,16 +81,24 @@ export function mapRange(
     spans.push({ rich: pos, md: at, length: node.text.length });
     cursor = at + node.text.length;
   });
-  const convert = (offset: number, end: boolean) => {
+  const convert = (offset: number, end: boolean, toRich: boolean) => {
     const input = toRich ? "md" : "rich",
       output = toRich ? "rich" : "md";
-    const possible = spans.filter(
-      (s) => offset >= s[input] && offset <= s[input] + s.length,
-    );
-    const s = end ? possible[0] : possible.at(-1);
-    if (s) return s[output] + offset - s[input];
+    // In both coordinates spans are ordered, with only endpoints in common.
+    let low = 0, high = spans.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      const s = spans[mid];
+      if (s[input] + s.length < offset) low = mid + 1;
+      else high = mid;
+    }
+    const next = spans[low + 1];
+    const s = !end && next?.[input] === offset ? next : spans[low];
+    if (s && offset >= s[input]) return s[output] + offset - s[input];
   };
-  const from = convert(range.from, false),
-    to = convert(range.to, range.to > range.from);
-  if (from !== undefined && to !== undefined && to >= from) return { from, to };
+  return (range: Range, toRich = false): Range | undefined => {
+    const from = convert(range.from, false, toRich),
+      to = convert(range.to, range.to > range.from, toRich);
+    if (from !== undefined && to !== undefined && to >= from) return { from, to };
+  };
 }

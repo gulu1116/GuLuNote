@@ -5,7 +5,7 @@ import { undo } from "@codemirror/commands";
 import { getSchema } from "@tiptap/core";
 import { SourceEditor } from "../src/components/SourceEditor";
 import { backlinkRange, backlinkURL } from "../src/lib/backlink";
-import { mapRange } from "../src/lib/body-history";
+import { selectionMap } from "../src/lib/body-history";
 import { richDocument, richExtensions } from "../src/lib/rich-document";
 
 type Range = { from: number; to: number };
@@ -129,9 +129,10 @@ it.each(["\n", "\r\n"])(
     expect(source.changes).toEqual([]);
     const model = richDocument(raw);
     const doc = getSchema(richExtensions).nodeFromJSON(model.content);
-    const rich = mapRange(doc, raw, source.shared().range!, true)!;
+    const map = selectionMap(doc, raw);
+    const rich = map(source.shared().range!, true)!;
     expect(doc.textBetween(rich.from, rich.to)).toBe("重复");
-    const back = mapRange(doc, raw, rich, false);
+    const back = map(rich, false);
     expect(back).toEqual({ from, to });
     source.close();
     const returned = mount(model.serialize(model.content), back);

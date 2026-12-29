@@ -1,20 +1,21 @@
 import { expect, it } from "vitest";
 import { getSchema } from "@tiptap/core";
-import { BodyHistory, mapRange } from "../src/lib/body-history";
+import { BodyHistory, selectionMap } from "../src/lib/body-history";
 import { richDocument, richExtensions } from "../src/lib/rich-document";
 
 it("maps a second identical selection and caret between source and the actual rich schema without edits", () => {
   const raw = "# 标题\r\n\r\n**重复**\r\n\r\n重复正文";
   const model = richDocument(raw),
     doc = getSchema(richExtensions).nodeFromJSON(model.content);
+  const map = selectionMap(doc, raw);
   const from = raw.lastIndexOf("重复");
   for (const to of [from, from + 2]) {
-    const range = mapRange(doc, raw, { from, to }, true)!;
+    const range = map({ from, to }, true)!;
     expect(doc.textBetween(range.from, range.to)).toBe(raw.slice(from, to));
-    expect(mapRange(doc, raw, range, false)).toEqual({ from, to });
+    expect(map(range, false)).toEqual({ from, to });
   }
   expect(model.serialize(model.content)).toBe(raw);
-  expect(mapRange(doc, raw, { from: 0, to: 1 }, true)).toBeUndefined();
+  expect(map({ from: 0, to: 1 }, true)).toBeUndefined();
 });
 it("shares undo across mode boundaries, groups IME input and invalidates abandoned redo", () => {
   const stack = new BodyHistory();
@@ -31,4 +32,16 @@ it("shares undo across mode boundaries, groups IME input and invalidates abandon
   stack.record(b, false);
   expect(stack.canRedo).toBe(false);
   expect(new BodyHistory().canUndo).toBe(false);
+});
+
+it("uses the next text for a caret and the previous text for a selection end", () => {
+  const raw = "甲**乙**丙";
+  const doc = getSchema(richExtensions).nodeFromJSON(richDocument(raw).content);
+  const map = selectionMap(doc, raw);
+  expect(map({ from: 1, to: 2 }, false)).toEqual({ from: 0, to: 1 });
+  expect(map({ from: 2, to: 2 }, false)).toEqual({ from: 3, to: 3 });
+  expect(map({ from: 2, to: 3 }, false)).toEqual({ from: 3, to: 4 });
+  expect(map({ from: 3, to: 3 }, false)).toEqual({ from: 6, to: 6 });
+  expect(map({ from: 4, to: 5 }, true)).toBeUndefined();
+  expect(selectionMap(doc, "甲丙")({ from: 3, to: 4 }, false)).toBeUndefined();
 });
