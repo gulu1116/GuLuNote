@@ -3,7 +3,6 @@ from markdown_it import MarkdownIt
 from markdown_it.rules_inline import link, autolink
 from typing import NamedTuple
 from uuid import UUID
-from hashlib import sha256
 from app.core.types import digest
 
 parser = MarkdownIt("commonmark", {"html": False})
@@ -54,35 +53,14 @@ def checkboxes(markdown, tokens=None):
 class Document(NamedTuple):
     note_ids: set[str]
     asset_ids: set[str]
-    blocks: list[dict]
     todos: list[dict]
 
 
 def parse(markdown, *, with_todos=False):
     note_ids = set()
     asset_ids = set()
-    blocks = []
-    lines = markdown.splitlines(keepends=True)
-    positions = [0]
-    for line in lines:
-        positions.append(positions[-1] + len(line))
-    counts = {}
     tokens = parser.parse(markdown)
     for token in tokens:
-        if token.map and token.type in {"inline", "fence", "code_block"}:
-            start, end = map(lambda x: positions[x], token.map)
-            raw = markdown[start:end]
-            h = sha256(raw.encode()).hexdigest()[:16]
-            count = counts.get(h, 0)
-            counts[h] = count + 1
-            blocks.append(
-                dict(
-                    anchor=f"{token.type}:{h}:{count}",
-                    raw_excerpt=raw,
-                    source_start=start,
-                    source_end=end,
-                )
-            )
         for child in token.children or []:
             if child.type not in {"link_open", "image"}:
                 continue
@@ -95,7 +73,7 @@ def parse(markdown, *, with_todos=False):
                 except ValueError:
                     pass
     todos = list(checkboxes(markdown, tokens)) if with_todos else []
-    return Document(note_ids, asset_ids, blocks, todos)
+    return Document(note_ids, asset_ids, todos)
 
 
 def located(rule):

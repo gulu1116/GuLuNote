@@ -74,7 +74,9 @@ def test_backlink_locations(client):
     from test_note_recovery import scope
     assert client.patch(url+"/metadata", json=dict(scope(target), expected_revision="1",
                         operation_id=uid(), title="新题")).status_code == 200
-    rows = lambda: client.get(url+"/backlinks").json()["data"]["items"]
+    def rows():
+        return client.get(url+"/backlinks").json()["data"]["items"]
+
     row, = rows()
     assert row["id"] == source["id"] and row["count"] == 2
     assert row["locations"][0]["line"] == 3 and row["locations"][0]["heading"] == "小节"
@@ -82,6 +84,31 @@ def test_backlink_locations(client):
     assert not rows()
     assert restore_group(client, "note", source["id"], "2").status_code == 200
     assert rows()[0]["count"] == 2
+
+
+def test_search_replaces_legacy_excerpts_without_duplicating_content(client, db):
+    from app.modules.search.schema import blocks
+    from test_note_recovery import scope
+
+    note = post(client, "/notes", markdown="旧版索引").json()["data"]
+    nid = note["id"]
+    with db.engine.begin() as conn:
+        conn.execute(blocks.insert().values(
+            note_id=nid, block_no=0, anchor="old", raw_excerpt="旧版索引", source_start=0, source_end=4,
+        ))
+    payload = dict(scope(note), writer_id=uid(), client_seq="1", operation_id=uid(),
+                   base_revision="1", base_content_hash=note["content_hash"],
+                   save_kind="manual", title="标题", markdown="## 更新\n\n新关键字")
+    result = client.put(f"/api/v1/notes/{nid}/content", json=payload)
+    assert result.status_code == 200
+    with db.engine.connect() as conn:
+        assert not conn.scalar(select(blocks.c.note_id).where(blocks.c.note_id == nid))
+        indexed = conn.execute(select(documents).where(documents.c.note_id == nid)).one()
+        assert indexed.source_revision == 2 and indexed.body_search == payload["markdown"]
+        assert indexed.content_hash == result.json()["data"]["content_hash"]
+    for term, ids in (("旧版索引", []), ("新关键字", [nid])):
+        found = client.get("/api/v1/search", params={"q": term}).json()["data"]
+        assert [item["id"] for item in found["items"]] == ids
 
 
 def test_time_and_filter_seek(client, db):

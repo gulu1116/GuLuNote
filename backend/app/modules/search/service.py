@@ -1,46 +1,16 @@
-import unicodedata
 import shlex
 import re
-from sqlalchemy import select, delete, or_, func, case, and_
+from sqlalchemy import select, or_, func, case, and_
 from app.core.errors import require
 from app.modules.notes import service as notes
 from app.modules.notes.schema import notes as nt
-from app.modules.notes.document_parser import parse
 from app.modules.catalog.queries import blocked_folders
 from app.modules.catalog.schema import folders, closure, note_tags, tags, sections
 from app.modules.catalog.service import paths_for, folder
 from app.modules.assets.queries import linked_note_asset
 from app.modules.assets.schema import assets
-from .schema import documents, blocks
-
-
-def norm(s):
-    return unicodedata.normalize("NFC", s).casefold()
-
-
-def index(tx, n, document=None):
-    tx.conn.execute(delete(documents).where(documents.c.note_id == n["id"]))
-    tx.conn.execute(
-        documents.insert().values(
-            note_id=n["id"],
-            library_id=tx.lid,
-            title_search=norm(n["title"]),
-            body_search=norm(n["markdown"]),
-            source_revision=n["revision"],
-            content_hash=n["content_hash"],
-            parser_version="1",
-        )
-    )
-    tx.conn.execute(delete(blocks).where(blocks.c.note_id == n["id"]))
-    parsed = document or parse(n["markdown"])
-    rows = [dict(note_id=n["id"], block_no=i, **b) for i, b in enumerate(parsed.blocks)]
-    if rows:
-        tx.conn.execute(blocks.insert(), rows)
-
-
-def remove(tx, ids):
-    for table in (documents, blocks):
-        tx.conn.execute(delete(table).where(table.c.note_id.in_(ids)))
+from .indexing import index, norm, remove
+from .schema import documents
 
 
 notes.save_hooks.append(index)

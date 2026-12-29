@@ -1,11 +1,13 @@
 """Bounded, traceable inputs for analysis; helpers never modify a note."""
 
+from bisect import bisect_right
+from itertools import accumulate
 import json
 import re
 from sqlalchemy import select
 from app.core.errors import require, Problem
 from app.modules.catalog.schema import folders, sections
-from app.modules.notes.document_parser import parse
+from app.modules.notes.document_parser import parser
 from app.modules.notes.schema import notes
 
 PART_SIZE = 12000
@@ -78,12 +80,16 @@ def directory_context(tx, note, index=None):
 
 def split_document(text, max_parts=MAX_PARTS):
     """Prefer parsed block boundaries, retaining every character including whitespace."""
-    boundaries = sorted({b["source_end"] for b in parse(text).blocks})
+    if len(text) < PART_SIZE // 2 and max_parts > 0:
+        return [text], len(text)
+    offsets = list(accumulate(map(len, text.splitlines(keepends=True)), initial=0))
+    boundaries = sorted({offsets[t.map[1]] for t in parser.parse(text)
+                         if t.map and t.type in {"inline", "fence", "code_block"}})
     parts, start = [], 0
     while start < len(text) and len(parts) < max_parts:
         limit = min(start + PART_SIZE, len(text))
-        ends = [end for end in boundaries if start + PART_SIZE // 2 <= end <= limit]
-        end = max(ends) if ends else limit
+        pos = bisect_right(boundaries, limit)
+        end = boundaries[pos - 1] if pos and boundaries[pos - 1] >= start + PART_SIZE // 2 else limit
         parts.append(text[start:end])
         start = end
     return parts or [""], start

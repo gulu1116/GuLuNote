@@ -6,6 +6,7 @@ from app.infrastructure.schema import cursors, settings, tombstones
 from app.modules.catalog.schema import folders, sections, closure, note_tags
 from app.modules.catalog.queries import blocked_descendants
 from app.modules.catalog.service import folder, require_folder
+from app.modules.search.indexing import index
 from app.worker.jobs import enqueue, publish
 from .commands import NoteDraft
 from .document_parser import parse
@@ -156,10 +157,8 @@ def save(tx, original, markdown, *, title=None, writer_id=None, client_seq="1",
             achieve(tx, n)
         asset_ids = run_save_hooks(tx, n)
     else:
-        from app.modules.search.service import index
-        document = parse(n["markdown"])
-        index(tx, n, document)
-        asset_ids = document.asset_ids
+        index(tx, n)
+        asset_ids = None
     tx.conn.execute(update(notes).where(notes.c.id == id).values(**values))
     snapshot = None
     if save_kind == "manual":
@@ -218,7 +217,6 @@ def snapshot_version(tx, n, op, kind, asset_ids=None):
 
 def restore(tx, current, version, op, previous_ids, document):
     from app.modules.assets.service import saved
-    from app.modules.search.service import index
 
     id = current["id"]
     revision = int(current["revision"]) + 1
@@ -230,7 +228,7 @@ def restore(tx, current, version, op, previous_ids, document):
     )
     restored = {**current, **values}
     saved(tx, restored, document)
-    index(tx, restored, document)
+    index(tx, restored)
     tx.conn.execute(update(notes).where(notes.c.id == id).values(**values))
     tx.head["search_revision"] += 1
     tx.change("note", id, revision)

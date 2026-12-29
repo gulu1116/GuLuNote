@@ -101,20 +101,6 @@ def collection_hits(conn, data, at):
     }
 
 
-def rebuild(conn, data):
-    from app.modules.search.service import index
-    from types import SimpleNamespace
-
-    tx = SimpleNamespace(conn=conn, lid=data["libraries"][0]["id"])
-    for row in data["notes"]:
-        index(tx, row)
-    for name in ("search_documents", "search_blocks"):
-        table = metadata.tables[name]
-        data[name] = [
-            {k: encode(v) for k, v in r.items()} for r in conn.execute(select(table)).mappings()
-        ]
-
-
 def primary_key(table, row):
     # 日记复合主键的 day_key 在包内为 {"$date": ...}。排序、哈希与 SQL 条件均用列的原生类型。
     raw = {c.name: row[c.name] for c in table.primary_key}
@@ -184,6 +170,8 @@ def load(engine, snapshot, root: Path, checkpoints: Path, *, resume=False, progr
 
 
 def build(db, snapshot, target, directory, *, at, resume=False):
+    from app.modules.search.indexing import document
+
     revision, source, files = snapshot
     root = db.config.root / target["asset_root"]
     valid(
@@ -202,8 +190,9 @@ def build(db, snapshot, target, directory, *, at, resume=False):
             upgrade(engine, HEAD)
         data = convert(revision, source)
         quarantine(data, target["epoch"])
-        data["search_documents"] = []
-        data["search_blocks"] = []
+        # Recompute live search rows before the diff. Carry legacy blocks through unchanged.
+        lid = data["libraries"][0]["id"]
+        data["search_documents"] = [document(lid, row) for row in data["notes"]]
         with engine.begin() as conn:
             _, before, originals = capture(conn, root)
             for name, rows in source.items():
@@ -216,7 +205,6 @@ def build(db, snapshot, target, directory, *, at, resume=False):
                     "Unexpected DDL changes: " + name,
                 )
             apply_changes(conn, before, data)
-            rebuild(conn, data)
             _, actual, originals = capture(conn, root)
             result = inventory(actual, originals)
             valid(inventory(data, files) == result, "Candidate readback mismatch")
