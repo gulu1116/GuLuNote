@@ -167,6 +167,8 @@ def entries(conn, lid, note_id):
 
 
 def export_markdown(conn, lid, note_id, markdown):
+    if "[速记](#capture-" not in markdown:
+        return markdown
     result = markdown
     for row in entries(conn, lid, note_id):
         key = marker(row["block_id"])

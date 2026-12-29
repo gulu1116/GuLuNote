@@ -5,6 +5,38 @@ from test_notes import post
 from test_note_lifecycle import recycle
 
 
+def test_export_checks_visible_notes_in_one_read_and_reports_first_failure(client, db):
+    import pytest
+    from sqlalchemy import event
+    from app.core.errors import Problem
+    from app.core.types import uid
+    from app.modules.notes import service
+    from app.modules.transfer.service import check_notes
+
+    root = client.get("/api/v1/sections").json()["data"]["items"][0]["root_folder_id"]
+    folder = post(client, "/folders", parent_id=root, name="parent").json()["data"]["id"]
+    child = post(client, "/folders", parent_id=folder, name="nested").json()["data"]["id"]
+    hidden = post(client, "/notes", folder_id=child).json()["data"]
+    rows = [post(client, "/notes", title=str(i)).json()["data"] for i in range(4)]
+    lid = hidden["library_id"]
+    assert recycle(client, "folder", folder, "1").status_code == 200
+    with db.engine.connect() as conn:
+        queries = []
+        event.listen(conn, "before_cursor_execute", lambda c, cur, sql, *args: queries.append(sql))
+        check_notes(conn, lid, rows)
+        assert len(queries) == 1 and "markdown" not in queries[0]
+        ids = [r["id"] for r in reversed(rows)] + [rows[0]["id"]]
+        found = service.get_many(conn, lid, ids)
+        assert [r["id"] for r in found] == ids and len(queries) == 2
+        assert not ({"blocked", "folder"} & found[0].keys())
+        missing = {"id": uid()}
+        for pair, status in (([hidden, missing], 410), ([missing, hidden], 404)):
+            with pytest.raises(Problem) as err:
+                check_notes(conn, lid, rows + pair)
+            assert err.value.status == status
+            assert err.value.code == ("NOTE_DELETED" if status == 410 else "NOT_FOUND")
+
+
 def test_folder_roundtrip_is_relative_and_ignores_trash(client, db, tmp_path):
     c = client
     root = c.get("/api/v1/sections").json()["data"]["items"][0]["root_folder_id"]

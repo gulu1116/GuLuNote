@@ -111,7 +111,7 @@ def test_search_does_not_hide_database_failures(client, monkeypatch):
     def failed_path(*args):
         raise OperationalError("synthetic", {}, Exception("unavailable"))
 
-    monkeypatch.setattr(service, "path", failed_path)
+    monkeypatch.setattr(service, "paths_for", failed_path)
     assert client.get("/api/v1/search?q=测试异常").status_code == 503
 
 

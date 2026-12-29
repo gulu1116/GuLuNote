@@ -5,7 +5,8 @@ from app.core.errors import require, Problem
 from app.core.types import uid, now, iso, content_hash, digest
 from app.infrastructure.schema import cursors, settings, tombstones
 from app.modules.catalog.schema import folders, sections, closure, note_tags
-from app.modules.catalog.service import folder
+from app.modules.catalog.queries import blocked_descendants
+from app.modules.catalog.service import folder, require_folder
 from app.worker.queue import enqueue, publish
 from .schema import notes, versions, previews
 
@@ -14,26 +15,41 @@ version_hooks = []
 delete_hooks = []
 
 
-def get(c, lid, id):
-    n = (
-        c.execute(select(notes).where(notes.c.id == id, notes.c.library_id == lid))
-        .mappings()
-        .first()
-    )
-    if not n:
-        deleted = c.scalar(
-            select(tombstones.c.entity_id).where(
+def get_many(c, lid, ids, *, check_only=False):
+    """One snapshot, with the same first error as reading notes in caller order."""
+    ids = list(ids)
+    if not ids:
+        return []
+    query = select(notes.c.id, notes.c.state) if check_only else select(notes)
+    rows = c.execute(
+        query.add_columns(
+            folders.c.id.label("folder"),
+            notes.c.folder_id.in_(blocked_descendants()).label("blocked"),
+        ).outerjoin(folders, (folders.c.id == notes.c.folder_id) & (folders.c.library_id == lid))
+        .where(notes.c.library_id == lid, notes.c.id.in_(ids))
+    ).mappings()
+    found = {n["id"]: n for n in rows}
+    result = []
+    for id in ids:
+        n = found.get(id)
+        if not n:
+            deleted = c.scalar(select(tombstones.c.entity_id).where(
                 tombstones.c.library_id == lid, tombstones.c.entity_id == id
+            ))
+            raise Problem(
+                "NOTE_DELETED" if deleted else "NOT_FOUND",
+                "笔记已删除" if deleted else "笔记不存在",
+                410 if deleted else 404,
             )
-        )
-        raise Problem(
-            "NOTE_DELETED" if deleted else "NOT_FOUND",
-            "笔记已删除" if deleted else "笔记不存在",
-            410 if deleted else 404,
-        )
-    require(n["state"] == "active", "NOTE_DELETED", "笔记已删除或正在删除", 410)
-    folder(c, lid, n["folder_id"])
-    return dict(n)
+        require(n["state"] == "active", "NOTE_DELETED", "笔记已删除或正在删除", 410)
+        require_folder(n["folder"], n["blocked"])
+        if not check_only:
+            result.append({k: v for k, v in n.items() if k not in ("folder", "blocked")})
+    return result
+
+
+def get(c, lid, id):
+    return get_many(c, lid, [id])[0]
 
 
 def public(n, body=True):

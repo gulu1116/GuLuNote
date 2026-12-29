@@ -48,7 +48,7 @@ def test_keyword_pages(client, db):
     assert search(cursor="broken").status_code == 422
     assert search(tag_ids=uid()).status_code == 422
     assert search(scope_kind="section", section_id=uid()).status_code == 422
-    with patch("app.modules.search.service.path", side_effect=OperationalError("q", {}, Exception())):
+    with patch("app.modules.search.service.paths_for", side_effect=OperationalError("q", {}, Exception())):
         assert search().status_code == 503
     with db.engine.connect() as c:
         assert before == c.execute(select(jobs)).all()

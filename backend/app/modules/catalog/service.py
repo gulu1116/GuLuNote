@@ -2,6 +2,7 @@ from sqlalchemy import select, delete, update
 from app.core.types import uid, name_parts
 from app.core.errors import require
 from app.infrastructure.uow import internal
+from .queries import blocked_descendants
 from .schema import sections, folders, closure
 
 
@@ -50,33 +51,37 @@ def initialize(db):
     internal(db, epoch, action)
 
 
-def folder(c, lid, id):
-    f = (
-        c.execute(select(folders).where(folders.c.id == id, folders.c.library_id == lid))
-        .mappings()
-        .first()
-    )
-    require(f, "NOT_FOUND", "目录不存在", 404)
-    blocked = c.scalar(
-        select(folders.c.id)
-        .join(closure, closure.c.ancestor_id == folders.c.id)
-        .where(closure.c.descendant_id == id, folders.c.state != "active")
-    )
+def require_folder(found, blocked):
+    require(found, "NOT_FOUND", "目录不存在", 404)
     require(not blocked, "NOTE_DELETED", "目录在回收站或正在删除，请先恢复目录", 410)
-    return dict(f)
+
+
+def folder(c, lid, id):
+    row = c.execute(
+        select(folders, folders.c.id.in_(blocked_descendants()).label("blocked"))
+        .where(folders.c.id == id, folders.c.library_id == lid)
+    ).mappings().first()
+    require_folder(row, row and row["blocked"])
+    return {k: v for k, v in row.items() if k != "blocked"}
+
+
+def paths_for(c, lid, ids):
+    """Read breadcrumbs for folders already checked in this snapshot."""
+    result = {id: [] for id in ids}
+    if result:
+        for fid, id, name in c.execute(
+            select(closure.c.descendant_id, folders.c.id, folders.c.name)
+            .join(closure, closure.c.ancestor_id == folders.c.id)
+            .where(closure.c.library_id == lid, closure.c.descendant_id.in_(result))
+            .order_by(closure.c.depth.desc())
+        ):
+            result[fid].append(dict(id=id, name=name))
+    return result
 
 
 def path(c, lid, id):
     folder(c, lid, id)
-    return [
-        dict(x)
-        for x in c.execute(
-            select(folders.c.id, folders.c.name)
-            .join(closure, closure.c.ancestor_id == folders.c.id)
-            .where(closure.c.library_id == lid, closure.c.descendant_id == id)
-            .order_by(closure.c.depth.desc())
-        ).mappings()
-    ]
+    return paths_for(c, lid, [id])[id]
 
 
 def create(tx, parent_id, name):

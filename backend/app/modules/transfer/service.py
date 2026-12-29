@@ -10,7 +10,7 @@ from app.core.errors import require
 from app.modules.notes import service as notes
 from app.modules.notes.schema import notes as nt
 from app.modules.catalog.schema import closure
-from app.modules.catalog.service import path, folder
+from app.modules.catalog.service import paths_for, folder
 from app.modules.assets.schema import assets, refs
 from app.worker.queue import enqueue, publish
 from .schema import transfers
@@ -39,7 +39,8 @@ def create_export(tx, cmd, db=None):
         for fid in ids:
             folder(tx.conn, tx.lid, fid)
         if len(ids) == 1:
-            base_depth = len(path(tx.conn, tx.lid, next(iter(ids))))
+            fid = next(iter(ids))
+            base_depth = len(paths_for(tx.conn, tx.lid, ids)[fid])
         fids = select(closure.c.descendant_id).where(
             closure.c.library_id == tx.lid, closure.c.ancestor_id.in_(ids)
         )
@@ -53,18 +54,16 @@ def create_export(tx, cmd, db=None):
     require(ids or project, "INVALID_INPUT", "没有可导出的笔记", 422)
     from app.modules.captures.diary import export_markdown
 
-    snapshots = []
-    for id in sorted(ids):
-        n = notes.get(tx.conn, tx.lid, id)
-        snapshots.append(
-            {
-                **notes.public(n),
-                "markdown": export_markdown(tx.conn, tx.lid, id, n["markdown"]),
-                "path": [f["name"] for f in path(tx.conn, tx.lid, n["folder_id"])][base_depth:]
-                if cmd.kind == "folder_zip"
-                else [],
-            }
-        )
+    rows = notes.get_many(tx.conn, tx.lid, sorted(ids))
+    paths = paths_for(tx.conn, tx.lid, (n["folder_id"] for n in rows)) if cmd.kind == "folder_zip" else {}
+    snapshots = [
+        {
+            **notes.public(n),
+            "markdown": export_markdown(tx.conn, tx.lid, n["id"], n["markdown"]),
+            "path": [f["name"] for f in paths.get(n["folder_id"], ())[base_depth:]],
+        }
+        for n in rows
+    ]
     tid = uid()
     aa = [
         dict(a)
@@ -78,7 +77,10 @@ def create_export(tx, cmd, db=None):
     ]
     for a in aa:
         a["created_at"] = notes.iso(a["created_at"])
-        tx.conn.execute(refs.insert().values(asset_id=a["id"], ref_kind="export", ref_owner_id=tid))
+    if aa:
+        tx.conn.execute(refs.insert(), [
+            dict(asset_id=a["id"], ref_kind="export", ref_owner_id=tid) for a in aa
+        ])
     jid = enqueue(tx, "export", {"transfer_id": tid}, "export:" + cmd.operation_id)
     tx.conn.execute(
         transfers.insert().values(
@@ -101,25 +103,19 @@ def create_export(tx, cmd, db=None):
 
 
 def release_pins(tx, tid):
-    ids = list(
-        tx.conn.execute(
-            select(refs.c.asset_id).where(refs.c.ref_kind == "export", refs.c.ref_owner_id == tid)
-        ).scalars()
-    )
-    tx.conn.execute(delete(refs).where(refs.c.ref_kind == "export", refs.c.ref_owner_id == tid))
-    for aid in ids:
-        a = tx.conn.execute(select(assets).where(assets.c.id == aid)).mappings().first()
-        if (
-            a
-            and a["state"] == "delete_pending"
-            and not tx.conn.scalar(select(refs.c.asset_id).where(refs.c.asset_id == aid).limit(1))
-        ):
+    pins = (refs.c.ref_kind == "export") & (refs.c.ref_owner_id == tid)
+    ids = list(tx.conn.scalars(select(refs.c.asset_id).where(pins)))
+    tx.conn.execute(delete(refs).where(pins))
+    if ids:
+        for aid in tx.conn.scalars(select(assets.c.id).where(
+            assets.c.id.in_(ids), assets.c.state == "delete_pending",
+            ~select(refs.c.asset_id).where(refs.c.asset_id == assets.c.id).exists(),
+        )):
             enqueue(tx, "asset_delete", {"asset_id": aid}, "asset_delete:" + aid)
 
 
 def check_notes(conn, lid, snapshots):
-    for note in snapshots:
-        notes.get(conn, lid, note["id"])
+    notes.get_many(conn, lid, (n["id"] for n in snapshots), check_only=True)
 
 
 def write_archive(db, out, payload, originals, schema):

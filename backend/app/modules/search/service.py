@@ -8,7 +8,7 @@ from app.modules.notes.schema import notes as nt
 from app.modules.notes.document_parser import parse
 from app.modules.catalog.queries import blocked_folders
 from app.modules.catalog.schema import folders, closure, note_tags, tags, sections
-from app.modules.catalog.service import path, folder
+from app.modules.catalog.service import paths_for, folder
 from app.modules.assets.queries import linked_note_asset
 from app.modules.assets.schema import assets
 from .schema import documents, blocks
@@ -185,16 +185,9 @@ def search(
     rows = list(c.execute(q).mappings())
     note_ids = [n["id"] for n in rows]
     folder_ids = {n["folder_id"] for n in rows}
-    paths = {fid: [] for fid in folder_ids}
     if len(folder_ids) == 1:
-        fid = next(iter(folder_ids))
-        paths[fid] = [f["name"] for f in path(c, lid, fid)]
-    elif paths:
-        for fid, name in c.execute(select(closure.c.descendant_id, folders.c.name)
-                .join(folders, folders.c.id == closure.c.ancestor_id)
-                .where(closure.c.library_id == lid, closure.c.descendant_id.in_(folder_ids))
-                .order_by(closure.c.depth.desc())):
-            paths[fid].append(name)
+        folder(c, lid, next(iter(folder_ids)))
+    paths = {fid: [f["name"] for f in parts] for fid, parts in paths_for(c, lid, folder_ids).items()}
     matches = {nid: [] for nid in note_ids}
     labels = {nid: [] for nid in note_ids}
     if filenames and note_ids:
