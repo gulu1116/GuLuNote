@@ -154,7 +154,7 @@ def apply_item(db, tx, params, item, batch_id):
     action, target = params["action"], params["target"]
     cmd = SimpleNamespace(expected_revision=revision, value=params["value"])
     if action == "archive":
-        lifecycle.archive(tx, nid, cmd, batch_id=batch_id)
+        lifecycle.archive(tx, row, cmd.value, batch_id=batch_id)
     elif action == "favorite":
         if row["is_favorite"] != cmd.value:
             service.metadata(tx, nid, cmd, action)
@@ -165,7 +165,7 @@ def apply_item(db, tx, params, item, batch_id):
             "add": dict(new_tag_names=[target]),
             "remove": dict(remove_tag_ids=[target]),
         }
-        editing.patch(db, tx, nid, Metadata(
+        editing.patch(db, tx, row, Metadata(
             operation_id=tx.operation_id, library_id=tx.lid, library_epoch=tx.epoch,
             expected_revision=revision, edit_token=row["edit_token"], **fields[action]), batch_id=batch_id)
 

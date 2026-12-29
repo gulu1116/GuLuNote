@@ -64,7 +64,7 @@ def projection(conn, lid, row):
 
 def save_body(tx, note, body):
     """仅供已在同一库头锁内校验的受管差量与转化命令调用。"""
-    return notes.save(tx, note["id"], Save(
+    return notes.save(tx, note, Save(
         library_epoch=tx.epoch, library_id=tx.lid, operation_id=tx.operation_id,
         writer_id=tx.operation_id, client_seq=str(note["revision"] + 1),
         base_revision=str(note["revision"]), base_content_hash=note["content_hash"],

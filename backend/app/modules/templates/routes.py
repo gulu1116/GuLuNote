@@ -109,7 +109,7 @@ def apply(db, tx, cmd):
         )
         notes.save(
             tx,
-            cmd.note_id,
+            row,
             Save(
                 **base,
                 writer_id=uid(),

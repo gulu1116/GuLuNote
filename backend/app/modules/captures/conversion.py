@@ -208,7 +208,7 @@ def new_target(db, tx, cmd, view):
                                       folder_id=f.folder_id))
     if f.note_type or f.tag_ids:
         state = editing.detail(db, tx.conn, tx.library, result["id"])
-        result = editing.patch(db, tx, result["id"], Metadata(
+        result = editing.patch(db, tx, state, Metadata(
             **common, expected_revision=state["revision"], edit_token=state["edit_token"],
             note_type=f.note_type, add_tag_ids=f.tag_ids))
     return result

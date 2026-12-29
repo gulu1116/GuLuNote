@@ -21,7 +21,11 @@ from .schema import notes, previews, versions
 
 
 def detail(db, conn, library, nid):
-    row = service.public(service.get(conn, library["id"], nid))
+    return describe(db, conn, library, service.get(conn, library["id"], nid))
+
+
+def describe(db, conn, library, note):
+    nid, row = note["id"], service.public(note)
     row.update(note_proof(db, conn, library, row))
     row["event_id"] = conn.scalar(select(events.c.id).where(
         events.c.library_id == library["id"], events.c.epoch == library["epoch"],
@@ -52,8 +56,8 @@ def tag_id(tx, name):
     return tid
 
 
-def patch(db, tx, nid, cmd, *, batch_id=None, undo_of=None, manual=None):
-    original = detail(db, tx.conn, tx.library, nid)
+def patch(db, tx, original, cmd, *, batch_id=None, undo_of=None, manual=None):
+    nid = original["id"]
     check(cmd, original, cmd.expected_revision)
     before = set(original["tag_ids"])
     add, remove = set(cmd.add_tag_ids), set(cmd.remove_tag_ids)
@@ -85,7 +89,7 @@ def patch(db, tx, nid, cmd, *, batch_id=None, undo_of=None, manual=None):
     revision = int(original["revision"]) + 1
     tx.conn.execute(update(notes).where(notes.c.id == nid).values(**values, revision=revision))
     if "title" in values:
-        index(tx, service.get(tx.conn, tx.lid, nid))
+        index(tx, {**original, **values, "revision": revision})
     result = detail(db, tx.conn, tx.library, nid)
     fields = [*NOTE_FIELDS, "title", "folder_id", "tag_ids", "is_favorite", "manual_folder"]
     delta = {k: [original[k], result[k]] for k in fields if original[k] != result[k]}
@@ -100,8 +104,9 @@ def patch(db, tx, nid, cmd, *, batch_id=None, undo_of=None, manual=None):
     return result
 
 
-def recovery(db, tx, nid, cmd, confirm=False):
-    current = detail(db, tx.conn, tx.library, nid)
+def recovery(db, tx, note, cmd, confirm=False):
+    nid = note["id"]
+    current = describe(db, tx.conn, tx.library, note)
     check(cmd, current, cmd.current_revision)
     version = tx.conn.execute(select(versions).where(
         versions.c.note_id == nid, versions.c.id == cmd.version_id,

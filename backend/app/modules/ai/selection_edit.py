@@ -16,7 +16,7 @@ def save_text(tx, n, body, operation):
     notes.snapshot_version(tx, n, operation, "protected")
     return notes.save(
         tx,
-        n["id"],
+        n,
         Save(
             operation_id=operation,
             library_epoch=tx.epoch,

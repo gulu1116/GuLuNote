@@ -112,8 +112,8 @@ def create(tx, cmd, id=None):
     return {"id": id, "revision": "1"}
 
 
-def save(tx, id, cmd, *, user_edit=False):
-    n = get(tx.conn, tx.lid, id)
+def save(tx, original, cmd, *, user_edit=False):
+    id, revision = original["id"], int(original["revision"])
     key = (
         (cursors.c.library_id == tx.lid)
         & (cursors.c.epoch == tx.epoch)
@@ -127,20 +127,18 @@ def save(tx, id, cmd, *, user_edit=False):
         "旧保存序号已停止，草稿仍可取出",
     )
     require(
-        int(cmd.base_revision) == n["revision"], "REVISION_CONFLICT", "Export the draft and refresh"
+        int(cmd.base_revision) == revision, "REVISION_CONFLICT", "Export the draft and refresh"
     )
-    title_changed = n["title"] != (cmd.title.strip() or "未命名笔记")
-    changed = n["markdown"] != cmd.markdown
-    previous = n["markdown"]
-    n.update(
-        title=cmd.title.strip() or "未命名笔记",
-        markdown=cmd.markdown,
-        revision=n["revision"] + 1,
-        updated_at=now() if changed else n["updated_at"],
-    )
-    n["content_hash"] = content_hash(n["title"], n["markdown"])
+    title = cmd.title.strip() or "未命名笔记"
+    title_changed = original["title"] != title
+    previous = original["markdown"]
+    changed = previous != cmd.markdown
+    values = dict(title=title, revision=revision + 1, content_hash=content_hash(title, cmd.markdown))
     if changed:
-        n.update(content_updated_at=n["updated_at"], content_inferred=False)
+        stamp = now()
+        values.update(markdown=cmd.markdown, updated_at=stamp, content_updated_at=stamp, content_inferred=False)
+    n = {**original, **values}
+    if changed:
         if user_edit:
             from app.modules.reflection.activity import record
             from app.modules.writing.service import achieve
@@ -152,7 +150,7 @@ def save(tx, id, cmd, *, user_edit=False):
         document = parse(n["markdown"])
         index(tx, n, document)
         asset_ids = document.asset_ids
-    tx.conn.execute(update(notes).where(notes.c.id == id).values(**n))
+    tx.conn.execute(update(notes).where(notes.c.id == id).values(**values))
     snapshot = None
     if cmd.save_kind == "manual":
         latest = tx.conn.scalar(

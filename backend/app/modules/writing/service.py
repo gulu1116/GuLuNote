@@ -208,7 +208,7 @@ def submit(db, tx, nid, cmd):
             )
             saved = notes.save(
                 tx,
-                nid,
+                n,
                 Save(
                     operation_id=cmd.operation_id,
                     library_epoch=tx.epoch,

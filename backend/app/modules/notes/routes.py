@@ -105,13 +105,22 @@ def register(app):
     tag_changes.register(app)
     db = app.state.db
 
-    def write(request, cmd, route, action, guard=None):
-        return respond(request, transact(db, cmd, route, action, read_guard=guard))
+    def write(request, cmd, route, action):
+        return respond(request, transact(db, cmd, route, action))
+
+    def write_note(request, cmd, route, id, action):
+        note = None
+
+        def read(tx):
+            nonlocal note
+            note = service.get(tx.conn, tx.lid, id)
+
+        return respond(request, transact(db, cmd, route, lambda tx: action(tx, note), read_guard=read))
 
     from . import structure
-    structure.register(app, write)
+    structure.register(app, write_note)
 
-    def refresh(tx):
+    def refresh(tx, note=None):
         require(False, "REVISION_CONFLICT", "Keep your input and refresh before editing")
 
     @app.post("/api/v1/notes")
@@ -218,13 +227,12 @@ def register(app):
 
     @app.put("/api/v1/notes/{id}/archive")
     def archive(id: str, cmd: Flag, request: Request):
-        def action(tx):
-            original = editing.detail(db, tx.conn, tx.library, id)
-            check(cmd, original, cmd.expected_revision)
-            return lifecycle.archive(tx, id, cmd)
+        def action(tx, note):
+            row = service.public(note)
+            check(cmd, note_proof(db, tx.conn, tx.library, row), cmd.expected_revision)
+            return lifecycle.archive(tx, row, cmd.value)
 
-        return write(request, cmd, f"PUT /notes/{id}/archive", action,
-                     lambda tx: service.get(tx.conn, tx.lid, id))
+        return write_note(request, cmd, f"PUT /notes/{id}/archive", id, action)
 
     @app.post("/api/v1/recycle-previews")
     def recycle_preview(cmd: Preview, request: Request):
@@ -349,25 +357,16 @@ def register(app):
 
     @app.put("/api/v1/notes/{id}/content")
     def save(id: str, cmd: Save, request: Request):
-        def action(tx):
-            def current():
-                row = service.public(service.get(tx.conn, tx.lid, id))
-                return note_proof(db, tx.conn, tx.library, row)
-
-            original = current()
+        def action(tx, note):
+            original = note_proof(db, tx.conn, tx.library, service.public(note))
             check(cmd, original, cmd.base_revision)
             require(cmd.base_content_hash == original["content_hash"], "REVISION_CONFLICT",
                     "Export your input and compare the original content")
-            result = service.save(tx, id, cmd, user_edit=True)
-            return {**result, **current()}
+            result = service.save(tx, note, cmd, user_edit=True)
+            updated = service.public(service.get(tx.conn, tx.lid, id))
+            return {**result, **note_proof(db, tx.conn, tx.library, updated)}
 
-        return write(
-            request,
-            cmd,
-            "PUT /notes/" + id + "/content",
-            action,
-            lambda tx: service.get(tx.conn, tx.lid, id),
-        )
+        return write_note(request, cmd, f"PUT /notes/{id}/content", id, action)
 
     @app.get("/api/v1/notes/{id}/versions")
     def history(id: str, request: Request):
@@ -411,35 +410,26 @@ def register(app):
 
     @app.patch("/api/v1/notes/{id}/metadata")
     def metadata(id: str, cmd: Metadata, request: Request):
-        return write(request, cmd, f"PATCH /notes/{id}/metadata",
-                     lambda tx: editing.patch(db, tx, id, cmd),
-                     lambda tx: service.get(tx.conn, tx.lid, id))
+        return write_note(request, cmd, f"PATCH /notes/{id}/metadata", id,
+                          lambda tx, note: editing.patch(db, tx, editing.describe(db, tx.conn, tx.library, note), cmd))
 
     @app.post("/api/v1/notes/{id}/restore-preview")
     def restore_preview(id: str, cmd: Restore, request: Request):
-        return write(request, cmd, f"POST /notes/{id}/restore-preview",
-                     lambda tx: editing.recovery(db, tx, id, cmd),
-                     lambda tx: service.get(tx.conn, tx.lid, id))
+        return write_note(request, cmd, f"POST /notes/{id}/restore-preview", id,
+                          lambda tx, note: editing.recovery(db, tx, note, cmd))
 
     @app.post("/api/v1/notes/{id}/restore")
     def restore(id: str, cmd: ConfirmRestore, request: Request):
-        return write(request, cmd, f"POST /notes/{id}/restore",
-                     lambda tx: editing.recovery(db, tx, id, cmd, True),
-                     lambda tx: service.get(tx.conn, tx.lid, id))
+        return write_note(request, cmd, f"POST /notes/{id}/restore", id,
+                          lambda tx, note: editing.recovery(db, tx, note, cmd, True))
 
     @app.post("/api/v1/notes/{id}/move")
     def move(id: str, cmd: Move, request: Request):
-        return write(
-            request,
-            cmd,
-            "POST /notes/" + id + "/move",
-            refresh,
-            lambda tx: service.get(tx.conn, tx.lid, id),
-        )
+        return write_note(request, cmd, f"POST /notes/{id}/move", id, refresh)
 
     def flag(request, id, cmd, kind, field):
-        def action(tx):
-            row = service.public(service.get(tx.conn, tx.lid, id))
+        def action(tx, note):
+            row = service.public(note)
             original = note_proof(db, tx.conn, tx.library, row)
             check(cmd, original, cmd.expected_revision)
             if row[field] == cmd.value:
@@ -452,13 +442,7 @@ def register(app):
             )
             return {**note_proof(db, tx.conn, tx.library, updated), field: updated[field]}
 
-        return write(
-            request,
-            cmd,
-            f"PUT /notes/{id}/{kind}",
-            action,
-            lambda tx: service.get(tx.conn, tx.lid, id),
-        )
+        return write_note(request, cmd, f"PUT /notes/{id}/{kind}", id, action)
 
     @app.put("/api/v1/notes/{id}/favorite")
     def favorite(id: str, cmd: FlagTarget, request: Request):
@@ -470,13 +454,7 @@ def register(app):
 
     @app.put("/api/v1/notes/{id}/tags")
     def set_tags(id: str, cmd: Tags, request: Request):
-        return write(
-            request,
-            cmd,
-            "PUT /notes/" + id + "/tags",
-            refresh,
-            lambda tx: service.get(tx.conn, tx.lid, id),
-        )
+        return write_note(request, cmd, f"PUT /notes/{id}/tags", id, refresh)
 
     @app.get("/api/v1/tags")
     def get_tags(request: Request):

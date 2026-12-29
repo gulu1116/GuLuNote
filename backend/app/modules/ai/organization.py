@@ -186,7 +186,7 @@ def _apply(tx, id, cmd, a, n, automatic, db):
             expected_revision=str(rev), edit_token=cmd.edit_token,
             expected_tree_revision=str(tx.head["tree_revision"]),
             target_folder_id=target if target != n["folder_id"] else None, add_tag_ids=tag_ids)
-        editing.patch(db, tx, n["id"], patch)
+        editing.patch(db, tx, editing.detail(db, tx.conn, tx.library, n["id"]), patch)
     elif target and target != n["folder_id"]:
         r = notes.metadata(
             tx,

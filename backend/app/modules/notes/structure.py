@@ -67,9 +67,10 @@ def history(conn, library, row):
         expected = event["before_revision"]
 
 
-def undo(db, tx, nid, cmd):
+def undo(db, tx, note, cmd):
     from .routes import Metadata
-    row = editing.detail(db, tx.conn, tx.library, nid)
+    nid = note["id"]
+    row = editing.describe(db, tx.conn, tx.library, note)
     check(cmd, row, cmd.expected_revision)
     change = next((item for item in history(tx.conn, tx.library, row)
                    if item["event_id"] == cmd.event_id and item["field"] == cmd.field), None)
@@ -77,7 +78,7 @@ def undo(db, tx, nid, cmd):
     field, before = cmd.field, change["before"]
     link = {k: change[k] for k in ("event_id","operation_id","batch_id")}
     if field == "archived":
-        lifecycle.archive(tx, nid, SimpleNamespace(value=before, expected_revision=cmd.expected_revision), undo_of=link)
+        lifecycle.archive(tx, row, before, undo_of=link)
     elif field in ("is_favorite", "is_pinned"):
         kind = "favorite" if field == "is_favorite" else "pin"
         service.metadata(tx, nid, SimpleNamespace(value=before, expected_revision=cmd.expected_revision), kind)
@@ -104,7 +105,7 @@ def undo(db, tx, nid, cmd):
             delta = tx.conn.scalar(select(events.c.delta).where(
                 events.c.library_id == tx.lid, events.c.id == cmd.event_id))
             manual = delta.get("manual_folder", [row["manual_folder"]])[0]
-        return editing.patch(db, tx, nid, patch, undo_of=link, manual=manual)
+        return editing.patch(db, tx, row, patch, undo_of=link, manual=manual)
     return editing.detail(db, tx.conn, tx.library, nid)
 
 
@@ -122,6 +123,5 @@ def register(app, write):
 
     @app.post("/api/v1/notes/{id}/structure/undo")
     def apply(id: str, cmd: Undo, request: Request):
-        return write(request, cmd, f"POST /notes/{id}/structure/undo",
-                     lambda tx: undo(db, tx, id, cmd),
-                     lambda tx: service.get(tx.conn, tx.lid, id))
+        return write(request, cmd, f"POST /notes/{id}/structure/undo", id,
+                     lambda tx, note: undo(db, tx, note, cmd))

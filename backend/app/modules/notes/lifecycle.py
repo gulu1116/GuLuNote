@@ -6,7 +6,7 @@ from sqlalchemy import select, update
 from app.core.errors import require
 from app.core.types import now, uid, digest, iso
 from app.modules.catalog import service as catalog
-from app.modules.catalog.schema import folders, closure, sections
+from app.modules.catalog.schema import folders, sections
 from .schema import notes, previews
 from . import service
 
@@ -79,25 +79,19 @@ def preview(tx, cmd):
     return dict(counts, preview_token=token, expected_revision=str(root["revision"]), expires_at=iso(expires))
 
 
-def archive(tx, id, cmd, *, batch_id=None, undo_of=None):
-    note = service.get(tx.conn, tx.lid, id)
-    require(
-        note["revision"] == int(cmd.expected_revision), "REVISION_CONFLICT", "笔记已变化，请刷新"
-    )
-    require(bool(note["archived_at"]) != cmd.value, "NO_CHANGES", "归档状态未变化", 422)
-    delta = ({"archived": [not cmd.value, cmd.value], "undo_of": undo_of} if undo_of else
-             {"value": cmd.value, "previous": iso(note["archived_at"]), "batch_id": batch_id,
+def archive(tx, note, value, *, batch_id=None, undo_of=None):
+    id, revision = note["id"], int(note["revision"])
+    require(bool(note["archived_at"]) != value, "NO_CHANGES", "归档状态未变化", 422)
+    delta = ({"archived": [not value, value], "undo_of": undo_of} if undo_of else
+             {"value": value, "previous": note["archived_at"], "batch_id": batch_id,
               "folder_id": note["folder_id"]})
-    tx.event("note", id, "metadata" if undo_of else "archive",
-             note["revision"], note["revision"] + 1, delta=delta)
-    tx.conn.execute(
-        update(notes)
-        .where(notes.c.id == id)
-        .values(archived_at=now() if cmd.value else None, revision=note["revision"] + 1)
-    )
+    tx.event("note", id, "metadata" if undo_of else "archive", revision, revision + 1, delta=delta)
+    tx.conn.execute(update(notes).where(notes.c.id == id).values(
+        archived_at=now() if value else None, revision=revision + 1
+    ))
     tx.head["search_revision"] += 1
-    tx.change("note", id, note["revision"] + 1)
-    return {"id": id, "revision": str(note["revision"] + 1), "library_epoch":tx.epoch}
+    tx.change("note", id, revision + 1)
+    return {"id": id, "revision": str(revision + 1), "library_epoch": tx.epoch}
 
 
 def trash(tx, id, kind, cmd):
