@@ -215,13 +215,6 @@ export function normalizePlanDate(kind: string, value: string) {
   if (kind === "year") date.setUTCMonth(0);
   return date.toISOString().slice(0, 10);
 }
-export const taskPeriod = (t: Task) =>
-  t.period === "none"
-    ? "未定日期"
-    : { day: "日计划", week: "周计划", month: "月计划", year: "年度计划" }[
-        t.period
-      ];
-
 export function taskOverdue(t: Task, base = today()) {
   return localFacts(t, base).group === "overdue";
 }

@@ -1,4 +1,4 @@
-import { applyDemoTask, taskRequest, type TaskCommand } from "./tasks";
+import { applyDemoTask, type TaskCommand } from "./tasks";
 import {
   loadServer,
   executeServer,
@@ -241,48 +241,6 @@ export function applyCommand(data: LibraryData, c: Command): LibraryData {
       break;
   }
   return d;
-}
-function apiCommand(c: Command): [string, string, unknown] {
-  switch (c.type) {
-    case "note.create":
-      return ["/notes", "POST", c.note];
-    case "note.content":
-      return [
-        `/notes/${c.id}/content`,
-        "PUT",
-        {
-          title: c.title,
-          body: c.body,
-          save_kind: c.manual ? "manual" : "auto",
-          operation_id: uid(),
-        },
-      ];
-    case "note.rename":
-      return [`/notes/${c.id}/title`, "PUT", { title: c.title }];
-    case "note.meta":
-      return [`/notes/${c.id}`, "PATCH", c.patch];
-    case "note.delete":
-      return [`/notes/${c.id}`, "DELETE", {}];
-    case "folder.save":
-      return [`/folders/${c.folder.id}`, "PUT", c.folder];
-    case "folder.delete":
-      return [`/folders/${c.id}`, "DELETE", {}];
-    case "task.create":
-    case "task.patch":
-    case "task.transition":
-    case "task.complete": {
-      const request = taskRequest(c);
-      return [request.path, request.method, request.body];
-    }
-    case "task.page":
-      return ["/tasks?cursor=" + encodeURIComponent(c.cursor), "GET", {}];
-    case "history.restore":
-      return [`/notes/${c.id}/versions/${c.versionId}/restore`, "POST", {}];
-    case "preferences":
-      return ["/settings", "PATCH", c.preferences];
-    case "asset.delete":
-      return [`/assets/${c.id}`, "DELETE", {}];
-  }
 }
 export async function execute(c: Command) {
   if (!demoMode) {

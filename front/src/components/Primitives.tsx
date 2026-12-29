@@ -5,7 +5,6 @@ import {
   useRef,
   useState,
   type ReactNode,
-  type FormEvent,
 } from "react";
 import { createPortal } from "react-dom";
 import { ask, type ConfirmRequest } from "../lib/confirm";
@@ -430,23 +429,5 @@ export function Modal({
         )}
       </div>
     </dialog>
-  );
-}
-export function Form({
-  children,
-  onSubmit,
-}: {
-  children: ReactNode;
-  onSubmit: () => void;
-}) {
-  return (
-    <form
-      onSubmit={(e: FormEvent) => {
-        e.preventDefault();
-        onSubmit();
-      }}
-    >
-      {children}
-    </form>
   );
 }
