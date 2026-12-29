@@ -47,11 +47,12 @@ def digest(value):
 
 
 def content_hash(title, markdown):
-    result = b"\x01"
-    for s in [title, markdown]:
-        b = s.encode("utf-8")
-        result += len(b).to_bytes(8, "big") + b
-    return sha256(result).hexdigest()
+    checksum = sha256(b"\x01")
+    for value in (title, markdown):
+        data = value.encode("utf-8")
+        checksum.update(len(data).to_bytes(8, "big"))
+        checksum.update(data)
+    return checksum.hexdigest()
 
 
 def name_parts(value, limit=255):
