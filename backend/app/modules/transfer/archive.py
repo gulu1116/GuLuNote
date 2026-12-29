@@ -68,8 +68,12 @@ def _unpack(path, max_bytes):
                 while chunk := f.read(1024 * 1024):
                     total += len(chunk)
                     require(total <= max_bytes, "INVALID_ARCHIVE", "解压总大小超限", 422)
+                    if len(chunk) == entry.file_size:
+                        files[name] = chunk
+                        break
                     content.write(chunk)
-            files[name] = content.getvalue()
+                else:
+                    files[name] = content.getvalue()
     return files
 
 

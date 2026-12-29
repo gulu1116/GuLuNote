@@ -29,6 +29,20 @@ def test_package_limits(tmp_path):
         unpack(tmp_path / "bad.zip")
 
 
+def test_unpack_counts_single_and_multiple_chunks_against_the_same_limit(tmp_path):
+    path = tmp_path / "mixed.zip"
+    block = bytes(range(256)) * 4096
+    files = {"empty": b"", "exact": block, "split": block + b"!"}
+    with ZipFile(path, "w") as archive:
+        for name, contents in files.items():
+            archive.writestr(name, contents)
+    total = sum(map(len, files.values()))
+    assert unpack(path, max_bytes=total) == files
+    with pytest.raises(Problem, match="解压总大小超限") as failed:
+        unpack(path, max_bytes=total - 1)
+    assert (failed.value.code, failed.value.status) == ("INVALID_ARCHIVE", 422)
+
+
 def test_roundtrip(db, tmp_path):
     package = backup(db, tmp_path / "backup.zip")
     _, tables, files = read_package(package)
