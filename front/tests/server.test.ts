@@ -643,7 +643,7 @@ it("keeps the compatible cache when a request fails after successful bootstrap",
   );
   const cached = await server.loadServer();
   expect(cached.notes[0].id).toBe(note.id);
-  expect(server.getSyncNotice()).toContain("浏览器缓存");
+  expect(server.connection.notice).toContain("浏览器缓存");
   vi.stubGlobal("fetch", original);
   const recovered = await server.synchronize();
   expect(recovered.data?.notes[0].id).toBe(note.id);

@@ -4,9 +4,12 @@ import {
   taskInView,
   taskWeekDay,
   taskOverdue,
-  planLabel,
+  displayPlanLabel,
+  normalizePlanDate,
+  relativeTime,
   shiftPlanDate,
 } from "../src/lib/domain";
+import { reportBuckets } from "../src/lib/report-periods";
 import type { Task } from "../src/data/types";
 import {
   providerReady,
@@ -37,9 +40,22 @@ it("逾期由日期计算，完成后不再属于逾期", () => {
   expect(taskInView(missed, "missed", "2026-10-28", "2026-10-28")).toBe(true);
 });
 it("周、月、年的导航跨边界保持清楚的范围", () => {
-  expect(planLabel("week", "2026-12-31")).toBe("2026-12-28 至 2027-01-03");
+  const start = normalizePlanDate("week", "2026-12-31");
+  expect(reportBuckets(start, shiftPlanDate("day", start, 6), 1).list[0].title).toBe(
+    "2026-12-28 至 2027-01-03",
+  );
+  expect(displayPlanLabel("week", "2026-12-31")).toBe("2026年12月28日 至 2027年1月3日");
   expect(shiftPlanDate("month", "2026-01-31", 1)).toBe("2026-02-01");
   expect(shiftPlanDate("year", "2026-10-28", 1)).toBe("2027-01-01");
+});
+it("日程和相对时间沿用本地日期，包括闰日和无效值", () => {
+  expect(displayPlanLabel("day", "2024-02-29")).toBe("2024年2月29日");
+  expect(displayPlanLabel("month", "2024-02-29")).toBe("2024年2月");
+  expect(displayPlanLabel("year", "2024-02-29")).toBe("2024年");
+  expect(displayPlanLabel("day", "2026-02-29")).toBe("日期无效");
+  expect(displayPlanLabel("none", "2026-02-28")).toBe("未安排");
+  expect(relativeTime("2004-02-29T12:00:00")).toBe("2月29日");
+  expect(relativeTime("bad date")).toBe(new Date(NaN).toLocaleDateString("zh-CN"));
 });
 it("连接通过仍不能冒充知识库能力已通过，配置改变后应重新验证", () => {
   const provider: Provider = {

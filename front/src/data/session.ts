@@ -10,7 +10,6 @@ export const libraryScope = () =>
   boot ? boot.library_id + "." + boot.library_epoch : "demo";
 export const getAuthorizationVersion = () => boot?.authorization_version;
 export const getLibraryEpoch = () => boot?.library_epoch || "";
-export const getSyncNotice = () => connection.notice;
 
 export async function api<T = any>(
   path: string,

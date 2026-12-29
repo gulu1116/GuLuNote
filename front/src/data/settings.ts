@@ -4,7 +4,7 @@ import { featureSummary, features } from "./features";
 import { defaultPreferences, type Preferences, uid } from "./types";
 import { api, connect } from "./session";
 
-export function targets(p: Preferences) {
+function targets(p: Preferences) {
   return {
     version_limit: p.historyLimit,
     trash_retention_days: p.retentionDays ?? 0,

@@ -6,7 +6,7 @@ import {
   type ReactNode,
 } from "react";
 import type { Appearance } from "../data/types";
-export const defaults: Appearance = {
+const defaults: Appearance = {
   glassEnabled: false,
   backgroundId: "wild",
   transparency: 28,

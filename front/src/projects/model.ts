@@ -1,6 +1,6 @@
 import type { Proof } from "../captures/client";
 export type Item = { id: string; title: string };
-export type Task = Item & {
+type Task = Item & {
   status: string;
   trashed_at?: string;
   cancelled_at?: string;

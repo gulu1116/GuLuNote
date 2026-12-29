@@ -195,16 +195,31 @@ export function excerpt(body: string) {
   }
   return parts.join(" ") || (hasCapture ? "速记" : "");
 }
+const dayStyle = { month: "long", day: "numeric" } as const;
+const monthDay = new Intl.DateTimeFormat("zh-CN", { ...dayStyle, timeZone: "UTC" });
+const fullDate = new Intl.DateTimeFormat("zh-CN", {
+  ...dayStyle,
+  year: "numeric",
+  timeZone: "UTC",
+});
+
+// Reuse the formatters even if the device changes zones while this tab is open.
+function localDay(date: Date) {
+  return new Date(0).setUTCFullYear(date.getFullYear(), date.getMonth(), date.getDate());
+}
+
 export function relativeTime(value: string) {
-  const d = (Date.now() - new Date(value).getTime()) / 3600000;
+  const now = Date.now();
+  const date = new Date(value);
+  const d = (now - date.getTime()) / 3600000;
   if (d < 0.017) return "刚刚";
   if (d < 1) return `${Math.floor(d * 60)} 分钟前`;
   if (d < 24) return `${Math.floor(d)} 小时前`;
   if (d < 48) return "昨天";
-  return new Date(value).toLocaleDateString("zh-CN", {
-    month: "long",
-    day: "numeric",
-  });
+  const day = localDay(date);
+  return Number.isNaN(day)
+    ? date.toLocaleDateString("zh-CN", dayStyle)
+    : monthDay.format(day);
 }
 export function searchNotes(notes: Note[], q: string) {
   const words = q.toLocaleLowerCase().trim().split(/\s+/).filter(Boolean);
@@ -276,36 +291,18 @@ export function shiftPlanDate(kind: string, value: string, delta: number) {
   const result = d.toISOString().slice(0, 10);
   return /^\d{4}-\d{2}-\d{2}$/.test(result) ? result : "";
 }
-export function planLabel(kind: string, value: string) {
-  if (!value || kind === "none") return "未安排";
-  const start = normalizePlanDate(kind, value);
-  if (Number.isNaN(new Date(`${start}T12:00:00`).getTime())) return "日期无效";
-  if (kind === "day") return start;
-  if (kind === "month") return start.slice(0, 7).replace("-", "年") + "月";
-  if (kind === "year") return start.slice(0, 4) + "年";
-  const end = shiftPlanDate("day", start, 6);
-  return start + " 至 " + end;
-}
-
 /** 面向用户的日期文案，避免把数据库的 ISO 日期直接显示在中文界面。 */
 export function displayPlanLabel(kind: string, value: string) {
   if (!value || kind === "none") return "未安排";
   const start = normalizePlanDate(kind, value);
-  if (Number.isNaN(new Date(`${start}T12:00:00`).getTime())) return "日期无效";
-  const format = (date: string, withYear = true) =>
-    new Intl.DateTimeFormat("zh-CN", {
-      ...(withYear ? { year: "numeric" as const } : {}),
-      month: "long",
-      day: "numeric",
-    }).format(new Date(`${date}T12:00:00`));
-  if (kind === "day") return format(start);
-  if (kind === "month") {
-    const date = new Date(`${start}T12:00:00`);
-    return `${date.getFullYear()}年${date.getMonth() + 1}月`;
-  }
+  const date = new Date(`${start}T12:00:00`);
+  if (Number.isNaN(date.getTime())) return "日期无效";
+  if (kind === "month") return `${date.getFullYear()}年${date.getMonth() + 1}月`;
   if (kind === "year") return `${start.slice(0, 4)}年`;
-  const end = shiftPlanDate("day", start, 6);
-  return `${format(start)} 至 ${format(end)}`;
+  const first = fullDate.format(localDay(date));
+  if (kind === "day") return first;
+  const end = new Date(`${shiftPlanDate("day", start, 6)}T12:00:00`);
+  return `${first} 至 ${fullDate.format(localDay(end))}`;
 }
 
 // A task has one position per week. Its deadline remains independent metadata.
