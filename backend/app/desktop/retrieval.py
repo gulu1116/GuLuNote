@@ -9,7 +9,8 @@ from app.modules.transfer.archive import sha
 from app.platform.files import durable_replace, durable_write, restrict_private_path, file_sha256
 from app.supervisor.candidate import isolated
 from app.supervisor.cutover import current, read
-from app.supervisor.inventory import capture, inventory, read_package, valid
+from app.supervisor.inventory import capture, inventory, read_package
+from app.supervisor.validation import valid
 
 
 def retrieve(db, identity, confirmation, *, for_release=False):

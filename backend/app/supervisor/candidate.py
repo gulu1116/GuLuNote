@@ -10,7 +10,8 @@ from app.infrastructure.schema import metadata
 from app.infrastructure.runtime_gate import atomic_json
 from app.platform.files import durable_write
 from .migrations import upgrade
-from .inventory import HEAD, capture, columns, convert, decode, encode, inventory, schema, strip_authority, valid
+from .inventory import HEAD, capture, columns, convert, decode, encode, inventory, schema, strip_authority
+from .validation import valid
 
 
 @contextmanager

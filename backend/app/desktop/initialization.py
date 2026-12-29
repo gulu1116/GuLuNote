@@ -8,7 +8,8 @@ from app.core.types import digest, uid
 from app.infrastructure.db import Database
 from app.infrastructure.runtime_gate import atomic_json
 from app.supervisor.cutover import current, read
-from app.supervisor.inventory import HEAD, inventory, valid
+from app.supervisor.inventory import HEAD, inventory
+from app.supervisor.validation import valid
 from .roles import migrate
 
 

@@ -12,6 +12,7 @@ from app.modules import models
 from app.infrastructure.runtime_gate import atomic_json
 from app.platform import locks
 from .inventory import capture
+from .validation import valid
 from .maintenance import maintenance, publish_backup
 
 
@@ -37,13 +38,11 @@ def backup(db, target):
     db.gate.check()
     root = db.config.root
     absolute = target.absolute()
-    require(
+    valid(
         not target.is_symlink()
         and absolute.resolve() == absolute
         and (not absolute.is_relative_to(root) or absolute.parent == root / "backups"),
-        "INVALID_BACKUP",
         "Choose a separate backup destination",
-        422,
     )
     models()
     journal = db.config.root / "runtime/backup-journal.json"

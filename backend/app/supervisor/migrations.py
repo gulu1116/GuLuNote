@@ -29,7 +29,8 @@ def alembic_config():
 
 def upgrade(engine, version):
     from alembic import command
-    from .inventory import schema, valid
+    from .inventory import schema
+    from .validation import valid
 
     with engine.begin() as conn:
         cfg = alembic_config()

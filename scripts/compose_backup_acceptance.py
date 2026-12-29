@@ -18,9 +18,8 @@ def rehearse(trial, preview_id=None, confirm=None):
     from app.supervisor.backup import backup, maintenance
     from app.supervisor.candidate import isolated, load
     from app.supervisor.cutover import current, describe, preview
-    from app.supervisor.inventory import (
-        HEAD, capture, inventory, read_package, strip_authority, valid,
-    )
+    from app.supervisor.inventory import HEAD, capture, inventory, read_package, strip_authority
+    from app.supervisor.validation import valid
     from sqlalchemy.engine import make_url
 
     config = Config.load()

@@ -22,8 +22,8 @@ from .inventory import (
     difference,
     inventory,
     read_package,
-    valid,
 )
+from .validation import valid
 
 
 def read(path):

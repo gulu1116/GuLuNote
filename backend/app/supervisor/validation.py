@@ -5,6 +5,10 @@ from app.core.types import content_hash
 from app.modules.notes.document_parser import linked_assets
 
 
+def valid(ok, reason):
+    require(ok, "INVALID_BACKUP", reason, 422)
+
+
 def validate_relationships(tables):
     notes = {n["id"]: n for n in tables["notes"]}
     versions = {v["id"]: v for v in tables["note_versions"]}
@@ -13,9 +17,6 @@ def validate_relationships(tables):
     tasks = {t["id"] for t in tables["tasks"]}
     transfers = {t["id"] for t in tables["transfer_requests"]}
     refs = {(r["asset_id"], r["ref_kind"], r["ref_owner_id"]) for r in tables["asset_refs"]}
-
-    def valid(condition, message):
-        require(condition, "INVALID_BACKUP", message, 422)
 
     captures = {r["capture_id"]: r for r in tables.get("captures", [])}
     conversions = {r["id"]: r for r in tables.get("conversions", [])}
@@ -133,55 +134,47 @@ def validate_relationships(tables):
 def validate_tree(tables):
     sections = tables["sections"]
     roots = {s["root_folder_id"]: s["id"] for s in sections}
-    require(
+    valid(
         len(roots) == len(sections) == 4
         and {s["code"] for s in sections} == {"work", "study", "life", "inbox"},
-        "INVALID_BACKUP",
         "Invalid sections",
-        422,
     )
     folders = {f["id"]: f for f in tables["folders"]}
-    require(set(roots) <= folders.keys(), "INVALID_BACKUP", "Missing section root", 422)
+    valid(set(roots) <= folders.keys(), "Missing section root")
     expected = set()
     for folder in folders.values():
         node, seen = folder, set()
         while True:
-            require(
+            valid(
                 node and node["id"] not in seen and node["section_id"] == folder["section_id"],
-                "INVALID_BACKUP",
                 "Invalid folder hierarchy",
-                422,
             )
             expected.add((node["id"], folder["id"], len(seen)))
             seen.add(node["id"])
             if node["id"] in roots:
-                require(
+                valid(
                     node["is_root"]
                     and node["parent_id"] is None
                     and node["section_id"] == roots[node["id"]],
-                    "INVALID_BACKUP",
                     "Bad root",
-                    422,
                 )
                 break
-            require(not node["is_root"], "INVALID_BACKUP", "Invalid nested root", 422)
+            valid(not node["is_root"], "Invalid nested root")
             node = folders.get(node["parent_id"])
     actual = {(r["ancestor_id"], r["descendant_id"], r["depth"]) for r in tables["folder_closure"]}
-    require(actual == expected, "INVALID_BACKUP", "Folder closure mismatch", 422)
+    valid(actual == expected, "Folder closure mismatch")
     for note in tables["notes"]:
-        require(
+        valid(
             note["folder_id"] in folders
             and content_hash(note["title"], note["markdown"]) == note["content_hash"],
-            "INVALID_BACKUP",
             "Note location or digest mismatch",
-            422,
         )
 
 
 def validate_history(tables):
     lib = tables["libraries"][0]
     epochs = {e["epoch"] for e in tables.get("library_history_epochs", [])}
-    require(lib["epoch"] not in epochs, "INVALID_BACKUP", "Ambiguous history", 422)
+    valid(lib["epoch"] not in epochs, "Ambiguous history")
     epochs.add(lib["epoch"])
     jobs = {j["id"]: j for j in tables["jobs"]}
     requests = {r["id"]: r for r in tables["ai_requests"]}
@@ -192,16 +185,14 @@ def validate_history(tables):
         "ai_organization_operations",
         "business_events",
     ):
-        require(
+        valid(
             all(r["epoch"] in epochs for r in tables.get(name, [])),
-            "INVALID_BACKUP",
             "Unknown history origin",
-            422,
         )
     for r in requests.values():
         job = jobs.get(r["job_id"])
-        require(job and job["epoch"] == r["epoch"], "INVALID_BACKUP", "Missing workflow", 422)
+        valid(job and job["epoch"] == r["epoch"], "Missing workflow")
     for batch in tables["ai_organization_batches"]:
         for item in batch["items_json"]:
             r = requests.get(item["request_id"])
-            require(r and r["epoch"] == batch["epoch"], "INVALID_BACKUP", "Missing result", 422)
+            valid(r and r["epoch"] == batch["epoch"], "Missing result")

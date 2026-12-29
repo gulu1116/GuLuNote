@@ -8,7 +8,8 @@ from app.platform.files import file_sha256
 from app.core.types import digest
 from app.infrastructure.runtime_gate import atomic_json
 from app.supervisor.cutover import read
-from app.supervisor.inventory import HEAD, valid
+from app.supervisor.inventory import HEAD
+from app.supervisor.validation import valid
 from .build_identity import fingerprint, trial_identity
 from .retrieval import retrieve
 from . import trial

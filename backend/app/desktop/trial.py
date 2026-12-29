@@ -11,7 +11,8 @@ from app.platform.files import file_sha256
 from app.core.types import digest
 from app.infrastructure.db import Database
 from app.supervisor.cutover import read
-from app.supervisor.inventory import HEAD, OLD, SAFETY, inventory, read_package, valid
+from app.supervisor.inventory import HEAD, OLD, SAFETY, inventory, read_package
+from app.supervisor.validation import valid
 from .build_identity import trial_identity
 
 

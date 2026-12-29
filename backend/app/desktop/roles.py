@@ -11,7 +11,8 @@ from app.supervisor.migrations import alembic_config, upgrade
 
 def migrate(*, initialize_empty=False, cfg=None):
     from sqlalchemy import inspect
-    from app.supervisor.inventory import HEAD, valid, schema
+    from app.supervisor.inventory import HEAD, schema
+    from app.supervisor.validation import valid
     from app.modules import models
     from app.core.config import Config
     from app.infrastructure.db import Database
@@ -80,7 +81,8 @@ def main(argv=None):
         from sqlalchemy import inspect
         from app.core.config import Config
         from app.infrastructure.db import Database
-        from app.supervisor.inventory import HEAD, valid
+        from app.supervisor.inventory import HEAD
+        from app.supervisor.validation import valid
 
         db = Database(Config.load())
         try:

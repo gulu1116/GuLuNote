@@ -16,7 +16,8 @@ from app.platform import locks
 from app.platform.presence import installed_runtime
 from app.supervisor import cutover
 from app.supervisor.backup import recover_maintenance
-from app.supervisor.inventory import HEAD, valid
+from app.supervisor.inventory import HEAD
+from app.supervisor.validation import valid
 from .config import DesktopConfig
 from .lifecycle import Lifecycle
 from .resources import verify

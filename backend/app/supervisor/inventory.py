@@ -6,12 +6,11 @@ import json
 from uuid import UUID
 
 from sqlalchemy import Date, DateTime, inspect, select
-from app.core.errors import require
 from app.core.types import canonical, digest
 from app.infrastructure.schema import metadata, CHAR
 from app.modules.transfer.archive import sha, unpack, verify
 from .backup_compat import upgrade_snapshot, REVISIONS, ACTION_FIELDS, ACTION_TABLES, PROJECT_TABLES, WORKSPACE_TABLES, TOOLS_TABLES
-from .validation import validate_history, validate_relationships, validate_tree
+from .validation import valid, validate_history, validate_relationships, validate_tree
 
 EVENTS = "0020_event_history"
 FIELDS = "0019_object_fields"
@@ -23,10 +22,6 @@ ADDED = {
     "library_heads": {"write_seq", "first_write_seq", "authorization_version"},
     "operation_receipts": {"route", "local_only"},
 }
-
-
-def valid(ok, reason):
-    require(ok, "INVALID_BACKUP", reason, 422)
 
 
 def encode(value):
