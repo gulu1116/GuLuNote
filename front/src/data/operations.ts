@@ -2,6 +2,15 @@ export type LibraryScope = { library_id: string; library_epoch: string };
 export type Authorization = LibraryScope & { authorization_version: string };
 export type EditGrant = Authorization & { edit_token: string };
 
+// Canonical unsigned decimal strings of the same length sort numerically.
+export function validCounter(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    /^(0|[1-9][0-9]{0,19})$/.test(value) &&
+    (value.length < 20 || value <= "18446744073709551615")
+  );
+}
+
 export const sameScope = (a?: LibraryScope, b?: LibraryScope) =>
   a?.library_epoch === b?.library_epoch && a?.library_id === b?.library_id;
 

@@ -1,4 +1,9 @@
-import { receiptPath, sameScope, type LibraryScope } from "./operations";
+import {
+  receiptPath,
+  sameScope,
+  validCounter,
+  type LibraryScope,
+} from "./operations";
 import {
   uid,
   type Task,
@@ -260,7 +265,7 @@ export async function checkRemoval(
     receipt.status !== 200 ||
     row?.id !== task.id ||
     !sameScope(task.scope, row) ||
-    !validRevision(row.revision) ||
+    !validCounter(row.revision) ||
     BigInt(row.revision) !== BigInt(task.revision!) + 1n ||
     !Array.isArray(row.note_ids) ||
     row.note_ids.includes(noteId)
@@ -404,14 +409,6 @@ export const linkedToNote = (task: Task, id: string) =>
 export const noteTaskVersion = (noteId: string, task: Task) =>
   JSON.stringify([noteId, taskKey(task)]);
 
-function validRevision(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    /^(0|[1-9][0-9]{0,19})$/.test(value) &&
-    BigInt(value) <= 18446744073709551615n
-  );
-}
-
 function completeSharedTask(row: Task) {
   if (
     typeof row.editToken !== "string" ||
@@ -459,7 +456,7 @@ export function taskSelectionBatch(
   if (restoring)
     for (const task of list)
       if (
-        validRevision(task.revision) &&
+        validCounter(task.revision) &&
         (revisions.get(key(task)) ?? 0n) > BigInt(task.revision)
       )
         stale.add(task);
@@ -471,18 +468,16 @@ export function taskSelectionBatch(
       for (const row of rows) {
         const task = selected.get(row?.id);
         if (
-          task?.scope &&
-          sameScope(task.scope, row.scope) &&
-          validRevision(task.revision) &&
-          validRevision(row.revision) &&
-          BigInt(row.revision) > BigInt(task.revision) &&
-          completeSharedTask(row)
-        ) {
-          const id = key(task);
-          const revision = BigInt(row.revision);
-          if (revision > (revisions.get(id) ?? 0n)) revisions.set(id, revision);
-          stale.add(task);
-        }
+          !task?.scope ||
+          !sameScope(task.scope, row.scope) ||
+          !validCounter(task.revision) ||
+          !validCounter(row.revision)
+        ) continue;
+        const revision = BigInt(row.revision);
+        if (revision <= BigInt(task.revision) || !completeSharedTask(row)) continue;
+        const id = key(task);
+        if (revision > (revisions.get(id) ?? 0n)) revisions.set(id, revision);
+        stale.add(task);
       }
     },
   };

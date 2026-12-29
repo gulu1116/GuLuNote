@@ -1391,6 +1391,10 @@ it("only accepts a strictly newer complete shared task from the original scope",
     ["10", "8", false],
     ["9007199254740992", "9007199254740993", true],
     ["9007199254740993", "9007199254740992", false],
+    ["0", "1", true],
+    ["18446744073709551614", "18446744073709551615", true],
+    ["9999999999999999999", "10000000000000000000", true],
+    ["0", "99999999999999999999", false],
   ] as const) {
     const original = { ...task, revision: from };
     const check = taskSelectionBatch([original]);

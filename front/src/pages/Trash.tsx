@@ -1,4 +1,4 @@
-import { receiptPath } from "../data/operations";
+import { receiptPath, validCounter } from "../data/operations";
 import { CaptureTrash } from "../captures";
 import { capabilities } from "../data/session";
 import { InactiveTasks } from "../components/InactiveTasks";
@@ -387,13 +387,6 @@ class UnresolvedReceipt extends RestoreUnknown {
 }
 
 // 恢复在锁内严格匹配组修订。只有原号的持久证据和当前读到的根都完整，才可另行确认。
-function validCounter(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    /^(0|[1-9][0-9]{0,19})$/.test(value) &&
-    BigInt(value) <= 18446744073709551615n
-  );
-}
 function revision(value: unknown) {
   return validCounter(value) ? BigInt(value) : 0n;
 }
