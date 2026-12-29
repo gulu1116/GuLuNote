@@ -9,9 +9,9 @@ from pathlib import Path
 from sqlalchemy import select, update, delete, or_
 from app.core.errors import Problem, require
 from app.core.types import uid, now
-from app.infrastructure.schema import heads, jobs
 from app.modules.notes import service as notes
-from app.worker.jobs import enqueue, publish
+from app.worker.jobs import publish
+from .jobs import enqueue_assets, thumbnail_source
 from .schema import uploads, assets, refs, links
 
 
@@ -181,7 +181,7 @@ def complete(db, tx, id):
         )
         tx.conn.execute(update(uploads).where(uploads.c.id == id).values(state="finalized"))
         if u["category"] == "image" and not u["capture_id"]:
-            enqueue(tx, "thumbnail", {"asset_id": aid}, "thumbnail:" + aid)
+            enqueue_assets(tx, "thumbnail", [{"asset_id": aid}])
         tx.change("asset", aid, 1)
         tx.head["search_revision"] += 1
     return {"asset_id": aid, "state": "ready"}
@@ -246,10 +246,10 @@ def deleted(tx, ids):
     if ready:
         tx.conn.execute(update(assets).where(assets.c.id.in_(ready)).values(state="delete_pending"))
         tx.conn.execute(delete(refs).where(refs.c.asset_id.in_(ready), refs.c.ref_kind != "export"))
-        for nid in ids:
-            for row in originals.get(nid, ()):
-                enqueue(tx, "asset_delete", {"asset_id": row.id, "owner": nid, "sha256": row.sha256},
-                        "asset_delete:" + row.id)
+        enqueue_assets(tx, "asset_delete", (
+            {"asset_id": row.id, "owner": nid, "sha256": row.sha256}
+            for nid in ids for row in originals.get(nid, ())
+        ))
 
 
 def _file_stamp(info):
@@ -300,31 +300,6 @@ def intact_original(root, asset):
         return False
 
 
-def _thumbnail_source(conn, job):
-    payload = job["payload_json"]
-    aid = payload["asset_id"]
-    row = conn.execute(
-        select(
-            assets.c.id, assets.c.owner_note_id, assets.c.capture_id, assets.c.storage_key,
-            assets.c.sha256, assets.c.bytes, heads.c.authorization_version, jobs.c.payload_json,
-        )
-        .join(heads, heads.c.library_id == assets.c.library_id)
-        .join(jobs, jobs.c.library_id == assets.c.library_id)
-        .where(
-            assets.c.id == aid, assets.c.library_id == job["library_id"],
-            assets.c.state == "ready", assets.c.thumbnail_status == "pending",
-            jobs.c.id == job["id"], jobs.c.epoch == job["epoch"], jobs.c.type == "thumbnail",
-            jobs.c.dedupe_key == "thumbnail:" + aid,
-        )
-    ).mappings().one_or_none()
-    require(
-        row and row["payload_json"] == payload
-        and payload.get("sha256", row["sha256"]) == row["sha256"],
-        "ASSET_CHANGED", "Recheck the image and thumbnail job",
-    )
-    return row
-
-
 def _decode_thumbnail(snapshot, tmp, rebuilding):
     import subprocess
 
@@ -355,7 +330,7 @@ def _decode_thumbnail(snapshot, tmp, rebuilding):
 def thumbnail(db, job):
     aid = job["payload_json"]["asset_id"]
     with db.engine.connect() as conn:
-        source = _thumbnail_source(conn, job)
+        source = thumbnail_source(conn, job)
     staging = db.config.root / "staging"
     tmp = staging / f"{aid}-{job['lease_token']}.png"
     original = db.asset_root / source["storage_key"]
@@ -363,7 +338,7 @@ def thumbnail(db, job):
     def action(tx):
         # publish 已核当前代和租约。锁内只查归属、权限与刚验过的文件标识。
         require(
-            tx.lid == job["library_id"] and _thumbnail_source(tx.conn, job) == source,
+            tx.lid == job["library_id"] and thumbnail_source(tx.conn, job) == source,
             "ASSET_CHANGED", "Recheck the image and permissions",
         )
         check_owner(tx.conn, tx.lid, source)

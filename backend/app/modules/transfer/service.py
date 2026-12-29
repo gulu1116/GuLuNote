@@ -12,6 +12,7 @@ from app.modules.notes.schema import notes as nt
 from app.modules.catalog.schema import closure
 from app.modules.catalog.service import paths_for, folder
 from app.modules.assets.schema import assets, refs
+from app.modules.assets.jobs import enqueue_assets
 from app.worker.jobs import enqueue, publish
 from .schema import transfers
 from .archive import pack, sha
@@ -107,11 +108,11 @@ def release_pins(tx, tid):
     ids = list(tx.conn.scalars(select(refs.c.asset_id).where(pins)))
     tx.conn.execute(delete(refs).where(pins))
     if ids:
-        for aid in tx.conn.scalars(select(assets.c.id).where(
+        released = tx.conn.scalars(select(assets.c.id).where(
             assets.c.id.in_(ids), assets.c.state == "delete_pending",
             ~select(refs.c.asset_id).where(refs.c.asset_id == assets.c.id).exists(),
-        )):
-            enqueue(tx, "asset_delete", {"asset_id": aid}, "asset_delete:" + aid)
+        ))
+        enqueue_assets(tx, "asset_delete", ({"asset_id": aid} for aid in released))
 
 
 def check_notes(conn, lid, snapshots):

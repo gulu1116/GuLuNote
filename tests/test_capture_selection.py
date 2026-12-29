@@ -48,6 +48,27 @@ def test_claim_selected_assets_only(client, db):
             first["asset_id"]: "pending_insert", second["asset_id"]: "capture"}
 
 
+def test_claim_multiple_images_is_atomic_and_queues_each_thumbnail_once(client, db):
+    from app.infrastructure.schema import jobs
+
+    origin = scope(client)
+    body = command(origin)
+    cid = body["capture_id"]
+    ids = [upload_image(client, origin, cid, color)[1]["asset_id"] for color in ("red", "green", "blue")]
+    url = API + "/captures"
+    assert client.post(url, json={**body, "asset_ids": [*ids, uid()]}).status_code == 422
+    with db.engine.connect() as conn:
+        assert set(conn.execute(select(refs))) == {(aid, "pending_insert", cid) for aid in ids}
+        assert not conn.scalar(select(jobs.c.id).where(jobs.c.type == "thumbnail"))
+    body["asset_ids"] = ids[::-1]
+    result = data(client.post(url, json=body))
+    assert data(client.post(url, json=body)) == result
+    with db.engine.connect() as conn:
+        assert set(conn.execute(select(refs))) == {(aid, "capture", cid) for aid in ids}
+        queued = conn.scalars(select(jobs.c.payload_json).where(jobs.c.type == "thumbnail"))
+        assert sorted(payload["asset_id"] for payload in queued) == sorted(ids)
+
+
 def test_ready_cancel_then_claim(client, db):
     origin = scope(client)
     body = command(origin)

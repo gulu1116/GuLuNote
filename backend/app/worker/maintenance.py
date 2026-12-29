@@ -8,33 +8,14 @@ from app.infrastructure.runtime_gate import atomic_json
 from app.infrastructure.uow import internal, locked_tx
 from app.infrastructure.schema import jobs
 from app.modules.assets.schema import assets, uploads
-from app.modules.catalog.queries import blocked_folders
-from app.modules.notes.schema import notes
+from app.modules.assets.jobs import enqueue_assets, pending_images
 from app.modules.ai.schema import providers, requests
 from app.modules.transfer.schema import transfers
 from app.modules.transfer.service import release_pins
-from app.worker.queue import TERMINAL, enqueue
+from app.worker.queue import TERMINAL
 
 GRACE = 86400
 REBUILD_BATCH = 64
-
-
-def _pending_images(lid, epoch):
-    blocked = blocked_folders(lid)
-    scheduled = select(jobs.c.id).where(
-        jobs.c.library_id == lid, jobs.c.epoch == epoch,
-        jobs.c.dedupe_key == "thumbnail:" + assets.c.id,
-    ).exists()
-    return (
-        select(assets.c.id, assets.c.storage_key, assets.c.sha256)
-        .join(notes, notes.c.id == assets.c.owner_note_id)
-        .where(
-            assets.c.library_id == lid, assets.c.state == "ready",
-            assets.c.thumbnail_status == "pending", ~scheduled,
-            notes.c.library_id == lid, notes.c.state == "active",
-            notes.c.folder_id.not_in(blocked),
-        )
-    )
 
 
 def _rebuild_thumbnails(db):
@@ -43,7 +24,7 @@ def _rebuild_thumbnails(db):
     # 不在库头锁内读取原件。跳过缺失或损坏项，原件找回后下次再核。
     with db.engine.connect() as conn:
         lib = db.identity(conn)
-        query = _pending_images(lib["id"], lib["epoch"])
+        query = pending_images(lib["id"], lib["epoch"])
         page = query
         checked = {}
         while rows := conn.execute(page.order_by(assets.c.id).limit(REBUILD_BATCH)).all():
@@ -57,13 +38,9 @@ def _rebuild_thumbnails(db):
     # 锁内重新核对原件、可见性与本代任务。空轮询和并发落后者不推进首写。
     with db.gate.shared(), db.engine.begin() as conn:
         tx = locked_tx(db, conn)
-        changed = False
-        for row in conn.execute(query.where(assets.c.id.in_(checked))):
-            if checked[row.id] == row:
-                payload = {"asset_id": row.id, "sha256": row.sha256}
-                enqueue(tx, "thumbnail", payload, "thumbnail:" + row.id)
-                changed = True
-        if changed:
+        current = conn.execute(query.where(assets.c.id.in_(checked)))
+        payloads = ({"asset_id": r.id, "sha256": r.sha256} for r in current if checked[r.id] == r)
+        if enqueue_assets(tx, "thumbnail", payloads):
             tx.flush_head()
 
 

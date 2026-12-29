@@ -13,7 +13,7 @@ from app.infrastructure.schema import events
 from app.modules.assets.schema import assets, refs, uploads
 from app.modules.notes import service as notes
 
-from app.worker.jobs import enqueue
+from app.modules.assets.jobs import enqueue_assets
 
 from . import access, diary
 from .calendar import CaptureTime, day_key
@@ -67,12 +67,12 @@ def claim(tx, cmd):
     require(len(found) == len(cmd.asset_ids)
             and pending == {(aid, "pending_insert", cmd.capture_id) for aid in cmd.asset_ids},
             "ASSET_NOT_READY", "Wait for the selected attachments", 422)
-    for aid, thumbnail in found.items():
-        tx.conn.execute(update(refs).where(
-            refs.c.asset_id == aid, refs.c.ref_owner_id == cmd.capture_id,
-            refs.c.ref_kind == "pending_insert").values(ref_kind="capture"))
-        if thumbnail == "pending":
-            enqueue(tx, "thumbnail", {"asset_id": aid}, "thumbnail:" + aid)
+    tx.conn.execute(update(refs).where(
+        refs.c.asset_id.in_(cmd.asset_ids), refs.c.ref_owner_id == cmd.capture_id,
+        refs.c.ref_kind == "pending_insert").values(ref_kind="capture"))
+    enqueue_assets(tx, "thumbnail", (
+        {"asset_id": aid} for aid, status in found.items() if status == "pending"
+    ))
 
 
 def targets(conn, lid, kind, sid):
