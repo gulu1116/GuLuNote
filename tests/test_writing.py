@@ -50,6 +50,66 @@ def test_move_replay_restores_one_draft_and_one_copy(client):
     assert client.get("/api/v1/notes/" + n).json()["data"]["markdown"] == "🌱原文选段"
 
 
+def test_draft_shapes_ranges_and_conflicts_preserve_the_original(client):
+    from datetime import datetime
+
+    prefix = "🌿甲\r\n重复片段\r\n"
+    part = "重复片段"
+    body = prefix + part + "\n尾段"
+    nid = post(client, "/notes", markdown=body).json()["data"]["id"]
+    path = "/writing/" + nid
+    proof = original(client, nid)
+    assert post(client, path, **proof, action="goal", target=1000, deadline="2028-02-29").is_success
+    assert post(client, path, **proof, action="copy", offset=len(prefix), body=part).is_success
+    saved = state(client, nid)
+    goal, (draft,) = saved["goal"], saved["drafts"]
+    assert (draft["body"], draft["original"], draft["offset"]) == (part, part, len(prefix))
+    assert draft["revision"] == "1" and draft["created_at"].endswith("Z")
+    assert goal["achieved"] is None and goal["deadline"] == "2028-02-29"
+    assert datetime.fromisoformat(goal["created_at"]).tzinfo is None
+    edit = dict(draft_id=draft["id"], draft_revision=draft["revision"])
+    for extra, code in [
+        (dict(action="cut", offset=3, body=part), "SOURCE_CHANGED"),
+        (dict(action="insert", offset=len(body)+1, **edit), "SOURCE_CHANGED"),
+        (dict(action="replace", offset=0, **edit), "SOURCE_CHANGED"),
+        (dict(action="edit", draft_id=draft["id"], draft_revision="10"), "REVISION_CONFLICT"),
+        (dict(action="edit", body=" ", **edit), "INVALID_INPUT"),
+    ]:
+        r = post(client, path, **proof, **extra)
+        assert r.status_code >= 400 and r.json()["error"]["code"] == code
+        assert state(client, nid) == saved
+    cmd = dict(**proof, **edit, operation_id=uid(), action="edit", body="已换")
+    response = post(client, path, **cmd)
+    assert response.is_success and post(client, path, **cmd).json()["data"] == response.json()["data"]
+    (changed,) = state(client, nid)["drafts"]
+    assert changed == dict(draft, body="已换", revision="2")
+    edit.update(draft_revision="2")
+    assert post(client, path, **proof, **edit, action="replace", offset=len(prefix)).is_success
+    assert state(client, nid)["drafts"] == []
+    assert client.get("/api/v1/notes/" + nid).json()["data"]["markdown"] == prefix + "已换\n尾段"
+
+
+def test_draft_metadata_only_requests_skip_body_reads(client, sql_calls):
+    nid = post(client, "/notes", markdown="长正文" * 8192).json()["data"]["id"]
+    path = "/writing/" + nid
+    proof = original(client, nid)
+    sql_calls.clear()
+    assert post(client, path, **proof, action="add", body="初稿").is_success
+    draft, = state(client, nid)["drafts"]
+    assert not any("notes.markdown" in q for q in sql_calls)
+    for action, revision in (("edit", "1"), ("delete", "2")):
+        sql_calls.clear()
+        response = post(client, path, **proof, action=action, draft_id=draft["id"],
+                        draft_revision=revision, body="再版")
+        assert response.is_success
+        for query in sql_calls:
+            if query.startswith("SELECT"):
+                assert "notes.markdown" not in query
+                assert "writing_drafts.body" not in query and "writing_drafts.original" not in query
+    assert not state(client, nid)["drafts"]
+    assert client.get("/api/v1/notes/" + nid).json()["data"]["markdown"] == "长正文" * 8192
+
+
 def test_document_goal_and_stale_inputs(client):
     n = post(client, "/notes", markdown="文" * 1247).json()["data"]["id"]
     path = "/writing/" + n

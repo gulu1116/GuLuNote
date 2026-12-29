@@ -7,7 +7,7 @@ from pydantic import Field
 from sqlalchemy import delete, select, update
 
 from app.core.errors import require
-from app.core.types import Counter, Expected, iso, now, uid
+from app.core.types import Counter, Expected, now, uid
 from app.infrastructure.edit import check
 from app.modules import features
 from app.modules.notes import service as notes
@@ -29,31 +29,31 @@ class Edit(Expected):
     deadline: date | None = None
 
 
-def get_note(conn, lib, nid):
+def require_enabled(conn, lib):
     require(
         features.setting(conn, lib, "writing_enabled"),
         "FEATURE_DISABLED",
         "Writing disabled",
         403,
     )
-    return notes.get(conn, lib["id"], nid)
+
+
+def get_note(tx, nid, cmd):
+    require_enabled(tx.conn, tx.library)
+    return notes.get(tx.conn, tx.lid, nid, body=cmd.action not in ("add", "edit", "delete"))
 
 
 def read(conn, lib, nid):
-    get_note(conn, lib, nid)
+    require_enabled(conn, lib)
     lid = lib["id"]
+    notes.require_notes(conn, lid, nid)
     goal = latest(conn, lid, nid)
     rows = conn.execute(
         select(drafts)
         .where(drafts.c.library_id == lid, drafts.c.note_id == nid)
         .order_by(drafts.c.created_at.desc(), drafts.c.id.desc())
     ).mappings()
-    return dict(
-        goal=dict(goal) if goal else None,
-        drafts=[
-            dict(r, created_at=iso(r["created_at"]), revision=str(r["revision"])) for r in rows
-        ],
-    )
+    return goal, rows
 
 
 def submit(db, tx, n, cmd):
@@ -61,7 +61,7 @@ def submit(db, tx, n, cmd):
     proof = note_proof(db, tx.conn, tx.library, notes.public(n))
     check(cmd, proof, cmd.expected_revision)
     action = cmd.action
-    text = n["markdown"]
+    remove = action in ("insert", "replace", "delete")
     result = {}
     if action == "goal":
         previous = latest(tx.conn, tx.lid, nid)
@@ -87,27 +87,23 @@ def submit(db, tx, n, cmd):
                 created_at=now(),
             )
         )
-        achieve(tx, nid, Markdown(text))
+        achieve(tx, nid, Markdown(n["markdown"]))
     else:
-        draft = None
-        if action in ("insert", "replace", "delete", "edit"):
-            draft = (
-                tx.conn.execute(
-                    select(drafts).where(
-                        drafts.c.library_id == tx.lid,
-                        drafts.c.note_id == nid,
-                        drafts.c.id == cmd.draft_id,
-                    )
-                )
-                .mappings()
-                .first()
-            )
-            require(
-                draft and str(draft["revision"]) == cmd.draft_revision,
-                "REVISION_CONFLICT",
-                "Reopen draft",
-            )
-        if action in ("add", "copy", "cut", "edit"):
+        if remove or action == "edit":
+            cols = [drafts.c.id, drafts.c.revision]
+            if action in ("insert", "replace"):
+                cols.append(drafts.c.body)
+            if action == "replace":
+                cols.extend((drafts.c.original, drafts.c.offset))
+            draft = tx.conn.execute(select(*cols).where(
+                drafts.c.library_id == tx.lid, drafts.c.note_id == nid, drafts.c.id == cmd.draft_id
+            )).first()
+            require(draft and str(draft.revision) == cmd.draft_revision,
+                    "REVISION_CONFLICT", "Reopen draft")
+            ident = draft.id
+        if remove:
+            tx.conn.execute(delete(drafts).where(drafts.c.id == ident))
+        else:
             require(
                 cmd.body.strip() and not linked_assets(cmd.body),
                 "INVALID_INPUT",
@@ -115,19 +111,19 @@ def submit(db, tx, n, cmd):
                 422,
             )
             values = dict(title=cmd.title.strip(), body=cmd.body)
-            if draft:
-                ident = draft["id"]
+            if action == "edit":
                 tx.conn.execute(
                     update(drafts)
                     .where(drafts.c.id == ident)
-                    .values(**values, revision=draft["revision"] + 1)
+                    .values(**values, revision=draft.revision + 1)
                 )
             else:
                 ident = uid()
                 selected = action in ("copy", "cut")
                 if selected:
                     require(
-                        text.startswith(cmd.body, cmd.offset), "SOURCE_CHANGED", "Check selection"
+                        n["markdown"].startswith(cmd.body, cmd.offset),
+                        "SOURCE_CHANGED", "Check selection",
                     )
                 tx.conn.execute(
                     drafts.insert().values(
@@ -141,17 +137,16 @@ def submit(db, tx, n, cmd):
                         created_at=now(),
                     )
                 )
-        else:
-            ident = draft["id"]
-            tx.conn.execute(delete(drafts).where(drafts.c.id == ident))
         if action in ("insert", "replace", "cut"):
-            offset = cmd.offset
-            old = cmd.body if action == "cut" else ""
-            new = "" if action == "cut" else draft["body"]
-            if action == "replace":
-                old = draft["original"]
-                require(old and offset == draft["offset"], "SOURCE_CHANGED", "No original range")
-            require(text.startswith(old, offset), "SOURCE_CHANGED", "Check the original range")
+            text, offset = n["markdown"], cmd.offset
+            if action == "cut":
+                old, new = cmd.body, ""  # Checked before adding the draft.
+            else:
+                old, new = "", draft.body
+                if action == "replace":
+                    old = draft.original
+                    require(old and offset == draft.offset, "SOURCE_CHANGED", "No original range")
+                require(text.startswith(old, offset), "SOURCE_CHANGED", "Check the original range")
             changed = text[:offset] + new + text[offset + len(old) :]
             require(
                 linked_assets(text) == linked_assets(changed),
@@ -165,7 +160,7 @@ def submit(db, tx, n, cmd):
         "writing",
         ident,
         tx.head["last_change_seq"] + 1,
-        "delete" if action in ("insert", "replace", "delete") else "upsert",
+        "delete" if remove else "upsert",
     )
     return dict(result, id=ident)
 
