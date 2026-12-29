@@ -1,31 +1,25 @@
 import { unified } from "unified";
 import remarkParse from "remark-parse";
-import type { Root, RootContent } from "mdast";
+import type { Link, LinkReference, Root, RootContent } from "mdast";
+
+const parser = unified().use(remarkParse);
 
 export function referencedNotes(source: string): Set<string> {
-  const tree = unified().use(remarkParse).parse(source);
   const definitions = new Map<string, string>();
-  const ids = new Set<string>();
-  const walk = (
-    node: Root | RootContent,
-    action: (node: Root | RootContent) => void,
-  ) => {
-    action(node);
-    if ("children" in node)
-      node.children.forEach((child) => walk(child, action));
-  };
-  walk(tree, (node) => {
+  const links: (Link | LinkReference)[] = [];
+  function visit(node: Root | RootContent) {
     if (node.type === "definition") definitions.set(node.identifier, node.url);
-  });
-  walk(tree, (node) => {
+    if (node.type === "link" || node.type === "linkReference") links.push(node);
+    if ("children" in node) node.children.forEach(visit);
+  }
+  visit(parser.parse(source));
+  // Definitions may follow their uses. Resolve links in document order.
+  const ids = new Set<string>();
+  for (const link of links) {
     const url =
-      node.type === "link"
-        ? node.url
-        : node.type === "linkReference"
-          ? definitions.get(node.identifier)
-          : "";
+      link.type === "link" ? link.url : definitions.get(link.identifier);
     const match = /^note:([a-f0-9-]{36})$/.exec(url || "");
     if (match) ids.add(match[1]);
-  });
+  }
   return ids;
 }

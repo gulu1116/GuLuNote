@@ -1,5 +1,5 @@
 import { observeResult } from "../lib/observe";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api } from "../data/session";
 import { savePendingEditor } from "../data/pending-editor";
@@ -35,6 +35,12 @@ export function RelatedNotes({
       (e) => setError(e.message),
     );
   }, [note.id, note.revision]);
+  const visible = items.filter((n) => !ignored.includes(n.id + n.content_hash));
+  const source = onInsert && visible.length ? note.body : "";
+  const links = useMemo(
+    () => (source ? referencedNotes(source) : null),
+    [source],
+  );
   const compare = async (target: string, workflow: string) => {
     setBusy(true);
     setError("");
@@ -56,9 +62,9 @@ export function RelatedNotes({
       </p>
       <ErrorMessage message={error} />
       {!items.length && <p>暂未找到有足够共同词语的资料。</p>}
-      {items
-        .filter((n) => !ignored.includes(n.id + n.content_hash))
-        .map((n) => (
+      {visible.map((n) => {
+        const linked = links?.has(n.id) ?? false;
+        return (
           <article className="ai-action-card" key={n.id}>
             <Link to={`/notes/${n.id}`}>{n.title}</Link>
             <small> · {n.path.join(" / ")}</small>
@@ -68,16 +74,14 @@ export function RelatedNotes({
               {onInsert && (
                 <button
                   className="secondary"
-                  disabled={referencedNotes(note.body).has(n.id)}
+                  disabled={linked}
                   onClick={() =>
                     onInsert(
                       `[${n.title.replace(/[\[\]\\\r\n]/g, " ")}](note:${n.id})`,
                     )
                   }
                 >
-                  {referencedNotes(note.body).has(n.id)
-                    ? "已建立引用"
-                    : "在正文插入引用"}
+                  {linked ? "已建立引用" : "在正文插入引用"}
                 </button>
               )}
               <button
@@ -104,7 +108,8 @@ export function RelatedNotes({
               </button>
             </div>
           </article>
-        ))}
+        );
+      })}
     </details>
   );
 }

@@ -9,7 +9,7 @@ import { canReviewOriginals } from "../data/listing";
 import { reviewDeviceAssets } from "../data/uploads";
 import { Inspector } from "./Inspector";
 import { ServerAnalysis } from "./ServerAI";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { patchNote } from "../data/commands";
@@ -487,6 +487,13 @@ export function References({
   const { data } = useLibrary();
   const navigate = useNavigate();
   const [id, setId] = useState("");
+  const demoLinks = useMemo(
+    () =>
+      demoMode
+        ? data!.notes.filter((n) => referencedNotes(n.body).has(note.id))
+        : null,
+    [data!.notes, note.id],
+  );
   const [backlinks, setBacklinks] = useState<
       {
         id: string;
@@ -539,14 +546,12 @@ export function References({
       <hr />
       <h3>引用这篇笔记</h3>
       <ErrorMessage message={referenceError} />
-      {demoMode
-        ? data!.notes
-            .filter((n) => referencedNotes(n.body).has(note.id))
-            .map((n) => (
-              <button key={n.id} onClick={() => navigate("/notes/" + n.id)}>
-                {n.title}
-              </button>
-            ))
+      {demoLinks
+        ? demoLinks.map((n) => (
+            <button key={n.id} onClick={() => navigate("/notes/" + n.id)}>
+              {n.title}
+            </button>
+          ))
         : backlinks.map((n) => (
             <section key={n.id}>
               <strong>

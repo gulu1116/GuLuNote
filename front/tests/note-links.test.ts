@@ -28,3 +28,19 @@ it("leaves code, IME, escaped marks and ordinary slashes untouched", () => {
   expect(referencedNotes(link).has(id)).toBe(true);
   expect(richDocument(link).serialize(richDocument(link).content)).toBe(link);
 });
+
+it("resolves later definitions in link order without carrying over the previous note", () => {
+  const first = "00000000-0000-4000-8000-000000000001";
+  const second = "00000000-0000-4000-8000-000000000002";
+  const source = [
+    "[a][label] [b](note:" + second + ") [c][label] ![image][ignored]",
+    "",
+    "[label]: note:" + first,
+    "[ignored]: note:00000000-0000-4000-8000-000000000003",
+  ].join("\n");
+  expect([...referencedNotes(source)]).toEqual([first, second]);
+  expect([...referencedNotes("[a][label]")]).toEqual([]);
+  expect([...referencedNotes("[link](&#110;ote:" + second + ")")]).toEqual([
+    second,
+  ]);
+});
