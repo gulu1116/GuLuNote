@@ -1,3 +1,4 @@
+import { groupBy } from "../lib/group-by";
 import { openDB } from "idb";
 import { checksum } from "./upload-anchor";
 import { type LibraryData, type Note } from "./types";
@@ -26,19 +27,9 @@ export const cacheMatches = (
 type CacheData = Pick<LibraryData, "notes" | "versions" | "assets">;
 type BodyBundle = Pick<CacheData, "versions" | "assets"> & { note: Note };
 
-function byOwner<T extends { noteId: string }>(rows: T[]) {
-  const index = new Map<string, T[]>();
-  for (const row of rows) {
-    const group = index.get(row.noteId);
-    if (group) group.push(row);
-    else index.set(row.noteId, [row]);
-  }
-  return index;
-}
-
 export function groupBodies(data: Pick<CacheData, "versions" | "assets">) {
-  const versions = byOwner(data.versions);
-  const assets = byOwner(data.assets);
+  const versions = groupBy(data.versions, (row) => row.noteId);
+  const assets = groupBy(data.assets, (row) => row.noteId);
   return (note: Note): BodyBundle => ({
     note,
     versions: versions.get(note.id) || [],

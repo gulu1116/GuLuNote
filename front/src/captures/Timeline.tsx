@@ -1,3 +1,4 @@
+import { groupBy } from "../lib/group-by";
 import { isNetworkError } from "../lib/network-errors";
 import { Periods } from "./Periods";
 import { normalizePlanDate, plainText, shiftPlanDate } from "../lib/domain";
@@ -574,11 +575,7 @@ export function CapturePage() {
   const rows = (page?.items || []).filter(
     (row) => !picked || row.day_key === day,
   );
-  const groups = new Map<string, Capture[]>();
-  for (const row of rows) {
-    if (!groups.has(row.day_key)) groups.set(row.day_key, []);
-    groups.get(row.day_key)!.push(row);
-  }
+  const groups = groupBy(rows, (row) => row.day_key);
   function resetFilters() {
     query("");
     filter(false);

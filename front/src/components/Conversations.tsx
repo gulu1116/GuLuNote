@@ -1,3 +1,4 @@
+import { groupBy } from "../lib/group-by";
 import { useEffect, useRef, useState } from "react";
 import { api, write } from "../data/session";
 import { conversationGroup, conversationPurposes } from "../lib/conversations";
@@ -111,14 +112,9 @@ export function Conversations({
       window.removeEventListener("focus", focus);
     };
   }, []);
-  const groups = new Map<string, Conversation[]>();
-  for (const c of items) {
-    const key = conversationGroup(
-      c.updated_at,
-      data!.preferences.timezone || "Asia/Shanghai",
-    );
-    groups.set(key, [...(groups.get(key) || []), c]);
-  }
+  const groups = groupBy(items, (c) =>
+    conversationGroup(c.updated_at, data!.preferences.timezone || "Asia/Shanghai"),
+  );
   return (
     <div className="conversation-sidebar">
       {onNew && (

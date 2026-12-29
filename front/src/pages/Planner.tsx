@@ -1,3 +1,4 @@
+import { groupBy } from "../lib/group-by";
 import { taskPlan } from "../components/task-plan";
 import { ReminderPanel } from "../components/Reminders";
 import { Actions, TaskTime, useTaskAction } from "../components/Actions";
@@ -386,17 +387,15 @@ export function Planner() {
       </div>
     </div>
   );
-  const grouped = new Map<string, Task[]>();
-  for (const t of showDone ? rows : todo) {
-    const key = taskOverdue({ ...t, done: false }, now)
+  const grouped = groupBy(showDone ? rows : todo, (t) =>
+    taskOverdue({ ...t, done: false }, now)
       ? "逾期"
       : t.period === "none"
         ? t.startAt || t.endAt
           ? "已排期"
           : "未安排"
-        : displayPlanLabel(t.period, t.date);
-    grouped.set(key, [...(grouped.get(key) || []), t]);
-  }
+        : displayPlanLabel(t.period, t.date),
+  );
   const toolbar = (
     <div className="planner-toolbar">
       {!custom && (
