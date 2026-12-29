@@ -1,3 +1,4 @@
+import { useSubmission } from "../hooks/submission";
 import { discard } from "../lib/confirm";
 import { savePendingEditors } from "../data/pending-editor";
 import { useEffect, useRef, useState } from "react";
@@ -32,10 +33,12 @@ export function DirectoryTransfer({
   const [files, setFiles] = useState<PendingFile[]>([]);
   const [kind, setKind] = useState("markdown"),
     [policy, setPolicy] = useState("rename");
-  const [busy, setBusy] = useState(false),
-    [error, setError] = useState("");
+  const { busy, setBusy, error, setError, submit } = useSubmission();
+  const counts = { imported: 0, skipped: 0, pending: 0 };
+  for (const file of files) counts[file.status]++;
+  const pending = counts.pending > 0;
   const running = useRef(false);
-  useBeforeUnload(busy || files.some((f) => f.status === "pending"));
+  useBeforeUnload(busy || pending);
   useEffect(() => {
     if (demoMode) {
       setTarget(folderId || "root");
@@ -60,7 +63,7 @@ export function DirectoryTransfer({
   const close = async () => {
     if (
       !busy &&
-      (!files.some((f) => f.status === "pending") ||
+      (!pending ||
         (await discard("还有未导入的文件，关闭并放弃本次选择？", "放弃选择")))
     )
       onClose();
@@ -132,20 +135,14 @@ export function DirectoryTransfer({
           <button
             className="primary"
             disabled={busy || !target || demoMode}
-            onClick={async () => {
-              setBusy(true);
-              setError("");
-              try {
+            onClick={() =>
+              submit(async () => {
                 await savePendingEditors();
                 await exportServer("folder_zip", target);
                 notify("目录笔记包已生成");
                 onClose();
-              } catch (e) {
-                setError((e as Error).message);
-              } finally {
-                setBusy(false);
-              }
-            }}
+              })
+            }
           >
             {busy ? "正在生成笔记包…" : "导出目录 ZIP"}
           </button>
@@ -157,14 +154,14 @@ export function DirectoryTransfer({
             <div className="segmented" aria-label="导入类型">
               <button
                 className={kind === "markdown" ? "selected" : ""}
-                disabled={busy || files.some((f) => f.status === "pending")}
+                disabled={busy || pending}
                 onClick={() => setKind("markdown")}
               >
                 Markdown 文件
               </button>
               <button
                 className={kind === "archive" ? "selected" : ""}
-                disabled={busy || files.some((f) => f.status === "pending")}
+                disabled={busy || pending}
                 onClick={() => setKind("archive")}
               >
                 GuLuNote 笔记包
@@ -185,13 +182,11 @@ export function DirectoryTransfer({
                 accept=".md,.markdown,.txt"
                 aria-label="选择要导入的笔记"
                 disabled={busy}
-                onChange={async (e) => {
+                onChange={(e) => {
                   const picked = Array.from(e.target.files || []);
                   e.target.value = "";
                   if (!picked.length) return;
-                  setError("");
-                  setBusy(true);
-                  try {
+                  return submit(async () => {
                     if (
                       picked.length > 100 ||
                       picked.reduce((n, f) => n + f.size, 0) > 20 * 1024 * 1024
@@ -199,28 +194,22 @@ export function DirectoryTransfer({
                       throw Error("每批最多 100 篇、合计 20 MiB");
                     const decoded = await Promise.all(
                       picked.map(async (f) => {
-                        if (!/\.(md|markdown|txt)$/i.test(f.name))
+                        const extension = /\.(md|markdown|txt)$/i.exec(f.name);
+                        if (!extension)
                           throw Error("请选择 Markdown 或文本文件");
                         const body = new TextDecoder("utf-8", {
                           fatal: true,
                         }).decode(await f.arrayBuffer());
                         return {
                           id: uid(),
-                          title:
-                            f.name
-                              .replace(/\.(md|markdown|txt)$/i, "")
-                              .slice(0, 512) || "未命名笔记",
+                          title: f.name.slice(0, Math.min(extension.index, 512)) || "未命名笔记",
                           body,
                           status: "pending" as const,
                         };
                       }),
                     );
                     setFiles(decoded);
-                  } catch (e) {
-                    setError((e as Error).message);
-                  } finally {
-                    setBusy(false);
-                  }
+                  });
                 }}
               />
               {!!files.length && (
@@ -231,9 +220,7 @@ export function DirectoryTransfer({
                       className="form-input"
                       aria-label="同名笔记处理"
                       value={policy}
-                      disabled={
-                        busy || files.some((f) => f.status !== "pending")
-                      }
+                      disabled={busy || counts.pending !== files.length}
                       onChange={(e) => setPolicy(e.target.value)}
                     >
                       <option value="rename">保留原笔记，重命名导入</option>
@@ -255,12 +242,12 @@ export function DirectoryTransfer({
                     ))}
                   </ul>
                   <p role="status">
-                    {files.filter((f) => f.status === "imported").length}{" "}
+                    {counts.imported}{" "}
                     篇已导入，
-                    {files.filter((f) => f.status === "skipped").length}{" "}
+                    {counts.skipped}{" "}
                     篇已跳过
                   </p>
-                  {files.some((f) => f.status === "pending") ? (
+                  {pending ? (
                     <button
                       className="primary"
                       disabled={busy || !target}

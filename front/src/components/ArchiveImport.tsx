@@ -1,3 +1,4 @@
+import { useSubmission } from "../hooks/submission";
 import { useEffect, useState } from "react";
 import { useLibrary } from "../data/context";
 import { write } from "../data/session";
@@ -25,8 +26,7 @@ export function ArchiveImport({
       preview_token: string;
       notes: Array<{ title: string; path: string }>;
     }>();
-  const [error, setError] = useState(""),
-    [busy, setBusy] = useState(false);
+  const { busy, error, submit } = useSubmission();
   useEffect(() => {
     onBusy(busy);
   }, [busy, onBusy]);
@@ -55,11 +55,9 @@ export function ArchiveImport({
           const file = e.target.files?.[0];
           e.target.value = "";
           if (!file) return;
-          setBusy(true);
-          setError("");
-          setPreview(undefined);
-          setMode("notes");
-          void (async () => {
+          void submit(async () => {
+            setPreview(undefined);
+            setMode("notes");
             if (file.size > 64 * 1024 * 1024)
               throw Error("便携笔记包不能超过64MiB");
             const encoded = await new Promise<string>((resolve, reject) => {
@@ -75,9 +73,7 @@ export function ArchiveImport({
                 target_folder_id: target || null,
               }),
             );
-          })()
-            .catch((e) => setError(e.message))
-            .finally(() => setBusy(false));
+          });
         }}
       />
       {preview && (
@@ -132,30 +128,26 @@ export function ArchiveImport({
             disabled={
               busy || (!preview.notes.length && projectMode === "notes")
             }
-            onClick={() => {
-              setBusy(true);
-              setError("");
-              void writeRecoverable(
-                `/imports/${preview.transfer_id}/commit`,
-                {
-                  preview_token: preview.preview_token,
-                  conflict_policy: projectMode === "copy" ? "rename" : policy,
-                  project_mode: projectMode,
-                },
-                preview.transfer_id,
-              )
-                .then(async (r) => {
-                  setPreview(undefined);
-                  await reload();
-                  notify(
-                    r.project_id
-                      ? "项目已保存，可在项目与领域中打开"
-                      : `已导入 ${r.imported.length} 篇，跳过 ${r.skipped.length} 篇`,
-                  );
-                })
-                .catch((e) => setError(e.message))
-                .finally(() => setBusy(false));
-            }}
+            onClick={() =>
+              submit(async () => {
+                const r = await writeRecoverable(
+                  `/imports/${preview.transfer_id}/commit`,
+                  {
+                    preview_token: preview.preview_token,
+                    conflict_policy: projectMode === "copy" ? "rename" : policy,
+                    project_mode: projectMode,
+                  },
+                  preview.transfer_id,
+                );
+                setPreview(undefined);
+                await reload();
+                notify(
+                  r.project_id
+                    ? "项目已保存，可在项目与领域中打开"
+                    : `已导入 ${r.imported.length} 篇，跳过 ${r.skipped.length} 篇`,
+                );
+              })
+            }
           >
             确认导入
           </button>

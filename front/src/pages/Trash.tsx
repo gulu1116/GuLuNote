@@ -1,3 +1,4 @@
+import { useSubmission } from "../hooks/submission";
 import { receiptPath, validCounter } from "../data/operations";
 import { CaptureTrash } from "../captures";
 import { capabilities } from "../data/session";
@@ -36,6 +37,17 @@ type Preview = {
   folders: number;
 };
 
+function useLive() {
+  const live = useRef(false);
+  useLayoutEffect(() => {
+    live.current = true;
+    return () => {
+      live.current = false;
+    };
+  }, []);
+  return live;
+}
+
 export function Trash() {
   const { reload } = useLibrary();
   const [retention, setRetention] = useState({ value: 0, revision: "0" });
@@ -46,18 +58,11 @@ export function Trash() {
   } | null>(null);
   const [unresolved, setUnresolved] = useState<StoredRestore[]>([]);
   const [receiptNotice, setReceiptNotice] = useState("");
-  const live = useRef(false);
-  useLayoutEffect(() => {
-    live.current = true;
-    return () => {
-      live.current = false;
-    };
-  }, []);
+  const live = useLive();
   const [query, setQuery] = useState("");
   const [items, setItems] = useState<Item[]>([]);
-  const [error, setError] = useState("");
+  const { busy, setBusy, error, setError, submit } = useSubmission();
   const [loaded, setLoaded] = useState(false);
-  const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState<Preview | null>(null);
   const load = async () => {
     const [trash, settings] = await Promise.all([
@@ -75,12 +80,11 @@ export function Trash() {
     setLoaded(true);
     setError("");
   };
-  useEffect(() => {
-    void load().catch((e) => setError(e.message));
-  }, []);
+  const refresh = () => void load().catch((e) => setError(e.message));
+  useEffect(refresh, []);
   const closeRestore = () => {
     setRecover(null);
-    void load().catch((e) => setError(e.message));
+    refresh();
   };
   const checkReceipt = async (entry: StoredRestore) => {
     setBusy(true);
@@ -97,19 +101,12 @@ export function Trash() {
       if (live.current) setBusy(false);
     }
   };
-  const act = async (fn: () => Promise<unknown>) => {
-    setBusy(true);
-    setError("");
-    try {
+  const act = (fn: () => Promise<unknown>) =>
+    submit(async () => {
       await fn();
       await reload();
       await load();
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
   const term = query.trim().toLocaleLowerCase();
   const matches = items.filter((item) =>
     item.title.toLocaleLowerCase().includes(term),
@@ -128,7 +125,7 @@ export function Trash() {
       />
       <ErrorMessage
         message={error}
-        retry={() => void load().catch((e) => setError(e.message))}
+        retry={refresh}
       />
       <div className="manage-search">
         <Icon name="search" />
@@ -812,13 +809,7 @@ export function RecoverNote({
   const [item, setItem] = useState<ReviewedRestore | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
-  const live = useRef(false);
-  useLayoutEffect(() => {
-    live.current = true;
-    return () => {
-      live.current = false;
-    };
-  }, []);
+  const live = useLive();
   const current = () => live.current && scope === recoveryScope();
   const [pending, setPending] = useState(false);
   const [reservation, setReservation] = useState<StoredRestore>();

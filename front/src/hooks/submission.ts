@@ -24,5 +24,5 @@ export function useSubmission({ clearOnStart = true } = {}) {
     }
   }
 
-  return { busy, error, setError, submit };
+  return { busy, setBusy, error, setError, submit };
 }
