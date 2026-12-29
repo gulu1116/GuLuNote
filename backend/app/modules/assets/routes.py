@@ -262,7 +262,7 @@ def register(app):
         return write_command(
             request,
             cmd,
-            lambda tx: service.complete(db, tx, id),
+            lambda tx, upload: service.complete(db, tx, upload),
             read_guard=lambda tx: service.get_upload(tx, id),
         )
 

@@ -1,7 +1,6 @@
 from fastapi import Request
 from fastapi.encoders import jsonable_encoder
 from app.http import response, write_command
-from app.modules.notes import service as notes
 from . import service
 
 
@@ -19,8 +18,8 @@ def register(app):
 
     @app.post("/api/v1/writing/{nid}")
     def modify(nid: str, cmd: service.Edit, request: Request):
-        def guard(tx):
-            service.enabled(tx.conn, tx.library)
-            notes.get(tx.conn, tx.lid, nid)
-
-        return write_command(request, cmd, lambda tx: service.submit(db, tx, nid, cmd), read_guard=guard)
+        return write_command(
+            request, cmd,
+            lambda tx, note: service.submit(db, tx, note, cmd),
+            read_guard=lambda tx: service.get_note(tx.conn, tx.library, nid),
+        )

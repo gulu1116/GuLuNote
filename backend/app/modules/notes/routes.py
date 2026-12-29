@@ -93,13 +93,7 @@ def register(app):
     db = app.state.db
 
     def write_note(request, cmd, id, action):
-        note = None
-
-        def read(tx):
-            nonlocal note
-            note = service.get(tx.conn, tx.lid, id)
-
-        return write_command(request, cmd, lambda tx: action(tx, note), read_guard=read)
+        return write_command(request, cmd, action, read_guard=lambda tx: service.get(tx.conn, tx.lid, id))
 
     from . import structure
     structure.register(app, write_note)

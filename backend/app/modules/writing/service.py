@@ -12,7 +12,7 @@ from app.infrastructure.edit import check
 from app.modules import features
 from app.modules.notes import service as notes
 from app.modules.notes.document_parser import Markdown, parse
-from app.modules.notes.editing import detail
+from app.modules.notes.proofs import note_proof
 from .progress import achieve, latest, word_count as word_count
 from .schema import drafts, goals
 
@@ -29,19 +29,19 @@ class Edit(Expected):
     deadline: date | None = None
 
 
-def enabled(conn, lib):
+def get_note(conn, lib, nid):
     require(
         features.local(conn, lib)["writing_enabled"]["value"],
         "FEATURE_DISABLED",
         "Writing disabled",
         403,
     )
+    return notes.get(conn, lib["id"], nid)
 
 
 def read(conn, lib, nid):
-    enabled(conn, lib)
+    get_note(conn, lib, nid)
     lid = lib["id"]
-    notes.get(conn, lid, nid)
     goal = latest(conn, lid, nid)
     rows = conn.execute(
         select(drafts)
@@ -56,9 +56,10 @@ def read(conn, lib, nid):
     )
 
 
-def submit(db, tx, nid, cmd):
-    n = detail(db, tx.conn, tx.library, nid)
-    check(cmd, n, cmd.expected_revision)
+def submit(db, tx, n, cmd):
+    nid = n["id"]
+    proof = note_proof(db, tx.conn, tx.library, notes.public(n))
+    check(cmd, proof, cmd.expected_revision)
     action = cmd.action
     text = n["markdown"]
     result = {}
@@ -86,7 +87,7 @@ def submit(db, tx, nid, cmd):
                 created_at=now(),
             )
         )
-        achieve(tx, nid, Markdown(n["markdown"]))
+        achieve(tx, nid, Markdown(text))
     else:
         draft = None
         if action in ("insert", "replace", "delete", "edit"):

@@ -116,8 +116,8 @@ def transact(db, command, route, action, *, status=200, read_guard=None):
             "LIBRARY_EPOCH_CHANGED",
             "Export the draft before reconnecting",
         )
-        if read_guard:
-            read_guard(tx)
+        # Run before receipt lookup, including replays. Only a fresh command consumes the row.
+        guarded = read_guard(tx) if read_guard else None
         row = lookup(tx, tx.operation_id)
         if row:
             if row["route"] is None:
@@ -149,7 +149,7 @@ def transact(db, command, route, action, *, status=200, read_guard=None):
                 "Refresh permissions and confirm again",
                 403,
             )
-        result = action(tx)
+        result = action(tx, guarded) if read_guard else action(tx)
         tx.flush_head()
         conn.execute(
             receipts.insert().values(

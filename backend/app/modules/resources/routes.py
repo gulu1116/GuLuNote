@@ -139,7 +139,7 @@ def register(app):
         return write_command(
             request,
             cmd,
-            lambda tx: fn(tx, *args, cmd),
+            lambda tx, _: fn(tx, *args, cmd),
             read_guard=check,
             legacy_route="POST " + request.url.path,
         )

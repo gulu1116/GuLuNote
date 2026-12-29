@@ -120,8 +120,8 @@ def create(tx, cmd):
     return {"upload_id": id}
 
 
-def complete(db, tx, id):
-    u = get_upload(tx, id)
+def complete(db, tx, u):
+    id = u["id"]
     if u["state"] == "finalized":
         return {"asset_id": u["reserved_asset_id"], "state": "ready"}
     require(u["state"] == "received", "UPLOAD_NOT_READY", "上传尚未完整接收", 422)
