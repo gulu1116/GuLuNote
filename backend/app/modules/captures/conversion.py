@@ -22,7 +22,7 @@ from app.modules.assets.schema import assets, refs
 from app.modules.assets.service import intact_original
 from app.modules.catalog import service as catalog
 from app.modules.catalog.schema import tags
-from app.modules.notes import editing, lifecycle, service as notes
+from app.modules.notes import editing, impact, lifecycle, service as notes
 from app.modules.notes.document_parser import TEMPLATES, parse
 from app.modules.notes.commands import Metadata, NoteDraft
 from app.modules.properties import NoteType
@@ -222,9 +222,10 @@ def target_hash(db, tx, kind, tid):
         captures.c.library_id == tx.lid, captures.c.source_id == tid).order_by(captures.c.capture_id)))
     derived = list(tx.conn.scalars(select(v.c.id).where(v.c.library_id == tx.lid,
         v.c.source_type == "note", v.c.source_id == tid, v.c.undone_at.is_(None)).order_by(v.c.id)))
-    impact = lifecycle.impact(tx, "note", tid, recycling=True)[0]
+    scope = impact.Scope.note(tid, row["revision"])
+    signature, _ = impact.evaluate(tx, [scope])[tid]
     return digest([note_proof(db, tx.conn, tx.library, notes.public(row))["state_hash"],
-                   impact, linked, derived])
+                   signature, linked, derived])
 
 
 def result(row):
@@ -327,8 +328,9 @@ def undo(db, tx, cid, cmd):
         if row["target_type"] == "task":
             tasks.transition(tx, tasks.find(tx.conn, tx.lid, tid), "delete")
         else:
-            lifecycle.recycle(tx, tid, "note", cmd.model_copy(
-                update={"expected_revision": str(row["target_revision"])}))
+            scope = impact.load(tx, "note", tid, recycling=True)
+            require(scope.revision == int(row["target_revision"]), "REVISION_CONFLICT", "对象已变化，请刷新")
+            lifecycle.recycle(tx, scope)
     tx.conn.execute(update(v).where(v.c.library_id == tx.lid, v.c.id == cid).values(undone_at=now()))
     tx.change("conversion", cid, 2, "delete")
     tx.event("conversion", cid, "undo", 1, 2, delta={"recycled": snapshot["can_recycle"]})

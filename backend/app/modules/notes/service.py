@@ -1,8 +1,7 @@
 from app.worker.registry import handlers
-from datetime import timedelta
 from sqlalchemy import select, update, delete
 from app.core.errors import require, Problem
-from app.core.types import uid, now, iso, content_hash, digest
+from app.core.types import uid, now, iso, content_hash
 from app.infrastructure.schema import cursors, settings, tombstones
 from app.modules.catalog.schema import folders, sections, closure, note_tags
 from app.modules.catalog.queries import blocked_descendants
@@ -236,94 +235,6 @@ def restore(tx, current, version, op, previous_ids, document):
     return {"id": id, "revision": str(revision), "snapshot_id": snapshot, "event_id": event_id}
 
 
-def dependencies(tx, kind, id, *, recycling=False):
-    fs = []
-    trashed = kind.startswith("trash_")
-    kind = kind.removeprefix("trash_")
-    if kind == "folder":
-        f = (
-            tx.conn.execute(
-                select(folders).where(folders.c.id == id, folders.c.library_id == tx.lid)
-            )
-            .mappings()
-            .first()
-            if trashed
-            else folder(tx.conn, tx.lid, id)
-        )
-        require(
-            f and (not trashed or f["state"] == "trashed"), "NOT_FOUND", "回收站对象不存在", 404
-        )
-        require(not f["is_root"], "ROOT_PROTECTED", "系统根不可删除")
-        descendants = tx.conn.execute(
-            select(folders.c.id, folders.c.state)
-            .join(closure, closure.c.descendant_id == folders.c.id)
-            .where(closure.c.ancestor_id == id, closure.c.library_id == tx.lid,
-                   folders.c.library_id == tx.lid)
-        ).all()
-        members = tx.conn.execute(
-            select(notes.c.id, notes.c.revision, notes.c.state).where(
-                notes.c.library_id == tx.lid,
-                notes.c.folder_id.in_([fid for fid, _ in descendants]))
-        ).all()
-        require(all(state != "deleting" for _, state in descendants)
-                and all(state != "deleting" for _, _, state in members),
-                "DELETE_IN_PROGRESS", "子项正在清理，请完成后重新预览")
-        fs = [fid for fid, state in descendants if not recycling or state == "active"]
-        ns = [(nid, rev) for nid, rev, state in members if not recycling or state == "active"]
-    else:
-        n = (
-            tx.conn.execute(select(notes).where(notes.c.id == id, notes.c.library_id == tx.lid))
-            .mappings()
-            .first()
-            if trashed
-            else get(tx.conn, tx.lid, id)
-        )
-        require(
-            n and (not trashed or n["state"] == "trashed"), "NOT_FOUND", "回收站对象不存在", 404
-        )
-        ns = [(id, n["revision"])]
-    ids = [n[0] for n in ns]
-    vs = list(tx.conn.execute(select(versions.c.id).where(versions.c.note_id.in_(ids))).scalars())
-    extra = []
-    from app.infrastructure.schema import metadata as tables
-
-    if "assets" in tables.tables:
-        a = tables.tables["assets"]
-        extra = [
-            tuple(r)
-            for r in tx.conn.execute(select(a.c.id, a.c.state).where(a.c.owner_note_id.in_(ids)))
-        ]
-    return (
-        fs,
-        ids,
-        digest(
-            [tx.head["tree_revision"], sorted(tuple(row) for row in ns), sorted(vs), sorted(extra)]
-        ),
-    )
-
-
-def preview(tx, cmd):
-    from .lifecycle import impact
-    h, counts = impact(tx, cmd.target_type, cmd.target_id)
-    id = uid()
-    tx.conn.execute(
-        previews.insert().values(
-            id=id,
-            library_id=tx.lid,
-            epoch=tx.epoch,
-            target_type=cmd.target_type,
-            target_id=cmd.target_id,
-            dependency_hash=h,
-            expires_at=now() + timedelta(minutes=5),
-        )
-    )
-    return {
-        "preview_token": id,
-        **counts,
-        "warning": "永久删除，没有回收站",
-    }
-
-
 def delete_confirm(tx, cmd):
     p = (
         tx.conn.execute(
@@ -337,9 +248,12 @@ def delete_confirm(tx, cmd):
         .first()
     )
     require(p and p["target_type"] in {"note", "folder", "trash_note", "trash_folder"} and p["expires_at"] > now(), "TREE_CHANGED", "删除预览已过期")
-    from .lifecycle import availability, impact
-    fs, ns, _ = dependencies(tx, p["target_type"], p["target_id"])
-    h, _ = impact(tx, p["target_type"], p["target_id"])
+    from . import impact
+    from .lifecycle import availability
+
+    scope = impact.load(tx, p["target_type"], p["target_id"])
+    h, _ = impact.evaluate(tx, [scope])[scope.id]
+    fs, ns = list(scope.folders), list(scope.notes)
     require(h == p["dependency_hash"], "TREE_CHANGED", "内容或附件已改变，请重新预览")
     with availability(tx, ns, False):
         tx.conn.execute(update(notes).where(notes.c.id.in_(ns)).values(state="deleting"))

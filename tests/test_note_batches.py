@@ -243,3 +243,34 @@ def test_tag_created_inside_failed_savepoint_is_not_reused(client, db, monkeypat
             nid: {"tag_ids": [[], [attempts[nid]]], "batch_id": batch["batch_id"]}
             for nid in [second, third]}
     assert client.get("/api/v1/notes/" + failed).json()["data"]["revision"] == "1"
+
+
+def test_trash_checks_current_links_once_for_the_whole_selection(client, db, sql_calls):
+    from test_notes import post
+
+    reads = []
+    for size in (2, 12):
+        rows = [post(client, "/notes", title=str(i), markdown=f"keep-{i}").json()["data"]
+                for i in range(size)]
+        selected = {r["id"]: r["revision"] for r in rows}
+        lid, first = rows[0]["library_id"], rows[0]["id"]
+        post(client, "/notes", markdown=f"[already](note:{first})")
+        sql_calls.clear()
+        batch = post(client, "/notes/batch-preview", action="trash", library_id=lid,
+                     selected=selected).json()["data"]
+        preview_reads = sum(s.startswith("SELECT") for s in sql_calls)
+        assert {k: v["backlinks"] for k, v in batch["impacts"].items()} == {
+            nid: int(nid == first) for nid in selected}
+        post(client, "/notes", markdown=f"[late](note:{first})")
+        args = dict(operation_id=uid(), library_id=lid, batch_id=batch["batch_id"], note_ids=list(selected))
+        sql_calls.clear()
+        result = post(client, "/notes/batch", **args).json()["data"]
+        reads.append((preview_reads, sum(s.startswith("SELECT") for s in sql_calls)))
+        assert result["items"] == {nid: "PREVIEW_CHANGED" if nid == first else "success" for nid in selected}
+        assert post(client, "/notes/batch", **args).json()["data"] == result
+        with db.engine.connect() as conn:
+            stored = {n.id: (n.markdown, n.state, n.trash_group_id) for n in conn.execute(
+                select(notes).where(notes.c.id.in_(selected)))}
+        assert stored == {r["id"]: (r["markdown"], "trashed", r["id"]) if i
+                          else (r["markdown"], "active", None) for i, r in enumerate(rows)}
+    assert reads[0] == reads[1]

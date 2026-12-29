@@ -15,7 +15,7 @@ from app.modules.catalog.queries import blocked_descendants
 from app.modules.catalog.service import location, require_folder
 from app.http import write_command
 from app.modules.catalog.schema import folders, note_tags, sections, tags
-from . import lifecycle, editing
+from . import editing, impact, lifecycle
 from .schema import batches, batch_items, notes
 
 
@@ -131,16 +131,20 @@ def preview(tx, cmd):
     if cmd.matching:
         params["matching"] = cmd.matching.model_dump()
     bid, expiry = uid(), now() + timedelta(minutes=5)
-    reasons, _ = eligibility(tx, params, selected)
+    reasons, current = eligibility(tx, params, selected)
     groups = {"ready": [], "conflict": [], "skipped": []}
-    rows, impacts = [], {}
+    rows, scopes = [], []
     for nid, rev in selected.items():
         status = ("skipped" if reasons.get(nid) == "NO_CHANGES" else
                   "conflict" if nid in reasons else "ready")
         if status == "ready" and cmd.action == "trash":
-            params["dependencies"][nid], impacts[nid] = lifecycle.impact(tx, "note", nid, recycling=True)
+            scopes.append(trash_scope(tx, current[nid]))
         rows.append(dict(batch_id=bid, note_id=nid, revision=int(rev), status=status))
         groups[status].append(nid)
+    impacts = {}
+    for nid, (signature, counts) in impact.evaluate(tx, scopes).items():
+        params["dependencies"][nid] = signature
+        impacts[nid] = counts
     tx.conn.execute(batches.insert().values(
         id=bid, library_id=tx.lid, epoch=tx.epoch, parameters=params, expires_at=expiry))
     tx.conn.execute(batch_items.insert(), rows)
@@ -191,7 +195,7 @@ def confirm(tx, cmd):
     ready = {nid: rev for nid, rev in pending.items() if nid not in reasons}
     successful = []
     if params["action"] == "trash":
-        trash(tx, params, result, ready)
+        trash(tx, params, result, [current[nid] for nid in ready])
     else:
         labels = editing.labels(tx.conn, tx.lid, ready) if params["action"] in {"add", "remove"} else {}
         resolved = None
@@ -223,19 +227,29 @@ def confirm(tx, cmd):
     return data
 
 
+def trash_scope(tx, row):
+    require_folder(row.folder_owner == tx.lid, row.blocked)
+    return impact.Scope.note(row.id, row.revision)
+
+
 def trash(tx, params, result, items):
-    # 在改变任何成员前复核全部依赖，同一任务跨多篇只更新一次。
-    valid = {}
-    for nid, revision in items.items():
+    # Verify every dependency before mutating any member. Shared tasks change only once.
+    scopes = []
+    for row in items:
         try:
-            signature, _ = lifecycle.impact(tx, "note", nid, recycling=True)
-            require(signature == params["dependencies"][nid], "PREVIEW_CHANGED", "Recheck links")
-            valid[nid] = SimpleNamespace(expected_revision=str(revision))
+            scopes.append(trash_scope(tx, row))
         except Problem as exc:
-            result[nid] = exc.code
+            result[row.id] = exc.code
+    signatures = impact.evaluate(tx, scopes)
+    valid = {}
+    for scope in scopes:
+        if signatures[scope.id][0] != params["dependencies"][scope.id]:
+            result[scope.id] = "PREVIEW_CHANGED"
+        else:
+            valid[scope.id] = scope
     with lifecycle.availability(tx, valid, False):
-        for nid, command in valid.items():
-            lifecycle.recycle(tx, nid, "note", command)
+        for nid, scope in valid.items():
+            lifecycle.recycle(tx, scope)
             result[nid] = "success"
 
 

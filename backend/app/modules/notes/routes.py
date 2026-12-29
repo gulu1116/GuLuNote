@@ -220,7 +220,7 @@ def register(app):
 
     @app.post("/api/v1/recycle-previews")
     def recycle_preview(cmd: Preview, request: Request):
-        return write_command(request, cmd, lambda tx: lifecycle.preview(tx, cmd))
+        return write_command(request, cmd, lambda tx: lifecycle.preview(tx, cmd.target_type, cmd.target_id, recycling=True))
 
     @app.post("/api/v1/notes/{id}/trash")
     def trash_note(id: str, cmd: Recycle, request: Request):
@@ -319,12 +319,8 @@ def register(app):
 
     @app.post("/api/v1/trash/previews")
     def purge_preview(cmd: Preview, request: Request):
-        from types import SimpleNamespace
-
         return write_command(
-            request,
-            cmd,
-            lambda tx: service.preview(tx, SimpleNamespace(target_type='trash_' + cmd.target_type, target_id=cmd.target_id)),
+            request, cmd, lambda tx: lifecycle.preview(tx, "trash_" + cmd.target_type, cmd.target_id)
         )
 
     @app.get("/api/v1/notes/{id}")
@@ -486,7 +482,7 @@ def register(app):
 
     @app.post("/api/v1/deletion-previews")
     def preview(cmd: Preview, request: Request):
-        return write_command(request, cmd, lambda tx: service.preview(tx, cmd))
+        return write_command(request, cmd, lambda tx: lifecycle.preview(tx, cmd.target_type, cmd.target_id))
 
     @app.post("/api/v1/deletions")
     def deletion(cmd: Delete, request: Request):

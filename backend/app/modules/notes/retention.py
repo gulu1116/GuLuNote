@@ -71,7 +71,7 @@ def expire(tx, at):
     if groups:
         with lifecycle.availability(tx, members, False):
             for kind, target in groups:
-                preview = service.preview(tx, SimpleNamespace(target_type=kind, target_id=target))
+                preview = lifecycle.preview(tx, kind, target)
                 service.delete_confirm(
                     tx, SimpleNamespace(preview_token=preview["preview_token"], operation_id=uid())
                 )

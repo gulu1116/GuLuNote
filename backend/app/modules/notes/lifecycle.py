@@ -4,11 +4,11 @@ from contextlib import contextmanager
 from datetime import timedelta
 from sqlalchemy import select, update
 from app.core.errors import require
-from app.core.types import now, uid, digest, iso
+from app.core.types import now, uid, iso
 from app.modules.catalog import service as catalog
 from app.modules.catalog.schema import folders, sections
 from .schema import notes, previews
-from . import service
+from . import impact
 
 
 @contextmanager
@@ -30,53 +30,16 @@ def availability(tx, ids, available):
         del tx.availability_scope
 
 
-def impact(tx, kind, target, *, recycling=False):
-    from app.modules.assets.schema import links, assets, refs, uploads
-    from app.modules.tasks.schema import task_links, tasks
-    from app.modules.captures.schema import period_bindings as p, capture_entries as e
-    from app.modules.ai.schema import rules
-
-    fs, ids, base = service.dependencies(tx, kind, target, recycling=recycling)
-
-    def rows(*columns, where):
-        return sorted(tuple(row) for row in tx.conn.execute(select(*columns).where(where)))
-
-    dep = {
-        "day_records": rows(p.c.note_id, p.c.block_id, p.c.revision,
-                            where=(p.c.library_id == tx.lid) & p.c.note_id.in_(ids)),
-        "capture_entries": rows(e.c.note_id, e.c.capture_id, e.c.block_id, e.c.revision,
-                                where=(e.c.library_id == tx.lid) & e.c.note_id.in_(ids)),
-        "folders": rows(folders.c.id, folders.c.revision, where=folders.c.id.in_(fs)),
-        "backlinks": rows(links.c.source_id, links.c.target_id, notes.c.revision,
-                          where=(links.c.target_id.in_(ids) & (links.c.source_id == notes.c.id))),
-        "tasks": list(map(tuple, tx.conn.execute(select(
-            task_links.c.task_id, task_links.c.note_id, task_links.c.is_broken, tasks.c.revision
-        ).outerjoin(tasks, tasks.c.id == task_links.c.task_id)
-          .where(task_links.c.note_id.in_(ids)).order_by(task_links.c.task_id, task_links.c.note_id)))),
-        "assets": rows(assets.c.id, assets.c.sha256, assets.c.state, where=assets.c.owner_note_id.in_(ids)),
-        "uploads": rows(uploads.c.id, uploads.c.state, where=uploads.c.note_id.in_(ids)),
-        "references": rows(refs.c.asset_id, refs.c.ref_kind, refs.c.ref_owner_id,
-                           where=refs.c.asset_id.in_(select(assets.c.id).where(assets.c.owner_note_id.in_(ids)))),
-        "rules": rows(rules.c.id, rules.c.revision,
-                      where=rules.c.source_folder_id.in_(fs) | rules.c.target_folder_id.in_(fs)),
-    }
-    counts = {"notes": len(ids), **{key: len(value) for key, value in dep.items()}}
-    if recycling and kind == "folder":
-        all_folders, all_notes, _ = service.dependencies(tx, kind, target)
-        counts["previously_trashed"] = len(all_notes) - len(ids)
-        counts["previously_trashed_folders"] = len(all_folders) - len(fs)
-    return digest([tx.lid, tx.epoch, kind, target, base, dep, counts]), counts
-
-
-def preview(tx, cmd):
-    kind, target = cmd.target_type, cmd.target_id
-    root = catalog.folder(tx.conn, tx.lid, target) if kind=="folder" else service.get(tx.conn, tx.lid, target)
-    signature, counts = impact(tx, kind, target, recycling=True)
+def preview(tx, kind, target, *, recycling=False):
+    scope = impact.load(tx, kind, target, recycling=recycling)
+    signature, counts = impact.evaluate(tx, [scope])[target]
     token, expires = uid(), now() + timedelta(minutes=5)
     tx.conn.execute(previews.insert().values(
-        id=token, library_id=tx.lid, epoch=tx.epoch, target_type="recycle_"+kind,
+        id=token, library_id=tx.lid, epoch=tx.epoch, target_type="recycle_" + kind if recycling else kind,
         target_id=target, dependency_hash=signature, expires_at=expires))
-    return dict(counts, preview_token=token, expected_revision=str(root["revision"]), expires_at=iso(expires))
+    if recycling:
+        return dict(counts, preview_token=token, expected_revision=str(scope.revision), expires_at=iso(expires))
+    return {"preview_token": token, **counts, "warning": "永久删除，没有回收站"}
 
 
 def archive(tx, note, value, *, batch_id=None, undo_of=None):
@@ -95,55 +58,41 @@ def archive(tx, note, value, *, batch_id=None, undo_of=None):
 
 
 def trash(tx, id, kind, cmd):
-    signature, _ = impact(tx, kind, id, recycling=True)
+    scope = impact.load(tx, kind, id, recycling=True)
+    signature, _ = impact.evaluate(tx, [scope])[id]
     require(tx.conn.scalar(select(previews.c.id).where(
         previews.c.id == cmd.preview_token, previews.c.library_id == tx.lid,
         previews.c.epoch == tx.epoch, previews.c.target_type == "recycle_"+kind,
         previews.c.target_id == id, previews.c.dependency_hash == signature,
         previews.c.expires_at > now())), "PREVIEW_CHANGED", "Recheck affected items")
-    return recycle(tx, id, kind, cmd)
+    require(scope.revision == int(cmd.expected_revision), "REVISION_CONFLICT", "对象已变化，请刷新")
+    return recycle(tx, scope)
 
 
-def recycle(tx, id, kind, cmd):
-    root = (
-        catalog.folder(tx.conn, tx.lid, id)
-        if kind == "folder"
-        else service.get(tx.conn, tx.lid, id)
-    )
-    require(
-        root["revision"] == int(cmd.expected_revision), "REVISION_CONFLICT", "对象已变化，请刷新"
-    )
-    require(kind != "folder" or not root["is_root"], "INVALID_INPUT", "系统分区不能移入回收站", 422)
-    fids, ids, _ = service.dependencies(tx, kind, id, recycling=True)
-    rows = list(tx.conn.execute(select(notes).where(
-        notes.c.library_id == tx.lid, notes.c.id.in_(ids), notes.c.state == "active"
-    )).mappings())
-    with availability(tx, (row["id"] for row in rows), False):
-        for note in rows:
-            tx.conn.execute(
-                update(notes)
-                .where(notes.c.id == note["id"])
-                .values(
-                    state="trashed", trashed_at=now(), trash_group_id=id, revision=note["revision"] + 1
-                )
-            )
-            tx.change("note", note["id"], note["revision"] + 1, "delete")
-            tx.event("note",note["id"],"trash",note["revision"],note["revision"]+1,delta={"group":id})
-        if fids:
-            for f in tx.conn.execute(
-                select(folders).where(folders.c.id.in_(fids), folders.c.state == "active")
-            ).mappings():
-                tx.conn.execute(
-                    update(folders)
-                    .where(folders.c.id == f["id"])
-                    .values(
-                        state="trashed", trashed_at=now(), trash_group_id=id, revision=f["revision"] + 1
-                    )
-                )
-                tx.change("folder", f["id"], f["revision"] + 1, "delete")
+def recycle(tx, scope):
+    id = scope.id
+    members = scope.notes.items()
+    if len(scope.notes) > 1:
+        # The folder membership index and the write query can yield different sync sequences.
+        members = tx.conn.execute(select(notes.c.id, notes.c.revision).where(
+            notes.c.library_id == tx.lid, notes.c.id.in_(scope.notes), notes.c.state == "active"
+        )).all()
+    with availability(tx, scope.notes, False):
+        for nid, revision in members:
+            tx.conn.execute(update(notes).where(notes.c.id == nid).values(
+                state="trashed", trashed_at=now(), trash_group_id=id, revision=revision + 1))
+            tx.change("note", nid, revision + 1, "delete")
+            tx.event("note", nid, "trash", revision, revision + 1, delta={"group": id})
+        if scope.folders:
+            for fid, revision in tx.conn.execute(select(folders.c.id, folders.c.revision).where(
+                folders.c.id.in_(scope.folders), folders.c.state == "active"
+            )):
+                tx.conn.execute(update(folders).where(folders.c.id == fid).values(
+                    state="trashed", trashed_at=now(), trash_group_id=id, revision=revision + 1))
+                tx.change("folder", fid, revision + 1, "delete")
             tx.bump_tree()
     tx.head["search_revision"] += 1
-    return {"id": id, "notes": len(rows), "folders": len(fids)}
+    return {"id": id, "notes": len(scope.notes), "folders": len(scope.folders)}
 
 
 def restore(tx, id, kind, cmd):
