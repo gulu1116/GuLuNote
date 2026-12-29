@@ -10,7 +10,7 @@ from app.infrastructure.schema import jobs
 from app.modules.notes import service as notes
 from app.modules.notes.schema import notes as note_table
 from app.modules.search.service import scope_query
-from . import actions, knowledge_sources, sources
+from . import knowledge_sources, sources
 from .history import readable
 from .schema import knowledge_cards as cards, collections
 
@@ -124,7 +124,7 @@ def detail(conn, library, row):
 
 
 def confirm(tx, cmd):
-    request, evidence = actions.request_sources(tx, cmd.request_id)
+    request, evidence = sources.confirmed(tx, cmd.request_id)
     payload = (
         tx.conn.scalar(select(jobs.c.payload_json).where(jobs.c.id == request["job_id"])) or {}
     )

@@ -550,6 +550,23 @@ def test_distinct_actions_from_same_sentence_are_not_collapsed(client, db, monke
     assert one["id"] != two["id"]
     assert len(client.get("/api/v1/tasks").json()["data"]["items"]) == 2
 
+    from app.core.types import digest
+
+    path = f"/ai/requests/{r['request_id']}/actions"
+    rejected = post(client, path, kind="task", item_index=2)
+    assert rejected.status_code == 422 and rejected.json()["error"]["code"] == "INVALID_INPUT"
+    rows = client.get("/api/v1" + path).json()["data"]["items"]
+    with db.engine.connect() as conn:
+        refs = sorted((c.source_kind, c.source_id or c.note_id or "", c.content_hash)
+                      for c in conn.execute(select(citations).where(citations.c.request_id == r["request_id"])))
+    assert [(row["entity_id"], row["action_key"]) for row in sorted(rows, key=lambda row: row["item_index"])] == [
+        (one["id"], digest(["task", refs, quote, "核对日志"])),
+        (two["id"], digest(["task", refs, quote, "整理排查结果"])),
+    ]
+    assert {row["item_index"] for row in rows} == {0, 1}
+    missing = client.get(f"/api/v1/ai/requests/{uid()}/actions")
+    assert missing.status_code == 404 and missing.json()["error"]["code"] == "NOT_FOUND"
+
 
 def test_uncited_answer_cannot_be_saved_as_sourced_note(client, db, monkeypatch):
     enable(client)

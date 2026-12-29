@@ -151,7 +151,7 @@ def register(app):
     @app.post("/api/v1/ai/cards/{id}/refresh-summary")
     def refresh_summary(id: str, cmd: RefreshSummary, request: Request):
         def action(tx):
-            from . import actions, knowledge_sources
+            from . import knowledge_sources, sources
             from app.modules.notes import service as notes
             from sqlalchemy import update
             from app.core.types import now
@@ -165,7 +165,7 @@ def register(app):
                 "REVISION_CONFLICT",
                 "这篇总结已有编辑，请重新核对",
             )
-            r, evidence = actions.request_sources(tx, cmd.request_id)
+            r, evidence = sources.confirmed(tx, cmd.request_id)
             job_payload = (
                 tx.conn.scalar(select(jobs.c.payload_json).where(jobs.c.id == r["job_id"])) or {}
             )

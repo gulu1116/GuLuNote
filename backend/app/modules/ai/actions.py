@@ -3,13 +3,15 @@
 import re
 from datetime import date
 from sqlalchemy import select
-from app.core.types import uid, now, digest
+from app.core.types import uid, now, digest, iso
 from app.core.errors import require
 from app.modules.notes import service as notes
 from app.modules.notes.commands import NoteDraft
 from app.modules.tasks.commands import TaskDraft
 from app.modules.tasks import service as tasks
-from . import sources
+from .sources import confirmed
+from .history import readable
+from .knowledge_cards import watch_summary
 from .schema import requests, citations, artifacts
 
 
@@ -48,66 +50,44 @@ def validate_items(result, evidence):
     result["action_items"] = cleaned
 
 
-def request_sources(tx, id):
-    r = (
-        tx.conn.execute(
-            select(requests).where(
-                requests.c.id == id, requests.c.library_id == tx.lid, requests.c.epoch == tx.epoch
-            )
-        )
-        .mappings()
-        .first()
-    )
-    require(
-        r and r["state"] == "completed" and r["result_json"],
-        "SOURCES_CHANGED",
-        "此结果当前不可使用",
-        422,
-    )
-    evidence = list(
-        tx.conn.execute(select(citations).where(citations.c.request_id == id)).mappings()
-    )
-    if r["kind"] == "question":
-        referenced = set(r["result_json"].get("citations", []))
-        evidence = [e for e in evidence if e["evidence_id"] in referenced]
-    require(
-        evidence and not r["result_json"].get("no_evidence"),
-        "NO_EVIDENCE",
-        "没有可保存的资料依据",
-        422,
-    )
-    sources.validate(tx, r, evidence)
-    return r, evidence
+def fingerprints(evidence):
+    return sorted((e.get("source_kind", "note"), e.get("source_id") or e["note_id"] or "", e["content_hash"])
+                  for e in evidence)
 
 
-def action_key(kind, index, result, evidence):
-    if kind == "task":
-        items = result.get("action_items", [])
-        require(0 <= index < len(items), "INVALID_INPUT", "请选择有效的行动项", 422)
-        return digest(
-            [
-                kind,
-                sorted(
-                    (
-                        e.get("source_kind", "note"),
-                        e.get("source_id") or e["note_id"] or "",
-                        e["content_hash"],
-                    )
-                    for e in evidence
-                ),
-                items[index]["quote"].strip(),
-                "".join(items[index]["title"].casefold().split()),
-            ]
-        )
-    return digest([kind, index])
+def task_key(item, refs):
+    return digest(["task", refs, item["quote"].strip(), "".join(item["title"].casefold().split())])
+
+
+def listing(conn, library, id):
+    row = conn.execute(select(requests.c.result_json).where(
+        requests.c.id == id, readable(requests, library))).first()
+    require(row, "NOT_FOUND", "结果不存在", 404)
+    items = (row.result_json or {}).get("action_items", [])
+    task_keys = {}
+    if items:
+        refs = fingerprints(conn.execute(select(
+            citations.c.source_kind, citations.c.source_id, citations.c.note_id, citations.c.content_hash
+        ).where(citations.c.request_id == id)).mappings())
+        task_keys = {task_key(item, refs): i for i, item in enumerate(items)}
+    rows = conn.execute(select(artifacts).where(
+        (artifacts.c.request_id == id) | artifacts.c.action_key.in_(task_keys),
+        readable(artifacts, library))).mappings()
+    return [dict(r, created_at=iso(r["created_at"]), item_index=task_keys.get(r["action_key"], 0)) for r in rows]
 
 
 def create(tx, id, cmd):
-    r, evidence = request_sources(tx, id)
-    key = action_key(cmd.kind, cmd.item_index, r["result_json"], evidence)
+    r, evidence = confirmed(tx, id)
+    if cmd.kind == "task":
+        items = r["result_json"].get("action_items", [])
+        require(0 <= cmd.item_index < len(items), "INVALID_INPUT", "请选择有效的行动项", 422)
+        item = items[cmd.item_index]
+        key = task_key(item, fingerprints(evidence))
+    else:
+        key = digest([cmd.kind, cmd.item_index])
     existing = (
         tx.conn.execute(
-            select(artifacts).where(
+            select(artifacts.c.entity_id, artifacts.c.entity_kind).where(
                 artifacts.c.library_id == tx.lid,
                 artifacts.c.epoch == tx.epoch,
                 *([] if cmd.kind == "task" else [artifacts.c.request_id == id]),
@@ -126,9 +106,6 @@ def create(tx, id, cmd):
         }
     source_ids = sorted({e["note_id"] for e in evidence if e["note_id"]})
     if cmd.kind == "task":
-        items = r["result_json"].get("action_items", [])
-        require(0 <= cmd.item_index < len(items), "INVALID_INPUT", "请选择有效的行动项", 422)
-        item = items[cmd.item_index]
         created = tasks.save(
             tx,
             TaskDraft(
@@ -147,7 +124,7 @@ def create(tx, id, cmd):
             if cmd.body is not None
             else r["result_json"].get("answer", r["result_json"].get("summary", ""))
         )
-        sources = []
+        references = {}
         for e in evidence:
             label = re.sub(r"[\[\]\\\n\r]", " ", e["title"])
             kind = e.get("source_kind", "note")
@@ -161,14 +138,12 @@ def create(tx, id, cmd):
                 else f"note:{e['note_id']}"
             )
             reference = f"[{label}]({target})" if e["note_id"] or kind in {"task", "project"} else label
-            entry = f"- {reference}（来源版本 {e['source_revision']}）"
-            if entry not in sources:
-                sources.append(entry)
+            references[f"- {reference}（来源版本 {e['source_revision']}）"] = None
         body = (
             "> AI 整理内容，请结合原始资料核对。\n\n"
             + text
             + "\n\n## 原始资料\n\n"
-            + "\n".join(sources)
+            + "\n".join(references)
         )
         created = notes.create(
             tx,
@@ -178,8 +153,6 @@ def create(tx, id, cmd):
                 markdown=body,
             ),
         )
-    if cmd.kind == "note":
-        from .knowledge_cards import watch_summary
         watch_summary(tx, r, evidence, created["id"], cmd.title or "资料总结")
     tx.conn.execute(
         artifacts.insert().values(

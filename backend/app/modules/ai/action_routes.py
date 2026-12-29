@@ -1,11 +1,7 @@
 from fastapi import Request
-from sqlalchemy import select
-from app.core.types import Command, iso
-from app.core.errors import require
+from app.core.types import Command
 from app.http import response, write_command
-from .schema import artifacts, requests, citations
 from .commands import ActionInput
-from .history import readable
 from . import actions
 
 
@@ -23,37 +19,5 @@ def register(app):
     @app.get("/api/v1/ai/requests/{id}/actions")
     def listing(id: str, request: Request):
         with db.engine.connect() as conn:
-            lib = db.identity(conn)
-            require(
-                conn.scalar(
-                    select(requests.c.id).where(
-                        requests.c.id == id, readable(requests, lib)
-                    )
-                ),
-                "NOT_FOUND",
-                "结果不存在",
-                404,
-            )
-            result = conn.scalar(select(requests.c.result_json).where(requests.c.id == id)) or {}
-            evidence = list(
-                conn.execute(select(citations).where(citations.c.request_id == id)).mappings()
-            )
-            task_keys = {
-                actions.action_key("task", i, result, evidence): i
-                for i in range(len(result.get("action_items", [])))
-            }
-            rows = [
-                dict(r)
-                for r in conn.execute(
-                    select(artifacts).where(
-                        (artifacts.c.request_id == id)
-                        | artifacts.c.action_key.in_(list(task_keys)),
-                        artifacts.c.library_id == lib["id"],
-                        readable(artifacts, lib),
-                    )
-                ).mappings()
-            ]
-        for row in rows:
-            row["created_at"] = iso(row["created_at"])
-            row["item_index"] = task_keys.get(row["action_key"], 0)
+            rows = actions.listing(conn, db.identity(conn), id)
         return response(request, {"items": rows})

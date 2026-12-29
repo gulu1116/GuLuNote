@@ -6,7 +6,7 @@ from app.core.types import uid, now
 from app.core.errors import require
 from app.infrastructure.schema import jobs
 from app.modules.notes import service as notes
-from . import actions
+from . import sources
 from .schema import knowledge_cards as cards
 from .knowledge_cards import get
 
@@ -22,7 +22,7 @@ def apply(tx, cmd):
     )
     if existing:
         return {"id": existing, "already_applied": True}
-    r, evidence = actions.request_sources(tx, cmd.request_id)
+    r, evidence = sources.confirmed(tx, cmd.request_id)
     payload = tx.conn.scalar(select(jobs.c.payload_json).where(jobs.c.id == r["job_id"])) or {}
     s = payload.get("selection")
     require(

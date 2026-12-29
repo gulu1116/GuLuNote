@@ -8,6 +8,7 @@ from app.modules.assets.queries import linked_note_asset
 from app.modules.assets.schema import assets, refs
 from app.modules.tasks.schema import tasks, task_links
 from app.modules.notes.schema import notes
+from .schema import requests, citations
 
 SOURCE_LIMIT = 8
 EXTRA_FIELDS = {"include_global", "pdf_asset_ids", "pdf_pages", "include_tasks", "task_ids", "collection_id"}
@@ -183,6 +184,23 @@ def validate(tx, request, evidence, *, allowed=None):
         require(valid, "SOURCES_CHANGED", "来源内容或所选范围已变化，请重新核对")
 
 
+def confirmed(tx, id):
+    """Only current, completed results with live evidence may be applied."""
+    request = tx.conn.execute(select(requests).where(
+        requests.c.id == id, requests.c.library_id == tx.lid, requests.c.epoch == tx.epoch
+    )).mappings().first()
+    require(request and request["state"] == "completed" and request["result_json"],
+            "SOURCES_CHANGED", "此结果当前不可使用", 422)
+    result = request["result_json"]
+    evidence = tx.conn.execute(select(citations).where(citations.c.request_id == id)).mappings().all()
+    if request["kind"] == "question":
+        referenced = set(result.get("citations", []))
+        evidence = [e for e in evidence if e["evidence_id"] in referenced]
+    require(evidence and not result.get("no_evidence"), "NO_EVIDENCE", "没有可保存的资料依据", 422)
+    validate(tx, request, evidence)
+    return request, evidence
+
+
 def task_evidence(tx, scope, allowed):
     require(type(scope.get("include_tasks", False)) is bool, "INVALID_INPUT", "待办范围无效", 422)
     ids = scope.get("task_ids", [])
@@ -219,7 +237,7 @@ def task_source(t, limit=2000):
 
 def invalidate(tx, kind, ids):
     from app.infrastructure.schema import jobs
-    from .schema import citations, events, requests
+    from .schema import events
     from .knowledge_sources import forget
 
     forget(tx, kind, ids)
