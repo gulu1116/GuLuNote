@@ -19,7 +19,7 @@ from app.modules.notes import editing, service as notes
 from app.modules.notes.proofs import note_proofs
 from app.worker.queue import fenced
 from .commands import Analysis, BatchSelection, Question
-from . import configuration
+from . import configuration, sources
 from . import service, provider, codex, agent, automation
 from .analysis_context import directory_index, split_document, part_messages, MAX_PARTS
 from .schema import requests, citations, collections
@@ -83,7 +83,7 @@ def describe(tx, prepared, feature_version, directories=None):
         context=payload["context_summary"], history_ids=turns, history=messages[1:-1],
         folders=folders, tree_revision=str(tx.head["tree_revision"]), covered_characters=covered,
         limits=dict(history_turns=3, question_characters=4000, answer_characters=6000,
-                    sources=service.global_context.SOURCE_LIMIT if r["scope_json"].get("include_global") else 8,
+                    sources=service.global_context.SOURCE_LIMIT if r["scope_json"].get("include_global") else sources.SOURCE_LIMIT,
                     folders=100, task_description=2000, pdf_pages=4),
         excluded=skipped + [dict(id=m["id"], reason="未命中或超过本次来源上限") for m in members_view if not m["included"]],
         members_digest=digest(members_view), payloads=[envelope(r, p, m, i) for i, m in calls],

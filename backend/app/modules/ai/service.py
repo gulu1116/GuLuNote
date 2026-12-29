@@ -52,12 +52,12 @@ def plan(tx, cmd, kind, *, config=None, source=None, paths=None):
     )
     if kind == "analysis":
         # A single explicit note includes archives. get_many has checked the full folder chain.
-        candidates = [source or notes.get(tx.conn, tx.lid, cmd.note_id)]
+        source = source or notes.get(tx.conn, tx.lid, cmd.note_id)
+        scoped, candidates = {source["id"]: source}, [source]
     elif cmd.workflow == "collection":
-        candidates = []
+        scoped, candidates = {}, []
     else:
-        candidates = list(tx.conn.execute(sources.eligible(tx, scope)).mappings())
-    scoped = {n["id"]: n for n in candidates}
+        scoped, candidates = sources.question_notes(tx, scope)
     exact = scope["kind"] == "selected_objects"
     global_search = scope.get("include_global", False)
     if exact or global_search:
@@ -88,17 +88,16 @@ def plan(tx, cmd, kind, *, config=None, source=None, paths=None):
     if exact:
         from .materials import project_evidence
         extra_evidence += project_evidence(tx, scope.get("project_ids", []))
-    require(len(extra_evidence) < 8 or not candidates, "INVALID_INPUT", "请为笔记预留来源位置", 422)
+    note_limit = sources.SOURCE_LIMIT - len(extra_evidence)
+    require(note_limit > 0 or not scoped, "INVALID_INPUT", "请为笔记预留来源位置", 422)
     if kind == "question":
         if not scope.get("include_tasks"):
             scope.pop("include_tasks", None)
         if not scope.get("pdf_asset_ids"):
             scope.pop("pdf_asset_ids", None)
     if kind == "analysis":
-        n = candidates[0]
-        require(n["id"] == cmd.note_id and n["revision"] == int(cmd.source_revision),
+        require(source["id"] == cmd.note_id and source["revision"] == int(cmd.source_revision),
                 "STALE_ANALYSIS", "笔记已变化")
-    note_limit = max(0, 8 - len(extra_evidence))
     coverage, metadata = {}, {}
     if global_search:
         candidates, extra_evidence, coverage, metadata = global_context.collect(tx, cmd, candidates, terms)
@@ -162,6 +161,7 @@ def plan(tx, cmd, kind, *, config=None, source=None, paths=None):
         )
         if not global_search and len(candidates) < note_limit:
             existing = {n["id"] for n in candidates}
+            recalled = []
             for nid, checksum in tx.conn.execute(
                 select(citations.c.note_id, citations.c.content_hash).where(
                     citations.c.request_id == prior["id"], citations.c.state == "active",
@@ -169,10 +169,11 @@ def plan(tx, cmd, kind, *, config=None, source=None, paths=None):
                 ).order_by(citations.c.evidence_id)
             ):
                 if nid in scoped and nid not in existing and scoped[nid]["content_hash"] == checksum:
-                    candidates.append(scoped[nid])
+                    recalled.append(nid)
                     existing.add(nid)
-                    if len(candidates) == note_limit:
+                    if len(existing) == note_limit:
                         break
+            candidates.extend(notes.get_many(tx.conn, tx.lid, recalled))
     if paths is None:
         folders_needed = [scope["folder_id"]] if scope["kind"] == "folder" else []
         folders_needed.extend(n["folder_id"] for n in candidates)
@@ -214,7 +215,7 @@ def plan(tx, cmd, kind, *, config=None, source=None, paths=None):
         "request_id": rid,
         "scope_label": scope_label,
         "analysis_mode": cmd.mode if kind == "analysis" else None,
-        "source_folder_id": n["folder_id"] if kind == "analysis" else None,
+        "source_folder_id": source["folder_id"] if kind == "analysis" else None,
         "provider_snapshot": {
             "display_name": p["display_name"],
             "model": p["model"],

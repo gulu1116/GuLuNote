@@ -141,6 +141,35 @@ def test_rolling_windows_include_today():
     assert window("去年", today) == ("year", date(2025, 1, 1), date(2026, 1, 1))
 
 
+def test_task_overview_skips_note_bodies_but_still_checks_excluded_members(client, sql_calls):
+    cmd = dict(setup(client), question="总结任务")
+    first = post(client, "/notes", title="任务", markdown="仅确认成员").json()["data"]
+    sql_calls.clear()
+    body, view = review(client, scope=GLOBAL, **cmd)
+    reads = [sql for sql in sql_calls if "notes.markdown" in sql]
+    assert [m["id"] for m in view["excluded"]] == [first["id"]]
+    assert view["context"]["notes_available"] == view["context"]["notes_read"] == 0
+    post(client, "/notes", title="other", markdown="another")
+    assert client.post(API+"questions", json=body).status_code == 409
+    assert not reads
+
+
+def test_global_preview_counts_all_notes_and_only_excerpts_winners(client, monkeypatch):
+    from app.modules.ai import global_context
+
+    monkeypatch.setattr(global_context, "NOTE_LIMIT", 2)
+    cmd = dict(setup(client), question="todo")
+    for i in range(3):
+        post(client, "/notes", title=str(i), markdown="todo")
+    post(client, "/notes", title="strong", markdown="todo todo todo")
+    post(client, "/notes", title="pending", markdown="- [ ] item")
+    _, view = review(client, scope=GLOBAL, **cmd)
+    assert view["context"]["notes_available"] == 5
+    assert view["context"]["notes_read"] == 2
+    assert [e["title"] for e in view["sources"]] == ["pending", "strong"]
+    assert len(view["excluded"]) == 3
+
+
 def test_task_overview_includes_actual_activity_and_omits_unrelated_notes(client, db, monkeypatch):
     from app.modules.ai import global_context
 

@@ -2,6 +2,7 @@
 
 from calendar import monthrange
 from datetime import date, timedelta
+from heapq import nsmallest
 import re
 
 from sqlalchemy import select
@@ -300,45 +301,33 @@ def collect(tx, cmd, notes, terms):
             select(period_bindings).where(period_bindings.c.library_id == tx.lid)
         ).mappings()
     }
-    scored, metadata = [], {}
-    for n in notes:
+    context["notes_available"] = 0
+
+    def ranked_notes():
+        for n in notes:
+            key = n["id"]
+            score = retrieval.rank(n, terms)
+            linked = key in related or key in linked_notes or key in memberships
+            todo = pending and bool(re.search(r"(?m)^\s*[-*+] \[ \]", n["markdown"]))
+            binding = bindings.get(key)
+            in_period = period and binding and start <= binding["day_key"] < end
+            updated = dates.local(n["updated_at"], zone).date()
+            timely = (period and start <= updated < end) or (
+                recent and today - 6 * DAY <= updated <= today
+            )
+            if linked or score or todo or in_period or (summary and not owners and (timely or not period)):
+                context["notes_available"] += 1
+                yield (not linked, not (in_period or todo), not timely,
+                       -score, -n["updated_at"].timestamp(), key, n)
+
+    selected = [row[-1] for row in nsmallest(NOTE_LIMIT, ranked_notes())]
+    metadata = {}
+    for n in selected:
         key = n["id"]
-        score = retrieval.rank(n, terms)
-        linked = key in related or key in linked_notes or key in memberships
-        todo = pending and bool(re.search(r"(?m)^\s*[-*+] \[ \]", n["markdown"]))
-        binding = bindings.get(key)
-        in_period = False
-        if binding:
-            day = binding["day_key"]
-            metadata[key] = dict(period=binding["kind"], period_start=str(day))
-            in_period = bool(period and start <= day < end)
+        if binding := bindings.get(key):
+            metadata[key] = dict(period=binding["kind"], period_start=str(binding["day_key"]))
         if key in memberships:
             metadata.setdefault(key, {})["owner_ids"] = sorted(memberships[key])
-        updated = dates.local(n["updated_at"], zone).date()
-        timely = (period and start <= updated < end) or (
-            recent and today - 6 * DAY <= updated <= today
-        )
-        if not (
-            linked
-            or score
-            or todo
-            or in_period
-            or (summary and not owners and (timely or not period))
-        ):
-            continue
-        scored.append(
-            (
-                not linked,
-                not (in_period or todo),
-                not timely,
-                -score,
-                -n["updated_at"].timestamp(),
-                key,
-                n,
-            )
-        )
-    selected = [row[-1] for row in sorted(scored)[:NOTE_LIMIT]]
-    context["notes_available"] = len(scored)
     return selected, task_sources + project_sources + extras, context, metadata
 
 

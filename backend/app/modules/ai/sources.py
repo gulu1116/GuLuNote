@@ -9,6 +9,7 @@ from app.modules.assets.schema import assets, refs
 from app.modules.tasks.schema import tasks, task_links
 from app.modules.notes.schema import notes
 
+SOURCE_LIMIT = 8
 EXTRA_FIELDS = {"include_global", "pdf_asset_ids", "pdf_pages", "include_tasks", "task_ids", "collection_id"}
 
 
@@ -22,13 +23,13 @@ def explicit_scope(scope):
             and type(scope.get("include_archived", False)) is bool,
             "INVALID_INPUT", "请重新选择资料", 422)
     count = 0
-    for key, limit in (("note_ids", 8), ("task_ids", 4), ("project_ids", 4)):
+    for key, limit in (("note_ids", SOURCE_LIMIT), ("task_ids", 4), ("project_ids", 4)):
         ids = scope.get(key, [])
         require(isinstance(ids, list) and len(ids) <= limit
                 and all(isinstance(i, str) and len(i) == 36 for i in ids)
                 and len(set(ids)) == len(ids), "INVALID_INPUT", "资料选择无效", 422)
         count += len(ids)
-    require(0 < count <= 8, "INVALID_INPUT", "请逐项选择一至八份资料", 422)
+    require(0 < count <= SOURCE_LIMIT, "INVALID_INPUT", "请逐项选择一至八份资料", 422)
     return True
 
 
@@ -50,6 +51,27 @@ def eligible(tx, scope):
             return select(notes).where(False)
         scope = dict(kind="selected_notes", note_ids=ids, include_archived=scope.get("include_archived", False))
     return scope_query(tx.conn, tx.lid, note_scope(scope)).where(notes.c.folder_id.not_in(blocked))
+
+
+def question_notes(tx, scope):
+    """Freeze every member under the library lock, but stream bodies only if needed."""
+    query = eligible(tx, scope)
+    if scope["kind"] in {"selected_notes", "selected_objects"} and len(scope.get("note_ids", [])) <= SOURCE_LIMIT:
+        # Small selections also cover single-note rewrites, which need an original for editing.
+        members = {n["id"]: n for n in tx.conn.execute(query).mappings()}
+        return members, members.values()
+
+    c = notes.c
+    summary = query.with_only_columns(c.id, c.folder_id, c.revision, c.content_hash, c.title)
+    members = {n["id"]: n for n in tx.conn.execute(summary).mappings()}
+
+    def bodies():
+        content = query.with_only_columns(c.id, c.created_at, c.updated_at, c.markdown)
+        with tx.conn.execute(content.execution_options(yield_per=32)) as rows:
+            for n in rows.mappings():
+                yield {**members[n["id"]], **n}
+
+    return members, bodies() if members else ()
 
 
 def canonical_scope(scope):
