@@ -6,7 +6,7 @@ import { demoMode } from "../data/repository";
 import { useNavigate } from "react-router-dom";
 import type { Answer, Evidence } from "../data/types";
 import { aiErrorMessage } from "../lib/ai-errors";
-import { aiPhase } from "../lib/providers";
+import { aiPhase, aiRunning } from "../lib/providers";
 import { ErrorMessage, Icon } from "./Primitives";
 import { AnswerMarkdown } from "./MarkdownView";
 import { AnalysisActions } from "./AnalysisActions";
@@ -122,7 +122,7 @@ export function ConversationMessages({
           {item.status === "sources_deleted" && (
             <p role="alert">相关资料已删除，这条回答已失效。</p>
           )}
-          {["queued", "generating"].includes(item.status) && (
+          {aiRunning(item.status) && (
             <p role="status">
               {aiPhase(item.phase)}
               {item.id === busy ? ` · 已等待 ${elapsed} 秒` : ""}。

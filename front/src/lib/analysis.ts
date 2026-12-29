@@ -1,4 +1,5 @@
-import type { EditGrant } from "../data/operations";
+import type { AIRequest } from "./providers";
+import { pollStatus } from "./observe";
 import { originalProof } from "./scope-preview";
 import { savePendingEditor } from "../data/pending-editor";
 import { uid } from "../data/types";
@@ -17,20 +18,9 @@ type FolderProposal = {
   segments: string[];
   reason: string;
 };
-export type AnalysisResult = {
-  apply_origin?: EditGrant;
-  id: string;
-  state: string;
-  created_at: string;
-  phase?: string;
-  error?: string;
+export type AnalysisResult = AIRequest & {
   progress_current?: number;
   progress_total?: number;
-  provider_snapshot?: {
-    display_name: string;
-    model: string;
-    agent_mode: boolean;
-  };
   analysis: {
     note_id: string;
     source_revision: string;
@@ -49,7 +39,6 @@ export type AnalysisResult = {
       complete: boolean;
       read_characters: number;
       total_characters: number;
-      parts: number;
     };
     action_items?: import("../components/AnalysisActions").ActionItem[];
     mock?: boolean;
@@ -61,43 +50,28 @@ type AnalysisState = {
   latest_success: AnalysisResult | null;
 };
 
+const noAnalysis: AnalysisState = {
+  current: null,
+  active: null,
+  latest_success: null,
+};
+
 export function useNoteAnalysis(noteId: string) {
-  const [state, setState] = useState<AnalysisState>({
-    current: null,
-    active: null,
-    latest_success: null,
-  });
-  const [error, setError] = useState("");
+  const [{ current, active, latest_success }, setState] = useState(noAnalysis);
+  const [loadError, setError] = useState("");
+  const load = useCallback(
+    () => api<AnalysisState>(`/notes/${noteId}/ai-state`),
+    [noteId],
+  );
   const refresh = useCallback(async () => {
-    const next = await api<AnalysisState>(`/notes/${noteId}/ai-state`);
-    setState(next);
+    setState(await load());
     setError("");
-    return next;
-  }, [noteId]);
+  }, [load]);
   useEffect(() => {
-    setState({ current: null, active: null, latest_success: null });
-    let active = true;
-    let timer: ReturnType<typeof setTimeout>;
-    const load = async () => {
-      try {
-        const next = await api<AnalysisState>(`/notes/${noteId}/ai-state`);
-        if (active) {
-          setState(next);
-          setError("");
-        }
-      } catch (e) {
-        if (active) setError((e as Error).message);
-      } finally {
-        if (active) timer = setTimeout(load, 1500);
-      }
-    };
-    void load();
-    return () => {
-      active = false;
-      clearTimeout(timer);
-    };
-  }, [noteId]);
-  return { ...state, result: state.latest_success, refresh, loadError: error };
+    setState(noAnalysis);
+    return pollStatus(load, setState, setError, 1500);
+  }, [load]);
+  return { current, active, result: latest_success, refresh, loadError };
 }
 
 function application(result: AnalysisResult, folder: string, tags: string[]) {

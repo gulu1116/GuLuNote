@@ -1,3 +1,4 @@
+import { aiRunning } from "../lib/providers";
 import { aiErrorMessage } from "../lib/ai-errors";
 import { ask } from "../lib/confirm";
 import { answerSources, exactScope } from "../lib/question-materials";
@@ -73,7 +74,7 @@ export async function waitAI(
       const r = await api("/ai/requests/" + id, { signal });
       onProgress?.(r);
       if (r.state === "completed") return r;
-      if (!["queued", "generating"].includes(r.state))
+      if (!aiRunning(r.state))
         throw Error(aiErrorMessage(r.error || r.result_json?.error || r.state));
       await new Promise((r) => setTimeout(r, 700));
     }

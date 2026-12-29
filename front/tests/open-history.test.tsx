@@ -52,7 +52,10 @@ vi.mock("../src/components/ResizeHandle", () => ({
   usePanelWidth: () => [400, vi.fn()],
   useAvailableWidth: () => 1200,
 }));
-vi.mock("../src/lib/providers", () => ({ providerReady: () => true }));
+vi.mock("../src/lib/providers", async (load) => ({
+  ...(await load<typeof import("../src/lib/providers")>()),
+  providerReady: () => true,
+}));
 vi.mock("react-router-dom", async (load) => ({
   ...(await load<typeof import("react-router-dom")>()),
   useNavigate: () => vi.fn(),

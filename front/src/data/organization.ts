@@ -1,5 +1,5 @@
 import type { AnalysisResult, SelectionDraft } from "../lib/analysis";
-import type { Provider } from "../lib/providers";
+import { aiRunning, type Provider } from "../lib/providers";
 import { confirmScope } from "../lib/scope-preview";
 import { batchesPath, prepareAI } from "./requests";
 import { recoveryScope } from "./session";
@@ -27,8 +27,7 @@ export type BatchHistory = {
 };
 
 export function organizationState({ result }: OrganizationItem) {
-  if (result.state === "queued" || result.state === "generating")
-    return "running";
+  if (aiRunning(result.state)) return "running";
   if (result.analysis?.state === "applied") return "applied";
   if (
     result.state === "completed" &&

@@ -26,7 +26,7 @@ import { folderById, folderPath, notesInScope } from "../lib/domain";
 import { idSet, withoutExisting } from "../lib/group-by";
 import { aiErrorMessage } from "../lib/ai-errors";
 import { ScopePicker } from "../components/ScopePicker";
-import { type Provider, providerReady } from "../lib/providers";
+import { aiRunning, type Provider, providerReady } from "../lib/providers";
 import { Icon, Modal, ErrorMessage } from "../components/Primitives";
 import { PdfSources, TaskSourcesPicker } from "../components/QuestionSources";
 import { Conversations, type Conversation } from "../components/Conversations";
@@ -216,9 +216,7 @@ export function Assistant() {
     () => (sessionId ? data!.notes.map((n) => n.id).join(",") : ""),
     [data!.notes, sessionId],
   );
-  const unanswered = entries.find(
-    (e) => e.status === "queued" || e.status === "generating",
-  );
+  const unanswered = entries.find((e) => aiRunning(e.status));
   const waiting = !!unanswered;
   useEffect(() => {
     if (demoMode || busy || !sessionId) return;

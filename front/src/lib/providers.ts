@@ -37,17 +37,33 @@ export function providerStatus(
       : "待测试知识库能力";
   return "可提问";
 }
+
+export type AIRequest = {
+  id: string;
+  state: string;
+  phase?: string;
+  error?: string;
+  created_at: string;
+  apply_origin?: import("../data/operations").EditGrant;
+  provider_snapshot?: { display_name: string; model: string };
+};
+
+export function aiRunning(state?: string) {
+  return state === "queued" || state === "generating";
+}
+
+const phases: Record<string, string> = {
+  queued: "正在排队",
+  pending: "正在排队",
+  running: "正在处理",
+  generating: "正在生成回答",
+  agent_search_notes: "正在检索笔记",
+  agent_read_note: "正在读取资料",
+  analysis_reading: "正在分段读取笔记",
+  analysis_summarizing: "正在汇总各段分析",
+  preparing: "正在准备资料",
+};
+
 export function aiPhase(phase?: string) {
-  const labels: Record<string, string> = {
-    queued: "正在排队",
-    pending: "正在排队",
-    running: "正在处理",
-    generating: "正在生成回答",
-    agent_search_notes: "正在检索笔记",
-    agent_read_note: "正在读取资料",
-    analysis_reading: "正在分段读取笔记",
-    analysis_summarizing: "正在汇总各段分析",
-    preparing: "正在准备资料",
-  };
-  return labels[phase || ""] || "正在等待模型返回";
+  return phases[phase || ""] || "正在等待模型返回";
 }

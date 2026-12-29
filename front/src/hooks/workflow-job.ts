@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
 import { api, write, getLibraryEpoch } from "../data/session";
 import { writeRecoverable } from "../data/requests";
+import { pollStatus } from "../lib/observe";
+import { aiRunning, type AIRequest } from "../lib/providers";
+
 type WorkflowOutput = {
   answer: string;
-  citations: string[];
   unsupported?: string;
   filters?: Record<string, unknown>;
   replacement?: string;
@@ -11,27 +13,14 @@ type WorkflowOutput = {
     question: string;
     answer: string;
     quote: string;
-    evidence_id: string;
   }[];
 };
-export type WorkflowJob = {
-  apply_origin?: import("../data/operations").EditGrant;
-  id: string;
-  state: string;
-  phase?: string;
-  error?: string;
-  created_at: string;
+export type WorkflowJob = AIRequest & {
   result_json: WorkflowOutput | null;
-  selection?: {
-    note_id: string;
-    start: number;
-    end: number;
-    quote: string;
-    source_revision: string;
-  };
-  target?: { note_id: string; revision: string };
-  provider_snapshot?: { display_name: string; model: string };
+  selection?: { quote: string; source_revision: string };
+  target?: { revision: string };
 };
+
 export function useWorkflowJob(context: string) {
   const key = "gulunote.workflow." + getLibraryEpoch() + "." + context;
   const storedId = () => {
@@ -53,25 +42,13 @@ export function useWorkflowJob(context: string) {
   }, [key]);
   useEffect(() => {
     if (!id) return;
-    let active = true,
-      timer: ReturnType<typeof setTimeout>;
-    const load = async () => {
-      try {
-        const next = await api<WorkflowJob>("/ai/requests/" + id);
-        if (!active) return;
-        setJob(next);
-        setError("");
-        if (["queued", "generating"].includes(next.state))
-          timer = setTimeout(load, 1200);
-      } catch (e) {
-        if (active) setError((e as Error).message);
-      }
-    };
-    void load();
-    return () => {
-      active = false;
-      clearTimeout(timer);
-    };
+    return pollStatus(
+      () => api<WorkflowJob>("/ai/requests/" + id),
+      setJob,
+      setError,
+      1200,
+      (next) => aiRunning(next.state),
+    );
   }, [id]);
   const start = async (body: Record<string, unknown>) => {
     setSubmitting(true);
@@ -110,6 +87,6 @@ export function useWorkflowJob(context: string) {
     submitting,
     start,
     cancel,
-    busy: submitting || (!!job && ["queued", "generating"].includes(job.state)),
+    busy: submitting || aiRunning(job?.state),
   };
 }

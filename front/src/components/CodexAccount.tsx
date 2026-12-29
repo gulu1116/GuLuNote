@@ -1,5 +1,6 @@
 import { ask } from "../lib/confirm";
 import { useEffect, useState } from "react";
+import { pollStatus } from "../lib/observe";
 import { copyText } from "../lib/clipboard";
 import { api, write } from "../data/session";
 import { confirmCodexLogin } from "../data/ai";
@@ -16,6 +17,10 @@ type Status = {
     userCode?: string;
   } | null;
 };
+
+function pendingLogin({ login }: Status) {
+  return login?.state === "pending" ? login : null;
+}
 
 export function CodexAccount({
   provider,
@@ -39,28 +44,17 @@ export function CodexAccount({
   const [loadingModels, setLoadingModels] = useState(false);
   const id = provider?.id;
   const base = `/providers/${id}/codex`;
-  const pending = status?.login?.state === "pending" ? status.login : null;
+  const pending = status && pendingLogin(status);
 
   useEffect(() => {
     if (!id) return;
-    let active = true;
-    let timer: ReturnType<typeof setTimeout>;
-    const tick = async () => {
-      try {
-        const next = await api<Status>(base + "/status");
-        if (!active) return;
-        setStatus(next);
-        setError("");
-        if (next.login?.state === "pending") timer = setTimeout(tick, 1600);
-      } catch (e) {
-        if (active) setError((e as Error).message);
-      }
-    };
-    void tick();
-    return () => {
-      active = false;
-      clearTimeout(timer);
-    };
+    return pollStatus(
+      () => api<Status>(base + "/status"),
+      setStatus,
+      setError,
+      1600,
+      (next) => !!pendingLogin(next),
+    );
   }, [base, id, provider?.revision, refresh]);
 
   const authenticated = !!status?.authenticated;

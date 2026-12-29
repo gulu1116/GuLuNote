@@ -1,11 +1,14 @@
-import { expect, it, vi } from "vitest";
-import { observeResult } from "../src/lib/observe";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { aiRunning } from "../src/lib/providers";
+import { observeResult, pollStatus } from "../src/lib/observe";
 
 it.each(["resolve", "reject"] as const)(
   "ignores a previous request which completes with %s after remount",
   async (settle) => {
     const first =
-      settle === "reject" ? Promise.reject(Error("stale")) : Promise.resolve("old");
+      settle === "reject"
+        ? Promise.reject(Error("stale"))
+        : Promise.resolve("old");
     const next = Promise.resolve("new");
     const apply = vi.fn();
     const fail = vi.fn();
@@ -62,4 +65,83 @@ it("aborts the request and ignores an outstanding result even if it settles", as
   await Promise.resolve();
   expect(apply).not.toHaveBeenCalled();
   expect(fail).not.toHaveBeenCalled();
+});
+
+describe("status polling", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("waits for a job response before scheduling, and stops at a terminal state", async () => {
+    let resolve!: (state: string) => void;
+    const slow = new Promise<string>((done) => (resolve = done));
+    const load = vi
+      .fn()
+      .mockReturnValueOnce(slow)
+      .mockResolvedValue("completed");
+    const apply = vi.fn();
+    const error = vi.fn();
+    const dispose = pollStatus(load, apply, error, 1200, aiRunning);
+    expect(load).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(load).toHaveBeenCalledOnce();
+    resolve("generating");
+    await vi.advanceTimersByTimeAsync(1199);
+    expect(apply.mock.calls).toEqual([["generating"]]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(apply.mock.calls).toEqual([["generating"], ["completed"]]);
+    expect(error.mock.calls).toEqual([[""], [""]]);
+    expect(vi.getTimerCount()).toBe(0);
+    dispose();
+  });
+
+  it("retries a live view after failure, stops a failed job and clears on unmount", async () => {
+    const view = vi
+      .fn()
+      .mockRejectedValueOnce(Error("offline"))
+      .mockResolvedValue("ok");
+    const failed = vi.fn().mockRejectedValue(Error("failed"));
+    const seen = vi.fn();
+    const viewError = vi.fn();
+    const jobError = vi.fn();
+    const closeView = pollStatus(view, seen, viewError, 1500);
+    const closeJob = pollStatus(failed, seen, jobError, 1600, () => true);
+    await vi.advanceTimersByTimeAsync(1499);
+    expect(viewError.mock.calls).toEqual([["offline"]]);
+    expect(jobError.mock.calls).toEqual([["failed"]]);
+    expect(seen).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(101);
+    expect(viewError.mock.calls).toEqual([["offline"], [""]]);
+    expect(seen.mock.calls).toEqual([["ok"]]);
+    expect(failed).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(1);
+    closeView();
+    closeJob();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each(["resolve", "reject"])(
+    "drops late %s after switching away from an active poll",
+    async (outcome) => {
+      const apply = vi.fn();
+      const error = vi.fn();
+      const dispose = pollStatus(
+        () =>
+          outcome === "resolve"
+            ? Promise.resolve("old")
+            : Promise.reject(Error("old")),
+        apply,
+        error,
+        1500,
+      );
+      dispose();
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(apply).not.toHaveBeenCalled();
+      expect(error).not.toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBe(0);
+    },
+  );
 });
