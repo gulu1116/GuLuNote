@@ -250,6 +250,38 @@ def test_checked_items_stay_in_today_and_summary(client, actions, monkeypatch):
     assert get()["done"] == 0
 
 
+def test_calendar_reuses_boundaries_and_places_midnight_end_only_in_previous_day(client, actions, monkeypatch):
+    count = 12
+    for i in range(count):
+        actions(title=str(i), task_type="schedule", start_at="2026-12-01", end_at="2026-12-31")
+    point = actions(title="point", task_type="schedule", start_at="2026-12-05T00:00+08:00",
+                    end_at="2026-12-05T00:00+08:00")
+    span = actions(title="span", task_type="schedule", start_at="2026-12-03T01:00+08:00",
+                   end_at="2026-12-05T00:00+08:00")
+    calls = 0
+    midnight = dates.midnight
+
+    def convert(day, zone):
+        nonlocal calls
+        calls += 1
+        return midnight(day, zone)
+
+    monkeypatch.setattr(dates, "midnight", convert)
+    response = client.get("/api/v1/actions/plan?view=month&limit=15")
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert data["visible"] == data["total"] == count + 2
+    assert data["days"]["2026-12-31"]["total"] == count
+    assert [k for k, d in data["days"].items() if span["id"] in {t["id"] for t in d["items"]}] == [
+        "2026-12-03", "2026-12-04"
+    ]
+    assert [k for k, d in data["days"].items() if point["id"] in {t["id"] for t in d["items"]}] == [
+        "2026-12-05"
+    ]
+    # Two boundaries per cell and per task, again for the visible signed rows.
+    assert calls <= 2 * (31 + 1) + 4 * count
+
+
 def test_month_year_include_goals_and_count_spans_once(client, actions):
     actions(title="本年目标", plan_kind="year", plan_start="2026-01-01")
     actions(title="本月目标", plan_kind="month", plan_start="2026-12-01")

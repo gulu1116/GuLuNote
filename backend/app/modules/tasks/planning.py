@@ -26,12 +26,14 @@ def window(view, anchor, today):
     return start, stop
 
 
-def placement(view, task, facts, days, zone):
-    if view == "year":
-        for month in days:
-            if dates.in_view(task, "month", month, zone):
-                yield month, "month"
-        return
+def calendar_cells(view, days, zone):
+    if view == "future":
+        return dict.fromkeys(days)
+    kind = "month" if view == "year" else "day"
+    return {day: dates.Window(*dates.period(kind, day), zone, kind) for day in days}
+
+
+def placement(view, task, facts, days, times):
     if view == "future":
         if facts["landing"] in days:
             yield facts["landing"], "landing"
@@ -44,11 +46,11 @@ def placement(view, task, facts, days, zone):
     if not facts["start_day"] and view in ("week", "month") and facts["end_day"] in days:
         yield facts["end_day"], "deadline"
         return
-    if not (facts["start_day"] or facts["end_day"]):
+    if view != "year" and not (facts["start_day"] or facts["end_day"]):
         return
-    for day in days:
-        if dates.in_view(task, "day", day, zone):
-            yield day, "interval"
+    for day, cell in days.items():
+        if cell.matches(task, times):
+            yield day, "month" if view == "year" else "interval"
 
 
 def overlaps(intervals):
@@ -69,10 +71,11 @@ def plan(db, conn, view, anchor, limit, page, cursor, query, include_done=False)
     lid = lib["id"]
     current = dates.Clock.read(conn, lib)
     start, stop = window(view, anchor or current.today, current.today)
-    if view == "year":
-        days = {start.replace(month=i): [] for i in range(1, 13)}
-    else:
-        days = {start + timedelta(days=i): [] for i in range((stop - start).days)}
+    dates_in_view = (
+        (start.replace(month=i) for i in range(1, 13)) if view == "year" else
+        (start + timedelta(days=i) for i in range((stop - start).days))
+    )
+    days = calendar_cells(view, dates_in_view, current.timezone)
     revision = str(
         conn.scalar(select(func.sum(tasks.c.revision)).where(tasks.c.library_id == lid)) or 0
     )
@@ -92,7 +95,7 @@ def plan(db, conn, view, anchor, limit, page, cursor, query, include_done=False)
         include_done,
     ]
     clock, last = actions.resume(cursor, secret, current, [*key, page])
-    cells = {str(day): items for day, items in days.items()}
+    cells = {str(day): [] for day in days}
     if view != "schedule":
         cells["goals"] = []
     require(not page or page in cells, "SEARCH_CHANGED", "Check day")
@@ -100,19 +103,19 @@ def plan(db, conn, view, anchor, limit, page, cursor, query, include_done=False)
     moved = {}
     visible, conflicts = set(), set()
     reschedule = 0
+    scope = dates.Window(start, stop, clock.timezone, view) if view in ("week", "month", "year") else None
     done = set()
     for task in actions.collect(conn, lid, query, include_done):
         tid = task["id"]
         if task["completed_at"]:
             done.add(tid)
             task = dict(task, completed_at=None, status=task["previous_status"])
-        facts = dates.facts(task, clock)
+        times = dates.bounds(task, clock.timezone)
+        facts = dates.facts(task, clock, times)
         reschedule += int(tid not in done and facts["reschedule"])
-        if view in ("week", "month", "year") and not dates.in_view(
-            task, view, start, clock.timezone
-        ):
+        if scope and not scope.matches(task, times):
             continue
-        positions = list(placement(view, task, facts, days, clock.timezone))
+        positions = list(placement(view, task, facts, days, times))
         if not positions and "goals" in cells and task["plan_kind"] in ("week", "month", "year"):
             a, b = dates.period(task["plan_kind"], task["plan_start"])
             if view != "future" or (
@@ -132,7 +135,7 @@ def plan(db, conn, view, anchor, limit, page, cursor, query, include_done=False)
             if moment and tid not in done:
                 end = task["end_utc"] or moment
                 timed[day].append((moment, max(end, moment + timedelta(microseconds=1)), tid))
-            days[day].append(
+            cells[str(day)].append(
                 [
                     str(
                         facts["start_day"]

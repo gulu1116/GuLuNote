@@ -117,9 +117,9 @@ def validate(t, zone):
     require(not (s and t["plan_kind"] == "day"), "PREVIEW_REQUIRED", "Review original plan")
 
 
-def facts(t, clock):
+def facts(t, clock, times=None):
     zone, today = clock.timezone, clock.today
-    start, end = bounds(t, zone)
+    start, end = times or bounds(t, zone)
     s = t.get("start_date") or (day_key(start, zone) if start else None)
     e = t.get("due_date") or (day_key(end, zone) if end else None)
     a = t["plan_start"] if t["plan_kind"] == "day" else None
@@ -160,6 +160,33 @@ def first_day(view, anchor):
     return anchor
 
 
+class Window:
+    """Half-open calendar range and its UTC boundaries, shared by all tasks in a view."""
+
+    RANK = {"day": 0, "week": 1, "month": 2, "year": 3}
+
+    def __init__(self, start, stop, zone, view=None):
+        self.start, self.stop = start, stop
+        self.left, self.right = midnight(start, zone), midnight(stop, zone)
+        self.rank = self.RANK.get(view)
+
+    def matches(self, task, times):
+        s, e = times
+        if s and e and s != e:
+            if s < self.right and self.left < e:
+                return True
+        elif task.get("due_date"):
+            if self.start <= task["due_date"] < self.stop:
+                return True
+        elif (s or e) and self.left <= (s or e) < self.right:
+            return True
+        kind = task["plan_kind"]
+        if kind == "none" or (self.rank is not None and self.RANK[kind] > self.rank):
+            return False
+        start, stop = period(kind, task["plan_start"])
+        return start < self.stop and self.start < stop
+
+
 def in_view(t, view, anchor, zone="Asia/Shanghai"):
     if view == "all":
         return True
@@ -167,26 +194,7 @@ def in_view(t, view, anchor, zone="Asia/Shanghai"):
         s, e = bounds(t, zone)
         return not s and not e and t["plan_kind"] == "none"
     start, stop = period(view, first_day(view, anchor))
-    return overlaps(t, start, stop, zone, view)
-
-
-def overlaps(t, start, stop, zone, view=None):
-    """Calendar overlap for a half-open interval, optionally capped by plan granularity."""
-    s, e = bounds(t, zone)
-    left, right = midnight(start, zone), midnight(stop, zone)
-    if s and e and s != e:
-        if s < right and left < e:
-            return True
-    elif t.get("due_date"):
-        if start <= t["due_date"] < stop:
-            return True
-    elif (s or e) and left <= (s or e) < right:
-        return True
-    rank = {"day": 0, "week": 1, "month": 2, "year": 3}
-    if t["plan_kind"] == "none" or (view and rank[t["plan_kind"]] > rank[view]):
-        return False
-    x, y = period(t["plan_kind"], t["plan_start"])
-    return x < stop and start < y
+    return Window(start, stop, zone, view).matches(t, bounds(t, zone))
 
 
 def period(kind, start):

@@ -88,15 +88,16 @@ def window(question, today):
     return None
 
 
-def task_in_period(task, period, zone, summary):
+def task_in_period(task, period, zone, summary, interval=None):
     view, start, end = period
     if summary:
         event = task["cancelled_at"] or task["completed_at"]
         if event:
             return start <= dates.local(event, zone).date() < end
-        if task["plan_kind"] == "none" and not any(dates.bounds(task, zone)):
-            return start <= dates.local(task["created_at"], zone).date() < end
-    return dates.overlaps(task, start, end, zone, None if view == "rolling" else view)
+    times = dates.bounds(task, zone)
+    if summary and task["plan_kind"] == "none" and not any(times):
+        return start <= dates.local(task["created_at"], zone).date() < end
+    return (interval or dates.Window(start, end, zone, view)).matches(task, times)
 
 
 def collect(tx, cmd, notes, terms):
@@ -109,8 +110,10 @@ def collect(tx, cmd, notes, terms):
     if cmd.workflow == "weekly" and not period:
         period = window("本周", today)
     context = dict(today=str(today), timezone=zone)
+    interval = None
     if period:
         view, start, end = period
+        interval = dates.Window(start, end, zone, view)
         context.update(range_start=str(start), range_end=str(end - DAY))
     recent = bool(re.search(r"近期|最近|近况|近来|这几天|近一周|这段时间", question))
     pending = bool(re.search(r"待办|未完|没做|要做|要办|未做|未处理|todo|pending", question))
@@ -172,7 +175,7 @@ def collect(tx, cmd, notes, terms):
     for t in tx.conn.execute(query).mappings():
         if pending and (t["completed_at"] or t["cancelled_at"]):
             continue
-        if period and not task_in_period(t, period, zone, task_summary):
+        if period and not task_in_period(t, period, zone, task_summary, interval):
             continue
         score = retrieval.score(t["title"], terms) * 4 + retrieval.score(t["description"], terms)
         linked = t["id"] in related
