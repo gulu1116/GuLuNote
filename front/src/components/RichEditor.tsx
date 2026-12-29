@@ -194,7 +194,20 @@ export function RichEditor({
           if (range) editor.chain().setTextSelection(range).focus().run();
         }
       },
-      onUpdate: ({ editor }) => {
+      onUpdate: ({ editor, transaction }) => {
+        // A selection can make trailingNode append its caret target. No input
+        // was made; don't create a local draft or start an autosave for it.
+        const { doc } = editor.state;
+        const before = transaction.before;
+        if (
+          !transaction.docChanged &&
+          before.lastChild?.type.name !== "paragraph" &&
+          doc.lastChild?.type.name === "paragraph" &&
+          !doc.lastChild.content.size &&
+          doc.childCount === before.childCount + 1 &&
+          doc.content.cut(0, before.content.size).eq(before.content)
+        )
+          return;
         value.current =
           JSON.stringify(editor.getJSON()) === originalJSON.current
             ? initial

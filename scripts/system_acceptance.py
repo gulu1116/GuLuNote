@@ -416,6 +416,12 @@ try:
             page.keyboard.press("Home")
             page.keyboard.press("Shift+End")
             assert page.evaluate("getSelection().toString()") == "简单段落"
+            page.wait_for_timeout(3600)
+            assert current(editable)["revision"] == "1"
+            assert current(editable)["markdown"] == "简单段落\n\n```python\nprint('保持代码')\n```\n"
+            expect(page.get_by_text("有本机修改", exact=True)).to_have_count(0)
+            assert page.evaluate("getSelection().toString()") == "简单段落"
+            results["rich_selection_does_not_trigger_save"] = "passed"
             page.keyboard.insert_text("真实修改后的段落")
             page.get_by_role("tab", name="分栏", exact=True).click()
             expect(page.locator(".cm-content")).to_contain_text("真实修改后的段落")
