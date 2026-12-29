@@ -1,4 +1,4 @@
-import { groupBy } from "../lib/group-by";
+import { groupBy, withoutExisting } from "../lib/group-by";
 import { useEffect, useRef, useState } from "react";
 import { api, write } from "../data/session";
 import { conversationGroup, conversationPurposes } from "../lib/conversations";
@@ -25,8 +25,6 @@ export type Conversation = {
     pdf_pages?: Record<string, number[]>;
     collection_id?: string;
   };
-  provider_name?: string;
-  model?: string;
   provider_id: string;
   provider_revision: string;
   updated_at: string;
@@ -76,9 +74,7 @@ export function Conversations({
       }>("/ai/sessions?" + params);
       if (run !== generation.current) return;
       setItems((old) =>
-        offset
-          ? [...old, ...r.items.filter((c) => !old.some((o) => o.id === c.id))]
-          : r.items,
+        offset ? [...old, ...withoutExisting(r.items, old)] : r.items,
       );
       const selected = r.items.find((c) => c.id === current);
       if (selected) onRename(selected.id, selected.title);

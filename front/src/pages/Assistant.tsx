@@ -22,7 +22,7 @@ import { useLibrary } from "../data/context";
 import { type QuestionOptions, sectionNames, uid } from "../data/types";
 import { askLibrary, demoMode } from "../data/repository";
 import { folderById, folderPath, notesInScope } from "../lib/domain";
-import { idSet } from "../lib/group-by";
+import { idSet, withoutExisting } from "../lib/group-by";
 import { aiErrorMessage } from "../lib/ai-errors";
 import { ScopePicker } from "../components/ScopePicker";
 import { type Provider, providerReady } from "../lib/providers";
@@ -91,6 +91,10 @@ function savedView(): SavedView | null {
     return null;
   }
 }
+function inSession(items: unknown, sessionId: string) {
+  return Array.isArray(items) && items.every((item) => item.session_id === sessionId);
+}
+
 export function Assistant() {
   const available = useAvailableWidth(".workspace");
   const historyMax = Math.max(200, Math.min(480, available - 430));
@@ -166,9 +170,11 @@ export function Assistant() {
     [error, setError] = useState(""),
     [elapsed, setElapsed] = useState(0),
     [citation, setCitation] = useState<{ request: string; id: string }>();
-  const evidence = entries
-    .find((e) => e.id === citation?.request)
-    ?.answer?.evidence.find((e) => e.id === citation?.id);
+  const evidence =
+    citation &&
+    entries
+      .find((e) => e.id === citation.request)
+      ?.answer?.evidence.find((e) => e.id === citation.id);
   const historyGeneration = useRef(0);
   const pageGeneration = useRef(0);
   function invalidateHistoryReads() {
@@ -176,16 +182,16 @@ export function Assistant() {
     historyGeneration.current++;
     pageGeneration.current++;
     setLoadingOlder(false);
+    setCitation(undefined);
+    setOlder(null);
+    cursorInitialized.current = false;
   }
   function hideHistory() {
     invalidateHistoryReads();
     setEntries((rows) =>
       rows.filter((e) => e.id.startsWith("draft-") && !e.answer),
     );
-    setCitation(undefined);
     setSessionTitle("");
-    setOlder(null);
-    cursorInitialized.current = false;
   }
   const initialProviderResolved = useRef(false);
   const [binding, setBinding] = useState({
@@ -217,9 +223,10 @@ export function Assistant() {
     () => (sessionId ? data!.notes.map((n) => n.id).join(",") : ""),
     [data!.notes, sessionId],
   );
-  const waiting = entries.some((e) =>
-    ["queued", "generating"].includes(e.status),
+  const unanswered = entries.find(
+    (e) => e.status === "queued" || e.status === "generating",
   );
+  const waiting = !!unanswered;
   useEffect(() => {
     if (demoMode || busy || !sessionId) return;
     let active = true;
@@ -232,43 +239,32 @@ export function Assistant() {
         access === recoveryScope();
       return api("/ai/history?session_id=" + encodeURIComponent(sessionId))
         .then((r) => {
-          if (current()) {
-            if (
-              !Array.isArray(r.items) ||
-              r.items.some((item: any) => item.session_id !== sessionId)
-            ) {
-              setHistoryLoading(false);
-              return;
-            }
+          if (!current()) return;
+          if (inSession(r.items, sessionId)) {
             if (!r.items.length) {
               // Only a complete first query is authoritative for this session.
               if (r.next_before === null) hideHistory();
-              setHistoryLoading(false);
-              return;
+            } else {
+              const ids: ReadonlySet<string | undefined> = idSet(r.items);
+              setEntries((old) =>
+                [
+                  ...old.filter((e) => !ids.has(e.id) && !ids.has(e.serverId)),
+                  ...r.items.map(entry),
+                ].sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
+              );
+              if (!cursorInitialized.current) {
+                setOlder(r.next_before || null);
+                cursorInitialized.current = true;
+              }
+              const last = r.items.at(-1);
+              if (last)
+                setBinding({
+                  providerId: last.provider_id,
+                  providerRevision: String(last.provider_revision),
+                });
             }
-            setEntries((old) =>
-              [
-                ...old.filter(
-                  (e) =>
-                    !r.items.some(
-                      (n: any) => n.id === e.id || n.id === e.serverId,
-                    ),
-                ),
-                ...r.items.map(entry),
-              ].sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
-            );
-            if (!cursorInitialized.current) {
-              setOlder(r.next_before || null);
-              cursorInitialized.current = true;
-            }
-            const last = r.items.at(-1);
-            if (last)
-              setBinding({
-                providerId: last.provider_id,
-                providerRevision: String(last.provider_revision),
-              });
-            setHistoryLoading(false);
           }
+          setHistoryLoading(false);
         })
         .catch((e) => {
           if (current()) {
@@ -386,14 +382,11 @@ export function Assistant() {
     selection.current++;
     leave();
     invalidateHistoryReads();
-    setCitation(undefined);
     setSessionId("");
     setGlobalSession(false);
     setSessionTitle("");
     setBinding({ providerId: undefined, providerRevision: undefined });
     setEntries([]);
-    setOlder(null);
-    cursorInitialized.current = false;
     setHistoryLoading(false);
     setError("");
     followBottom.current = true;
@@ -448,15 +441,12 @@ export function Assistant() {
       const p = configured.items.find((p: Provider) => p.id === c.provider_id);
       if (p) localStorage.setItem("gulunote.provider", p.id);
       invalidateHistoryReads();
-      setCitation(undefined);
       setProvider(p);
       setBinding({
         providerId: c.provider_id,
         providerRevision: c.provider_revision,
       });
       setEntries([]);
-      setOlder(null);
-      cursorInitialized.current = false;
       setNotice(
         question.trim() ? "已保留输入，请核对当前对话的服务和资料。" : "",
       );
@@ -521,17 +511,10 @@ export function Assistant() {
       const r = await api(
         `/ai/history?session_id=${encodeURIComponent(sid)}&before_id=${encodeURIComponent(older)}`,
       );
-      if (
-        !current() ||
-        !Array.isArray(r.items) ||
-        r.items.some((item: any) => item.session_id !== sid)
-      )
-        return;
+      if (!current() || !inSession(r.items, sid)) return;
       followBottom.current = false;
       setEntries((old) => [
-        ...r.items
-          .map(entry)
-          .filter((e: Entry) => !old.some((n) => n.id === e.id)),
+        ...withoutExisting<Entry>(r.items.map(entry), old),
         ...old,
       ]);
       setOlder(r.next_before || null);
@@ -639,9 +622,6 @@ export function Assistant() {
       if (!run.visible()) return;
       if (sid !== sessionId) {
         invalidateHistoryReads();
-        setCitation(undefined);
-        setOlder(null);
-        cursorInitialized.current = false;
         setEntries((items) => items.filter((e) => e.id === id));
         setSessionTitle(text.slice(0, 128));
       }
@@ -1297,27 +1277,19 @@ export function Assistant() {
                 className="secondary"
                 onClick={() => {
                   if (pending) pending.controller.abort();
-                  else {
-                    const saved = entries.find((e) =>
-                      ["queued", "generating"].includes(e.status),
-                    );
-                    if (saved)
-                      void write(`/ai/requests/${saved.id}/cancel`)
-                        .then(() => {
-                          if (sessionId !== activeSession.current) return;
-                          setEntries((old) =>
-                            old.map((e) =>
-                              e.id === saved.id
-                                ? { ...e, status: "cancelled" }
-                                : e,
-                            ),
-                          );
-                        })
-                        .catch((e) => {
-                          if (sessionId === activeSession.current)
-                            setError(e.message);
-                        });
-                  }
+                  else if (unanswered)
+                    void write(`/ai/requests/${unanswered.id}/cancel`)
+                      .then(() => {
+                        if (sessionId !== activeSession.current) return;
+                        setEntries((old) =>
+                          old.map((e) =>
+                            e.id === unanswered.id ? { ...e, status: "cancelled" } : e,
+                          ),
+                        );
+                      })
+                      .catch((e) => {
+                        if (sessionId === activeSession.current) setError(e.message);
+                      });
                 }}
               >
                 停止回答

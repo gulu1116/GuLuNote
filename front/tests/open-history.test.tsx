@@ -284,6 +284,25 @@ it("keeps the current transcript across a page overlap and replaces refreshed en
   expect(prompts()).toEqual(["past", "fresh copy", "next"]);
 });
 
+it("stops the first outstanding reply in a restored transcript and keeps the rest", async () => {
+  setup();
+  const items = [
+    { ...turn, id: "first", state: "queued" },
+    { ...turn, id: "second", state: "generating" },
+    turn,
+  ];
+  page.api.mockResolvedValue({ items, next_before: null });
+  page.write.mockReset().mockResolvedValueOnce({});
+  await act(async () => root.render(<Chat />));
+  const stop = () => nodes.find((e) => e.props?.children === "停止回答");
+  await act(async () => stop().props.onClick());
+  expect(page.write).toHaveBeenCalledExactlyOnceWith("/ai/requests/first/cancel");
+  expect(messages().entries.map((e: any) => e.status)).toEqual([
+    "cancelled", "generating", "completed",
+  ]);
+  expect(stop()).toBeDefined();
+});
+
 it.each(["denied", "empty"])(
   "masks the current transcript and open source on %s while keeping local input",
   async (reason) => {

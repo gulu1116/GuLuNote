@@ -1,3 +1,4 @@
+import { withoutExisting } from "../lib/group-by";
 import { readDenied, isNetworkError } from "../lib/network-errors";
 import { useCallback, useEffect, useState, useRef } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -45,11 +46,9 @@ export function Knowledge() {
         )
           return;
         const items = finishRead(r.items);
-        setCards((old) => {
-          if (!offset) return items;
-          const ids = new Set(items.map((c) => c.id));
-          return [...old.filter((c) => !ids.has(c.id)), ...items];
-        });
+        setCards((old) =>
+          offset ? [...withoutExisting(old, items), ...items] : items,
+        );
         setNext(r.next_offset);
         setOffline(false);
         setError("");
