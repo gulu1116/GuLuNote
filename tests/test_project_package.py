@@ -81,6 +81,7 @@ def test_copy_maps_new_members_links_and_events_and_rolls_back_a_late_error(clie
     copied = copy()
     assert copied.status_code == 200, copied.text
     assert not any("FROM project_links" in q for q in sql_calls)
+    assert sum(q.startswith("INSERT INTO tasks ") for q in sql_calls) == 3
     assert sum(q.startswith("INSERT INTO project_links") for q in sql_calls) == 2
     data = copied.json()["data"]
     made, pid = data["imported"], data["project_id"]

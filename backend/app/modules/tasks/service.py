@@ -1,4 +1,5 @@
 from contextlib import contextmanager
+from itertools import batched, groupby
 from sqlalchemy import delete, select, update
 from app.core.types import uid, now
 from app.core.errors import require
@@ -16,14 +17,70 @@ EDITABLE = ("title", "description", "plan_kind", "plan_start", "due_date")
 SCHEDULE = {"plan_kind", "plan_start", "due_date", "start_date", "start_utc", "end_utc"}
 
 
+def validate(values):
+    kind, start = values["plan_kind"], values["plan_start"]
+    title = (values["title"] or "").strip()
+    require(title and values["description"] is not None
+            and kind and (kind != "none" or start is None),
+            "INVALID_INPUT", "Check task fields", 422)
+    dates.period(kind, start)
+    values["title"] = title
+
+
+def change_details(fields, added, removed, rules):
+    delta = dict(fields=sorted(fields), added=added, removed=sorted(removed))
+    if rules is not None:
+        delta["reminder_count"] = len(rules)
+    return delta
+
+
+def add_links(tx, pairs):
+    for batch in batched(pairs, 512):
+        tx.conn.execute(task_links.insert(), [
+            dict(task_id=id, note_id=nid, is_broken=False) for id, nid in batch
+        ])
+
+
 def save(tx, cmd: TaskDraft):
-    """普通入口、转化和 AI 共用的新建路径。"""
-    fields = {k: getattr(cmd, k) for k in EDITABLE if k != "due_date"}
-    fields.update(status=cmd.status or "Doing", priority=cmd.priority, task_type=cmd.task_type)
-    zone = dates.Clock.read(tx.conn, tx.library).timezone
-    fields.update(dates.apply_endpoints({}, cmd.model_dump(exclude_unset=True), zone))
-    dates.validate(fields, zone)
-    return apply(tx, None, fields, set(cmd.note_ids), set(), rules=cmd.reminders)
+    [id] = create_tasks(tx, [cmd])
+    return {"id": id, "revision": "1"}
+
+
+def create_tasks(tx, drafts):
+    """单项和项目共用新建路径。逐项验证后批写，按原顺序产生事件与同步序号。"""
+
+    def prepare(cmd: TaskDraft):
+        fields = {k: getattr(cmd, k) for k in EDITABLE if k != "due_date"}
+        fields.update(status=cmd.status or "Doing", priority=cmd.priority, task_type=cmd.task_type)
+        timing = cmd.model_dump(include={"start_at", "end_at", "due_date"}, exclude_unset=True)
+        zone = dates.Clock.read(tx.conn, tx.library).timezone if timing else None
+        fields.update(dates.apply_endpoints({}, timing, zone))
+        dates.validate(fields, zone)
+        validate(fields)
+        delta = change_details(fields, sorted(set(cmd.note_ids)), (), cmd.reminders)
+        stamp = now()
+        row = dict(id=uid(), library_id=tx.lid, created_at=stamp, updated_at=stamp, revision=1, **fields)
+        return row, delta, cmd.reminders
+
+    # No note or folder changes between batches under this library lock.
+    checked = set()
+    for batch in batched(map(prepare, drafts), 32):
+        ids = dict.fromkeys(nid for _, delta, _ in batch for nid in delta["added"] if nid not in checked)
+        if ids:
+            notes.require_notes(tx.conn, tx.lid, *ids)
+            checked.update(ids)
+        # Each executemany must have the same optional timing columns.
+        for _, rows in groupby((row for row, _, _ in batch), dict.keys):
+            tx.conn.execute(tasks.insert(), list(rows))
+        add_links(tx, ((row["id"], nid) for row, delta, _ in batch for nid in delta["added"]))
+        for row, _, rules in batch:
+            if rules is not None:
+                reminders.sync(tx, "task", row, rules)
+        with tx.batch_log():
+            for row, delta, _ in batch:
+                tx.event("task", row["id"], "create", None, 1, delta=delta, at=row["created_at"])
+                tx.change("task", row["id"], 1)
+        yield from (row["id"] for row, _, _ in batch)
 
 
 def edit(tx, old, cmd, *, patch, db=None):
@@ -125,51 +182,34 @@ def undo(tx, old, event_id):
 
 def apply(tx, old, values, add, remove, existing=frozenset(), *, archive=False,
           rules=None, reminder_ids=None):
-    require(not old or not old["promoted_project_id"], "TASK_PROMOTED", "Task converted to project")
-    kind, start = values["plan_kind"], values["plan_start"]
-    require(values["title"] and values["title"].strip() and values["description"] is not None
-            and kind and (kind != "none" or start is None),
-            "INVALID_INPUT", "Check task fields", 422)
-    dates.period(kind, start)
-    values["title"] = values["title"].strip()
+    require(not old["promoted_project_id"], "TASK_PROMOTED", "Task converted to project")
+    validate(values)
     notes.require_notes(tx.conn, tx.lid, *sorted(add))
     added = sorted(add - existing)
-    fields = {k: v for k, v in values.items() if not old or old[k] != v}
-    if old and rules is None and not (fields or added or remove):
+    fields = {k: v for k, v in values.items() if old[k] != v}
+    if rules is None and not (fields or added or remove):
         return {"id": old["id"], "revision": str(old["revision"])}
-    id = old["id"] if old else uid()
-    rev = old["revision"] + 1 if old else 1
-    stamp = now()
-    if old:
-        tx.conn.execute(update(tasks).where(tasks.c.id == id)
-                        .values(**fields, updated_at=stamp, revision=rev))
-    else:
-        tx.conn.execute(tasks.insert().values(id=id, library_id=tx.lid, created_at=stamp,
-                                              updated_at=stamp, revision=rev, **fields))
+    id, rev, stamp = old["id"], old["revision"] + 1, now()
+    tx.conn.execute(update(tasks).where(tasks.c.id == id)
+                    .values(**fields, updated_at=stamp, revision=rev))
     if remove:
         tx.conn.execute(delete(task_links).where(task_links.c.task_id == id,
                                                 task_links.c.note_id.in_(remove)))
-    if added:
-        tx.conn.execute(task_links.insert(), [
-            dict(task_id=id, note_id=nid, is_broken=False) for nid in added
-        ])
-    changes = {key: [old[key] if old else None, fields[key]]
-               for key in TASK_FIELDS if key in fields}
-    if old and SCHEDULE.intersection(fields):
+    add_links(tx, ((id, nid) for nid in added))
+    changes = change_details(fields, added, remove, rules)
+    changes.update({key: [old[key], fields[key]] for key in TASK_FIELDS if key in fields})
+    scheduled = SCHEDULE.intersection(fields)
+    if scheduled:
         changes["before_schedule"] = {
             key: value.isoformat() if hasattr(value, "isoformat") else value
             for key, value in old.items() if key in SCHEDULE | {"start_timezone", "end_timezone"}
         }
         changes["after_schedule"] = dates.stamp({**old, **fields})
-    if rules is not None or (old and SCHEDULE.intersection(fields)):
-        reminders.sync(tx, "task", {**(old or {}), **values, "id": id}, rules, reminder_ids)
-    if rules is not None:
-        changes["reminder_count"] = len(rules)
+    if rules is not None or scheduled:
+        reminders.sync(tx, "task", {**old, **values}, rules, reminder_ids)
     if archive:
         changes["archived_day_a"] = {"plan_kind":"day", "plan_start":str(old["plan_start"])}
-    tx.event("task", id, "edit" if old else "create", old["revision"] if old else None, rev,
-             delta={"fields": sorted(fields), "added": added, "removed": sorted(remove),
-                    **changes}, at=stamp)
+    tx.event("task", id, "edit", old["revision"], rev, delta=changes, at=stamp)
     tx.change("task", id, rev)
     return {"id": id, "revision": str(rev)}
 

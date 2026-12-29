@@ -125,6 +125,7 @@ def test_template_tasks_keep_failure_order_atomicity_events_and_replay(client, d
     first = save(client, proof, op=op, **args)
     assert first.status_code == 200 and first.json()["data"]["count"] == 100
     assert not any("FROM project_links" in q for q in sql_calls)
+    assert sum(q.startswith("INSERT INTO tasks ") for q in sql_calls) == 4
     assert sum(q.startswith("INSERT INTO project_links") for q in sql_calls) == 1
     pid = first.json()["data"]["id"]
     again = save(client, proof, op=op, **args)
