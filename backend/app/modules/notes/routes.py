@@ -345,7 +345,7 @@ def register(app):
         with db.snapshot() as c:
             lib = db.identity(c)
             lid = lib["id"]
-            service.get(c, lid, id)
+            service.require_notes(c, lid, id)
             rows = [
                 dict(r)
                 for r in c.execute(
@@ -364,7 +364,7 @@ def register(app):
         with db.snapshot() as c:
             lib = db.identity(c)
             lid = lib["id"]
-            service.get(c, lid, id)
+            service.require_notes(c, lid, id)
             v = (
                 c.execute(
                     select(versions).where(

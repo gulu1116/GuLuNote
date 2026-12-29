@@ -114,7 +114,7 @@ def create(db, tx, cmd):
     snapshot = CaptureTime(cid, cmd.captured_at, cmd.timezone, cmd.day_key)
     row = snapshot.verified(original_timezone(tx, cmd.captured_at))
     if cmd.source:
-        notes.get(tx.conn, tx.lid, cmd.source)
+        notes.require_notes(tx.conn, tx.lid, cmd.source)
     row.update(library_id=tx.lid, synced_at=now(), body=cmd.markdown, processed=False,
                revision=1, initial_hash=fingerprint, source_id=cmd.source, trashed_at=None)
     claim(tx, cmd)

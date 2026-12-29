@@ -76,6 +76,39 @@ def test_move_rename_tags_and_backlinks_preserve_note_identity(client, db):
     assert client.get(f"/api/v1/notes/{note}/backlinks").json()["data"]["items"] == []
 
 
+def test_backlinks_keep_live_order_and_offsets_without_stale_sources(client, db):
+    from sqlalchemy import select, update
+    from app.modules.assets.schema import links
+    from app.modules.catalog.schema import folders
+    from app.modules.notes.schema import notes
+
+    target = post(client, "/notes", title="目标").json()["data"]
+    tid, root = target["id"], target["folder_id"]
+    hidden = post(client, "/folders", parent_id=root, name="待删目录").json()["data"]["id"]
+    child = post(client, "/folders", parent_id=hidden, name="其下").json()["data"]["id"]
+    link = f"[目标](note:{tid})"
+    body = f"# 章节\r\n\r\n🌙 {link}\r\n\r\n`{link}`\r\n\r\n> {link}"
+    sources = [post(client, "/notes", title=f"引用 {i}", folder_id=child if i == 0 else root,
+                    markdown=body).json()["data"]["id"] for i in range(9)]
+    with db.engine.begin() as conn:
+        conn.execute(update(folders).where(folders.c.id == hidden).values(state="trashed"))
+        conn.execute(update(notes).where(notes.c.id == sources[1]).values(state="trashed"))
+        conn.execute(update(notes).where(notes.c.id == sources[2]).values(markdown="旧索引"))
+        conn.execute(links.insert().values(library_id=target["library_id"], source_id=uid(), target_id=tid))
+        ids = conn.scalars(select(links.c.source_id).where(
+            links.c.target_id == tid, links.c.library_id == target["library_id"]))
+        expected = [id for id in ids if id in sources[3:]]
+    rows = client.get(f"/api/v1/notes/{tid}/backlinks").json()["data"]["items"]
+    assert len(rows) == 6 and [row["id"] for row in rows] == expected
+    for row in rows:
+        assert row["count"] == 2 and not {"markdown", "blocked", "folder"}.intersection(row)
+        hits = [(m["line"], m["column"], m["heading"]) for m in row["locations"]]
+        assert hits == [(3, 3, "章节"), (7, 2, "章节")]
+    with db.engine.begin() as conn:
+        conn.execute(update(notes).where(notes.c.id == tid).values(state="trashed"))
+    assert client.get(f"/api/v1/notes/{tid}/backlinks").status_code == 410
+
+
 def test_task_rescheduling_completion_undo_and_deletion(client):
     note = post(client, "/notes", title="关联资料").json()["data"]["id"]
     task = post(

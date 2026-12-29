@@ -54,6 +54,27 @@ def test_catalog_and_headers_are_lightweight_and_backlinks_are_authoritative(cli
     )
 
 
+def test_note_checks_skip_bodies_and_backlinks_read_all_sources_once(client, sql_calls):
+    target = post(client, "/notes", title="目标", markdown="内容" * 4096).json()["data"]["id"]
+    ids = [
+        post(client, "/notes", title=str(i), markdown=f"[目标](note:{target})").json()["data"]["id"]
+        for i in range(10)
+    ]
+    for view in ("assets", "versions", "ai-state", "analysis"):
+        sql_calls.clear()
+        assert client.get(f"/api/v1/notes/{target}/{view}").status_code == 200
+        assert not any("notes.markdown" in q for q in sql_calls)
+    sql_calls.clear()
+    assert post(client, "/tasks", title="全部关联", note_ids=ids).status_code == 200
+    assert not any("notes.markdown" in q for q in sql_calls)
+    assert sum("FROM notes LEFT OUTER JOIN folders" in q for q in sql_calls) == 1
+    sql_calls.clear()
+    items = client.get(f"/api/v1/notes/{target}/backlinks").json()["data"]["items"]
+    assert {row["id"] for row in items} == set(ids)
+    assert len(sql_calls) == 4
+    assert sum("notes.markdown" in q for q in sql_calls) == 1
+
+
 def test_header_pagination_is_complete_and_rejects_changed_results(client):
     ids = {
         post(client, "/notes", title=f"第{i}篇", markdown="分页正文").json()["data"]["id"]

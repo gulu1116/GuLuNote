@@ -132,8 +132,7 @@ def apply(tx, old, values, add, remove, existing=frozenset(), *, archive=False,
             "INVALID_INPUT", "Check task fields", 422)
     dates.period(kind, start)
     values["title"] = values["title"].strip()
-    for nid in sorted(add):
-        notes.get(tx.conn, tx.lid, nid)
+    notes.require_notes(tx.conn, tx.lid, *sorted(add))
     added = sorted(add - existing)
     fields = {k: v for k, v in values.items() if not old or old[k] != v}
     if old and rules is None and not (fields or added or remove):

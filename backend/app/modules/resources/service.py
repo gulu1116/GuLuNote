@@ -139,7 +139,7 @@ def asset(tx, aid):
         .first()
     )
     require(row and row["owner_note_id"], "NOT_FOUND", "Missing file", 404)
-    notes.get(tx.conn, tx.lid, row["owner_note_id"])
+    notes.require_notes(tx.conn, tx.lid, row["owner_note_id"])
     return row
 
 

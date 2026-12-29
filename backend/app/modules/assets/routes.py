@@ -19,7 +19,7 @@ from app.operations import lookup
 from app.modules.notes import service as notes
 from . import service
 from .queries import public_assets
-from .schema import uploads, assets, refs, links
+from .schema import uploads, assets, refs
 
 
 class _DownloadResponse(FileResponse):
@@ -289,7 +289,7 @@ def register(app):
     def listing(id: str, request: Request):
         with db.engine.connect() as c:
             lid = db.identity(c)["id"]
-            notes.get(c, lid, id)
+            notes.require_notes(c, lid, id)
             rows = public_assets(c, select(assets).where(assets.c.owner_note_id == id))
         return response(request, {"items": rows})
 
@@ -382,20 +382,5 @@ def register(app):
     def backlinks(id: str, request: Request):
         with db.engine.connect() as c:
             lid = db.identity(c)["id"]
-            notes.get(c, lid, id)
-            rows = []
-            for nid in c.execute(
-                select(links.c.source_id).where(links.c.target_id == id, links.c.library_id == lid)
-            ).scalars():
-                try:
-                    from app.modules.notes.document_parser import locations
-                    source = notes.get(c, lid, nid)
-                    matches = locations(source["markdown"], id)
-                    if matches:
-                        rows.append({**notes.public(source, False), "locations":matches,
-                                     "count":sum(m["count"] for m in matches)})
-                except Problem as exc:
-                    if exc.status in {404, 410}:
-                        continue
-                    raise
+            rows = service.backlinks(c, lid, id)
         return response(request, {"items": rows})

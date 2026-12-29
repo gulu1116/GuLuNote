@@ -189,7 +189,7 @@ def change(db, tx, cmd, kind, day):
     nid = info["note_id"]
     if cmd.action in ("open", "blank"):
         if nid:
-            service.get(tx.conn, tx.lid, nid)
+            service.require_notes(tx.conn, tx.lid, nid)
             return dict(note_id=nid)
         block = uid()
         body = (

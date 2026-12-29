@@ -11,6 +11,8 @@ from app.core.types import uid, now, uuid_v4
 from app.modules.ai.withdrawal import invalidate
 from app.modules import features
 from app.modules.notes import service as notes
+from app.modules.notes.document_parser import locations
+from app.modules.notes.schema import notes as note_table, versions
 from app.worker.jobs import publish
 from .dependencies import dependencies
 from .jobs import enqueue_assets, thumbnail_source
@@ -24,7 +26,7 @@ def check_owner(conn, lid, asset):
             refs.c.asset_id == asset["id"], refs.c.ref_kind == "capture",
             refs.c.ref_owner_id == asset["capture_id"])), "NOT_FOUND", "Capture unavailable", 404)
     else:
-        notes.get(conn, lid, asset["owner_note_id"])
+        notes.require_notes(conn, lid, asset["owner_note_id"])
 
 
 def get_upload(tx, id):
@@ -49,7 +51,7 @@ def get_upload(tx, id):
         require(u["capture_authorization"] == tx.head["authorization_version"],
                 "AUTHORIZATION_CHANGED", "Check capture permissions", 403)
     else:
-        notes.get(tx.conn, tx.lid, u["note_id"])
+        notes.require_notes(tx.conn, tx.lid, u["note_id"])
     return dict(u)
 
 
@@ -97,7 +99,7 @@ def create(tx, cmd):
         require(not tx.conn.scalar(select(captures.c.capture_id).where(captures.c.capture_id == cid)),
                 "REVISION_CONFLICT", "Capture already exists")
     else:
-        notes.get(tx.conn, tx.lid, cmd.note_id)
+        notes.require_notes(tx.conn, tx.lid, cmd.note_id)
     if cmd.category == "attachment":
         video_allowed(tx, cmd.file_name, cmd.declared_mime)
         require(
@@ -211,6 +213,22 @@ def saved(tx, n, document):
     write_links(tx, n["id"], document)
 
 
+def backlinks(conn, lid, target):
+    notes.require_notes(conn, lid, target)
+    # Preserve the link index order, regardless of the order of the streamed bodies.
+    sources = dict.fromkeys(conn.scalars(select(links.c.source_id).where(
+        links.c.target_id == target, links.c.library_id == lid
+    )))
+    for source in notes.visible_rows(conn, lid, sources, note_table):
+        matches = locations(source.markdown, target)
+        if matches:
+            sources[source.id] = {
+                **notes.public(source, False), "locations": matches,
+                "count": sum(m["count"] for m in matches),
+            }
+    return [item for item in sources.values() if item is not None]
+
+
 def write_links(tx, nid, document):
     """Replace links after ownership and readiness have been checked under the head lock."""
     ns, ids = document.note_ids, document.asset_ids
@@ -230,8 +248,6 @@ def version(tx, ids, vid):
 
 
 def deleted(tx, ids):
-    from app.modules.notes.schema import versions
-
     originals, busy = {}, set()
     for row in tx.conn.execute(select(
         assets.c.id, assets.c.owner_note_id, assets.c.sha256, assets.c.state
@@ -387,9 +403,8 @@ def remove(db, job):
                 tx.conn.execute(update(assets).where(assets.c.id == aid).values(state="ready"))
                 return {"deleted": False}
             require(False, "ASSET_IN_USE", "附件仍被引用")
-        from app.modules.notes.schema import notes as nt
 
-        owner = tx.conn.scalar(select(nt.c.state).where(nt.c.id == a["owner_note_id"]))
+        owner = tx.conn.scalar(select(note_table.c.state).where(note_table.c.id == a["owner_note_id"]))
         if not a["capture_id"] and owner in ("deleting", None):
             payload = job["payload_json"]
             require(payload.get("owner") == a["owner_note_id"] and payload.get("sha256") == a["sha256"]

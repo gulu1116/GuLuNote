@@ -29,18 +29,24 @@ def with_folder_status(query, lid):
     ).where(notes.c.library_id == lid)
 
 
-def get_many(c, lid, ids, *, check_only=False, body=True):
-    """One snapshot, with the same first error as reading notes in caller order."""
-    ids = list(ids)
+def visible_rows(c, lid, ids, *columns):
+    """Stream available notes for readers that omit inaccessible sources without error."""
     if not ids:
-        return []
-    if check_only:
-        query = select(notes.c.id, notes.c.state)
-    else:
-        query = select(notes) if body else select(*(col for col in notes.c if col.name != "markdown"))
+        return
+    query = select(*columns).join(folders, folders.c.id == notes.c.folder_id).where(
+        notes.c.library_id == lid, notes.c.id.in_(ids), notes.c.state == "active",
+        folders.c.library_id == lid, folders.c.id != "", notes.c.folder_id.not_in(blocked_descendants()),
+    )
+    with c.execute(query.execution_options(yield_per=1)) as rows:
+        yield from rows.mappings()
+
+
+def _checked(c, lid, ids, query):
+    """One snapshot, with the same first error as reading notes in caller order."""
+    if not ids:
+        return {}
     rows = c.execute(with_folder_status(query, lid).where(notes.c.id.in_(ids))).mappings()
     found = {n["id"]: n for n in rows}
-    result = []
     for id in ids:
         n = found.get(id_key(id))
         if not n:
@@ -54,13 +60,25 @@ def get_many(c, lid, ids, *, check_only=False, body=True):
             )
         require(n["state"] == "active", "NOTE_DELETED", "笔记已删除或正在删除", 410)
         require_folder(n["folder"], n["blocked"])
-        if not check_only:
-            result.append({k: v for k, v in n.items() if k not in ("folder", "blocked")})
-    return result
+    return found
 
 
-def get(c, lid, id):
-    return get_many(c, lid, [id])[0]
+def require_notes(c, lid, *ids):
+    _checked(c, lid, ids, select(notes.c.id, notes.c.state))
+
+
+def get_many(c, lid, ids, *, body=True):
+    ids = list(ids)
+    query = select(notes) if body else select(*(col for col in notes.c if col.name != "markdown"))
+    found = _checked(c, lid, ids, query)
+    return [
+        {k: v for k, v in found[id_key(id)].items() if k not in ("folder", "blocked")}
+        for id in ids
+    ]
+
+
+def get(c, lid, id, *, body=True):
+    return get_many(c, lid, [id], body=body)[0]
 
 
 def public(n, body=True):

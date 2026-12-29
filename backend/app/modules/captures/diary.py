@@ -112,7 +112,7 @@ def open_day(tx, day, *, replace=False):
             tx.conn.execute(delete(e).where(e.c.library_id == tx.lid, e.c.note_id == bound["note_id"]))
             tx.conn.execute(delete(p).where(p.c.library_id == tx.lid, p.c.note_id == bound["note_id"]))
         else:
-            notes.get(tx.conn, tx.lid, bound["note_id"])
+            notes.require_notes(tx.conn, tx.lid, bound["note_id"])
             return bound
     block = uid()
     result = notes.create(tx, NoteDraft(

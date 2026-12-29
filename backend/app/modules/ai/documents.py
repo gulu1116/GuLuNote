@@ -23,7 +23,7 @@ from . import sources, retrieval
 def owned_asset(tx, id):
     row = sources.asset_rows(tx, [id], select(assets))[id]
     sources.require_asset(row)
-    notes.get_many(tx.conn, tx.lid, [row.owner_note_id], check_only=True)
+    notes.require_notes(tx.conn, tx.lid, row.owner_note_id)
     return row
 
 
@@ -213,7 +213,7 @@ def register(app):
                     error=row.last_error, coverage=row.coverage_json if row.state is not None else {},
                 ))
             # A hidden owner before the first missing asset must still report its own error.
-            notes.get_many(tx.conn, tx.lid, owners, check_only=True)
+            notes.require_notes(tx.conn, tx.lid, *owners)
             sources.require_asset(len(items) == len(ids))
             return {"items": items}
 

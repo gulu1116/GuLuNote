@@ -338,7 +338,7 @@ def register(app):
     def note_ai_state(note_id: str, request: Request):
         with db.snapshot() as conn:
             lib = db.identity(conn)
-            notes.get(conn, lib["id"], note_id)
+            notes.require_notes(conn, lib["id"], note_id)
             query = (
                 select(requests.c.id)
                 .join(analyses, analyses.c.id == requests.c.id)
@@ -370,7 +370,7 @@ def register(app):
     def latest_analysis(note_id: str, request: Request):
         with db.snapshot() as conn:
             lib = db.identity(conn)
-            notes.get(conn, lib["id"], note_id)
+            notes.require_notes(conn, lib["id"], note_id)
             id = conn.execute(
                 select(analyses.c.id)
                 .join(requests, requests.c.id == analyses.c.id)

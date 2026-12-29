@@ -63,14 +63,14 @@ def check_receipt(tx, parts, data):
     if kind == "captures":
         capture(tx, data["id"], trash=parts[-1] == "trash")
         if data.get("note_id"):
-            notes.get(tx.conn, tx.lid, data["note_id"])
+            notes.require_notes(tx.conn, tx.lid, data["note_id"])
     if kind == "day-records":
-        notes.get(tx.conn, tx.lid, data["note_id"])
+        notes.require_notes(tx.conn, tx.lid, data["note_id"])
     if kind == "conversions":
         row = conversion(tx, data["conversion_id"])
         if row["source_type"] == "capture":
             capture(tx, row["source_id"])
         else:
-            notes.get(tx.conn, tx.lid, row["source_id"])
+            notes.require_notes(tx.conn, tx.lid, row["source_id"])
         if not (parts[-1] == "undo" and data.get("recycled")):
             target(tx, row["target_type"], row["target_id"])

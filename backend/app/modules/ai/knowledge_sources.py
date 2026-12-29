@@ -17,15 +17,11 @@ from .schema import requests, citations
 
 def visible_bodies(tx, ids):
     """Check the folder and its ancestors with the note and release each body after hashing."""
-    if not ids:
-        return
     c = note_table.c
-    # This utf8mb4 column can be decoded after the driver releases its packet buffer.
-    query = select(c.id, c.title, cast(c.markdown, LargeBinary)).where(c.id.in_(ids), c.state == "active")
-    with tx.conn.execute(notes.with_folder_status(query, tx.lid).execution_options(yield_per=1)) as rows:
-        for id, title, body, folder, blocked in rows:
-            if folder and not blocked:
-                yield id, title, folder, body.decode("utf-8")
+    # Decode after the driver releases the packet for this utf8mb4 column.
+    columns = c.id, c.title, c.folder_id, cast(c.markdown, LargeBinary).label("body")
+    for n in notes.visible_rows(tx.conn, tx.lid, ids, *columns):
+        yield n.id, n.title, n.folder_id, n.body.decode("utf-8")
 
 
 def snapshot(tx, evidence):
@@ -33,7 +29,7 @@ def snapshot(tx, evidence):
     hashes = {nid: digest(body) for nid, _, _, body in visible_bodies(tx, ids)}
     if any(id not in hashes for id in ids):
         # Preserve the first missing, trashed or inaccessible note's exact error.
-        notes.get_many(tx.conn, tx.lid, ids, check_only=True)
+        notes.require_notes(tx.conn, tx.lid, *ids)
     rows = []
     for e in evidence:
         kind = e.get("source_kind", "note")

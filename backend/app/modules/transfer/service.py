@@ -115,7 +115,7 @@ def release_pins(tx, tid):
 
 
 def check_notes(conn, lid, snapshots):
-    notes.get_many(conn, lid, (n["id"] for n in snapshots), check_only=True)
+    notes.require_notes(conn, lid, *(n["id"] for n in snapshots))
 
 
 def write_archive(db, out, payload, originals, schema):

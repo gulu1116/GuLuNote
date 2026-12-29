@@ -42,7 +42,7 @@ def load(tx, kind, target, *, recycling=False):
     elif directory:
         root = catalog.folder(tx.conn, tx.lid, target)
     else:
-        root = service.get_many(tx.conn, tx.lid, [target], body=False)[0]
+        root = service.get(tx.conn, tx.lid, target, body=False)
     if not directory:
         return Scope.note(target, root["revision"], kind)
 

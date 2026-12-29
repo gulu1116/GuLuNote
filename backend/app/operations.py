@@ -20,9 +20,9 @@ def _parts(route):
 
 
 def _note(tx, id):
-    from app.modules.notes.service import get_many
+    from app.modules.notes.service import require_notes
 
-    get_many(tx.conn, tx.lid, [id], check_only=True)
+    require_notes(tx.conn, tx.lid, id)
 
 
 def _restored(tx, parts):

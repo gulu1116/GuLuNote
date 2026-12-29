@@ -62,7 +62,7 @@ def release(tx, nid, writer):
 
 def device_guard(db, tx, nid, cmd):
     """Persist a conservative owner scope until an explicit, scoped recheck."""
-    note, = notes.get_many(tx.conn, tx.lid, [nid], body=cmd.action != "hold")
+    note = notes.get(tx.conn, tx.lid, nid, body=cmd.action != "hold")
     row = note_proof(db, tx.conn, tx.library, notes.public(note))
     check(cmd, row, cmd.expected_revision)
     require(cmd.library_id == tx.lid and cmd.authorization_version == row["authorization_version"],
@@ -122,7 +122,7 @@ def register(app):
                     require(app.state.management, "LOCAL_ONLY", "Use the management endpoint", 403)
                 return device_guard(db, tx, id, cmd)
             require(not cmd.device_id, "INVALID_INPUT", "Specify device action", 422)
-            notes.get_many(tx.conn, tx.lid, [id], check_only=True)
+            notes.require_notes(tx.conn, tx.lid, id)
             ids = set(cmd.asset_ids)
             found = set(tx.conn.scalars(select(assets.c.id).where(
                 assets.c.id.in_(ids), assets.c.owner_note_id == id, assets.c.library_id == tx.lid,
@@ -141,7 +141,7 @@ def register(app):
         require(app.state.management, "LOCAL_ONLY", "Use the management endpoint", 403)
         with db.engine.connect() as conn:
             lid = db.identity(conn)["id"]
-            notes.get_many(conn, lid, [id], check_only=True)
+            notes.require_notes(conn, lid, id)
             rows = conn.execute(select(assets.c.id, assets.c.original_name).where(
                 assets.c.library_id == lid, assets.c.owner_note_id == id, assets.c.state == "ready",
                 assets.c.id.not_in(select(refs.c.asset_id)))).mappings().all()
