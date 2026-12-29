@@ -215,6 +215,38 @@ def test_capture_reuses_unchanged_diary_and_returns_fresh_proofs(client, sql_cal
         assert changed == {k: current[k] for k in changed}
 
 
+def test_changing_diary_preserves_the_capture_assets_and_targets(client, sql_calls):
+    from capture_commands import prepare, upload_image
+
+    lib = scope(client)
+    start, end = command(lib, 3), command(lib, 2)
+    _, upload = upload_image(client, lib, start["capture_id"], "purple")
+    path = API + "/captures"
+    data(client.post(path, json=dict(start, asset_ids=[upload["asset_id"]], timeline_only=True)))
+    pending, = data(client.get(path))["items"]
+    task = data(client.post(API + "/conversions", json=prepare(client, pending)))
+    original, = data(client.get(path))["items"]
+    assert original["targets"][0]["target_id"] == task["target_id"]
+    assert original["assets"][0]["id"] == upload["asset_id"]
+    url = path + "/" + original["id"]
+    current = original
+    for day in (start, end):
+        args = expected(current)
+        if day is end:
+            args["captured_at"] = end["captured_at"]
+            args["preview_token"] = data(client.post(url + "/time-preview", json=args))["preview_token"]
+        sql_calls.clear()
+        response = client.post(url + "/attach-day", json=args) if day is start else client.patch(url, json=args)
+        receipt = data(response)
+        assert sum("FROM conversions" in q for q in sql_calls) == 1
+        assert sum("assets.capture_id" in q and "JOIN asset_refs" in q for q in sql_calls) == 1
+        item, = data(client.get(API + "/day-records/" + day["day_key"]))["items"]
+        assert item["projection_state"] == "attached" and item["note_id"] != current["note_id"]
+        assert item["assets"] == original["assets"] and item["targets"] == original["targets"]
+        assert receipt == {key: item[key] for key in receipt}
+        current = item
+
+
 def test_capture_attachment_validates_once_then_signs_the_saved_diary(client, sql_calls):
     lib = scope(client)
     cmd = command(lib)

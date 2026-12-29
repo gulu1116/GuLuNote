@@ -116,12 +116,13 @@ def source(tx, cid, *, trash=False):
     return row, detail(tx, row)
 
 
-def detail(tx, row, *, unchanged_links=None):
-    if unchanged_links is None:
+def detail(tx, row, *, previous=None, refresh_diary=False):
+    if previous is None:
         return details(tx, [row])[0]
-    # Only carry associations. Content, revision and proof all come from the new row.
-    projection = {k: unchanged_links[k] for k in diary.PENDING}
-    return signed(tx, row, unchanged_links["assets"], unchanged_links["targets"], projection)
+    # Capture edits and diary writes never change the capture's assets or conversions.
+    projection = (diary.projections(tx.conn, tx.lid, [row])[row["capture_id"]] if refresh_diary
+                  else {k: previous[k] for k in diary.PENDING})
+    return signed(tx, row, previous["assets"], previous["targets"], projection)
 
 
 def timeline(db, conn, lib, workflows, before, days, limit, q, unprocessed, manage, trash):

@@ -185,7 +185,7 @@ def mutate(tx, cid, cmd, action):
     change(tx, row, action, **values)
     # Moving days or changing bindings can rewrite notes under this same lock.
     reload = action == "attach-day" or str(row["day_key"]) != state["day_key"]
-    current = queries.detail(tx, row, unchanged_links=None if reload else state)
+    current = queries.detail(tx, row, previous=state, refresh_diary=reload)
     if action in {"attach-day", "restore", "trash"} or "body" in values:
         visible = current["projection_state"] == "attached" and not row["trashed_at"]
         record(tx, cid, previous, Markdown(row["body"] if visible else ""), active="body" in values)
