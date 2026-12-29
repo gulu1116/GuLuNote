@@ -9,7 +9,7 @@ import {
   usePanelWidth,
   useAvailableWidth,
 } from "../components/ResizeHandle";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   MaterialPicker,
@@ -22,7 +22,8 @@ import { api, write, capabilities, recoveryScope } from "../data/session";
 import { useLibrary } from "../data/context";
 import { type QuestionOptions, sectionNames, uid } from "../data/types";
 import { askLibrary, demoMode } from "../data/repository";
-import { folderPath, notesInScope } from "../lib/domain";
+import { folderById, folderPath, notesInScope } from "../lib/domain";
+import { idSet } from "../lib/group-by";
 import { aiErrorMessage } from "../lib/ai-errors";
 import { ScopePicker } from "../components/ScopePicker";
 import { type Provider, providerReady } from "../lib/providers";
@@ -231,7 +232,10 @@ export function Assistant() {
   const input = useRef<HTMLTextAreaElement>(null);
   const followBottom = useRef(true);
   const activeSession = useLatest(sessionId);
-  const notesKey = data!.notes.map((n) => n.id).join(",");
+  const notesKey = useMemo(
+    () => (sessionId ? data!.notes.map((n) => n.id).join(",") : ""),
+    [data!.notes, sessionId],
+  );
   const waiting = entries.some((e) =>
     ["queued", "generating"].includes(e.status),
   );
@@ -567,9 +571,10 @@ export function Assistant() {
       if (generation === pageGeneration.current) setLoadingOlder(false);
     }
   };
-  const folder = data!.folders.find((f) => f.id === scope);
+  const folder = folderById(data!.folders, scope);
   const exact = scope === "objects";
   const manual = exact || scope === "selected";
+  const noteScope = manual ? selected : scope;
   const materials: Choice[] = [
     ...(manual ? selected : []).map((id) => ({ kind: "note" as const, id })),
     ...(includeTasks ? taskIds : []).map((id) => ({
@@ -669,7 +674,7 @@ export function Assistant() {
     try {
       const answer = await askLibrary(
         text,
-        includeGlobal ? "all" : manual ? selected : scope,
+        includeGlobal ? "all" : noteScope,
         data!,
         run.signal,
         (r) => {
@@ -760,15 +765,20 @@ export function Assistant() {
       run.finish();
     }
   };
-  const availableNotes = notesInScope(
-    data!.notes,
-    data!.folders,
-    manual ? selected : scope,
-    includeArchived,
-  );
-  const allowedAssets = data!.assets.filter((a) =>
-    availableNotes.some((n) => n.id === a.noteId),
-  );
+  const previewScope =
+    !settingsOpen || includeGlobal || exact ? null : noteScope;
+  const sources = useMemo(() => {
+    if (previewScope === null) return;
+    const notes = notesInScope(
+      data!.notes,
+      data!.folders,
+      previewScope,
+      includeArchived,
+    );
+    const ids = idSet(notes);
+    const assets = demoMode || !ids.size ? [] : data!.assets.filter((a) => ids.has(a.noteId));
+    return { notes, ids, assets };
+  }, [previewScope, includeArchived, data!.notes, data!.folders, data!.assets]);
   return (
     <section
       className={`content-panel assistant-page ${historyOpen && !demoMode ? "history-open" : "history-hidden"}`}
@@ -1028,7 +1038,7 @@ export function Assistant() {
               <p className="inline-note">
                 仅使用逐项勾选的资料。调整为笔记范围后可另选附件或待办。
               </p>
-            ) : (
+            ) : sources && (
               <details className="assistant-sources">
                 <summary>附件与资料选项</summary>
                 {!demoMode && (
@@ -1048,11 +1058,7 @@ export function Assistant() {
                     {includeTasks && (
                       <TaskSourcesPicker
                         selected={taskIds}
-                        notes={
-                          scope === "all"
-                            ? undefined
-                            : availableNotes.map((n) => n.id)
-                        }
+                        notes={scope === "all" ? undefined : sources.ids}
                         disabled={locked}
                         onChange={(ids) => {
                           newTopic();
@@ -1063,7 +1069,7 @@ export function Assistant() {
                     {pdfIds.map((id) => (
                       <div key={id}>
                         <label>
-                          {allowedAssets.find((a) => a.id === id)?.name || id} ·
+                          {sources.assets.find((a) => a.id === id)?.name || id} ·
                           PDF 页码
                           <input
                             className="form-input"
@@ -1095,7 +1101,7 @@ export function Assistant() {
                       PDF。找不到附件时，请先打开所属笔记，再从侧栏返回助手。
                     </p>
                     <PdfSources
-                      assets={allowedAssets}
+                      assets={sources.assets}
                       selected={pdfIds}
                       disabled={locked}
                       onChange={(ids) => {
@@ -1106,13 +1112,13 @@ export function Assistant() {
                   </>
                 )}
                 <details className="scope-preview">
-                  <summary>本次可查阅 {availableNotes.length} 篇笔记</summary>
+                  <summary>本次可查阅 {sources.notes.length} 篇笔记</summary>
                   <p className="inline-note">
                     模型会按问题检索下面范围的资料，每次最多 8 份来源（含 PDF
                     页和待办），回答列出实际引用。不会自动修改笔记、目录或标签。
                   </p>
                   <ul>
-                    {availableNotes.map((n) => (
+                    {sources.notes.map((n) => (
                       <li key={n.id}>
                         {n.title}{" "}
                         <small>

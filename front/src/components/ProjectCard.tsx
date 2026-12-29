@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useLibrary } from "../data/context";
+import { idSet } from "../lib/group-by";
 import { notesInScope } from "../lib/domain";
 import { TaskSourcesPicker } from "./TaskSourcesPicker";
 import { writeRecoverable } from "../data/requests";
@@ -22,12 +23,12 @@ export function ProjectCard({
 }) {
   const { data } = useLibrary();
   const [tasks, setTasks] = useState<string[]>([]);
-  const ids = notesInScope(
+  const notes = notesInScope(
     data!.notes,
     data!.folders,
     (scope.note_ids as string[] | undefined) ?? String(scope.folder_id),
     !!scope.include_archived,
-  ).map((n) => n.id);
+  );
   const [error, setError] = useState(""),
     [saved, setSaved] = useState("");
   return (
@@ -36,7 +37,7 @@ export function ProjectCard({
       <p>
         从实际选取的资料整理上次结论、未解决问题和下一步。每次最多提供8份来源，草稿确认后保存。再次打开先显示已保存内容。
       </p>
-      <TaskSourcesPicker notes={ids} selected={tasks} onChange={setTasks} />
+      <TaskSourcesPicker notes={idSet(notes)} selected={tasks} onChange={setTasks} />
       <WorkflowRunner
         context={"project." + (card?.id || JSON.stringify(scopeRef))}
         workflow="project"

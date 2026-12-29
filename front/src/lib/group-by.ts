@@ -16,3 +16,9 @@ export function indexById<T extends { id: string }>(...pages: (readonly T[])[]) 
   for (const page of pages) for (const item of page) index.set(item.id, item);
   return index;
 }
+
+export function idSet(rows: readonly { id: string }[]) {
+  const ids = new Set<string>();
+  for (const row of rows) ids.add(row.id);
+  return ids;
+}

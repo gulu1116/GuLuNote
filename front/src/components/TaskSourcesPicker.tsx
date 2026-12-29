@@ -6,17 +6,17 @@ export function TaskSourcesPicker({
   disabled,
   onChange,
 }: {
-  notes?: string[];
+  notes?: ReadonlySet<string>;
   selected: string[];
   disabled?: boolean;
   onChange: (ids: string[]) => void;
 }) {
   const { data } = useLibrary();
-  const choices = data!.tasks.filter(
-    (t) =>
-      !notes ||
-      taskLinks(t).some((l) => !l.is_broken && notes.includes(l.note_id)),
-  );
+  const choices = notes
+    ? data!.tasks.filter((t) =>
+        taskLinks(t).some((l) => !l.is_broken && notes.has(l.note_id)),
+      )
+    : data!.tasks;
   return (
     <fieldset disabled={disabled}>
       <legend>逐项选择待办（最多四项）</legend>

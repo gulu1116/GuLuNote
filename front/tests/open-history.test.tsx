@@ -10,6 +10,7 @@ import { ConversationMessages } from "../src/components/ConversationMessages";
 import { KnowledgeCardView } from "../src/components/KnowledgeCardView";
 import { ProjectCard } from "../src/components/ProjectCard";
 import { WorkflowRunner } from "../src/components/WorkflowRunner";
+import { PdfSources } from "../src/components/PdfSources";
 import { TaskSourcesPicker } from "../src/components/TaskSourcesPicker";
 import { SourceDetails } from "../src/components/SourceWatch";
 
@@ -165,6 +166,39 @@ const open = async (chat = true) => {
 afterEach(async () => {
   if (root) await act(async () => root.unmount());
   vi.unstubAllGlobals();
+});
+
+it("uses only currently visible note attachments when the assistant settings open", async () => {
+  setup();
+  page.api.mockResolvedValue(history);
+  let reads = 0;
+  function asset(id: string, owner: string) {
+    return { id, name: id + ".pdf", get noteId() { reads++; return owner; } };
+  }
+  const assets = [asset("a", "n"), asset("b", "other"), asset("c", "n")];
+  Object.assign(page.data, { assets });
+  try {
+    await act(async () => root.render(<Chat />));
+    await act(async () =>
+      slot("textarea").onChange({ target: { value: "new text" } }),
+    );
+    expect(reads).toBe(0);
+    const open = nodes.find((e) => e.props?.["aria-label"] === "问答设置");
+    await act(async () => open.props.onClick());
+    const sources = () =>
+      slot(PdfSources).assets.map((a: { id: string }) => a.id);
+    expect(reads).toBe(assets.length);
+    expect(sources()).toEqual(["a", "c"]);
+    page.data.notes = [{ id: "other", title: "second", section: "work" }];
+    await act(async () => root.render(<Chat />));
+    expect(sources()).toEqual(["b"]);
+    Object.assign(page.data, { assets: [asset("d", "other"), ...assets] });
+    await act(async () => root.render(<Chat />));
+    expect(sources()).toEqual(["d", "b"]);
+    expect(slot("textarea").value).toBe("new text");
+  } finally {
+    page.data.assets = [];
+  }
 });
 
 it.each(["denied", "empty"])(
