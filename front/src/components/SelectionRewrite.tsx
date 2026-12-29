@@ -3,7 +3,7 @@ import { useState } from "react";
 import { type Note } from "../data/types";
 import { useLibrary } from "../data/context";
 import { originalProof } from "../lib/scope-preview";
-import { writeRecoverable } from "../data/server";
+import { writeRecoverable } from "../data/requests";
 import { write } from "../data/session";
 import { savePendingEditor } from "../data/pending-editor";
 import { WorkflowRunner } from "./WorkflowRunner";

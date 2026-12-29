@@ -2,7 +2,7 @@ import { readDenied } from "../lib/network-errors";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../data/session";
-import { writeRecoverable } from "../data/server";
+import { writeRecoverable } from "../data/requests";
 import { type KnowledgeCard, type KnowledgeSource } from "../lib/knowledge";
 import { AnswerMarkdown } from "./MarkdownView";
 import { WorkflowRunner } from "./WorkflowRunner";

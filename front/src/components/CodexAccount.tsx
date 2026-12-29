@@ -2,7 +2,7 @@ import { ask } from "../lib/confirm";
 import { useEffect, useState } from "react";
 import { copyText } from "../lib/clipboard";
 import { api, write } from "../data/session";
-import { confirmCodexLogin } from "../data/server";
+import { confirmCodexLogin } from "../data/ai";
 import { ErrorMessage } from "./Primitives";
 import type { Provider } from "../lib/providers";
 

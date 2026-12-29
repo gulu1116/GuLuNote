@@ -11,7 +11,8 @@ const { preview, review, send, scope } = vi.hoisted(() => ({
 vi.mock("../src/data/session", () => ({
   recoveryScope: scope,
 }));
-vi.mock("../src/data/server", () => ({
+vi.mock("../src/data/requests", async (load) => ({
+  ...(await load<typeof import("../src/data/requests")>()),
   prepareAI: preview,
 }));
 vi.mock("../src/lib/scope-preview", () => ({ confirmScope: review }));

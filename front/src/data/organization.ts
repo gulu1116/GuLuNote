@@ -2,10 +2,9 @@ import type { AnalysisResult } from "../lib/analysis";
 import type { Provider } from "../lib/providers";
 import type { SelectionDraft } from "../hooks/analysis-selection";
 import { confirmScope } from "../lib/scope-preview";
-import { prepareAI } from "./server";
+import { batchesPath, prepareAI } from "./requests";
 import { recoveryScope } from "./session";
 
-export const batchesPath = "/ai/organization/batches";
 export type OrganizationItem = {
   note_id: string;
   title: string;

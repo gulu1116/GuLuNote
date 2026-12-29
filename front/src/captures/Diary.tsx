@@ -3,7 +3,8 @@ import { useNavigate } from "react-router-dom";
 import { Modal } from "../components/Primitives";
 import { useLibrary } from "../data/context";
 import { api } from "../data/session";
-import { ensureServerNote, writeRecoverable } from "../data/server";
+import { ensureServerNote } from "../data/server";
+import { writeRecoverable } from "../data/requests";
 import { calendarLabel } from "./calendar";
 import { message, scope, settleDay } from "./client";
 

@@ -3,8 +3,8 @@ import { useLibrary } from "../data/context";
 import { api } from "../data/session";
 import { noteHeaders } from "../data/listing";
 import type { Note } from "../data/types";
+import { batchesPath } from "../data/requests";
 import {
-  batchesPath,
   organizationState,
   type Batch,
   type BatchHistory,

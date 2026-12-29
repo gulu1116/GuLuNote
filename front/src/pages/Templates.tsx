@@ -2,7 +2,7 @@ import { ask } from "../lib/confirm";
 import { useEffect, useState, useRef } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { api, capabilities } from "../data/session";
-import { writeRecoverable } from "../data/server";
+import { writeRecoverable } from "../data/requests";
 import { savePendingEditor } from "../data/pending-editor";
 import { expected, type Proof } from "../captures/client";
 import { useLibrary } from "../data/context";

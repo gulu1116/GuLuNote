@@ -40,7 +40,7 @@ vi.mock("../src/data/session", () => ({
   getLibraryEpoch: () => page.epoch,
   capabilities: () => ({ ai: page.ai }),
 }));
-vi.mock("../src/data/server", () => ({
+vi.mock("../src/data/requests", () => ({
   writeRecoverable: page.saveProject,
 }));
 vi.mock("../src/data/repository", () => ({

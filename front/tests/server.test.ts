@@ -13,6 +13,8 @@ async function loadClient() {
     ...(await import("../src/data/server")),
     ...(await import("../src/data/session")),
     ...(await import("../src/data/listing")),
+    ...(await import("../src/data/requests")),
+    ...(await import("../src/data/ai")),
   };
 }
 let server: Awaited<ReturnType<typeof loadClient>>;
@@ -4631,6 +4633,47 @@ it("checks an uncertain question by original receipt across renewal and reload, 
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+it.each([
+  ["/ai/questions", "request_id"],
+  ["/ai/organization/batches", "id"],
+])("sends the exact previewed inputs once and recovers only matching %s receipts", async (path, field) => {
+  const key = "pending-" + field;
+  const payload = { note_ids: ["a", "b"], values: { x: 1 } };
+  const original = vi.mocked(fetch).getMockImplementation()!;
+  const posts: Record<string, unknown>[] = [];
+  const result = { [field]: "received" };
+  vi.mocked(fetch).mockImplementation(async (url, options) => {
+    if (String(url).includes("/operations/"))
+      return Response.json({ data: { state: "committed", result } });
+    const preview = String(url).endsWith("/ai/scope-preview");
+    if (preview || String(url).endsWith(path)) {
+      posts.push(JSON.parse(String(options?.body)));
+      return Response.json({
+        data: preview ? { confirmation: "proof", expires: 123, previews: [{}] } : result,
+      });
+    }
+    return original(url, options);
+  });
+  const request = await server.prepareAI(key, payload, path);
+  payload.values.x = 2;
+  payload.note_ids.pop();
+  expect(await request.send()).toEqual(result);
+  expect(posts).toHaveLength(2);
+  expect(posts[0]).toMatchObject({ note_ids: ["a", "b"], values: { x: 1 } });
+  expect(posts[1]).toEqual({ ...posts[0], confirmation: "proof", expires: 123 });
+  expect(sessionStorage.getItem(key)).toBeNull();
+  const other = { operation: "unrelated", library: "lib." + epoch };
+  sessionStorage.setItem(key, JSON.stringify([
+    { ...other, operation: posts[0].operation_id },
+    other,
+  ]));
+  const recovered = await server.prepareAI(key, payload, path);
+  expect(recovered.preview).toBeNull();
+  expect(await recovered.send()).toEqual(result);
+  expect(sessionStorage.getItem(key)).toBe(JSON.stringify([other]));
+  expect(posts).toHaveLength(2);
 });
 
 it("keeps legacy bare question IDs query-only even with a renewed session", async () => {

@@ -6,8 +6,8 @@ import {
   draftPut,
   draftGet,
   draftClear,
-  askServer,
 } from "./server";
+import { askServer } from "./ai";
 export { resolveCreated } from "./server";
 import { openDB } from "idb";
 import { seed } from "./seed";
