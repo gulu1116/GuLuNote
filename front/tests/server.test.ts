@@ -162,6 +162,43 @@ beforeEach(async () => {
   await server.loadServer();
 });
 
+it("requires a tombstone on every page before removing any missing body", async () => {
+  const listing = await import("../src/data/listing");
+  const { local, cachedBody } = await import("../src/data/note-cache");
+  const db = await local, before = listing.state;
+  const ids = [note.id, ...Array.from({ length: 100 }, (_, i) => "n" + i)];
+  const pages: string[][] = [];
+  const base = fetch;
+  let complete = false;
+  vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+    const { pathname, searchParams } = new URL(url, "http://localhost");
+    if (pathname.endsWith("/sync/note-bundles"))
+      return Response.json({ data: { notes: [], versions: [], assets: [] } });
+    if (pathname.endsWith("/sync/entities")) {
+      const page = searchParams.get("note_ids")!.split(",");
+      pages.push(page);
+      const items = page.map((id) => ({
+        id, state: !complete && id === ids.at(-1) ? "active" : "deleted",
+      }));
+      return Response.json({ data: { items: items.reverse() } });
+    }
+    return base(url, options);
+  });
+  const cached = await db.get("state", "cache");
+  await expect(server.refreshNotes([...ids, note.id])).rejects.toThrow(
+    "部分正文尚未取回，稍后重新同步",
+  );
+  expect(pages).toEqual([ids.slice(0, 100), ids.slice(100)]);
+  expect(listing.state).toBe(before);
+  expect(await db.get("state", "cache")).toEqual(cached);
+  expect((await cachedBody(epoch, note.id))?.note.body).toBe(note.markdown);
+
+  complete = true;
+  expect((await server.refreshNotes(ids)).notes).toEqual([]);
+  expect((await db.get("state", "cache")).data.notes).toEqual([]);
+  expect(await cachedBody(epoch, note.id)).toBeUndefined();
+});
+
 it("reads just the missing paste source and rejects mismatched asset information", async () => {
   const data = {
     id: "photo",

@@ -413,18 +413,16 @@ export async function refreshNotes(
   )
     throw Error("无法核对新笔记的在线读取结果");
   const received = indexById(notes);
-  const missing = unique.filter((id) => !received.has(id));
-  const removed: string[] = [];
-  for (let i = 0; i < missing.length; i += 100) {
-    const part = missing.slice(i, i + 100);
+  const removed = unique.filter((id) => !received.has(id));
+  for (let i = 0; i < removed.length; i += 100) {
+    const part = removed.slice(i, i + 100);
     const checked = await api(
       "/sync/entities?note_ids=" + part.map(encodeURIComponent).join(","),
     );
-    for (const id of part) {
-      if (!checked.items.some((r: any) => r.id === id && r.state === "deleted"))
-        throw Error("部分正文尚未取回，稍后重新同步");
-      removed.push(id);
-    }
+    const unconfirmed = new Set(part);
+    for (const row of checked.items)
+      if (row.state === "deleted") unconfirmed.delete(row.id);
+    if (unconfirmed.size) throw Error("部分正文尚未取回，稍后重新同步");
   }
   const current = await connect();
   if (creation) checkScope(current, creation);
@@ -436,6 +434,7 @@ export async function refreshNotes(
     throw Error("知识库已切换，请重新加载；没有应用旧正文。");
   const visible = indexById(state.notes);
   const selected = new Set<string>();
+  const covered: Note[] = [];
   for (const id of unique) {
     const incoming = received.get(id),
       latest = visible.get(id);
@@ -461,6 +460,7 @@ export async function refreshNotes(
       ) {
         if (latest.bodyLoaded === false || !latest.origin)
           throw Error("已有更新的笔记，请重新同步");
+        if (window) covered.push(latest);
         continue;
       }
     }
@@ -480,9 +480,7 @@ export async function refreshNotes(
       cursor: window?.cursor,
       prior: expected,
       patch: true,
-      covered: window
-        ? unique.filter((id) => !selected.has(id)).map((id) => visible.get(id)!)
-        : [],
+      covered,
       tree: window?.tree,
       mergeTasks: window?.mergeTasks,
     });
