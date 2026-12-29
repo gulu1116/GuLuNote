@@ -96,6 +96,26 @@ def test_day_exchange_preserves_duplicate_markers_and_checks_source_visibility(c
         assert export_markdown(conn, lib["library_id"], row["note_id"], entry) == entry
 
 
+def test_day_import_reads_only_real_source_links_in_one_batch(client, sql_calls):
+    from app.modules.captures.diary import import_markdown
+
+    lib = scope(client)
+    cmd = command(lib)
+    data(client.post(API + "/captures", json=cmd))
+    actual = f"[08:45](#capture-source-{cmd['capture_id']})"
+    absent = [f"[08:00](#capture-source-{uid()})" for _ in range(40)]
+    example = "`" + actual + " " + absent[0] + "`"
+    with client.app.state.db.engine.connect() as conn:
+        sql_calls.clear()
+        assert import_markdown(conn, lib["library_id"], example) == example
+        assert sql_calls == []
+        body = example + "\r\n" + "\r\n".join(actual + " " + link for link in absent)
+        assert import_markdown(conn, lib["library_id"], body) == example + "\r\n" + "\r\n".join(
+            [actual + " 08:00"] * len(absent)
+        )
+        assert len(sql_calls) == 1 and "captures.body" not in sql_calls[0]
+
+
 def test_capture_day_and_replay(client):
     url = API + "/captures"
     origin = scope(client)

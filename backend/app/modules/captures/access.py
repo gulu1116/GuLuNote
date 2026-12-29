@@ -1,5 +1,6 @@
 """原号查询和同号重放共用当前对象的可读性检查。"""
 
+from itertools import batched
 from sqlalchemy import select
 from app.core.errors import require
 from app.modules import features
@@ -24,11 +25,16 @@ def permit(tx, key):
     require(enabled(tx, key), "FEATURE_DISABLED", "Enable this feature first", 403)
 
 
+def readable_ids(conn, lid, ids):
+    current = select(captures.c.capture_id).where(captures.c.library_id == lid, captures.c.trashed_at.is_(None))
+    return {
+        cid for batch in batched(ids, 512)
+        for cid in conn.scalars(current.where(captures.c.capture_id.in_(batch)))
+    }
+
+
 def readable(conn, lid, capture_id):
-    return bool(conn.scalar(select(captures.c.capture_id).where(
-        captures.c.library_id == lid, captures.c.capture_id == capture_id,
-        captures.c.trashed_at.is_(None),
-    )))
+    return any(readable_ids(conn, lid, [capture_id]))
 
 
 def capture(tx, cid, *, trash=False):

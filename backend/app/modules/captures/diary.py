@@ -10,6 +10,7 @@ from app.core.errors import require
 from app.core.types import uid
 from app.modules.notes import service as notes
 from app.modules.notes.commands import NoteDraft
+from app.modules.notes.document_parser import matching_links, parser, replace_ranges
 from app.modules.notes.schema import notes as nt
 from .schema import captures as c, capture_entries as e, period_bindings as p
 
@@ -32,8 +33,6 @@ def marker(block, kind="capture"):
 
 def locator(body):
     """Parse one immutable diary only once. Duplicates or links inside code remain invalid."""
-    from app.modules.notes.document_parser import parser
-
     links = None
 
     def located(block, kind="capture"):
@@ -197,32 +196,26 @@ SOURCE = re.compile(r"\[(\d\d:\d\d)\]\(#capture-source-([0-9a-f-]{36})\)")
 
 
 def export_markdown(conn, lid, note_id, markdown):
-    from app.modules.notes.document_parser import replace_links
-
     if "[速记](#capture-" not in markdown:
         return markdown
     items = {row["block_id"]: row for row in entries(conn, lid, note_id)}
-
-    def expand(match):
-        block = match[1]
-        row = items.get(block)
-        if not row or markdown.count(marker(block)) != 1:
-            return match[0]
-        stamp = row["captured_at"].replace(tzinfo=UTC).astimezone(ZoneInfo(row["timezone"]))
-        return f"[{stamp:%H:%M}](#capture-source-{row['capture_id']}) {row['body']}"
-
-    return replace_links(markdown, ENTRY, expand)
+    edits = []
+    for start, end, match in matching_links(markdown, ENTRY):
+        row = items.get(match[1])
+        if row and markdown.count(marker(match[1])) == 1:
+            stamp = row["captured_at"].replace(tzinfo=UTC).astimezone(ZoneInfo(row["timezone"]))
+            edits.append((start, end, f"[{stamp:%H:%M}](#capture-source-{row['capture_id']}) {row['body']}"))
+    return replace_ranges(markdown, edits)
 
 
 def import_markdown(conn, lid, markdown):
     # 交换包中的来源只能识别为同库有效原件的只读链接，不能认领日键或写回。
-    from app.modules.notes.document_parser import replace_links
-    from .access import readable
+    from .access import readable_ids
 
     if "#capture-source-" not in markdown:
         return markdown
-
-    def identify(match):
-        return match[0] if readable(conn, lid, match[2]) else match[1]
-
-    return replace_links(markdown, SOURCE, identify)
+    links = list(matching_links(markdown, SOURCE))
+    active = readable_ids(conn, lid, {match[2] for _, _, match in links})
+    return replace_ranges(markdown, (
+        (start, end, match[1]) for start, end, match in links if match[2] not in active
+    ))

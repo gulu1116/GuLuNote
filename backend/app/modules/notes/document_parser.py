@@ -214,30 +214,43 @@ exchange = MarkdownIt("commonmark")
 exchange.inline.ruler.at("link", located(link))
 
 
-def replace_links(markdown, pattern, replace):
-    """Match whole links on the original source, never inside replacement text."""
+def source_ranges(markdown, blocks, targets):
+    """Map selected single-line spans to offsets in the unmodified document."""
     offsets = [0, *(m.end() for m in re.finditer(r"\r\n?|\n", markdown)), len(markdown)]
 
     def line_at(index):
         return markdown[offsets[index]:offsets[index+1]]
 
-    pieces = []
-    end = 0
-    for block in exchange.parse(markdown):
-        if block.type != "inline" or not block.map:
+    for block in blocks:
+        if block.type not in {"inline", "definition"} or not block.map:
             continue
-        spans = []
-        for token in block.children or ():
-            if span := token.meta.get("span"):
-                if match := pattern.fullmatch(block.content, *span):
-                    spans.append((span, match))
+        spans = list(targets(block))
         if not spans:
             continue
-        for i, column, width, aligned, match in source_spans(block, line_at, spans, single_line=True):
-            if aligned and (value := replace(match)) != match[0]:
+        spans.sort()  # A nested image precedes its parent URL.
+        for i, column, width, aligned, value in source_spans(block, line_at, spans, single_line=True):
+            if aligned:
                 start = offsets[i] + column
-                pieces.extend((markdown[end:start], value))
-                end = start + width
+                yield start, start + width, value
+
+
+def matching_links(markdown, pattern):
+    def matches(block):
+        for token in block.children or ():
+            span = token.meta.get("span")
+            if span and (match := pattern.fullmatch(block.content, *span)):
+                yield span, match
+
+    return source_ranges(markdown, exchange.parse(markdown), matches)
+
+
+def replace_ranges(markdown, edits):
+    """Assemble once, without scanning text from earlier replacements."""
+    pieces = []
+    end = 0
+    for start, stop, value in edits:
+        pieces.extend((markdown[end:start], value))
+        end = stop
     pieces.append(markdown[end:])
     return "".join(pieces)
 

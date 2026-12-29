@@ -10,7 +10,7 @@ from markdown_it import MarkdownIt
 from markdown_it.rules_block import reference
 from markdown_it.rules_inline import image, link
 from app.core.errors import require
-from app.modules.notes.document_parser import has_link_markup, link_url, link_urls, located, source_spans
+from app.modules.notes.document_parser import has_link_markup, link_url, link_urls, located, replace_ranges, source_ranges
 
 
 parser = MarkdownIt("commonmark", {"store_labels": True, "inline_definitions": True})
@@ -62,25 +62,6 @@ def _targets(block):
             yield token.meta["destination"], link_url(token)
 
 
-def _edits(markdown, blocks, replacements):
-    offsets = [0, *(m.end() for m in re.finditer(r"\r\n?|\n", markdown)), len(markdown)]
-
-    def line_at(index):
-        return markdown[offsets[index]:offsets[index+1]]
-
-    for block in blocks:
-        if block.type not in {"inline", "definition"}:
-            continue
-        targets = [(span, url) for span, url in _targets(block) if url in replacements]
-        if not targets:
-            continue
-        targets.sort()  # A nested image precedes its parent URL.
-        for index, column, width, aligned, url in source_spans(block, line_at, targets, single_line=True):
-            if aligned:
-                offset = offsets[index] + column
-                yield offset, offset + width, url
-
-
 def local_links(markdown, path):
     """Resolve relative destinations independently during preview and commit."""
     links = {}
@@ -103,17 +84,17 @@ def rewrite(markdown, replacements, *, relative_to=None, parsed=None):
         return markdown
 
     blocks = parser.parse(markdown) if parsed is None else parsed
-    pieces, paths = [], {}
-    end = 0
-    for start, stop, url in _edits(markdown, blocks, replacements):
-        target = replacements[url]
-        if relative_to is not None and target != "#asset-not-included":
-            if url not in paths:
-                paths[url] = quote(posixpath.relpath(target, relative_to), safe="/")
-            target = paths[url]
-        pieces.extend((markdown[end:start], target))
-        end = stop
-    if not pieces:
-        return markdown
-    pieces.append(markdown[end:])
-    return "".join(pieces)
+    paths = {}
+
+    def targets(block):
+        for span, url in _targets(block):
+            if url not in replacements:
+                continue
+            target = replacements[url]
+            if relative_to is not None and target != "#asset-not-included":
+                if url not in paths:
+                    paths[url] = quote(posixpath.relpath(target, relative_to), safe="/")
+                target = paths[url]
+            yield span, target
+
+    return replace_ranges(markdown, source_ranges(markdown, blocks, targets))
