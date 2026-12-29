@@ -2,33 +2,38 @@ import { unified } from "unified";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
 import type { Root, RootContent } from "mdast";
+import type { Handle } from "mdast-util-from-markdown";
 
 // Use parsed destinations so literal asset: examples in code remain untouched.
 export async function copyPastedAssets(
   source: string,
   copy: (id: string) => Promise<string>,
 ): Promise<string> {
-  const tree = unified().use(remarkParse).use(remarkGfm).parse(source);
+  // A link label may itself contain a linked image or literal Markdown.
+  // Track each node's own destination, then copy in the original tree order.
+  const starts = new Map<object, number>();
+  const locate: Handle = function ({ start }) {
+    starts.set(this.stack[this.stack.length - 1], start.offset);
+  };
+  const tree = unified()
+    .use(remarkParse)
+    .use(remarkGfm)
+    .data("fromMarkdownExtensions", [
+      { exit: { definitionDestination: locate, resourceDestination: locate } },
+    ])
+    .parse(source);
   const edits: Array<{ start: number; end: number; id: string }> = [];
   function visit(node: Root | RootContent) {
     if (["image", "link", "definition"].includes(node.type) && "url" in node) {
       const match = /^asset:([a-f0-9-]{36})$/.exec(node.url);
       if (match && node.position) {
-        const start = node.position.start.offset!,
-          end = node.position.end.offset!;
-        const fragment = source.slice(start, end);
-        const pattern =
-          node.type === "definition"
-            ? /\]:\s*<?(asset:[a-f0-9-]{36})/
-            : /\]\(\s*<?(asset:[a-f0-9-]{36})/;
-        const destination = pattern.exec(fragment);
-        if (!destination)
+        let start = starts.get(node);
+        if (start !== undefined && source[start] === "<") start++;
+        if (start === undefined || !source.startsWith(node.url, start))
           throw Error("无法安全识别图片引用，请使用附件面板重新插入。");
-        const offset =
-          start + destination.index + destination[0].indexOf(destination[1]);
         edits.push({
-          start: offset,
-          end: offset + destination[1].length,
+          start,
+          end: start + node.url.length,
           id: match[1],
         });
       }
