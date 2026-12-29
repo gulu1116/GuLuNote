@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { act, Children, isValidElement, type ReactNode } from "react";
-import { createRoot } from "react-dom/client";
+import { act, type ReactNode } from "react";
+import { testRoot, walk } from "./react-host";
 import { TaskDialog } from "../src/components/TaskDialog";
 import { PropertiesPanel } from "../src/components/PropertiesPanel";
 import { Modal } from "../src/components/Primitives";
@@ -49,14 +49,9 @@ const fresh = {
   next_step: "remote-n",
 };
 let task: Task,
-  root: ReturnType<typeof createRoot>,
+  root: ReturnType<typeof testRoot>,
   nodes: any[],
   notice: string;
-function walk(node: ReactNode): any[] {
-  return Children.toArray(node).flatMap((el: any): any[] =>
-    isValidElement(el) ? [el, ...walk((el.props as any).children)] : [el],
-  );
-}
 function Dialog(props: Parameters<typeof Modal>[0]) {
   const tree = Modal(props);
   tree.props.ref.current = Object.assign(new EventTarget(), {
@@ -100,26 +95,9 @@ async function open(index: number) {
   vi.clearAllMocks();
   task = readTask(raw);
   lib.data = { taskScope: task.scope, tasks: [task], notes: [] };
-  const win = Object.assign(new EventTarget(), { HTMLIFrameElement: class {} });
-  const doc = Object.assign(new EventTarget(), {
-    nodeType: 9,
-    defaultView: win,
-    body: {},
-  });
   vi.stubGlobal("HTMLButtonElement", class {});
   vi.stubGlobal("HTMLSelectElement", class {});
-  vi.stubGlobal("window", win);
-  vi.stubGlobal("document", doc);
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  root = createRoot(
-    Object.assign(new EventTarget(), {
-      nodeType: 1,
-      tagName: "DIV",
-      nodeName: "DIV",
-      ownerDocument: doc,
-      namespaceURI: "http://www.w3.org/1999/xhtml",
-    }) as unknown as HTMLElement,
-  );
+  root = testRoot();
   await render();
   await click("属性");
   await act(async () => field(index).onChange({ target: { value: "local" } }));

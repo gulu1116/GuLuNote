@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto";
 import { afterEach, expect, it, vi } from "vitest";
 import { act, Children, isValidElement, type ReactNode } from "react";
-import { createRoot } from "react-dom/client";
+import { pageRoot } from "./react-host";
 import { undo, redo, undoDepth, redoDepth } from "@codemirror/commands";
 import type { EditorView, ViewUpdate } from "@codemirror/view";
 import { Transaction, type TransactionSpec } from "@codemirror/state";
@@ -128,7 +128,7 @@ function Page() {
   tabs = tree.filter((e) => e.props.role === "tab");
   return source ? <Source key={source.key} {...source.props} /> : null;
 }
-let root: ReturnType<typeof createRoot>;
+let root: ReturnType<typeof pageRoot>;
 afterEach(async () => {
   if (root) await act(async () => root.unmount());
   vi.unstubAllGlobals();
@@ -139,30 +139,10 @@ async function open(body: string, query = new URLSearchParams()) {
   testPage.key = "one";
   testPage.drafts = [];
   testPage.beforeInput = [];
-  const win = Object.assign(new EventTarget(), {
-    HTMLIFrameElement: class {},
-    matchMedia: () => Object.assign(new EventTarget(), { matches: false }),
-  });
-  const doc = Object.assign(new EventTarget(), {
-    nodeType: 9,
-    defaultView: win,
-    activeElement: null,
+  root = pageRoot({
     body: { classList: { toggle: vi.fn(), remove: vi.fn() } },
     querySelector: () => null,
   });
-  const host = Object.assign(new EventTarget(), {
-    nodeType: 1,
-    tagName: "DIV",
-    nodeName: "DIV",
-    ownerDocument: doc,
-    namespaceURI: "http://www.w3.org/1999/xhtml",
-    textContent: "",
-  });
-  vi.stubGlobal("window", win);
-  vi.stubGlobal("document", doc);
-  vi.stubGlobal("location", { search: "" });
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  root = createRoot(host as unknown as HTMLElement);
   await render();
 }
 const render = () => act(async () => root.render(<Page />));

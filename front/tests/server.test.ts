@@ -3037,36 +3037,14 @@ it("atomically commits B when a late A+B sync races an equal or newer A and surv
   });
 });
 
-function componentHost() {
-  const eventWindow = Object.assign(new EventTarget(), {
-    HTMLIFrameElement: class {},
-  });
-  const document = Object.assign(new EventTarget(), {
-    nodeType: 9,
-    defaultView: eventWindow,
-    activeElement: null,
-    body: null,
-  });
-  const host = Object.assign(new EventTarget(), {
-    nodeType: 1,
-    tagName: "DIV",
-    nodeName: "DIV",
-    ownerDocument: document,
-    namespaceURI: "http://www.w3.org/1999/xhtml",
-    textContent: "",
-  });
-  return { eventWindow, document, host };
-}
-
 it.each(["same", "late", "advanced"])(
   "mounts the LibraryProvider focus callback for competing refreshes (%s)",
   async (mode) => {
     const base = fetch;
     const { local } = await import("../src/data/note-cache");
     const db = await local;
-    const { eventWindow, document, host } = componentHost();
     const React = await import("react");
-    const { createRoot } = await import("react-dom/client");
+    const { componentHost } = await import("./react-host");
     const { demoMode } = await import("../src/data/repository");
     if (demoMode)
       vi.doMock("../src/data/repository", async (importOriginal) => ({
@@ -3075,9 +3053,7 @@ it.each(["same", "late", "advanced"])(
         loadLibrary: server.loadServer,
       }));
     const { LibraryProvider, useLibrary } = await import("../src/data/context");
-    vi.stubGlobal("window", eventWindow);
-    vi.stubGlobal("document", document);
-    const root = createRoot(host as unknown as HTMLElement);
+    const { root, eventWindow } = componentHost();
     const b = "note-b";
     let r = 1,
       a = 1,
@@ -4265,17 +4241,14 @@ it.each(["own", "foreign list", "foreign detail"])(
     await reload.loadServer();
     const data = await reload.ensureServerNote(note.id);
     const React = await import("react");
-    const { createRoot } = await import("react-dom/client");
+    const { componentHost } = await import("./react-host");
     vi.doMock("../src/data/context", () => ({ useLibrary: () => ({ data }) }));
     vi.doMock("../src/data/repository", async (load) => ({
       ...(await load<typeof import("../src/data/repository")>()),
       demoMode: false,
     }));
     const { History } = await import("../src/components/EditorPanels");
-    const { eventWindow, document, host } = componentHost();
-    vi.stubGlobal("window", eventWindow);
-    vi.stubGlobal("document", document);
-    const root = createRoot(host as unknown as HTMLElement);
+    const { root } = componentHost();
     const requests: string[] = [];
     const path = "/api/v1/notes/" + note.id + "/versions";
     const row = {
@@ -4403,7 +4376,7 @@ async function clickOfflinePin(
   data: Awaited<ReturnType<typeof server.loadServer>>,
 ) {
   const React = await import("react");
-  const { createRoot } = await import("react-dom/client");
+  const { componentHost } = await import("./react-host");
   let message = "",
     label = "",
     click: (() => void) | undefined;
@@ -4429,10 +4402,7 @@ async function clickOfflinePin(
     ResizeHandle: () => null,
   }));
   const { Library } = await import("../src/pages/Library");
-  const { eventWindow, document, host } = componentHost();
-  vi.stubGlobal("window", eventWindow);
-  vi.stubGlobal("document", document);
-  const root = createRoot(host as unknown as HTMLElement);
+  const { root, host } = componentHost();
   let openMenu: (() => void) | undefined;
   function Observe() {
     const visit = (child: React.ReactNode) => {

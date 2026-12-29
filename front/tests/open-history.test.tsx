@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto";
 import { afterEach, expect, it, vi } from "vitest";
-import { act, Children, isValidElement, type ReactNode } from "react";
-import { createRoot } from "react-dom/client";
+import { act } from "react";
+import { pageRoot, walk } from "./react-host";
 import { registerConfirm } from "../src/lib/confirm";
 import { Assistant } from "../src/pages/Assistant";
 import { Knowledge } from "../src/pages/Knowledge";
@@ -88,12 +88,7 @@ const denial = Object.assign(Error("unavailable"), { status: 403 });
 const network = Object.assign(Error("network"), {
   code: "NETWORK_UNAVAILABLE",
 });
-let nodes: any[], root: ReturnType<typeof createRoot>;
-function walk(node: ReactNode): any[] {
-  return Children.toArray(node).flatMap((el: any): any[] =>
-    isValidElement(el) ? [el, ...walk((el.props as any).children)] : [el],
-  );
-}
+let nodes: any[], root: ReturnType<typeof pageRoot>;
 const slot = (type: any) => nodes.find((e) => e.type === type)?.props;
 function Chat() {
   nodes = walk(Assistant());
@@ -134,28 +129,7 @@ const setup = () => {
   };
   vi.stubGlobal("sessionStorage", storage);
   vi.stubGlobal("localStorage", storage);
-  const win = Object.assign(new EventTarget(), {
-    HTMLIFrameElement: class {},
-    matchMedia: () => Object.assign(new EventTarget(), { matches: false }),
-  });
-  const doc = Object.assign(new EventTarget(), {
-    nodeType: 9,
-    defaultView: win,
-    body: {},
-  });
-  vi.stubGlobal("window", win);
-  vi.stubGlobal("document", doc);
-  vi.stubGlobal("location", { search: "" });
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  root = createRoot(
-    Object.assign(new EventTarget(), {
-      nodeType: 1,
-      tagName: "DIV",
-      nodeName: "DIV",
-      ownerDocument: doc,
-      namespaceURI: "http://www.w3.org/1999/xhtml",
-    }) as unknown as HTMLElement,
-  );
+  root = pageRoot();
 };
 const open = async (chat = true) => {
   setup();
