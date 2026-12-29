@@ -10,12 +10,14 @@ from app.infrastructure.uow import transact
 from .history import readable
 from app.main import response, respond
 from app.modules.notes import service as notes
-from .schema import batches, operations
+from .schema import batches, operations, organization_drafts
 from . import service, organization, scope
+
+BATCH_LIMIT = 20
 
 
 class Batch(scope.Confirmed):
-    note_ids: list[str] = Field(min_length=1, max_length=20)
+    note_ids: list[str] = Field(min_length=1, max_length=BATCH_LIMIT)
     provider_id: str
     mode: Literal["basic", "agent"] = "basic"
 
@@ -65,10 +67,12 @@ def register(app, snapshot):
         return response(
             request,
             {
+                "batch_limit": BATCH_LIMIT,
                 "items": [
                     {
                         "id": row["id"],
                         "count": len(row["items_json"]),
+                        "first_title": row["items_json"][0]["title"] if row["items_json"] else "",
                         "created_at": iso(row["created_at"]),
                     }
                     for row in items[:limit]
@@ -93,6 +97,17 @@ def register(app, snapshot):
                 .first()
             )
             require(batch, "NOT_FOUND", "整理批次不存在或知识库已恢复", 404)
+            # Read saved choices for this page in one query, scoped like the single-note endpoint.
+            drafts = {
+                row.id: {"selection": row.selection_json, "revision": str(row.revision)}
+                for row in conn.execute(
+                    select(organization_drafts).where(
+                        organization_drafts.c.library_id == lib["id"],
+                        organization_drafts.c.epoch == lib["epoch"],
+                        organization_drafts.c.id.in_([i["request_id"] for i in batch["items_json"]]),
+                    )
+                )
+            }
             items = []
             for item in batch["items_json"]:
                 result = snapshot(item["request_id"], conn)
@@ -101,7 +116,7 @@ def register(app, snapshot):
                         and result["scope_json"].get("note_ids") == [item["note_id"]],
                         "NOT_FOUND", "无法核对原批次", 404)
                 result.pop("evidence", None)
-                items.append({**item, "result": result})
+                items.append({**item, "result": result, "draft": drafts.get(item["request_id"])})
         return response(request, {"id": id, "items": items, "created_at": iso(batch["created_at"])})
 
     @app.get("/api/v1/ai/organization/operations")

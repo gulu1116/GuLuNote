@@ -96,6 +96,10 @@ class Apply(Command):
     new_folder_proposal: dict | None = None
 
 
+class ApplyGroup(Command):
+    items: dict[str, Apply] = Field(min_length=1)
+
+
 def register(app):
     from . import auth_routes, connections, classification, materials
 
@@ -640,6 +644,14 @@ def register(app):
             return apply_analysis(tx, id, cmd, db=db)
 
         return respond(request, transact(db, cmd, "POST /ai/analyses/" + id + "/apply", action))
+
+    @app.post("/api/v1/ai/organization/apply")
+    def apply_selected(cmd: ApplyGroup, request: Request):
+        from .organization import apply_group
+
+        return respond(request, transact(
+            db, cmd, "POST /ai/organization/apply", lambda tx: apply_group(db, tx, cmd.items)
+        ))
 
     from .organization_routes import register as register_organization
 

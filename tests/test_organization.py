@@ -1,6 +1,7 @@
 from sqlalchemy import select
 from app.core.types import uid
 from app.modules.ai import service
+from app.modules.ai.organization_routes import Batch
 from app.modules.ai.schema import operations
 from app.worker.main import run_once
 from test_notes import post
@@ -41,7 +42,10 @@ def prepare(client, db, monkeypatch):
     batch = send(
         client, "/ai/organization/batches", note_ids=[note["id"]], provider_id=provider["id"]
     )
-    history = client.get("/api/v1/ai/organization/batches").json()["data"]["items"]
+    page = client.get("/api/v1/ai/organization/batches").json()["data"]
+    assert page["batch_limit"] == Batch.model_json_schema()["properties"]["note_ids"]["maxItems"]
+    history = page["items"]
+    assert history[0]["first_title"] == note["title"]
     assert history[0]["id"] == batch["id"] and history[0]["count"] == 1
     assert run_once(db)
     current = client.get("/api/v1/ai/organization/batches/" + batch["id"]).json()["data"]
@@ -136,6 +140,16 @@ def test_batch_is_recoverable_and_each_note_can_fail_independently(client, db):
     assert [item["note_id"] for item in batch["items"]] == [n["id"] for n in notes]
     assert batch["items"][0]["result"]["state"] == "needs_confirmation"
     assert batch["items"][1]["result"]["state"] == "completed"
+    assert all(item["draft"] is None for item in batch["items"])
+    rid = batch["items"][1]["request_id"]
+    selection = {"folder": "", "tags": ["手工核对"]}
+    assert client.put(
+        f"/api/v1/ai/analyses/{rid}/selection",
+        json=dict(operation_id=uid(), library_epoch=client.epoch, expected_revision="0", selection=selection),
+    ).is_success
+    items = client.get("/api/v1/ai/organization/batches/" + result["id"]).json()["data"]["items"]
+    assert items[0]["draft"] is None
+    assert items[1]["draft"] == {"revision": "1", "selection": selection}
 
 
 def test_undo_removes_only_untouched_empty_proposed_directories(client, db, monkeypatch):
@@ -170,3 +184,63 @@ def test_undo_removes_only_untouched_empty_proposed_directories(client, db, monk
     with db.engine.connect() as conn:
         assert not conn.scalar(select(folders.c.id).where(folders.c.name == "自动建议目录"))
     assert client.get("/api/v1/notes/" + note["id"]).json()["data"]["markdown"] == "正文"
+
+
+def test_group_checks_original_tree_and_keeps_individual_undo(client, db, monkeypatch):
+    enable(client)
+    provider = post(client, "/providers", display_name="模拟", kind="mock").json()["data"]
+    notes = [post(client, "/notes", title=f"整理{i}", markdown="正文").json()["data"] for i in range(5)]
+    root = next(
+        r["root_folder_id"] for r in client.get("/api/v1/sections").json()["data"]["items"]
+        if r["code"] == "work"
+    )
+    proposal = {"parent_id": root, "segments": ["同一建议目录"], "reason": "主题相同"}
+    monkeypatch.setattr(service, "invoke", lambda *args: {
+        "summary": "总结", "keywords": [], "tag_suggestions": [],
+        "folder_candidates": [], "new_folder_proposals": [proposal],
+    })
+    batch = send(client, "/ai/organization/batches", provider_id=provider["id"],
+                 note_ids=[n["id"] for n in notes])
+    for _ in notes:
+        assert run_once(db)
+    items = client.get("/api/v1/ai/organization/batches/" + batch["id"]).json()["data"]["items"]
+    keys = [item["request_id"] for item in items]
+    op = uid()
+    payload = {
+        item["request_id"]: dict(**application(item["result"]), library_epoch=client.epoch,
+                                 operation_id=op, new_folder_proposal=proposal)
+        for item in items
+    }
+    # 一篇有新版本，一篇缺少原始授权，一篇手动选择了未确认的建议。
+    path = "/api/v1/notes/" + notes[1]["id"]
+    current = client.get(path).json()["data"]
+    assert client.patch(path + "/metadata", json=command(current, title="保留新标题")).is_success
+    payload[keys[2]]["edit_token"] = ""
+    payload[keys[3]]["new_folder_proposal"] = {**proposal, "segments": ["未确认"]}
+    payload[keys[3]]["tag_names"] = ["不应写入"]
+    body = dict(operation_id=op, library_epoch=client.epoch, items=payload)
+    response = post(client, "/ai/organization/apply", **body)
+    assert response.is_success
+    result = response.json()["data"]["items"]
+    assert post(client, "/ai/organization/apply", **body).json()["data"]["items"] == result
+    assert result[keys[1]]["error"] == "REVISION_CONFLICT"
+    assert result[keys[2]]["error"] == "EDIT_TOKEN_INVALID"
+    assert result[keys[3]]["error"] == "INVALID_INPUT"
+    assert result[keys[0]]["applied"] and result[keys[4]]["applied"]
+    assert result[keys[0]]["operation_id"] != result[keys[4]]["operation_id"]
+
+    def read(i):
+        return client.get("/api/v1/notes/" + notes[i]["id"]).json()["data"]
+
+    target = read(0)["folder_id"]
+    assert read(4)["folder_id"] == target != current["folder_id"]
+    assert read(1)["title"] == "保留新标题"
+    for i in [1, 2, 3]:
+        assert read(i)["folder_id"] == current["folder_id"] and not read(i)["tags"]
+    assert post(client, "/ai/organization/operations/" + result[keys[4]]["operation_id"] + "/undo").is_success
+    assert read(4)["folder_id"] == current["folder_id"] and read(0)["folder_id"] == target
+    # 上一组已改变目录，下一条命令必须重新分析。
+    original = dict(**application(items[2]["result"]), library_epoch=client.epoch,
+                    operation_id=uid(), new_folder_proposal=proposal)
+    next_result = post(client, "/ai/organization/apply", items={keys[2]: original})
+    assert next_result.json()["data"]["items"][keys[2]]["error"] == "PREVIEW_CHANGED"

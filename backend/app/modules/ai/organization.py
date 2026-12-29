@@ -1,7 +1,7 @@
 """Apply and undo confirmed suggestions through the normal note/catalog services."""
 
 from sqlalchemy import select, update, delete
-from app.core.errors import require
+from app.core.errors import Problem, require
 from app.core.types import uid, now
 from app.modules.notes import service as notes
 from app.modules.notes.routes import Move, Tags, Flag
@@ -124,6 +124,40 @@ def _target(tx, a, cmd):
 
 def apply_analysis(tx, id, cmd, automatic=False, db=None):
     a, n = _applicable(tx, id, cmd)
+    return _apply(tx, id, cmd, a, n, automatic, db)
+
+
+def apply_group(db, tx, items):
+    """在同一个库头锁内先核对原始目录树，避免同组新建目录使其余建议过期。"""
+    from .scope import check_apply
+
+    ready, results, notes_seen = [], {}, set()
+    for rid, cmd in items.items():
+        try:
+            require(cmd.library_epoch == tx.epoch
+                    and cmd.authorization_version == str(tx.head["authorization_version"]),
+                    "AUTHORIZATION_CHANGED", "资料库或权限已变化，请重新核对")
+            check_apply(db, tx, rid, cmd)
+            a, note = _applicable(tx, rid, cmd)
+            require(note["id"] not in notes_seen, "DUPLICATE_NOTE", "同一篇只能应用一次")
+            notes_seen.add(note["id"])
+            ready.append((rid, cmd, a, note))
+        except Problem as exc:
+            results[rid] = {"error": exc.code}
+    for rid, cmd, a, note in ready:
+        head = tx.head.copy()
+        try:
+            with tx.conn.begin_nested():
+                # 外层命令统一去重，每篇保留独立的可撤销记录。
+                item = cmd.model_copy(update={"operation_id": uid()})
+                results[rid] = _apply(tx, rid, item, a, note, False, db)
+        except Problem as exc:
+            tx.head = head
+            results[rid] = {"error": exc.code}
+    return {"items": results}
+
+
+def _apply(tx, id, cmd, a, n, automatic, db):
     tag_ids = _tag_ids(tx, cmd)
     target, created_folders = _target(tx, a, cmd)
     rev = n["revision"]
