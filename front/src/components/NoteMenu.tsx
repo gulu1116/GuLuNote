@@ -1,6 +1,7 @@
 import { copyText } from "../lib/clipboard";
 import { isCancelled } from "../lib/confirm";
-import { exportServer, ensureServerNote } from "../data/server";
+import { exportServer } from "../data/exports";
+import { ensureServerNote } from "../data/server";
 import { savePendingEditor } from "../data/pending-editor";
 import { demoMode } from "../data/repository";
 import { exportNote } from "../lib/export";
@@ -161,7 +162,7 @@ export function NoteMenu({
           void act(async () => {
             await savePendingEditor(note.id);
             if (demoMode) await exportNote(current, data!);
-            else await exportServer(note.id);
+            else await exportServer("note_markdown", note.id);
           })
         }
       >
@@ -174,7 +175,7 @@ export function NoteMenu({
           onClick={() =>
             void act(async () => {
               await savePendingEditor(note.id);
-              await exportServer(note.id, true);
+              await exportServer("note_pdf", note.id);
             })
           }
         >

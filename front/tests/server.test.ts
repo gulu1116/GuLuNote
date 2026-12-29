@@ -15,6 +15,7 @@ async function loadClient() {
     ...(await import("../src/data/listing")),
     ...(await import("../src/data/requests")),
     ...(await import("../src/data/ai")),
+    ...(await import("../src/data/exports")),
   };
 }
 let server: Awaited<ReturnType<typeof loadClient>>;
@@ -1825,6 +1826,70 @@ it("keeps the original time bounds, requests one page and exposes uncached attac
   ).rejects.toThrow("标签");
   expect(queries).toHaveLength(2);
 });
+
+it.each([
+  ["note_markdown", true, "GuLuNote-export.zip"],
+  ["note_pdf", true, "GuLuNote-export.pdf"],
+  ["folder_zip", true, "GuLuNote-folder.zip"],
+  ["project_zip", true, "GuLuNote-project.zip"],
+  ["project_zip", false, "GuLuNote-project.zip"],
+] as const)("downloads %s with include_assets=%s only after completion", async (kind, assets, name) => {
+  const file = { href: "", download: "", click: vi.fn(), remove: vi.fn() };
+  const append = vi.fn();
+  vi.stubGlobal("document", { createElement: () => file, body: { append } });
+  vi.useFakeTimers();
+  try {
+    const paths: string[] = [];
+    vi.mocked(fetch).mockImplementation(async (url, options) => {
+      const path = String(url).replace("/api/v1", "");
+      paths.push(path);
+      if (path === "/exports") {
+        expect(options?.method).toBe("POST");
+        expect(JSON.parse(String(options?.body))).toMatchObject({
+          kind, include_assets: assets, target_ids: ["target"], library_epoch: epoch,
+        });
+        return Response.json({ data: { job_id: "job", transfer_id: "transfer" } });
+      }
+      expect(path).toBe("/jobs/job");
+      return Response.json({ data: { state: paths.length === 2 ? "running" : "succeeded" } });
+    });
+    const download = kind === "project_zip"
+      ? server.exportServer(kind, "target", assets)
+      : server.exportServer(kind, "target");
+    await vi.advanceTimersByTimeAsync(699);
+    expect(file.click).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    const url = "/api/v1/transfers/transfer/download";
+    expect(await download).toBe(url);
+    expect(paths).toEqual(["/exports", "/jobs/job", "/jobs/job"]);
+    expect(file).toMatchObject({ href: url, download: name });
+    expect(append).toHaveBeenCalledWith(file);
+    expect(file.click).toHaveBeenCalledTimes(1);
+    expect(file.remove).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each(["failed", "cancelled", "needs_confirmation"])(
+  "does not start a download for a %s export",
+  async (state) => {
+    const createElement = vi.fn();
+    vi.stubGlobal("document", { createElement });
+    try {
+      vi.mocked(fetch).mockImplementation(async (url) =>
+        Response.json({ data: String(url).endsWith("/exports")
+          ? { job_id: "job", transfer_id: "transfer" }
+          : { state, last_error: "未完成" } }),
+      );
+      await expect(server.exportServer("note_markdown", "target")).rejects.toThrow("未完成");
+      expect(createElement).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  },
+);
 
 it("keeps reference proofs separate from home previews and loaded bodies", async () => {
   const scope = { library_id: "lib", library_epoch: epoch, tree_revision: "1" };

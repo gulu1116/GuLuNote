@@ -43,7 +43,8 @@ import {
   registerLeaveGuard,
   registerPendingEditor,
 } from "../data/pending-editor";
-import { exportServer, uploadServer } from "../data/server";
+import { exportServer } from "../data/exports";
+import { uploadServer } from "../data/server";
 import { readAssetInfo } from "../data/listing";
 import { copyPastedAssets } from "../lib/asset-copy";
 import { useEffect, useRef, useState, lazy, Suspense } from "react";
@@ -1007,6 +1008,12 @@ function NoteEditor({
       note.origin &&
       comparison.origin.library_id === note.origin.library_id &&
       comparison.origin.library_epoch === note.libraryEpoch);
+  const exportSaved = (kind: "note_markdown" | "note_pdf") =>
+    save(false).then(() => {
+      if (dirty.current) throw Error("保存尚未成功，请联网后重试导出");
+      return exportServer(kind, note.id);
+    });
+
   async function resolve(choice: "merge" | "remote" | "copy") {
     if (choice === "copy") {
       if (placeholders(comparison.body).length) throw Error("请先处理上传占位");
@@ -1321,11 +1328,7 @@ function NoteEditor({
                 void (
                   demoMode
                     ? exportNote({ ...note, title, body }, data!)
-                    : save(false).then(() => {
-                        if (dirty.current)
-                          throw Error("保存尚未成功，请联网后重试导出");
-                        return exportServer(note.id);
-                      })
+                    : exportSaved("note_markdown")
                 ).catch((e) => setError(e.message))
               }
             >
@@ -1335,13 +1338,7 @@ function NoteEditor({
               role="menuitem"
               onClick={() => {
                 if (!demoMode) {
-                  void save(false)
-                    .then(() => {
-                      if (dirty.current)
-                        throw Error("保存尚未成功，请联网后重试导出");
-                      return exportServer(note.id, true);
-                    })
-                    .catch((e) => setError(e.message));
+                  void exportSaved("note_pdf").catch((e) => setError(e.message));
                   return;
                 }
                 setMode("read");

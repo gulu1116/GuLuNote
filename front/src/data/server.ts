@@ -1,3 +1,4 @@
+import { downloadTransfer } from "./exports";
 import { submit } from "./requests";
 import {
   bodyIndex,
@@ -1820,53 +1821,6 @@ export async function reviewDeviceAssets(
   );
 }
 
-export async function exportProject(id:string,withAssets:boolean){
-  const result=await write("/exports",{kind:"project_zip",target_ids:[id],include_assets:withAssets});
-  return downloadExport(await waitExport(result), "GuLuNote-project.zip");
-}
-export async function exportFolderServer(id: string) {
-  const r = await write("/exports", {
-    kind: "folder_zip",
-    target_ids: [id],
-    include_assets: true,
-  });
-  return downloadExport(await waitExport(r), "GuLuNote-folder.zip");
-}
-function downloadExport(url: string, name: string) {
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = name;
-  document.body.append(link);
-  link.click();
-  link.remove();
-  return url;
-}
-export async function exportServer(id: string, pdf = false) {
-  const r = await write("/exports", {
-    kind: pdf ? "note_pdf" : "note_markdown",
-    target_ids: [id],
-    include_assets: true,
-  });
-  const url = await waitExport(r);
-  return downloadExport(
-    url,
-    pdf ? "GuLuNote-export.pdf" : "GuLuNote-export.zip",
-  );
-}
-async function waitExport(r: { job_id: string; transfer_id: string }) {
-  const deadline = Date.now() + 120000;
-  while (Date.now() < deadline) {
-    const j = await api("/jobs/" + r.job_id);
-    if (j.state === "succeeded") {
-      return "/api/v1/transfers/" + r.transfer_id + "/download";
-    }
-    if (["failed", "cancelled", "needs_confirmation"].includes(j.state))
-      throw Error(j.last_error || "导出失败");
-    await new Promise((r) => setTimeout(r, 700));
-  }
-  throw Error("导出仍在后台处理，请在后台任务完成后下载");
-}
-
 export async function noteBatch(
   action: "batch" | "batch-preview",
   params: Record<string, unknown>,
@@ -1878,8 +1832,7 @@ export async function noteBatch(
     ...scope,
     operation_id: uid(),
   });
-  if (result.transfer_id)
-    await downloadExport(await waitExport(result), "GuLuNote-export.zip");
+  if (result.transfer_id) await downloadTransfer(result);
   return result;
 }
 

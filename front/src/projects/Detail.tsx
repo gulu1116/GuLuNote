@@ -3,7 +3,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { AnchoredMenu, Icon, Modal } from "../components/Primitives";
 import { ask as askConfirm, discard } from "../lib/confirm";
 import { capabilities } from "../data/session";
-import { exportProject } from "../data/server";
+import { exportServer } from "../data/exports";
 import {
   active,
   open,
@@ -55,7 +55,7 @@ function ProjectExport({ id }: { id: string }) {
                 lock(true);
                 fail("");
                 try {
-                  await exportProject(id, assets);
+                  await exportServer("project_zip", id, assets);
                   setOpen(false);
                 } catch (e) {
                   fail((e as Error).message);

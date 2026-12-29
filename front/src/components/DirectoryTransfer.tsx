@@ -2,7 +2,7 @@ import { discard } from "../lib/confirm";
 import { savePendingEditors } from "../data/pending-editor";
 import { useEffect, useRef, useState } from "react";
 import { api, write } from "../data/session";
-import { exportFolderServer } from "../data/server";
+import { exportServer } from "../data/exports";
 import { demoMode } from "../data/repository";
 import { type Section, uid } from "../data/types";
 import { useLibrary } from "../data/context";
@@ -146,7 +146,7 @@ export function DirectoryTransfer({
               setError("");
               try {
                 await savePendingEditors();
-                await exportFolderServer(target);
+                await exportServer("folder_zip", target);
                 notify("目录笔记包已生成");
                 onClose();
               } catch (e) {
