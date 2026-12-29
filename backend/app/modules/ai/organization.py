@@ -74,7 +74,7 @@ def _target(tx, a, cmd):
             "请确认有效的新建目录建议",
             422,
         )
-        target = parent["id"]
+        target = parent.id
         require(isinstance(proposal.get("segments"), list) and 1 <= len(proposal["segments"]) <= 3
                 and all(isinstance(s, str) and 0 < len(s) <= 255 for s in proposal["segments"]),
                 "INVALID_INPUT", "每次最多新建三级目录，请核对名称", 422)

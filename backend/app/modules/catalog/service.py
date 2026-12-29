@@ -65,6 +65,17 @@ def folder(c, lid, id):
     return {k: v for k, v in row.items() if k != "blocked"}
 
 
+def location(tx, id):
+    """Return a verified folder and its section in the same read."""
+    row = tx.conn.execute(
+        select(folders.c.id, sections.c.code, folders.c.id.in_(blocked_descendants()).label("blocked"))
+        .outerjoin(sections, sections.c.id == folders.c.section_id)
+        .where(folders.c.id == id, folders.c.library_id == tx.lid)
+    ).first()
+    require_folder(row, row and row.blocked)
+    return row
+
+
 def paths_for(c, lid, ids):
     """Read breadcrumbs for folders already checked in this snapshot."""
     result = {id: [] for id in ids}

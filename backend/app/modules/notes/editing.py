@@ -11,8 +11,8 @@ from app.infrastructure.edit import check
 from app.modules.notes.proofs import note_proof
 from app.infrastructure.schema import events, heads
 from app.modules.assets.schema import assets
-from app.modules.catalog.schema import note_tags, sections, tags
-from app.modules.catalog.service import folder
+from app.modules.catalog.schema import note_tags, tags
+from app.modules.catalog.service import location
 from app.modules.search.service import index
 from app.modules.properties import NOTE_FIELDS
 from . import service
@@ -66,9 +66,9 @@ def tag_id(tx, name, *, create_only=False):
 
 
 def move_values(tx, note, target_id, *, manual=True, conflict=None):
-    target = folder(tx.conn, tx.lid, target_id)
-    values = {"folder_id": target["id"], "manual_folder": manual}
-    if tx.conn.scalar(select(sections.c.code).where(sections.c.id == target["section_id"])) == "inbox":
+    target = location(tx, target_id)
+    values = {"folder_id": target.id, "manual_folder": manual}
+    if target.code == "inbox":
         if conflict:
             require(not note["is_favorite"], conflict, "移动会清除收藏，请先处理收藏")
         values["is_favorite"] = False
@@ -85,8 +85,7 @@ def revise(tx, note, values):
 
 def flag(tx, note, field, value):
     if field == "is_favorite" and value:
-        target = folder(tx.conn, tx.lid, note["folder_id"])
-        require(tx.conn.scalar(select(sections.c.code).where(sections.c.id == target["section_id"])) != "inbox",
+        require(location(tx, note["folder_id"]).code != "inbox",
                 "INVALID_INPUT", "待整理区不支持收藏", 422)
     return revise(tx, note, {field: value})
 

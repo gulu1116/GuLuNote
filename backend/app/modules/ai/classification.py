@@ -9,7 +9,6 @@ from app.infrastructure.uow import transact
 from app.main import response, respond
 from app.modules.catalog import service as catalog
 from app.modules.catalog.queries import blocked_folders
-from app.modules.catalog.schema import sections
 from app.modules.notes.schema import notes
 from .schema import (
     organization_drafts as drafts,
@@ -19,10 +18,9 @@ from .schema import (
 
 
 def destination(tx, id):
-    folder = catalog.folder(tx.conn, tx.lid, id)
-    code = tx.conn.scalar(select(sections.c.code).where(sections.c.id == folder["section_id"]))
+    folder = catalog.location(tx, id)
     require(
-        code in {"work", "study", "life"},
+        folder.code in {"work", "study", "life"},
         "INVALID_INPUT",
         "归类目标请选择工作、学习或生活目录",
         422,
