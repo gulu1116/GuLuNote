@@ -102,6 +102,47 @@ def test_http_simulated_failures_and_bounded_retries(monkeypatch):
     assert raised.value.code == "PROVIDER_UNAVAILABLE" and len(seen) == 3
 
 
+def test_waiting_analysis_events_keep_heartbeats_and_terminal_fallback(client, db, monkeypatch, sql_calls):
+    import json
+    from types import SimpleNamespace
+    from sqlalchemy import update
+    from app.infrastructure.schema import jobs
+    from app.modules.ai import routes
+
+    enable(client)
+    note = post(client, "/notes", title="笔记", markdown="原文").json()["data"]
+    provider = post(client, "/providers", kind="mock", display_name="本地").json()["data"]
+    accepted = confirmed_post(
+        client, "/ai/analyses", note_id=note["id"], source_revision=note["revision"],
+        provider_id=provider["id"],
+    ).json()["data"]
+    path = "/api/v1/ai/requests/" + accepted["request_id"]
+    pauses = []
+
+    def step(seconds):
+        pauses.append(seconds)
+        if len(pauses) == 2:
+            with db.engine.begin() as conn:
+                conn.execute(update(jobs).where(jobs.c.id == accepted["job_id"]).values(
+                    state="needs_confirmation", last_error="NEEDS_REVIEW",
+                ))
+
+    monkeypatch.setattr(routes, "time", SimpleNamespace(sleep=step))
+    sql_calls.clear()
+    events = client.get(path + "/events", headers={"last-event-id": "unknown"})
+    assert sum("FROM ai_citations" in q for q in sql_calls) == 1
+    prefix = ": heartbeat\n\n" * 2 + "id: 1\nevent: completed\ndata: "
+    assert events.status_code == 200 and pauses == [1, 1] and events.text.startswith(prefix)
+    final = json.loads(events.text.removeprefix(prefix))
+    assert final == client.get(path).json()["data"]
+    assert final["state"] == "needs_confirmation" and final["error"] == "NEEDS_REVIEW"
+    sql_calls.clear()
+    assert not client.get(path + "/events", headers={"last-event-id": "1"}).content
+    assert not any("FROM ai_citations" in q for q in sql_calls)
+    assert client.get(path + "%20/events").status_code == 404
+    assert client.get("/api/v1/ai/requests/missing/events").status_code == 404
+
+
 def test_completed_analysis_event_is_not_repeated_on_reconnect(client, db):
     enable(client)
     note = post(client, "/notes", title="工作", markdown="整理周报").json()["data"]

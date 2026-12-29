@@ -12,7 +12,7 @@ from app.core.errors import require
 from app.http import response, write_command
 from . import configuration
 from .commands import Analysis, ApplySelection, Question
-from .history import analysis_state, readable, snapshots, successful_analysis
+from .history import analysis_state, event_pending, readable, snapshots, successful_analysis
 from app.infrastructure.schema import jobs
 from .schema import providers, requests
 from . import service, scope
@@ -344,7 +344,9 @@ def register(app):
 
     @app.get("/api/v1/ai/requests/{id}/events")
     def stream(id: str, request: Request):
-        snapshot(id)
+        # 发送响应头前检查可见性，后续每次轮询都重新校验。
+        with db.snapshot() as conn:
+            event_pending(conn, db.identity(conn), id)
         try:
             last = int(request.headers.get("last-event-id", "0"))
         except ValueError:
@@ -352,14 +354,15 @@ def register(app):
 
         def generate():
             for _ in range(120):
-                data = snapshot(id)
-                if data["state"] not in {"queued", "generating"}:
-                    if last < 1:
-                        yield (
-                            "id: 1\nevent: completed\ndata: "
-                            + json.dumps(data, ensure_ascii=False)
-                            + "\n\n"
-                        )
+                with db.snapshot() as conn:
+                    library = db.identity(conn)
+                    data = None
+                    if not event_pending(conn, library, id):
+                        if last >= 1:
+                            return
+                        data = next(snapshots(conn, library, [id]))
+                if data is not None:
+                    yield "id: 1\nevent: completed\ndata: " + json.dumps(data, ensure_ascii=False) + "\n\n"
                     return
                 yield ": heartbeat\n\n"
                 time.sleep(1)

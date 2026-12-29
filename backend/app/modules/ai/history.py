@@ -123,6 +123,24 @@ def grouped_citations(conn, request_ids):
     return evidence
 
 
+_RUNNING = ("queued", "generating")
+
+
+def _reported_state(row):
+    if row["state"] in _RUNNING and row["job_state"] in ("failed", "needs_confirmation", "cancelled"):
+        return row["job_state"]
+    return row["state"]
+
+
+def event_pending(conn, library, id):
+    query = readable_requests(
+        library, requests.c.id, requests.c.state, jobs.c.state.label("job_state")
+    ).where(requests.c.id == id)
+    row = conn.execute(query).mappings().first()
+    require(row and row["id"] == id, "NOT_FOUND", "请求不存在", 404)
+    return _reported_state(row) in _RUNNING
+
+
 def snapshots(conn, library, ids, *, include_evidence=True):
     ids = list(ids)
     if not ids:
@@ -153,10 +171,9 @@ def snapshots(conn, library, ids, *, include_evidence=True):
         )
         if payload.get("apply_origin") and r["epoch"] == library["epoch"] and r["state"] == "completed":
             data["apply_origin"] = payload["apply_origin"]
-        if r["last_error"]:
+        data["state"] = _reported_state(r)
+        if r["last_error"] or data["state"] != r["state"]:
             data["error"] = r["last_error"]
-        if r["state"] in {"queued", "generating"} and r["job_state"] in {"failed", "needs_confirmation", "cancelled"}:
-            data.update(state=r["job_state"], error=r["last_error"])
 
         ev = evidence[id]
         tasks = task_history.resolve(tx, r, ev)
@@ -206,7 +223,7 @@ def _latest(conn, library, note_id):
 def analysis_state(conn, library, note_id):
     current = _latest(conn, library, note_id)
     active = current.where(
-        requests.c.state.in_(["queued", "generating"]),
+        requests.c.state.in_(_RUNNING),
         jobs.c.state.in_(["pending", "running", "retry_wait"]),
     )
     success = current.where(requests.c.state == "completed")
