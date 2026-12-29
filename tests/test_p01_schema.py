@@ -7,6 +7,7 @@ from sqlalchemy import inspect
 
 from app.infrastructure.schema import metadata
 from app.supervisor.backup_compat import upgrade_snapshot
+from app.supervisor.inventory import HEAD, OLD
 
 
 def test_registered_schema(db):
@@ -14,6 +15,32 @@ def test_registered_schema(db):
     assert set(schema.get_table_names()) == set(metadata.tables) | {"alembic_version"}
     for name, table in metadata.tables.items():
         assert set(table.c.keys()) == {column["name"] for column in schema.get_columns(name)}
+
+
+@pytest.mark.parametrize("revision", [OLD, HEAD])
+def test_schema_verification_rechecks_base_tables_before_fields(offline_copy, revision):
+    from sqlalchemy import event
+    from app.supervisor.inventory import schema
+
+    with offline_copy(revision) as (db, _, _), db.engine.begin() as conn:
+        sql = []
+        conn.exec_driver_sql("CREATE VIEW note_titles AS SELECT title FROM notes")
+        event.listen(conn, "before_cursor_execute", lambda c, cur, q, *a: sql.append(q))
+        assert schema(conn) == revision
+        count = len(sql)
+        conn.exec_driver_sql("ALTER TABLE libraries ADD unexpected INT")
+        conn.exec_driver_sql("CREATE TABLE extra (n INT)")
+        with pytest.raises(Problem, match="Unknown tables"):
+            schema(conn)
+        conn.exec_driver_sql("DROP TABLE extra")
+        with pytest.raises(Problem, match="Column mismatch: libraries"):
+            schema(conn)
+        conn.exec_driver_sql("ALTER TABLE libraries DROP unexpected")
+        assert schema(conn) == revision
+        conn.exec_driver_sql("ALTER TABLE notes DROP markdown")
+        with pytest.raises(Problem, match="Column mismatch: notes"):
+            schema(conn)
+        assert count <= 2
 
 
 def test_legacy_heads_and_receipts():

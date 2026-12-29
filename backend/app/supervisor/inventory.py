@@ -5,7 +5,7 @@ from datetime import date, datetime
 import json
 from uuid import UUID
 
-from sqlalchemy import Date, DateTime, inspect, select
+from sqlalchemy import Date, DateTime, select
 from app.core.types import canonical, digest
 from app.infrastructure.schema import metadata, CHAR
 from app.modules.transfer.archive import sha, unpack, verify
@@ -84,15 +84,19 @@ def columns(revision):
 
 
 def schema(conn):
-    inspector = inspect(conn)
     revision = conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one()
     fields = columns(revision)
-    valid(set(inspector.get_table_names()) == set(fields) | {"alembic_version"}, "Unknown tables")
+    actual = {}
+    # Inspect the live database on every verification, excluding views like SHOW FULL TABLES.
+    for name, column in conn.exec_driver_sql(
+        "SELECT c.TABLE_NAME, c.COLUMN_NAME FROM information_schema.COLUMNS c "
+        "JOIN information_schema.TABLES t USING (TABLE_SCHEMA, TABLE_NAME) "
+        "WHERE c.TABLE_SCHEMA = DATABASE() AND t.TABLE_TYPE = 'BASE TABLE'"
+    ):
+        actual.setdefault(name, set()).add(column)
+    valid(actual.keys() == set(fields) | {"alembic_version"}, "Unknown tables")
     for name, cols in fields.items():
-        valid(
-            {c["name"] for c in inspector.get_columns(name)} == {c.name for c in cols},
-            "Column mismatch: " + name,
-        )
+        valid(actual[name] == {c.name for c in cols}, "Column mismatch: " + name)
     return revision
 
 
