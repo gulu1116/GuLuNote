@@ -161,7 +161,7 @@ def _apply(tx, cmd, a, n, operation_id, existing_tags=None, *, automatic=False):
             after = editing.revise(tx, n, editing.move_values(target, manual=False))
         if tag_ids:
             editing.validate_tags(tx, existing_tags | added, "标签不存在")
-            editing.apply_tags(tx, n["id"], added, set())
+            editing.apply_tags(tx, [n["id"]], added, set())
             after = editing.revise(tx, after, {})
     else:
         editing.validate_tags(tx, set(cmd.tag_ids), "Missing tags")
@@ -235,7 +235,7 @@ def undo(tx, id):
         note = editing.revise(tx, note, values)
     if added:
         editing.validate_tags(tx, existing - added, "标签不存在")
-        editing.apply_tags(tx, note["id"], set(), added)
+        editing.apply_tags(tx, [note["id"]], set(), added)
         note = editing.revise(tx, note, {})
     if favorite_changed:
         editing.flag(tx, note, "is_favorite", before["favorite"])

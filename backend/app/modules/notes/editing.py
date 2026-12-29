@@ -109,13 +109,14 @@ def validate_tags(tx, ids, message):
         require(set(found) == ids, "INVALID_INPUT", message, 422)
 
 
-def apply_tags(tx, nid, add, remove):
+def apply_tags(tx, ids, add, remove):
     if remove:
         tx.conn.execute(delete(note_tags).where(
-            note_tags.c.note_id == nid, note_tags.c.tag_id.in_(remove)))
+            note_tags.c.note_id.in_(ids), note_tags.c.tag_id.in_(remove)))
     if add:
+        ordered = sorted(add)
         tx.conn.execute(note_tags.insert(), [
-            dict(note_id=nid, tag_id=tid, library_id=tx.lid) for tid in sorted(add)])
+            dict(note_id=nid, tag_id=tid, library_id=tx.lid) for nid in ids for tid in ordered])
 
 
 def patch(db, tx, original, cmd, *, undo_of=None, manual=True):
@@ -143,6 +144,10 @@ def patch(db, tx, original, cmd, *, undo_of=None, manual=True):
     return result
 
 
+def updated_tags(original, add, remove):
+    return sorted((set(original["tag_ids"]) | add) - remove)
+
+
 def metadata_delta(original, values, *, batch_id=None, undo_of=None):
     fields = [*NOTE_FIELDS, "title", "folder_id", "tag_ids", "is_favorite", "manual_folder"]
     delta = {k: [original[k], values[k]] for k in fields if k in values and original[k] != values[k]}
@@ -159,13 +164,13 @@ def amend(tx, original, values, add, remove, *, batch_id=None, undo_of=None):
     nid = original["id"]
     if not (add or remove or any(original[k] != v for k, v in values.items())):
         return {}
-    apply_tags(tx, nid, add, remove)
+    apply_tags(tx, [nid], add, remove)
     updated = revise(tx, original, values)
     revision = updated["revision"]
     if "title" in values:
         index(tx, updated)
     if add or remove:
-        values["tag_ids"] = sorted((set(original["tag_ids"]) | add) - remove)
+        values["tag_ids"] = updated_tags(original, add, remove)
     delta = metadata_delta(original, values, batch_id=batch_id, undo_of=undo_of)
     values["revision"] = str(revision)
     values["event_id"] = tx.event("note", nid, "metadata", revision - 1, revision, delta=delta)

@@ -217,15 +217,21 @@ def test_tag_created_inside_failed_savepoint_is_not_reused(client, db, monkeypat
     batch = post(client, "/notes/batch-preview", action="add", library_id=lid,
                  selected=selected, target="共享").json()["data"]
     write = editing.amend
+    compute = editing.metadata_delta
     attempts = {}
+
+    def track(row, values, **kwargs):
+        delta = compute(row, values, **kwargs)
+        attempts[row["id"]], = delta["tag_ids"][1]
+        return delta
 
     def fail_first(tx, row, values, add, remove, **kwargs):
         changed = write(tx, row, values, add, remove, **kwargs)
-        attempts[row["id"]], = add
         if len(attempts) == 1:
             raise Problem("REVISION_CONFLICT", "trigger rollback")
         return changed
 
+    monkeypatch.setattr(editing, "metadata_delta", track)
     monkeypatch.setattr(editing, "amend", fail_first)
     op = uid()
     args = dict(operation_id=op, library_id=lid, batch_id=batch["batch_id"], note_ids=list(selected))
@@ -274,3 +280,60 @@ def test_trash_checks_current_links_once_for_the_whole_selection(client, db, sql
         assert stored == {r["id"]: (r["markdown"], "trashed", r["id"]) if i
                           else (r["markdown"], "active", None) for i, r in enumerate(rows)}
     assert reads[0] == reads[1]
+
+
+def test_existing_tag_batch_keeps_rejected_item_unchanged_across_chunks(client, db, monkeypatch, sql_calls):
+    from app.core.errors import Problem
+    from app.infrastructure.schema import changes, events
+    from app.modules.notes import editing
+    from test_notes import post
+
+    original = post(client, "/notes", title="keep", markdown="body").json()["data"]
+    lid = original["library_id"]
+    tagged = client.patch("/api/v1/notes/" + original["id"] + "/metadata", json=dict(
+        library_id=lid, library_epoch=client.epoch, edit_token=original["edit_token"],
+        expected_revision="1", operation_id=uid(), new_tag_names=["Keep", "Add"])).json()["data"]
+    keep, add = tagged["tag_ids"]
+    name = tagged["tags"][1]
+    ids = [uid() for _ in range(260)]
+    with db.engine.begin() as conn:
+        row = conn.execute(select(notes).where(notes.c.id == original["id"])).mappings().one()
+        conn.execute(notes.insert(), [dict(row, id=nid, revision=1) for nid in ids])
+        conn.execute(note_tags.insert(), [dict(note_id=nid, library_id=lid, tag_id=keep) for nid in ids])
+    selected = dict.fromkeys(ids, "1")
+    selected[original["id"]] = tagged["revision"]
+    batch = post(client, "/notes/batch-preview", library_id=lid, selected=selected,
+                 action="add", target=" " + name.upper()).json()["data"]
+    assert batch["skipped"] == [original["id"]]
+    rejected = ids[133]
+    compute = editing.metadata_delta
+
+    def check(row, values, **kwargs):
+        if row["id"] == rejected:
+            raise Problem("REVISION_CONFLICT", "reject this change")
+        return compute(row, values, **kwargs)
+
+    monkeypatch.setattr(editing, "metadata_delta", check)
+    with db.engine.connect() as conn:
+        start = conn.scalar(select(changes.c.seq).order_by(changes.c.seq.desc()).limit(1))
+    cmd = dict(library_id=lid, batch_id=batch["batch_id"], note_ids=ids, operation_id=uid())
+    sql_calls.clear()
+    result = post(client, "/notes/batch", **cmd).json()["data"]
+    assert result["items"] == {nid: "REVISION_CONFLICT" if nid == rejected else "success" for nid in ids}
+    assert sum(stmt.startswith("UPDATE notes SET") for stmt in sql_calls) == 2
+    assert post(client, "/notes/batch", **cmd).json()["data"] == result
+    assert post(client, "/notes/batch", **dict(cmd, operation_id=uid())).json()["data"] == result
+
+    updated = set(ids) - {rejected}
+    with db.engine.connect() as conn:
+        assert set(conn.scalars(select(note_tags.c.note_id).where(note_tags.c.tag_id == add))) == (
+            updated | {original["id"]})
+        assert set(conn.scalars(select(note_tags.c.note_id).where(note_tags.c.tag_id == keep))) == set(selected)
+        assert dict(conn.execute(select(notes.c.id, notes.c.revision)).all()) == {
+            nid: 1 if nid == rejected else 2 for nid in selected}
+        audit = conn.execute(select(events.c.entity_id, events.c.delta).where(events.c.operation_id == cmd["operation_id"]))
+        assert dict(audit.all()) == dict.fromkeys(updated, {
+            "tag_ids": [[keep], sorted([keep, add])], "batch_id": batch["batch_id"]})
+        stream = conn.execute(select(changes).where(changes.c.seq > start).order_by(changes.c.seq)).all()
+        assert {item.entity_id for item in stream} == updated
+        assert [item.seq for item in stream] == list(range(start + 1, start + len(updated) + 1))
