@@ -148,7 +148,7 @@ def _apply(tx, id, cmd, a, n, automatic, db):
         422,
     )
     if db is not None:
-        from app.modules.notes.routes import Metadata
+        from app.modules.notes.commands import Metadata
 
         patch = Metadata(
             operation_id=cmd.operation_id, library_id=cmd.library_id, library_epoch=tx.epoch,

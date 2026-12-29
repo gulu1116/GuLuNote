@@ -13,6 +13,7 @@ from app.core.types import Command, Counter, Input, uid, now, iso, name_parts
 from app.main import respond
 from app.infrastructure.uow import transact
 from app.modules.catalog.schema import folders, note_tags, sections, tags
+from .commands import Metadata
 from . import lifecycle, editing
 from .schema import batches, batch_items, notes
 
@@ -146,7 +147,6 @@ def preview(tx, cmd):
 
 
 def apply_item(db, tx, params, item, batch_id):
-    from .routes import Metadata
 
     nid, revision = item["note_id"], str(item["revision"])
     row = editing.detail(db, tx.conn, tx.library, nid)
@@ -166,7 +166,7 @@ def apply_item(db, tx, params, item, batch_id):
             "add": dict(new_tag_names=[target]),
             "remove": dict(remove_tag_ids=[target]),
         }
-        editing.patch(db, tx, row, Metadata(
+        editing.amend(tx, row, Metadata(
             operation_id=tx.operation_id, library_id=tx.lid, library_epoch=tx.epoch,
             expected_revision=revision, edit_token=row["edit_token"], **fields[action]), batch_id=batch_id)
 

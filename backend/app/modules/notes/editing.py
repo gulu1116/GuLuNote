@@ -31,16 +31,24 @@ def describe(db, conn, library, note):
         events.c.library_id == library["id"], events.c.epoch == library["epoch"],
         events.c.entity_type == "note", events.c.entity_id == nid,
         events.c.after_revision == int(row["revision"])))
-    pairs = conn.execute(
-        select(tags.c.id, tags.c.name).join(note_tags, note_tags.c.tag_id == tags.c.id)
-        .where(note_tags.c.note_id == nid, tags.c.library_id == library["id"])
-        .order_by(tags.c.id)
-    ).all()
-    row["tags"] = [name for _, name in pairs]
-    row["tag_ids"] = [tid for tid, _ in pairs]
+    row.update(labels(conn, library["id"], [nid])[nid])
     row["tree_revision"] = str(conn.scalar(select(heads.c.tree_revision).where(
         heads.c.library_id == library["id"])))
     return row
+
+
+def labels(conn, lid, ids):
+    """Return visible tags, independently of the raw links covered by the edit proof."""
+    result = {nid: {"tags": [], "tag_ids": []} for nid in ids}
+    if result:
+        for nid, tid, name in conn.execute(
+            select(note_tags.c.note_id, tags.c.id, tags.c.name).join(tags, note_tags.c.tag_id == tags.c.id)
+            .where(note_tags.c.note_id.in_(result), tags.c.library_id == lid)
+            .order_by(tags.c.id)
+        ):
+            result[nid]["tags"].append(name)
+            result[nid]["tag_ids"].append(tid)
+    return result
 
 
 def tag_id(tx, name, *, create_only=False):
@@ -98,9 +106,9 @@ def apply_tags(tx, nid, add, remove):
             dict(note_id=nid, tag_id=tid, library_id=tx.lid) for tid in sorted(add)])
 
 
-def patch(db, tx, original, cmd, *, batch_id=None, undo_of=None, manual=True):
+def amend(tx, original, cmd, *, batch_id=None, undo_of=None, manual=True):
+    """Apply a verified delta under the head lock. Only an interactive response needs a new proof."""
     nid = original["id"]
-    check(cmd, original, cmd.expected_revision)
     before = set(original["tag_ids"])
     add, remove = set(cmd.add_tag_ids), set(cmd.remove_tag_ids)
     require(remove <= before and not add & remove, "INVALID_INPUT", "Invalid tag delta", 422)
@@ -119,23 +127,32 @@ def patch(db, tx, original, cmd, *, batch_id=None, undo_of=None, manual=True):
         values.update(undo_move or move_values(tx, original, cmd.target_folder_id))
     add -= before
     if not (add or remove or any(original[k] != v for k, v in values.items())):
-        return original
+        return {}
     apply_tags(tx, nid, add, remove)
-    revision = int(original["revision"]) + 1
-    tx.conn.execute(update(notes).where(notes.c.id == nid).values(**values, revision=revision))
+    updated = revise(tx, original, values)
+    revision = updated["revision"]
     if "title" in values:
-        index(tx, {**original, **values, "revision": revision})
-    result = detail(db, tx.conn, tx.library, nid)
+        index(tx, updated)
+    if add or remove:
+        values.update(labels(tx.conn, tx.lid, [nid])[nid])
     fields = [*NOTE_FIELDS, "title", "folder_id", "tag_ids", "is_favorite", "manual_folder"]
-    delta = {k: [original[k], result[k]] for k in fields if original[k] != result[k]}
+    delta = {k: [original[k], values[k]] for k in fields if k in values and original[k] != values[k]}
     require(delta, "NO_CHANGES", "No metadata changed", 422)
-    tx.change("note", nid, revision)
-    tx.head["search_revision"] += 1
     if undo_of:
         delta["undo_of"] = undo_of
     if batch_id:
         delta["batch_id"] = batch_id
-    result["event_id"] = tx.event("note", nid, "metadata", revision - 1, revision, delta=delta)
+    values["revision"] = str(revision)
+    values["event_id"] = tx.event("note", nid, "metadata", revision - 1, revision, delta=delta)
+    return values
+
+
+def patch(db, tx, original, cmd, *, undo_of=None, manual=True):
+    changes = amend(tx, original, cmd, undo_of=undo_of, manual=manual)
+    if not changes:
+        return original
+    result = {**original, **changes}
+    result.update(note_proof(db, tx.conn, tx.library, result))
     return result
 
 

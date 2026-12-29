@@ -27,11 +27,14 @@ def test_structure(client, db):
                        expected_tree_revision=row["tree_revision"])
 
     row = client.patch(path+"/metadata",json=command(row,title="A",new_tag_names=["test"])).json()["data"]
+    assert row == client.get(path).json()["data"]
     first = {item["field"]:item for item in history()}
     assert set(first) == {"title", "tag_ids"}
     stale = undo(first["tag_ids"])
     for name in ["B","A"]:
         row = client.patch(path+"/metadata",json=command(row,title=name)).json()["data"]
+    assert row == client.get(path).json()["data"]
+    assert client.patch(path + "/metadata", json=command(row, title="A")).json()["data"] == row
     url = path+"/structure/undo"
     assert client.post(url,json=stale).status_code == 409
     assert client.post(url,json=undo(first["title"])).status_code == 409

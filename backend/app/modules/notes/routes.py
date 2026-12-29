@@ -12,7 +12,7 @@ from app.infrastructure.edit import check
 from app.modules.notes.proofs import note_proof
 from app.infrastructure.schema import heads
 from app.modules.catalog.schema import tags, note_tags
-from app.modules.properties import NoteType, TextFields
+from .commands import Metadata
 from . import service, editing, lifecycle
 from .schema import notes, versions
 from app.modules.catalog.queries import blocked_descendants
@@ -43,16 +43,6 @@ class Restore(Command):
 
 class ConfirmRestore(Restore):
     preview_token: str
-
-
-class Metadata(Expected, TextFields):
-    note_type: NoteType | None = None
-    title: str | None = Field(default=None, max_length=512)
-    target_folder_id: str | None = None
-    expected_tree_revision: Counter | None = None
-    add_tag_ids: list[str] = []
-    remove_tag_ids: list[str] = []
-    new_tag_names: list[str] = []
 
 
 class Move(Expected):
@@ -410,8 +400,12 @@ def register(app):
 
     @app.patch("/api/v1/notes/{id}/metadata")
     def metadata(id: str, cmd: Metadata, request: Request):
-        return write_note(request, cmd, f"PATCH /notes/{id}/metadata", id,
-                          lambda tx, note: editing.patch(db, tx, editing.describe(db, tx.conn, tx.library, note), cmd))
+        def action(tx, note):
+            row = editing.describe(db, tx.conn, tx.library, note)
+            check(cmd, row, cmd.expected_revision)
+            return editing.patch(db, tx, row, cmd)
+
+        return write_note(request, cmd, f"PATCH /notes/{id}/metadata", id, action)
 
     @app.post("/api/v1/notes/{id}/restore-preview")
     def restore_preview(id: str, cmd: Restore, request: Request):

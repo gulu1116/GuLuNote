@@ -8,6 +8,7 @@ from app.infrastructure.edit import check
 from app.infrastructure.schema import events
 from app.main import response
 from app.modules.properties import NOTE_FIELDS
+from .commands import Metadata
 from . import editing, lifecycle
 
 
@@ -67,7 +68,6 @@ def history(conn, library, row):
 
 
 def undo(db, tx, note, cmd):
-    from .routes import Metadata
     nid = note["id"]
     row = editing.describe(db, tx.conn, tx.library, note)
     check(cmd, row, cmd.expected_revision)

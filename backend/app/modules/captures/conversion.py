@@ -24,7 +24,8 @@ from app.modules.catalog import service as catalog
 from app.modules.catalog.schema import tags
 from app.modules.notes import editing, lifecycle, service as notes
 from app.modules.notes.document_parser import TEMPLATES, parse
-from app.modules.notes.routes import Metadata, New as NewNote
+from app.modules.notes.commands import Metadata
+from app.modules.notes.routes import New as NewNote
 from app.modules.properties import NoteType
 from app.modules.tasks import service as tasks
 from app.modules.tasks.routes import New as NewTask
