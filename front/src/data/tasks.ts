@@ -1,3 +1,4 @@
+import { indexById } from "../lib/group-by";
 import {
   receiptPath,
   sameScope,
@@ -445,7 +446,7 @@ export function taskSelectionBatch(
   revisions = new Map<string, bigint>(),
   restoring = false,
 ) {
-  const selected = new Map(list.map((task) => [task.id, task]));
+  const selected = indexById(list);
   const stale = new Set<Task>();
   const key = (task: Task) =>
     JSON.stringify([
@@ -510,9 +511,9 @@ export function noteTaskRows(
   details: Task[] = [],
   known: ReadonlySet<string> = new Set(),
 ) {
-  const rows = new Map(reverse.map((task) => [task.id, task]));
+  const rows = indexById(reverse);
   const conflicts = new Set<string>();
-  const candidates = new Map(cached.map((task) => [task.id, task]));
+  const candidates = indexById(cached);
   for (const detail of details) {
     const previous = candidates.get(detail.id);
     if (

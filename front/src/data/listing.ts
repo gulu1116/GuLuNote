@@ -1,3 +1,4 @@
+import { indexById } from "../lib/group-by";
 import { proof } from "./edit-session";
 import { local, cacheMatches, type BodyIndex } from "./note-cache";
 import { api, boot, connect, recoveryScope } from "./session";
@@ -344,7 +345,7 @@ export async function openBranch(id: string) {
   )
     throw Error("目录已变化，请刷新");
   if (!id) folderHeads = new Map();
-  const folders = new Map((id ? state.folders : []).map((f) => [f.id, f]));
+  const folders = indexById(id ? state.folders : []);
   for (const f of catalog.folders) {
     folderHeads.set(f.id, f);
     folders.set(
@@ -410,7 +411,7 @@ export async function readNotePage(
   const headers = (page.items as any[]).map((n) =>
     readNote(n, "preview", directory),
   );
-  const existing = new Map(state.notes.map((n) => [n.id, n]));
+  const existing = indexById(state.notes);
   for (const h of headers) {
     const old = existing.get(h.id);
     if (old && BigInt(old.revision) >= BigInt(h.revision)) continue;

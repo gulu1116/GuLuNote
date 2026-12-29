@@ -1,3 +1,4 @@
+import { indexById } from "../lib/group-by";
 import { ask, askText } from "../lib/confirm";
 import "../styles/note-workspace.css";
 import { moveNoteFocus, toggleSelection } from "./note-list";
@@ -12,7 +13,7 @@ import {
   offlinePins,
 } from "../data/server";
 import { demoMode } from "../data/repository";
-import { useState, useEffect, useRef, useLayoutEffect } from "react";
+import { useState, useEffect, useRef, useMemo, useLayoutEffect } from "react";
 import type { WorkspacePosition } from "../data/workspace";
 import {
   useNavigate,
@@ -192,9 +193,12 @@ export function Library() {
       pageRequest.current++;
     };
   }, [folderId, section, all, archivedOnly, tag, sort, d.listingGeneration]);
-  const byId = new Map(d.notes.map((n) => [n.id, n]));
-  const rows = d.listingGeneration
-    ? page.ids.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : []))
+  const byId = useMemo(
+    () => (d.listingGeneration ? indexById(d.notes) : null),
+    [d.listingGeneration, d.notes],
+  );
+  const rows = byId
+    ? page.ids.flatMap((id) => byId.get(id) ?? [])
     : d.notes
         .filter(
           (n) =>

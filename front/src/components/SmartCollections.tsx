@@ -1,6 +1,7 @@
+import { indexById } from "../lib/group-by";
 import { useSubmission } from "../hooks/submission";
 import { ask } from "../lib/confirm";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { api, write } from "../data/session";
@@ -36,7 +37,7 @@ export function SmartCollections({ onCardSaved }: { onCardSaved: () => void }) {
     clearOnStart: false,
   });
   const ids = matches?.map((item) => item.id) || [];
-  const notes = new Map(data!.notes.map((n) => [n.id, n]));
+  const notes = useMemo(() => indexById(data!.notes), [data!.notes]);
   const [params] = useSearchParams();
   const target = params.get("collection");
   useEffect(() => {

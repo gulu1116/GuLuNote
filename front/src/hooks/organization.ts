@@ -1,3 +1,4 @@
+import { indexById } from "../lib/group-by";
 import { observeResult } from "../lib/observe";
 import { useEffect, useMemo, useState } from "react";
 import { useLibrary } from "../data/context";
@@ -16,10 +17,7 @@ export function useOrganizationNotes(ids: string[]) {
   const { data } = useLibrary();
   const [additional, setAdditional] = useState<Note[]>([]);
   const [error, setError] = useState("");
-  const known = useMemo(
-    () => new Map(data!.notes.map((n) => [n.id, n])),
-    [data!.notes],
-  );
+  const known = useMemo(() => indexById(data!.notes), [data!.notes]);
   const missing = ids.filter((id) => !known.has(id)).join(",");
   useEffect(() => {
     setError("");
@@ -31,8 +29,8 @@ export function useOrganizationNotes(ids: string[]) {
   }, [missing]);
   return {
     notes: useMemo(
-      () => new Map([...additional.map((n) => [n.id, n] as const), ...known]),
-      [known, additional],
+      () => (additional.length ? indexById(additional, data!.notes) : known),
+      [known, additional, data!.notes],
     ),
     error,
   };

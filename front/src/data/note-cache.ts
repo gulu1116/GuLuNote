@@ -1,5 +1,5 @@
 import type { Authorization } from "./operations";
-import { groupBy } from "../lib/group-by";
+import { groupBy, indexById } from "../lib/group-by";
 import { openDB, type IDBPObjectStore } from "idb";
 import { checksum } from "./upload-anchor";
 import { uid, type LibraryData, type Note } from "./types";
@@ -172,7 +172,7 @@ export async function rememberBodies(
     const cached = snapshot && (await store.get("cache"));
     const previous: LibraryData | undefined =
       cached?.epoch === epoch ? cached.data : undefined;
-    const priorNotes = new Map(previous?.notes.map((n) => [n.id, n]));
+    const priorNotes = indexById(previous?.notes ?? []);
     for (const n of snapshot?.covered || []) {
       const stored = priorNotes.get(n.id);
       if (

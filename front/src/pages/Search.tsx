@@ -15,18 +15,29 @@ import {
   relativeTime,
   descendants,
 } from "../lib/domain";
+import { indexById } from "../lib/group-by";
 import { folderOptions } from "../components/FolderPicker";
 import { PageHead, Icon, Empty } from "../components/Primitives";
+
+const periods = ["all", "7", "30"];
+const keys = new Set(["q", "title", "scope", "tag", "favorite", "sort", "days", "createdDays"]);
+
+function restoreScroll(key: string) {
+  const area = document.querySelector<HTMLElement>(".workspace");
+  try {
+    if (area) area.scrollTop = Number(sessionStorage.getItem(key) || 0);
+  } catch {}
+  return area;
+}
+
 function Highlight({ text, query }: { text: string; query: string }) {
-  if (!query.trim()) return <>{text}</>;
-  const q = query.toLocaleLowerCase(),
-    idx = text.toLocaleLowerCase().indexOf(q);
+  const idx = query ? text.toLocaleLowerCase().indexOf(query) : -1;
   if (idx < 0) return <>{text}</>;
   return (
     <>
       {text.slice(0, idx)}
-      <mark>{text.slice(idx, idx + q.length)}</mark>
-      {text.slice(idx + q.length)}
+      <mark>{text.slice(idx, idx + query.length)}</mark>
+      {text.slice(idx + query.length)}
     </>
   );
 }
@@ -36,6 +47,7 @@ export function Search() {
     [params, setParams] = useSearchParams();
   const keyword = useRef<HTMLInputElement>(null);
   const q = params.get("q") || "";
+  const highlight = q.trim() ? q.toLocaleLowerCase() : "";
   const [input, setInput] = useState(q),
     [limit, setLimit] = useState(30),
     [composing, setComposing] = useState(false),
@@ -72,21 +84,9 @@ export function Search() {
   ].filter(Boolean).length;
   const [expanded, setExpanded] = useState(filterCount > 0);
   const invalid =
-    Array.from(params.keys()).some(
-      (k) =>
-        ![
-          "q",
-          "title",
-          "scope",
-          "tag",
-          "favorite",
-          "sort",
-          "days",
-          "createdDays",
-        ].includes(k) || params.getAll(k).length > 1,
-    ) ||
+    [...params.keys()].some((k) => !keys.has(k) || params.getAll(k).length > 1) ||
     !["relevance", "time"].includes(sort) ||
-    [days, createdDays].some((d) => !["all", "7", "30"].includes(d)) ||
+    [days, createdDays].some((d) => !periods.includes(d)) ||
     ["title", "favorite"].some(
       (k) => params.has(k) && !["0", "1"].includes(params.get(k)!),
     );
@@ -99,19 +99,10 @@ export function Search() {
       },
       { replace: true },
     );
-  const setScope = (v: string) => filter("scope", v),
-    setTag = (v: string) => filter("tag", v),
-    setFavorite = (v: boolean) => filter("favorite", v ? "1" : "0"),
-    setSort = (v: string) => filter("sort", v),
-    setDays = (v: string) => filter("days", v),
-    setCreatedDays = (v: string) => filter("createdDays", v);
   const setQuery = (value: string) => filter("q", value);
   const scrollKey = "gulunote.search.scroll." + params.toString();
   useEffect(() => {
-    const area = document.querySelector<HTMLElement>(".workspace");
-    try {
-      if (area) area.scrollTop = Number(sessionStorage.getItem(scrollKey) || 0);
-    } catch {}
+    const area = restoreScroll(scrollKey);
     return () => {
       try {
         if (area) sessionStorage.setItem(scrollKey, String(area.scrollTop));
@@ -125,11 +116,9 @@ export function Search() {
     return () => clearTimeout(t);
   }, [input, q, composing, setParams]);
   const saveRecent = (text: string) => {
-    if (!text.trim() || !record) return;
-    const next = [
-      text.trim(),
-      ...recent.filter((x) => x !== text.trim()),
-    ].slice(0, 20);
+    const term = text.trim();
+    if (!term || !record) return;
+    const next = [term, ...recent.filter((x) => x !== term)].slice(0, 20);
     setRecent(next);
     try {
       localStorage.setItem("gulunote.searches", JSON.stringify(next));
@@ -166,11 +155,7 @@ export function Search() {
       .then((page) => {
         if (ctrl.signal.aborted) return;
         setServerMatches((prev) =>
-          Array.from(
-            new Map(
-              [...(cursor ? prev : []), ...page.items].map((n) => [n.id, n]),
-            ).values(),
-          ),
+          [...indexById(cursor ? prev : [], page.items).values()],
         );
         setNext(page.next);
       })
@@ -201,20 +186,15 @@ export function Search() {
   ]);
   useEffect(() => {
     if (serverMatches.length && serverMatches.length <= 30)
-      try {
-        const area = document.querySelector<HTMLElement>(".workspace");
-        if (area)
-          area.scrollTop = Number(sessionStorage.getItem(scrollKey) || 0);
-      } catch {}
+      restoreScroll(scrollKey);
   }, [serverMatches, scrollKey]);
-  const byId = new Map(serverMatches.map((n) => [n.id, n]));
   const assetIds = new Set<string>();
   if (q && (demoMode || serverMatches.some((m) => m.reason === "filter"))) {
     const keyword = q.toLocaleLowerCase();
     for (const file of data!.assets)
       if (file.name.toLocaleLowerCase().includes(keyword)) assetIds.add(file.noteId);
   }
-  let results: Note[] = serverMatches;
+  let results: (Note | Page["items"][number])[] = serverMatches;
   if (demoMode) {
     const folders = scope === "all" ? undefined : descendants(data!.folders, scope);
     const scoped = data!.notes.filter(
@@ -228,15 +208,33 @@ export function Search() {
           new Date(n.updatedAt).getTime() >= Date.now() - Number(days) * 86400000),
     );
     results = searchNotes(scoped, q);
-    const found = new Set(results.map((n) => n.id));
-    for (const n of scoped)
-      if (assetIds.has(n.id) && !found.has(n.id)) {
-        results.push(n);
-        found.add(n.id);
-      }
+    if (assetIds.size) {
+      const found = new Set(results.map((n) => n.id));
+      for (const n of scoped)
+        if (assetIds.has(n.id) && !found.has(n.id)) {
+          results.push(n);
+          found.add(n.id);
+        }
+    }
     if (sort === "time")
       results.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }
+  const dateFilter = (key: "days" | "createdDays", value: string) => {
+    const created = key === "createdDays";
+    const label = created ? "创建时间" : "修改时间";
+    return (
+      <select
+        className="secondary"
+        aria-label={label}
+        value={value}
+        onChange={(e) => filter(key, e.target.value)}
+      >
+        <option value="all">{label + "：全部"}</option>
+        <option value="7">{created ? "最近 7 天创建" : "最近 7 天"}</option>
+        <option value="30">{created ? "最近 30 天创建" : "最近 30 天"}</option>
+      </select>
+    );
+  };
   if (invalid)
     return (
       <section className="content-panel glass search-page">
@@ -340,7 +338,7 @@ export function Search() {
             className="secondary"
             aria-label="搜索范围"
             value={scope}
-            onChange={(e) => setScope(e.target.value)}
+            onChange={(e) => filter("scope", e.target.value)}
           >
             <option value="all">范围：全部笔记</option>
             {Object.entries(sectionNames).map(([id, t]) => (
@@ -354,37 +352,19 @@ export function Search() {
             className="secondary"
             aria-label="标签筛选"
             value={tag}
-            onChange={(e) => setTag(e.target.value)}
+            onChange={(e) => filter("tag", e.target.value)}
           >
             <option value="">全部标签</option>
             {noteTags(data!.notes).map((t) => (
               <option key={t}>{t}</option>
             ))}
           </select>
-          <select
-            className="secondary"
-            aria-label="修改时间"
-            value={days}
-            onChange={(e) => setDays(e.target.value)}
-          >
-            <option value="all">修改时间：全部</option>
-            <option value="7">最近 7 天</option>
-            <option value="30">最近 30 天</option>
-          </select>
-          <select
-            className="secondary"
-            aria-label="创建时间"
-            value={createdDays}
-            onChange={(e) => setCreatedDays(e.target.value)}
-          >
-            <option value="all">创建时间：全部</option>
-            <option value="7">最近 7 天创建</option>
-            <option value="30">最近 30 天创建</option>
-          </select>
+          {dateFilter("days", days)}
+          {dateFilter("createdDays", createdDays)}
           <button
             className={`secondary ${favorite ? "chosen" : ""}`}
             aria-pressed={favorite}
-            onClick={() => setFavorite(!favorite)}
+            onClick={() => filter("favorite", favorite ? "0" : "1")}
           >
             仅收藏
           </button>
@@ -392,7 +372,7 @@ export function Search() {
             className="secondary"
             aria-label="排序"
             value={sort}
-            onChange={(e) => setSort(e.target.value)}
+            onChange={(e) => filter("sort", e.target.value)}
           >
             <option value="relevance">排序：相关度</option>
             <option value="time">排序：修改时间</option>
@@ -457,8 +437,8 @@ export function Search() {
         className="search-results"
         onKeyDown={(e) => moveNoteFocus(e, ".result-row", keyword.current)}
       >
-        {results.slice(0, demoMode ? limit : undefined).map((n) => {
-          const match = byId.get(n.id),
+        {(demoMode ? results.slice(0, limit) : results).map((n) => {
+          const match = !demoMode && "reason" in n ? n : undefined,
             file =
               match?.reason === "attachment" ? match.attachments[0] : undefined;
           const text = plainText(
@@ -488,7 +468,7 @@ export function Search() {
               }}
             >
               <h2>
-                <Highlight text={n.title} query={q} />
+                <Highlight text={n.title} query={highlight} />
               </h2>
               <small>
                 {match?.path ||
@@ -497,7 +477,7 @@ export function Search() {
               </small>
               {meta && <small>{meta}</small>}
               <p>
-                <Highlight text={snippet} query={q} />
+                <Highlight text={snippet} query={highlight} />
               </p>
               {match && match.reason !== "filter" ? (
                 <small>

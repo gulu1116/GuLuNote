@@ -9,3 +9,10 @@ export function groupBy<T, K>(rows: readonly T[], keyOf: (row: T) => K) {
   }
   return groups;
 }
+
+// Duplicate IDs keep the first position and the most recent value.
+export function indexById<T extends { id: string }>(...pages: (readonly T[])[]) {
+  const index = new Map<string, T>();
+  for (const page of pages) for (const item of page) index.set(item.id, item);
+  return index;
+}

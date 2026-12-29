@@ -1,3 +1,4 @@
+import { indexById } from "../lib/group-by";
 import { flush, pending } from "./outbox";
 import {
   bodyIndex,
@@ -165,8 +166,7 @@ async function fetchServer(): Promise<LibraryData> {
     const query = basePath + (basePath.includes("?") ? "&" : "?");
     const first = await api(query + "limit=30");
     checkListing(first, boot);
-    const byId = new Map<string, any>();
-    for (const h of first.items) byId.set(h.id, h);
+    const byId = indexById<any>(first.items);
     if (hydrated.size) {
       const extra = await api(
         query + "limit=50&note_ids=" + [...hydrated].slice(-50).join(","),
@@ -200,7 +200,7 @@ async function fetchServer(): Promise<LibraryData> {
   }
   const directory = { roots, folders: nextFolders };
   const keepLoaded = new Set(hydrated);
-  const previousMap = new Map(state?.notes.map((n) => [n.id, n]));
+  const previousMap = indexById(state?.notes ?? []);
   const index = await bodyIndex(epoch);
   const { notes: ns, versions: vs, assets } = boot.capabilities.lazy_notes
     ? {
@@ -396,7 +396,7 @@ export async function refreshNotes(
     )
       throw new SnapshotChanged("同步水位已变化，请重试");
   }
-  const previous = new Map(state.notes.map((n) => [n.id, n]));
+  const previous = indexById(state.notes);
   const unique = [...new Set(ids)];
   const { notes, versions, assets } = await readBodies(unique, epoch);
   // A creation may complete only on an actual read of that ID. Never infer
@@ -409,7 +409,7 @@ export async function refreshNotes(
       notes[0].origin?.authorization_version !== creation.authorization_version)
   )
     throw Error("无法核对新笔记的在线读取结果");
-  const received = new Map(notes.map((n) => [n.id, n]));
+  const received = indexById(notes);
   const missing = unique.filter((id) => !received.has(id));
   const removed: string[] = [];
   for (let i = 0; i < missing.length; i += 100) {
@@ -431,7 +431,7 @@ export async function refreshNotes(
     (window && (window.epoch !== epoch || window.library !== library))
   )
     throw Error("知识库已切换，请重新加载；没有应用旧正文。");
-  const visible = new Map(state.notes.map((n) => [n.id, n]));
+  const visible = indexById(state.notes);
   const selected = new Set<string>();
   for (const id of unique) {
     const incoming = received.get(id),

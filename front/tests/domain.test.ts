@@ -1,5 +1,6 @@
 import "fake-indexeddb/auto";
 import { describe, it, expect } from "vitest";
+import { indexById } from "../src/lib/group-by";
 import { seed } from "../src/data/seed";
 import {
   applyCommand,
@@ -224,6 +225,17 @@ describe("目录和笔记不变量", () => {
   });
 });
 describe("检索、计划与原文保护", () => {
+  it("分页重叠时保留首次位置和最新内容，前一份快照不随合并变化", () => {
+    const a = { id: "a", revision: 1 };
+    const b = { id: "b", revision: 2 };
+    const latest = { ...a, revision: 3 };
+    const previous = indexById([a, b]);
+    const current = indexById([a, b], [latest, b]);
+    expect([...current.values()]).toEqual([latest, b]);
+    expect(current.get("a")).toBe(latest);
+    expect(previous.get("a")).toBe(a);
+  });
+
   it("中文短词、下划线、C++ 与 WBC 精确词可检索", () => {
     const notes = seed().notes;
     notes[0].body = "保存 C++ run_id WBC";
