@@ -91,12 +91,7 @@ def undo(db, tx, nid, cmd):
         elif field in NOTE_FIELDS:
             values[field] = before
         elif field == "folder_id":
-            from app.modules.catalog.schema import sections
-            from app.modules.catalog.service import folder
-            target = folder(tx.conn, tx.lid, before)
-            section = tx.conn.scalar(select(sections.c.code).where(sections.c.id == target["section_id"]))
-            require(not row["is_favorite"] or section != "inbox", "FIELD_CHANGED",
-                    "移动会清除收藏，请先处理收藏")
+            service.check_undo_move(tx, row, before, "FIELD_CHANGED")
             values.update(target_folder_id=before, expected_tree_revision=cmd.expected_tree_revision)
         else:
             values.update(add_tag_ids=sorted(set(before)-set(row["tag_ids"])),

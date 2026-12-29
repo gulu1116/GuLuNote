@@ -223,6 +223,13 @@ def restore(tx, id, cmd):
     return {"id": id, "revision": str(n["revision"]), "snapshot_id": snapshot, "event_id": event_id}
 
 
+def check_undo_move(tx, note, target_id, conflict):
+    target = folder(tx.conn, tx.lid, target_id)
+    if note["is_favorite"]:
+        section = tx.conn.scalar(select(sections.c.code).where(sections.c.id == target["section_id"]))
+        require(section != "inbox", conflict, "移动会清除收藏，请先处理收藏")
+
+
 def metadata(tx, id, cmd, kind, manual=True):
     n = get(tx.conn, tx.lid, id)
     require(n["revision"] == int(cmd.expected_revision), "REVISION_CONFLICT", "笔记已变化，请刷新")

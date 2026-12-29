@@ -120,6 +120,36 @@ def test_undo_refuses_to_overwrite_later_move(client, db, monkeypatch):
     assert client.get("/api/v1/notes/" + note["id"]).json()["data"]["folder_id"] == other["id"]
 
 
+def test_undo_to_inbox_preserves_later_favorite(client, db, monkeypatch):
+    from test_trash_restore_auth import snapshot
+
+    note, target, applied = prepare(client, db, monkeypatch)
+    path = "/api/v1/notes/" + note["id"]
+    current = client.get(path).json()["data"]
+    assert client.put(path + "/favorite", json=command(current, value=True)).is_success
+    saved = client.get(path).json()["data"]
+    assert saved["folder_id"] == target["id"] and saved["is_favorite"]
+    assert saved["markdown"] == note["markdown"] and saved["tags"] == ["排查"]
+    change = next(item for item in client.get(path + "/structure").json()["data"]["items"]
+                  if item["field"] == "folder_id")
+    before = snapshot(db)
+    ordinary = client.post(path + "/structure/undo", json=command(
+        saved, event_id=change["event_id"], field="folder_id",
+        expected_tree_revision=saved["tree_revision"],
+    ))
+    assert ordinary.status_code == 409 and ordinary.json()["error"]["code"] == "FIELD_CHANGED"
+    url = f"/ai/organization/operations/{applied['operation_id']}/undo"
+    response = post(client, url)
+    assert response.status_code == 409 and response.json()["error"]["code"] == "UNDO_CONFLICT"
+    assert snapshot(db) == before
+    assert client.get(path).json()["data"] == saved
+    assert client.put(path + "/favorite", json=command(saved, value=False)).is_success
+    assert post(client, url).json()["data"] == {"undone": True, "operation_id": applied["operation_id"]}
+    restored = client.get(path).json()["data"]
+    assert restored["folder_id"] == note["folder_id"] and not restored["tags"]
+    assert restored["markdown"] == saved["markdown"]
+
+
 def test_batch_is_recoverable_and_each_note_can_fail_independently(client, db):
     enable(client)
     provider = post(client, "/providers", display_name="模拟", kind="mock").json()["data"]

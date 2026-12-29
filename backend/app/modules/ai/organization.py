@@ -6,7 +6,7 @@ from app.core.types import uid, now
 from app.modules.notes import service as notes
 from app.modules.notes.routes import Move, Tags, Flag
 from app.modules.catalog.schema import note_tags, folders, closure
-from app.modules.catalog.service import folder, path
+from app.modules.catalog.service import path
 from .schema import analyses, operations
 
 
@@ -287,7 +287,7 @@ def undo(tx, id, cmd):
     added = set(payload["added_tag_ids"])
     require(added <= current_tags, "UNDO_CONFLICT", "部分标签之后已改变，请先核对标签")
     if moved:
-        folder(tx.conn, tx.lid, before["folder_id"])
+        notes.check_undo_move(tx, note, before["folder_id"], "UNDO_CONFLICT")
         notes.metadata(
             tx,
             note["id"],
