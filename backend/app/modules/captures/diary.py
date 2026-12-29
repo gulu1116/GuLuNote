@@ -49,6 +49,14 @@ def locator(body):
     return located
 
 
+def day_notes(lid, condition, *columns):
+    # Start at the requested days. A derived table here materializes every active note.
+    query = select(p.c.day_key, p.c.block_id, nt.c.id, nt.c.revision, *columns).select_from(p).where(
+        p.c.library_id == lid, p.c.kind == "day", condition
+    )
+    return notes.with_folder_status(query, lid, active_for=p.c.note_id)
+
+
 def projections(conn, lid, rows):
     by_day = defaultdict(list)
     result = {}
@@ -59,12 +67,7 @@ def projections(conn, lid, rows):
     items = {r.capture_id: r for r in conn.execute(select(e).where(
         e.c.library_id == lid, e.c.capture_id.in_(result)
     ))}
-    active = notes.with_folder_status(
-        select(nt.c.id, nt.c.revision, nt.c.markdown).where(nt.c.state == "active"), lid
-    ).subquery()
-    query = select(p.c.day_key, p.c.block_id, active).outerjoin(active, active.c.id == p.c.note_id).where(
-        p.c.library_id == lid, p.c.kind == "day", p.c.day_key.in_(by_day)
-    )
+    query = day_notes(lid, p.c.day_key.in_(by_day), nt.c.markdown)
     with conn.execute(query.execution_options(yield_per=8)) as days:
         for note in days:
             ids = by_day[note.day_key]
@@ -104,10 +107,8 @@ def open_day(tx, day, *, replace=False):
     bound = binding(tx.conn, tx.lid, day)
     if bound:
         if replace:
-            from app.modules.notes.schema import notes as table
-
-            old = tx.conn.scalar(select(table.c.state).where(
-                table.c.id == bound["note_id"], table.c.library_id == tx.lid))
+            old = tx.conn.scalar(select(nt.c.state).where(
+                nt.c.id == bound["note_id"], nt.c.library_id == tx.lid))
             require(old == "trashed", "REVISION_CONFLICT", "Recheck the original diary")
             tx.conn.execute(delete(e).where(e.c.library_id == tx.lid, e.c.note_id == bound["note_id"]))
             tx.conn.execute(delete(p).where(p.c.library_id == tx.lid, p.c.note_id == bound["note_id"]))

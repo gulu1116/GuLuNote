@@ -73,6 +73,54 @@ def test_capture_day_and_replay(client):
     assert len(data(client.get(path))["items"]) == 2
 
 
+def test_day_and_by_note_lookups_load_the_bound_diary_body_once(client, sql_calls):
+    cmd = command(scope(client))
+    row = data(client.post(API + "/captures", json=cmd))
+    for key in (cmd["day_key"], "by-note/" + row["note_id"]):
+        sql_calls.clear()
+        diary = data(client.get(API + "/day-records/" + key))
+        assert diary["note_id"] == row["note_id"]
+        assert diary["items"][0]["projection_state"] == "attached"
+        assert sum("notes.markdown" in q for q in sql_calls) == 1
+
+
+def test_day_projection_starts_with_the_binding_and_hides_unavailable_notes(client, sql_calls):
+    from sqlalchemy import select, update
+    from app.modules.captures import diary
+    from app.modules.captures.schema import captures, period_bindings
+    from app.modules.catalog.schema import folders
+    from app.modules.notes.schema import notes
+
+    lib = scope(client)
+    cmd = command(lib)
+    nid = data(client.post(API + "/captures", json=cmd))["note_id"]
+    with client.app.state.db.engine.connect() as conn:
+        source = conn.execute(select(captures).where(captures.c.capture_id == cmd["capture_id"])).mappings().one()
+        folder = conn.scalar(select(notes.c.folder_id).where(notes.c.id == nid))
+
+        def project():
+            return diary.projection(conn, lib["library_id"], source)
+
+        sql_calls.clear()
+        assert project()["note_id"] == nid
+        reads = [q for q in sql_calls if "notes.markdown" in q]
+        hidden = dict(projection_state="trashed", note_id=None, block_id=None, note_revision=None)
+        for change in (
+            update(period_bindings).where(period_bindings.c.note_id == nid).values(note_id=uid()),
+            update(notes).where(notes.c.id == nid).values(library_id=uid()),
+            update(notes).where(notes.c.id == nid).values(folder_id=uid()),
+            update(notes).where(notes.c.id == nid).values(state="trashed"),
+            update(folders).where(folders.c.id == folder).values(state="trashed"),
+            update(folders).where(folders.c.id == folder).values(library_id=uid()),
+        ):
+            conn.execute(change)
+            assert project() == hidden
+            conn.rollback()
+            assert project()["projection_state"] == "attached"
+        assert len(reads) == 1
+        assert "FROM period_bindings LEFT OUTER JOIN notes " in reads[0]
+
+
 def test_capture_timeline_distinguishes_broken_and_unavailable_days(client):
     from test_note_lifecycle import recycle
 

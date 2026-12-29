@@ -1,13 +1,11 @@
 from datetime import date
 from fastapi import Query, Request
-from sqlalchemy import select
 
-from app.core.errors import Problem, require
+from app.core.errors import require
 from app.core.types import Write
 from app.infrastructure.uow import locked_tx
 from app.http import read_snapshot, response, write_command
 from app.modules import features
-from app.modules.notes import service as notes
 
 from . import diary, service, access, inline, conversion, queries
 from .models import Attach, Create, Modify, Patch
@@ -65,17 +63,13 @@ def register(app):
         if not existing:
             require(workflows["period_enabled"],
                     "FEATURE_DISABLED", "Enable day records first", 403)
-        bound = conn.execute(select(p).where(p.c.library_id == lib["id"], p.c.kind == "day",
-                                              condition)).mappings().first()
-        if not bound:
+        note = conn.execute(diary.day_notes(lib["id"], condition)).first()
+        if not note:
             return dict(note_id=None, items=[])
-        nid = bound["note_id"]
-        try:
-            note = notes.get(conn, lib["id"], nid)
-        except Problem:
+        if not note.folder or note.blocked:
             return dict(note_id=None, items=[], projection_state="trashed")
-        rows = diary.entries(conn, lib["id"], nid)
-        return dict(note_id=nid, day_key=str(bound["day_key"]), revision=str(note["revision"]),
+        rows = diary.entries(conn, lib["id"], note.id)
+        return dict(note_id=note.id, day_key=str(note.day_key), revision=str(note.revision),
                     items=queries.details(db, conn, lib, rows, workflows))
 
     @app.get("/api/v1/day-records/by-note/{id}")

@@ -30,14 +30,19 @@ def active_headers(lid):
     ).order_by(notes.c.updated_at.desc(), notes.c.id)
 
 
-def with_folder_status(query, lid):
-    """Keep unavailable rows in the snapshot so callers can report the first error in order."""
+def with_folder_status(query, lid, *, active_for=None):
+    """Keep unavailable rows so callers can report the first error or a broken binding."""
+    owned = notes.c.library_id == lid
+    if active_for is None:
+        query = query.where(owned)
+    else:
+        query = query.outerjoin(notes, (notes.c.id == active_for) & owned & (notes.c.state == "active"))
     return query.add_columns(
         folders.c.id.label("folder"),
         notes.c.folder_id.in_(blocked_descendants()).label("blocked"),
     ).outerjoin(
         folders, (folders.c.id == notes.c.folder_id) & (folders.c.library_id == lid)
-    ).where(notes.c.library_id == lid)
+    )
 
 
 def visible_rows(c, lid, ids, *columns):
