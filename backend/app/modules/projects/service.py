@@ -8,7 +8,7 @@ from app.modules.notes import service as note_service
 from app.modules.notes.commands import NoteDraft
 from app.modules.tasks import service as task_service
 from app.modules.tasks.commands import TaskDraft
-from app.modules.tasks.read import OPEN_TASK, find, require_task
+from app.modules.tasks.read import OPEN_TASK, find
 from app.modules.tasks.schema import tasks, task_links
 from app.modules.ai.knowledge_cards import get as card
 from app.modules.ai.schema import knowledge_cards as cards
@@ -16,8 +16,6 @@ from app.modules.resources.schema import clips, outcomes
 from . import relations as edges, properties
 from .commands import ProjectChange
 from .schema import areas, projects, project_links as links, relations, values
-
-CLOSED = ("Done", "Cancelled")
 
 
 def require_target(tx, kind, id):
@@ -67,7 +65,7 @@ def details(tx, cmd):
         schedule(cmd.start_date, cmd.end_date)
         if cmd.parent_id:
             parent = edges.subject(tx, "project", cmd.parent_id, "status")
-            require(parent["status"] not in CLOSED, "CLOSED_PROJECT", "Reopen parent first")
+            require(parent["status"] not in edges.CLOSED, "CLOSED_PROJECT", "Reopen parent first")
             if cmd.id:
                 pairs = select(projects.c.id, projects.c.parent_id).where(
                     projects.c.library_id == tx.lid, projects.c.parent_id.is_not(None)
@@ -109,7 +107,7 @@ def close_check(tx, project):
     children = select(projects.c.id).where(
         projects.c.library_id == tx.lid,
         projects.c.parent_id == pid,
-        projects.c.status.not_in(CLOSED),
+        projects.c.status.not_in(edges.CLOSED),
     )
     require(
         not tx.conn.scalar(select(active.exists() | children.exists()))
@@ -143,25 +141,22 @@ def upgrade(tx, cmd):
             }
         ),
     )
-    history = {"task_id": tid, "children": {}}
+    history = {key: dict(previous=row["owner"], move=cmd.child_actions[key] == "move")
+               for key, row in children.items()}
     if children:
         tx.conn.execute(delete(relations).where(
             relations.c.library_id == tx.lid, relations.c.target_id == tid,
             relations.c.kind == "parent", relations.c.task_id.in_(children),
         ))
-    for child, row in children.items():
-        move = cmd.child_actions[child] == "move"
-        rev = edges.bump_task(tx, row, "unlink_parent")
-        if move:
-            edges.attach(tx, "project", pid, "task", child, transfer=True, previous=row["owner"])
-        history["children"][child] = dict(previous=row["owner"], move=move, revision=rev)
+        edges.move_children(tx, pid, children, history)
     for nid in tx.conn.scalars(
         select(task_links.c.note_id).where(
             task_links.c.task_id == tid, task_links.c.is_broken.is_(False)
         )
     ):
         edges.attach(tx, "project", pid, "note", nid)
-    tx.conn.execute(update(projects).where(projects.c.id == pid).values(origin=history))
+    origin = dict(task_id=tid, children=history)
+    tx.conn.execute(update(projects).where(projects.c.id == pid).values(origin=origin))
     edges.bump_task(tx, old, "promote", promoted_project_id=pid)
     return pid
 
@@ -192,19 +187,8 @@ def undo(tx, project, keep):
             tasks.c.library_id == tx.lid, tasks.c.id.in_(children)
         )
         rows = edges.task_owners(tx, query) if children else {}
-        for child, entry in children.items():
-            row = require_task(rows.get(id_key(child)))
-            require(
-                row["revision"] == entry["revision"]
-                and row["owner"] == (pid if entry["move"] else entry["previous"]),
-                "PROMOTION_CHANGED",
-                "Child task changed",
-            )
-            if entry["move"] and entry["previous"]:
-                dest = edges.subject(tx, "project", entry["previous"])
-                require(dest["status"] not in CLOSED, "CLOSED_PROJECT", "Reopen previous project")
-                edges.attach(tx, "project", entry["previous"], "task", child, transfer=True, previous=pid)
-                edges.modify(tx, "project", dest, "restore_child")
+        if children:
+            edges.move_children(tx, pid, rows, children, undo=project)
         tx.conn.execute(delete(links).where(links.c.owner_id == pid))
         tx.conn.execute(delete(projects).where(projects.c.id == pid))
         tx.change("project", pid, 0, "delete")
@@ -224,7 +208,7 @@ def execute(tx, cmd, enabled):
             target = task_service.save(tx, TaskDraft(title=cmd.title))["id"]
             if enabled and (pid := tx.conn.scalar(edges.primary(tx, id))):
                 project = edges.subject(tx, "project", pid)
-                require(project["status"] not in CLOSED, "CLOSED_PROJECT", "Reopen project")
+                require(project["status"] not in edges.CLOSED, "CLOSED_PROJECT", "Reopen project")
                 edges.attach(tx, "project", pid, "task", target)
                 edges.modify(tx, "project", project, "add_child")
         a, b = (target, id) if cmd.relation == "parent" else (id, target)
@@ -266,7 +250,7 @@ def execute(tx, cmd, enabled):
         edges.modify(tx, kind, old, action, **fields)
         return {"id": id}
     require(
-        old["status"] not in (*CLOSED, "Archived") or action == "edit",
+        old["status"] not in (*edges.CLOSED, "Archived") or action == "edit",
         "CLOSED_PROJECT",
         "Reopen first",
     )

@@ -156,3 +156,57 @@ def test_undo_checks_the_current_graph_and_keeps_unchanged_edges_idempotent(clie
         revisions = {r["id"]: r["revision"] for r in before["tasks"]}
         assert all(r["revision"] == revisions[r["id"]] + (r["id"] != last) for r in after["tasks"])
         assert {r["task_id"] for r in after["relations"]} == set(children)
+
+
+def test_late_closed_owner_rolls_back_the_entire_transfer_then_undo_restores_membership(client, db, sql_calls):
+    from sqlalchemy import func
+    from app.infrastructure.schema import changes
+    from app.modules.projects.schema import project_links
+    from app.modules.tasks.schema import tasks
+
+    c = client
+    owner = send(c, "create", title="编校")["id"]
+    tid = send(c, "link", id=owner, title="汇编")["target_id"]
+    third = send(c, "create", title="审稿")["id"]
+    keys = sorted(uid() for _ in range(35))
+    with db.engine.begin() as conn:
+        lid = db.identity(conn)["id"]
+        base = conn.execute(select(tasks).where(tasks.c.id == tid)).mappings().one()
+        conn.execute(tasks.insert(), [
+            dict(base, id=key, title=f"校对 {i}") for i, key in enumerate(keys)
+        ])
+        conn.execute(relations.insert(), [
+            dict(task_id=key, target_id=tid, library_id=lid, kind="parent") for key in keys
+        ])
+        conn.execute(project_links.insert(), [
+            dict(owner_type="project", owner_id=third if key == keys[-1] else owner, kind="task", library_id=lid,
+                 target_id=key, role="member") for key in keys
+        ])
+
+    before = membership_snapshot(c)
+    sql_calls.clear()
+    pid = send(c, "upgrade", proof=before["proof"], id=tid, child_actions=dict.fromkeys(keys, "move"))["id"]
+    assert sum("FROM projects" in q for q in sql_calls) == 1
+    assert sum("FROM reminders" in q for q in sql_calls) == 2
+    promoted = next(p for p in view(c)["projects"] if p["id"] == pid)
+    last = list(promoted["origin"]["children"])[-1]
+    assert last == keys[-1]
+    send(c, "link", id=owner, target_id=keys[0], role="reference")
+    send(c, "status", id=third, status="Cancelled")
+    changed = membership_snapshot(c)
+    op = uid()
+    with db.engine.connect() as conn:
+        seq = conn.scalar(select(func.max(changes.c.seq)))
+    sql_calls.clear()
+    send(c, "undo", id=pid, op=op, error="CLOSED_PROJECT")
+    assert any(q.startswith("UPDATE projects") for q in sql_calls)
+    assert membership_snapshot(c) == changed
+    with db.engine.connect() as conn:
+        assert conn.scalar(select(func.max(changes.c.seq))) == seq
+        assert not conn.scalar(select(events.c.id).where(events.c.operation_id == op))
+
+    send(c, "status", id=third, status="Doing")
+    send(c, "undo", id=pid)
+    after = membership_snapshot(c)
+    assert after["links"] == before["links"] and after["relations"] == before["relations"]
+    assert {p["id"]: p["revision"] for p in after["projects"]} == {owner: 71, third: 5}
