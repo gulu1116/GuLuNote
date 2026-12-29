@@ -6,7 +6,7 @@ import { persist, proof } from "../data/edit-session";
 import { savePendingEditor } from "../data/pending-editor";
 import { api, libraryScope, write } from "../data/session";
 import { draftGet } from "../data/drafts";
-import { flush } from "../data/server";
+import { flush } from "../data/outbox";
 import { type Note, uid } from "../data/types";
 import {
   expected,

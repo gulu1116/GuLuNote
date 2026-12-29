@@ -19,6 +19,7 @@ async function loadClient() {
     ...(await import("../src/data/uploads")),
     ...(await import("../src/data/commands")),
     ...(await import("../src/data/drafts")),
+    ...(await import("../src/data/outbox")),
   };
 }
 let server: Awaited<ReturnType<typeof loadClient>>;
@@ -2077,6 +2078,67 @@ it("promotes the complete A/B/C offline suffix through reload and persists the r
   const { local } = await import("../src/data/note-cache");
   expect((await (await local).get("state", editor.key)).accepted).toBe(3);
 });
+it("stops at an ambiguous offline fork and retains both unsent versions", async () => {
+  const { persist } = await import("../src/data/edit-session");
+  const db = await (await import("../src/data/note-cache")).local;
+  const editor = openEditor((await server.loadServer()).notes[0]);
+  await persist(editor, { title: "A", body: "A" }, false);
+  const second = await persist(editor, { title: "B", body: "B" }, false);
+  const row = await db.get("outbox", second!);
+  await db.put("outbox", {
+    ...row,
+    operation_id: "fork",
+    body: { ...row.body, operation_id: "fork", markdown: "C" },
+  });
+  expect(await server.flush()).toBe(1);
+  expect(note.markdown).toBe("A");
+  const exported = await server.exportLocalDrafts();
+  expect(exported.outbox).toHaveLength(2);
+  expect(exported.outbox.map((op) => op.body.markdown).sort()).toEqual(["B", "C"]);
+  for (const op of exported.outbox) {
+    expect(op.sent).toBe(false);
+    expect(op.body.edit_token).toBe("t1");
+    expect(op.blocked_reason).toContain("断开");
+  }
+  expect(exported.drafts[0].body).toBe("B");
+});
+
+it("rechecks the original queue under lease and keeps input arriving during delivery", async () => {
+  const { persist } = await import("../src/data/edit-session");
+  const editor = openEditor((await server.loadServer()).notes[0]);
+  await persist(editor, { title: "A", body: "A" }, false);
+  const base = fetch;
+  let release!: () => void;
+  let start!: () => void;
+  const waiting = new Promise<void>((resolve) => (release = resolve));
+  const started = new Promise<void>((resolve) => (start = resolve));
+  vi.stubGlobal("fetch", async (path: string, options: RequestInit) => {
+    if (path.endsWith("/content")) {
+      start();
+      await waiting;
+    }
+    return base(path, options);
+  });
+  const writing = server.flush();
+  await started;
+  expect(server.flush()).toBe(writing);
+  await persist(editor, { title: "B", body: "B" }, false);
+  vi.resetModules();
+  const peer = await loadClient();
+  await expect(peer.flush()).rejects.toThrow("另一页面正在同步");
+  release();
+  expect(await writing).toBe(1);
+  expect(note.markdown).toBe("A");
+  const saved = await peer.exportLocalDrafts();
+  expect(saved.drafts.map((draft) => draft.body)).toEqual(["B"]);
+  expect(saved.outbox).toHaveLength(1);
+  expect(saved.outbox[0].body).toMatchObject({ edit_token: "t2", markdown: "B" });
+  expect(await peer.flush()).toBe(1);
+  expect(note.markdown).toBe("B");
+  expect(await server.exportLocalDrafts()).toEqual({ drafts: [], outbox: [] });
+  expect(calls.filter((c) => c.path.endsWith("/content"))).toHaveLength(2);
+});
+
 it("retains a broken predecessor instead of rebasing from GET and allows explicit disposal", async () => {
   const { persist, discardDraft } = await import("../src/data/edit-session");
   const { local } = await import("../src/data/note-cache");

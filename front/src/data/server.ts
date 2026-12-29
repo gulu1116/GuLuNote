@@ -1,4 +1,4 @@
-import { submit } from "./requests";
+import { flush, pending } from "./outbox";
 import {
   bodyIndex,
   checkListing,
@@ -22,14 +22,7 @@ import { readTask, taskPatch } from "./tasks";
 import { checkScope, sameScope } from "./operations";
 import { readFeatures } from "./features";
 import { readDevice } from "./device-settings";
-import {
-  persist,
-  requireReceipt,
-  acknowledge,
-  type EditSession,
-  type Input,
-  type Origin,
-} from "./edit-session";
+import type { Origin } from "./edit-session";
 import { isNetworkError } from "../lib/network-errors";
 import { sanitizeKnowledgeCache } from "../lib/knowledge-cache";
 import {
@@ -52,7 +45,6 @@ import {
   type Note,
   type Folder,
   type Section,
-  uid,
 } from "./types";
 export const hydrated = new Set<string>();
 export let settings: Record<string, { revision: string }> = {};
@@ -639,129 +631,6 @@ export async function unpinOfflineFolder(
     "offline_pins",
   );
 }
-export function saveContent(session: EditSession, input: Input, manual: boolean) {
-  const saved = persist(session, input, manual);
-  const { seq, noteId } = session;
-  return saved.then(async (id) => {
-    const db = await local;
-    if (sending) await sending;
-    if (await db.get("outbox", id!)) await flush();
-    const remaining = await db.get("outbox", id!);
-    if (remaining)
-      throw Error(remaining.blocked_reason || "请先处理前一笔未确认的保存");
-    await requireReceipt(session, id!, seq);
-    return refreshNotes([noteId]);
-  });
-}
-
-let sending: Promise<number> | undefined;
-export function flush() {
-  if (sending) return sending;
-  sending = sendAll().finally(() => {
-    sending = undefined;
-  });
-  return sending;
-}
-async function sendAll() {
-  const db = await local;
-  if (!(await db.count("outbox"))) return 0;
-  const token = uid();
-  let sent = 0;
-  const keys = (await db.getAll("outbox"))
-    .sort(
-      (a, b) =>
-        a.created_at - b.created_at ||
-        Number(a.body?.client_seq) - Number(b.body?.client_seq),
-    )
-    .map((op) => op.operation_id);
-  try {
-    for (const id of keys) {
-      const boot = await connect();
-      const tx = db.transaction(["state", "outbox"], "readwrite");
-      const state = tx.objectStore("state"),
-        queue = tx.objectStore("outbox");
-      const stored = await queue.get(id);
-      if (!stored || stored.blocked_reason) continue;
-      if (stored.after) {
-        const parent = await queue.get(stored.after);
-        if (
-          !parent ||
-          parent.key !== stored.key ||
-          parent.note_id !== stored.note_id ||
-          parent.body?.writer_id !== stored.body?.writer_id ||
-          !(Number(parent.body?.client_seq) < Number(stored.body?.client_seq))
-        ) {
-          await queue.put({
-            ...stored,
-            blocked_reason: "前序保存已断开，请核对草稿",
-          });
-          await tx.done;
-        }
-        continue;
-      }
-      const lease = await state.get("sender");
-      if (lease && lease.token !== token && lease.until > Date.now())
-        throw Error("另一页面正在同步");
-      try {
-        checkScope(boot, stored.body);
-        if (
-          !stored.body?.edit_token ||
-          !stored.body.base_content_hash ||
-          stored.key !==
-            [
-              stored.body.library_epoch,
-              stored.body.writer_id,
-              stored.note_id,
-            ].join(":") ||
-          stored.body.operation_id !== id
-        )
-          throw Error("旧草稿已隔离");
-      } catch (e) {
-        await queue.put({ ...stored, blocked_reason: (e as Error).message });
-        await tx.done;
-        continue;
-      }
-      await state.put({ token, until: Date.now() + 90000 }, "sender");
-      await queue.put({ ...stored, sent: true });
-      await tx.done;
-      try {
-        const result = await submit(
-          "/notes/" + stored.note_id + "/content",
-          "PUT",
-          stored.body,
-          stored.sent,
-        );
-        await acknowledge(stored, result, token);
-        sent++;
-      } catch (e) {
-        const error = e as Error & { status?: number };
-        if (![403, 404, 409, 410, 422].includes(error.status || 0)) throw e;
-        const block = db.transaction(["state", "outbox"], "readwrite");
-        if (
-          (await block.objectStore("state").get("sender"))?.token === token &&
-          (await block.objectStore("outbox").get(id))
-        )
-          await block.objectStore("outbox").put({
-            ...stored,
-            sent: true,
-            rejected:
-              !stored.sent && [409, 410, 422].includes(error.status || 0),
-            blocked_reason: error.message,
-          });
-        await block.done;
-      }
-    }
-    return sent;
-  } finally {
-    const release = db.transaction("state", "readwrite");
-    if ((await release.store.get("sender"))?.token === token)
-      await release.store.delete("sender");
-    await release.done;
-  }
-}
-export async function pending() {
-  return (await local).count("outbox");
-}
 let synchronizing:
   | Promise<{ data?: LibraryData; pending: number; message: string }>
   | undefined;
@@ -848,9 +717,7 @@ async function synchronizeOnce() {
     window = page.window_token;
     if (!page.has_more) break;
   }
-  for (const op of await db.getAll("outbox"))
-    if (op.library_epoch === epoch) affected.add(op.note_id);
-  const sent = await flush();
+  const sent = await flush({ epoch, affected });
   if (!connection.online || epoch !== boot.library_epoch || library !== boot.library_id)
     throw Error("连接或知识库已改变，稍后重新同步");
   if (changed || sent) {

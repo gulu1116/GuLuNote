@@ -6,6 +6,7 @@ import { downloadTransfer } from "./exports";
 import { folderHeads, publish, state, tagOptions } from "./listing";
 import { local, rememberBodies } from "./note-cache";
 import { authorization, checkScope, editGrant, sameScope } from "./operations";
+import { saveContent } from "./outbox";
 import { submit } from "./requests";
 import {
   hydrated,
@@ -13,7 +14,6 @@ import {
   readBackNote,
   refreshNotes,
   refreshing,
-  saveContent,
   settings,
 } from "./server";
 import { api, boot, connect, connection, write } from "./session";
@@ -274,7 +274,8 @@ export function executeServer(c: Command): Promise<LibraryData> {
   if (c.type === "note.content") {
     if (!c.session || c.id !== c.session.noteId)
       return Promise.reject(Error("缺少原编辑会话，输入已隔离"));
-    return saveContent(c.session, { title: c.title, body: c.body }, c.manual);
+    return saveContent(c.session, { title: c.title, body: c.body }, c.manual)
+      .then((id) => refreshNotes([id]));
   }
   const operation = commands.catch(() => {}).then(() => applyServer(c));
   commands = operation;
