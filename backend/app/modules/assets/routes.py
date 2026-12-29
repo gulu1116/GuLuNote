@@ -144,7 +144,6 @@ def register(app):
     from . import protection
     protection.register(app)
     db = app.state.db
-    app.state.assets_ready = True
 
     @app.get("/api/v1/storage/usage")
     def storage_usage(request: Request):

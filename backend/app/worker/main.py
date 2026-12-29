@@ -37,17 +37,10 @@ def run_once(db):
 
 
 def load_handlers():
-    # Stage modules register only their implemented task handlers.
-    import importlib.util
+    from importlib import import_module
 
-    for name in ["notes", "assets", "tasks", "ai", "transfer"]:
-        module = f"app.modules.{name}.service"
-        try:
-            spec = importlib.util.find_spec(module)
-        except ModuleNotFoundError:
-            continue
-        if spec:
-            importlib.import_module(module)
+    for name in ("notes", "assets", "tasks", "ai", "transfer"):
+        import_module(f"app.modules.{name}.service")
 
 
 def main():

@@ -9,13 +9,7 @@ from app.modules.properties import TASK_FIELDS
 from app.modules.reminders import service as reminders
 from .commands import TaskDraft
 from .schema import tasks, task_links
-
-
 from . import dates
-from .dates import in_view as in_view, period as period
-
-
-delete_hooks = []
 
 
 def public(t):
@@ -162,7 +156,7 @@ def apply(tx, old, values, add, remove, existing=frozenset(), *, archive=False,
     require(values["title"] and values["title"].strip() and values["description"] is not None
             and kind and (kind != "none" or start is None),
             "INVALID_INPUT", "Check task fields", 422)
-    period(kind, start)
+    dates.period(kind, start)
     values["title"] = values["title"].strip()
     for nid in sorted(add):
         notes.get(tx.conn, tx.lid, nid)

@@ -1,6 +1,6 @@
 from datetime import date
 from test_notes import post
-from app.modules.tasks.service import in_view
+from app.modules.tasks.dates import in_view
 
 
 def test_creation_time_filter_uses_creation_not_last_edit(client, db):

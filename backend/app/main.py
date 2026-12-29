@@ -7,7 +7,8 @@ import time
 import os
 from logging.handlers import RotatingFileHandler
 from urllib.parse import urlparse
-from app.modules import features
+from importlib import import_module
+from app.modules import MODULES, features
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -280,8 +281,8 @@ def create_app(config=None, management=False, lan=False):
                     "notes": bool(sections),
                     "lifecycle": True,
                     "lazy_notes": True,
-                    "assets": hasattr(app.state, "assets_ready"),
-                    "ai": hasattr(app.state, "ai_ready") and feature_state["ai"],
+                    "assets": True,
+                    "ai": feature_state["ai"],
                     "feature_state": feature_state,
                     "settings_batch_v1": True,
                     "management": management,
@@ -420,17 +421,8 @@ def create_app(config=None, management=False, lan=False):
 
         return write_command(request, command, execute)
 
-    # Explicit module registration; imports do not create databases or make external calls.
-    import importlib.util
-
-    for name in ["catalog", "notes", "assets", "search", "tasks", "projects", "resources", "templates", "reminders", "routines", "writing", "occasions", "captures", "sync", "ai", "transfer"]:
-        module = f"app.modules.{name}.routes"
-        try:
-            spec = importlib.util.find_spec(module)
-        except ModuleNotFoundError:
-            continue
-        if spec:
-            importlib.import_module(module).register(app)
+    for name in MODULES:
+        import_module(f"app.modules.{name}.routes").register(app)
     from app.modules.captures import inline
     from app.modules.notes import service as notes
     if inline.saved not in notes.save_hooks:

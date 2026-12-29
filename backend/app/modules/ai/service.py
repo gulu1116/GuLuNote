@@ -8,7 +8,6 @@ from app.core.types import now, digest, iso
 from app.core.errors import require, Problem
 from app.infrastructure.uow import internal
 from app.modules.notes import service as notes
-from app.modules.tasks import service as task_service
 from app.modules.catalog.service import path
 from app.worker.queue import enqueue, publish, fenced
 from app.infrastructure.schema import jobs
@@ -670,8 +669,6 @@ def invalidate(tx, id):
 
 
 notes.delete_hooks.append(invalidate)
-
-task_service.delete_hooks.append(lambda tx, id: sources.invalidate(tx, "task", id))
 
 handlers.update(ai_question=run, ai_analysis=run)
 

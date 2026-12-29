@@ -1,6 +1,6 @@
 """Confirmed project/study cards and source watches; no model calls in read paths."""
 
-from datetime import date, timedelta, timezone
+from datetime import timedelta, timezone
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 from sqlalchemy import select, update

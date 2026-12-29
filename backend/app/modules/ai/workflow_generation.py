@@ -1,6 +1,5 @@
 """Structured workflow outputs layered on the existing source-bound AI requests."""
 
-import re
 from pydantic import ValidationError
 from app.core.errors import require, Problem
 from .collections import Filters

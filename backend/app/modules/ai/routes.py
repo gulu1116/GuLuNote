@@ -81,7 +81,6 @@ def register(app):
     connections.register(app)
     classification.register(app)
     db = app.state.db
-    app.state.ai_ready = True
 
     @app.get("/api/v1/providers")
     def listing(request: Request):

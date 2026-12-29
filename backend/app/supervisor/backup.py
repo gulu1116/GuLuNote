@@ -19,10 +19,12 @@ from .inventory import capture, encode as encode, read_package, OLD, strip_autho
 
 
 def models():
-    import importlib
+    from importlib import import_module
+    from app.modules import MODULES
 
-    for module in ["catalog", "notes", "assets", "search", "tasks", "projects", "resources", "templates", "reminders", "routines", "writing", "occasions", "captures", "ai", "transfer"]:
-        importlib.import_module("app.modules." + module + ".schema")
+    for name in MODULES:
+        if name != "sync":
+            import_module(f"app.modules.{name}.schema")
 
 
 @contextmanager
