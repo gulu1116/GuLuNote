@@ -13,7 +13,11 @@ import {
 import { Link, useNavigate } from "react-router-dom";
 import { AnalysisOptions } from "./AnalysisOptions";
 import { OrganizationHistory } from "./OrganizationHistory";
-import { useNoteAnalysis, applyAnalysis } from "../lib/analysis";
+import {
+  analysisNotice,
+  useNoteAnalysis,
+  applyAnalysis,
+} from "../lib/analysis";
 import { RelatedNotes } from "./RelatedNotes";
 import { StudyCards } from "./StudyCards";
 import { RememberClassification } from "./ClassificationPreferences";
@@ -120,9 +124,7 @@ export function ServerAnalysis({
       </div>
       {tab === "归类" && (
         <>
-          <p>
-            将已保存的标题和正文发送给所选模型。确认归类后才会更改目录和标签。
-          </p>
+          <p>{analysisNotice}</p>
           <ProviderChoice
             onSelect={setProvider}
             needsAgent={mode === "agent"}

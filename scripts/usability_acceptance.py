@@ -435,6 +435,7 @@ try:
                 visit("/notes/" + note["id"])
                 open_analysis()
                 page.get_by_label("分析方式", exact=True).select_option("agent")
+                expect(page.get_by_text("正文和候选目录路径", exact=False)).to_be_visible()
                 button("确认分析").click()
                 expect(button("正在分析").or_(page.locator(".analysis-result")).first).to_be_visible(timeout=25000)
                 expect(page.get_by_role("dialog", name="核对本次发送")).to_have_count(0)
