@@ -319,24 +319,29 @@ export function OrganizationReview({
           </article>
         );
       })}
-      <div className="organize-actions">
-        {!single && !!checked.size && (
+      {(!!pending.length || !!checked.size) && (
+        <div className="organize-actions">
+          {!single && (
+            <button
+              className="text-button"
+              disabled={!!busy}
+              onClick={() => setChecked(new Set())}
+            >
+              清空选择
+            </button>
+          )}
           <button
-            className="text-button"
-            disabled={!!busy}
-            onClick={() => setChecked(new Set())}
+            className="primary"
+            disabled={!!busy || !enabled || !pending.length}
+            onClick={() => void execute(false)}
           >
-            清空选择
+            {busy ||
+              (pending.length
+                ? `应用选中的 ${pending.length} 篇建议`
+                : "暂无可应用的建议")}
           </button>
-        )}
-        <button
-          className="primary"
-          disabled={!!busy || !enabled || !pending.length}
-          onClick={() => void execute(false)}
-        >
-          {busy || `应用选中的 ${pending.length} 篇建议`}
-        </button>
-      </div>
+        </div>
+      )}
     </>
   );
 }
