@@ -8,6 +8,7 @@ from app.modules.assets.queries import linked_note_asset
 from app.modules.assets.schema import assets, refs
 from app.modules.tasks.schema import tasks, task_links
 from app.modules.notes.schema import notes
+from . import global_extras, materials
 from .schema import requests, citations
 
 SOURCE_LIMIT = 8
@@ -164,10 +165,9 @@ def validate(tx, request, evidence, *, allowed=None):
             valid = ((scope.get("include_global") or scope.get("include_tasks")) and row and task_hash(row) == e["content_hash"]
                      and ("task_ids" not in scope or row["id"] in scope["task_ids"]))
         elif kind == "project":
-            from .materials import project_evidence
             valid = ((scope.get("include_global") or (scope["kind"] == "selected_objects"
                      and e["source_id"] in scope.get("project_ids", [])))
-                     and project_evidence(tx, [e["source_id"]])[0]["content_hash"] == e["content_hash"])
+                     and materials.project_evidence(tx, [e["source_id"]])[0]["content_hash"] == e["content_hash"])
         elif kind == "pdf":
             row = asset(tx, e["source_id"])
             valid = (
@@ -177,7 +177,6 @@ def validate(tx, request, evidence, *, allowed=None):
                 and row["sha256"] == e["content_hash"]
             )
         elif kind != "note":
-            from . import global_extras
             valid = scope.get("include_global") and kind in global_extras.SOURCE_KINDS and global_extras.valid(tx, e)
         else:
             valid = e["note_id"] in allowed and allowed[e["note_id"]] == e["content_hash"]
@@ -220,16 +219,6 @@ def task_evidence(tx, scope, allowed):
 
 
 def task_source(t, limit=2000):
-    return dict(
-        note_id=None,
-        source_kind="task",
-        source_id=t["id"],
-        source_revision=t["revision"],
-        content_hash=task_hash(t),
-        title=t["title"],
-        path_json=["计划与待办"],
-        metadata_json={"partial": len(t["description"]) > limit},
-        anchor="",
-        state="active",
-        excerpt=f"事项：{t['title']}\n状态：{'已完成' if t['completed_at'] else '未完成'}\n计划类型：{t['plan_kind']}\n计划起始：{t['plan_start'] or '未安排'}\n截止：{t['due_date'] or '未设置'}\n最近修改：{t['updated_at']}\n说明：{t['description'][:limit]}",
-    )
+    text = f"事项：{t['title']}\n状态：{'已完成' if t['completed_at'] else '未完成'}\n计划类型：{t['plan_kind']}\n计划起始：{t['plan_start'] or '未安排'}\n截止：{t['due_date'] or '未设置'}\n最近修改：{t['updated_at']}\n说明：{t['description'][:limit]}"
+    return materials.object_source(t, "task", "计划与待办", text,
+                                   {"partial": len(t["description"]) > limit}, task_hash(t))

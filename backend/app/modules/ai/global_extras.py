@@ -1,6 +1,6 @@
 """Opt-in global answers about named modules, without following links to other objects."""
 
-from datetime import date, timedelta
+from datetime import date
 from itertools import zip_longest
 from urllib.parse import urlsplit
 
@@ -14,7 +14,8 @@ from app.modules.resources.schema import clips, outcomes
 from app.modules.routines import focus, habits
 from app.modules.routines.schema import habit_checks, habits as goals
 from app.modules.tasks.dates import midnight
-from . import retrieval
+from . import materials, retrieval
+from .periods import DAY, window
 
 MODULES = {
     "occasion": ("occasions", "纪念日", ("纪念日", "倒数日", "倒计时", "生日", "周年")),
@@ -25,7 +26,6 @@ MODULES = {
     "area": ("projects", "领域", ("领域", "项目分区")),
 }
 SOURCE_KINDS = set(MODULES)
-DAY = timedelta(days=1)
 
 
 def _enabled(tx, kind):
@@ -36,21 +36,9 @@ def _enabled(tx, kind):
 
 
 def _item(kind, row, text, **meta):
-    title = row["title"]
     meta.setdefault("partial", False)
-    return dict(
-        note_id=None,
-        source_kind=kind,
-        source_id=row["id"],
-        source_revision=row["revision"],
-        content_hash=digest([kind, row["id"], str(row["revision"]), title, text, meta]),
-        title=title,
-        path_json=[MODULES[kind][1]],
-        metadata_json=meta,
-        anchor="",
-        state="active",
-        excerpt=text,
-    )
+    value = digest([kind, row["id"], str(row["revision"]), row["title"], text, meta])
+    return materials.object_source(row, kind, MODULES[kind][1], text, meta, value)
 
 
 def _focus(tx, start, end):
@@ -240,8 +228,6 @@ def _matching(tx, kind, question, limit, today=None, start=None, end=None, ident
 
 
 def evidence(tx, question, today: date, limit=8) -> list[dict]:
-    from .global_context import window
-
     if limit <= 0:
         return []
     question = retrieval.norm(question)

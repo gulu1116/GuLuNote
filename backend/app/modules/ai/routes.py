@@ -74,9 +74,9 @@ class ApplyGroup(Command):
 
 
 def register(app):
-    from . import auth_routes, connections, classification, materials
+    from . import auth_routes, connections, classification, material_routes
 
-    materials.register(app)
+    material_routes.register(app)
     auth_routes.register(app)
     connections.register(app)
     classification.register(app)

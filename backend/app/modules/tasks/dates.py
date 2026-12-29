@@ -19,7 +19,11 @@ class Clock:
 
     @classmethod
     def read(cls, conn, library):
-        return cls(features.local(conn, library)["timezone"]["value"], now())
+        return cls.from_settings(features.local(conn, library))
+
+    @classmethod
+    def from_settings(cls, settings):
+        return cls(settings["timezone"]["value"], now())
 
     @cached_property
     def today(self):
