@@ -179,6 +179,41 @@ def test_changed_scope(client, db):
     assert claim(db) is None
 
 
+def test_dispatch_checks_permissions_once_per_boundary_and_keeps_distinct_transactions(client, db):
+    from app.modules import features
+
+    _, params = question(client)
+    body, _ = review(client, **params)
+    sent = submit(client, body)
+    permit, original = scope.permit, features.read
+    reads, boundaries = [], []
+
+    def count(conn, *args, **kwargs):
+        reads.append(conn)
+        return original(conn, *args, **kwargs)
+
+    def boundary(*args):
+        reads.clear()
+        authorize = permit(*args)
+        boundaries.append(reads.copy())
+
+        def handoff(*values):
+            reads.clear()
+            authorize(*values)
+            boundaries.append(reads.copy())
+
+        return handoff
+
+    with patch.object(scope, "permit", boundary), patch.object(features, "read", count), patch(
+        "app.modules.ai.service.invoke", return_value=dict(answer="answer", citations=["E1"])
+    ):
+        drain(db)
+    result = client.get(API + "requests/" + sent["request_id"]).json()["data"]
+    assert result["state"] == "completed" and result["result_json"]["answer"] == "answer"
+    assert [len(calls) for calls in boundaries] == [1, 1]
+    assert boundaries[0][0] is not boundaries[1][0]
+
+
 def test_stop_windows(client, db):
     _, data = question(client)
     for window in ("claim", "claimed", "prepared", "intent", "late", "unknown"):

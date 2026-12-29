@@ -183,17 +183,27 @@ def review(db, tx, cmd, preview=False):
     return prepared
 
 
-def recheck(tx, job, db):
+def _bound_payload(tx, job):
     payload = job["payload_json"]
-    frozen = payload.get("frozen")
-    require(frozen and job["epoch"] == tx.epoch and job["library_id"] == tx.lid
-            and features.authorized_job(tx, job), "AUTHORIZATION_CHANGED", CHANGED, 403)
+    require(payload.get("frozen") and job["epoch"] == tx.epoch and job["library_id"] == tx.lid,
+            "AUTHORIZATION_CHANGED", CHANGED, 403)
+    return payload
+
+
+def recheck(tx, job, db):
+    payload = _bound_payload(tx, job)
+    require(features.authorized_job(tx, job), "AUTHORIZATION_CHANGED", CHANGED, 403)
+    return _review_sources(tx, db, job["id"], payload)
+
+
+def _review_sources(tx, db, job_id, payload):
+    frozen = payload["frozen"]
     if frozen.get("opening"):
         require(lan_scope.current(db.config.root) == frozen["opening"], "LAN_DISABLED", CHANGED, 403)
     approval = rule_access.validate_job(tx, payload)
     row = tx.conn.execute(select(requests).where(
         requests.c.id == payload["request_id"], requests.c.library_id == tx.lid,
-        requests.c.epoch == tx.epoch, requests.c.job_id == job["id"])).mappings().first()
+        requests.c.epoch == tx.epoch, requests.c.job_id == job_id)).mappings().first()
     require(row and row["state"] in ("queued", "generating"), "SOURCES_CHANGED", CHANGED)
     options = frozen["options"]
     if row["kind"] == "question":
@@ -226,13 +236,14 @@ def permit(db, job, p, messages, step):
     rid = job["payload_json"]["request_id"]
 
     def record(tx, handoff=False, content=None):
+        # Each boundary locks and authorizes the current row, including its exact payload.
         current = fenced(tx, job)
-        r, provider_row, _, _, _ = recheck(tx, current, db)
+        payload = _bound_payload(tx, current)
+        r, provider_row, _, _, _ = _review_sources(tx, db, current["id"], payload)
         expected = wire(r, provider_row, messages, step)
         if content is not None:
             require(content == expected, "PREVIEW_CHANGED", CHANGED)
         entry = envelope(r, p, messages, step)
-        payload = dict(current["payload_json"])
         log = list(payload.get("dispatch_log", []))
         if handoff:
             require(log and log[-1] == entry, "PREVIEW_CHANGED", CHANGED)
