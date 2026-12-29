@@ -7973,6 +7973,42 @@
         }
       }
     },
+    "/api/v1/ai/organization/apply": {
+      "post": {
+        "summary": "Apply Selected",
+        "operationId": "apply_selected_api_v1_ai_organization_apply_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApplyGroup"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/ai/organization/batches": {
       "post": {
         "summary": "Create",
@@ -9682,6 +9718,68 @@
           "provider_id"
         ],
         "title": "Analysis"
+      },
+      "ApplyGroup": {
+        "properties": {
+          "operation_id": {
+            "type": "string",
+            "title": "Operation Id"
+          },
+          "library_epoch": {
+            "type": "string",
+            "title": "Library Epoch"
+          },
+          "library_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Library Id"
+          },
+          "authorization_version": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]{0,19})$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Authorization Version"
+          },
+          "edit_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Edit Token"
+          },
+          "items": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/app__modules__ai__routes__Apply"
+            },
+            "type": "object",
+            "minProperties": 1,
+            "title": "Items"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "operation_id",
+          "library_epoch",
+          "items"
+        ],
+        "title": "ApplyGroup"
       },
       "Attach": {
         "properties": {
