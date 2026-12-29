@@ -184,6 +184,52 @@ def test_project_card_tracks_current_collection_membership(client, db, monkeypat
     assert current["scope_warning"] and current["state"] == "changed"
 
 
+def test_project_list_keeps_each_signature_and_refreshes_shared_scopes(client, db, monkeypatch, sql_calls):
+    from sqlalchemy import select
+    from app.modules.ai.schema import knowledge_cards as cards
+
+    note, provider = setup(client)
+    monkeypatch.setattr(service, "invoke", lambda *a: {"answer": "日志 [E1]", "citations": ["E1"]})
+    request = ask(client, db, provider, note, "project")
+    id = post(client, "/ai/cards", request_id=request["id"], kind="project").json()["data"]["ids"][0]
+    collection = post(client, "/ai/collections", name="全部资料", filters={}).json()["data"]["id"]
+    with db.engine.begin() as conn:
+        first = conn.execute(select(cards).where(cards.c.id == id)).mappings().one()
+        rows = []
+        for i in range(9):
+            payload = dict(first["payload_json"])
+            if i < 6:
+                payload["scope_ref"] = dict(collection=collection)
+            if i % 2:
+                payload["scope_signature"] = "obsolete"
+            rows.append(dict(first, id=uid(), slot=str(i + 1), payload_json=payload))
+        conn.execute(cards.insert(), rows)
+
+    def listing():
+        page = client.get("/api/v1/ai/cards?kind=project").json()["data"]
+        return {row["id"]: row for row in page["items"]}
+
+    sql_calls.clear()
+    before = listing()
+    assert len(sql_calls) <= 12  # Two scopes, including one saved collection, across ten cards.
+    assert len(before) == 10 and before[id]["state"] == "current"
+    for i, row in enumerate(rows):
+        assert before[row["id"]]["scope_changed"] == bool(i % 2)
+    second = post(client, "/notes", title="后来加入").json()["data"]
+    post(client, "/tasks", title="新增任务", note_ids=[second["id"]])
+    after = listing()
+    assert after[id]["tasks"] == [] and after[id]["scope_count"] == 1
+    for row in rows[:6]:
+        card = after[row["id"]]
+        assert card["scope_count"] == 2 and card["scope_changed"]
+        assert [task["title"] for task in card["tasks"]] == ["新增任务"]
+    assert post(client, f"/ai/collections/{collection}/delete", expected_revision="1").is_success
+    last = listing()
+    for row in rows[:6]:
+        assert last[row["id"]]["scope_warning"]
+    assert last[id] == after[id]
+
+
 def test_confirmed_knowledge_survives_real_backup_and_restore(client, db, monkeypatch, tmp_path):
     from app.supervisor import backup
     from restore_trial import restore_trial

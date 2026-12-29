@@ -5,7 +5,7 @@ from itertools import batched
 from zoneinfo import ZoneInfo
 from sqlalchemy import select, update
 from app.core.errors import require, Problem
-from app.core.types import uid, now, iso, digest
+from app.core.types import uid, now, iso, digest, canonical
 from app.infrastructure.schema import jobs
 from app.modules.notes import service as notes
 from app.modules.notes.schema import notes as note_table
@@ -16,21 +16,40 @@ from .history import readable
 from .schema import knowledge_cards as cards, collections
 
 
-def project_scope(tx, row):
-    """Resolve a saved collection again; its membership may have changed."""
-    collection_id = row["payload_json"].get("scope_ref", {}).get("collection")
-    if not collection_id:
-        return row["scope_json"]
-    from .collections import query
+def project_context(tx, row, cache):
+    """Resolve the current membership and task list once per scope in this read."""
+    scope = row["scope_json"]
+    collection = row["payload_json"].get("scope_ref", {}).get("collection")
+    key = canonical(["collection", collection] if collection else scope)
+    if key in cache:
+        return cache[key]
 
-    collection = tx.conn.execute(
-        select(collections.c.filters_json).where(
-            collections.c.id == collection_id, collections.c.library_id == tx.lid
+    filters = None
+    try:
+        if collection:
+            from .collections import query
+
+            filters = tx.conn.scalar(select(collections.c.filters_json).where(
+                collections.c.id == collection, collections.c.library_id == tx.lid
+            ))
+            require(filters is not None, "NOT_FOUND", "原合集已删除，请重新选择范围", 404)
+            ids = tx.conn.scalars(query(tx.conn, tx.lid, filters)).all()
+            scope = {"kind": "selected_notes", "note_ids": ids, "include_tasks": True}
+        ids = scope_ids(tx, scope)
+        task_rows = sources.task_query(tx, scope, ids).with_only_columns(
+            tasks.c.id, tasks.c.title, tasks.c.completed_at
         )
-    ).first()
-    require(collection, "NOT_FOUND", "原合集已删除，请重新选择范围", 404)
-    ids = tx.conn.scalars(query(tx.conn, tx.lid, collection.filters_json)).all()
-    return {"kind": "selected_notes", "note_ids": ids, "include_tasks": True}
+        current = [
+            {"id": t.id, "title": t.title, "done": bool(t.completed_at)}
+            for t in tx.conn.execute(task_rows.limit(100))
+        ]
+        result = len(ids), digest(sorted(ids)), current
+    except Problem:
+        result = None
+    # Relative day filters depend on the clock as well as the database snapshot.
+    if not filters or not filters.get("days"):
+        cache[key] = result
+    return result
 
 
 def scope_ids(tx, scope):
@@ -121,14 +140,15 @@ def details(tx, rows, checked=None):
         for h in row["payload_json"].get("history", []):
             groups.append((h.get("request_id"), h["sources"]))
     knowledge_sources.inspect_groups(tx, groups)
-    return [_detail(tx, row) for row in rows]
+    projects = {}
+    return [_detail(tx, row, projects) for row in rows]
 
 
 def unavailable(evidence):
     return any(s["status"] == "missing" for s in evidence)
 
 
-def _detail(tx, row):
+def _detail(tx, row, projects):
     evidence = row["sources_json"]
     missing = bool(row["payload_json"].get("source_deleted")) or unavailable(evidence)
     changed = any(e["status"] == "changed" for e in evidence)
@@ -158,27 +178,15 @@ def _detail(tx, row):
         ],
     )
     if row["kind"] == "project":
-        try:
-            scope = project_scope(tx, row)
-            ids = scope_ids(tx, scope)
-            data["scope_count"] = len(ids)
-            data["scope_changed"] = bool(
-                payload.get("scope_signature") and payload["scope_signature"] != digest(sorted(ids))
-            )
-            if data["scope_changed"] and data["state"] == "current":
-                data["state"] = "changed"
-            query = sources.task_query(tx, scope, ids).with_only_columns(
-                tasks.c.id, tasks.c.title, tasks.c.completed_at
-            )
-            task_rows = tx.conn.execute(query.limit(100)).mappings()
-            data["tasks"] = [
-                {"id": t["id"], "title": t["title"], "done": bool(t["completed_at"])}
-                for t in task_rows
-            ]
-        except Problem:
+        context = project_context(tx, row, projects)
+        if context is None:
             data["scope_warning"] = "原资料范围不可用，请重新选择后更新"
-            if data["state"] == "current":
-                data["state"] = "changed"
+        else:
+            data["scope_count"], signature, data["tasks"] = context
+            expected = payload.get("scope_signature")
+            data["scope_changed"] = bool(expected and expected != signature)
+        if data["state"] == "current" and (context is None or data["scope_changed"]):
+            data["state"] = "changed"
     return data
 
 
