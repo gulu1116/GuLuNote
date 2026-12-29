@@ -6,9 +6,10 @@ from sqlalchemy import select, update
 
 from app.core.types import uid
 from app.infrastructure.schema import jobs
-from app.modules.ai import provider, scope
+from app.modules.ai import provider, retrieval, scope
 from app.modules.ai.schema import requests
 from app.modules.catalog.schema import folders
+from app.modules.notes.schema import notes
 from app.worker.queue import claim
 from app.worker.main import run_once
 from test_notes import post
@@ -103,6 +104,47 @@ def test_exact_scope(client, db):
     assert not (db.asset_root / aid / "original").exists()
     gone = client.get(API+"requests/"+result["request_id"]).json()["data"]
     assert gone["state"] == "sources_deleted" and gone["result_json"] is None
+
+
+def test_preview_ranks_complete_scope_once_and_keeps_ties_and_exclusions(client, db):
+    first, data = question(client)
+    ids = [first["id"]] + [
+        post(client, "/notes", title=str(i), markdown="sample text").json()["data"]["id"]
+        for i in range(10)
+    ]
+    other = post(client, "/notes", title="other", markdown="unrelated").json()["data"]["id"]
+    with db.engine.begin() as conn:
+        timestamp = conn.scalar(select(notes.c.updated_at).where(notes.c.id == other))
+        conn.execute(update(notes).where(notes.c.id.in_(ids)).values(updated_at=timestamp))
+    with patch.object(retrieval, "rank", wraps=retrieval.rank) as rank, \
+            patch.object(retrieval, "terms", wraps=retrieval.terms) as terms:
+        body, view = review(client, **dict(data, scope={"kind": "all"}))
+    assert [e["note_id"] for e in view["sources"]] == sorted(ids)[:8]
+    assert [m["id"] for m in view["excluded"]] == sorted([other, *sorted(ids)[8:]])
+    with db.engine.begin() as conn:
+        conn.execute(update(notes).where(notes.c.id == other).values(revision=2))
+    assert client.post(API+"questions", json=body).status_code == 409
+    assert sorted(c.args[0]["id"] for c in rank.call_args_list) == sorted([other, *ids])
+    terms.assert_called_once_with("sample")
+
+
+def test_unmatched_notes_require_explicit_selection_or_an_unchanged_citation(client, db):
+    note, data = question(client)
+    second = post(client, "/notes", title="two", markdown="different").json()["data"]
+    _, view = review(client, **dict(data, question="absent"))
+    assert [e["note_id"] for e in view["sources"]] == [note["id"]]
+    data["scope"] = {"kind": "all"}
+    _, view = review(client, **dict(data, question="absent"))
+    assert not view["sources"]
+    first = submit(client, review(client, **data)[0])
+    assert run_once(db)
+    followup = dict(data, question="different", session_id=first["session_id"])
+    _, view = review(client, **followup)
+    assert [e["note_id"] for e in view["sources"]] == [second["id"], note["id"]]
+    with db.engine.begin() as conn:
+        conn.execute(update(notes).where(notes.c.id == note["id"]).values(content_hash="0" * 64))
+    _, view = review(client, **followup)
+    assert [e["note_id"] for e in view["sources"]] == [second["id"]]
 
 
 def test_changed_scope(client, db):

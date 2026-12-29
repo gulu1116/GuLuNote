@@ -75,8 +75,10 @@ def plan(tx, cmd, kind, *, config=None, source=None, paths=None):
         target_note = notes.get(tx.conn, tx.lid, cmd.target_note_id)
         require(str(target_note["revision"]) == cmd.target_revision, "REVISION_CONFLICT", "目标笔记已变化")
         target = {"note_id": target_note["id"], "revision": cmd.target_revision}
+    question = cmd.question if kind == "question" else "分析摘要、关键词、目录及标签候选"
+    terms = retrieval.terms(question) if kind == "question" else []
     extra_evidence, document_coverage = (
-        documents.evidence(tx, scope, scoped, cmd.question) if kind == "question" else ([], [])
+        documents.evidence(tx, scope, scoped, terms) if kind == "question" else ([], [])
     )
     task_evidence, task_count = (
         sources.task_evidence(tx, scope, scoped) if kind == "question" else ([], 0)
@@ -95,8 +97,7 @@ def plan(tx, cmd, kind, *, config=None, source=None, paths=None):
         n = candidates[0]
         require(n["id"] == cmd.note_id and n["revision"] == int(cmd.source_revision),
                 "STALE_ANALYSIS", "笔记已变化")
-    question = cmd.question if kind == "question" else "分析摘要、关键词、目录及标签候选"
-    terms = retrieval.terms(question)
+    note_limit = max(0, 8 - len(extra_evidence))
     coverage, metadata = {}, {}
     if global_search:
         candidates, extra_evidence, coverage, metadata = global_context.collect(tx, cmd, candidates, terms)
@@ -118,17 +119,9 @@ def plan(tx, cmd, kind, *, config=None, source=None, paths=None):
                 .astimezone(timezone.utc)
                 .replace(tzinfo=None)
             )
-            candidates = [n for n in candidates if n["updated_at"] >= start]
-        candidates = sorted(
-            (
-                n
-                for n in candidates
-                if agent_mode or cmd.workflow != "general"
-                or exact or scope["kind"] == "selected_notes"
-                or retrieval.rank(n, terms)
-            ),
-            key=lambda n: (-retrieval.rank(n, terms), -n["updated_at"].timestamp(), n["id"]),
-        )[: max(0, 8 - len(extra_evidence))]
+            candidates = (n for n in candidates if n["updated_at"] >= start)
+        keep_all = agent_mode or cmd.workflow != "general" or exact or scope["kind"] == "selected_notes"
+        candidates = retrieval.best_notes(candidates, terms, note_limit, keep_all)
     rid = str(UUID(digest([tx.lid, tx.epoch, cmd.operation_id])[:32], version=4))
     scope_hash = digest(
         [
@@ -166,18 +159,19 @@ def plan(tx, cmd, kind, *, config=None, source=None, paths=None):
             "SCOPE_CHANGED",
             "范围或模型已改变，请开启新会话",
         )
-        existing = {n["id"] for n in candidates}
-        for e in tx.conn.execute(
-            select(citations).where(
-                citations.c.request_id == prior["id"], citations.c.state == "active"
-            ).order_by(citations.c.evidence_id)
-        ).mappings():
-            n = scoped.get(e["note_id"]) if e["source_kind"] == "note" else None
-            if not global_search and n and n["id"] not in existing and n["content_hash"] == e["content_hash"]:
-                candidates.append(n)
-                existing.add(n["id"])
-        if not global_search:
-            candidates = candidates[: max(0, 8 - len(extra_evidence))]
+        if not global_search and len(candidates) < note_limit:
+            existing = {n["id"] for n in candidates}
+            for nid, checksum in tx.conn.execute(
+                select(citations.c.note_id, citations.c.content_hash).where(
+                    citations.c.request_id == prior["id"], citations.c.state == "active",
+                    citations.c.source_kind == "note",
+                ).order_by(citations.c.evidence_id)
+            ):
+                if nid in scoped and nid not in existing and scoped[nid]["content_hash"] == checksum:
+                    candidates.append(scoped[nid])
+                    existing.add(nid)
+                    if len(candidates) == note_limit:
+                        break
     scope_label = "全局依据" if global_search else "全知识库"
     if scope["kind"] == "folder":
         scope_label = " / ".join(f["name"] for f in path(tx.conn, tx.lid, scope["folder_id"]))

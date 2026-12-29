@@ -23,9 +23,6 @@ INSTRUCTIONS = """你是笔记知识库 agent，可以分步查阅本次允许�
 已查阅足够资料时，也可直接返回原始要求的回答对象（answer、citations）或分析对象（summary、keywords、folder_candidates、tag_suggestions），不必为包装格式额外查阅资料。"""
 
 
-terms = retrieval.terms
-
-
 def tool_command(command):
     require(isinstance(command, dict), "PROVIDER_FORMAT", "工具请求格式不正确", 422)
     action_name = command.get("action")
@@ -47,9 +44,10 @@ def tool_command(command):
         note_id = command.get("note_id")
         require(isinstance(note_id, str) and 0 < len(note_id) <= 36,
                 "PROVIDER_FORMAT", "笔记标识不正确", 422)
-    else:
-        require(terms(query), "PROVIDER_FORMAT", "检索词不能为空", 422)
-    return action_name, query
+        return action_name, []
+    words = retrieval.terms(query)
+    require(words, "PROVIDER_FORMAT", "检索词不能为空", 422)
+    return action_name, words
 
 
 class KnowledgeTools:
@@ -72,8 +70,7 @@ class KnowledgeTools:
         internal(self.db, self.job["epoch"], action)
 
     def __call__(self, command):
-        action_name, query = tool_command(command)
-        words = terms(query)
+        action_name, words = tool_command(command)
 
         def action(tx):
             fenced(tx, self.job)

@@ -91,7 +91,7 @@ def run(db, job):
     publish(db, job, finish)
 
 
-def evidence(tx, scope, allowed, query):
+def evidence(tx, scope, allowed, words):
     ids = scope.get("pdf_asset_ids", [])
     require(
         isinstance(ids, list)
@@ -106,7 +106,7 @@ def evidence(tx, scope, allowed, query):
     require(isinstance(pages, dict) and set(pages) == set(ids),
             "INVALID_INPUT", "请明确选择每份 PDF 的页码", 422)
     from app.modules.catalog.service import path
-    words, rows, coverage = retrieval.terms(query), [], []
+    rows, coverage = [], []
     for id in ids:
         a = sources.asset(tx, id)
         require(
@@ -144,7 +144,7 @@ def evidence(tx, scope, allowed, query):
                     note_id=a["owner_note_id"],
                     source_kind="pdf",
                     source_id=id,
-                    source_revision=allowed[a["owner_note_id"]]["revision"],
+                    source_revision=owner["revision"],
                     content_hash=a["sha256"],
                     title=a["original_name"] + f" · 第 {page['page']} 页",
                     path_json=[*original_path, owner["title"], "PDF"],

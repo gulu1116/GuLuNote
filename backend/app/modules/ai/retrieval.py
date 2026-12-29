@@ -66,6 +66,16 @@ def rank(note, words):
     return score(note["title"], words) * 4 + score(note["markdown"], words)
 
 
+def best_notes(rows, words, limit, include_unmatched):
+    def scored():
+        for n in rows:
+            weight = rank(n, words)
+            if weight or include_unmatched:
+                yield -weight, -n["updated_at"].timestamp(), n["id"], n
+
+    return [n for *_, n in nsmallest(limit, scored())]
+
+
 def excerpt(text, words, limit=6000):
     """Select multiple relevant windows, retaining their order and showing omissions."""
     if len(text) <= limit:
