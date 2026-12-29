@@ -54,8 +54,9 @@ import {
 } from "../data/pending-editor";
 import { exportServer } from "../data/exports";
 import { readAssetInfo } from "../data/listing";
+import { findById } from "../lib/group-by";
 import { copyPastedAssets } from "../lib/asset-copy";
-import { useEffect, useRef, useState, lazy, Suspense } from "react";
+import { useEffect, useMemo, useRef, useState, lazy, Suspense } from "react";
 import { useParams, useSearchParams, useNavigate } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import {
@@ -211,6 +212,10 @@ function NoteEditor({
   onAssistantChange: (open: boolean) => void;
 }) {
   const { data, run, notify, replace, error: libraryError } = useLibrary();
+  const attachments = useMemo(
+    () => data!.assets.filter((a) => a.noteId === note.id),
+    [data!.assets, note.id],
+  );
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const [rewriteSelection, setRewriteSelection] =
@@ -851,7 +856,7 @@ function NoteEditor({
   };
   const paste = async (text: string) =>
     copyPastedAssets(text, async (id) => {
-      const cached = data!.assets.find((a) => a.id === id);
+      const cached = findById(data!.assets, id);
       const asset = cached ?? (demoMode ? undefined : await readAssetInfo(id));
       if (!asset) throw Error("找不到原附件，请确认来源笔记仍可用。");
       if (asset.noteId === note.id) return id;
@@ -1224,7 +1229,7 @@ function NoteEditor({
                   data-note-panel
                   onClick={() => setPanel("attachments")}
                 >
-                  附件 {data!.assets.filter((a) => a.noteId === note.id).length}
+                  附件 {attachments.length}
                 </button>
                 <button
                   className="secondary"
@@ -1259,7 +1264,7 @@ function NoteEditor({
                 data-note-panel
                 onClick={() => setPanel("attachments")}
               >
-                附件 {data!.assets.filter((a) => a.noteId === note.id).length}
+                附件 {attachments.length}
               </button>
             )}
             {!demoMode && (
@@ -1596,6 +1601,7 @@ function NoteEditor({
         )}
         {panel === "attachments" && (
           <Attachments
+            assets={attachments}
             note={{ ...note, body }}
             onFiles={files}
             onClose={() => setPanel("")}

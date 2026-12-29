@@ -118,11 +118,13 @@ function AssetRow({
   );
 }
 export function Attachments({
+  assets,
   note,
   onClose,
   onInsert,
   onFiles,
 }: {
+  assets: Asset[];
   note: Note;
   onClose: () => void;
   onInsert: (s: string) => void;
@@ -133,7 +135,6 @@ export function Attachments({
   const [files, setFiles] = useState<
     { id: string; original_name: string }[] | null
   >(null);
-  const assets = data!.assets.filter((a) => a.noteId === note.id);
   useEffect(() => {
     const id = new URLSearchParams(location.search).get("asset");
     if (!id) return;

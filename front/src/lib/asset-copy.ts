@@ -9,6 +9,8 @@ export async function copyPastedAssets(
   source: string,
   copy: (id: string) => Promise<string>,
 ): Promise<string> {
+  // Escaped destinations or character references must still be checked.
+  if (!source.includes("asset") && !source.includes("&")) return source;
   // A link label may itself contain a linked image or literal Markdown.
   // Track each node's own destination, then copy in the original tree order.
   const starts = new Map<object, number>();
@@ -24,32 +26,29 @@ export async function copyPastedAssets(
     .parse(source);
   const edits: Array<{ start: number; end: number; id: string }> = [];
   function visit(node: Root | RootContent) {
-    if (["image", "link", "definition"].includes(node.type) && "url" in node) {
+    if ("url" in node) {
       const match = /^asset:([a-f0-9-]{36})$/.exec(node.url);
       if (match && node.position) {
         let start = starts.get(node);
         if (start !== undefined && source[start] === "<") start++;
         if (start === undefined || !source.startsWith(node.url, start))
           throw Error("无法安全识别图片引用，请使用附件面板重新插入。");
-        edits.push({
-          start,
-          end: start + node.url.length,
-          id: match[1],
-        });
+        edits.push({ start, end: start + node.url.length, id: match[1] });
       }
     }
     if ("children" in node) node.children.forEach(visit);
   }
   visit(tree);
-  const replacements = new Map<string, string>();
-  for (const id of new Set(edits.map((edit) => edit.id)))
-    replacements.set(id, await copy(id));
-  for (const edit of edits.sort((a, b) => b.start - a.start)) {
-    source =
-      source.slice(0, edit.start) +
-      "asset:" +
-      replacements.get(edit.id) +
-      source.slice(edit.end);
+  if (!edits.length) return source;
+  const copies = new Map<string, string>();
+  for (const { id } of edits)
+    if (!copies.has(id)) copies.set(id, "asset:" + (await copy(id)));
+  const parts: string[] = [];
+  let cursor = 0;
+  for (const { start, end, id } of edits.sort((a, b) => a.start - b.start)) {
+    parts.push(source.slice(cursor, start), copies.get(id)!);
+    cursor = end;
   }
-  return source;
+  parts.push(source.slice(cursor));
+  return parts.join("");
 }
