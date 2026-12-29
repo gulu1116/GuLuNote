@@ -1,4 +1,5 @@
-import type { EditGrant } from "./operations";
+import { groupBy } from "../lib/group-by";
+import { sameScope, type EditGrant } from "./operations";
 import { capabilities } from "./session";
 import { local, deviceId } from "./note-cache";
 import { uid, type Note } from "./types";
@@ -165,8 +166,7 @@ export async function acknowledge(op: any, result: any, lease: string) {
   const { key, body, note_id, operation_id } = op;
   if (
     !next ||
-    next.library_id !== body.library_id ||
-    next.library_epoch !== body.library_epoch ||
+    !sameScope(next, body) ||
     next.authorization_version !== body.authorization_version ||
     result.id !== note_id ||
     result.operation_id !== operation_id ||
@@ -180,39 +180,43 @@ export async function acknowledge(op: any, result: any, lease: string) {
   const state = tx.objectStore("state"),
     queue = tx.objectStore("outbox"),
     drafts = tx.objectStore("drafts");
-  const current = await queue.get(operation_id);
+  const [current, sender] = await Promise.all([
+    queue.get(operation_id),
+    state.get("sender"),
+  ]);
   if (
-    (await state.get("sender"))?.token !== lease ||
+    sender?.token !== lease ||
     !current?.sent ||
     current.key !== key ||
     JSON.stringify(current.body) !== JSON.stringify(body)
   )
     throw Error("同步已由其他页面接管");
-  const accepted = Number(body.client_seq),
-    head = await state.get(key);
+  const accepted = Number(body.client_seq);
   const original = { title: body.title, body: body.markdown };
-  const draft: Draft | undefined = await drafts.get(key);
-  // Advance the entire provable suffix, retaining each child's immediate dependency.
-  const suffix = (await queue.getAll()).filter(
-    (child) => child.key === key && child.operation_id !== operation_id,
+  const [head, draft, count] = await Promise.all([
+    state.get(key),
+    drafts.get(key),
+    queue.count(),
+  ]);
+  // 已核对当前操作。只有这一条时不必再次加载正文。
+  const suffix = count > 1 ? await queue.getAll() : [];
+  const successors = groupBy(
+    suffix.filter((child) => child.key === key && child.operation_id !== operation_id),
+    (child) => child.after,
   );
   const sameBase = (value?: Origin) =>
     !!value &&
-    (
-      [
-        "library_id",
-        "library_epoch",
-        "authorization_version",
-        "base_revision",
-        "base_content_hash",
-        "edit_token",
-      ] as const
-    ).every((field) => value[field] === body[field]);
+    sameScope(value, body) &&
+    value.authorization_version === body.authorization_version &&
+    value.base_revision === body.base_revision &&
+    value.base_content_hash === body.base_content_hash &&
+    value.edit_token === body.edit_token;
+  const writes: Promise<IDBValidKey>[] = [];
   let parent = operation_id,
     last = accepted;
   for (;;) {
-    const children = suffix.filter((child) => child.after === parent);
-    if (children.length !== 1) break;
+    const children = successors.get(parent);
+    if (children?.length !== 1) break;
     const [child] = children;
     const seq = Number(child.body?.client_seq);
     if (
@@ -227,14 +231,18 @@ export async function acknowledge(op: any, result: any, lease: string) {
       !sameBase(child.body)
     )
       break;
-    await queue.put({
-      ...child,
-      after: parent === operation_id ? undefined : parent,
-      body: { ...child.body, ...next },
-    });
+    writes.push(
+      queue.put({
+        ...child,
+        after: parent === operation_id ? undefined : parent,
+        body: { ...child.body, ...next },
+      }),
+    );
+    if (writes.length === 32) await Promise.all(writes.splice(0));
     parent = child.operation_id;
     last = seq;
   }
+  if (writes.length) await Promise.all(writes);
   if (
     draft &&
     draft.key === key &&
