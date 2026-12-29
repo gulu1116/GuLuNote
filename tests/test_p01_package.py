@@ -46,6 +46,30 @@ def test_roundtrip(db, tmp_path):
         read_package(tmp_path / "bad.zip")
 
 
+def test_backup_preserves_typed_text_in_both_exports(db, tmp_path):
+    from app.supervisor.backup import publish_backup
+    from app.supervisor.cutover import current
+
+    snapshot = current(db)
+    tables = snapshot[1]
+    library = tables["libraries"][0]["id"]
+    value = {"标题": "🌙'组合字e\u0301\r\n", "items": [True, None, 1.5]}
+    setting = dict(library_id=library, key="example", value_json=value, revision=4)
+    tables["app_settings"].append(setting)
+
+    package = tmp_path / "backup.zip"
+    publish_backup(snapshot, package)
+    members = unpack(package)
+    assert setting in read_package(package)[1]["app_settings"]
+    encoded = json.dumps(value, ensure_ascii=False).encode().hex()
+    expected = (
+        "INSERT INTO `app_settings` (`library_id`,`key`,`value_json`,`revision`) VALUES ("
+        f"CONVERT(X'{library.encode().hex()}' USING utf8mb4),"
+        f"CONVERT(X'{b'example'.hex()}' USING utf8mb4),CONVERT(X'{encoded}' USING utf8mb4),4);"
+    )
+    assert expected.encode() in members["database.sql"].splitlines()
+
+
 def check_authority(db, directory):
     """生成旧格式和新格式两份数据表示，核对真实导出及带原回执的外来包。"""
     from copy import deepcopy

@@ -204,9 +204,9 @@ def read_package(path):
     manifest = verify(files, "gulunote-backup")
     try:
         valid(manifest["restore_encoding"] == "typed-json-v1", "Unknown encoding")
-        data = json.loads(files.pop("database.json"))
         files.pop("database.sql")
         files.pop("manifest.json")
+        data = json.loads(files.pop("database.json"))
         valid(
             manifest["schema_revision"] in REVISIONS
             and manifest["counts"] == {k: len(v) for k, v in data.items()},

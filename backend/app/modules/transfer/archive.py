@@ -8,6 +8,7 @@ import stat
 import zipfile
 import re
 import os
+from io import BytesIO
 from pathlib import PurePosixPath
 from uuid import uuid4
 from app.core.errors import require
@@ -62,13 +63,13 @@ def _unpack(path, max_bytes):
                 "解压资源限制超出",
                 422,
             )
-            chunks = []
+            content = BytesIO()
             with z.open(entry) as f:
                 while chunk := f.read(1024 * 1024):
                     total += len(chunk)
                     require(total <= max_bytes, "INVALID_ARCHIVE", "解压总大小超限", 422)
-                    chunks.append(chunk)
-            files[name] = b"".join(chunks)
+                    content.write(chunk)
+            files[name] = content.getvalue()
     return files
 
 

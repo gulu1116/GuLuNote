@@ -2,6 +2,8 @@
 
 import json
 from contextlib import contextmanager
+from copy import deepcopy
+from io import BytesIO
 
 from app import __version__
 from app.core.errors import require
@@ -47,43 +49,40 @@ def maintenance(db, operation, recovery=None):
                 db.gate.intent.unlink(missing_ok=True)
 
 
-def publish_backup(snapshot, target, *, program=None):
-    from copy import deepcopy
+def sql_value(value):
+    if value is None:
+        return "NULL"
+    if isinstance(value, bool):
+        return "1" if value else "0"
+    if isinstance(value, (int, float)):
+        return str(value)
+    if isinstance(value, dict) and set(value) == {"$date"}:
+        value = value["$date"]
+    elif isinstance(value, (dict, list)):
+        value = json.dumps(value, ensure_ascii=False)
+    return f"CONVERT(X'{str(value).encode().hex()}' USING utf8mb4)"
 
+
+def sql_export(tables):
+    # One row at a time. The SQL is for human inspection only.
+    output = BytesIO()
+    output.write(b"-- GuLuNote data export; restore uses validated database.json only.")
+    for name, rows in tables.items():
+        for row in rows:
+            columns = ",".join(f"`{key}`" for key in row)
+            values = ",".join(map(sql_value, row.values()))
+            output.write(f"\nINSERT INTO `{name}` ({columns}) VALUES ({values});".encode())
+    return output.getvalue()
+
+
+def publish_backup(snapshot, target, *, program=None):
     schema, tables, originals = snapshot
     tables = deepcopy(tables)
     files = dict(originals)
     strip_authority(tables)
     counts = {name: len(rows) for name, rows in tables.items()}
     files["database.json"] = json.dumps(tables, ensure_ascii=False, separators=(",", ":")).encode()
-    # Human-auditable data export, not an executable restore input.
-    lines = ["-- GuLuNote data export; restore uses validated database.json only."]
-    for name, rows in tables.items():
-        for r in rows:
-            values = []
-            for value in r.values():
-                if value is None:
-                    values.append("NULL")
-                elif isinstance(value, bool):
-                    values.append("1" if value else "0")
-                elif isinstance(value, (int, float)):
-                    values.append(str(value))
-                else:
-                    if isinstance(value, dict) and set(value) == {"$date"}:
-                        value = value["$date"]
-                    elif isinstance(value, (dict, list)):
-                        value = json.dumps(value, ensure_ascii=False)
-                    values.append("CONVERT(X'" + str(value).encode().hex() + "' USING utf8mb4)")
-            lines.append(
-                "INSERT INTO `"
-                + name
-                + "` ("
-                + ",".join("`" + k + "`" for k in r)
-                + ") VALUES ("
-                + ",".join(values)
-                + ");"
-            )
-    files["database.sql"] = "\n".join(lines).encode()
+    files["database.sql"] = sql_export(tables)
     target.parent.mkdir(parents=True, exist_ok=True)
     pack(
         target,
