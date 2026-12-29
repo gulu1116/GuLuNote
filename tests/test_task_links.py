@@ -361,7 +361,7 @@ def test_task_casefold_pages(client, db):
 
 def test_task_snapshot_proofs(client, db):
     from sqlalchemy import event
-    from app.infrastructure.edit import task_proof
+    from app.modules.tasks.links import task_proof
     from app.modules.tasks.links import signed_rows
     from app.modules.tasks.schema import tasks
 

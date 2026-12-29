@@ -4,7 +4,7 @@ from collections import defaultdict
 from sqlalchemy import func, select
 
 from app.core.errors import require
-from app.infrastructure.edit import proof_factory
+from app.infrastructure.edit import proof, proof_factory
 from app.infrastructure.schema import tombstones
 from app.modules.catalog.queries import blocked_folders
 from app.modules.notes.schema import notes
@@ -12,6 +12,27 @@ from app.modules.reminders import service as reminders
 from .schema import task_links as edges, tasks
 from .service import public
 from app.modules.properties import TASK_FIELDS
+
+
+def task_proof(db, conn, library, row):
+    blocked = blocked_folders(library["id"])
+    available = select(notes.c.id).where(
+        notes.c.library_id == library["id"],
+        notes.c.state == "active",
+        notes.c.folder_id.not_in(blocked),
+    )
+    links = list(
+        conn.execute(
+            select(
+                edges.c.note_id, edges.c.is_broken, edges.c.note_id.in_(available)
+            )
+            .where(edges.c.task_id == row["id"])
+            .order_by(edges.c.note_id)
+        )
+    )
+    state = public(row)
+    state["links"] = [list(r) for r in links]
+    return {**proof(db, conn, library, "task", row, state), "note_ids": [r[0] for r in links]}
 
 
 def projected(conn, lid, condition):
@@ -56,7 +77,7 @@ def signed_rows(db, conn, library, rows):
     ids = [row["id"] for row in rows]
     for tid, raw, edge in projected(conn, library["id"], edges.c.task_id.in_(ids)):
         grouped[tid].append(edge)
-        # 与 infrastructure.edit.task_proof 的 [ID, 原值, 实际有效性] 完全一致。
+        # 与 task_proof 的 [ID, 原值, 实际有效性] 完全一致。
         state[tid].append([edge["note_id"], raw, not edge["is_broken"]])
     scheduled = reminders.rows(conn, library, "task", ids)
     sign = proof_factory(db, conn, library)

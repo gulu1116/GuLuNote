@@ -7,7 +7,8 @@ from pydantic import Field
 from sqlalchemy import select, update
 from app.core.errors import require
 from app.core.types import Input, Expected, now, uid, name_parts
-from app.infrastructure.edit import proof, check, note_proof
+from app.infrastructure.edit import proof, check
+from app.modules.notes.proofs import note_proof
 from app.infrastructure.schema import heads
 from app.infrastructure.uow import transact
 from app.main import respond, response

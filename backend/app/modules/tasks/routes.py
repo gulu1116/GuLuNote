@@ -12,7 +12,7 @@ from app.infrastructure.uow import transact
 from app.infrastructure.uow import locked_tx
 from app.main import response, respond
 
-from app.infrastructure.edit import task_proof, check
+from app.infrastructure.edit import check
 from . import actions, dates, links, schedule, service
 from .listing import page
 
@@ -126,7 +126,7 @@ def register(app):
     def modify(id, cmd, request, *, patch):
         def execute(tx):
             old = service.find(tx.conn, tx.lid, id)
-            check(cmd, task_proof(db, tx.conn, tx.library, old), cmd.expected_revision)
+            check(cmd, links.task_proof(db, tx.conn, tx.library, old), cmd.expected_revision)
             service.edit(tx, old, cmd, patch=patch, db=db)
             return links.signed(db, tx, id, cmd.remove_note_ids if patch else ())
 
@@ -148,13 +148,13 @@ def register(app):
             old = service.find(conn, tx.lid, id)
             require(cmd.library_epoch == tx.epoch and not old["cancelled_at"] and not old["trashed_at"],
                     "REVISION_CONFLICT", "Refresh the task")
-            check(cmd, task_proof(db, conn, tx.library, old), cmd.expected_revision)
+            check(cmd, links.task_proof(db, conn, tx.library, old), cmd.expected_revision)
             return response(request, schedule.preview(db, tx, old, cmd), tx.epoch)
 
     def transition(request, id, cmd, action):
         def execute(tx):
             old = service.find(tx.conn, tx.lid, id)
-            check(cmd, task_proof(db, tx.conn, tx.library, old), cmd.expected_revision)
+            check(cmd, links.task_proof(db, tx.conn, tx.library, old), cmd.expected_revision)
             if action == "undo":
                 service.undo(tx, old, cmd.event_id)
             else:

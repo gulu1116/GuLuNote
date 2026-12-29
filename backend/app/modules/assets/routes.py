@@ -155,7 +155,8 @@ def register(app):
     def create(cmd: New, request: Request):
         def action(tx):
             if cmd.writer_id is not None:
-                from app.infrastructure.edit import note_proof, check
+                from app.infrastructure.edit import check
+                from app.modules.notes.proofs import note_proof
                 current = note_proof(db, tx.conn, tx.library, notes.get(tx.conn, tx.lid, cmd.note_id))
                 check(cmd, current, current["revision"])
                 require(cmd.authorization_version == current["authorization_version"] and cmd.writer_id,

@@ -29,6 +29,50 @@ def test_bulk_snapshot_excludes_deleted(client):
     assert c.get("/api/v1/sync/note-bundles", params={"note_ids": n}).json()["data"]["notes"] == []
 
 
+def test_batch_edit_proofs_keep_each_notes_tag_scope(client):
+    from sqlalchemy import event
+    from app.core.types import uid
+
+    ids = []
+    expected = {}
+    for i in range(12):
+        n = post(client, "/notes", title=str(i)).json()["data"]
+        url = "/api/v1/notes/" + n["id"]
+        if i % 3:
+            changed = client.patch(url + "/metadata", json=dict(
+                operation_id=uid(), library_id=n["library_id"], library_epoch=client.epoch,
+                edit_token=n["edit_token"], expected_revision="1",
+                new_tag_names=["共用", str(i)],
+            ))
+            assert changed.status_code == 200
+        ids.append(n["id"])
+        expected[n["id"]] = client.get(url).json()["data"]
+
+    def query_count(subset):
+        statements = []
+
+        def observe(conn, cursor, statement, *args):
+            statements.append(statement)
+
+        engine = client.app.state.db.engine
+        event.listen(engine, "before_cursor_execute", observe)
+        try:
+            page = client.get("/api/v1/sync/note-bundles", params={"note_ids": ",".join(subset)})
+        finally:
+            event.remove(engine, "before_cursor_execute", observe)
+        rows = page.json()["data"]["notes"]
+        assert {r["id"] for r in rows} == set(subset)
+        for row in rows:
+            detail = expected[row["id"]]
+            for k in ("state_hash", "edit_token", "authorization_version", "revision", "tree_revision"):
+                assert row[k] == detail[k]
+            assert sorted(zip(row["tag_ids"], row["tags"])) == sorted(zip(detail["tag_ids"], detail["tags"]))
+        assert sum("library_heads.authorization_version" in s for s in statements) == 1
+        return len(statements)
+
+    assert query_count(ids[:1]) == query_count(ids)
+
+
 def test_catalog_watermark(client):
     post(client, "/notes", title="before")
     start = client.get("/api/v1/sync/catalog").json()["data"]["start_cursor"]

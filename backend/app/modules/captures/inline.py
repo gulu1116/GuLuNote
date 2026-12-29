@@ -8,7 +8,7 @@ from sqlalchemy import delete, select
 
 from app.core.errors import require
 from app.core.types import uid
-from app.infrastructure.edit import note_proof
+from app.modules.notes.proofs import note_proof
 from app.infrastructure.uow import locked_tx
 from app.main import response
 from app.modules.catalog.queries import blocked_folders

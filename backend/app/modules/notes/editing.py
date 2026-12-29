@@ -7,7 +7,8 @@ from sqlalchemy import delete, select, update
 from app.platform.files import file_sha256
 from app.core.errors import require
 from app.core.types import content_hash, digest, iso, name_parts, now, uid
-from app.infrastructure.edit import note_proof, check
+from app.infrastructure.edit import check
+from app.modules.notes.proofs import note_proof
 from app.infrastructure.schema import events, heads
 from app.modules.assets.schema import assets
 from app.modules.catalog.schema import note_tags, sections, tags

@@ -12,7 +12,9 @@ from sqlalchemy import select, update
 
 from app.core.errors import Problem, require
 from app.core.types import Input, digest, iso, now, uid
-from app.infrastructure.edit import check, note_proof, proof, task_proof
+from app.infrastructure.edit import check, proof
+from app.modules.notes.proofs import note_proof
+from app.modules.tasks.links import task_proof
 from app.infrastructure.schema import events
 from app.infrastructure.uow import locked_tx, transact
 from app.main import respond, response

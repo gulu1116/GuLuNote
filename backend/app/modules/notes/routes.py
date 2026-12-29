@@ -8,7 +8,8 @@ from app.main import response, respond, valid_session
 from app.infrastructure import lan_scope
 from app.infrastructure.runtime_gate import session_secret
 from app.infrastructure.uow import transact
-from app.infrastructure.edit import note_proof, check
+from app.infrastructure.edit import check
+from app.modules.notes.proofs import note_proof
 from app.infrastructure.schema import heads
 from app.modules.catalog.schema import tags, note_tags
 from app.modules.properties import NoteType, TextFields
@@ -313,7 +314,7 @@ def register(app):
         def action(tx):
             if kind == "task":
                 from app.modules.tasks import links, service as task_service
-                from app.infrastructure.edit import task_proof
+                from app.modules.tasks.links import task_proof
                 old = task_service.find(tx.conn, tx.lid, id)
                 check(cmd, task_proof(db, tx.conn, tx.library, old), cmd.expected_revision)
                 task_service.transition(tx, old, "restore")
