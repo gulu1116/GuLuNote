@@ -17,6 +17,7 @@ import {
   Meter,
   formatNumber,
   type Bin,
+  type Segment,
 } from "../components/Charts";
 
 export type TimeData = {
@@ -73,6 +74,29 @@ const duration = (seconds: number) => {
   const rest = minutes % 60;
   return Math.floor(minutes / 60) + " 小时" + (rest ? " " + rest + " 分" : "");
 };
+const dateGroup = (left: number) =>
+  !left ? "today" : left > 0 ? "upcoming" : "past";
+
+function dateMetrics(dates: NonNullable<TimeData["dates"]>) {
+  const metric = (label: string, icon: string, tone: Tone) => ({
+    label,
+    icon,
+    tone,
+    value: 0,
+  });
+  const cards = {
+    today: metric("今天", "spark", "rose"),
+    upcoming: metric("将到", "calendar", "blue"),
+    past: metric("已过", "history", "slate"),
+    repeated: metric("每年重复", "refresh", "violet"),
+  };
+  for (const day of dates) {
+    cards[dateGroup(day.left)].value++;
+    if (day.repeated) cards.repeated.value++;
+  }
+  return cards;
+}
+
 const DAY = 86400000;
 /** 把逐日数据按区间长度汇总为日、周、月或年，返回柱状图的列。 */
 function series(
@@ -279,6 +303,7 @@ export default function TimeReport({
   const length = spanDays(start, end);
   const calendar = length > 14;
   const wordDays = view === "words" && words ? Object.entries(words) : [];
+  const dateCards = view === "dates" && dates && dateMetrics(dates);
   function select(key: string) {
     const next = new URLSearchParams(params);
     next.set("view", key);
@@ -410,7 +435,6 @@ export default function TimeReport({
                     icon="chart"
                     tone="blue"
                     span={2}
-                    index={0}
                     action={
                       <Link to="/tools/focus">
                         打开专注计时 <Icon name="arrow" />
@@ -468,6 +492,22 @@ export default function TimeReport({
         {view === "habits" &&
           h &&
           (() => {
+            const counts: (Segment & { icon: string })[] = [
+              {
+                key: "done",
+                name: "打卡",
+                icon: "check",
+                tone: "teal",
+                value: h.done,
+              },
+              {
+                key: "due",
+                name: "应打",
+                icon: "calendar",
+                tone: "slate",
+                value: h.due,
+              },
+            ];
             const trend = series(
               h.days.map((d): [string, number, number] => [
                 d.day,
@@ -477,24 +517,16 @@ export default function TimeReport({
               start,
               end,
               today,
-              2,
+              counts.length,
             );
             return (
               <>
                 <Kpis
                   items={[
-                    {
-                      label: "打卡",
-                      value: h.done,
-                      icon: "check",
-                      tone: "teal",
-                    },
-                    {
-                      label: "应打",
-                      value: h.due,
-                      icon: "calendar",
-                      tone: "slate",
-                    },
+                    ...counts.map(({ name, ...item }) => ({
+                      ...item,
+                      label: name,
+                    })),
                     {
                       label: "完成率",
                       value: pct(h.done, h.due),
@@ -516,7 +548,6 @@ export default function TimeReport({
                     icon="chart"
                     tone="teal"
                     span={2}
-                    index={0}
                     action={
                       <Link to="/tools/habits">
                         打开打卡周历 <Icon name="arrow" />
@@ -526,30 +557,10 @@ export default function TimeReport({
                     <BarChart
                       label="打卡次数"
                       bins={trend.bins}
-                      series={[
-                        { name: "打卡", tone: "teal" },
-                        { name: "应打", tone: "slate" },
-                      ]}
+                      series={counts}
                       unit=" 次"
                       empty="本期没有打卡记录"
-                      legend={
-                        <Legend
-                          items={[
-                            {
-                              key: "done",
-                              name: "打卡",
-                              tone: "teal",
-                              value: h.done,
-                            },
-                            {
-                              key: "due",
-                              name: "应打",
-                              tone: "slate",
-                              value: h.due,
-                            },
-                          ]}
-                        />
-                      }
+                      legend={<Legend items={counts} />}
                     />
                   </Insight>
                   <Insight
@@ -572,25 +583,25 @@ export default function TimeReport({
                               </span>
                             </div>
                             {t.start_day <= end && (
-                              <Meter value={t.done} max={t.due} tone="teal" />
-                            )}
-                            {t.start_day <= end && (
-                              <p>
-                                <span className="chip" data-tone="amber">
-                                  连续 {t.current} 天
-                                </span>
-                                <span className="chip" data-tone="slate">
-                                  最长 {t.longest} 天
-                                </span>
-                                <small>
-                                  {t.due > t.done
-                                    ? "漏打 " + (t.due - t.done) + " 次 · "
-                                    : ""}
-                                  {t.last_day
-                                    ? "上次 " + t.last_day
-                                    : "暂无打卡"}
-                                </small>
-                              </p>
+                              <>
+                                <Meter value={t.done} max={t.due} tone="teal" />
+                                <p>
+                                  <span className="chip" data-tone="amber">
+                                    连续 {t.current} 天
+                                  </span>
+                                  <span className="chip" data-tone="slate">
+                                    最长 {t.longest} 天
+                                  </span>
+                                  <small>
+                                    {t.due > t.done
+                                      ? "漏打 " + (t.due - t.done) + " 次 · "
+                                      : ""}
+                                    {t.last_day
+                                      ? "上次 " + t.last_day
+                                      : "暂无打卡"}
+                                  </small>
+                                </p>
+                              </>
                             )}
                           </li>
                         ))}
@@ -603,36 +614,9 @@ export default function TimeReport({
               </>
             );
           })()}
-        {view === "dates" && dates && (
+        {dateCards && dates && (
           <>
-            <Kpis
-              items={[
-                {
-                  label: "今天",
-                  value: dates.filter((d) => !d.left).length,
-                  icon: "spark",
-                  tone: "rose",
-                },
-                {
-                  label: "将到",
-                  value: dates.filter((d) => d.left > 0).length,
-                  icon: "calendar",
-                  tone: "blue",
-                },
-                {
-                  label: "已过",
-                  value: dates.filter((d) => d.left < 0).length,
-                  icon: "history",
-                  tone: "slate",
-                },
-                {
-                  label: "每年重复",
-                  value: dates.filter((d) => d.repeated).length,
-                  icon: "refresh",
-                  tone: "violet",
-                },
-              ]}
-            />
+            <Kpis items={Object.values(dateCards)} />
             <div className="insights">
               <Insight
                 title="倒数与纪念"
@@ -649,11 +633,7 @@ export default function TimeReport({
                 {dates.length ? (
                   <ul className="date-rows">
                     {dates.map((d) => {
-                      const tone: Tone = !d.left
-                        ? "rose"
-                        : d.left > 0
-                          ? "blue"
-                          : "slate";
+                      const { tone } = dateCards[dateGroup(d.left)];
                       return (
                         <li key={d.id}>
                           <span className="date-badge" data-tone={tone}>
@@ -734,7 +714,6 @@ export default function TimeReport({
                     icon="chart"
                     tone="violet"
                     span={wide || !calendar ? 3 : 2}
-                    index={0}
                   >
                     <BarChart
                       label="字数变化"
@@ -826,7 +805,6 @@ export default function TimeReport({
                     icon="history"
                     tone="amber"
                     span={3}
-                    index={0}
                   >
                     <HourStrip
                       values={a.hours}

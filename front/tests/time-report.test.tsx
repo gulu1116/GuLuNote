@@ -39,6 +39,23 @@ it("groups active minutes from Sunday through leap day by UTC weekday", () => {
   expect(html).toContain("增加 62.5%");
 });
 
+it("counts recurring dates independently of their position relative to today", () => {
+  const html = report("dates", {
+    dates: [-1, 0, 1, 2].map((left, i) => ({
+      left,
+      repeated: i !== 2,
+      title: "纪念" + i,
+      id: String(i),
+      date: "2024-03-" + String(9 + i).padStart(2, "0"),
+    })),
+  });
+  const values = html.matchAll(/class="kpi-main"><strong>(\d+)</g);
+  expect(Array.from(values, (m) => m[1])).toEqual(["1", "2", "1", "3"]);
+  expect(html).toContain('class="date-left" data-tone="slate">已过 1 天');
+  expect(html).toContain('class="date-left" data-tone="rose">今天');
+  expect(html).toContain('class="date-left" data-tone="blue">还有 2 天');
+});
+
 it("keeps negative, zero and unrecorded writing days distinct", () => {
   const html = report("words", {
     words: { "2024-02-29": -12, "2024-03-02": 0 },
