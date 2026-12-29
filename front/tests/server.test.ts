@@ -147,6 +147,24 @@ beforeEach(async () => {
   await server.loadServer();
 });
 
+it("reads just the missing paste source and rejects mismatched asset information", async () => {
+  const data = {
+    id: "photo",
+    owner_note_id: "original",
+    original_name: "散步.png",
+    mime: "image/png",
+  };
+  const read = vi.fn(async () => Response.json({ data }));
+  vi.stubGlobal("fetch", read);
+  expect(await server.readAssetInfo(data.id)).toEqual({
+    noteId: "original",
+    name: "散步.png",
+    type: "image/png",
+  });
+  expect(read).toHaveBeenCalledWith("/api/v1/assets/photo", expect.anything());
+  await expect(server.readAssetInfo("different")).rejects.toThrow("附件已变化");
+});
+
 it("overlaps tasks and settings but rejects a library switch before committing the snapshot", async () => {
   const original = fetch;
   let resume!: () => void;
@@ -3130,6 +3148,47 @@ it.each(["late", "empty", "reverse", "single", "local"])(
     expect(disk).toEqual(ids.map(() => String(r).repeat(3)));
     expect(bodies).toEqual(ids.map((id) => id + "-" + r));
     expect(await db.get("drafts", editor.key)).toEqual(draft);
+  },
+);
+
+it.each(["created", "received", "finalized"])(
+  "cancels unfinished ordinary uploads but keeps linked attachments (%s)",
+  async (state) => {
+    const { anchor, checksum } = await import("../src/data/upload-anchor");
+    const { local } = await import("../src/data/note-cache");
+    const db = await local;
+    const editor = openEditor((await server.loadServer()).notes[0]);
+    const file = new File(["text"], "草稿.txt", { type: "text/plain" });
+    const slot = anchor(file, epoch, note.id, editor.writer, 0, editor.origin);
+    slot.uploadId = "text-upload";
+    slot.hash = await checksum(file);
+    const key = "upload:" + slot.id;
+    await db.put("state", slot, key);
+    const original = fetch;
+    const cancel = vi.fn(() => Response.json({ data: { state: "cancelled" } }));
+    vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+      if (url.endsWith("/uploads/text-upload/cancel")) return cancel();
+      if (url.includes("/uploads/text-upload?"))
+        return Response.json({
+          data: {
+            state,
+            note_id: note.id,
+            received_bytes: file.size,
+            sha256: slot.hash,
+            asset_id: state === "finalized" ? "linked" : undefined,
+          },
+        });
+      return original(url, options);
+    });
+    await server.resolveUploadSlot(
+      slot,
+      true,
+      editor.writer,
+      () => true,
+      async () => true,
+    );
+    expect(cancel).toHaveBeenCalledTimes(state === "finalized" ? 0 : 1);
+    expect(await db.get("state", key)).toBeUndefined();
   },
 );
 

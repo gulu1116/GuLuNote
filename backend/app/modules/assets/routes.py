@@ -337,6 +337,14 @@ def register(app):
                 require(all(current[k] == a[k] for k in fields), "ASSET_DELETED", "附件不可用", 410)
             yield _DownloadResponse(snapshot, info, Path(a["original_name"]).name)
 
+    @app.get("/api/v1/assets/{id}")
+    def asset_info(id: str, request: Request):
+        # 跨笔记粘贴时，来源笔记未必在本页缓存中。沿用下载时的可见性检查。
+        a = downloadable(id)
+        return response(request, {
+            key: a[key] for key in ("id", "owner_note_id", "original_name", "mime")
+        })
+
     @app.get("/api/v1/assets/{id}/download")
     def download(result=Depends(verified_download, scope="request")):
         return result

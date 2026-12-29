@@ -34,6 +34,34 @@ def body(client, upload_id):
     )
 
 
+def test_asset_info_for_paste_checks_owner_and_excludes_storage_details(client):
+    from test_note_recovery import scope
+
+    note, upload_id = upload(client)
+    assert body(client, upload_id).is_success
+    aid = post(client, f"/uploads/{upload_id}/complete").json()["data"]["asset_id"]
+    row = client.get(f"/api/v1/notes/{note}").json()["data"]
+    assert client.put(
+        f"/api/v1/notes/{note}/content",
+        json=dict(
+            scope(row), operation_id=uid(), writer_id=uid(), client_seq="1",
+            base_revision=row["revision"], base_content_hash=row["content_hash"],
+            title=row["title"], markdown=f"![图](asset:{aid})", save_kind="auto",
+        ),
+    ).is_success
+    path = f"/api/v1/assets/{aid}"
+    assert client.get(path).json()["data"] == {
+        "id": aid,
+        "owner_note_id": note,
+        "original_name": "sample.img",
+        "mime": "application/octet-stream",
+    }
+    preview = post(client, "/deletion-previews", target_type="note", target_id=note).json()["data"]
+    result = post(client, "/deletions", preview_token=preview["preview_token"])
+    assert result.is_success, result.json().get("error", {}).get("code")
+    assert client.get(path).status_code == client.get(path + "/download").status_code == 410
+
+
 def test_cancelled_upload_cannot_be_republished_by_late_receiver(client, db, monkeypatch):
     from app.modules.assets import routes
 

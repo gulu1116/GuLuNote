@@ -42,7 +42,7 @@ import {
   registerLeaveGuard,
   registerPendingEditor,
 } from "../data/pending-editor";
-import { exportServer, uploadServer } from "../data/server";
+import { exportServer, readAssetInfo, uploadServer } from "../data/server";
 import { copyPastedAssets } from "../lib/asset-copy";
 import { useEffect, useRef, useState, lazy, Suspense } from "react";
 import { useParams, useSearchParams, useNavigate } from "react-router-dom";
@@ -858,10 +858,11 @@ function NoteEditor({
   };
   const paste = async (text: string) =>
     copyPastedAssets(text, async (id) => {
-      const asset = data!.assets.find((a) => a.id === id);
-      if (!asset) throw Error("资源尚未加载或已删除，请刷新后重新粘贴。");
+      const cached = data!.assets.find((a) => a.id === id);
+      const asset = cached ?? (demoMode ? undefined : await readAssetInfo(id));
+      if (!asset) throw Error("找不到原附件，请确认来源笔记仍可用。");
       if (asset.noteId === note.id) return id;
-      let blob = asset.blob;
+      let blob = cached?.blob;
       if (!blob) {
         const response = await fetch(`/api/v1/assets/${id}/download`);
         if (!response.ok) throw Error("源资源不可读取，未插入失效引用。");

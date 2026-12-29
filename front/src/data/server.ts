@@ -821,6 +821,24 @@ async function fetchServer(): Promise<LibraryData> {
   sanitizeKnowledgeCache(state, epoch);
   return state;
 }
+
+export async function readAssetInfo(id: string) {
+  const scope = recoveryScope();
+  const item = await api<{
+    id: string;
+    owner_note_id: string | null;
+    original_name: string;
+    mime: string;
+  }>("/assets/" + encodeURIComponent(id));
+  if (item.id !== id || scope !== recoveryScope())
+    throw Error("资料库或附件已变化，请重新粘贴。");
+  return {
+    noteId: item.owner_note_id,
+    name: item.original_name,
+    type: item.mime,
+  };
+}
+
 function appendBundle(
   batch: any,
   roots: any[],
@@ -2150,7 +2168,7 @@ async function cancelPending(slot: UploadAnchor, valid: () => boolean) {
     noteId: note_id,
     uploadId,
   } = slot;
-  if (!uploadId || !slot.edit_token || !slot.mime.startsWith("image/")) return;
+  if (!uploadId || !slot.edit_token) return;
   const scope = { library_id, library_epoch, authorization_version };
   checkScope(await connect(), scope as Origin);
   if (!library_id || !slot.hash || (await checksum(slot.blob)) !== slot.hash)
@@ -2178,6 +2196,8 @@ async function cancelPending(slot: UploadAnchor, valid: () => boolean) {
     !current.asset_id
   )
     throw Error("无法核对上传，已保留占用");
+  // 已完成的普通附件独立挂在笔记上，取消插入不能解除附件关系。
+  if (!slot.mime.startsWith("image/")) return;
   const db = await local;
   const tx = db.transaction(["outbox", "drafts"]);
   const queued = await tx.objectStore("outbox").getAll();

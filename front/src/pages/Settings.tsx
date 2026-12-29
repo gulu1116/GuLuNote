@@ -428,8 +428,8 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
       {tab === "editor" && (
         <>
           <p className="inline-note">
-            默认使用 Markdown 源码。停止输入 3
-            秒后自动保存，手动保存时创建版本。
+            有正文的笔记默认打开预览，空白笔记可直接输入。停止输入 3
+            秒后自动保存，也可以手动创建历史版本。
           </p>
           <div className="settings-fields">
             <fieldset>
