@@ -5,7 +5,8 @@ from zoneinfo import ZoneInfo
 from app.modules import features
 from sqlalchemy import select, update, func
 from app.core.errors import require, Problem
-from app.core.types import now, uid, digest
+from app.core.types import Command, now, uid, digest
+from .commands import Analysis, ApplySelection
 from app.infrastructure.schema import jobs
 from app.worker.queue import enqueue, publish
 from app.worker.registry import handlers
@@ -266,7 +267,6 @@ def preview(db, tx, rule):
 
 def prepare(db, tx, job):
     from . import service
-    from .routes import Analysis
 
     payload = job["payload_json"]
     try:
@@ -354,7 +354,6 @@ def after_analysis(tx, job, result):
 
 
 def apply_rule(tx, job):
-    from .routes import Apply
     from .organization import apply_automatic
 
     rule = validate_job(tx, job["payload_json"])
@@ -379,16 +378,15 @@ def apply_rule(tx, job):
     )
     if note["folder_id"] == rule["target_folder_id"] and set(rule["tag_names_json"]) <= existing:
         return {"skipped": "位置和标签已符合规则"}
-    cmd = Apply(
-        operation_id=job["payload_json"]["operation_id"],
-        library_epoch=tx.epoch,
+    operation = Command(operation_id=job["payload_json"]["operation_id"], library_epoch=tx.epoch)
+    cmd = ApplySelection(
         source_revision=str(a["source_revision"]),
         tree_revision=str(a["tree_revision"]),
         content_hash=a["content_hash"],
         folder_id=rule["target_folder_id"],
         tag_names=rule["tag_names_json"],
     )
-    return apply_automatic(tx, a, cmd, note)
+    return apply_automatic(tx, a, cmd, note, operation.operation_id)
 
 
 def run_prepare(db, job):

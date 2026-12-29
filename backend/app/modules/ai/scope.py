@@ -5,10 +5,9 @@ import time
 from uuid import UUID, uuid5
 
 from sqlalchemy import select, update
-from pydantic import StrictInt
 
 from app.platform.files import file_sha256
-from app.core.types import Command, Counter, digest
+from app.core.types import digest
 from app.core.errors import Problem, require
 from app.infrastructure import lan_scope
 from app.infrastructure.edit import proof
@@ -19,18 +18,13 @@ from app.modules.catalog.service import paths_for
 from app.modules.notes import editing, service as notes
 from app.modules.notes.proofs import note_proofs
 from app.worker.queue import fenced
+from .commands import Analysis, BatchSelection, Question
 from . import configuration
 from . import service, provider, codex, agent, automation
 from .analysis_context import directory_index, split_document, part_messages, MAX_PARTS
 from .schema import requests, citations, collections
 
 CHANGED = "资料、路径、历史或授权已变化，请重新选择并预览"
-
-
-class Confirmed(Command):
-    expected_provider_revision: Counter | None = None
-    expires: StrictInt | None = None
-    confirmation: str | None = None
 
 
 def validate_collection(tx, scope):
@@ -138,9 +132,6 @@ def originals(db, evidence):
 
 
 def review(db, tx, cmd, preview=False):
-    from .routes import Question, Analysis
-    from .organization_routes import Batch
-
     state = features.authorize(tx)
     require(preview or (cmd.confirmation and cmd.expires), "UPGRADE_REQUIRED",
             "请保留输入，升级后重新选择并预览", 409)
@@ -154,7 +145,7 @@ def review(db, tx, cmd, preview=False):
         "UNVERIFIED", "请在部署机确认服务", 403)
     paths = directories = None
     originals_by_id = {}
-    if isinstance(cmd, Batch):
+    if isinstance(cmd, BatchSelection):
         require(len(set(cmd.note_ids)) == len(cmd.note_ids), "INVALID_INPUT", "笔记不可重复", 422)
         rows = notes.get_many(tx.conn, tx.lid, cmd.note_ids)
         paths = paths_for(tx.conn, tx.lid, [n["folder_id"] for n in rows])
@@ -210,8 +201,6 @@ def review(db, tx, cmd, preview=False):
 
 
 def recheck(tx, job, db):
-    from .routes import Question, Analysis
-
     payload = job["payload_json"]
     frozen = payload.get("frozen")
     require(frozen and job["epoch"] == tx.epoch and job["library_id"] == tx.lid

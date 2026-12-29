@@ -134,9 +134,7 @@ def selected_content(db, tx, cmd, state, line):
 
 
 def preview(db, tx, cmd):
-    from .routes import verify
-
-    verify(tx, cmd)
+    access.verify(tx, cmd)
     row, state = source(db, tx, cmd.source_type, cmd.source_id)
     check(cmd, state, cmd.expected_revision)
     if cmd.line_id:

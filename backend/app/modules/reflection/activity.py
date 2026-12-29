@@ -87,7 +87,7 @@ def stats(conn, lib, start, end):
 
         out["habits"] = summary(conn, lib, start, end)
     if flags["occasions_enabled"]["value"]:
-        from app.modules.occasions.routes import occurrence
+        from app.modules.occasions.dates import occurrence
         from app.modules.occasions.schema import occasions as o
 
         days = []

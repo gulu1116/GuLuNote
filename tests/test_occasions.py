@@ -1,6 +1,7 @@
 from datetime import date, datetime
 from app.core.types import uid
-from app.modules.occasions.routes import occurrence, rules, Schedule
+from app.modules.occasions.dates import occurrence
+from app.modules.occasions.routes import rules, Schedule
 from app.modules.tasks.dates import Clock
 
 

@@ -12,7 +12,7 @@ from app.infrastructure.uow import locked_tx, transact
 from app.main import response, respond
 from app.modules import features
 from app.modules.ai import actions
-from app.modules.ai.action_routes import CreateAction
+from app.modules.ai.commands import ActionInput
 from app.modules.ai.history import readable
 from app.modules.ai.schema import requests, citations
 from app.modules.captures import inline, conversion
@@ -207,10 +207,7 @@ def apply(db, tx, id, cmd):
             output = actions.create(
                 tx,
                 item["request_id"],
-                CreateAction(
-                    operation_id=tx.operation_id,
-                    library_id=tx.lid,
-                    library_epoch=tx.epoch,
+                ActionInput(
                     kind="task",
                     item_index=item["index"],
                     title=choice.title,

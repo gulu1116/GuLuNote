@@ -48,7 +48,7 @@ def register(app):
         with db.gate.shared(), db.engine.begin() as conn:
             tx = locked_tx(db, conn)
             access.permit(tx, "capture")
-            verify(tx, cmd)
+            access.verify(tx, cmd)
             row, state = service.original(db, tx, id, cmd)
             return response(request, service.time_preview(db, tx, row, state, cmd), tx.epoch)
 
@@ -102,10 +102,3 @@ def register(app):
     reflection.register(app)
     inline.register(app)
     conversion.register(app)
-
-
-def verify(tx, cmd):
-    require((cmd.library_id, cmd.library_epoch) == (tx.lid, tx.epoch),
-            "LIBRARY_EPOCH_CHANGED", "Reconnect to the library")
-    require(cmd.authorization_version == str(tx.head["authorization_version"]),
-            "AUTHORIZATION_CHANGED", "Check permissions", 403)

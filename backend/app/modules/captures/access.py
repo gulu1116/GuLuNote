@@ -8,6 +8,13 @@ from app.modules.tasks import service as tasks
 from .schema import captures, conversions
 
 
+def verify(tx, cmd):
+    require((cmd.library_id, cmd.library_epoch) == (tx.lid, tx.epoch),
+            "LIBRARY_EPOCH_CHANGED", "Reconnect to the library")
+    require(cmd.authorization_version == str(tx.head["authorization_version"]),
+            "AUTHORIZATION_CHANGED", "Check permissions", 403)
+
+
 def enabled(tx, key):
     return features.local(tx.conn, tx.library)[key + "_enabled"]["value"] is True
 

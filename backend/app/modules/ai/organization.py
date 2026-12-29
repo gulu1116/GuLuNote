@@ -90,9 +90,9 @@ def _target(tx, a, cmd):
     return location(tx, target), created_folders
 
 
-def apply_automatic(tx, analysis, cmd, note):
+def apply_automatic(tx, analysis, cmd, note, operation_id):
     _applicable(tx, analysis, cmd, note)
-    return _apply(tx, cmd, analysis, note, automatic=True)
+    return _apply(tx, cmd, analysis, note, operation_id, automatic=True)
 
 
 def apply_analysis(db, tx, id, cmd):
@@ -102,7 +102,7 @@ def apply_analysis(db, tx, id, cmd):
     analysis = tx.conn.execute(select(analyses).where(analyses.c.id == id)).mappings().first()
     _applicable(tx, analysis, cmd, note)
     note.update(editing.labels(tx.conn, tx.lid, [note["id"]])[note["id"]])
-    return _apply(tx, cmd, analysis, note)
+    return _apply(tx, cmd, analysis, note, cmd.operation_id)
 
 
 def apply_group(db, tx, items):
@@ -135,15 +135,14 @@ def apply_group(db, tx, items):
         try:
             with tx.conn.begin_nested():
                 # 外层命令统一去重，每篇保留独立的可撤销记录。
-                item = cmd.model_copy(update={"operation_id": uid()})
-                results[rid] = _apply(tx, item, a, note, existing[note["id"]])
+                results[rid] = _apply(tx, cmd, a, note, uid(), existing[note["id"]])
         except Problem as exc:
             tx.head = head
             results[rid] = {"error": exc.code}
     return {"items": results}
 
 
-def _apply(tx, cmd, a, n, existing_tags=None, *, automatic=False):
+def _apply(tx, cmd, a, n, operation_id, existing_tags=None, *, automatic=False):
     if existing_tags is None:
         existing_tags = current_tags(tx, [n["id"]])[n["id"]]
     tag_ids = [*cmd.tag_ids, *(editing.tag_id(tx, name) for name in cmd.tag_names)]
@@ -177,7 +176,7 @@ def _apply(tx, cmd, a, n, existing_tags=None, *, automatic=False):
 
     tx.conn.execute(
         operations.insert().values(
-            id=cmd.operation_id,
+            id=operation_id,
             library_id=tx.lid,
             epoch=tx.epoch,
             note_id=n["id"],
@@ -194,7 +193,7 @@ def _apply(tx, cmd, a, n, existing_tags=None, *, automatic=False):
             },
         )
     )
-    return {"applied": True, "operation_id": cmd.operation_id}
+    return {"applied": True, "operation_id": operation_id}
 
 
 def undo(tx, id):

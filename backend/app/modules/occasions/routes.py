@@ -17,6 +17,7 @@ from app.modules.tasks.schema import tasks
 from app.modules.reminders import service as reminders
 from .schema import occasions as o
 from . import handoff
+from .dates import occurrence
 
 
 class Occasion(Command):
@@ -36,21 +37,6 @@ class Schedule(Expected):
     day: date
     clock: str = Field("09:00", pattern="^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
     offsets: list[Literal[0, 1, 2, 3, 7]] = Field(default_factory=list, max_length=5)
-
-
-def occurrence(target, rule, today):
-    if rule == "once" or target >= today:
-        return target
-    for year in range(today.year, today.year + 9):
-        try:
-            day = target.replace(year=year)
-        except ValueError:
-            if rule == "leap_only":
-                continue
-            day = date(year, 2, 28)
-        if day >= today:
-            return day
-    raise ValueError("No valid date")
 
 
 def info(cmd):

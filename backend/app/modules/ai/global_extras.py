@@ -192,7 +192,7 @@ def _matching(tx, kind, question, limit, today=None, start=None, end=None, ident
     if kind == "habit":
         return _habits(tx, rows, start, end, today)
     if kind == "occasion":
-        from app.modules.occasions.routes import occurrence
+        from app.modules.occasions.dates import occurrence
 
         dates = []
         for row in rows:

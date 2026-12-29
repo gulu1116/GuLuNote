@@ -1,24 +1,18 @@
 """Batch creation and reversible organization endpoints."""
 
-from typing import Literal
-from pydantic import Field
 from fastapi import Request, Query
 from sqlalchemy import select
 from app.core.types import Empty, uid, now, iso
 from app.core.errors import require
 from app.infrastructure.uow import transact
+from .commands import BATCH_LIMIT, BatchSelection, Confirmed
 from .history import readable, snapshots
 from app.main import response, respond
 from .schema import batches, operations, organization_drafts
 from . import service, organization, scope
 
-BATCH_LIMIT = 20
-
-
-class Batch(scope.Confirmed):
-    note_ids: list[str] = Field(min_length=1, max_length=BATCH_LIMIT)
-    provider_id: str
-    mode: Literal["basic", "agent"] = "basic"
+class Batch(BatchSelection, Confirmed):
+    pass
 
 
 def register(app):

@@ -1,6 +1,3 @@
-from datetime import date
-from typing import Literal
-from pydantic import Field
 from fastapi import Request
 from sqlalchemy import select
 from app.core.types import Command, iso
@@ -8,18 +5,13 @@ from app.core.errors import require
 from app.infrastructure.uow import transact
 from app.main import response, respond
 from .schema import artifacts, requests, citations
+from .commands import ActionInput
 from .history import readable
 from . import actions
 
 
-class CreateAction(Command):
-    kind: Literal["task", "note"]
-    item_index: int = Field(default=0, ge=0, le=19)
-    title: str = Field(default="", max_length=512)
-    body: str | None = Field(default=None, max_length=100000)
-    folder_id: str | None = None
-    plan_date: date | None = None
-    due_date: date | None = None
+class CreateAction(ActionInput, Command):
+    pass
 
 
 def register(app):

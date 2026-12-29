@@ -12,6 +12,7 @@ from app.core.errors import require
 from app.main import response, respond
 from app.infrastructure.uow import transact
 from . import configuration
+from .commands import Analysis, ApplySelection, Question
 from .history import readable, snapshots
 from app.infrastructure.schema import jobs
 from app.modules.notes import service as notes
@@ -65,36 +66,8 @@ class ProviderTest(Expected):
     agent_test: bool = False
 
 
-class Question(scope.Confirmed):
-    mode: Literal["basic", "agent"] | None = None
-    question: str = Field(min_length=1, max_length=20000)
-    scope: dict = Field(default_factory=lambda: {"kind": "all"})
-    provider_id: str
-    session_id: str | None = None
-    selection: dict | None = None
-    target_note_id: str | None = None
-    target_revision: Counter | None = None
-    workflow: Literal["general", "compare", "decisions", "weekly", "project", "study", "rewrite", "collection"] = "general"
-
-
-class Analysis(scope.Confirmed):
-    mode: Literal["basic", "agent"] = "basic"
-    note_id: str
-    source_revision: Counter
-    provider_id: str
-    requested_outputs: list[str] = ["summary", "keywords", "tags", "folder"]
-
-
-class Apply(Command):
-    manual_selection: bool = False
-    target_path: list[str] | None = None
-    source_revision: Counter
-    tree_revision: Counter
-    content_hash: str
-    folder_id: str | None = None
-    tag_ids: list[str] = []
-    tag_names: list[str] = Field(default_factory=list, max_length=30)
-    new_folder_proposal: dict | None = None
+class Apply(ApplySelection, Command):
+    pass
 
 
 class ApplyGroup(Command):
