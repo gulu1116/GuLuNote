@@ -22,7 +22,7 @@ import {
 } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { type Note, type Section, sectionNames } from "../data/types";
-import { folderPath } from "../lib/domain";
+import { folderPath, noteTags } from "../lib/domain";
 import { FolderTree } from "../components/FolderTree";
 export { FolderSelect } from "../components/FolderPicker";
 import {
@@ -606,7 +606,7 @@ export function Library() {
                   <option value="">所有标签</option>
                   {(d.listingGeneration
                     ? tagOptions().map((t) => t.name)
-                    : [...new Set(d.notes.flatMap((n) => n.tags))]
+                    : noteTags(d.notes)
                   ).map((t) => (
                     <option key={t}>{t}</option>
                   ))}

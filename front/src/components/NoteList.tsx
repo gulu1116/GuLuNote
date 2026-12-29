@@ -30,102 +30,99 @@ export function NoteList({
   const [renaming, setRenaming] = useState<Note | null>(null);
   const [detail, setDetail] = useState<Note | null>(null);
   const navigate = useNavigate();
+  const selection = new Set(selected);
   return (
     <>
       {notes.length ? (
-        notes.map((n) => (
-          <div
-            className={`note-row-wrap ${selected?.includes(n.id) ? "note-selected" : ""}`}
-            key={n.id}
-          >
-            {onSelect && (
-              <input
-                className="note-select"
-                type="checkbox"
-                aria-label={`选择笔记${n.title}`}
-                checked={selected?.includes(n.id) || false}
-                onChange={() => {}}
-                onClick={(e) => onSelect(n.id, e.shiftKey)}
-              />
-            )}
-            <button
-              className="note-row"
-              data-note-id={n.id}
-              draggable
-              onDragEnd={() => {
-                if (dragNote) dragNote.current = undefined;
-              }}
-              onDragStart={(e) => {
-                if (dragNote && !e.defaultPrevented) dragNote.current = n;
-                e.dataTransfer.setData(
-                  "application/x-gulunote-tree",
-                  JSON.stringify({ kind: "note", id: n.id }),
-                );
-                e.dataTransfer.effectAllowed = "move";
-              }}
-              onClick={(e) =>
-                onSelect
-                  ? onSelect(n.id, e.shiftKey)
-                  : navigate(`/notes/${n.id}`)
-              }
-              onContextMenu={(e) => {
-                e.preventDefault();
-                setMenu({ note: n, anchor: e.currentTarget });
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "F2") {
-                  e.preventDefault();
-                  setRenaming(n);
-                }
-              }}
+        notes.map((n) => {
+          const checked = selection.has(n.id);
+          const path = n.displayPath || folderPath(data!.folders, n.folderId, n.section);
+          return (
+            <div
+              className={`note-row-wrap ${checked ? "note-selected" : ""}`}
+              key={n.id}
             >
-              <span className="row-title" title={n.title}>
-                {n.title}
-                {n.pinned && <Icon name="pin" />}
-                {n.favorite && (
-                  <span title="已收藏" aria-label="已收藏">
-                    ★
-                  </span>
-                )}
-              </span>
-              {!compact && (
-                <p>
-                  {excerpt(n.bodyLoaded === false ? n.excerpt || "" : n.body)}
-                </p>
+              {onSelect && (
+                <input
+                  className="note-select"
+                  type="checkbox"
+                  aria-label={`选择笔记${n.title}`}
+                  checked={checked}
+                  onChange={() => {}}
+                  onClick={(e) => onSelect(n.id, e.shiftKey)}
+                />
               )}
-              <span className="note-meta">
-                {n.archivedAt && <span className="tag">已归档</span>}
-                <span
-                  title={
-                    n.displayPath ||
-                    folderPath(data!.folders, n.folderId, n.section)
-                  }
-                >
-                  {n.displayPath ||
-                    folderPath(data!.folders, n.folderId, n.section)}
-                </span>
-                {n.tags.slice(0, 2).map((t) => (
-                  <span className="tag" key={t}>
-                    {t}
-                  </span>
-                ))}
-                {n.contentInferred && (
-                  <span className="tag">按历史更新时间回填</span>
-                )}
-                <time dateTime={n.updatedAt}>{relativeTime(n.updatedAt)}</time>
-              </span>
-            </button>
-            {showActions && (
               <button
-                className="note-more"
-                aria-label={`${n.title}的更多操作`}
-                onClick={(e) => setMenu({ note: n, anchor: e.currentTarget })}
+                className="note-row"
+                data-note-id={n.id}
+                draggable
+                onDragEnd={() => {
+                  if (dragNote) dragNote.current = undefined;
+                }}
+                onDragStart={(e) => {
+                  if (dragNote && !e.defaultPrevented) dragNote.current = n;
+                  e.dataTransfer.setData(
+                    "application/x-gulunote-tree",
+                    JSON.stringify({ kind: "note", id: n.id }),
+                  );
+                  e.dataTransfer.effectAllowed = "move";
+                }}
+                onClick={(e) =>
+                  onSelect
+                    ? onSelect(n.id, e.shiftKey)
+                    : navigate(`/notes/${n.id}`)
+                }
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  setMenu({ note: n, anchor: e.currentTarget });
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "F2") {
+                    e.preventDefault();
+                    setRenaming(n);
+                  }
+                }}
               >
-                <Icon name="more" />
+                <span className="row-title" title={n.title}>
+                  {n.title}
+                  {n.pinned && <Icon name="pin" />}
+                  {n.favorite && (
+                    <span title="已收藏" aria-label="已收藏">
+                      ★
+                    </span>
+                  )}
+                </span>
+                {!compact && (
+                  <p>
+                    {excerpt(n.bodyLoaded === false ? n.excerpt || "" : n.body)}
+                  </p>
+                )}
+                <span className="note-meta">
+                  {n.archivedAt && <span className="tag">已归档</span>}
+                  <span title={path}>{path}</span>
+                  {n.tags.slice(0, 2).map((t) => (
+                    <span className="tag" key={t}>
+                      {t}
+                    </span>
+                  ))}
+                  {n.contentInferred && (
+                    <span className="tag">按历史更新时间回填</span>
+                  )}
+                  <time dateTime={n.updatedAt}>{relativeTime(n.updatedAt)}</time>
+                </span>
               </button>
-            )}
-          </div>
-        ))
+              {showActions && (
+                <button
+                  className="note-more"
+                  aria-label={`${n.title}的更多操作`}
+                  onClick={(e) => setMenu({ note: n, anchor: e.currentTarget })}
+                >
+                  <Icon name="more" />
+                </button>
+              )}
+            </div>
+          );
+        })
       ) : (
         <Empty>{empty}</Empty>
       )}

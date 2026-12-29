@@ -11,6 +11,7 @@ import {
 } from "../src/data/repository";
 import {
   newNote,
+  noteTags,
   validateFolder,
   descendants,
   taskInView,
@@ -20,6 +21,13 @@ import {
 import { normalizeAppearance } from "../src/hooks/appearance";
 import { richDocument } from "../src/lib/rich-document";
 describe("目录和笔记不变量", () => {
+  it("标签建议按首次出现排序并保留大小写，下一次读取反映编辑", () => {
+    const notes = [{ tags: ["T", "星空", "T"] }, { tags: ["星空", "t"] }];
+    expect(noteTags(notes)).toEqual(["T", "星空", "t"]);
+    notes[0].tags.splice(0, 3, "修改");
+    expect(noteTags(notes)).toEqual(["修改", "星空", "t"]);
+    expect(noteTags([])).toEqual([]);
+  });
   it("在目标目录创建空白笔记，导入与引用保留指定的标题及正文", () => {
     const at = "2026-01-02T01:02:03.004Z";
     const blank = newNote("a", "study", "folder", { at });

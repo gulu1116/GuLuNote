@@ -8,6 +8,7 @@ import { useLibrary } from "../data/context";
 import { sectionNames, type Note } from "../data/types";
 import {
   searchNotes,
+  noteTags,
   previewText,
   plainText,
   folderPath,
@@ -359,7 +360,7 @@ export function Search() {
             onChange={(e) => setTag(e.target.value)}
           >
             <option value="">全部标签</option>
-            {[...new Set(data!.notes.flatMap((n) => n.tags))].map((t) => (
+            {noteTags(data!.notes).map((t) => (
               <option key={t}>{t}</option>
             ))}
           </select>

@@ -4,6 +4,7 @@ import { useLibrary } from "../data/context";
 import { patchNote, type NotePatch } from "../data/commands";
 import { type Note } from "../data/types";
 import { isCancelled } from "../lib/confirm";
+import { noteTags } from "../lib/domain";
 import { Modal, ErrorMessage } from "./Primitives";
 import { FolderSelect } from "./FolderPicker";
 import { TagEditor } from "./TagEditor";
@@ -149,7 +150,7 @@ export function NoteActions({
           <TagEditor
             value={tags}
             onChange={setTags}
-            suggestions={[...new Set(data!.notes.flatMap((n) => n.tags))]}
+            suggestions={noteTags(data!.notes)}
           />
         </>
       )}
