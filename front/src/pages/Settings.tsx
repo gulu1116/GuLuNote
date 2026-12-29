@@ -1,3 +1,4 @@
+import { useSubmission } from "../hooks/submission";
 import { observeResult } from "../lib/observe";
 import { discard } from "../lib/confirm";
 import "../styles/settings.css";
@@ -98,9 +99,8 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
     reload,
     error: connectionError,
   } = useLibrary();
+  const { busy, error, setError, submit } = useSubmission();
   const [prefs, assignPrefs] = useState<Preferences>(data!.preferences),
-    [error, setError] = useState(""),
-    [busy, setBusy] = useState(false),
     [restore, setRestore] = useState<LibraryData | null>(null);
   const [params, setParams] = useSearchParams();
   const rules = params.get("tab") === "rules";
@@ -220,22 +220,14 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
       }
     });
   const title = categories.find((c) => c[0] === tab)?.[1] || "设置";
-  const action = async (fn: () => Promise<unknown>) => {
+  const action = (fn: () => Promise<unknown>) => {
     if (
       tab === "features" &&
       (document.activeElement === featureSave.current ||
         document.activeElement === receipt.current)
     )
       returnKey.current = key;
-    setBusy(true);
-    setError("");
-    try {
-      await fn();
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
+    return submit(fn);
   };
   const enableAI = (feature: "ai" | "automation") =>
     void action(async () => {

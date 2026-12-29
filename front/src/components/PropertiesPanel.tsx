@@ -1,3 +1,4 @@
+import { useSubmission } from "../hooks/submission";
 import { useState, useRef } from "react";
 import { createPortal } from "react-dom";
 import type { Note, Task, Properties } from "../data/types";
@@ -47,8 +48,9 @@ export function PropertiesPanel<T extends Note | Task>({
   const [base, setBase] = useState<T>();
   const [patch, setPatch] = useState<Values>({});
   const [adding, setAdding] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const { busy, error, setError, submit } = useSubmission({
+    clearOnStart: false,
+  });
   const composing = useRef(false);
   const original: Values = base ?? {};
   const selected = { ...original, ...patch };
@@ -68,17 +70,12 @@ export function PropertiesPanel<T extends Note | Task>({
     if (original[key] === value) delete next[key];
     setPatch(next);
   }
-  async function submit() {
+  function saveChanges() {
     if (!canSave || !base || composing.current) return;
-    setBusy(true);
-    try {
-      await save(base, patch);
-      setBase(undefined);
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
+    return submit(
+      () => save(base, patch),
+      () => setBase(undefined),
+    );
   }
   const close = () => {
     if (!busy && !composing.current) setBase(undefined);
@@ -109,7 +106,7 @@ export function PropertiesPanel<T extends Note | Task>({
             title="属性"
             onClose={close}
             footer={
-              <button className="primary" disabled={!canSave} onClick={submit}>
+              <button className="primary" disabled={!canSave} onClick={saveChanges}>
                 保存属性
               </button>
             }
@@ -182,7 +179,7 @@ export function PropertiesPanel<T extends Note | Task>({
                 e.preventDefault();
                 e.stopPropagation();
                 if (action === "discard") close();
-                else if (action === "save") void submit();
+                else if (action === "save") void saveChanges();
                 else {
                   const items = Array.from(
                     e.currentTarget.querySelectorAll<HTMLElement>(

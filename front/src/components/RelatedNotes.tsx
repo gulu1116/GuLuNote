@@ -1,3 +1,4 @@
+import { useSubmission } from "../hooks/submission";
 import { observeResult } from "../lib/observe";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
@@ -24,10 +25,9 @@ export function RelatedNotes({
   onInsert?: (text: string) => void;
 }) {
   const navigate = useNavigate();
-  const [items, setItems] = useState<Related[]>([]),
-    [error, setError] = useState("");
-  const [ignored, setIgnored] = useState<string[]>([]),
-    [busy, setBusy] = useState(false);
+  const [items, setItems] = useState<Related[]>([]);
+  const [ignored, setIgnored] = useState<string[]>([]);
+  const { busy, error, setError, submit } = useSubmission();
   useEffect(() => {
     return observeResult(
       api(`/notes/${note.id}/related?include_archived=false`),
@@ -41,18 +41,12 @@ export function RelatedNotes({
     () => (source ? referencedNotes(source) : null),
     [source],
   );
-  const compare = async (target: string, workflow: string) => {
-    setBusy(true);
-    setError("");
-    try {
-      await savePendingEditor(note.id);
-      navigate(`/assistant?notes=${note.id},${target}&workflow=${workflow}`);
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
+  const compare = (target: string, workflow: string) =>
+    submit(
+      () => savePendingEditor(note.id),
+      () =>
+        navigate(`/assistant?notes=${note.id},${target}&workflow=${workflow}`),
+    );
   return (
     <details className="related-notes" open>
       <summary>相关资料与重复检查</summary>

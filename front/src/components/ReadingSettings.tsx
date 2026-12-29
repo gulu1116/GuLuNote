@@ -1,3 +1,4 @@
+import { useSubmission } from "../hooks/submission";
 import { useState } from "react";
 import { useAppearance } from "../hooks/appearance";
 import { useUnsavedChanges } from "../hooks/unsaved";
@@ -9,9 +10,8 @@ export function ReadingSettings() {
   const { prefs, setPrefs } = useAppearance();
   const { data, run, notify } = useLibrary();
   const saved = data!.preferences;
-  const [pending, setPending] = useState<Preferences | null>(null),
-    [error, setError] = useState(""),
-    [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<Preferences | null>(null);
+  const { busy, error, submit } = useSubmission();
   const draft = pending ?? saved;
   useUnsavedChanges(!!pending, busy);
 
@@ -84,23 +84,20 @@ export function ReadingSettings() {
       <button
         className="primary"
         disabled={busy}
-        onClick={async () => {
-          setBusy(true);
-          setError("");
-          try {
-            await run({
-              type: "preferences",
-              preferences: draft,
-              form: "appearance",
-            });
-            setPending(null);
-            notify("阅读设置已保存");
-          } catch (e) {
-            setError((e as Error).message);
-          } finally {
-            setBusy(false);
-          }
-        }}
+        onClick={() =>
+          submit(
+            () =>
+              run({
+                type: "preferences",
+                preferences: draft,
+                form: "appearance",
+              }),
+            () => {
+              setPending(null);
+              notify("阅读设置已保存");
+            },
+          )
+        }
       >
         保存阅读设置
       </button>

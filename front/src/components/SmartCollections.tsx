@@ -1,3 +1,4 @@
+import { useSubmission } from "../hooks/submission";
 import { ask } from "../lib/confirm";
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
@@ -13,6 +14,10 @@ import { ErrorMessage, Icon } from "./Primitives";
 import { ProjectCard } from "./ProjectCard";
 type Match = { id: string; title: string; updated_at: string };
 
+function matchNotes(filters: SmartFilters) {
+  return write("/ai/collections/preview", { filters });
+}
+
 export function SmartCollections({ onCardSaved }: { onCardSaved: () => void }) {
   const { data } = useLibrary(),
     navigate = useNavigate();
@@ -26,9 +31,10 @@ export function SmartCollections({ onCardSaved }: { onCardSaved: () => void }) {
     [limit, setLimit] = useState(50),
     [editing, setEditing] = useState(false),
     [loading, setLoading] = useState(true),
-    [error, setError] = useState(""),
-    [busy, setBusy] = useState(false),
     [project, setProject] = useState(false);
+  const { busy, error, setError, submit } = useSubmission({
+    clearOnStart: false,
+  });
   const ids = matches?.map((item) => item.id) || [];
   const notes = new Map(data!.notes.map((n) => [n.id, n]));
   const [params] = useSearchParams();
@@ -46,9 +52,7 @@ export function SmartCollections({ onCardSaved }: { onCardSaved: () => void }) {
           const item = r.items.find((c: Collection) => c.id === target);
           if (!item) throw Error("原合集已失效，请重新选择");
           choose(item);
-          const result = await write("/ai/collections/preview", {
-            filters: item.filters_json,
-          });
+          const result = await matchNotes(item.filters_json);
           if (live) setMatches(result.items);
         }
       })
@@ -67,10 +71,7 @@ export function SmartCollections({ onCardSaved }: { onCardSaved: () => void }) {
     setId(c?.id || "");
     setName(c?.name || "");
     setRevision(c?.revision || "0");
-    setFilters(c?.filters_json || {});
-    setMatches(undefined);
-    setLimit(50);
-    setProject(false);
+    change(c?.filters_json || {});
     setError("");
   };
   const change = (next: SmartFilters) => {
@@ -79,18 +80,14 @@ export function SmartCollections({ onCardSaved }: { onCardSaved: () => void }) {
     setLimit(50);
     setProject(false);
   };
-  const preview = async (selected = filters) => {
-    setBusy(true);
-    try {
-      const r = await write("/ai/collections/preview", { filters: selected });
-      setMatches(r.items);
-      setError("");
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
+  const preview = (selected = filters) =>
+    submit(
+      () => matchNotes(selected),
+      (r) => {
+        setMatches(r.items);
+        setError("");
+      },
+    );
   const describe = (f: SmartFilters = {}) => {
     const parts: string[] = [];
     if (f.section)
@@ -111,40 +108,39 @@ export function SmartCollections({ onCardSaved }: { onCardSaved: () => void }) {
       );
     return parts.join(" · ") || "所有未归档笔记";
   };
-  const save = async () => {
-    setBusy(true);
-    try {
-      const r = await write("/ai/collections", {
-        id: id || undefined,
-        expected_revision: revision,
-        name: name.trim(),
-        filters,
-      });
-      if (!id) {
-        navigate("/knowledge?collection=" + r.id);
-        return;
-      }
-      setName(name.trim());
-      setRevision(r.revision);
-      setItems(
-        items.map((c) =>
-          c.id === id
-            ? {
-                ...c,
-                name: name.trim(),
-                revision: r.revision,
-                filters_json: filters,
-              }
-            : c,
-        ),
-      );
-      setEditing(false);
-      setError("");
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
+  const save = () => {
+    const title = name.trim();
+    return submit(
+      () =>
+        write("/ai/collections", {
+          id: id || undefined,
+          expected_revision: revision,
+          name: title,
+          filters,
+        }),
+      (r) => {
+        if (!id) {
+          navigate("/knowledge?collection=" + r.id);
+          return;
+        }
+        setName(title);
+        setRevision(r.revision);
+        setItems(
+          items.map((c) =>
+            c.id === id
+              ? {
+                  ...c,
+                  name: title,
+                  revision: r.revision,
+                  filters_json: filters,
+                }
+              : c,
+          ),
+        );
+        setEditing(false);
+        setError("");
+      },
+    );
   };
   async function remove() {
     if (
@@ -156,17 +152,13 @@ export function SmartCollections({ onCardSaved }: { onCardSaved: () => void }) {
       }))
     )
       return;
-    setBusy(true);
-    try {
-      await write(`/ai/collections/${id}/delete`, {
-        expected_revision: revision,
-      });
-      navigate("/knowledge", { replace: true });
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
+    return submit(
+      () =>
+        write(`/ai/collections/${id}/delete`, {
+          expected_revision: revision,
+        }),
+      () => navigate("/knowledge", { replace: true }),
+    );
   }
 
   if (loading) return <p role="status">正在读取合集…</p>;

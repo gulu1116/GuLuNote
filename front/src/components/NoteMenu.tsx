@@ -1,3 +1,4 @@
+import { useSubmission } from "../hooks/submission";
 import { observeResult } from "../lib/observe";
 import { patchNote } from "../data/commands";
 import { NoteFlags } from "./NoteActions";
@@ -210,29 +211,18 @@ export function RenameNote({
   onClose: () => void;
 }) {
   const { run } = useLibrary();
-  const [title, setTitle] = useState(note.title),
-    [error, setError] = useState(""),
-    [busy, setBusy] = useState(false);
+  const [title, setTitle] = useState(note.title);
+  const { busy, error, submit } = useSubmission();
   return (
     <Modal title="重命名笔记" onClose={onClose}>
       <form
-        onSubmit={async (e) => {
+        onSubmit={(e) => {
           e.preventDefault();
-          setBusy(true);
-          setError("");
-          try {
-            await run({
-              type: "note.rename",
-              original: note,
-              id: note.id,
-              title,
-            });
-            onClose();
-          } catch (e) {
-            setError((e as Error).message);
-          } finally {
-            setBusy(false);
-          }
+          return submit(
+            () =>
+              run({ type: "note.rename", original: note, id: note.id, title }),
+            onClose,
+          );
         }}
       >
         <input
