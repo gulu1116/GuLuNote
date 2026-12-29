@@ -350,6 +350,30 @@ export default function TimeReport({
         </button>
       </div>
       <div className="time-view" key={view}>
+        {(view === "words" || view === "activity") && (
+          <div className="recording-info">
+            <Icon name="history" />
+            <div>
+              {view === "words" ? (
+                <>
+                  {words && !Object.keys(words).length && (
+                    <strong>本期没有字数变化记录。</strong>
+                  )}
+                  统计笔记正文和已并入日记的速记的净增字数，删除文字会抵扣。导入、改标题和已有笔记的存量不计入。
+                </>
+              ) : (
+                <>
+                  {!a?.minutes && <strong>本期没有活跃编辑记录。</strong>}
+                  编辑笔记正文或已并入日记的速记并保存后计入。同一分钟内多次编辑只算一次，阅读、切换页面和完成任务不计入。
+                </>
+              )}
+              <small>
+                {checkpoint && `最近于 ${checkpoint} 开启记录。`}
+                按资料库时区统计，未开启期间不补记。
+              </small>
+            </div>
+          </div>
+        )}
         {view === "focus" &&
           f &&
           (() => {
@@ -886,16 +910,10 @@ export default function TimeReport({
           <LifeReport profile={profile} today={today} />
         )}
       </div>
-      {checkpoint && ["words", "activity"].includes(view) && (
-        <p className="report-notice">
-          <Icon name="history" />
-          最近于 {checkpoint} 启用记录。未启用期间的数据不会补记。
-        </p>
-      )}
       {(!words || !a || !view) && (
         <p className="time-hint">
-          字数和活跃时段可在 <Link to="/settings/features">功能管理</Link>{" "}
-          单独开启。
+          {[!words && "字数变化", !a && "活跃分钟"].filter(Boolean).join("和")}
+          记录已关闭，可在 <Link to="/settings/features">功能管理</Link> 单独开启。
         </p>
       )}
       {editing && (

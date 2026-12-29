@@ -136,14 +136,14 @@ def stats(conn, lib, start, end):
             )
         out["history"] = {
             k: str(day)
-            for k, day in conn.execute(
-                select(events.c.action, events.c.library_day)
+            for k, day, delta in conn.execute(
+                select(events.c.action, events.c.library_day, events.c.delta)
                 .where(
                     events.c.library_id == lid,
                     events.c.entity_type == "recording",
-                    events.c.library_day <= end,
                 )
                 .order_by(events.c.occurred_at)
             )
+            if delta.get("enabled")
         }
     return result

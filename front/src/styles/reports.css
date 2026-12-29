@@ -275,8 +275,24 @@
   color: var(--sub);
   font-size: 13px;
 }
-.time-report .report-notice {
-  margin-top: 14px;
+.recording-info {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 16px;
+  color: var(--sub);
+  font-size: var(--text-control);
+  line-height: 1.65;
+}
+.recording-info svg {
+  flex: none;
+  margin-top: 3px;
+}
+.recording-info strong {
+  color: var(--ink);
+}
+.recording-info small {
+  display: block;
+  font-size: var(--text-muted);
 }
 .chip {
   display: inline-flex;

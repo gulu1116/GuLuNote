@@ -72,3 +72,43 @@ def test_active_minutes_and_privacy(client, db):
     with db.engine.connect() as c:
         records = list(c.scalars(select(events.c.delta).where(events.c.entity_type == "writing")))
         assert records == [{"active": True, "net": 3}] * 2
+
+
+def test_local_day_and_net_zero_writing_day(client, db):
+    history(db, True)
+    zone = ZoneInfo("Asia/Shanghai")
+    day = datetime.now(zone).date() - timedelta(days=1)
+    midnight = datetime.combine(day, datetime.min.time(), zone)
+    n = data(post(client, "/notes", title="原题", markdown="原文"))
+    writer = uid()
+    for seq, (offset, body) in enumerate(
+        [(-1, "原文增加"), (0, "原文"), (25, "原文增加"), (60, "正文改写"), (121, "正文改写")], 1
+    ):
+        n = data(client.put(
+            API + "/notes/" + n["id"] + "/content",
+            json=dict(
+                **scope(client), operation_id=uid(), writer_id=writer, client_seq=str(seq),
+                save_kind="auto", title=f"标题{seq}", markdown=body, edit_token=n["edit_token"],
+                base_revision=n["revision"], base_content_hash=n["content_hash"],
+                edited_at=(midnight + timedelta(seconds=offset)).isoformat(),
+            ),
+        ))
+    time = data(client.get(API + f"/reports/time?start={day}&end={day}"))["time"]
+    assert time["words"] == {str(day): 0}
+    active = time["activity"]
+    assert active["minutes"] == 2 and active["previous"] == 1
+    assert active["days"] == {str(day): 2}
+    assert active["hours"] == [2] + [0] * 23
+
+
+def test_range_before_opt_in_explains_missing_history(client, db):
+    key = "word_history_enabled"
+    day = datetime.now(ZoneInfo("Asia/Shanghai")).date()
+    earlier = day - timedelta(days=1)
+    with db.engine.begin() as conn:
+        tx = locked_tx(db, conn)
+        store(tx, key, True)
+        tx.event("recording", tx.lid, key, None, None, delta={"enabled": True})
+    time = data(client.get(API + f"/reports/time?start={earlier}&end={earlier}"))["time"]
+    assert time["history"] == {key: str(day)}
+    assert time["words"] == {} and "activity" not in time
