@@ -261,32 +261,24 @@ def register(app):
         if any(value is not None for value in (note_id, library_id, library_epoch)):
             group = visible_group(request, note_id, library_id, library_epoch)
             return response(request, {"group": group})
-        with db.engine.connect() as conn:
-            lid = db.identity(conn)["id"]
+        with db.snapshot() as conn:
+            library = db.identity(conn)
             items = []
-            for table, label in [(notes, "note"), (folders, "folder")]:
+            # Stable sort keeps notes before folders when their timestamps match.
+            for label, table, title in (("note", notes, notes.c.title), ("folder", folders, folders.c.name)):
                 if kind and kind != label:
                     continue
-                for item in conn.execute(
-                    select(table).where(
-                        table.c.library_id == lid,
-                        table.c.state == "trashed",
-                        table.c.trash_group_id == table.c.id,
-                    )
-                ).mappings():
-                    items.append(
-                        {
-                            "id": item["id"],
-                            "kind": label,
-                            "title": item.get("title", item.get("name")),
-                            "revision": str(item["revision"]),
-                            "library_epoch":db.identity(conn)["epoch"], "library_id":lid,
-                            "trashed_at": service.iso(item["trashed_at"]),
-                        }
-                    )
-        return response(
-            request, {"items": sorted(items, key=lambda r: r["trashed_at"], reverse=True)}
-        )
+                c = table.c
+                groups = select(c.id, title, c.revision, c.trashed_at).where(
+                    c.library_id == library["id"], c.state == "trashed", c.trash_group_id == c.id,
+                )
+                items.extend(
+                    dict(id=id, kind=label, title=name, revision=str(revision),
+                         library_epoch=library["epoch"], library_id=library["id"], trashed_at=service.iso(at))
+                    for id, name, revision, at in conn.execute(groups)
+                )
+        items.sort(key=lambda row: row["trashed_at"], reverse=True)
+        return response(request, {"items": items})
 
     @app.post("/api/v1/trash/{kind}/{id}/restore")
     def restore_trash(kind: Literal["note", "folder", "task"], id: str, cmd: RecoverGroup, request: Request):

@@ -16,6 +16,40 @@ def lookup(client, row, **changes):
     return data["group"]
 
 
+def test_trash_groups_keep_member_scope_ties_and_restore_fields(client, db, sql_calls):
+    from datetime import datetime
+    from sqlalchemy import update
+
+    root = client.get("/api/v1/sections").json()["data"]["items"][0]["root_folder_id"]
+    folder = post(client, "/folders", parent_id=root, name="稿件").json()["data"]["id"]
+    child = post(client, "/notes", title="附录", folder_id=folder).json()["data"]
+    body = "保留原文\n" * 2000
+    note = post(client, "/notes", title="原稿", markdown=body).json()["data"]
+    assert recycle(client, "folder", folder, "1").status_code == 200
+    assert recycle(client, "note", note["id"], "1").status_code == 200
+    time = datetime(2026, 11, 17, 4, 6, 1, 123000)
+    with db.engine.begin() as conn:
+        for table in (notes, folders):
+            conn.execute(update(table).where(table.c.state == "trashed").values(trashed_at=time))
+    common = dict(trashed_at="2026-11-17T04:06:01.123000Z", revision="2",
+                  library_epoch=client.epoch, library_id=note["library_id"])
+    expected = [
+        dict(common, id=note["id"], kind="note", title="原稿"),
+        dict(common, id=folder, kind="folder", title="稿件"),
+    ]
+    for query, rows in [("", expected), ("?kind=note", expected[:1]), ("?kind=folder", expected[1:])]:
+        sql_calls.clear()
+        data = client.get("/api/v1/trash" + query).json()
+        assert data["data"] == {"items": rows} and set(data["meta"]) == {"request_id"}
+        assert sum("FROM libraries" in q for q in sql_calls) == 1
+        assert all("notes.markdown" not in q for q in sql_calls)
+    assert lookup(client, child) == {"kind": "folder", "id": folder}
+    for row in expected:
+        assert restore_group(client, row["kind"], row["id"], row["revision"]).status_code == 200
+    assert client.get("/api/v1/notes/" + note["id"]).json()["data"]["markdown"] == body
+    assert client.get("/api/v1/notes/" + child["id"]).json()["data"]["folder_id"] == folder
+
+
 def test_trash_lookup(client, db):
     from app.worker.main import run_once
     from fastapi.testclient import TestClient
