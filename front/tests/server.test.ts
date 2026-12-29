@@ -1825,11 +1825,15 @@ it("keeps the original time bounds, requests one page and exposes uncached attac
 
 it("rebuilds after a rejected sync cursor without losing a draft", async () => {
   const original = (await server.loadServer()).notes[0];
-  const { local, cacheHeaders } = await import("../src/data/note-cache");
+  const { local, rememberBodies } = await import("../src/data/note-cache");
   const { persist } = await import("../src/data/edit-session");
   const session = openEditor(original);
   await persist(session, { title: "本机", body: "B" });
-  await cacheHeaders(await server.loadServer(), epoch, "invalid");
+  await rememberBodies(
+    { notes: [], assets: [], versions: [] },
+    epoch,
+    { data: await server.loadServer(), cursor: "invalid" },
+  );
   const mock = vi.mocked(fetch),
     base = mock.getMockImplementation()!;
   mock.mockImplementation(async (input, options) => {
@@ -5245,7 +5249,11 @@ it.each([403, 410])(
       vi.resetModules();
       const other = await import("../src/data/note-cache");
       await other.rememberBodies(data, epoch);
-      await other.cacheHeaders(data, epoch);
+      await other.rememberBodies(
+        { notes: [], assets: [], versions: [] },
+        epoch,
+        { data },
+      );
       const reloaded = await loadClient();
       await reloaded.connect();
       const retry = await import("../src/components/WorkspaceRoute");

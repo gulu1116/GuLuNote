@@ -26,12 +26,24 @@ export const cacheMatches = (
 type CacheData = Pick<LibraryData, "notes" | "versions" | "assets">;
 type BodyBundle = Pick<CacheData, "versions" | "assets"> & { note: Note };
 
-function bundleFor(note: Note, data: CacheData): BodyBundle {
-  return {
+function byOwner<T extends { noteId: string }>(rows: T[]) {
+  const index = new Map<string, T[]>();
+  for (const row of rows) {
+    const group = index.get(row.noteId);
+    if (group) group.push(row);
+    else index.set(row.noteId, [row]);
+  }
+  return index;
+}
+
+export function groupBodies(data: Pick<CacheData, "versions" | "assets">) {
+  const versions = byOwner(data.versions);
+  const assets = byOwner(data.assets);
+  return (note: Note): BodyBundle => ({
     note,
-    versions: data.versions.filter((v) => v.noteId === note.id),
-    assets: data.assets.filter((a) => a.noteId === note.id),
-  };
+    versions: versions.get(note.id) || [],
+    assets: assets.get(note.id) || [],
+  });
 }
 
 // Empty lists are legitimate for a lazy read. Each loaded row is a
@@ -58,11 +70,10 @@ type Scope = {
 };
 
 function matchesHeader(
-  bundle: BodyBundle | undefined,
+  bundle: BodyBundle,
   header: Note,
   boot: Scope,
-): bundle is BodyBundle {
-  if (!ownedBy(bundle, header.id)) return false;
+) {
   const body = bundle.note,
     proof = body.origin;
   if (
@@ -101,6 +112,7 @@ function coversWindow(
   return (
     !!boot &&
     !!visible.origin &&
+    ownedBy(bundle, visible.id) &&
     matchesHeader(bundle, visible, boot) &&
     bundle.note.body === visible.body
   );
@@ -179,20 +191,24 @@ export async function rememberBodies(
       for (const id of Object.keys(index))
         if (!visible.has(id)) removed.add(id);
     }
-    for (const n of data.notes) {
-      if (n.bodyLoaded === false) continue;
+    const bundleFor = groupBodies(data);
+    // Keep writes ordered within this transaction, without one round trip per body.
+    const storeBody = async (n: Note) => {
+      if (n.bodyLoaded === false) return;
       if (
         [index[n.id], priorNotes.get(n.id)].some(
           (item) => item && BigInt(item.revision) > BigInt(n.revision),
         )
       )
         throw new SnapshotChanged("本机已有较新版本，请重新读取");
+      index[n.id] = { revision: String(n.revision), hash: n.contentHash };
       await bodies.put(
-        bundleFor({ ...n, bodyLoaded: true, cached: true }, data),
+        bundleFor({ ...n, bodyLoaded: true, cached: true }),
         epoch + ":" + n.id,
       );
-      index[n.id] = { revision: String(n.revision), hash: n.contentHash };
-    }
+    };
+    for (let i = 0; i < data.notes.length; i += 32)
+      await Promise.all(data.notes.slice(i, i + 32).map(storeBody));
     for (const id of removed) {
       delete index[id];
       await bodies.delete(epoch + ":" + id);
@@ -257,22 +273,10 @@ export async function rememberBodies(
     throw e;
   }
 }
-export async function cacheHeaders(
-  data: LibraryData,
-  epoch: string,
-  cursor?: string,
-) {
-  await rememberBodies({ notes: [], versions: [], assets: [] }, epoch, {
-    data,
-    cursor,
-  });
-}
 export async function migrateCache() {
   const cached = await (await local).get("state", "cache");
-  if (cached && !cached.lazy) {
-    await rememberBodies(cached.data, cached.epoch);
-    await cacheHeaders(cached.data, cached.epoch);
-  }
+  if (!cached || cached.lazy) return cached;
+  await rememberBodies(cached.data, cached.epoch, { data: cached.data });
   return (await local).get("state", "cache");
 }
 async function validContent(body: Note) {
@@ -301,19 +305,20 @@ export async function cachedBody(epoch: string, id: string) {
 export async function pinBundle(
   header: Note,
   scope: Scope,
-  repair?: CacheData,
+  repair?: BodyBundle,
 ) {
   if (!header.contentHash || header.libraryEpoch !== scope.library_epoch)
     return;
   if (!repair) {
     const saved = await cachedBody(scope.library_epoch, header.id);
-    return matchesHeader(saved, header, scope) ? saved : undefined;
+    return saved && matchesHeader(saved, header, scope) ? saved : undefined;
   }
-  const row = repair.notes.find((n) => n.id === header.id);
-  if (!row) return;
-  const bundle = bundleFor(row, repair);
-  if (matchesHeader(bundle, header, scope) && (await validContent(row)))
-    return bundle;
+  if (
+    ownedBy(repair, header.id) &&
+    matchesHeader(repair, header, scope) &&
+    (await validContent(repair.note))
+  )
+    return repair;
 }
 
 // A disconnected page has no in-memory body to compare. Check the current
@@ -344,6 +349,7 @@ export async function offlineBody(header: Note, scope: Scope) {
     !cacheMatches(header, index?.[id]) ||
     stored.title !== header.title ||
     header.libraryEpoch !== epoch ||
+    !ownedBy(bundle, id) ||
     !matchesHeader(bundle, header, boot) ||
     (stored.origin &&
       stored.origin.edit_token !== bundle.note.origin?.edit_token) ||

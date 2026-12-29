@@ -40,6 +40,7 @@ import {
   SnapshotChanged,
   sharedCursor,
   invalidateCursor,
+  groupBodies,
   pinBundle,
   offlineBody,
   cacheMatches,
@@ -577,51 +578,50 @@ async function fetchServer(): Promise<LibraryData> {
         epoch,
       );
   }
-  const needed = boot.capabilities.lazy_notes
-    ? ns
-        .filter(
-          (n) =>
-            (pinned.has(n.id) && !n.cached) ||
-            (hydrated.has(n.id) && n.bodyLoaded === false),
-        )
-        .map((n) => n.id)
-    : [];
-  for (let offset = 0; offset < needed.length; offset += 8) {
+  const needed = new Map<string, number>();
+  if (boot.capabilities.lazy_notes)
+    ns.forEach((n, i) => {
+      if (
+        (pinned.has(n.id) && !n.cached) ||
+        (hydrated.has(n.id) && n.bodyLoaded === false)
+      )
+        needed.set(n.id, i);
+    });
+  const ids = [...needed.keys()];
+  for (let offset = 0; offset < ids.length; offset += 8) {
+    const requested = ids.slice(offset, offset + 8);
     const batch = await api(
-      "/sync/note-bundles?include_versions=false&note_ids=" +
-        needed.slice(offset, offset + 8).join(","),
+      "/sync/note-bundles?include_versions=false&note_ids=" + requested.join(","),
     );
     const loaded: Note[] = [],
       versions: LibraryData["versions"] = [],
       aa: LibraryData["assets"] = [];
     appendBundle(batch, roots, loaded, versions, aa, nextFolders, epoch);
-    const requested = needed.slice(offset, offset + 8);
-    const repair = { notes: loaded, versions, assets: aa };
     const incomplete = "未取回全部同修订正文，请重新固定离线缓存";
     if (loaded.length !== requested.length) throw Error(incomplete);
+    const bundleFor = groupBodies({ versions, assets: aa });
+    const received = new Map(loaded.map((row) => [row.id, bundleFor(row)]));
     for (const id of requested) {
-      const header = ns.find((n) => n.id === id);
-      if (!header) throw Error(incomplete);
-      if (pinned.has(id)) {
-        if (!(await pinBundle(header, scope, repair))) throw Error(incomplete);
-      } else {
-        const row = loaded.find((n) => n.id === id);
-        if (!row || !completeBody(row, header, boot)) throw Error(incomplete);
-      }
+      const header = ns[needed.get(id)!];
+      const bundle = received.get(id);
+      if (
+        !bundle ||
+        !(pinned.has(id)
+          ? await pinBundle(header, scope, bundle)
+          : completeBody(bundle.note, header, boot))
+      )
+        throw Error(incomplete);
     }
     bodies.notes.push(...loaded);
     bodies.assets.push(...aa);
     bodies.versions.push(...versions);
-    for (const n of loaded) {
-      const at = ns.findIndex((h) => h.id === n.id);
-      if (at >= 0) {
-        ns[at].cached = true;
-        if (keepLoaded.has(n.id)) {
-          ns[at] = n;
-          if (partial) assets.push(...aa.filter((a) => a.noteId === n.id));
-          vs.push(...versions.filter((v) => v.noteId === n.id));
-        }
-      }
+    for (const { note, assets: files, versions: history } of received.values()) {
+      const at = needed.get(note.id)!;
+      if (keepLoaded.has(note.id)) {
+        ns[at] = note;
+        if (partial) assets.push(...files);
+        vs.push(...history);
+      } else ns[at].cached = true;
     }
   }
   // 目录已给出同步起点。并行读取独立数据，仍在写入缓存前复核资料库世代。

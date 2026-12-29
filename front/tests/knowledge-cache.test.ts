@@ -3,6 +3,8 @@ import { beforeEach, expect, test } from "vitest";
 import {
   local,
   migrateCache,
+  rememberBodies,
+  SnapshotChanged,
   cachedBody,
   cacheMatches,
 } from "../src/data/note-cache";
@@ -22,6 +24,66 @@ beforeEach(async () => {
   for (const name of ["state", "bodies", "outbox", "drafts"])
     await db.clear(name);
 });
+test.each(["late revision", "duplicate revision", "uncloneable row"])(
+  "rolls back all buffered body writes, headers and cursor on %s",
+  async (failure) => {
+    const db = await local;
+    const initial = {
+      notes: [note],
+      versions: [],
+      assets: [],
+      folders: [],
+      tasks: [],
+      preferences: defaultPreferences,
+    };
+    await rememberBodies(initial, "e1", { data: initial, cursor: "11" });
+    const read = async () => ({
+      bodies: await db.getAll("bodies"),
+      state: await db.getAll("state"),
+    });
+    const before = await read();
+    const notes = Array.from({ length: 70 }, (_, i) => ({ ...note, id: "new" + i }));
+    const last = notes[67];
+    if (failure === "uncloneable row") Object.assign(last, { malformed: () => {} });
+    else {
+      last.id = failure === "late revision" ? note.id : notes[66].id;
+      last.revision = 1;
+    }
+    const next = { ...initial, notes };
+    const writing = rememberBodies(next, "e1", {
+      data: next,
+      prior: "11",
+      cursor: "12",
+      prune: true,
+    });
+    if (failure === "uncloneable row")
+      await expect(writing).rejects.toMatchObject({ name: "DataCloneError" });
+    else await expect(writing).rejects.toBeInstanceOf(SnapshotChanged);
+    expect(await read()).toEqual(before);
+  },
+);
+
+test("groups interleaved and shared attachments by owner in original order", async () => {
+  const notes = [note, { ...note, id: "n2" }, { ...note, id: "n3" }];
+  const assets = ["n2", "n1", "n1", "n2"].map((noteId, i) => ({
+    id: i < 2 ? "shared" : "a" + i,
+    noteId,
+    type: "text/plain",
+    name: "a" + i,
+    createdAt: "2026-10-30T00:00:00Z",
+    size: 30,
+  }));
+  const versions = assets.map(({ id, noteId, name, createdAt }) => ({
+    id, noteId, title: name, body: name, createdAt,
+  }));
+  await rememberBodies({ notes, assets, versions }, "e1");
+  for (const { id } of notes) {
+    const bundle = await cachedBody("e1", id);
+    expect(bundle?.assets).toEqual(assets.filter((a) => a.noteId === id));
+    expect(bundle?.versions).toEqual(versions.filter((v) => v.noteId === id));
+  }
+});
+
 test("old full cache becomes headers plus individual bodies without losing drafts or pending writes", async () => {
   const db = await local;
   const data = {
