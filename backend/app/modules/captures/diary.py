@@ -1,6 +1,6 @@
 """笔记只保留可移动的引用标记。读日记和导出时以捕捉 ID 投影原文。"""
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import UTC
 from zoneinfo import ZoneInfo
 import re
@@ -31,14 +31,28 @@ def marker(block, kind="capture"):
     return f"#{kind}-{block}"
 
 
+BLOCK = re.compile(r"#(?:capture|day)-[0-9a-f-]{36}")
+
+
+def unique_markers(body):
+    # Count raw occurrences, including duplicates hidden in code or longer URLs.
+    counts = Counter(BLOCK.findall(body))
+
+    def unique(url):
+        return (counts[url] if BLOCK.fullmatch(url) else body.count(url)) == 1
+
+    return unique
+
+
 def locator(body):
     """Parse one immutable diary only once. Duplicates or links inside code remain invalid."""
+    unique = unique_markers(body)
     links = None
 
     def located(block, kind="capture"):
         nonlocal links
         url = marker(block, kind)
-        if body.count(url) != 1:
+        if not unique(url):
             return False
         if links is None:
             links = {child.attrGet("href") for token in parser.parse(body)
@@ -184,11 +198,12 @@ def attach(tx, row, repair=None):
              delta={"capture_id": row["capture_id"]})
 
 
-def entries(conn, lid, note_id):
-    return conn.execute(select(c, e.c.block_id).join(
+def entries(lid, note_id, *columns):
+    return select(*columns, e.c.block_id).select_from(c).join(
         e, (c.c.capture_id == e.c.capture_id) & (c.c.library_id == e.c.library_id)
-    ).where(c.c.library_id == lid, e.c.note_id == note_id, c.c.trashed_at.is_(None))
-      .order_by(c.c.captured_at, c.c.capture_id)).mappings().all()
+    ).where(c.c.library_id == lid, e.c.note_id == note_id, c.c.trashed_at.is_(None)).order_by(
+        c.c.captured_at, c.c.capture_id
+    )
 
 
 ENTRY = re.compile(r"\[速记\]\(#capture-([^\s)]+)\)")
@@ -198,14 +213,22 @@ SOURCE = re.compile(r"\[(\d\d:\d\d)\]\(#capture-source-([0-9a-f-]{36})\)")
 def export_markdown(conn, lid, note_id, markdown):
     if "[速记](#capture-" not in markdown:
         return markdown
-    items = {row["block_id"]: row for row in entries(conn, lid, note_id)}
-    edits = []
-    for start, end, match in matching_links(markdown, ENTRY):
-        row = items.get(match[1])
-        if row and markdown.count(marker(match[1])) == 1:
-            stamp = row["captured_at"].replace(tzinfo=UTC).astimezone(ZoneInfo(row["timezone"]))
-            edits.append((start, end, f"[{stamp:%H:%M}](#capture-source-{row['capture_id']}) {row['body']}"))
-    return replace_ranges(markdown, edits)
+    unique = unique_markers(markdown)
+    # Block keys are ASCII CHAR(36). Keep old short keys, ignore non-keys in user text.
+    positions = {m[1]: (a, b) for a, b, m in matching_links(markdown, ENTRY)
+                 if len(m[1]) <= 36 and m[1].isascii() and unique(marker(m[1]))}
+    if not positions:
+        return markdown
+    query = entries(lid, note_id, c.c.capture_id, c.c.body, c.c.captured_at, c.c.timezone)
+    query = query.where(e.c.block_id.in_(positions))
+    values = {}
+    with conn.execute(query.execution_options(yield_per=16)) as rows:
+        for row in rows:
+            stamp = row.captured_at.replace(tzinfo=UTC).astimezone(ZoneInfo(row.timezone))
+            values[row.block_id] = f"[{stamp:%H:%M}](#capture-source-{row.capture_id}) {row.body}"
+    return replace_ranges(markdown, (
+        (*span, values[key]) for key, span in positions.items() if key in values
+    ))
 
 
 def import_markdown(conn, lid, markdown):

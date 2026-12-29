@@ -9,7 +9,7 @@ from app.modules import features
 
 from . import diary, service, access, inline, conversion, queries
 from .models import Attach, Create, Modify, Patch
-from .schema import period_bindings as p
+from .schema import captures, period_bindings as p
 
 
 def register(app):
@@ -68,7 +68,7 @@ def register(app):
             return dict(note_id=None, items=[])
         if not note.folder or note.blocked:
             return dict(note_id=None, items=[], projection_state="trashed")
-        rows = diary.entries(conn, lib["id"], note.id)
+        rows = conn.execute(diary.entries(lib["id"], note.id, captures)).mappings()
         return dict(note_id=note.id, day_key=str(note.day_key), revision=str(note.revision),
                     items=queries.details(db, conn, lib, rows, workflows))
 

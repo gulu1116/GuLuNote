@@ -96,6 +96,32 @@ def test_day_exchange_preserves_duplicate_markers_and_checks_source_visibility(c
         assert export_markdown(conn, lib["library_id"], row["note_id"], entry) == entry
 
 
+def test_day_export_only_fetches_unique_markers_in_markdown_order(client, sql_calls):
+    from app.modules.captures.diary import export_markdown
+
+    lib = scope(client)
+    def create(body):
+        row = data(client.post(API + "/captures", json=command(lib, body=body)))
+        return row["id"], f"[速记](#capture-{row['block_id']})", body, row["note_id"]
+
+    _, one, _, nid = create("甲")
+    _, two, _, _ = create("乙")
+    reverse = sorted((create("丙"), create("丁")), reverse=True)
+    with client.app.state.db.engine.connect() as conn:
+        def expand(text):
+            return export_markdown(conn, lib["library_id"], nid, text)
+
+        sql_calls.clear()
+        literal = f"{one} \n\n~~~md\n{one}\n{two}\n~~~\n"
+        assert expand(literal) == literal
+        assert not sql_calls
+        text = "\r\n".join(link for _, link, _, _ in reverse)
+        entries = "\r\n".join(f"[23:59](#capture-source-{cid}) {body}" for cid, _, body, _ in reverse)
+        assert expand(text + "\r\n" + literal + two) == entries + "\r\n" + literal + two
+        assert len(sql_calls) == 1
+        assert "capture_entries.block_id IN" in sql_calls[0] and "captures.processed" not in sql_calls[0]
+
+
 def test_day_import_reads_only_real_source_links_in_one_batch(client, sql_calls):
     from app.modules.captures.diary import import_markdown
 
