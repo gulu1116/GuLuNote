@@ -13,7 +13,7 @@ from app.core.types import Command, Counter, Input, uid, now, iso, name_parts
 from app.main import respond
 from app.infrastructure.uow import transact
 from app.modules.catalog.schema import folders, note_tags, sections, tags
-from . import lifecycle, service, editing
+from . import lifecycle, editing
 from .schema import batches, batch_items, notes
 
 
@@ -152,13 +152,14 @@ def apply_item(db, tx, params, item, batch_id):
     row = editing.detail(db, tx.conn, tx.library, nid)
     require(row["revision"] == revision, "REVISION_CONFLICT", "Recheck this note")
     action, target = params["action"], params["target"]
-    cmd = SimpleNamespace(expected_revision=revision, value=params["value"])
+    value = params["value"]
     if action == "archive":
-        lifecycle.archive(tx, row, cmd.value, batch_id=batch_id)
+        lifecycle.archive(tx, row, value, batch_id=batch_id)
     elif action == "favorite":
-        if row["is_favorite"] != cmd.value:
-            service.metadata(tx, nid, cmd, action)
-            tx.event("note", nid, action, int(revision), int(revision)+1, delta={"is_favorite":cmd.value, "previous":row["is_favorite"], "batch_id":batch_id})
+        if row["is_favorite"] != value:
+            editing.flag(tx, row, "is_favorite", value)
+            tx.event("note", nid, action, int(revision), int(revision)+1,
+                     delta={"is_favorite": value, "previous": row["is_favorite"], "batch_id": batch_id})
     elif action != "export":
         fields = {
             "move": dict(target_folder_id=target, expected_tree_revision=params["tree_revision"]),

@@ -3,8 +3,7 @@
 from sqlalchemy import select, update, delete
 from app.core.errors import Problem, require
 from app.core.types import uid, now
-from app.modules.notes import service as notes
-from app.modules.notes.routes import Move, Tags, Flag
+from app.modules.notes import editing, service as notes
 from app.modules.catalog.schema import note_tags, folders, closure
 from app.modules.catalog.service import path
 from .schema import analyses, operations
@@ -27,8 +26,6 @@ def _applicable(tx, id, cmd):
         "请先选择要应用的目录或标签",
         422,
     )
-    from app.modules.catalog.service import path
-
     target_id = cmd.folder_id or (cmd.new_folder_proposal or {}).get("parent_id")
     if target_id and cmd.manual_selection:
         require(cmd.target_path == [f["name"] for f in path(tx.conn, tx.lid, target_id)],
@@ -49,32 +46,8 @@ def _applicable(tx, id, cmd):
     return a, n
 
 
-def _tag_ids(tx, cmd):
-    tag_ids = list(cmd.tag_ids)
-    if cmd.tag_names:
-        from app.modules.catalog.schema import tags
-        from app.core.types import name_parts
-
-        for name in cmd.tag_names:
-            display, key, h = name_parts(name, 128)
-            tid = tx.conn.scalar(
-                select(tags.c.id).where(tags.c.library_id == tx.lid, tags.c.name_key_hash == h)
-            )
-            if not tid:
-                tid = uid()
-                tx.conn.execute(
-                    tags.insert().values(
-                        id=tid,
-                        library_id=tx.lid,
-                        name=display,
-                        name_key=key,
-                        name_key_hash=h,
-                        revision=1,
-                    )
-                )
-                tx.change("tag", tid, 1)
-            tag_ids.append(tid)
-    return tag_ids
+def current_tags(tx, nid):
+    return set(tx.conn.scalars(select(note_tags.c.tag_id).where(note_tags.c.note_id == nid)))
 
 
 def _target(tx, a, cmd):
@@ -158,7 +131,7 @@ def apply_group(db, tx, items):
 
 
 def _apply(tx, id, cmd, a, n, automatic, db):
-    tag_ids = _tag_ids(tx, cmd)
+    tag_ids = [*cmd.tag_ids, *(editing.tag_id(tx, name) for name in cmd.tag_names)]
     target, created_folders = _target(tx, a, cmd)
     rev = n["revision"]
     before = {
@@ -166,19 +139,15 @@ def _apply(tx, id, cmd, a, n, automatic, db):
         "favorite": n["is_favorite"],
         "path": [f["name"] for f in path(tx.conn, tx.lid, n["folder_id"])],
     }
-    from app.modules.catalog.schema import note_tags
-
-    existing_tags = list(
-        tx.conn.execute(select(note_tags.c.tag_id).where(note_tags.c.note_id == n["id"])).scalars()
-    )
+    existing_tags = current_tags(tx, n["id"])
+    added = set(tag_ids) - existing_tags
     require(
-        (target and target != n["folder_id"]) or set(tag_ids) - set(existing_tags),
+        (target and target != n["folder_id"]) or added,
         "NO_CHANGES",
         "所选目录和标签已经应用，无需重复操作",
         422,
     )
     if db is not None:
-        from app.modules.notes import editing
         from app.modules.notes.routes import Metadata
 
         patch = Metadata(
@@ -187,39 +156,13 @@ def _apply(tx, id, cmd, a, n, automatic, db):
             expected_tree_revision=str(tx.head["tree_revision"]),
             target_folder_id=target if target != n["folder_id"] else None, add_tag_ids=tag_ids)
         editing.patch(db, tx, editing.detail(db, tx.conn, tx.library, n["id"]), patch)
-    elif target and target != n["folder_id"]:
-        r = notes.metadata(
-            tx,
-            n["id"],
-            Move(
-                operation_id=cmd.operation_id,
-                library_epoch=tx.epoch,
-                expected_revision=str(rev),
-                target_folder_id=target,
-            ),
-            "move",
-            manual=not automatic,
-        )
-        rev = int(r["revision"])
-    if tag_ids and db is None:
-        from app.modules.catalog.schema import note_tags
-
-        existing = list(
-            tx.conn.execute(
-                select(note_tags.c.tag_id).where(note_tags.c.note_id == n["id"])
-            ).scalars()
-        )
-        notes.metadata(
-            tx,
-            n["id"],
-            Tags(
-                operation_id=cmd.operation_id,
-                library_epoch=tx.epoch,
-                expected_revision=str(rev),
-                tag_ids=existing + tag_ids,
-            ),
-            "tags",
-        )
+    else:
+        if target and target != n["folder_id"]:
+            n = editing.revise(tx, n, editing.move_values(tx, n, target, manual=not automatic))
+        if tag_ids:
+            editing.validate_tags(tx, existing_tags | added, "标签不存在")
+            editing.apply_tags(tx, n["id"], added, set())
+            editing.revise(tx, n, {})
     tx.conn.execute(update(analyses).where(analyses.c.id == id).values(state="applied"))
     after = notes.get(tx.conn, tx.lid, n["id"])
     tx.conn.execute(
@@ -240,7 +183,7 @@ def _apply(tx, id, cmd, a, n, automatic, db):
                     "favorite": after["is_favorite"],
                     "path": [f["name"] for f in path(tx.conn, tx.lid, after["folder_id"])],
                 },
-                "added_tag_ids": sorted(set(tag_ids) - set(existing_tags)),
+                "added_tag_ids": sorted(added),
                 "created_folders": created_folders,
             },
         )
@@ -248,7 +191,7 @@ def _apply(tx, id, cmd, a, n, automatic, db):
     return {"applied": True, "operation_id": cmd.operation_id}
 
 
-def undo(tx, id, cmd):
+def undo(tx, id):
     operation = (
         tx.conn.execute(
             select(operations).where(operations.c.id == id, operations.c.library_id == tx.lid)
@@ -279,52 +222,18 @@ def undo(tx, id, cmd):
         "UNDO_CONFLICT",
         "收藏状态之后已改变",
     )
-    current_tags = set(
-        tx.conn.execute(
-            select(note_tags.c.tag_id).where(note_tags.c.note_id == note["id"])
-        ).scalars()
-    )
+    existing = current_tags(tx, note["id"])
     added = set(payload["added_tag_ids"])
-    require(added <= current_tags, "UNDO_CONFLICT", "部分标签之后已改变，请先核对标签")
+    require(added <= existing, "UNDO_CONFLICT", "部分标签之后已改变，请先核对标签")
     if moved:
-        notes.check_undo_move(tx, note, before["folder_id"], "UNDO_CONFLICT")
-        notes.metadata(
-            tx,
-            note["id"],
-            Move(
-                operation_id=cmd.operation_id,
-                library_epoch=tx.epoch,
-                expected_revision=str(note["revision"]),
-                target_folder_id=before["folder_id"],
-            ),
-            "move",
-        )
-        note = notes.get(tx.conn, tx.lid, note["id"])
+        values = editing.move_values(tx, note, before["folder_id"], conflict="UNDO_CONFLICT")
+        note = editing.revise(tx, note, values)
     if added:
-        notes.metadata(
-            tx,
-            note["id"],
-            Tags(
-                operation_id=cmd.operation_id,
-                library_epoch=tx.epoch,
-                expected_revision=str(note["revision"]),
-                tag_ids=sorted(current_tags - added),
-            ),
-            "tags",
-        )
-        note = notes.get(tx.conn, tx.lid, note["id"])
+        editing.validate_tags(tx, existing - added, "标签不存在")
+        editing.apply_tags(tx, note["id"], set(), added)
+        note = editing.revise(tx, note, {})
     if favorite_changed:
-        notes.metadata(
-            tx,
-            note["id"],
-            Flag(
-                operation_id=cmd.operation_id,
-                library_epoch=tx.epoch,
-                expected_revision=str(note["revision"]),
-                value=before["favorite"],
-            ),
-            "favorite",
-        )
+        editing.flag(tx, note, "is_favorite", before["favorite"])
     from app.modules.notes.schema import notes as nt
 
     for fid in reversed(payload["created_folders"]):

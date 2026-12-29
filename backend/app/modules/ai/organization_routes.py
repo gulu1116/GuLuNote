@@ -156,7 +156,7 @@ def register(app, snapshot):
                 db,
                 cmd,
                 "POST /ai/organization/operations/" + id + "/undo",
-                lambda tx: organization.undo(tx, id, cmd),
+                lambda tx: organization.undo(tx, id),
             ),
         )
 

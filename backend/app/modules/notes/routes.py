@@ -2,7 +2,7 @@ from typing import Literal
 from pydantic import Field, StrictBool, AwareDatetime
 from fastapi import Request
 from sqlalchemy import select, delete, update, func
-from app.core.types import Command, Expected, Counter, name_parts, uid
+from app.core.types import Command, Expected, Counter
 from app.core.errors import require
 from app.main import response, respond, valid_session
 from app.infrastructure import lan_scope
@@ -434,8 +434,7 @@ def register(app):
             check(cmd, original, cmd.expected_revision)
             if row[field] == cmd.value:
                 return {**original, field: cmd.value}
-            service.metadata(tx, id, cmd, kind)
-            updated = service.public(service.get(tx.conn, tx.lid, id))
+            updated = editing.flag(tx, row, field, cmd.value)
             tx.event(
                 "note", id, kind, int(row["revision"]), int(updated["revision"]),
                 delta={field: cmd.value, "previous": row[field]},
@@ -472,22 +471,7 @@ def register(app):
     @app.post("/api/v1/tags")
     def create_tag(cmd: Tag, request: Request):
         def action(tx):
-            n, k, h = name_parts(cmd.name, 128)
-            require(
-                not tx.conn.scalar(
-                    select(tags.c.id).where(tags.c.library_id == tx.lid, tags.c.name_key_hash == h)
-                ),
-                "NAME_CONFLICT",
-                "标签已存在",
-            )
-            id = uid()
-            tx.conn.execute(
-                tags.insert().values(
-                    id=id, library_id=tx.lid, name=n, name_key=k, name_key_hash=h, revision=1
-                )
-            )
-            tx.change("tag", id, 1)
-            return {"id": id, "revision": "1"}
+            return {"id": editing.tag_id(tx, cmd.name, create_only=True), "revision": "1"}
 
         return write(request, cmd, "POST /tags", action)
 

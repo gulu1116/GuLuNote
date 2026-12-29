@@ -43,11 +43,12 @@ def describe(db, conn, library, note):
     return row
 
 
-def tag_id(tx, name):
+def tag_id(tx, name, *, create_only=False):
     name, key, hashed = name_parts(name, 128)
     existing = tx.conn.scalar(select(tags.c.id).where(
         tags.c.library_id == tx.lid, tags.c.name_key_hash == hashed))
     if existing:
+        require(not create_only, "NAME_CONFLICT", "标签已存在")
         return existing
     tid = uid()
     tx.conn.execute(tags.insert().values(
@@ -56,15 +57,54 @@ def tag_id(tx, name):
     return tid
 
 
-def patch(db, tx, original, cmd, *, batch_id=None, undo_of=None, manual=None):
+def move_values(tx, note, target_id, *, manual=True, conflict=None):
+    target = folder(tx.conn, tx.lid, target_id)
+    values = {"folder_id": target["id"], "manual_folder": manual}
+    if tx.conn.scalar(select(sections.c.code).where(sections.c.id == target["section_id"])) == "inbox":
+        if conflict:
+            require(not note["is_favorite"], conflict, "移动会清除收藏，请先处理收藏")
+        values["is_favorite"] = False
+    return values
+
+
+def revise(tx, note, values):
+    nid, revision = note["id"], int(note["revision"]) + 1
+    tx.conn.execute(update(notes).where(notes.c.id == nid).values(**values, revision=revision))
+    tx.head["search_revision"] += 1
+    tx.change("note", nid, revision)
+    return {**note, **values, "revision": revision}
+
+
+def flag(tx, note, field, value):
+    if field == "is_favorite" and value:
+        target = folder(tx.conn, tx.lid, note["folder_id"])
+        require(tx.conn.scalar(select(sections.c.code).where(sections.c.id == target["section_id"])) != "inbox",
+                "INVALID_INPUT", "待整理区不支持收藏", 422)
+    return revise(tx, note, {field: value})
+
+
+def validate_tags(tx, ids, message):
+    if ids:
+        found = tx.conn.scalars(select(tags.c.id).where(tags.c.library_id == tx.lid, tags.c.id.in_(ids)))
+        require(set(found) == ids, "INVALID_INPUT", message, 422)
+
+
+def apply_tags(tx, nid, add, remove):
+    if remove:
+        tx.conn.execute(delete(note_tags).where(
+            note_tags.c.note_id == nid, note_tags.c.tag_id.in_(remove)))
+    if add:
+        tx.conn.execute(note_tags.insert(), [
+            dict(note_id=nid, tag_id=tid, library_id=tx.lid) for tid in sorted(add)])
+
+
+def patch(db, tx, original, cmd, *, batch_id=None, undo_of=None, manual=True):
     nid = original["id"]
     check(cmd, original, cmd.expected_revision)
     before = set(original["tag_ids"])
     add, remove = set(cmd.add_tag_ids), set(cmd.remove_tag_ids)
     require(remove <= before and not add & remove, "INVALID_INPUT", "Invalid tag delta", 422)
-    found = set(tx.conn.scalars(select(tags.c.id).where(
-        tags.c.library_id == tx.lid, tags.c.id.in_(add))))
-    require(found == add, "INVALID_INPUT", "Missing tags", 422)
+    validate_tags(tx, add, "Missing tags")
     add.update(tag_id(tx, name) for name in cmd.new_tag_names)
     require(not add & remove, "INVALID_INPUT", "Overlapping tags", 422)
     values = {k: getattr(cmd, k) for k in NOTE_FIELDS if k in cmd.model_fields_set}
@@ -72,20 +112,15 @@ def patch(db, tx, original, cmd, *, batch_id=None, undo_of=None, manual=None):
         values["title"] = cmd.title.strip() or "未命名笔记"
         values["content_hash"] = content_hash(values["title"], original["markdown"])
     if cmd.target_folder_id is not None:
+        undo_move = move_values(tx, original, cmd.target_folder_id, manual=manual,
+                                conflict="FIELD_CHANGED") if undo_of else None
         require(cmd.expected_tree_revision == str(tx.head["tree_revision"]),
                 "TREE_CHANGED", "Recheck the destination")
-        target = folder(tx.conn, tx.lid, cmd.target_folder_id)
-        values.update(folder_id=target["id"], manual_folder=True if manual is None else manual)
-        if tx.conn.scalar(select(sections.c.code).where(sections.c.id == target["section_id"])) == "inbox":
-            values["is_favorite"] = False
-    if not (add - before or remove or any(original[k] != v for k, v in values.items())):
+        values.update(undo_move or move_values(tx, original, cmd.target_folder_id))
+    add -= before
+    if not (add or remove or any(original[k] != v for k, v in values.items())):
         return original
-    if remove:
-        tx.conn.execute(delete(note_tags).where(
-            note_tags.c.note_id == nid, note_tags.c.tag_id.in_(remove)))
-    if add - before:
-        tx.conn.execute(note_tags.insert(), [
-            dict(note_id=nid, tag_id=tid, library_id=tx.lid) for tid in sorted(add - before)])
+    apply_tags(tx, nid, add, remove)
     revision = int(original["revision"]) + 1
     tx.conn.execute(update(notes).where(notes.c.id == nid).values(**values, revision=revision))
     if "title" in values:

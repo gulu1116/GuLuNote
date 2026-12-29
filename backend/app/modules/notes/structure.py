@@ -3,13 +3,12 @@
 from fastapi import Request
 from sqlalchemy import select
 from app.core.types import Expected, Counter, iso
-from types import SimpleNamespace
 from app.core.errors import require
 from app.infrastructure.edit import check
 from app.infrastructure.schema import events
 from app.main import response
 from app.modules.properties import NOTE_FIELDS
-from . import editing, lifecycle, service
+from . import editing, lifecycle
 
 
 class Undo(Expected):
@@ -80,8 +79,7 @@ def undo(db, tx, note, cmd):
     if field == "archived":
         lifecycle.archive(tx, row, before, undo_of=link)
     elif field in ("is_favorite", "is_pinned"):
-        kind = "favorite" if field == "is_favorite" else "pin"
-        service.metadata(tx, nid, SimpleNamespace(value=before, expected_revision=cmd.expected_revision), kind)
+        editing.flag(tx, row, field, before)
         revision = int(row["revision"])
         tx.event("note", nid, "metadata", revision, revision+1,
                  delta={field:[row[field], before], "undo_of":link})
@@ -92,7 +90,6 @@ def undo(db, tx, note, cmd):
         elif field in NOTE_FIELDS:
             values[field] = before
         elif field == "folder_id":
-            service.check_undo_move(tx, row, before, "FIELD_CHANGED")
             values.update(target_folder_id=before, expected_tree_revision=cmd.expected_tree_revision)
         else:
             values.update(add_tag_ids=sorted(set(before)-set(row["tag_ids"])),

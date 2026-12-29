@@ -229,60 +229,6 @@ def restore(tx, current, version, op, previous_ids, document):
     return {"id": id, "revision": str(revision), "snapshot_id": snapshot, "event_id": event_id}
 
 
-def check_undo_move(tx, note, target_id, conflict):
-    target = folder(tx.conn, tx.lid, target_id)
-    if note["is_favorite"]:
-        section = tx.conn.scalar(select(sections.c.code).where(sections.c.id == target["section_id"]))
-        require(section != "inbox", conflict, "移动会清除收藏，请先处理收藏")
-
-
-def metadata(tx, id, cmd, kind, manual=True):
-    n = get(tx.conn, tx.lid, id)
-    require(n["revision"] == int(cmd.expected_revision), "REVISION_CONFLICT", "笔记已变化，请刷新")
-    vals = {}
-    if kind == "move":
-        f = folder(tx.conn, tx.lid, cmd.target_folder_id)
-        vals["folder_id"] = f["id"]
-        if f["id"] != n["folder_id"]:
-            vals["manual_folder"] = manual
-        if (
-            tx.conn.scalar(select(sections.c.code).where(sections.c.id == f["section_id"]))
-            == "inbox"
-        ):
-            vals["is_favorite"] = False
-    elif kind == "tags":
-        from app.modules.catalog.schema import tags
-
-        ids = sorted(set(cmd.tag_ids))
-        found = set(
-            tx.conn.execute(
-                select(tags.c.id).where(tags.c.library_id == tx.lid, tags.c.id.in_(ids))
-            ).scalars()
-        )
-        require(found == set(ids), "INVALID_INPUT", "标签不存在", 422)
-        tx.conn.execute(delete(note_tags).where(note_tags.c.note_id == id))
-        if ids:
-            tx.conn.execute(
-                note_tags.insert(), [dict(note_id=id, tag_id=t, library_id=tx.lid) for t in ids]
-            )
-    else:
-        if kind == "favorite" and cmd.value:
-            f = folder(tx.conn, tx.lid, n["folder_id"])
-            require(
-                tx.conn.scalar(select(sections.c.code).where(sections.c.id == f["section_id"]))
-                != "inbox",
-                "INVALID_INPUT",
-                "待整理区不支持收藏",
-                422,
-            )
-        vals["is_favorite" if kind == "favorite" else "is_pinned"] = cmd.value
-    vals.update(revision=n["revision"] + 1)
-    tx.conn.execute(update(notes).where(notes.c.id == id).values(**vals))
-    tx.head["search_revision"] += 1
-    tx.change("note", id, vals["revision"])
-    return {"id": id, "revision": str(vals["revision"])}
-
-
 def dependencies(tx, kind, id, *, recycling=False):
     fs = []
     trashed = kind.startswith("trash_")
