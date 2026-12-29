@@ -4,9 +4,9 @@ from datetime import timedelta, timezone
 from zoneinfo import ZoneInfo
 from app.modules import features
 from sqlalchemy import select, update, func
-from app.core.errors import require, Problem
+from app.core.errors import require
 from app.core.types import Command, now, uid, digest
-from .commands import Analysis, ApplySelection
+from .commands import ApplySelection
 from app.infrastructure.schema import jobs
 from app.worker.queue import enqueue, enqueue_many, publish
 from app.worker.registry import handlers
@@ -224,64 +224,6 @@ def preview(db, tx, rule, state):
     ), selected
 
 
-def prepare(db, tx, job):
-    from . import service
-
-    payload = job["payload_json"]
-    try:
-        approval = validate_job(tx, payload)
-        rule = approval.rule
-        note = notes.get(tx.conn, tx.lid, payload["note_id"])
-    except Problem as exc:
-        return {"skipped": exc.code}
-    if (
-        note["content_hash"] != payload["content_hash"]
-        or note["revision"] != payload.get("note_revision")
-        or tx.head["tree_revision"] != payload.get("tree_revision")
-        or note["folder_id"] != payload["source_folder_id"]
-        or not matches(tx, rule, note)
-        or (rule["mode"] == "organize" and note["manual_folder"])
-    ):
-        return {"skipped": "笔记内容或位置已变化"}
-    provider = approval.provider
-    if provider["kind"] != "mock":
-        test_state = tx.conn.scalar(
-            select(jobs.c.state)
-            .where(
-                jobs.c.library_id == tx.lid,
-                jobs.c.epoch == tx.epoch,
-                jobs.c.type == "provider_test",
-                jobs.c.payload_json["provider_id"].as_string() == provider["id"],
-                jobs.c.payload_json["revision"].as_integer() == provider["revision"],
-                jobs.c.payload_json["agent_test"].as_boolean().is_not(True),
-            )
-            .order_by(jobs.c.created_at.desc())
-            .limit(1)
-        )
-        require(
-            test_state == "succeeded",
-            "PROVIDER_AUTH_REQUIRED",
-            "自动分析前请完成当前模型的连接测试",
-            422,
-        )
-    if not remaining(tx, rule):
-        return {"skipped": "已达到本规则每日篇数上限"}
-    from .scope import apply_origin, edit_rows, freeze
-
-    cmd = Analysis(operation_id=uid(), library_epoch=tx.epoch, note_id=note["id"],
-                   source_revision=str(note["revision"]), provider_id=provider["id"])
-    plan = service.plan(tx, cmd, "analysis", config=provider, source=note)
-    plan.payload.update(rule_id=rule["id"], rule_revision=rule["revision"])
-    freeze(tx, cmd, plan, approval.feature_version)
-    # Suggestions may be applied manually later. Bind approval to the original revision.
-    plan.payload["apply_origin"] = apply_origin(edit_rows(db, tx, [note])[note["id"]])
-    plan.payload["rule_target_path"] = approval.target_path
-    created = service.persist(tx, plan)
-    if created.get("reused"):
-        return {"skipped": "这篇笔记已有分析任务", "request_id": created["request_id"]}
-    return {"request_id": created["request_id"]}
-
-
 def after_analysis(tx, job, result):
     approval = validate_job(tx, job["payload_json"])
     if not approval or approval.rule["mode"] != "organize" or not result.get("coverage", {}).get("complete"):
@@ -331,13 +273,9 @@ def apply_rule(tx, job):
     return apply_automatic(tx, a, cmd, note, operation.operation_id)
 
 
-def run_prepare(db, job):
-    return publish(db, job, lambda tx: prepare(db, tx, job))
-
-
 def run_apply(db, job):
     return publish(db, job, lambda tx: apply_rule(tx, job))
 
 
 notes.save_hooks.append(on_save)
-handlers.update(ai_auto_prepare=run_prepare, ai_auto_apply=run_apply)
+handlers["ai_auto_apply"] = run_apply

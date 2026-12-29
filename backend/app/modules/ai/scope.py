@@ -20,26 +20,10 @@ from app.modules.notes.proofs import note_proofs
 from app.worker.queue import fenced
 from .commands import Analysis, BatchSelection, Question
 from . import configuration, sources
-from . import service, provider, codex, agent, rule_access
+from . import preparation, provider, codex, agent, rule_access, global_context
+from .preparation import CHANGED
 from .analysis_context import directory_index, split_document, part_messages, MAX_PARTS
-from .schema import requests, citations, collections
-
-CHANGED = "资料、路径、历史或授权已变化，请重新选择并预览"
-
-
-def validate_collection(tx, scope):
-    from .collections import query
-
-    if "collection_id" not in scope:
-        return
-    require(isinstance(scope["collection_id"], str), "INVALID_INPUT", "请重新选择合集", 422)
-    row = tx.conn.execute(select(collections).where(
-        collections.c.library_id == tx.lid, collections.c.id == scope["collection_id"])).mappings().first()
-    require(row and scope["kind"] == "selected_notes"
-            and set(tx.conn.scalars(query(tx.conn, tx.lid, row["filters_json"]))) == set(scope["note_ids"]),
-            "SCOPE_CHANGED", CHANGED)
-    return dict(id=row["id"], revision=str(row["revision"]), name=row["name"],
-                filters_digest=digest(row["filters_json"]))
+from .schema import requests, citations
 
 
 def wire(r, p, messages, step):
@@ -57,7 +41,7 @@ def envelope(r, p, messages, step):
 
 def describe(tx, prepared, feature_version, directories=None):
     r, payload, p, evidence, members = prepared
-    messages, folders, turns, skipped = service.context(tx, prepared, directories)
+    messages, folders, turns, skipped = preparation.context(tx, prepared, directories)
     enhanced = payload["provider_snapshot"]["agent_mode"]
     covered = None
     if r["kind"] == "analysis":
@@ -83,7 +67,7 @@ def describe(tx, prepared, feature_version, directories=None):
         context=payload["context_summary"], history_ids=turns, history=messages[1:-1],
         folders=folders, tree_revision=str(tx.head["tree_revision"]), covered_characters=covered,
         limits=dict(history_turns=3, question_characters=4000, answer_characters=6000,
-                    sources=service.global_context.SOURCE_LIMIT if r["scope_json"].get("include_global") else sources.SOURCE_LIMIT,
+                    sources=global_context.SOURCE_LIMIT if r["scope_json"].get("include_global") else sources.SOURCE_LIMIT,
                     folders=100, task_description=2000, pdf_pages=4),
         excluded=skipped + [dict(id=m["id"], reason="未命中或超过本次来源上限") for m in members_view if not m["included"]],
         members_digest=digest(members_view), payloads=[envelope(r, p, m, i) for i, m in calls],
@@ -163,7 +147,7 @@ def review(db, tx, cmd, preview=False):
     prepared, views = [], []
     for item, row in selections:
         kind = "question" if isinstance(item, Question) else "analysis"
-        plan = service.plan(tx, item, kind, config=p, source=row, paths=paths)
+        plan = preparation.plan(tx, item, kind, config=p, source=row, paths=paths)
         view = freeze(tx, item, plan, state["version"], directories)
         originals(db, plan.evidence)
         if isinstance(item, Analysis) or plan.payload["selection"]:
@@ -220,7 +204,7 @@ def recheck(tx, job, db):
         cmd = Question(**options, scope=scope, question=row["question"], selection=payload["selection"])
     else:
         cmd = Analysis(**options)
-    prepared = service.plan(tx, cmd, row["kind"])
+    prepared = preparation.plan(tx, cmd, row["kind"])
     r, meta, p, ev, _ = prepared
     if approval:
         rule = approval.rule
