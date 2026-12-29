@@ -48,6 +48,81 @@ def test_one_iso_week_and_protected_updates(client):
     assert client.post(url, json=cmd).status_code == 409
 
 
+def test_period_protects_manual_edits_and_rechecks_facts_on_commit(client):
+    from test_capture_records import command, data, expected, scope
+    from test_note_lifecycle import recycle
+
+    origin = scope(client)
+    capture = command(origin, body="周期内容")
+    url = "/api/v1/periods/week/" + capture["day_key"]
+
+    def change(action, view=None):
+        fields = expected(view) if view else dict(**origin, operation_id=uid())
+        return client.post(url, json={**fields, "action": action})
+
+    nid = data(change("open"))["note_id"]
+    note = "/api/v1/notes/" + nid
+    assert data(change("blank"))["note_id"] == nid
+    current = data(client.get(url))
+    assert current["state"] == "current"
+    data(client.post("/api/v1/captures", json=capture))
+    assert change("refresh", current).json()["error"]["code"] == "EDIT_TOKEN_INVALID"
+    stale = data(client.get(url))
+    assert stale["state"] == "intact" and stale["revision"] == current["revision"]
+    data(change("refresh", stale))
+    updated = data(client.get(url))
+    assert updated["state"] == "current"
+    old = data(client.get(note))
+    assert "速记" in old["markdown"]
+    manual = "手写开头\n\n" + old["markdown"].replace("速记", "自改") + "手写结尾"
+    data(client.put(note + "/content", json=dict(
+        **{k: old[k] for k in ("library_id", "edit_token", "title")},
+        library_epoch=client.epoch, base_revision=old["revision"], base_content_hash=old["content_hash"],
+        save_kind="manual", operation_id=uid(), writer_id=uid(), client_seq="1", markdown=manual,
+    )))
+    assert change("refresh", updated).json()["error"]["code"] == "REVISION_CONFLICT"
+    edited = data(client.get(url))
+    assert edited["state"] == "edited"
+    for action in ("insert", "refresh"):
+        assert change(action, edited).json()["error"]["code"] == "CHECK_SOURCE"
+    saved = data(client.get(note))
+    assert saved["markdown"] == manual
+    data(recycle(client, "note", nid, saved["revision"]))
+    trash = data(client.get(url))
+    assert trash["state"] == "trashed"
+    for action in ("blank", "open", "insert", "refresh"):
+        assert change(action, trash).json()["error"]["code"] == "NOTE_DELETED"
+    assert data(change("unbind", trash)) == {"note_id": None}
+    assert data(client.get(url))["state"] == "new"
+    assert client.get(note).status_code == 410
+
+
+def test_period_commands_read_only_the_required_inputs(client, sql_calls):
+    from test_capture_records import data, expected, scope
+
+    url = "/api/v1/periods/month/2026-12-29"
+    origin = scope(client)
+    created = data(client.post(url, json=dict(**origin, operation_id=uid(), action="open")))
+
+    def reads(table):
+        return sum(q.startswith("SELECT") and f"FROM {table} " in " ".join(q.split()) for q in sql_calls)
+
+    sql_calls.clear()
+    assert data(client.post(url, json=dict(**origin, operation_id=uid(), action="blank"))) == created
+    assert reads("notes") == 1 and reads("tasks") == 0
+    assert not any("notes.markdown" in q for q in sql_calls)
+
+    info = data(client.get(url))
+    assert info["state"] == "current"
+    sql_calls.clear()
+    assert data(client.post(url, json=dict(**expected(info), action="refresh"))) == created
+    for table in ("period_bindings", "notes", "library_heads", "tasks"):
+        assert reads(table) == 1, table
+    # Task completions also reference business_events, only the block reads its delta.
+    assert sum("business_events.delta" in q for q in sql_calls if q.startswith("SELECT")) == 1
+    assert data(client.get(url))["revision"] == info["revision"]
+
+
 def test_report_period_and_detail_use_identical_task_events(client):
     from test_projects import send
     pid = send(client, "create", title="阅读")["id"]

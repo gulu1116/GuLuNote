@@ -8,9 +8,9 @@ from sqlalchemy import delete, select, update
 
 from app.core.errors import require
 from app.core.types import Write, digest, uid
-from app.infrastructure.edit import proof, check
+from app.infrastructure.edit import proof_factory, check
 from app.infrastructure.schema import events
-from app.modules.captures import access, diary
+from app.modules.captures import diary
 from app.modules.captures.schema import period_bindings as bindings, captures
 from app.modules.notes import service
 from app.modules.notes.commands import NoteDraft
@@ -122,91 +122,83 @@ def locate(body, previous_hash):
     return "intact", match
 
 
-def managed_block(conn, b, body):
-    previous = conn.scalar(
-        select(events.c.delta).where(
-            events.c.library_id == b["library_id"],
-            events.c.entity_type == "period",
-            events.c.entity_id == b["block_id"],
-            events.c.after_revision == b["revision"],
-        )
-    )
-    return locate(body, (previous or {}).get("summary_hash"))
-
-
-def preview(db, conn, lib, kind, day):
+def _flags(conn, lib):
     from app.modules import features
 
-    flags = features.local(
+    return features.local(
         conn, lib,
         "period_enabled", "capture_enabled", "habits_enabled", "focus_enabled", "projects_enabled",
     )
-    require(flags["period_enabled"], "FEATURE_DISABLED", "周期笔记已停用", 403)
-    start, end, label = span(kind, day)
-    lid = lib["id"]
-    b = (
-        conn.execute(
-            select(bindings).where(
-                bindings.c.library_id == lid, bindings.c.kind == kind, bindings.c.day_key == start
-            )
-        )
-        .mappings()
-        .first()
+
+
+def _summary(conn, lib, window, flags):
+    start, end, label = window
+    return dict(
+        label=label, start=str(start), end=str(end - timedelta(days=1)),
+        items=facts(conn, lib, start, end, flags), state="new", note_id=None,
     )
-    rows = facts(conn, lib, start, end, flags)
-    info = dict(
-        label=label,
-        start=str(start),
-        end=str(end - timedelta(days=1)),
-        items=rows,
-        state="new",
-        note_id=None,
-    )
-    if not b:
-        return info
-    n = (
-        conn.execute(select(notes).where(notes.c.library_id == lid, notes.c.id == b["note_id"]))
-        .mappings()
-        .one()
-    )
+
+
+def _bound(db, conn, lib, kind, b, info, *, head=None):
+    """Build the proof and retain its exact note and block for a same-transaction edit."""
+    previous = select(events.c.delta).where(
+        events.c.library_id == lib["id"], events.c.entity_type == "period",
+        events.c.entity_id == b["block_id"], events.c.after_revision == b["revision"],
+    ).limit(1).scalar_subquery().label("previous")
+    if head is None:
+        query = select(notes.c.id, notes.c.revision, notes.c.state, notes.c.title,
+                       notes.c.markdown, previous).where(notes.c.library_id == lib["id"])
+    else:
+        query = service.with_folder_status(select(notes, previous), lib["id"])
+    query = query.where(notes.c.id == b["note_id"])
+    n = conn.execute(query).mappings().one()
     info.update(note_id=n["id"], state="trashed")
+    match = text = None
     if n["state"] == "active":
-        status, match = managed_block(conn, b, n["markdown"])
-        if match and match[0] == block_text(rows):
-            status = "current"
+        status, match = locate(n["markdown"], (n["previous"] or {}).get("summary_hash"))
+        if match:
+            text = block_text(info["items"])
+            if match[0] == text:
+                status = "current"
         info.update(state=status, title=n["title"])
-    info.update(proof(db, conn, lib, "period", n, [kind, str(start), b["block_id"], info]))
+    sign = proof_factory(db, conn, lib, head=head)
+    info.update(sign("period", n, [kind, info["start"], b["block_id"], info]))
+    return n, match, text
+
+
+def preview(db, conn, lib, kind, day):
+    flags = _flags(conn, lib)
+    require(flags["period_enabled"], "FEATURE_DISABLED", "周期笔记已停用", 403)
+    window = span(kind, day)
+    b = diary.binding(conn, lib["id"], window[0], kind)
+    info = _summary(conn, lib, window, flags)
+    if b:
+        _bound(db, conn, lib, kind, b, info)
     return info
 
 
 def change(db, tx, cmd, kind, day):
-    access.permit(tx, "period")
+    flags = _flags(tx.conn, tx.library)
+    require(flags["period_enabled"] is True, "FEATURE_DISABLED", "Enable this feature first", 403)
     require(
         str(tx.head["authorization_version"]) == cmd.authorization_version,
         "AUTHORIZATION_CHANGED",
         "请刷新设置",
         403,
     )
-    start, _, label = span(kind, day)
-    info = preview(db, tx.conn, tx.library, kind, day)
-    nid = info["note_id"]
+    window = span(kind, day)
+    start, end, label = window
+    b = diary.binding(tx.conn, tx.lid, start, kind)
     if cmd.action in ("open", "blank"):
-        if nid:
-            service.require_notes(tx.conn, tx.lid, nid)
-            return dict(note_id=nid)
+        if b:
+            query = service.with_folder_status(select(notes.c.id, notes.c.state), tx.lid)
+            n = tx.conn.execute(query.where(notes.c.id == b["note_id"])).mappings().one()
+            service.require_available(n)
+            return dict(note_id=n["id"])
         block = uid()
-        body = (
-            ""
-            if cmd.action == "blank"
-            else (block_text(info["items"]) + "\n\n## 回顾\n\n\n## 下一步\n")
-        )
-        nid = service.create(
-            tx,
-            NoteDraft(
-                title=label,
-                markdown=body,
-            ),
-        )["id"]
+        text = None if cmd.action == "blank" else block_text(facts(tx.conn, tx.library, start, end, flags))
+        body = text + "\n\n## 回顾\n\n\n## 下一步\n" if text else ""
+        nid = service.create(tx, NoteDraft(title=label, markdown=body))["id"]
         tx.conn.execute(
             bindings.insert().values(
                 library_id=tx.lid,
@@ -219,26 +211,27 @@ def change(db, tx, cmd, kind, day):
         )
         rev = 1
     else:
-        require(nid, "REVISION_CONFLICT", "绑定已改变")
+        require(b, "REVISION_CONFLICT", "绑定已改变")
+        info = _summary(tx.conn, tx.library, window, flags)
+        n, match, text = _bound(db, tx.conn, tx.library, kind, b, info, head=tx.head)
         check(cmd, info, cmd.expected_revision)
+        nid = n["id"]
         key = (bindings.c.library_id == tx.lid) & (bindings.c.note_id == nid)
-        b = tx.conn.execute(select(bindings).where(key)).mappings().one()
         block, rev = b["block_id"], b["revision"] + 1
         if cmd.action == "unbind":
             tx.conn.execute(delete(bindings).where(key))
         else:
-            n = service.get(tx.conn, tx.lid, nid)
+            service.require_available(n)
             body = n["markdown"]
-            state, match = managed_block(tx.conn, b, body)
-            text = block_text(info["items"])
             if cmd.action == "insert":
-                require(state == "missing", "CHECK_SOURCE", "请先核对汇总位置")
+                require(info["state"] == "missing", "CHECK_SOURCE", "请先核对汇总位置")
+                text = block_text(info["items"])
                 body += "\n\n" + text + "\n"
             else:
                 require(match, "CHECK_SOURCE", "汇总已删除或改写，请先核对")
                 body = body[: match.start()] + text + body[match.end() :]
             if body != n["markdown"]:
-                diary.save_body(tx, n, body)
+                diary.save_body(tx, {c.name: n[c.name] for c in notes.c}, body)
             tx.conn.execute(update(bindings).where(key).values(revision=rev))
     tx.change("period", block, rev)
     tx.event(
@@ -251,9 +244,7 @@ def change(db, tx, cmd, kind, day):
             note_id=nid,
             kind=kind,
             start=str(start),
-            summary_hash=digest(block_text(info["items"]))
-            if cmd.action not in ("blank", "unbind")
-            else None,
+            summary_hash=digest(text) if text and cmd.action != "unbind" else None,
         ),
     )
     return dict(note_id=None if cmd.action == "unbind" else nid)

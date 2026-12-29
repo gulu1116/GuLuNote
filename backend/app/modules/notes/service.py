@@ -52,6 +52,12 @@ def visible_rows(c, lid, ids, *columns):
         yield from rows.mappings()
 
 
+def require_available(n):
+    """Validate a with_folder_status row at the caller's original check point."""
+    require(n["state"] == "active", "NOTE_DELETED", "笔记已删除或正在删除", 410)
+    require_folder(n["folder"], n["blocked"])
+
+
 def _checked(c, lid, ids, query):
     """One snapshot, with the same first error as reading notes in caller order."""
     if not ids:
@@ -69,8 +75,7 @@ def _checked(c, lid, ids, query):
                 "笔记已删除" if deleted else "笔记不存在",
                 410 if deleted else 404,
             )
-        require(n["state"] == "active", "NOTE_DELETED", "笔记已删除或正在删除", 410)
-        require_folder(n["folder"], n["blocked"])
+        require_available(n)
     return found
 
 

@@ -14,9 +14,9 @@ from app.modules.notes.schema import notes as nt
 from .schema import captures as c, capture_entries as e, period_bindings as p
 
 
-def binding(conn, lid, day):
+def binding(conn, lid, day, kind="day"):
     return conn.execute(select(p).where(
-        p.c.library_id == lid, p.c.kind == "day", p.c.day_key == day,
+        p.c.library_id == lid, p.c.kind == kind, p.c.day_key == day,
     )).mappings().first()
 
 
