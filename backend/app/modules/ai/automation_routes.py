@@ -190,8 +190,9 @@ def register(app):
                 "PREVIEW_CHANGED",
                 "匹配笔记或规则已变化，请重新预览",
             )
-            queued = [automation.schedule(tx, rule, note, cmd.operation_id) for note in selected]
-            require(all(queued), "RULE_CHANGED", "规则已变化，请重新确认")
-            return {"queued": len(queued)}
+            require(not selected or rule["provider_id"] in state["verified"],
+                    "RULE_CHANGED", "规则已变化，请重新确认")
+            pairs = ((rule, note) for note in selected)
+            return {"queued": len(automation.schedule(tx, pairs, cmd.operation_id))}
 
         return write_command(request, cmd, action)

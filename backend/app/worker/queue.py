@@ -10,24 +10,38 @@ TERMINAL = {"succeeded", "failed", "cancelled", "needs_confirmation"}
 
 
 def enqueue(tx, kind, payload, dedupe, max_attempts=3):
+    return enqueue_many(tx, kind, [(payload, dedupe)], max_attempts)[0]
+
+
+def enqueue_many(tx, kind, entries, max_attempts=3):
+    """Under the library lock, keep the first job per key and return IDs in input order."""
+    entries = list(entries)
+    if not entries:
+        return []
+    state = None
     if features.outbound(kind):
-        if tx.source == "api" and not payload.get("rule_id"):
-            state = features.authorize(tx)
-        else:
-            state = features.read(tx.conn, tx.library)[1]
-            require(state["automation"], "FEATURE_DISABLED", "Review automation", 403)
-        payload = {**payload, "feature_version": state["version"]}
-    old = tx.conn.execute(
-        select(jobs.c.id).where(
-            jobs.c.library_id == tx.lid, jobs.c.epoch == tx.epoch, jobs.c.dedupe_key == dedupe
+        state = features.read(tx.conn, tx.library)[1]
+        manual = (tx.source == "api" and not payload.get("rule_id") for payload, _ in entries)
+        for direct in dict.fromkeys(manual):
+            if direct:
+                features.require_access(state)
+            else:
+                require(state["automation"], "FEATURE_DISABLED", "Review automation", 403)
+    keys = [key for _, key in entries]
+    ids = dict(tx.conn.execute(
+        select(jobs.c.dedupe_key, jobs.c.id).where(
+            jobs.c.library_id == tx.lid, jobs.c.epoch == tx.epoch, jobs.c.dedupe_key.in_(keys)
         )
-    ).scalar()
-    if old:
-        return old
-    jid = uid()
-    tx.conn.execute(
-        jobs.insert().values(
-            id=jid,
+    ).all())
+    rows = []
+    for payload, dedupe in entries:
+        if dedupe in ids:
+            continue
+        ids[dedupe] = uid()
+        if state:
+            payload = {**payload, "feature_version": state["version"]}
+        rows.append(dict(
+            id=ids[dedupe],
             library_id=tx.lid,
             epoch=tx.epoch,
             type=kind,
@@ -43,9 +57,10 @@ def enqueue(tx, kind, payload, dedupe, max_attempts=3):
             progress_current=0,
             progress_total=1,
             created_at=now(),
-        )
-    )
-    return jid
+        ))
+    if rows:
+        tx.conn.execute(jobs.insert(), rows)
+    return [ids[key] for key in keys]
 
 
 def claim(db):

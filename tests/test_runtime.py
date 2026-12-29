@@ -90,6 +90,25 @@ def test_http_atomic_replay_and_epoch(client, db):
     assert snapshot(db) == hidden
 
 
+def test_batch_jobs_preserve_first_payload_and_return_order(db):
+    from app.infrastructure.uow import locked_tx
+    from app.worker.queue import enqueue_many
+
+    with db.engine.begin() as conn:
+        tx = locked_tx(db, conn)
+        old = enqueue(tx, "probe", {"n": 0}, "old")
+        entries = [({"n": i}, key) for i, key in enumerate(["new", "old", "new", "other"], 1)]
+        assert enqueue_many(tx, "probe", []) == []
+        ids = enqueue_many(tx, "probe", iter(entries), max_attempts=1)
+        assert ids[0] == ids[2] and ids[1] == old and len(set(ids)) == 3
+        assert enqueue_many(tx, "probe", entries) == ids
+        assert enqueue(tx, "probe", {}, "other") == ids[3]
+        rows = conn.execute(select(jobs).where(jobs.c.id.in_(ids))).mappings()
+        assert {r["id"]: (r["payload_json"], r["max_attempts"]) for r in rows} == {
+            old: ({"n": 0}, 3), ids[0]: ({"n": 1}, 1), ids[3]: ({"n": 4}, 1),
+        }
+
+
 def test_rollback_and_fencing(db):
     with db.engine.connect() as c:
         epoch = db.identity(c)["epoch"]

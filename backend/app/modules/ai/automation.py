@@ -8,7 +8,7 @@ from app.core.errors import require, Problem
 from app.core.types import Command, now, uid, digest
 from .commands import Analysis, ApplySelection
 from app.infrastructure.schema import jobs
-from app.worker.queue import enqueue, publish
+from app.worker.queue import enqueue, enqueue_many, publish
 from app.worker.registry import handlers
 from app.modules.notes import service as notes
 from app.modules.catalog.schema import closure, note_tags, tags
@@ -40,14 +40,7 @@ def matches(tx, rule, note):
     )
 
 
-def schedule(tx, rule, note, nonce=None):
-    state = features.read(tx.conn, tx.library)[1]
-    if not state["automation"] or rule["provider_id"] not in state["verified"]:
-        return None
-    if not rule["enabled"] or not approved(tx, rule, state) or not matches(tx, rule, note):
-        return None
-    if rule["mode"] == "organize" and note.get("manual_folder"):
-        return None
+def entry(tx, rule, note, nonce):
     key = "auto:" + digest(
         [
             rule["id"],
@@ -60,9 +53,7 @@ def schedule(tx, rule, note, nonce=None):
     )
     if nonce:
         key += ":" + nonce
-    jid = enqueue(
-        tx,
-        "ai_auto_prepare",
+    return (
         {
             "rule_id": rule["id"],
             "rule_revision": int(rule["revision"]),
@@ -73,15 +64,12 @@ def schedule(tx, rule, note, nonce=None):
             "tree_revision": tx.head["tree_revision"],
         },
         key,
-        max_attempts=1,
     )
-    if not nonce:
-        tx.conn.execute(
-            update(jobs)
-            .where(jobs.c.id == jid, jobs.c.state == "pending")
-            .values(run_after=now() + timedelta(seconds=15))
-        )
-    return jid
+
+
+def schedule(tx, pairs, nonce=None):
+    entries = (entry(tx, rule, note, nonce) for rule, note in pairs)
+    return enqueue_many(tx, "ai_auto_prepare", entries, max_attempts=1)
 
 
 def on_save(tx, note, document):
@@ -90,10 +78,33 @@ def on_save(tx, note, document):
     session = access.get()
     if not session or not (session[3] == "POST /notes" or session[3].endswith("/content")):
         return
-    for rule in tx.conn.execute(
-        select(rules).where(rules.c.library_id == tx.lid, rules.c.enabled.is_(True))
-    ).mappings():
-        schedule(tx, rule, note)
+    if note["state"] != "active" or note.get("archived_at"):
+        return
+    ancestors = select(closure.c.ancestor_id).where(
+        closure.c.library_id == tx.lid, closure.c.descendant_id == note["folder_id"]
+    )
+    candidates = tx.conn.execute(
+        select(rules).where(rules.c.library_id == tx.lid, rules.c.enabled.is_(True),
+                            rules.c.source_folder_id.in_(ancestors))
+    ).mappings().all()
+    if not candidates:
+        return
+    state = features.read(tx.conn, tx.library)[1]
+    if not state["automation"]:
+        return
+    matches = (
+        (rule, note) for rule in candidates
+        if rule["provider_id"] in state["verified"]
+        and (rule["mode"] != "organize" or not note.get("manual_folder"))
+        and keywords_match(rule, note)
+        and approved(tx, rule, state)
+    )
+    for jid in schedule(tx, matches):
+        tx.conn.execute(
+            update(jobs)
+            .where(jobs.c.id == jid, jobs.c.state == "pending")
+            .values(run_after=now() + timedelta(seconds=15))
+        )
 
 
 def remaining(tx, rule):
