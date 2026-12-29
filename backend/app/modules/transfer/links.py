@@ -10,7 +10,7 @@ from markdown_it import MarkdownIt
 from markdown_it.rules_block import reference
 from markdown_it.rules_inline import image, link
 from app.core.errors import require
-from app.modules.notes.document_parser import has_link_markup, link_url, link_urls, located
+from app.modules.notes.document_parser import has_link_markup, link_url, link_urls, located, source_spans
 
 
 parser = MarkdownIt("commonmark", {"store_labels": True, "inline_definitions": True})
@@ -64,40 +64,21 @@ def _targets(block):
 
 def _edits(markdown, blocks, replacements):
     offsets = [0, *(m.end() for m in re.finditer(r"\r\n?|\n", markdown)), len(markdown)]
+
+    def line_at(index):
+        return markdown[offsets[index]:offsets[index+1]]
+
     for block in blocks:
         if block.type not in {"inline", "definition"}:
             continue
         targets = [(span, url) for span, url in _targets(block) if url in replacements]
         if not targets:
             continue
-        # CommonMark normalizes newlines and strips list/quote prefixes and indentation.
-        # Recover each original line independently. Nested images precede their parent URL.
-        line = start = 0
-        fragments = block.content.split("\n")
-        first, stop = block.map
-        # Leading Unicode whitespace lines can vanish when the block is stripped.
-        while first + len(fragments) < stop:
-            raw = markdown[offsets[first]:offsets[first+1]].replace("\0", "\ufffd")
-            if raw.rstrip().endswith(fragments[0].rstrip()):
-                break
-            first += 1
-        base = None
-        targets.sort()
-        for (a, b), url in targets:
-            while start + len(fragments[line]) < a:
-                start += len(fragments[line]) + 1
-                line += 1
-                base = None
-            if base is None:
-                fragment = fragments[line].lstrip(" \t")
-                i = first + line
-                raw = markdown[offsets[i]:offsets[i+1]].replace("\0", "\ufffd")
-                column = raw.rfind(fragment)
-                if column < 0:
-                    continue
-                base = offsets[i] + column - (len(fragments[line]) - len(fragment)) - start
-            if b <= start + len(fragments[line]):
-                yield base + a, base + b, url
+        targets.sort()  # A nested image precedes its parent URL.
+        for index, column, width, aligned, url in source_spans(block, line_at, targets, single_line=True):
+            if aligned:
+                offset = offsets[index] + column
+                yield offset, offset + width, url
 
 
 def local_links(markdown, path):

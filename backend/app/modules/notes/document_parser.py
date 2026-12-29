@@ -35,7 +35,7 @@ def checkboxes(markdown, tokens=None):
             continue
         if template_level:
             continue
-        first, fragments = source_fragments(token, lines)
+        first, fragments = source_fragments(token, lines.__getitem__)
         for offset, fragment in enumerate(fragments):
             if not re.match(r"^\[[ xX]\](?:[ \t]|$)", fragment):
                 continue
@@ -174,55 +174,65 @@ locator.inline.ruler.at("link", located(link))
 locator.inline.ruler.at("autolink", located(autolink))
 
 
-def source_fragments(block, lines):
+def source_fragments(block, line_at):
     # CommonMark strips whitespace from the whole block, including entire lines.
     fragments = block.content.split("\n")
     first, stop = block.map
     while first + len(fragments) < stop:
-        if lines[first].replace("\0", "\ufffd").rstrip().endswith(fragments[0].rstrip()):
+        if line_at(first).replace("\0", "\ufffd").rstrip().endswith(fragments[0].rstrip()):
             break
         first += 1
     return first, fragments
 
 
-def source_shift(raw, fragment):
-    # Stripped list/quote markers shift right, tabs expanded to spaces can shift left.
-    text = fragment.lstrip(" \t")
-    pos = raw.replace("\0", "\ufffd").rfind(text)
-    return pos - (len(fragment) - len(text)) if pos >= 0 else None
+def source_spans(block, line_at, spans, *, single_line=False):
+    """Translate sorted token spans to raw lines and columns before UTF-16 conversion."""
+    first, fragments = source_fragments(block, line_at)
+    line = start = 0
+    shift = None
+    for (a, b), value in spans:
+        while start + len(fragments[line]) < a:
+            start += len(fragments[line]) + 1
+            line += 1
+            shift = None
+        if single_line and b > start + len(fragments[line]):
+            continue
+        index = first + line
+        if shift is None:
+            # Removed list/quote markers shift right. Expanded tabs can shift left.
+            fragment = fragments[line]
+            text = fragment.lstrip(" \t")
+            pos = line_at(index).replace("\0", "\ufffd").rfind(text)
+            if pos >= 0:
+                shift = pos - (len(fragment) - len(text))
+        yield index, a - start + (shift or 0), b - a, shift is not None, value
 
 
 def locations(markdown, target):
     """Locate real links at their source lines. Columns use browser UTF-16 offsets."""
     heading, result = "", []
     lines = markdown.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    href = "note:" + target
     tokens = locator.parse(markdown)
     for i, token in enumerate(tokens):
         if token.type != "inline" or not token.map:
             continue
         if i and tokens[i-1].type == "heading_open":
             heading = token.content
-        first, fragments = source_fragments(token, lines)
-        part, line_start, measured, units = 0, 0, 0, 0
-        base = None
-        for child in token.children or []:
-            if child.type != "link_open" or child.attrGet("href") != "note:"+target:
-                continue
-            start, end = child.meta["span"]
-            while line_start + len(fragments[part]) < start:
-                line_start += len(fragments[part]) + 1
-                part += 1
-                base, measured, units = None, 0, 0
-            index = first + part
+        spans = [(child.meta["span"], heading) for child in token.children or ()
+                 if child.type == "link_open" and child.attrGet("href") == href]
+        if not spans:
+            continue
+        previous = None
+        for index, offset, width, aligned, section in source_spans(token, lines.__getitem__, spans):
+            if previous != index:
+                previous, measured, units = index, 0, 0
             raw = lines[index]
-            if base is None:
-                base = source_shift(raw, fragments[part])
-            offset = start - line_start + (base or 0)
-            match = raw[offset:offset + min(140, end - start)]
+            match = raw[offset:offset + min(140, width)]
             units += len(raw[measured:offset].encode("utf-16-le")) // 2
             measured = offset
-            column = units if base is not None else -1
+            column = units if aligned else -1
             left = max(0, offset - 60)
-            result.append(dict(line=index+1, column=column, heading=heading, count=1,
+            result.append(dict(line=index+1, column=column, heading=section, count=1,
                                match=match, excerpt=raw[left:left+240]))
     return result
