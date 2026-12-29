@@ -38,7 +38,7 @@ def project_query(lid):
 
 def project_lookup(tx, ids):
     """Read once, but report missing projects in the caller's validation order."""
-    require(features.local(tx.conn, tx.library)["projects_enabled"]["value"],
+    require(features.setting(tx.conn, tx.library, "projects_enabled"),
             "FEATURE_DISABLED", "项目已停用，请重新选择资料", 403)
     query = project_query(tx.lid).where(projects.c.id.in_(ids))
     rows = {p["id"]: project_source(p) for p in tx.conn.execute(query).mappings()}

@@ -25,7 +25,7 @@ class Edit(ProjectChange, Expected):
 
 
 def stamp(db, c, lib, seq):
-    enabled = features.local(c, lib)["projects_enabled"]["value"]
+    enabled = features.setting(c, lib, "projects_enabled")
     return enabled, proof(
         db, c, lib, "projects", dict(id=lib["id"], revision=seq), {"enabled": enabled}
     )

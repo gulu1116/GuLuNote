@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 from sqlalchemy import func, select
 
 from app.core.types import digest
-from app.modules.notes.service import setting
+from app.modules import features
 from app.modules.occasions.schema import occasions
 from app.modules.projects.schema import areas
 from app.modules.resources.schema import clips, outcomes
@@ -30,9 +30,7 @@ SOURCE_KINDS = set(MODULES)
 
 def _enabled(tx, kind):
     feature = MODULES[kind][0]
-    return not feature or setting(
-        tx.conn, tx.lid, feature + "_enabled", bool(tx.library.get("action_defaults"))
-    )
+    return not feature or features.setting(tx.conn, tx.library, feature + "_enabled")
 
 
 def _item(kind, row, text, **meta):
@@ -43,7 +41,7 @@ def _item(kind, row, text, **meta):
 
 def _focus(tx, start, end):
     # Use the report's exact midnight splits and pauses. Never expose linked target snapshots.
-    zone = setting(tx.conn, tx.lid, "timezone", tx.library["timezone"])
+    zone = features.setting(tx.conn, tx.library, "timezone")
     data = focus.summary(tx.conn, dict(id=tx.lid, timezone=zone), start, end - DAY, details=True)
     if not data["items"]:
         return []
@@ -129,7 +127,7 @@ def _rows(tx, kind, ident, question, limit, start, end):
             func.left(table.c.excerpt, 1501).label("body"),
         ).where(table.c.archived.is_(False), table.c.note_id.is_(None), table.c.asset_id.is_(None))
         if start:
-            zone = setting(tx.conn, tx.lid, "timezone", tx.library["timezone"])
+            zone = features.setting(tx.conn, tx.library, "timezone")
             query = query.where(
                 table.c.created_at >= midnight(start, zone),
                 table.c.created_at < midnight(end, zone),

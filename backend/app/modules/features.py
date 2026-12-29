@@ -29,22 +29,34 @@ SCOPES = ("ai_enabled", "automation_enabled")
 requested_version = ContextVar("feature_version", default=None)
 
 
-def _settings(conn, library):
-    lid = library["id"]
-    values = {
-        k: {"value": v, "revision": "0", "source": "default"} for k, v in DEFAULTS.items()
-    }
-    values["timezone"]["value"] = library["timezone"]
-    for key in ACTIONS:
-        values[key]["value"] = key not in RECORDING and bool(library.get("action_defaults"))
-    epoch = None
-    for row in conn.execute(select(settings).where(settings.c.library_id == lid)).mappings():
-        key = row["key"]
-        if key == "feature_epoch":
-            epoch = row["value_json"]
-        elif key in values:
-            values[key] = dict(value=row["value_json"], revision=str(row["revision"]), source="saved")
+def _default(library, key):
+    if key == "timezone":
+        return library["timezone"]
+    if key in ACTIONS:
+        return key not in RECORDING and bool(library.get("action_defaults"))
+    return DEFAULTS.get(key)
 
+
+def setting(conn, library, key):
+    """One stored value or library default. Effective outbound permissions require read()."""
+    c = settings.c
+    row = conn.execute(select(c.value_json).where(c.library_id == library["id"], c.key == key)).first()
+    return row[0] if row else _default(library, key)
+
+
+def _settings(conn, library):
+    values = {
+        k: {"value": _default(library, k), "revision": "0", "source": "default"} for k in DEFAULTS
+    }
+    c = settings.c
+    epoch = None
+    for key, value, revision in conn.execute(select(c.key, c.value_json, c.revision).where(
+        c.library_id == library["id"], c.key.in_([*values, "feature_epoch"])
+    )):
+        if key == "feature_epoch":
+            epoch = value
+        else:
+            values[key] = dict(value=value, revision=str(revision), source="saved")
     return values, epoch
 
 

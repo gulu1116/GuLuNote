@@ -11,6 +11,35 @@ def bootstrap(client):
     return client.get(API + "/bootstrap").json()["data"]
 
 
+def test_setting_defaults_and_overrides_match_the_local_workspace(client, db):
+    from app.infrastructure.schema import settings
+    from app.modules import features
+
+    with db.engine.connect() as conn:
+        library = dict(db.identity(conn), timezone="Asia/Taipei")
+        for enabled in (True, False):
+            library["action_defaults"] = enabled
+            local = features.local(conn, library)
+            assert local["timezone"]["value"] == "Asia/Taipei"
+            assert local["projects_enabled"]["value"] is enabled
+            assert all(local[key]["value"] is False for key in features.RECORDING)
+            assert not set(local).intersection(features.SCOPES)
+            for key, entry in local.items():
+                assert features.setting(conn, library, key) == entry["value"]
+        private = "rule_scope_" + uid()
+        values = {"timezone": "UTC", "video_extensions": [], "writing_enabled": True, private: "grant"}
+        conn.execute(settings.insert(), [
+            dict(key=key, library_id=library["id"], value_json=value, revision=3)
+            for key, value in values.items()
+        ])
+        local = features.local(conn, library)
+        assert private not in local
+        for key, value in values.items():
+            assert features.setting(conn, library, key) == value
+            if key != private:
+                assert local[key] == {"value": value, "source": "saved", "revision": "3"}
+
+
 def test_features(client, db):
     boot = bootstrap(client)
     lid = boot["library_id"]

@@ -77,7 +77,7 @@ def achieve(tx, nid, text):
     if (
         goal
         and not goal["achieved"]
-        and features.local(tx.conn, tx.library)["writing_enabled"]["value"]
+        and features.setting(tx.conn, tx.library, "writing_enabled")
         and text.words >= goal["target"]
     ):
         tx.conn.execute(

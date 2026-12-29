@@ -1,7 +1,8 @@
 from sqlalchemy import delete, func, select, update
 from app.core.errors import require, Problem
 from app.core.types import uid, now, iso, content_hash
-from app.infrastructure.schema import cursors, settings, tombstones
+from app.infrastructure.schema import cursors, tombstones
+from app.modules import features
 from app.modules.catalog.schema import folders, sections, closure, note_tags
 from app.modules.catalog.queries import blocked_descendants
 from app.modules.catalog.service import folder, require_folder
@@ -71,13 +72,6 @@ def public(n, body=True):
     if not body:
         d.pop("markdown", None)
     return d
-
-
-def setting(c, lid, key, default):
-    r = c.execute(
-        select(settings.c.value_json).where(settings.c.library_id == lid, settings.c.key == key)
-    ).first()
-    return r[0] if r else default
 
 
 def run_save_hooks(tx, n, *, previous=None, edited_at=None):
@@ -173,7 +167,7 @@ def save(tx, original, markdown, *, title=None, writer_id=None, client_seq="1",
         )
         if latest != n["content_hash"]:
             snapshot = snapshot_version(tx, n, tx.operation_id, "manual", asset_ids)
-            rotate(tx, id, setting(tx.conn, tx.lid, "version_limit", 20))
+            rotate(tx, id, features.setting(tx.conn, tx.library, "version_limit"))
     if last is None:
         tx.conn.execute(
             cursors.insert().values(

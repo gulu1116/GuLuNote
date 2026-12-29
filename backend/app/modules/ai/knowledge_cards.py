@@ -7,7 +7,7 @@ from sqlalchemy import select, update
 from app.core.errors import require, Problem
 from app.core.types import uid, now, iso, digest, canonical
 from app.infrastructure.schema import jobs
-from app.modules.notes import service as notes
+from app.modules import features
 from app.modules.notes.schema import notes as note_table
 from app.modules.search.service import scope_query
 from app.modules.tasks.schema import tasks
@@ -68,7 +68,7 @@ def get(tx, id):
 
 
 def local_today(tx):
-    zone = ZoneInfo(notes.setting(tx.conn, tx.lid, "timezone", tx.library["timezone"]))
+    zone = ZoneInfo(features.setting(tx.conn, tx.library, "timezone"))
     return now().replace(tzinfo=timezone.utc).astimezone(zone).date()
 
 

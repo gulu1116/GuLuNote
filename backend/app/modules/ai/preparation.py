@@ -6,6 +6,7 @@ import json
 from sqlalchemy import select
 from app.core.types import now, digest, iso
 from app.core.errors import require, Problem
+from app.modules import features
 from app.modules.notes import service as notes
 from app.modules.tasks import dates
 from app.modules.catalog.service import paths_for
@@ -116,7 +117,7 @@ def plan(tx, cmd, kind, *, config=None, source=None, paths=None):
     elif kind == "question":
         if cmd.workflow == "weekly":
             instant = now()
-            zone = notes.setting(tx.conn, tx.lid, "timezone", tx.library["timezone"])
+            zone = features.setting(tx.conn, tx.library, "timezone")
             start = dates.midnight(dates.first_day("week", dates.local(instant, zone).date()), zone)
             candidates = (n for n in candidates if n["updated_at"] >= start)
         keep_all = agent_mode or cmd.workflow != "general" or selected_notes

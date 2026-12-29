@@ -236,7 +236,7 @@ def register(app):
         with db.engine.connect() as conn:
             lib = db.identity(conn)
             require(
-                features.local(conn, lib)["handoff_enabled"]["value"],
+                features.setting(conn, lib, "handoff_enabled"),
                 "FEATURE_DISABLED",
                 "Local handoff disabled",
                 403,

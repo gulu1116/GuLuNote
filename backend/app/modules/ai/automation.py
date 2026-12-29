@@ -109,7 +109,7 @@ def on_save(tx, note, document):
 
 
 def remaining(tx, rule):
-    zone = ZoneInfo(notes.setting(tx.conn, tx.lid, "timezone", tx.library["timezone"]))
+    zone = ZoneInfo(features.setting(tx.conn, tx.library, "timezone"))
     start = (
         now()
         .replace(tzinfo=timezone.utc)

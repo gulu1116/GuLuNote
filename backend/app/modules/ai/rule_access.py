@@ -8,7 +8,6 @@ from app.core.errors import Problem, require
 from app.core.types import digest
 from app.modules import features
 from app.modules.catalog.service import paths_for
-from app.modules.notes import service as notes
 from .configuration import provider
 from .schema import rules
 
@@ -60,7 +59,7 @@ def grant(tx, rule, state=None):
 
 
 def approved(tx, rule, state=None):
-    saved = notes.setting(tx.conn, tx.lid, "rule_scope_" + rule["id"], None)
+    saved = features.setting(tx.conn, tx.library, "rule_scope_" + rule["id"])
     if not saved:
         return None
     try:

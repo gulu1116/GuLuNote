@@ -19,7 +19,7 @@ class Clock:
 
     @classmethod
     def read(cls, conn, library):
-        return cls.from_settings(features.local(conn, library))
+        return cls(features.setting(conn, library, "timezone"), now())
 
     @classmethod
     def from_settings(cls, settings):

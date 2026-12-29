@@ -9,6 +9,7 @@ from sqlalchemy import select, update, delete, or_
 from app.core.errors import Problem, require
 from app.core.types import uid, now, uuid_v4
 from app.modules.ai.withdrawal import invalidate
+from app.modules import features
 from app.modules.notes import service as notes
 from app.worker.jobs import publish
 from .dependencies import dependencies
@@ -67,7 +68,7 @@ def video_allowed(tx, name, mime):
         ".mpg",
         ".3gp",
     }:
-        allowed = notes.setting(tx.conn, tx.lid, "video_extensions", [".mp4", ".webm"])
+        allowed = features.setting(tx.conn, tx.library, "video_extensions")
         require(
             not allowed or extension in {s.lower() for s in allowed},
             "VIDEO_FORMAT_DISABLED",
@@ -100,7 +101,7 @@ def create(tx, cmd):
     if cmd.category == "attachment":
         video_allowed(tx, cmd.file_name, cmd.declared_mime)
         require(
-            cmd.expected_bytes <= notes.setting(tx.conn, tx.lid, "attachment_max_bytes", 5242880),
+            cmd.expected_bytes <= features.setting(tx.conn, tx.library, "attachment_max_bytes"),
             "ATTACHMENT_TOO_LARGE",
             "附件超过当前大小上限",
             413,
@@ -134,7 +135,7 @@ def complete(db, tx, u):
     if u["category"] == "attachment":
         video_allowed(tx, u["original_name"], u["declared_mime"])
         require(
-            u["received_bytes"] <= notes.setting(tx.conn, tx.lid, "attachment_max_bytes", 5242880),
+            u["received_bytes"] <= features.setting(tx.conn, tx.library, "attachment_max_bytes"),
             "ATTACHMENT_TOO_LARGE",
             "附件超过当前大小上限",
             413,

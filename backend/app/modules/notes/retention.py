@@ -4,13 +4,14 @@ from datetime import datetime, timedelta, timezone
 from itertools import chain
 from sqlalchemy import select
 from app.core.types import uid
+from app.modules import features
 from app.modules.catalog.schema import folders, closure
 from .schema import notes
-from . import impact, lifecycle, service
+from . import impact, lifecycle
 
 
 def expire(tx, at):
-    days = service.setting(tx.conn, tx.lid, "trash_retention_days", 0)
+    days = features.setting(tx.conn, tx.library, "trash_retention_days")
     if type(days) is not int or days not in {30, 90, 365}:
         return 0
     cutoff = datetime.fromtimestamp(at, timezone.utc).replace(tzinfo=None) - timedelta(days=days)

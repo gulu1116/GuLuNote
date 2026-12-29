@@ -31,7 +31,7 @@ class Edit(Expected):
 
 def get_note(conn, lib, nid):
     require(
-        features.local(conn, lib)["writing_enabled"]["value"],
+        features.setting(conn, lib, "writing_enabled"),
         "FEATURE_DISABLED",
         "Writing disabled",
         403,
