@@ -396,3 +396,50 @@ def test_attachment_checks_follow_the_full_markdown_parser():
         f"![图](asset:{aid}-invalid)",
     ]:
         assert linked_assets(body) == parse(body).asset_ids == set()
+
+
+def test_draft_release_recovers_missing_current_and_version_links(client, db):
+    from sqlalchemy import delete
+    from app.core.types import content_hash
+    from app.infrastructure.uow import locked_tx
+    from app.modules.assets.schema import refs
+    from app.modules.notes import service
+    from app.modules.notes.schema import notes
+    from test_note_recovery import scope
+    from test_review_regressions import upload
+
+    nid = post(client, "/notes", title="originals").json()["data"]["id"]
+    path = "/api/v1/notes/" + nid
+    first, second, other = (upload(client, nid) for _ in range(3))
+    with db.engine.begin() as conn:
+        tx = locked_tx(db, conn)
+        note = service.get(conn, tx.lid, nid)
+        note["markdown"] = f"[file](asset:{second})"
+        note["content_hash"] = content_hash(note["title"], note["markdown"])
+        service.snapshot_version(tx, note, uid(), "manual")
+        body = f"![file](asset:{first})"
+        conn.execute(notes.update().where(notes.c.id == nid).values(
+            markdown=body, content_hash=content_hash(note["title"], body)
+        ))
+        conn.execute(delete(refs).where(refs.c.asset_id.in_([first, second, other])))
+
+    row = client.get(path).json()["data"]
+    writer, device = uid(), uid()
+
+    def send(action, **extra):
+        response = client.put(path + "/draft-assets", json=dict(
+            scope(row), writer_id=writer, device_id=device, action=action, asset_ids=[],
+            expected_revision=row["revision"], operation_id=uid(), **extra,
+        ))
+        assert response.is_success, response.text
+        return response.json()["data"]
+
+    assert send("hold")["protected"] == 3
+    before = send("preview_release")
+    assert {a["id"]: a["protected"] for a in before["files"]} == {
+        first: ["current", "draft"], second: ["draft", "version"], other: ["draft"]
+    }
+    after = send("release", preview_token=before["preview_token"])
+    assert {a["id"]: a["protected"] for a in after["files"]} == {
+        first: ["current"], second: ["version"], other: []
+    }

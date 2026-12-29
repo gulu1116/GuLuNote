@@ -9,8 +9,9 @@ from app.core.errors import require
 from app.http import response, write_command
 from app.modules.notes import service as notes
 from app.modules.notes.previews import issue, matches
-from app.modules.notes.schema import versions
-from app.modules.notes.document_parser import linked_assets
+from app.modules.notes.proofs import note_proof
+from app.infrastructure.edit import check
+from .dependencies import dependencies, protections
 from app.worker.jobs import enqueue
 from .schema import refs, assets
 
@@ -30,32 +31,6 @@ class Review(Command):
 
 class Remove(Review):
     preview_token: str
-
-
-def dependencies(tx, asset):
-    aid = asset["id"]
-    owner = asset["owner_note_id"]
-    if asset.get("capture_id"):
-        from .schema import uploads
-        from app.modules.captures.access import readable
-
-        if (not tx.conn.scalar(select(refs.c.asset_id).where(refs.c.asset_id == aid).limit(1))
-                and tx.conn.scalar(select(uploads.c.id).where(
-                    uploads.c.id == asset["upload_id"], uploads.c.library_id == tx.lid,
-                    uploads.c.capture_id == asset["capture_id"], uploads.c.note_id.is_(None),
-                    uploads.c.reserved_asset_id == aid, uploads.c.state == "cancelled",
-                    uploads.c.sha256 == asset["sha256"], uploads.c.received_bytes == asset["bytes"]))):
-            return [], digest(["released", aid, asset["upload_id"], asset["capture_id"], asset["sha256"]])
-        reason = "capture" if readable(tx.conn, tx.lid, asset["capture_id"]) else "pending_or_trashed"
-        return [reason], digest([aid, reason, asset["capture_id"]])
-    n = notes.get(tx.conn, tx.lid, owner)
-    reasons = set(tx.conn.scalars(select(refs.c.ref_kind).where(refs.c.asset_id == aid)))
-    if aid in linked_assets(n["markdown"]):
-        reasons.add("current")
-    for body in tx.conn.scalars(select(versions.c.markdown).where(versions.c.note_id == owner)):
-        if aid in linked_assets(body):
-            reasons.add("version")
-    return sorted(reasons), digest([owner, aid, asset["sha256"], n["revision"], sorted(reasons)])
 
 
 def review(tx, cmd, confirm=False):
@@ -86,9 +61,8 @@ def release(tx, nid, writer):
 
 def device_guard(db, tx, nid, cmd):
     """Persist a conservative owner scope until an explicit, scoped recheck."""
-    from app.modules.notes.editing import detail
-    from app.infrastructure.edit import check
-    row = detail(db, tx.conn, tx.library, nid)
+    note, = notes.get_many(tx.conn, tx.lid, [nid], body=cmd.action != "hold")
+    row = note_proof(db, tx.conn, tx.library, notes.public(note))
     check(cmd, row, cmd.expected_revision)
     require(cmd.library_id == tx.lid and cmd.authorization_version == row["authorization_version"],
             "EDIT_TOKEN_INVALID", "Reopen the original note")
@@ -119,16 +93,25 @@ def device_guard(db, tx, nid, cmd):
         refs.c.asset_id.in_(held))))
     signature = digest([tx.lid, tx.epoch, nid, holder, row["edit_token"], dependencies_before,
                         [(a["id"], a["sha256"], a["state"]) for a in selected]])
-    if cmd.action == "preview_release":
+    preview = cmd.action == "preview_release"
+    if preview:
         token, _ = issue(tx, "draft_release", nid, signature)
-        return {"preview_token": token, "files": [
-            dict(id=a["id"], name=a["original_name"], sha256=a["sha256"], bytes=a["bytes"],
-                 protected=dependencies(tx,a)[0]) for a in selected]}
-    require(matches(tx, cmd.preview_token, "draft_release", nid, signature, consume=True),
-            "PREVIEW_CHANGED", "Recheck the draft impact")
-    release(tx, nid, holder)
-    return {"released": len(selected), "files": [
-        dict(id=a["id"], protected=dependencies(tx, a)[0]) for a in selected]}
+    else:
+        require(matches(tx, cmd.preview_token, "draft_release", nid, signature, consume=True),
+                "PREVIEW_CHANGED", "Recheck the draft impact")
+        release(tx, nid, holder)
+    reasons = protections(tx, note, held, dependencies_before if preview else None)
+    result = []
+    for a in selected:
+        aid = a["id"]
+        protected = dependencies(tx, a)[0] if a["capture_id"] else reasons[aid]
+        item = dict(id=aid)
+        if preview:
+            item.update(name=a["original_name"], sha256=a["sha256"], bytes=a["bytes"])
+        result.append(dict(item, protected=protected))
+    if preview:
+        return {"preview_token": token, "files": result}
+    return {"released": len(result), "files": result}
 
 
 def register(app):
@@ -147,7 +130,7 @@ def register(app):
                     require(app.state.management, "LOCAL_ONLY", "Use the management endpoint", 403)
                 return device_guard(db, tx, id, cmd)
             require(not cmd.device_id, "INVALID_INPUT", "Specify device action", 422)
-            notes.get(tx.conn, tx.lid, id)
+            notes.get_many(tx.conn, tx.lid, [id], check_only=True)
             ids = set(cmd.asset_ids)
             found = set(tx.conn.scalars(select(assets.c.id).where(
                 assets.c.id.in_(ids), assets.c.owner_note_id == id, assets.c.library_id == tx.lid,
@@ -166,7 +149,7 @@ def register(app):
         require(app.state.management, "LOCAL_ONLY", "Use the management endpoint", 403)
         with db.engine.connect() as conn:
             lid = db.identity(conn)["id"]
-            notes.get(conn, lid, id)
+            notes.get_many(conn, lid, [id], check_only=True)
             rows = conn.execute(select(assets.c.id, assets.c.original_name).where(
                 assets.c.library_id == lid, assets.c.owner_note_id == id, assets.c.state == "ready",
                 assets.c.id.not_in(select(refs.c.asset_id)))).mappings().all()

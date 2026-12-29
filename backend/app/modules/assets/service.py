@@ -10,6 +10,7 @@ from app.core.errors import Problem, require
 from app.core.types import uid, now
 from app.modules.notes import service as notes
 from app.worker.jobs import publish
+from .dependencies import dependencies
 from .jobs import enqueue_assets, thumbnail_source
 from .schema import uploads, assets, refs, links
 
@@ -375,7 +376,6 @@ def remove(db, job):
                 return {"deleted": False}
             require(False, "ASSET_IN_USE", "附件仍被引用")
         from app.modules.notes.schema import notes as nt
-        from .protection import dependencies
 
         owner = tx.conn.scalar(select(nt.c.state).where(nt.c.id == a["owner_note_id"]))
         if not a["capture_id"] and owner in ("deleting", None):
