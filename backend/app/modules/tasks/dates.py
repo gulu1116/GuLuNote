@@ -115,6 +115,7 @@ def validate(t, zone):
         422,
     )
     require(not (s and t["plan_kind"] == "day"), "PREVIEW_REQUIRED", "Review original plan")
+    return s, e
 
 
 def facts(t, clock, times=None):

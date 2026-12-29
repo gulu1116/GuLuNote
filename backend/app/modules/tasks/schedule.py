@@ -60,25 +60,22 @@ def prepare(tx, old, fields, *, archive=False, restore=None):
         )
         updates.update(plan_kind="day", plan_start=date.fromisoformat(original["plan_start"]))
     new = {**old, **updates}
-    dates.validate(new, clock.timezone)
-    prior_start, _ = dates.bounds(old, clock.timezone)
-    start, end = dates.bounds(new, clock.timezone)
-    clears_future = bool(
-        prior_start
-        and not start
-        and end
-        and (prior_start > end or prior_start == end and new.get("due_date"))
-    )
-    return updates, bool(archive or restore or clears_future), clock
+    times = dates.validate(new, clock.timezone)
+    start, end = times
+    required = bool(archive or restore)
+    if not required and not start and end:
+        prior_start, _ = dates.bounds(old, clock.timezone)
+        required = bool(prior_start and (prior_start > end or prior_start == end and new.get("due_date")))
+    return updates, required, clock, times
 
 
 def preview(tx, old, cmd, *, confirm=False):
     fields = cmd.fields.model_dump(exclude_unset=True)
-    updates, required, clock = prepare(
+    updates, required, clock, times = prepare(
         tx, old, fields, archive=cmd.archive_day_a, restore=cmd.restore_day_a_event_id
     )
     if confirm and not required and not cmd.preview_token:
-        return updates
+        return updates, clock
     after = dict(old, **updates)
     before, proposed = dates.stamp(old), dates.stamp(after)
     state = dict(
@@ -99,11 +96,11 @@ def preview(tx, old, cmd, *, confirm=False):
             "PREVIEW_REQUIRED",
             "Review the changed schedule",
         )
-        return updates
+        return updates, clock
     return dict(
         before=before,
         after=proposed,
         preview_token=signed,
-        conflict=dates.facts(after, clock)["conflict"],
+        conflict=dates.facts(after, clock, times)["conflict"],
         required=required,
     )

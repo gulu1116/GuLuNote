@@ -76,6 +76,45 @@ def test_lifecycle_replay_concurrent_and_trash(actions, client, db):
     assert actions("", reopened, "PATCH", fields={"status": None})["status"] == "Doing"
 
 
+def test_edit_preserves_both_scheduling_guards_when_type_or_zone_differs(actions, db):
+    from app.infrastructure.schema import settings
+
+    task = actions(title="待办")
+    missing = actions("", task, "PATCH", 422, fields={"task_type": "schedule"})
+    assert missing["message"] == "Schedule needs time"
+    scheduled = actions(title="日程", task_type="schedule", start_at="2026-12-14")
+    clearing = actions("", scheduled, "PATCH", 422, fields={"task_type": "todo", "start_at": None})
+    assert clearing["message"] == "Schedule needs time"
+
+    # Old backups can have a settings override different from the library calendar.
+    with db.engine.begin() as conn:
+        library = db.identity(conn)
+        assert library["timezone"] == "Asia/Shanghai"
+        conn.execute(settings.insert().values(
+            library_id=library["id"], key="timezone", value_json="UTC", revision=1
+        ))
+    change = dict(start_at="2026-12-15T20:00Z", end_at="2026-12-15")
+    preview = actions("/schedule-preview", task, fields=change)
+    assert preview["after"]["start_at"] == "2026-12-15T20:00+00:00"
+    for method, data in (("PATCH", {"fields": change}), ("PUT", change)):
+        conflict = actions("", task, method, 422, **data)
+        assert conflict["message"] == "End precedes start"
+
+
+def test_simple_edits_and_preview_reuse_the_validated_time_range(actions):
+    from unittest.mock import patch
+
+    task = actions(title="待办", start_at="2026-12-17")
+    with patch.object(dates, "bounds", wraps=dates.bounds) as bounds:
+        task = actions("", task, "PUT", title="新标题")
+        assert bounds.call_count == 1
+        task = actions("", task, "PATCH", fields={"priority": "high"})
+        assert bounds.call_count == 2
+        forecast = actions("/schedule-preview", task, fields={"end_at": "2026-12-20"})
+        assert bounds.call_count == 3
+    assert forecast["required"] is False and forecast["conflict"] is False
+
+
 def test_dates_views_and_preview(actions, client):
     items = [
         actions(title="A", plan_kind="day", plan_start="2026-12-15", due_date="2026-12-17"),

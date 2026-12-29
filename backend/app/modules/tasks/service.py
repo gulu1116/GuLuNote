@@ -106,12 +106,12 @@ def edit(tx, old, cmd, existing, *, patch):
         require(not add & remove, "INVALID_INPUT", "Conflicting link changes", 422)
         require(remove <= existing, "REVISION_CONFLICT", "Check removed links and refresh")
         fields = cmd.fields
-        updates = schedule.preview(tx, old, cmd, confirm=True)
+        updates, clock = schedule.preview(tx, old, cmd, confirm=True)
     else:
         submitted = set(cmd.note_ids) if "note_ids" in cmd.model_fields_set else existing
         require(existing <= submitted, "REVISION_CONFLICT", "Keep all links and refresh")
         add, remove, fields = submitted - existing, set(), cmd
-        updates, required, _ = schedule.prepare(tx, old, fields.model_dump(exclude_unset=True))
+        updates, required, clock, _ = schedule.prepare(tx, old, fields.model_dump(exclude_unset=True))
         require(not required, "PREVIEW_REQUIRED", "Review schedule first")
     values = {k: old[k] for k in EDITABLE}
     values.update(updates)
@@ -127,7 +127,8 @@ def edit(tx, old, cmd, existing, *, patch):
         require("plan_start" in updates, "INVALID_INPUT", "Clear plan start", 422)
     merged = {**old, **values}
     require(merged["priority"] and merged["task_type"], "INVALID_INPUT", "Choose task type", 422)
-    dates.validate(merged, tx.library["timezone"])
+    if merged["task_type"] != old["task_type"] or clock.timezone != tx.library["timezone"]:
+        dates.validate(merged, tx.library["timezone"])
     return apply(tx, old, values, add, remove, existing, archive=patch and cmd.archive_day_a,
                  rules=fields.reminders, reminder_ids=fields.reminder_ids)
 
