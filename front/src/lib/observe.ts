@@ -4,6 +4,7 @@ export function observeResult<T>(
   request: Promise<T>,
   apply: (result: T) => void,
   fail: (error: Error) => void,
+  controller?: AbortController,
 ) {
   let active = true;
   void request
@@ -15,5 +16,6 @@ export function observeResult<T>(
     });
   return () => {
     active = false;
+    controller?.abort();
   };
 }

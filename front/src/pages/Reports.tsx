@@ -1,3 +1,4 @@
+import { observeResult } from "../lib/observe";
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, capabilities } from "../data/session";
@@ -700,21 +701,15 @@ export default function Reports() {
     const controller = new AbortController();
     fail("");
     set(undefined);
-    api<Report>(
-      (time ? "/reports/time?" : "/reports?") +
-        new URLSearchParams({ start, end }),
-      {
+    const path = time ? "/reports/time?" : "/reports?";
+    return observeResult(
+      api<Report>(path + new URLSearchParams({ start, end }), {
         signal: controller.signal,
-      },
-    )
-      .then((r) => {
-        if (!controller.signal.aborted) set(r);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted)
-          fail("无法读取报表，请检查时间范围和连接。");
-      });
-    return () => controller.abort();
+      }),
+      set,
+      () => fail("无法读取报表，请检查时间范围和连接。"),
+      controller,
+    );
   }, [start, end, attempt, enabled, time]);
   useEffect(() => {
     select(undefined);

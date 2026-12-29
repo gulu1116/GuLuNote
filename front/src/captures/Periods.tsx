@@ -1,3 +1,4 @@
+import { observeResult } from "../lib/observe";
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Modal } from "../components/Primitives";
@@ -52,14 +53,12 @@ export function Periods({
     setConfirm(false);
     if (!day) return;
     const controller = new AbortController();
-    api<Period>(url, { signal: controller.signal })
-      .then((data) => {
-        if (!controller.signal.aborted) update(data);
-      })
-      .catch((e) => {
-        if (!controller.signal.aborted) setError(message(e));
-      });
-    return () => controller.abort();
+    return observeResult(
+      api<Period>(url, { signal: controller.signal }),
+      update,
+      (e) => setError(message(e)),
+      controller,
+    );
   }, [url, retry]);
   async function apply(action: string) {
     if (!info || busy) return;
@@ -91,6 +90,17 @@ export function Periods({
     } finally {
       setBusy(false);
     }
+  }
+  function action(command: string, label: string, className = "secondary") {
+    return (
+      <button
+        disabled={busy}
+        className={className}
+        onClick={() => void apply(command)}
+      >
+        {label}
+      </button>
+    );
   }
   return (
     <Modal title="周期笔记" onClose={close}>
@@ -150,42 +160,13 @@ export function Periods({
           {info.state === "missing" && <p>当前没有汇总块，可在文末插入。</p>}
           {info.state === "intact" && <p>本期记录有变化，刷新只替换汇总区。</p>}
           <div className="action-row">
-            {info.state !== "trashed" && (
-              <button
-                disabled={busy}
-                className="primary"
-                onClick={() => void apply(info.note_id ? "visit" : "open")}
-              >
-                {info.note_id ? "打开笔记" : "创建并汇总"}
-              </button>
-            )}
-            {info.state === "new" && (
-              <button
-                disabled={busy}
-                className="secondary"
-                onClick={() => void apply("blank")}
-              >
-                创建空白笔记
-              </button>
-            )}
-            {info.state === "intact" && (
-              <button
-                disabled={busy}
-                className="secondary"
-                onClick={() => void apply("refresh")}
-              >
-                刷新汇总
-              </button>
-            )}
-            {info.state === "missing" && (
-              <button
-                disabled={busy}
-                className="secondary"
-                onClick={() => void apply("insert")}
-              >
-                插入汇总
-              </button>
-            )}
+            {info.state !== "trashed" &&
+              (info.note_id
+                ? action("visit", "打开笔记", "primary")
+                : action("open", "创建并汇总", "primary"))}
+            {info.state === "new" && action("blank", "创建空白笔记")}
+            {info.state === "intact" && action("refresh", "刷新汇总")}
+            {info.state === "missing" && action("insert", "插入汇总")}
             {info.note_id && (
               <button
                 disabled={busy}
@@ -199,13 +180,7 @@ export function Periods({
           {confirm && (
             <p>
               仅解除周期关联，原笔记会保留。{" "}
-              <button
-                className="secondary"
-                disabled={busy}
-                onClick={() => void apply("unbind")}
-              >
-                确认解除
-              </button>
+              {action("unbind", "确认解除")}
             </p>
           )}
         </>

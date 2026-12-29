@@ -50,3 +50,16 @@ it("checks again if cleanup runs between validation and the error callback", asy
   await Promise.resolve();
   expect(fail).not.toHaveBeenCalled();
 });
+
+it("aborts the request and ignores an outstanding result even if it settles", async () => {
+  const controller = new AbortController();
+  const apply = vi.fn();
+  const fail = vi.fn();
+  const dispose = observeResult(Promise.resolve(1), apply, fail, controller);
+  expect(controller.signal.aborted).toBe(false);
+  dispose();
+  expect(controller.signal.aborted).toBe(true);
+  await Promise.resolve();
+  expect(apply).not.toHaveBeenCalled();
+  expect(fail).not.toHaveBeenCalled();
+});
