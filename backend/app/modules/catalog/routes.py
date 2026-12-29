@@ -40,7 +40,7 @@ def register(app):
         from app.infrastructure.pagination import page
         from app.infrastructure.schema import heads
 
-        with db.engine.connect() as c:
+        with db.snapshot() as c:
             lib = db.identity(c)
             service.folder(c, lib["id"], id)
             rows = [

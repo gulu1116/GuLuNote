@@ -3,12 +3,13 @@ from sqlalchemy import update
 
 from app.core.errors import Problem
 from app.modules.catalog.schema import folders
-from app.modules.catalog.service import paths_for
 from test_notes import post
 from app.core.types import uid
 
 
 def test_breadcrumb_checks_keep_first_folder_error_and_reject_deleted_ancestors(client, db):
+    from app.modules.catalog.service import paths_for
+
     root = client.get("/api/v1/sections").json()["data"]["items"][0]["root_folder_id"]
     parent = post(client, "/folders", parent_id=root, name="parent").json()["data"]["id"]
     child = post(client, "/folders", parent_id=parent, name="child").json()["data"]["id"]
@@ -113,6 +114,47 @@ def test_header_pagination_is_complete_and_rejects_changed_results(client):
         ]["code"]
         == "SEARCH_CHANGED"
     )
+
+
+def test_folder_children_use_the_same_tree_revision_as_their_cursor(client, db):
+    from sqlalchemy import event
+
+    from app.core.types import name_parts
+    from app.infrastructure.schema import heads
+
+    root = client.get("/api/v1/sections").json()["data"]["items"][0]["root_folder_id"]
+    parent = post(client, "/folders", parent_id=root, name="父目录").json()["data"]["id"]
+    a, b, renamed = sorted(["甲", "乙", "丙"], key=lambda name: name_parts(name)[2])
+    first, second = [
+        post(client, "/folders", parent_id=parent, name=name).json()["data"]["id"] for name in [a, b]
+    ]
+    url = f"/api/v1/folders/{parent}/children"
+    changed = False
+
+    def reorder_siblings(conn, cursor, query, *args):
+        nonlocal changed
+        if not changed and "ORDER BY folders.name_key_hash" in query:
+            changed = True
+            name, key, hashed = name_parts(renamed)
+            with db.engine.begin() as writer:
+                lid = db.identity(writer)["id"]
+                writer.execute(update(folders).where(folders.c.id == first).values(
+                    name=name, name_key=key, name_key_hash=hashed, revision=2))
+                writer.execute(update(heads).where(heads.c.library_id == lid).values(
+                    tree_revision=heads.c.tree_revision + 1))
+
+    engine = client.app.state.db.engine
+    event.listen(engine, "after_cursor_execute", reorder_siblings)
+    try:
+        data = client.get(url, params={"limit": 1}).json()["data"]
+    finally:
+        event.remove(engine, "after_cursor_execute", reorder_siblings)
+    assert changed and [row["id"] for row in data["items"]] == [first]
+    assert data["has_more"] and data["next_cursor"]
+    resumed = client.get(url, params={"limit": 1, "cursor": data["next_cursor"]})
+    assert resumed.status_code == 409
+    assert resumed.json()["error"]["code"] == "SEARCH_CHANGED"
+    assert [row["id"] for row in client.get(url).json()["data"]["items"]] == [second, first]
 
 
 def test_scoped_branches_and_pages(client):
