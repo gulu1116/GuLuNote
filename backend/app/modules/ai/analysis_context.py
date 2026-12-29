@@ -12,7 +12,7 @@ PART_SIZE = 12000
 MAX_PARTS = 24
 
 
-def directory_context(tx, note):
+def directory_index(tx):
     rows = {
         f["id"]: dict(f)
         for f in tx.conn.execute(
@@ -44,42 +44,35 @@ def directory_context(tx, note):
     ):
         if len(examples.setdefault(fid, [])) < 3:
             examples[fid].append(title)
+    from .schema import classification_preferences as prefs
+
+    preferences = tx.conn.execute(select(prefs.c.folder_id, prefs.c.keyword).where(
+        prefs.c.library_id == tx.lid, prefs.c.enabled.is_(True)
+    )).all()
+    candidates = []
+    for fid, folder in rows.items():
+        path = names(fid)
+        terms = re.findall(r"[a-z0-9+#]+|[\u4e00-\u9fff]{2,}",
+                           " ".join(path + examples.get(fid, [])).casefold())
+        candidates.append((folder, path, terms))
+    return candidates, preferences
+
+
+def directory_context(tx, note, index=None):
+    candidates, preferences = index if index is not None else directory_index(tx)
     text = (note["title"] + " " + note["markdown"]).casefold()
-    from .schema import classification_preferences
+    preferred = {fid for fid, keyword in preferences if keyword.casefold() in text}
 
-    preferred = {
-        p["folder_id"]
-        for p in tx.conn.execute(
-            select(classification_preferences).where(
-                classification_preferences.c.library_id == tx.lid,
-                classification_preferences.c.enabled.is_(True),
-            )
-        ).mappings()
-        if p["keyword"].casefold() in text
-    }
-
-    def rank(f):
-        terms = re.findall(
-            r"[a-z0-9+#]+|[\u4e00-\u9fff]{2,}",
-            " ".join(names(f["id"]) + examples.get(f["id"], [])).casefold(),
-        )
+    def rank(item):
+        f, path, terms = item
         score = sum(8 for t in terms if t in text)
         score += sum(1 for t in terms for i in range(len(t) - 1) if t[i : i + 2] in text)
-        return (f["id"] in preferred, f["id"] == note["folder_id"], f["is_root"], score)
+        return (f["id"] not in preferred, f["id"] != note["folder_id"], not f["is_root"], -score, path)
 
-    chosen = sorted(rows.values(), key=lambda f: (*[-int(v) for v in rank(f)], names(f["id"])))[
-        :100
-    ]
     return [
-        {
-            "folder_id": f["id"],
-            "name": f["name"],
-            "parent_id": f["parent_id"],
-            "path": names(f["id"]),
-            "preferred": f["id"] in preferred,
-        }
-        for f in chosen
-        if names(f["id"])
+        dict(folder_id=f["id"], name=f["name"], parent_id=f["parent_id"],
+             path=path, preferred=f["id"] in preferred)
+        for f, path, _ in sorted(candidates, key=rank)[:100] if path
     ]
 
 

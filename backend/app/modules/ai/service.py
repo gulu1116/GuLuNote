@@ -1,3 +1,5 @@
+from typing import NamedTuple
+
 from app.worker.registry import handlers
 import json
 from app.modules import features
@@ -20,10 +22,18 @@ from . import automation, retrieval, sources, documents, workflow_generation, gl
 NO_MATCHES = "本次检索未找到足够依据，请补充关键词或调整范围。"
 
 
-def plan(tx, cmd, kind):
+class Plan(NamedTuple):
+    request: dict
+    payload: dict
+    provider: dict
+    evidence: list
+    members: dict
+
+
+def plan(tx, cmd, kind, *, config=None, source=None, paths=None):
     from uuid import UUID
 
-    p = provider(tx, cmd.provider_id)
+    p = config or provider(tx, cmd.provider_id)
     if kind == "question" and cmd.expected_provider_revision is not None:
         require(p["revision"] == int(cmd.expected_provider_revision), "REVISION_CONFLICT",
                 "当前账号配置已变化，请刷新并开始新对话")
@@ -41,10 +51,13 @@ def plan(tx, cmd, kind):
         if kind == "question"
         else {"kind": "selected_notes", "note_ids": [cmd.note_id]}
     )
-    candidates = (
-        [] if kind == "question" and cmd.workflow == "collection"
-        else list(tx.conn.execute(sources.eligible(tx, scope)).mappings())
-    )
+    if kind == "analysis":
+        # A single explicit note includes archives. get_many has checked the full folder chain.
+        candidates = [source or notes.get(tx.conn, tx.lid, cmd.note_id)]
+    elif cmd.workflow == "collection":
+        candidates = []
+    else:
+        candidates = list(tx.conn.execute(sources.eligible(tx, scope)).mappings())
     scoped = {n["id"]: n for n in candidates}
     exact = scope["kind"] == "selected_objects"
     global_search = scope.get("include_global", False)
@@ -80,8 +93,9 @@ def plan(tx, cmd, kind):
         if not scope.get("pdf_asset_ids"):
             scope.pop("pdf_asset_ids", None)
     if kind == "analysis":
-        n = notes.get(tx.conn, tx.lid, cmd.note_id)
-        require(n["revision"] == int(cmd.source_revision), "STALE_ANALYSIS", "笔记已变化")
+        n = candidates[0]
+        require(n["id"] == cmd.note_id and n["revision"] == int(cmd.source_revision),
+                "STALE_ANALYSIS", "笔记已变化")
     question = cmd.question if kind == "question" else "分析摘要、关键词、目录及标签候选"
     terms = retrieval.terms(question)
     coverage, metadata = {}, {}
@@ -236,7 +250,8 @@ def plan(tx, cmd, kind):
                 source_revision=n["revision"],
                 content_hash=n["content_hash"],
                 title=n["title"],
-                path_json=[f["name"] for f in path(tx.conn, tx.lid, n["folder_id"])],
+                path_json=[f["name"] for f in (paths[n["folder_id"]] if paths is not None
+                                                else path(tx.conn, tx.lid, n["folder_id"]))],
                 metadata_json={
                     **metadata.get(n["id"], {}),
                     "created_at": iso(n["created_at"]),
@@ -251,7 +266,7 @@ def plan(tx, cmd, kind):
     for i, evidence in enumerate(extra_evidence, len(candidates) + 1):
         ev.append(dict(request_id=rid, evidence_id="E" + str(i), **evidence))
         ev[-1].setdefault("metadata_json", None)
-    return r, payload, p, ev, scoped
+    return Plan(r, payload, p, ev, scoped)
 
 
 def persist(tx, prepared):
@@ -289,10 +304,10 @@ def persist(tx, prepared):
         )
     jid = enqueue(tx, "ai_" + kind, payload, "ai:" + rid, max_attempts=1)
     tx.conn.execute(requests.insert().values(**r, job_id=jid, created_at=now()))
-    for evidence in ev:
-        tx.conn.execute(citations.insert().values(**evidence))
+    if ev:
+        tx.conn.execute(citations.insert(), ev)
     if kind == "analysis":
-        n = notes.get(tx.conn, tx.lid, r["scope_json"]["note_ids"][0])
+        n = prepared.members[ev[0]["note_id"]]
         tx.conn.execute(
             analyses.insert().values(
                 id=rid,
@@ -341,10 +356,11 @@ def model_evidence(evidence, agent):
         yield item
 
 
-def context(tx, r, payload, ev):
+def context(tx, prepared, directories):
+    r, payload, _, ev, members = prepared
     folder_context = []
     if r["kind"] == "analysis" and not payload.get("rule_id"):
-        folder_context = directory_context(tx, notes.get(tx.conn, tx.lid, ev[0]["note_id"]))
+        folder_context = directory_context(tx, members[ev[0]["note_id"]], directories)
     history, turns, excluded = [], [], []
     if r["kind"] == "question":
         prior = list(

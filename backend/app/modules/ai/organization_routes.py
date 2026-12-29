@@ -9,7 +9,6 @@ from app.core.errors import require
 from app.infrastructure.uow import transact
 from .history import readable, snapshots
 from app.main import response, respond
-from app.modules.notes import service as notes
 from .schema import batches, operations, organization_drafts
 from . import service, organization, scope
 
@@ -31,7 +30,7 @@ def register(app):
             plans = scope.review(db, tx, cmd)
             bid, items = uid(), []
             for id, plan in zip(cmd.note_ids, plans, strict=True):
-                note = notes.get(tx.conn, tx.lid, id)
+                note = plan.members[id]
                 result = service.persist(tx, plan)
                 items.append(
                     {"note_id": id, "title": note["title"], "request_id": result["request_id"]}

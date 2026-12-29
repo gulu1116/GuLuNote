@@ -229,8 +229,12 @@ def test_group_checks_original_tree_and_keeps_individual_undo(client, db, monkey
         "summary": "总结", "keywords": [], "tag_suggestions": [],
         "folder_candidates": [], "new_folder_proposals": [proposal],
     })
+    sql_calls.clear()
     batch = send(client, "/ai/organization/batches", provider_id=provider["id"],
                  note_ids=[n["id"] for n in notes])
+    # One fresh directory index per preview and commit, regardless of batch size.
+    assert sum(q.startswith("SELECT notes.folder_id, notes.title") for q in sql_calls) == 2
+    assert sum(q.startswith("SELECT notes.id, notes.library_id") for q in sql_calls) == 2
     for _ in notes:
         assert run_once(db)
     sql_calls.clear()

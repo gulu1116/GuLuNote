@@ -308,37 +308,15 @@ def prepare(db, tx, job):
         return {"skipped": "已达到本规则每日篇数上限"}
     if rule["target_folder_id"]:
         folder(tx.conn, tx.lid, rule["target_folder_id"])
-    from .scope import freeze
+    from .scope import apply_origin, edit_rows, freeze
 
-    plan, _ = freeze(
-        tx,
-        Analysis(
-            operation_id=uid(),
-            library_epoch=tx.epoch,
-            note_id=note["id"],
-            source_revision=str(note["revision"]),
-            provider_id=provider["id"],
-        ),
-        "analysis",
-        rule=rule,
-    )
+    cmd = Analysis(operation_id=uid(), library_epoch=tx.epoch, note_id=note["id"],
+                   source_revision=str(note["revision"]), provider_id=provider["id"])
+    plan = service.plan(tx, cmd, "analysis", config=provider, source=note)
+    plan.payload.update(rule_id=rule["id"], rule_revision=rule["revision"])
+    freeze(tx, cmd, plan, features.read(tx.conn, tx.library)[1]["version"])
     # Suggestions may be applied manually later. Bind approval to the original revision.
-    from app.modules.notes import editing
-
-    original = editing.detail(db, tx.conn, tx.library, note["id"])
-    plan[1]["apply_origin"] = {
-        k: original[k]
-        for k in (
-            "id",
-            "library_id",
-            "library_epoch",
-            "revision",
-            "content_hash",
-            "tree_revision",
-            "edit_token",
-            "authorization_version",
-        )
-    }
+    plan.payload["apply_origin"] = apply_origin(edit_rows(db, tx, [note])[note["id"]])
     created = service.persist(tx, plan)
     if created.get("reused"):
         return {"skipped": "这篇笔记已有分析任务", "request_id": created["request_id"]}

@@ -15,12 +15,13 @@ from app.infrastructure.edit import proof
 from app.infrastructure.schema import jobs
 from app.infrastructure.uow import internal, access
 from app.modules import features
+from app.modules.catalog.service import paths_for
 from app.modules.notes import editing, service as notes
 from app.modules.notes.proofs import note_proofs
 from app.worker.queue import fenced
 from . import configuration
 from . import service, provider, codex, agent, automation
-from .analysis_context import split_document, part_messages, MAX_PARTS
+from .analysis_context import directory_index, split_document, part_messages, MAX_PARTS
 from .schema import requests, citations, collections
 
 CHANGED = "资料、路径、历史或授权已变化，请重新选择并预览"
@@ -60,9 +61,9 @@ def envelope(r, p, messages, step):
     return dict(step=step, bytes=len(content), sha256=sha256(content).hexdigest())
 
 
-def describe(tx, prepared):
+def describe(tx, prepared, feature_version, directories=None):
     r, payload, p, evidence, members = prepared
-    messages, folders, turns, skipped = service.context(tx, r, payload, evidence)
+    messages, folders, turns, skipped = service.context(tx, prepared, directories)
     enhanced = payload["provider_snapshot"]["agent_mode"]
     covered = None
     if r["kind"] == "analysis":
@@ -95,7 +96,7 @@ def describe(tx, prepared):
         derived_steps=enhanced or len(calls) > 1,
         rule_id=payload.get("rule_id"), rule_revision=payload.get("rule_revision"),
         authorization_version=str(tx.head["authorization_version"]),
-        feature_version=features.read(tx.conn, tx.library)[1]["version"],
+        feature_version=feature_version,
     )
     if covered is not None:
         source = manifest["sources"][0]
@@ -105,12 +106,9 @@ def describe(tx, prepared):
     return manifest, messages, folders
 
 
-def freeze(tx, cmd, kind, rule=None):
-    prepared = service.plan(tx, cmd, kind)
-    r, payload, p, _, _ = prepared
-    if rule:
-        payload.update(rule_id=rule["id"], rule_revision=rule["revision"])
-    view, _, _ = describe(tx, prepared)
+def freeze(tx, cmd, prepared, feature_version, directories=None):
+    payload, p = prepared.payload, prepared.provider
+    view, _, _ = describe(tx, prepared, feature_version, directories)
     # 原问题、范围和选段已在业务记录内，作业只留复核所需的选项与摘要。
     options = cmd.model_dump(mode="json", exclude_none=True, exclude={
         "authorization_version", "confirmation", "expires", "edit_token",
@@ -118,7 +116,7 @@ def freeze(tx, cmd, kind, rule=None):
     })
     payload["frozen"] = dict(digest=digest(view), payloads=view["payloads"], options=options, opening=lan_scope.opening.get(),
                              config=digest([p["kind"], p["endpoint"], p["parameters_json"]]))
-    return prepared, view
+    return view
 
 
 def originals(db, evidence):
@@ -143,7 +141,7 @@ def review(db, tx, cmd, preview=False):
     from .routes import Question, Analysis
     from .organization_routes import Batch
 
-    features.authorize(tx)
+    state = features.authorize(tx)
     require(preview or (cmd.confirmation and cmd.expires), "UPGRADE_REQUIRED",
             "请保留输入，升级后重新选择并预览", 409)
     require(cmd.library_id == tx.lid and cmd.library_epoch == tx.epoch
@@ -152,38 +150,42 @@ def review(db, tx, cmd, preview=False):
     p = configuration.provider(tx, cmd.provider_id)
     require(cmd.expected_provider_revision == str(p["revision"]), "PROVIDER_CHANGED", CHANGED)
     require(p["kind"] == "mock" or tx.source == "api" and (
-        access.get()[2] or p["id"] in features.read(tx.conn, tx.library)[1]["verified"]),
+        access.get()[2] or p["id"] in state["verified"]),
         "UNVERIFIED", "请在部署机确认服务", 403)
+    paths = directories = None
+    originals_by_id = {}
     if isinstance(cmd, Batch):
         require(len(set(cmd.note_ids)) == len(cmd.note_ids), "INVALID_INPUT", "笔记不可重复", 422)
-        selections = []
-        for nid in cmd.note_ids:
-            row = service.notes.get(tx.conn, tx.lid, nid)
-            selections.append(Analysis(
-                operation_id=str(UUID(digest([cmd.operation_id, nid])[:32], version=4)),
-                library_epoch=tx.epoch, library_id=tx.lid, provider_id=p["id"],
-                note_id=nid, source_revision=str(row["revision"]), mode=cmd.mode))
+        rows = notes.get_many(tx.conn, tx.lid, cmd.note_ids)
+        paths = paths_for(tx.conn, tx.lid, [n["folder_id"] for n in rows])
+        directories = directory_index(tx)
+        originals_by_id = edit_rows(db, tx, rows)
+        selections = [(Analysis(
+            operation_id=str(UUID(digest([cmd.operation_id, row["id"]])[:32], version=4)),
+            library_epoch=tx.epoch, library_id=tx.lid, provider_id=p["id"],
+            note_id=row["id"], source_revision=str(row["revision"]), mode=cmd.mode), row)
+            for row in rows]
     else:
         if isinstance(cmd, Question):
             require("scope" in cmd.model_fields_set, "INVALID_INPUT", "请明确选择资料范围", 422)
-        selections = [cmd]
+        selections = [(cmd, None)]
     prepared, views = [], []
-    for item in selections:
-        plan, view = freeze(tx, item, "question" if isinstance(item, Question) else "analysis")
-        originals(db, plan[3])
-        if isinstance(item, Analysis) or plan[1]["selection"]:
-            nid = item.note_id if isinstance(item, Analysis) else plan[1]["selection"]["note_id"]
-            original = editing.detail(db, tx.conn, tx.library, nid)
-            plan[1]["apply_origin"] = {k: original[k] for k in (
-                "id", "library_id", "library_epoch", "revision", "content_hash",
-                "tree_revision", "edit_token", "authorization_version")}
-            view["origin_digest"] = digest(plan[1]["apply_origin"])
+    for item, row in selections:
+        kind = "question" if isinstance(item, Question) else "analysis"
+        plan = service.plan(tx, item, kind, config=p, source=row, paths=paths)
+        view = freeze(tx, item, plan, state["version"], directories)
+        originals(db, plan.evidence)
+        if isinstance(item, Analysis) or plan.payload["selection"]:
+            nid = item.note_id if isinstance(item, Analysis) else plan.payload["selection"]["note_id"]
+            original = originals_by_id.get(nid) or edit_rows(db, tx, [plan.members[nid]])[nid]
+            plan.payload["apply_origin"] = apply_origin(original)
+            view["origin_digest"] = digest(plan.payload["apply_origin"])
         prepared.append(plan)
         views.append(view)
     expires = int(time.time()) + 300 if preview else cmd.expires
     binding = dict(expires=expires, previews=views, operation_id=cmd.operation_id,
                    input=cmd.model_dump(mode="json", exclude={"confirmation", "expires"}),
-                   configuration=prepared[0][1]["frozen"]["config"])
+                   configuration=prepared[0].payload["frozen"]["config"])
     # A signed summary permits a field-level explanation without caching previews.
     groups = {
         "资料或修订": ("sources", "members_digest", "target", "selection"),
@@ -233,7 +235,7 @@ def recheck(tx, job, db):
     r, meta, p, ev, _ = prepared
     if rule:
         meta.update(rule_id=rule["id"], rule_revision=rule["revision"])
-    view, messages, folders = describe(tx, prepared)
+    view, messages, folders = describe(tx, prepared, payload["feature_version"])
     originals(db, ev)
     stored = [dict(e) for e in tx.conn.execute(select(citations).where(
         citations.c.request_id == row["id"]).order_by(citations.c.evidence_id)).mappings()]
@@ -284,6 +286,13 @@ def permit(db, job, p, messages, step):
         internal(db, job["epoch"], lambda tx: record(tx, True, content))
 
     return authorize
+
+
+def apply_origin(original):
+    return {k: original[k] for k in (
+        "id", "library_id", "library_epoch", "revision", "content_hash",
+        "tree_revision", "edit_token", "authorization_version",
+    )}
 
 
 def edit_rows(db, tx, notes_to_sign):
