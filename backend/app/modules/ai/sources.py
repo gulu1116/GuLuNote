@@ -218,7 +218,12 @@ def task_evidence(tx, scope, allowed):
     return [task_source(t) for t in rows], len(rows)
 
 
-def task_source(t, limit=2000):
-    text = f"事项：{t['title']}\n状态：{'已完成' if t['completed_at'] else '未完成'}\n计划类型：{t['plan_kind']}\n计划起始：{t['plan_start'] or '未安排'}\n截止：{t['due_date'] or '未设置'}\n最近修改：{t['updated_at']}\n说明：{t['description'][:limit]}"
-    return materials.object_source(t, "task", "计划与待办", text,
+def task_source(t, *, excerpt=None, limit=2000):
+    if excerpt is None:
+        excerpt = (
+            f"事项：{t['title']}\n状态：{'已完成' if t['completed_at'] else '未完成'}"
+            f"\n计划类型：{t['plan_kind']}\n计划起始：{t['plan_start'] or '未安排'}"
+            f"\n截止：{t['due_date'] or '未设置'}\n最近修改：{t['updated_at']}\n说明：{t['description'][:limit]}"
+        )
+    return materials.object_source(t, "task", "计划与待办", excerpt,
                                    {"partial": len(t["description"]) > limit}, task_hash(t))

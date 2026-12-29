@@ -9,7 +9,7 @@ from app.modules import features
 from app.modules.captures.schema import period_bindings
 from app.modules.projects.schema import project_links
 from app.modules.tasks import dates
-from app.modules.tasks.schema import task_links
+from app.modules.tasks.schema import task_links, tasks
 from . import global_extras, materials, retrieval, sources
 from .periods import DAY, window
 
@@ -107,33 +107,38 @@ def collect(tx, cmd, notes, terms):
         family.update(children)
     owners = family | area_ids
     related = {link["target_id"] for link in links if link["owner_id"] in owners}
-    query = sources.task_query(tx, {"kind": "all"}, ())
-    rows = []
     names = [retrieval.norm(p["title"]) for p in projects if p["id"] in named]
-    for t in tx.conn.execute(query).mappings():
-        if pending and (t["completed_at"] or t["cancelled_at"]):
-            continue
-        if period and not task_in_period(t, period, zone, task_summary, interval):
-            continue
-        score = retrieval.score(t["title"], terms) * 4 + retrieval.score(t["description"], terms)
-        linked = t["id"] in related
-        if (
-            owners
-            and not linked
-            and not any(name in retrieval.norm(t["title"] + t["description"]) for name in names)
-        ):
-            continue
-        if not (task_intent or summary or (period and not extras) or linked or score):
-            continue
-        rows.append((linked, score, t))
-    rows.sort(key=lambda x: (not x[0], -x[1], -x[2]["updated_at"].timestamp(), x[2]["id"]))
+    stats = dict(total=0, completed=0, cancelled=0, pending=0)
+
+    def ranked_tasks():
+        c = tasks.c
+        query = sources.task_query(tx, {"kind": "all"}, ()).with_only_columns(
+            c.id, c.title, c.description, c.revision, c.priority, c.status, c.created_at, c.updated_at,
+            c.cancelled_at, c.completed_at, c.start_date, c.start_utc, c.end_utc, c.due_date,
+            c.plan_kind, c.plan_start)
+        if pending:
+            query = query.where(c.completed_at.is_(None), c.cancelled_at.is_(None))
+        with tx.conn.execute(query.execution_options(yield_per=64)) as result:
+            for t in result.mappings():
+                if period and not task_in_period(t, period, zone, task_summary, interval):
+                    continue
+                linked = t["id"] in related
+                if owners and not linked:
+                    text = retrieval.norm(t["title"] + t["description"])
+                    if not any(name in text for name in names):
+                        continue
+                score = retrieval.score(t["title"], terms) * 4 + retrieval.score(t["description"], terms)
+                if not (task_intent or summary or (period and not extras) or linked or score):
+                    continue
+                stats["total"] += 1
+                if task_summary:
+                    stats["cancelled" if t["cancelled_at"] else "completed" if t["completed_at"] else "pending"] += 1
+                yield not linked, -score, -t["updated_at"].timestamp(), t["id"], t
+
+    selected_tasks = [row[-1] for row in nsmallest(TASK_LIMIT, ranked_tasks())]
     if task_summary:
-        cancelled = sum(bool(t["cancelled_at"]) for _, _, t in rows)
-        completed = sum(bool(t["completed_at"] and not t["cancelled_at"]) for _, _, t in rows)
-        context["task_summary"] = dict(total=len(rows), completed=completed, cancelled=cancelled,
-                                       pending=len(rows) - completed - cancelled)
-    tasks = [t for _, _, t in rows[:TASK_LIMIT]]
-    task_ids = {t["id"] for t in tasks}
+        context["task_summary"] = stats
+    task_ids = {t["id"] for t in selected_tasks}
     task_projects = {
         link["owner_id"]
         for link in links
@@ -183,8 +188,7 @@ def collect(tx, cmd, notes, terms):
                 e["metadata_json"]["partial"] = True
         e["metadata_json"]["parent_ids"] = sorted(memberships.get(e["source_id"], ()))
     task_sources = []
-    for t in tasks:
-        item = sources.task_source(t, limit=500)
+    for t in selected_tasks:
         start_at, end_at = dates.endpoint(t, "start", zone), dates.endpoint(t, "end", zone)
         plan = {"day": "日", "week": "周", "month": "月", "year": "年"}.get(t["plan_kind"])
         state = "已取消" if t["cancelled_at"] else "已完成" if t["completed_at"] else "未完成"
@@ -202,7 +206,7 @@ def collect(tx, cmd, notes, terms):
             lines.append(f"截止：{end_at}")
         if t["description"]:
             lines.append("说明：" + t["description"][:500])
-        item["excerpt"] = "\n".join(lines)
+        item = sources.task_source(t, excerpt="\n".join(lines), limit=500)
         item["metadata_json"].update(
             status=t["status"],
             priority=t["priority"],
@@ -213,8 +217,8 @@ def collect(tx, cmd, notes, terms):
         )
         task_sources.append(item)
     context.update(
-        tasks_read=len(tasks),
-        tasks_available=len(rows),
+        tasks_read=len(selected_tasks),
+        tasks_available=stats["total"],
         projects_read=len(project_sources),
         projects_available=len(ranked_projects),
         extras_read=len(extras),
@@ -240,7 +244,8 @@ def collect(tx, cmd, notes, terms):
     bindings = {
         b["note_id"]: b
         for b in tx.conn.execute(
-            select(period_bindings).where(period_bindings.c.library_id == tx.lid)
+            select(period_bindings.c.note_id, period_bindings.c.kind, period_bindings.c.day_key)
+            .where(period_bindings.c.library_id == tx.lid)
         ).mappings()
     }
     context["notes_available"] = 0
@@ -253,7 +258,7 @@ def collect(tx, cmd, notes, terms):
             todo = pending and bool(re.search(r"(?m)^\s*[-*+] \[ \]", n["markdown"]))
             binding = bindings.get(key)
             in_period = period and binding and start <= binding["day_key"] < end
-            updated = dates.local(n["updated_at"], zone).date()
+            updated = dates.local(n["updated_at"], zone).date() if period or recent else None
             timely = (period and start <= updated < end) or (
                 recent and today - 6 * DAY <= updated <= today
             )

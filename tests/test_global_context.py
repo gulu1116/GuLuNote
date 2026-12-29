@@ -202,3 +202,31 @@ def test_summary_uses_library_dates_for_closed_and_unscheduled_tasks():
     assert task_in_period(row, window, "Asia/Taipei", True)
     row.update(due_date=date(2026, 1, 2), completed_at=None, cancelled_at=datetime(2026, 12, 31, 16))
     assert not task_in_period(row, window, "Asia/Taipei", True)
+
+
+def test_task_summary_counts_beyond_cutoff_and_breaks_ties_by_id(client, db):
+    from app.core.types import uid
+    from app.modules.tasks.schema import tasks
+
+    args = dict(setup(client), question="总结任务")
+    ids = sorted(uid() for _ in range(134))
+    stamp = datetime(2026, 10, 1, 1)
+    lid = client.get("/api/v1/bootstrap").json()["data"]["library_id"]
+    with db.engine.begin() as conn:
+        conn.execute(tasks.insert(), [
+            dict(id=id, library_id=lid, revision=1, title="同名事项", description="相同内容",
+                 plan_kind="none", created_at=stamp, updated_at=stamp,
+                 completed_at=stamp if i < 30 else None, cancelled_at=stamp if i < 10 else None,
+                 promoted_project_id=uid() if i == 132 else None, trashed_at=stamp if i == 133 else None)
+            for i, id in reversed(list(enumerate(ids)))
+        ])
+    for question, selected, completed, cancelled in [
+        ("总结任务", ids[:132], 20, 10), ("汇总未完成任务总结", ids[30:132], 0, 0),
+    ]:
+        args["question"] = question
+        _, page = review(client, scope=GLOBAL, **args)
+        context = page["context"]
+        assert context["task_summary"] == dict(total=len(selected), completed=completed,
+                                               cancelled=cancelled, pending=102)
+        assert context["tasks_available"] == len(selected) and context["tasks_read"] == 80
+        assert [r["source_id"] for r in page["sources"]] == selected[:80]
