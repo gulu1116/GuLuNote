@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import timezone
 from zoneinfo import ZoneInfo
@@ -38,47 +39,66 @@ class Tx:
 
         self.operation_id = uid()
         self.source = "worker"
+        self._log = None
+
+    @contextmanager
+    def batch_log(self):
+        """Group adjacent log writes. Flush before any read, savepoint or subsequent batch."""
+        if self._log is not None:
+            raise RuntimeError("Cannot nest log batches")
+        self._log = {events: [], changes: []}
+        try:
+            yield
+            for table, rows in self._log.items():
+                if rows:
+                    self.conn.execute(table.insert(), rows)
+        finally:
+            self._log = None
+
+    def _record(self, table, **values):
+        if self._log is None:
+            self.conn.execute(table.insert(), values)
+        else:
+            self._log[table].append(values)
 
     def event(self, kind, id, action, before, after, *, item=0, delta=None, due_date=None, at=None):
         event_id = uid()
         at = at or now()
         day = at.replace(tzinfo=timezone.utc).astimezone(ZoneInfo(self.library["timezone"])).date()
-        self.conn.execute(
-            events.insert().values(
-                library_id=self.lid,
-                epoch=self.epoch,
-                id=event_id,
-                occurred_at=now(),
-                timezone=self.library["timezone"],
-                operation_id=self.operation_id,
-                entity_type=kind,
-                entity_id=id,
-                action=action,
-                item=item,
-                source=self.source,
-                before_revision=before,
-                after_revision=after,
-                delta=delta or {},
-                due_date=due_date,
-                effective_at=at,
-                library_day=day,
-            )
+        self._record(
+            events,
+            library_id=self.lid,
+            epoch=self.epoch,
+            id=event_id,
+            occurred_at=now(),
+            timezone=self.library["timezone"],
+            operation_id=self.operation_id,
+            entity_type=kind,
+            entity_id=id,
+            action=action,
+            item=item,
+            source=self.source,
+            before_revision=before,
+            after_revision=after,
+            delta=delta or {},
+            due_date=due_date,
+            effective_at=at,
+            library_day=day,
         )
 
         return event_id
 
     def change(self, kind, id, revision, action="upsert"):
         self.head["last_change_seq"] += 1
-        self.conn.execute(
-            changes.insert().values(
-                library_id=self.lid,
-                seq=self.head["last_change_seq"],
-                entity_type=kind,
-                entity_id=id,
-                action=action,
-                revision=revision,
-                created_at=now(),
-            )
+        self._record(
+            changes,
+            library_id=self.lid,
+            seq=self.head["last_change_seq"],
+            entity_type=kind,
+            entity_id=id,
+            action=action,
+            revision=revision,
+            created_at=now(),
         )
 
     def bump_tree(self):

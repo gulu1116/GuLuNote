@@ -459,3 +459,57 @@ def test_task_han_pages(client, db):
             assert [r["id"] for r in page["items"]] == expected[start:start + 100]
             assert page["has_more"] == bool(page["next_cursor"]) == (start + 100 < len(expected))
             params["cursor"] = page["next_cursor"]
+
+
+def test_availability_rollback_after_first_chunk(client, db):
+    import pytest
+    from sqlalchemy import event, update
+    from app.core.types import now
+    from app.infrastructure.schema import changes
+    from app.infrastructure.uow import internal
+    from app.modules.notes.schema import notes
+    from app.modules.tasks.schema import tasks, task_links
+    from app.modules.tasks.service import set_note_availability
+    from test_notes import post
+
+    row = post(client, "/notes", title="links").json()["data"]
+    nid, ids = row["id"], sorted(uid() for _ in range(260))
+    with db.engine.begin() as conn:
+        conn.execute(tasks.insert(), [
+            dict(id=tid, library_id=row["library_id"], title="T", description="", plan_kind="none",
+                 revision=1, created_at=now(), updated_at=now()) for tid in ids
+        ])
+        conn.execute(task_links.insert(), [
+            dict(task_id=tid, note_id=nid, is_broken=False) for tid in ids
+        ])
+
+    def trash(tx):
+        with set_note_availability(tx, [nid], False):
+            tx.conn.execute(update(notes).where(notes.c.id == nid).values(state="trashed"))
+
+    writes = 0
+
+    def interrupt(conn, cursor, statement, parameters, context, many):
+        nonlocal writes
+        if context.isinsert and context.compiled.statement.table is changes:
+            writes += len(context.compiled_parameters)
+            if writes > 256:
+                raise RuntimeError("interrupt changes")
+
+    before = snapshot(db)
+    event.listen(db.engine, "before_cursor_execute", interrupt)
+    try:
+        with pytest.raises(RuntimeError, match="interrupt changes"):
+            internal(db, client.epoch, trash)
+    finally:
+        event.remove(db.engine, "before_cursor_execute", interrupt)
+    assert snapshot(db) == before
+    internal(db, client.epoch, trash)
+    with db.engine.connect() as conn:
+        assert list(conn.scalars(select(changes.c.entity_id).where(
+            changes.c.entity_type == "task"
+        ).order_by(changes.c.seq))) == ids
+        facts = conn.execute(select(tasks.c.revision, tasks.c.updated_at, events.c.effective_at)
+                             .join(events, events.c.entity_id == tasks.c.id)).all()
+        assert len(facts) == len(ids)
+        assert all(rev == 2 and updated == stamp for rev, updated, stamp in facts)

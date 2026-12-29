@@ -1,7 +1,8 @@
 """任务关联按目标当前可用性投影，保留原始位供 01 原行签名验证。"""
 from collections import defaultdict
+from itertools import batched
 
-from sqlalchemy import func, select, update
+from sqlalchemy import case, func, select, tuple_, update
 
 from app.core.errors import require
 from app.core.types import now
@@ -42,7 +43,7 @@ def projected(conn, lid, condition):
         tombstones.c.library_id == lid, tombstones.c.entity_type == "note"
     )
     query = (
-        select(edges, notes.c.library_id, notes.c.state, notes.c.archived_at,
+        select(edges, tasks.c.revision, notes.c.library_id, notes.c.state, notes.c.archived_at,
                notes.c.folder_id.in_(blocked).label("blocked"),
                edges.c.note_id.in_(deleted).label("deleted"))
         .join(tasks, tasks.c.id == edges.c.task_id)
@@ -62,10 +63,7 @@ def projected(conn, lid, condition):
                 reason = "trashed"
             else:
                 reason = None
-        yield row.task_id, row.is_broken, {
-            "note_id": row.note_id, "is_broken": bool(reason), "reason": reason,
-            "archived": not reason and bool(row.archived_at),
-        }
+        yield row, reason
 
 
 def signed_rows(db, conn, library, rows):
@@ -76,10 +74,13 @@ def signed_rows(db, conn, library, rows):
     for row in rows:
         require(row["library_id"] == library["id"], "NOT_FOUND", "Task not found", 404)
     ids = [row["id"] for row in rows]
-    for tid, raw, edge in projected(conn, library["id"], edges.c.task_id.in_(ids)):
-        grouped[tid].append(edge)
+    for row, reason in projected(conn, library["id"], edges.c.task_id.in_(ids)):
+        grouped[row.task_id].append({
+            "note_id": row.note_id, "is_broken": bool(reason), "reason": reason,
+            "archived": not reason and bool(row.archived_at),
+        })
         # 与 task_proof 的 [ID, 原值, 实际有效性] 完全一致。
-        state[tid].append([edge["note_id"], raw, not edge["is_broken"]])
+        state[row.task_id].append([row.note_id, row.is_broken, reason is None])
     scheduled = reminders.rows(conn, library, "task", ids)
     sign = proof_factory(db, conn, library)
     result = []
@@ -107,38 +108,47 @@ def counts(tx, ids):
 
 
 def update_availability(tx, before, after, available):
-    changes = defaultdict(list)
-    for (tid, nid), (raw, reason) in after.items():
+    changes, edges_to_update = {}, []
+    for (tid, nid), (raw, reason, rev) in after.items():
         require((reason is None) == available, "INVALID_LINK", "Check note availability")
         previous = before[(tid, nid)]
         if previous == reason:
             continue
         if raw != bool(reason):
-            tx.conn.execute(update(edges).where(edges.c.task_id == tid, edges.c.note_id == nid)
-                            .values(is_broken=bool(reason)))
-        changes[tid].append({"note_id": nid, "before": previous, "after": reason})
+            edges_to_update.append((tid, nid))
+        _, delta = changes.setdefault(tid, (rev, []))
+        delta.append({"note_id": nid, "before": previous, "after": reason})
+    for pairs in batched(edges_to_update, 512):
+        tx.conn.execute(update(edges).where(
+            tuple_(edges.c.task_id, edges.c.note_id).in_(pairs)
+        ).values(is_broken=not available))
+
     # 同一事务可依次清理多个回收组。只补齐本事务尚未提交的那一份差异。
     if not hasattr(tx, "task_availability"):
         tx.task_availability = {}
-    for tid, delta in changes.items():
-        if tid in tx.task_availability:
-            pending = tx.task_availability[tid]
-            pending.extend(delta)
-            pending.sort(key=lambda edge: edge["note_id"])
-            result = tx.conn.execute(update(events).where(
-                events.c.library_id == tx.lid, events.c.epoch == tx.epoch,
-                events.c.operation_id == tx.operation_id, events.c.entity_type == "task",
-                events.c.entity_id == tid, events.c.action == "edit", events.c.item == 0,
-            ).values(delta={"availability": pending}))
-            require(result.rowcount == 1, "INVALID_LINK", "Missing availability event")
-            continue
-        tx.task_availability[tid] = delta
-        rev = tx.conn.scalar(select(tasks.c.revision).where(tasks.c.id == tid))
-        stamp = now()
-        tx.conn.execute(update(tasks).where(tasks.c.id == tid)
-                        .values(revision=rev + 1, updated_at=stamp))
-        tx.event("task", tid, "edit", rev, rev + 1, delta={"availability": delta}, at=stamp)
-        tx.change("task", tid, rev + 1)
+    for group in batched(changes.items(), 256):
+        stamps = {}
+        with tx.batch_log():
+            for tid, (rev, delta) in group:
+                if tid in tx.task_availability:
+                    pending = tx.task_availability[tid]
+                    pending.extend(delta)
+                    pending.sort(key=lambda edge: edge["note_id"])
+                    result = tx.conn.execute(update(events).where(
+                        events.c.library_id == tx.lid, events.c.epoch == tx.epoch,
+                        events.c.operation_id == tx.operation_id, events.c.entity_type == "task",
+                        events.c.entity_id == tid, events.c.action == "edit", events.c.item == 0,
+                    ).values(delta={"availability": pending}))
+                    require(result.rowcount == 1, "INVALID_LINK", "Missing availability event")
+                    continue
+                tx.task_availability[tid] = delta
+                stamps[tid] = now()
+                tx.event("task", tid, "edit", rev, rev + 1, delta={"availability": delta}, at=stamps[tid])
+                tx.change("task", tid, rev + 1)
+            if stamps:
+                tx.conn.execute(update(tasks).where(tasks.c.id.in_(stamps)).values(
+                    revision=tasks.c.revision + 1, updated_at=case(stamps, value=tasks.c.id),
+                ))
 
 
 def signed(db, tx, id, removed=()):

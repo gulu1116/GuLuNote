@@ -184,15 +184,15 @@ def set_note_availability(tx, note_ids, available):
         yield
         return
     condition = task_links.c.note_id.in_(ids)
-    before = {(tid, edge["note_id"]): edge["reason"]
-              for tid, _, edge in projected(tx.conn, tx.lid, condition)}
+    before = {(row.task_id, row.note_id): reason
+              for row, reason in projected(tx.conn, tx.lid, condition)}
     tx.task_note_batch = ids
     try:
         yield
     finally:
         del tx.task_note_batch
-    after = {(tid, edge["note_id"]): (raw, edge["reason"])
-             for tid, raw, edge in projected(tx.conn, tx.lid, condition)}
+    after = {(row.task_id, row.note_id): (row.is_broken, reason, row.revision)
+             for row, reason in projected(tx.conn, tx.lid, condition)}
     require(after.keys() <= before.keys(), "INVALID_LINK", "Unexpected new links")
     update_availability(tx, before, after, available)
 
