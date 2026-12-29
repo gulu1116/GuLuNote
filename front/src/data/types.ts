@@ -229,8 +229,18 @@ export const uid = () => {
   const h = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 };
-export const today = (timezone = "Asia/Shanghai", at = new Date()) =>
-  at.toLocaleDateString("sv-SE", { timeZone: timezone });
+// Cache only the formatter for the current zone. A library can cross midnight or change zones.
+let dayFormat: { zone: string; formatter: Intl.DateTimeFormat } | undefined;
+export function today(timezone = "Asia/Shanghai", at = new Date()) {
+  if (Number.isNaN(at.getTime()))
+    return at.toLocaleDateString("sv-SE", { timeZone: timezone });
+  if (dayFormat?.zone !== timezone)
+    dayFormat = {
+      zone: timezone,
+      formatter: new Intl.DateTimeFormat("sv-SE", { timeZone: timezone }),
+    };
+  return dayFormat.formatter.format(at);
+}
 export const defaultPreferences: Preferences = {
   fontSize: 16,
   readingWidth: 760,

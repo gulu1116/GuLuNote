@@ -1,5 +1,6 @@
 import { groupBy, withoutExisting } from "../lib/group-by";
-import { useEffect, useRef, useState } from "react";
+import { today } from "../data/types";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api, write } from "../data/session";
 import { conversationGroup, conversationPurposes } from "../lib/conversations";
 import { useLibrary } from "../data/context";
@@ -108,8 +109,12 @@ export function Conversations({
       window.removeEventListener("focus", focus);
     };
   }, []);
-  const groups = groupBy(items, (c) =>
-    conversationGroup(c.updated_at, data!.preferences.timezone || "Asia/Shanghai"),
+  const zone = data!.preferences.timezone || "Asia/Shanghai";
+  const now = new Date();
+  const day = items.length && today(zone, now);
+  const groups = useMemo(
+    () => groupBy(items, (c) => conversationGroup(c.updated_at, zone, now)),
+    [items, zone, day],
   );
   return (
     <div className="conversation-sidebar">
