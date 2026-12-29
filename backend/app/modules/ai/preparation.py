@@ -10,6 +10,7 @@ from app.modules import features
 from app.modules.notes import service as notes
 from app.modules.tasks import dates
 from app.modules.catalog.service import paths_for
+from .collections import member_ids
 from .analysis_context import directory_context
 from .configuration import provider
 from .schema import requests, citations, collections
@@ -20,15 +21,13 @@ CHANGED = "资料、路径、历史或授权已变化，请重新选择并预览
 
 
 def validate_collection(tx, scope):
-    from .collections import query
-
     if "collection_id" not in scope:
         return
     require(isinstance(scope["collection_id"], str), "INVALID_INPUT", "请重新选择合集", 422)
     row = tx.conn.execute(select(collections).where(
         collections.c.library_id == tx.lid, collections.c.id == scope["collection_id"])).mappings().first()
     require(row and scope["kind"] == "selected_notes"
-            and set(tx.conn.scalars(query(tx.conn, tx.lid, row["filters_json"]))) == set(scope["note_ids"]),
+            and set(member_ids(tx.conn, tx.lid, row["filters_json"])) == set(scope["note_ids"]),
             "SCOPE_CHANGED", CHANGED)
     return dict(id=row["id"], revision=str(row["revision"]), name=row["name"],
                 filters_digest=digest(row["filters_json"]))

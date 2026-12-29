@@ -22,6 +22,14 @@ version_hooks = []
 delete_hooks = []
 
 
+def active_headers(lid):
+    """Collection previews and resource lists include archives, but omit hidden subtrees."""
+    blocked = blocked_descendants().where(folders.c.library_id == lid)
+    return select(notes.c.id, notes.c.title, notes.c.folder_id, notes.c.updated_at).where(
+        notes.c.library_id == lid, notes.c.state == "active", notes.c.folder_id.not_in(blocked)
+    ).order_by(notes.c.updated_at.desc(), notes.c.id)
+
+
 def with_folder_status(query, lid):
     """Keep unavailable rows in the snapshot so callers can report the first error in order."""
     return query.add_columns(

@@ -77,10 +77,10 @@ def quarantine(tables, epoch):
 
 
 def collection_hits(conn, data, at):
-    from app.modules.ai.collections import query
+    from app.modules.ai.collections import member_ids
 
     return {
-        r["id"]: list(conn.scalars(query(conn, r["library_id"], r["filters_json"], at=at)))
+        r["id"]: list(member_ids(conn, r["library_id"], r["filters_json"], at=at))
         for r in data["knowledge_collections"]
     }
 

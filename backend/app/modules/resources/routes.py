@@ -3,11 +3,11 @@ from sqlalchemy import select
 from app.core.errors import require
 from app.core.types import Expected
 from app.http import read_snapshot, response_rows, write_command
-from app.modules.ai.collections import query
 from app.modules import features
 from app.modules.ai.schema import collections
 from app.modules.assets.schema import assets, refs
 from app.modules.notes.schema import notes
+from app.modules.notes.service import active_headers
 from app.modules.projects.schema import projects, areas, project_links
 from app.modules.tasks.read import AVAILABLE_TASK
 from app.modules.tasks.schema import tasks
@@ -34,7 +34,7 @@ def overview(conn, library):
             .order_by(table.c.title, table.c.id)
         )
 
-    visible = query(conn, lid, {}).add_columns(
+    visible = active_headers(lid).add_columns(
         notes.c.revision, notes.c.is_favorite, notes.c.note_type
     )
     note_rows = rows(visible)

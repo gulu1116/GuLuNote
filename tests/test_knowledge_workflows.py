@@ -81,6 +81,33 @@ def test_smart_collection_preview_is_whitelisted_and_never_moves_notes(client):
     assert len(client.get("/api/v1/notes").json()["data"]["items"]) == 2
 
 
+def test_collection_filters_revision_and_validation_precedence(client):
+    base = "/ai/collections"
+    note = post(client, "/notes", title="读写", markdown="勿作为筛选结果返回").json()["data"]
+    filters = {"folder_id": note["folder_id"], "pending_task": False, "tag": None}
+    saved = post(client, base, name="  初版 ", filters=filters).json()["data"]
+    update = {"id": saved["id"], "expected_revision": saved["revision"], "filters": filters}
+    assert post(client, base, name="二版", **update).json()["data"]["revision"] == "2"
+    assert post(client, base, name="旧版", **update).status_code == 409
+    missing = {"folder_id": uid()}
+    for path, args in ((base, {"id": uid(), "name": " "}), (base + "/preview", {})):
+        assert post(client, path, filters=missing, **args).status_code == 404
+        assert post(client, path, filters={"pending_task": 1}, **args).status_code == 422
+
+    listing = client.get("/api/v1" + base).json()
+    assert set(listing["meta"]) == {"request_id"}
+    row, = listing["data"]["items"]
+    assert row["name"] == "二版" and row["revision"] == "2" and row["updated_at"].endswith("Z")
+    assert row["filters_json"] == {"folder_id": note["folder_id"], "pending_task": False}
+    result = post(client, base + "/preview", filters=row["filters_json"]).json()["data"]
+    assert result["note_ids"] == [note["id"]]
+    assert result["items"] == [{k: note[k] for k in ("id", "folder_id", "title", "updated_at")}]
+    path = base + "/" + saved["id"] + "/delete"
+    assert post(client, path, expected_revision="1").status_code == 409
+    assert post(client, path, expected_revision="2").is_success
+    assert post(client, path, expected_revision="2").status_code == 404
+
+
 def test_natural_filter_interpretation_does_not_send_note_bodies(client, db, monkeypatch):
     n, p = setup(client)
     seen = []

@@ -162,7 +162,7 @@ def register(app):
 
     register_discovery(app)
 
-    from .collections import register as register_collections
+    from .collection_routes import register as register_collections
     register_collections(app)
 
     from .knowledge_routes import register as register_knowledge

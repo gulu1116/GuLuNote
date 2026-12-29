@@ -13,6 +13,7 @@ from app.modules.captures.calendar import day_key
 from app.modules.tasks.dates import Clock
 from app.modules.tasks.schema import tasks
 from . import knowledge_sources, sources
+from .collections import member_ids
 from .history import readable
 from .schema import knowledge_cards as cards, collections
 
@@ -28,13 +29,11 @@ def project_context(tx, row, cache):
     filters = None
     try:
         if collection:
-            from .collections import query
-
             filters = tx.conn.scalar(select(collections.c.filters_json).where(
                 collections.c.id == collection, collections.c.library_id == tx.lid
             ))
             require(filters is not None, "NOT_FOUND", "原合集已删除，请重新选择范围", 404)
-            ids = tx.conn.scalars(query(tx.conn, tx.lid, filters)).all()
+            ids = list(member_ids(tx.conn, tx.lid, filters))
             scope = {"kind": "selected_notes", "note_ids": ids, "include_tasks": True}
         ids = scope_ids(tx, scope)
         task_rows = sources.task_query(tx, scope, ids).with_only_columns(
