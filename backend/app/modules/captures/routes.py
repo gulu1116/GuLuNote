@@ -44,7 +44,7 @@ def register(app):
             access.permit(tx, "capture")
             access.verify(tx, cmd)
             row, state = service.original(tx, id, cmd)
-            return response(request, service.time_preview(tx, row, state, cmd), tx.epoch)
+            return response(request, service.time_preview(tx, row, state, cmd)[0], tx.epoch)
 
     @app.post("/api/v1/captures/{id}/attach-day")
     def attach(request: Request, id: str, cmd: Attach):
@@ -63,14 +63,11 @@ def register(app):
         if not existing:
             require(workflows["period_enabled"],
                     "FEATURE_DISABLED", "Enable day records first", 403)
-        note = conn.execute(diary.day_notes(lib["id"], condition)).first()
-        if not note:
-            return dict(note_id=None, items=[])
-        if not note.folder or note.blocked:
-            return dict(note_id=None, items=[], projection_state="trashed")
-        query = diary.entries(lib["id"], note.id, captures)
-        return dict(note_id=note.id, day_key=str(note.day_key), revision=str(note.revision),
-                    items=queries.read_details(db, conn, lib, query, workflows))
+        header = diary.day_header(conn, lib["id"], condition)
+        if header["note_id"] is None:
+            return dict(**header, items=[])
+        query = diary.entries(lib["id"], header["note_id"], captures)
+        return dict(**header, items=queries.read_details(db, conn, lib, query, workflows))
 
     @app.get("/api/v1/day-records/by-note/{id}")
     def by_note(request: Request, id: str):

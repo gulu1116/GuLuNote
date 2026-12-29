@@ -416,6 +416,31 @@ def test_capture_image_only(client, db):
         assert note["content_updated_at"] and not note["content_inferred"]
 
 
+def test_time_preview_skips_target_body_but_rechecks_its_revision(client, sql_calls):
+    origin = scope(client)
+    source, dest = command(origin, 2), command(origin, 1)
+    for payload in (source, dest):
+        data(client.post(API + "/captures", json=payload))
+    read_day = API + "/day-records/"
+    before = data(client.get(read_day + source["day_key"]))
+    item, = before["items"]
+    url = API + "/captures/" + item["id"]
+    for payload in (source, dest):
+        target = data(client.get(read_day + payload["day_key"]))
+        change = dict(expected(item), captured_at=payload["captured_at"])
+        sql_calls.clear()
+        preview = data(client.post(url + "/time-preview", json=change))
+        assert (preview["target_id"], preview["target_revision"]) == (target["note_id"], target["revision"])
+        assert sum("notes.markdown" in q for q in sql_calls) == 1
+    data(client.post(API + "/captures", json=command(origin, 1, body="另一次编辑")))
+    after = data(client.get(read_day + dest["day_key"]))
+    assert after["revision"] != target["revision"]
+    failed = client.patch(url, json=dict(change, preview_token=preview["preview_token"]))
+    assert failed.status_code == 409 and failed.json()["error"]["code"] == "PREVIEW_CHANGED"
+    assert data(client.get(read_day + source["day_key"])) == before
+    assert data(client.get(read_day + dest["day_key"])) == after
+
+
 def test_time_preview_moves_only_the_selected_capture_into_an_open_diary(client):
     origin = scope(client)
     source, target = command(origin, 2), command(origin, 1)

@@ -20,7 +20,7 @@ from app.modules.writing.progress import record
 from . import access, diary
 from .calendar import CaptureTime, day_key
 from .queries import detail
-from .schema import captures as c
+from .schema import captures as c, period_bindings
 
 
 def original_timezone(tx, at):
@@ -133,12 +133,16 @@ def create(tx, cmd):
 def time_preview(tx, row, state, cmd):
     require(cmd.captured_at, "INVALID_INPUT", "Choose the corrected time", 422)
     day = day_key(cmd.captured_at, row["timezone"])
-    dest = diary.projection(tx.conn, tx.lid, {**row, "day_key": day})
+    if day == row["day_key"]:
+        target, revision = state["note_id"], state["note_revision"]
+    else:
+        dest = diary.day_header(tx.conn, tx.lid, period_bindings.c.day_key == day)
+        target, revision = dest["note_id"], dest.get("revision")
     values = dict(before=state["day_key"], after=str(day), note_id=state["note_id"],
-                  target_id=dest["note_id"], target_revision=dest["note_revision"],
+                  target_id=target, target_revision=revision,
                   captured_at=cmd.captured_at.isoformat(), source_token=state["edit_token"])
     token = tx.sign("capture_time", state, values)
-    return {**values, "preview_token": token["edit_token"]}
+    return {**values, "preview_token": token["edit_token"]}, day
 
 
 def mutate(tx, cid, cmd, action):
@@ -149,7 +153,7 @@ def mutate(tx, cid, cmd, action):
     if action == "attach-day":
         access.permit(tx, "period")
         if cmd.repair == "detach":
-            diary.remove_link(tx, row, broken_only=True)
+            diary.remove_link(tx, state, broken_only=True)
         elif attached:
             return receipt(state)
         else:
@@ -166,14 +170,13 @@ def mutate(tx, cid, cmd, action):
         if cmd.processed is not None:
             values["processed"] = cmd.processed
         if cmd.captured_at is not None:
-            preview = time_preview(tx, row, state, cmd)
+            preview, day = time_preview(tx, row, state, cmd)
             require(cmd.preview_token and hmac.compare_digest(cmd.preview_token.encode(),
                     preview["preview_token"].encode()), "PREVIEW_CHANGED", "Review the affected days")
-            day = day_key(cmd.captured_at, row["timezone"])
             values.update(day_key=day, captured_at=cmd.captured_at.astimezone(UTC).replace(tzinfo=None))
             if row["day_key"] != day and (attached or diary.entry(tx.conn, tx.lid, cid)):
                 access.permit(tx, "period")
-                diary.remove_link(tx, row)
+                diary.remove_link(tx, state)
                 diary.attach(tx, {**row, **values})
         require(values, "INVALID_INPUT", "Specify the change", 422)
 

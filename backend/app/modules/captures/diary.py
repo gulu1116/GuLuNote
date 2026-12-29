@@ -70,6 +70,15 @@ def day_notes(lid, condition, *columns):
     return notes.with_folder_status(query, lid, active_for=p.c.note_id)
 
 
+def day_header(conn, lid, condition):
+    note = conn.execute(day_notes(lid, condition)).first()
+    if not note:
+        return dict(note_id=None)
+    if not note.folder or note.blocked:
+        return dict(note_id=None, projection_state="trashed")
+    return dict(note_id=note.id, day_key=str(note.day_key), revision=str(note.revision))
+
+
 PENDING = dict(projection_state="pending", note_id=None, block_id=None, note_revision=None)
 
 
@@ -143,19 +152,15 @@ def open_day(tx, day, *, replace=False):
     return values
 
 
-def remove_link(tx, row, *, broken_only=False):
-    key = (e.c.library_id == tx.lid) & (e.c.capture_id == row["capture_id"])
-    item = entry(tx.conn, tx.lid, row["capture_id"])
-    if not item:
-        return
-    info = projection(tx.conn, tx.lid, row)
+def remove_link(tx, info, *, broken_only=False):
+    """Use the entry checked before this command changed either diary."""
     if broken_only:
         require(info["projection_state"] != "attached", "REVISION_CONFLICT", "Entry is still valid")
     else:
         require(info["projection_state"] == "attached", "CHECK_SOURCE", "Check the original entry")
-        note = notes.get(tx.conn, tx.lid, item["note_id"])
+        note = notes.get(tx.conn, tx.lid, info["note_id"])
         lines = note["markdown"].splitlines(keepends=True)
-        anchor = marker(item["block_id"])
+        anchor = marker(info["block_id"])
         for i, line in enumerate(lines):
             if anchor in line:
                 require(re.fullmatch(r"\[速记\]\(" + re.escape(anchor) + r"\)", line.strip()),
@@ -163,7 +168,7 @@ def remove_link(tx, row, *, broken_only=False):
                 del lines[i]
                 break
         save_body(tx, note, "".join(lines))
-    tx.conn.execute(delete(e).where(key))
+    tx.conn.execute(delete(e).where(e.c.library_id == tx.lid, e.c.capture_id == info["capture_id"]))
 
 
 def attach(tx, row, repair=None):
