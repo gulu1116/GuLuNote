@@ -10,7 +10,7 @@ from app.infrastructure.schema import metadata
 from app.infrastructure.runtime_gate import atomic_json
 from app.platform.files import durable_write
 from .migrations import upgrade
-from .inventory import HEAD, capture, columns, convert, decode, encode, inventory, schema, valid
+from .inventory import HEAD, capture, columns, convert, decode, encode, inventory, schema, strip_authority, valid
 
 
 @contextmanager
@@ -40,8 +40,6 @@ def isolated(db, name):
 
 
 def quarantine(tables, epoch):
-    from .inventory import strip_authority
-
     strip_authority(tables)
     lib = tables["libraries"][0]
     tables["library_history_epochs"].append({"library_id": lib["id"], "epoch": lib["epoch"]})
@@ -52,17 +50,14 @@ def quarantine(tables, epoch):
         last_change_seq=0,
         authorization_version=head["authorization_version"] + 1,
     )
-    for name in ("operation_receipts", "deletion_previews", "client_note_cursors", "changes"):
-        tables[name] = []
+    tables["client_note_cursors"] = []
+    tables["changes"] = []
     for job in tables["jobs"]:
-        job.update(lease_token=None, lease_until=None)
         if job["state"] not in {"succeeded", "failed", "cancelled"}:
             job.update(state="needs_confirmation", cancel_requested=True)
     for request in tables["ai_requests"]:
         if request["state"] in {"queued", "generating"}:
             request["state"] = "needs_confirmation"
-    for provider in tables["provider_configs"]:
-        provider["secret_ref"] = None
     for rule in tables["ai_automation_rules"]:
         if rule["enabled"]:
             rule.update(enabled=False, revision=rule["revision"] + 1)
@@ -70,13 +65,10 @@ def quarantine(tables, epoch):
         if setting["key"] == "trash_retention_days" and setting["value_json"]:
             setting.update(value_json=0, revision=setting["revision"] + 1)
     for upload in tables["uploads"]:
-        upload["receive_token"] = None
         if upload["state"] != "finalized":
             upload["state"] = "cancelled"
     for transfer in tables["transfer_requests"]:
         transfer.update(state="expired", result_key=None)
-        if transfer["kind"] == "import":
-            transfer["payload_json"].pop("token", None)
     tables["asset_refs"] = [r for r in tables["asset_refs"] if r["ref_kind"] != "export"]
     for asset in tables["assets"]:
         if asset["state"] == "ready" and asset["thumbnail_status"] == "ready":
