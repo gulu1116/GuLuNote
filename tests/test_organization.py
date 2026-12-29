@@ -256,8 +256,12 @@ def test_group_checks_original_tree_and_keeps_individual_undo(client, db, monkey
     payload[keys[3]]["new_folder_proposal"] = {**proposal, "segments": ["未确认"]}
     payload[keys[3]]["tag_names"] = ["不应写入"]
     body = dict(operation_id=op, library_epoch=client.epoch, items=payload)
+    sql_calls.clear()
     response = post(client, "/ai/organization/apply", **body)
     assert response.is_success
+    notes_read = [q for q in sql_calls if q.startswith("SELECT notes.id")]
+    assert len(notes_read) == 1 and "notes.markdown" not in notes_read[0]
+    assert sum(q.startswith("SELECT app_settings.") for q in sql_calls) == 1
     result = response.json()["data"]["items"]
     assert post(client, "/ai/organization/apply", **body).json()["data"]["items"] == result
     assert result[keys[1]]["error"] == "REVISION_CONFLICT"

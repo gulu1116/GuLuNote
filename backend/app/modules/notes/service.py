@@ -16,12 +16,15 @@ version_hooks = []
 delete_hooks = []
 
 
-def get_many(c, lid, ids, *, check_only=False):
+def get_many(c, lid, ids, *, check_only=False, body=True):
     """One snapshot, with the same first error as reading notes in caller order."""
     ids = list(ids)
     if not ids:
         return []
-    query = select(notes.c.id, notes.c.state) if check_only else select(notes)
+    if check_only:
+        query = select(notes.c.id, notes.c.state)
+    else:
+        query = select(notes) if body else select(*(col for col in notes.c if col.name != "markdown"))
     rows = c.execute(
         query.add_columns(
             folders.c.id.label("folder"),

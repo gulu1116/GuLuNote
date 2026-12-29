@@ -92,7 +92,10 @@ def read(conn, library):
 
 
 def authorize(tx, *, automatic=False):
-    state = read(tx.conn, tx.library)[1]
+    return require_access(read(tx.conn, tx.library)[1], automatic=automatic)
+
+
+def require_access(state, *, automatic=False):
     require(state["automation" if automatic else "ai"], "FEATURE_DISABLED",
             "Review feature settings on the host", 403)
     require(state["version"] == requested_version.get(), "AUTHORIZATION_CHANGED",

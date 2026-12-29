@@ -5,16 +5,15 @@ from app.core.errors import Problem, require
 from app.core.types import uid, now
 from app.modules.notes import editing, service as notes
 from app.modules.catalog.schema import note_tags, folders, closure
-from app.modules.catalog.service import path
+from app.modules.catalog.service import path, paths_for
+from app.modules.notes.commands import Metadata
 from .schema import analyses, operations
 
 
-def _applicable(tx, id, cmd):
-    a = tx.conn.execute(select(analyses).where(analyses.c.id == id)).mappings().first()
+def _applicable(tx, a, cmd, n):
     require(a and a["state"] == "completed", "STALE_ANALYSIS", "分析不可应用")
-    n = notes.get(tx.conn, tx.lid, a["note_id"])
     require(
-        n["revision"] == int(cmd.source_revision) == a["source_revision"]
+        n["id"] == a["note_id"] and int(n["revision"]) == int(cmd.source_revision) == a["source_revision"]
         and n["content_hash"] == cmd.content_hash == a["content_hash"]
         and int(cmd.tree_revision) == a["tree_revision"] == tx.head["tree_revision"],
         "STALE_ANALYSIS",
@@ -27,33 +26,35 @@ def _applicable(tx, id, cmd):
         422,
     )
     target_id = cmd.folder_id or (cmd.new_folder_proposal or {}).get("parent_id")
-    if target_id and cmd.manual_selection:
-        require(cmd.target_path == [f["name"] for f in path(tx.conn, tx.lid, target_id)],
-                "STALE_ANALYSIS", "所选路径已变化，请重新选择")
     snapshots = {f["folder_id"]: f for f in (a["result_json"] or {}).get("folder_context", [])}
-    if target_id and target_id in snapshots:
-        require(
-            [f["name"] for f in path(tx.conn, tx.lid, target_id)] == snapshots[target_id]["path"],
-            "STALE_ANALYSIS",
-            "目标目录已变化，请重新确认位置",
-        )
+    if target_id and (cmd.manual_selection or target_id in snapshots):
+        names = [f["name"] for f in path(tx.conn, tx.lid, target_id)]
+        if cmd.manual_selection:
+            require(cmd.target_path == names, "STALE_ANALYSIS", "所选路径已变化，请重新选择")
+        if target_id in snapshots:
+            require(names == snapshots[target_id]["path"], "STALE_ANALYSIS", "目标目录已变化，请重新确认位置")
     source_folder = (a["result_json"] or {}).get("source_folder_id")
     require(
         not source_folder or source_folder == n["folder_id"],
         "STALE_ANALYSIS",
         "笔记位置已变化，请重新分析",
     )
-    return a, n
 
 
-def current_tags(tx, nid):
-    return set(tx.conn.scalars(select(note_tags.c.tag_id).where(note_tags.c.note_id == nid)))
+def current_tags(tx, ids):
+    result = {id: set() for id in ids}
+    if result:
+        for nid, tid in tx.conn.execute(select(note_tags.c.note_id, note_tags.c.tag_id).where(
+            note_tags.c.note_id.in_(result)
+        )):
+            result[nid].add(tid)
+    return result
 
 
 def _target(tx, a, cmd):
     from .classification import destination
     if cmd.folder_id or cmd.new_folder_proposal:
-        destination(tx, cmd.folder_id or cmd.new_folder_proposal.get("parent_id"))
+        parent = destination(tx, cmd.folder_id or cmd.new_folder_proposal.get("parent_id"))
     created_folders = []
     target = cmd.folder_id
     if cmd.new_folder_proposal:
@@ -73,7 +74,7 @@ def _target(tx, a, cmd):
             "请确认有效的新建目录建议",
             422,
         )
-        target = catalog.folder(tx.conn, tx.lid, proposal["parent_id"])["id"]
+        target = parent["id"]
         require(isinstance(proposal.get("segments"), list) and 1 <= len(proposal["segments"]) <= 3
                 and all(isinstance(s, str) and 0 < len(s) <= 255 for s in proposal["segments"]),
                 "INVALID_INPUT", "每次最多新建三级目录，请核对名称", 422)
@@ -95,51 +96,64 @@ def _target(tx, a, cmd):
     return target, created_folders
 
 
-def apply_analysis(tx, id, cmd, automatic=False, db=None):
-    a, n = _applicable(tx, id, cmd)
-    return _apply(tx, id, cmd, a, n, automatic, db)
+def apply_automatic(tx, analysis, cmd, note):
+    _applicable(tx, analysis, cmd, note)
+    return _apply(tx, cmd, analysis, note, automatic=True)
+
+
+def apply_analysis(db, tx, id, cmd):
+    from .scope import check_apply
+
+    note = check_apply(db, tx, id, cmd)
+    analysis = tx.conn.execute(select(analyses).where(analyses.c.id == id)).mappings().first()
+    _applicable(tx, analysis, cmd, note)
+    note.update(editing.labels(tx.conn, tx.lid, [note["id"]])[note["id"]])
+    return _apply(tx, cmd, analysis, note)
 
 
 def apply_group(db, tx, items):
     """在同一个库头锁内先核对原始目录树，避免同组新建目录使其余建议过期。"""
-    from .scope import check_apply
+    from .scope import apply_inputs, check_apply
 
+    inputs = apply_inputs(db, tx, items)
+    analyses_by_id = {a["id"]: a for a in tx.conn.execute(
+        select(analyses).where(analyses.c.id.in_(items))
+    ).mappings()}
     ready, results, notes_seen = [], {}, set()
     for rid, cmd in items.items():
         try:
             require(cmd.library_epoch == tx.epoch
                     and cmd.authorization_version == str(tx.head["authorization_version"]),
                     "AUTHORIZATION_CHANGED", "资料库或权限已变化，请重新核对")
-            check_apply(db, tx, rid, cmd)
-            a, note = _applicable(tx, rid, cmd)
+            note = check_apply(db, tx, rid, cmd, inputs)
+            a = analyses_by_id.get(rid)
+            _applicable(tx, a, cmd, note)
             require(note["id"] not in notes_seen, "DUPLICATE_NOTE", "同一篇只能应用一次")
             notes_seen.add(note["id"])
             ready.append((rid, cmd, a, note))
         except Problem as exc:
             results[rid] = {"error": exc.code}
+    labels = editing.labels(tx.conn, tx.lid, notes_seen)
+    existing = current_tags(tx, notes_seen)
     for rid, cmd, a, note in ready:
+        note.update(labels[note["id"]])
         head = tx.head.copy()
         try:
             with tx.conn.begin_nested():
                 # 外层命令统一去重，每篇保留独立的可撤销记录。
                 item = cmd.model_copy(update={"operation_id": uid()})
-                results[rid] = _apply(tx, rid, item, a, note, False, db)
+                results[rid] = _apply(tx, item, a, note, existing[note["id"]])
         except Problem as exc:
             tx.head = head
             results[rid] = {"error": exc.code}
     return {"items": results}
 
 
-def _apply(tx, id, cmd, a, n, automatic, db):
+def _apply(tx, cmd, a, n, existing_tags=None, *, automatic=False):
+    if existing_tags is None:
+        existing_tags = current_tags(tx, [n["id"]])[n["id"]]
     tag_ids = [*cmd.tag_ids, *(editing.tag_id(tx, name) for name in cmd.tag_names)]
     target, created_folders = _target(tx, a, cmd)
-    rev = n["revision"]
-    before = {
-        "folder_id": n["folder_id"],
-        "favorite": n["is_favorite"],
-        "path": [f["name"] for f in path(tx.conn, tx.lid, n["folder_id"])],
-    }
-    existing_tags = current_tags(tx, n["id"])
     added = set(tag_ids) - existing_tags
     require(
         (target and target != n["folder_id"]) or added,
@@ -147,42 +161,42 @@ def _apply(tx, id, cmd, a, n, automatic, db):
         "所选目录和标签已经应用，无需重复操作",
         422,
     )
-    if db is not None:
-        from app.modules.notes.commands import Metadata
-
-        patch = Metadata(
-            operation_id=cmd.operation_id, library_id=cmd.library_id, library_epoch=tx.epoch,
-            expected_revision=str(rev), edit_token=cmd.edit_token,
-            expected_tree_revision=str(tx.head["tree_revision"]),
-            target_folder_id=target if target != n["folder_id"] else None, add_tag_ids=tag_ids)
-        editing.patch(db, tx, editing.detail(db, tx.conn, tx.library, n["id"]), patch)
-    else:
+    if automatic:
+        after = n
         if target and target != n["folder_id"]:
-            n = editing.revise(tx, n, editing.move_values(tx, n, target, manual=not automatic))
+            after = editing.revise(tx, n, editing.move_values(tx, n, target, manual=False))
         if tag_ids:
             editing.validate_tags(tx, existing_tags | added, "标签不存在")
             editing.apply_tags(tx, n["id"], added, set())
-            editing.revise(tx, n, {})
-    tx.conn.execute(update(analyses).where(analyses.c.id == id).values(state="applied"))
-    after = notes.get(tx.conn, tx.lid, n["id"])
+            after = editing.revise(tx, after, {})
+    else:
+        patch = Metadata(
+            operation_id=cmd.operation_id, library_id=cmd.library_id, library_epoch=tx.epoch,
+            expected_revision=n["revision"], edit_token=cmd.edit_token,
+            expected_tree_revision=str(tx.head["tree_revision"]),
+            target_folder_id=target if target != n["folder_id"] else None, add_tag_ids=tag_ids)
+        after = {**n, **editing.amend(tx, n, patch)}
+    tx.conn.execute(update(analyses).where(analyses.c.id == a["id"]).values(state="applied"))
+    paths = paths_for(tx.conn, tx.lid, [n["folder_id"], after["folder_id"]])
+
+    def location(row):
+        return dict(folder_id=row["folder_id"], favorite=row["is_favorite"],
+                    path=[f["name"] for f in paths[row["folder_id"]]])
+
     tx.conn.execute(
         operations.insert().values(
             id=cmd.operation_id,
             library_id=tx.lid,
             epoch=tx.epoch,
             note_id=n["id"],
-            request_id=id,
+            request_id=a["id"],
             state="applied",
             created_at=now(),
             payload_json={
                 "title": n["title"],
                 "automatic": automatic,
-                "before": before,
-                "after": {
-                    "folder_id": after["folder_id"],
-                    "favorite": after["is_favorite"],
-                    "path": [f["name"] for f in path(tx.conn, tx.lid, after["folder_id"])],
-                },
+                "before": location(n),
+                "after": location(after),
                 "added_tag_ids": sorted(added),
                 "created_folders": created_folders,
             },
@@ -222,7 +236,7 @@ def undo(tx, id):
         "UNDO_CONFLICT",
         "收藏状态之后已改变",
     )
-    existing = current_tags(tx, note["id"])
+    existing = current_tags(tx, [note["id"]])[note["id"]]
     added = set(payload["added_tag_ids"])
     require(added <= existing, "UNDO_CONFLICT", "部分标签之后已改变，请先核对标签")
     if moved:

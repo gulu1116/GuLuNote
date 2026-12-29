@@ -15,7 +15,8 @@ from app.infrastructure.edit import proof
 from app.infrastructure.schema import jobs
 from app.infrastructure.uow import internal, access
 from app.modules import features
-from app.modules.notes import editing
+from app.modules.notes import editing, service as notes
+from app.modules.notes.proofs import note_proofs
 from app.worker.queue import fenced
 from . import configuration
 from . import service, provider, codex, agent, automation
@@ -285,22 +286,47 @@ def permit(db, job, p, messages, step):
     return authorize
 
 
-def check_apply(db, tx, rid, cmd):
+def edit_rows(db, tx, notes_to_sign):
+    rows = [notes.public(n) for n in notes_to_sign]
+    for row, signed in zip(rows, note_proofs(db, tx.conn, tx.library, rows), strict=True):
+        row.update(signed, tree_revision=str(tx.head["tree_revision"]))
+    return {row["id"]: row for row in rows}
+
+
+def apply_inputs(db, tx, ids):
+    """Read original grants and current notes before any changes under this head lock."""
+    payload = jobs.c.payload_json
+    grants = {r.id: r for r in tx.conn.execute(select(
+        requests.c.id, payload["apply_origin"].label("origin"),
+        payload["feature_version"].as_string().label("version"),
+        payload["request_id"].as_string().label("request_id"),
+    ).join(requests, requests.c.job_id == jobs.c.id).where(
+        requests.c.id.in_(ids), requests.c.library_id == tx.lid, requests.c.epoch == tx.epoch,
+        requests.c.state == "completed", jobs.c.library_id == tx.lid, jobs.c.epoch == tx.epoch,
+        jobs.c.state == "succeeded"))}
+    state = features.read(tx.conn, tx.library)[1]
+    note_ids = {r.origin["id"] for r in grants.values() if r.origin and r.version == state["version"]}
+    try:
+        current = edit_rows(db, tx, notes.get_many(tx.conn, tx.lid, note_ids, body=False))
+    except Problem:
+        # Preserve each item's own error and the original order of checks.
+        current = {}
+    return grants, state, current
+
+
+def check_apply(db, tx, rid, cmd, inputs=None):
     from app.infrastructure.edit import check
 
-    payload = tx.conn.scalar(select(jobs.c.payload_json).join(
-        requests, requests.c.job_id == jobs.c.id).where(
-        requests.c.id == rid, requests.c.library_id == tx.lid, requests.c.epoch == tx.epoch,
-        requests.c.state == "completed", jobs.c.library_id == tx.lid, jobs.c.epoch == tx.epoch,
-        jobs.c.state == "succeeded"))
-    origin = (payload or {}).get("apply_origin")
-    require(origin and payload.get("feature_version") == features.read(tx.conn, tx.library)[1]["version"]
-            and payload["request_id"] == rid and cmd.edit_token == origin["edit_token"]
-            and cmd.library_id == origin["library_id"] and tx.epoch == origin["library_epoch"]
-            and cmd.authorization_version == origin["authorization_version"],
+    grants, state, rows = inputs or apply_inputs(db, tx, [rid])
+    grant = grants.get(rid)
+    origin = grant and grant.origin
+    require(origin and grant.version == state["version"] and grant.request_id == rid
+            and cmd.edit_token == origin["edit_token"] and cmd.library_id == origin["library_id"]
+            and tx.epoch == origin["library_epoch"] and cmd.authorization_version == origin["authorization_version"],
             "EDIT_TOKEN_INVALID", "请保留输入并重新预览")
-    current = editing.detail(db, tx.conn, tx.library, origin["id"])
+    current = rows.get(origin["id"]) or editing.detail(db, tx.conn, tx.library, origin["id"])
     check(cmd, current, origin["revision"])
     require(current["content_hash"] == origin["content_hash"]
             and current["tree_revision"] == origin["tree_revision"], "PREVIEW_CHANGED", CHANGED)
-    features.authorize(tx)
+    features.require_access(state)
+    return current

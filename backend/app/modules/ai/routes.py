@@ -484,11 +484,8 @@ def register(app):
     def apply(id: str, cmd: Apply, request: Request):
         from .organization import apply_analysis
 
-        def action(tx):
-            scope.check_apply(db, tx, id, cmd)
-            return apply_analysis(tx, id, cmd, db=db)
-
-        return respond(request, transact(db, cmd, "POST /ai/analyses/" + id + "/apply", action))
+        return respond(request, transact(db, cmd, "POST /ai/analyses/" + id + "/apply",
+                                         lambda tx: apply_analysis(db, tx, id, cmd)))
 
     @app.post("/api/v1/ai/organization/apply")
     def apply_selected(cmd: ApplyGroup, request: Request):

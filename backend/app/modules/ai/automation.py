@@ -377,7 +377,7 @@ def after_analysis(tx, job, result):
 
 def apply_rule(tx, job):
     from .routes import Apply
-    from .organization import apply_analysis
+    from .organization import apply_automatic
 
     rule = validate_job(tx, job["payload_json"])
     a = (
@@ -410,7 +410,7 @@ def apply_rule(tx, job):
         folder_id=rule["target_folder_id"],
         tag_names=rule["tag_names_json"],
     )
-    return apply_analysis(tx, a["id"], cmd, automatic=True)
+    return apply_automatic(tx, a, cmd, note)
 
 
 def run_prepare(db, job):
