@@ -7,6 +7,7 @@ from sqlalchemy import select, delete
 from app.core.types import Command, Expected, Counter
 from app.core.errors import require
 from app.infrastructure.uow import ReadContext
+from app.modules.tasks.dates import Clock
 from app.http import response, write_command
 from .history import readable
 from .schema import knowledge_cards as cards
@@ -73,7 +74,7 @@ def register(app):
             if request_id:
                 q = q.where(cards.c.request_id == request_id)
             if due:
-                today = service.local_today(tx).isoformat()
+                today = Clock.read(conn, tx.library).today.isoformat()
                 q = q.where(
                     cards.c.kind == "study",
                     cards.c.payload_json["paused"].as_boolean().is_(False),

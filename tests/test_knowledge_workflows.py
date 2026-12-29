@@ -321,6 +321,44 @@ def test_study_cards_require_real_quotes_deduplicate_and_block_changed_sources(
     assert data.json()["data"]["state"] == "missing" and "应先看日志" not in data.text
 
 
+def test_study_confirmation_only_recreates_removed_slots_in_request_order(
+    client, db, monkeypatch, sql_calls
+):
+    from datetime import datetime, timedelta
+    from itertools import count
+    from app.modules.ai import knowledge_cards
+
+    note, provider = setup(client)
+    quote = "应先看日志。"
+    cards = [dict(question=f"题目 {i}", answer=quote, quote=quote, evidence_id="E1") for i in range(5)]
+    monkeypatch.setattr(service, "invoke", lambda *a: dict(answer="自测", citations=["E1"], cards=cards))
+    request = ask(client, db, provider, note, "study")
+
+    def confirm():
+        return post(client, "/ai/cards", request_id=request["id"], kind="study").json()["data"]["ids"]
+
+    def card(id):
+        return client.get("/api/v1/ai/cards/" + id).json()["data"]
+
+    ticks = count()
+    midnight = datetime(2026, 12, 29, 15, 59, 59, 999997)
+    monkeypatch.setattr(knowledge_cards, "now", lambda: midnight + timedelta(microseconds=next(ticks)))
+    sql_calls.clear()
+    first = confirm()
+    assert sum("INSERT INTO knowledge_cards" in call for call in sql_calls) == 1
+    assert sum("FROM knowledge_cards" in call for call in sql_calls) == 1
+    assert len(first) == len(set(first)) == 5
+    assert [card(id)["payload"]["due_date"] for id in first] == ["2026-12-29"] + ["2026-12-30"] * 4
+    assert put(client, "/ai/cards/" + first[2], expected_revision="1", user_notes="保留").is_success
+    for id in first[1::2]:
+        assert post(client, f"/ai/cards/{id}/delete", expected_revision="1").is_success
+    again = confirm()
+    assert again[::2] == first[::2] and not set(again[1::2]).intersection(first)
+    assert len(set(again)) == 5 and confirm() == again
+    assert [card(id)["title"] for id in again] == [q["question"] for q in cards]
+    assert card(again[2])["payload"]["user_notes"] == "保留"
+
+
 def test_study_pagination_checks_only_visible_content_and_keeps_user_notes(
     client, db, monkeypatch, sql_calls
 ):

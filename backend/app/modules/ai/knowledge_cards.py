@@ -1,8 +1,7 @@
 """Confirmed project/study cards and source watches; no model calls in read paths."""
 
-from datetime import timedelta, timezone
+from datetime import timedelta
 from itertools import batched
-from zoneinfo import ZoneInfo
 from sqlalchemy import select, update
 from app.core.errors import require, Problem
 from app.core.types import uid, now, iso, digest, canonical
@@ -10,6 +9,8 @@ from app.infrastructure.schema import jobs
 from app.modules import features
 from app.modules.notes.schema import notes as note_table
 from app.modules.search.service import scope_query
+from app.modules.captures.calendar import day_key
+from app.modules.tasks.dates import Clock
 from app.modules.tasks.schema import tasks
 from . import knowledge_sources, sources
 from .history import readable
@@ -65,11 +66,6 @@ def get(tx, id):
     )
     require(row, "NOT_FOUND", "卡片不存在", 404)
     return row
-
-
-def local_today(tx):
-    zone = ZoneInfo(features.setting(tx.conn, tx.library, "timezone"))
-    return now().replace(tzinfo=timezone.utc).astimezone(zone).date()
 
 
 def missing_title(kind, title):
@@ -192,67 +188,55 @@ def _detail(tx, row, projects):
 
 def confirm(tx, cmd):
     request, evidence = sources.confirmed(tx, cmd.request_id)
-    payload = (
-        tx.conn.scalar(select(jobs.c.payload_json).where(jobs.c.id == request["job_id"])) or {}
+    workflow = tx.conn.scalar(
+        select(jobs.c.payload_json["workflow"]).where(jobs.c.id == request["job_id"])
     )
-    require(payload.get("workflow") == cmd.kind, "INVALID_INPUT", "生成结果与卡片类型不符", 422)
+    require(workflow == cmd.kind, "INVALID_INPUT", "生成结果与卡片类型不符", 422)
     snapshots = knowledge_sources.snapshot(tx, evidence)
     result = request["result_json"]
-    items = result["cards"] if cmd.kind == "study" else [{"answer": result["answer"]}]
-    ids = []
-    for i, item in enumerate(items):
-        slot = str(i)
-        existing = tx.conn.execute(
-            select(cards.c.id).where(
-                cards.c.library_id == tx.lid,
-                cards.c.epoch == tx.epoch,
-                cards.c.request_id == request["id"],
-                cards.c.slot == slot,
-            )
-        ).scalar()
-        if existing:
-            ids.append(existing)
+    study = cmd.kind == "study"
+    items = result["cards"] if study else [result]
+    slots = {str(i): item for i, item in enumerate(items)}
+    c = cards.c
+    ids = dict(tx.conn.execute(select(c.slot, c.id).where(
+        c.library_id == tx.lid, c.epoch == tx.epoch, c.request_id == request["id"], c.slot.in_(slots)
+    )).all())
+    # A repeated confirmation may need only the slots the user removed.
+    zone = features.setting(tx.conn, tx.library, "timezone") if study and len(ids) < len(slots) else None
+    pending = []
+    for slot, item in slots.items():
+        if slot in ids:
             continue
         old = get(tx, cmd.card_id) if cmd.card_id else None
-        require(
-            not old or (old["kind"] == cmd.kind and old["revision"] == int(cmd.expected_revision)),
-            "REVISION_CONFLICT",
-            "卡片已变化，请重新打开",
-        )
-        id = old["id"] if old else uid()
-        data = dict(old["payload_json"]) if old else {}
         if old:
-            data["history"] = (
-                [
-                    {
-                        "revision": str(old["revision"]),
-                        "updated_at": iso(old["updated_at"]),
-                        "body": old["body"],
-                        "sources": old["sources_json"],
-                        "request_id": old["request_id"],
-                    }
-                ]
-                + data.get("history", [])
-            )[:10]
-        data.update(scope_ref=cmd.scope_ref)
-        data.pop("source_deleted", None)
-        if cmd.kind == "project":
-            members = scope_ids(tx, request["scope_json"])
-            data.update(scope_signature=digest(sorted(members)), scope_count=len(members))
-        if cmd.kind == "study":
+            require(old["kind"] == cmd.kind and old["revision"] == int(cmd.expected_revision),
+                    "REVISION_CONFLICT", "卡片已变化，请重新打开")
+            id = old["id"]
+            data = dict(old["payload_json"])
+            previous = dict(revision=str(old["revision"]), updated_at=iso(old["updated_at"]),
+                            body=old["body"], sources=old["sources_json"], request_id=old["request_id"])
+            data["history"] = [previous, *data.get("history", [])[:9]]
+            data.pop("source_deleted", None)
+        else:
+            id, data = uid(), {}
+        ids[slot] = id
+        data["scope_ref"] = cmd.scope_ref
+        if study:
             data.update(
                 question=item["question"],
                 answer=item["answer"],
                 quote=item["quote"],
-                due_date=local_today(tx).isoformat(),
+                due_date=day_key(now(), zone).isoformat(),
                 interval=0,
                 paused=False,
             )
+        else:
+            members = scope_ids(tx, request["scope_json"])
+            data.update(scope_signature=digest(sorted(members)), scope_count=len(members))
         values = dict(
             epoch=tx.epoch,
             kind=cmd.kind,
-            title=(item.get("question") if cmd.kind == "study" else cmd.title).strip()
-            or "项目接续卡",
+            title=(data["question"] if study else cmd.title).strip() or "项目接续卡",
             body=item["answer"],
             request_id=request["id"],
             slot=slot,
@@ -262,13 +246,13 @@ def confirm(tx, cmd):
             revision=old["revision"] + 1 if old else 1,
             updated_at=now(),
         )
-        tx.conn.execute(
-            update(cards).where(cards.c.id == id).values(**values)
-            if old
-            else cards.insert().values(id=id, library_id=tx.lid, created_at=now(), **values)
-        )
-        ids.append(id)
-    return {"ids": ids}
+        if old:
+            tx.conn.execute(update(cards).where(c.id == id).values(**values))
+        else:
+            pending.append(dict(id=id, library_id=tx.lid, created_at=now(), **values))
+    if pending:
+        tx.conn.execute(cards.insert(), pending)
+    return {"ids": [ids[slot] for slot in slots]}
 
 
 def watch_summary(tx, request, evidence, note_id, title):
@@ -322,7 +306,7 @@ def update_card(tx, id, cmd):
         interval = min(int(payload.get("interval", 0)) + 1, 4) if cmd.review == "remembered" else 0
         payload.update(
             interval=interval,
-            due_date=(local_today(tx) + timedelta(days=[1, 3, 7, 14, 30][interval])).isoformat(),
+            due_date=(Clock.read(tx.conn, tx.library).today + timedelta(days=[1, 3, 7, 14, 30][interval])).isoformat(),
         )
     tx.conn.execute(
         update(cards)
