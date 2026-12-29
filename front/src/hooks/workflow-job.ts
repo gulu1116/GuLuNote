@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, write, getLibraryEpoch } from "../data/session";
 import { writeRecoverable } from "../data/requests";
+import { useSubmission } from "./submission";
 import { pollStatus } from "../lib/observe";
 import { aiRunning, type AIRequest } from "../lib/providers";
 
@@ -30,10 +31,9 @@ export function useWorkflowJob(context: string) {
       return "";
     }
   };
-  const [job, setJob] = useState<WorkflowJob>(),
-    [error, setError] = useState(""),
-    [submitting, setSubmitting] = useState(false),
-    [storageNotice, setStorageNotice] = useState("");
+  const [job, setJob] = useState<WorkflowJob>();
+  const { busy: submitting, error, setError, submit } = useSubmission();
+  const [storageNotice, setStorageNotice] = useState("");
   const [id, setId] = useState(storedId);
   useEffect(() => {
     setId(storedId());
@@ -50,27 +50,22 @@ export function useWorkflowJob(context: string) {
       (next) => aiRunning(next.state),
     );
   }, [id]);
-  const start = async (body: Record<string, unknown>) => {
-    setSubmitting(true);
-    setError("");
-    try {
-      const r = await writeRecoverable("/ai/questions", body, context);
-      setJob(undefined);
-      setId(r.request_id);
-      try {
-        localStorage.setItem(key, r.request_id);
-        setStorageNotice("");
-      } catch {
-        setStorageNotice(
-          "任务已提交，但浏览器不能保存恢复位置；请先在此页查看结果，再检查浏览器存储空间。",
-        );
-      }
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setSubmitting(false);
-    }
-  };
+  const start = (body: Record<string, unknown>) =>
+    submit(
+      () => writeRecoverable("/ai/questions", body, context),
+      ({ request_id }) => {
+        setJob(undefined);
+        setId(request_id);
+        try {
+          localStorage.setItem(key, request_id);
+          setStorageNotice("");
+        } catch {
+          setStorageNotice(
+            "任务已提交，但浏览器不能保存恢复位置；请先在此页查看结果，再检查浏览器存储空间。",
+          );
+        }
+      },
+    );
   const cancel = async () => {
     try {
       if (id) {

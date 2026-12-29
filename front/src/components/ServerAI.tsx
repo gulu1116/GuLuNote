@@ -1,3 +1,4 @@
+import { useSubmission } from "../hooks/submission";
 import { useEffect, useState } from "react";
 import { write } from "../data/session";
 import { submitAI } from "../data/requests";
@@ -24,7 +25,6 @@ import { StudyCards } from "./StudyCards";
 import { RememberClassification } from "./ClassificationPreferences";
 import { AnalysisActions } from "./AnalysisActions";
 import { aiErrorMessage } from "../lib/ai-errors";
-export { ProviderChoice } from "./ProviderChoice";
 import { ProviderChoice } from "./ProviderChoice";
 export function ServerAnalysis({
   note,
@@ -38,8 +38,7 @@ export function ServerAnalysis({
   const { result, active, current, refresh, loadError } = useNoteAnalysis(
     note.id,
   );
-  const [error, setError] = useState("");
-  const [submitting, setSubmitting] = useState(false);
+  const { busy: submitting, error, setError, submit } = useSubmission();
   const [provider, setProvider] = useState<Provider>();
   const [mode, setMode] = useState<"basic" | "agent">("basic");
   const [folder, setFolder] = useState("");
@@ -66,12 +65,10 @@ export function ServerAnalysis({
     const timer = setInterval(() => setClock(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [active?.id]);
-  const start = async () => {
+  const start = () => {
     if (!provider || busy) return;
-    setSubmitting(true);
-    setError("");
     const key = `gulunote.analysis.${note.id}.${note.revision}.${provider.id}.${provider.revision}.${mode}`;
-    try {
+    return submit(async () => {
       await submitAI(
         key,
         {
@@ -85,28 +82,18 @@ export function ServerAnalysis({
         { review: false },
       );
       await refresh();
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setSubmitting(false);
-    }
+    });
   };
-  const apply = async () => {
+  const apply = () => {
     if (!result || !output || !hasChanges) return;
-    setSubmitting(true);
-    setError("");
-    try {
+    return submit(async () => {
       await applyAnalysis(result, folder, changedTags);
       await reload();
       await refresh();
       setFolder("");
       setSelectedTags([]);
       notify("已应用所选目录与标签，正文保持原样");
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setSubmitting(false);
-    }
+    });
   };
   return (
     <Inspector title="笔记助手" onClose={onClose}>

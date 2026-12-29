@@ -25,7 +25,6 @@ import { useLibrary } from "../data/context";
 import { type Note, type Section, sectionNames } from "../data/types";
 import { folderPath, noteTags } from "../lib/domain";
 import { FolderTree } from "../components/FolderTree";
-export { FolderSelect } from "../components/FolderPicker";
 import {
   ResizeHandle,
   usePanelWidth,

@@ -106,9 +106,6 @@ export function Knowledge() {
     window.addEventListener("focus", refreshOnFocus);
     return () => window.removeEventListener("focus", refreshOnFocus);
   }, [load]);
-  const refresh = async () => {
-    await load();
-  };
   const regenerate = async (c: KnowledgeCard) => {
     try {
       const ref = c.payload.scope_ref;
@@ -244,7 +241,7 @@ export function Knowledge() {
                   key={c.id}
                   card={c}
                   offline={offline}
-                  onRefresh={refresh}
+                  onRefresh={load}
                   onRegenerate={(c) => void regenerate(c)}
                 />
               ))}

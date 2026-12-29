@@ -1,3 +1,4 @@
+import { useSubmission } from "../hooks/submission";
 import { ask } from "../lib/confirm";
 import { useEffect, useState } from "react";
 import { api, write, capabilities } from "../data/session";
@@ -5,6 +6,9 @@ import { useLibrary } from "../data/context";
 import { folderOptions } from "./FolderPicker";
 import { folderById, folderPath } from "../lib/domain";
 import { ErrorMessage } from "./Primitives";
+
+const preferencesPath = "/ai/classification/preferences";
+
 type Preference = {
   id: string;
   keyword: string;
@@ -33,29 +37,19 @@ export function ClassificationPreferences() {
   const [items, setItems] = useState<Preference[]>([]),
     [keyword, setKeyword] = useState(""),
     [folder, setFolder] = useState(""),
-    [editing, setEditing] = useState<Preference>(),
-    [error, setError] = useState(""),
-    [busy, setBusy] = useState(false);
+    [editing, setEditing] = useState<Preference>();
+  const { busy, error, setError, submit } = useSubmission({ clearOnStart: false });
   const local = capabilities()?.management;
-  const load = () =>
-    api("/ai/classification/preferences").then((r) => setItems(r.items));
+  const load = () => api(preferencesPath).then((r) => setItems(r.items));
   useEffect(() => {
     if (local) void load().catch((e) => setError(e.message));
   }, [local]);
-  const act = async (path: string, payload = {}, method = "POST") => {
-    setBusy(true);
-    try {
-      await write(path, payload, method);
+  const act = (save: () => Promise<unknown>, success?: () => void) =>
+    submit(async () => {
+      await save();
       await load();
       setError("");
-      return true;
-    } catch (e) {
-      setError((e as Error).message);
-      return false;
-    } finally {
-      setBusy(false);
-    }
-  };
+    }, success);
   if (!local) return null;
   const targets = data!.folders.filter((f) => f.section !== "inbox");
   function reset() {
@@ -100,10 +94,12 @@ export function ClassificationPreferences() {
               className="secondary"
               disabled={busy}
               onClick={() =>
-                void act(
-                  `/ai/classification/preferences/${p.id}/state`,
-                  { enabled: !p.enabled, expected_revision: p.revision },
-                  "PUT",
+                void act(() =>
+                  write(
+                    `${preferencesPath}/${p.id}/state`,
+                    { enabled: !p.enabled, expected_revision: p.revision },
+                    "PUT",
+                  ),
                 )
               }
             >
@@ -122,10 +118,9 @@ export function ClassificationPreferences() {
                   })
                 )
                   void act(
-                    `/ai/classification/preferences/${p.id}/delete`,
-                  ).then((ok) => {
-                    if (ok && editing?.id === p.id) reset();
-                  });
+                    () => write(`${preferencesPath}/${p.id}/delete`),
+                    editing?.id === p.id ? reset : undefined,
+                  );
               }}
             >
               删除偏好
@@ -156,17 +151,18 @@ export function ClassificationPreferences() {
         disabled={busy || !keyword.trim() || !folder}
         onClick={() =>
           void act(
-            "/ai/classification/preferences" +
-              (editing ? "/" + editing.id : ""),
-            {
-              keyword,
-              folder_id: folder,
-              ...(editing ? { expected_revision: editing.revision } : {}),
-            },
-            editing ? "PUT" : "POST",
-          ).then((ok) => {
-            if (ok) reset();
-          })
+            () =>
+              write(
+                preferencesPath + (editing ? "/" + editing.id : ""),
+                {
+                  keyword,
+                  folder_id: folder,
+                  ...(editing ? { expected_revision: editing.revision } : {}),
+                },
+                editing ? "PUT" : "POST",
+              ),
+            reset,
+          )
         }
       >
         {editing ? "保存偏好修改" : "保存分类偏好"}
@@ -208,7 +204,7 @@ export function RememberClassification({
         disabled={busy || !keyword.trim()}
         onClick={() => {
           setBusy(true);
-          void write("/ai/classification/preferences", {
+          void write(preferencesPath, {
             keyword,
             folder_id: note.folderId,
           })

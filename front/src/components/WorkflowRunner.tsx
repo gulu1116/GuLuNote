@@ -1,3 +1,4 @@
+import { useSubmission } from "../hooks/submission";
 import { useState, type ReactNode } from "react";
 import { useWorkflowJob, type WorkflowJob } from "../hooks/workflow-job";
 import { ProviderChoice } from "./ProviderChoice";
@@ -29,8 +30,7 @@ export function WorkflowRunner({
   prepare?: () => Promise<Record<string, unknown>>;
   children: (job: WorkflowJob) => ReactNode;
 }) {
-  const [preparing, setPreparing] = useState(false),
-    [prepareError, setPrepareError] = useState("");
+  const { busy: preparing, error: prepareError, submit } = useSubmission();
   const [provider, setProvider] = useState<Provider>();
   const task = useWorkflowJob(context);
   const ready = providerReady(provider, false);
@@ -50,27 +50,19 @@ export function WorkflowRunner({
           !ready || task.busy || preparing || disabled || !prompt.trim()
         }
         onClick={() =>
-          void (async () => {
-            setPreparing(true);
-            setPrepareError("");
-            try {
-              const extra = await prepare?.();
-              await task.start({
-                workflow,
-                question: prompt,
-                scope,
-                selection,
-                provider_id: provider!.id,
-                expected_provider_revision: String(provider!.revision),
-                mode: "basic",
-                ...extra,
-              });
-            } catch (e) {
-              setPrepareError((e as Error).message);
-            } finally {
-              setPreparing(false);
-            }
-          })()
+          void submit(async () => {
+            const extra = await prepare?.();
+            await task.start({
+              workflow,
+              question: prompt,
+              scope,
+              selection,
+              provider_id: provider!.id,
+              expected_provider_revision: String(provider!.revision),
+              mode: "basic",
+              ...extra,
+            });
+          })
         }
       >
         {task.submitting ? "正在提交" : button}

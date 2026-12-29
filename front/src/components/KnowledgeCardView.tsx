@@ -1,3 +1,4 @@
+import { useSubmission } from "../hooks/submission";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { type KnowledgeCard } from "../lib/knowledge";
@@ -20,9 +21,8 @@ export function KnowledgeCardView({
     [dirty, setDirty] = useState(false),
     [editing, setEditing] = useState(false),
     [draftQuestion, setQuestion] = useState<string>(),
-    [draftAnswer, setAnswer] = useState<string>(),
-    [busy, setBusy] = useState(false),
-    [error, setError] = useState("");
+    [draftAnswer, setAnswer] = useState<string>();
+  const { busy, error, setError, submit } = useSubmission({ clearOnStart: false });
   // A source can become unavailable without a card revision change.
   const question = draftQuestion ?? card.payload.question ?? "";
   const answer = draftAnswer ?? card.payload.answer ?? "";
@@ -35,12 +35,8 @@ export function KnowledgeCardView({
       base.current = card.revision;
     }
   }, [card.id, card.revision, dirty]);
-  const modify = async (
-    fields: Record<string, unknown>,
-    revision = card.revision,
-  ) => {
-    setBusy(true);
-    try {
+  const modify = (fields: Record<string, unknown>, revision = card.revision) =>
+    submit(async () => {
       await write(
         "/ai/cards/" + card.id,
         { expected_revision: revision, ...fields },
@@ -49,12 +45,7 @@ export function KnowledgeCardView({
       await onRefresh();
       setDirty(false);
       setError("");
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
   const edit = () => {
     if (!dirty) base.current = card.revision;
     setDirty(true);
@@ -242,15 +233,14 @@ export function KnowledgeCardView({
       <button
         className="text-button danger"
         disabled={offline || busy}
-        onClick={() => {
-          setBusy(true);
-          void write(`/ai/cards/${card.id}/delete`, {
-            expected_revision: card.revision,
+        onClick={() =>
+          void submit(async () => {
+            await write(`/ai/cards/${card.id}/delete`, {
+              expected_revision: card.revision,
+            });
+            await onRefresh();
           })
-            .then(onRefresh)
-            .catch((e) => setError(e.message))
-            .finally(() => setBusy(false));
-        }}
+        }
       >
         删除卡片，保留原笔记
       </button>
