@@ -148,13 +148,7 @@ def submit(tx, n, cmd):
                     require(old and offset == draft.offset, "SOURCE_CHANGED", "No original range")
                 require(text.startswith(old, offset), "SOURCE_CHANGED", "Check the original range")
             changed = text[:offset] + new + text[offset + len(old) :]
-            require(
-                linked_assets(text) == linked_assets(changed),
-                "INVALID_INPUT",
-                "Keep attachment references intact",
-                422,
-            )
-            _, saved = notes.save(tx, n, changed, save_kind="manual", user_edit=True)
+            _, saved = notes.save(tx, n, changed, save_kind="manual", user_edit=True, keep_assets=True)
             result["note_revision"] = saved["revision"]
     tx.change(
         "writing",

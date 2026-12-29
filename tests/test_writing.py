@@ -1,3 +1,5 @@
+import pytest
+
 from app.core.types import uid
 from app.modules.writing.service import word_count
 from test_notes import post
@@ -126,6 +128,75 @@ def test_document_goal_and_stale_inputs(client):
     assert state(client, n)["goal"]["achieved"]
     assert post(client, path, **proof, action="cut", offset=1, body="不同").status_code == 409
     assert len(state(client, n)["drafts"]) == 1
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_draft_cut_keeps_encoded_asset_and_respects_word_history(client, db, enabled):
+    from unittest.mock import call, patch
+    from app.modules.notes.document_parser import parser
+    from app.modules.writing import progress
+
+    from sqlalchemy import select
+    from app.modules.assets.schema import refs
+    from test_capture_records import scope
+    from test_capture_selection import upload_image
+    from test_time_reports import history, stats
+
+    row = post(client, "/notes", title="附件").json()["data"]
+    nid = row["id"]
+    note = "/api/v1/notes/" + nid
+    path = "/writing/" + nid
+    _, upload = upload_image(client, scope(client), None, "blue", note_id=nid)
+    aid = upload["asset_id"]
+    row = client.get(note).json()["data"]
+    first = f"![图](a&#x73;set&#58;{aid})\n\n- [ ] 待办\n\n"
+    body = first + "选段"
+    save = dict(operation_id=uid(), library_id=row["library_id"], library_epoch=client.epoch,
+                writer_id=uid(), client_seq="1", base_revision=row["revision"],
+                base_content_hash=row["content_hash"], edit_token=row["edit_token"],
+                save_kind="manual", title=row["title"], markdown=body)
+    assert client.put(note + "/content", json=save).is_success
+    history(db, enabled)
+    current = client.get(note).json()["data"]
+    proof = original(client, nid)
+    blocked = post(client, path, **proof, action="cut", body="73;", offset=body.index("73;"))
+    assert blocked.status_code == 422 and blocked.json()["error"]["code"] == "INVALID_INPUT"
+    assert client.get(note).json()["data"] == current
+    assert state(client, nid)["drafts"] == []
+    cmd = dict(**proof, action="cut", body="选段", offset=len(first), operation_id=uid())
+    with patch.object(parser, "parse", wraps=parser.parse) as parsed, patch.object(
+        progress, "count_parts", wraps=progress.count_parts
+    ) as counted:
+        cut = post(client, path, **cmd)
+        assert cut.is_success
+        replay = post(client, path, **cmd)
+        assert parsed.call_args_list == [call(body), call(first)]
+        assert counted.call_count == int(enabled)
+    assert replay.headers["x-operation-replayed"] == "true"
+    assert replay.json()["data"] == cut.json()["data"]
+    assert client.get(note).json()["data"]["markdown"] == first
+    draft, = state(client, nid)["drafts"]
+    assert draft["body"] == "选段"
+    if enabled:
+        assert sum(stats(client)["words"].values()) == -2
+    with db.engine.connect() as conn:
+        kinds = list(conn.scalars(select(refs.c.ref_kind).where(refs.c.asset_id == aid)))
+        assert kinds.count("current") == 1 and kinds.count("version") == 2
+
+    # An unchanged replacement consumes its draft and still advances the revision.
+    previous = client.get(note).json()["data"]
+    assert post(client, path, **original(client, nid), action="copy", body="待办",
+                offset=first.index("待办")).is_success
+    copied = next(d for d in state(client, nid)["drafts"] if d["body"] == "待办")
+    proof = original(client, nid)
+    with patch.object(parser, "parse", wraps=parser.parse) as parsed:
+        assert post(client, path, **proof, action="replace", offset=copied["offset"],
+                    draft_id=copied["id"], draft_revision=copied["revision"]).is_success
+        parsed.assert_not_called()
+    current = client.get(note).json()["data"]
+    assert current["markdown"] == first
+    assert int(current["revision"]) == int(previous["revision"]) + 1
+    assert state(client, nid)["drafts"] == [draft]
 
 
 def test_diary_marker_counts_for_goal_but_not_word_history(client, db):

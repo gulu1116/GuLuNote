@@ -76,6 +76,10 @@ WORDS = re.compile(
 URL = re.compile(r"https?://[^\s<>]+", re.I)
 
 
+def count_parts(parts):
+    return sum(len(WORDS.findall(URL.sub(" ", content))) for content in parts)
+
+
 @dataclass(frozen=True)
 class Markdown:
     """One source, parsed lazily for the duration of a single edit."""
@@ -86,22 +90,21 @@ class Markdown:
     def tokens(self):
         return parser.parse(self.source)
 
+    def word_parts(self):
+        for token in self.tokens:
+            if token.type == "inline":
+                for part in token.children or ():
+                    if part.type in ("text", "code_inline"):
+                        yield part.content
+
     @cached_property
     def words(self):
-        count = 0
-        for token in self.tokens:
-            if token.type != "inline":
-                continue
-            for part in token.children or []:
-                if part.type in ("text", "code_inline"):
-                    count += len(WORDS.findall(URL.sub(" ", part.content)))
-        return count
+        return count_parts(self.word_parts())
 
-    def document(self, *, with_todos=False):
+    @cached_property
+    def links(self):
         note_ids = set()
         asset_ids = set()
-        if not has_link_markup(self.source):
-            return Document(note_ids, asset_ids, [])
         for token in self.tokens:
             for url in link_urls(token):
                 kind, sep, id = (url or "").partition(":")
@@ -111,8 +114,19 @@ class Markdown:
                             (note_ids if kind == "note" else asset_ids).add(id)
                     except ValueError:
                         pass
+        return note_ids, asset_ids
+
+    def document(self, *, with_todos=False):
+        if not has_link_markup(self.source):
+            return Document(set(), set(), [])
+        notes, assets = self.links
         todos = list(checkboxes(self.source, self.tokens)) if with_todos else []
-        return Document(note_ids, asset_ids, todos)
+        return Document(notes, assets, todos)
+
+    @property
+    def assets(self):
+        # Character references can encode the scheme.
+        return self.document().asset_ids if "asset" in self.source or "&" in self.source else set()
 
 
 def parse(markdown):
@@ -120,10 +134,7 @@ def parse(markdown):
 
 
 def linked_assets(markdown):
-    # Character references can encode the scheme.
-    if "asset" not in markdown and "&" not in markdown:
-        return set()
-    return parse(markdown).asset_ids
+    return Markdown(markdown).assets
 
 
 def located(rule):

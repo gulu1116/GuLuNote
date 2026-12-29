@@ -8,7 +8,7 @@ from sqlalchemy import select, update
 from app.core.types import now
 from app.infrastructure.schema import events, settings
 from app.modules import features
-from app.modules.notes.document_parser import Markdown
+from app.modules.notes.document_parser import Markdown, count_parts
 from app.modules.tasks.dates import Clock
 from .schema import goals
 
@@ -19,7 +19,7 @@ def word_count(markdown):
     return Markdown(markdown).words
 
 
-def record(tx, ident, before, after, *, edited_at=None, active=True):
+def record(tx, ident, before, after, *, edited_at=None, active=True, before_parts=None):
     if before == after.source:
         return
     enabled = {
@@ -50,9 +50,11 @@ def record(tx, ident, before, after, *, edited_at=None, active=True):
     if active and "activity_history_enabled" in enabled:
         delta["active"] = True
     if "word_history_enabled" in enabled:
-        previous = word_count(MARKER.sub("", before))
+        prior = MARKER.sub("", before)
+        before_words = (count_parts(before_parts) if before_parts is not None and prior == before
+                        else word_count(prior))
         visible = MARKER.sub("", after.source)
-        net = (after.words if visible == after.source else word_count(visible)) - previous
+        net = (after.words if visible == after.source else word_count(visible)) - before_words
         if net:
             delta["net"] = net
     if delta:

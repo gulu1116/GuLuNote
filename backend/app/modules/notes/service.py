@@ -95,13 +95,7 @@ def public(n, body=True):
     return d
 
 
-def run_save_hooks(tx, n, *, previous=None, edited_at=None):
-    text = Markdown(n["markdown"])
-    if previous is not None:
-        record(tx, n["id"], previous, text, edited_at=edited_at)
-        achieve(tx, n["id"], text)
-    document = text.document(with_todos=True)
-    del text
+def run_save_hooks(tx, n, document):
     for hook in save_hooks:
         hook(tx, n, document)
     return document.asset_ids
@@ -129,7 +123,7 @@ def create(tx, cmd: NoteDraft, id=None, *, destinations=None):
     )
     n["content_updated_at"] = n["updated_at"]
     tx.conn.execute(notes.insert().values(**n))
-    run_save_hooks(tx, n)
+    run_save_hooks(tx, n, Markdown(n["markdown"]).document(with_todos=True))
     tx.head["search_revision"] += 1
     tx.event("note", id, "create", None, 1)
     tx.change("note", id, 1)
@@ -137,8 +131,19 @@ def create(tx, cmd: NoteDraft, id=None, *, destinations=None):
 
 
 def save(tx, original, markdown, *, title=None, writer_id=None, client_seq="1",
-         save_kind="auto", edited_at=None, user_edit=False):
+         save_kind="auto", edited_at=None, user_edit=False, keep_assets=False):
     """Save against the row verified by the caller under this library head lock."""
+    previous, text = original["markdown"], Markdown(markdown)
+    changed = previous != markdown
+    before_parts = None
+    if keep_assets and changed:
+        # Retain only visible text for optional word history, not both syntax trees.
+        old = Markdown(previous)
+        ids = old.assets
+        if ids:
+            before_parts = tuple(old.word_parts())
+        del old
+        require(ids == text.assets, "INVALID_INPUT", "Keep attachment references intact", 422)
     if save_kind == "protected":
         snapshot_version(tx, original, tx.operation_id, "protected")
     if writer_id is None:
@@ -158,17 +163,18 @@ def save(tx, original, markdown, *, title=None, writer_id=None, client_seq="1",
     )
     title = (original["title"] if title is None else title).strip() or "未命名笔记"
     title_changed = original["title"] != title
-    previous = original["markdown"]
-    changed = previous != markdown
     values = dict(title=title, revision=revision + 1, content_hash=content_hash(title, markdown))
     if changed:
         stamp = now()
         values.update(markdown=markdown, updated_at=stamp, content_updated_at=stamp, content_inferred=False)
     n = {**original, **values}
     if changed:
-        asset_ids = run_save_hooks(
-            tx, n, previous=previous if user_edit else None, edited_at=edited_at
-        )
+        if user_edit:
+            record(tx, id, previous, text, edited_at=edited_at, before_parts=before_parts)
+            achieve(tx, id, text)
+        document = text.document(with_todos=True)
+        del text, before_parts
+        asset_ids = run_save_hooks(tx, n, document)
     else:
         index(tx, n)
         asset_ids = None
