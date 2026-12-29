@@ -27,7 +27,6 @@ import {
   notesInScope,
 } from "../lib/domain";
 export const demoMode = import.meta.env.VITE_DATA_MODE === "demo";
-const base = import.meta.env.VITE_API_BASE || "/api/v1";
 const db = openDB("gulunote-front-v1", 1, {
   upgrade(db) {
     db.createObjectStore("library");
@@ -84,41 +83,6 @@ export type Command =
       review?: (lines: string[]) => Promise<boolean>;
     }
   | { type: "asset.delete"; id: string; note: Note };
-export async function request<T>(
-  path: string,
-  options: RequestInit = {},
-): Promise<T> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 15000);
-  try {
-    const res = await fetch(base + path, {
-      ...options,
-      signal: options.signal || controller.signal,
-      headers: {
-        ...(options.body instanceof FormData
-          ? {}
-          : { "Content-Type": "application/json" }),
-        ...options.headers,
-      },
-    });
-    if (!res.ok) {
-      const body = await res.json().catch(() => ({}));
-      throw Error(
-        body.error?.message ||
-          body.message ||
-          `请求失败（${res.status}），请重试`,
-      );
-    }
-    if (res.status === 204) return undefined as T;
-    return await res.json();
-  } catch (e) {
-    if (e instanceof TypeError)
-      throw Error("无法连接本地服务，请检查连接后重试");
-    throw e;
-  } finally {
-    clearTimeout(timer);
-  }
-}
 export async function loadLibrary(): Promise<LibraryData> {
   if (!demoMode) return loadServer();
   const database = await db;

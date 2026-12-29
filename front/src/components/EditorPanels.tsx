@@ -12,7 +12,7 @@ import { useLibrary } from "../data/context";
 import { type Note, type Asset } from "../data/types";
 import { Modal, ErrorMessage, Empty } from "./Primitives";
 import { MarkdownView, useAssetUrl } from "./MarkdownView";
-import { demoMode, request } from "../data/repository";
+import { demoMode } from "../data/repository";
 import { canPreviewText, decodeText } from "../lib/text-preview";
 import { referencedNotes } from "../lib/note-links";
 function AssetRow({
@@ -585,7 +585,6 @@ export function References({
 function DemoAnalysis({ note, onClose }: { note: Note; onClose: () => void }) {
   const { data, run } = useLibrary();
   const [result, setResult] = useState(false),
-    [busy, setBusy] = useState(false),
     [tag, setTag] = useState(false),
     [error, setError] = useState("");
   const [revision] = useState(note.revision);
@@ -596,31 +595,12 @@ function DemoAnalysis({ note, onClose }: { note: Note; onClose: () => void }) {
       <span className="tag">分析前确认</span>
       <p>范围：当前笔记的标题和正文</p>
       <p>结果：摘要、关键词、目录及标签建议。不会改写正文。</p>
-      <p>服务：{demoMode ? "Mock · 演示分析" : "当前已配置服务"}</p>
+      <p>服务：Mock · 演示分析</p>
       <ErrorMessage message={error} />
       {!result ? (
         <button
           className="primary"
-          disabled={busy}
-          onClick={async () => {
-            setBusy(true);
-            try {
-              if (!demoMode) {
-                await request("/ai/analyses", {
-                  method: "POST",
-                  body: JSON.stringify({
-                    note_id: note.id,
-                    source_revision: note.revision,
-                  }),
-                });
-                setError("分析请求已提交，请通过后端任务接口读取结果。");
-              } else setResult(true);
-            } catch (e) {
-              setError((e as Error).message);
-            } finally {
-              setBusy(false);
-            }
-          }}
+          onClick={() => setResult(true)}
         >
           确认分析当前笔记
         </button>
