@@ -18,6 +18,7 @@ from app.modules.notes.schema import notes as note_table, versions
 from app.worker.jobs import publish
 from .dependencies import dependencies
 from .jobs import enqueue_assets, thumbnail_source
+from .references import add_refs, write_links
 from .schema import uploads, assets, refs, links
 
 
@@ -200,13 +201,6 @@ def complete(db, tx, u):
     return {"asset_id": aid, "state": "ready"}
 
 
-def add_refs(tx, kind, owner, ids):
-    if ids:
-        tx.conn.execute(refs.insert(), [
-            dict(asset_id=id, ref_kind=kind, ref_owner_id=owner) for id in ids
-        ])
-
-
 def saved(tx, n, document):
     ids = document.asset_ids
     if ids:
@@ -248,20 +242,6 @@ def backlinks(conn, lid, target):
                 "count": sum(m["count"] for m in matches),
             }
     return [item for item in sources.values() if item is not None]
-
-
-def write_links(tx, nid, document):
-    """Replace links after ownership and readiness have been checked under the head lock."""
-    ns, ids = document.note_ids, document.asset_ids
-    tx.conn.execute(delete(refs).where(refs.c.ref_kind == "current", refs.c.ref_owner_id == nid))
-    add_refs(tx, "current", nid, ids)
-    if ids:
-        tx.conn.execute(delete(refs).where(refs.c.asset_id.in_(ids), refs.c.ref_kind == "pending_insert"))
-    tx.conn.execute(delete(links).where(links.c.source_id == nid))
-    if ns:
-        tx.conn.execute(
-            links.insert(), [dict(source_id=nid, target_id=id, library_id=tx.lid) for id in ns]
-        )
 
 
 def version(tx, ids, vid):

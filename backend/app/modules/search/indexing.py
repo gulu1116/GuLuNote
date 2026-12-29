@@ -24,9 +24,14 @@ def index(tx, note, _parsed=None):
     fields = {k: statement.inserted[k] for k in values if k != "note_id"}
     tx.conn.execute(statement.on_duplicate_key_update(**fields))
     # Legacy backups can contain derived excerpts. Never leave stale text after an edit.
-    tx.conn.execute(delete(blocks).where(blocks.c.note_id == note["id"]))
+    if note["id"] not in getattr(tx, "imported_notes", ()):
+        clear_blocks(tx, [note["id"]])
+
+
+def clear_blocks(tx, ids):
+    tx.conn.execute(delete(blocks).where(blocks.c.note_id.in_(ids)))
 
 
 def remove(tx, ids):
-    for table in (documents, blocks):
-        tx.conn.execute(delete(table).where(table.c.note_id.in_(ids)))
+    tx.conn.execute(delete(documents).where(documents.c.note_id.in_(ids)))
+    clear_blocks(tx, ids)

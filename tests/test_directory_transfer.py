@@ -198,7 +198,7 @@ def test_import_keeps_trashed_name_reserved_and_rolls_back_new_paths(client, db,
 
 
 @pytest.mark.parametrize("enabled", [True, False])
-def test_import_replaces_only_its_own_derived_data_and_keeps_event_order(client, db, tmp_path, enabled):
+def test_import_replaces_only_its_own_derived_data_and_keeps_event_order(client, db, tmp_path, enabled, sql_calls):
     from sqlalchemy import select
     from app.core.types import uid
     from app.infrastructure.schema import events, changes
@@ -232,8 +232,17 @@ def test_import_replaces_only_its_own_derived_data_and_keeps_event_order(client,
                                                 source_start=0, source_end=1))
             conn.execute(links.insert().values(source_id=nid, target_id=stale, library_id=lid))
             conn.execute(refs.insert().values(asset_id=stale, ref_kind="current", ref_owner_id=nid))
+    sql_calls.clear()
     result = post(c, f"/imports/{preview['transfer_id']}/commit", preview_token=preview["preview_token"])
     assert result.json()["data"]["imported"] == [a, b, d]
+    for table in ("search_blocks", "note_links"):
+        assert sum(q.startswith("DELETE FROM " + table) for q in sql_calls) == 1
+    # Clear the group's old current links, then release the imported image's pending reference.
+    drops = [q for q in sql_calls if q.startswith("DELETE FROM asset_refs")]
+    assert len(drops) == 2 and "ref_owner_id" in drops[0] and "asset_id" in drops[1]
+    assert sum("FROM app_settings " in q for q in sql_calls) == 1
+    assert sum(q.startswith("INSERT INTO business_events ") for q in sql_calls) == 1
+    assert not any("FROM inline_todos " in q for q in sql_calls if q.startswith("SELECT"))
     with db.engine.connect() as conn:
         assert list(conn.scalars(select(blocks.c.note_id).where(blocks.c.block_no == 73))) == [outside]
         assert set(conn.execute(select(links.c.source_id, links.c.target_id))) == {(outside, stale), (a, b)}
@@ -250,6 +259,30 @@ def test_import_replaces_only_its_own_derived_data_and_keeps_event_order(client,
             changes.c.entity_id.in_([a, b, d])).order_by(changes.c.seq))) == [a, b, d]
         recorded = conn.scalars(select(events.c.entity_id).where(events.c.entity_id.in_([a, b, d])))
         assert sorted(recorded) == sorted([a, b, d])
+
+
+def test_import_late_asset_failure_rolls_back_earlier_notes_and_logs(client, db, tmp_path):
+    from sqlalchemy import select
+    from app.core.types import uid
+    from app.infrastructure.schema import changes, events
+    from app.modules.assets.schema import links
+    from app.modules.notes.schema import notes
+    from app.modules.transfer.schema import transfers
+    from test_review_regressions import portable
+
+    entries = [{"path": f"{i}.md", "title": str(i)} for i in range(257)]
+    files = {row["path"]: b"[first](0.md)" for row in entries}
+    files["256.md"] = f"![missing](asset:{uid()})".encode()
+    plan = post(client, "/imports/prepare", archive_base64=portable(tmp_path, entries, files)).json()["data"]
+    result = post(client, f"/imports/{plan['transfer_id']}/commit", preview_token=plan["preview_token"])
+    assert result.status_code == 422 and result.json()["error"]["code"] == "ASSET_NOT_READY"
+    with db.engine.connect() as conn:
+        state, payload = conn.execute(select(transfers.c.state, transfers.c.payload_json).where(
+            transfers.c.id == plan["transfer_id"])).one()
+        assert state == "preview"
+        ids = [item["id"] for item in payload["notes"]]
+        for column in (notes.c.id, links.c.source_id, events.c.entity_id, changes.c.entity_id):
+            assert not conn.scalar(select(column).where(column.in_(ids)))
 
 
 def test_import_hash_matches_normalized_stored_title(client, tmp_path):

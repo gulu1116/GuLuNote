@@ -74,11 +74,13 @@ def rebuild(tx, kind, sid, revision, path, before, after, *, trusted_toggle=Fals
 
 
 def saved(tx, n, document):
-    if not access.enabled(tx, "inline_todos"):
+    sid = n["id"]
+    prepared = getattr(tx, "imported_notes", {}).get(sid)
+    if not (access.enabled(tx, "inline_todos") if prepared is None else prepared):
         return
     path = path_of(tx.conn, tx.lid, n["folder_id"]) if document.todos else ""
-    sid = n["id"]
-    rebuild(tx, "note", sid, n["revision"], path, rows(tx.conn, tx.lid, "note", sid),
+    before = [] if prepared else rows(tx.conn, tx.lid, "note", sid)
+    rebuild(tx, "note", sid, n["revision"], path, before,
             document.todos, trusted_toggle=getattr(tx, "checkbox_source", None) == sid)
 
 

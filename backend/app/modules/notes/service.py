@@ -1,3 +1,5 @@
+from contextlib import contextmanager
+
 from sqlalchemy import delete, func, select, update
 from app.core.errors import require, Problem
 from app.core.types import uid, now, iso, content_hash
@@ -6,7 +8,8 @@ from app.modules import features
 from app.modules.catalog.schema import folders, closure, note_tags
 from app.modules.catalog.queries import blocked_descendants
 from app.modules.catalog.service import NoteDestinations, require_folder
-from app.modules.search.indexing import index
+from app.modules.assets.references import clear_links
+from app.modules.search.indexing import clear_blocks, index
 from app.worker.jobs import publish
 from app.modules.writing.progress import achieve, record
 from .commands import NoteDraft
@@ -231,10 +234,21 @@ def _clear_todos(tx, ids):
         inline_todos.c.source_id.in_(ids)))
 
 
-def prepare_import(tx, ids):
-    # The old empty-note pass discarded orphan line identities before indexing the imported body.
-    if ids and features.setting(tx.conn, tx.library, "inline_todos_enabled") is True:
+@contextmanager
+def import_group(tx, ids):
+    """New IDs only. The old empty-note pass cleared all derived links before the final save."""
+    clear_blocks(tx, ids)
+    clear_links(tx, ids)
+    enabled = features.setting(tx.conn, tx.library, "inline_todos_enabled") is True
+    if enabled:
         _clear_todos(tx, ids)
+    # No hook in this import reads the event or change log. Preserve the per-note calls and order.
+    with tx.batch_log():
+        tx.imported_notes = dict.fromkeys(ids, enabled)
+        try:
+            yield
+        finally:
+            del tx.imported_notes
 
 
 def cleanup(db, job):

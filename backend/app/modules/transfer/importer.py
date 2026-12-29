@@ -212,15 +212,29 @@ def commit(db, tx, id, cmd):
             mapping[n["path"]] = exists
         else:
             planned.append((n, parent, _title(n["title"], exists)))
-    notes.prepare_import(tx, [n["id"] for n, _, _ in planned])
-    for n, parent, title in planned:
+    for group in batched(planned, 256):
+        ids = [n["id"] for n, _, _ in group]
+        with notes.import_group(tx, ids):
+            _create_notes(db, tx, group, targets, files, mapping, p.get("asset_ids", {}))
+        made.extend(ids)
+    tx.conn.execute(update(transfers).where(transfers.c.id == id).values(state="succeeded"))
+    result = {"imported": made, "skipped": skipped}
+    if mode == "copy":
+        result["project_id"] = project_package.apply(
+            db, tx, p["project"], dict(zip(p["sources"], made, strict=True)), mode
+        )
+    return result
+
+
+def _create_notes(db, tx, group, targets, files, mapping, asset_ids):
+    for n, parent, title in group:
         body = import_markdown(tx.conn, tx.lid, n["markdown"])
         replacements = {}
         for url, target in local_links(body, n["path"]).items():
             if target in mapping:
                 replacements[url] = "note:" + mapping[target]
             elif target in files:
-                aid = p.get("asset_ids", {}).get(n["id"], {}).get(target) or uid()
+                aid = asset_ids.get(n["id"], {}).get(target) or uid()
                 if not tx.conn.scalar(select(assets.c.id).where(assets.c.id == aid)):
                     key = aid + "/original"
                     dest = db.asset_root / key
@@ -252,14 +266,6 @@ def commit(db, tx, id, cmd):
             NoteDraft(folder_id=parent, title=title, markdown=rewrite(body, replacements)),
             id=n["id"], destinations=targets,
         )
-        made.append(n["id"])
-    tx.conn.execute(update(transfers).where(transfers.c.id == id).values(state="succeeded"))
-    result = {"imported": made, "skipped": skipped}
-    if mode == "copy":
-        result["project_id"] = project_package.apply(
-            db, tx, p["project"], dict(zip(p["sources"], made, strict=True)), mode
-        )
-    return result
 
 
 def recover_imports(db):
