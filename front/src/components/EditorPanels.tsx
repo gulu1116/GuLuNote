@@ -5,7 +5,7 @@ import { savePendingEditor } from "../data/pending-editor";
 import { downloadBlob, safeName } from "../lib/export";
 import { api, write } from "../data/session";
 import { canReviewOriginals } from "../data/listing";
-import { reviewDeviceAssets } from "../data/server";
+import { reviewDeviceAssets } from "../data/uploads";
 import { Inspector } from "./Inspector";
 import { ServerAnalysis } from "./ServerAI";
 import { useState, useEffect } from "react";

@@ -1,6 +1,6 @@
 import type { EditGrant } from "./operations";
 import { capabilities } from "./session";
-import { local } from "./note-cache";
+import { local, deviceId } from "./note-cache";
 import { uid, type Note } from "./types";
 
 export type Origin = EditGrant & {
@@ -92,11 +92,7 @@ export async function persist(
   const head = await state.get(key);
   if (inputSeq && head?.cancelled >= inputSeq)
     throw Error("这次输入已在另一页面放弃，请先核对或重新编辑");
-  let device = await state.get("device");
-  if (!device) {
-    device = uid();
-    await state.put(device, "device");
-  }
+  const device = await deviceId(state);
   if (head?.tail) {
     const parent = await tx.objectStore("outbox").get(head.tail);
     if (

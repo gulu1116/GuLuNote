@@ -18,7 +18,7 @@ import {
   replaceAnchor,
   type UploadAnchor,
 } from "../data/upload-anchor";
-import { protectAssets, resolveUploadSlot } from "../data/server";
+import { protectAssets, resolveUploadSlot, uploadServer } from "../data/uploads";
 import { capabilities } from "../data/session";
 import { local } from "../data/note-cache";
 import { isNetworkError } from "../lib/network-errors";
@@ -44,7 +44,6 @@ import {
   registerPendingEditor,
 } from "../data/pending-editor";
 import { exportServer } from "../data/exports";
-import { uploadServer } from "../data/server";
 import { readAssetInfo } from "../data/listing";
 import { copyPastedAssets } from "../lib/asset-copy";
 import { useEffect, useRef, useState, lazy, Suspense } from "react";

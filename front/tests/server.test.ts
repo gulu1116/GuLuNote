@@ -16,6 +16,7 @@ async function loadClient() {
     ...(await import("../src/data/requests")),
     ...(await import("../src/data/ai")),
     ...(await import("../src/data/exports")),
+    ...(await import("../src/data/uploads")),
   };
 }
 let server: Awaited<ReturnType<typeof loadClient>>;

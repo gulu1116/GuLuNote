@@ -1,6 +1,23 @@
-import type { Authorization } from "./operations";
+import type { Authorization, LibraryScope } from "./operations";
 import { sha256 } from "./sha256";
 import { uid } from "./types";
+
+export function describeFile(file: File) {
+  return {
+    category: file.type.startsWith("image/") ? "image" : "attachment",
+    file_name: file.name,
+    declared_mime: file.type || "application/octet-stream",
+    expected_bytes: file.size,
+  };
+}
+
+export function uploadStatusPath(
+  path: string,
+  { library_id, library_epoch }: LibraryScope,
+  owner: { note_id: string } | { capture_id: string },
+) {
+  return path + "?" + new URLSearchParams({ library_id, library_epoch, ...owner });
+}
 
 export type UploadAnchor = {
   edit_token?: string;

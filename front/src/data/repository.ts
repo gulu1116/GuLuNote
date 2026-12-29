@@ -2,11 +2,11 @@ import { applyDemoTask, type TaskCommand } from "./tasks";
 import {
   loadServer,
   executeServer,
-  uploadServer,
   draftPut,
   draftGet,
   draftClear,
 } from "./server";
+import { uploadServer } from "./uploads";
 import { askServer } from "./ai";
 export { resolveCreated } from "./server";
 import { openDB } from "idb";
@@ -243,7 +243,7 @@ export async function clearDraft(id: string, epoch?: string) {
 export async function uploadAsset(
   noteId: string,
   file: File,
-  options: import("./server").UploadOptions = {},
+  options: import("./uploads").UploadOptions = {},
   epoch?: string,
 ) {
   if (!demoMode) {

@@ -8,7 +8,7 @@ import {
   libraryScope,
   write,
 } from "../data/session";
-import { checksum } from "../data/upload-anchor";
+import { checksum, describeFile, uploadStatusPath } from "../data/upload-anchor";
 import { today, uid } from "../data/types";
 
 export type Proof = EditGrant & {
@@ -168,18 +168,10 @@ async function upload(row: Pending, item: PendingFile) {
   const { upload_id } = await write("/uploads", {
     ...owner,
     operation_id: create,
-    file_name: file.name,
-    category: file.type.startsWith("image/") ? "image" : "attachment",
-    declared_mime: file.type || "application/octet-stream",
-    expected_bytes: file.size,
+    ...describeFile(file),
   });
   const url = "/uploads/" + upload_id;
-  const query = new URLSearchParams({
-    library_id: owner.library_id,
-    library_epoch: owner.library_epoch,
-    capture_id: row.capture_id,
-  });
-  let state = await api(url + "?" + query);
+  let state = await api(uploadStatusPath(url, owner, { capture_id: row.capture_id }));
   if (["created", "failed"].includes(state.state)) {
     state = await api(url + "/body", {
       method: "PUT",
@@ -280,12 +272,7 @@ export async function removePendingFile(row: Pending, item: PendingFile) {
     const create = await lookup(item.create);
     if (create.state === "committed") {
       const url = "/uploads/" + create.result.upload_id;
-      const params = new URLSearchParams({
-        library_id: origin.library_id,
-        library_epoch: origin.library_epoch,
-        capture_id,
-      });
-      const status = await api(url + "?" + params);
+      const status = await api(uploadStatusPath(url, origin, { capture_id }));
       if (status.state === "receiving") throw Error("附件仍在接收，请稍后重试");
       if (status.asset_id && status.sha256 !== (await checksum(item.file)))
         throw Error("附件摘要不一致，请核对原件");

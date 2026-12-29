@@ -1,8 +1,8 @@
 import type { Authorization } from "./operations";
 import { groupBy } from "../lib/group-by";
-import { openDB } from "idb";
+import { openDB, type IDBPObjectStore } from "idb";
 import { checksum } from "./upload-anchor";
-import { type LibraryData, type Note } from "./types";
+import { uid, type LibraryData, type Note } from "./types";
 export const local = openDB("gulunote-server-v1", 3, {
   upgrade(db) {
     if (!db.objectStoreNames.contains("state")) db.createObjectStore("state");
@@ -14,6 +14,17 @@ export const local = openDB("gulunote-server-v1", 3, {
     if (!db.objectStoreNames.contains("bodies")) db.createObjectStore("bodies");
   },
 });
+// Drafts and attachment holds share the device assigned in their own transaction.
+export async function deviceId<Stores extends string[]>(
+  store: IDBPObjectStore<unknown, Stores, "state", "readwrite">,
+) {
+  const saved = await store.get("device");
+  if (saved) return saved as string;
+  const id = uid();
+  await store.put(id, "device");
+  return id;
+}
+
 export type BodyIndex = Record<string, { revision: string; hash?: string }>;
 export type OfflinePin = { section: string; folderId: string | null };
 export const cacheMatches = (
