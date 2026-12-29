@@ -93,15 +93,7 @@ def run(db, job):
 
 def evidence(tx, scope, allowed, words):
     ids = scope.get("pdf_asset_ids", [])
-    require(
-        isinstance(ids, list)
-        and len(ids) <= 4
-        and all(isinstance(id, str) for id in ids)
-        and len(set(ids)) == len(ids),
-        "INVALID_INPUT",
-        "每次最多选择 4 份 PDF",
-        422,
-    )
+    require(sources.valid_ids(ids), "INVALID_INPUT", "每次最多选择 4 份 PDF", 422)
     pages = scope.get("pdf_pages", {})
     require(isinstance(pages, dict) and set(pages) == set(ids),
             "INVALID_INPUT", "请明确选择每份 PDF 的页码", 422)

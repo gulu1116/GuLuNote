@@ -572,3 +572,24 @@ def test_followup_keeps_last_three_turns_and_rechecks_each_source(client, db):
         {"id": ids[1], "reason": "历史范围不一致"},
         {"id": ids[2], "reason": "历史来源无法复核"},
     ]
+
+
+def test_preview_preserves_target_revision_and_rejects_invalid_empty_flags(client):
+    note, values = question(client)
+    values.update(target_note_id=note["id"], target_revision=str(note["revision"]))
+    body, _ = review(client, **values)
+    base = body["scope"]
+    for invalid, message in [
+        (dict(base, include_tasks=0), "待办范围无效"),
+        (dict(base, pdf_asset_ids=False), "每次最多选择 4 份 PDF"),
+        (dict(base, task_ids=[{}]), "请逐项选择最多四项任务并重新预览"),
+        (dict(kind="selected_objects", task_ids=["short"]), "资料选择无效"),
+    ]:
+        result = client.post(API + "scope-preview", json=dict(body, scope=invalid))
+        assert result.status_code == 422
+        assert result.json()["error"]["message"] == message
+    repeated = dict(base, note_ids=[note["id"], note["id"]])
+    for params, code in [({"scope": repeated}, "SCOPE_CHANGED"),
+                         ({"target_revision": "345"}, "REVISION_CONFLICT")]:
+        result = client.post(API + "scope-preview", json={**body, **params})
+        assert result.status_code == 409 and result.json()["error"]["code"] == code

@@ -13,6 +13,11 @@ SOURCE_LIMIT = 8
 EXTRA_FIELDS = {"include_global", "pdf_asset_ids", "pdf_pages", "include_tasks", "task_ids", "collection_id"}
 
 
+def valid_ids(ids, limit=4):
+    return (isinstance(ids, list) and len(ids) <= limit and all(isinstance(i, str) for i in ids)
+            and len(set(ids)) == len(ids))
+
+
 def explicit_scope(scope):
     """An exact set, independent of note links. Empty note_ids means no notes."""
     if scope.get("kind") != "selected_objects":
@@ -25,9 +30,8 @@ def explicit_scope(scope):
     count = 0
     for key, limit in (("note_ids", SOURCE_LIMIT), ("task_ids", 4), ("project_ids", 4)):
         ids = scope.get(key, [])
-        require(isinstance(ids, list) and len(ids) <= limit
-                and all(isinstance(i, str) and len(i) == 36 for i in ids)
-                and len(set(ids)) == len(ids), "INVALID_INPUT", "资料选择无效", 422)
+        require(valid_ids(ids, limit) and all(len(i) == 36 for i in ids),
+                "INVALID_INPUT", "资料选择无效", 422)
         count += len(ids)
     require(0 < count <= SOURCE_LIMIT, "INVALID_INPUT", "请逐项选择一至八份资料", 422)
     return True
@@ -74,13 +78,17 @@ def question_notes(tx, scope):
     return members, bodies() if members else ()
 
 
+def trim_scope(scope):
+    # Do not drop falsey inputs until task and PDF validation has run.
+    for key in ("include_tasks", "pdf_asset_ids"):
+        if not scope.get(key):
+            scope.pop(key, None)
+
+
 def canonical_scope(scope):
     value = dict(scope)
-    value["include_archived"] = value.get("include_archived", False)
-    if not value.get("include_tasks"):
-        value.pop("include_tasks", None)
-    if not value.get("pdf_asset_ids"):
-        value.pop("pdf_asset_ids", None)
+    value.setdefault("include_archived", False)
+    trim_scope(value)
     for key in ["note_ids", "pdf_asset_ids", "task_ids", "project_ids"]:
         if isinstance(value.get(key), list):
             value[key] = sorted(value[key])
@@ -178,16 +186,17 @@ def validate(tx, request, evidence, *, allowed=None):
 def task_evidence(tx, scope, allowed):
     require(type(scope.get("include_tasks", False)) is bool, "INVALID_INPUT", "待办范围无效", 422)
     ids = scope.get("task_ids", [])
-    require(isinstance(ids, list) and len(ids) <= 4 and all(isinstance(i, str) for i in ids)
-            and len(set(ids)) == len(ids) and bool(ids) == scope.get("include_tasks", False),
+    explicit = scope["kind"] == "selected_objects"
+    # explicit_scope already enforces the stricter ID shape and count. task_query
+    # also applies that exact selection instead of deriving it from linked notes.
+    require((explicit or valid_ids(ids)) and bool(ids) == scope.get("include_tasks", False),
             "INVALID_INPUT", "请逐项选择最多四项任务并重新预览", 422)
     if not ids:
         return [], 0
-    rows = list(
-        tx.conn.execute(
-            task_query(tx, scope, allowed).where(tasks.c.id.in_(ids)).order_by(tasks.c.id)
-        ).mappings()
-    )
+    query = task_query(tx, scope, allowed)
+    if not explicit:
+        query = query.where(tasks.c.id.in_(ids))
+    rows = tx.conn.execute(query.order_by(tasks.c.id)).mappings().all()
     require(len(rows) == len(ids), "SOURCES_CHANGED", "所选任务已变化")
     return [task_source(t) for t in rows], len(rows)
 

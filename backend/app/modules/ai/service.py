@@ -34,7 +34,8 @@ def plan(tx, cmd, kind, *, config=None, source=None, paths=None):
     from uuid import UUID
 
     p = config or provider(tx, cmd.provider_id)
-    if kind == "question" and cmd.expected_provider_revision is not None:
+    # Preview/submission already checked config under this lock. Dispatch reads it afresh.
+    if config is None and kind == "question" and cmd.expected_provider_revision is not None:
         require(p["revision"] == int(cmd.expected_provider_revision), "REVISION_CONFLICT",
                 "当前账号配置已变化，请刷新并开始新对话")
     agent_mode = (
@@ -65,16 +66,18 @@ def plan(tx, cmd, kind, *, config=None, source=None, paths=None):
         require(cmd.workflow in {"general", "weekly", "compare", "decisions"},
                 "INVALID_INPUT", "请使用问答方式核对所选资料", 422)
     selected_notes = exact or scope["kind"] == "selected_notes"
-    if selected_notes:
-        ids = scope.get("note_ids", [])
-        require(len(set(ids)) == len(ids) == len(scoped),
+    if kind == "question" and selected_notes:
+        # The selected query returns only the requested IDs, keyed once per visible note.
+        require(len(scope.get("note_ids", [])) == len(scoped),
                 "SCOPE_CHANGED", "所选笔记不可用，请重新选择")
     from .scope import validate_collection
     collection = validate_collection(tx, scope)
     selected_text = workflow_generation.selection(cmd, scoped) if kind == "question" else None
     target = None
     if kind == "question" and cmd.target_note_id:
-        target_note = notes.get(tx.conn, tx.lid, cmd.target_note_id)
+        target_note = scoped.get(cmd.target_note_id) if selected_notes else None
+        if target_note is None:
+            target_note = notes.get(tx.conn, tx.lid, cmd.target_note_id)
         require(str(target_note["revision"]) == cmd.target_revision, "REVISION_CONFLICT", "目标笔记已变化")
         target = {"note_id": target_note["id"], "revision": cmd.target_revision}
     question = cmd.question if kind == "question" else "分析摘要、关键词、目录及标签候选"
@@ -92,10 +95,7 @@ def plan(tx, cmd, kind, *, config=None, source=None, paths=None):
     note_limit = sources.SOURCE_LIMIT - len(extra_evidence)
     require(note_limit > 0 or not scoped, "INVALID_INPUT", "请为笔记预留来源位置", 422)
     if kind == "question":
-        if not scope.get("include_tasks"):
-            scope.pop("include_tasks", None)
-        if not scope.get("pdf_asset_ids"):
-            scope.pop("pdf_asset_ids", None)
+        sources.trim_scope(scope)
     if kind == "analysis":
         require(source["id"] == cmd.note_id and source["revision"] == int(cmd.source_revision),
                 "STALE_ANALYSIS", "笔记已变化")
