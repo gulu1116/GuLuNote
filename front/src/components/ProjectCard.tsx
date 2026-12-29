@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useLibrary } from "../data/context";
 import { idSet } from "../lib/group-by";
 import { notesInScope } from "../lib/domain";
-import { TaskSourcesPicker } from "./TaskSourcesPicker";
+import { TaskSourcesPicker } from "./QuestionSources";
 import { writeRecoverable } from "../data/requests";
 import { type KnowledgeCard } from "../lib/knowledge";
 import { WorkflowRunner } from "./WorkflowRunner";

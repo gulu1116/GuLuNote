@@ -10,8 +10,7 @@ import { ConversationMessages } from "../src/components/ConversationMessages";
 import { KnowledgeCardView } from "../src/components/KnowledgeCardView";
 import { ProjectCard } from "../src/components/ProjectCard";
 import { WorkflowRunner } from "../src/components/WorkflowRunner";
-import { PdfSources } from "../src/components/PdfSources";
-import { TaskSourcesPicker } from "../src/components/TaskSourcesPicker";
+import { PdfSources, TaskSourcesPicker } from "../src/components/QuestionSources";
 import { SourceDetails } from "../src/components/SourceWatch";
 
 const page = vi.hoisted(() => ({
@@ -199,6 +198,47 @@ it("uses only currently visible note attachments when the assistant settings ope
   } finally {
     page.data.assets = [];
   }
+});
+
+it("retains source order, limits, and removal of unloaded choices", async () => {
+  setup();
+  const assets = Array.from({ length: 52 }, (_, i) => ({
+    id: "a" + i, name: i === 1 ? "other.md" : i + ".PDF",
+    noteId: "n", type: "application/pdf", size: 10, createdAt: "2026-01-01",
+  }));
+  const ids = assets.filter((a) => a.id !== "a1").slice(0, 50).map((a) => a.id);
+  page.api.mockResolvedValue({
+    items: ids.map((id) => ({
+      asset_id: id, state: id === "a5" ? "pending" : "ready", coverage: {},
+    })),
+  });
+  const onChange = vi.fn();
+  const selected = ["a0", "a2", "a3", "a4"];
+  function Preview() {
+    nodes = walk(PdfSources({ assets, selected, disabled: false, onChange }));
+    return null;
+  }
+  await act(async () => root.render(<Preview />));
+  expect(page.api).toHaveBeenCalledWith("/ai/documents?asset_ids=" + ids.join(","));
+  const inputs = () => nodes.filter((n) => n.type === "input").map((n) => n.props);
+  expect(inputs()).toHaveLength(50);
+  expect(inputs().slice(0, 6).map((i) => [i.checked, i.disabled])).toEqual([
+    [true, false], [true, false], [true, false], [true, false],
+    [false, true], [false, true],
+  ]);
+  inputs()[1].onChange({ target: { checked: false } });
+  expect(onChange).toHaveBeenCalledWith(["a0", "a3", "a4"]);
+
+  page.data.tasks = ids.slice(0, 6).map((id) => ({
+    id, links: [{ note_id: id === "a4" ? "other" : "n", is_broken: id === "a3" }],
+  }));
+  nodes = walk(TaskSourcesPicker({ notes: new Set(["n"]), selected, onChange }));
+  expect(inputs().map((i) => i.checked)).toEqual([true, true, false, false]);
+  expect(inputs()[2].disabled).toBe(true);
+  const remove = nodes.filter((n) => n.type === "button");
+  expect(remove).toHaveLength(2);
+  remove[1].props.onClick();
+  expect(onChange).toHaveBeenLastCalledWith(["a0", "a2", "a3"]);
 });
 
 it.each(["denied", "empty"])(

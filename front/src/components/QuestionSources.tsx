@@ -1,8 +1,76 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { api, write } from "../data/session";
 import { type Asset } from "../data/types";
 import { aiErrorMessage } from "../lib/ai-errors";
 import { ErrorMessage } from "./Primitives";
+import { useLibrary } from "../data/context";
+import { taskLinks } from "../data/tasks";
+
+type Selection = {
+  selected: string[];
+  onChange: (ids: string[]) => void;
+};
+
+function sourceCheckbox(
+  id: string,
+  { selected, onChange }: Selection,
+  locked = false,
+) {
+  const checked = selected.includes(id);
+  return (
+    <input
+      type="checkbox"
+      checked={checked}
+      disabled={locked || (!checked && selected.length >= 4)}
+      onChange={(e) =>
+        onChange(
+          e.target.checked
+            ? [...selected, id]
+            : selected.filter((i) => i !== id),
+        )
+      }
+    />
+  );
+}
+
+export function TaskSourcesPicker({
+  notes,
+  disabled,
+  ...choice
+}: Selection & { notes?: ReadonlySet<string>; disabled?: boolean }) {
+  const { data } = useLibrary();
+  const choices = notes
+    ? data!.tasks.filter((t) =>
+        taskLinks(t).some((l) => !l.is_broken && notes.has(l.note_id)),
+      )
+    : data!.tasks;
+  return (
+    <fieldset disabled={disabled}>
+      <legend>逐项选择待办（最多四项）</legend>
+      {choices.map((t) => (
+        <label key={t.id} className="checkline">
+          {sourceCheckbox(t.id, choice)}
+          {t.title} · {t.id}
+        </label>
+      ))}
+      {!choices.length && <p>当前已加载范围没有可选待办。</p>}
+      {choice.selected
+        .filter((id) => !choices.some((t) => t.id === id))
+        .map((id) => (
+          <button
+            key={id}
+            onClick={() =>
+              choice.onChange(choice.selected.filter((i) => i !== id))
+            }
+          >
+            移除未载入的待办 {id}
+          </button>
+        ))}
+    </fieldset>
+  );
+}
+
+const processing = new Set(["pending", "running", "retry_wait"]);
 
 type Document = {
   asset_id: string;
@@ -17,25 +85,23 @@ type Document = {
 };
 export function PdfSources({
   assets,
-  selected,
   disabled,
-  onChange,
-}: {
-  assets: Asset[];
-  selected: string[];
-  disabled: boolean;
-  onChange: (ids: string[]) => void;
-}) {
-  const pdfs = assets
-    .filter((a) => a.name.toLowerCase().endsWith(".pdf"))
-    .slice(0, 50);
+  ...choice
+}: Selection & { assets: Asset[]; disabled: boolean }) {
+  const pdfs = useMemo(() => {
+    const first: Asset[] = [];
+    for (const asset of assets) {
+      if (asset.name.toLowerCase().endsWith(".pdf")) first.push(asset);
+      if (first.length === 50) break;
+    }
+    return first;
+  }, [assets]);
   const key = pdfs.map((a) => a.id).join(",");
+  const read = () => api(`/ai/documents?asset_ids=${key}`);
   const [items, setItems] = useState<Document[]>([]),
     [error, setError] = useState(""),
     [busy, setBusy] = useState("");
-  const polling = items.some((d) =>
-    ["pending", "running", "retry_wait"].includes(d.state),
-  );
+  const polling = items.some((d) => processing.has(d.state));
   useEffect(() => {
     if (!key) {
       setItems([]);
@@ -43,7 +109,7 @@ export function PdfSources({
     }
     let active = true;
     const load = () =>
-      api(`/ai/documents?asset_ids=${key}`)
+      read()
         .then((r) => {
           if (active) setItems(r.items);
         })
@@ -61,7 +127,8 @@ export function PdfSources({
   return (
     <details className="pdf-sources">
       <summary>
-        选择 PDF 附件{selected.length ? ` · 已选 ${selected.length} 份` : ""}
+        选择 PDF 附件
+        {choice.selected.length ? ` · 已选 ${choice.selected.length} 份` : ""}
       </summary>
       <p className="inline-note">
         先在本机读取文字，再勾选要发送给模型的附件（最多 4
@@ -72,28 +139,11 @@ export function PdfSources({
       {pdfs.map((a) => {
         const doc = items.find((d) => d.asset_id === a.id);
         const ready = doc?.state === "ready";
-        const waiting = ["pending", "running", "retry_wait"].includes(
-          doc?.state || "",
-        );
+        const waiting = processing.has(doc?.state || "");
         return (
           <div className="ai-action-card" key={a.id}>
             <label className="checkline">
-              <input
-                type="checkbox"
-                checked={selected.includes(a.id)}
-                disabled={
-                  disabled ||
-                  !ready ||
-                  (!selected.includes(a.id) && selected.length >= 4)
-                }
-                onChange={(e) =>
-                  onChange(
-                    e.target.checked
-                      ? [...selected, a.id]
-                      : selected.filter((id) => id !== a.id),
-                  )
-                }
-              />
+              {sourceCheckbox(a.id, choice, disabled || !ready)}
               {a.name}
             </label>
             {ready ? (
@@ -115,7 +165,7 @@ export function PdfSources({
                   setError("");
                   try {
                     await write(`/assets/${a.id}/ai-text`);
-                    const r = await api(`/ai/documents?asset_ids=${key}`);
+                    const r = await read();
                     setItems(r.items);
                   } catch (e) {
                     setError((e as Error).message);

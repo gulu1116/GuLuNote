@@ -2,7 +2,6 @@ import { isEnter } from "../lib/keyboard";
 import { useLatest } from "../hooks/latest";
 import { discard } from "../lib/confirm";
 import { useQuestionRuns } from "../hooks/question-runs";
-import { TaskSourcesPicker } from "../components/TaskSourcesPicker";
 import { pageNumbers } from "../lib/scope-preview";
 import {
   ResizeHandle,
@@ -28,7 +27,7 @@ import { aiErrorMessage } from "../lib/ai-errors";
 import { ScopePicker } from "../components/ScopePicker";
 import { type Provider, providerReady } from "../lib/providers";
 import { Icon, Modal, ErrorMessage } from "../components/Primitives";
-import { PdfSources } from "../components/PdfSources";
+import { PdfSources, TaskSourcesPicker } from "../components/QuestionSources";
 import { Conversations, type Conversation } from "../components/Conversations";
 import {
   conversationPurposes,
@@ -776,7 +775,8 @@ export function Assistant() {
       includeArchived,
     );
     const ids = idSet(notes);
-    const assets = demoMode || !ids.size ? [] : data!.assets.filter((a) => ids.has(a.noteId));
+    const assets =
+      demoMode || !ids.size ? [] : data!.assets.filter((a) => ids.has(a.noteId));
     return { notes, ids, assets };
   }, [previewScope, includeArchived, data!.notes, data!.folders, data!.assets]);
   return (
