@@ -15,6 +15,7 @@ import {
   relativeTime,
   descendants,
 } from "../lib/domain";
+import { folderOptions } from "../components/FolderPicker";
 import { PageHead, Icon, Empty } from "../components/Primitives";
 function Highlight({ text, query }: { text: string; query: string }) {
   if (!query.trim()) return <>{text}</>;
@@ -347,11 +348,7 @@ export function Search() {
                 {t}
               </option>
             ))}
-            {data!.folders.map((f) => (
-              <option key={f.id} value={f.id}>
-                {folderPath(data!.folders, f.id, f.section)}
-              </option>
-            ))}
+            {folderOptions(data!.folders)}
           </select>
           <select
             className="secondary"

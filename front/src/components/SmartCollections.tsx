@@ -4,7 +4,8 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { api, write } from "../data/session";
 import { sectionNames, type Section } from "../data/types";
-import { folderPath, relativeTime } from "../lib/domain";
+import { folderOptions } from "./FolderPicker";
+import { folderById, folderPath, relativeTime } from "../lib/domain";
 import { type Collection, type SmartFilters } from "../lib/knowledge";
 import { WorkflowRunner } from "./WorkflowRunner";
 import { NoteList } from "./NoteList";
@@ -95,7 +96,7 @@ export function SmartCollections({ onCardSaved }: { onCardSaved: () => void }) {
     if (f.section)
       parts.push(`分区：${sectionNames[f.section as Section] || f.section}`);
     if (f.folder_id) {
-      const folder = data!.folders.find((row) => row.id === f.folder_id);
+      const folder = folderById(data!.folders, f.folder_id);
       parts.push(
         folder
           ? `目录：${folderPath(data!.folders, folder.id, folder.section)}`
@@ -316,15 +317,12 @@ export function SmartCollections({ onCardSaved }: { onCardSaved: () => void }) {
                 }
               >
                 <option value="">不限定目录</option>
-                {data!.folders
-                  .filter(
-                    (f) => !filters.section || f.section === filters.section,
-                  )
-                  .map((f) => (
-                    <option key={f.id} value={f.id}>
-                      {folderPath(data!.folders, f.id, f.section)}
-                    </option>
-                  ))}
+                {folderOptions(
+                  data!.folders,
+                  filters.section
+                    ? data!.folders.filter((f) => f.section === filters.section)
+                    : undefined,
+                )}
               </select>
             </label>
             <label>

@@ -2,7 +2,8 @@ import { ask } from "../lib/confirm";
 import { useEffect, useState } from "react";
 import { api, write, capabilities } from "../data/session";
 import { useLibrary } from "../data/context";
-import { folderPath } from "../lib/domain";
+import { folderOptions } from "./FolderPicker";
+import { folderById, folderPath } from "../lib/domain";
 import { ErrorMessage } from "./Primitives";
 type Preference = {
   id: string;
@@ -12,6 +13,21 @@ type Preference = {
   revision: string;
   updated_at?: string;
 };
+
+function keywordField(keyword: string, setKeyword: (value: string) => void) {
+  return (
+    <label>
+      内容关键词
+      <input
+        className="form-input"
+        value={keyword}
+        maxLength={128}
+        onChange={(e) => setKeyword(e.target.value)}
+      />
+    </label>
+  );
+}
+
 export function ClassificationPreferences() {
   const { data } = useLibrary();
   const [items, setItems] = useState<Preference[]>([]),
@@ -41,13 +57,19 @@ export function ClassificationPreferences() {
     }
   };
   if (!local) return null;
+  const targets = data!.folders.filter((f) => f.section !== "inbox");
+  function reset() {
+    setEditing(undefined);
+    setKeyword("");
+    setFolder("");
+  }
   return (
     <details className="classification-preferences">
       <summary>分类偏好</summary>
       <p>只在建议位置时参考，不会自动移动笔记。</p>
       <ErrorMessage message={error} />
       {items.map((p) => {
-        const target = data!.folders.find((f) => f.id === p.folder_id);
+        const target = folderById(data!.folders, p.folder_id);
         return (
           <div className="file-row" key={p.id}>
             <span>
@@ -102,11 +124,7 @@ export function ClassificationPreferences() {
                   void act(
                     `/ai/classification/preferences/${p.id}/delete`,
                   ).then((ok) => {
-                    if (ok && editing?.id === p.id) {
-                      setEditing(undefined);
-                      setKeyword("");
-                      setFolder("");
-                    }
+                    if (ok && editing?.id === p.id) reset();
                   });
               }}
             >
@@ -115,15 +133,7 @@ export function ClassificationPreferences() {
           </div>
         );
       })}
-      <label>
-        内容关键词
-        <input
-          className="form-input"
-          value={keyword}
-          maxLength={128}
-          onChange={(e) => setKeyword(e.target.value)}
-        />
-      </label>
+      {keywordField(keyword, setKeyword)}
       <label>
         优先建议的目录
         <select
@@ -133,16 +143,10 @@ export function ClassificationPreferences() {
           onChange={(e) => setFolder(e.target.value)}
         >
           <option value="">选择具体文件夹</option>
-          {data!.folders
-            .filter((f) => f.section !== "inbox")
-            .map((f) => (
-              <option value={f.id} key={f.id}>
-                {folderPath(data!.folders, f.id, f.section)}
-              </option>
-            ))}
+          {folderOptions(data!.folders, targets)}
         </select>
       </label>
-      {!data!.folders.some((f) => f.section !== "inbox") && (
+      {!targets.length && (
         <p className="inline-note">
           请先在工作、学习或生活分区新建一个文件夹。
         </p>
@@ -161,25 +165,14 @@ export function ClassificationPreferences() {
             },
             editing ? "PUT" : "POST",
           ).then((ok) => {
-            if (ok) {
-              setEditing(undefined);
-              setKeyword("");
-              setFolder("");
-            }
+            if (ok) reset();
           })
         }
       >
         {editing ? "保存偏好修改" : "保存分类偏好"}
       </button>
       {editing && (
-        <button
-          className="text-button"
-          onClick={() => {
-            setEditing(undefined);
-            setKeyword("");
-            setFolder("");
-          }}
-        >
+        <button className="text-button" onClick={reset}>
           取消修改
         </button>
       )}
@@ -209,15 +202,7 @@ export function RememberClassification({
     <details>
       <summary>以后这类笔记优先建议这里</summary>
       <p>只记录这个关键词和当前目录，不自动移动笔记。</p>
-      <label>
-        内容关键词
-        <input
-          className="form-input"
-          value={keyword}
-          maxLength={128}
-          onChange={(e) => setKeyword(e.target.value)}
-        />
-      </label>
+      {keywordField(keyword, setKeyword)}
       <button
         className="secondary"
         disabled={busy || !keyword.trim()}

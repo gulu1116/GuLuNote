@@ -1,8 +1,16 @@
 import { openBranch } from "../data/listing";
 import { useState } from "react";
 import { useLibrary } from "../data/context";
-import { sectionNames, type Section } from "../data/types";
+import { sectionNames, type Folder, type Section } from "../data/types";
 import { folderPath } from "../lib/domain";
+
+export function folderOptions(folders: Folder[], choices = folders) {
+  return choices.map((f) => (
+    <option key={f.id} value={f.id}>
+      {folderPath(folders, f.id, f.section)}
+    </option>
+  ));
+}
 
 export function FolderSelect({
   section,
@@ -62,17 +70,11 @@ export function FolderSelect({
         >
           分区根目录
         </button>
-        {data!.folders
-          .filter(
-            (f) =>
-              f.section === section &&
-              !exclude?.has(f.id) &&
-              (!needle ||
-                folderPath(data!.folders, f.id, section)
-                  .toLowerCase()
-                  .includes(needle)),
-          )
-          .map((f) => (
+        {data!.folders.map((f) => {
+          if (f.section !== section || exclude?.has(f.id)) return null;
+          const path = folderPath(data!.folders, f.id, section);
+          if (needle && !path.toLowerCase().includes(needle)) return null;
+          return (
             <button
               type="button"
               key={f.id}
@@ -86,9 +88,10 @@ export function FolderSelect({
                     .catch((e) => notify(e.message));
               }}
             >
-              {folderPath(data!.folders, f.id, section)}
+              {path}
             </button>
-          ))}
+          );
+        })}
       </div>
     </div>
   );

@@ -5,7 +5,7 @@ import { InactiveTasks } from "../components/InactiveTasks";
 import { Link } from "react-router-dom";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { uid, sectionNames } from "../data/types";
-import { folderPath } from "../lib/domain";
+import { folderOptions } from "../components/FolderPicker";
 import {
   api,
   connect,
@@ -321,11 +321,7 @@ function RestoreDialog({
             {sectionNames[r.code]}
           </option>
         ))}
-        {data!.folders.map((f) => (
-          <option key={f.id} value={f.id}>
-            {folderPath(data!.folders, f.id, f.section)}
-          </option>
-        ))}
+        {folderOptions(data!.folders)}
       </select>
       {recover.kind === "folder" && (
         <input
