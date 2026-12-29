@@ -1,5 +1,5 @@
 import pytest
-from sqlalchemy import delete
+from sqlalchemy import delete, event
 from sqlalchemy.engine import make_url
 from app.core.config import Config
 from app.infrastructure.db import Database
@@ -42,6 +42,21 @@ def client(db):
         c.headers["x-csrf-token"] = b["csrf_token"]
         c.epoch = b["library_epoch"]
         yield c
+
+
+@pytest.fixture
+def sql_calls(client):
+    engine = client.app.state.db.engine
+    calls = []
+
+    def record(conn, cursor, query, *args):
+        calls.append(query)
+
+    event.listen(engine, "before_cursor_execute", record)
+    try:
+        yield calls
+    finally:
+        event.remove(engine, "before_cursor_execute", record)
 
 
 @pytest.fixture

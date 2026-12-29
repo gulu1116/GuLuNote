@@ -1,8 +1,13 @@
 """历史映射只供读取，执行命令仍须核对当前世代。"""
 
-from sqlalchemy import select
+from collections import defaultdict
+from types import SimpleNamespace
+
+from sqlalchemy import func, select
+from app.core.errors import Problem, require
+from app.core.types import iso
 from app.infrastructure.schema import history_epochs, jobs
-from .schema import providers, requests, sessions, knowledge_cards, operations, analyses
+from .schema import providers, requests, sessions, knowledge_cards, operations, analyses, citations
 
 
 def readable(table, library):
@@ -61,3 +66,108 @@ def summarize_jobs(conn, library, rows):
         elif kind == "provider_test":
             prefix = "知识库能力测试：" if provider.get("agent_test") else "连接测试："
             row["summary"] = prefix + (names.get(provider.get("provider_id")) or "已删除的服务")
+
+
+def selected_hashes(tx, rows):
+    """Share the lookup, never the list of notes authorized for each request."""
+    from .sources import source_hashes
+
+    groups = defaultdict(dict)
+    for r in rows:
+        scope = r["scope_json"]
+        if scope.get("kind") != "selected_notes" or set(scope) - {"kind", "note_ids", "include_archived"}:
+            continue
+        ids, archived = scope.get("note_ids"), scope.get("include_archived", True)
+        if isinstance(ids, list) and ids and all(isinstance(i, str) for i in ids) and type(archived) is bool:
+            groups[archived][r["id"]] = ids
+    result = {}
+    for archived, group in groups.items():
+        ids = list(dict.fromkeys(n for selected in group.values() for n in selected))
+        combined = dict(kind="selected_notes", note_ids=ids, include_archived=archived)
+        try:
+            hashes = source_hashes(tx, combined, [{"note_id": nid} for nid in ids])
+        except Problem:
+            # A deleted or inaccessible item must only redact its own request.
+            continue
+        for rid, selected in group.items():
+            result[rid] = {nid: hashes[nid] for nid in selected if nid in hashes}
+    return result
+
+
+def snapshots(conn, library, ids, *, include_evidence=True):
+    from .sources import source_hashes, validate
+    from .task_history import compare
+
+    ids = list(ids)
+    if not ids:
+        return
+    # Keep the job ownership and restored-epoch checks in readable().
+    query = select(
+        requests, jobs.c.state.label("job_state"), jobs.c.last_error, jobs.c.phase,
+        func.json_remove(jobs.c.payload_json, "$.frozen", type_=jobs.c.payload_json.type).label("payload_json"),
+        jobs.c.progress_current, jobs.c.progress_total,
+    ).join(jobs, jobs.c.id == requests.c.job_id).where(
+        requests.c.id.in_(ids), readable(requests, library)
+    )
+    found = {r["id"]: r for r in conn.execute(query).mappings()}
+    evidence = defaultdict(list)
+    for row in conn.execute(select(citations).where(citations.c.request_id.in_(found))).mappings():
+        evidence[row["request_id"]].append(dict(row))
+    results = {a["id"]: a for a in conn.execute(
+        select(analyses).where(analyses.c.id.in_(found))
+    ).mappings()}
+    tx = SimpleNamespace(conn=conn, lid=library["id"], library=library)
+    hashes = selected_hashes(tx, (found[id] for id in evidence))
+    for id in ids:
+        r = found.get(id)
+        require(r, "NOT_FOUND", "请求不存在", 404)
+        data = {k: r[k] for k in (
+            "id", "epoch", "dispatch_state", "session_id", "state", "result_json",
+            "kind", "job_id", "question", "scope_json", "provider_id",
+        )}
+        payload = r["payload_json"]
+        data.update(
+            created_at=iso(r["created_at"]), provider_revision=str(r["provider_revision"]),
+            phase=r["phase"], progress_current=int(r["progress_current"]),
+            progress_total=int(r["progress_total"]), context_summary=payload.get("context_summary"),
+            selection=payload.get("selection"), target=payload.get("target"),
+            workflow=payload.get("workflow", "general"), provider_snapshot=payload.get("provider_snapshot"),
+            scope_label=payload.get("scope_label", "之前选择的资料范围"),
+        )
+        if payload.get("apply_origin") and r["epoch"] == library["epoch"] and r["state"] == "completed":
+            data["apply_origin"] = payload["apply_origin"]
+        if r["last_error"]:
+            data["error"] = r["last_error"]
+        if r["state"] in {"queued", "generating"} and r["job_state"] in {"failed", "needs_confirmation", "cancelled"}:
+            data.update(state=r["job_state"], error=r["last_error"])
+
+        ev = evidence[id]
+        allowed = hashes.get(id)
+        for e in ev:
+            try:
+                if e["source_kind"] == "task" and r["state"] == "completed":
+                    _, unchanged = compare(tx, id, e)
+                    require(unchanged, "SOURCES_CHANGED", "待办内容已变化")
+                else:
+                    if allowed is None:
+                        allowed = source_hashes(tx, r["scope_json"], ev)
+                    validate(tx, r, [e], allowed=allowed)
+            except Problem:
+                e.update(excerpt="", title="", path_json=[], metadata_json=None, state="unavailable")
+                data["selection"] = None
+                data.pop("apply_origin", None)
+                if r["dispatch_state"] == "late":
+                    data["result_json"] = None
+            e["source_revision"] = str(e["source_revision"])
+        selection = data["selection"]
+        if selection and not any(e["state"] == "active" and e["note_id"] == selection.get("note_id")
+                                 for e in ev):
+            data["selection"] = None
+        if include_evidence:
+            if r["scope_json"].get("include_global"):
+                ev.sort(key=lambda e: int(e["evidence_id"][1:]))
+            data["evidence"] = ev
+        if a := results.get(id):
+            data["analysis"] = dict(a, source_revision=str(a["source_revision"]),
+                                    tree_revision=str(a["tree_revision"]))
+        yield data

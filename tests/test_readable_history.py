@@ -118,3 +118,45 @@ def test_mapped_history(client, db):
             assert current.get(history_path).json()["data"] == {"items": [], "next_before": None}
             assert current.get("/api/v1/ai/requests/" + other["request_id"]).status_code == 404
             assert len(current.get("/api/v1/ai/history?session_id=" + sid).json()["data"]["items"]) == 1
+
+
+def test_history_groups_scopes_without_granting_access_to_other_notes(client, db, sql_calls):
+    from app.modules.ai.schema import citations
+
+    enable(client)
+    pid = post(client, "/providers", display_name="test", kind="mock").json()["data"]["id"]
+    ids, notes = [], []
+    for i in range(5):
+        note = post(client, "/notes", title=f"记录{i}", markdown=f"星空摘录{i}").json()["data"]
+        notes.append(note)
+        request = send(client, "/ai/questions", provider_id=pid, question="星空",
+                       scope=dict(kind="selected_notes", note_ids=[note["id"]]))
+        ids.append(request["request_id"])
+    drain(db)
+    expected = [client.get("/api/v1/ai/requests/" + rid).json()["data"] for rid in ids]
+
+    def read(limit):
+        sql_calls.clear()
+        result = client.get(f"/api/v1/ai/history?limit={limit}").json()["data"]
+        assert len(sql_calls) <= 7
+        return result
+
+    assert read(1) == {"items": expected[-1:], "next_before": ids[-1]}
+    assert read(5) == {"items": expected, "next_before": None}
+    # An otherwise valid, active citation belongs to another request's scope.
+    with db.engine.begin() as conn:
+        conn.execute(update(citations).where(citations.c.request_id == ids[1]).values(
+            note_id=notes[0]["id"], source_id=notes[0]["id"], content_hash=notes[0]["content_hash"]
+        ))
+    items = read(5)["items"]
+    assert items[:1] + items[2:] == expected[:1] + expected[2:]
+    invalid, = items[1]["evidence"]
+    assert invalid["state"] == "unavailable"
+    assert invalid["title"] == invalid["excerpt"] == "" and invalid["path_json"] == []
+    assert invalid["metadata_json"] is None
+    token = post(client, "/deletion-previews", target_type="note", target_id=notes[2]["id"])
+    assert post(client, "/deletions", preview_token=token.json()["data"]["preview_token"]).is_success
+    results = client.get("/api/v1/ai/history").json()["data"]["items"]
+    assert results[:2] + results[3:] == items[:2] + items[3:]
+    assert results[2]["state"] == "sources_deleted"
+    assert results[2]["evidence"][0]["excerpt"] == "" and results[2]["result_json"] is None

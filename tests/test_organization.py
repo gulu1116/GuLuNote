@@ -216,7 +216,7 @@ def test_undo_removes_only_untouched_empty_proposed_directories(client, db, monk
     assert client.get("/api/v1/notes/" + note["id"]).json()["data"]["markdown"] == "正文"
 
 
-def test_group_checks_original_tree_and_keeps_individual_undo(client, db, monkeypatch):
+def test_group_checks_original_tree_and_keeps_individual_undo(client, db, monkeypatch, sql_calls):
     enable(client)
     provider = post(client, "/providers", display_name="模拟", kind="mock").json()["data"]
     notes = [post(client, "/notes", title=f"整理{i}", markdown="正文").json()["data"] for i in range(5)]
@@ -233,7 +233,14 @@ def test_group_checks_original_tree_and_keeps_individual_undo(client, db, monkey
                  note_ids=[n["id"] for n in notes])
     for _ in notes:
         assert run_once(db)
+    sql_calls.clear()
     items = client.get("/api/v1/ai/organization/batches/" + batch["id"]).json()["data"]["items"]
+    assert len(sql_calls) <= 8
+    assert [item["note_id"] for item in items] == [n["id"] for n in notes]
+    for item in items:
+        request = client.get("/api/v1/ai/requests/" + item["request_id"]).json()["data"]
+        assert request.pop("evidence")[0]["note_id"] == item["note_id"]
+        assert item["result"] == request
     keys = [item["request_id"] for item in items]
     op = uid()
     payload = {

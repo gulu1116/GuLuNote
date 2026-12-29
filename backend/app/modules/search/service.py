@@ -97,8 +97,7 @@ def scope_query(c, lid, scope):
             "请选择有效笔记",
             422,
         )
-        for id in ids:
-            notes.get(c, lid, id)
+        notes.get_many(c, lid, ids, check_only=True)
         q = q.where(nt.c.id.in_(ids))
     return q
 

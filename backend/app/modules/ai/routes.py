@@ -7,15 +7,15 @@ from fastapi.responses import StreamingResponse
 from pydantic import Field
 from app.modules import features
 from sqlalchemy import select, update, delete
-from app.core.types import Command, Expected, Empty, Counter, uid, iso
+from app.core.types import Command, Expected, Empty, Counter, uid
 from app.core.errors import require
 from app.main import response, respond
 from app.infrastructure.uow import transact
 from . import configuration
-from .history import readable
+from .history import readable, snapshots
 from app.infrastructure.schema import jobs
 from app.modules.notes import service as notes
-from .schema import providers, requests, citations, analyses
+from .schema import providers, requests, analyses
 from . import service, scope
 from .organization_routes import Batch
 from .provider import validate_endpoint, normalize_endpoint
@@ -323,110 +323,9 @@ def register(app):
             ),
         )
 
-    def snapshot(id, conn=None):
-        from contextlib import nullcontext
-        with nullcontext(conn) if conn is not None else db.engine.connect() as c:
-            library = db.identity(c)
-            r = (
-                c.execute(select(requests).where(requests.c.id == id, readable(requests, library)))
-                .mappings()
-                .first()
-            )
-            require(r, "NOT_FOUND", "请求不存在", 404)
-            data = {
-                k: r[k]
-                for k in [
-                    "id",
-                    "epoch",
-                    "dispatch_state",
-                    "session_id",
-                    "state",
-                    "result_json",
-                    "kind",
-                    "job_id",
-                    "question",
-                    "scope_json",
-                    "created_at",
-                    "provider_id",
-                    "provider_revision",
-                ]
-            }
-            data["created_at"] = iso(r["created_at"])
-            data["provider_revision"] = str(r["provider_revision"])
-            job = (
-                c.execute(
-                    select(
-                        jobs.c.state,
-                        jobs.c.last_error,
-                        jobs.c.phase,
-                        jobs.c.payload_json,
-                        jobs.c.progress_current,
-                        jobs.c.progress_total,
-                    ).where(jobs.c.id == r["job_id"])
-                )
-                .mappings()
-                .first()
-            )
-            if job:
-                origin = job["payload_json"].get("apply_origin")
-                if origin and r["epoch"] == library["epoch"] and r["state"] == "completed":
-                    data["apply_origin"] = origin
-                data["phase"] = job["phase"]
-                data["progress_current"] = int(job["progress_current"])
-                data["progress_total"] = int(job["progress_total"])
-                data["context_summary"] = job["payload_json"].get("context_summary")
-                data["selection"] = job["payload_json"].get("selection")
-                data["target"] = job["payload_json"].get("target")
-                data["workflow"] = job["payload_json"].get("workflow", "general")
-                data["provider_snapshot"] = job["payload_json"].get("provider_snapshot")
-                data["scope_label"] = job["payload_json"].get("scope_label", "之前选择的资料范围")
-                if job["last_error"]:
-                    data["error"] = job["last_error"]
-            if (
-                r["state"] in {"queued", "generating"}
-                and job
-                and job["state"] in {"failed", "needs_confirmation", "cancelled"}
-            ):
-                data["state"] = job["state"]
-                data["error"] = job["last_error"]
-            ev = [
-                dict(e)
-                for e in c.execute(select(citations).where(citations.c.request_id == id)).mappings()
-            ]
-            from types import SimpleNamespace
-            from .sources import validate
-            from app.core.errors import Problem
-            for e in ev:
-                try:
-                    tx = SimpleNamespace(conn=c, lid=library["id"], library=library)
-                    if e["source_kind"] == "task" and r["state"] == "completed":
-                        from .task_history import compare
-                        _, unchanged = compare(tx, id, e)
-                        require(unchanged, "SOURCES_CHANGED", "待办内容已变化")
-                    else:
-                        validate(tx, r, [e])
-                except Problem:
-                    e.update(excerpt="", title="", path_json=[], metadata_json=None, state="unavailable")
-                    data["selection"] = None
-                    data.pop("apply_origin", None)
-                    if r["dispatch_state"] == "late":
-                        data["result_json"] = None
-                e["source_revision"] = str(e["source_revision"])
-            selection = data.get("selection")
-            if selection and not any(e["state"] == "active" and e["note_id"] == selection.get("note_id")
-                                     for e in ev):
-                data["selection"] = None
-            if r["scope_json"].get("include_global"):
-                ev.sort(key=lambda e: int(e["evidence_id"][1:]))
-            data["evidence"] = ev
-            a = c.execute(select(analyses).where(analyses.c.id == id)).mappings().first()
-            if a:
-                data["analysis"] = {
-                    **dict(a),
-                    "source_revision": str(a["source_revision"]),
-                    "tree_revision": str(a["tree_revision"]),
-                }
-        return data
+    def snapshot(id):
+        with db.engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
+            return next(snapshots(conn, db.identity(conn), [id]))
 
     @app.get("/api/v1/ai/history")
     def history(
@@ -435,7 +334,7 @@ def register(app):
         before_id: str | None = None,
         limit: int = Query(50, ge=1, le=100),
     ):
-        with db.engine.connect() as conn:
+        with db.engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
             lib = db.identity(conn)
             filters = [
                 requests.c.library_id == lib["id"],
@@ -463,7 +362,7 @@ def register(app):
                     .limit(limit + 1)
                 ).scalars()
             )
-            items = [snapshot(id, conn) for id in reversed(ids[:limit])]
+            items = list(snapshots(conn, lib, reversed(ids[:limit])))
         return response(
             request,
             {
@@ -474,7 +373,7 @@ def register(app):
 
     @app.get("/api/v1/notes/{note_id}/ai-state")
     def note_ai_state(note_id: str, request: Request):
-        with db.engine.connect() as conn:
+        with db.engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
             lib = db.identity(conn)
             notes.get(conn, lib["id"], note_id)
             query = (
@@ -497,25 +396,16 @@ def register(app):
                 )
             )
 
-        def view(id):
-            if not id:
-                return None
-            data = snapshot(id)
-            data.pop("evidence", None)
-            return data
-
-        return response(
-            request,
-            {
-                "current": view(current_id),
-                "active": view(active_id),
-                "latest_success": view(success_id),
-            },
-        )
+            ids = list(dict.fromkeys(id for id in (current_id, active_id, success_id) if id))
+            items = {r["id"]: r for r in snapshots(conn, lib, ids, include_evidence=False)}
+        return response(request, {
+            "current": items.get(current_id), "active": items.get(active_id),
+            "latest_success": items.get(success_id),
+        })
 
     @app.get("/api/v1/notes/{note_id}/analysis")
     def latest_analysis(note_id: str, request: Request):
-        with db.engine.connect() as conn:
+        with db.engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
             lib = db.identity(conn)
             notes.get(conn, lib["id"], note_id)
             id = conn.execute(
@@ -530,7 +420,8 @@ def register(app):
                 .order_by(requests.c.created_at.desc(), requests.c.id.desc())
                 .limit(1)
             ).scalar()
-        return response(request, snapshot(id) if id else None)
+            item = next(snapshots(conn, lib, [id])) if id else None
+        return response(request, item)
 
     @app.get("/api/v1/ai/requests/{id}")
     @app.get("/api/v1/ai/analyses/{id}")
@@ -609,4 +500,4 @@ def register(app):
 
     from .organization_routes import register as register_organization
 
-    register_organization(app, snapshot)
+    register_organization(app)

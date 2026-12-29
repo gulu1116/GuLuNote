@@ -7,7 +7,7 @@ from sqlalchemy import select
 from app.core.types import Empty, uid, now, iso
 from app.core.errors import require
 from app.infrastructure.uow import transact
-from .history import readable
+from .history import readable, snapshots
 from app.main import response, respond
 from app.modules.notes import service as notes
 from .schema import batches, operations, organization_drafts
@@ -22,7 +22,7 @@ class Batch(scope.Confirmed):
     mode: Literal["basic", "agent"] = "basic"
 
 
-def register(app, snapshot):
+def register(app):
     db = app.state.db
 
     @app.post("/api/v1/ai/organization/batches")
@@ -83,7 +83,7 @@ def register(app, snapshot):
 
     @app.get("/api/v1/ai/organization/batches/{id}")
     def get(id: str, request: Request):
-        with db.engine.connect() as conn:
+        with db.engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
             lib = db.identity(conn)
             batch = (
                 conn.execute(
@@ -98,24 +98,24 @@ def register(app, snapshot):
             )
             require(batch, "NOT_FOUND", "整理批次不存在或知识库已恢复", 404)
             # Read saved choices for this page in one query, scoped like the single-note endpoint.
+            ids = [i["request_id"] for i in batch["items_json"]]
             drafts = {
                 row.id: {"selection": row.selection_json, "revision": str(row.revision)}
                 for row in conn.execute(
                     select(organization_drafts).where(
                         organization_drafts.c.library_id == lib["id"],
                         organization_drafts.c.epoch == lib["epoch"],
-                        organization_drafts.c.id.in_([i["request_id"] for i in batch["items_json"]]),
+                        organization_drafts.c.id.in_(ids),
                     )
                 )
             }
             items = []
-            for item in batch["items_json"]:
-                result = snapshot(item["request_id"], conn)
+            results = snapshots(conn, lib, ids, include_evidence=False)
+            for item, result in zip(batch["items_json"], results, strict=True):
                 require(result["epoch"] == batch["epoch"] and result["kind"] == "analysis"
                         and result["provider_id"] == batch["provider_id"]
                         and result["scope_json"].get("note_ids") == [item["note_id"]],
                         "NOT_FOUND", "无法核对原批次", 404)
-                result.pop("evidence", None)
                 items.append({**item, "result": result, "draft": drafts.get(item["request_id"])})
         return response(request, {"id": id, "items": items, "created_at": iso(batch["created_at"])})
 

@@ -7,6 +7,7 @@ from app.modules.search.service import scope_query
 from app.modules.assets.queries import linked_note_asset
 from app.modules.assets.schema import assets, refs
 from app.modules.tasks.schema import tasks, task_links
+from app.modules.notes.schema import notes
 
 EXTRA_FIELDS = {"include_global", "pdf_asset_ids", "pdf_pages", "include_tasks", "task_ids", "collection_id"}
 
@@ -37,7 +38,6 @@ def note_scope(scope):
 
 def eligible(tx, scope):
     from app.modules.catalog.queries import blocked_folders
-    from app.modules.notes.schema import notes
 
     blocked = blocked_folders(tx.lid)
     if "include_global" in scope:
@@ -101,12 +101,19 @@ def asset(tx, id):
     return dict(row)
 
 
-def validate(tx, request, evidence):
+def source_hashes(tx, scope, evidence):
+    if scope["kind"] == "all" and not any(e["note_id"] for e in evidence):
+        return {}
+    query = eligible(tx, scope).with_only_columns(notes.c.id, notes.c.content_hash)
+    if scope["kind"] == "all" or not any(e.get("source_kind") == "task" for e in evidence):
+        query = query.where(notes.c.id.in_({e["note_id"] for e in evidence if e["note_id"]}))
+    return dict(tx.conn.execute(query).all())
+
+
+def validate(tx, request, evidence, *, allowed=None):
     scope = request["scope_json"]
-    allowed = {
-        n["id"]: n
-        for n in tx.conn.execute(eligible(tx, scope)).mappings()
-    } if scope["kind"] != "all" or any(e["note_id"] for e in evidence) else {}
+    if allowed is None:
+        allowed = source_hashes(tx, scope, evidence)
     for e in evidence:
         require(e["state"] == "active", "SOURCES_CHANGED", "来源已不可用")
         kind = e.get("source_kind", "note")
@@ -135,10 +142,8 @@ def validate(tx, request, evidence):
             from . import global_extras
             valid = scope.get("include_global") and kind in global_extras.SOURCE_KINDS and global_extras.valid(tx, e)
         else:
-            row = allowed.get(e["note_id"])
-            valid = row and row["content_hash"] == e["content_hash"]
+            valid = e["note_id"] in allowed and allowed[e["note_id"]] == e["content_hash"]
         require(valid, "SOURCES_CHANGED", "来源内容或所选范围已变化，请重新核对")
-    return allowed
 
 
 def task_evidence(tx, scope, allowed):
