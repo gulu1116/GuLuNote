@@ -77,8 +77,7 @@ def original(tx, cid, cmd, *, trash=False):
     return row, state
 
 
-def receipt(tx, row):
-    state = detail(tx, row)
+def receipt(state):
     return {k: state[k] for k in (
         "id", "revision", "day_key", "edit_token", "projection_state", "note_id", "block_id",
         "library_id", "library_epoch", "authorization_version")}
@@ -111,7 +110,7 @@ def create(tx, cmd):
     if old:
         require(old["library_id"] == tx.lid and old["initial_hash"] == fingerprint
                 and old["trashed_at"] is None, "CAPTURE_ID_CONFLICT", "Check the original capture")
-        return receipt(tx, old)
+        return receipt(detail(tx, old))
     snapshot = CaptureTime(cid, cmd.captured_at, cmd.timezone, cmd.day_key)
     row = snapshot.verified(original_timezone(tx, cmd.captured_at))
     if cmd.source:
@@ -128,7 +127,7 @@ def create(tx, cmd):
         with suppress(Problem, IntegrityError), tx.savepoint():
             diary.attach(tx, row)
             record(tx, cid, "", Markdown(row["body"]), edited_at=cmd.captured_at)
-    return receipt(tx, row)
+    return receipt(detail(tx, row))
 
 
 def time_preview(tx, row, state, cmd):
@@ -145,18 +144,18 @@ def time_preview(tx, row, state, cmd):
 def mutate(tx, cid, cmd, action):
     access.permit(tx, "capture")
     row, state = original(tx, cid, cmd, trash=action == "restore")
+    attached = state["projection_state"] == "attached"
     values = {}
     if action == "attach-day":
         access.permit(tx, "period")
         if cmd.repair == "detach":
             diary.remove_link(tx, row, broken_only=True)
-        elif state["projection_state"] == "attached":
-            return receipt(tx, row)
+        elif attached:
+            return receipt(state)
         else:
             diary.attach(tx, row, cmd.repair)
     elif action == "trash":
-        if diary.entry(tx.conn, tx.lid, cid):
-            require(state["projection_state"] == "attached", "CHECK_SOURCE", "Check the original entry")
+        require(attached or not diary.entry(tx.conn, tx.lid, cid), "CHECK_SOURCE", "Check the original entry")
         values["trashed_at"] = now()
     elif action == "restore":
         values["trashed_at"] = None
@@ -172,17 +171,18 @@ def mutate(tx, cid, cmd, action):
                     preview["preview_token"].encode()), "PREVIEW_CHANGED", "Review the affected days")
             day = day_key(cmd.captured_at, row["timezone"])
             values.update(day_key=day, captured_at=cmd.captured_at.astimezone(UTC).replace(tzinfo=None))
-            if row["day_key"] != day and diary.entry(tx.conn, tx.lid, cid):
+            if row["day_key"] != day and (attached or diary.entry(tx.conn, tx.lid, cid)):
                 access.permit(tx, "period")
                 diary.remove_link(tx, row)
                 diary.attach(tx, {**row, **values})
         require(values, "INVALID_INPUT", "Specify the change", 422)
 
-    attached = state["projection_state"] == "attached"
     previous = row["body"] if attached and not row["trashed_at"] else ""
     change(tx, row, action, **values)
+    # Moving days or changing bindings can rewrite notes under this same lock.
+    reload = action == "attach-day" or str(row["day_key"]) != state["day_key"]
+    current = detail(tx, row, unchanged_links=None if reload else state)
     if action in {"attach-day", "restore", "trash"} or "body" in values:
-        attached = diary.projection(tx.conn, tx.lid, row)["projection_state"] == "attached"
-        new_body = row["body"] if attached and not row["trashed_at"] else ""
-        record(tx, cid, previous, Markdown(new_body), active="body" in values)
-    return receipt(tx, row)
+        visible = current["projection_state"] == "attached" and not row["trashed_at"]
+        record(tx, cid, previous, Markdown(row["body"] if visible else ""), active="body" in values)
+    return receipt(current)

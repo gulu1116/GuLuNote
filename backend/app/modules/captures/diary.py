@@ -70,13 +70,16 @@ def day_notes(lid, condition, *columns):
     return notes.with_folder_status(query, lid, active_for=p.c.note_id)
 
 
+PENDING = dict(projection_state="pending", note_id=None, block_id=None, note_revision=None)
+
+
 def projections(conn, lid, rows):
     by_day = defaultdict(list)
     result = {}
     for row in rows:
         cid = row["capture_id"]
         by_day[row["day_key"]].append(cid)
-        result[cid] = dict(projection_state="pending", note_id=None, block_id=None, note_revision=None)
+        result[cid] = PENDING.copy()
     items = {r.capture_id: r for r in conn.execute(select(e).where(
         e.c.library_id == lid, e.c.capture_id.in_(result)
     ))}

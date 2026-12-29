@@ -201,6 +201,27 @@ def test_capture_edit_checks_and_signs_under_one_locked_head(client, sql_calls):
     assert data(client.get(path))["items"] == [current]
 
 
+def test_capture_reuses_unchanged_diary_and_returns_fresh_proofs(client, sql_calls):
+    cmd = command(scope(client))
+    data(client.post(API + "/captures", json=cmd))
+    path = API + "/captures"
+    current, = data(client.get(path))["items"]
+    url = path + "/" + current["id"]
+    for action, fields in (
+        ("attach-day", {}), ("", {"processed": True}), ("", {"markdown": "今日"}),
+        ("trash", {}), ("restore", {}),
+    ):
+        request = dict(expected(current), **fields)
+        sql_calls.clear()
+        changed = data(client.post(url + "/" + action, json=request) if action else client.patch(url, json=request))
+        assert sum("notes.markdown" in q for q in sql_calls) == 1
+        assert sum("FROM conversions" in q for q in sql_calls) == 1
+        if action == "attach-day":
+            assert changed["revision"] == current["revision"]
+        current, = data(client.get(path, params={"trash": action == "trash"}))["items"]
+        assert changed == {k: current[k] for k in changed}
+
+
 def test_day_and_by_note_lookups_load_the_bound_diary_body_once(client, sql_calls):
     cmd = command(scope(client))
     row = data(client.post(API + "/captures", json=cmd))

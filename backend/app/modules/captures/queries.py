@@ -82,14 +82,7 @@ def details(tx, batch, workflows=None, *, relationships=None):
     indexed = lines(conn, lid, "capture", selected) if selected else {}
     for row in batch:
         cid = row["capture_id"]
-        state = dict(
-            capture_id=cid, markdown=row["body"], day_key=str(row["day_key"]),
-            captured_at=iso(row["captured_at"]), synced_at=iso(row["synced_at"]),
-            timezone=row["timezone"], trashed_at=iso(row["trashed_at"]),
-            source=row["source_id"], processed=row["processed"],
-            assets=files[cid], targets=links[cid], **projections[cid],
-        )
-        state.update(tx.sign("capture", {"id": cid, "revision": row["revision"]}, state))
+        state = signed(tx, row, files[cid], links[cid], projections[cid])
         if cid in selected:
             items = indexed[cid]
             # A capture written with scanning disabled has no trusted line IDs.
@@ -103,8 +96,25 @@ def details(tx, batch, workflows=None, *, relationships=None):
     return result
 
 
-def detail(tx, row):
-    return details(tx, [row])[0]
+def signed(tx, row, files, links, projection):
+    cid = row["capture_id"]
+    state = dict(
+        capture_id=cid, markdown=row["body"], day_key=str(row["day_key"]),
+        captured_at=iso(row["captured_at"]), synced_at=iso(row["synced_at"]),
+        timezone=row["timezone"], trashed_at=iso(row["trashed_at"]),
+        source=row["source_id"], processed=row["processed"],
+        assets=files, targets=links, **projection,
+    )
+    state.update(tx.sign("capture", {"id": cid, "revision": row["revision"]}, state))
+    return state
+
+
+def detail(tx, row, *, unchanged_links=None):
+    if unchanged_links is None:
+        return details(tx, [row])[0]
+    # Only carry associations. Content, revision and proof all come from the new row.
+    projection = {k: unchanged_links[k] for k in diary.PENDING}
+    return signed(tx, row, unchanged_links["assets"], unchanged_links["targets"], projection)
 
 
 def timeline(db, conn, lib, workflows, before, days, limit, q, unprocessed, manage, trash):
