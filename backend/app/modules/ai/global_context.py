@@ -75,7 +75,7 @@ def window(question, today):
         elif label.endswith("年"):
             view, first = "year", date(today.year + delta, 1, 1)
         else:
-            view, first = "week", today + DAY * (7 * delta - today.weekday())
+            view, first = "week", dates.first_day("week", today) + DAY * (7 * delta)
         return view, *dates.period(view, first)
     match = re.search(r"(?<!\d)(\d{4}-\d\d-\d\d)(?!\d)", text)
     if match:

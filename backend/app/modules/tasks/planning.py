@@ -18,11 +18,8 @@ from .schema import tasks
 
 def window(view, anchor, today):
     require(1000 <= anchor.year < 9999, "INVALID_INPUT", "Invalid date", 422)
-    if view == "week":
-        return dates.period("week", anchor - timedelta(days=anchor.weekday()))
-    if view == "year":
-        return dates.period("year", anchor.replace(month=1, day=1))
-    start, stop = dates.period("month", anchor.replace(day=1))
+    kind = view if view in ("week", "year") else "month"
+    start, stop = dates.period(kind, dates.first_day(kind, anchor))
     if view == "future":
         require(today < stop, "INVALID_INPUT", "Future months only", 422)
         start = max(start, today)

@@ -8,6 +8,7 @@ from app.core.types import now, digest, iso
 from app.core.errors import require, Problem
 from app.infrastructure.uow import internal
 from app.modules.notes import service as notes
+from app.modules.tasks import dates
 from app.modules.catalog.service import paths_for
 from app.worker.queue import enqueue, publish, fenced
 from app.infrastructure.schema import jobs
@@ -103,22 +104,9 @@ def plan(tx, cmd, kind, *, config=None, source=None, paths=None):
         candidates, extra_evidence, coverage, metadata = global_context.collect(tx, cmd, candidates, terms)
     elif kind == "question":
         if cmd.workflow == "weekly":
-            from datetime import timedelta, timezone
-            from zoneinfo import ZoneInfo
-
-            local = (
-                now()
-                .replace(tzinfo=timezone.utc)
-                .astimezone(
-                    ZoneInfo(notes.setting(tx.conn, tx.lid, "timezone", tx.library["timezone"]))
-                )
-            )
-            start = (
-                (local - timedelta(days=local.weekday()))
-                .replace(hour=0, minute=0, second=0, microsecond=0)
-                .astimezone(timezone.utc)
-                .replace(tzinfo=None)
-            )
+            instant = now()
+            zone = notes.setting(tx.conn, tx.lid, "timezone", tx.library["timezone"])
+            start = dates.midnight(dates.first_day("week", dates.local(instant, zone).date()), zone)
             candidates = (n for n in candidates if n["updated_at"] >= start)
         keep_all = agent_mode or cmd.workflow != "general" or selected_notes
         candidates = retrieval.best_notes(candidates, terms, note_limit, keep_all)

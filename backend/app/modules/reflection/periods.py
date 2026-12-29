@@ -16,6 +16,7 @@ from app.modules.captures.schema import period_bindings as bindings, captures
 from app.modules.notes import service
 from app.modules.notes.commands import NoteDraft
 from app.modules.notes.schema import notes
+from app.modules.tasks import dates
 from app.modules.tasks.schema import tasks
 
 Kind = Literal["week", "month", "quarter", "year"]
@@ -29,9 +30,8 @@ class Open(Write):
 def span(kind, day):
     require(1001 <= day.year <= 9998, "INVALID_DATE", "日期超出范围", 422)
     if kind == "week":
-        start = day - timedelta(days=day.weekday())
         year, week, _ = day.isocalendar()
-        return start, start + timedelta(days=7), f"{year}-W{week:02}"
+        return *dates.period(kind, dates.first_day(kind, day)), f"{year}-W{week:02}"
     months = {"month": 1, "quarter": 3, "year": 12}[kind]
     index = (day.month - 1) // months
     start = date(day.year, index * months + 1, 1)

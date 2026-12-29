@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
+from functools import cached_property
 import re
 from zoneinfo import ZoneInfo
 
@@ -20,7 +21,7 @@ class Clock:
     def read(cls, conn, library):
         return cls(features.local(conn, library)["timezone"]["value"], now())
 
-    @property
+    @cached_property
     def today(self):
         return day_key(self.as_of, self.timezone)
 
@@ -148,20 +149,24 @@ def facts(t, clock):
     )
 
 
+def first_day(view, anchor):
+    if view == "week":
+        return anchor - timedelta(days=anchor.weekday())
+    if view == "month":
+        return anchor.replace(day=1)
+    if view == "year":
+        return anchor.replace(month=1, day=1)
+    require(view == "day", "INVALID_INPUT", "Invalid view", 422)
+    return anchor
+
+
 def in_view(t, view, anchor, zone="Asia/Shanghai"):
     if view == "all":
         return True
     if view == "none":
         s, e = bounds(t, zone)
         return not s and not e and t["plan_kind"] == "none"
-    require(view in ("day", "week", "month", "year"), "INVALID_INPUT", "Invalid view", 422)
-    start = {
-        "day": anchor,
-        "week": anchor - timedelta(days=anchor.weekday()),
-        "month": anchor.replace(day=1),
-        "year": anchor.replace(month=1, day=1),
-    }[view]
-    _, stop = period(view, start)
+    start, stop = period(view, first_day(view, anchor))
     return overlaps(t, start, stop, zone, view)
 
 

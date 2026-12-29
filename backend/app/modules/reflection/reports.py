@@ -9,7 +9,7 @@ from app.infrastructure.schema import events, heads
 from app.modules import features
 from app.modules.notes.schema import notes
 from app.modules.tasks.schema import tasks
-from app.modules.tasks.dates import Clock, facts
+from app.modules.tasks.dates import Clock, facts, first_day
 from app.modules.projects.schema import projects, areas, project_links
 from app.modules.resources.schema import clips
 
@@ -24,7 +24,7 @@ def week(conn, lib):
     """工作台只读取本周计数。原件可见性与报表明细一致，跨日重复编辑只计一篇。"""
     _, clock = report_context(conn, lib)
     today = clock.today
-    monday = today - timedelta(days=today.weekday())
+    monday = first_day("week", today)
 
     def counts(table, kind, action, visible):
         query = (
