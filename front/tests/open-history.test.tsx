@@ -241,6 +241,49 @@ it("retains source order, limits, and removal of unloaded choices", async () => 
   expect(onChange).toHaveBeenLastCalledWith(["a0", "a2", "a3"]);
 });
 
+it.each([
+  ["?workflow=unknown", "local input", "s", "general"],
+  ["?workflow=unknown&q=written", "written", "", "general"],
+  ["?workflow=weekly&q=given", "given", "", "weekly"],
+  ["?notes=n&task=t&task=t&project=p&account=a", "", "", "general"],
+])("distinguishes assistant links from saved sessions for %s", async (search, question, id, workflow) => {
+  setup();
+  page.api.mockResolvedValue(history);
+  vi.stubGlobal("location", { search });
+  await act(async () => root.render(<Chat />));
+  expect(slot("textarea").value).toBe(question);
+  const view = JSON.parse(sessionStorage.getItem("gulunote.assistant.view")!);
+  expect(view).toMatchObject({ question, id, workflow });
+  if (search.includes("account")) {
+    expect(localStorage.getItem("gulunote.provider")).toBe("a");
+    expect(view).toMatchObject({
+      scope: "objects", includeTasks: true, taskIds: ["t"],
+      projectIds: ["p"], selected: ["n"],
+    });
+  }
+});
+
+it("keeps the current transcript across a page overlap and replaces refreshed entries once", async () => {
+  await open();
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => callback(0));
+  const past = { ...turn, id: "past", created_at: "2025-12-01", question: "past" };
+  page.api.mockResolvedValueOnce({
+    items: [past, { ...turn, question: "older copy" }], next_before: null,
+  });
+  await act(async () => older().onClick());
+  const prompts = () => messages().entries.map((e: any) => e.question);
+  expect(prompts()).toEqual(["past", "original"]);
+  page.api.mockResolvedValueOnce({
+    items: [
+      { ...turn, id: "two", question: "next", created_at: "2026-01-02" },
+      { ...turn, question: "fresh copy" },
+    ],
+    next_before: null,
+  });
+  await focus();
+  expect(prompts()).toEqual(["past", "fresh copy", "next"]);
+});
+
 it.each(["denied", "empty"])(
   "masks the current transcript and open source on %s while keeping local input",
   async (reason) => {

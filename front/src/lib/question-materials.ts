@@ -54,6 +54,7 @@ export function initialMaterials(params: URLSearchParams) {
         .filter(Boolean),
     ),
   ];
+  const taskIds = ids("task");
   const explicit = params.has("task") || params.has("project");
   return {
     scope: explicit
@@ -62,9 +63,9 @@ export function initialMaterials(params: URLSearchParams) {
         ? "selected"
         : "all",
     selected: ids("notes"),
-    taskIds: ids("task"),
+    taskIds,
     projectIds: ids("project"),
-    includeTasks: ids("task").length > 0,
+    includeTasks: taskIds.length > 0,
     collectionId: explicit ? undefined : params.get("collection") || undefined,
     question: params.get("q")?.slice(0, 8000),
   };

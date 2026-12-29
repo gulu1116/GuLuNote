@@ -48,45 +48,41 @@ const workflowPrompts = {
   weekly:
     "请回顾本周资料中的新知识、反复出现的问题、未解决问题、未完成行动与值得重读的资料。只概括实际读取的资料和待办，保留来源，说明覆盖不足之处。",
 };
-type SavedView = {
+const prompts = new Set(Object.values(workflowPrompts));
+const suggestions = [
+  ["general", "tasks"],
+  ["compare", "layers"],
+  ["decisions", "history"],
+  ["weekly", "calendar"],
+] as const;
+type SavedView = Omit<QuestionOptions, "reviewBeforeSend" | "exactMaterials" | "pdfPages"> & {
   title?: string;
   question?: string;
-  mode?: "basic" | "agent";
-  collectionId?: string;
-  workflow?: QuestionOptions["workflow"];
-  pdfIds?: string[];
-  taskIds?: string[];
-  projectIds?: string[];
   pageInputs?: Record<string, string>;
-  includeTasks?: boolean;
   globalSession?: boolean;
-  includeGlobal?: boolean;
   id: string;
   scope: string;
   selected: string[];
   archived: boolean;
-  providerId?: string;
-  providerRevision?: string;
 };
+const hasLink = (params: URLSearchParams) =>
+  ["account", "notes", "task", "project", "q", "collection"].some((k) => params.has(k));
+
 function savedView(): SavedView | null {
   const params = new URLSearchParams(location.search);
-  const workflow = params.get("workflow") as QuestionOptions["workflow"];
-  if (
-    params.has("account") ||
-    params.has("notes") ||
-    params.has("task") ||
-    params.has("project") ||
-    params.has("q") ||
-    params.has("collection") ||
-    (workflow && workflow in workflowPrompts)
-  )
+  const key = params.get("workflow") as QuestionOptions["workflow"];
+  const workflow = key && key in workflowPrompts ? key : undefined;
+  if (hasLink(params) || workflow) {
+    const providerId = params.get("account") || undefined;
+    if (providerId) localStorage.setItem("gulunote.provider", providerId);
     return {
       id: "",
-      providerId: params.get("account") || undefined,
+      providerId,
       ...initialMaterials(params),
       archived: false,
-      workflow: workflow && workflow in workflowPrompts ? workflow : "general",
+      workflow: workflow || "general",
     };
+  }
   try {
     return JSON.parse(
       sessionStorage.getItem("gulunote.assistant.view") || "null",
@@ -106,25 +102,11 @@ export function Assistant() {
   );
   const { data } = useLibrary();
   const navigate = useNavigate();
-  const [initial] = useState(() => {
-    const view = savedView();
-    const account = new URLSearchParams(location.search).get("account");
-    if (account) {
-      localStorage.setItem("gulunote.provider", account);
-    }
-    return view;
-  });
+  const [initial] = useState(savedView);
   useEffect(() => {
     const params = new URLSearchParams(location.search);
-    if (
-      params.has("account") ||
-      params.has("notes") ||
-      params.has("task") ||
-      params.has("project") ||
-      params.has("q") ||
-      params.has("workflow") ||
-      params.has("collection")
-    )
+    // Unknown workflow links are also cleared, but cannot displace a saved session.
+    if (hasLink(params) || params.has("workflow"))
       navigate("/assistant", { replace: true });
   }, [navigate]);
   const [sessionId, setSessionId] = useState(initial?.id || "");
@@ -133,8 +115,9 @@ export function Assistant() {
   const selection = useRef(0);
   // 会话绑定的范围与输入框当前选择分开，切换范围后首次发送才另开对话。
   const [globalSession, setGlobalSession] = useState(!!initial?.globalSession);
-  const globalKey = "gulunote.assistant.global." + recoveryScope();
-  const reviewKey = "gulunote.assistant.review." + recoveryScope();
+  const access = recoveryScope();
+  const globalKey = "gulunote.assistant.global." + access;
+  const reviewKey = "gulunote.assistant.review." + access;
   const [reviewBeforeSend, setReviewBeforeSend] = useState(
     () => localStorage.getItem(reviewKey) === "true",
   );
@@ -188,7 +171,6 @@ export function Assistant() {
     ?.answer?.evidence.find((e) => e.id === citation?.id);
   const historyGeneration = useRef(0);
   const pageGeneration = useRef(0);
-  const access = recoveryScope();
   function invalidateHistoryReads() {
     // A denial on either route supersedes both outstanding reads.
     historyGeneration.current++;
@@ -419,11 +401,7 @@ export function Assistant() {
   function chooseWorkflow(key: keyof typeof workflowPrompts) {
     newTopic();
     setWorkflow(key);
-    setQuestion((text) =>
-      Object.values(workflowPrompts).includes(text)
-        ? workflowPrompts[key]
-        : text,
-    );
+    setQuestion((text) => (prompts.has(text) ? workflowPrompts[key] : text));
   }
   const startNew = async () => {
     if (
@@ -1191,46 +1169,28 @@ export function Assistant() {
                     : "从笔记中查找答案，或选择任务和项目一起分析。"}
               </p>
               <div className="prompt-suggestions">
-                {includeGlobal && (
-                  <button
-                    className="secondary"
-                    disabled={
-                      !!question.trim() &&
-                      !Object.values(workflowPrompts).includes(question)
-                    }
-                    onClick={() => {
-                      chooseWorkflow("general");
-                      setQuestion(
-                        "总结近一年的任务进展，梳理未完成的事项并给出下一步建议。",
-                      );
-                      input.current?.focus();
-                    }}
-                  >
-                    <Icon name="tasks" />
-                    任务总结
-                  </button>
-                )}
-                {(["compare", "decisions", "weekly"] as const).map((key) => (
-                  <button
-                    className="secondary"
-                    key={key}
-                    onClick={() => {
-                      chooseWorkflow(key);
-                      input.current?.focus();
-                    }}
-                  >
-                    <Icon
-                      name={
-                        {
-                          compare: "layers",
-                          decisions: "history",
-                          weekly: "calendar",
-                        }[key]
-                      }
-                    />
-                    {conversationPurposes[key]}
-                  </button>
-                ))}
+                {suggestions.map(([key, icon]) => {
+                  const summary = key === "general";
+                  if (summary && !includeGlobal) return null;
+                  return (
+                    <button
+                      className="secondary"
+                      key={key}
+                      disabled={summary && !!question.trim() && !prompts.has(question)}
+                      onClick={() => {
+                        chooseWorkflow(key);
+                        if (summary)
+                          setQuestion(
+                            "总结近一年的任务进展，梳理未完成的事项并给出下一步建议。",
+                          );
+                        input.current?.focus();
+                      }}
+                    >
+                      <Icon name={icon} />
+                      {summary ? "任务总结" : conversationPurposes[key]}
+                    </button>
+                  );
+                })}
               </div>
             </div>
           )}
@@ -1393,8 +1353,9 @@ export function Assistant() {
             chooseGlobal(false);
             setScope("objects");
             setSelected(ids("note"));
-            setTaskIds(ids("task"));
-            setIncludeTasks(ids("task").length > 0);
+            const tasks = ids("task");
+            setTaskIds(tasks);
+            setIncludeTasks(tasks.length > 0);
             setProjectIds(ids("project"));
             setPdfIds([]);
             setPageInputs({});
