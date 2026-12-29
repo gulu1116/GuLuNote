@@ -10,7 +10,8 @@ from app.core.types import digest
 parser = MarkdownIt("commonmark", {"html": False})
 
 
-BOX = re.compile(r"^((?:[ \t]*>[ \t]*)*[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+)?)\[([ xX])\](?:[ \t]+|$)(.*)")
+CHECKBOX = re.compile(r"\[([ xX])\](?:[ \t]+|$)")
+BOX = re.compile(r"^((?:[ \t]*>[ \t]*)*[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+)?)" + CHECKBOX.pattern + "(.*)")
 TEMPLATES = {"模板", "模板示例", "模板示范", "Templates", "Template"}
 
 
@@ -33,20 +34,21 @@ def checkboxes(markdown, tokens=None):
             if heading in TEMPLATES:
                 template_level = template_level or level
             continue
-        if template_level:
+        if template_level or "[" not in token.content:
             continue
         first, fragments = source_fragments(token, lines.__getitem__)
+        multiline_code = len(fragments) > 1 and "`" in token.content and any(
+            child.type == "code_inline" for child in token.children or ()
+        )
         for offset, fragment in enumerate(fragments):
-            if not re.match(r"^\[[ xX]\](?:[ \t]|$)", fragment):
+            if not CHECKBOX.match(fragment):
                 continue
             pos = first + offset
             raw = lines[pos]
             match = BOX.match(raw)
             if not match or not match[1].strip():
                 continue
-            if offset and (">" not in match[1] or any(
-                child.type == "code_inline" for child in token.children or []
-            )):
+            if offset and (multiline_code or ">" not in match[1]):
                 continue
             text = match[3]
             yield dict(position=pos, heading=heading, excerpt=text,

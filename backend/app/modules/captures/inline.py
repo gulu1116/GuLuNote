@@ -100,8 +100,8 @@ def verified_line(conn, lid, kind, sid, revision, body, cmd):
         t.c.line_hash == cmd.line_hash, t.c.checked == cmd.checked_before,
         t.c.source_revision == revision,
     )).mappings().first()
-    current = next((r for r in checkboxes(body) if row and r["position"] == row["position"]), None)
-    require(row and current and current["line_hash"] == row["line_hash"]
+    current = row and next((r for r in checkboxes(body) if r["position"] == row["position"]), None)
+    require(current and current["line_hash"] == row["line_hash"]
             and current["excerpt"] == row["excerpt"] and current["checked"] == row["checked"],
             "REVISION_CONFLICT",
             "Reopen the source and check the original line")

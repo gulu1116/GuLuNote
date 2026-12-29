@@ -110,6 +110,27 @@ def test_selected_line_undo_and_second_target(client):
     assert data(client.get(API + "/notes/" + one["target_id"]))["id"] == note["id"]
 
 
+def test_unknown_checkbox_conflicts_without_rescanning_the_document(client, monkeypatch):
+    from app.modules.captures import inline
+
+    source = capture(client, "> [ ] 事项\n" * 25)
+    row = group(client, source["id"])["items"][0]
+    command = prepare(client, source, line=row)
+    scans = []
+    parse = inline.checkboxes
+
+    def record(text):
+        scans.append(text)
+        return parse(text)
+
+    monkeypatch.setattr(inline, "checkboxes", record)
+    response = client.post(API + "/conversions", json={**command, "line_id": uid()})
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "REVISION_CONFLICT"
+    assert not scans
+    assert group(client, source["id"])["origin"]["markdown"] == source["markdown"]
+
+
 def test_concurrent_line_change_and_document_reorder(client):
     note = data(client.post(API + "/notes", json={**scope(client), "operation_id": uid(),
         "title": "行定位", "markdown": "- [ ] A\n- [ ] B\n- [ ] A\n\n~~~\n- [ ] code\n~~~"}))

@@ -12,6 +12,27 @@ def test_checkbox_toggle_keeps_whitespace_lines_and_code_intact():
     assert toggle(source, rows[1], False) == source.replace("[x] 后续", "[ ] 后续")
 
 
+def test_quoted_todos_check_for_inline_code_at_most_once_per_block():
+    from app.modules.notes.document_parser import parser
+
+    class Counted(list):
+        scans = 0
+
+        def __iter__(self):
+            self.scans += 1
+            return super().__iter__()
+
+    body = "\r\n".join(f"> [ ] 第{i}行" for i in range(80))
+    for suffix, count in (("", 80), ("\r\n> `代码 [ ] 示例`", 1), (r" \`", 80)):
+        source = body + suffix
+        tokens = parser.parse(source)
+        block, = (token for token in tokens if token.type == "inline")
+        block.children = Counted(block.children)
+        rows = list(checkboxes(source, tokens))
+        assert [row["position"] for row in rows] == list(range(count))
+        assert block.children.scans <= 1
+
+
 def test_only_real_markdown_checkboxes_are_indexed():
     source = r"""# 正文
 - [ ] 同名
