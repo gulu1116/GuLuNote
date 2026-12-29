@@ -32,15 +32,15 @@ def describe(tx, note):
         events.c.library_id == tx.lid, events.c.epoch == tx.epoch,
         events.c.entity_type == "note", events.c.entity_id == note["id"],
         events.c.after_revision == int(row["revision"])))
-    return with_details(tx.conn, row, proof, event_id, tx.head["tree_revision"])
+    return with_details(tx, row, proof, event_id)
 
 
-def with_details(conn, row, proof, event_id, tree_revision):
+def with_details(tx, row, proof, event_id=None):
     nid = row["id"]
     return {
         **row, **proof, "event_id": event_id,
-        **tag_details(conn, [nid], tag_library=row["library_id"])[nid],
-        "tree_revision": str(tree_revision),
+        **tag_details(tx.conn, [nid], tag_library=row["library_id"])[nid],
+        "tree_revision": str(tx.head["tree_revision"]),
     }
 
 
@@ -212,4 +212,4 @@ def recovery(db, tx, note, cmd, confirm=False):
                         delta={"version_id": version["id"], "snapshot_id": snapshot})
     row = service.public(restored)
     result = dict(id=nid, revision=row["revision"], snapshot_id=snapshot, event_id=event_id)
-    return {**result, **with_details(tx.conn, row, sign(row), event_id, tx.head["tree_revision"])}
+    return {**result, **with_details(tx, row, sign(row), event_id)}

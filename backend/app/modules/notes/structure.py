@@ -10,7 +10,8 @@ from app.infrastructure.schema import events
 from app.http import response
 from app.modules.properties import NOTE_FIELDS
 from .commands import Metadata
-from . import editing, lifecycle
+from . import editing, lifecycle, service
+from .proofs import note_proof
 
 
 class Undo(Expected):
@@ -35,35 +36,35 @@ def changes(event):
             if k in FIELDS and isinstance(pair, list) and len(pair) == 2}
 
 
-def history(conn, library, row):
+def history(tx, row):
     later = set()
     expected = int(row["revision"])
     current = {**row, "archived": bool(row["archived_at"])}
-    query = select(events).where(
-        events.c.library_id == library["id"], events.c.epoch == library["epoch"],
+    query = select(
+        events.c.id, events.c.action, events.c.delta, events.c.before_revision, events.c.after_revision,
+        events.c.source, events.c.operation_id, events.c.effective_at,
+    ).where(
+        events.c.library_id == tx.lid, events.c.epoch == tx.epoch,
         events.c.entity_type == "note", events.c.entity_id == row["id"],
         events.c.after_revision.is_not(None)
     ).order_by(events.c.after_revision.desc(), events.c.id).limit(100)
-    for event in conn.execute(query).mappings():
+    for event in tx.conn.execute(query).mappings():
         if event["after_revision"] != expected:
             break  # No proof of intervening changes.
         action = event["action"]
         if action not in ("metadata", "favorite", "pin", "archive", "restore", "save", "tags"):
             break
-        pairs = changes(event)
-        for field, (before, after) in pairs.items():
-            if action in ("save", "restore"):
-                continue
-            yield dict(event_id=event["id"], field=field, before=before, after=after,
-                       available=field not in later and current[field] == after,
-                       source=event["source"], time=iso(event["effective_at"]),
-                       batch_id=event["delta"].get("batch_id"), operation_id=event["operation_id"])
+        pairs, delta = changes(event), event["delta"]
+        if action not in ("save", "restore"):
+            for field, (before, after) in pairs.items():
+                yield dict(event_id=event["id"], field=field, before=before, after=after,
+                           available=field not in later and current[field] == after,
+                           source=event["source"], time=iso(event["effective_at"]),
+                           batch_id=delta.get("batch_id"), operation_id=event["operation_id"]), delta
         later.update(pairs)
         if action == "tags":
             later.add("tag_ids")
-        if action == "restore" or (action == "save" and "title_changed" not in event["delta"]):
-            later.add("title")
-        if event["delta"].get("title_changed"):
+        if action == "restore" or delta.get("title_changed", action == "save"):
             later.add("title")
         expected = event["before_revision"]
 
@@ -72,8 +73,8 @@ def undo(tx, note, cmd):
     nid = note["id"]
     row = editing.describe(tx, note)
     check(cmd, row, cmd.expected_revision)
-    change = next((item for item in history(tx.conn, tx.library, row)
-                   if item["event_id"] == cmd.event_id and item["field"] == cmd.field), None)
+    change, delta = next(((item, delta) for item, delta in history(tx, row)
+                          if item["event_id"] == cmd.event_id and item["field"] == cmd.field), (None, None))
     require(change and change["available"], "FIELD_CHANGED", "这个字段已被修改，请保留后续变更")
     field, before = cmd.field, change["before"]
     link = {k: change[k] for k in ("event_id","operation_id","batch_id")}
@@ -86,11 +87,11 @@ def undo(tx, note, cmd):
                  delta={field:[row[field], before], "undo_of":link})
     else:
         values = {}
-        if field == "title":
-            values["title"] = before
-        elif field in NOTE_FIELDS:
+        manual = None
+        if field == "title" or field in NOTE_FIELDS:
             values[field] = before
         elif field == "folder_id":
+            manual = delta.get("manual_folder", [row["manual_folder"]])[0]
             values.update(target_folder_id=before, expected_tree_revision=cmd.expected_tree_revision)
         else:
             values.update(add_tag_ids=sorted(set(before)-set(row["tag_ids"])),
@@ -98,11 +99,6 @@ def undo(tx, note, cmd):
         # 只允许恢复原事件中记录的未知旧码，外部输入仍须通过白名单。
         patch = Metadata(**cmd.model_dump(exclude={"field","event_id","expected_tree_revision"}))
         patch = patch.model_copy(update=values)
-        manual = None
-        if field == "folder_id":
-            delta = tx.conn.scalar(select(events.c.delta).where(
-                events.c.library_id == tx.lid, events.c.id == cmd.event_id))
-            manual = delta.get("manual_folder", [row["manual_folder"]])[0]
         return editing.patch(tx, row, patch, undo_of=link, manual=manual)
     return editing.detail(tx, nid)
 
@@ -114,10 +110,12 @@ def register(app, write):
     def listing(id: str, request: Request):
         with db.snapshot() as conn:
             library = db.identity(conn)
-            row = editing.detail(SignedSnapshot(db, conn, library), id)
-            return response(request, dict(items=list(history(conn, library, row)),
-                                         revision=row["revision"], library_epoch=library["epoch"],
-                                         tree_revision=row["tree_revision"], library_id=library["id"]))
+            tx = SignedSnapshot(db, conn, library)
+            note = service.public(service.get(conn, tx.lid, id, body=False))
+            row = editing.with_details(tx, note, note_proof(tx, note))
+            return response(request, dict(items=[item for item, _ in history(tx, row)],
+                                         revision=row["revision"], library_epoch=tx.epoch,
+                                         tree_revision=row["tree_revision"], library_id=tx.lid))
 
     @app.post("/api/v1/notes/{id}/structure/undo")
     def apply(id: str, cmd: Undo, request: Request):

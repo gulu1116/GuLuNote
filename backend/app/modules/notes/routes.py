@@ -93,8 +93,8 @@ def register(app):
     tag_changes.register(app)
     db = app.state.db
 
-    def write_note(request, cmd, id, action):
-        return write_command(request, cmd, action, read_guard=lambda tx: service.get(tx.conn, tx.lid, id))
+    def write_note(request, cmd, id, action, *, body=True):
+        return write_command(request, cmd, action, read_guard=lambda tx: service.get(tx.conn, tx.lid, id, body=body))
 
     from . import structure
     structure.register(app, write_note)
@@ -206,7 +206,7 @@ def register(app):
             check(cmd, note_proof(tx, row), cmd.expected_revision)
             return lifecycle.archive(tx, row, cmd.value)
 
-        return write_note(request, cmd, id, action)
+        return write_note(request, cmd, id, action, body=False)
 
     @app.post("/api/v1/recycle-previews")
     def recycle_preview(cmd: Preview, request: Request):
@@ -385,7 +385,7 @@ def register(app):
 
     @app.post("/api/v1/notes/{id}/move")
     def move(id: str, cmd: Move, request: Request):
-        return write_note(request, cmd, id, refresh)
+        return write_note(request, cmd, id, refresh, body=False)
 
     def flag(request, id, cmd, kind, field):
         def action(tx, note):
@@ -402,7 +402,7 @@ def register(app):
             )
             return {**sign(updated), field: updated[field]}
 
-        return write_note(request, cmd, id, action)
+        return write_note(request, cmd, id, action, body=False)
 
     @app.put("/api/v1/notes/{id}/favorite")
     def favorite(id: str, cmd: FlagTarget, request: Request):
@@ -414,7 +414,7 @@ def register(app):
 
     @app.put("/api/v1/notes/{id}/tags")
     def set_tags(id: str, cmd: Tags, request: Request):
-        return write_note(request, cmd, id, refresh)
+        return write_note(request, cmd, id, refresh, body=False)
 
     @app.get("/api/v1/tags")
     def get_tags(request: Request):

@@ -6,7 +6,7 @@ from sqlalchemy import select
 from app.infrastructure.schema import events
 
 
-def test_structure(client, db):
+def test_structure(client, db, sql_calls):
     boot = client.get("/api/v1/bootstrap").json()["data"]
     client.headers["x-csrf-token"] = boot["csrf_token"]
     root = next(s["root_folder_id"] for s in boot["sections"] if s["code"] == "work")
@@ -20,7 +20,13 @@ def test_structure(client, db):
                     expected_revision=item["revision"], **fields)
 
     def history():
-        return client.get(path+"/structure").json()["data"]["items"]
+        sql_calls.clear()
+        items = client.get(path+"/structure").json()["data"]["items"]
+        assert not any("notes.markdown" in sql for sql in sql_calls)
+        assert all(set(item) == {
+            "event_id", "field", "before", "after", "available", "source", "time", "batch_id", "operation_id",
+        } for item in items)
+        return items
 
     def undo(change):
         return command(row, event_id=change["event_id"], field=change["field"],
@@ -49,7 +55,9 @@ def test_structure(client, db):
     assert result["tags"] == [] and result["title"] == "A" and result["markdown"] == "content"
     for flag,field in [("favorite","is_favorite"),("pin","is_pinned"),("archive","archived_at")]:
         row = client.get(path).json()["data"]
+        sql_calls.clear()
         assert client.put(path+"/"+flag,json=command(row,value=True)).status_code == 200
+        assert not any("notes.markdown" in sql for sql in sql_calls)
         row = client.get(path).json()["data"]
         assert row[field]
         result = client.post(url,json=undo(history()[0])).json()["data"]
@@ -63,6 +71,47 @@ def test_structure(client, db):
     assert client.post(url,json=dict(move,expected_tree_revision="99999")).status_code == 409
     result = client.post(url,json=move).json()["data"]
     assert result["folder_id"] == root and result["manual_folder"] == original_manual
+
+
+def test_structure_respects_history_limit_revision_gaps_and_legacy_saves(client, db):
+    from app.infrastructure.uow import locked_tx
+    from app.modules.notes.schema import notes
+    from test_notes import post
+
+    row = post(client, "/notes", title="现在", markdown="正文").json()["data"]
+    nid = row["id"]
+    path = f"/api/v1/notes/{nid}/structure"
+    with db.engine.begin() as conn:
+        tx = locked_tx(db, conn)
+        ids = [
+            tx.event("note", nid, "metadata", i, i + 1, item=i,
+                     delta={"title": ["之前", "现在"] if i % 2 else ["现在", "之前"]})
+            for i in range(1, 102)
+        ]
+        conn.execute(notes.update().where(notes.c.id == nid).values(revision=102))
+
+    def history():
+        return client.get(path).json()["data"]["items"]
+
+    items = history()
+    assert [item["event_id"] for item in items] == ids[:0:-1]
+    assert [item["available"] for item in items] == [True] + [False] * 99
+    with db.engine.begin() as conn:
+        tx = locked_tx(db, conn)
+        last = tx.event("note", nid, "save", 102, 103, delta={"body_changed": True})
+        conn.execute(notes.update().where(notes.c.id == nid).values(revision=103))
+
+    assert not history()[0]["available"]
+    for action, available in (("save", True), ("restore", False)):
+        with db.engine.begin() as conn:
+            conn.execute(events.update().where(events.c.id == last).values(
+                action=action, delta={"title_changed": False}))
+        result = history()
+        assert result[0]["event_id"] == ids[-1] and result[0]["available"] is available
+
+    with db.engine.begin() as conn:
+        conn.execute(notes.update().where(notes.c.id == nid).values(revision=104))
+    assert history() == []
 
 
 @pytest.mark.parametrize("rename", [False, True])
