@@ -54,5 +54,5 @@ def expire(tx, at):
         # These disjoint groups were selected under the same library lock. There is no client round trip.
         with lifecycle.availability(tx, members, False):
             for scope in groups:
-                service.mark_deleting(tx, scope, uid())
+                lifecycle.mark_deleting(tx, scope, uid())
     return len(groups)

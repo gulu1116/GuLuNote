@@ -1,12 +1,10 @@
 """原读取、属性差量和覆盖前保护。所有写入在库头锁内执行。"""
 
-from datetime import timedelta
-
 from sqlalchemy import delete, select, update
 
 from app.platform.files import file_sha256
 from app.core.errors import require
-from app.core.types import content_hash, digest, iso, name_parts, now, uid
+from app.core.types import content_hash, digest, iso, name_parts, uid
 from app.infrastructure.edit import check
 from app.modules.notes.proofs import note_proof
 from app.infrastructure.schema import events, heads
@@ -17,7 +15,8 @@ from app.modules.search.indexing import index
 from app.modules.properties import NOTE_FIELDS
 from . import service
 from .document_parser import linked_assets, parse
-from .schema import notes, previews, versions
+from .previews import issue, matches
+from .schema import notes, versions
 
 
 def detail(db, conn, library, nid):
@@ -184,18 +183,11 @@ def recovery(db, tx, note, cmd, confirm=False):
     missing = sorted(ids - originals.keys())
     signature = digest([current["edit_token"], version["id"], version["content_hash"], originals])
     if not confirm:
-        token, expires = uid(), now() + timedelta(minutes=5)
-        tx.conn.execute(previews.insert().values(
-            id=token, library_id=tx.lid, epoch=tx.epoch, target_type="restore",
-            target_id=nid, dependency_hash=signature, expires_at=expires))
+        token, expires = issue(tx, "restore", nid, signature)
         return dict(preview_token=token, expires_at=iso(expires), missing=missing,
                     current_revision=current["revision"], version_id=version["id"],
                     title=version["title"], content_hash=version["content_hash"])
-    token = tx.conn.scalar(select(previews.c.id).where(
-        previews.c.id == cmd.preview_token, previews.c.library_id == tx.lid,
-        previews.c.epoch == tx.epoch, previews.c.target_type == "restore",
-        previews.c.target_id == nid, previews.c.dependency_hash == signature,
-        previews.c.expires_at > now()))
-    require(token and not missing, "PREVIEW_CHANGED", "Recheck the version and attachments")
+    require(matches(tx, cmd.preview_token, "restore", nid, signature) and not missing,
+            "PREVIEW_CHANGED", "Recheck the version and attachments")
     result = service.restore(tx, current, version, cmd.operation_id, previous_ids, document)
     return {**result, **detail(db, tx.conn, tx.library, nid)}

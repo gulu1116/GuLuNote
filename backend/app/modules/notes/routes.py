@@ -480,4 +480,4 @@ def register(app):
 
     @app.post("/api/v1/deletions")
     def deletion(cmd: Delete, request: Request):
-        return write_command(request, cmd, lambda tx: service.delete_confirm(tx, cmd))
+        return write_command(request, cmd, lambda tx: lifecycle.delete_confirm(tx, cmd))

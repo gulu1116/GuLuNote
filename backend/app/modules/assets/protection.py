@@ -1,15 +1,15 @@
 """清理原件独立于移除正文链接和解除附件关系。"""
 
-from datetime import timedelta
 from typing import Literal
 from uuid import UUID, uuid5
 from fastapi import Request
 from sqlalchemy import select, delete, update
-from app.core.types import Command, uid, now, digest
+from app.core.types import Command, digest
 from app.core.errors import require
 from app.http import response, write_command
 from app.modules.notes import service as notes
-from app.modules.notes.schema import previews, versions
+from app.modules.notes.previews import issue, matches
+from app.modules.notes.schema import versions
 from app.modules.notes.document_parser import linked_assets
 from app.worker.jobs import enqueue
 from .schema import refs, assets
@@ -65,17 +65,11 @@ def review(tx, cmd, confirm=False):
     require(asset, "NOT_FOUND", "File unavailable", 404)
     reasons, signature = dependencies(tx, asset)
     if not confirm:
-        token = uid()
-        tx.conn.execute(previews.insert().values(
-            id=token, library_id=tx.lid, epoch=tx.epoch, target_type="original", target_id=cmd.asset_id,
-            dependency_hash=signature, expires_at=now()+timedelta(minutes=5)))
+        token, _ = issue(tx, "original", cmd.asset_id, signature)
         return dict(preview_token=token, protected=reasons, file_name=asset["original_name"],
                     sha256=asset["sha256"], bytes=asset["bytes"])
-    require(not reasons and tx.conn.scalar(select(previews.c.id).where(
-        previews.c.id == cmd.preview_token, previews.c.target_type == "original",
-        previews.c.library_id == tx.lid, previews.c.epoch == tx.epoch,
-        previews.c.target_id == cmd.asset_id, previews.c.expires_at > now(),
-        previews.c.dependency_hash == signature)), "ASSET_IN_USE", "Review file dependencies")
+    require(not reasons and matches(tx, cmd.preview_token, "original", cmd.asset_id, signature),
+            "ASSET_IN_USE", "Review file dependencies")
     tx.conn.execute(update(assets).where(assets.c.id == cmd.asset_id).values(state="delete_pending"))
     job = enqueue(tx, "asset_delete", {"asset_id":cmd.asset_id,"review":signature},
                   "asset_delete:"+cmd.preview_token)
@@ -126,19 +120,12 @@ def device_guard(db, tx, nid, cmd):
     signature = digest([tx.lid, tx.epoch, nid, holder, row["edit_token"], dependencies_before,
                         [(a["id"], a["sha256"], a["state"]) for a in selected]])
     if cmd.action == "preview_release":
-        token = uid()
-        tx.conn.execute(previews.insert().values(
-            id=token, library_id=tx.lid, epoch=tx.epoch, target_type="draft_release", target_id=nid,
-            dependency_hash=signature, expires_at=now()+timedelta(minutes=5)))
+        token, _ = issue(tx, "draft_release", nid, signature)
         return {"preview_token": token, "files": [
             dict(id=a["id"], name=a["original_name"], sha256=a["sha256"], bytes=a["bytes"],
                  protected=dependencies(tx,a)[0]) for a in selected]}
-    preview = tx.conn.execute(delete(previews).where(
-        previews.c.id == cmd.preview_token, previews.c.target_type == "draft_release",
-        previews.c.library_id == tx.lid, previews.c.epoch == tx.epoch,
-        previews.c.target_id == nid, previews.c.expires_at > now(),
-        previews.c.dependency_hash == signature))
-    require(preview.rowcount == 1, "PREVIEW_CHANGED", "Recheck the draft impact")
+    require(matches(tx, cmd.preview_token, "draft_release", nid, signature, consume=True),
+            "PREVIEW_CHANGED", "Recheck the draft impact")
     release(tx, nid, holder)
     return {"released": len(selected), "files": [
         dict(id=a["id"], protected=dependencies(tx, a)[0]) for a in selected]}

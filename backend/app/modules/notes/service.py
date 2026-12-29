@@ -6,12 +6,12 @@ from app.modules.catalog.schema import folders, sections, closure, note_tags
 from app.modules.catalog.queries import blocked_descendants
 from app.modules.catalog.service import folder, require_folder
 from app.modules.search.indexing import index
-from app.worker.jobs import enqueue, publish
+from app.worker.jobs import publish
 from app.modules.writing.progress import achieve, record
 from .commands import NoteDraft
 from .history_limit import rotate
 from .document_parser import Markdown, linked_assets
-from .schema import notes, versions, previews
+from .schema import notes, versions
 
 save_hooks = []
 version_hooks = []
@@ -236,45 +236,6 @@ def restore(tx, current, version, op, previous_ids, document):
     event_id = tx.event("note", id, "restore", revision - 1, revision,
              delta={"version_id": version["id"], "snapshot_id": snapshot})
     return {"id": id, "revision": str(revision), "snapshot_id": snapshot, "event_id": event_id}
-
-
-def delete_confirm(tx, cmd):
-    p = (
-        tx.conn.execute(
-            select(previews).where(
-                previews.c.id == cmd.preview_token,
-                previews.c.library_id == tx.lid,
-                previews.c.epoch == tx.epoch,
-            )
-        )
-        .mappings()
-        .first()
-    )
-    require(p and p["target_type"] in {"note", "folder", "trash_note", "trash_folder"} and p["expires_at"] > now(), "TREE_CHANGED", "删除预览已过期")
-    from . import impact
-
-    scope = impact.load(tx, p["target_type"], p["target_id"])
-    h, _ = impact.evaluate(tx, [scope])[scope.id]
-    require(h == p["dependency_hash"], "TREE_CHANGED", "内容或附件已改变，请重新预览")
-    return mark_deleting(tx, scope, cmd.operation_id)
-
-
-def mark_deleting(tx, scope, operation_id):
-    from .lifecycle import availability
-
-    fs, ns = list(scope.folders), list(scope.notes)
-    with availability(tx, ns, False):
-        tx.conn.execute(update(notes).where(notes.c.id.in_(ns)).values(state="deleting"))
-        if fs:
-            tx.conn.execute(update(folders).where(folders.c.id.in_(fs)).values(state="deleting"))
-        if ns:
-            for hook in delete_hooks:
-                hook(tx, ns)
-            for id in ns:
-                tx.change("note", id, 0, "delete")
-    tx.bump_tree()
-    jid = enqueue(tx, "delete", {"notes": ns, "folders": fs}, "delete:" + operation_id)
-    return {"deletion_job_id": jid, "state": "deleting"}
 
 
 def cleanup(db, job):

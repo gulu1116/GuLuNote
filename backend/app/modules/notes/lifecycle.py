@@ -1,14 +1,15 @@
-"""Reversible visibility changes; attachments and content remain intact."""
+"""Reversible visibility changes and confirmed, queued deletion."""
 
 from contextlib import contextmanager
-from datetime import timedelta
 from sqlalchemy import select, update
 from app.core.errors import require
-from app.core.types import now, uid, iso
+from app.core.types import now, iso
 from app.modules.catalog import service as catalog
 from app.modules.catalog.schema import folders, sections
 from .schema import notes, previews
-from . import impact
+from . import impact, service
+from .previews import issue, matches
+from app.worker.jobs import enqueue
 
 
 @contextmanager
@@ -33,13 +34,38 @@ def availability(tx, ids, available):
 def preview(tx, kind, target, *, recycling=False):
     scope = impact.load(tx, kind, target, recycling=recycling)
     signature, counts = impact.evaluate(tx, [scope])[target]
-    token, expires = uid(), now() + timedelta(minutes=5)
-    tx.conn.execute(previews.insert().values(
-        id=token, library_id=tx.lid, epoch=tx.epoch, target_type="recycle_" + kind if recycling else kind,
-        target_id=target, dependency_hash=signature, expires_at=expires))
+    token, expires = issue(tx, "recycle_" + kind if recycling else kind, target, signature)
     if recycling:
         return dict(counts, preview_token=token, expected_revision=str(scope.revision), expires_at=iso(expires))
     return {"preview_token": token, **counts, "warning": "永久删除，没有回收站"}
+
+
+def delete_confirm(tx, cmd):
+    p = tx.conn.execute(select(previews).where(
+        previews.c.id == cmd.preview_token, previews.c.library_id == tx.lid, previews.c.epoch == tx.epoch,
+    )).mappings().first()
+    require(p and p["target_type"] in {"note", "folder", "trash_note", "trash_folder"}
+            and p["expires_at"] > now(), "TREE_CHANGED", "删除预览已过期")
+    scope = impact.load(tx, p["target_type"], p["target_id"])
+    h, _ = impact.evaluate(tx, [scope])[scope.id]
+    require(h == p["dependency_hash"], "TREE_CHANGED", "内容或附件已改变，请重新预览")
+    return mark_deleting(tx, scope, cmd.operation_id)
+
+
+def mark_deleting(tx, scope, operation_id):
+    fs, ns = list(scope.folders), list(scope.notes)
+    with availability(tx, ns, False):
+        tx.conn.execute(update(notes).where(notes.c.id.in_(ns)).values(state="deleting"))
+        if fs:
+            tx.conn.execute(update(folders).where(folders.c.id.in_(fs)).values(state="deleting"))
+        if ns:
+            for hook in service.delete_hooks:
+                hook(tx, ns)
+            for id in ns:
+                tx.change("note", id, 0, "delete")
+    tx.bump_tree()
+    jid = enqueue(tx, "delete", {"notes": ns, "folders": fs}, "delete:" + operation_id)
+    return {"deletion_job_id": jid, "state": "deleting"}
 
 
 def archive(tx, note, value, *, batch_id=None, undo_of=None):
@@ -60,11 +86,8 @@ def archive(tx, note, value, *, batch_id=None, undo_of=None):
 def trash(tx, id, kind, cmd):
     scope = impact.load(tx, kind, id, recycling=True)
     signature, _ = impact.evaluate(tx, [scope])[id]
-    require(tx.conn.scalar(select(previews.c.id).where(
-        previews.c.id == cmd.preview_token, previews.c.library_id == tx.lid,
-        previews.c.epoch == tx.epoch, previews.c.target_type == "recycle_"+kind,
-        previews.c.target_id == id, previews.c.dependency_hash == signature,
-        previews.c.expires_at > now())), "PREVIEW_CHANGED", "Recheck affected items")
+    require(matches(tx, cmd.preview_token, "recycle_" + kind, id, signature),
+            "PREVIEW_CHANGED", "Recheck affected items")
     require(scope.revision == int(cmd.expected_revision), "REVISION_CONFLICT", "对象已变化，请刷新")
     return recycle(tx, scope)
 
