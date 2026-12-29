@@ -1,3 +1,4 @@
+import { useSubmission } from "../hooks/submission";
 import { memo, useEffect, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import { api, capabilities, write } from "../data/session";
@@ -77,10 +78,9 @@ const Address = memo(function Address({
 export function RuntimeAccess() {
   const local = capabilities()?.management === true;
   const [status, setStatus] = useState<Access>();
-  const [error, setError] = useState("");
+  const { busy, error, setError, submit } = useSubmission();
   const [connectionError, setConnectionError] = useState("");
   const [pending, setPending] = useState<"enable" | "disable">();
-  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     if (busy) return;
@@ -131,18 +131,12 @@ export function RuntimeAccess() {
   const network = status?.network;
   const ready =
     status?.state === "running" && (!network || network.state === "ready");
-  async function toggle() {
-    setBusy(true);
-    setError("");
+  function toggle() {
     const action = enabled ? "disable" : "enable";
-    try {
-      await write("/runtime/lan", { action });
-      setPending(action);
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
+    return submit(
+      () => write("/runtime/lan", { action }),
+      () => setPending(action),
+    );
   }
 
   return (

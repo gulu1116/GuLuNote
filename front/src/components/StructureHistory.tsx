@@ -1,3 +1,4 @@
+import { useSubmission } from "../hooks/submission";
 import { observeResult } from "../lib/observe";
 import { ask } from "../lib/confirm";
 import { useEffect, useState } from "react";
@@ -24,8 +25,7 @@ export function StructureHistory({
 }) {
   const [result, setResult] =
     useState<Awaited<ReturnType<typeof structureHistory>>>();
-  const [error, setError] = useState(""),
-    [busy, setBusy] = useState(false);
+  const { busy, error, setError, submit } = useSubmission({ clearOnStart: false });
   const { replace } = useLibrary();
   useEffect(() => {
     setResult(undefined);
@@ -44,16 +44,11 @@ export function StructureHistory({
       }))
     )
       return;
-    setBusy(true);
-    try {
+    return submit(async () => {
       await savePendingEditor(note.id);
       replace(await undoStructure(note, result.tree_revision, item));
       onClose();
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
+    });
   }
   return (
     <Modal title="结构变更" onClose={onClose}>

@@ -1,3 +1,4 @@
+import { useSubmission } from "../hooks/submission";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { WorkflowRunner } from "./WorkflowRunner";
@@ -13,9 +14,8 @@ function StudyPreview({
   jobId: string;
   cards: { question: string; answer: string; quote: string }[];
 }) {
-  const [saved, setSaved] = useState(false),
-    [error, setError] = useState(""),
-    [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const { busy, error, setError, submit } = useSubmission({ clearOnStart: false });
   useEffect(() => {
     api("/ai/cards?kind=study&request_id=" + jobId)
       .then((r) => setSaved(r.items.length > 0))
@@ -35,17 +35,12 @@ function StudyPreview({
       <button
         className="primary"
         disabled={saved || busy}
-        onClick={() => {
-          setBusy(true);
-          void writeRecoverable(
-            "/ai/cards",
-            { request_id: jobId, kind: "study" },
-            jobId,
+        onClick={() =>
+          submit(
+            () => writeRecoverable("/ai/cards", { request_id: jobId, kind: "study" }, jobId),
+            () => setSaved(true),
           )
-            .then(() => setSaved(true))
-            .catch((e) => setError(e.message))
-            .finally(() => setBusy(false));
-        }}
+        }
       >
         {saved ? "已加入回顾" : "确认加入学习回顾"}
       </button>{" "}

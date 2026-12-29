@@ -1,3 +1,4 @@
+import { useSubmission } from "../hooks/submission";
 import { copyText } from "../lib/clipboard";
 import { useState } from "react";
 import { type Note } from "../data/types";
@@ -19,14 +20,12 @@ export type EditorSelection = {
 function RewritePreview({ job, note }: { job: WorkflowJob; note: Note }) {
   const { reload, notify } = useLibrary();
   const [draft, setDraft] = useState(job.result_json?.replacement || ""),
-    [operation, setOperation] = useState(""),
-    [busy, setBusy] = useState(false),
-    [error, setError] = useState("");
+    [operation, setOperation] = useState("");
+  const { busy, error, setError, submit } = useSubmission({ clearOnStart: false });
   const stale =
     String(note.revision) !== String(job.selection?.source_revision);
-  const apply = async (action: "replace" | "append") => {
-    setBusy(true);
-    try {
+  const apply = (action: "replace" | "append") =>
+    submit(async () => {
       await savePendingEditor(note.id);
       const r = await writeRecoverable(
         "/ai/selection/apply",
@@ -42,12 +41,7 @@ function RewritePreview({ job, note }: { job: WorkflowJob; note: Note }) {
       setOperation(r.id);
       await reload();
       notify("选段建议已应用，原内容已保留历史版本");
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
   return (
     <section>
       <h3>原选段</h3>
@@ -99,18 +93,15 @@ function RewritePreview({ job, note }: { job: WorkflowJob; note: Note }) {
         <button
           className="secondary"
           disabled={busy}
-          onClick={() => {
-            setBusy(true);
-            void savePendingEditor(note.id)
-              .then(() => write("/ai/selection/" + operation + "/undo"))
-              .then(async () => {
-                await reload();
-                setOperation("");
-                notify("已撤销这次选段整理");
-              })
-              .catch((e) => setError(e.message))
-              .finally(() => setBusy(false));
-          }}
+          onClick={() =>
+            submit(async () => {
+              await savePendingEditor(note.id);
+              await write("/ai/selection/" + operation + "/undo");
+              await reload();
+              setOperation("");
+              notify("已撤销这次选段整理");
+            })
+          }
         >
           撤销这次选段整理
         </button>

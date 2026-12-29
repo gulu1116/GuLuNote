@@ -1,3 +1,4 @@
+import { useSubmission } from "../hooks/submission";
 import { observeResult } from "../lib/observe";
 import { authorization } from "../data/operations";
 import { ask } from "../lib/confirm";
@@ -128,8 +129,7 @@ export function Attachments({
   onFiles: (files: File[]) => Promise<void>;
 }) {
   const { data, run } = useLibrary();
-  const [error, setError] = useState(""),
-    [busy, setBusy] = useState(false);
+  const { busy, error, setError, submit } = useSubmission();
   const [files, setFiles] = useState<
     { id: string; original_name: string }[] | null
   >(null);
@@ -142,12 +142,10 @@ export function Attachments({
     else setError("附件位置已变化，请重新核对");
   }, []);
   const [scan, setScan] = useState<string[]>([]);
-  async function releaseDevice() {
-    setBusy(true);
-    setError("");
-    setScan([]);
-    setFiles(null);
-    try {
+  function releaseDevice() {
+    return submit(async () => {
+      setScan([]);
+      setFiles(null);
       await savePendingEditor(note.id);
       const rows = await reviewDeviceAssets(note, (message) =>
         ask({
@@ -160,16 +158,10 @@ export function Attachments({
       setScan(
         rows.length ? rows : ["本次未解除任何占用，其他设备和未知依赖仍保留。"],
       );
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
+    });
   }
-  async function review(id?: string) {
-    setBusy(true);
-    setError("");
-    try {
+  function review(id?: string) {
+    return submit(async () => {
       if (!note.origin) throw Error("请重新打开原笔记");
       if (id) {
         const body = { ...authorization(note.origin), asset_id: id };
@@ -198,11 +190,7 @@ export function Attachments({
         });
       }
       setFiles((await api("/deletion-previews/originals/" + note.id)).items);
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
+    });
   }
   return (
     <Modal side title="附件" onClose={onClose}>
@@ -318,9 +306,8 @@ export function History({
   );
   const [selected, setSelected] = useState(""),
     [confirm, setConfirm] = useState(false),
-    [error, setError] = useState(""),
-    [busy, setBusy] = useState(false),
     [loading, setLoading] = useState(!demoMode);
+  const { busy, error, setError, submit } = useSubmission({ clearOnStart: false });
   const url = "/notes/" + note.id + "/versions";
   useEffect(() => {
     if (demoMode) return;
@@ -447,17 +434,12 @@ export function History({
               <button
                 className="primary"
                 disabled={busy}
-                onClick={async () => {
-                  setBusy(true);
-                  try {
-                    await onRestore(v.id, { title: v.title, body: v.body! });
-                    onClose();
-                  } catch (e) {
-                    setError((e as Error).message);
-                  } finally {
-                    setBusy(false);
-                  }
-                }}
+                onClick={() =>
+                  submit(
+                    () => onRestore(v.id, { title: v.title, body: v.body! }),
+                    onClose,
+                  )
+                }
               >
                 确认恢复
               </button>

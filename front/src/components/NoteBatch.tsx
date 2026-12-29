@@ -1,3 +1,4 @@
+import { useSubmission } from "../hooks/submission";
 import { useState } from "react";
 import { useLibrary } from "../data/context";
 import { noteBatch } from "../data/commands";
@@ -49,13 +50,10 @@ export function NoteBatch({
     [value, setValue] = useState(true);
   const [preview, setPreview] = useState<Preview>(),
     [ids, setIds] = useState<string[]>([]);
-  const [busy, setBusy] = useState(false),
-    [error, setError] = useState("");
+  const { busy, error, submit } = useSubmission();
   const [failures, setFailures] = useState<Record<string, string>>({});
-  async function submit() {
-    setBusy(true);
-    setError("");
-    try {
+  function processBatch() {
+    return submit(async () => {
       if (!preview) {
         const result = await noteBatch("batch-preview", {
           selected: selection,
@@ -85,11 +83,7 @@ export function NoteBatch({
       setIds([]);
       await reload();
       if (!Object.keys(failed).length) onClose();
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
+    });
   }
   return (
     <Modal title="批量管理" onClose={onClose}>
@@ -215,7 +209,7 @@ export function NoteBatch({
       <button
         className="primary"
         disabled={busy || (!!preview && !ids.length)}
-        onClick={() => void submit()}
+        onClick={processBatch}
       >
         {preview ? "确认选中 " + ids.length + " 篇" : "预览影响"}
       </button>

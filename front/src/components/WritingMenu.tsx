@@ -1,3 +1,4 @@
+import { useSubmission } from "../hooks/submission";
 import { useState } from "react";
 import { useLibrary } from "../data/context";
 import { resolveCreated } from "../data/commands";
@@ -17,9 +18,8 @@ export function WritingMenu({
   onClose: () => void;
 }) {
   const { data, run } = useLibrary();
-  const [query, setQuery] = useState(""),
-    [busy, setBusy] = useState(false),
-    [error, setError] = useState("");
+  const [query, setQuery] = useState("");
+  const { busy, error, setError, submit } = useSubmission({ clearOnStart: false });
   const needle = query.trim().toLocaleLowerCase();
   const references = data!.notes
     .filter(
@@ -34,10 +34,9 @@ export function WritingMenu({
       setError((e as Error).message);
     }
   }
-  async function create() {
+  function create() {
     if (!needle || busy) return;
-    setBusy(true);
-    try {
+    return submit(async () => {
       if ((await prepareLeave("mode")).some((r) => r.status === "needs-action"))
         throw Error("请先保存本机修改");
       const id = uid(),
@@ -48,11 +47,7 @@ export function WritingMenu({
         note: newNote(id, note.section, note.folderId, { title }),
       });
       apply(autoLink(resolveCreated(id), title));
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
+    });
   }
   return (
     <Modal
