@@ -3,10 +3,10 @@ from sqlalchemy import delete, select, update
 from app.core.types import uid, now
 from app.core.errors import require
 from app.modules.notes import service as notes
-from app.modules.projects.relations import check_blockers
 from app.modules.properties import TASK_FIELDS
 from app.modules.reminders import service as reminders
 from .commands import TaskDraft
+from .graph import check_blockers
 from .links import projected, update_availability
 from .schema import tasks, task_links
 from . import dates, schedule

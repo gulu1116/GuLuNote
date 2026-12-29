@@ -7,7 +7,7 @@ from app.core.types import name_parts, now, uid
 from app.infrastructure.schema import id_key
 from app.modules.notes import service as note_service
 from app.modules.notes.commands import NoteDraft
-from app.modules.tasks import service as task_service
+from app.modules.tasks import graph, service as task_service
 from app.modules.tasks.commands import TaskDraft
 from app.modules.tasks.read import OPEN_TASK, find, linked_note_ids
 from app.modules.tasks.schema import tasks
@@ -16,7 +16,7 @@ from app.modules.ai.schema import knowledge_cards as cards
 from app.modules.resources.schema import clips, outcomes
 from . import relations as edges, properties
 from .commands import ProjectChange
-from .schema import areas, projects, project_links as links, relations, values
+from .schema import areas, projects, project_links as links, values
 
 
 def require_target(tx, kind, id):
@@ -27,7 +27,7 @@ def require_target(tx, kind, id):
         require(row["kind"] == "project", "NOT_FOUND", "Not a project card", 404)
     elif kind == "task":
         row = find(tx.conn, tx.lid, id, tasks.c.trashed_at, tasks.c.promoted_project_id)
-        edges.require_active(row)
+        graph.require_active(row)
     elif kind in ("project", "area"):
         edges.subject(tx, kind, id, "id")
     else:
@@ -71,8 +71,8 @@ def details(tx, cmd):
                 pairs = select(projects.c.id, projects.c.parent_id).where(
                     projects.c.library_id == tx.lid, projects.c.parent_id.is_not(None)
                 )
-                _, ancestors = edges.ancestry(cmd.parent_id, tx.conn.execute(pairs))
-                edges.acyclic(cmd.id, ancestors)
+                _, ancestors = graph.ancestry(cmd.parent_id, tx.conn.execute(pairs))
+                graph.acyclic(cmd.id, ancestors)
         info.update(start_date=cmd.start_date, parent_id=cmd.parent_id)
     return info
 
@@ -119,12 +119,12 @@ def close_check(tx, project):
 
 
 def upgrade(tx, cmd):
-    old = edges.require_active(find(tx.conn, tx.lid, cmd.id))
+    old = graph.require_active(find(tx.conn, tx.lid, cmd.id))
     require(
         not old["completed_at"] and not old["cancelled_at"], "INACTIVE_TASK", "Reopen task first"
     )
     tid = old["id"]
-    children = edges.task_owners(tx, edges.open_children(tx, tid))
+    children = edges.task_owners(tx, graph.open_children(tx, tid))
     require(
         children.keys() == cmd.child_actions.keys(),
         "OPEN_CHILDREN",
@@ -145,10 +145,7 @@ def upgrade(tx, cmd):
     history = {key: dict(previous=row["owner"], move=cmd.child_actions[key] == "move")
                for key, row in children.items()}
     if children:
-        tx.conn.execute(delete(relations).where(
-            relations.c.library_id == tx.lid, relations.c.target_id == tid,
-            relations.c.kind == "parent", relations.c.task_id.in_(children),
-        ))
+        graph.unlink(tx, children, tid, "parent")
         edges.move_children(tx, pid, children, history)
     notes = linked_note_ids(tid).add_columns(
         literal(tx.lid), literal("project"), literal(pid), literal("note"), literal("member"),
@@ -158,7 +155,7 @@ def upgrade(tx, cmd):
     ))
     origin = dict(task_id=tid, children=history)
     tx.conn.execute(update(projects).where(projects.c.id == pid).values(origin=origin))
-    edges.bump_task(tx, old, "promote", promoted_project_id=pid)
+    graph.bump_task(tx, old, "promote", promoted_project_id=pid)
     return pid
 
 
@@ -167,7 +164,7 @@ def undo(tx, project, keep):
     source = project["origin"]
     require(source, "NOT_FOUND", "No active promotion", 404)
     tid = source["task_id"]
-    old = find(tx.conn, tx.lid, tid)
+    old = find(tx.conn, tx.lid, tid, *graph.NODE_FIELDS)
     require(old["promoted_project_id"] == pid, "PROMOTION_CHANGED", "Task changed")
     if keep:
         edges.modify(tx, "project", project, "detach_origin", origin=None)
@@ -194,10 +191,10 @@ def undo(tx, project, keep):
         tx.conn.execute(delete(projects).where(projects.c.id == pid))
         tx.change("project", pid, 0, "delete")
         tx.event("project", pid, "undo_promotion", 1, None)
-    edges.bump_task(tx, old, "restore_task", promoted_project_id=None)
+    graph.bump_task(tx, old, "restore_task", promoted_project_id=None)
     if not keep:
         sources = ((child, rows[id_key(child)]) for child in children)
-        edges.connect(tx, sources, tid, dict(old, promoted_project_id=None), "parent")
+        graph.connect(tx, sources, tid, dict(old, promoted_project_id=None), "parent")
     return tid
 
 
@@ -213,10 +210,10 @@ def execute(tx, cmd, enabled):
                 edges.attach(tx, "project", pid, "task", target)
                 edges.modify(tx, "project", project, "add_child")
         a, b = (target, id) if cmd.relation == "parent" else (id, target)
-        edges.relate(tx, a, b, cmd.relation, cmd.remove)
+        graph.relate(tx, a, b, cmd.relation, cmd.remove)
         return {"id": target}
     if action == "complete":
-        old = edges.require_active(find(tx.conn, tx.lid, id))
+        old = graph.require_active(find(tx.conn, tx.lid, id))
         task_service.transition(
             tx, old, "reopen" if old["completed_at"] else "complete", cmd.reason
         )
