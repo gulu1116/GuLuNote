@@ -75,10 +75,10 @@ class Database:
                     )
                 )
 
-    def identity(self, conn):
+    def identity(self, conn, *, identity_only=False):
         from app import __version__
 
-        return self._identity(conn, __version__)
+        return self._identity(conn, __version__, identity_only=identity_only)
 
     def _identity(self, conn, program, *, identity_only=False):
         # 离线维护读取的旧库可能还没有新版业务列。

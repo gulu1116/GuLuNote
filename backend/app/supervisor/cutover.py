@@ -38,7 +38,7 @@ def current(db):
             "Database resolution mismatch",
         )
         snapshot = capture(conn, db.asset_root)
-        db.identity(conn)
+        db.identity(conn, identity_only=True)
         return snapshot
 
 

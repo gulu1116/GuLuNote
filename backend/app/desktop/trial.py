@@ -169,5 +169,5 @@ class SourceDatabase(Database):
             self.engine.dispose()
             raise
 
-    def identity(self, conn):
-        return self._identity(conn, self.trial_program.identity["version"], identity_only=True)
+    def identity(self, conn, *, identity_only=True):
+        return self._identity(conn, self.trial_program.identity["version"], identity_only=identity_only)

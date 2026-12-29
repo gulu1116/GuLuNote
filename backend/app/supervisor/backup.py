@@ -53,7 +53,7 @@ def backup(db, target):
         )
         with db.snapshot() as conn:
             snapshot = capture(conn, db.asset_root)
-            db.identity(conn)
+            db.identity(conn, identity_only=True)
         publish_backup(snapshot, target)
         atomic_json(journal, {"phase": "completed", "sha256": file_sha256(target)})
     return target
