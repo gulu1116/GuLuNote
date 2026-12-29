@@ -284,7 +284,7 @@ def commit(db, tx, id, cmd):
             if replacement:
                 body = rewrite(body, {url: replacement})
         current = notes.get(tx.conn, tx.lid, n["id"])
-        current.update(markdown=body, content_hash=content_hash(title, body))
+        current.update(markdown=body, content_hash=content_hash(current["title"], body))
         for hook in notes.save_hooks:
             hook(tx, current)
         tx.conn.execute(

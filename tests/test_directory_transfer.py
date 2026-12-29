@@ -99,3 +99,17 @@ def test_cross_folder_links_roundtrip_preserves_code_and_references(client, db, 
         client.get("/api/v1/notes/" + nid).json()["data"] for nid in result["imported"]
     )}
     assert copies["来源"]["markdown"] == body.replace(url, "note:" + copies["甲 乙"]["id"], 2)
+
+
+def test_import_hash_matches_normalized_stored_title(client, tmp_path):
+    from app.core.types import content_hash
+    from test_review_regressions import portable
+
+    entries = [{"path": "a.md", "title": "  标题  "}, {"path": "b.md", "title": "  "}]
+    blob = portable(tmp_path, entries, {"a.md": b"a\r\n", "b.md": b"b\n"})
+    plan = post(client, "/imports/prepare", archive_base64=blob).json()["data"]
+    result = post(client, f"/imports/{plan['transfer_id']}/commit",
+                  preview_token=plan["preview_token"]).json()["data"]
+    rows = [client.get("/api/v1/notes/" + nid).json()["data"] for nid in result["imported"]]
+    assert [(r["title"], r["markdown"]) for r in rows] == [("标题", "a\r\n"), ("未命名笔记", "b\n")]
+    assert all(r["content_hash"] == content_hash(r["title"], r["markdown"]) for r in rows)
