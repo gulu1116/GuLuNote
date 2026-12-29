@@ -613,17 +613,21 @@ export function CalendarHeat({
   const box = useLatestPeriod(start, end);
   const first = Date.parse(start),
     last = Date.parse(end);
-  const monday = first - ((new Date(first).getUTCDay() + 6) % 7) * DAY;
+  const offset = (new Date(first).getUTCDay() + 6) % 7;
   const cells: (string | null)[] = [];
-  for (let t = monday; t <= last; t += DAY)
+  for (let t = first - offset * DAY; t <= last; t += DAY)
     cells.push(t < first ? null : iso(t));
   while (cells.length % 7) cells.push(null);
   const weeks = cells.length / 7;
-  const peak = Math.max(1, ...Object.values(values).map(Math.abs));
+  let peak = 1;
+  let recorded = 0;
+  for (const day of Object.keys(values)) {
+    peak = Math.max(peak, Math.abs(values[day]));
+    if (day >= start && day <= end) recorded++;
+  }
   const starts: { col: number; month: string }[] = [];
   for (let w = 0; w < weeks; w++) {
-    const day = cells.slice(w * 7, w * 7 + 7).find(Boolean);
-    const month = day?.slice(0, 7);
+    const month = cells[w ? w * 7 : offset]?.slice(0, 7);
     if (month && month !== starts.at(-1)?.month) starts.push({ col: w, month });
   }
   // 相邻两个月的标签太近时只保留后一个；第一个标签和一月带上年份。
@@ -637,9 +641,6 @@ export function CalendarHeat({
         text: i === 0 || n === 1 ? `${m.month.slice(2, 4)}年${n}月` : `${n}月`,
       };
     });
-  const recorded = Object.keys(values).filter(
-    (d) => d >= start && d <= end,
-  ).length;
   return (
     <div className="heat" data-tone={tone} ref={box}>
       <div className="heat-inner">

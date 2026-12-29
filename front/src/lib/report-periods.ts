@@ -15,13 +15,11 @@ export function reportBuckets(start: string, end: string, dailyLimit = 21) {
           ? "week"
           : "day";
   const list = [];
-  for (
-    let key = normalizePlanDate(unit, start);
-    key && key <= end;
-    key = shiftPlanDate(unit, key, 1)
-  ) {
+  let key = normalizePlanDate(unit, start);
+  while (key && key <= end) {
+    const next = shiftPlanDate(unit, key, 1);
     const first = key < start ? start : key;
-    const last = shiftPlanDate("day", shiftPlanDate(unit, key, 1), -1);
+    const last = unit === "day" ? key : shiftPlanDate("day", next, -1);
     const month = Number(key.slice(5, 7));
     list.push({
       key,
@@ -35,6 +33,7 @@ export function reportBuckets(start: string, end: string, dailyLimit = 21) {
               : `${month}月`
             : Number(first.slice(5, 7)) + "/" + Number(first.slice(8)),
     });
+    key = next;
   }
   return {
     unit,

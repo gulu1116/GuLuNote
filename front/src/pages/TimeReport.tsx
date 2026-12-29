@@ -277,6 +277,8 @@ export default function TimeReport({
     ? requested
     : Object.keys(links)[0];
   const length = spanDays(start, end);
+  const calendar = length > 14;
+  const wordDays = view === "words" && words ? Object.entries(words) : [];
   function select(key: string) {
     const next = new URLSearchParams(params);
     next.set("view", key);
@@ -333,7 +335,7 @@ export default function TimeReport({
             <div>
               {view === "words" ? (
                 <>
-                  {words && !Object.keys(words).length && (
+                  {words && !wordDays.length && (
                     <strong>本期没有字数变化记录。</strong>
                   )}
                   统计笔记正文和已并入日记的速记的净增字数，删除文字会抵扣。导入、改标题和已有笔记的存量不计入。
@@ -696,38 +698,30 @@ export default function TimeReport({
         {view === "words" &&
           words &&
           (() => {
-            const days = Object.keys(words);
-            const trend = series(
-              Object.entries(words).map(([d, n]): [string, number] => [d, n]),
-              start,
-              end,
-              today,
-            );
+            const trend = series(wordDays, start, end, today);
+            const total = wordDays.reduce((sum, [, n]) => sum + n, 0);
             const wide = length > 120;
             // 两周以内柱状图已经逐日显示，不再重复日历。
-            const calendar = length > 14;
             return (
               <>
                 <Kpis
                   items={[
                     {
                       label: "净增字数",
-                      value: formatNumber(
-                        Object.values(words).reduce((x, y) => x + y, 0),
-                      ),
+                      value: formatNumber(total),
                       icon: "edit",
                       tone: "violet",
                     },
                     {
                       label: "写作天数",
-                      value: days.length,
+                      value: wordDays.length,
                       icon: "calendar",
                       tone: "blue",
                       hint: "区间共 " + length + " 天",
                     },
                     {
                       label: "本期首次记录",
-                      value: days[0] || "—",
+                      value: wordDays[0]?.[0] || "—",
                       icon: "history",
                       tone: "slate",
                     },
@@ -777,18 +771,16 @@ export default function TimeReport({
           a &&
           (() => {
             const change = a.minutes - a.previous;
-            const calendar = length > 14;
+            const days = Object.keys(a.days);
+            const totals = Array<number>(7).fill(0);
+            for (const day of days) {
+              totals[(new Date(day).getUTCDay() + 6) % 7] += a.days[day];
+            }
             const weekdays = [..."一二三四五六日"].map((s, i) => ({
               key: "w" + i,
               label: "周" + s,
               title: "周" + s,
-              values: [
-                Object.entries(a.days).reduce(
-                  (n, [day, v]) =>
-                    n + ((new Date(day).getUTCDay() + 6) % 7 === i ? v : 0),
-                  0,
-                ),
-              ],
+              values: [totals[i]],
             }));
             return (
               <>
@@ -802,7 +794,7 @@ export default function TimeReport({
                     },
                     {
                       label: "活跃天数",
-                      value: Object.keys(a.days).length,
+                      value: days.length,
                       icon: "calendar",
                       tone: "blue",
                       hint: "区间共 " + length + " 天",
