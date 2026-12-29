@@ -3,6 +3,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { api, capabilities } from "../data/session";
 import { useLibrary } from "../data/context";
 import { useLibraryDay } from "../hooks/library-day";
+import { groupBy } from "../lib/group-by";
 import { reportBuckets } from "../lib/report-periods";
 import { normalizePlanDate, shiftPlanDate } from "../lib/domain";
 import { Icon, type Tone } from "../components/Primitives";
@@ -30,17 +31,20 @@ const sections = {
   area: "领域",
   time: "时间",
 };
-const statuses: Record<string, string> = {
-  Todo: "待处理",
-  Doing: "进行中",
-  Done: "已完成",
-  Paused: "暂停",
-  Cancelled: "已取消",
-  read: "已读",
-  reading: "在读",
-  unread: "未读",
-  Archived: "归档",
+// The insertion order is also the order used in status charts and project lists.
+const statuses: Record<string, { label: string; tone: Tone }> = {
+  Doing: { label: "进行中", tone: "blue" },
+  Todo: { label: "待处理", tone: "slate" },
+  Paused: { label: "暂停", tone: "amber" },
+  Done: { label: "已完成", tone: "teal" },
+  Cancelled: { label: "已取消", tone: "rose" },
+  Archived: { label: "归档", tone: "slate" },
+  unread: { label: "未读", tone: "amber" },
+  reading: { label: "在读", tone: "blue" },
+  read: { label: "已读", tone: "teal" },
 };
+const statusRank = new Map(Object.keys(statuses).map((key, i) => [key, i]));
+const rank = (status: string) => statusRank.get(status) ?? 99;
 type Item = {
   id: string;
   title: string;
@@ -75,8 +79,6 @@ type Metric = {
   items: Item[];
   value?: string;
   hint?: string;
-  /** status：当前状态构成；type：新增笔记的类型构成。这两类显示在环形图图例中。 */
-  group?: "status" | "type";
   status?: string;
   tone?: Tone;
   icon?: string;
@@ -84,52 +86,14 @@ type Metric = {
 };
 type Action = "create" | "complete" | "save" | "read";
 
-const kindTone: Record<string, Tone> = {
-  task: "blue",
-  note: "violet",
-  project: "teal",
-  area: "amber",
-  clip: "rose",
+const overview: Record<string, Pick<Metric, "name" | "icon" | "tone">> = {
+  task: { name: "未完成任务", icon: "tasks", tone: "blue" },
+  note: { name: "活动笔记", icon: "book", tone: "violet" },
+  project: { name: "进行中项目", icon: "layers", tone: "teal" },
+  area: { name: "未归档领域", icon: "half", tone: "amber" },
+  clip: { name: "未读与在读", icon: "archive", tone: "rose" },
 };
-const kindIcon: Record<string, string> = {
-  task: "tasks",
-  note: "book",
-  project: "layers",
-  area: "half",
-  clip: "archive",
-};
-const overviewNames: Record<string, string> = {
-  task: "未完成任务",
-  note: "活动笔记",
-  clip: "未读与在读",
-  project: "进行中项目",
-  area: "未归档领域",
-};
-const statusTone: Record<string, Tone> = {
-  Todo: "slate",
-  Doing: "blue",
-  Paused: "amber",
-  Done: "teal",
-  Cancelled: "rose",
-  Archived: "slate",
-  unread: "amber",
-  reading: "blue",
-  read: "teal",
-};
-const statusOrder = [
-  "Doing",
-  "Todo",
-  "Paused",
-  "Done",
-  "Cancelled",
-  "Archived",
-  "unread",
-  "reading",
-  "read",
-];
 const typeTones: Tone[] = ["violet", "blue", "teal", "amber", "rose", "slate"];
-const rank = (status: string) =>
-  statusOrder.includes(status) ? statusOrder.indexOf(status) : 99;
 const url = (kind: string, id: string) =>
   (({
     task: "/planner?task=",
@@ -141,14 +105,25 @@ const url = (kind: string, id: string) =>
 const ratio = (n: number, d: number) =>
   d ? Number(((n * 100) / d).toFixed(1)) + "%" : "—";
 const share = (n: number, d: number) => (d ? n / d : null);
-const label = (status: string) => statuses[status] || status;
+const label = (status: string) => statuses[status]?.label || status;
+
+function statusParts(items: Item[], kind: string, prefix: string): Metric[] {
+  return [...groupBy(items, (item) => item.status)]
+    .sort(([a], [b]) => rank(a) - rank(b))
+    .map(([status, rows]) => ({
+      kind,
+      name: prefix + label(status),
+      status,
+      tone: statuses[status]?.tone ?? "slate",
+      items: rows,
+    }));
+}
 
 function metrics(report: Report, kind: string) {
-  const cards: Metric[] = [];
-  const items = report.groups[kind] || [];
-  const active = items.filter((i) => i.active);
+  const headline: Metric[] = [];
+  let parts: Metric[] = [];
   function metric(name: string, rows: Item[], extra: Partial<Metric> = {}) {
-    cards.push({ name, kind, items: rows, ...extra });
+    headline.push({ name, kind, items: rows, ...extra });
   }
   if (kind === "all") {
     for (const [key, rows] of Object.entries(report.groups)) {
@@ -160,28 +135,33 @@ function metrics(report: Report, kind: string) {
           (key !== "clip" || i.status !== "read"),
       );
       const count = (rule: (i: Item) => unknown, list = current) =>
-        list.filter(rule).length;
-      const hints: Record<string, string> = {
-        task: `逾期 ${count((i) => i.overdue)} · 错过安排 ${count((i) => i.missed)}`,
-        note: `期间新增 ${count((i) => i.create, rows)} · 编辑 ${count((i) => i.save, rows)}`,
-        project: `共 ${live.length} 个 · 已完成 ${count((i) => i.status === "Done", live)}`,
-        area: `尚无关联 ${count((i) => !i.total)}`,
-        clip: `未读 ${count((i) => i.status === "unread")} · 在读 ${count((i) => i.status === "reading")}`,
+        list.reduce((n, i) => (rule(i) ? n + 1 : n), 0);
+      const hints: Record<string, () => string> = {
+        task: () =>
+          `逾期 ${count((i) => i.overdue)} · 错过安排 ${count((i) => i.missed)}`,
+        note: () =>
+          `期间新增 ${count((i) => i.create, rows)} · 编辑 ${count((i) => i.save, rows)}`,
+        project: () =>
+          `共 ${live.length} 个 · 已完成 ${count((i) => i.status === "Done", live)}`,
+        area: () => `尚无关联 ${count((i) => !i.total)}`,
+        clip: () =>
+          `未读 ${count((i) => i.status === "unread")} · 在读 ${count((i) => i.status === "reading")}`,
       };
-      cards.push({
+      headline.push({
         kind: key,
-        name: overviewNames[key],
+        ...overview[key],
         items: current,
-        hint: hints[key],
-        tone: kindTone[key],
-        icon: kindIcon[key],
+        hint: hints[key]?.(),
       });
+      if (key === "task") parts = statusParts(live, key, "任务 · ");
     }
-    return cards;
+    return { headline, parts };
   }
-  if (kind === "time") return cards;
+  if (kind === "time") return { headline, parts };
+  const items = report.groups[kind] || [];
+  const active = items.filter((i) => i.active);
   const created = items.filter((i) => i.create);
-  metric("期间新增", created, { tone: kindTone[kind], icon: "plus" });
+  metric("期间新增", created, { tone: overview[kind]?.tone, icon: "plus" });
   if (kind === "task") {
     const done = items.filter((i) => i.complete);
     const dated = done.filter((i) => i.on_time != null);
@@ -221,12 +201,14 @@ function metrics(report: Report, kind: string) {
       { tone: "blue", icon: "edit" },
     );
     metric("当前笔记", active, { tone: "slate", icon: "book" });
-    [...new Set(created.map((i) => i.status))].forEach((status, n) =>
-      metric(
-        "新增 · " + status,
-        created.filter((i) => i.status === status),
-        { group: "type", status, tone: typeTones[n % typeTones.length] },
-      ),
+    parts = [...groupBy(created, (i) => i.status)].map(
+      ([status, items], n) => ({
+        kind,
+        name: "新增 · " + status,
+        items,
+        status,
+        tone: typeTones[n % typeTones.length],
+      }),
     );
   } else if (kind === "area") {
     metric("当前领域", active, { tone: "amber", icon: "half" });
@@ -262,25 +244,11 @@ function metrics(report: Report, kind: string) {
       { tone: "amber", icon: "layers" },
     );
   }
-  if (!["area", "note"].includes(kind))
-    for (const status of [...new Set(active.map((i) => i.status))].sort(
-      (a, b) => rank(a) - rank(b),
-    ))
-      metric(
-        "当前 · " + label(status),
-        active.filter((i) => i.status === status),
-        { group: "status", status, tone: statusTone[status] ?? "slate" },
-      );
-  return cards;
+  if (kind !== "area" && kind !== "note")
+    parts = statusParts(active, kind, "当前 · ");
+  return { headline, parts };
 }
 
-function countBy(items: Item[], action: Action, unit: string, keys: string[]) {
-  const map = new Map(keys.map((k) => [k, new Set<Item>()]));
-  for (const item of items)
-    for (const day of item[action] || [])
-      map.get(unit === "day" ? day : normalizePlanDate(unit, day))?.add(item);
-  return map;
-}
 type Line = { kind?: string; action: Action; name: string; tone: Tone };
 const trends: Record<string, { title: string; lines: Line[] }> = {
   all: {
@@ -342,26 +310,37 @@ function Trend({
   index: number;
 }) {
   const { title, lines } = trends[kind];
-  const { list, unit, unitName, maps, totals } = useMemo(() => {
+  const { list, unit, unitName, series } = useMemo(() => {
     const buckets = reportBuckets(report.start, report.end);
-    const keys = buckets.list.map((b) => b.key);
-    const source = (line: Line) => report.groups[line.kind ?? kind] || [];
-    return {
-      ...buckets,
-      maps: lines.map((line) =>
-        countBy(source(line), line.action, buckets.unit, keys),
-      ),
-      totals: lines.map((line) =>
-        source(line).filter((item) => item[line.action]?.length),
-      ),
-    };
+    const periods = new Map<string, string>();
+    function keyFor(day: string) {
+      if (buckets.unit === "day") return day;
+      let key = periods.get(day);
+      if (key === undefined) {
+        key = normalizePlanDate(buckets.unit, day);
+        periods.set(day, key);
+      }
+      return key;
+    }
+    const series = lines.map((line) => {
+      const bins = new Map(buckets.list.map((b) => [b.key, new Set<Item>()]));
+      const items: Item[] = [];
+      for (const item of report.groups[line.kind ?? kind] || []) {
+        const days = item[line.action];
+        if (!days?.length) continue;
+        items.push(item);
+        for (const day of days) bins.get(keyFor(day))?.add(item);
+      }
+      return { items, bins };
+    });
+    return { ...buckets, series };
   }, [report, kind, lines]);
   const todayKey = normalizePlanDate(unit, now);
   const bins: Bin[] = list.map((b) => ({
     key: b.key,
     label: b.label,
     title: b.title,
-    values: maps.map((m) => m.get(b.key)!.size),
+    values: series.map((s) => s.bins.get(b.key)!.size),
     current: b.key === todayKey,
   }));
   const binName = (i: number, s: number) =>
@@ -373,7 +352,7 @@ function Trend({
       title={title}
       note={"按" + unitName + " · " + period}
       icon="chart"
-      tone={kindTone[kind] ?? "blue"}
+      tone={overview[kind]?.tone ?? "blue"}
       span={span}
       index={index}
     >
@@ -385,7 +364,7 @@ function Trend({
           select({
             kind: lines[s].kind ?? kind,
             name: binName(i, s),
-            items: [...maps[s].get(list[i].key)!],
+            items: [...series[s].bins.get(list[i].key)!],
           })
         }
         isSelected={(i, s) => current?.name === binName(i, s)}
@@ -396,14 +375,14 @@ function Trend({
                 key: String(s),
                 name: line.name,
                 tone: line.tone,
-                value: totals[s].length,
+                value: series[s].items.length,
               }))}
               selected={chosen < 0 ? undefined : String(chosen)}
               onSelect={(key) =>
                 select({
                   kind: lines[+key].kind ?? kind,
                   name: lineName(+key),
-                  items: totals[+key],
+                  items: series[+key].items,
                 })
               }
             />
@@ -415,36 +394,18 @@ function Trend({
 }
 
 function Composition({
-  report,
   kind,
-  cards,
+  parts,
   current,
   select,
   index,
 }: {
-  report: Report;
   kind: string;
-  cards: Metric[];
+  parts: Metric[];
   current?: Metric;
   select: (m: Metric) => void;
   index: number;
 }) {
-  let parts: Metric[];
-  if (kind === "all") {
-    const tasks = (report.groups.task || []).filter((i) => i.active);
-    parts = [...new Set(tasks.map((i) => i.status))]
-      .sort((a, b) => rank(a) - rank(b))
-      .map((status) => ({
-        kind: "task",
-        name: "任务 · " + label(status),
-        status,
-        tone: statusTone[status] ?? "slate",
-        items: tasks.filter((i) => i.status === status),
-      }));
-  } else
-    parts = cards.filter(
-      (c) => c.group === (kind === "note" ? "type" : "status"),
-    );
   const total = parts.reduce((s, p) => s + p.items.length, 0);
   const of = (status: string) =>
     parts.find((p) => p.status === status)?.items.length || 0;
@@ -474,7 +435,7 @@ function Composition({
     <Insight
       title={center.title}
       icon={kind === "note" ? "book" : "half"}
-      tone={kindTone[kind] ?? "blue"}
+      tone={overview[kind]?.tone ?? "blue"}
       index={index}
       span={1}
     >
@@ -515,7 +476,7 @@ function projectRows(items: Item[], limit: number) {
       value: p.done || 0,
       max: p.total || 0,
       display: p.total ? `${p.done || 0} / ${p.total}` : "无任务",
-      tone: statusTone[p.status] ?? "slate",
+      tone: statuses[p.status]?.tone ?? "slate",
       to: url("project", p.id),
     }));
 }
@@ -534,6 +495,51 @@ function areaRows(items: Item[], limit: number) {
       tone: "amber" as Tone,
       to: url("area", a.id),
     }));
+}
+
+function Ranking({
+  section,
+  report,
+  index,
+  openTab,
+}: {
+  section: "project" | "area";
+  report: Report;
+  index: number;
+  openTab?: (key: string) => void;
+}) {
+  const project = section === "project";
+  const limit = openTab ? 6 : 12;
+  const rows = useMemo(
+    () =>
+      (project ? projectRows : areaRows)(report.groups[section] || [], limit),
+    [report, section, project, limit],
+  );
+  const title = project ? "项目进度" : openTab ? "领域关联" : "关联规模";
+  const note = project ? "按状态和完成比例排列" : "按直接与展开关联计数";
+  return (
+    <Insight
+      title={title}
+      note={openTab ? undefined : note}
+      icon={overview[section].icon}
+      tone={overview[section].tone}
+      span={openTab && !project ? 1 : 2}
+      index={index}
+      action={
+        openTab && (
+          <button className="text-button" onClick={() => openTab(section)}>
+            {project ? "全部项目" : "全部领域"} <Icon name="arrow" />
+          </button>
+        )
+      }
+    >
+      <HBars
+        label={title}
+        rows={rows}
+        empty={project ? "还没有项目" : "还没有领域"}
+      />
+    </Insight>
+  );
 }
 
 function Details({
@@ -577,7 +583,7 @@ function Details({
                   ? "violet"
                   : current.kind === "area"
                     ? "amber"
-                    : (statusTone[i.status] ?? "slate")
+                    : (statuses[i.status]?.tone ?? "slate")
               }
               aria-hidden="true"
             />
@@ -586,7 +592,7 @@ function Details({
               <Meter
                 value={i.done || 0}
                 max={i.total}
-                tone={statusTone[i.status] ?? "teal"}
+                tone={statuses[i.status]?.tone ?? "teal"}
               />
             )}
             <small>
@@ -736,8 +742,8 @@ export default function Reports() {
     if (key !== "time") next.delete("view");
     setParams(next);
   }
-  const cards = useMemo(
-    () => (report ? metrics(report, kind) : []),
+  const { headline, parts } = useMemo(
+    () => (report ? metrics(report, kind) : { headline: [], parts: [] }),
     [report, kind],
   );
   if (!enabled)
@@ -752,8 +758,7 @@ export default function Reports() {
         </section>
       </div>
     );
-  const headline = cards.filter((c) => !c.group);
-  const current = selected || cards[0];
+  const current = selected || headline[0];
   const rangeText =
     start.replaceAll("-", "/") +
     (start === end
@@ -789,8 +794,26 @@ export default function Reports() {
         details.scrollIntoView({ block: "start" });
     });
   };
-  const common = { report: report!, kind, current, select: chosen };
+  const common = { kind, current, select: chosen };
   let order = 0;
+  const ranking = (section: "area" | "project") => (
+    <Ranking
+      section={section}
+      report={report!}
+      index={order++}
+      openTab={kind === "all" ? openTab : undefined}
+    />
+  );
+  const trend = (span: 1 | 2 | 3) => (
+    <Trend
+      {...common}
+      report={report!}
+      now={now}
+      period={period}
+      span={span}
+      index={order++}
+    />
+  );
   return (
     <div className="reports">
       <div className="page-head">
@@ -970,109 +993,17 @@ export default function Reports() {
             ))}
           </div>
           <div className="insights">
+            {kind === "area" || kind === "project" ? ranking(kind) : trend(2)}
             {kind === "area" ? (
-              <Insight
-                title="关联规模"
-                note="按直接与展开关联计数"
-                icon="half"
-                tone="amber"
-                span={2}
-                index={order++}
-              >
-                <HBars
-                  label="关联规模"
-                  rows={areaRows(report.groups.area || [], 12)}
-                  empty="还没有领域"
-                />
-              </Insight>
-            ) : kind === "project" ? (
-              <Insight
-                title="项目进度"
-                note="按状态和完成比例排列"
-                icon="layers"
-                tone="teal"
-                span={2}
-                index={order++}
-              >
-                <HBars
-                  label="项目进度"
-                  rows={projectRows(report.groups.project || [], 12)}
-                  empty="还没有项目"
-                />
-              </Insight>
+              trend(1)
             ) : (
-              <Trend
-                {...common}
-                now={now}
-                period={period}
-                span={2}
-                index={order++}
-              />
+              <Composition {...common} parts={parts} index={order++} />
             )}
-            {kind === "area" ? (
-              <Trend
-                {...common}
-                now={now}
-                period={period}
-                span={1}
-                index={order++}
-              />
-            ) : (
-              <Composition {...common} cards={cards} index={order++} />
-            )}
-            {kind === "project" && (
-              <Trend
-                {...common}
-                now={now}
-                period={period}
-                span={3}
-                index={order++}
-              />
-            )}
+            {kind === "project" && trend(3)}
             {kind === "all" && projectsOn && (
               <>
-                <Insight
-                  title="项目进度"
-                  icon="layers"
-                  tone="teal"
-                  span={2}
-                  index={order++}
-                  action={
-                    <button
-                      className="text-button"
-                      onClick={() => openTab("project")}
-                    >
-                      全部项目 <Icon name="arrow" />
-                    </button>
-                  }
-                >
-                  <HBars
-                    label="项目进度"
-                    rows={projectRows(report.groups.project || [], 6)}
-                    empty="还没有项目"
-                  />
-                </Insight>
-                <Insight
-                  title="领域关联"
-                  icon="half"
-                  tone="amber"
-                  span={1}
-                  index={order++}
-                  action={
-                    <button
-                      className="text-button"
-                      onClick={() => openTab("area")}
-                    >
-                      全部领域 <Icon name="arrow" />
-                    </button>
-                  }
-                >
-                  <HBars
-                    label="领域关联"
-                    rows={areaRows(report.groups.area || [], 6)}
-                    empty="还没有领域"
-                  />
-                </Insight>
+                {ranking("project")}
+                {ranking("area")}
               </>
             )}
             {current && (
