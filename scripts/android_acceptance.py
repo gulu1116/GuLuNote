@@ -124,8 +124,13 @@ def check(playwright, origin, cdp, width, height, density, *, lan):
     field = page.get_by_label("笔记标题", exact=True)
     tap(field)
     field.fill(title)
-    tap(page.get_by_label("笔记 Markdown 内容", exact=True))
+    body = page.get_by_label("笔记 Markdown 内容", exact=True)
+    tap(body)
+    # Android Chrome 可能在触摸事件返回之后才把输入焦点从标题移到编辑器。
+    expect(body).to_be_focused()
     page.keyboard.insert_text("手机与平板写入测试")
+    expect(body).to_contain_text("手机与平板写入测试")
+    expect(field).to_have_value(title)
     try:
         device("wm", "user-rotation", "lock", "1")
         page.wait_for_function("innerWidth > innerHeight")
