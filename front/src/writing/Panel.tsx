@@ -3,6 +3,7 @@ import { codePointLength } from "../lib/unicode";
 import { isEnter } from "../lib/keyboard";
 import { useLatest } from "../hooks/latest";
 import {
+  memo,
   useEffect,
   useMemo,
   useRef,
@@ -40,6 +41,15 @@ type State = {
     achieved?: string;
   };
 };
+
+const DraftStats = memo(function DraftStats({ draft }: { draft: Draft }) {
+  return (
+    <small>
+      {new Date(draft.created_at).toLocaleString("zh-CN")} ·{" "}
+      {wordCount(draft.body)} 字
+    </small>
+  );
+});
 
 export function useSprint(id: string, enabled: boolean, body: string) {
   const key = "gulunote.sprint." + libraryScope() + "." + id;
@@ -367,10 +377,7 @@ export function WritingPanel({
                   e.dataTransfer.setData("application/gulunote-writing", x.id)
                 }
               >
-                <small>
-                  {new Date(x.created_at).toLocaleString("zh-CN")} ·{" "}
-                  {wordCount(x.body)} 字
-                </small>
+                <DraftStats draft={x} />
                 {x.title && <strong>{x.title}</strong>}
                 <p style={{ WebkitLineClamp: lines || undefined }}>{x.body}</p>
                 <div className="action-row">

@@ -9,11 +9,11 @@ export function wordCount(markdown: string) {
     .replace(/!\[[^\]\n]*\]\([^\n)]*\)/g, " ")
     .replace(/\[([^\]\n]+)\]\([^\n)]*\)/g, " $1 ")
     .replace(/https?:\/\/[^\s<>]+/gi, " ");
-  return (
-    visible.match(
-      /[\u3400-\u9fff\uf900-\ufaff\u{20000}-\u{323af}\u3040-\u30ff\uac00-\ud7a3]|[A-Za-zÀ-ÖØ-öø-ÿ]+[0-9]*(?:[ \t]+[0-9]+)?|[0-9]+/gu,
-    )?.length || 0
-  );
+  const words =
+    /[\u3400-\u9fff\uf900-\ufaff\u{20000}-\u{323af}\u3040-\u30ff\uac00-\ud7a3]|[A-Za-zÀ-ÖØ-öø-ÿ]+[0-9]*(?:[ \t]+[0-9]+)?|[0-9]+/gu;
+  let count = 0;
+  while (words.test(visible)) count++;
+  return count;
 }
 export type Sprint = {
   start: number;

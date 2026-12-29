@@ -7,6 +7,11 @@ test("visible text and live count exclude formatting, files and fenced examples"
     wordCount("# 草稿 [文](https://site/) ![图](asset:1)\n\n~~~\nabc\n~~~"),
   ).toBe(3);
   expect(wordCount("文".repeat(1247))).toBe(1247);
+  for (let i = 0; i < 2; i++) {
+    expect(wordCount("漢字かな한글𠮷𲎯 abc 1 23")).toBe(10);
+    expect(wordCount("👩‍💻📆🐈")).toBe(0);
+    expect(wordCount("1. 标题\n\nCafé 42! [引用](https://a.b)")).toBe(5);
+  }
 });
 
 test("deletion preserves sprint gains and expiry stops further changes", () => {
