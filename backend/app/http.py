@@ -4,8 +4,10 @@ import hashlib
 import hmac
 import time
 
+from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 
+from app.core.types import iso
 from app.infrastructure.uow import access
 from app.operations import transact
 
@@ -25,6 +27,20 @@ def response(request, data, epoch=None, status=200, replayed=False):
             "Cache-Control": "no-store",
         },
     )
+
+
+def response_rows(rows, *, utc=()):
+    """Encode each row once. Only the designated UTC fields use fixed microseconds and Z."""
+    data = []
+    for row in rows:
+        item = dict(row)
+        for key, value in item.items():
+            if key in utc:
+                item[key] = iso(value)
+            elif value is not None and not isinstance(value, (str, int, float)):
+                item[key] = jsonable_encoder(value)
+        data.append(item)
+    return data
 
 
 def read_snapshot(request, action):

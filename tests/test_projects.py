@@ -31,6 +31,39 @@ def send(c, action, *, proof=None, error=None, op=None, **payload):
     return r.json()["data"]
 
 
+def test_project_response_keeps_calendar_dates_nested_values_and_distinct_utc_formats(client, db):
+    from datetime import date, datetime
+
+    from sqlalchemy import update
+    from app.modules.projects.schema import projects
+    from app.modules.tasks.schema import tasks
+    from test_notes import post
+
+    pid = send(client, "create", title="项目")["id"]
+    tid = post(client, "/tasks", title="计划").json()["data"]["id"]
+    updated = datetime(2027, 1, 1, 0, 0, 0)
+    closed = updated.replace(microsecond=123456)
+    milestones = [dict(title="里程碑", done=True, date=None, details={"ids": [], "flag": False})]
+    with db.engine.begin() as conn:
+        conn.execute(update(projects).where(projects.c.id == pid).values(
+            start_date=date(2026, 12, 31), end_date=updated.date(), milestones=milestones,
+            updated_at=updated, completed_at=closed, origin={"name": "来源", "_sa_state": "internal"}))
+        conn.execute(update(tasks).where(tasks.c.id == tid).values(
+            due_date=updated.date(), cancelled_at=closed, trashed_at=updated))
+
+    data = client.get("/api/v1/projects", params={"task_id": tid}).json()["data"]
+    project, = data["projects"]
+    assert project["updated_at"] == "2027-01-01T00:00:00"
+    assert project["completed_at"] == "2027-01-01T00:00:00.123456Z"
+    assert project["start_date"] == "2026-12-31" and project["end_date"] == "2027-01-01"
+    assert project["milestones"] == milestones and project["origin"] == {"name": "来源"}
+    task, = data["tasks"]
+    assert task["cancelled_at"] == closed.isoformat() and task["trashed_at"] == updated.isoformat()
+    assert task["due_date"] == data["task"]["due_date"] == "2027-01-01"
+    assert data["task"]["trashed_at"] == "2027-01-01T00:00:00.000000Z"
+    assert data["task"]["cancelled_at"] == "2027-01-01T00:00:00.123456Z"
+
+
 def test_project_close_and_membership(client):
     c = client
     project = send(c, "create", title="稿件")["id"]

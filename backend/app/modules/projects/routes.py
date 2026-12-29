@@ -1,12 +1,11 @@
 """共用清单与原快照凭据，结项确认时新增的成员也会使凭据失效。"""
 
 from fastapi import Request
-from fastapi.encoders import jsonable_encoder
 from sqlalchemy import select
-from app.core.types import Expected, iso
+from app.core.types import Expected
 from app.infrastructure.edit import proof, check
 from app.infrastructure.schema import heads
-from app.http import response, write_command
+from app.http import response, response_rows, write_command
 from app.modules import features
 from app.modules.ai.history import readable
 from app.modules.ai.schema import knowledge_cards as cards
@@ -37,15 +36,11 @@ def snapshot(db, c, task_id):
     seq = c.scalar(select(heads.c.last_change_seq).where(heads.c.library_id == lid))
     enabled, token = stamp(db, c, lib, seq)
 
-    def rows(table, *cols, where=True):
-        return [
-            dict(r)
-            for r in c.execute(
-                select(*(cols or [table]))
-                .where(table.c.library_id == lid, where)
-                .order_by(*([tasks.c.created_at, tasks.c.id] if table is tasks else []))
-            ).mappings()
-        ]
+    def rows(table, *cols, where=True, utc=()):
+        query = select(*(cols or [table])).where(table.c.library_id == lid, where)
+        if table is tasks:
+            query = query.order_by(tasks.c.created_at, tasks.c.id)
+        return response_rows(c.execute(query).mappings(), utc=utc)
 
     blocked = blocked_folders(lid)
     available = (notes.c.state == "active") & notes.c.folder_id.not_in(blocked)
@@ -60,14 +55,13 @@ def snapshot(db, c, task_id):
         tasks.c.cancelled_at,
         tasks.c.trashed_at,
         tasks.c.revision,
+        utc=("end_utc",),
     )
-    for row in actions:
-        row["end_utc"] = iso(row["end_utc"])
     data = dict(
         proof=token,
         enabled=enabled,
         today=str(dates.Clock.read(c, lib).today),
-        projects=rows(projects),
+        projects=rows(projects, utc=("completed_at",)),
         areas=rows(areas),
         links=rows(project_links),
         relations=rows(relations),
@@ -94,9 +88,7 @@ def snapshot(db, c, task_id):
                 )
             )
         )
-    for p in data["projects"]:
-        p["completed_at"] = iso(p["completed_at"])
-    return jsonable_encoder(data)
+    return data
 
 
 def register(app):
