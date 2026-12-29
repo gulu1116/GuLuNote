@@ -1,3 +1,4 @@
+import { authorization } from "../data/operations";
 import { ask } from "../lib/confirm";
 import { backlinkURL, type BacklinkHit } from "../lib/backlink";
 import { savePendingEditor } from "../data/pending-editor";
@@ -168,14 +169,8 @@ export function Attachments({
     setError("");
     try {
       if (!note.origin) throw Error("请重新打开原笔记");
-      const { library_id, library_epoch, authorization_version } = note.origin;
       if (id) {
-        const body = {
-          library_id,
-          library_epoch,
-          authorization_version,
-          asset_id: id,
-        };
+        const body = { ...authorization(note.origin), asset_id: id };
         const r = await write("/deletion-previews/originals", body);
         if (r.protected.length)
           throw Error("仍有占用：" + r.protected.join("、"));

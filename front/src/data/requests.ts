@@ -1,3 +1,4 @@
+import { checkScope, receiptPath } from "./operations";
 import { confirmScope, type SendPreview } from "../lib/scope-preview";
 import { api, boot, connect, libraryScope, write } from "./session";
 import { uid } from "./types";
@@ -53,10 +54,7 @@ export async function prepareAI(
   for (const entry of pending) {
     if (entry.library !== library) throw Error("请回到原库核对问题");
     const receipt = await api(
-      "/operations/" +
-        encodeURIComponent(entry.operation) +
-        "?library_epoch=" +
-        encodeURIComponent(epoch),
+      receiptPath(entry.operation, epoch),
       { cache: "no-store" },
       false,
     );
@@ -156,5 +154,37 @@ export async function writeRecoverable(
     const status = (e as { status?: number }).status;
     if (status && status < 500) sessionStorage.removeItem(key);
     throw e;
+  }
+}
+
+async function receipt(body: any) {
+  const answer = await api(
+    receiptPath(body.operation_id, body.library_epoch),
+    {},
+    false,
+  );
+  return answer.state === "committed" ? answer.result : undefined;
+}
+export async function submit(
+  path: string,
+  method: string,
+  body: any,
+  wasSent = false,
+) {
+  const request = () =>
+    api(path, { method, body: JSON.stringify(body) }, false);
+  if (wasSent) {
+    const known = await receipt(body);
+    if (known) return known;
+  }
+  try {
+    return await request();
+  } catch (e) {
+    const error = e as { status?: number; code?: string };
+    if (error.status && error.status < 500 && error.code !== "CSRF_FAILED")
+      throw e;
+    const current = await connect();
+    checkScope(current, body);
+    return (await receipt(body)) ?? request();
   }
 }

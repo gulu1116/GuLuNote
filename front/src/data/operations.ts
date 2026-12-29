@@ -1,0 +1,39 @@
+export type LibraryScope = { library_id: string; library_epoch: string };
+export type Authorization = LibraryScope & { authorization_version: string };
+export type EditGrant = Authorization & { edit_token: string };
+
+export const sameScope = (a?: LibraryScope, b?: LibraryScope) =>
+  a?.library_epoch === b?.library_epoch && a?.library_id === b?.library_id;
+
+export function authorization({
+  library_id,
+  library_epoch,
+  authorization_version,
+}: Authorization) {
+  return { library_id, library_epoch, authorization_version };
+}
+
+export function editGrant(origin: EditGrant) {
+  return { ...authorization(origin), edit_token: origin.edit_token };
+}
+
+export function checkScope(
+  boot: any,
+  origin?: Partial<Authorization> & { library_epoch: string },
+) {
+  if (
+    !origin ||
+    origin.library_id !== boot.library_id ||
+    origin.library_epoch !== boot.library_epoch ||
+    origin.authorization_version !== boot.authorization_version ||
+    !boot.capabilities?.note_recovery_v1 ||
+    boot.maintenance?.active
+  )
+    throw Error("原读取已隔离，请下载草稿或重新打开核对");
+}
+
+export const receiptPath = (operation: string, epoch: string) =>
+  "/operations/" +
+  encodeURIComponent(operation) +
+  "?library_epoch=" +
+  encodeURIComponent(epoch);

@@ -1,3 +1,5 @@
+import type { LibraryScope } from "./operations";
+
 export type Section = "work" | "study" | "life" | "inbox";
 export const sectionNames: Record<Section, string> = {
   work: "工作",
@@ -44,7 +46,6 @@ export type Note = Properties & {
   summary?: string;
   archivedAt?: string | null;
 };
-export type TaskScope = { library_id: string; library_epoch: string };
 export type NoteLink = {
   note_id: string;
   is_broken: boolean;
@@ -60,7 +61,7 @@ export type ReminderRule = {
 export type Task = Properties & {
   reminders?: ReminderRule[];
   reminderIds?: string[];
-  scope?: TaskScope;
+  scope?: LibraryScope;
   editToken?: string;
   links?: NoteLink[];
   completedAt?: string | null;
@@ -123,7 +124,7 @@ export type LibraryData = {
   notes: Note[];
   folders: Folder[];
   tasks: Task[];
-  taskScope?: TaskScope;
+  taskScope?: LibraryScope;
   taskCursor?: string | null;
   taskTotal?: number;
   taskListRevision?: string;

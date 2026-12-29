@@ -15,7 +15,7 @@ type WorkflowOutput = {
   }[];
 };
 export type WorkflowJob = {
-  apply_origin?: import("../lib/scope-preview").ApplyOrigin;
+  apply_origin?: import("../data/operations").EditGrant;
   id: string;
   state: string;
   phase?: string;

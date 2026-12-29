@@ -1,12 +1,9 @@
+import type { EditGrant } from "./operations";
 import { capabilities } from "./session";
 import { local } from "./note-cache";
 import { uid, type Note } from "./types";
 
-export type Origin = {
-  library_id: string;
-  library_epoch: string;
-  authorization_version: string;
-  edit_token: string;
+export type Origin = EditGrant & {
   base_revision: string;
   base_content_hash: string;
 };
@@ -68,16 +65,16 @@ export function proof(row: any): Origin | undefined {
   };
 }
 
-export function checkScope(boot: any, origin?: Origin) {
+export function originalNote(note?: Note) {
   if (
-    !origin ||
-    origin.library_id !== boot.library_id ||
-    origin.library_epoch !== boot.library_epoch ||
-    origin.authorization_version !== boot.authorization_version ||
-    !boot.capabilities?.note_recovery_v1 ||
-    boot.maintenance?.active
+    !note?.origin ||
+    note.bodyLoaded === false ||
+    note.libraryEpoch !== note.origin.library_epoch ||
+    String(note.revision) !== note.origin.base_revision ||
+    note.contentHash !== note.origin.base_content_hash
   )
-    throw Error("原读取已隔离，请下载草稿或重新打开核对");
+    throw Error("请打开笔记详情，核对后重新选择");
+  return note.origin;
 }
 
 export async function persist(

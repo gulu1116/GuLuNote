@@ -1,3 +1,4 @@
+import type { Authorization } from "./operations";
 import { groupBy } from "../lib/group-by";
 import { openDB } from "idb";
 import { checksum } from "./upload-anchor";
@@ -53,10 +54,7 @@ function ownedBy(
   return true;
 }
 
-type Scope = {
-  library_id: string;
-  library_epoch: string;
-  authorization_version: string;
+type Scope = Authorization & {
   capabilities?: { note_recovery_v1?: boolean };
 };
 

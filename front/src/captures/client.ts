@@ -1,3 +1,4 @@
+import { authorization, receiptPath, type Authorization, type EditGrant } from "../data/operations";
 import { openDB } from "idb";
 import {
   api,
@@ -10,15 +11,9 @@ import {
 import { checksum } from "../data/upload-anchor";
 import { today, uid } from "../data/types";
 
-export type Scope = {
-  library_id: string;
-  library_epoch: string;
-  authorization_version: string;
-};
-export type Proof = Scope & {
+export type Proof = EditGrant & {
   id: string;
   revision: string;
-  edit_token: string;
   content_hash?: string;
 };
 export type Target = {
@@ -59,26 +54,17 @@ export type Timeline = {
   timezone: string;
 };
 export const flags = () => capabilities() || {};
-export function scope(): Scope {
+export function scope(): Authorization {
   const [library_id, library_epoch] = libraryScope().split(".");
   const authorization_version = getAuthorizationVersion();
   if (!library_epoch || !authorization_version) throw Error("请先连接笔记库");
   return { library_id, library_epoch, authorization_version };
 }
 export function expected(row: Proof) {
-  const {
-    library_id,
-    library_epoch,
-    authorization_version,
-    revision,
-    edit_token,
-  } = row;
   return {
-    library_id,
-    library_epoch,
-    authorization_version,
-    expected_revision: revision,
-    edit_token,
+    ...authorization(row),
+    expected_revision: row.revision,
+    edit_token: row.edit_token,
   };
 }
 export function timeLabel(row: Capture) {
@@ -108,7 +94,7 @@ type PendingFile = {
 };
 export type Input = { markdown: string; files: File[]; source?: string };
 export type Pending = {
-  origin: Scope;
+  origin: Authorization;
   capture_id: string;
   operation_id: string;
   timezone: string;
@@ -232,12 +218,7 @@ async function deliver(row: Pending) {
     boot.library_epoch !== origin.library_epoch
   )
     throw Error("笔记库已变化，请先取回本机输入");
-  const receipt = await api(
-    "/operations/" +
-      row.operation_id +
-      "?library_epoch=" +
-      origin.library_epoch,
-  );
+  const receipt = await api(receiptPath(row.operation_id, origin.library_epoch));
   let result = receipt.result;
   if (receipt.state !== "committed") {
     if (
@@ -293,7 +274,7 @@ export async function removePendingFile(row: Pending, item: PendingFile) {
     )
       throw Error("授权或笔记库已变化，请取回原文件");
     const lookup = (id: string) =>
-      api("/operations/" + id + "?library_epoch=" + origin.library_epoch);
+      api(receiptPath(id, origin.library_epoch));
     if ((await lookup(row.operation_id)).state === "committed")
       throw Error("记录已提交，请重试同步以取回原回执");
     const create = await lookup(item.create);

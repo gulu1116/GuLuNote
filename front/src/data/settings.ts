@@ -1,3 +1,4 @@
+import { receiptPath } from "./operations";
 import { ask } from "../lib/confirm";
 import { featureSummary, features } from "./features";
 import { defaultPreferences, type Preferences, uid } from "./types";
@@ -106,9 +107,7 @@ export async function checkSettings(scope: string, operation: string) {
   const current = await connect();
   if (scope !== current.library_id + "." + current.library_epoch)
     throw Error("知识库已变化，请先取回原输入");
-  const receipt = await api(
-    "/operations/" + operation + "?library_epoch=" + current.library_epoch,
-  );
+  const receipt = await api(receiptPath(operation, current.library_epoch));
   return receipt.state === "committed";
 }
 

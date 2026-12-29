@@ -1,3 +1,4 @@
+import type { Authorization } from "./operations";
 import { sha256 } from "./sha256";
 import { uid } from "./types";
 
@@ -25,11 +26,7 @@ export function anchor(
   noteId: string,
   session: string,
   order: number,
-  origin?: {
-    library_id: string;
-    authorization_version: string;
-    edit_token?: string;
-  },
+  origin?: Omit<Authorization, "library_epoch"> & { edit_token?: string },
 ): UploadAnchor {
   return {
     edit_token: origin?.edit_token,

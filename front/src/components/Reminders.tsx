@@ -1,8 +1,10 @@
+import { editGrant, type EditGrant } from "../data/operations";
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { api, capabilities, libraryScope, write } from "../data/session";
-import { readTask, sameScope } from "../data/tasks";
+import { readTask } from "../data/tasks";
+import { sameScope } from "../data/operations";
 import { type ReminderRule, type Task, uid } from "../data/types";
 import { inZone, offsets } from "../lib/task-time";
 import { Modal } from "./Primitives";
@@ -279,16 +281,12 @@ export function ReminderCenter() {
   return null;
 }
 
-type ProjectTarget = {
+type ProjectTarget = EditGrant & {
   id: string;
   title: string;
   start_at: string;
   end_at: string;
   revision: string;
-  edit_token: string;
-  library_epoch: string;
-  library_id: string;
-  authorization_version: string;
   reminders: ReminderRule[];
 };
 function ProjectReminder({ id, close }: { id: string; close: () => void }) {
@@ -314,23 +312,12 @@ function ProjectReminder({ id, close }: { id: string; close: () => void }) {
     if (!row || busy) return;
     wait(true);
     try {
-      const {
-        revision,
-        library_id,
-        library_epoch,
-        authorization_version,
-        edit_token,
-        reminders,
-      } = row;
       await write(
         path,
         {
-          expected_revision: revision,
-          library_id,
-          library_epoch,
-          authorization_version,
-          edit_token,
-          reminders,
+          expected_revision: row.revision,
+          ...editGrant(row),
+          reminders: row.reminders,
         },
         "PUT",
       );

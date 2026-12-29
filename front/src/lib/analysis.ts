@@ -1,4 +1,5 @@
-import { originalProof, type ApplyOrigin } from "./scope-preview";
+import type { EditGrant } from "../data/operations";
+import { originalProof } from "./scope-preview";
 import { savePendingEditor } from "../data/pending-editor";
 import { uid } from "../data/types";
 import { useCallback, useEffect, useState } from "react";
@@ -13,7 +14,7 @@ type FolderProposal = {
   reason: string;
 };
 export type AnalysisResult = {
-  apply_origin?: ApplyOrigin;
+  apply_origin?: EditGrant;
   id: string;
   state: string;
   created_at: string;

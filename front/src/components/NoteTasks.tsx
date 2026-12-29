@@ -15,10 +15,10 @@ import {
   readTask,
   recentTaskSources,
   reverseTaskQuery,
-  sameScope,
   taskKey,
   taskSelectionBatch,
 } from "../data/tasks";
+import { sameScope } from "../data/operations";
 import type { LibraryData, Note, Task } from "../data/types";
 import { Modal, ErrorMessage } from "./Primitives";
 import { MoreTasks } from "./TaskSources";

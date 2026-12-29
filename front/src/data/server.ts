@@ -1,3 +1,4 @@
+import { submit } from "./requests";
 import {
   bodyIndex,
   checkListing,
@@ -20,7 +21,8 @@ import {
   restoreSession,
   write,
 } from "./session";
-import { mergeTask, readTask, sameScope, submitTask } from "./tasks";
+import { mergeTask, readTask, submitTask } from "./tasks";
+import { authorization, checkScope, editGrant, sameScope } from "./operations";
 import { readFeatures } from "./features";
 import { readDevice, mergeDevice } from "./device-settings";
 import {
@@ -33,7 +35,7 @@ import { anchor, checksum, type UploadAnchor } from "./upload-anchor";
 import {
   persist,
   requireReceipt,
-  checkScope,
+  originalNote,
   acknowledge,
   assertSettled,
   type Origin,
@@ -657,59 +659,12 @@ export async function unpinOfflineFolder(
 }
 const root = (section: string) =>
   boot.sections.find((r: any) => r.code === section).root_folder_id;
-function identity(origin: Origin) {
-  const { library_id, library_epoch, authorization_version, edit_token } =
-    origin;
-  return { library_id, library_epoch, authorization_version, edit_token };
-}
-async function receipt(body: any) {
-  const answer = await api(
-    "/operations/" + body.operation_id + "?library_epoch=" + body.library_epoch,
-    {},
-    false,
-  );
-  return answer.state === "committed" ? answer.result : undefined;
-}
-async function submit(
-  path: string,
-  method: string,
-  body: any,
-  wasSent = false,
-) {
-  const request = () =>
-    api(path, { method, body: JSON.stringify(body) }, false);
-  if (wasSent) {
-    const known = await receipt(body);
-    if (known) return known;
-  }
-  try {
-    return await request();
-  } catch (e) {
-    const error = e as { status?: number; code?: string };
-    if (error.status && error.status < 500 && error.code !== "CSRF_FAILED")
-      throw e;
-    const current = await connect();
-    checkScope(current, body);
-    return (await receipt(body)) ?? request();
-  }
-}
-function originalNote(note?: Note) {
-  if (
-    !note?.origin ||
-    note.bodyLoaded === false ||
-    note.libraryEpoch !== note.origin.library_epoch ||
-    String(note.revision) !== note.origin.base_revision ||
-    note.contentHash !== note.origin.base_content_hash
-  )
-    throw Error("请打开笔记详情，核对后重新选择");
-  return note.origin;
-}
 export async function previewRestore(note: Note, versionId: string) {
   const origin = originalNote(note);
   await assertSettled(note.id, origin);
   checkScope(await connect(), origin);
   return submit("/notes/" + note.id + "/restore-preview", "POST", {
-    ...identity(origin),
+    ...editGrant(origin),
     operation_id: uid(),
     version_id: versionId,
     current_revision: origin.base_revision,
@@ -722,7 +677,7 @@ async function property(
     origin = originalNote(note);
   if (!note || note.id !== c.id) throw Error("请重新打开笔记");
   const base = {
-    ...identity(origin),
+    ...editGrant(origin),
     operation_id: uid(),
     expected_revision: origin.base_revision,
   };
@@ -777,11 +732,9 @@ async function property(
 
 const creating = new Map<string, Promise<{ id: string; data: LibraryData }>>();
 export function createOnce(note: Note) {
-  const { library_id, library_epoch, authorization_version } = boot;
+  const scope = authorization(boot);
   const params = {
-    library_id,
-    library_epoch,
-    authorization_version,
+    ...scope,
     folder_id: note.folderId || root(note.section),
     title: note.title.trim(),
     markdown: note.body,
@@ -808,15 +761,13 @@ export function createOnce(note: Note) {
       const proof = saved
         ? JSON.parse(saved)
         : {
-            library_id,
-            library_epoch,
-            authorization_version,
+            ...scope,
             folder_id: params.folder_id,
             operation_id: uid(),
           };
       const current = await connect();
-      checkScope(current, params as unknown as Origin);
-      checkScope(current, proof);
+      checkScope(current, scope);
+      if (saved) checkScope(current, proof);
       if (proof.folder_id !== params.folder_id || !proof.operation_id)
         throw Error("未确认的新建目标已变化，请核对后另建");
       if (!proof.created_id) {
@@ -824,8 +775,8 @@ export function createOnce(note: Note) {
         sessionStorage.setItem(slot, JSON.stringify(proof));
         const result = await submit("/notes", "POST", body, !!saved);
         if (
-          result.library_id !== library_id ||
-          result.library_epoch !== library_epoch ||
+          result.library_id !== scope.library_id ||
+          result.library_epoch !== scope.library_epoch ||
           typeof result.id !== "string" ||
           !result.id
         )
@@ -1036,7 +987,7 @@ async function applyServer(c: Exclude<Command, { type: "note.content" }>) {
       if (!c.token || c.original?.id !== id) throw Error("请先预览恢复");
       checkScope(await connect(), origin);
       await submit("/notes/" + id + "/restore", "POST", {
-        ...identity(origin),
+        ...editGrant(origin),
         operation_id: uid(),
         current_revision: origin.base_revision,
         preview_token: c.token,
@@ -1050,7 +1001,7 @@ async function applyServer(c: Exclude<Command, { type: "note.content" }>) {
       if (!n.origin || n.id !== a.noteId) throw Error("请重新打开原笔记");
       checkScope(boot, n.origin);
       await write(`/notes/${a.noteId}/assets/${id}/detach`, {
-        ...identity(n.origin),
+        ...editGrant(n.origin),
         expected_revision: n.revision,
       });
       break;
@@ -1556,7 +1507,7 @@ export async function uploadServer(
     library_epoch: libraryEpoch,
     authorization_version,
   };
-  checkScope(await connect(), scope as Origin);
+  checkScope(await connect(), scope);
   const hash = await checksum(file);
   if (slot.hash && slot.hash !== hash) throw Error("原文件摘要不匹配");
   slot.hash = hash;
@@ -1638,7 +1589,7 @@ async function cancelPending(slot: UploadAnchor, valid: () => boolean) {
   } = slot;
   if (!uploadId || !slot.edit_token) return;
   const scope = { library_id, library_epoch, authorization_version };
-  checkScope(await connect(), scope as Origin);
+  checkScope(await connect(), scope);
   if (!library_id || !slot.hash || (await checksum(slot.blob)) !== slot.hash)
     throw Error("原文件摘要不匹配");
   const path = "/uploads/" + uploadId;
@@ -1779,7 +1730,7 @@ export async function protectAssets(
   const result = await write(
     "/notes/" + id + "/draft-assets",
     {
-      ...identity(origin),
+      ...editGrant(origin),
       action: "hold",
       expected_revision: origin.base_revision,
       device_id: device,
@@ -1818,7 +1769,7 @@ export async function reviewDeviceAssets(
     const writer = key.slice(prefix.length);
     const path = "/notes/" + note.id + "/draft-assets";
     const body = {
-      ...identity(origin),
+      ...editGrant(origin),
       expected_revision: origin.base_revision,
       device_id: device,
       writer_id: writer,
@@ -1920,9 +1871,8 @@ export async function noteBatch(
   action: "batch" | "batch-preview",
   params: Record<string, unknown>,
 ) {
-  const { library_id, library_epoch, authorization_version } = boot;
-  const scope = { library_id, library_epoch, authorization_version };
-  checkScope(await connect(), scope as Origin);
+  const scope = authorization(boot);
+  checkScope(await connect(), scope);
   const result = await submit("/notes/" + action, "POST", {
     ...params,
     ...scope,
@@ -1994,7 +1944,7 @@ export async function undoStructure(
   await assertSettled(note.id, origin);
   checkScope(await connect(), origin);
   await submit("/notes/" + note.id + "/structure/undo", "POST", {
-    ...identity(origin),
+    ...editGrant(origin),
     operation_id: uid(),
     expected_revision: origin.base_revision,
     expected_tree_revision: treeRevision,

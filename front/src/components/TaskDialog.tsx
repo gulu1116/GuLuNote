@@ -14,10 +14,10 @@ import {
   rememberTaskSource,
   taskDiff,
   taskLinks,
-  sameScope,
   readTask,
   type TaskCommand,
 } from "../data/tasks";
+import { sameScope } from "../data/operations";
 import { api, capabilities } from "../data/session";
 import { useState, useEffect } from "react";
 import { useLibrary } from "../data/context";

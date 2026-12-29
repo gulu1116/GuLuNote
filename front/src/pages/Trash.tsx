@@ -1,3 +1,4 @@
+import { receiptPath } from "../data/operations";
 import { CaptureTrash } from "../captures";
 import { capabilities } from "../data/session";
 import { InactiveTasks } from "../components/InactiveTasks";
@@ -465,10 +466,7 @@ export async function unlistedRestores(items: Item[]) {
 async function restoreReceipt(pending: PendingRestore, valid: () => void) {
   valid();
   const r = await api(
-    "/operations/" +
-      encodeURIComponent(pending.operation) +
-      "?library_epoch=" +
-      encodeURIComponent(getLibraryEpoch()),
+    receiptPath(pending.operation, getLibraryEpoch()),
     { cache: "no-store" },
     false,
   );

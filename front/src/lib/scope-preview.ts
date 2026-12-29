@@ -1,3 +1,4 @@
+import { editGrant, type EditGrant } from "../data/operations";
 import type { AIContext } from "../data/types";
 import { globalCoverage, materialNames } from "./question-materials";
 import { conversationPurposes } from "./conversations";
@@ -11,17 +12,9 @@ const purposes: Record<string, string> = {
   collection: "筛选合集",
 };
 
-export type ApplyOrigin = {
-  library_id: string;
-  library_epoch: string;
-  authorization_version: string;
-  edit_token: string;
-};
-export function originalProof(origin?: ApplyOrigin) {
+export function originalProof(origin?: EditGrant) {
   if (!origin?.edit_token) throw Error("原授权已失效，请保留输入并重新预览");
-  const { library_id, library_epoch, authorization_version, edit_token } =
-    origin;
-  return { library_id, library_epoch, authorization_version, edit_token };
+  return editGrant(origin);
 }
 
 export type SendPreview = {

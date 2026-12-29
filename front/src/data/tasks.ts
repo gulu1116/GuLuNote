@@ -1,7 +1,7 @@
+import { receiptPath, sameScope, type LibraryScope } from "./operations";
 import {
   uid,
   type Task,
-  type TaskScope,
   type LibraryData,
   type NoteLink,
 } from "./types";
@@ -26,7 +26,7 @@ type TaskFields = Partial<
   >
 >;
 export type TaskCommand =
-  | { type: "task.create"; task: Task; scope?: TaskScope }
+  | { type: "task.create"; task: Task; scope?: LibraryScope }
   | {
       type: "task.patch";
       task: Task;
@@ -60,9 +60,6 @@ export const taskLinks = (task: Task): NoteLink[] =>
   (task.noteId
     ? [{ note_id: task.noteId, is_broken: false, reason: null }]
     : []);
-export const sameScope = (a?: TaskScope, b?: TaskScope) =>
-  a?.library_epoch === b?.library_epoch && a?.library_id === b?.library_id;
-
 export function readTask(t: any): Task {
   const ids: string[] = t.note_ids;
   const links: NoteLink[] | undefined = t.note_links;
@@ -211,9 +208,6 @@ export type PendingRemoval = {
 };
 const pending = new Map<string, PendingTask>();
 
-const receiptPath = (operationId: string, epoch: string) =>
-  "/operations/" + operationId + "?library_epoch=" + epoch;
-
 function removalKey(task: Task, noteId: string) {
   return JSON.stringify(
     taskRequest({ type: "task.patch", task, remove: [noteId] }),
@@ -221,7 +215,7 @@ function removalKey(task: Task, noteId: string) {
 }
 
 // 只在当前文档中保留首批未确认的原载。重开面板时不从当前行猜操作号。
-export function pendingRemovals(scope: TaskScope | undefined, noteId: string) {
+export function pendingRemovals(scope: LibraryScope | undefined, noteId: string) {
   const items: PendingRemoval[] = [];
   for (const { removal } of pending.values())
     if (removal?.noteId === noteId && sameScope(removal.task.scope, scope))
@@ -540,7 +534,7 @@ export function noteTaskRows(
 export function reverseTaskQuery(
   api: Request,
   id: string,
-  scope: TaskScope | undefined,
+  scope: LibraryScope | undefined,
   accept: (rows: Task[], total: number, cursor: string) => void,
   fail: (reason: string) => void,
 ) {
@@ -603,7 +597,7 @@ export function applyDemoTask(data: LibraryData, c: TaskCommand) {
 
 // 仅记录此标签页本次打开过的 ID，按库与世代隔离。
 const recent = new Map<string, string[]>();
-export function recentTaskSources(kind: "task" | "note", scope?: TaskScope) {
+export function recentTaskSources(kind: "task" | "note", scope?: LibraryScope) {
   return (
     recent.get(
       JSON.stringify([kind, scope?.library_id, scope?.library_epoch]),
@@ -612,7 +606,7 @@ export function recentTaskSources(kind: "task" | "note", scope?: TaskScope) {
 }
 export function rememberTaskSource(
   kind: "task" | "note",
-  scope: TaskScope | undefined,
+  scope: LibraryScope | undefined,
   id: string,
 ) {
   const rows = recentTaskSources(kind, scope);

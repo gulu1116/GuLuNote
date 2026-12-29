@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useLibrary } from "../data/context";
 import { api, libraryScope } from "../data/session";
-import { readTask, sameScope } from "../data/tasks";
+import { readTask } from "../data/tasks";
+import { sameScope } from "../data/operations";
 import type { Task } from "../data/types";
 
 type Window = { key: string; items: Task[]; total: number; next?: string };
