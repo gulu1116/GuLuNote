@@ -116,3 +116,29 @@ def test_disabled_projects_and_promoted_tasks_cannot_be_selected(client):
     assert not page["projects"] and not page["items"]
     blocked = dict(kind="selected_objects", project_ids=[pid])
     assert confirmed_post(client, "/ai/questions", scope=blocked, **data).status_code == 403
+
+
+def test_project_validation_reports_first_citation_and_preserves_other_sources(client, db, monkeypatch):
+    from sqlalchemy import delete, update
+    from app.modules.projects.schema import projects
+
+    data, pid, _, _ = prepare(client)
+    ids = sorted([pid] + [project(client, "create", title=name)["id"] for name in ("夏季", "秋季")])
+    scope = dict(kind="selected_objects", project_ids=ids[::-1])
+    body, view = review(client, scope=scope, **data)
+    assert [e["source_id"] for e in view["sources"]] == ids
+    monkeypatch.setattr(service, "invoke", lambda *_: {
+        "answer": "核对", "citations": [e["evidence_id"] for e in view["sources"]]})
+    rid = submit(client, body)["request_id"]
+    drain(db)
+    path = "/ai/requests/" + rid
+    with db.engine.begin() as conn:
+        conn.execute(update(projects).where(projects.c.id == ids[0]).values(revision=2, title="新标题"))
+        conn.execute(delete(projects).where(projects.c.id == ids[1]))
+    rejected = post(client, path + "/actions", kind="note")
+    assert rejected.status_code == 409
+    assert rejected.json()["error"]["message"] == "来源内容或所选范围已变化，请重新核对"
+    evidence = client.get("/api/v1" + path).json()["data"]["evidence"]
+    assert {r["source_id"]: r["state"] for r in evidence} == {
+        ids[0]: "unavailable", ids[1]: "unavailable", ids[2]: "active"}
+    assert [r["excerpt"] for r in evidence if r["excerpt"]] == [view["sources"][2]["excerpt"]]

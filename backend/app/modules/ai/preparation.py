@@ -13,7 +13,7 @@ from .analysis_context import directory_context
 from .configuration import provider
 from .schema import requests, citations, collections
 from .history import grouped_citations, readable_requests
-from . import rule_access, retrieval, sources, documents, workflow_generation, global_context
+from . import rule_access, retrieval, sources, documents, workflow_generation, global_context, materials
 
 CHANGED = "资料、路径、历史或授权已变化，请重新选择并预览"
 
@@ -99,9 +99,9 @@ def plan(tx, cmd, kind, *, config=None, source=None, paths=None):
         sources.task_evidence(tx, scope, scoped) if kind == "question" else ([], 0)
     )
     extra_evidence += task_evidence
-    if exact:
-        from .materials import project_evidence
-        extra_evidence += project_evidence(tx, scope.get("project_ids", []))
+    if exact and (ids := scope.get("project_ids")):
+        project = materials.project_lookup(tx, ids)
+        extra_evidence.extend(project(id) for id in sorted(ids))
     note_limit = sources.SOURCE_LIMIT - len(extra_evidence)
     require(note_limit > 0 or not scoped, "INVALID_INPUT", "请为笔记预留来源位置", 422)
     if kind == "question":

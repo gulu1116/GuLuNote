@@ -36,15 +36,18 @@ def project_query(lid):
     return select(projects).where(projects.c.library_id == lid)
 
 
-def project_evidence(tx, ids):
-    if not ids:
-        return []
+def project_lookup(tx, ids):
+    """Read once, but report missing projects in the caller's validation order."""
     require(features.local(tx.conn, tx.library)["projects_enabled"]["value"],
             "FEATURE_DISABLED", "项目已停用，请重新选择资料", 403)
-    query = project_query(tx.lid).where(projects.c.id.in_(ids)).order_by(projects.c.id)
-    rows = tx.conn.execute(query).mappings().all()
-    require(len(rows) == len(ids), "SOURCES_CHANGED", "所选项目已变化，请重新选择")
-    return [project_source(row) for row in rows]
+    query = project_query(tx.lid).where(projects.c.id.in_(ids))
+    rows = {p["id"]: project_source(p) for p in tx.conn.execute(query).mappings()}
+
+    def get(id):
+        require(id in rows, "SOURCES_CHANGED", "所选项目已变化，请重新选择")
+        return rows[id]
+
+    return get
 
 
 def project_source(p):

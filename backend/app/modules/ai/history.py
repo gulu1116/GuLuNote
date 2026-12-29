@@ -147,16 +147,16 @@ def snapshots(conn, library, ids, *, include_evidence=True):
 
         ev = evidence[id]
         tasks = task_history.resolve(tx, r, ev)
-        allowed = hashes.get(id)
+        check_source = None
         for e in ev:
             try:
                 if e["source_kind"] == "task" and r["state"] == "completed":
                     _, unchanged = task_history.compare(tasks, e["source_id"])
                     require(unchanged, "SOURCES_CHANGED", "待办内容已变化")
                 else:
-                    if allowed is None:
-                        allowed = sources.source_hashes(tx, r["scope_json"], ev)
-                    sources.validate(tx, r, [e], allowed=allowed)
+                    if check_source is None:
+                        check_source = sources.validator(tx, r, ev, hashes.get(id))
+                    check_source(e)
             except Problem:
                 e.update(excerpt="", title="", path_json=[], metadata_json=None, state="unavailable")
                 data["selection"] = None

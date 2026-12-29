@@ -6,7 +6,7 @@ from app.core.types import digest
 from app.core.errors import Problem
 from app.modules.notes import service as notes
 from app.modules.catalog.service import path
-from . import global_extras, retrieval, sources, task_history
+from . import global_extras, materials, retrieval, sources, task_history
 from .history import readable
 from .schema import requests, citations
 
@@ -40,7 +40,7 @@ def card_tasks(tx, request_id):
 
 def inspect(tx, snapshots, request_id=None):
     result = []
-    tasks = None
+    tasks = project_lookup = None
     for old in snapshots:
         item = {**old, "status": "current", "current_excerpt": old.get("excerpt", "")}
         try:
@@ -59,8 +59,9 @@ def inspect(tx, snapshots, request_id=None):
                 if not global_extras.valid(tx, dict(old, source_kind=old["kind"], source_id=old["id"])):
                     raise Problem("NOT_FOUND", "来源已变化", 410)
             elif old["kind"] == "project":
-                from .materials import project_evidence
-                project = project_evidence(tx, [old["id"]])[0]
+                if project_lookup is None:
+                    project_lookup = materials.project_lookup(tx, [s["id"] for s in snapshots if s["kind"] == "project"])
+                project = project_lookup(old["id"])
                 if project["content_hash"] != old["content_hash"]:
                     item.update(status="changed", current_title=project["title"],
                                 current_excerpt=project["excerpt"])

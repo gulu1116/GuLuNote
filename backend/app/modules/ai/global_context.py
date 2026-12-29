@@ -163,7 +163,7 @@ def collect(tx, cmd, notes, terms):
                     project_count += 1
                     yield p["id"] not in named, not linked, -score, -p["updated_at"].timestamp(), p["id"], p
 
-    # Keep the evidence ID order of project_evidence, independent of ranking.
+    # Keep the ID order of an explicit project selection, independent of ranking.
     selected_projects = sorted((row[-1] for row in nsmallest(PROJECT_LIMIT, ranked_projects())),
                                key=lambda p: p["id"])
     chosen = {p["id"] for p in selected_projects} | {e["source_id"] for e in extras}

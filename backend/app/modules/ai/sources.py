@@ -149,25 +149,40 @@ def source_hashes(tx, scope, evidence, *, members=None):
     return dict(tx.conn.execute(query).all())
 
 
-def validate(tx, request, evidence, *, allowed=None):
+def validator(tx, request, evidence, allowed=None):
+    """Bind the reads to this snapshot, leaving each citation's checks in their original order."""
     scope = request["scope_json"]
     if allowed is None:
         allowed = source_hashes(tx, scope, evidence)
-    for e in evidence:
+    task_hashes = project = None
+
+    def ids(kind):
+        return {e["source_id"] for e in evidence if e.get("source_kind") == kind}
+
+    def check(e):
+        nonlocal task_hashes, project
         require(e["state"] == "active", "SOURCES_CHANGED", "来源已不可用")
         kind = e.get("source_kind", "note")
         if kind == "task":
-            row = (
-                tx.conn.execute(task_query(tx, scope, allowed).where(tasks.c.id == e["source_id"]))
-                .mappings()
-                .first()
-            )
-            valid = ((scope.get("include_global") or scope.get("include_tasks")) and row and task_hash(row) == e["content_hash"]
-                     and ("task_ids" not in scope or row["id"] in scope["task_ids"]))
+            if task_hashes is None:
+                c = tasks.c
+                query = task_query(tx, scope, allowed).with_only_columns(c.id, c.revision, c.title, c.description)
+                rows = tx.conn.execute(query.where(c.id.in_(ids(kind)))).mappings()
+                task_hashes = {t["id"]: task_hash(t) for t in rows}
+            tid = e["source_id"]
+            valid = ((scope.get("include_global") or scope.get("include_tasks")) and tid in task_hashes
+                     and task_hashes[tid] == e["content_hash"] and ("task_ids" not in scope or tid in scope["task_ids"]))
         elif kind == "project":
-            valid = ((scope.get("include_global") or (scope["kind"] == "selected_objects"
-                     and e["source_id"] in scope.get("project_ids", [])))
-                     and materials.project_evidence(tx, [e["source_id"]])[0]["content_hash"] == e["content_hash"])
+            id = e["source_id"]
+            valid = scope.get("include_global") or (scope["kind"] == "selected_objects"
+                                                     and id in scope.get("project_ids", []))
+            if valid:
+                if project is None:
+                    selected = ids(kind)
+                    if not scope.get("include_global"):
+                        selected.intersection_update(scope["project_ids"])
+                    project = materials.project_lookup(tx, selected)
+                valid = project(id)["content_hash"] == e["content_hash"]
         elif kind == "pdf":
             row = asset(tx, e["source_id"])
             valid = (
@@ -181,6 +196,14 @@ def validate(tx, request, evidence, *, allowed=None):
         else:
             valid = e["note_id"] in allowed and allowed[e["note_id"]] == e["content_hash"]
         require(valid, "SOURCES_CHANGED", "来源内容或所选范围已变化，请重新核对")
+
+    return check
+
+
+def validate(tx, request, evidence, *, allowed=None):
+    check = validator(tx, request, evidence, allowed)
+    for e in evidence:
+        check(e)
 
 
 def confirmed(tx, id):
