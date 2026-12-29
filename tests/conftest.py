@@ -66,24 +66,67 @@ def sql_calls(client):
 
 
 @pytest.fixture
-def restore_copy(db):
-    """Use two fresh disposable schemas, as required by the offline restore flow."""
-    from functools import partial
-    from acceptance_environment import restore_test_copy
-
+def created_schemas(db):
+    """Drop only schemas successfully allocated for this test's offline operation."""
     assert db.config.mode == "test" and "test" in db.config.root.parts
     assert db.engine.url.database.startswith("gulunote_test_")
     assert not db.gate.read_active()
     created = []
     try:
-        yield partial(restore_test_copy, db, created=created)
+        yield created
     finally:
-        # Only the schemas successfully created by this fixture can be removed.
-        db.gate.active.unlink(missing_ok=True)
-        db.gate.journal.unlink(missing_ok=True)
         with db.engine.begin() as conn:
             for name in created:
                 conn.exec_driver_sql(f"DROP DATABASE `{name}`")
+
+
+@pytest.fixture
+def restore_copy(db, created_schemas):
+    from functools import partial
+    from acceptance_environment import restore_test_copy
+
+    try:
+        yield partial(restore_test_copy, db, created=created_schemas)
+    finally:
+        db.gate.active.unlink(missing_ok=True)
+        db.gate.journal.unlink(missing_ok=True)
+
+
+@pytest.fixture
+def offline_copy(db, created_schemas, tmp_path):
+    """Give cutovers a private source directory, database and empty trial/candidate pairs."""
+    from contextlib import contextmanager
+    from dataclasses import replace
+    from acceptance_environment import create_schema
+    from app.supervisor.candidate import isolated, load
+    from app.supervisor.inventory import HEAD, capture, columns
+
+    @contextmanager
+    def copy(revision=HEAD, *, pairs=0):
+        with db.snapshot() as conn:
+            _, tables, files = capture(conn, db.asset_root)
+        if revision != HEAD:
+            tables = {name: [{c.name: row[c.name] for c in fields} for row in tables[name]]
+                      for name, fields in columns(revision).items()}
+        snapshot = revision, tables, files
+        with db.engine.begin() as conn:
+            names = []
+            for _ in range(1 + pairs * 2):
+                name = create_schema(conn)
+                created_schemas.append(name)
+                names.append(name)
+        source, *schemas = names
+        root = tmp_path / "test" / source
+        with isolated(db, source) as engine:
+            load(engine, snapshot, root / "attachments", root / "checks")
+            url = engine.url.render_as_string(hide_password=False)
+        original = Database(replace(db.config, db_url=url, root=root))
+        try:
+            yield original, schemas, snapshot
+        finally:
+            original.engine.dispose()
+
+    return copy
 
 
 @pytest.fixture

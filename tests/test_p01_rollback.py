@@ -1,4 +1,4 @@
-"""只在离线演练提供的独占合成库上运行。"""
+"""在独立副本上核对回退确认和后续写入。"""
 
 import pytest
 from fastapi.testclient import TestClient
@@ -10,6 +10,11 @@ from app.infrastructure.db import Database
 from app.supervisor.cutover import preview, prepare, release, confirm_rollback, read, current
 from app.supervisor.inventory import read_package
 from app.main import create_app
+
+
+def test_stale_rollback_preserves_both_writes(offline_copy):
+    with offline_copy(pairs=3) as (db, schemas, _):
+        exercise_stale(db, schemas)
 
 
 def exercise_stale(db, schemas):
@@ -62,7 +67,7 @@ def exercise_stale(db, schemas):
     atomic_json(active.gate.journal, released)
     print("unknown release held maintenance")
     for _ in range(2):
-        migrate()
+        migrate(cfg=active.config)
         preview(active, "rollback", source)
     assert read(directory / "journal.json")["phase"] == "invalidated"
     assert (directory / "before.zip").read_bytes() == original

@@ -1,4 +1,4 @@
-"""仅由离线验证入口提供一组独占、已核实的空 schema。"""
+"""在独立副本上演练升级、恢复、故障重启和增量回退。"""
 
 from fastapi.testclient import TestClient
 import pytest
@@ -9,69 +9,89 @@ from app.infrastructure.db import Database
 from app.infrastructure.schema import heads, jobs
 from app.infrastructure.uow import internal
 from app.main import create_app
-from app.modules.ai.schema import batches, requests, sessions
+from app.modules.ai.schema import batches, requests
 from app.supervisor.backup import backup, restore
 from app.supervisor.cutover import preview, release, current
 from app.worker.queue import claim, enqueue
+from api_client import bootstrap, command, data, get, post
 
 
-def history(tx):
-    session, provider, batch = uid(), uid(), uid()
-    ids = []
+@pytest.mark.parametrize("mode", ["upgrade", "restore"])
+def test_offline_cutover_and_rollback(client, db, offline_copy, mode):
+    from asset_commands import upload
+    from note_commands import edit
+    from trash_commands import recycle
+    from app.modules.ai.schema import legacy_archives
+    from app.modules.notes.schema import notes
+    from app.supervisor.inventory import HEAD, OLD
+
+    a, b, removed = [data(post(client, "/notes", title=t, markdown="初稿"))
+                     for t in ("迁移样本", "归档样本", "已删除")]
+    data(recycle(client, "note", removed["id"], removed["revision"]))
+    body = "附件原件 🌙".encode()
+    asset = upload(client, a["id"], body, declared_mime="text/plain")
+    for i in (1, 2):
+        edit(client, a, f"版本 {i} 📖  \n[附件](asset:{asset})\n", save_kind="manual")
+    tag = data(post(client, "/tags", name="历史"))["id"]
+    path = "/api/v1/notes/" + a["id"]
+    data(client.patch(path + "/metadata", json=command(get(client, path), add_tag_ids=[tag])))
+    data(post(client, "/tasks", title="关联", note_ids=[a["id"], b["id"]]))
+    upgrade = mode == "upgrade"
+    if upgrade:
+        row = get(client, "/api/v1/notes/" + b["id"])
+        stamp = now()
+        with db.engine.begin() as conn:
+            conn.execute(update(notes).where(notes.c.id == b["id"]).values(archived_at=stamp))
+            conn.execute(legacy_archives.insert().values(
+                id=b["id"], library_id=row["library_id"], folder_id=row["folder_id"], archived_at=stamp,
+            ))
+    with offline_copy(OLD if upgrade else HEAD, pairs=4 if upgrade else 3) as (source, schemas, before):
+        assert before[2]["assets/" + asset + "/original"] == body
+        assert len(before[1]["note_versions"]) >= 2
+        if upgrade:
+            exercise_upgrade(source, schemas)
+        else:
+            exercise_restore(source, schemas)
+
+
+def history(client, db):
+    from ai_commands import enable, review_mock_automation, send
+    from library_state import drain
+
+    boot = bootstrap(client)
+    client.epoch = boot["library_epoch"]
+    client.headers["x-csrf-token"] = boot["csrf_token"]
+    enable(client)
+    provider = review_mock_automation(client, db)["id"]
+    note = data(post(client, "/notes", title="历史资料", markdown="两轮问答"))["id"]
+    scope = dict(kind="selected_notes", note_ids=[note])
+    ids, session = [], {}
     for i in range(2):
-        request_id = uid()
-        job = enqueue(
-            tx,
-            "ai_question",
-            {"workflow": "general", "provider_snapshot": {"display_name": "previous"}},
-            request_id,
-        )
-        tx.conn.execute(update(jobs).where(jobs.c.id == job).values(state="succeeded"))
-        tx.conn.execute(
-            requests.insert().values(
-                id=request_id,
-                library_id=tx.lid,
-                epoch=tx.epoch,
-                provider_id=provider,
-                provider_revision=1,
-                kind="question",
-                scope_json={"kind": "all"},
-                scope_hash="a" * 64,
-                state="completed",
-                dispatch_state="completed",
-                question=f"round {i}",
-                result_json={"answer": str(i)},
-                job_id=job,
-                session_id=session,
-                created_at=now(),
-            )
-        )
-        ids.append(request_id)
-    tx.conn.execute(
-        sessions.insert().values(
-            id=session, library_id=tx.lid, epoch=tx.epoch, title="renamed", updated_at=now()
-        )
-    )
-    tx.conn.execute(
-        batches.insert().values(
-            id=batch,
-            library_id=tx.lid,
-            epoch=tx.epoch,
-            provider_id=provider,
-            items_json=[{"request_id": ids[0]}],
-            created_at=now(),
-        )
-    )
-    for kind in ("delete", "asset_delete", "history_prune", "ai_question"):
-        enqueue(tx, kind, {}, uid())
-    return ids, batch
+        turn = send(client, "/ai/questions", provider_id=provider, question=f"round {i}",
+                    scope=scope, **session)
+        drain(db)
+        ids.append(turn["request_id"])
+        session = {"session_id": turn["session_id"]}
+    data(client.put(
+        "/api/v1/ai/sessions/" + session["session_id"] + "/title",
+        json={"operation_id": uid(), "library_epoch": client.epoch, "title": "renamed"},
+    ))
+    batch = send(client, "/ai/organization/batches", provider_id=provider, note_ids=[note])["id"]
+    drain(db)
+    info = get(client, "/api/v1/ai/organization/batches/" + batch)
+    analysis = info["items"][0]["request_id"]
+
+    def pending(tx):
+        for kind in ("delete", "asset_delete", "history_prune", "ai_question"):
+            enqueue(tx, kind, {}, uid())
+
+    internal(db, client.epoch, pending)
+    return ids, batch, analysis
 
 
-def check_history(client, ids, batch):
+def check_history(client, ids, batch, analysis):
     def data(path):
-        result = client.get("/api/v1/ai/" + path)
-        assert result.status_code == 200, result.text
-        return result.json()["data"]
+        return get(client, "/api/v1/ai/" + path)
 
     assert [r["id"] for r in data("history")["items"]] == ids
     session = data("sessions")["items"][0]
@@ -81,8 +101,9 @@ def check_history(client, ids, batch):
     assert page["items"][0]["id"] == ids[1]
     assert data("history?before_id=" + page["next_before"])["items"][0]["id"] == ids[0]
     assert data("organization/batches")["items"][0]["id"] == batch
-    assert data("organization/batches/" + batch)["items"][0]["result"]["id"] == ids[0]
+    assert data("organization/batches/" + batch)["items"][0]["result"]["id"] == analysis
     assert [data("requests/" + rid)["id"] for rid in ids] == ids
+    assert data("requests/" + analysis)["kind"] == "analysis"
 
 
 def check_authority(db, directory):
@@ -175,6 +196,7 @@ def check_authority(db, directory):
         response_json={"items": [{"edit_token": token, "preview_token": transfer}]},
     )
     if schema != OLD:
+        tables["uploads"][-1].update(capture_id=None, capture_authorization=None)
         receipt.update(route="POST /notes", local_only=False)
     tables["operation_receipts"].append(receipt)
     original = deepcopy(tables)
@@ -211,9 +233,9 @@ def exercise_restore(db, schemas):
     check_trashed_link(current(db), link)
     with db.engine.connect() as conn:
         epoch = db.identity(conn)["epoch"]
-    ids, batch = internal(db, epoch, history)
     with TestClient(create_app(db.config, management=True)) as client:
-        check_history(client, ids, batch)
+        ids, batch, analysis = history(client, db)
+        check_history(client, ids, batch, analysis)
         check_trashed_link(current(db), link, client)
         old_session = client.get("/api/v1/bootstrap").json()["data"]["csrf_token"]
     path, origin = paired_origin(db)
@@ -313,7 +335,7 @@ def exercise_restore(db, schemas):
         active = Database(active.config)
         from app.desktop.roles import migrate
 
-        migrate()
+        migrate(cfg=active.config)
         verify_paired_origin(active, origin)
         with TestClient(create_app(active.config, management=True)) as client:
             assert (
@@ -329,7 +351,7 @@ def exercise_restore(db, schemas):
                 ).status_code
                 == 403
             )
-            check_history(client, ids, batch)
+            check_history(client, ids, batch, analysis)
             check_trashed_link(current(active), link, client)
         assert claim(active) is None and run_once(active) is False
         with active.engine.connect() as conn:
@@ -399,7 +421,7 @@ def exercise_upgrade(db, schemas):
 
     source = current(db)
     with pytest.raises(Problem, match="offline upgrade"):
-        migrate(initialize_empty=True)
+        migrate(initialize_empty=True, cfg=db.config)
     assert current(db) == source
     check_trashed_link(source, link)
     assert source[0] == OLD
@@ -459,8 +481,12 @@ def exercise_upgrade(db, schemas):
     release(new, active["id"])
     revision, data, files = current(new)
     assert revision == HEAD and files == source[2]
+    # The upgrade reads back the sanitized backup. No receipt may mark a legacy
+    # version as prunable, and pre-capture assets only had note owners.
+    defaults = {"note_versions": {"kind": "protected"}, "assets": {"capture_id": None}}
     for name in ["task_note_links", "note_tags", "note_versions", "assets", "folder_closure"]:
-        assert inventory({name: data[name]}, {}) == inventory({name: source[1][name]}, {})
+        expected = [row | defaults.get(name, {}) for row in source[1][name]]
+        assert inventory({name: data[name]}, {}) == inventory({name: expected}, {}), name
     with TestClient(create_app(new.config, management=True)) as client:
         check_trashed_link(current(new), link, client)
         archive = client.get("/api/v1/ai/organization/legacy-archive").json()["data"]
@@ -469,7 +495,7 @@ def exercise_upgrade(db, schemas):
         assert note["folder_id"] == archives[0]["folder_id"] and note["archived_at"]
     exercise_rollback(new, active, schemas[6:8])
     new.engine.dispose()
-    print("0016 -> 0017 verified, archive, links, history and originals equal")
+    print(f"{OLD} -> {HEAD} verified, archive, links, history and originals equal")
 
 
 def trashed_link(db, broken):
@@ -481,7 +507,7 @@ def trashed_link(db, broken):
 
     folder, task, d = uid(), uid(), uid()
     with db.engine.begin() as c:
-        lid = db.identity(c)["id"]
+        lid = db.identity(c, identity_only=True)["id"]
         section, root = c.execute(
             select(sections.c.id, sections.c.root_folder_id).where(sections.c.code == "work")
         ).one()

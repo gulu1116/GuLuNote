@@ -90,6 +90,11 @@ def test_thumbnail_rechecks_original(client, db, change):
         assert thumb.getpixel((0, 0)) == (208, 133, 32)
 
 
+def test_rebuild_thumbnail_after_restore(offline_copy):
+    with offline_copy(pairs=1) as (db, schemas, _):
+        exercise_thumbnail_restore(db, schemas)
+
+
 def exercise_thumbnail_restore(db, schemas):
     data = BytesIO()
     Image.new("RGB", (1200, 600), "green").save(data, "PNG")

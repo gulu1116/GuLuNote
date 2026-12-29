@@ -8,7 +8,7 @@ def put(c, path, **fields):
     return c.put("/api/v1" + path, json={"operation_id": uid(), "library_epoch": c.epoch, **fields})
 
 
-def edit(c, n, text):
+def edit(c, n, text, *, save_kind="auto"):
     current = get(c, "/api/v1/notes/" + n["id"])
     r = put(
         c,
@@ -19,7 +19,7 @@ def edit(c, n, text):
         library_id=current["library_id"],
         edit_token=current["edit_token"],
         base_content_hash=current["content_hash"],
-        save_kind="auto",
+        save_kind=save_kind,
         title=current["title"],
         markdown=text,
     )

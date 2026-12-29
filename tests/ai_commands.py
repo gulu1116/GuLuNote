@@ -58,12 +58,7 @@ def application(result):
     })
 
 
-def rule_setup(client, db, mode="suggest", limit=20):
-    enable(client)
-    roots = {
-        s["code"]: s["root_folder_id"]
-        for s in client.get("/api/v1/sections").json()["data"]["items"]
-    }
+def review_mock_automation(client, db):
     provider = post(client, "/providers", display_name="模拟", kind="mock").json()["data"]
     check = post(client, f"/providers/{provider['id']}/test", expected_revision="1")
     assert check.status_code == 200
@@ -71,6 +66,16 @@ def rule_setup(client, db, mode="suggest", limit=20):
     state = batch(client, preview(client, {"automation_enabled": True}))["feature_state"]
     assert state["automation"]
     client.headers["X-Feature-Version"] = state["version"]
+    return provider
+
+
+def rule_setup(client, db, mode="suggest", limit=20):
+    enable(client)
+    roots = {
+        s["code"]: s["root_folder_id"]
+        for s in client.get("/api/v1/sections").json()["data"]["items"]
+    }
+    provider = review_mock_automation(client, db)
     values = dict(
         name="数据库整理",
         source_folder_id=roots["inbox"],
