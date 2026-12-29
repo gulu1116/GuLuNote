@@ -215,6 +215,73 @@ def test_upgrade_chain(client, db):
     backup(db, db.config.root / "backups" / "projects.zip")
 
 
+def test_field_invalid_title_keeps_old_values_and_conversion_error_order(client):
+    p = send(client, "create", title="小组")["id"]
+    fid = send(client, "field", title="归档", kind="project")["id"]
+    args = dict(kind="project", id=fid)
+    change = dict(**args, field_type="boolean")
+    send(client, "value", **args, target_id=p, value="no")
+    before = view(client)
+    send(client, "field", **change, title=" ", error="CONVERSION_FAILED")
+    assert view(client) == before
+    send(client, "value", **args, target_id=p, value="False")
+    before = view(client)
+    send(client, "field", **change, title=" ", error="INVALID_INPUT")
+    assert view(client) == before
+    send(client, "field", **change, title="已归档")
+    assert view(client)["values"][0]["value"] is False
+    send(client, "value", **args, target_id=p, value=True)
+    assert view(client)["values"][0]["value"] is True
+
+
+def test_field_conversion_is_atomic_and_keeps_json_types_and_receipts(client, db, sql_calls):
+    from sqlalchemy import select
+    from app.modules.projects.schema import values, fields
+
+    c = client
+    first = send(c, "create", title="甲")["id"]
+    ref = send(c, "field", kind="project", title="折算")["id"]
+    other = send(c, "field", kind="project", title="保留")["id"]
+    params = dict(kind="project", id=ref, target_id=first)
+    send(c, "value", **params, value="")
+    send(c, "value", **params, value="")
+    send(c, "value", id=other, kind="project", target_id=first, value="留作原样")
+    mixed = {uid(): str(i) for i in range(259)}
+    last = max(mixed)
+    with db.engine.begin() as conn:
+        lid = conn.scalar(select(fields.c.library_id).where(fields.c.id == ref))
+        conn.execute(values.insert(), [
+            dict(library_id=lid, field_id=ref, target_id=k, value="无效" if k == last else v)
+            for k, v in mixed.items()
+        ])
+    before = view(c)
+    edit = dict(kind="project", id=ref, title="换算", field_type="number")
+    send(c, "field", **edit, error="CONVERSION_FAILED")
+    assert view(c) == before
+    with db.engine.begin() as conn:
+        conn.execute(values.update().where(values.c.field_id == ref, values.c.target_id == last)
+                     .values(value=mixed[last]))
+    proof, op = before["proof"], uid()
+    sql_calls.clear()
+    saved = send(c, "field", **edit, proof=proof, op=op)
+    writes = [q for q in sql_calls if "object_values" in q and not q.startswith("SELECT")]
+    assert 1 <= len(writes) <= 5
+    after = view(c)
+    assert saved == send(c, "field", **edit, proof=proof, op=op)
+    assert view(c) == after
+    field = next(f for f in after["fields"] if f["id"] == ref)
+    assert (field["title"], field["type"], int(field["revision"])) == ("换算", "number", 4)
+    seen = {(r["field_id"], r["target_id"]): r["value"] for r in after["values"]}
+    assert seen.pop((other, first)) == "留作原样" and seen.pop((ref, first)) is None
+    assert seen == {(ref, k): float(v) for k, v in mixed.items()}
+    assert all(type(v) in (int, float) for v in seen.values())
+    send(c, "value", **params, value=False, error="CONVERSION_FAILED")
+    send(c, "value", **params, value=0)
+    send(c, "field", id=ref, kind="project", title="复原", field_type="text")
+    current = {r["target_id"]: r["value"] for r in view(c)["values"] if r["field_id"] == ref}
+    assert current == {key: str(float(v)) for key, v in {**mixed, first: 0}.items()}
+
+
 def test_area_and_fields(client):
     c = client
     area = send(c, "create", title="个人成长", owner_type="area")["id"]

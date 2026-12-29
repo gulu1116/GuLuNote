@@ -1,7 +1,9 @@
 """类型化自定义字段。值按 JSON 原生类型保存，不用真假性判断有无。"""
 
+from itertools import batched
 from math import isfinite
-from sqlalchemy import select, update, delete
+from sqlalchemy import select, update
+from sqlalchemy.dialects.mysql import insert
 from app.core.errors import require
 from app.core.types import uid, name_parts
 from .schema import fields, values
@@ -33,53 +35,39 @@ def apply(tx, cmd):
     id = cmd.id or uid()
     revision = 1
     if cmd.id:
-        field = (
-            tx.conn.execute(select(fields).where(fields.c.library_id == tx.lid, fields.c.id == id))
-            .mappings()
-            .first()
-        )
-        require(field and field["kind"] == cmd.kind, "NOT_FOUND", "Unknown field", 404)
-        revision = field["revision"] + 1
+        field = tx.conn.execute(
+            select(fields.c.kind, fields.c.type, fields.c.revision)
+            .where(fields.c.library_id == tx.lid, fields.c.id == id)
+        ).first()
+        require(field and field.kind == cmd.kind, "NOT_FOUND", "Unknown field", 404)
+        revision = field.revision + 1
         where = (values.c.library_id == tx.lid) & (values.c.field_id == id)
         if cmd.action == "value":
-            val = convert(cmd.value, field["type"])
-            tx.conn.execute(delete(values).where(where, values.c.target_id == cmd.target_id))
-            tx.conn.execute(
-                values.insert().values(
-                    library_id=tx.lid, field_id=id, target_id=cmd.target_id, value=val
-                )
+            value = convert(cmd.value, field.type)
+            matched = tx.conn.execute(
+                update(values).where(where, values.c.target_id == cmd.target_id).values(value=value)
             )
-        elif field["type"] != cmd.field_type:
-            rows = tx.conn.execute(select(values).where(where)).mappings().all()
-            converted = [(row["target_id"], convert(row["value"], cmd.field_type)) for row in rows]
-            for key, value in converted:
-                tx.conn.execute(
-                    update(values).where(where, values.c.target_id == key).values(value=value)
-                )
-        tx.conn.execute(
-            update(fields)
-            .where(fields.c.id == id)
-            .values(
-                revision=revision,
-                **(
-                    dict(title=name_parts(cmd.title, 128)[0], type=cmd.field_type)
-                    if cmd.action == "field"
-                    else {}
-                ),
-            )
-        )
+            if not matched.rowcount:
+                tx.conn.execute(values.insert().values(
+                    library_id=tx.lid, field_id=id, target_id=cmd.target_id, value=value
+                ))
+        elif field.type != cmd.field_type:
+            # Validate the whole field first. Only update keys read under this library lock.
+            rows = tx.conn.execute(select(values.c.target_id, values.c.value).where(where))
+            converted = [(key, convert(value, cmd.field_type)) for key, value in rows]
+            for batch in batched(converted, 64):
+                stmt = insert(values).values([
+                    dict(library_id=tx.lid, field_id=id, target_id=key, value=value)
+                    for key, value in batch
+                ])
+                tx.conn.execute(stmt.on_duplicate_key_update(value=stmt.inserted.value))
+        write = update(fields).where(fields.c.id == id)
     else:
         require(cmd.action == "field", "INVALID_INPUT", "Missing field", 422)
-        tx.conn.execute(
-            fields.insert().values(
-                library_id=tx.lid,
-                id=id,
-                revision=1,
-                title=name_parts(cmd.title, 128)[0],
-                kind=cmd.kind,
-                type=cmd.field_type,
-            )
-        )
+        write = fields.insert().values(library_id=tx.lid, id=id, kind=cmd.kind)
+    if cmd.action == "field":
+        write = write.values(title=name_parts(cmd.title, 128)[0], type=cmd.field_type)
+    tx.conn.execute(write.values(revision=revision))
     tx.change("object_field", id, revision)
     tx.event("object_field", id, cmd.action, revision - 1 or None, revision)
     return {"id": id}
