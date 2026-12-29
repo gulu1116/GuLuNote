@@ -1,6 +1,6 @@
 from collections import defaultdict
 
-from sqlalchemy import select, delete, update
+from sqlalchemy import select, delete, update, literal, true
 from app.core.types import uid, name_parts
 from app.core.errors import require
 from app.infrastructure.schema import heads, id_key
@@ -168,6 +168,9 @@ def create(tx, parent_id, name):
     return {"id": id, "revision": "1"}
 
 
+_PATH_COLUMNS = ("library_id", "ancestor_id", "descendant_id", "depth")
+
+
 def _add_folder(tx, parent_id, section_id, parts, existing):
     require(not existing, "NAME_CONFLICT", "同一目录下已有同名目录")
     n, k, h = parts
@@ -186,26 +189,11 @@ def _add_folder(tx, parent_id, section_id, parts, existing):
             revision=1,
         )
     )
-    ancestors = list(
-        tx.conn.execute(
-            select(closure).where(
-                closure.c.library_id == tx.lid, closure.c.descendant_id == parent_id
-            )
-        ).mappings()
-    )
-    tx.conn.execute(
-        closure.insert(),
-        [
-            dict(
-                library_id=tx.lid,
-                ancestor_id=a["ancestor_id"],
-                descendant_id=id,
-                depth=a["depth"] + 1,
-            )
-            for a in ancestors
-        ]
-        + [dict(library_id=tx.lid, ancestor_id=id, descendant_id=id, depth=0)],
-    )
+    paths = select(
+        literal(tx.lid), closure.c.ancestor_id, literal(id), closure.c.depth + 1
+    ).where(closure.c.library_id == tx.lid, closure.c.descendant_id == parent_id)
+    self_path = select(literal(tx.lid), literal(id), literal(id), literal(0))
+    tx.conn.execute(closure.insert().from_select(_PATH_COLUMNS, paths.union_all(self_path)))
     tx.bump_tree()
     tx.change("folder", id, 1)
     return id
@@ -238,29 +226,24 @@ def modify(tx, id, cmd, moving=False, *, recovering=False):
     n, k, h = name_parts(f["name"] if moving else cmd.name)
     require(not _child(tx, parent, h, exclude=id), "NAME_CONFLICT", "目标已有同名目录")
     if moving:
-        sub = list(tx.conn.execute(select(closure).where(closure.c.ancestor_id == id)).mappings())
-        ids = [s["descendant_id"] for s in sub]
-        tx.conn.execute(
-            delete(closure).where(
-                closure.c.descendant_id.in_(ids), closure.c.ancestor_id.not_in(ids)
-            )
+        subtree = closure.alias("subtree")
+        branch = (subtree.c.library_id == tx.lid) & (subtree.c.ancestor_id == id)
+        # Only ancestors above the moving root have a longer path to the same descendant.
+        tx.conn.execute(delete(closure).where(
+            closure.c.library_id == tx.lid, branch,
+            closure.c.descendant_id == subtree.c.descendant_id, closure.c.depth > subtree.c.depth,
+        ))
+        # Internal paths survive. Pair them with the new parent's ancestors in MySQL.
+        paths = select(
+            literal(tx.lid), closure.c.ancestor_id, subtree.c.descendant_id,
+            closure.c.depth + 1 + subtree.c.depth,
+        ).select_from(closure.join(subtree, true())).where(
+            closure.c.library_id == tx.lid, closure.c.descendant_id == parent, branch
         )
-        anc = list(
-            tx.conn.execute(select(closure).where(closure.c.descendant_id == parent)).mappings()
-        )
-        tx.conn.execute(
-            closure.insert(),
-            [
-                dict(
-                    library_id=tx.lid,
-                    ancestor_id=a["ancestor_id"],
-                    descendant_id=s["descendant_id"],
-                    depth=a["depth"] + 1 + s["depth"],
-                )
-                for a in anc
-                for s in sub
-            ],
-        )
+        inserted = tx.conn.execute(closure.insert().from_select(_PATH_COLUMNS, paths))
+        if inserted.rowcount == 0:
+            raise RuntimeError("Missing folder closure during move")
+        ids = select(subtree.c.descendant_id).where(branch)
         tx.conn.execute(
             update(folders).where(folders.c.id.in_(ids)).values(section_id=p["section_id"])
         )

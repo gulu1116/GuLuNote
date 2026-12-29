@@ -154,6 +154,55 @@ def test_save_parses_marked_content_once_across_replay(client):
     assert c.get(path).json()["data"]["markdown"] == source
 
 
+def test_move_keeps_internal_paths_and_replaces_ancestors_on_every_branch(client, db):
+    from sqlalchemy import select
+    from app.modules.catalog.schema import closure, folders
+
+    roots = {s["code"]: s["root_folder_id"] for s in client.get("/api/v1/sections").json()["data"]["items"]}
+
+    def add(parent, name):
+        return post(client, "/folders", parent_id=parent, name=name).json()["data"]["id"]
+
+    base = add(roots["work"], "原位置")
+    group = add(base, "资料")
+    branch = add(group, "一")
+    leaf = add(branch, "末尾")
+    sibling = add(group, "二")
+    target = add(roots["study"], "新位置")
+    other = add(target, "独立")
+    parents = {base: roots["work"], group: base, branch: group, leaf: branch,
+               sibling: group, target: roots["study"], other: target}
+
+    def check():
+        with db.engine.connect() as conn:
+            sections = dict(conn.execute(select(folders.c.id, folders.c.section_id)).all())
+            paths = set(conn.execute(select(closure.c.ancestor_id, closure.c.descendant_id, closure.c.depth)))
+        expected = set()
+        for child in {*parents, *roots.values()}:
+            depth, current = 0, child
+            while current:
+                assert sections[child] == sections[current]
+                expected.add((current, child, depth))
+                current = parents.get(current)
+                depth += 1
+        assert paths == expected
+
+    check()
+    move = f"/folders/{group}/move"
+    tree = client.get("/api/v1/bootstrap").json()["data"]["tree_revision"]
+    args = dict(expected_revision="1", expected_tree_revision=tree)
+    assert post(client, move, target_parent_id=leaf, **args).status_code == 409
+    check()
+    result = post(client, move, target_parent_id=target, **args).json()["data"]
+    parents[group] = target
+    check()
+    assert post(client, move, target_parent_id=base, **args).status_code == 409
+    assert post(client, move, target_parent_id=base, expected_revision=result["revision"],
+                expected_tree_revision=result["tree_revision"]).is_success
+    parents[group] = base
+    check()
+
+
 def test_tree_cycle_and_inbox(client):
     c = client
     roots = c.get("/api/v1/sections").json()["data"]["items"]
