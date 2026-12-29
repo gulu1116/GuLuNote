@@ -13,9 +13,9 @@ from pydantic import Field
 from sqlalchemy import select, update, delete
 from app.core.types import Command, Empty, Expected, uid
 from app.core.errors import require, Problem
-from app.main import response, respond
+from app.http import response, write_command
 from app.infrastructure.uow import internal
-from app.operations import transact, lookup
+from app.operations import lookup
 from app.modules.notes import service as notes
 from . import service
 from .queries import public_assets
@@ -167,7 +167,7 @@ def register(app):
                 result.update(writer_id=cmd.writer_id, authorization_version=cmd.authorization_version)
             return result
 
-        return respond(request, transact(db, cmd, "POST /uploads", action))
+        return write_command(request, cmd, action)
 
     @app.get("/api/v1/uploads/{id}")
     def status(id: str, request: Request, library_id: str, library_epoch: str, note_id: str | None = None, capture_id: str | None = None):
@@ -260,15 +260,11 @@ def register(app):
 
     @app.post("/api/v1/uploads/{id}/complete")
     def complete(id: str, cmd: Empty, request: Request):
-        return respond(
+        return write_command(
             request,
-            transact(
-                db,
-                cmd,
-                "POST /uploads/" + id + "/complete",
-                lambda tx: service.complete(db, tx, id),
-                read_guard=lambda tx: service.get_upload(tx, id),
-            ),
+            cmd,
+            lambda tx: service.complete(db, tx, id),
+            read_guard=lambda tx: service.get_upload(tx, id),
         )
 
     @app.post("/api/v1/uploads/{id}/cancel")
@@ -288,7 +284,7 @@ def register(app):
                 tx.conn.execute(update(uploads).where(uploads.c.id == id).values(state="cancelled"))
             return {"state": "finalized" if u["state"] == "finalized" else "cancelled"}
 
-        return respond(request, transact(db, cmd, "POST /uploads/" + id + "/cancel", action))
+        return write_command(request, cmd, action)
 
     @app.get("/api/v1/notes/{id}/assets")
     def listing(id: str, request: Request):
@@ -381,7 +377,7 @@ def register(app):
                 ),
             }
 
-        return respond(request, transact(db, cmd, f"POST /notes/{id}/assets/{aid}/detach", action))
+        return write_command(request, cmd, action)
 
     @app.get("/api/v1/notes/{id}/backlinks")
     def backlinks(id: str, request: Request):

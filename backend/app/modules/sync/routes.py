@@ -8,8 +8,7 @@ from app.core.errors import require, Problem
 from app.core.types import canonical, Command
 from app.infrastructure.schema import changes, heads
 from app.infrastructure.runtime_gate import atomic_json
-from app.operations import transact
-from app.main import response, respond
+from app.http import response, write_command
 from app.modules.notes.service import get
 from typing import Literal
 import os
@@ -37,7 +36,7 @@ def register(app):
                 atomic_json(root / ("request-" + str(cmd.operation_id) + ".json"), {"action": cmd.action, "reply": False})
                 return {"state": "requested"}
 
-            return respond(request, transact(db, cmd, "POST /runtime/desktop-action", action))
+            return write_command(request, cmd, action)
 
     def encode(d):
         raw = base64.urlsafe_b64encode(canonical(d).encode()).decode()
@@ -206,4 +205,4 @@ def register(app):
             )
             return {"state": "requested", "operation_id": cmd.operation_id}
 
-        return respond(request, transact(db, cmd, "POST /runtime/lan", action))
+        return write_command(request, cmd, action)

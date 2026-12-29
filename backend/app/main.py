@@ -21,44 +21,9 @@ from app.infrastructure import lan_scope
 from app.infrastructure.runtime_gate import session_secret
 from app.infrastructure.schema import jobs, heads
 from app.infrastructure.uow import access, locked_tx
-from app.operations import Ack, transact, lookup
+from app.http import response, valid_session, write_command
+from app.operations import lookup
 from app.worker.queue import TERMINAL
-
-
-def response(request, data, epoch=None, status=200, replayed=False):
-    return JSONResponse(
-        {
-            "data": data,
-            "meta": {
-                "request_id": request.state.request_id,
-                **({"library_epoch": epoch} if epoch else {}),
-            },
-        },
-        status_code=status,
-        headers={
-            "X-Operation-Replayed": "true" if replayed else "false",
-            "Cache-Control": "no-store",
-        },
-    )
-
-
-def respond(request, ack: Ack):
-    return response(request, ack.data, ack.epoch, ack.status, ack.replayed)
-
-
-def valid_session(token, secret, lib, management):
-    try:
-        raw, signature = token.rsplit(".", 1)
-        stamp, lid, epoch, scope, nonce = raw.split(":")
-        return (
-            (lid, epoch, scope) == (lib["id"], lib["epoch"], str(int(management)))
-            and 0 <= time.time() - int(stamp) < 86400
-            and hmac.compare_digest(
-                signature, hmac.new(secret, raw.encode(), hashlib.sha256).hexdigest()
-            )
-        )
-    except (ValueError, TypeError):
-        return False
 
 
 def create_app(config=None, management=False, lan=False):
@@ -453,7 +418,7 @@ def create_app(config=None, management=False, lan=False):
                 "state": "cancelled" if j["state"] not in TERMINAL else j["state"],
             }
 
-        return respond(request, transact(db, command, "POST /jobs/" + job_id + "/cancel", execute))
+        return write_command(request, command, execute)
 
     # Explicit module registration; imports do not create databases or make external calls.
     import importlib.util

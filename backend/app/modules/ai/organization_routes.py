@@ -4,10 +4,9 @@ from fastapi import Request, Query
 from sqlalchemy import select
 from app.core.types import Empty, uid, now, iso
 from app.core.errors import require
-from app.operations import transact
 from .commands import BATCH_LIMIT, BatchSelection, Confirmed
 from .history import readable, snapshots
-from app.main import response, respond
+from app.http import response, write_command
 from .schema import batches, operations, organization_drafts
 from . import service, organization, scope
 
@@ -41,9 +40,7 @@ def register(app):
             )
             return {"id": bid}
 
-        return respond(
-            request, transact(db, cmd, "POST /ai/organization/batches", action, status=202)
-        )
+        return write_command(request, cmd, action, status=202)
 
     @app.get("/api/v1/ai/organization/batches")
     def history(request: Request, offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=100)):
@@ -143,15 +140,7 @@ def register(app):
 
     @app.post("/api/v1/ai/organization/operations/{id}/undo")
     def undo(id: str, cmd: Empty, request: Request):
-        return respond(
-            request,
-            transact(
-                db,
-                cmd,
-                "POST /ai/organization/operations/" + id + "/undo",
-                lambda tx: organization.undo(tx, id),
-            ),
-        )
+        return write_command(request, cmd, lambda tx: organization.undo(tx, id))
 
     from .automation_routes import register as register_automation
 

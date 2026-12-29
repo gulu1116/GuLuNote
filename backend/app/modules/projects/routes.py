@@ -6,8 +6,7 @@ from sqlalchemy import select
 from app.core.types import Expected, iso
 from app.infrastructure.edit import proof, check
 from app.infrastructure.schema import heads
-from app.operations import transact
-from app.main import response, respond
+from app.http import response, write_command
 from app.modules import features
 from app.modules.ai.history import readable
 from app.modules.ai.schema import knowledge_cards as cards
@@ -115,4 +114,4 @@ def register(app):
             check(cmd, token, cmd.expected_revision)
             return service.execute(tx, cmd, enabled)
 
-        return respond(request, transact(db, cmd, "POST /projects", execute))
+        return write_command(request, cmd, execute)

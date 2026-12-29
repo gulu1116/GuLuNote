@@ -1,8 +1,7 @@
 from datetime import date
 
 from fastapi import Request
-from app.operations import transact
-from app.main import respond, response
+from app.http import response, write_command
 from . import periods
 
 
@@ -23,15 +22,7 @@ def register(app):
 
     @app.post("/api/v1/periods/{kind}/{day}")
     def period(request: Request, kind: periods.Kind, day: date, cmd: periods.Open):
-        return respond(
-            request,
-            transact(
-                db,
-                cmd,
-                f"POST /periods/{kind}/{day}",
-                lambda tx: periods.change(db, tx, cmd, kind, day),
-            ),
-        )
+        return write_command(request, cmd, lambda tx: periods.change(db, tx, cmd, kind, day))
 
     @app.get("/api/v1/reports")
     def reports(request: Request, start: date | None = None, end: date | None = None):

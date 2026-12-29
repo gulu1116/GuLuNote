@@ -7,8 +7,7 @@ from sqlalchemy import select, update, delete
 from app.core.types import Command, Expected, now, iso
 from app.core.errors import require
 from app.infrastructure.edit import proof, check
-from app.operations import transact
-from app.main import response, respond
+from app.http import response, write_command
 from app.modules.projects.schema import projects
 from app.modules.projects.relations import modify, project_hooks
 from app.modules.tasks.schema import tasks
@@ -70,7 +69,7 @@ def register(app):
             modify(tx, "project", row, "reminders")
             return {"id": key}
 
-        return respond(request, transact(db, cmd, "PUT /reminders/projects/" + key, execute))
+        return write_command(request, cmd, execute)
 
     @app.get("/api/v1/reminders")
     def pending(request: Request):
@@ -163,4 +162,4 @@ def register(app):
             tx.event("reminder", key, cmd.action, None, None, delta={"entity_id": target})
             return {"id": key}
 
-        return respond(request, transact(db, cmd, "POST /reminders/" + key, execute))
+        return write_command(request, cmd, execute)

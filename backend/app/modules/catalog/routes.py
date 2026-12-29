@@ -1,8 +1,7 @@
 from fastapi import Request
 from sqlalchemy import select
 from app.core.types import Command, Expected, Counter
-from app.main import response, respond
-from app.operations import transact
+from app.http import response, write_command
 from .schema import sections, folders
 from . import service
 
@@ -92,30 +91,12 @@ def register(app):
 
     @app.post("/api/v1/folders")
     def create(cmd: NewFolder, request: Request):
-        return respond(
-            request,
-            transact(
-                db, cmd, "POST /folders", lambda tx: service.create(tx, cmd.parent_id, cmd.name)
-            ),
-        )
+        return write_command(request, cmd, lambda tx: service.create(tx, cmd.parent_id, cmd.name))
 
     @app.put("/api/v1/folders/{id}/name")
     def rename(id: str, cmd: Rename, request: Request):
-        return respond(
-            request,
-            transact(
-                db, cmd, "PUT /folders/" + id + "/name", lambda tx: service.modify(tx, id, cmd)
-            ),
-        )
+        return write_command(request, cmd, lambda tx: service.modify(tx, id, cmd))
 
     @app.post("/api/v1/folders/{id}/move")
     def move(id: str, cmd: Move, request: Request):
-        return respond(
-            request,
-            transact(
-                db,
-                cmd,
-                "POST /folders/" + id + "/move",
-                lambda tx: service.modify(tx, id, cmd, True),
-            ),
-        )
+        return write_command(request, cmd, lambda tx: service.modify(tx, id, cmd, True))

@@ -4,10 +4,9 @@ from fastapi import Request
 from sqlalchemy import select, delete, update, func
 from app.core.types import Command, Expected, Counter
 from app.core.errors import require
-from app.main import response, respond, valid_session
+from app.http import response, valid_session, write_command
 from app.infrastructure import lan_scope
 from app.infrastructure.runtime_gate import session_secret
-from app.operations import transact
 from app.infrastructure.edit import check
 from app.modules.notes.proofs import note_proof
 from app.infrastructure.schema import heads
@@ -93,17 +92,14 @@ def register(app):
     tag_changes.register(app)
     db = app.state.db
 
-    def write(request, cmd, route, action):
-        return respond(request, transact(db, cmd, route, action))
-
-    def write_note(request, cmd, route, id, action):
+    def write_note(request, cmd, id, action):
         note = None
 
         def read(tx):
             nonlocal note
             note = service.get(tx.conn, tx.lid, id)
 
-        return respond(request, transact(db, cmd, route, lambda tx: action(tx, note), read_guard=read))
+        return write_command(request, cmd, lambda tx: action(tx, note), read_guard=read)
 
     from . import structure
     structure.register(app, write_note)
@@ -116,7 +112,7 @@ def register(app):
         def action(tx):
             result = service.create(tx, cmd)
             return editing.detail(db, tx.conn, tx.library, result["id"])
-        return write(request, cmd, "POST /notes", action)
+        return write_command(request, cmd, action)
 
     @app.get("/api/v1/notes")
     def listing(
@@ -211,7 +207,7 @@ def register(app):
 
     @app.put("/api/v1/notes/{id}/title")
     def rename(id: str, cmd: Rename, request: Request):
-        return write(request, cmd, "PUT /notes/" + id + "/title", refresh)
+        return write_command(request, cmd, refresh)
 
     @app.put("/api/v1/notes/{id}/archive")
     def archive(id: str, cmd: Flag, request: Request):
@@ -220,21 +216,19 @@ def register(app):
             check(cmd, note_proof(db, tx.conn, tx.library, row), cmd.expected_revision)
             return lifecycle.archive(tx, row, cmd.value)
 
-        return write_note(request, cmd, f"PUT /notes/{id}/archive", id, action)
+        return write_note(request, cmd, id, action)
 
     @app.post("/api/v1/recycle-previews")
     def recycle_preview(cmd: Preview, request: Request):
-        return write(request, cmd, "POST /recycle-previews", lambda tx: lifecycle.preview(tx, cmd))
+        return write_command(request, cmd, lambda tx: lifecycle.preview(tx, cmd))
 
     @app.post("/api/v1/notes/{id}/trash")
     def trash_note(id: str, cmd: Recycle, request: Request):
-        return write(request, cmd, f"POST /notes/{id}/trash",
-                     lambda tx: lifecycle.trash(tx, id, "note", cmd))
+        return write_command(request, cmd, lambda tx: lifecycle.trash(tx, id, "note", cmd))
 
     @app.post("/api/v1/folders/{id}/trash")
     def trash_folder(id: str, cmd: Recycle, request: Request):
-        return write(request, cmd, f"POST /folders/{id}/trash",
-                     lambda tx: lifecycle.trash(tx, id, "folder", cmd))
+        return write_command(request, cmd, lambda tx: lifecycle.trash(tx, id, "folder", cmd))
 
     def visible_group(request, note_id, library_id, library_epoch):
         # A missing body (including a sync tombstone) is not evidence of recovery.
@@ -321,19 +315,16 @@ def register(app):
                     "请重新读取回收站并再次选择恢复对象", 403)
             return lifecycle.restore(tx, id, kind, cmd)
 
-        return write(request, cmd, "POST /trash/" + kind + "/" + id + "/restore", action)
+        return write_command(request, cmd, action)
 
     @app.post("/api/v1/trash/previews")
     def purge_preview(cmd: Preview, request: Request):
         from types import SimpleNamespace
 
-        return write(
+        return write_command(
             request,
             cmd,
-            "POST /trash/previews",
-            lambda tx: service.preview(
-                tx, SimpleNamespace(target_type="trash_" + cmd.target_type, target_id=cmd.target_id)
-            ),
+            lambda tx: service.preview(tx, SimpleNamespace(target_type='trash_' + cmd.target_type, target_id=cmd.target_id)),
         )
 
     @app.get("/api/v1/notes/{id}")
@@ -356,7 +347,7 @@ def register(app):
             )
             return {**receipt, **note_proof(db, tx.conn, tx.library, service.public(updated))}
 
-        return write_note(request, cmd, f"PUT /notes/{id}/content", id, action)
+        return write_note(request, cmd, id, action)
 
     @app.get("/api/v1/notes/{id}/versions")
     def history(id: str, request: Request):
@@ -405,21 +396,19 @@ def register(app):
             check(cmd, row, cmd.expected_revision)
             return editing.patch(db, tx, row, cmd)
 
-        return write_note(request, cmd, f"PATCH /notes/{id}/metadata", id, action)
+        return write_note(request, cmd, id, action)
 
     @app.post("/api/v1/notes/{id}/restore-preview")
     def restore_preview(id: str, cmd: Restore, request: Request):
-        return write_note(request, cmd, f"POST /notes/{id}/restore-preview", id,
-                          lambda tx, note: editing.recovery(db, tx, note, cmd))
+        return write_note(request, cmd, id, lambda tx, note: editing.recovery(db, tx, note, cmd))
 
     @app.post("/api/v1/notes/{id}/restore")
     def restore(id: str, cmd: ConfirmRestore, request: Request):
-        return write_note(request, cmd, f"POST /notes/{id}/restore", id,
-                          lambda tx, note: editing.recovery(db, tx, note, cmd, True))
+        return write_note(request, cmd, id, lambda tx, note: editing.recovery(db, tx, note, cmd, True))
 
     @app.post("/api/v1/notes/{id}/move")
     def move(id: str, cmd: Move, request: Request):
-        return write_note(request, cmd, f"POST /notes/{id}/move", id, refresh)
+        return write_note(request, cmd, id, refresh)
 
     def flag(request, id, cmd, kind, field):
         def action(tx, note):
@@ -435,7 +424,7 @@ def register(app):
             )
             return {**note_proof(db, tx.conn, tx.library, updated), field: updated[field]}
 
-        return write_note(request, cmd, f"PUT /notes/{id}/{kind}", id, action)
+        return write_note(request, cmd, id, action)
 
     @app.put("/api/v1/notes/{id}/favorite")
     def favorite(id: str, cmd: FlagTarget, request: Request):
@@ -447,7 +436,7 @@ def register(app):
 
     @app.put("/api/v1/notes/{id}/tags")
     def set_tags(id: str, cmd: Tags, request: Request):
-        return write_note(request, cmd, f"PUT /notes/{id}/tags", id, refresh)
+        return write_note(request, cmd, id, refresh)
 
     @app.get("/api/v1/tags")
     def get_tags(request: Request):
@@ -467,7 +456,7 @@ def register(app):
         def action(tx):
             return {"id": editing.tag_id(tx, cmd.name, create_only=True), "revision": "1"}
 
-        return write(request, cmd, "POST /tags", action)
+        return write_command(request, cmd, action)
 
     @app.post("/api/v1/tags/{id}/delete")
     def delete_tag(id: str, cmd: Expected, request: Request):
@@ -493,12 +482,12 @@ def register(app):
             tx.change("tag", id, 0, "delete")
             return {"id": id}
 
-        return write(request, cmd, "POST /tags/" + id + "/delete", action)
+        return write_command(request, cmd, action)
 
     @app.post("/api/v1/deletion-previews")
     def preview(cmd: Preview, request: Request):
-        return write(request, cmd, "POST /deletion-previews", lambda tx: service.preview(tx, cmd))
+        return write_command(request, cmd, lambda tx: service.preview(tx, cmd))
 
     @app.post("/api/v1/deletions")
     def deletion(cmd: Delete, request: Request):
-        return write(request, cmd, "POST /deletions", lambda tx: service.delete_confirm(tx, cmd))
+        return write_command(request, cmd, lambda tx: service.delete_confirm(tx, cmd))

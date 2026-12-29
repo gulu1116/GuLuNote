@@ -9,9 +9,8 @@ from fastapi import Request
 from fastapi.responses import FileResponse
 from app.core.types import Empty
 from app.core.errors import require
-from app.main import response, respond
+from app.http import response, write_command
 from app.infrastructure.uow import internal
-from app.operations import transact
 from app.infrastructure.schema import jobs
 from app.modules.notes import service as notes
 from app.worker.queue import enqueue, fenced, publish
@@ -178,10 +177,7 @@ def register(app):
 
     @app.post("/api/v1/assets/{id}/ai-text")
     def extract(id: str, cmd: Empty, request: Request):
-        return respond(
-            request,
-            transact(db, cmd, "POST /assets/" + id + "/ai-text", lambda tx: queue(tx, id, cmd)),
-        )
+        return write_command(request, cmd, lambda tx: queue(tx, id, cmd))
 
     @app.get("/api/v1/ai/documents")
     def listing(request: Request, asset_ids: str = ""):

@@ -9,8 +9,7 @@ from app.modules import features
 from sqlalchemy import select, update, delete
 from app.core.types import Command, Expected, Empty, Counter, uid
 from app.core.errors import require
-from app.main import response, respond
-from app.operations import transact
+from app.http import response, write_command
 from . import configuration
 from .commands import Analysis, ApplySelection, Question
 from .history import readable, snapshots
@@ -127,7 +126,7 @@ def register(app):
             )
             return {"id": id, "revision": "1"}
 
-        return respond(request, transact(db, cmd, "POST /providers", action))
+        return write_command(request, cmd, action)
 
     @app.post("/api/v1/providers/{id}/credentials")
     def credentials(id: str, cmd: Credential, request: Request):
@@ -166,7 +165,7 @@ def register(app):
             return {"key_configured": bool(ref), "revision": str(p["revision"] + 1)}
 
         # Do not persist a plaintext credential in the operation payload hash or receipt.
-        return respond(request, transact(db, cmd, "POST /providers/" + id + "/credentials", action))
+        return write_command(request, cmd, action)
 
     @app.put("/api/v1/providers/{id}")
     def edit_provider(id: str, cmd: EditProvider, request: Request):
@@ -194,7 +193,7 @@ def register(app):
             )
             return {"id": id, "revision": str(p["revision"] + 1)}
 
-        return respond(request, transact(db, cmd, "PUT /providers/" + id, action))
+        return write_command(request, cmd, action)
 
     @app.post("/api/v1/providers/{id}/delete")
     def delete_provider(id: str, cmd: Expected, request: Request):
@@ -216,7 +215,7 @@ def register(app):
             tx.conn.execute(delete(providers).where(providers.c.id == id))
             return {"id": id}
 
-        return respond(request, transact(db, cmd, "POST /providers/" + id + "/delete", action))
+        return write_command(request, cmd, action)
 
     @app.post("/api/v1/providers/{id}/test")
     def test_provider(id: str, cmd: ProviderTest, request: Request):
@@ -236,7 +235,7 @@ def register(app):
             )
             return {"job_id": jid}
 
-        return respond(request, transact(db, cmd, "POST /providers/" + id + "/test", action))
+        return write_command(request, cmd, action)
 
     @app.get("/api/v1/providers/{id}/models")
     def provider_models(id: str, request: Request):
@@ -272,28 +271,20 @@ def register(app):
 
     @app.post("/api/v1/ai/questions")
     def question(cmd: Question, request: Request):
-        return respond(
+        return write_command(
             request,
-            transact(
-                db,
-                cmd,
-                "POST /ai/questions",
-                lambda tx: service.persist(tx, scope.review(db, tx, cmd)[0]),
-                status=202,
-            ),
+            cmd,
+            lambda tx: service.persist(tx, scope.review(db, tx, cmd)[0]),
+            status=202,
         )
 
     @app.post("/api/v1/ai/analyses")
     def analysis(cmd: Analysis, request: Request):
-        return respond(
+        return write_command(
             request,
-            transact(
-                db,
-                cmd,
-                "POST /ai/analyses",
-                lambda tx: service.persist(tx, scope.review(db, tx, cmd)[0]),
-                status=202,
-            ),
+            cmd,
+            lambda tx: service.persist(tx, scope.review(db, tx, cmd)[0]),
+            status=202,
         )
 
     def snapshot(id):
@@ -451,22 +442,19 @@ def register(app):
                 )
             return {"id": id}
 
-        return respond(request, transact(db, cmd, "POST /ai/requests/" + id + "/cancel", action))
+        return write_command(request, cmd, action)
 
     @app.post("/api/v1/ai/analyses/{id}/apply")
     def apply(id: str, cmd: Apply, request: Request):
         from .organization import apply_analysis
 
-        return respond(request, transact(db, cmd, "POST /ai/analyses/" + id + "/apply",
-                                         lambda tx: apply_analysis(db, tx, id, cmd)))
+        return write_command(request, cmd, lambda tx: apply_analysis(db, tx, id, cmd))
 
     @app.post("/api/v1/ai/organization/apply")
     def apply_selected(cmd: ApplyGroup, request: Request):
         from .organization import apply_group
 
-        return respond(request, transact(
-            db, cmd, "POST /ai/organization/apply", lambda tx: apply_group(db, tx, cmd.items)
-        ))
+        return write_command(request, cmd, lambda tx: apply_group(db, tx, cmd.items))
 
     from .organization_routes import register as register_organization
 

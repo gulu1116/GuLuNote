@@ -7,9 +7,8 @@ from app.modules import features
 
 from app.core.types import Command, Expected
 from app.core.errors import Problem, require
-from app.operations import transact
 from app.infrastructure.uow import locked_tx
-from app.main import response, respond
+from app.http import response, write_command
 
 from app.infrastructure.edit import check
 from . import actions, dates, links, schedule, service
@@ -96,10 +95,7 @@ def register(app):
 
     @app.post("/api/v1/tasks")
     def create(cmd: New, request: Request):
-        return respond(
-            request,
-            transact(db, cmd, "POST /tasks", lambda tx: links.signed(db, tx, service.save(tx, cmd)["id"])),
-        )
+        return write_command(request, cmd, lambda tx: links.signed(db, tx, service.save(tx, cmd)["id"]))
 
     def refresh(tx):
         raise Problem(
@@ -115,8 +111,7 @@ def register(app):
             service.edit(tx, old, cmd, patch=patch, db=db)
             return links.signed(db, tx, id, cmd.remove_note_ids if patch else ())
 
-        route = ("PATCH" if patch else "PUT") + " /tasks/" + id
-        return respond(request, transact(db, cmd, route, execute))
+        return write_command(request, cmd, execute)
 
     @app.put("/api/v1/tasks/{id}")
     def edit(id: str, cmd: Edit, request: Request):
@@ -146,8 +141,7 @@ def register(app):
                 service.transition(tx, old, action, getattr(cmd, "reason", None))
             return links.signed(db, tx, id)
 
-        route = request.method + " " + request.url.path.removeprefix("/api/v1")
-        return respond(request, transact(db, cmd, route, execute))
+        return write_command(request, cmd, execute)
 
     @app.put("/api/v1/tasks/{id}/completion")
     def completion(id: str, cmd: Complete, request: Request):
@@ -183,4 +177,4 @@ def register(app):
     def put_setting(key: str, cmd: Setting, request: Request):
         if key == "timezone":
             require(workspace_settings.valid(key, cmd.value), "INVALID_INPUT", "Invalid timezone", 422)
-        return respond(request, transact(db, cmd, "PUT /settings/" + key, refresh))
+        return write_command(request, cmd, refresh)

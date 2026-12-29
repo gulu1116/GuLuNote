@@ -10,7 +10,7 @@ from app.core.errors import require
 from app.core.types import uid
 from app.modules.notes.proofs import note_proof
 from app.infrastructure.uow import locked_tx
-from app.main import response
+from app.http import response
 from app.modules.catalog.queries import blocked_folders
 from app.modules.catalog.schema import closure, folders
 from app.modules.notes.document_parser import BOX, TEMPLATES, checkboxes

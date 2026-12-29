@@ -4,8 +4,7 @@ from sqlalchemy import select
 
 from app.core.errors import Problem, require
 from app.infrastructure.uow import locked_tx
-from app.operations import transact
-from app.main import respond, response
+from app.http import response, write_command
 from app.modules import features
 from app.modules.notes import service as notes
 
@@ -23,7 +22,7 @@ def register(app):
             return response(request, action(conn, lib), lib["epoch"])
 
     def write(request, cmd, action):
-        return respond(request, transact(db, cmd, request.method + " " + request.url.path, action))
+        return write_command(request, cmd, action, legacy_route=request.method + " " + request.url.path)
 
     @app.get("/api/v1/captures")
     def listing(request: Request, before: date | None = None, days: int = Query(30, ge=1, le=30),

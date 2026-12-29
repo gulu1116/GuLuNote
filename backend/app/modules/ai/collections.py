@@ -7,8 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 from sqlalchemy import select, update, delete, exists
 from app.core.types import Command, Expected, Counter, uid, now, iso
 from app.core.errors import require
-from app.operations import transact
-from app.main import response, respond
+from app.http import response, write_command
 from app.modules.notes.schema import notes
 from app.modules.catalog.queries import blocked_descendants
 from app.modules.catalog.schema import folders, sections, tags, note_tags, closure
@@ -155,7 +154,7 @@ def register(app):
             )
             return {"id": id, "revision": str(revision)}
 
-        return respond(request, transact(db, cmd, "POST /ai/collections", action))
+        return write_command(request, cmd, action)
 
     @app.post("/api/v1/ai/collections/{id}/delete")
     def remove(id: str, cmd: Expected, request: Request):
@@ -176,4 +175,4 @@ def register(app):
             tx.conn.execute(delete(collections).where(collections.c.id == id))
             return {"deleted": True}
 
-        return respond(request, transact(db, cmd, f"POST /ai/collections/{id}/delete", action))
+        return write_command(request, cmd, action)

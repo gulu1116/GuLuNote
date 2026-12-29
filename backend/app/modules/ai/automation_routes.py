@@ -5,9 +5,8 @@ from app.modules import features
 from sqlalchemy import select, update
 from app.core.types import Command, Empty, Counter, uid, now, iso, name_parts
 from app.core.errors import require
-from app.main import response, respond
+from app.http import response, write_command
 from app.infrastructure.uow import Tx
-from app.operations import transact
 from app.infrastructure.schema import jobs, heads
 from app.modules.catalog.service import folder
 from . import configuration
@@ -175,7 +174,7 @@ def register(app):
             )
             return {"id": id, "revision": str(values["revision"])}
 
-        return respond(request, transact(db, cmd, "POST /ai/organization/rules", action))
+        return write_command(request, cmd, action)
 
     @app.post("/api/v1/ai/organization/rules/{id}/run")
     def run(id: str, cmd: Empty, request: Request):
@@ -195,6 +194,4 @@ def register(app):
             require(all(queued), "RULE_CHANGED", "规则已变化，请重新确认")
             return {"queued": len(queued)}
 
-        return respond(
-            request, transact(db, cmd, "POST /ai/organization/rules/" + id + "/run", action)
-        )
+        return write_command(request, cmd, action)

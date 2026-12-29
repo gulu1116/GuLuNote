@@ -8,7 +8,7 @@ from sqlalchemy import func, select
 
 from app.core.errors import require
 from app.core.types import digest
-from app.main import response
+from app.http import response
 from app.modules import features
 from app.modules.notes.schema import notes
 from app.modules.projects.schema import projects

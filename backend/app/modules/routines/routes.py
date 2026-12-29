@@ -3,8 +3,7 @@ from fastapi import Request, Query
 
 from app.core.errors import require
 from app.core.types import now
-from app.operations import transact
-from app.main import response, respond
+from app.http import response, write_command
 from app.modules import features
 from app.modules.tasks.dates import Clock
 from . import focus, habits
@@ -44,7 +43,7 @@ def register(app):
             _, flags = context(tx.conn, tx.library, "focus")
             return focus.change(tx, cmd, flags)
 
-        return respond(request, transact(db, cmd, "POST /focus", apply))
+        return write_command(request, cmd, apply)
 
     @app.get("/api/v1/habits")
     def list_habits(request: Request, week: date | None = None, month: date | None = None):
@@ -67,11 +66,11 @@ def register(app):
         def apply(tx):
             return habits.change(tx, cmd, *context(tx.conn, tx.library, "habits"))
 
-        return respond(request, transact(db, cmd, "POST /habits", apply))
+        return write_command(request, cmd, apply)
 
     @app.post("/api/v1/habits/diary")
     def journal(cmd: habits.Journal, request: Request):
         def apply(tx):
             return habits.journal(tx, cmd, *context(tx.conn, tx.library, "habits"))
 
-        return respond(request, transact(db, cmd, "POST /habits/diary", apply))
+        return write_command(request, cmd, apply)

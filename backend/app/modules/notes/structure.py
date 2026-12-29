@@ -6,7 +6,7 @@ from app.core.types import Expected, Counter, iso
 from app.core.errors import require
 from app.infrastructure.edit import check
 from app.infrastructure.schema import events
-from app.main import response
+from app.http import response
 from app.modules.properties import NOTE_FIELDS
 from .commands import Metadata
 from . import editing, lifecycle
@@ -120,5 +120,4 @@ def register(app, write):
 
     @app.post("/api/v1/notes/{id}/structure/undo")
     def apply(id: str, cmd: Undo, request: Request):
-        return write(request, cmd, f"POST /notes/{id}/structure/undo", id,
-                     lambda tx, note: undo(db, tx, note, cmd))
+        return write(request, cmd, id, lambda tx, note: undo(db, tx, note, cmd))

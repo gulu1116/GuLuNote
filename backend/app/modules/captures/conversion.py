@@ -17,8 +17,7 @@ from app.modules.notes.proofs import note_proof
 from app.modules.tasks.links import task_proof
 from app.infrastructure.schema import events
 from app.infrastructure.uow import locked_tx
-from app.operations import transact
-from app.main import respond, response
+from app.http import response, write_command
 from app.modules.assets.schema import assets, refs
 from app.modules.assets.service import intact_original
 from app.modules.catalog import service as catalog
@@ -348,7 +347,7 @@ def register(app):
 
     @app.post("/api/v1/conversions")
     def create(request: Request, cmd: Confirm):
-        return respond(request, transact(db, cmd, "POST /conversions", lambda tx: confirm(db, tx, cmd)))
+        return write_command(request, cmd, lambda tx: confirm(db, tx, cmd))
 
     @app.get("/api/v1/conversions/{id}")
     def current(request: Request, id: str):
@@ -358,5 +357,4 @@ def register(app):
 
     @app.post("/api/v1/conversions/{id}/undo")
     def remove(request: Request, id: str, cmd: Modify):
-        return respond(request, transact(db, cmd, f"POST /conversions/{id}/undo",
-                                         lambda tx: undo(db, tx, id, cmd)))
+        return write_command(request, cmd, lambda tx: undo(db, tx, id, cmd))

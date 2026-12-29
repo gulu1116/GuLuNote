@@ -1,0 +1,49 @@
+"""Shared HTTP responses and receipt-aware writes for the authenticated API."""
+
+import hashlib
+import hmac
+import time
+
+from fastapi.responses import JSONResponse
+
+from app.infrastructure.uow import access
+from app.operations import transact
+
+
+def response(request, data, epoch=None, status=200, replayed=False):
+    return JSONResponse(
+        {
+            "data": data,
+            "meta": {
+                "request_id": request.state.request_id,
+                **({"library_epoch": epoch} if epoch else {}),
+            },
+        },
+        status_code=status,
+        headers={
+            "X-Operation-Replayed": "true" if replayed else "false",
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+def write_command(request, command, action, *, status=200, read_guard=None, legacy_route=None):
+    # Middleware binds the actual method and path. Only older digests sometimes used a full URL path.
+    route = legacy_route or access.get()[3]
+    ack = transact(request.app.state.db, command, route, action, status=status, read_guard=read_guard)
+    return response(request, ack.data, ack.epoch, ack.status, ack.replayed)
+
+
+def valid_session(token, secret, lib, management):
+    try:
+        raw, signature = token.rsplit(".", 1)
+        stamp, lid, epoch, scope, nonce = raw.split(":")
+        return (
+            (lid, epoch, scope) == (lib["id"], lib["epoch"], str(int(management)))
+            and 0 <= time.time() - int(stamp) < 86400
+            and hmac.compare_digest(
+                signature, hmac.new(secret, raw.encode(), hashlib.sha256).hexdigest()
+            )
+        )
+    except (ValueError, TypeError):
+        return False

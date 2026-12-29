@@ -12,8 +12,7 @@ from app.core.types import Input, Command, Counter
 from app.infrastructure.edit import proof, check
 from app.infrastructure.schema import libraries, jobs, settings
 from app.infrastructure.uow import locked_tx
-from app.operations import transact
-from app.main import response, respond
+from app.http import response, write_command
 from app.modules import features
 from app.modules.ai.schema import rules, requests
 from app.modules.notes.history_limit import plan
@@ -205,4 +204,4 @@ def register(app):
 
     @app.post("/api/v1/settings/batch")
     def batch(cmd: Batch, request: Request):
-        return respond(request, transact(db, cmd, "POST /settings/batch", lambda tx: commit(db, tx, cmd)))
+        return write_command(request, cmd, lambda tx: commit(db, tx, cmd))

@@ -6,8 +6,7 @@ from pydantic import Field
 from sqlalchemy import select, delete
 from app.core.types import Command, Expected, Counter
 from app.core.errors import require
-from app.operations import transact
-from app.main import response, respond
+from app.http import response, write_command
 from .history import readable
 from .schema import knowledge_cards as cards
 from . import knowledge_cards as service, selection_edit
@@ -117,16 +116,11 @@ def register(app):
         require(
             not cmd.card_id or cmd.kind == "project", "INVALID_INPUT", "学习卡不能合并覆盖", 422
         )
-        return respond(
-            request, transact(db, cmd, "POST /ai/cards", lambda tx: service.confirm(tx, cmd))
-        )
+        return write_command(request, cmd, lambda tx: service.confirm(tx, cmd))
 
     @app.put("/api/v1/ai/cards/{id}")
     def update(id: str, cmd: Update, request: Request):
-        return respond(
-            request,
-            transact(db, cmd, f"PUT /ai/cards/{id}", lambda tx: service.update_card(tx, id, cmd)),
-        )
+        return write_command(request, cmd, lambda tx: service.update_card(tx, id, cmd))
 
     @app.post("/api/v1/ai/cards/{id}/delete")
     def remove(id: str, cmd: Expected, request: Request):
@@ -138,7 +132,7 @@ def register(app):
             tx.conn.execute(delete(cards).where(cards.c.id == id))
             return {"deleted": True}
 
-        return respond(request, transact(db, cmd, f"POST /ai/cards/{id}/delete", action))
+        return write_command(request, cmd, action)
 
     @app.post("/api/v1/ai/selection/apply")
     def apply(cmd: Edit, request: Request):
@@ -148,19 +142,11 @@ def register(app):
             check_apply(db, tx, cmd.request_id, cmd)
             return selection_edit.apply(tx, cmd)
 
-        return respond(request, transact(db, cmd, "POST /ai/selection/apply", action))
+        return write_command(request, cmd, action)
 
     @app.post("/api/v1/ai/selection/{id}/undo")
     def undo(id: str, cmd: Command, request: Request):
-        return respond(
-            request,
-            transact(
-                db,
-                cmd,
-                f"POST /ai/selection/{id}/undo",
-                lambda tx: selection_edit.undo(tx, id, cmd),
-            ),
-        )
+        return write_command(request, cmd, lambda tx: selection_edit.undo(tx, id, cmd))
 
     @app.post("/api/v1/ai/cards/{id}/refresh-summary")
     def refresh_summary(id: str, cmd: RefreshSummary, request: Request):
@@ -218,4 +204,4 @@ def register(app):
             )
             return result
 
-        return respond(request, transact(db, cmd, f"POST /ai/cards/{id}/refresh-summary", action))
+        return write_command(request, cmd, action)

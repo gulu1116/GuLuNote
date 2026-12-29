@@ -4,8 +4,7 @@ from fastapi.encoders import jsonable_encoder
 from sqlalchemy import select
 from app.core.errors import require
 from app.core.types import Expected, iso
-from app.operations import transact
-from app.main import respond, response
+from app.http import response, write_command
 from app.modules.ai.collections import query
 from app.modules import features
 from app.modules.ai.schema import collections
@@ -137,11 +136,12 @@ def register(app):
             if getattr(cmd, "project_id", None) or getattr(cmd, "area_id", None):
                 require(enabled["projects"], "FEATURE_DISABLED", "Projects disabled", 403)
 
-        return respond(
+        return write_command(
             request,
-            transact(
-                db, cmd, "POST " + request.url.path, lambda tx: fn(tx, *args, cmd), read_guard=check
-            ),
+            cmd,
+            lambda tx: fn(tx, *args, cmd),
+            read_guard=check,
+            legacy_route="POST " + request.url.path,
         )
 
     @app.get("/api/v1/resources")

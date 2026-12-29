@@ -9,8 +9,7 @@ from app.core.types import Input, Expected, uid, digest, name_parts
 from app.infrastructure.edit import check, proof
 from app.modules.notes.proofs import note_proof
 from app.infrastructure.uow import locked_tx
-from app.operations import transact
-from app.main import response, respond
+from app.http import response, write_command
 from app.modules import features
 from app.modules.ai import actions
 from app.modules.ai.commands import ActionInput
@@ -268,9 +267,7 @@ def register(app):
 
     @app.post("/api/v1/handoff/{id}")
     def confirm(request: Request, id: str, cmd: Apply):
-        return respond(
-            request, transact(db, cmd, "POST /handoff/" + id, lambda tx: apply(db, tx, id, cmd))
-        )
+        return write_command(request, cmd, lambda tx: apply(db, tx, id, cmd))
 
     @app.post("/api/v1/handoff/{id}/copy")
     def copy(request: Request, id: str, cmd: Expected):

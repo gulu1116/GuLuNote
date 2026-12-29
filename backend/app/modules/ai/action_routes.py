@@ -2,8 +2,7 @@ from fastapi import Request
 from sqlalchemy import select
 from app.core.types import Command, iso
 from app.core.errors import require
-from app.operations import transact
-from app.main import response, respond
+from app.http import response, write_command
 from .schema import artifacts, requests, citations
 from .commands import ActionInput
 from .history import readable
@@ -19,15 +18,7 @@ def register(app):
 
     @app.post("/api/v1/ai/requests/{id}/actions")
     def create(id: str, cmd: CreateAction, request: Request):
-        return respond(
-            request,
-            transact(
-                db,
-                cmd,
-                "POST /ai/requests/" + id + "/actions",
-                lambda tx: actions.create(tx, id, cmd),
-            ),
-        )
+        return write_command(request, cmd, lambda tx: actions.create(tx, id, cmd))
 
     @app.get("/api/v1/ai/requests/{id}/actions")
     def listing(id: str, request: Request):

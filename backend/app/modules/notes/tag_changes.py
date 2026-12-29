@@ -6,8 +6,7 @@ from sqlalchemy import delete, select, update
 
 from app.core.errors import require
 from app.core.types import Expected, digest, name_parts
-from app.operations import transact
-from app.main import respond
+from app.http import write_command
 from app.modules.catalog.schema import tags, note_tags
 from .schema import notes
 
@@ -67,5 +66,4 @@ def apply(tx, tid, cmd):
 def register(app):
     @app.post("/api/v1/tags/{id}/changes")
     def change(id: str, cmd: TagChange, request: Request):
-        return respond(request, transact(app.state.db, cmd, f"POST /tags/{id}/changes",
-                                         lambda tx: apply(tx, id, cmd)))
+        return write_command(request, cmd, lambda tx: apply(tx, id, cmd))

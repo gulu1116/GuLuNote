@@ -6,7 +6,7 @@ from app.infrastructure.schema import heads
 from app.core.errors import require
 from app.core.types import digest
 from .cursor import encode, decode
-from app.main import response
+from app.http import response
 from . import service
 
 

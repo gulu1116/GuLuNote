@@ -5,8 +5,7 @@ from pydantic import Field
 from sqlalchemy import select, update, delete
 from app.core.errors import require
 from app.core.types import Expected, Command, Counter, uid, now, iso
-from app.operations import transact
-from app.main import response, respond
+from app.http import response, write_command
 from app.modules.catalog import service as catalog
 from app.modules.catalog.queries import blocked_folders
 from app.modules.notes.schema import notes
@@ -145,7 +144,7 @@ def register(app):
             )
             return {"revision": str(revision + 1)}
 
-        return respond(request, transact(db, cmd, f"PUT /ai/analyses/{id}/selection", action))
+        return write_command(request, cmd, action)
 
     @app.get("/api/v1/ai/classification/preferences")
     def listing(request: Request):
@@ -182,7 +181,7 @@ def register(app):
             )
             return {"id": id}
 
-        return respond(request, transact(db, cmd, "POST /ai/classification/preferences", action))
+        return write_command(request, cmd, action)
 
     @app.put("/api/v1/ai/classification/preferences/{id}")
     def edit(id: str, cmd: PreferenceEdit, request: Request):
@@ -202,9 +201,7 @@ def register(app):
             )
             return {"id": id}
 
-        return respond(
-            request, transact(db, cmd, f"PUT /ai/classification/preferences/{id}", action)
-        )
+        return write_command(request, cmd, action)
 
     @app.post("/api/v1/ai/classification/preferences/{id}/delete")
     def remove(id: str, cmd: Command, request: Request):
@@ -216,9 +213,7 @@ def register(app):
             )
             return {"id": id}
 
-        return respond(
-            request, transact(db, cmd, f"POST /ai/classification/preferences/{id}/delete", action)
-        )
+        return write_command(request, cmd, action)
 
     @app.put("/api/v1/ai/classification/preferences/{id}/state")
     def state(id: str, cmd: PreferenceState, request: Request):
@@ -233,9 +228,7 @@ def register(app):
             )
             return {"id": id}
 
-        return respond(
-            request, transact(db, cmd, f"PUT /ai/classification/preferences/{id}/state", action)
-        )
+        return write_command(request, cmd, action)
 
     @app.get("/api/v1/ai/organization/legacy-archive")
     def restored(request: Request):

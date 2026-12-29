@@ -5,8 +5,7 @@ from fastapi import Request, Query
 from sqlalchemy import select, update, func
 from app.core.types import Command, now, iso
 from app.core.errors import require
-from app.main import response, respond
-from app.operations import transact
+from app.http import response, write_command
 from .history import readable
 from .schema import requests, sessions
 from app.infrastructure.schema import jobs
@@ -132,4 +131,4 @@ def register(app):
                 )
             return {"id": id, "title": values["title"]}
 
-        return respond(request, transact(db, cmd, "PUT /ai/sessions/" + id + "/title", action))
+        return write_command(request, cmd, action)

@@ -6,7 +6,7 @@ from app.infrastructure import lan_scope
 from app.infrastructure.pagination import query_page
 from app.infrastructure.runtime_gate import session_secret
 from app.infrastructure.schema import events, heads
-from app.main import response
+from app.http import response
 from app.modules.ai.history import readable
 from app.modules.notes.service import get
 from app.modules.tasks.service import find

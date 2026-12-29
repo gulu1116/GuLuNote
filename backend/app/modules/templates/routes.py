@@ -10,8 +10,7 @@ from app.core.types import Input, Expected, now, uid, name_parts
 from app.infrastructure.edit import proof, check
 from app.modules.notes.proofs import note_proof
 from app.infrastructure.schema import heads
-from app.operations import transact
-from app.main import respond, response
+from app.http import response, write_command
 from app.modules import features
 from app.modules.catalog.queries import blocked_folders
 from app.modules.catalog.schema import folders, closure
@@ -236,4 +235,4 @@ def register(app):
                 )
             return result
 
-        return respond(request, transact(db, cmd, "POST /templates", action))
+        return write_command(request, cmd, action)

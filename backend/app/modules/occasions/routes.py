@@ -8,8 +8,7 @@ from sqlalchemy import select, update
 from app.core.errors import require
 from app.core.types import Command, Expected, uid, name_parts, now
 from app.infrastructure.edit import proof, check
-from app.operations import transact
-from app.main import response, respond
+from app.http import response, write_command
 from app.modules import features
 from app.modules.tasks import dates, service
 from app.modules.tasks.commands import TaskDraft
@@ -243,19 +242,12 @@ def register(app):
             tx.event("occasion", id, "create", None, 1)
             return {"id": id}
 
-        return respond(request, transact(db, cmd, "POST /occasions", execute))
+        return write_command(request, cmd, execute)
 
     @app.patch("/api/v1/occasions/{id}")
     def change(request: Request, id: str, cmd: Edit):
-        return respond(
-            request, transact(db, cmd, "PATCH /occasions/" + id, lambda tx: edit(db, tx, id, cmd))
-        )
+        return write_command(request, cmd, lambda tx: edit(db, tx, id, cmd))
 
     @app.post("/api/v1/occasions/{id}/schedule")
     def link(request: Request, id: str, cmd: Schedule):
-        return respond(
-            request,
-            transact(
-                db, cmd, "POST /occasions/" + id + "/schedule", lambda tx: schedule(db, tx, id, cmd)
-            ),
-        )
+        return write_command(request, cmd, lambda tx: schedule(db, tx, id, cmd))

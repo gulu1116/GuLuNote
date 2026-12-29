@@ -7,8 +7,7 @@ from fastapi import Request
 from sqlalchemy import select, delete, update
 from app.core.types import Command, uid, now, digest
 from app.core.errors import require
-from app.operations import transact
-from app.main import respond, response
+from app.http import response, write_command
 from app.modules.notes import service as notes
 from app.modules.notes.schema import previews, versions
 from app.modules.notes.document_parser import parse
@@ -173,7 +172,7 @@ def register(app):
                     ref_owner_id=cmd.writer_id) for aid in ids])
             return {"protected":len(ids)}
 
-        return respond(request, transact(db, cmd, f"PUT /notes/{id}/draft-assets", action))
+        return write_command(request, cmd, action)
 
     @app.get("/api/v1/deletion-previews/originals/{id}")
     def candidates(id: str, request: Request):
@@ -188,8 +187,8 @@ def register(app):
 
     @app.post("/api/v1/deletion-previews/originals")
     def preview(cmd: Review, request: Request):
-        return respond(request, transact(db,cmd,"POST /deletion-previews/originals",lambda tx: review(tx,cmd)))
+        return write_command(request, cmd, lambda tx: review(tx,cmd))
 
     @app.post("/api/v1/deletions/originals")
     def remove(cmd: Remove, request: Request):
-        return respond(request, transact(db,cmd,"POST /deletions/originals",lambda tx: review(tx,cmd,True)))
+        return write_command(request, cmd, lambda tx: review(tx,cmd,True))

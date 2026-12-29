@@ -96,7 +96,7 @@ class Ack:
     replayed: bool = False
 
 
-def transact(db, command, route, action, *, status=200, guard=None, read_guard=None):
+def transact(db, command, route, action, *, status=200, read_guard=None):
     payload = (
         command.model_dump(mode="json", exclude_unset=True)
         if hasattr(command, "model_dump")
@@ -149,8 +149,6 @@ def transact(db, command, route, action, *, status=200, guard=None, read_guard=N
                 "Refresh permissions and confirm again",
                 403,
             )
-        if guard:
-            guard(tx)
         result = action(tx)
         tx.flush_head()
         conn.execute(

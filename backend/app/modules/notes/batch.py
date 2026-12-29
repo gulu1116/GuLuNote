@@ -13,8 +13,7 @@ from app.core.errors import Problem, require
 from app.core.types import Command, Counter, Input, uid, now, iso, name_parts
 from app.modules.catalog.queries import blocked_descendants
 from app.modules.catalog.service import location, require_folder
-from app.main import respond
-from app.operations import transact
+from app.http import write_command
 from app.modules.catalog.schema import folders, note_tags, sections, tags
 from . import lifecycle, editing
 from .schema import batches, batch_items, notes
@@ -241,12 +240,11 @@ def trash(tx, params, result, items):
 
 
 def register(app):
-    db = app.state.db
 
     @app.post("/api/v1/notes/batch-preview")
     def preview_batch(cmd: Preview, request: Request):
-        return respond(request, transact(db, cmd, "POST /notes/batch-preview", lambda tx: preview(tx, cmd)))
+        return write_command(request, cmd, lambda tx: preview(tx, cmd))
 
     @app.post("/api/v1/notes/batch")
     def confirm_batch(cmd: Confirm, request: Request):
-        return respond(request, transact(db, cmd, "POST /notes/batch", lambda tx: confirm(tx, cmd)))
+        return write_command(request, cmd, lambda tx: confirm(tx, cmd))
