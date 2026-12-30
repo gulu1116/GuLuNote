@@ -280,6 +280,32 @@ def test_habit_mutations_scope_reads_and_keep_exact_ids(client, clock, sql_calls
     assert not settings
 
 
+def test_habit_neighbors_use_the_same_tie_order_and_reject_stale_boundaries(client, clock, sql_calls):
+    from sqlalchemy import update
+    from app.modules.routines.schema import habits
+
+    keys = sorted(post(client, H, action="create", title=str(i))["id"] for i in range(5))
+    db = client.app.state.db
+    with db.engine.begin() as conn:
+        conn.execute(update(habits).where(habits.c.id.in_(keys)).values(position=7))
+        sample = conn.execute(select(habits).where(habits.c.id == keys[0])).mappings().one()
+        other = uid()
+        conn.execute(habits.insert().values(**dict(sample, id=other, library_id=uid())))
+    for action, edge in [("up", keys[0]), ("down", keys[-1])]:
+        for bad in (edge + " ", "无效", None, other):
+            post(client, H, 404, action=action, id=bad, revision=1)
+        post(client, H, 409, action=action, id=edge, revision=2)
+        post(client, H, 422, action=action, id=edge, revision=1)
+    post(client, H, action="up", id=keys[2], revision=1)
+    sql_calls.clear()
+    post(client, H, action="down", id=keys[2], revision=2)
+    reads = [q for q in sql_calls if "FROM habits " in q]
+    data = get(client, H)["targets"]
+    assert [t["id"] for t in data] == keys
+    assert [t["revision"] for t in data] == [1, 2, 3, 2, 1]
+    assert len(reads) == 1 and "LIMIT" in reads[0] and "habits.rules" not in reads[0]
+
+
 def test_weekdays_rules_and_undo(client, clock):
     clock("2026-11-26T12:00")
     post(client, H, action="create", title="Reading", weekdays=[0, 2, 4], start_day="2026-11-23")

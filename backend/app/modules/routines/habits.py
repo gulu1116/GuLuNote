@@ -5,11 +5,12 @@ from collections import defaultdict
 from datetime import date, timedelta
 from typing import Literal
 from pydantic import Field
-from sqlalchemy import case, delete, func, null, select, update
+from sqlalchemy import asc, bindparam, case, delete, desc, func, null, select, update
 from sqlalchemy.dialects.mysql import insert
 
 from app.core.errors import require
 from app.core.types import Command, digest, uid
+from app.infrastructure.db import library_row
 from app.modules.ai.withdrawal import invalidate
 from app.modules.captures import diary
 from app.modules.projects.schema import areas
@@ -53,9 +54,29 @@ def store(tx, key, data):
     )
 
 
-def rows(conn, lid, *scope, columns=(h,)):
-    query = select(*columns).where(h.c.library_id == lid, *scope).order_by(h.c.position, h.c.id)
-    return conn.execute(query).mappings().all()
+_ORDER = (h.c.position, h.c.id)
+
+
+def rows(conn, lid):
+    return conn.execute(select(h).where(h.c.library_id == lid).order_by(*_ORDER)).mappings().all()
+
+
+def _neighbor_query(up):
+    """Read the selected row first, then at most one neighbor in index order."""
+    anchor = h.alias()
+    left, right = (h.c, anchor.c) if up else (anchor.c, h.c)
+    # Explicit ranges let MySQL seek to the position even at the end of a long list.
+    within = (left.position < right.position) | (
+        (left.position == right.position) & (left.id <= right.id)
+    )
+    return select(h.c.id, h.c.position, h.c.revision).join(
+        anchor, anchor.c.library_id == h.c.library_id
+    ).where(
+        h.c.library_id == bindparam("lid"), anchor.c.id == bindparam("anchor"), within,
+    ).order_by(*map(desc if up else asc, _ORDER)).limit(2)
+
+
+_MOVES = {"up": _neighbor_query(True), "down": _neighbor_query(False)}
 
 
 def records(conn, lid, *scope, visible=()):
@@ -239,38 +260,39 @@ def change(tx, cmd, clock, flags):
         store(tx, "diary", cmd.diary)
         return {}
     if cmd.action != "create":
+        # The DB uses ASCII IDs and may ignore trailing spaces. Match commands exactly.
         if cmd.id is None or not cmd.id.isascii():
-            # MySQL cannot compare a Unicode parameter with this ASCII column.
-            goals = ()
-        elif cmd.action in ("up", "down"):
-            goals = rows(tx.conn, tx.lid, columns=(h.c.id, h.c.position, h.c.revision))
+            row = None
+        elif cmd.action in _MOVES:
+            where = {"lid": tx.lid, "anchor": cmd.id}
+            goals = tx.conn.execute(_MOVES[cmd.action], where).mappings().all()
+            row = goals[0] if goals else None
         else:
-            goals = rows(tx.conn, tx.lid, h.c.id == cmd.id)
-        # The original command matched IDs exactly, including any trailing spaces.
-        row = next((r for r in goals if r["id"] == cmd.id), None)
-        require(row, "NOT_FOUND", "目标已不存在。", 404)
-    if cmd.action == "check":
-        day = cmd.day
-        require(
-            day and day <= today and planned(row, day) and cmd.done is not None,
-            "INVALID_DATE",
-            "只能打卡已到的计划日。",
-            422,
-        )
-        condition = (c.c.library_id == tx.lid) & (c.c.habit_id == cmd.id) & (c.c.day == day)
-        previous = tx.conn.scalar(select(c.c.remark).where(condition))
-        if previous == (cmd.remark if cmd.done else None):
-            return {"diary": "off"}
-    if cmd.action != "create":
+            row = library_row(tx.conn, tx.lid, h, cmd.id)
+        require(row and row["id"] == cmd.id, "NOT_FOUND", "目标已不存在。", 404)
+        if cmd.action == "check":
+            day = cmd.day
+            require(
+                day and day <= today and planned(row, day) and cmd.done is not None,
+                "INVALID_DATE",
+                "只能打卡已到的计划日。",
+                422,
+            )
+            condition = (c.c.library_id == tx.lid) & (c.c.habit_id == cmd.id) & (c.c.day == day)
+            previous = tx.conn.scalar(select(c.c.remark).where(condition))
+            if previous == (cmd.remark if cmd.done else None):
+                return {"diary": "off"}
         require(row["revision"] == cmd.revision, "REVISION_CONFLICT", "目标已变化，请核对后再试。")
     if cmd.action in ("create", "edit"):
         start = row["start_day"] if cmd.action == "edit" else (cmd.start_day or today)
         end = cmd.end_day
+        title = cmd.title.strip()
+        weekdays = set(cmd.weekdays)
         require(
-            cmd.title.strip()
+            title
             and 1900 <= start.year < 9999
             and (not end or start <= end and end.year < 9999)
-            and set(cmd.weekdays) <= set(range(7)),
+            and weekdays.issubset(range(7)),
             "INVALID_INPUT",
             "请检查名称、日期和每周计划。",
             422,
@@ -289,9 +311,9 @@ def change(tx, cmd, clock, flags):
                 "请选择在用领域。",
                 404,
             )
-        days = sorted(set(cmd.weekdays))
+        days = sorted(weekdays)
         fields = dict(
-            title=cmd.title.strip(),
+            title=title,
             remark=cmd.remark.strip(),
             icon=cmd.icon.strip(),
             area_id=cmd.area_id,
@@ -335,10 +357,9 @@ def change(tx, cmd, clock, flags):
             )
             fields["rules"] = [r for r in row["rules"] if r["from"] < str(effective)]
             fields["rules"].append({"from": str(effective), "weekdays": days})
-    elif cmd.action in ("up", "down"):
-        other = goals.index(row) + (1 if cmd.action == "down" else -1)
-        require(0 <= other < len(goals), "INVALID_INPUT", "已在列表边界。", 422)
-        target = goals[other]
+    elif cmd.action in _MOVES:
+        require(len(goals) == 2, "INVALID_INPUT", "已在列表边界。", 422)
+        target = goals[1]
         tx.conn.execute(
             update(h)
             .where(h.c.id == target["id"])
