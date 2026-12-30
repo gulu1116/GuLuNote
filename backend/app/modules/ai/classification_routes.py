@@ -6,6 +6,7 @@ from sqlalchemy import select, update, delete
 from app.core.errors import require
 from app.core.types import Expected, Command, Counter, uid, now, iso
 from app.http import response, write_command
+from app.infrastructure.db import library_rows
 from app.modules.catalog.queries import location
 from app.modules.notes.read import active_notes
 from app.modules.notes.schema import notes
@@ -123,12 +124,7 @@ def register(app):
     @app.get("/api/v1/ai/classification/preferences")
     def listing(request: Request):
         with db.read_library() as (conn, lib):
-            rows = [
-                dict(r)
-                for r in conn.execute(
-                    select(preferences).where(preferences.c.library_id == lib["id"])
-                ).mappings()
-            ]
+            rows = library_rows(conn, lib["id"], preferences)
         for row in rows:
             row["revision"] = str(row["revision"])
             row["updated_at"] = iso(row["updated_at"])

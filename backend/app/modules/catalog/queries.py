@@ -4,13 +4,16 @@ from typing import Literal
 
 from sqlalchemy import bindparam, func, select
 from app.core.errors import require
+from app.infrastructure.db import library_rows
 from app.infrastructure.schema import heads, id_key
 from .schema import closure, folders, note_tags, sections, tags
 
 
-def list_sections(conn, lid):
-    query = select(sections).where(sections.c.library_id == lid)
-    return [dict(row) for row in conn.execute(query).mappings()]
+def list_tags(conn, lid):
+    rows = library_rows(conn, lid, tags)
+    for row in rows:
+        row["revision"] = str(row["revision"])
+    return rows
 
 
 def descendants(lid, folder_id):

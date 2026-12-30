@@ -8,6 +8,13 @@ from .schema import libraries, heads
 from .runtime_gate import RuntimeGate
 
 
+def library_rows(conn, lid, table, *filters):
+    """Materialize a single library table in database order, keeping native types for callers."""
+    rows = conn.execute(select(table).where(table.c.library_id == lid, *filters))
+    keys = tuple(rows.keys())
+    return [dict(zip(keys, row, strict=True)) for row in rows]
+
+
 class Database:
     program_version = __version__
 

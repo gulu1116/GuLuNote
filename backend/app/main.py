@@ -9,7 +9,7 @@ from app.boundary import install_boundary
 from app.core.config import Config
 from app.core.errors import require
 from app.core.types import Empty, iso
-from app.infrastructure.db import Database
+from app.infrastructure.db import Database, library_rows
 from app.infrastructure.runtime_gate import session_secret
 from app.infrastructure.schema import alembic_version, heads, jobs
 from app.infrastructure.uow import locked_library
@@ -41,7 +41,7 @@ def _build_app(db, management, lan):
     config = db.config
     db.gate.check()
     db.verify()
-    from app.modules.catalog.queries import list_sections
+    from app.modules.catalog.schema import sections
 
     session_secret(config.root)
     app = FastAPI(title="GuLuNote", version=__version__, lifespan=_lifespan)
@@ -70,7 +70,7 @@ def _build_app(db, management, lan):
                 .where(heads.c.library_id == lib["id"])
             ).one()
             config_values, feature_state = features.read(c, lib)
-            sections = list_sections(c, lib["id"])
+            roots = library_rows(c, lib["id"], sections)
         token = session_token(request, lib, management, issue=True)
         out = response(
             request,
@@ -80,8 +80,8 @@ def _build_app(db, management, lan):
                 "schema_version": schema,
                 "api_version": "1",
                 "timezone": lib["timezone"],
-                "sections_ready": bool(sections),
-                "sections": sections,
+                "sections_ready": bool(roots),
+                "sections": roots,
                 "authorization_version": str(auth),
                 "tree_revision": str(tree),
                 "capabilities": {
@@ -89,7 +89,7 @@ def _build_app(db, management, lan):
                     "task_actions_v1": True,
                     "edit_token_v1": True,
                     "note_recovery_v1": True,
-                    "notes": bool(sections),
+                    "notes": bool(roots),
                     "lifecycle": True,
                     "lazy_notes": True,
                     "assets": True,

@@ -2,6 +2,35 @@ from api_client import edit_scope as scope, post
 from trash_commands import recycle, restore_group
 
 
+def test_navigation_and_sync_return_same_library_and_exact_tag_revisions(client, db):
+    from api_client import bootstrap, get
+    from app.core.types import name_parts, uid
+    from app.modules.catalog.schema import sections, tags
+
+    boot = bootstrap(client)
+    lid = boot["library_id"]
+    other = uid()
+    revision = 2**53 + 1
+    expected = []
+    with db.engine.begin() as conn:
+        conn.execute(sections.insert().values(
+            id=uid(), library_id=other, code="work", root_folder_id=uid(),
+        ))
+        for library, value in [(lid, "Zulu"), (lid, "标签"), (other, "保密")]:
+            name, key, hashed = name_parts(value)
+            tag = dict(id=uid(), library_id=library, name=name, name_key=key,
+                       name_key_hash=hashed, revision=revision)
+            conn.execute(tags.insert().values(**tag))
+            if library == lid:
+                expected.append(dict(tag, revision=str(revision)))
+            revision += 1
+    assert get(client, "/api/v1/sections")["items"] == bootstrap(client)["sections"] == boot["sections"]
+    listing = get(client, "/api/v1/tags")["items"]
+    assert sorted(listing, key=lambda row: row["name"]) == expected
+    for query in ("", "?partial=true", "?partial=true&path_id=" + boot["sections"][0]["root_folder_id"]):
+        assert get(client, "/api/v1/sync/catalog" + query)["tags"] == listing
+
+
 def test_fixed_watermark(client):
     c = client
     post(c, "/notes", title="A")

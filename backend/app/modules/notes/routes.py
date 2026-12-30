@@ -9,12 +9,11 @@ from app.infrastructure.edit import check
 from app.infrastructure.uow import SignedSnapshot
 from app.modules.notes.proofs import note_proof, note_signer
 from app.infrastructure.schema import heads
-from app.modules.catalog.schema import tags, note_tags
 from .commands import Metadata, NoteDraft
 from . import service, read, editing, lifecycle
 from .schema import notes
-from app.modules.catalog.queries import blocked_descendants, descendants, tag_names
-from app.modules.catalog.schema import folders, closure
+from app.modules.catalog.queries import blocked_descendants, descendants, list_tags, tag_names
+from app.modules.catalog.schema import folders, closure, note_tags
 
 
 class New(NoteDraft, Command):
@@ -388,8 +387,7 @@ def register(app):
     @app.get("/api/v1/tags")
     def get_tags(request: Request):
         with db.read_library() as (c, lib):
-            query = select(tags).where(tags.c.library_id == lib["id"])
-            rows = [dict(r, revision=str(r["revision"])) for r in c.execute(query).mappings()]
+            rows = list_tags(c, lib["id"])
         return response(request, {"items": rows})
 
     @app.post("/api/v1/tags")

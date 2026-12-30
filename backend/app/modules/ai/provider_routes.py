@@ -4,10 +4,11 @@ import os
 from typing import Literal
 from fastapi import Request
 from pydantic import Field
-from sqlalchemy import delete, select
+from sqlalchemy import delete
 from app.core.errors import require
 from app.core.types import Command, Counter, Expected, uid
 from app.http import response, write_command
+from app.infrastructure.db import library_rows
 from app.modules import features
 from app.worker.jobs import enqueue
 from . import configuration
@@ -71,12 +72,7 @@ def register(app):
     @app.get("/api/v1/providers")
     def listing(request: Request):
         with db.read_library() as (c, library):
-            rows = [
-                dict(r)
-                for r in c.execute(
-                    select(providers).where(providers.c.library_id == library["id"])
-                ).mappings()
-            ]
+            rows = library_rows(c, library["id"], providers)
             statuses = configuration.test_statuses(c, library, rows)
             for r in rows:
                 basic = statuses[r["id"]].get(False)

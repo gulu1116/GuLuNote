@@ -2,10 +2,11 @@ from typing import Literal
 from pydantic import Field
 from fastapi import Request
 from app.modules import features
-from sqlalchemy import select, update
+from sqlalchemy import update
 from app.core.types import Command, Empty, Counter, uid, now, iso, name_parts
 from app.core.errors import require
 from app.http import response, write_command
+from app.infrastructure.db import library_rows
 from app.infrastructure.uow import SignedSnapshot
 from app.worker import ACTIVE_JOBS
 from app.infrastructure.schema import jobs
@@ -36,7 +37,6 @@ def register(app):
     @app.get("/api/v1/ai/organization/rules")
     def listing(request: Request, preview: str | None = None):
         with db.read_library(snapshot=True) as (conn, library):
-            lid = library["id"]
             tx = SignedSnapshot(db, conn, library)
             settings, state = features.read(conn, library)
             if preview:
@@ -45,10 +45,7 @@ def register(app):
                 rule = rule_access.get_rule(tx, preview)
                 result, _ = automation.preview(tx, rule, state, settings["timezone"]["value"])
                 return response(request, result)
-            rows = [
-                dict(r)
-                for r in conn.execute(select(rules).where(rules.c.library_id == lid)).mappings()
-            ]
+            rows = library_rows(conn, library["id"], rules)
             verified = set(state["verified"]) if state["automation"] else set()
             candidates = (r for r in rows if r["provider_id"] in verified)
             approved = {item.rule["id"] for item in rule_access.approvals(tx, candidates, state)}
