@@ -4,6 +4,7 @@ from fastapi import Request
 from sqlalchemy import select
 from app.core.types import Expected
 from app.infrastructure.edit import check, library_proof
+from app.infrastructure.uow import read_for_edit
 from app.http import response, response_rows, write_command
 from app.modules import features
 from app.modules.ai.history import readable
@@ -22,14 +23,14 @@ class Edit(ProjectChange, Expected):
     pass
 
 
-def stamp(db, c, lib, head=None):
+def stamp(db, c, lib, head):
     enabled = features.setting(c, lib, "projects_enabled")
     return enabled, library_proof(db, c, lib, "projects", {"enabled": enabled}, head)
 
 
-def snapshot(db, c, lib, task_id):
+def snapshot(db, c, lib, head, task_id):
     lid = lib["id"]
-    enabled, token = stamp(db, c, lib)
+    enabled, token = stamp(db, c, lib, head)
 
     def rows(table, *cols, where=True, utc=()):
         query = select(*(cols or [table])).where(table.c.library_id == lid, where)
@@ -83,8 +84,8 @@ def register(app):
 
     @app.get("/api/v1/projects")
     def listing(request: Request, task_id: str | None = None):
-        with db.read_library(snapshot=True) as (c, lib):
-            return response(request, snapshot(db, c, lib, task_id))
+        with read_for_edit(db) as (c, lib, head):
+            return response(request, snapshot(db, c, lib, head, task_id))
 
     @app.post("/api/v1/projects")
     def save(request: Request, cmd: Edit):

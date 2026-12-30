@@ -38,6 +38,90 @@ def test_library_reads_verify_on_the_selected_connection_and_release_it_on_failu
     assert all(conn.closed for conn, _ in seen)
 
 
+def test_edit_reads_share_counters_and_preserve_missing_head_errors(client, db, monkeypatch, sql_calls):
+    from api_client import post
+    from app.infrastructure.schema import libraries, settings
+
+    note = post(client, "/notes", title="快照").json()["data"]
+    lid = note["library_id"]
+    path = "/api/v1/notes/" + note["id"]
+    bundles = "/api/v1/sync/note-bundles?note_ids="
+    paths = (path, path + "/structure", "/api/v1/ai/organization/rules",
+             "/api/v1/projects", "/api/v1/templates", bundles + note["id"])
+    library = client.app.state.db
+    verify = library.verify_identity
+    seen = []
+    stale = False
+
+    def capture(conn, lib):
+        assert conn.get_isolation_level() == "REPEATABLE READ"
+        assert set(lib) == set(libraries.c.keys())
+        seen.append(conn)
+        with monkeypatch.context() as patch:
+            if stale:
+                patch.setitem(library.gate.original, "library_id", uid())
+            verify(conn, lib)
+
+    monkeypatch.setattr(library, "verify_identity", capture)
+    for url in paths:
+        sql_calls.clear()
+        seen.clear()
+        assert client.get(url).status_code == 200
+        assert len(seen) == 1 and seen[0].closed
+        queries = [q for q in sql_calls if "FROM libraries" in q or "FROM library_heads" in q]
+        assert len(queries) == 1 and "authorization_version" in queries[0]
+
+    with db.engine.begin() as conn:
+        conn.execute(heads.delete().where(heads.c.library_id == lid))
+    for url in paths:
+        result = client.get(url)
+        assert result.status_code == 409 and result.json()["error"]["code"] == "LIBRARY_EPOCH_CHANGED"
+    empty = client.get(bundles + uid())
+    assert empty.status_code == 200 and empty.json()["data"] == {"notes": [], "versions": [], "assets": []}
+    with db.engine.begin() as conn:
+        conn.execute(settings.insert().values(
+            library_id=lid, key="templates_enabled", value_json=False, revision=1,
+        ))
+    denied = client.get("/api/v1/templates")
+    assert denied.status_code == 403 and denied.json()["error"]["code"] == "FEATURE_DISABLED"
+    with monkeypatch.context() as patch:
+        patch.setitem(library.gate.original, "library_id", uid())
+        assert client.get(path).status_code == 409
+    stale = True
+    assert client.get(path).status_code == 423
+    assert all(conn.closed for conn in seen)
+
+
+def test_edit_reads_keep_the_same_revision_during_a_concurrent_change(client, db, monkeypatch):
+    from api_client import post
+    from app.modules.notes.schema import notes
+
+    note = post(client, "/notes", title="原文").json()["data"]
+    detail = "/api/v1/notes/" + note["id"]
+    original = client.get(detail).json()["data"]
+    database = client.app.state.db
+    verify = database.verify_identity
+
+    def race(conn, library):
+        verify(conn, library)
+        with db.engine.begin() as writer:
+            writer.execute(update(heads).where(heads.c.library_id == library["id"]).values(
+                authorization_version=heads.c.authorization_version + 1,
+                tree_revision=heads.c.tree_revision + 1,
+            ))
+            writer.execute(update(notes).where(notes.c.id == note["id"]).values(
+                revision=notes.c.revision + 1, is_favorite=True,
+            ))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(database, "verify_identity", race)
+        assert client.get(detail).json()["data"] == original
+    after = client.get(detail).json()["data"]
+    for key in ("revision", "tree_revision", "authorization_version"):
+        assert int(after[key]) == int(original[key]) + 1
+    assert after["is_favorite"] and after["edit_token"] != original["edit_token"]
+
+
 def test_catalog_initialization_only_adds_missing_roots(db):
     from app.modules.catalog.schema import sections, folders, closure
     from app.modules.catalog.service import initialize

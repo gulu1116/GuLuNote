@@ -8,14 +8,8 @@ from . import lan_scope
 from .schema import heads
 
 
-def library_proof(db, conn, library, kind, state, head=None):
-    """目录页从同一行取得授权与修订。写入入口传入刚锁定的库头。"""
-    if head is None:
-        head = conn.execute(
-            select(heads.c.library_id, heads.c.last_change_seq, heads.c.authorization_version)
-            .where(heads.c.library_id == library["id"])
-        ).mappings().first()
-    require(head is not None, "LIBRARY_EPOCH_CHANGED", "Refresh the library")
+def library_proof(db, conn, library, kind, state, head):
+    """Use the same snapshot for authorization and revision, or the locked head on writes."""
     sign = proof_factory(db, conn, library, head=head)
     return sign(kind, dict(id=library["id"], revision=head["last_change_seq"]), state)
 

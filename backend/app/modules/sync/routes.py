@@ -4,7 +4,7 @@ from app.core.errors import require
 from app.core.types import Command
 from app.infrastructure.pagination import decode_cursor, encode_cursor
 from app.infrastructure.schema import changes, heads, id_key
-from app.infrastructure.uow import SignedSnapshot
+from app.infrastructure.uow import SignedSnapshot, read_for_edit
 from app.infrastructure.runtime_gate import atomic_json
 from app.http import response, response_rows, write_command
 from app.modules.notes.schema import notes, versions
@@ -105,7 +105,7 @@ def register(app):
     @app.get("/api/v1/sync/note-bundles")
     def bundles(request: Request, note_ids: str, include_versions: bool = True):
         """Bounded bulk fetch for the existing frontend's library data model."""
-        from app.modules.notes.proofs import note_proofs
+        from app.modules.notes.proofs import note_signer
         from app.modules.assets.queries import public_assets
         from app.modules.assets.schema import assets
         from app.modules.catalog.queries import blocked_descendants, sync_tags
@@ -113,41 +113,34 @@ def register(app):
 
         ids = sorted(set(note_ids.split(",")))
         require(1 <= len(ids) <= 50, "INVALID_INPUT", "每批最多50篇", 422)
-        with db.snapshot() as c:
-            with c.begin():
-                library = db.identity(c)
-                lid = library["id"]
-                rows = [
-                    public(r)
-                    for r in c.execute(
-                        select(notes, folders.c.section_id)
-                        .join(folders, folders.c.id == notes.c.folder_id)
-                        .where(
-                            notes.c.id.in_(ids),
-                            notes.c.library_id == lid,
-                            notes.c.state == "active",
-                            folders.c.state == "active",
-                            notes.c.folder_id.not_in(blocked_descendants()),
-                        )
-                    ).mappings()
-                ]
-                if not rows:
-                    return response(request, {"notes": [], "versions": [], "assets": []})
-                visible = [n["id"] for n in rows]
-                labels = sync_tags(c, visible)
-                tx = SignedSnapshot(db, c, library)
-                for n, proof in zip(rows, note_proofs(tx, rows), strict=True):
-                    n.update(labels[n["id"]], tree_revision=str(tx.head["tree_revision"]), **proof)
-                vv = []
-                if include_versions:
-                    query = select(versions).where(
-                        versions.c.note_id.in_(visible), versions.c.library_id == lid
-                    )
-                    vv = response_rows(c.execute(query), utc=("created_at",))
-                aa = public_assets(
-                    c, select(assets).where(assets.c.owner_note_id.in_(visible), assets.c.library_id == lid)
+        with read_for_edit(db) as (c, library, head):
+            lid = library["id"]
+            query = select(notes, folders.c.section_id).join(
+                folders, folders.c.id == notes.c.folder_id
+            ).where(
+                notes.c.id.in_(ids), notes.c.library_id == lid, notes.c.state == "active",
+                folders.c.state == "active", notes.c.folder_id.not_in(blocked_descendants()),
+            )
+            rows = [public(row) for row in c.execute(query).mappings()]
+            if not rows:
+                return response(request, {"notes": [], "versions": [], "assets": []})
+            visible = [row["id"] for row in rows]
+            labels = sync_tags(c, visible)
+            tx = SignedSnapshot(db, c, library, head)
+            sign = note_signer(tx, visible)
+            tree = str(head["tree_revision"])
+            for row in rows:
+                row.update(labels[row["id"]], tree_revision=tree, **sign(row))
+            history = []
+            if include_versions:
+                query = select(versions).where(
+                    versions.c.note_id.in_(visible), versions.c.library_id == lid
                 )
-        return response(request, {"notes": rows, "versions": vv, "assets": aa})
+                history = response_rows(c.execute(query), utc=("created_at",))
+            attachments = public_assets(
+                c, select(assets).where(assets.c.owner_note_id.in_(visible), assets.c.library_id == lid)
+            )
+        return response(request, {"notes": rows, "versions": history, "assets": attachments})
 
     @app.get("/api/v1/runtime/access")
     def access(request: Request):

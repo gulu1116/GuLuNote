@@ -6,7 +6,7 @@ from app.core.types import Command, Expected, Counter, iso
 from app.core.errors import require
 from app.http import response, response_rows, session_token, write_command
 from app.infrastructure.edit import check
-from app.infrastructure.uow import SignedSnapshot
+from app.infrastructure.uow import SignedSnapshot, read_for_edit
 from app.modules.notes.proofs import note_proof, note_signer
 from app.infrastructure.schema import heads
 from .commands import Metadata, NoteDraft
@@ -297,8 +297,8 @@ def register(app):
 
     @app.get("/api/v1/notes/{id}")
     def get(id: str, request: Request):
-        with db.read_library(snapshot=True) as (c, library):
-            data = editing.detail(SignedSnapshot(db, c, library), id)
+        with read_for_edit(db) as (c, library, head):
+            data = editing.detail(SignedSnapshot(db, c, library, head), id)
         return response(request, data)
 
     @app.put("/api/v1/notes/{id}/content")

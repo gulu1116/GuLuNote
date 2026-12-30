@@ -7,7 +7,7 @@ from app.core.errors import require
 from app.core.types import now, uid
 from . import lan_scope
 from .edit import proof_factory
-from .schema import heads, changes, events
+from .schema import libraries, heads, changes, events
 
 
 # 中间件在签名会话验证后绑定真实入口，客户端不能指定管理权限。
@@ -48,14 +48,30 @@ class ReadContext:
             self.current_events(kind, row["id"]), events.c.after_revision == int(row["revision"])))
 
 
+_PROOF_HEAD = select(
+    heads.c.library_id, heads.c.tree_revision, heads.c.authorization_version, heads.c.last_change_seq,
+)
+_READ_HEAD = _PROOF_HEAD.subquery()
+_SIGNED_LIBRARY = select(libraries, _READ_HEAD).outerjoin(_READ_HEAD, _READ_HEAD.c.library_id == libraries.c.id)
+
+
+@contextmanager
+def read_for_edit(db):
+    """Read identity and proof counters together. A missing head still fails at signing time."""
+    with db.snapshot() as conn:
+        library = dict(conn.execute(_SIGNED_LIBRARY).mappings().one())
+        head = {key: library.pop(key) for key in _READ_HEAD.c.keys()}
+        db.verify_identity(conn, library)
+        yield conn, library, head
+
+
 class SignedSnapshot(ReadContext):
     """Tree and edit proofs share one read snapshot or the already locked head."""
 
     def __init__(self, db, conn, library, head=None):
         if head is None:
             head = conn.execute(
-                select(heads.c.library_id, heads.c.tree_revision, heads.c.authorization_version)
-                .where(heads.c.library_id == library["id"])
+                _PROOF_HEAD.where(heads.c.library_id == library["id"])
             ).mappings().first()
             require(head is not None, "LIBRARY_EPOCH_CHANGED", "Refresh the library")
         super().__init__(conn, library)

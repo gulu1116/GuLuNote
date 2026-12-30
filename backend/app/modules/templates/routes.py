@@ -9,6 +9,7 @@ from app.core.errors import require
 from app.core.types import Input, Expected, now, uid, name_parts
 from app.infrastructure.db import row_dicts
 from app.infrastructure.edit import check, library_proof
+from app.infrastructure.uow import read_for_edit
 from app.modules.notes.proofs import note_proof
 from app.http import response, write_command
 from app.modules import features
@@ -46,7 +47,7 @@ class Definition(Expected):
     replace: bool = False
 
 
-def stamp(db, c, lib, head=None):
+def stamp(db, c, lib, head):
     require(features.setting(c, lib, "templates_enabled"), "FEATURE_DISABLED", "Templates disabled", 403)
     return library_proof(db, c, lib, "templates", {}, head)
 
@@ -144,9 +145,9 @@ def register(app):
 
     @app.get("/api/v1/templates")
     def listing(request: Request, folder_id: str | None = None, binding_only: bool = False):
-        with db.read_library(snapshot=True) as (c, lib):
+        with read_for_edit(db) as (c, lib, head):
             lid = lib["id"]
-            token = stamp(db, c, lib)
+            token = stamp(db, c, lib, head)
             nearest = None
             if folder_id:
                 folder(c, lid, folder_id)

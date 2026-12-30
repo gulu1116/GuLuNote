@@ -7,7 +7,7 @@ from app.core.types import Command, Empty, Counter, uid, now, iso, name_parts
 from app.core.errors import require
 from app.http import response, write_command
 from app.infrastructure.db import library_rows
-from app.infrastructure.uow import SignedSnapshot
+from app.infrastructure.uow import SignedSnapshot, read_for_edit
 from app.worker import ACTIVE_JOBS
 from app.infrastructure.schema import jobs
 from app.modules.catalog.queries import folder, location
@@ -36,8 +36,8 @@ def register(app):
 
     @app.get("/api/v1/ai/organization/rules")
     def listing(request: Request, preview: str | None = None):
-        with db.read_library(snapshot=True) as (conn, library):
-            tx = SignedSnapshot(db, conn, library)
+        with read_for_edit(db) as (conn, library, head):
+            tx = SignedSnapshot(db, conn, library, head)
             settings, state = features.read(conn, library)
             if preview:
                 require(app.state.management, "LOCAL_ONLY", "请在服务电脑管理自动整理规则", 403)
