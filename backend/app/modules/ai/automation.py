@@ -1,7 +1,6 @@
 """Debounced, opt-in note rules. Every dispatch checks the current rule again."""
 
-from datetime import timedelta, timezone
-from zoneinfo import ZoneInfo
+from datetime import UTC, timedelta
 from app.modules import features
 from sqlalchemy import select, func
 from app.core.errors import require
@@ -11,7 +10,9 @@ from app.worker import ACTIVE_JOBS
 from app.infrastructure.schema import jobs
 from app.worker.jobs import enqueue_many, publish
 from app.modules.notes import service as notes
+from app.modules.catalog.queries import descendants
 from app.modules.catalog.schema import closure, note_tags, tags
+from app.modules.tasks.dates import local
 from .rule_access import approvals, validate_job
 from .schema import rules, requests, analyses
 
@@ -40,7 +41,6 @@ def matches(tx, rule, note):
     )
     return (
         in_scope
-        and note["state"] == "active"
         and not note.get("archived_at")
         and any(matching_rules(note, [rule]))
     )
@@ -111,16 +111,10 @@ def on_save(tx, note, document):
     schedule(tx, ((item.rule, note) for item in granted), state)
 
 
-def remaining(tx, rule):
-    zone = ZoneInfo(features.setting(tx.conn, tx.library, "timezone"))
-    start = (
-        now()
-        .replace(tzinfo=timezone.utc)
-        .astimezone(zone)
-        .replace(hour=0, minute=0, second=0, microsecond=0)
-        .astimezone(timezone.utc)
-        .replace(tzinfo=None)
-    )
+def remaining(tx, rule, zone):
+    # Preserve fold when the local day itself begins in a repeated hour.
+    start = local(now(), zone).replace(hour=0, minute=0, second=0, microsecond=0)
+    start = start.astimezone(UTC).replace(tzinfo=None)
     used = tx.conn.scalar(
         select(func.count())
         .select_from(requests)
@@ -134,10 +128,11 @@ def remaining(tx, rule):
     return max(0, rule["daily_limit"] - used)
 
 
-def pending_matches(tx, rule, limit):
+def pending_matches(tx, approval, limit):
     from app.modules.notes.schema import notes as rows
-    from .sources import eligible
+    from app.modules.notes.scope import active_notes
 
+    rule = approval.rule
     scoped = (
         jobs.c.library_id == tx.lid,
         jobs.c.epoch == tx.epoch,
@@ -170,7 +165,9 @@ def pending_matches(tx, rule, limit):
         ).tuples()
     )
     c = rows.c
-    query = eligible(tx, dict(kind="folder", folder_id=rule["source_folder_id"], include_archived=False))
+    # Approval already checked the source path. Descendants can be hidden independently.
+    tree = descendants(tx.lid, rule["source_folder_id"])
+    query = active_notes(tx.lid).where(c.folder_id.in_(tree))
     if rule["mode"] == "organize":
         query = query.where(c.manual_folder.is_(False))
     columns = [c.id, c.revision, c.title, c.content_hash, c.folder_id]
@@ -191,7 +188,7 @@ def pending_matches(tx, rule, limit):
     return selected
 
 
-def preview(tx, rule, state):
+def preview(tx, rule, state, zone):
     """Bind manual runs to the displayed revisions, skipping in-flight or finished work."""
     approval = next(approvals(tx, [rule], state), None)
     require(
@@ -199,8 +196,8 @@ def preview(tx, rule, state):
         "RULE_CHANGED",
         "规则已暂停或授权已变化，请重新确认规则",
     )
-    available = remaining(tx, rule)
-    selected = pending_matches(tx, rule, min(20, available)) if available else []
+    available = remaining(tx, rule, zone)
+    selected = pending_matches(tx, approval, min(20, available)) if available else []
     items = [dict(id=n["id"], revision=str(n["revision"]), title=n["title"]) for n in selected]
     signed = tx.sign("run-rule", rule, [approval.token, items, tx.head["tree_revision"], available])
     return dict(

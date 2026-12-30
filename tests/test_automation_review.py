@@ -34,14 +34,21 @@ def test_rule_preview_is_local_and_bound_to_the_match_set(client, db, sql_calls)
     rule, _, roots = rule_setup(client, db, "organize")
     id = rule["id"]
     endpoint = RULES + "/" + id + "/run"
+
+    def check_snapshot():
+        assert sum("FROM library_heads" in q for q in sql_calls) == 1
+        # The feature snapshot already has the timezone. Approval also checks both paths.
+        assert sum("FROM app_settings" in q for q in sql_calls) == 2
+        assert sum("AS blocked" in q and "FROM folders" in q for q in sql_calls) == 1
+
     sql_calls.clear()
     first = preview(client, id)
-    assert sum("FROM library_heads" in q for q in sql_calls) == 1
+    check_snapshot()
     assert {r["id"] for r in first["items"]} == {a["id"], b["id"]}
     assert post(client, endpoint).status_code == 409
     sql_calls.clear()
     result = post(client, endpoint, edit_token=first["edit_token"])
-    assert sum("FROM library_heads" in q for q in sql_calls) == 1
+    check_snapshot()
     assert result.json()["data"]["queued"] == 2
     assert post(client, endpoint, edit_token=first["edit_token"]).status_code == 409
     drain(db)

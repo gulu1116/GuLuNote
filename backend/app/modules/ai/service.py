@@ -4,6 +4,7 @@ from sqlalchemy import select, update
 from app.core.types import uid
 from app.core.errors import require, Problem
 from app.infrastructure.uow import internal
+from app.modules import features
 from app.modules.notes import service as notes
 from app.worker.jobs import enqueue, publish, fenced
 from app.infrastructure.schema import jobs
@@ -56,7 +57,7 @@ def prepare_automatic(tx, job, state):
             "自动分析前请完成当前模型的连接测试",
             422,
         )
-    if not automation.remaining(tx, rule):
+    if not automation.remaining(tx, rule, features.setting(tx.conn, tx.library, "timezone")):
         return {"skipped": "已达到本规则每日篇数上限"}
 
     cmd = Analysis(operation_id=uid(), library_epoch=tx.epoch, note_id=note["id"],

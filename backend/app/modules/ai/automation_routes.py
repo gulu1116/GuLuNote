@@ -38,11 +38,12 @@ def register(app):
             library = db.identity(conn)
             lid = library["id"]
             tx = SignedSnapshot(db, conn, library)
-            state = features.read(conn, library)[1]
+            settings, state = features.read(conn, library)
             if preview:
                 require(app.state.management, "LOCAL_ONLY", "请在服务电脑管理自动整理规则", 403)
                 features.require_access(state, automatic=True)
-                result, _ = automation.preview(tx, rule_access.get_rule(tx, preview), state)
+                rule = rule_access.get_rule(tx, preview)
+                result, _ = automation.preview(tx, rule, state, settings["timezone"]["value"])
                 return response(request, result)
             rows = [
                 dict(r)
@@ -171,10 +172,11 @@ def register(app):
         require(app.state.management, "LOCAL_ONLY", "请在服务电脑管理自动整理规则", 403)
 
         def action(tx):
-            state = features.authorize(tx, automatic=True)
+            settings, state = features.read(tx.conn, tx.library)
+            features.require_access(state, automatic=True)
             rule = rule_access.get_rule(tx, id)
             require(rule["enabled"], "RULE_PAUSED", "请先启用规则", 422)
-            view, selected = automation.preview(tx, rule, state)
+            view, selected = automation.preview(tx, rule, state, settings["timezone"]["value"])
             require(
                 (not selected and not cmd.edit_token) or cmd.edit_token == view["edit_token"],
                 "PREVIEW_CHANGED",

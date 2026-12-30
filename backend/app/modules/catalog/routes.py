@@ -55,13 +55,12 @@ def register(app):
     def impact(id: str, request: Request):
         from sqlalchemy import func
         from app.modules.notes.schema import notes
-        from .schema import closure
+        from .queries import descendants
 
         with db.snapshot() as c:
             lid = db.identity(c)["id"]
             revision = service.tree_revision(c, lid, id)
-            ids = select(closure.c.descendant_id).where(
-                closure.c.library_id == lid, closure.c.ancestor_id == id)
+            ids = descendants(lid, id)
             return response(request, {
                 "tree_revision": revision,
                 "descendants": c.scalar(select(func.count()).select_from(ids.subquery())) - 1,

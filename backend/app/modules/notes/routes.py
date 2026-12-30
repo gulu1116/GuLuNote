@@ -15,7 +15,7 @@ from app.modules.catalog.schema import tags, note_tags
 from .commands import Metadata, NoteDraft
 from . import service, editing, lifecycle
 from .schema import notes, versions
-from app.modules.catalog.queries import blocked_descendants, tag_names
+from app.modules.catalog.queries import blocked_descendants, descendants, tag_names
 from app.modules.catalog.schema import folders, closure
 
 
@@ -164,8 +164,7 @@ def register(app):
                 q = q.where(notes.c.id.in_(select(note_tags.c.note_id).where(
                     note_tags.c.library_id == lid, note_tags.c.tag_id == tag_id)))
             if under:
-                q = q.where(notes.c.folder_id.in_(select(closure.c.descendant_id).where(
-                    closure.c.library_id == lid, closure.c.ancestor_id == under)))
+                q = q.where(notes.c.folder_id.in_(descendants(lid, under)))
             if note_ids:
                 ids = note_ids.split(",")
                 require(len(ids) <= 50, "INVALID_INPUT", "Too many notes", 422)

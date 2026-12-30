@@ -2,6 +2,13 @@ from sqlalchemy import select
 from .schema import closure, folders, note_tags, tags
 
 
+def descendants(lid, folder_id):
+    """Subtree IDs, including the root at depth zero."""
+    return select(closure.c.descendant_id).where(
+        closure.c.library_id == lid, closure.c.ancestor_id == folder_id
+    )
+
+
 def blocked_descendants():
     """Include the inactive folder itself through its depth-zero closure row."""
     return select(closure.c.descendant_id).join(
