@@ -16,10 +16,8 @@ from .inventory import OLD, read_package, strip_authority
 @contextmanager
 def maintenance(db, operation, recovery=None):
     root = db.config.root
-    with open(root / "runtime/instance.lock", "a") as instance:
-        try:
-            locks.flock(instance, locks.LOCK_EX | locks.LOCK_NB)
-        except BlockingIOError:
+    with locks.try_exclusive(root / "runtime/instance.lock") as owned:
+        if not owned:
             raise SystemExit("请先停止应用；备份/恢复需离线维护，不能与运行实例并行")
         require(not db.gate.intent.exists(), "MAINTENANCE", "上次维护尚未处理，请检查journal", 423)
         atomic_json(db.gate.intent, {"operation": operation, **(recovery or {})})

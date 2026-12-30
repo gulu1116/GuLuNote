@@ -23,10 +23,8 @@ def migrate(*, initialize_empty=False, cfg=None):
     alembic_config()  # Fail before creating directories or recovering maintenance.
     cfg = cfg or Config.load()
     cfg.prepare()
-    with open(cfg.root / "runtime/instance.lock", "a") as lock:
-        try:
-            locks.flock(lock, locks.LOCK_EX | locks.LOCK_NB)
-        except BlockingIOError:
+    with locks.try_exclusive(cfg.root / "runtime/instance.lock") as owned:
+        if not owned:
             raise SystemExit("请先停止应用，再核验迁移状态") from None
         recover_maintenance(cfg)
         models()

@@ -10,6 +10,7 @@ from app.infrastructure.runtime_gate import atomic_json
 from app.supervisor.cutover import current, read
 from app.supervisor.inventory import HEAD, inventory
 from app.supervisor.validation import valid
+from .lifecycle import exclusive
 from .roles import migrate
 
 
@@ -58,7 +59,7 @@ def location(db, config, mysql):
                 folders=[[p.stat().st_dev, p.stat().st_ino] for p in (mysql.data, config.library)])
 
 
-def complete(config, cfg, mysql, creating, exclusive):
+def complete(config, cfg, mysql, creating):
     path = journal(config)
     record = read(path)
     valid(record["target"] == target(config), "Initialization target changed")

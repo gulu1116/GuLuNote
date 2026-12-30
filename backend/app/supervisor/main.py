@@ -38,10 +38,7 @@ def main():
     cfg = Config.load()
     cfg.prepare()
     with ExitStack() as cleanup:
-        lock = cleanup.enter_context(open(cfg.root / "runtime/instance.lock", "a"))
-        try:
-            locks.flock(lock, locks.LOCK_EX | locks.LOCK_NB)
-        except BlockingIOError:
+        if not cleanup.enter_context(locks.try_exclusive(cfg.root / "runtime/instance.lock")):
             raise SystemExit("此数据目录已有运行实例")
         from app.supervisor.backup import recover_maintenance
 

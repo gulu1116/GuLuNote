@@ -30,7 +30,44 @@ with open(sys.argv[1], 'a') as lock:
         shared = subprocess.run([sys.executable, "-c", script, str(path), str(locks.LOCK_SH)], env=env)
         writer = subprocess.run([sys.executable, "-c", script, str(path), str(locks.LOCK_EX)], env=env)
         assert shared.returncode == 0 and writer.returncode == 7
+        with locks.try_exclusive(path) as owned:
+            assert not owned
     assert subprocess.run([sys.executable, "-c", script, str(path), str(locks.LOCK_EX)], env=env).returncode == 0
+
+
+def test_nonblocking_lock_releases_after_body_error_and_propagates_io_errors(tmp_path):
+    path = tmp_path / "exclusive.lock"
+    with pytest.raises(BlockingIOError, match="body"), locks.try_exclusive(path) as owned:
+        assert owned
+        raise BlockingIOError("body")
+    with locks.try_exclusive(path) as owned:
+        assert owned
+    with pytest.raises(FileNotFoundError), locks.try_exclusive(tmp_path / "absent" / "lock"):
+        pytest.fail("missing directory should not look like contention")
+
+
+def test_desktop_requests_and_stale_status_respect_launcher_owner(tmp_path):
+    from types import SimpleNamespace
+
+    from app.desktop import lifecycle
+
+    cfg = SimpleNamespace(root=tmp_path)
+    runtime = tmp_path / "runtime"
+    runtime.mkdir()
+    status = {"state": "running"}
+    (runtime / "desktop-status.json").write_text(json.dumps(status), encoding="utf-8")
+    lock = runtime / "launcher.lock"
+    with lifecycle.exclusive(lock):
+        assert lifecycle.state(cfg) == status
+        with pytest.raises(RuntimeError, match="请先退出 GuLuNote"), lifecycle.exclusive(lock):
+            pytest.fail("second maintenance owner acquired launcher")
+        (runtime / "offline.locked").touch()
+        with pytest.raises(RuntimeError, match="正在离线维护"):
+            lifecycle.request(cfg, "open")
+    assert lifecycle.state(cfg) == {"state": "stopped", "unclean_shutdown": True}
+    with pytest.raises(RuntimeError, match="尚未运行"):
+        lifecycle.request(cfg, "open")
+    assert not list(runtime.glob("request-*.json"))
 
 
 def test_durable_write_does_not_publish_partial_file(tmp_path):

@@ -1,7 +1,7 @@
 """Single per-user owner of MySQL, services and offline maintenance."""
 
 import json
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import os
 from pathlib import Path
 import subprocess
@@ -17,15 +17,21 @@ from app.platform.processes import ProcessTree, runtime_command
 from app.platform.presence import installed_runtime
 
 
+@contextmanager
+def exclusive(path):
+    with locks.try_exclusive(path) as owned:
+        if not owned:
+            raise RuntimeError("请先退出 GuLuNote 和其他维护窗口。") from None
+        yield
+
+
 def state(config):
     path = config.root / "runtime/desktop-status.json"
     if not path.exists():
         return {"state": "stopped"}
     value = json.loads(path.read_text(encoding="utf-8"))
-    with (path.parent / "launcher.lock").open("a") as lock:
-        try:
-            locks.flock(lock, locks.LOCK_EX | locks.LOCK_NB)
-        except BlockingIOError:
+    with locks.try_exclusive(path.parent / "launcher.lock") as owned:
+        if not owned:
             return value
     if value.get("state") in {"running", "starting", "maintenance"}:
         return {**value, "state": "stopped", "unclean_shutdown": True}
@@ -35,14 +41,11 @@ def state(config):
 def request(config, action, **values):
     identity = uuid4().hex
     root = config.root / "runtime"
-    with (root / "launcher.lock").open("a") as lock:
-        try:
-            locks.flock(lock, locks.LOCK_EX | locks.LOCK_NB)
-        except BlockingIOError:
-            if (root / "offline.locked").exists():
-                raise RuntimeError("正在离线维护，请稍后重试")
-        else:
+    with locks.try_exclusive(root / "launcher.lock") as owned:
+        if owned:
             raise RuntimeError("GuLuNote 尚未运行，请先启动应用")
+        if (root / "offline.locked").exists():
+            raise RuntimeError("正在离线维护，请稍后重试")
     atomic_json(root / f"request-{identity}.json", {"action": action, **values})
     result = root / f"result-{identity}.json"
     deadline = time.monotonic() + (600 if action in {"backup", "restore"} else 90)
@@ -191,10 +194,8 @@ class Lifecycle:
         return {"state": "requested"}
 
     def run(self, *, browser=True):
-        with (self.config.root / "runtime/launcher.lock").open("a") as owner, ExitStack() as lifetime:
-            try:
-                locks.flock(owner, locks.LOCK_EX | locks.LOCK_NB)
-            except BlockingIOError:
+        with locks.try_exclusive(self.config.root / "runtime/launcher.lock") as owned, ExitStack() as lifetime:
+            if not owned:
                 request(self.config, "open")
                 self.notify("duplicate")
                 return

@@ -12,28 +12,17 @@ from app.core.errors import Problem
 from app.core.types import digest
 from app.infrastructure.db import Database
 from app.infrastructure.runtime_gate import atomic_json
-from app.platform import locks
 from app.platform.presence import installed_runtime
 from app.supervisor import cutover
 from app.supervisor.backup import recover_maintenance
 from app.supervisor.inventory import HEAD
 from app.supervisor.validation import valid
 from .config import DesktopConfig
-from .lifecycle import Lifecycle
+from .lifecycle import Lifecycle, exclusive
 from .resources import verify
 from . import initialization
 from .trial import SourceDatabase
 from .upgrade import check_previous, connection_config, recover
-
-
-@contextmanager
-def exclusive(path):
-    with path.open("a") as handle:
-        try:
-            locks.flock(handle, locks.LOCK_EX | locks.LOCK_NB)
-        except BlockingIOError:
-            raise RuntimeError("请先退出 GuLuNote 和其他维护窗口。") from None
-        yield
 
 
 @contextmanager
@@ -170,7 +159,7 @@ def execute(action, *, identity=None, confirmation=None, source=None):
             owner.mysql.start(initialize_empty=creating)
             cfg = connection_config(config)
             if new:
-                return initialization.complete(config, cfg, owner.mysql, creating, exclusive)
+                return initialization.complete(config, cfg, owner.mysql, creating)
 
             def original(cfg):
                 return SourceDatabase(cfg, config, owner.mysql)

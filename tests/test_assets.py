@@ -2,7 +2,33 @@ from app.core.types import uid
 from app.modules.notes.document_parser import parse
 from api_client import edit_scope as scope, post
 from trash_commands import recycle
-from asset_commands import upload
+from asset_commands import start_image, upload
+
+
+def test_complete_while_busy_keeps_staged_bytes_and_reserved_id(client, db):
+    from sqlalchemy import select
+    from app.modules.assets.schema import uploads
+    from app.platform import locks
+
+    _, upload_id = start_image(client)
+    result = client.put(
+        f"/api/v1/uploads/{upload_id}/body", content=b"picture",
+        headers={"content-type": "application/octet-stream", "x-library-epoch": client.epoch},
+    )
+    assert result.status_code == 200
+    with db.engine.connect() as conn:
+        aid, temp, final = conn.execute(select(
+            uploads.c.reserved_asset_id, uploads.c.temp_key, uploads.c.final_key,
+        ).where(uploads.c.id == upload_id)).one()
+    path = f"/uploads/{upload_id}/complete"
+    with locks.try_exclusive(db.config.root / "runtime" / f"asset-{aid}.lock") as owned:
+        assert owned
+        busy = post(client, path)
+        assert busy.status_code == 409 and busy.json()["error"]["code"] == "ASSET_BUSY"
+        assert (db.config.root / temp).read_bytes() == b"picture"
+        assert not (db.asset_root / final).exists()
+    assert post(client, path).json()["data"]["asset_id"] == aid
+    assert client.get(f"/api/v1/assets/{aid}/download").content == b"picture"
 
 
 def test_upload_hash_replay_and_history(client, db, sql_calls):

@@ -143,11 +143,8 @@ def complete(db, tx, u):
     dest = db.asset_root / u["final_key"]
     src = db.config.root / u["temp_key"]
     dest.parent.mkdir(parents=True, exist_ok=True)
-    with open(db.config.root / "runtime" / ("asset-" + aid + ".lock"), "a") as lock:
-        try:
-            locks.flock(lock, locks.LOCK_EX | locks.LOCK_NB)
-        except BlockingIOError:
-            require(False, "ASSET_BUSY", "附件正在处理中，请重试", 409)
+    with locks.try_exclusive(db.config.root / "runtime" / f"asset-{aid}.lock") as owned:
+        require(owned, "ASSET_BUSY", "附件正在处理中，请重试", 409)
         # Stable ID and final key were committed when the upload was created.
         if dest.exists():
             require(

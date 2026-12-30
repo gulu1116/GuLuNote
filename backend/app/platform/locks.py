@@ -1,8 +1,21 @@
 """Advisory shared/exclusive locks with the same byte range in every process."""
 
+from contextlib import contextmanager
 import os
 
 LOCK_SH, LOCK_EX, LOCK_NB, LOCK_UN = 1, 2, 4, 8
+
+
+@contextmanager
+def try_exclusive(path):
+    """Hold a nonblocking exclusive lock for the block. Only contention yields False."""
+    with path.open("a") as handle:
+        try:
+            flock(handle, LOCK_EX | LOCK_NB)
+        except BlockingIOError:
+            yield False
+        else:
+            yield True
 
 
 def flock(file, operation):
