@@ -1,7 +1,8 @@
 import { observeResult } from "../lib/observe";
 import { useState, useEffect } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { api, capabilities } from "../data/session";
+import { capabilities } from "../data/session";
+import { listCollections, type Collection } from "../data/collections";
 import {
   workspace,
   remember,
@@ -71,9 +72,7 @@ export function FeatureSettings({
   const [local, setLocal] = useState(workspace);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("");
-  const [collections, setCollections] = useState<
-    { id: string; name: string }[]
-  >([]);
+  const [collections, setCollections] = useState<Collection[]>([]);
   const cap = capabilities();
   const edit = cap?.management && cap?.settings_batch_v1;
   const original = data!.preferences;
@@ -89,7 +88,7 @@ export function FeatureSettings({
   useEffect(() => {
     if (mode === "demo") return;
     return observeResult(
-      api("/ai/collections"),
+      listCollections(),
       (r) => setCollections(r.items),
       () => {
         if (workspace().start?.startsWith("collection:"))

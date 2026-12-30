@@ -1,9 +1,14 @@
+import {
+  listCollections,
+  matchNotes,
+  requireCollection,
+} from "../data/collections";
 import { withoutExisting } from "../lib/group-by";
 import { readDenied, isNetworkError } from "../lib/network-errors";
 import { useCallback, useEffect, useState, useRef } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useLibrary } from "../data/context";
-import { api, getLibraryEpoch, write, recoveryScope } from "../data/session";
+import { api, getLibraryEpoch, recoveryScope } from "../data/session";
 import { beginCardRead, cachedCards, saveCards } from "../lib/knowledge-cache";
 import { type KnowledgeCard } from "../lib/knowledge";
 import { SmartCollections } from "../components/SmartCollections";
@@ -110,12 +115,12 @@ export function Knowledge() {
     try {
       const ref = c.payload.scope_ref;
       if (ref?.collection) {
-        const all = await api("/ai/collections");
-        const chosen = all.items.find((x: any) => x.id === ref.collection);
-        if (!chosen) throw Error("原合集已删除，请重新选择范围");
-        const matched = await write("/ai/collections/preview", {
-          filters: chosen.filters_json,
-        });
+        const chosen = requireCollection(
+          await listCollections(),
+          ref.collection,
+          "原合集已删除，请重新选择范围",
+        );
+        const matched = await matchNotes(chosen.filters_json);
         if (!matched.note_ids.length) throw Error("合集当前没有匹配笔记");
         setScope({
           kind: "selected_notes",

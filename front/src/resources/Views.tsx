@@ -1,3 +1,4 @@
+import { matchNotes } from "../data/collections";
 import { observeResult } from "../lib/observe";
 import { entryOption, selectOption, titleOption } from "../components/options";
 import { useState, useEffect, type FormEvent } from "react";
@@ -89,7 +90,7 @@ export function Views({ c, id }: { c: Controls; id?: string }) {
     setLegacy(undefined);
     if (!old) return;
     return observeResult(
-      write("/ai/collections/preview", { filters: old.filters_json }),
+      matchNotes(old.filters_json),
       (result) => setLegacy({ key: condition, ids: result.note_ids }),
       () => fail("合集条件已失效，请在知识与回顾核对来源。"),
     );

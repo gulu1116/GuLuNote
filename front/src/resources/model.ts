@@ -1,3 +1,4 @@
+import type { Collection } from "../data/collections";
 import { libraryScope } from "../data/session";
 export type Entry = {
   id: string;
@@ -69,7 +70,7 @@ export type Snapshot = {
   views: (Entry & { filters: Filter })[];
   groups: Entry[];
   stars: { kind: string; target_id: string; group_id: string | null }[];
-  collections: { name: string; id: string; filters_json: object }[];
+  collections: Pick<Collection, "id" | "name" | "filters_json">[];
 };
 export type Controls = {
   data: Snapshot;

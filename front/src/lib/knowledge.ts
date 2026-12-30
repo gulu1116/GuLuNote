@@ -1,16 +1,3 @@
-export type SmartFilters = {
-  section?: string;
-  folder_id?: string;
-  tag?: string;
-  days?: number;
-  pending_task?: boolean;
-};
-export type Collection = {
-  id: string;
-  name: string;
-  filters_json: SmartFilters;
-  revision: string;
-};
 export type KnowledgeSource = {
   id: string;
   note_id: string | null;

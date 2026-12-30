@@ -6,20 +6,22 @@ import { ask } from "../lib/confirm";
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useLibrary } from "../data/context";
-import { api, write } from "../data/session";
+import { write } from "../data/session";
 import { sectionNames, type Section } from "../data/types";
 import { folderOptions } from "./FolderPicker";
 import { folderPath, notesById, relativeTime } from "../lib/domain";
-import { type Collection, type SmartFilters } from "../lib/knowledge";
+import {
+  listCollections,
+  matchNotes,
+  requireCollection,
+  type Collection,
+  type Match,
+  type SmartFilters,
+} from "../data/collections";
 import { WorkflowRunner } from "./WorkflowRunner";
 import { NoteList } from "./NoteList";
 import { ErrorMessage, Icon } from "./Primitives";
 import { ProjectCard } from "./ProjectCard";
-type Match = { id: string; title: string; updated_at: string };
-
-function matchNotes(filters: SmartFilters) {
-  return write("/ai/collections/preview", { filters });
-}
 
 export function SmartCollections({ onCardSaved }: { onCardSaved: () => void }) {
   const { data } = useLibrary(),
@@ -48,12 +50,11 @@ export function SmartCollections({ onCardSaved }: { onCardSaved: () => void }) {
     choose();
     setEditing(false);
     return observeResult(
-      api("/ai/collections"),
+      listCollections(),
       async (r) => {
         setItems(r.items);
         if (target) {
-          const item = r.items.find((c: Collection) => c.id === target);
-          if (!item) throw Error("原合集已失效，请重新选择");
+          const item = requireCollection(r, target, "原合集已失效，请重新选择");
           choose(item);
           const result = await matchNotes(item.filters_json);
           if (!controller.signal.aborted) setMatches(result.items);

@@ -1,3 +1,4 @@
+import { listCollections, requireCollection } from "../data/collections";
 import { observeResult } from "../lib/observe";
 import { useState, useEffect, useMemo, type ReactNode } from "react";
 import {
@@ -58,9 +59,7 @@ export function ArchiveRedirect() {
 }
 
 async function collection(id: string) {
-  const result = await api("/ai/collections");
-  if (!id || !result.items.some((c: { id: string }) => c.id === id))
-    throw Error("原合集已失效");
+  requireCollection(await listCollections(), id, "原合集已失效");
 }
 
 export async function checkNote(

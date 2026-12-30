@@ -1,3 +1,8 @@
+import {
+  listCollections,
+  matchNotes,
+  requireCollection,
+} from "../data/collections";
 import { observeResult } from "../lib/observe";
 import { isEnter } from "../lib/keyboard";
 import { useMediaState } from "../hooks/media";
@@ -335,14 +340,13 @@ export function Assistant() {
     attached,
   ]);
   useEffect(() => {
-    if (!initial?.collectionId || initial.id || initial.selected?.length)
-      return;
+    const id = initial?.collectionId;
+    if (!id || initial.id || initial.selected?.length) return;
     const attempt = selection.current;
     return observeResult(
-      api("/ai/collections").then((r) => {
-        const c = r.items.find((c: any) => c.id === initial.collectionId);
-        if (!c) throw Error("合集已删除");
-        return write("/ai/collections/preview", { filters: c.filters_json });
+      listCollections().then((r) => {
+        const c = requireCollection(r, id, "合集已删除");
+        return matchNotes(c.filters_json);
       }),
       (r) => {
         if (attempt === selection.current)
