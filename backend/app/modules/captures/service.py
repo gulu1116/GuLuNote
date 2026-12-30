@@ -25,9 +25,13 @@ from .schema import captures as c, period_bindings
 def original_timezone(tx, at):
     # 从当前库区逆向还原捕捉到同步之间的每次变更，历史断点留待核实。
     zone = tx.library["timezone"]
+    try:
+        since = at.astimezone(UTC).replace(tzinfo=None)
+    except OverflowError:
+        return None
     changes = tx.conn.execute(select(events.c.delta).where(
         events.c.library_id == tx.lid, events.c.epoch == tx.epoch,
-        events.c.entity_type == "settings", events.c.effective_at > at.astimezone(UTC).replace(tzinfo=None),
+        events.c.entity_type == "settings", events.c.effective_at > since,
     ).order_by(events.c.effective_at.desc(), events.c.after_revision.desc()))
     for (delta,) in changes:
         if "timezone" in delta.get("keys", []):
@@ -132,7 +136,10 @@ def create(tx, cmd):
 
 def time_preview(tx, row, state, cmd):
     require(cmd.captured_at, "INVALID_INPUT", "Choose the corrected time", 422)
-    day = day_key(cmd.captured_at, row["timezone"])
+    try:
+        day = day_key(cmd.captured_at, row["timezone"])
+    except OverflowError as exc:
+        raise Problem("CAPTURE_TIME_UNVERIFIED", "Check the capture time") from exc
     if day == row["day_key"]:
         target, revision = state["note_id"], state["note_revision"]
     else:

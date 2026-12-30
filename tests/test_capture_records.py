@@ -452,6 +452,29 @@ def test_capture_timeline_distinguishes_broken_and_unavailable_days(client):
     assert items[3]["note_id"] and items[3]["block_id"]
 
 
+def test_unrepresentable_capture_times_do_not_change_records_or_diaries(client):
+    url = API + "/captures"
+    origin = scope(client)
+    saved = command(origin)
+    data(client.post(url, json=saved))
+    before = data(client.get(url))
+    row = before["items"][0]
+    path = url + "/" + row["id"]
+    diary = API + "/day-records/" + saved["day_key"]
+    original = data(client.get(diary))
+    for stamp in ("0001-01-01T00:01:00+08:00", "9999-12-31T23:59:59-01:00", "9999-12-31T23:59:59Z"):
+        create = dict(command(origin), captured_at=stamp, day_key=stamp[:10])
+        for result in (
+            client.post(url, json=create),
+            client.post(path + "/time-preview", json=dict(expected(row), captured_at=stamp)),
+            client.patch(path, json=dict(expected(row), captured_at=stamp)),
+        ):
+            assert result.status_code == 409
+            assert result.json()["error"]["code"] == "CAPTURE_TIME_UNVERIFIED"
+        assert data(client.get(url)) == before
+        assert data(client.get(diary)) == original
+
+
 def test_capture_windows_and_untrusted_zone(client):
     url = API + "/captures"
     origin = scope(client)
