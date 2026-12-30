@@ -113,6 +113,7 @@ def inspect_groups(tx, groups):
     by_note = defaultdict(list)
     attachments = []
     tasks = card_tasks(tx, groups)
+    valid_extra = global_extras.validator(tx, (s for _, items in groups for s in items), card=True)
     project_lookup = None
     for request_id, items in groups:
         for item in items:
@@ -121,7 +122,7 @@ def inspect_groups(tx, groups):
                 if item["kind"] == "note":
                     by_note[item["id"]].append(item)
                 elif item["kind"] in global_extras.SOURCE_KINDS:
-                    if not global_extras.valid(tx, dict(item, source_kind=item["kind"], source_id=item["id"])):
+                    if not valid_extra(item):
                         raise Problem("NOT_FOUND", "来源已变化", 410)
                 elif item["kind"] == "project":
                     if project_lookup is None:

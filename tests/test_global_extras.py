@@ -21,7 +21,8 @@ def lookup(db, question, limit=8):
     with db.engine.begin() as conn:
         tx = locked_tx(db, conn)
         results = extras.evidence(tx, question, TODAY, limit)
-        assert len(results) <= limit and all(extras.valid(tx, e) for e in results)
+        valid = extras.validator(tx, results)
+        assert len(results) <= limit and all(valid(e) for e in results)
         snapshots = knowledge_sources.snapshot(tx, results)
         assert all(r["status"] == "current" for r in knowledge_sources.inspect(tx, snapshots))
         return results
@@ -29,7 +30,8 @@ def lookup(db, question, limit=8):
 
 def invalid(db, item):
     with db.engine.begin() as conn:
-        assert not extras.valid(locked_tx(db, conn), item)
+        valid = extras.validator(locked_tx(db, conn), [item])
+        assert not valid(item)
 
 
 def test_relevant_sources_only_and_disabled_area(client, db):
@@ -49,6 +51,35 @@ def test_relevant_sources_only_and_disabled_area(client, db):
     assert not lookup(db, "汇总纪念日和领域")
     invalid(db, area)
     invalid(db, occasion)
+
+
+def test_batch_checks_keep_individual_excerpts_periods_and_permission_changes(client, sql_calls):
+    db = client.app.state.db
+    for label in ("旅行", "培训", "工作"):
+        send(client, "create", owner_type="area", title=label, next_step="复习")
+        post(client, "/api/v1/occasions", title=label, target_date="2020-11-24", recurrence="yearly")
+    with db.engine.begin() as conn:
+        tx = locked_tx(db, conn)
+        selected = extras.evidence(tx, "今天的纪念日和领域", TODAY)
+        assert len(selected) == 6
+        rows = knowledge_sources.snapshot(tx, selected)
+        occasion = next(row for row in rows if row["kind"] == "occasion")
+        stale = dict(occasion, metadata_json=dict(occasion["metadata_json"], end="2026-11-20"))
+        changed = dict(occasion, title="与原件不同")
+        padded = dict(occasion, id=occasion["id"] + " ")
+        sql_calls.clear()
+        result = knowledge_sources.inspect(tx, [stale, *rows, changed, padded, *rows])
+        counts = [sum("FROM " + name + " " in q for q in sql_calls if q.startswith("SELECT"))
+                  for name in ("areas", "occasions")]
+    assert [r["status"] for r in result] == (
+        ["missing"] + ["current"] * 6 + ["missing"] * 2 + ["current"] * 6
+    )
+    assert all(not r["excerpt"] for r in result if r["status"] == "missing")
+    batch(client, preview(client, {"projects_enabled": False}))
+    with db.engine.begin() as conn:
+        after = knowledge_sources.inspect(locked_tx(db, conn), rows)
+    assert all(r["status"] == ("missing" if r["kind"] == "area" else "current") for r in after)
+    assert counts == [1, 1]
 
 
 def test_clippings_and_text_only_outcomes(client, db):

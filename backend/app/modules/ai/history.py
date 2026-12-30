@@ -9,7 +9,7 @@ from app.core.types import iso
 from app.worker import ACTIVE_JOBS
 from app.infrastructure.schema import history_epochs, id_key, jobs
 from app.modules.notes import service as notes
-from . import ACTIVE_REQUESTS, sources, task_history
+from . import ACTIVE_REQUESTS, global_extras, sources, task_history
 from .schema import providers, requests, sessions, knowledge_cards, operations, analyses, citations
 
 
@@ -156,6 +156,9 @@ def snapshots(conn, library, ids, *, include_evidence=True):
     evidence = grouped_citations(conn, found)
     tx = ReadContext(conn, library)
     hashes = selected_hashes(tx, (found[id] for id in evidence))
+    valid_extra = global_extras.validator(tx, (
+        e for rid, group in evidence.items() if found[rid]["scope_json"].get("include_global") for e in group
+    ))
     current = {(rid, source["source_id"]) for rid, source, change
                in task_history.resolve(tx, found, evidence) if change is None}
     for id in ids:
@@ -188,7 +191,7 @@ def snapshots(conn, library, ids, *, include_evidence=True):
                     require((id, e["source_id"]) in current, "SOURCES_CHANGED", "待办内容已变化")
                 else:
                     if check_source is None:
-                        check_source = sources.validator(tx, r, ev, hashes.get(id))
+                        check_source = sources.validator(tx, r, ev, hashes.get(id), valid_extra)
                     check_source(e)
             except Problem:
                 e.update(excerpt="", title="", path_json=[], metadata_json=None, state="unavailable")

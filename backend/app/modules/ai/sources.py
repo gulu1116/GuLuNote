@@ -169,11 +169,13 @@ def source_hashes(tx, scope, evidence, *, members=None):
     return dict(tx.conn.execute(query).all())
 
 
-def validator(tx, request, evidence, allowed=None):
+def validator(tx, request, evidence, allowed=None, valid_extra=None):
     """Bind the reads to this snapshot, leaving each citation's checks in their original order."""
     scope = request["scope_json"]
     if allowed is None:
         allowed = source_hashes(tx, scope, evidence)
+    if scope.get("include_global") and valid_extra is None:
+        valid_extra = global_extras.validator(tx, evidence)
     task_hashes = project = attachments = None
 
     def ids(kind):
@@ -216,7 +218,7 @@ def validator(tx, request, evidence, allowed=None):
                 and row.sha256 == e["content_hash"]
             )
         elif kind != "note":
-            valid = scope.get("include_global") and kind in global_extras.SOURCE_KINDS and global_extras.valid(tx, e)
+            valid = scope.get("include_global") and valid_extra(e)
         else:
             valid = e["note_id"] in allowed and allowed[e["note_id"]] == e["content_hash"]
         require(valid, "SOURCES_CHANGED", "来源内容或所选范围已变化，请重新核对")

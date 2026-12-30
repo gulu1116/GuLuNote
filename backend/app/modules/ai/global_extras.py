@@ -1,5 +1,6 @@
 """Opt-in global answers about named modules, without following links to other objects."""
 
+from collections import defaultdict
 from datetime import date
 from itertools import zip_longest
 from urllib.parse import urlsplit
@@ -28,9 +29,10 @@ MODULES = {
 SOURCE_KINDS = set(MODULES)
 
 
-def _enabled(tx, kind):
-    feature = MODULES[kind][0]
-    return not feature or features.setting(tx.conn, tx.library, feature + "_enabled")
+def _enabled(tx, kinds):
+    flags = {kind: MODULES[kind][0] for kind in kinds}
+    values = features.local(tx.conn, tx.library, *(key + "_enabled" for key in flags.values() if key))
+    return {kind for kind, key in flags.items() if not key or values[key + "_enabled"]}
 
 
 def _item(kind, row, text, **meta):
@@ -86,7 +88,7 @@ def _habits(tx, rows, start, end, today):
     return result
 
 
-def _rows(tx, kind, ident, question, limit, start, end):
+def _query(tx, kind, ids, question, limit, start, end):
     if kind == "occasion":
         table = occasions
         query = select(
@@ -99,14 +101,17 @@ def _rows(tx, kind, ident, question, limit, start, end):
         ).where(table.c.state == "active")
     elif kind == "habit":
         table = goals
-        query = select(table).where(
+        c = table.c
+        query = select(c.id, c.title, c.revision, c.status, c.start_day, c.end_day, c.rules, c.breaks).where(
             table.c.status != "archived",
             table.c.start_day < end,
             table.c.end_day.is_(None) | (table.c.end_day >= start),
         )
     elif kind == "area":
         table = areas
-        query = select(table).where(table.c.status == "Doing")
+        c = table.c
+        query = select(c.id, c.title, c.revision, c.next_step,
+                       func.left(c.description, 1501).label("description")).where(c.status == "Doing")
     elif kind == "clip":
         table = clips
         query = select(
@@ -141,8 +146,8 @@ def _rows(tx, kind, ident, question, limit, start, end):
         if start:
             query = query.where(table.c.delivered >= start, table.c.delivered < end)
     query = query.where(table.c.library_id == tx.lid)
-    if ident:
-        query = query.where(table.c.id == ident)
+    if ids:
+        query = query.where(table.c.id.in_(ids))
     else:
         title = func.lower(table.c.title)
         # Prefer an explicitly named area, habit or clipping over a more recent one.
@@ -157,16 +162,19 @@ def _rows(tx, kind, ident, question, limit, start, end):
                 "area": areas.c.updated_at.desc(),
             }
             query = query.order_by(order[kind]).limit(limit)
-    return tx.conn.execute(query.order_by(table.c.id)).mappings().all()
+    return query.order_by(table.c.id)
 
 
-def _matching(tx, kind, question, limit, today=None, start=None, end=None, ident=None):
+def _matching(tx, kind, question, limit, today=None, start=None, end=None, ids=None):
     if kind == "focus":
         return _focus(tx, start, end)
-    rows = _rows(tx, kind, ident, question, limit, start, end)
+    query = _query(tx, kind, ids, question, limit, start, end)
+    if ids and kind in ("area", "clip", "outcome"):
+        return _read_text(tx, query, kind)
+    rows = tx.conn.execute(query).mappings().all()
     if not rows:
         return []
-    if not ident:
+    if not ids:
         named = [r for r in rows if retrieval.norm(r["title"]) in question]
         rows = named or rows
     if kind == "habit":
@@ -195,28 +203,35 @@ def _matching(tx, kind, question, limit, today=None, start=None, end=None, ident
             )
             dates.append(((day < today, abs((day - today).days)), item))
         return [item for _, item in sorted(dates, key=lambda pair: pair[0])[:limit]]
-    result = []
-    for row in rows:
-        if kind == "area":
-            body = row["description"]
-            text = f"领域：{row['title']}\n下一步：{row['next_step']}\n说明：{body[:1500]}"
-        elif kind == "clip":
-            body = row["body"]
-            # The default clipping title includes the URL path, which can carry tokens.
-            if row["url"]:
-                link = urlsplit(row["url"])
-                if link.hostname and row["title"] == (link.hostname + link.path)[:512]:
-                    row = dict(row, title=link.hostname)
-            state = {"reading": "在读", "unread": "未读", "read": "已读"}[row["status"]]
-            text = (
-                f"剪藏：{row['title']}（{row['media']}，{state}）\n作者：{row['author']}"
-                f"\n进度：{row['progress']}\n摘录：{body[:1500]}"
-            )
-        else:
-            body = row["body"]
-            text = f"成果：{row['title']}\n交付日期：{row['delivered']}\n内容：{body[:1500]}"
-        result.append(_item(kind, row, text, partial=len(body) > 1500))
-    return result
+    return [_text(kind, row) for row in rows]
+
+
+def _read_text(tx, query, kind):
+    with tx.conn.execute(query.execution_options(yield_per=1)) as rows:
+        for row in rows.mappings():
+            yield _text(kind, row)
+
+
+def _text(kind, row):
+    if kind == "area":
+        body = row["description"]
+        text = f"领域：{row['title']}\n下一步：{row['next_step']}\n说明：{body[:1500]}"
+    elif kind == "clip":
+        body = row["body"]
+        # The default clipping title includes the URL path, which can carry tokens.
+        if row["url"]:
+            link = urlsplit(row["url"])
+            if link.hostname and row["title"] == (link.hostname + link.path)[:512]:
+                row = dict(row, title=link.hostname)
+        state = {"reading": "在读", "unread": "未读", "read": "已读"}[row["status"]]
+        text = (
+            f"剪藏：{row['title']}（{row['media']}，{state}）\n作者：{row['author']}"
+            f"\n进度：{row['progress']}\n摘录：{body[:1500]}"
+        )
+    else:
+        body = row["body"]
+        text = f"成果：{row['title']}\n交付日期：{row['delivered']}\n内容：{body[:1500]}"
+    return _item(kind, row, text, partial=len(body) > 1500)
 
 
 def evidence(tx, question, today: date, limit=8) -> list[dict]:
@@ -233,11 +248,10 @@ def evidence(tx, question, today: date, limit=8) -> list[dict]:
         )
     )
     period = window(question, today)
-    for kind, (_, _, terms) in MODULES.items():
-        explicit = any(t in question for t in terms)
-        if not explicit and not (review and kind in ("habit", "focus")):
-            continue
-        if not _enabled(tx, kind):
+    wanted = {k: any(t in question for t in terms) for k, (_, _, terms) in MODULES.items()}
+    enabled = _enabled(tx, (k for k in wanted if wanted[k] or (review and k in ("habit", "focus"))))
+    for kind, explicit in wanted.items():
+        if kind not in enabled:
             continue
         start, end = period[1:] if period else (None, None)
         if not period and kind in ("habit", "focus"):
@@ -249,32 +263,54 @@ def evidence(tx, question, today: date, limit=8) -> list[dict]:
     return [e for group in zip_longest(*groups) for e in group if e][:limit]
 
 
-def valid(tx, e) -> bool:
-    kind = e.get("source_kind")
-    if (
-        e.get("state", "active") != "active"
-        or kind not in SOURCE_KINDS
-        or not e.get("source_id")
-        or not _enabled(tx, kind)
-    ):
-        return False
+def _period(kind, e):
+    if kind not in SOURCE_KINDS or e.get("state", "active") != "active":
+        return None
     meta = e.get("metadata_json") or {}
     try:
         start, end, today = [
             date.fromisoformat(meta[k]) if meta.get(k) else None for k in ("start", "end", "today")
         ]
     except (ValueError, TypeError):
-        return False
+        return None
     if (start or end or kind in ("habit", "focus")) and not (
         start and end and 0 < (end - start).days <= 366
     ):
-        return False
+        return None
     if kind in ("habit", "occasion") and not today:
-        return False
-    found = _matching(tx, kind, "", 1, today, start, end, e["source_id"])
-    return bool(
-        found
-        and found[0]["source_id"] == e["source_id"]
-        and found[0]["content_hash"] == e.get("content_hash")
-        and all(found[0][key] == e[key] for key in ("title", "excerpt") if key in e)
-    )
+        return None
+    return kind, today, start, end
+
+
+def validator(tx, evidence, *, card=False):
+    """Share current originals in this snapshot. Verify every stored excerpt separately."""
+    kind_key, source_key = ("kind", "id") if card else ("source_kind", "source_id")
+    groups = defaultdict(dict)
+    for e in evidence:
+        if e.get(source_key) and (key := _period(e.get(kind_key), e)):
+            groups[key].setdefault(e[source_key], e)
+    enabled = _enabled(tx, {key[0] for key in groups})
+    rows = {}
+
+    def valid(e):
+        key = _period(e.get(kind_key), e)
+        if key not in groups or key[0] not in enabled or e.get(source_key) not in groups[key]:
+            return False
+        kind, today, start, end = key
+        # A running focus interval can change even without a database write.
+        if key not in rows or kind == "focus":
+            ids = groups[key]
+            found = _matching(tx, kind, "", len(ids), today, start, end, ids)
+            rows[key] = {}
+            for item in found:
+                ident = item["source_id"]
+                if ident in ids:
+                    # Reuse identical stored text, retaining the originals only where they differ.
+                    stored = ids[ident]
+                    rows[key][ident] = {k: stored[k] if stored.get(k) == item[k] else item[k]
+                                        for k in ("content_hash", "title", "excerpt")}
+        current = rows[key].get(e[source_key])
+        return (current is not None and current["content_hash"] == e.get("content_hash")
+                and all(current[k] == e[k] for k in ("title", "excerpt") if k in e))
+
+    return valid
