@@ -77,6 +77,7 @@ def _lookup(*columns):
 
 
 _STATUS, _ = _lookup(notes.c.id, notes.c.state)
+_ARCHIVE, _ = _lookup(notes.c.id, notes.c.state, notes.c.archived_at)
 _REVISIONS, _ = _lookup(notes.c.id, notes.c.state, notes.c.revision)
 _HEADER = _lookup(*HEADER_COLUMNS)
 _FULL = _lookup(notes)
@@ -105,6 +106,14 @@ def _checked(c, lid, ids, query):
 
 def require_notes(c, lid, *ids):
     _checked(c, lid, ids, _STATUS)
+
+
+def checked_ids(c, lid, ids, *, include_archived):
+    """Return distinct stored IDs, validating even archived selections in caller order."""
+    if include_archived:
+        return list(_checked(c, lid, ids, _STATUS))
+    found = _checked(c, lid, ids, _ARCHIVE)
+    return [row.id for row in found.values() if row.archived_at is None]
 
 
 def checked_revisions(c, lid, ids):

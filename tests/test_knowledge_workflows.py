@@ -227,6 +227,56 @@ def test_personal_card_edits_preserve_history_and_json_types(client, db, monkeyp
     assert last["payload_json"]["paused"] is False
 
 
+def test_project_context_checks_selected_and_saved_members_once_without_hiding_broken_folders(client, db):
+    from sqlalchemy import event, update
+    from app.core.types import digest, now
+    from app.infrastructure.uow import ReadContext
+    from app.modules.ai.knowledge_cards import project_context
+    from app.modules.ai.schema import collections
+    from app.modules.notes.schema import notes
+
+    root = next(s["root_folder_id"] for s in client.get("/api/v1/sections").json()["data"]["items"]
+                if s["code"] == "work")
+    ids = [post(client, "/notes", title=name, folder_id=root).json()["data"]["id"] for name in "AB"]
+    task = post(client, "/tasks", title="关联待办", note_ids=[ids[1]]).json()["data"]
+    saved = post(client, "/ai/collections", name="近期", filters={
+        "folder_id": root, "section": "work", "days": 1, "pending_task": True
+    }).json()["data"]["id"]
+
+    def project(selection, cid=None):
+        ref = {"collection": cid} if cid else {}
+        sql.clear()
+        row = dict(scope_json=selection, payload_json={"scope_ref": ref})
+        return project_context(tx, row, {})
+
+    with db.engine.begin() as conn:
+        tx = ReadContext(conn, db.identity(conn))
+        conn.execute(update(notes).where(notes.c.id == ids[1]).values(archived_at=now()))
+        sql = []
+        event.listen(conn, "before_cursor_execute", lambda c, cur, q, *args: sql.append(q))
+        selected = dict(kind="selected_notes", note_ids=[ids[1], ids[0], ids[1] + " ", ids[0]])
+        all_items = project(selected)
+        assert len(sql) == 2
+        assert all_items[:2] == (2, digest(sorted(ids)))
+        assert [t["id"] for t in all_items[2]] == [task["id"]]
+        assert project(dict(selected, include_archived=False)) == (1, digest(ids[:1]), [])
+        assert len(sql) == 2
+        assert project({}, saved) == (1, digest(ids[1:]), all_items[2])
+        assert len(sql) == 4  # Filters, explicit folder, checked members, tasks.
+        assert project(dict(selected, note_ids=[])) is None
+        assert project(dict(selected, note_ids=[uid()])) is None
+        assert project(dict(selected, include_archived=1)) is None
+        conn.execute(update(collections).where(collections.c.id == saved).values(filters_json={"tag": "无命中"}))
+        assert project({}, saved) is None
+        conn.execute(update(collections).where(collections.c.id == saved).values(filters_json={}))
+        assert project({}, saved) == all_items
+        assert len(sql) == 3
+        # A dangling folder must invalidate the scope, even for an archived member filtered from output.
+        conn.execute(update(notes).where(notes.c.id == ids[1]).values(folder_id=uid()))
+        assert project(dict(selected, include_archived=False)) is None
+        assert project({}, saved) is None
+
+
 def test_project_card_tracks_current_collection_membership(client, db, monkeypatch):
     n, p = setup(client)
     collection = post(client, "/ai/collections", name="全部资料", filters={}).json()["data"]

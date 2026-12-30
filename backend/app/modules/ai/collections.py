@@ -10,7 +10,7 @@ from app.core.types import Command, Counter, Input, now
 from app.modules.catalog.schema import folders, sections, tags, note_tags, closure
 from app.modules.catalog.queries import folder
 from app.modules.notes.schema import notes
-from app.modules.notes.read import active_headers
+from app.modules.notes.read import active_headers, require_available, with_folder_status
 from app.modules.tasks.schema import tasks, task_links
 
 
@@ -37,9 +37,17 @@ class Preview(Command):
     filters: Filters
 
 
-def member_ids(conn, lid, filters, *, at=None):
+def member_ids(conn, lid, filters, *, at=None, verify_members=False):
     q = query(conn, lid, Filters.model_validate(filters), at=at)
-    return conn.scalars(q.with_only_columns(notes.c.id))
+    if not verify_members:
+        yield from conn.scalars(q.with_only_columns(notes.c.id))
+        return
+    # Project cards must reject the entire scope even for a single orphaned note.
+    members = with_folder_status(q.with_only_columns(notes.c.id, notes.c.state), lid)
+    with conn.execute(members.execution_options(yield_per=256)) as rows:
+        for row in rows.mappings():
+            require_available(row)
+            yield row["id"]
 
 
 def query(conn, lid, f: Filters, *, at=None):

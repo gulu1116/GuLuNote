@@ -8,7 +8,7 @@ from app.core.types import uid, now, iso, digest, canonical
 from app.modules import features
 from app.modules.notes import read as note_read, service as notes
 from app.modules.notes.schema import notes as note_table
-from app.modules.notes.scope import scope_query
+from app.modules.notes.scope import scope_query, validate_scope
 from app.modules.captures.calendar import day_key
 from app.modules.tasks.dates import Clock
 from app.modules.tasks.schema import tasks
@@ -34,9 +34,11 @@ def project_context(tx, row, cache):
                 collections.c.id == collection, collections.c.library_id == tx.lid
             ))
             require(filters is not None, "NOT_FOUND", "原合集已删除，请重新选择范围", 404)
-            ids = list(member_ids(tx.conn, tx.lid, filters))
-            scope = {"kind": "selected_notes", "note_ids": ids, "include_tasks": True}
-        ids = scope_ids(tx, scope)
+            ids = list(member_ids(tx.conn, tx.lid, filters, verify_members=True))
+            scope = {"kind": "selected_notes", "note_ids": ids}
+            validate_scope(scope)
+        else:
+            ids = scope_ids(tx, scope)
         task_rows = sources.task_query(tx, scope, ids).with_only_columns(
             tasks.c.id, tasks.c.title, tasks.c.completed_at
         )
@@ -55,7 +57,12 @@ def project_context(tx, row, cache):
 
 def scope_ids(tx, scope):
     # Historical card membership includes active rows under a hidden folder.
-    query = scope_query(tx.conn, tx.lid, sources.note_scope(scope), include_blocked=True)
+    selection = sources.note_scope(scope)
+    if selection.get("kind") == "selected_notes":
+        validate_scope(selection)
+        return note_read.checked_ids(tx.conn, tx.lid, selection["note_ids"],
+                                     include_archived=selection.get("include_archived", True))
+    query = scope_query(tx.conn, tx.lid, selection, include_blocked=True)
     return tx.conn.scalars(query.with_only_columns(note_table.c.id)).all()
 
 
