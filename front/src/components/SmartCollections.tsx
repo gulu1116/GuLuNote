@@ -239,7 +239,6 @@ export function SmartCollections({ onCardSaved }: { onCardSaved: () => void }) {
               scope={{ kind: "all" }}
               prompt={query}
               button="解释筛选条件"
-              disabled={!query.trim()}
             >
               {(job) => (
                 <div>

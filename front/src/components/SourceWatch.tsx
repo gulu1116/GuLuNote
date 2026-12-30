@@ -1,3 +1,4 @@
+import { useSubmission } from "../hooks/submission";
 import { observeResult } from "../lib/observe";
 import { readDenied } from "../lib/network-errors";
 import { useEffect, useState } from "react";
@@ -12,14 +13,13 @@ import { useLibrary } from "../data/context";
 import { savePendingEditor } from "../data/pending-editor";
 import { type Note } from "../data/types";
 export function SourceDetails({ sources }: { sources: KnowledgeSource[] }) {
+  const changed = sources.reduce(
+    (count, s) => (s.status === "current" ? count : count + 1),
+    0,
+  );
   return (
     <details className="source-watch">
-      <summary>
-        来源与变化{" "}
-        {sources.filter((s) => s.status !== "current").length
-          ? `· ${sources.filter((s) => s.status !== "current").length} 项需复核`
-          : ""}
-      </summary>
+      <summary>来源与变化 {changed ? `· ${changed} 项需复核` : ""}</summary>
       {sources.map((s, i) => (
         <article key={i}>
           {s.status === "missing" ? (
@@ -42,15 +42,13 @@ export function SourceDetails({ sources }: { sources: KnowledgeSource[] }) {
               {s.metadata_changed && (
                 <small> · 标题或位置变化，内容未因此判为过时</small>
               )}
-              {s.status === "changed" ? (
+              {s.status === "changed" && <p>原依据：</p>}
+              <blockquote>{s.excerpt}</blockquote>
+              {s.status === "changed" && (
                 <>
-                  <p>原依据：</p>
-                  <blockquote>{s.excerpt}</blockquote>
                   <p>当前内容：</p>
                   <blockquote>{s.current_excerpt}</blockquote>
                 </>
-              ) : (
-                <blockquote>{s.excerpt}</blockquote>
               )}
             </>
           )}
@@ -62,9 +60,13 @@ export function SourceDetails({ sources }: { sources: KnowledgeSource[] }) {
 export function SourceWatch({ note }: { note: Note }) {
   const { reload, notify, disconnected } = useLibrary();
   const [cards, setCards] = useState<KnowledgeCard[]>([]),
-    [refreshing, setRefreshing] = useState(""),
-    [saving, setSaving] = useState(false),
-    [error, setError] = useState("");
+    [refreshing, setRefreshing] = useState("");
+  const {
+    busy: saving,
+    error,
+    setError,
+    submit,
+  } = useSubmission({ clearOnStart: false });
   useEffect(() => {
     if (disconnected) return;
     return observeResult(
@@ -83,6 +85,68 @@ export function SourceWatch({ note }: { note: Note }) {
     );
   }, [note.id, note.revision, disconnected]);
   if (!cards.length) return error ? <ErrorMessage message={error} /> : null;
+  function refreshDraft(c: KnowledgeCard) {
+    const notes = new Set<string>();
+    let mixed = false;
+    for (const s of c.sources) {
+      if (s.kind !== "note") mixed = true;
+      else if (s.status !== "missing" && s.note_id) notes.add(s.note_id);
+    }
+    return (
+      <>
+        {mixed && (
+          <p>
+            这份总结包含 PDF 或待办来源。可以查看变化，并到 AI
+            助手按原范围重新提问、另存总结；当前直接替换只支持笔记来源。
+          </p>
+        )}
+        <WorkflowRunner
+          context={"summary." + c.id}
+          workflow="project"
+          scope={{ kind: "selected_notes", note_ids: [...notes] }}
+          prompt="请根据当前实际读取的原始资料重新整理这篇总结。保留否定和限制，列出不确定之处，每项保留来源。"
+          button="生成更新草稿"
+          prepare={async () => {
+            await savePendingEditor(note.id);
+            const target = await api("/notes/" + note.id);
+            return {
+              target_note_id: note.id,
+              target_revision: target.revision,
+            };
+          }}
+          disabled={mixed || !notes.size}
+        >
+          {(job) => (
+            <>
+              <AnswerMarkdown body={job.result_json?.answer || ""} />
+              <button
+                className="primary"
+                disabled={saving}
+                onClick={() =>
+                  void submit(async () => {
+                    await savePendingEditor(note.id);
+                    await writeRecoverable(
+                      `/ai/cards/${c.id}/refresh-summary`,
+                      {
+                        request_id: job.id,
+                        expected_revision: job.target?.revision,
+                      },
+                      job.id,
+                    );
+                    await reload();
+                    setRefreshing("");
+                    notify("总结已更新，原内容保存在版本历史中");
+                  })
+                }
+              >
+                确认替换这篇总结并保留历史版本
+              </button>
+            </>
+          )}
+        </WorkflowRunner>
+      </>
+    );
+  }
   const changed = cards.some((c) => c.state !== "current");
   return (
     <section className="summary-watch">
@@ -101,82 +165,7 @@ export function SourceWatch({ note }: { note: Note }) {
           >
             重新核对并生成总结
           </button>
-          {refreshing === c.id && (
-            <>
-              {c.sources.some((s) => s.kind !== "note") && (
-                <p>
-                  这份总结包含 PDF 或待办来源。可以查看变化，并到 AI
-                  助手按原范围重新提问、另存总结；当前直接替换只支持笔记来源。
-                </p>
-              )}
-              <WorkflowRunner
-                context={"summary." + c.id}
-                workflow="project"
-                scope={{
-                  kind: "selected_notes",
-                  note_ids: [
-                    ...new Set(
-                      c.sources
-                        .filter(
-                          (s) =>
-                            s.status !== "missing" &&
-                            s.kind === "note" &&
-                            s.note_id,
-                        )
-                        .map((s) => s.note_id),
-                    ),
-                  ],
-                }}
-                prompt="请根据当前实际读取的原始资料重新整理这篇总结。保留否定和限制，列出不确定之处，每项保留来源。"
-                button="生成更新草稿"
-                prepare={async () => {
-                  await savePendingEditor(note.id);
-                  const target = await api("/notes/" + note.id);
-                  return {
-                    target_note_id: note.id,
-                    target_revision: target.revision,
-                  };
-                }}
-                disabled={
-                  !c.sources.some((s) => s.status !== "missing" && s.note_id) ||
-                  c.sources.some((s) => s.kind !== "note")
-                }
-              >
-                {(job) => (
-                  <>
-                    <AnswerMarkdown body={job.result_json?.answer || ""} />
-                    <button
-                      className="primary"
-                      disabled={saving}
-                      onClick={() => {
-                        setSaving(true);
-                        void savePendingEditor(note.id)
-                          .then(() =>
-                            writeRecoverable(
-                              `/ai/cards/${c.id}/refresh-summary`,
-                              {
-                                request_id: job.id,
-                                expected_revision: job.target?.revision,
-                              },
-                              job.id,
-                            ),
-                          )
-                          .then(async () => {
-                            await reload();
-                            setRefreshing("");
-                            notify("总结已更新，原内容保存在版本历史中");
-                          })
-                          .catch((e) => setError(e.message))
-                          .finally(() => setSaving(false));
-                      }}
-                    >
-                      确认替换这篇总结并保留历史版本
-                    </button>
-                  </>
-                )}
-              </WorkflowRunner>
-            </>
-          )}
+          {refreshing === c.id && refreshDraft(c)}
         </div>
       ))}
     </section>

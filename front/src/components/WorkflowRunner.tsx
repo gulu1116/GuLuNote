@@ -13,7 +13,6 @@ export function WorkflowRunner({
   context,
   workflow,
   scope,
-  selection,
   prompt,
   button,
   disabled = false,
@@ -23,11 +22,10 @@ export function WorkflowRunner({
   context: string;
   workflow: "project" | "study" | "rewrite" | "collection";
   scope: Record<string, unknown>;
-  selection?: Record<string, unknown>;
   prompt: string;
   button: string;
   disabled?: boolean;
-  prepare?: () => Promise<Record<string, unknown>>;
+  prepare?: () => Promise<Record<string, unknown> | void>;
   children: (job: WorkflowJob) => ReactNode;
 }) {
   const { busy: preparing, error: prepareError, submit } = useSubmission();
@@ -51,7 +49,8 @@ export function WorkflowRunner({
         }
         onClick={() =>
           void submit(async () => {
-            const extra = await prepare?.();
+            // 旧请求恢复键按 JSON 字段顺序生成，选段必须仍在 provider_id 之前。
+            const { selection, ...extra } = (await prepare?.()) ?? {};
             await task.start({
               workflow,
               question: prompt,

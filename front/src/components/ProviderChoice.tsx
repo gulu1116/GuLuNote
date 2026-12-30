@@ -10,10 +10,10 @@ export function ProviderChoice({
   selectedId,
   disabled = false,
 }: {
-  needsAgent?: boolean;
+  needsAgent: boolean;
   selectedId?: string;
   disabled?: boolean;
-  onSelect?: (p: Provider | undefined) => void;
+  onSelect: (p: Provider | undefined) => void;
 }) {
   const [items, setItems] = useState<Provider[]>([]),
     [value, setValue] = useState(
@@ -28,9 +28,11 @@ export function ProviderChoice({
   const load = async () => {
     if (frozen.current && selectedId) return;
     const run = ++generation.current;
+    const stale = () =>
+      run !== generation.current || (frozen.current && selectedId);
     try {
       const r = await api<{ items: Provider[] }>("/providers");
-      if (run !== generation.current || (frozen.current && selectedId)) return;
+      if (stale()) return;
       setItems(r.items);
       setError("");
       const saved = selectedId ?? localStorage.getItem("gulunote.provider");
@@ -45,11 +47,11 @@ export function ProviderChoice({
         setValue("");
         localStorage.removeItem("gulunote.provider");
       }
-      latest.current?.(chosen);
+      latest.current(chosen);
     } catch (e) {
-      if (run !== generation.current || (frozen.current && selectedId)) return;
+      if (stale()) return;
       setError((e as Error).message);
-      latest.current?.(undefined);
+      latest.current(undefined);
     }
   };
   useEffect(() => {
@@ -73,7 +75,7 @@ export function ProviderChoice({
         onChange={(e) => {
           setValue(e.target.value);
           localStorage.setItem("gulunote.provider", e.target.value);
-          latest.current?.(items.find((p) => p.id === e.target.value));
+          latest.current(items.find((p) => p.id === e.target.value));
         }}
       >
         <option value="">选择 AI 服务</option>

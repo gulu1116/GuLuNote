@@ -57,10 +57,7 @@ export function StudyCards({ note }: { note: Note }) {
         context={"study." + note.id}
         workflow="study"
         scope={{ kind: "selected_notes", note_ids: [note.id] }}
-        prepare={async () => {
-          await savePendingEditor(note.id);
-          return {};
-        }}
+        prepare={() => savePendingEditor(note.id)}
         prompt="根据本篇实际读取的资料，生成3到5个适合自测的问题。答案使用原文，保留否定与限制，不足以出题时明确说明。"
         button="生成自测建议"
       >
