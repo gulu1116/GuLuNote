@@ -43,13 +43,13 @@ function useMatches(query: string, delay = 0) {
 }
 
 function useNames(choices: Choice[], includeArchived: boolean) {
-  const params = new URLSearchParams({
-    include_archived: String(includeArchived),
-  });
-  for (const c of choices) params.append("ids", c.id);
-  const { page } = useMatches(
-    choices.length && choices.length <= 8 ? params.toString() : "",
-  );
+  const query = choices.length && choices.length <= 8
+    ? new URLSearchParams([
+        ["include_archived", String(includeArchived)],
+        ...choices.map((c) => ["ids", c.id]),
+      ]).toString()
+    : "";
+  const { page } = useMatches(query);
   return new Map(page?.items.map((row) => [key(row), row.title]));
 }
 
@@ -96,8 +96,9 @@ export function MaterialPicker({
   );
   const remove = (c: Choice) =>
     setPicked(picked.filter((i) => key(i) !== key(c)));
-  const limited = (k: MaterialKind, limit: number) =>
-    picked.filter((c) => c.kind === k).length >= limit;
+  const checkedKeys = new Set(picked.map(key));
+  const counts = { note: 0, task: 0, project: 0 };
+  for (const c of picked) counts[c.kind]++;
   return (
     <Modal
       title="选择问答资料"
@@ -116,8 +117,8 @@ export function MaterialPicker({
             disabled={
               !picked.length ||
               picked.length > 8 ||
-              limited("task", 5) ||
-              limited("project", 5)
+              counts.task > 4 ||
+              counts.project > 4
             }
             onClick={() => onConfirm(picked)}
           >
@@ -188,7 +189,7 @@ export function MaterialPicker({
             m.kind === "note"
               ? previewText(m.excerpt).replace(/^#{1,6}\s+/gm, "")
               : m.excerpt;
-          const checked = picked.some((i) => key(i) === key(m));
+          const checked = checkedKeys.has(key(m));
           return (
             <label key={key(m)}>
               <input
@@ -197,7 +198,7 @@ export function MaterialPicker({
                 disabled={
                   !checked &&
                   (picked.length >= 8 ||
-                    (m.kind !== "note" && limited(m.kind, 4)))
+                    (m.kind !== "note" && counts[m.kind] >= 4))
                 }
                 onChange={() => {
                   if (checked) return remove(m);

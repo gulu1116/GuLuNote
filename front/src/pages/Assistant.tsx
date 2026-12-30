@@ -324,8 +324,7 @@ export function Assistant() {
     globalSession,
     includeGlobal,
     sessionTitle,
-    scope,
-    selected.join(","),
+    range,
     includeArchived,
     provider?.id,
     provider?.revision,
@@ -518,42 +517,37 @@ export function Assistant() {
       if (generation === pageGeneration.current) setLoadingOlder(false);
     }
   };
-  const folder = findById(data!.folders, scope);
   const exact = scope === "objects";
   const manual = exact || scope === "selected";
   const noteScope = manual ? selected : scope;
-  const materials: Choice[] = [
-    ...(manual ? selected : []).map((id) => ({ kind: "note" as const, id })),
-    ...(includeTasks ? taskIds : []).map((id) => ({
-      kind: "task" as const,
-      id,
-    })),
-    ...projectIds.map((id) => ({ kind: "project" as const, id })),
-  ];
+  const materials = useMemo(() => {
+    const rows: Choice[] = [];
+    if (manual) for (const id of selected) rows.push({ kind: "note", id });
+    if (includeTasks) for (const id of taskIds) rows.push({ kind: "task", id });
+    for (const id of projectIds) rows.push({ kind: "project", id });
+    return rows;
+  }, [manual, selected, includeTasks, taskIds, projectIds]);
   const empty =
     !includeGlobal &&
     (exact ? !materials.length : scope === "selected" && !selected.length);
   const enabled = demoMode || !!capabilities()?.ai;
   const showSetup = !enabled && !entries.length && !historyLoading;
-  const scopeName = includeGlobal
-    ? "全局依据"
-    : exact
-      ? [
-          selected.length ? selected.length + " 篇笔记" : "",
-          taskIds.length ? taskIds.length + " 项任务" : "",
-          projectIds.length ? projectIds.length + " 个项目" : "",
-        ]
-          .filter(Boolean)
-          .join(" · ") || "请选择资料"
-      : scope === "selected"
-        ? `已选 ${selected.length} 篇笔记`
-        : scope === "all"
-          ? "全部笔记"
-          : (sectionNames as Record<string, string>)[scope] ||
-            data!.notes.find((n) => n.id === scope)?.title ||
-            (folder
-              ? folderPath(data!.folders, folder.id, folder.section)
-              : "请选择范围");
+  const scopeName = useMemo(() => {
+    if (includeGlobal) return "全局依据";
+    if (exact)
+      return [
+        selected.length ? selected.length + " 篇笔记" : "",
+        taskIds.length ? taskIds.length + " 项任务" : "",
+        projectIds.length ? projectIds.length + " 个项目" : "",
+      ].filter(Boolean).join(" · ") || "请选择资料";
+    if (scope === "selected") return `已选 ${selected.length} 篇笔记`;
+    if (scope === "all") return "全部笔记";
+    const label = (sectionNames as Record<string, string>)[scope] ||
+      data!.notes.find((n) => n.id === scope)?.title;
+    if (label) return label;
+    const folder = findById(data!.folders, scope);
+    return folder ? folderPath(data!.folders, folder.id, folder.section) : "请选择范围";
+  }, [includeGlobal, exact, scope, selected, taskIds, projectIds, data!.notes, data!.folders]);
   const sessionReadOnly =
     !!sessionId &&
     !!binding.providerId &&
