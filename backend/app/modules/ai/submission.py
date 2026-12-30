@@ -5,9 +5,9 @@ from sqlalchemy import select, tuple_
 from app.core.errors import require
 from app.core.types import now, uid
 from app.infrastructure.schema import jobs
-from app.worker import ACTIVE_JOBS
 from app.worker.jobs import enqueue_many
 from .commands import BatchSelection
+from .request_jobs import ACTIVE_PAIR, current_pair
 from .schema import analyses, batches, citations, requests, sessions
 
 
@@ -18,14 +18,11 @@ def _active_analyses(tx, plans):
     query = select(
         requests.c.id, requests.c.session_id, requests.c.state, requests.c.job_id,
         analyses.c.note_id, jobs.c.payload_json,
-    ).join_from(requests, analyses, analyses.c.id == requests.c.id).join(
-        jobs, jobs.c.id == requests.c.job_id
-    ).where(
-        requests.c.library_id == tx.lid, requests.c.epoch == tx.epoch,
+    ).join_from(requests, analyses, analyses.c.id == requests.c.id).join(jobs, current_pair(tx)).where(
+        ACTIVE_PAIR, requests.c.kind == "analysis",
         requests.c.provider_id == first.request["provider_id"],
         requests.c.provider_revision == first.request["provider_revision"],
         tuple_(analyses.c.note_id, analyses.c.source_revision).in_(keys),
-        jobs.c.state.in_(ACTIVE_JOBS),
         jobs.c.payload_json["analysis_mode"].as_string() == first.payload["analysis_mode"],
     )
     active = {}

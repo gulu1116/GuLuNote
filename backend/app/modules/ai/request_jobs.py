@@ -25,13 +25,18 @@ def owns_request(job):
     )
 
 
+def current_pair(tx):
+    r, j = requests.c, jobs.c
+    return and_(
+        r.library_id == tx.lid, r.epoch == tx.epoch, owns_request(jobs), ~foreign_session(tx.library),
+        ((r.kind == "question") & (j.type == "ai_question"))
+        | ((r.kind == "analysis") & (j.type == "ai_analysis")),
+    )
+
+
 def cancel_requests(tx, id, *, by_provider=False):
     r, j = requests.c, jobs.c
-    scope = and_(
-        (r.provider_id if by_provider else r.id) == id,
-        r.library_id == tx.lid, r.epoch == tx.epoch, owns_request(jobs), ~foreign_session(tx.library),
-        ((r.kind == "question") & (j.type == "ai_question")) | ((r.kind == "analysis") & (j.type == "ai_analysis")),
-    )
+    scope = current_pair(tx) & ((r.provider_id if by_provider else r.id) == id)
     # A worker can finish the attempt before updating the request, e.g. on lease expiry.
     changed = tx.conn.execute(update(requests).where(scope, ACTIVE_PAIR).values({
         r.state: "cancelled", j.state: "cancelled", j.cancel_requested: True,

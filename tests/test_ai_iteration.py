@@ -1,5 +1,6 @@
 import json
 
+import pytest
 from app.modules.ai import service
 from app.modules.ai.analysis_context import split_document
 from app.worker.main import run_once
@@ -12,6 +13,51 @@ def setup_analysis(client, text="正文"):
     provider = post(client, "/providers", display_name="模拟", kind="mock").json()["data"]
     fields = dict(note_id=note["id"], source_revision=note["revision"], provider_id=provider["id"])
     return note, fields
+
+
+@pytest.mark.parametrize("fault", ["library", "epoch", "payload", "session", "type", "cancelled"])
+def test_analysis_reuses_only_an_active_matching_attempt(client, db, fault):
+    from sqlalchemy import select
+    from app.core.types import now, uid
+    from app.infrastructure.schema import jobs
+    from app.modules.ai.schema import requests, sessions
+
+    enable(client)
+    note, fields = setup_analysis(client)
+
+    def submit():
+        return confirmed_post(client, "/ai/analyses", **fields).json()["data"]
+
+    first = submit()
+    rid, jid = first["request_id"], first["job_id"]
+    with db.engine.begin() as conn:
+        if fault in ("session", "cancelled"):
+            if fault == "session":
+                sid = uid()
+                conn.execute(sessions.insert().values(
+                    id=sid, library_id=uid(), epoch=client.epoch, title="另一资料库", updated_at=now(),
+                ))
+                changes = {"session_id": sid}
+            else:
+                changes = {"state": "cancelled"}
+            conn.execute(requests.update().where(requests.c.id == rid).values(**changes))
+        else:
+            payload = conn.scalar(select(jobs.c.payload_json).where(jobs.c.id == jid))
+            changes = {
+                "payload": {"payload_json": {**payload, "request_id": uid()}},
+                "library": {"library_id": uid()},
+                "epoch": {"epoch": uid()},
+                "type": {"type": "delete"},
+            }
+            conn.execute(jobs.update().where(jobs.c.id == jid).values(**changes[fault]))
+
+    fresh = submit()
+    assert fresh["request_id"] != rid and fresh["job_id"] != jid
+    assert not fresh.get("reused")
+    again = submit()
+    assert again["request_id"] == fresh["request_id"] and again["reused"]
+    state = client.get(f"/api/v1/notes/{note['id']}/ai-state").json()["data"]
+    assert state["active"]["id"] == fresh["request_id"]
 
 
 def test_analysis_recovery_and_deduplication(client, db):
