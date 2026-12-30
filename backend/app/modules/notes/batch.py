@@ -14,6 +14,7 @@ from app.core.errors import Problem, require
 from app.core.types import Command, Counter, Input, uid, now, iso, name_parts
 from app.modules.catalog.queries import blocked_descendants, linked_tags, location, require_folder, tagged_notes
 from app.http import write_command
+from app.infrastructure.schema import row_dicts
 from app.modules.catalog.schema import folders, note_tags, sections, tags
 from . import editing, impact, lifecycle, tag_changes
 from .scope import in_folders
@@ -89,13 +90,16 @@ def snapshot(tx, params, selected, *, confirming=False):
         # Freeze all matches, including notes whose section is missing. They count as conflicts.
         q = q.outerjoin(sections, sections.c.id == folders.c.section_id)
         selected, current = {}, {}
-        for row in tx.conn.execute(q.add_columns(sections.c.id.label("section"))):
-            selected[row.id] = str(row.revision)
-            if row.section is not None:
-                current[row.id] = row
+        for row in tx.conn.execute(q.add_columns(sections.c.id.label("section"))).mappings():
+            nid = row["id"]
+            selected[nid] = str(row["revision"])
+            if row["section"] is not None:
+                current[nid] = row
     else:
         q = q.join(sections, sections.c.id == folders.c.section_id).where(notes.c.id.in_(selected))
-        current = {r.id: r for r in tx.conn.execute(q) if str(r.revision) == str(selected.get(r.id))}
+        matches = tx.conn.execute(q)
+        rows = row_dicts(matches) if confirming else matches.mappings()
+        current = {r["id"]: r for r in rows if str(selected.get(r["id"])) == str(r["revision"])}
     return selected, current
 
 
@@ -119,12 +123,12 @@ def eligibility(tx, params, selected, current):
             return "REVISION_CONFLICT"
         if missing:
             return "MISSING_TARGET"
-        if action == "favorite" and value and row.code == "inbox":
+        if action == "favorite" and value and row["code"] == "inbox":
             return "INBOX_FAVORITE"
         if (action == "add" and nid in tagged or action == "remove" and nid not in tagged
-                or action == "move" and target == row.folder_id
-                or action == "archive" and bool(row.archived_at) == value
-                or action == "favorite" and bool(row.is_favorite) == value):
+                or action == "move" and target == row["folder_id"]
+                or action == "archive" and bool(row["archived_at"]) == value
+                or action == "favorite" and bool(row["is_favorite"]) == value):
             return "NO_CHANGES"
 
     return {nid: why for nid in selected if (why := reason(nid))}, (tag, parts)
@@ -154,7 +158,7 @@ def preview(tx, cmd):
         status = ("skipped" if reasons.get(nid) == "NO_CHANGES" else
                   "conflict" if nid in reasons else "ready")
         if status == "ready" and cmd.action == "trash":
-            scopes.append(trash_scope(tx, current[nid]))
+            scopes.append(impact.Scope.note(nid, available(tx, current[nid])["revision"]))
         rows.append(dict(batch_id=bid, note_id=nid, revision=int(rev), status=status))
         groups[status].append(nid)
     impacts = {}
@@ -256,21 +260,20 @@ def confirm(tx, cmd):
     _, current = snapshot(tx, params, pending, confirming=True)
     reasons, target = eligibility(tx, params, pending, current)
     result.update(reasons)
-    ready = (current[nid] for nid in pending if nid not in reasons)
     rows = {}
-    if action == "trash":
-        trash(tx, params, result, ready)
-    else:
-        for row in ready:
-            nid = row.id
-            try:
-                require_folder(row.folder_owner == tx.lid, row.blocked)
-                rows[nid] = dict(row._mapping)
+    for nid in pending:
+        if nid in reasons:
+            continue
+        try:
+            rows[nid] = available(tx, current[nid])
+            if action != "trash":
                 result[nid] = "success"
-            except Problem as exc:
-                result[nid] = exc.code
-        if rows and action in {"move", "archive", "favorite", "remove", "add"}:
-            change_fields(tx, params, rows, result, cmd.batch_id, target)
+        except Problem as exc:
+            result[nid] = exc.code
+    if action == "trash":
+        trash(tx, params, result, rows)
+    elif rows and action in {"move", "archive", "favorite", "remove", "add"}:
+        change_fields(tx, params, rows, result, cmd.batch_id, target)
     # Publish only newly processed statuses. Earlier confirmations stay immutable.
     statuses = defaultdict(list)
     for nid in pending:
@@ -285,19 +288,14 @@ def confirm(tx, cmd):
     return data
 
 
-def trash_scope(tx, row):
-    require_folder(row.folder_owner == tx.lid, row.blocked)
-    return impact.Scope.note(row.id, row.revision)
+def available(tx, row):
+    require_folder(row["folder_owner"] == tx.lid, row["blocked"])
+    return row
 
 
-def trash(tx, params, result, items):
+def trash(tx, params, result, rows):
     # Verify every dependency before mutating any member. Shared tasks change only once.
-    scopes = []
-    for row in items:
-        try:
-            scopes.append(trash_scope(tx, row))
-        except Problem as exc:
-            result[row.id] = exc.code
+    scopes = [impact.Scope.note(nid, row["revision"]) for nid, row in rows.items()]
     signatures = impact.evaluate(tx, scopes)
     valid = {}
     for scope in scopes:
