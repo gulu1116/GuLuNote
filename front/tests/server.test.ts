@@ -836,6 +836,38 @@ it("can reopen older compatible offline data without task or settings scope", as
   expect((await fresh.loadServer()).notes[0].id).toBe(note.id);
 });
 
+it.each([
+  ["library_id", undefined],
+  ["library_id", null],
+  ["library_epoch", undefined],
+  ["library_epoch", null],
+  ["library_id", "demo"],
+  ["library_id", ""],
+  ["library_epoch", "  "],
+  ["library_id", ["lib"]],
+  ["library_epoch", "first.second"],
+  ["authorization_version", 1],
+  ["authorization_version", ""],
+])("keeps drafts editable when bootstrap has invalid %s (%j)", async (field, value) => {
+  const { draft, freeze, saveDraft } = await import("../src/data/capture-store");
+  const input = { markdown: "保留草稿", files: [] };
+  const key = server.libraryScope() + ".quick";
+  await saveDraft(key, input, { markdown: "", files: [] });
+  const original = globalThis.fetch;
+  const saved = await (await original("/api/v1/bootstrap")).json();
+  vi.stubGlobal("fetch", async () =>
+    Response.json({ data: { ...saved.data, [field as string]: value } }),
+  );
+  await server.connect();
+  expect(() => freeze(input, "UTC", true)).toThrow("请先连接笔记库");
+  expect(await draft(key)).toEqual(input);
+  vi.stubGlobal("fetch", original);
+  await server.connect();
+  expect(freeze(input, "UTC", true).origin).toEqual({
+    library_id: "lib", library_epoch: epoch, authorization_version: "1",
+  });
+});
+
 it("does not reuse another epoch's cache after a partial reconnect failure", async () => {
   epoch = "restored-library";
   const original = globalThis.fetch;

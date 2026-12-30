@@ -1,5 +1,5 @@
 import { singleFlight } from "../lib/single-flight";
-import { scopeKey, type Authorization } from "./operations";
+import { authorization, scopeKey, type Authorization } from "./operations";
 import { isNetworkError, requestError } from "../lib/network-errors";
 import { local } from "./note-cache";
 import { uid } from "./types";
@@ -14,10 +14,14 @@ export const getAuthorizationVersion = () => boot?.authorization_version;
 export const getLibraryEpoch = () => boot?.library_epoch || "";
 
 export function activeAuthorization(): Authorization {
-  const [library_id, library_epoch] = libraryScope().split(".");
-  const authorization_version = getAuthorizationVersion();
-  if (!library_epoch || !authorization_version) throw Error("请先连接笔记库");
-  return { library_id, library_epoch, authorization_version };
+  const origin = authorization(boot || {});
+  // Do not turn missing fields into strings or split an ambiguous storage key.
+  if (
+    origin.library_id === "demo" ||
+    Object.values(origin).some((v) => typeof v !== "string" || !v || /[\s.]/.test(v))
+  )
+    throw Error("请先连接笔记库");
+  return origin;
 }
 
 export async function api<T = any>(
