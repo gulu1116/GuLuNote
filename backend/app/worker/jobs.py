@@ -92,7 +92,7 @@ def lease_values(tx, job):
     return {"held_" + k: job[k] for k in _CLAIM}
 
 
-def fenced(tx, job, *, with_payload=False):
+def fenced(tx, job, *, with_payload=False, with_rule=False):
     """Only handoff and export settlement need the stored payload beyond its permissions."""
     query = _LOCK
     if with_payload:
@@ -107,14 +107,14 @@ def fenced(tx, job, *, with_payload=False):
         "LEASE_LOST",
         "任务已取消或被接管，旧执行结果不可发布",
     )
-    state = features.job_access(tx, j)
+    state = features.job_access(tx, j, with_rule=with_rule)
     require(state is not None, "AUTHORIZATION_CHANGED", "Review permissions", 403)
     return j, state
 
 
 def publish(db, job, action):
     def command(tx):
-        _, permissions = fenced(tx, job)
+        _, permissions = fenced(tx, job, with_rule=True)
         result = action(tx, permissions) or {}
         tx.conn.execute(
             update(jobs)

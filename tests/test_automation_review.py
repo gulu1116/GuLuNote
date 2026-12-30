@@ -209,6 +209,35 @@ def test_rule_queue_and_worker_do_not_reload_feature_settings_under_one_lock(cli
     assert phases == [[1], [1, 1], [1] * 6, [1, 1], [1]]
 
 
+def test_job_reuse_requires_the_same_rule_and_revision_in_the_same_lock(client, db):
+    from app.infrastructure.uow import locked_library
+    from app.core.types import uid
+    from app.modules import features
+    from app.modules.ai import rule_access
+
+    first, values, _ = rule_setup(client, db)
+    second = post(client, RULES, **{**values, "name": "另一条"}).json()["data"]
+
+    def authorize(tx, rule_id, rights, revision=1):
+        payload = dict(rule_id=rule_id, rule_revision=revision, feature_version=rights["version"])
+        job = dict(type="ai_analysis", payload_json=payload)
+        return features.job_access(tx, job, rights, with_rule=True)
+
+    with locked_library(db) as tx:
+        checked = authorize(tx, first["id"], features.permissions(tx))
+        assert checked["job_rule"]["id"] == first["id"]
+        assert authorize(tx, first["id"], checked, 2) is None
+        assert authorize(tx, uid(), checked) is None
+        other = authorize(tx, second["id"], checked)
+        assert other["job_rule"]["id"] == second["id"]
+        payload = dict(rule_id=second["id"], rule_revision=1)
+        assert rule_access.validate_job(tx, payload, checked).rule["id"] == second["id"]
+
+    post(client, RULES, **{**values, "id": first["id"], "enabled": False, "expected_revision": "1"}).raise_for_status()
+    with locked_library(db) as tx:
+        assert authorize(tx, first["id"], features.permissions(tx)) is None
+
+
 def test_automatic_analysis_refreshes_rule_and_provider_once_at_each_boundary(client, db):
     from collections import Counter
     from sqlalchemy import event
@@ -220,11 +249,13 @@ def test_automatic_analysis_refreshes_rule_and_provider_once_at_each_boundary(cl
     ack = post(client, RULES + "/" + rule["id"] + "/run", edit_token=view["edit_token"])
     assert ack.json()["data"]["queued"] == 1
     assert run_once(db)
-    rules, providers, features = Counter(), Counter(), Counter()
+    rules, providers, features, checks = Counter(), Counter(), Counter(), Counter()
 
     def count(conn, cursor, sql, *args):
         if "WHERE provider_configs.library_id =" in sql:
             features[conn] += 1
+        if "FROM ai_automation_rules" in sql:
+            checks[conn] += 1
         if "ai_automation_rules.daily_limit" in sql:
             rules[conn] += 1
         if "WHERE provider_configs.id " in sql:
@@ -237,6 +268,8 @@ def test_automatic_analysis_refreshes_rule_and_provider_once_at_each_boundary(cl
         event.remove(db.engine, "before_cursor_execute", count)
     # Claim, prepare, record intent, hand off and publish are separate decisions.
     assert list(rules.values()) == [1] * 5
+    # Progress has its own transaction and only needs the ID. No second read of a checked rule.
+    assert list(checks.values()) == [1] * 6
     assert providers == rules
     assert [features[conn] for conn in rules] == [1] * 5
     assert run_once(db)

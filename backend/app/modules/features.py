@@ -195,7 +195,14 @@ def outbound(kind):
     return kind.startswith("ai_") or kind == "provider_test"
 
 
-def job_access(tx, row, state=None):
+def reviewed_rule(state, payload):
+    """A verified rule may only follow the exact revision within this transaction."""
+    rule = (state or {}).get("job_rule")
+    if rule and rule["id"] == payload["rule_id"] and rule["revision"] == payload["rule_revision"]:
+        return rule
+
+
+def job_access(tx, row, state=None, *, with_rule=False):
     """Reuse permissions only within this lock. None denies, local jobs need no settings."""
     if not outbound(row["type"]):
         return {}
@@ -203,10 +210,18 @@ def job_access(tx, row, state=None):
     state = state or permissions(tx)
     if not state["ai"] or data.get("feature_version") != state["version"]:
         return None
-    if data.get("rule_id") and not (state["automation"] and tx.conn.scalar(select(rules.c.id).where(
-        rules.c.library_id == tx.lid, rules.c.id == data["rule_id"],
-        rules.c.enabled.is_(True), rules.c.revision == data["rule_revision"],
-        rules.c.provider_id.in_(state["verified"]),
-    ))):
+    if not data.get("rule_id"):
+        return state
+    if not state["automation"]:
         return None
-    return state
+    if reviewed_rule(state, data):
+        return state
+    r = rules.c
+    query = select(rules if with_rule else r.id).where(
+        r.library_id == tx.lid, r.id == data["rule_id"], r.enabled.is_(True),
+        r.revision == data["rule_revision"], r.provider_id.in_(state["verified"]),
+    )
+    rule = tx.conn.execute(query).mappings().first()
+    if not rule:
+        return None
+    return {**state, "job_rule": dict(rule)} if with_rule else state

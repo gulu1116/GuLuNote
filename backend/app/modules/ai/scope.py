@@ -214,7 +214,7 @@ def _bound_payload(tx, job):
 
 def recheck(tx, job, db, split=split_document, *, request=None, state=None):
     payload = _bound_payload(tx, job)
-    state = features.job_access(tx, job, state)
+    state = features.job_access(tx, job, state, with_rule=True)
     require(state is not None, "AUTHORIZATION_CHANGED", CHANGED, 403)
     return _review_sources(tx, db, job["id"], payload, state, split, row=request)
 
@@ -264,7 +264,7 @@ def permit(db, job, p, messages, step, split):
 
     def record(tx, handoff=False, content=None):
         # Each boundary locks and authorizes the current row, including its exact payload.
-        current, state = fenced(tx, job, with_payload=True)
+        current, state = fenced(tx, job, with_payload=True, with_rule=True)
         payload = _bound_payload(tx, current)
         reviewed = _review_sources(tx, db, current["id"], payload, state, split)
         r = reviewed.request

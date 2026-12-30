@@ -86,7 +86,7 @@ def approvals(tx, candidates, state=None, *, with_config=False):
 def validate_job(tx, payload, state=None, *, with_config=False):
     if not payload.get("rule_id"):
         return None
-    rule = get_rule(tx, payload["rule_id"])
+    rule = features.reviewed_rule(state, payload) or get_rule(tx, payload["rule_id"])
     same = rule["enabled"] and rule["revision"] == payload["rule_revision"]
     current = same and next(approvals(tx, [rule], state, with_config=with_config), None)
     require(current, "RULE_PAUSED", "规则已暂停或变更")

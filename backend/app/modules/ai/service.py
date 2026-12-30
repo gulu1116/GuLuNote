@@ -107,7 +107,7 @@ def run(db, job):
     split = lru_cache(maxsize=1)(split_document)
 
     def prepare(tx):
-        _, state = fenced(tx, job)
+        _, state = fenced(tx, job, with_rule=True)
         prepared = scope.recheck(tx, job, db, split, state=state)
         require(update_attempt(tx, job, state="generating", dispatch_state="prepared"),
                 "SOURCES_CHANGED", preparation.CHANGED)
@@ -131,7 +131,7 @@ def run(db, job):
             from . import agent
 
             def verified(tx):
-                _, state = fenced(tx, job)
+                _, state = fenced(tx, job, with_rule=True)
                 # Keep the tool's missing-request failure ahead of the scope check in this lock.
                 request = tx.conn.execute(select(requests).where(requests.c.id == rid)).mappings().one()
                 return scope.recheck(tx, job, db, split, request=request, state=state)
