@@ -56,8 +56,8 @@ def register(app):
         request_id: str | None = None,
         include_summary: bool = False,
     ):
-        with db.snapshot() as conn:
-            tx = ReadContext(conn, db.identity(conn))
+        with db.read_library(snapshot=True) as (conn, lib):
+            tx = ReadContext(conn, lib)
             term = q.strip().casefold()
             q = select(cards).where(
                 readable(cards, tx.library),
@@ -86,8 +86,8 @@ def register(app):
 
     @app.get("/api/v1/ai/cards/{id}")
     def detail(id: str, request: Request):
-        with db.snapshot() as conn:
-            tx = ReadContext(conn, db.identity(conn))
+        with db.read_library(snapshot=True) as (conn, lib):
+            tx = ReadContext(conn, lib)
             return response(request, service.details(tx, [service.get(tx, id)])[0])
 
     @app.post("/api/v1/ai/cards")

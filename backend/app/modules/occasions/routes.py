@@ -174,8 +174,7 @@ def register(app):
 
     @app.get("/api/v1/occasions")
     def listing(request: Request):
-        with db.snapshot() as c:
-            lib = db.identity(c)
+        with db.read_library(snapshot=True) as (c, lib):
             options = permit(c, lib)
             clock = dates.Clock(options["timezone"])
             items = c.execute(select(o).where(o.c.library_id == lib["id"])).mappings().all()

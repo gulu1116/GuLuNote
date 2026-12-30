@@ -27,8 +27,7 @@ def stamp(db, c, lib, head=None):
     return enabled, library_proof(db, c, lib, "projects", {"enabled": enabled}, head)
 
 
-def snapshot(db, c, task_id):
-    lib = db.identity(c)
+def snapshot(db, c, lib, task_id):
     lid = lib["id"]
     enabled, token = stamp(db, c, lib)
 
@@ -86,8 +85,8 @@ def register(app):
 
     @app.get("/api/v1/projects")
     def listing(request: Request, task_id: str | None = None):
-        with db.snapshot() as c:
-            return response(request, snapshot(db, c, task_id))
+        with db.read_library(snapshot=True) as (c, lib):
+            return response(request, snapshot(db, c, lib, task_id))
 
     @app.post("/api/v1/projects")
     def save(request: Request, cmd: Edit):

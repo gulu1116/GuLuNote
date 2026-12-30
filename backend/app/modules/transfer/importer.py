@@ -290,8 +290,7 @@ def recover_imports(db):
     db.gate.check()
     if db.gate.original.get("cutover"):
         return
-    with db.engine.connect() as c:
-        lib = db.identity(c)
+    with db.read_library() as (c, lib):
         t = transfers.c
         # The supervisor holds the instance lock. Don't read past note bodies or project packages.
         rows = c.execute(select(

@@ -70,8 +70,7 @@ def register(app):
 
     @app.get("/api/v1/providers")
     def listing(request: Request):
-        with db.engine.connect() as c:
-            library = db.identity(c)
+        with db.read_library() as (c, library):
             rows = [
                 dict(r)
                 for r in c.execute(
@@ -194,8 +193,7 @@ def register(app):
     def provider_models(id: str, request: Request):
         features.check_probe(db)
         require(app.state.management, "LOCAL_ONLY", "请在本机读取模型列表", 403)
-        with db.engine.connect() as conn:
-            library = db.identity(conn)
+        with db.read_library() as (conn, library):
             p = configuration.find(conn, library["id"], id)
             require(p, "NOT_FOUND", "服务配置不存在", 404)
             p = dict(p)

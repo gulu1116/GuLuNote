@@ -24,8 +24,7 @@ def _rebuild_thumbnails(db):
     from app.modules.assets.service import intact_original
 
     # 不在库头锁内读取原件。跳过缺失或损坏项，原件找回后下次再核。
-    with db.engine.connect() as conn:
-        lib = db.identity(conn)
+    with db.read_library() as (conn, lib):
         query = pending_images(lib["id"], lib["epoch"])
         page = query
         checked = {}
@@ -57,8 +56,7 @@ def collect(db, at=None):
         observed = json.loads(journal.read_text(encoding="utf-8"))
     except (FileNotFoundError, ValueError):
         observed = {}
-    with db.engine.connect() as c:
-        epoch = db.identity(c)["epoch"]
+    epoch = db.current_library()["epoch"]
     if observed.get("epoch") != epoch:
         observed = {"epoch": epoch}
     upload_since = observed.get("uploads", {})

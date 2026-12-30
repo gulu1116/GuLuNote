@@ -25,8 +25,7 @@ def register(app):
         include_archived: bool = False,
     ):
         db = app.state.db
-        with db.engine.connect() as conn:
-            lib = db.identity(conn)
+        with db.read_library() as (conn, lib):
             tx = ReadContext(conn, lib)
             settings, state = features.read(conn, lib)
             require(state["ai"], "FEATURE_DISABLED", "请先开启 AI 问答", 403)

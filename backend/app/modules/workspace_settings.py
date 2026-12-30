@@ -204,8 +204,8 @@ def register_legacy(app):
 
     @app.get("/api/v1/settings")
     def get_settings(request: Request):
-        with db.engine.connect() as c:
-            values, _ = features.read(c, db.identity(c))
+        with db.read_library() as (c, lib):
+            values, _ = features.read(c, lib)
         return response(request, values)
 
     @app.put("/api/v1/settings/{key}")

@@ -55,8 +55,8 @@ def register(app):
 
     @app.get("/api/v1/reminders/projects/{key}")
     def read_project(key: str, request: Request):
-        with db.snapshot() as c:
-            return response(request, project_data(c, db.identity(c), key)[0])
+        with db.read_library(snapshot=True) as (c, lib):
+            return response(request, project_data(c, lib, key)[0])
 
     @app.put("/api/v1/reminders/projects/{key}")
     def save_project(key: str, cmd: SetProject, request: Request):
@@ -74,8 +74,7 @@ def register(app):
 
     @app.get("/api/v1/reminders")
     def pending(request: Request):
-        with db.snapshot() as c:
-            lib = db.identity(c)
+        with db.read_library(snapshot=True) as (c, lib):
             stamp = now()
             items = []
             enabled = service.permissions(c, lib)

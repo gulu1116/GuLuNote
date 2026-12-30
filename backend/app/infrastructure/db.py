@@ -1,3 +1,5 @@
+from contextlib import contextmanager
+
 from sqlalchemy import create_engine, select
 from app import __version__
 from app.core.types import uid, now
@@ -39,6 +41,16 @@ class Database:
     def snapshot(self):
         """Keep related reads on a single committed version until the connection closes."""
         return self.engine.connect().execution_options(isolation_level="REPEATABLE READ")
+
+    @contextmanager
+    def read_library(self, *, snapshot=False):
+        """Verify the active library on the connection used for the entire read."""
+        with (self.snapshot() if snapshot else self.engine.connect()) as conn:
+            yield conn, self.identity(conn)
+
+    def current_library(self):
+        with self.read_library() as (_, library):
+            return library
 
     def verify(self):
         from app.supervisor.inventory import HEAD, schema

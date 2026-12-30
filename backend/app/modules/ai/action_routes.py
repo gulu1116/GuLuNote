@@ -18,6 +18,6 @@ def register(app):
 
     @app.get("/api/v1/ai/requests/{id}/actions")
     def listing(id: str, request: Request):
-        with db.engine.connect() as conn:
-            rows = actions.listing(conn, db.identity(conn), id)
+        with db.read_library() as (conn, lib):
+            rows = actions.listing(conn, lib, id)
         return response(request, {"items": rows})

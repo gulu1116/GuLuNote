@@ -144,8 +144,7 @@ def register(app):
 
     @app.get("/api/v1/templates")
     def listing(request: Request, folder_id: str | None = None, binding_only: bool = False):
-        with db.snapshot() as c:
-            lib = db.identity(c)
+        with db.read_library(snapshot=True) as (c, lib):
             lid = lib["id"]
             token = stamp(db, c, lib)
             nearest = None

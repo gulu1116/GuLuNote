@@ -69,7 +69,6 @@ def related(conn, lid, id, include_archived=False):
 def register(app):
     @app.get("/api/v1/notes/{id}/related")
     def listing(id: str, request: Request, include_archived: bool = False):
-        with app.state.db.engine.connect() as conn:
-            lib = app.state.db.identity(conn)
+        with app.state.db.read_library() as (conn, lib):
             result = related(conn, lib["id"], id, include_archived)
         return response(request, result)

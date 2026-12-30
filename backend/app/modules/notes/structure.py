@@ -107,8 +107,7 @@ def register(app, write):
 
     @app.get("/api/v1/notes/{id}/structure")
     def listing(id: str, request: Request):
-        with db.snapshot() as conn:
-            library = db.identity(conn)
+        with db.read_library(snapshot=True) as (conn, library):
             tx = SignedSnapshot(db, conn, library)
             row, _ = editing.describe(tx, service.get(conn, tx.lid, id, body=False))
             return response(request, dict(items=[item for item, _ in history(tx, row)],

@@ -47,8 +47,7 @@ def register(app):
         limit: int = 100,
     ):
         require(1 <= limit <= 100, "INVALID_INPUT", "分页数量无效", 422)
-        with db.engine.connect() as c:
-            lib = db.identity(c)
+        with db.read_library() as (c, lib):
             head = c.scalar(select(heads.c.last_change_seq).where(heads.c.library_id == lib["id"]))
             previous = decode_cursor(secret, cursor) if cursor else {"epoch": lib["epoch"], "seq": 0}
             require("seq" in previous and "epoch" in previous, "INVALID_CURSOR", "同步游标无效", 422)
@@ -94,9 +93,8 @@ def register(app):
     def entities(request: Request, note_ids: str):
         ids = sorted(set(note_ids.split(",")))
         require(len(ids) <= 100, "INVALID_INPUT", "每批最多100篇", 422)
-        with db.engine.connect() as c:
-            lid = db.identity(c)["id"]
-            revisions = visible_revisions(c, lid, ids)
+        with db.read_library() as (c, lib):
+            revisions = visible_revisions(c, lib["id"], ids)
         out = [
             {"id": nid, "state": "active", "revision": str(revision)}
             if (revision := revisions.get(id_key(nid))) is not None else {"id": nid, "state": "deleted"}

@@ -132,8 +132,7 @@ def register(app):
     ):
         from app.infrastructure.pagination import query_page
 
-        with db.snapshot() as c:
-            library = db.identity(c)
+        with db.read_library(snapshot=True) as (c, library):
             lid = library["id"]
             q = select(
                 *service.HEADER_COLUMNS,
@@ -224,8 +223,7 @@ def register(app):
 
     def visible_group(request, note_id, library_id, library_epoch):
         # A missing body (including a sync tombstone) is not evidence of recovery.
-        with db.gate.shared(), db.snapshot() as conn:
-            library = db.identity(conn)
+        with db.gate.shared(), db.read_library(snapshot=True) as (conn, library):
             if not note_id or (library_id, library_epoch) != (library["id"], library["epoch"]):
                 return None
             secret = lan_scope.scoped(session_secret(db.config.root), lan_scope.opening.get())
@@ -254,8 +252,7 @@ def register(app):
         if kind == "task":
             from app.modules.tasks import links
             from app.modules.tasks.schema import tasks
-            with db.snapshot() as conn:
-                lib = db.identity(conn)
+            with db.read_library(snapshot=True) as (conn, lib):
                 rows = conn.execute(select(tasks).where(
                     tasks.c.library_id == lib["id"], tasks.c.trashed_at.is_not(None)
                 ).order_by(tasks.c.trashed_at.desc(), tasks.c.id)).mappings().all()
@@ -264,8 +261,7 @@ def register(app):
         if any(value is not None for value in (note_id, library_id, library_epoch)):
             group = visible_group(request, note_id, library_id, library_epoch)
             return response(request, {"group": group})
-        with db.snapshot() as conn:
-            library = db.identity(conn)
+        with db.read_library(snapshot=True) as (conn, library):
             items = []
             # Stable sort keeps notes before folders when their timestamps match.
             for label, table, title in (("note", notes, notes.c.title), ("folder", folders, folders.c.name)):
@@ -306,8 +302,7 @@ def register(app):
 
     @app.get("/api/v1/notes/{id}")
     def get(id: str, request: Request):
-        with db.snapshot() as c:
-            library = db.identity(c)
+        with db.read_library(snapshot=True) as (c, library):
             data = editing.detail(SignedSnapshot(db, c, library), id)
         return response(request, data)
 
@@ -329,8 +324,7 @@ def register(app):
         return write_note(request, cmd, id, action)
 
     def read_versions(nid, vid=None):
-        with db.snapshot() as c:
-            lib = db.identity(c)
+        with db.read_library(snapshot=True) as (c, lib):
             service.require_notes(c, lib["id"], nid)
             rows = service.version_rows(c, lib["id"], nid, vid)
             return response_rows(rows, utc=("created_at",), library_epoch=lib["epoch"])
@@ -397,8 +391,8 @@ def register(app):
 
     @app.get("/api/v1/tags")
     def get_tags(request: Request):
-        with db.engine.connect() as c:
-            query = select(tags).where(tags.c.library_id == db.identity(c)["id"])
+        with db.read_library() as (c, lib):
+            query = select(tags).where(tags.c.library_id == lib["id"])
             rows = [dict(r, revision=str(r["revision"])) for r in c.execute(query).mappings()]
         return response(request, {"items": rows})
 

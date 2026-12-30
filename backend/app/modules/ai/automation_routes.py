@@ -35,8 +35,7 @@ def register(app):
 
     @app.get("/api/v1/ai/organization/rules")
     def listing(request: Request, preview: str | None = None):
-        with db.snapshot() as conn:
-            library = db.identity(conn)
+        with db.read_library(snapshot=True) as (conn, library):
             lid = library["id"]
             tx = SignedSnapshot(db, conn, library)
             settings, state = features.read(conn, library)

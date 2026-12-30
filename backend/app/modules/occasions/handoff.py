@@ -212,8 +212,7 @@ def register(app):
 
     @app.get("/api/v1/handoff")
     def choices(request: Request, q: str = ""):
-        with db.engine.connect() as conn:
-            lib = db.identity(conn)
+        with db.read_library() as (conn, lib):
             require(
                 features.setting(conn, lib, "handoff_enabled"),
                 "FEATURE_DISABLED",

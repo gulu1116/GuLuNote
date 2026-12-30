@@ -193,8 +193,8 @@ def register(app):
     @app.get("/api/v1/deletion-previews/originals/{id}")
     def candidates(id: str, request: Request):
         require(app.state.management, "LOCAL_ONLY", "Use the management endpoint", 403)
-        with db.engine.connect() as conn:
-            lid = db.identity(conn)["id"]
+        with db.read_library() as (conn, lib):
+            lid = lib["id"]
             notes.require_notes(conn, lid, id)
             rows = conn.execute(select(assets.c.id, assets.c.original_name).where(
                 assets.c.library_id == lid, assets.c.owner_note_id == id, assets.c.state == "ready",

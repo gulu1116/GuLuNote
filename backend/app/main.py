@@ -112,8 +112,7 @@ def _build_app(db, management, lan):
                     )
                 )
                 require(not local or management, "LOCAL_ONLY", "Use the management endpoint", 403)
-                with db.engine.connect() as conn:
-                    lib = db.identity(conn)
+                lib = db.current_library()
                 cookie = request.cookies.get("gulunote_session", "")
                 require(
                     valid_session(
@@ -254,8 +253,7 @@ def _build_app(db, management, lan):
 
     @app.get("/api/v1/bootstrap")
     def bootstrap(request: Request):
-        with db.engine.connect() as c:
-            lib = db.identity(c)
+        with db.read_library() as (c, lib):
             schema = c.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
             head = c.execute(select(heads).where(heads.c.library_id == lib["id"])).mappings().one()
             config_values, feature_state = features.read(c, lib)
@@ -355,8 +353,7 @@ def _build_app(db, management, lan):
 
     @app.get("/api/v1/jobs/{job_id}")
     def get_job(job_id: str, request: Request):
-        with db.engine.connect() as c:
-            lib = db.identity(c)
+        with db.read_library() as (c, lib):
             result = queue.detail(c, lib, job_id)
         return response(request, result, lib["epoch"])
 
@@ -365,8 +362,7 @@ def _build_app(db, management, lan):
         from app.infrastructure.pagination import query_page
         from app.modules.ai.history import summarize_jobs
 
-        with db.engine.connect() as c:
-            lib = db.identity(c)
+        with db.read_library() as (c, lib):
             query = (
                 select(
                     jobs.c.id, jobs.c.type, jobs.c.state, jobs.c.phase, jobs.c.last_error,

@@ -178,8 +178,7 @@ def register(app):
 
     def read_current(action):
         # Keep the epoch and maintenance checks without recording a library write.
-        with db.engine.connect() as conn:
-            epoch = db.identity(conn)["epoch"]
+        epoch = db.current_library()["epoch"]
         with locked_epoch(db, epoch) as tx:
             return action(tx)
 

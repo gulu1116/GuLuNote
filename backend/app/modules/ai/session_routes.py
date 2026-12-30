@@ -27,8 +27,7 @@ def register(app):
         offset: int = Query(0, ge=0),
         limit: int = Query(50, ge=1, le=100),
     ):
-        with db.engine.connect() as conn:
-            lib = db.identity(conn)
+        with db.read_library() as (conn, lib):
             # Rank IDs before loading the last turn of each conversation. A long conversation
             # must not hide older ones or copy every answer and frozen review into the sort.
             purpose = func.coalesce(jobs.c.payload_json["workflow"].as_string(), "general")

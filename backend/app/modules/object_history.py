@@ -45,8 +45,7 @@ def register(app):
     db = app.state.db
 
     def listing(request, kind, id, cursor, limit):
-        with db.snapshot() as conn:
-            lib = db.identity(conn)
+        with db.read_library(snapshot=True) as (conn, lib):
             row = (get if kind == "note" else find)(conn, lib["id"], id)
             auth = conn.scalar(select(heads.c.authorization_version).where(
                 heads.c.library_id == lib["id"]))

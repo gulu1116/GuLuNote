@@ -21,8 +21,7 @@ def register(app):
 
     def lookup(id):
         require(app.state.management, "LOCAL_ONLY", "请在电脑本机管理 Codex 授权", 403)
-        with db.engine.connect() as conn:
-            library = dict(db.identity(conn))
+        with db.read_library() as (conn, library):
             p = configuration.find(conn, library["id"], id)
             require(p and p["kind"] == "codex", "NOT_FOUND", "Codex 配置不存在", 404)
             return library, dict(p)

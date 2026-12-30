@@ -84,8 +84,7 @@ def register(app):
 
     @app.get("/api/v1/tasks/{id}")
     def detail(id: str, request: Request):
-        with db.snapshot() as conn:
-            library = db.identity(conn)
+        with db.read_library(snapshot=True) as (conn, library):
             row = find(conn, library["id"], id)
             return response(request, {**links.signed_rows(db, conn, library, [row])[0],
                                       **dates.Clock.read(conn, library).public()})

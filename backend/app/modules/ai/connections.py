@@ -13,8 +13,7 @@ def register(app):
     @app.get("/api/v1/ai/connections")
     def summary(request: Request):
         db = app.state.db
-        with db.engine.connect() as conn:
-            library = db.identity(conn)
+        with db.read_library() as (conn, library):
             if not features.read(conn, library)[1]["ai"]:
                 return response(request, dict(known=True, connected=False,
                                               codex_authenticated=False, api_configured=0))

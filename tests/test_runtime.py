@@ -12,6 +12,32 @@ from trash_commands import recycle
 from library_state import snapshot
 
 
+def test_library_reads_verify_on_the_selected_connection_and_release_it_on_failure(client, monkeypatch):
+    database = client.app.state.db
+    verify = database.verify_identity
+    seen = []
+    stale = False
+
+    def observe(conn, library):
+        seen.append((conn, conn.get_isolation_level()))
+        with monkeypatch.context() as patch:
+            if stale:
+                patch.setitem(database.gate.original, "library_id", uid())
+            verify(conn, library)
+
+    monkeypatch.setattr(database, "verify_identity", observe)
+    root = client.get("/api/v1/sections").json()["data"]["items"][0]["root_folder_id"]
+    children = f"/api/v1/folders/{root}/children"
+    assert client.get(children).is_success
+    assert client.get("/api/v1/sections").is_success
+    stale = True
+    assert client.get(children).status_code == 423
+    assert [level for _, level in seen] == [
+        "READ COMMITTED", "REPEATABLE READ", "READ COMMITTED", "REPEATABLE READ",
+    ]
+    assert all(conn.closed for conn, _ in seen)
+
+
 def test_catalog_initialization_only_adds_missing_roots(db):
     from app.modules.catalog.schema import sections, folders, closure
     from app.modules.catalog.service import initialize

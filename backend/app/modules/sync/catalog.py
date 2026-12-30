@@ -18,8 +18,7 @@ def register(app, secret):
 
     @app.get("/api/v1/sync/catalog")
     def catalog(request: Request, partial: bool = False, path_id: str | None = None):
-        with db.snapshot() as conn:
-            lib = db.identity(conn)
+        with db.read_library(snapshot=True) as (conn, lib):
             lid = lib["id"]
             head, tree = conn.execute(select(heads.c.last_change_seq, heads.c.tree_revision).where(
                 heads.c.library_id == lid

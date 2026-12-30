@@ -20,8 +20,7 @@ def _new_folder(lid, section, parent, parts):
 
 
 def initialize(db):
-    with db.engine.connect() as c:
-        epoch = db.identity(c)["epoch"]
+    epoch = db.current_library()["epoch"]
 
     def action(tx):
         existing = set(tx.conn.scalars(select(sections.c.code).where(sections.c.library_id == tx.lid)))

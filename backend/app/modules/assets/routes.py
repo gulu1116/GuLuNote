@@ -222,15 +222,14 @@ def register(app):
 
     @app.get("/api/v1/notes/{id}/assets")
     def listing(id: str, request: Request):
-        with db.engine.connect() as c:
-            lid = db.identity(c)["id"]
-            notes.require_notes(c, lid, id)
+        with db.read_library() as (c, lib):
+            notes.require_notes(c, lib["id"], id)
             rows = public_assets(c, select(assets).where(assets.c.owner_note_id == id))
         return response(request, {"items": rows})
 
     def downloadable(id):
-        with db.engine.connect() as c:
-            lid = db.identity(c)["id"]
+        with db.read_library() as (c, lib):
+            lid = lib["id"]
             a = (
                 c.execute(select(assets).where(assets.c.id == id, assets.c.library_id == lid))
                 .mappings()
@@ -278,7 +277,6 @@ def register(app):
 
     @app.get("/api/v1/notes/{id}/backlinks")
     def backlinks(id: str, request: Request):
-        with db.engine.connect() as c:
-            lid = db.identity(c)["id"]
-            rows = service.backlinks(c, lid, id)
+        with db.read_library() as (c, lib):
+            rows = service.backlinks(c, lib["id"], id)
         return response(request, {"items": rows})

@@ -25,16 +25,14 @@ def register(app):
 
     @app.get("/api/v1/focus/targets")
     def targets(request: Request, q: str = Query("", max_length=512), target_id: str | None = None):
-        with db.engine.connect() as conn:
-            lib = db.identity(conn)
+        with db.read_library() as (conn, lib):
             _, flags = context(conn, lib, "focus")
             return response(request, focus.choices(conn, lib["id"], flags, q, target_id))
 
     @app.get("/api/v1/focus")
     def timer(request: Request, day: date | None = None):
         require(not day or 1001 <= day.year <= 9998, "INVALID_DATE", "请检查日期。", 422)
-        with db.snapshot() as conn:
-            lib = db.identity(conn)
+        with db.read_library(snapshot=True) as (conn, lib):
             clock, _ = context(conn, lib, "focus")
             return response(
                 request, dict(**clock.public(), **focus.snapshot(conn, lib, clock, day))
@@ -56,8 +54,7 @@ def register(app):
             "请检查日期。",
             422,
         )
-        with db.snapshot() as conn:
-            lib = db.identity(conn)
+        with db.read_library(snapshot=True) as (conn, lib):
             clock, flags = context(conn, lib, "habits")
             return response(
                 request,

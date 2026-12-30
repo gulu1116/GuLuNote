@@ -58,24 +58,24 @@ def register(app):
 
     @app.get("/api/v1/transfers/{id}")
     def get(id: str, request: Request):
-        with db.engine.connect() as c:
-            row = service.find(c, db.identity(c), id, transfers.c.id, transfers.c.kind,
+        with db.read_library() as (c, lib):
+            row = service.find(c, lib, id, transfers.c.id, transfers.c.kind,
                                transfers.c.state, transfers.c.job_id)
             require(row, "NOT_FOUND", "任务不存在", 404)
         return response(request, dict(row))
 
     @app.get("/api/v1/transfers/{id}/render")
     def render(id: str, request: Request):
-        with db.engine.connect() as c:
-            t = service.find(c, db.identity(c), id)
+        with db.read_library() as (c, lib):
+            t = service.find(c, lib, id)
             require(t and t["kind"] == "note_pdf", "NOT_FOUND", "渲染任务不存在", 404)
             service.check_notes(c, t["library_id"], t["payload_json"]["notes"])
         return response(request, {"notes": t["payload_json"]["notes"]})
 
     @app.get("/api/v1/transfers/{id}/download")
     def download(id: str):
-        with db.engine.connect() as c:
-            t = service.find(c, db.identity(c), id)
+        with db.read_library() as (c, lib):
+            t = service.find(c, lib, id)
             require(t and t["state"] == "succeeded", "TRANSFER_NOT_READY", "文件未就绪", 409)
             service.check_notes(c, t["library_id"], t["payload_json"]["notes"])
         return FileResponse(

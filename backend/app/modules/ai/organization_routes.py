@@ -26,8 +26,7 @@ def register(app, submit):
 
     @app.get("/api/v1/ai/organization/batches")
     def history(request: Request, offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=100)):
-        with db.engine.connect() as conn:
-            lib = db.identity(conn)
+        with db.read_library() as (conn, lib):
             items = [
                 dict(row)
                 for row in conn.execute(
@@ -55,8 +54,7 @@ def register(app, submit):
 
     @app.get("/api/v1/ai/organization/batches/{id}")
     def get(id: str, request: Request):
-        with db.snapshot() as conn:
-            lib = db.identity(conn)
+        with db.read_library(snapshot=True) as (conn, lib):
             batch = (
                 conn.execute(
                     select(batches).where(
@@ -96,8 +94,7 @@ def register(app, submit):
     @app.get("/api/v1/ai/organization/operations")
     def changes(request: Request, note_id: str | None = None, offset: int = Query(0, ge=0),
                 limit: int = Query(100, ge=1, le=100)):
-        with db.engine.connect() as conn:
-            lib = db.identity(conn)
+        with db.read_library() as (conn, lib):
             query = select(operations).where(readable(operations, lib))
             if note_id:
                 query = query.where(operations.c.note_id == note_id)

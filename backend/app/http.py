@@ -48,8 +48,7 @@ def response_rows(rows, *, utc=(), **extra):
 def read_snapshot(request, action):
     """Serialize the result and its epoch before maintenance may replace the library."""
     db = request.app.state.db
-    with db.gate.shared(), db.snapshot() as conn:
-        library = db.identity(conn)
+    with db.gate.shared(), db.read_library(snapshot=True) as (conn, library):
         return response(request, action(conn, library), library["epoch"])
 
 

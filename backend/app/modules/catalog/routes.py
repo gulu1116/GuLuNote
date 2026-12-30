@@ -25,8 +25,7 @@ def register(app):
 
     @app.get("/api/v1/sections")
     def roots(request: Request):
-        with db.engine.connect() as c:
-            lib = db.identity(c)
+        with db.read_library() as (c, lib):
             data = [
                 dict(r)
                 for r in c.execute(
@@ -39,8 +38,8 @@ def register(app):
     def children(id: str, request: Request, cursor: str | None = None, limit: int = 30):
         from app.infrastructure.pagination import query_page
 
-        with db.snapshot() as c:
-            status = service.tree_status(c, db.identity(c)["id"], id)
+        with db.read_library(snapshot=True) as (c, lib):
+            status = service.tree_status(c, lib["id"], id)
             query = select(folders).where(
                 folders.c.parent_id == id, folders.c.state == "active"
             ).order_by(folders.c.name_key_hash, folders.c.id)
@@ -53,8 +52,8 @@ def register(app):
 
     @app.get("/api/v1/folders/{id}/impact")
     def impact(id: str, request: Request):
-        with db.snapshot() as c:
-            status = service.tree_status(c, db.identity(c)["id"], id, impact=True)
+        with db.read_library(snapshot=True) as (c, lib):
+            status = service.tree_status(c, lib["id"], id, impact=True)
             return response(request, {
                 "tree_revision": str(status.tree_revision),
                 "descendants": status.folders - 1,
@@ -63,8 +62,8 @@ def register(app):
 
     @app.get("/api/v1/folders/{id}/path")
     def path(id: str, request: Request):
-        with db.engine.connect() as c:
-            data = service.path(c, db.identity(c)["id"], id)
+        with db.read_library() as (c, lib):
+            data = service.path(c, lib["id"], id)
         return response(request, {"items": data})
 
     @app.post("/api/v1/folders")

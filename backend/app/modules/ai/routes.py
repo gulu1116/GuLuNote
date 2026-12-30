@@ -66,8 +66,7 @@ def register(app):
         before_id: str | None = None,
         limit: int = Query(50, ge=1, le=100),
     ):
-        with db.snapshot() as conn:
-            lib = db.identity(conn)
+        with db.read_library(snapshot=True) as (conn, lib):
             filters = [
                 readable(requests, lib),
                 requests.c.kind == "question",
@@ -102,28 +101,28 @@ def register(app):
 
     @app.get("/api/v1/notes/{note_id}/ai-state")
     def note_ai_state(note_id: str, request: Request):
-        with db.snapshot() as conn:
-            data = analysis_state(conn, db.identity(conn), note_id)
+        with db.read_library(snapshot=True) as (conn, lib):
+            data = analysis_state(conn, lib, note_id)
         return response(request, data)
 
     @app.get("/api/v1/notes/{note_id}/analysis")
     def latest_analysis(note_id: str, request: Request):
-        with db.snapshot() as conn:
-            data = successful_analysis(conn, db.identity(conn), note_id)
+        with db.read_library(snapshot=True) as (conn, lib):
+            data = successful_analysis(conn, lib, note_id)
         return response(request, data)
 
     @app.get("/api/v1/ai/requests/{id}")
     @app.get("/api/v1/ai/analyses/{id}")
     def get(id: str, request: Request):
-        with db.snapshot() as conn:
-            data = next(snapshots(conn, db.identity(conn), [id]))
+        with db.read_library(snapshot=True) as (conn, lib):
+            data = next(snapshots(conn, lib, [id]))
         return response(request, data)
 
     @app.get("/api/v1/ai/requests/{id}/events")
     def stream(id: str, request: Request):
         # 发送响应头前检查可见性，后续每次轮询都重新校验。
-        with db.snapshot() as conn:
-            event_pending(conn, db.identity(conn), id)
+        with db.read_library(snapshot=True) as (conn, lib):
+            event_pending(conn, lib, id)
         try:
             last = int(request.headers.get("last-event-id", "0"))
         except ValueError:
@@ -131,8 +130,7 @@ def register(app):
 
         def generate():
             for _ in range(120):
-                with db.snapshot() as conn:
-                    library = db.identity(conn)
+                with db.read_library(snapshot=True) as (conn, library):
                     data = None
                     if not event_pending(conn, library, id):
                         if last >= 1:

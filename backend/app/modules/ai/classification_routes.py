@@ -64,8 +64,7 @@ def register(app):
 
     @app.get("/api/v1/ai/analyses/{id}/selection")
     def draft(id: str, request: Request):
-        with db.engine.connect() as conn:
-            lib = db.identity(conn)
+        with db.read_library() as (conn, lib):
             owned(conn, lib, id)
             row = (
                 conn.execute(
@@ -123,12 +122,11 @@ def register(app):
 
     @app.get("/api/v1/ai/classification/preferences")
     def listing(request: Request):
-        with db.engine.connect() as conn:
-            lid = db.identity(conn)["id"]
+        with db.read_library() as (conn, lib):
             rows = [
                 dict(r)
                 for r in conn.execute(
-                    select(preferences).where(preferences.c.library_id == lid)
+                    select(preferences).where(preferences.c.library_id == lib["id"])
                 ).mappings()
             ]
         for row in rows:
@@ -207,8 +205,8 @@ def register(app):
 
     @app.get("/api/v1/ai/organization/legacy-archive")
     def restored(request: Request):
-        with db.engine.connect() as conn:
-            lid = db.identity(conn)["id"]
+        with db.read_library() as (conn, lib):
+            lid = lib["id"]
             blocked = blocked_folders(lid)
             ids = list(
                 conn.execute(

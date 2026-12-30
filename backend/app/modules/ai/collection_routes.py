@@ -21,11 +21,10 @@ def register(app):
 
     @app.get("/api/v1/ai/collections")
     def listing(request: Request):
-        with db.engine.connect() as conn:
-            lid = db.identity(conn)["id"]
+        with db.read_library() as (conn, lib):
             rows = conn.execute(
                 select(collections)
-                .where(collections.c.library_id == lid)
+                .where(collections.c.library_id == lib["id"])
                 .order_by(collections.c.updated_at.desc())
             ).mappings()
             items = [dict(r, revision=str(r["revision"]), updated_at=iso(r["updated_at"])) for r in rows]
@@ -33,11 +32,10 @@ def register(app):
 
     @app.post("/api/v1/ai/collections/preview")
     def preview(cmd: Preview, request: Request):
-        with db.engine.connect() as conn:
-            lid = db.identity(conn)["id"]
+        with db.read_library() as (conn, lib):
             rows = [
                 dict(id=nid, title=title, folder_id=fid, updated_at=iso(stamp))
-                for nid, title, fid, stamp in conn.execute(query(conn, lid, cmd.filters))
+                for nid, title, fid, stamp in conn.execute(query(conn, lib["id"], cmd.filters))
             ]
         return response(request, {"items": rows, "note_ids": [r["id"] for r in rows]})
 
