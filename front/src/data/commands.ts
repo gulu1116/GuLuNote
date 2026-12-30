@@ -3,7 +3,7 @@ import { ask, cancelled } from "../lib/confirm";
 import { mergeDevice } from "./device-settings";
 import { assertSettled } from "./drafts";
 import { originalNote } from "./edit-session";
-import { downloadTransfer } from "./exports";
+import { downloadTransfer } from "./jobs";
 import { folderHeads, publish, state, tagOptions } from "./listing";
 import { local, rememberBodies } from "./note-cache";
 import { authorization, checkScope, editGrant, sameScope } from "./operations";

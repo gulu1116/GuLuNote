@@ -4,7 +4,7 @@ import { observeResult } from "../lib/observe";
 import { patchNote } from "../data/commands";
 import { NoteActions, NoteFlags } from "./NoteActions";
 import { copyText } from "../lib/clipboard";
-import { exportServer } from "../data/exports";
+import { exportServer } from "../data/jobs";
 import { ensureServerNote } from "../data/server";
 import { savePendingEditor } from "../data/pending-editor";
 import { demoMode } from "../data/repository";

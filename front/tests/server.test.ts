@@ -15,7 +15,7 @@ async function loadClient() {
     ...(await import("../src/data/listing")),
     ...(await import("../src/data/requests")),
     ...(await import("../src/data/ai")),
-    ...(await import("../src/data/exports")),
+    ...(await import("../src/data/jobs")),
     ...(await import("../src/data/uploads")),
     ...(await import("../src/data/commands")),
     ...(await import("../src/data/drafts")),
@@ -2114,6 +2114,25 @@ it.each([
     expect(append).toHaveBeenCalledWith(file);
     expect(file.click).toHaveBeenCalledTimes(1);
     expect(file.remove).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("stops polling an export at the two-minute deadline and leaves it in background jobs", async () => {
+  vi.useFakeTimers();
+  try {
+    const poll = vi.fn(async () => Response.json({ data: { state: "retry_wait" } }));
+    vi.stubGlobal("fetch", poll);
+    const result = server.downloadTransfer({ job_id: "export", transfer_id: "pending" });
+    const check = expect(result).rejects.toThrow("导出仍在后台处理，请在后台任务完成后下载");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(poll).toHaveBeenCalledTimes(1);
+    vi.setSystemTime(Date.now() + 119300);
+    await vi.advanceTimersByTimeAsync(700);
+    await check;
+    expect(poll).toHaveBeenCalledTimes(1);
   } finally {
     vi.useRealTimers();
     vi.unstubAllGlobals();

@@ -5,7 +5,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { AnchoredMenu, Icon, Modal } from "../components/Primitives";
 import { ask as askConfirm, discard, confirmDanger } from "../lib/confirm";
 import { capabilities } from "../data/session";
-import { exportServer } from "../data/exports";
+import { exportServer } from "../data/jobs";
 import {
   active,
   open,

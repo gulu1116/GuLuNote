@@ -20,6 +20,7 @@ import {
   settleSettings,
 } from "../data/settings";
 import { api, capabilities } from "../data/session";
+import { type JobSummary, jobFailed, transferUrl } from "../data/jobs";
 import { ProviderSettings } from "../components/ServerSettings";
 import { RuntimeAccess } from "../components/RuntimeAccess";
 import { useEffect, useRef, useState } from "react";
@@ -695,6 +696,32 @@ function SettingsPanel({ tab }: { tab: string }) {
     </div>
   );
 }
+
+const jobStates: Record<string, string> = {
+  pending: "等待处理",
+  running: "正在处理",
+  retry_wait: "稍后重试",
+  succeeded: "已完成",
+  failed: "处理失败",
+  cancelled: "已停止",
+  needs_confirmation: "需要你确认后重试",
+};
+const jobNames: Record<string, string> = {
+  history_prune: "版本清理",
+  provider_test: "AI 服务测试",
+  ai_question: "知识库问答",
+  ai_analysis: "笔记分析",
+  pdf_extract: "读取 PDF 文字",
+  ai_auto_prepare: "自动整理准备",
+  ai_auto_apply: "自动应用规则",
+  delete: "永久清理资料",
+  export: "导出笔记",
+  import: "导入笔记",
+  asset_process: "处理附件",
+  asset_delete: "清理附件",
+  codex_auth_cleanup: "清理官方账号授权",
+};
+
 export function Activity() {
   const { mode, data } = useLibrary();
   const scope = data?.preferences.settingsScope || "";
@@ -703,7 +730,7 @@ export function Activity() {
   const historyPending = pendingSettings(
     settingsKey(scope, "history"),
   )?.operation;
-  const paused = (job: any) =>
+  const paused = (job: JobSummary) =>
     job.type === "history_prune" &&
     job.state === "failed" &&
     job.last_error === "PREVIEW_CHANGED";
@@ -719,17 +746,17 @@ export function Activity() {
       setReviewing(false);
     }
   };
-  const [jobs, setJobs] = useState<any[]>([]),
+  const [jobs, setJobs] = useState<JobSummary[]>([]),
     [error, setError] = useState(""),
     [loading, setLoading] = useState(true);
   const issued = useRef(0);
   const shown = useRef(0);
   const load = async () => {
     const request = ++issued.current;
-    let items: any[] | undefined;
+    let items: JobSummary[] | undefined;
     let message = "";
     try {
-      items = (await api("/jobs?limit=100")).items;
+      items = (await api<{ items: JobSummary[] }>("/jobs?limit=100")).items;
     } catch (e) {
       message = (e as Error).message;
     }
@@ -752,30 +779,6 @@ export function Activity() {
       shown.current = issued.current;
     };
   }, [mode]);
-  const states: Record<string, string> = {
-    pending: "等待处理",
-    running: "正在处理",
-    retry_wait: "稍后重试",
-    succeeded: "已完成",
-    failed: "处理失败",
-    cancelled: "已停止",
-    needs_confirmation: "需要你确认后重试",
-  };
-  const names: Record<string, string> = {
-    history_prune: "版本清理",
-    provider_test: "AI 服务测试",
-    ai_question: "知识库问答",
-    ai_analysis: "笔记分析",
-    pdf_extract: "读取 PDF 文字",
-    ai_auto_prepare: "自动整理准备",
-    ai_auto_apply: "自动应用规则",
-    delete: "永久清理资料",
-    export: "导出笔记",
-    import: "导入笔记",
-    asset_process: "处理附件",
-    asset_delete: "清理附件",
-    codex_auth_cleanup: "清理官方账号授权",
-  };
   return (
     <section className="content-panel manage-page activity-page">
       <PageHead
@@ -822,9 +825,9 @@ export function Activity() {
       {jobs.map((j) => (
         <article className="file-row" key={j.id}>
           <div>
-            <h3>{j.summary || names[j.type] || "后台处理"}</h3>
+            <h3>{j.summary || jobNames[j.type] || "后台处理"}</h3>
             <p>
-              {states[j.state] || "状态暂不可用"}
+              {jobStates[j.state] || "状态暂不可用"}
               {j.state === "running" ? ` · ${aiPhase(j.phase)}` : ""} ·{" "}
               {new Date(j.created_at).toLocaleString("zh-CN")}
             </p>
@@ -865,27 +868,24 @@ export function Activity() {
             {j.state === "succeeded" && j.result_json?.transfer_id && (
               <a
                 className="secondary"
-                href={`/api/v1/transfers/${j.result_json.transfer_id}/download`}
+                href={transferUrl(j.result_json.transfer_id)}
                 download
               >
                 下载导出文件
               </a>
             )}
-            {!paused(j) &&
-              ["failed", "cancelled", "needs_confirmation"].includes(
-                j.state,
-              ) && (
-                <p>
-                  已保存的数据仍保留。
-                  {j.type === "provider_test" ? (
-                    <a href="/settings/ai">检查 AI 配置并重新测试</a>
-                  ) : j.type === "ai_question" ? (
-                    <a href="/assistant">回到问答记录重试</a>
-                  ) : (
-                    <a href="/library">回到笔记并重新发起操作</a>
-                  )}
-                </p>
-              )}
+            {!paused(j) && jobFailed(j.state) && (
+              <p>
+                已保存的数据仍保留。
+                {j.type === "provider_test" ? (
+                  <a href="/settings/ai">检查 AI 配置并重新测试</a>
+                ) : j.type === "ai_question" ? (
+                  <a href="/assistant">回到问答记录重试</a>
+                ) : (
+                  <a href="/library">回到笔记并重新发起操作</a>
+                )}
+              </p>
+            )}
           </div>
         </article>
       ))}

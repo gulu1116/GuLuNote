@@ -1,3 +1,4 @@
+import { jobFailed } from "../data/jobs";
 import { useSubmission } from "../hooks/submission";
 import { useState, type ReactNode } from "react";
 import { useWorkflowJob, type WorkflowJob } from "../hooks/workflow-job";
@@ -78,9 +79,7 @@ export function WorkflowRunner({
         message={
           prepareError ||
           task.error ||
-          (["failed", "needs_confirmation", "cancelled"].includes(
-            task.job?.state || "",
-          )
+          (jobFailed(task.job?.state)
             ? task.job?.error || "本次生成未完成，可以核对后重试。"
             : "")
         }

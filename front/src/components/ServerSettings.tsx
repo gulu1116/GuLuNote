@@ -1,6 +1,7 @@
 import { checkbox, selectOption } from "./options";
 import { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
+import { waitForJob } from "../data/jobs";
 import { api, connect, write } from "../data/session";
 import "../styles/providers.css";
 import { AnchoredMenu, ErrorMessage, Icon, Modal } from "./Primitives";
@@ -147,28 +148,21 @@ export function ProviderSettings({
       agent_test,
     });
     setJob(r.job_id);
-    const deadline = Date.now() + 300000;
-    while (Date.now() < deadline) {
-      const j = await api(`/jobs/${r.job_id}`);
-      if (j.state === "succeeded") {
-        setMessage(
-          agent_test
-            ? "知识库能力测试通过：搜索、读取与引用均已完成。"
-            : "连接测试通过。",
-        );
-        rememberProvider(p.id);
-        // A successful basic test changes the list of verified providers.
-        await connect();
-        return;
-      }
-      if (["failed", "cancelled", "needs_confirmation"].includes(j.state))
-        throw Error(aiErrorMessage(j.last_error || j.state));
-      setMessage(
-        (agent_test ? "知识库能力测试" : "连接测试") + "：" + aiPhase(j.phase),
-      );
-      await new Promise((resolve) => setTimeout(resolve, 700));
-    }
-    throw Error("测试仍在后台运行，可到后台任务查看。");
+    await waitForJob(r.job_id, {
+      timeoutMs: 300000,
+      timeoutMessage: "测试仍在后台运行，可到后台任务查看。",
+      failure: (job) => aiErrorMessage(job.last_error || job.state),
+      progress: (phase) =>
+        setMessage((agent_test ? "知识库能力测试" : "连接测试") + "：" + aiPhase(phase)),
+    });
+    setMessage(
+      agent_test
+        ? "知识库能力测试通过：搜索、读取与引用均已完成。"
+        : "连接测试通过。",
+    );
+    rememberProvider(p.id);
+    // A successful basic test changes the list of verified providers.
+    await connect();
   };
   const test = (p: Provider, agent = false) => act(() => runTest(p, agent));
   const openAssistant = (p: Provider) => {
