@@ -373,18 +373,21 @@ export function Assistant() {
     const id = initial?.collectionId;
     if (!id || initial.id || initial.selected?.length) return;
     const attempt = selection.current;
+    const controller = new AbortController();
+    const current = () =>
+      !controller.signal.aborted && attempt === selection.current && sameSession();
     return observeResult(
-      listCollections().then((r) => {
+      listCollections(),
+      async (r) => {
+        if (!current()) return;
         const c = requireCollection(r, id, "合集已删除");
-        return matchNotes(c.filters_json);
-      }),
-      (r) => {
-        if (attempt === selection.current)
-          setRange({ scope: "selected", selected: r.note_ids });
+        const result = await matchNotes(c.filters_json);
+        if (current()) setRange({ scope: "selected", selected: result.note_ids });
       },
       (e) => {
-        if (attempt === selection.current) setError(e.message);
+        if (current()) setError(e.message);
       },
+      { controller },
     );
   }, [initial?.collectionId]);
   const newTopic = () => {

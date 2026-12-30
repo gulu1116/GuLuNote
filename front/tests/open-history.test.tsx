@@ -674,6 +674,33 @@ it.each(["library", "epoch"] as const)(
   },
 );
 
+it.each(["library", "unmount", "new topic", "current"])(
+  "previews an assistant collection only in its requesting view (%s)",
+  async (reason) => {
+    setup();
+    sessionStorage.setItem("gulunote.assistant.view", JSON.stringify({
+      collectionId: "c", scope: "all",
+    }));
+    page.write.mockReset().mockResolvedValue({ note_ids: ["n"] });
+    const old = holdRead();
+    await act(async () => root.render(<Chat />));
+    expect(page.api).toHaveBeenCalledWith("/ai/collections");
+    if (reason === "library") {
+      page.library = "changed";
+      page.scope = "changed.epoch.1";
+    } else if (reason === "unmount") await act(async () => root.render(null));
+    else if (reason === "new topic") {
+      const button = nodes.find((x) => x.props?.["aria-label"] === "新对话");
+      await act(async () => button.props.onClick());
+    }
+    await act(async () => old.resolve({ items: [{ id: "c", filters_json: { tag: "original" } }] }));
+    if (reason === "current") {
+      expect(page.write).toHaveBeenCalledWith("/ai/collections/preview", { filters: { tag: "original" } });
+      expect(JSON.parse(sessionStorage.getItem("gulunote.assistant.view")!).selected).toEqual(["n"]);
+    } else expect(page.write).not.toHaveBeenCalled();
+  },
+);
+
 it("does not redisplay cards from cache or a delayed response after explicit denial", async () => {
   await open(false);
   expect(slot(KnowledgeCardView).card.sources[0].excerpt).toBe("private quote");
