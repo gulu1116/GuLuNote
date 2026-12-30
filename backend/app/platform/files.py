@@ -4,7 +4,13 @@ from hashlib import sha256
 from pathlib import Path
 import os
 import time
+from typing import NamedTuple
 from uuid import uuid4
+
+
+class FileFingerprint(NamedTuple):
+    size: int
+    sha256: str
 
 
 def file_fingerprint(path, *, size_hint=256 * 1024):
@@ -16,11 +22,11 @@ def file_fingerprint(path, *, size_hint=256 * 1024):
         while n := stream.readinto(buf):
             size += n
             checksum.update(buf[:n])
-    return size, checksum.hexdigest()
+    return FileFingerprint(size, checksum.hexdigest())
 
 
 def file_sha256(path):
-    return file_fingerprint(path)[1]
+    return file_fingerprint(path).sha256
 
 
 def restrict_private_path(path):

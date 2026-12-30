@@ -9,7 +9,7 @@ from app.modules.transfer.archive import sha
 from app.platform.files import durable_replace, durable_write, restrict_private_path, file_sha256
 from app.supervisor.candidate import isolated
 from app.supervisor.cutover import current, read
-from app.supervisor.inventory import capture, inventory, read_package
+from app.supervisor.inventory import capture, inventory, read_package, readback
 from app.supervisor.validation import valid
 
 
@@ -30,7 +30,7 @@ def retrieve(db, identity, confirmation, *, for_release=False):
         "Cannot verify pending activation",
     )
     db.verify()
-    _, data, files = current(db)
+    _, data, files = current(db, retain_files=False)
     head = data["library_heads"][0]
     valid(
         head["first_write_seq"] is None and head["write_seq"] == target["watermark"]
@@ -51,8 +51,7 @@ def retrieve(db, identity, confirmation, *, for_release=False):
         "Unverified original suite",
     )
     with isolated(db, before["database"]) as engine, engine.connect() as conn:
-        original = capture(conn, originals)
-        valid(digest(inventory(*original[1:])) == record["source"], "Original changed")
+        valid(digest(readback(conn, originals)) == record["source"], "Original changed")
     package = directory / "before.zip"
     valid(package.resolve() == package and file_sha256(package) == record["protected"],
           "Protection package changed")

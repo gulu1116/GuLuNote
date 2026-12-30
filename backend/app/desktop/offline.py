@@ -133,7 +133,7 @@ def perform(config, mysql, db, action, identity, confirmation, source):
     valid(confirmation == report["confirmation"], "Explicit preview confirmation required")
     package = Path(request["source"]) if request["source"] else None
     # Recheck before allocating or resuming. prepare repeats this under both locks.
-    fresh = cutover.describe(db, cutover.current(db), report["mode"], package, identity)
+    fresh = cutover.describe(db, cutover.current(db, retain_files=False), report["mode"], package, identity)
     valid(fresh["confirmation"] == confirmation, "Refresh the maintenance preview")
     if action == "prepare":
         valid("candidate" not in request, "Preview already used")

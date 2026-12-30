@@ -90,12 +90,17 @@ def test_restore_rejects_broken_relationships_before_changing_library(client, db
 def test_streamed_originals_match_the_full_snapshot_and_detect_late_changes(client, db, monkeypatch):
     from pathlib import Path
     from app.core.errors import Problem
+    from app.supervisor import cutover
     from app.supervisor.inventory import capture, inventory, readback
 
     nid = post(client, "/notes").json()["data"]["id"]
     content = bytes(range(256)) * 1024 + b"tail"
     aid = upload(client, nid, content)
     path = db.asset_root / aid / "original"
+    preview_id = uid()
+    monkeypatch.setattr(cutover, "uid", lambda: preview_id)
+    raw = cutover.current(db)
+    full = cutover.describe(db, raw, "upgrade", None, preview_id)
     with db.snapshot() as conn:
         _, tables, files = capture(conn, db.asset_root)
         expected = inventory(tables, files)
@@ -107,6 +112,12 @@ def test_streamed_originals_match_the_full_snapshot_and_detect_late_changes(clie
             return read(source)
 
         monkeypatch.setattr(Path, "read_bytes", bounded)
+        preview = cutover.preview(db, "upgrade")
+        assert preview.pop("required_bytes") == 8 * (
+            len(json.dumps(tables, ensure_ascii=False).encode()) + len(content)
+        )
+        assert preview.pop("free_bytes") >= 0
+        assert preview == full
         assert readback(conn, db.asset_root) == expected
         try:
             for broken in (content[:-1], content[:-1] + b"x", content + b"x"):
@@ -114,6 +125,8 @@ def test_streamed_originals_match_the_full_snapshot_and_detect_late_changes(clie
                 with pytest.raises(Problem, match="Original file mismatch") as error:
                     readback(conn, db.asset_root)
                 assert (error.value.code, error.value.status) == ("INVALID_BACKUP", 422)
+                with pytest.raises(Problem, match="Original file mismatch"):
+                    cutover.preview(db, "upgrade")
         finally:
             path.write_bytes(content)
         assert readback(conn, db.asset_root) == expected

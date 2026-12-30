@@ -31,14 +31,14 @@ def read(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def current(db):
+def current(db, *, retain_files=True):
     models()
     with db.snapshot() as conn:
         valid(
             conn.exec_driver_sql("SELECT DATABASE()").scalar_one() == db.engine.url.database,
             "Database resolution mismatch",
         )
-        return capture_active(conn, db)
+        return capture_active(conn, db, retain_files=retain_files)
 
 
 def describe(db, snapshot, mode, source, preview_id):
@@ -121,7 +121,7 @@ def preview(db, mode, source=None):
     )
     db.gate.check()
     preview_id = uid()
-    snapshot = current(db)
+    snapshot = current(db, retain_files=False)
     report = describe(db, snapshot, mode, source, preview_id)
     report["free_bytes"] = shutil.disk_usage(db.config.root).free
     report["required_bytes"] = space(snapshot, source)
@@ -130,7 +130,8 @@ def preview(db, mode, source=None):
 
 def space(snapshot, source):
     size = len(json.dumps(snapshot[1], ensure_ascii=False).encode())
-    size += sum(len(b) for b in snapshot[2].values())
+    # capture() verified each ready size even if we kept just the fingerprints.
+    size += sum(a["bytes"] for a in snapshot[1]["assets"] if a["state"] == "ready")
     return 8 * size + (source.stat().st_size * 4 if source else 0)
 
 
@@ -140,7 +141,7 @@ def probe(config, target, baseline=None):
         valid(db.gate.read_active() == target, "Unexpected active suite")
         db.verify()
         if baseline:
-            report = inventory(*current(db)[1:])
+            report = inventory(*current(db, retain_files=False)[1:])
             valid(digest(report) == baseline, "Cutover baseline mismatch")
     finally:
         db.engine.dispose()
@@ -166,7 +167,7 @@ def prepare(db, report, confirmation, *, candidate, trial, source=None, resume=F
             db.gate.read_active() == db.gate.original and directory.exists() == resume,
             "Stale runtime",
         )
-        snapshot = current(db)
+        snapshot = current(db, retain_files=not resume)
         valid(
             shutil.disk_usage(db.config.root).free >= space(snapshot, source), "Insufficient space"
         )
@@ -216,8 +217,8 @@ def prepare(db, report, confirmation, *, candidate, trial, source=None, resume=F
             program = getattr(db, "trial_program", None)
             load(engine, protected, trial_root, directory / "trial", resume=resume, program=program)
             if program:
-                readback = program.compare(engine, protected, directory)
-                record.update(source_build=program.identity, trial_readback=readback)
+                record.update(source_build=program.identity,
+                              trial_readback=program.compare(engine, protected, directory))
             expected_hits = collection_hits_for_source(engine, protected)
         selected = read_package(staged) if staged else protected
         del protected
@@ -246,7 +247,7 @@ def prepare(db, report, confirmation, *, candidate, trial, source=None, resume=F
         atomic_json(
             directory / "transformations.json", difference(inventory(*selected[1:]), baseline)
         )
-        valid(bound["manifest"] == digest(inventory(*current(db)[1:])), "Source changed")
+        valid(bound["manifest"] == digest(inventory(*current(db, retain_files=False)[1:])), "Source changed")
         if source:
             valid(file_sha256(source) == bound["package"], "Source package replaced")
         record.update(baseline=digest(baseline))
@@ -292,7 +293,7 @@ def confirm_rollback(db, preview_id, confirmation):
     with maintenance(db, "cutover", {"id": preview_id, "old": db.gate.original}):
         valid(read(directory / "journal.json") == record, "Rollback confirmation changed")
         valid(db.gate.read_active() == record["old"] == db.gate.original, "Source changed")
-        snapshot = current(db)
+        snapshot = current(db, retain_files=False)
         if record["source"] == digest(inventory(*snapshot[1:])):
             return finish_rollback(db, record, directory)
         invalidate_rollback(db, directory, snapshot)
@@ -380,7 +381,7 @@ def recover(config, intent, *, source_factory=None):
             if source_factory:
                 db.engine.dispose()
                 db = source_factory(config)
-            snapshot = current(db)
+            snapshot = current(db, retain_files=False)
             if (directory / "preview.json").exists():
                 before = read(directory / "preview.json")
                 if digest(inventory(*snapshot[1:])) != before["manifest"]:

@@ -147,9 +147,11 @@ class Trial:
             shutil.copytree(directory / "trial-originals", root / "attachments")
             self.run(engine, root, create=False)
             revision, rows, files = read_package(root / "backups/readback.zip")
-            valid(revision == snapshot[0] and inventory(rows, files) == inventory(*snapshot[1:]),
-                  "Source build readback mismatch")
-            return digest(inventory(rows, files))
+            error = "Source build readback mismatch"
+            valid(revision == snapshot[0], error)
+            report = inventory(rows, files)
+            valid(report == inventory(*snapshot[1:]), error)
+            return digest(report)
 
 
 class SourceDatabase(Database):

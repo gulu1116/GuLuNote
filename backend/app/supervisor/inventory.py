@@ -6,7 +6,7 @@ from uuid import UUID
 
 from sqlalchemy import Date, DateTime, select
 from app.core.types import canonical, digest
-from app.platform.files import file_fingerprint
+from app.platform.files import FileFingerprint, file_fingerprint
 from app.infrastructure.schema import alembic_version, metadata, CHAR
 from app.modules.transfer.archive import sha, unpack, verify
 from .backup_compat import upgrade_snapshot, REVISIONS, ACTION_FIELDS, ACTION_TABLES, PROJECT_TABLES, WORKSPACE_TABLES, TOOLS_TABLES
@@ -100,27 +100,21 @@ def schema(conn):
     return revision
 
 
-def capture_active(conn, db):
-    snapshot = capture(conn, db.asset_root)
+def capture_active(conn, db, *, retain_files=True):
+    snapshot = capture(conn, db.asset_root, retain_files=retain_files)
     # check() already requires exactly one library in this same repeatable-read snapshot.
     db.verify_identity(conn, snapshot[1]["libraries"][0])
     return snapshot
 
 
-def capture(conn, root):
-    files = {}
-    revision, tables, _ = inspect_snapshot(conn, root, files=files)
-    return revision, tables, files
-
-
-def inspect_snapshot(conn, root, *, files=None):
-    """Validate the entire snapshot. Only an export or exact copy needs original bytes."""
+def capture(conn, root, *, retain_files=True):
+    """Check every original. Keep only its fingerprint when no bytes will be published."""
     revision = schema(conn)
     tables = {}
     for name, cols in columns(revision).items():
         rows = conn.execute(select(*cols).order_by(*metadata.tables[name].primary_key)).mappings()
         tables[name] = [{k: encode(v) for k, v in row.items()} for row in rows]
-    originals = {}
+    originals, files = {}, {}
     for a in tables["assets"]:
         if a["state"] == "ready":
             path = root / a["storage_key"]
@@ -131,13 +125,13 @@ def inspect_snapshot(conn, root, *, files=None):
                 "Missing or unsafe original",
             )
             key = "assets/" + a["storage_key"]
-            if files is None:
-                originals[key] = file_fingerprint(path, size_hint=a["bytes"])
-            else:
+            if retain_files:
                 files[key] = content = path.read_bytes()
                 originals[key] = len(content), sha(content)
+            else:
+                originals[key] = file_fingerprint(path, size_hint=a["bytes"])
     check(tables, originals, revision)
-    return revision, tables, originals
+    return revision, tables, files if retain_files else originals
 
 
 def check(tables, originals, revision):
@@ -264,19 +258,17 @@ def _key_rows(name, rows, value):
 
 
 def readback(conn, root):
-    _, tables, originals = inspect_snapshot(conn, root)
-    return _report(tables, ((k, checksum) for k, (_, checksum) in originals.items()))
+    return inventory(*capture(conn, root, retain_files=False)[1:])
 
 
 def inventory(tables, files):
-    return _report(tables, ((k, sha(data)) for k, data in files.items()))
-
-
-def _report(tables, originals):
     report = {}
     for name, rows in sorted(tables.items()):
         report[name] = dict(sorted(_key_rows(name, rows, digest).items()))
-    report["originals"] = dict(sorted(originals))
+    report["originals"] = {
+        name: data.sha256 if isinstance(data, FileFingerprint) else sha(data)
+        for name, data in sorted(files.items())
+    }
     return report
 
 

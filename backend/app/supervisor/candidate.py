@@ -13,7 +13,7 @@ from app.infrastructure.runtime_gate import atomic_json
 from app.platform.files import durable_write
 from .migrations import upgrade
 from .inventory import (
-    HEAD, columns, convert, decode, encode, inspect_snapshot, inventory, readback, schema, strip_authority,
+    HEAD, capture, columns, convert, decode, encode, inventory, readback, schema, strip_authority,
 )
 from .validation import valid
 
@@ -191,7 +191,7 @@ def build(db, snapshot, target, directory, *, at, resume=False):
         lid = data["libraries"][0]["id"]
         data["search_documents"] = [document(lid, row) for row in data["notes"]]
         with engine.begin() as conn:
-            before = inspect_snapshot(conn, root)[1]
+            before = capture(conn, root, retain_files=False)[1]
             fields = columns(revision)
             for name, rows in source.items():
                 old = before[name]
