@@ -5,7 +5,7 @@ import { useEffect, useId, useState } from "react";
 import { Link } from "react-router-dom";
 import { useSubmission } from "../hooks/submission";
 import { api, write } from "../data/session";
-import { rootOptions } from "../data/listing";
+import { rootFolderId, sectionRoots } from "../data/sections";
 import { sessionOperation } from "../data/requests";
 import type { Section } from "../data/types";
 import { useLibrary } from "../data/context";
@@ -89,8 +89,7 @@ export function AnalysisActions({
                 item_index: 0,
                 title: title.trim(),
                 body,
-                folder_id:
-                  folderId || rootOptions().find((s) => s.code === section)?.id,
+                folder_id: folderId || rootFolderId(sectionRoots(), section),
               }
             : {
                 kind,

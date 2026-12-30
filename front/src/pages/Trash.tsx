@@ -22,7 +22,8 @@ import {
   libraryScope,
   recoveryScope,
 } from "../data/session";
-import { rootOptions, recoveryGroup, type RecoveryGroup } from "../data/listing";
+import { sectionRoots } from "../data/sections";
+import { recoveryGroup, type RecoveryGroup } from "../data/listing";
 import { local } from "../data/note-cache";
 import { useLibrary } from "../data/context";
 import { ErrorMessage, Icon, Modal, PageHead } from "../components/Primitives";
@@ -309,7 +310,9 @@ function RestoreDialog({
         {...bindValue(destination, setDestination)}
       >
         <option value="">原位置</option>
-        {rootOptions().map((r) => selectOption(r.id, sectionNames[r.code]))}
+        {sectionRoots().map((r) =>
+          selectOption(r.root_folder_id, sectionNames[r.code]),
+        )}
         {folderOptions(data!.folders)}
       </select>
       {recover.kind === "folder" && (

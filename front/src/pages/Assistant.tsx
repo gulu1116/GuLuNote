@@ -26,6 +26,7 @@ import {
 import { initialMaterials, type Choice } from "../lib/question-materials";
 import { ProviderChoice } from "../components/ProviderChoice";
 import { readDenied } from "../lib/network-errors";
+import { readSections } from "../data/sections";
 import { api, write, capabilities, recoveryScope } from "../data/session";
 import { useLibrary } from "../data/context";
 import { type QuestionOptions, sectionNames, uid } from "../data/types";
@@ -417,7 +418,7 @@ export function Assistant() {
     }
     try {
       const [sections, configured] = await Promise.all([
-        api("/sections"),
+        readSections(),
         api("/providers"),
       ]);
       if (attempt !== selection.current || access !== recoveryScope()) return;
@@ -431,7 +432,7 @@ export function Assistant() {
             : c.scope.kind === "folder"
               ? c.scope.folder_id!
               : c.scope.kind === "section"
-                ? sections.items.find((s: any) => s.id === c.scope.section_id)
+                ? sections.items.find((s) => s.id === c.scope.section_id)
                     ?.code || "selected"
                 : c.scope.kind === "all"
                   ? "all"

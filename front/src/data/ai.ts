@@ -2,6 +2,7 @@ import { aiRunning, savedProvider } from "../lib/providers";
 import { aiErrorMessage } from "../lib/ai-errors";
 import { ask } from "../lib/confirm";
 import { answerSources, exactScope } from "../lib/question-materials";
+import { sectionByCode } from "./sections";
 import { state } from "./listing";
 import { writeRecoverable } from "./requests";
 import {
@@ -94,7 +95,8 @@ export async function askServer(
   sessionId?: string,
   options: import("./types").QuestionOptions = {},
 ) {
-  const section = boot.sections.find((r: any) => r.code === scope);
+  const section =
+    typeof scope === "string" ? sectionByCode(boot.sections, scope) : undefined;
   const selected = Array.isArray(scope)
     ? { kind: "selected_notes", note_ids: [...new Set(scope)].sort() }
     : scope === "all"

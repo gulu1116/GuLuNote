@@ -11,6 +11,7 @@ import {
   readNote,
   state,
 } from "./listing";
+import { sectionByCode } from "./sections";
 import {
   api,
   boot,
@@ -178,7 +179,7 @@ async function fetchServer(): Promise<LibraryData> {
       for (const h of extra.items) byId.set(h.id, h);
     }
     for (const pin of pins) {
-      const section = roots.find((r: any) => r.code === pin.section);
+      const section = sectionByCode(roots, pin.section);
       if (!section) continue;
       for (const h of await all(
         query +

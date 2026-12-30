@@ -1,4 +1,5 @@
 import { idSet, indexById } from "../lib/group-by";
+import { sectionByCode, type SectionRoot } from "./sections";
 import { proof } from "./edit-session";
 import { local, cacheMatches, type BodyIndex } from "./note-cache";
 import { api, boot, connect, recoveryScope } from "./session";
@@ -13,7 +14,6 @@ import {
 } from "./types";
 
 type Tag = { id: string; name: string; revision: string };
-export type SectionRoot = { id: string; root_folder_id: string; code: Section };
 type Directory = { roots: SectionRoot[]; folders: Map<string, any> };
 
 export let state: LibraryData;
@@ -221,7 +221,7 @@ export async function searchServer(
     sort: sort === "time" ? "updated_desc" : "relevance",
   });
   if (scope !== "all") {
-    const section = boot.sections.find((r: any) => r.code === scope);
+    const section = sectionByCode(boot.sections, scope);
     params.set("scope_kind", section ? "section" : "folder");
     params.set(section ? "section_id" : "folder_id", section?.id || scope);
   }
@@ -267,13 +267,6 @@ export async function searchServer(
 }
 
 export const canReviewOriginals = () => !!boot?.capabilities?.management;
-
-export function rootOptions(): { code: Section; id: string }[] {
-  return (boot?.sections || []).map((s: any) => ({
-    code: s.code,
-    id: s.root_folder_id,
-  }));
-}
 
 export function checkListing(page: any, origin: any) {
   if (
@@ -389,7 +382,7 @@ export async function readNotePage(
   });
   q.set("count", "true");
   if (filter.section) {
-    const section = origin.sections.find((r: any) => r.code === filter.section);
+    const section = sectionByCode(origin.sections, filter.section);
     if (!section) throw Error("分区已变化，请刷新");
     q.set("section_id", section.id);
     if (filter.folderId === "favorites") q.set("favorite", "true");

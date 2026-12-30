@@ -5,6 +5,7 @@ import { assertSettled } from "./drafts";
 import { originalNote } from "./edit-session";
 import { downloadTransfer } from "./jobs";
 import { folderHeads, publish, state, tagOptions } from "./listing";
+import { sectionByCode } from "./sections";
 import { local, rememberBodies } from "./note-cache";
 import { authorization, checkScope, editGrant, sameScope } from "./operations";
 import { saveContent } from "./outbox";
@@ -91,7 +92,7 @@ const aliases = new Map<string, string>();
 export const resolveCreated = (id: string) => aliases.get(id) || id;
 
 const root = (section: string) =>
-  boot.sections.find((r: any) => r.code === section).root_folder_id;
+  sectionByCode(boot.sections, section)!.root_folder_id;
 export function previewRestore(note: Note, versionId: string) {
   return restoreVersion(note.id, note, versionId);
 }
@@ -555,8 +556,7 @@ export function selectNotes(
   tag: string,
   archived: boolean,
 ) {
-  const section_id =
-    section && boot.sections.find((s: any) => s.code === section)?.id;
+  const section_id = section && sectionByCode(boot.sections, section)?.id;
   const tag_id = tag ? tagOptions().find((t) => t.name === tag)?.id : undefined;
   if ((section && !section_id) || (tag && !tag_id))
     throw Error("所选范围已变化，请重新选择");

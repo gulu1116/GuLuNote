@@ -4,7 +4,8 @@ import { useSubmission } from "../hooks/submission";
 import { discard } from "../lib/confirm";
 import { savePendingEditors } from "../data/pending-editor";
 import { useEffect, useRef, useState } from "react";
-import { api, write } from "../data/session";
+import { write } from "../data/session";
+import { readSections, rootFolderId } from "../data/sections";
 import { exportServer } from "../data/jobs";
 import { demoMode } from "../data/repository";
 import { type Section, uid } from "../data/types";
@@ -47,15 +48,10 @@ export function DirectoryTransfer({
       return;
     }
     let active = true;
-    void api("/sections")
+    void readSections()
       .then((r) => {
         if (active)
-          setTarget(
-            folderId ||
-              r.items.find((s: { code: string }) => s.code === section)
-                ?.root_folder_id ||
-              "",
-          );
+          setTarget(folderId || rootFolderId(r.items, section) || "");
       })
       .catch((e) => setError(e.message));
     return () => {

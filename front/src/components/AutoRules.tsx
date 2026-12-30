@@ -6,7 +6,7 @@ import { Link } from "react-router-dom";
 import "../styles/automation.css";
 import { api, write, connect, recoveryScope } from "../data/session";
 import { useLibrary } from "../data/context";
-import type { SectionRoot } from "../data/listing";
+import { readSections, rootFolderId, type SectionRoot } from "../data/sections";
 import { sectionNames } from "../data/types";
 import { folderPath } from "../lib/domain";
 import { type Provider, watchProviders } from "../lib/providers";
@@ -85,7 +85,7 @@ export function AutoRules({
     const [r, p, s] = await Promise.all([
       api<Listing>(endpoint),
       api<{ items: Provider[] }>("/providers"),
-      api<{ items: SectionRoot[] }>("/sections"),
+      readSections(),
       connect(),
     ]);
     if (run !== generation.current) return;
@@ -107,7 +107,7 @@ export function AutoRules({
     return names;
   }, [providers]);
   const ready = (id: string) => rules?.automation && verified.has(id);
-  const inbox = roots.find((r) => r.code === "inbox")?.root_folder_id;
+  const inbox = rootFolderId(roots, "inbox");
   const folders = data!.folders;
   const source = form?.source_folder_id;
   const options = useMemo(() => {

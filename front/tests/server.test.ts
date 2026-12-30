@@ -2499,6 +2499,31 @@ it("moves a note without related objects to the trash without asking, and marks 
   expect(log).toEqual(["/notes/note-a/trash:reviewed"]);
 });
 
+it("distinguishes section codes from root folder IDs using the current bootstrap", async () => {
+  const boot = await server.connect();
+  const requests: URLSearchParams[] = [];
+  vi.mocked(fetch).mockImplementation(async (input) => {
+    requests.push(new URL(String(input), "http://localhost").searchParams);
+    return Response.json({ data: { items: [] } });
+  });
+  const search = (scope: string) =>
+    server.searchServer("x", scope, "", false, "time", new AbortController().signal);
+  await search("inbox");
+  await search("root-a");
+  server.restoreSession({
+    ...boot,
+    sections: [{ id: "section-b", code: "inbox", root_folder_id: "root-b" }],
+  });
+  await search("inbox");
+  expect(requests.map((q) => [
+    q.get("scope_kind"), q.get("section_id"), q.get("folder_id"),
+  ])).toEqual([
+    ["section", "section-a", null],
+    ["folder", null, "root-a"],
+    ["section", "section-b", null],
+  ]);
+});
+
 it("freezes an all-match selection in its section with the favorite filter", async () => {
   const base = fetch;
   let request: any;

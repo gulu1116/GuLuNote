@@ -6,8 +6,9 @@ import "../styles/note-workspace.css";
 import { moveNoteFocus, type NoteSelection, toggleSelection } from "./note-list";
 import { NoteBatch } from "../components/NoteBatch";
 import { DirectoryTransfer } from "../components/DirectoryTransfer";
-import { api, recoveryScope, write } from "../data/session";
+import { recoveryScope, write } from "../data/session";
 import { readNotePage, openBranch, tagOptions } from "../data/listing";
+import { readSections, rootFolderId } from "../data/sections";
 import { selectNotes } from "../data/commands";
 import {
   pinOfflineFolder,
@@ -392,11 +393,9 @@ export function Library() {
                     menuItem(
                       "接续这个目录",
                       () =>
-                        void api("/sections")
+                        void readSections()
                           .then((r) => {
-                            const root = r.items.find(
-                              (s: any) => s.code === section,
-                            )?.root_folder_id;
+                            const root = rootFolderId(r.items, section);
                             navigate(
                               "/knowledge?project=" + (current?.id || root),
                             );

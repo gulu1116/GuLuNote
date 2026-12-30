@@ -2,7 +2,7 @@ import { secondaryButton, textButton } from "./buttons";
 import { bindValue, checkbox, toggleOption } from "./options";
 import { useState } from "react";
 import { useLibrary } from "../data/context";
-import { rootOptions } from "../data/listing";
+import { rootFolderId, sectionRoots } from "../data/sections";
 import { type Note, type Section, sectionNames } from "../data/types";
 import type {
   AnalysisResult,
@@ -86,9 +86,8 @@ export function AnalysisOptions({
     );
   const [folder, setFolder] = useState<string | null>(null),
     [segments, setSegments] = useState("");
-  const roots = Object.fromEntries(
-    rootOptions().map(({ code, id }) => [code, id]),
-  );
+  const roots = sectionRoots();
+  const root = rootFolderId(roots, section);
   const output = result.result_json;
   if (!output) return null;
   const { path, proposal, custom, target } = analysisDestination(
@@ -107,7 +106,7 @@ export function AnalysisOptions({
   const parentFolder = data!.folders.find((f) => f.id === parentId);
   const targetSection =
     parentFolder?.section ||
-    Object.entries(roots).find(([, id]) => id === parentId)?.[0] ||
+    roots.find((r) => r.root_folder_id === parentId)?.code ||
     section;
   if (!parentFolder) parentId = null;
   let missingParent = false;
@@ -220,7 +219,7 @@ export function AnalysisOptions({
           {secondaryButton(
             "使用这个位置",
             () => {
-              const parent = folder || roots[section],
+              const parent = folder || root,
                 names = (
                   folder
                     ? folderPath(data!.folders, folder, section)
@@ -248,7 +247,7 @@ export function AnalysisOptions({
               });
               setEditing(false);
             },
-            !roots[section] ||
+            !root ||
               segments.split("/").filter((s) => s.trim()).length > 3,
           )}
         </fieldset>

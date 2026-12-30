@@ -8,7 +8,8 @@ import { api, write } from "../data/session";
 import { draftGet } from "../data/drafts";
 import { ensureServerNote, loadServer } from "../data/server";
 import { writeRecoverable } from "../data/requests";
-import { rootOptions, tagOptions } from "../data/listing";
+import { rootFolderId, sectionRoots } from "../data/sections";
+import { tagOptions } from "../data/listing";
 import { savePendingEditor } from "../data/pending-editor";
 import { ask } from "../lib/confirm";
 import { sectionNames, uid, type Section } from "../data/types";
@@ -251,8 +252,7 @@ function ConversionDialog({
               }
             : {
                 title: title.trim(),
-                folder_id:
-                  folder || rootOptions().find((s) => s.code === section)?.id,
+                folder_id: folder || rootFolderId(sectionRoots(), section),
                 note_type: noteType || null,
                 tag_ids: tags,
               };
@@ -430,8 +430,8 @@ function ConversionDialog({
                     setFolder("");
                   }}
                 >
-                  {rootOptions().map((s) => (
-                    <option key={s.id} value={s.code}>
+                  {sectionRoots().map((s) => (
+                    <option key={s.root_folder_id} value={s.code}>
                       {sectionNames[s.code]}
                     </option>
                   ))}

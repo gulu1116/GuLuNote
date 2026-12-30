@@ -20,6 +20,7 @@ import {
   libraryScope,
   recoveryScope,
 } from "../data/session";
+import { readSections } from "../data/sections";
 import { recoveryGroup, type RecoveryGroup } from "../data/listing";
 import { workspace, remember } from "../data/workspace";
 import { sectionNames, type LibraryData, uid } from "../data/types";
@@ -218,11 +219,10 @@ export function Target({ children }: { children: ReactNode }) {
             const path = await api(
               "/folders/" + encodeURIComponent(folderId) + "/path",
             );
-            const roots = await api("/sections");
+            const roots = await readSections();
             if (path.items.at(-1)?.id !== folderId) throw Error("原目录不可用");
             actual = roots.items.find(
-              (r: { root_folder_id: string }) =>
-                r.root_folder_id === path.items[0]?.id,
+              (r) => r.root_folder_id === path.items[0]?.id,
             )?.code;
           }
           if (!actual) throw Error("无法核实目录位置");
