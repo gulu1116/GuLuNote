@@ -1,8 +1,9 @@
 import { AnchoredMenu, CardIcon, Icon } from "./Primitives";
 import { ask } from "../lib/confirm";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { useTaskQuery } from "../hooks/task-query";
+import { groupBy } from "../lib/group-by";
+import { useLocalTasks, useTaskQuery } from "../hooks/task-query";
 import { useLibrary } from "../data/context";
 import { api, libraryScope, capabilities } from "../data/session";
 import { dueToday, readTask, type TaskCommand } from "../data/tasks";
@@ -337,30 +338,34 @@ export function Actions({
   const names = review
     ? [review]
     : (["overdue", "ending", "starting"] as Group[]);
-  const fallback = (snap || accessDenied ? [] : data!.tasks)
-    .map((t) => normalizeTask(t, zone))
-    .filter((t) => selected.has(t.done ? "Done" : t.status || "Todo"));
-  const local = names.flatMap((name) =>
-    fallback.filter((t) => {
-      const f = localFacts({ ...t, done: false }, date);
+  const local = error || mode === "demo";
+  const fallback = useLocalTasks(local && !snap && !accessDenied ? data!.tasks : undefined, zone);
+  function localRows() {
+    const matches = fallback.filter((t) =>
+      selected.has(t.done ? "Done" : t.status || "Todo") &&
+      (!term || (t.title + " " + t.description).toLocaleLowerCase().includes(term)),
+    );
+    const byGroup = groupBy(matches, (t) => {
+      const f = localFacts(t.done ? { ...t, done: false } : t, date);
       if (
-        t.done &&
-        t.completedAt &&
-        dayOf(inZone(t.completedAt, zone)) !== date &&
-        name === "overdue" &&
-        dayOf(endOf(t)) !== date
-      )
-        return false;
-      return name === "missed" ? f.missed : f.group === name;
-    }),
-  );
+        f.group === "overdue" &&
+        t.done && t.completedAt &&
+        dayOf(endOf(t)) !== date &&
+        dayOf(inZone(t.completedAt, zone)) !== date
+      ) return null;
+      return f.missed ? "missed" : f.group;
+    });
+    const rows = names.flatMap((name) => byGroup.get(name) ?? []);
+    return (compact ? rows.slice(0, 5) : rows).map(row);
+  }
   const visible = Object.values(snap?.groups || {}).reduce(
     (n, g) => n + g.items.length,
     0,
   );
-  const start = offsets(date + "T09:00", zone)[0];
-  const matches = (task: Task) =>
-    (task.title + " " + task.description).toLocaleLowerCase().includes(term);
+  const start = useMemo(
+    () => compact ? "" : offsets(date + "T09:00", zone)[0],
+    [compact, date, zone],
+  );
   function row(t: Task) {
     const end = endOf(t);
     const overdue = localFacts(t, date).group === "overdue";
@@ -583,12 +588,7 @@ export function Actions({
       )}
       {!snap &&
         !accessDenied &&
-        (error || mode === "demo" ? (
-          local
-            .filter(matches)
-            .slice(0, compact ? 5 : local.length)
-            .map(row)
-        ) : (
+        (local ? localRows() : (
           <p>正在读取…</p>
         ))}
       {snap &&

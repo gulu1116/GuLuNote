@@ -8,11 +8,11 @@ import { CreateTask, newTask } from "../components/Timing";
 import { InactiveTasks } from "../components/InactiveTasks";
 import { InlineTodos } from "../captures";
 import { api, capabilities } from "../data/session";
-import { normalizeTask } from "../lib/task-time";
+import { useLocalTasks } from "../hooks/task-query";
 import { FirstSource, MoreTasks } from "../components/TaskSources";
 import { readTask, taskKey, type TaskCommand } from "../data/tasks";
 import { sameScope } from "../data/operations";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { type Task, today, uid } from "../data/types";
@@ -238,10 +238,7 @@ export function Planner() {
   );
   const hasMore = listed.active ? !!listed.result?.next : !!data!.taskCursor;
   const tasks = custom ? undefined : (listed.result?.items ?? data!.tasks);
-  const normalized = useMemo(
-    () => tasks?.map((t) => normalizeTask(t, zone)) ?? [],
-    [tasks, zone],
-  );
+  const normalized = useLocalTasks(tasks, zone);
   const matches = tasks && !listed.result &&
     taskFilter(view, view === "overdue" ? now : date, now);
   const term = query.trim().toLocaleLowerCase();

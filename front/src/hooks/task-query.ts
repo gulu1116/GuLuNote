@@ -1,4 +1,13 @@
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
+import type { Task } from "../data/types";
+import { normalizeTask } from "../lib/task-time";
+
+export function useLocalTasks(tasks: Task[] | undefined, zone: string) {
+  return useMemo(
+    () => tasks?.map((t) => normalizeTask(t, zone)) ?? [],
+    [tasks, zone],
+  );
+}
 
 // 任务清单、今日行动和日历都保留上次结果。续页的游标冲突触发首屏重读。
 export function useTaskQuery() {

@@ -9,6 +9,7 @@ import { Actions } from "../src/components/Actions";
 
 const model = vi.hoisted(() => ({
   mode: "demo",
+  tasks: undefined as object[] | undefined,
   state: null as string | null,
 }));
 vi.mock("../src/data/session", () => ({
@@ -20,7 +21,7 @@ vi.mock("../src/data/context", () => ({
     mode: model.mode,
     data: {
       preferences: { timezone: "Asia/Shanghai" },
-      tasks: [
+      tasks: model.tasks ?? [
         {
           id: "1",
           title: "已核对日程",
@@ -144,4 +145,46 @@ it("places each weekly task once and keeps the original order within the day", (
   expect(html).toMatch(/aria-label="2027-01-02"[^]*?<em>截止<\/em>/);
   expect(html).toMatch(/aria-label="本周目标"[^]*?<em>目标<\/em>/);
   expect(reads).toBe(tasks.length);
+});
+
+it("keeps local action groups in order, including completed items from the library day", () => {
+  model.mode = "demo";
+  model.state = null;
+  vi.setSystemTime(new Date("2026-12-29T12:00:00Z"));
+  const base = {
+    title: "事项",
+    period: "none",
+    due: "",
+    date: "",
+    description: "",
+    done: false,
+  };
+  const due = { endAt: "2026-12-28" };
+  model.tasks = [
+    { startAt: "2026-12-29" },
+    { endAt: "2026-12-29" },
+    due,
+    { ...due, done: true, completedAt: "2026-12-28T15:59:00Z" },
+    { ...due, done: true, completedAt: "2026-12-28T16:00:00Z" },
+    { period: "day", date: "2026-12-29" },
+    { startAt: "2026-12-20" },
+    { endAt: "2026-12-29T07:30:00+08:00" },
+    { ...due, cancelledAt: "2026-12-25" },
+  ].map((v, id) => ({ ...base, ...v, id: String(id), title: "事项" + id }));
+  const ids = (view: string, compact = false) =>
+    Array.from(
+      render(view, compact).matchAll(/data-task-id="(\d+)"/g),
+      (m) => m[1],
+    ).join("");
+  try {
+    expect(ids("today")).toBe("247105");
+    expect(ids("today", true)).toBe("24710");
+    expect(ids("missed")).toBe("6");
+    model.state = "Doing,Todo";
+    expect(ids("today")).toBe("27105");
+  } finally {
+    model.tasks = undefined;
+    model.state = null;
+    vi.useRealTimers();
+  }
 });
