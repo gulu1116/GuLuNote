@@ -1,11 +1,10 @@
 import { observeResult } from "../lib/observe";
-import { editGrant, type EditGrant } from "../data/operations";
+import { editGrant, sameScope, type EditGrant } from "../data/operations";
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { api, capabilities, libraryScope, write } from "../data/session";
 import { readTask } from "../data/tasks";
-import { sameScope } from "../data/operations";
 import { type ReminderRule, type Task, uid } from "../data/types";
 import { inZone, offsets } from "../lib/task-time";
 import { Modal } from "./Primitives";
@@ -21,41 +20,38 @@ function targetTime(rule: ReminderRule, target: Target, zone: string) {
     boundary.length === 10
       ? offsets(boundary + "T" + rule.clock, zone)[0]
       : boundary;
-  if (
-    !moment ||
-    !Number.isFinite(Date.parse(moment)) ||
-    Math.abs(rule.minutes) > 525600
-  )
-    return;
-  return new Date(Date.parse(moment) + rule.minutes * 60000).toISOString();
+  const stamp = moment ? Date.parse(moment) : NaN;
+  if (!Number.isFinite(stamp) || Math.abs(rule.minutes) > 525600) return;
+  return new Date(stamp + rule.minutes * 60000).toISOString();
 }
-export function reminderError(target: Target, zone: string) {
-  if (!capabilities()?.reminders_enabled) return "";
-  for (const rule of target.reminders ?? []) {
+
+export function previewReminders(target: Target, zone: string) {
+  if (!capabilities()?.reminders_enabled) return;
+  const rules = target.reminders ?? [];
+  let error = "";
+  const moments = rules.map((rule) => {
     const moment = targetTime(rule, target, zone);
-    if (
-      !Number.isInteger(rule.minutes) ||
-      rule.minutes > 0 ||
-      rule.minutes < -525600
-    )
-      return "请输入 0 到 525600 之间的整数分钟。";
-    if (!moment || !Number.isFinite(Date.parse(moment)))
-      return "请补全提醒时间，或移除这条提醒。";
-  }
-  return "";
+    if (!error) {
+      if (!Number.isInteger(rule.minutes) || rule.minutes > 0 || rule.minutes < -525600)
+        error = "请输入 0 到 525600 之间的整数分钟。";
+      else if (!moment || !Number.isFinite(Date.parse(moment)))
+        error = "请补全提醒时间，或移除这条提醒。";
+    }
+    return moment;
+  });
+  return { zone, target, rules, moments, error };
 }
 
 export function ReminderEditor({
-  target,
+  preview,
   change,
 }: {
-  target: Target;
+  preview: ReturnType<typeof previewReminders>;
   change: (list: ReminderRule[]) => void;
 }) {
-  const zone = useLibrary().data!.preferences.timezone || "Asia/Shanghai";
-  const rules = target.reminders ?? [];
-  if (!capabilities()?.reminders_enabled)
+  if (!preview)
     return <small>本次不提醒。可在设置中启用提醒。</small>;
+  const { zone, target, rules, moments, error } = preview;
   function add(anchor: ReminderRule["anchor"]): ReminderRule {
     return anchor === "fixed"
       ? { anchor, minutes: 0 }
@@ -84,7 +80,7 @@ export function ReminderEditor({
           change(rules.map((r, i) => (i === index ? next : r)));
         const boundary =
           rule.anchor === "start" ? target.startAt : target.endAt;
-        const moment = targetTime(rule, target, zone);
+        const moment = moments[index];
         return (
           <div key={index} className="reminder-rule">
             <div className="reminder-tools">
@@ -199,9 +195,7 @@ export function ReminderEditor({
           </div>
         );
       })}
-      {reminderError(target, zone) && (
-        <small role="alert">{reminderError(target, zone)}</small>
-      )}
+      {error && <small role="alert">{error}</small>}
     </div>
   );
 }
@@ -320,11 +314,10 @@ function ProjectReminder({ id, close }: { id: string; close: () => void }) {
       wait(false);
     }
   }
-  const target = {
-    startAt: row?.start_at,
-    endAt: row?.end_at,
-    reminders: row?.reminders,
-  };
+  const preview = row && previewReminders(
+    { startAt: row.start_at, endAt: row.end_at, reminders: row.reminders },
+    data!.preferences.timezone || "Asia/Shanghai",
+  );
   return (
     <Modal
       title="项目提醒"
@@ -335,14 +328,7 @@ function ProjectReminder({ id, close }: { id: string; close: () => void }) {
       footer={
         <button
           className="primary"
-          disabled={
-            !row ||
-            busy ||
-            !!reminderError(
-              target,
-              data!.preferences.timezone || "Asia/Shanghai",
-            )
-          }
+          disabled={!row || busy || !!preview?.error}
           onClick={save}
         >
           保存提醒
@@ -353,7 +339,7 @@ function ProjectReminder({ id, close }: { id: string; close: () => void }) {
         <>
           <h3>{row.title}</h3>
           <ReminderEditor
-            target={target}
+            preview={preview}
             change={(reminders) => set({ ...row, reminders })}
           />
         </>

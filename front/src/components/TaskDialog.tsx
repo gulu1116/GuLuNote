@@ -1,13 +1,11 @@
 import { isEnter } from "../lib/keyboard";
-import { reminderError } from "./Reminders";
 import { Link } from "react-router-dom";
-import { Timing, confirmSchedule } from "./Timing";
+import { Timing, confirmSchedule, previewTiming } from "./Timing";
 import {
   dayOf,
   endOf,
   labelTime,
   normalizeTask,
-  timingError,
 } from "../lib/task-time";
 import { PropertiesPanel } from "./PropertiesPanel";
 import { noteAdditions, TaskSources } from "./TaskSources";
@@ -124,9 +122,9 @@ function TaskEditor({ task, onClose, onUndo }: Props) {
     date: planDate,
   });
   const dirty = !!(add.length || remove.length || Object.keys(fields).length);
+  const timing = previewTiming(draft, zone);
   const invalid =
-    !!timingError(draft, zone) ||
-    !!reminderError(draft, zone) ||
+    timing.invalid ||
     !draft.title.trim() ||
     !!additions.missing.length ||
     (draft.period !== "none" && !planDate);
@@ -422,7 +420,7 @@ function TaskEditor({ task, onClose, onUndo }: Props) {
             <small>截止设为今天，保留独立安排。</small>
           </div>
         )}
-        <Timing draft={draft} set={setDraft} />
+        <Timing preview={timing} set={setDraft} />
         {base.done && <p>完成时间 {base.completedAt}</p>}
         <div className="field-pair">
           <label>

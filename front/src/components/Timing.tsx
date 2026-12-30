@@ -1,5 +1,5 @@
 import { isEnter } from "../lib/keyboard";
-import { ReminderEditor, reminderError } from "./Reminders";
+import { ReminderEditor, previewReminders } from "./Reminders";
 import { useState } from "react";
 import { type Task, today, uid } from "../data/types";
 import { displayPlanLabel } from "../lib/domain";
@@ -127,15 +127,19 @@ function Boundary({
   );
 }
 
+export function previewTiming(draft: Task, zone: string) {
+  const error = timingError(draft, zone);
+  const reminders = previewReminders(draft, zone);
+  return { draft, zone, error, reminders, invalid: !!(error || reminders?.error) };
+}
+
 export function Timing({
-  draft,
+  preview: { draft, zone, error, reminders },
   set,
 }: {
-  draft: Task;
+  preview: ReturnType<typeof previewTiming>;
   set: (v: Task) => void;
 }) {
-  const zone = useLibrary().data!.preferences?.timezone || "Asia/Shanghai";
-  const error = timingError(draft, zone);
   return (
     <div className="timing">
       <div className="timing-options">
@@ -213,7 +217,7 @@ export function Timing({
       </small>
       {!draft.done && (
         <ReminderEditor
-          target={draft}
+          preview={reminders}
           change={(reminders) => set({ ...draft, reminders })}
         />
       )}
@@ -233,12 +237,14 @@ export function CreateTask({
     [busy, wait] = useState(false),
     [error, fail] = useState("");
   const [scope] = useState(data!.taskScope);
+  const zone = data!.preferences?.timezone || "Asia/Shanghai";
+  const preview = previewTiming(draft, zone);
   async function save() {
     if (
       busy ||
       !draft.title.trim() ||
-      reminderError(draft, data!.preferences?.timezone || "Asia/Shanghai") ||
-      timingError(draft, data!.preferences?.timezone || "Asia/Shanghai")
+      previewReminders(draft, zone)?.error ||
+      timingError(draft, zone)
     )
       return;
     wait(true);
@@ -265,15 +271,7 @@ export function CreateTask({
       footer={
         <button
           className="primary"
-          disabled={
-            busy ||
-            !draft.title.trim() ||
-            !!reminderError(
-              draft,
-              data!.preferences?.timezone || "Asia/Shanghai",
-            ) ||
-            !!timingError(draft, data!.preferences?.timezone || "Asia/Shanghai")
-          }
+          disabled={busy || !draft.title.trim() || preview.invalid}
           onClick={() => void save()}
         >
           创建事项
@@ -331,7 +329,7 @@ export function CreateTask({
           排期、提醒与说明
         </summary>
         <fieldset disabled={busy}>
-          <Timing draft={draft} set={set} />
+          <Timing preview={preview} set={set} />
           <label>
             说明
             <textarea
