@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse
 
 from app.core.types import iso
 from app.infrastructure import lan_scope
-from app.infrastructure.db import row_dicts
+from app.infrastructure.schema import row_dicts
 from app.infrastructure.uow import access
 from app.operations import transact
 

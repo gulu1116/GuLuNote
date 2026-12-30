@@ -9,8 +9,8 @@ import os
 from sqlalchemy import select, update, delete
 from app.core.types import uid, now, iso
 from app.core.errors import require
-from app.infrastructure.db import library_rows, row_dicts
-from app.infrastructure.schema import alembic_version, id_key
+from app.infrastructure.db import library_rows
+from app.infrastructure.schema import alembic_version, id_key, row_dicts
 from app.modules.notes import read as notes
 from app.modules.notes.schema import notes as nt
 from app.modules.catalog.schema import closure

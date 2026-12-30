@@ -24,6 +24,15 @@ TIME = DATETIME(fsp=6)
 TEXT = LONGTEXT(charset="utf8mb4", collation="utf8mb4_0900_bin")
 
 
+def row_dicts(rows, *, encode=None):
+    """Copy a SQL result into mutable records without rebuilding the column map for each row."""
+    keys = tuple(rows.keys())
+    for row in rows:
+        if encode is not None:
+            row = map(encode, row)
+        yield dict(zip(keys, row, strict=True))
+
+
 def id_key(value):
     """Match returned CHAR(36) IDs to caller keys using ascii_bin's PAD SPACE rule."""
     return value.rstrip(" ") if isinstance(value, str) else value

@@ -7,13 +7,12 @@ from uuid import UUID
 from sqlalchemy import Date, DateTime, select
 from app.core.types import canonical, digest
 from app.platform.files import FileFingerprint, file_fingerprint
-from app.infrastructure.schema import alembic_version, metadata, CHAR
+from app.infrastructure.schema import CHAR, alembic_version, metadata, row_dicts
 from app.modules.transfer.archive import sha, unpack, verify
 from .backup_compat import upgrade_snapshot, REVISIONS, ACTION_FIELDS, ACTION_TABLES, PROJECT_TABLES, WORKSPACE_TABLES, TOOLS_TABLES
 from .validation import valid, validate_history, validate_relationships, validate_tree
 
 EVENTS = "0020_event_history"
-FIELDS = "0019_object_fields"
 RECOVERY = "0018_note_recovery"
 HEAD = REVISIONS[-1]
 OLD = "0016_knowledge"
@@ -77,13 +76,17 @@ def columns(revision):
         omitted.update({"business_events", "library_history_epochs"})
         fields.update(ADDED)
     return {
-        name: [col for col in t.c if col.name not in fields.get(name, set())]
+        name: [col for col in t.c if col.name not in fields.get(name, ())]
         for name, t in metadata.tables.items()
         if name not in omitted
     }
 
 
 def schema(conn):
+    return checked_columns(conn)[0]
+
+
+def checked_columns(conn):
     revision = conn.execute(alembic_version.select()).scalar_one()
     fields = columns(revision)
     actual = {}
@@ -97,7 +100,13 @@ def schema(conn):
     valid(actual.keys() == set(fields) | {"alembic_version"}, "Unknown tables")
     for name, cols in fields.items():
         valid(actual[name] == {c.name for c in cols}, "Column mismatch: " + name)
-    return revision
+    return revision, fields
+
+
+def snapshot_rows(conn, query):
+    """Keep a single typed copy of each table or checkpoint batch."""
+    with conn.execute(query.execution_options(yield_per=128)) as rows:
+        return list(row_dicts(rows, encode=encode))
 
 
 def capture_active(conn, db, *, retain_files=True):
@@ -109,11 +118,11 @@ def capture_active(conn, db, *, retain_files=True):
 
 def capture(conn, root, *, retain_files=True):
     """Check every original. Keep only its fingerprint when no bytes will be published."""
-    revision = schema(conn)
+    revision, fields = checked_columns(conn)
     tables = {}
-    for name, cols in columns(revision).items():
-        rows = conn.execute(select(*cols).order_by(*metadata.tables[name].primary_key)).mappings()
-        tables[name] = [{k: encode(v) for k, v in row.items()} for row in rows]
+    for name, cols in fields.items():
+        data = select(*cols).order_by(*metadata.tables[name].primary_key)
+        tables[name] = snapshot_rows(conn, data)
     originals, files = {}, {}
     for a in tables["assets"]:
         if a["state"] == "ready":
@@ -130,12 +139,11 @@ def capture(conn, root, *, retain_files=True):
                 originals[key] = len(content), sha(content)
             else:
                 originals[key] = file_fingerprint(path, size_hint=a["bytes"])
-    check(tables, originals, revision)
+    check(tables, originals, revision, fields)
     return revision, tables, files if retain_files else originals
 
 
-def check(tables, originals, revision):
-    fields = columns(revision)
+def check(tables, originals, revision, fields):
     valid(set(tables) == set(fields), "Table mismatch")
     for name, cols in fields.items():
         valid(isinstance(tables[name], list), "Invalid rows: " + name)
@@ -236,7 +244,7 @@ def read_package(path):
             entry["path"]: (entry["bytes"], entry["sha256"])
             for entry in manifest["files"] if entry["path"] in files
         }
-        check(data, originals, revision)
+        check(data, originals, revision, columns(revision))
         for name, rows in sorted(data.items()):
             _key_rows(name, rows, _check_encoding)
         strip_authority(data)

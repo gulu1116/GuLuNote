@@ -5,7 +5,7 @@ from sqlalchemy.exc import NoResultFound
 from app import __version__
 from app.core.types import uid, now
 from app.core.errors import require
-from .schema import libraries, heads
+from .schema import heads, libraries, row_dicts
 from .runtime_gate import RuntimeGate
 
 
@@ -21,13 +21,6 @@ def require_head(head):
     """A pageable read requires its counters even when it returns no items."""
     if head["library_id"] is None:
         raise NoResultFound("Missing library head")
-
-
-def row_dicts(rows):
-    """Copy a SQL result into mutable records without rebuilding the column map for each row."""
-    keys = tuple(rows.keys())
-    for row in rows:
-        yield dict(zip(keys, row, strict=True))
 
 
 def library_rows(conn, lid, table, *filters):

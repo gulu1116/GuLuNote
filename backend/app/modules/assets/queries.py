@@ -1,6 +1,6 @@
 from sqlalchemy import select
 from app.core.types import iso
-from app.infrastructure.db import row_dicts
+from app.infrastructure.schema import row_dicts
 from .schema import assets, refs
 
 

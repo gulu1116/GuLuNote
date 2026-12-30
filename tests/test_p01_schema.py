@@ -58,6 +58,37 @@ def test_maintenance_verifies_the_captured_library_once(db, mode):
     assert len([s for s in calls if "FROM libraries" in s]) == 1
 
 
+def test_snapshot_rows_preserve_order_types_and_release_unfinished_reads(db, monkeypatch):
+    from sqlalchemy import select
+    from app.core.types import now
+    from app.infrastructure.schema import changes
+    from app.supervisor import inventory
+
+    with db.engine.begin() as conn:
+        lid = db.identity(conn)["id"]
+        stamp, item = now(), uid()
+        records = [dict(library_id=lid, entity_id=item, entity_type="note", action="create",
+                        seq=i, revision=1, created_at=stamp) for i in range(1, 514)]
+        conn.execute(changes.insert(), records)
+        ordered = select(changes).order_by(changes.c.seq)
+        expected = [dict(r, created_at=inventory.encode(stamp)) for r in records]
+        actual = inventory.snapshot_rows(conn, ordered)
+        assert actual == expected
+        assert list(actual[0]) == list(changes.c.keys())
+        original = inventory.encode
+
+        def fail(value):
+            if value == 130:
+                raise ValueError("stop mid-table")
+            return original(value)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(inventory, "encode", fail)
+            with pytest.raises(ValueError, match="stop mid-table"):
+                inventory.snapshot_rows(conn, ordered)
+        assert inventory.snapshot_rows(conn, ordered.offset(500)) == expected[500:]
+
+
 def test_candidate_changes_only_touch_supplied_keys_in_bounded_batches(db):
     from sqlalchemy import event, select
     from app.core.types import now

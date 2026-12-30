@@ -6,7 +6,7 @@ from sqlalchemy import select
 
 from app.core.errors import require
 from app.core.types import digest
-from app.infrastructure.db import row_dicts
+from app.infrastructure.schema import row_dicts
 from app.modules import features
 from app.modules.catalog.queries import paths_for
 from .schema import providers, rules

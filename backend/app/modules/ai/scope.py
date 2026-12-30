@@ -12,8 +12,7 @@ from app.platform.files import file_sha256
 from app.core.types import digest, digest_items
 from app.core.errors import Problem, require
 from app.infrastructure import lan_scope
-from app.infrastructure.db import row_dicts
-from app.infrastructure.schema import id_key, jobs
+from app.infrastructure.schema import id_key, jobs, row_dicts
 from app.infrastructure.uow import internal, access
 from app.modules import features
 from app.modules.catalog.queries import paths_for

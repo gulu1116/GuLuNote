@@ -13,7 +13,8 @@ from app.infrastructure.runtime_gate import atomic_json
 from app.platform.files import durable_write
 from .migrations import upgrade
 from .inventory import (
-    HEAD, capture, columns, convert, decode, encode, inventory, readback, schema, strip_authority,
+    HEAD, capture, checked_columns, columns, convert, decode, inventory, readback, snapshot_rows,
+    strip_authority,
 )
 from .validation import valid
 
@@ -125,8 +126,8 @@ def load(engine, snapshot, root: Path, checkpoints: Path, *, resume=False, progr
     )
     valid(root.resolve() == root and root.is_dir(), "Unsafe candidate root")
     with engine.connect() as conn:
-        valid(schema(conn) == revision, "Uncertain DDL, allocate a new candidate")
-    fields = columns(revision)
+        actual_revision, fields = checked_columns(conn)
+        valid(actual_revision == revision, "Uncertain DDL, allocate a new candidate")
     for name, rows in tables.items():
         table = metadata.tables[name]
         keys = [c.name for c in table.primary_key]
@@ -146,8 +147,7 @@ def load(engine, snapshot, root: Path, checkpoints: Path, *, resume=False, progr
                 query = select(*fields[name]).order_by(*table.primary_key).offset(offset)
                 if not path.exists() and not (resume and conn.execute(query.limit(1)).first()):
                     conn.execute(table.insert(), [decode(table, row) for row in batch])
-                read = conn.execute(query.limit(len(batch))).mappings()
-                actual = [{k: encode(v) for k, v in row.items()} for row in read]
+                actual = snapshot_rows(conn, query.limit(len(batch)))
                 valid(batch == actual, "Batch mismatch: " + name)
                 expected["result"] = digest(actual)
             if path.exists():
@@ -192,10 +192,10 @@ def build(db, snapshot, target, directory, *, at, resume=False):
         data["search_documents"] = [document(lid, row) for row in data["notes"]]
         with engine.begin() as conn:
             before = capture(conn, root, retain_files=False)[1]
-            fields = columns(revision)
+            fields = columns(revision) if revision != HEAD else None
             for name, rows in source.items():
                 old = before[name]
-                if revision != HEAD:
+                if fields is not None:
                     keys = [col.name for col in fields[name]]
                     old = [{k: row[k] for k in keys} for row in old]
                 valid(

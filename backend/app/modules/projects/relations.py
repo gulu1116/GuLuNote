@@ -7,8 +7,7 @@ from sqlalchemy.dialects.mysql import insert
 
 from app.core.errors import require
 from app.core.types import now
-from app.infrastructure.db import row_dicts
-from app.infrastructure.schema import id_key
+from app.infrastructure.schema import id_key, row_dicts
 from app.modules.reminders import service as reminders
 from app.modules.tasks.graph import task_event
 from app.modules.tasks.links import touch_tasks

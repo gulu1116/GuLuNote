@@ -3,12 +3,11 @@
 from collections import defaultdict
 
 from sqlalchemy import and_, case, func, select
-from app.infrastructure.db import row_dicts
 from app.infrastructure.uow import ReadContext
 from app.core.errors import Problem, require
 from app.core.types import canonical, iso
 from app.worker import ACTIVE_JOBS
-from app.infrastructure.schema import id_key, jobs, readable_epoch
+from app.infrastructure.schema import id_key, jobs, readable_epoch, row_dicts
 from app.modules.notes import read as notes
 from app.modules.notes.schema import notes as note_table
 from app.modules.notes.scope import validate_scope
