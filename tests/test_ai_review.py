@@ -280,6 +280,45 @@ def test_ai_stop_preserves_finished_attempts_and_only_cancels_its_own_jobs(clien
         assert statuses == [404] * len(invalid)
 
 
+def test_permission_change_pauses_jobs_without_cancelling_unrelated_answers(client, db):
+    from sqlalchemy import select
+    from app.infrastructure.schema import jobs
+    from app.modules.ai.schema import requests
+    from app.worker.queue import claim
+
+    enable(client)
+    pid = post(client, "/providers", display_name="模型", kind="mock").json()["data"]["id"]
+    note = post(client, "/notes", title="权限", markdown="保留内容").json()["data"]["id"]
+    active = confirmed_post(
+        client, "/ai/questions", provider_id=pid, question="内容",
+        scope={"kind": "selected_notes", "note_ids": [note]},
+    ).json()["data"]
+    assert claim(db)["id"] == active["job_id"]
+    check = post(client, f"/providers/{pid}/test", expected_revision="1").json()["data"]["job_id"]
+    with db.engine.begin() as conn:
+        row = conn.execute(select(requests).where(requests.c.id == active["request_id"])).mappings().one()
+        # Simulate broken links left in a historical snapshot. Only the mutually bound pair is live.
+        protected = [
+            dict(row, id=uid(), state="completed", result_json={"answer": "保留"}),
+            dict(row, id=uid(), library_id=uid()),
+            dict(row, id=uid(), epoch=uid()),
+            dict(row, id=uid(), job_id=check),
+        ]
+        conn.execute(requests.insert(), protected)
+
+    enable(client, False)
+    with db.engine.connect() as conn:
+        for old in protected:
+            assert conn.execute(select(requests).where(requests.c.id == old["id"])).mappings().one() == old
+        assert conn.scalar(select(requests.c.state).where(requests.c.id == active["request_id"])) == "cancelled"
+        rows = conn.execute(select(jobs.c.id, jobs.c.state, jobs.c.lease_token, jobs.c.last_error).where(
+            jobs.c.id.in_([active["job_id"], check])
+        ))
+        assert {k: (state, lease, error) for k, state, lease, error in rows} == {
+            k: ("needs_confirmation", None, "AUTHORIZATION_CHANGED") for k in (active["job_id"], check)
+        }
+
+
 def test_provider_edit_test_delete_and_job_listing(client, db):
     enable(client)
     p = post(client, "/providers", display_name="测试", kind="mock").json()["data"]

@@ -15,6 +15,7 @@ from app.infrastructure.schema import libraries, jobs
 from app.infrastructure.uow import locked_library
 from app.http import read_response, response, write_command
 from app.modules import features
+from app.modules.ai.request_jobs import ACTIVE_PAIR, current_pair
 from app.modules.ai.schema import rules, requests
 from app.modules.notes.history_limit import plan
 from app.worker.jobs import enqueue
@@ -153,10 +154,12 @@ def commit(tx, cmd):
             rules.c.library_id == tx.lid, rules.c.enabled.is_(True)
         ).values(enabled=False, revision=rules.c.revision + 1))
         ids = [jid for jid, _ in impact["jobs"]]
+        tx.conn.execute(update(requests).where(
+            current_pair(tx), ACTIVE_PAIR, jobs.c.id.in_(ids),
+        ).values(state="cancelled"))
         tx.conn.execute(update(jobs).where(jobs.c.id.in_(ids)).values(
             state="needs_confirmation", lease_token=None, last_error="AUTHORIZATION_CHANGED"
         ))
-        tx.conn.execute(update(requests).where(requests.c.job_id.in_(ids)).values(state="cancelled"))
     values, state = features.read(tx.conn, tx.library)
     job_ids = []
     pending = [(nid, item) for nid, item in impact["history"].items() if item["remove"]]
