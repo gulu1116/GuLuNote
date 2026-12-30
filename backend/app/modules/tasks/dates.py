@@ -198,15 +198,6 @@ def view_window(view, anchor, zone):
     return Window(start, stop, zone, view)
 
 
-def in_view(t, view, anchor, zone="Asia/Shanghai"):
-    if view == "all":
-        return True
-    if view == "none":
-        s, e = bounds(t, zone)
-        return not s and not e and t["plan_kind"] == "none"
-    return view_window(view, anchor, zone).matches(t, bounds(t, zone))
-
-
 def period(kind, start):
     try:
         return _period(kind, start)

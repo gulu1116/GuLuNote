@@ -1,6 +1,5 @@
 from datetime import date
 from api_client import post
-from app.modules.tasks.dates import in_view
 from asset_commands import upload
 
 
@@ -49,10 +48,17 @@ def test_calendar(client):
     rows = c.get("/api/v1/tasks?view=month&anchor_date=2026-10-23").json()["data"]["items"]
     assert len(rows) == 1
     assert rows[0]["due_date"] == "2026-11-01"
-    assert not in_view({"plan_kind": "none", "plan_start": None}, "day", date(2026, 10, 23))
-    assert in_view(
-        {"plan_kind": "day", "plan_start": date(2024, 2, 29)}, "month", date(2024, 2, 10)
-    )
+    unplanned = post(c, "/tasks", title="无计划").json()["data"]["id"]
+    leap = post(c, "/tasks", title="闰日", plan_kind="day", plan_start="2024-02-29").json()["data"]["id"]
+
+    def ids(view, anchor):
+        page = c.get("/api/v1/tasks", params={"view": view, "anchor_date": anchor}).json()["data"]
+        return {item["id"] for item in page["items"]}
+
+    assert unplanned not in ids("day", "2026-10-23")
+    assert ids("month", "2024-02-10") == {leap}
+    assert ids("none", "2024-02-29") == {unplanned}
+    assert ids("all", "2024-02-29") == {unplanned, leap, rows[0]["id"]}
 
 
 def test_attachment_filename_filters_cursor_and_detach(client):
