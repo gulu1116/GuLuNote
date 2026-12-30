@@ -14,25 +14,25 @@ from app.modules.projects.schema import areas
 from app.modules.resources.schema import clips, outcomes
 from app.modules.routines import focus, habits
 from app.modules.routines.schema import habit_checks, habits as goals
-from app.modules.tasks.dates import midnight
+from app.modules.tasks.dates import Clock, midnight
 from . import materials, retrieval
 from .periods import DAY, window
 
 MODULES = {
-    "occasion": ("occasions", "纪念日", ("纪念日", "倒数日", "倒计时", "生日", "周年")),
-    "habit": ("habits", "习惯打卡", ("习惯", "打卡", "坚持了")),
-    "focus": ("focus", "专注", ("专注", "番茄钟", "番茄时间")),
-    "clip": ("clips", "剪藏", ("剪藏", "稍后读", "待读", "阅读进度", "未读文章")),
+    "occasion": ("occasions_enabled", "纪念日", ("纪念日", "倒数日", "倒计时", "生日", "周年")),
+    "habit": ("habits_enabled", "习惯打卡", ("习惯", "打卡", "坚持了")),
+    "focus": ("focus_enabled", "专注", ("专注", "番茄钟", "番茄时间")),
+    "clip": ("clips_enabled", "剪藏", ("剪藏", "稍后读", "待读", "阅读进度", "未读文章")),
     "outcome": (None, "成果", ("交付物", "成果", "已交付")),
-    "area": ("projects", "领域", ("领域", "项目分区")),
+    "area": ("projects_enabled", "领域", ("领域", "项目分区")),
 }
 SOURCE_KINDS = set(MODULES)
 
 
-def _enabled(tx, kinds):
+def _enabled(tx, kinds, *keys):
     flags = {kind: MODULES[kind][0] for kind in kinds}
-    values = features.local(tx.conn, tx.library, *(key + "_enabled" for key in flags.values() if key))
-    return {kind for kind, key in flags.items() if not key or values[key + "_enabled"]}
+    values = features.local(tx.conn, tx.library, *keys, *(k for k in flags.values() if k))
+    return values, {kind for kind, key in flags.items() if not key or values[key]}
 
 
 def _item(kind, row, text, **meta):
@@ -41,9 +41,8 @@ def _item(kind, row, text, **meta):
     return materials.object_source(row, kind, MODULES[kind][1], text, meta, value)
 
 
-def _focus(tx, start, end):
+def _focus(tx, start, end, zone):
     # Use the report's exact midnight splits and pauses. Never expose linked target snapshots.
-    zone = features.setting(tx.conn, tx.library, "timezone")
     data = focus.summary(tx.conn, dict(id=tx.lid, timezone=zone), start, end - DAY, totals_only=True)
     latest = data["latest"]
     if not latest:
@@ -88,7 +87,7 @@ def _habits(tx, rows, start, end, today):
     return result
 
 
-def _query(tx, kind, ids, question, limit, start, end):
+def _query(tx, kind, ids, question, limit, start, end, zone):
     if kind == "occasion":
         table = occasions
         query = select(
@@ -126,7 +125,6 @@ def _query(tx, kind, ids, question, limit, start, end):
             func.left(table.c.excerpt, 1501).label("body"),
         ).where(table.c.archived.is_(False), table.c.note_id.is_(None), table.c.asset_id.is_(None))
         if start:
-            zone = features.setting(tx.conn, tx.library, "timezone")
             query = query.where(
                 table.c.created_at >= midnight(start, zone),
                 table.c.created_at < midnight(end, zone),
@@ -165,10 +163,12 @@ def _query(tx, kind, ids, question, limit, start, end):
     return query.order_by(table.c.id)
 
 
-def _matching(tx, kind, question, limit, today=None, start=None, end=None, ids=None):
+def _matching(tx, kind, question, limit, today, start, end, ids=None, *, zone=None):
+    if zone is None and (kind == "focus" or (kind == "clip" and start)):
+        zone = features.setting(tx.conn, tx.library, "timezone")
     if kind == "focus":
-        return _focus(tx, start, end)
-    query = _query(tx, kind, ids, question, limit, start, end)
+        return _focus(tx, start, end, zone)
+    query = _query(tx, kind, ids, question, limit, start, end, zone)
     if ids and kind in ("area", "clip", "outcome"):
         return _read_text(tx, query, kind)
     rows = tx.conn.execute(query).mappings().all()
@@ -234,11 +234,8 @@ def _text(kind, row):
     return _item(kind, row, text, partial=len(body) > 1500)
 
 
-def evidence(tx, question, today: date, limit=8) -> list[dict]:
-    if limit <= 0:
-        return []
-    question = retrieval.norm(question)
-    groups = []
+def read_context(tx, question, limit):
+    """Resolve the normalized question against one calendar and the requested local flags."""
     review = (
         "领域" not in question
         and "项目" not in question
@@ -247,20 +244,27 @@ def evidence(tx, question, today: date, limit=8) -> list[dict]:
             for t in ("最近状态", "最近的状态", "近期状态", "近况", "最近怎么样", "最近表现")
         )
     )
+    limits = {}
+    for kind, (_, _, terms) in MODULES.items():
+        if any(t in question for t in terms):
+            limits[kind] = limit
+        elif review and kind in ("habit", "focus"):
+            limits[kind] = min(limit, 2)
+    settings, enabled = _enabled(tx, limits, "timezone", "projects_enabled")
+    clock = Clock(settings["timezone"])
+    today = clock.today
     period = window(question, today)
-    wanted = {k: any(t in question for t in terms) for k, (_, _, terms) in MODULES.items()}
-    enabled = _enabled(tx, (k for k in wanted if wanted[k] or (review and k in ("habit", "focus"))))
-    for kind, explicit in wanted.items():
+    groups = []
+    for kind, cap in limits.items():
         if kind not in enabled:
             continue
         start, end = period[1:] if period else (None, None)
         if not period and kind in ("habit", "focus"):
             start, end = today - 6 * DAY, today + DAY
-        groups.append(
-            _matching(tx, kind, question, limit if explicit else min(limit, 2), today, start, end)
-        )
+        groups.append(_matching(tx, kind, question, cap, today, start, end, zone=clock.timezone))
     # Interleave modules so a long reading list cannot crowd out other requested facts.
-    return [e for group in zip_longest(*groups) for e in group if e][:limit]
+    evidence = [e for group in zip_longest(*groups) for e in group if e][:limit]
+    return clock, period, settings["projects_enabled"], evidence
 
 
 def _period(kind, e):
@@ -289,7 +293,7 @@ def validator(tx, evidence, *, card=False):
     for e in evidence:
         if e.get(source_key) and (key := _period(e.get(kind_key), e)):
             groups[key].setdefault(e[source_key], e)
-    enabled = _enabled(tx, {key[0] for key in groups})
+    _, enabled = _enabled(tx, {key[0] for key in groups})
     rows = {}
 
     def valid(e):

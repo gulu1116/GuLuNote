@@ -1,10 +1,12 @@
-from datetime import date
+from datetime import date, datetime
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from sqlalchemy import select
 
 from app.core.types import uid
 from app.infrastructure.uow import locked_tx
-from app.modules.ai import global_extras as extras, knowledge_sources
+from app.modules.ai import global_context, global_extras as extras, knowledge_sources, retrieval, sources
 from app.modules.ai.schema import citations
 from api_client import get
 from settings_commands import batch, preview
@@ -17,10 +19,17 @@ from time_commands import F, H, change, goal, post
 TODAY = date(2026, 11, 24)
 
 
+def local_evidence(tx, question, limit=8):
+    with patch("app.modules.tasks.dates.now", return_value=datetime(2026, 11, 24, 4)):
+        clock, _, _, rows = extras.read_context(tx, retrieval.norm(question), limit)
+        assert clock.today == TODAY
+        return rows
+
+
 def lookup(db, question, limit=8):
     with db.engine.begin() as conn:
         tx = locked_tx(db, conn)
-        results = extras.evidence(tx, question, TODAY, limit)
+        results = local_evidence(tx, question, limit)
         valid = extras.validator(tx, results)
         assert len(results) <= limit and all(valid(e) for e in results)
         snapshots = knowledge_sources.snapshot(tx, results)
@@ -60,7 +69,7 @@ def test_batch_checks_keep_individual_excerpts_periods_and_permission_changes(cl
         post(client, "/api/v1/occasions", title=label, target_date="2020-11-24", recurrence="yearly")
     with db.engine.begin() as conn:
         tx = locked_tx(db, conn)
-        selected = extras.evidence(tx, "今天的纪念日和领域", TODAY)
+        selected = local_evidence(tx, "今天的纪念日和领域")
         assert len(selected) == 6
         rows = knowledge_sources.snapshot(tx, selected)
         occasion = next(row for row in rows if row["kind"] == "occasion")
@@ -80,6 +89,28 @@ def test_batch_checks_keep_individual_excerpts_periods_and_permission_changes(cl
         after = knowledge_sources.inspect(locked_tx(db, conn), rows)
     assert all(r["status"] == ("missing" if r["kind"] == "area" else "current") for r in after)
     assert counts == [1, 1]
+
+
+def test_weekly_fallback_keeps_explicit_extra_dates_and_reads_one_set_of_flags(client, clock, sql_calls):
+    clock("2026-11-24T12:00")
+    post(client, H, action="create", title="散步")
+    db = client.app.state.db
+    with db.engine.begin() as conn:
+        tx = locked_tx(db, conn)
+        query = sources.eligible(tx, {"kind": "all", "include_global": True})
+        for period, week, start, end in [
+            ("", "2026-11-23", "2026-11-18", "2026-11-25"),
+            ("本 周", "2026-11-23", "2026-11-23", "2026-11-30"),
+            ("今天", "2026-11-24", "2026-11-24", "2026-11-25"),
+        ]:
+            text = period + "的 习 惯、剪藏、专注和领域"
+            cmd = SimpleNamespace(question=text, workflow="weekly")
+            sql_calls.clear()
+            _, _, rows, context, _ = global_context.collect(tx, cmd, query, retrieval.terms(text))
+            assert context["range_start"] == week
+            [meta] = [e["metadata_json"] for e in rows if e["source_kind"] == "habit"]
+            assert (meta["start"], meta["end"]) == (start, end)
+            assert sum("FROM app_settings" in sql for sql in sql_calls) == 1
 
 
 def test_clippings_and_text_only_outcomes(client, db):

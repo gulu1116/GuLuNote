@@ -5,7 +5,6 @@ import re
 
 from sqlalchemy import select
 
-from app.modules import features
 from app.modules.projects.schema import project_links, projects
 from app.modules.tasks import dates
 from app.modules.tasks.schema import task_links, tasks
@@ -50,12 +49,11 @@ def _mentioned(name, question, project_intent, today):
 
 
 def collect(tx, cmd, note_query, terms):
-    settings = features.local(tx.conn, tx.library, "timezone", "projects_enabled")
-    clock = dates.Clock(settings["timezone"])
-    today, zone = clock.today, clock.timezone
     question = retrieval.norm(cmd.question)
-    period = window(question, today)
+    clock, period, projects_enabled, extras = global_extras.read_context(tx, question, EXTRA_LIMIT)
+    today, zone = clock.today, clock.timezone
     if cmd.workflow == "weekly" and not period:
+        # Extra modules keep their own default windows when the question has no dates.
         period = window("本周", today)
     context = dict(today=str(today), timezone=zone)
     interval = None
@@ -77,8 +75,6 @@ def collect(tx, cmd, note_query, terms):
     project_intent = bool(re.search(r"项目|领域|project", question))
     task_summary = bool(summary and re.search(r"任务|待办|事项|tasks?", question))
     tasks_only = task_summary and not re.search(r"笔记|日记|速记|项目|领域|关联|全局", question)
-    extras = global_extras.evidence(tx, cmd.question, today, limit=EXTRA_LIMIT)
-    projects_enabled = settings["projects_enabled"]
     link = project_links.c
     current = link.library_id == tx.lid
     area_ids = {
