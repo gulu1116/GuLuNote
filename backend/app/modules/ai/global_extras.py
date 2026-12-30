@@ -56,20 +56,14 @@ def _focus(tx, start, end):
 
 
 def _habits(tx, rows, start, end, today):
-    checked = {}
-    for hid, day in tx.conn.execute(
-        select(habit_checks.c.habit_id, habit_checks.c.day).where(
-            habit_checks.c.library_id == tx.lid,
-            habit_checks.c.habit_id.in_([r["id"] for r in rows]),
-            habit_checks.c.day >= start,
-            habit_checks.c.day < end,
-        )
-    ):
-        checked.setdefault(hid, set()).add(day)
+    checked = habits.records(
+        tx.conn, tx.lid, habit_checks.c.habit_id.in_([r["id"] for r in rows]),
+        habit_checks.c.day >= start, habit_checks.c.day < end,
+    )
     result = []
     for row in rows:
-        days = [d for d in habits.span(start, end - DAY) if habits.planned(row, d)]
-        hits = [d for d in days if d in checked.get(row["id"], ())]
+        days = list(habits.planned_days(row, start, end - DAY))
+        hits = [d for d in days if d in checked[row["id"]]]
         due = sum(d <= today for d in days)
         state = "暂停中" if row["status"] == "paused" else "启用"
         text = (

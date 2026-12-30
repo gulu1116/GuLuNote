@@ -99,6 +99,28 @@ def test_habit_aggregates_skip_remarks_and_respect_the_report_cutoff(client, clo
     assert "habit_checks.day BETWEEN" in reads[-1]
 
 
+def test_habit_mutations_scope_reads_and_keep_exact_ids(client, clock, sql_calls):
+    def run(action, status=200, **fields):
+        sql_calls.clear()
+        item = post(client, H, status, action=action, **fields)
+        return item, [q for q in sql_calls if "FROM habits " in q]
+
+    first, _ = run("create", title="First")
+    second, created = run("create", title="Second")
+    _, changed = run("check", id=second["id"], revision=1, day="2026-11-24", done=True)
+    for missing in [first["id"] + " ", "无效🌱", "", None]:
+        run("pause", 404, id=missing, revision=1)
+    run("up", 422, id=first["id"], revision=1)
+    run("down", 422, id=second["id"], revision=2)
+    run("up", id=second["id"], revision=2)
+    rows = get(client, H)["targets"]
+    assert [(r["id"], r["revision"]) for r in rows] == [(second["id"], 3), (first["id"], 2)]
+    _, settings = run("settings", diary="ask")
+    assert len(created) == 1 and "habits.position" in created[0] and "habits.rules" not in created[0]
+    assert len(changed) == 1 and "habits.id =" in changed[0]
+    assert not settings
+
+
 def test_weekdays_rules_and_undo(client, clock):
     clock("2026-11-26T12:00")
     post(client, H, action="create", title="Reading", weekdays=[0, 2, 4], start_day="2026-11-23")
@@ -137,10 +159,16 @@ def test_streak_repair_and_diary_consent(client, clock, db, sql_calls):
     post(client, H + "/diary", day="2026-11-21")
     assert sum("FROM period_bindings" in q for q in sql_calls) == 1
     assert sum("FROM notes " in q and "notes.state" in q for q in sql_calls) == 1
+    assert any("FROM habit_checks" in q and "habit_checks.day =" in q for q in sql_calls)
     change(client, "archive")
-    impact = goal(client)["impact"]
+    row = goal(client)
+    impact = row["impact"]
     assert impact["count"] == 6 and impact["dates"] == ["2026-11-21"]
-    change(client, "purge", preview=impact["preview"])
+    post(client, H, 409, action="purge", id=row["id"], revision=row["revision"], preview="stale")
+    assert goal(client) == row
+    sql_calls.clear()
+    post(client, H, action="purge", id=row["id"], revision=row["revision"], preview=impact["preview"])
+    assert any("FROM habit_checks" in q and "habit_checks.habit_id =" in q for q in sql_calls)
     assert not get(client, H)["targets"]
     with db.engine.connect() as conn:
         assert "已完成 · Walk" in conn.scalar(select(notes.c.markdown).where(notes.c.id == key))

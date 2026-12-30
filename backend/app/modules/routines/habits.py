@@ -5,7 +5,7 @@ from datetime import date, timedelta
 import re
 from typing import Literal
 from pydantic import Field
-from sqlalchemy import case, delete, null, select, update
+from sqlalchemy import case, delete, func, null, select, update
 from sqlalchemy.dialects.mysql import insert
 
 from app.core.errors import require
@@ -53,12 +53,9 @@ def store(tx, key, data):
     )
 
 
-def rows(conn, lid):
-    return (
-        conn.execute(select(h).where(h.c.library_id == lid).order_by(h.c.position, h.c.id))
-        .mappings()
-        .all()
-    )
+def rows(conn, lid, *scope, columns=(h,)):
+    query = select(*columns).where(h.c.library_id == lid, *scope).order_by(h.c.position, h.c.id)
+    return conn.execute(query).mappings().all()
 
 
 def records(conn, lid, *scope, visible=()):
@@ -85,6 +82,11 @@ def span(start, end):
     return (start + DAY * i for i in range((end - start).days + 1))
 
 
+def planned_days(row, start, end):
+    days = span(max(start, row["start_day"]), min(end, row["end_day"] or end))
+    return (day for day in days if planned(row, day))
+
+
 def streaks(row, checked, end, today):
     current = longest = 0
     last = None
@@ -92,7 +94,7 @@ def streaks(row, checked, end, today):
 
     def missed(until):
         # One missed planned day breaks a run. Ignore unscheduled days and unfinished today.
-        return last and last < until and any(planned(row, d) for d in span(last + DAY, until))
+        return last and last < until and any(planned_days(row, last + DAY, until))
 
     for day in sorted(checked):
         if day > end:
@@ -116,14 +118,12 @@ def _summary(goals, checks, start, end, today, *, totals_only=False):
         key = row["id"]
         checked = checks[key]
         due = done = 0
-        for day in span(max(start, row["start_day"]), min(end, row["end_day"] or end)):
-            if planned(row, day):
-                stats = days[day]
-                hit = day in checked
-                due += 1
-                done += hit
-                stats["due"] += 1
-                stats["done"] += hit
+        for day in planned_days(row, start, end):
+            hit = day in checked
+            due += 1
+            done += hit
+            days[day]["due"] += 1
+            days[day]["done"] += hit
         if not totals_only:
             targets.append(dict(
                 id=key, title=row["title"], start_day=str(row["start_day"]), area_id=row["area_id"],
@@ -151,10 +151,10 @@ def summary(conn, library, start, end, *, totals_only=False):
 
 def diary_refs(conn, lid):
     refs = defaultdict(list)
-    for key, data in conn.execute(
-        select(p.c.kind, p.c.data).where(p.c.library_id == lid, p.c.kind.like("day/%"))
+    for key, ids in conn.execute(
+        select(p.c.kind, p.c.data["ids"]).where(p.c.library_id == lid, p.c.kind.like("day/%"))
     ):
-        for hid in data["ids"]:
+        for hid in ids:
             refs[hid].append(key[4:])
     return refs
 
@@ -224,7 +224,6 @@ def snapshot(conn, library, clock, flags, week, month):
 
 def change(tx, cmd, clock, flags):
     today = clock.today
-    goals = rows(tx.conn, tx.lid)
     if cmd.action == "settings":
         require(
             cmd.diary == "off" or flags["period_enabled"],
@@ -234,8 +233,16 @@ def change(tx, cmd, clock, flags):
         )
         store(tx, "diary", cmd.diary)
         return {}
-    row = next((r for r in goals if r["id"] == cmd.id), None)
     if cmd.action != "create":
+        if cmd.id is None or not cmd.id.isascii():
+            # MySQL cannot compare a Unicode parameter with this ASCII column.
+            goals = ()
+        elif cmd.action in ("up", "down"):
+            goals = rows(tx.conn, tx.lid, columns=(h.c.id, h.c.position, h.c.revision))
+        else:
+            goals = rows(tx.conn, tx.lid, h.c.id == cmd.id)
+        # The original command matched IDs exactly, including any trailing spaces.
+        row = next((r for r in goals if r["id"] == cmd.id), None)
         require(row, "NOT_FOUND", "目标已不存在。", 404)
     if cmd.action == "check":
         day = cmd.day
@@ -288,6 +295,9 @@ def change(tx, cmd, clock, flags):
         )
         if cmd.action == "create":
             key = uid()
+            position = tx.conn.scalar(
+                select(func.coalesce(func.max(h.c.position), -1) + 1).where(h.c.library_id == tx.lid)
+            )
             tx.conn.execute(
                 h.insert().values(
                     **fields,
@@ -297,7 +307,7 @@ def change(tx, cmd, clock, flags):
                     revision=1,
                     rules=[{"from": str(start), "weekdays": days}],
                     breaks=[],
-                    position=goals[-1]["position"] + 1 if goals else 0,
+                    position=position,
                 )
             )
             tx.event("habit", key, "create", None, 1)
@@ -335,7 +345,7 @@ def change(tx, cmd, clock, flags):
         require(
             row["status"] == "archived"
             and cmd.preview
-            == impact(row, records(tx.conn, tx.lid), diary_refs(tx.conn, tx.lid))["preview"],
+            == impact(row, records(tx.conn, tx.lid, c.c.habit_id == cmd.id), diary_refs(tx.conn, tx.lid))["preview"],
             "PREVIEW_REQUIRED",
             "请先归档并核对清除范围。",
         )
@@ -421,11 +431,11 @@ def journal(tx, cmd, clock, flags):
     old = prefs(tx.conn, tx.lid, key)
     lines = {}
     goals = rows(tx.conn, tx.lid)
-    checks = records(tx.conn, tx.lid)
+    checks = records(tx.conn, tx.lid, c.c.day == day)
     for row in goals:
         if planned(row, day):
             title = re.sub(r"([^\w\s])", r"\\\1", " ".join(row["title"].split()))
-            status = "已完成" if day in checks[row["id"]] else "待完成"
+            status = "已完成" if row["id"] in checks else "待完成"
             lines[row["id"]] = f"- {status} · {title}"
     title = "## 今日打卡"
     match = re.search(r"^## 今日打卡\n\n.*?\n\n---$", body, re.M | re.S)
