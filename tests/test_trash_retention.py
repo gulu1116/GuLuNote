@@ -232,6 +232,82 @@ db.engine.dispose()
         assert set(conn.scalars(select(goals.c.note_id))) == {active, recent}
 
 
+def test_card_withdrawal_keeps_other_kinds_personal_text_and_unrelated_originals(db):
+    from app.infrastructure.uow import locked_tx
+    from app.modules.ai.schema import knowledge_cards as cards
+    from app.modules.ai.withdrawal import forget
+
+    with db.engine.begin() as conn:
+        tx = locked_tx(db, conn)
+        common = dict(library_id=tx.lid, epoch=tx.epoch, created_at=now(), updated_at=now(),
+                      request_id=uid(), body="generated", revision=1, title="review",
+                      kind="study", scope_json={}, note_id=None)
+        for kind in ("note", "habit", "pdf"):
+            key = 'x%_\\a"' + kind
+            hit = dict(kind=kind, id=key, note_id=key if kind == "note" else uid(), title="target")
+            keep = dict(kind="task", id=key if kind != "note" else uid(), note_id=uid(), title="keep")
+            older = dict(body="old", sources=[keep, hit])
+            other = dict(body="keep", sources=[keep])
+            rows = []
+            for label in ("live", "old", "unrelated", "owner"):
+                owner = label == "owner" and kind == "note"
+                history = [other, older] if label == "old" else [other]
+                rows.append(dict(common, id=uid(), slot=kind+label, note_id=key if owner else None,
+                                 sources_json=[keep, hit] if label == "live" else [keep],
+                                 payload_json=dict(user_notes=key, history=history)))
+            conn.execute(cards.insert(), rows)
+            forget(tx, kind, [uid(), key])
+            query = select(cards).where(cards.c.request_id == common["request_id"])
+            actual = {r.slot: r for r in conn.execute(query)}
+            for item in rows:
+                slot = item["slot"]
+                row = actual[slot]
+                cleared = slot.endswith("live") or item["note_id"] == key
+                assert row.body == ("" if cleared else "generated")
+                assert row.revision == 1 + (cleared or slot.endswith("old"))
+                assert row.payload_json["user_notes"] == key and row.payload_json["history"] == [other]
+                assert row.sources_json[0] == keep
+                if slot.endswith("live"):
+                    assert row.sources_json[1]["title"] == "来源已删除"
+
+
+def test_withdrawal_skips_unrelated_payloads_and_matches_each_padded_batch(db):
+    from sqlalchemy import event
+    from app.infrastructure.uow import locked_tx
+    from app.modules.ai.schema import knowledge_cards as cards, batches
+    from app.modules.ai.withdrawal import delete_notes
+
+    with db.engine.begin() as conn:
+        tx = locked_tx(db, conn)
+        common = dict(library_id=tx.lid, epoch=tx.epoch, created_at=now())
+        a, b, other = uid(), uid(), uid()
+        ref = dict(note_id=other, title=a)
+        for nid in (a, b, other):
+            conn.execute(cards.insert().values(
+                **common, id=uid(), request_id=uid(), kind="study", title=a, slot="review",
+                note_id=None, sources_json=[dict(note_id=nid)], scope_json={}, body=a,
+                payload_json={"user_notes": a}, revision=1, updated_at=now()))
+            conn.execute(batches.insert().values(
+                **common, id=uid(), provider_id=uid(),
+                items_json=[ref, dict(note_id=nid + "  ", title=nid)]))
+
+        fetched = []
+
+        def watch(c, cursor, sql, *args):
+            if sql.startswith("SELECT") and ("FROM knowledge_cards" in sql or "FROM ai_organization_batches" in sql):
+                fetched.append(cursor.rowcount)
+
+        event.listen(conn, "after_cursor_execute", watch)
+        delete_notes(tx, [a, b])
+        event.remove(conn, "after_cursor_execute", watch)
+        results = list(conn.scalars(select(batches.c.items_json)))
+        assert all(items[0] == ref for items in results)
+        assert {s["note_id"]: s["title"] for _, s in results} == {
+            a + "  ": "已删除笔记", b + "  ": "已删除笔记", other + "  ": other,
+        }
+        assert fetched == [2, 2]
+
+
 def test_permanent_folder_deletion_keeps_unrelated_sources_and_personal_text(client, db, sql_calls):
     from app.modules.ai.schema import batches, knowledge_cards as cards
     from app.infrastructure.schema import tombstones

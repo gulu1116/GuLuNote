@@ -1,10 +1,29 @@
 """Redact generated output when its original source has been deleted."""
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import bindparam, delete, func, select, text, update
 
 from app.infrastructure.schema import id_key, jobs
 from app.modules.assets.schema import assets
 from .schema import analyses, batches, citations, documents, events, knowledge_cards as cards, operations, requests
+
+
+STUDY_UNAVAILABLE = "来源不可用的回顾卡"
+
+
+def personal_fields(payload):
+    return {k: v for k, v in payload.items()
+            if k in {"user_notes", "paused", "due_date", "interval", "scope_ref"}}
+
+
+def _references(document, path, ids):
+    # Only a prefilter. Match kind, exact IDs and revision order on the original JSON.
+    # MySQL 8.4 can lose correlated JSON_TABLE matches when EXISTS becomes a semijoin.
+    source = text(":path COLUMNS (source_id LONGTEXT COLLATE utf8mb4_bin PATH '$')").bindparams(
+        bindparam("path", path, unique=True)
+    )
+    keys = func.json_table(document, source).table_valued("source_id")
+    match = select(1).select_from(keys).where(func.rtrim(keys.c.source_id).in_(ids))
+    return match.limit(1).scalar_subquery().is_not(None)
 
 
 def forget(tx, kind, ids):
@@ -17,9 +36,16 @@ def forget(tx, kind, ids):
         if source.get("kind") == kind:
             return source.get("id")
 
-    for card in tx.conn.execute(select(
-        cards.c.id, cards.c.note_id, cards.c.kind, cards.c.sources_json, cards.c.payload_json, cards.c.revision
-    ).where(cards.c.library_id == tx.lid)):
+    c = cards.c
+    field = "note_id" if kind == "note" else "id"
+    targets = [id_key(id) for id in order]
+    related = _references(c.sources_json, "$[*]." + field, targets) | _references(
+        c.payload_json, "$.history[*].sources[*]." + field, targets
+    )
+    if kind == "note":
+        related |= c.note_id.in_(ids)
+    query = select(c.id, c.note_id, c.kind, c.sources_json, c.payload_json, c.revision)
+    for card in tx.conn.execute(query.where(c.library_id == tx.lid, related)):
         current = {key(s) for s in card.sources_json} & order.keys()
         if kind == "note" and card.note_id in order:
             current.add(card.note_id)
@@ -42,9 +68,8 @@ def forget(tx, kind, ids):
                 for s in card.sources_json
             ]
             if card.kind == "study":
-                values["title"] = "来源不可用的回顾卡"
-            payload = {k: v for k, v in payload.items()
-                       if k in {"user_notes", "paused", "due_date", "interval", "scope_ref"}}
+                values["title"] = STUDY_UNAVAILABLE
+            payload = personal_fields(payload)
             payload["source_deleted"] = True
         tx.conn.execute(update(cards).where(cards.c.id == card.id).values(
             **values, revision=card.revision + len(changed), payload_json={**payload, "history": history}))
@@ -76,8 +101,11 @@ def delete_notes(tx, ids):
     invalidate(tx, "note", ids)
     tx.conn.execute(delete(operations).where(operations.c.note_id.in_(ids)))
     selected = set(map(id_key, ids))
-    for bid, items in tx.conn.execute(select(batches.c.id, batches.c.items_json)
-                                      .where(batches.c.library_id == tx.lid)):
+    c = batches.c
+    query = select(c.id, c.items_json).where(
+        c.library_id == tx.lid, _references(c.items_json, "$[*].note_id", selected)
+    )
+    for bid, items in tx.conn.execute(query):
         if any(id_key(item["note_id"]) in selected for item in items):
             tx.conn.execute(update(batches).where(batches.c.id == bid).values(items_json=[
                 {**item, "title": "已删除笔记"} if id_key(item["note_id"]) in selected else item

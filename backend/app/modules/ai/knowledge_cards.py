@@ -16,6 +16,7 @@ from . import knowledge_sources, sources
 from .collections import member_ids
 from .history import readable
 from .schema import knowledge_cards as cards, collections
+from .withdrawal import STUDY_UNAVAILABLE, personal_fields
 
 
 def project_context(tx, row, cache):
@@ -66,7 +67,7 @@ def get(tx, id, *columns):
 
 
 def missing_title(kind, title):
-    return "来源不可用的回顾卡" if kind == "study" else title
+    return STUDY_UNAVAILABLE if kind == "study" else title
 
 
 def matches(tx, query, term):
@@ -147,14 +148,9 @@ def _detail(tx, row, projects):
     changed = any(e["status"] == "changed" for e in evidence)
     payload = dict(row["payload_json"])
     history = payload.pop("history", [])
-    if missing:
-        payload = {
-            k: v
-            for k, v in payload.items()
-            if k in {"user_notes", "paused", "due_date", "interval", "scope_ref"}
-        }
     data = {k: row[k] for k in ["id", "kind", "title", "note_id", "request_id", "scope_json"]}
     if missing:
+        payload = personal_fields(payload)
         data["title"] = missing_title(row["kind"], row["title"])
     data.update(
         body="" if missing else row["body"],
