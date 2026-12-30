@@ -5,6 +5,7 @@ import logging
 import secrets
 import time
 import os
+from contextlib import asynccontextmanager
 from logging.handlers import RotatingFileHandler
 from urllib.parse import urlparse
 from importlib import import_module
@@ -27,14 +28,31 @@ from app.operations import lookup
 from app.worker import queue
 
 
+@asynccontextmanager
+async def _lifespan(app):
+    try:
+        yield
+    finally:
+        app.state.db.engine.dispose()
+
+
 def create_app(config=None, management=False, lan=False):
     require(not (management and lan), "LOCAL_ONLY", "LAN cannot manage the server", 403)
-    config = config or Config.load()
-    db = Database(config)
+    db = Database(config or Config.load())
+    try:
+        return _build_app(db, management, lan)
+    except BaseException:
+        # Verification may already have opened a connection before ASGI takes ownership.
+        db.engine.dispose()
+        raise
+
+
+def _build_app(db, management, lan):
+    config = db.config
     db.gate.check()
     db.verify()
     session_secret(config.root)
-    app = FastAPI(title="GuLuNote", version=__version__)
+    app = FastAPI(title="GuLuNote", version=__version__, lifespan=_lifespan)
     app.state.db = db
     app.state.management = management
     logger = logging.getLogger("gulunote")

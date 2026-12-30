@@ -45,6 +45,38 @@ def test_catalog_initialization_only_adds_missing_roots(db):
     assert contents() == restored
 
 
+def test_api_shutdown_releases_idle_connections_and_allows_reentry(db):
+    from fastapi.testclient import TestClient
+    from app.main import create_app
+
+    app = create_app(db.config, management=True)
+    for _ in range(2):
+        pool = app.state.db.engine.pool
+        with TestClient(app) as client:
+            assert client.get("/api/v1/bootstrap").status_code == 200
+            assert pool.checkedin() > 0
+        assert pool.checkedout() == pool.checkedin() == 0
+
+
+def test_failed_app_initialization_releases_its_database(db, monkeypatch):
+    from app.infrastructure.db import Database
+    from app.main import create_app
+
+    pools = []
+    verify = Database.verify
+
+    def reject(instance):
+        verify(instance)
+        pools.append(instance.engine.pool)
+        raise RuntimeError("invalid suite")
+
+    monkeypatch.setattr(Database, "verify", reject)
+    with pytest.raises(RuntimeError, match="invalid suite"):
+        create_app(db.config)
+    assert len(pools) == 1
+    assert pools[0].checkedout() == pools[0].checkedin() == 0
+
+
 def test_atomic_replay_and_epoch(db):
     with db.engine.connect() as c:
         epoch = db.identity(c)["epoch"]
