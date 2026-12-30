@@ -13,8 +13,8 @@ import {
 } from "./types";
 
 type Tag = { id: string; name: string; revision: string };
-type Root = { id: string; root_folder_id: string; code: Section };
-type Directory = { roots: Root[]; folders: Map<string, any> };
+export type SectionRoot = { id: string; root_folder_id: string; code: Section };
+type Directory = { roots: SectionRoot[]; folders: Map<string, any> };
 
 export let state: LibraryData;
 export let folderHeads = new Map<string, any>();
@@ -36,7 +36,7 @@ export function publish(
 
 export function readFolder(
   f: any,
-  roots: Root[],
+  roots: SectionRoot[],
   epoch: string,
   revision: string,
 ): Folder {

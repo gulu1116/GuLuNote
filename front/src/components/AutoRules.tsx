@@ -1,9 +1,11 @@
 import { ask } from "../lib/confirm";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import "../styles/automation.css";
 import { api, write, connect, recoveryScope } from "../data/session";
 import { useLibrary } from "../data/context";
+import type { SectionRoot } from "../data/listing";
+import { sectionNames } from "../data/types";
 import { folderPath } from "../lib/domain";
 import { type Provider } from "../lib/providers";
 import { ErrorMessage, Modal } from "./Primitives";
@@ -22,7 +24,6 @@ type Rule = {
   approved: boolean;
   daily_limit: number;
 };
-type Root = { code: string; root_folder_id: string };
 const empty = {
   name: "",
   source_folder_id: "",
@@ -64,15 +65,14 @@ export function AutoRules({
   onEnable,
   saving,
 }: {
-  onEnable?: (scope: "ai" | "automation") => void;
-  saving?: boolean;
+  onEnable: (scope: "ai" | "automation") => void;
+  saving: boolean;
 }) {
   const { data } = useLibrary();
   const [rules, setRules] = useState<Listing>(),
     [providers, setProviders] = useState<Provider[]>([]),
-    [roots, setRoots] = useState<Root[]>([]);
-  const [form, setForm] = useState(empty),
-    [open, setOpen] = useState(false),
+    [roots, setRoots] = useState<SectionRoot[]>([]);
+  const [form, setForm] = useState<typeof empty>(),
     [preview, setPreview] = useState<{ rule: Rule; view: Preview }>();
   const [error, setError] = useState(""),
     [message, setMessage] = useState(""),
@@ -83,7 +83,7 @@ export function AutoRules({
     const [r, p, s] = await Promise.all([
       api<Listing>(endpoint),
       api<{ items: Provider[] }>("/providers"),
-      api<{ items: Root[] }>("/sections"),
+      api<{ items: SectionRoot[] }>("/sections"),
       connect(),
     ]);
     if (run !== generation.current) return;
@@ -103,25 +103,53 @@ export function AutoRules({
     };
   }, []);
   const canManage = rules?.can_manage;
-  const verified = (id: string) => !!rules?.verified.includes(id);
-  const ready = (id: string) => rules?.automation && verified(id);
-  const folders = [
-    ...roots.map((r) => ({
-      id: r.root_folder_id,
-      label: (
-        {
-          work: "工作",
-          study: "学习",
-          life: "生活",
-          inbox: "待整理",
-        } as Record<string, string>
-      )[r.code],
-    })),
-    ...data!.folders.map((f) => ({
-      id: f.id,
-      label: folderPath(data!.folders, f.id, f.section),
-    })),
-  ];
+  const verified = useMemo(() => new Set(rules?.verified), [rules]);
+  const services = useMemo(() => {
+    const names = new Map<string, string>();
+    for (const p of providers) {
+      if (names.has(p.id)) continue;
+      const label = [p.display_name, p.kind === "mock" ? "模拟服务" : p.model];
+      names.set(p.id, label.filter(Boolean).join(" · "));
+    }
+    return names;
+  }, [providers]);
+  const ready = (id: string) => rules?.automation && verified.has(id);
+  const inbox = roots.find((r) => r.code === "inbox")?.root_folder_id;
+  const folders = data!.folders;
+  const source = form?.source_folder_id;
+  const options = useMemo(() => {
+    const names = new Map<string, string>();
+    const source_folder_id: ReactNode[] = [], target_folder_id: ReactNode[] = [];
+    const excluded = new Set([source, inbox]);
+    for (const f of folders) if (f.section === "inbox") excluded.add(f.id);
+    function add(id: string, label: string) {
+      if (!names.has(id)) names.set(id, label);
+      if (source === undefined) return;
+      const option = <option key={id} value={id}>{label}</option>;
+      source_folder_id.push(option);
+      if (!excluded.has(id)) target_folder_id.push(option);
+    }
+    for (const r of roots) add(r.root_folder_id, sectionNames[r.code]);
+    for (const f of folders) add(f.id, folderPath(folders, f.id, f.section));
+    return { names, source_folder_id, target_folder_id };
+  }, [folders, roots, inbox, source]);
+  const folderInput = (
+    field: "source_folder_id" | "target_folder_id", label: string, placeholder: string,
+  ) => form && (
+    <label>
+      {label}
+      <select
+        className="form-input"
+        required
+        aria-label={"规则" + label}
+        value={form[field]}
+        onChange={(e) => setForm({ ...form, [field]: e.target.value })}
+      >
+        <option value="">{placeholder}</option>
+        {options[field]}
+      </select>
+    </label>
+  );
   const act = async (action?: () => Promise<void>) => {
     setBusy(true);
     setError("");
@@ -149,16 +177,8 @@ export function AutoRules({
     enabled: r.enabled,
     daily_limit: r.daily_limit,
   });
-  const folder = (id: string) =>
-    folders.find((f) => f.id === id)?.label || "原目录不可用";
-  const provider = (id: string) => {
-    const p = providers.find((item) => item.id === id);
-    return p
-      ? [p.display_name, p.kind === "mock" ? "模拟服务" : p.model]
-          .filter(Boolean)
-          .join(" · ")
-      : "服务已移除";
-  };
+  const folder = (id: string) => options.names.get(id) || "原目录不可用";
+  const provider = (id: string) => services.get(id) ?? "服务已移除";
   const describe = (row: ReturnType<typeof fields>) => [
     folder(row.source_folder_id) +
       "及子目录 · " +
@@ -190,7 +210,7 @@ export function AutoRules({
       return;
     void act(async () => {
       await write(endpoint, { ...row, id: row.id || null });
-      setOpen(false);
+      setForm(undefined);
       setMessage(
         row.enabled
           ? "规则已启用，之后保存的匹配笔记将自动处理。"
@@ -231,21 +251,19 @@ export function AutoRules({
               setError("");
               setForm({
                 ...empty,
-                source_folder_id:
-                  roots.find((r) => r.code === "inbox")?.root_folder_id || "",
+                source_folder_id: inbox || "",
                 provider_id:
-                  providers.find((p) => verified(p.id))?.id ||
+                  providers.find((p) => verified.has(p.id))?.id ||
                   providers[0]?.id ||
                   "",
               });
-              setOpen(true);
             }}
           >
             新建规则
           </button>
         )}
       </header>
-      {!open && <ErrorMessage message={error} retry={() => void act()} />}
+      {!form && <ErrorMessage message={error} retry={() => void act()} />}
       {message && (
         <p role="status">
           {message} <Link to="/activity">后台任务</Link>
@@ -257,13 +275,9 @@ export function AutoRules({
         ) : !rules.ai ? (
           <p>
             AI 调用已关闭。
-            {onEnable ? (
-              <button type="button" disabled={saving || busy} onClick={() => onEnable("ai")}>
-                开启 AI 调用
-              </button>
-            ) : (
-              <Link to="/settings/features?feature=ai">前往开启</Link>
-            )}
+            <button type="button" disabled={saving || busy} onClick={() => onEnable("ai")}>
+              开启 AI 调用
+            </button>
           </p>
         ) : !rules.verified.length ? (
           <p>
@@ -272,13 +286,9 @@ export function AutoRules({
         ) : !rules.automation ? (
           <p>
             自动整理尚未开启，已保存的规则不会运行。
-            {onEnable ? (
-              <button type="button" disabled={saving || busy} onClick={() => onEnable("automation")}>
-                开启自动整理
-              </button>
-            ) : (
-              <Link to="/settings/features?feature=ai">前往开启</Link>
-            )}
+            <button type="button" disabled={saving || busy} onClick={() => onEnable("automation")}>
+              开启自动整理
+            </button>
           </p>
         ) : (
           <p className="inline-note">
@@ -299,7 +309,7 @@ export function AutoRules({
               {line}
             </div>
           ))}
-          {!verified(r.provider_id) && (
+          {!verified.has(r.provider_id) && (
             <p className="inline-note">请编辑规则更换服务，或先验证原服务。</p>
           )}
           {canManage && (
@@ -328,13 +338,11 @@ export function AutoRules({
                 onClick={() => {
                   setError("");
                   setForm({
-                    ...empty,
                     ...fields(r),
                     target_folder_id: r.target_folder_id || "",
                     keywords: r.keywords_json.join("，"),
                     tag_names: r.tag_names_json.join("，"),
                   });
-                  setOpen(true);
                 }}
               >
                 编辑规则
@@ -404,16 +412,16 @@ export function AutoRules({
           </ol>
         </Modal>
       )}
-      {open && (
+      {form && (
         <Modal
           title={form.id ? "编辑规则" : "新建规则"}
-          onClose={() => setOpen(false)}
+          onClose={() => setForm(undefined)}
           footer={
             <>
               <button
                 className="secondary"
                 disabled={busy}
-                onClick={() => setOpen(false)}
+                onClick={() => setForm(undefined)}
               >
                 取消
               </button>
@@ -459,25 +467,7 @@ export function AutoRules({
                 onChange={(e) => setForm({ ...form, name: e.target.value })}
               />
             </label>
-            <label>
-              来源文件夹
-              <select
-                className="form-input"
-                required
-                aria-label="规则来源文件夹"
-                value={form.source_folder_id}
-                onChange={(e) =>
-                  setForm({ ...form, source_folder_id: e.target.value })
-                }
-              >
-                <option value="">选择来源目录</option>
-                {folders.map((f) => (
-                  <option key={f.id} value={f.id}>
-                    {f.label}
-                  </option>
-                ))}
-              </select>
-            </label>
+            {folderInput("source_folder_id", "来源文件夹", "选择来源目录")}
             <label>
               使用的 AI 服务
               <select
@@ -492,7 +482,7 @@ export function AutoRules({
                 <option value="">选择服务</option>
                 {providers.map((p) => (
                   <option key={p.id} value={p.id}>
-                    {provider(p.id)} · {verified(p.id) ? "已验证" : "待验证"}
+                    {provider(p.id)} · {verified.has(p.id) ? "已验证" : "待验证"}
                   </option>
                 ))}
               </select>
@@ -523,36 +513,7 @@ export function AutoRules({
             </label>
             {form.mode === "organize" && (
               <>
-                <label>
-                  目标文件夹
-                  <select
-                    className="form-input"
-                    required
-                    aria-label="规则目标文件夹"
-                    value={form.target_folder_id}
-                    onChange={(e) =>
-                      setForm({ ...form, target_folder_id: e.target.value })
-                    }
-                  >
-                    <option value="">选择已有目录</option>
-                    {folders
-                      .filter(
-                        (f) =>
-                          f.id !== form.source_folder_id &&
-                          f.id !==
-                            roots.find((r) => r.code === "inbox")
-                              ?.root_folder_id &&
-                          !data!.folders.some(
-                            (row) => row.id === f.id && row.section === "inbox",
-                          ),
-                      )
-                      .map((f) => (
-                        <option key={f.id} value={f.id}>
-                          {f.label}
-                        </option>
-                      ))}
-                  </select>
-                </label>
+                {folderInput("target_folder_id", "目标文件夹", "选择已有目录")}
                 <label>
                   追加标签
                   <input
