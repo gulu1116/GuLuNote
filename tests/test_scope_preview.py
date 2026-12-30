@@ -213,21 +213,26 @@ def test_dispatch_checks_permissions_once_per_boundary_and_keeps_distinct_transa
     body, _ = review(client, **params)
     sent = submit(client, body)
     permit, original = scope.permit, features.read
-    reads, boundaries = [], []
+    reads, boundaries, encodings = [], [], []
 
     def count(conn, *args, **kwargs):
         reads.append(conn)
         return original(conn, *args, **kwargs)
 
     def boundary(*args):
-        reads.clear()
-        authorize = permit(*args)
-        boundaries.append(reads.copy())
+        def record(call, *values):
+            reads.clear()
+            with patch.object(scope, "wire", wraps=scope.wire) as wire:
+                result = call(*values)
+            boundaries.append(reads.copy())
+            # Scope review builds a separate, freshly validated preview.
+            encodings.append(sum(c.args[2] is args[3] for c in wire.call_args_list))
+            return result
+
+        authorize = record(permit, *args)
 
         def handoff(*values):
-            reads.clear()
-            authorize(*values)
-            boundaries.append(reads.copy())
+            record(authorize, *values)
 
         return handoff
 
@@ -239,6 +244,7 @@ def test_dispatch_checks_permissions_once_per_boundary_and_keeps_distinct_transa
     assert result["state"] == "completed" and result["result_json"]["answer"] == "answer"
     assert [len(calls) for calls in boundaries] == [1, 1]
     assert boundaries[0][0] is not boundaries[1][0]
+    assert encodings == [1, 1]
 
 
 def test_stop_windows(client, db):

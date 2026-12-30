@@ -257,9 +257,8 @@ def permit(db, job, p, messages, step):
         payload = _bound_payload(tx, current)
         reviewed = _review_sources(tx, db, current["id"], payload, state)
         r = reviewed.request
-        expected = wire(r, reviewed.provider, messages, step)
         if content is not None:
-            require(content == expected, "PREVIEW_CHANGED", CHANGED)
+            require(content == wire(r, reviewed.provider, messages, step), "PREVIEW_CHANGED", CHANGED)
         entry = envelope(r, p, messages, step)
         log = list(payload.get("dispatch_log", []))
         if handoff:
