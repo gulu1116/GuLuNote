@@ -109,6 +109,58 @@ def test_search_replaces_legacy_excerpts_without_duplicating_content(client, db)
         assert [item["id"] for item in found["items"]] == ids
 
 
+def test_repeated_filters_share_predicates_but_keep_raw_cursor_binding(client, sql_calls):
+    tag = post(client, "/tags", name="轨迹").json()["data"]["id"]
+    for title in ("月星手札", "月星记录"):
+        n = post(client, "/notes", title=title).json()["data"]
+        body = dict(scope(n), operation_id=uid(), expected_revision="1", add_tag_ids=[tag])
+        client.patch("/api/v1/notes/" + n["id"] + "/metadata", json=body).raise_for_status()
+    url = "/api/v1/search"
+    params = dict(q="月星", tag_ids=tag, limit=1)
+    sql_calls.clear()
+    first = client.get(url, params=params).json()["data"]
+    queries = sql_calls.copy()
+    repeated = dict(q="月星 月星", tag_ids=tag + "," + tag, limit=1)
+    sql_calls.clear()
+    other = client.get(url, params=repeated).json()["data"]
+    assert first["has_more"] and first["items"] == other["items"]
+    assert sql_calls == queries
+    for raw in (dict(params, q=repeated["q"]), dict(params, tag_ids=repeated["tag_ids"])):
+        assert client.get(url, params=dict(raw, cursor=first["next_cursor"])).status_code == 409
+
+
+def test_filter_pages_keep_unicode_excerpts_and_skip_the_extra_row(client, monkeypatch):
+    from app.modules.search import service
+
+    root = next(s["root_folder_id"] for s in client.get("/api/v1/sections").json()["data"]["items"]
+                if s["code"] == "work")
+    fid = post(client, "/folders", parent_id=root, name="检索范围").json()["data"]["id"]
+    body = "🌙e\u0301路线\t" * 1234 + "关键词"
+    for title in ("晨光", "晚霞", "海面"):
+        post(client, "/notes", title=title, folder_id=fid, markdown=body).raise_for_status()
+    projected = []
+    public = service.notes.public
+
+    def record(n, *args, **kwargs):
+        projected.append(len(n["markdown"]))
+        return public(n, *args, **kwargs)
+
+    monkeypatch.setattr(service.notes, "public", record)
+    params = dict(q=" \t ", scope_kind="folder", folder_id=fid, limit=2)
+    seen = set()
+    for more in (True, False):
+        data = client.get("/api/v1/search", params=params).json()["data"]
+        assert data["has_more"] is more and bool(data["next_cursor"]) is more
+        for item in data["items"]:
+            assert item["reason"] == "filter" and item["highlight"] is None
+            assert item["snippets"] == [{"segments": [{"text": body[:300]}]}]
+            assert item["id"] not in seen
+            seen.add(item["id"])
+        params["cursor"] = data["next_cursor"]
+    assert len(seen) == 3
+    assert projected == [300, 300, 300]
+
+
 def test_time_and_filter_seek(client, db):
     from sqlalchemy import event, update
     from app.modules.notes.schema import notes

@@ -17,6 +17,8 @@ from .history_limit import rotate
 from .document_parser import Markdown, linked_assets
 from .schema import notes, versions
 
+HEADER_COLUMNS = tuple(col for col in notes.c if col.name != "markdown")
+
 save_hooks = []
 version_hooks = []
 delete_hooks = []
@@ -94,7 +96,7 @@ def visible_revisions(c, lid, ids):
 
 def get_many(c, lid, ids, *, body=True):
     ids = list(ids)
-    query = select(notes) if body else select(*(col for col in notes.c if col.name != "markdown"))
+    query = select(notes) if body else select(*HEADER_COLUMNS)
     found = _checked(c, lid, ids, query)
     return [
         {k: v for k, v in found[id_key(id)].items() if k not in ("folder", "blocked")}

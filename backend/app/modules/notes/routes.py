@@ -133,7 +133,7 @@ def register(app):
             library = db.identity(c)
             lid = library["id"]
             q = select(
-                *[col for col in notes.c if col.name != "markdown"],
+                *service.HEADER_COLUMNS,
                 func.substring(notes.c.markdown, 1, 320).label("excerpt"), folders.c.section_id,
             ).join(folders, folders.c.id == notes.c.folder_id).where(
                 notes.c.library_id == lid, notes.c.state == "active", folders.c.library_id == lid,
