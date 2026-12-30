@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 from hashlib import sha256
+from itertools import islice
 from typing import Annotated
 from uuid import UUID, uuid4
 import json
@@ -44,6 +45,22 @@ def canonical(value):
 
 def digest(value):
     return sha256(canonical(value).encode()).hexdigest()
+
+
+def digest_items(items):
+    """Hash the same canonical JSON as digest(list(items)), one batch at a time."""
+    size = 128
+    rows = iter(items)
+    batch = list(islice(rows, size))
+    if len(batch) < size:
+        return digest(batch)
+    # Keep one pair of array brackets across all the canonical batches.
+    checksum = sha256(canonical(batch)[:-1].encode())
+    while batch := list(islice(rows, size)):
+        checksum.update(b",")
+        checksum.update(canonical(batch)[1:-1].encode())
+    checksum.update(b"]")
+    return checksum.hexdigest()
 
 
 def content_hash(title, markdown):

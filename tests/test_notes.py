@@ -5,6 +5,17 @@ from app.worker.main import run_once
 from api_client import post
 
 
+@pytest.mark.parametrize("count", [0, 1, 127, 128, 129, 256, 513])
+def test_streamed_dependencies_keep_the_original_canonical_json(count):
+    from app.core.types import digest, digest_items
+
+    rows = [
+        {"revision": 2**64 - 1 - i, "meta": (i, '星🌙,"\\\n[]', None, i % 2 == 0)}
+        for i in range(count)
+    ]
+    assert digest_items(iter(rows)) == digest(rows)
+
+
 def test_history_headers_and_details_keep_the_same_scope_and_epoch(client, db, sql_calls):
     from app.core.types import content_hash, now
     from app.modules.notes.schema import versions

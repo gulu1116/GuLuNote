@@ -4,7 +4,7 @@ from itertools import groupby
 from operator import itemgetter
 
 from sqlalchemy import delete, or_, select
-from app.core.types import now, digest
+from app.core.types import now, digest_items
 from app.core.errors import require
 from app.modules.assets.schema import refs
 from app.infrastructure.schema import settings
@@ -33,28 +33,31 @@ def inventory(tx):
     ).order_by(versions.c.note_id, versions.c.created_at.desc(), versions.c.id.desc())
 
 
+def _version_plan(group, limit):
+    protected, remove = [], []
+    manual = 0
+
+    def signed_versions():
+        nonlocal manual
+        for _, keep, vid, kind, content_hash, revision, state in group:
+            if kind == "manual":
+                manual += 1
+            if keep:
+                protected.append(vid)
+            elif manual > limit:
+                remove.append(vid)
+            yield vid, kind, content_hash, revision, state
+
+    dependency = digest_items(signed_versions())
+    return dict(dependency=dependency, protected=protected, remove=remove, excess=max(0, manual - limit))
+
+
 def plan(tx, limit, targets=None):
     query = inventory(tx)
     if targets is not None:
         query = query.where(versions.c.note_id.in_(targets))
-    result = {}
     with tx.conn.execute(query.execution_options(yield_per=256)) as rows:
-        for nid, group in groupby(rows, key=itemgetter(0)):
-            items, protected, remove = [], [], []
-            manual = 0
-            for row in group:
-                # Keep the signed preview's original [id, kind, hash, revision, state] order.
-                items.append(row[2:])
-                if row.kind == "manual":
-                    manual += 1
-                if row.protected:
-                    protected.append(row.id)
-                elif manual > limit:
-                    remove.append(row.id)
-            result[nid] = dict(
-                dependency=digest(items), protected=protected, remove=remove, excess=max(0, manual - limit),
-            )
-    return result
+        return {nid: _version_plan(group, limit) for nid, group in groupby(rows, key=itemgetter(0))}
 
 
 def discard(tx, ids):

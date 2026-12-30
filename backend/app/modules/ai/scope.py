@@ -8,7 +8,7 @@ from uuid import UUID, uuid5
 from sqlalchemy import select, update
 
 from app.platform.files import file_sha256
-from app.core.types import digest
+from app.core.types import digest, digest_items
 from app.core.errors import Problem, require
 from app.infrastructure import lan_scope
 from app.infrastructure.schema import id_key, jobs
@@ -39,6 +39,13 @@ def envelope(r, p, messages, step):
     return dict(step=step, bytes=len(content), sha256=sha256(content).hexdigest())
 
 
+def _member_rows(ids, members, selected):
+    for nid in ids:
+        row = members[nid]
+        yield dict(id=nid, revision=str(row["revision"]), folder_id=row["folder_id"],
+                   hash=row["content_hash"], included=nid in selected)
+
+
 def describe(tx, prepared, feature_version, directories=None):
     r, payload, p, evidence, members = prepared
     messages, folders, turns, skipped = preparation.context(tx, prepared, directories)
@@ -53,11 +60,7 @@ def describe(tx, prepared, feature_version, directories=None):
         calls = [(16*i, [m[0], {"role": "system", "content": agent.INSTRUCTIONS}, *m[1:]])
                  for i, m in calls]
     selected = {e["note_id"] for e in evidence if e["source_kind"] == "note"}
-    members_view = []
-    for nid in sorted(members):
-        row = members[nid]
-        members_view.append(dict(id=nid, revision=str(row["revision"]), folder_id=row["folder_id"],
-                                 hash=row["content_hash"], included=nid in selected))
+    ids = sorted(members)
     manifest = dict(
         request_id=r["id"], session_id=r["session_id"], purpose=payload["workflow"],
         provider=dict(id=p["id"], revision=str(p["revision"]), **payload["provider_snapshot"]),
@@ -69,8 +72,9 @@ def describe(tx, prepared, feature_version, directories=None):
         limits=dict(history_turns=3, question_characters=4000, answer_characters=6000,
                     sources=global_context.SOURCE_LIMIT if r["scope_json"].get("include_global") else sources.SOURCE_LIMIT,
                     folders=100, task_description=2000, pdf_pages=4),
-        excluded=skipped + [dict(id=m["id"], reason="未命中或超过本次来源上限") for m in members_view if not m["included"]],
-        members_digest=digest(members_view), payloads=[envelope(r, p, m, i) for i, m in calls],
+        excluded=skipped + [dict(id=nid, reason="未命中或超过本次来源上限") for nid in ids if nid not in selected],
+        members_digest=digest_items(_member_rows(ids, members, selected)),
+        payloads=[envelope(r, p, m, i) for i, m in calls],
         derived_steps=enhanced or len(calls) > 1,
         rule_id=payload.get("rule_id"), rule_revision=payload.get("rule_revision"),
         authorization_version=str(tx.head["authorization_version"]),
