@@ -55,10 +55,11 @@ def store(tx, key, data):
 
 
 _ORDER = (h.c.position, h.c.id)
+_SCHEDULE = (h.c.id, h.c.start_day, h.c.end_day, h.c.rules, h.c.breaks)
 
 
-def rows(conn, lid):
-    return conn.execute(select(h).where(h.c.library_id == lid).order_by(*_ORDER)).mappings().all()
+def _goals(lid, *columns):
+    return select(*columns).where(h.c.library_id == lid).order_by(*_ORDER)
 
 
 def _neighbor_query(up):
@@ -150,7 +151,7 @@ def _summary(goals, checks, start, end, today, *, totals_only=False):
     targets = []
     for row in goals:
         key = row["id"]
-        checked = checks[key]
+        checked = checks.get(key, ())
         due = done = 0
         for day in planned_days(row, start, end):
             hit = day in checked
@@ -176,8 +177,17 @@ def _summary(goals, checks, start, end, today, *, totals_only=False):
 def summary(conn, lid, zone, start, end, *, totals_only=False):
     today = Clock(zone).today
     end = min(end, today)
-    goals = rows(conn, lid)
-    scope = c.c.day.between(start, end) if totals_only else c.c.day <= end
+    if totals_only:
+        # Period totals have no per-target history or display order.
+        query = select(*_SCHEDULE).where(
+            h.c.library_id == lid, h.c.start_day <= end,
+            h.c.end_day.is_(None) | (h.c.end_day >= start),
+        )
+        scope = c.c.day.between(start, end)
+    else:
+        query = _goals(lid, *_SCHEDULE, h.c.title, h.c.area_id)
+        scope = c.c.day <= end
+    goals = conn.execute(query).mappings().all()
     checks = records(conn, lid, scope) if goals else {}
     return _summary(goals, checks, start, end, today, totals_only=totals_only)
 
@@ -207,7 +217,7 @@ def snapshot(conn, library, clock, flags, week, month):
     require(week <= today, "INVALID_DATE", "尚未到这一周。", 422)
     month = (month or today).replace(day=1)
     lid = library["id"]
-    goals = rows(conn, lid)
+    goals = conn.execute(_goals(lid, h)).mappings().all()
     days = list(day_range(week, week + DAY * 6))
     calendar = list(day_range(month, (month + DAY * 32).replace(day=1) - DAY))
     visible = {*calendar, *days, today}
@@ -216,7 +226,7 @@ def snapshot(conn, library, clock, flags, week, month):
     targets = info.pop("targets")
     refs = diary_refs(conn, lid) if any(r["status"] == "archived" for r in goals) else {}
     for row, stats in zip(goals, targets):
-        history = checks[row["id"]]
+        history = checks.get(row["id"], {})
         stats.update(
             icon=row["icon"],
             remark=row["remark"],
@@ -456,19 +466,24 @@ def journal(tx, cmd, clock, flags):
     key = "day/" + str(day)
     old = prefs(tx.conn, tx.lid, key)
     lines = {}
-    goals = rows(tx.conn, tx.lid)
-    checks = records(tx.conn, tx.lid, c.c.day == day)
-    for row in goals:
-        if planned(row, day):
-            status = "已完成" if row["id"] in checks else "待完成"
-            lines[row["id"]] = diary.summary_line(status, row["title"])
+    checked = select(c.c.habit_id).where(
+        c.c.library_id == tx.lid, c.c.habit_id == h.c.id, c.c.day == day,
+    ).exists()
+    query = _goals(tx.lid, *_SCHEDULE, h.c.title, checked.label("checked"))
+    existing = set()
+    with tx.conn.execute(query.execution_options(yield_per=512)) as goals:
+        for row in goals.mappings():
+            if old:
+                existing.add(row["id"])
+            if planned(row, day):
+                status = "已完成" if row["checked"] else "待完成"
+                lines[row["id"]] = diary.summary_line(status, row["title"])
     title = "## 今日打卡"
     match = None
     if old:
         if old["note"] == note["id"]:
             match = diary.intact_summary(body, title, old["hash"])
         require(match, "CHECK_SOURCE", "日记中的打卡块已修改，已保留原文。")
-        existing = {r["id"] for r in goals}
         for hid, line in zip(old["ids"], match[0].splitlines()[2:-2]):
             if hid not in existing:
                 lines[hid] = line

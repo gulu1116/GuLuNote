@@ -231,6 +231,10 @@ def test_habit_aggregates_skip_remarks_and_respect_the_report_cutoff(client, clo
     reads = [q for q in sql_calls if "FROM habit_checks" in q]
     assert len(reads) == 2 and all("habit_checks.remark" not in q for q in reads)
     assert "habit_checks.day BETWEEN" in reads[-1]
+    schedules = [q for q in sql_calls if "FROM habits " in q]
+    assert len(schedules) == 2 and all("habits.remark" not in q for q in schedules)
+    assert "habits.title" in schedules[0] and "habits.title" not in schedules[1]
+    assert "habits.start_day <=" in schedules[1] and "habits.end_day >=" in schedules[1]
 
 
 def test_habit_report_and_period_cutoff_follow_the_stored_zone(client, db, clock, monkeypatch, sql_calls):
@@ -368,6 +372,27 @@ def test_managed_sections_cannot_overwrite_fenced_text_with_mixed_newlines(clien
         post(client, url, day=day)
     changed = get(client, path)["markdown"]
     assert changed.startswith("开头\r手写\r\n## ") and changed != "开头\r手写\r\n" + block
+
+
+def test_habit_diary_keeps_purged_lines_but_removes_unscheduled_ones(client, clock, db, sql_calls):
+    day = "2026-11-24"
+    post(client, H, action="settings", diary="ask")
+    paused, removed, done = [
+        post(client, H, action="create", title=title)["id"] for title in ("暂缓", "已清除", "继续")
+    ]
+    note = post(client, H + "/diary", day=day, create=True)["id"]
+    post(client, H, action="pause", id=paused, revision=1)
+    post(client, H, action="archive", id=removed, revision=1)
+    row = next(t for t in get(client, H)["targets"] if t["id"] == removed)
+    post(client, H, action="purge", id=removed, revision=row["revision"], preview=row["impact"]["preview"])
+    post(client, H, action="check", id=done, revision=1, day=day, done=True)
+    sql_calls.clear()
+    assert post(client, H + "/diary", day=day)["id"] == note
+    with db.engine.connect() as conn:
+        body = conn.scalar(select(notes.c.markdown).where(notes.c.id == note))
+    assert "暂缓" not in body and body.index("已完成 · 继续") < body.index("待完成 · 已清除")
+    reads = [q for q in sql_calls if "FROM habits " in q or "FROM habit_checks " in q]
+    assert len(reads) == 1 and "habit_checks.day =" in reads[0] and "habits.remark" not in reads[0]
 
 
 def test_streak_repair_and_diary_consent(client, clock, db, sql_calls):
