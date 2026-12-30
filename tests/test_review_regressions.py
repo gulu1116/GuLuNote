@@ -266,6 +266,47 @@ def test_detached_assets_observe_grace_period_and_gc_preserves_active_refs(clien
     assert client.get(f"/api/v1/assets/{retained}/download").content == b"data"
 
 
+def test_cleanup_expires_only_failed_uploads_and_rechecks_late_files(client, sql_calls):
+    from app.modules.assets.schema import uploads
+    from app.worker.maintenance import collect, GRACE
+
+    db = client.app.state.db
+    root = db.config.root
+    journal = root / "runtime/cleanup-observations.json"
+    nid = post(client, "/notes").json()["data"]["id"]
+    ids = [post(client, "/uploads", note_id=nid, category="image", file_name="img", expected_bytes=2)
+           .json()["data"]["upload_id"] for _ in range(8)]
+    paths = [root / ("runtime" if i == 6 else "staging") / key for i, key in enumerate(ids)]
+    initial = ["failed"] * 3 + ["cancelled", "cancelled", "receiving", "cancelled", "failed"]
+    with db.engine.begin() as conn:
+        for i, key in enumerate(ids):
+            paths[i].write_bytes(b"x")
+            conn.execute(update(uploads).where(uploads.c.id == key).values(
+                state=initial[i], epoch=uid() if i == 7 else client.epoch,
+                temp_key=str(paths[i].relative_to(root)) if i != 4 else None,
+            ))
+
+    def run(at, states, files, pending):
+        sql_calls.clear()
+        collect(db, at=at)
+        assert json.loads(journal.read_text()) == {"epoch": client.epoch, "assets": {}, "uploads": pending}
+        assert [i for i, path in enumerate(paths) if path.exists()] == files
+        with db.engine.connect() as conn:
+            current = dict(conn.execute(select(uploads.c.id, uploads.c.state)).all())
+        assert [current[key] for key in ids] == states
+        return sum(q.startswith("UPDATE uploads") for q in sql_calls)
+
+    kept = [0, 1, 2, 4, 5, 6, 7]
+    writes = [run(10, initial, kept, dict.fromkeys(ids[:3], 10))]
+    paths[3].write_bytes(b"late")
+    journal.unlink()
+    writes.append(run(10 + GRACE, initial, kept, dict.fromkeys(ids[:3], 10 + GRACE)))
+    expired = ["cancelled"] * 3 + initial[3:]
+    writes.append(run(10 + 2 * GRACE, expired, kept[3:], {}))
+    writes.append(run(11 + 2 * GRACE, expired, kept[3:], {}))
+    assert writes == [0, 0, 1, 0]
+
+
 def test_cleanup_releases_only_finished_export_pins_and_rolls_back_together(client, sql_calls):
     from sqlalchemy import delete, event
     from app.modules.transfer.schema import transfers

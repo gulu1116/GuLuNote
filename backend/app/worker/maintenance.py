@@ -1,5 +1,6 @@
 """Conservative delayed cleanup. Losing the observation journal restarts the grace period."""
 
+from itertools import batched
 import json
 import re
 import time
@@ -60,7 +61,7 @@ def collect(db, at=None):
     if observed.get("epoch") != epoch:
         observed = {"epoch": epoch}
     upload_since = observed.get("uploads", {})
-    next_assets, next_uploads = {}, {}
+    next_uploads = {}
 
     def action(tx):
         from app.modules.notes.retention import expire
@@ -72,25 +73,26 @@ def collect(db, at=None):
             transfers.c.state == "pending", jobs.c.state.in_(TERMINAL),
         )
         settle_exports(tx, tx.conn.execute(finished))
-        # 离线草稿可能尚未上报。原件仅按部署机逐项确认清理。
-        for u in tx.conn.execute(
-            select(uploads).where(
-                uploads.c.library_id == tx.lid,
-                uploads.c.epoch == tx.epoch,
-                uploads.c.state.in_(["cancelled", "failed"]),
-            )
-        ).mappings():
-            since = upload_since.get(u["id"], at)
-            if u["state"] != "cancelled" and at - since < GRACE:
-                next_uploads[u["id"]] = since
-                continue
-            if u["temp_key"]:
-                file = (db.config.root / u["temp_key"]).resolve()
+        # 已取消的会话仍可能有晚到的文件。离线草稿的原件只按部署机逐项确认清理。
+        pending = select(uploads.c.id, uploads.c.state, uploads.c.temp_key).where(
+            uploads.c.library_id == tx.lid, uploads.c.epoch == tx.epoch,
+            (uploads.c.state == "failed") |
+            ((uploads.c.state == "cancelled") & uploads.c.temp_key.is_not(None)),
+        )
+        expired = []
+        for key, state, temp in tx.conn.execute(pending):
+            if state == "failed":
+                since = upload_since.get(key, at)
+                if at - since < GRACE:
+                    next_uploads[key] = since
+                    continue
+                expired.append(key)
+            if temp:
+                file = (db.config.root / temp).resolve()
                 if file.is_relative_to((db.config.root / "staging").resolve()):
                     file.unlink(missing_ok=True)
-            tx.conn.execute(
-                update(uploads).where(uploads.c.id == u["id"]).values(state="cancelled")
-            )
+        for group in batched(expired, 512):
+            tx.conn.execute(update(uploads).where(uploads.c.id.in_(group)).values(state="cancelled"))
         secret_refs = set(
             tx.conn.execute(
                 select(providers.c.secret_ref).where(providers.c.secret_ref.is_not(None))
@@ -118,4 +120,4 @@ def collect(db, at=None):
                     file.unlink()
 
     internal(db, epoch, action)
-    atomic_json(journal, {"epoch": epoch, "assets": next_assets, "uploads": next_uploads})
+    atomic_json(journal, {"epoch": epoch, "assets": {}, "uploads": next_uploads})
