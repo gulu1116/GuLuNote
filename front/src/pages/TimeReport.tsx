@@ -7,10 +7,9 @@ import { reportBuckets, spanDays } from "../lib/report-periods";
 import { Icon, Modal, type Tone } from "../components/Primitives";
 import {
   BarChart,
-  CalendarHeat,
+  CalendarInsight,
   HBars,
-  HeatLegend,
-  HourStrip,
+  HourlyInsight,
   Insight,
   Kpis,
   Legend,
@@ -324,11 +323,6 @@ export default function TimeReport({
     data.history?.[
       view === "words" ? "word_history_enabled" : "activity_history_enabled"
     ];
-  const peakHour = (values: number[]) => {
-    const peak = Math.max(0, ...values);
-    const hour = values.indexOf(peak);
-    return peak ? `高峰 ${hour}:00–${hour + 1}:00` : undefined;
-  };
   return (
     <section className="time-report">
       <div className="time-options" role="group" aria-label="时间统计视图">
@@ -459,32 +453,24 @@ export default function TimeReport({
                   >
                     <HBars
                       label="投入分布"
-                      tone="violet"
                       empty="本期没有专注记录"
                       rows={f.targets.map((r, i) => ({
                         key: i + r.title,
-                        label: r.title,
+                        tone: "violet",
                         title: r.title,
                         value: r.seconds,
                         display: duration(r.seconds),
                       }))}
                     />
                   </Insight>
-                  <Insight
-                    title="开始时段"
-                    note={peakHour(f.hours) ?? "轮次"}
-                    icon="history"
+                  <HourlyInsight
+                    values={f.hours}
+                    label="开始时段"
+                    unit=" 轮"
                     tone="blue"
-                    span={3}
+                    empty="轮次"
                     index={2}
-                  >
-                    <HourStrip
-                      values={f.hours}
-                      label="开始时段"
-                      unit=" 轮"
-                      tone="blue"
-                    />
-                  </Insight>
+                  />
                 </div>
               </>
             );
@@ -724,23 +710,18 @@ export default function TimeReport({
                     />
                   </Insight>
                   {calendar && (
-                    <Insight
+                    <CalendarInsight
+                      note="橙色表示净减少"
                       title="写作日历"
-                      icon="calendar"
-                      tone="violet"
                       span={wide ? 3 : 1}
                       index={1}
-                    >
-                      <CalendarHeat
-                        start={start}
-                        end={end}
-                        values={words}
-                        label="每日字数热图"
-                        unit=" 字"
-                        tone="violet"
-                      />
-                      <HeatLegend tone="violet" note="橙色表示净减少" />
-                    </Insight>
+                      start={start}
+                      end={end}
+                      values={words}
+                      label="每日字数热图"
+                      unit=" 字"
+                      tone="violet"
+                    />
                   )}
                 </div>
               </>
@@ -799,20 +780,12 @@ export default function TimeReport({
                   ]}
                 />
                 <div className="insights">
-                  <Insight
-                    title="每小时活跃分钟"
-                    note={peakHour(a.hours)}
-                    icon="history"
+                  <HourlyInsight
+                    values={a.hours}
+                    label="每小时活跃分钟"
+                    unit=" 分钟"
                     tone="amber"
-                    span={3}
-                  >
-                    <HourStrip
-                      values={a.hours}
-                      label="每小时活跃分钟"
-                      unit=" 分钟"
-                      tone="amber"
-                    />
-                  </Insight>
+                  />
                   <Insight
                     title="星期分布"
                     note="分钟"
@@ -831,23 +804,17 @@ export default function TimeReport({
                     />
                   </Insight>
                   {calendar && (
-                    <Insight
+                    <CalendarInsight
                       title="活跃日历"
-                      icon="calendar"
-                      tone="amber"
                       span={2}
                       index={2}
-                    >
-                      <CalendarHeat
-                        start={start}
-                        end={end}
-                        values={a.days}
-                        label="每日活跃分钟"
-                        unit=" 分钟"
-                        tone="amber"
-                      />
-                      <HeatLegend tone="amber" />
-                    </Insight>
+                      start={start}
+                      end={end}
+                      values={a.days}
+                      label="每日活跃分钟"
+                      unit=" 分钟"
+                      tone="amber"
+                    />
                   )}
                 </div>
               </>

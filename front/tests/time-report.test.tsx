@@ -67,3 +67,25 @@ it("keeps negative, zero and unrecorded writing days distinct", () => {
   expect(html).toContain("24年3月");
   expect(report("words", { words: {} })).toContain("本期没有字数变化记录。");
 });
+
+it("uses the earliest peak in both the time heading and the accessible chart", () => {
+  const hours = Array(24).fill(0);
+  const focus = {
+    seconds: 0,
+    completed: 0,
+    starts: 0,
+    stopped: 0,
+    active_days: 0,
+    hours,
+    days: [],
+    targets: [],
+  };
+  const empty = report("focus", { focus });
+  expect(empty).toContain("<small>轮次</small>");
+  expect(empty).toContain('aria-label="开始时段：暂无记录"');
+  hours[9] = hours[20] = 2;
+  const peak = report("focus", { focus: { ...focus, starts: 4 } });
+  expect(peak).toContain("<small>高峰 9:00–10:00</small>");
+  expect(peak).toContain('aria-label="开始时段：最多在 9 时，2 轮"');
+  expect(peak).toContain("20:00–21:00 · 2 轮");
+});

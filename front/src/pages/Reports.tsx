@@ -471,7 +471,6 @@ function projectRows(items: Item[], limit: number) {
     .slice(0, limit)
     .map((p) => ({
       key: p.id,
-      label: p.title,
       title: p.title,
       sub: label(p.status),
       value: p.done || 0,
@@ -488,7 +487,6 @@ function areaRows(items: Item[], limit: number) {
     .slice(0, limit)
     .map((a) => ({
       key: a.id,
-      label: a.title,
       title: a.title,
       sub: "直接 " + (a.direct || 0),
       value: a.total || 0,

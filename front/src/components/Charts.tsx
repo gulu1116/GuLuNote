@@ -13,7 +13,7 @@ const vars = (values: Record<string, string | number>) =>
   values as CSSProperties;
 
 /** 取不小于 value 的整齐刻度；计数类数据保证中线也是整数。 */
-function niceCeiling(value: number, integer = true) {
+function niceCeiling(value: number, integer: boolean) {
   if (!(value > 0)) return integer ? 2 : 1;
   const power = 10 ** Math.floor(Math.log10(value));
   const step =
@@ -72,30 +72,28 @@ export function Insight({
   );
 }
 
+function fraction(n: number) {
+  return Math.max(0, Math.min(1, n));
+}
+
 function Ring({
   value,
   tone,
-  label,
-  size = 44,
 }: {
   value: number | null;
-  tone?: Tone;
-  label?: string;
-  size?: number;
+  tone: Tone;
 }) {
   const pct =
     value == null || !Number.isFinite(value)
       ? null
-      : Math.max(0, Math.min(1, value)) * 100;
+      : fraction(value) * 100;
   return (
     <svg
       className="ring"
       viewBox="0 0 42 42"
-      style={{ width: size, height: size }}
+      style={{ width: 44, height: 44 }}
       data-tone={tone}
-      role={label ? "img" : undefined}
-      aria-label={label}
-      aria-hidden={label ? undefined : true}
+      aria-hidden="true"
     >
       <circle className="ring-track" cx="21" cy="21" r="15.915" />
       {pct !== null && pct > 0 && (
@@ -448,30 +446,25 @@ export function Donut({
 
 type BarRow = {
   key: string;
-  label: ReactNode;
-  title?: string;
+  title: string;
   sub?: ReactNode;
   value: number;
   /** 有上限时按 value / max 画，否则按所有行的最大值画。 */
   max?: number;
   display: ReactNode;
-  tone?: Tone;
+  tone: Tone;
   to?: string;
-  onClick?: () => void;
-  pressed?: boolean;
 };
 
 /** 横向条形排行，适合项目进度和领域规模。 */
 export function HBars({
   rows,
   label,
-  tone = "accent",
-  empty = "暂无记录",
+  empty,
 }: {
   rows: BarRow[];
   label: string;
-  tone?: Tone;
-  empty?: string;
+  empty: string;
 }) {
   if (!rows.length) return <p className="chart-note">{empty}</p>;
   const peak = rows.reduce((max, row) => Math.max(max, row.value), 1);
@@ -483,16 +476,16 @@ export function HBars({
         const body = (
           <>
             <span className="hbar-label">
-              <span>{r.label}</span>
+              <span>{r.title}</span>
               {r.sub && <small>{r.sub}</small>}
             </span>
             <span className="hbar-value">{r.display}</span>
             <span
               className="hbar-track"
-              data-tone={r.tone ?? tone}
+              data-tone={r.tone}
               aria-hidden="true"
             >
-              <i style={vars({ "--v": Math.max(0, Math.min(1, ratio)) })} />
+              <i style={vars({ "--v": fraction(ratio) })} />
             </span>
           </>
         );
@@ -502,15 +495,6 @@ export function HBars({
               <Link to={r.to} title={r.title}>
                 {body}
               </Link>
-            ) : r.onClick ? (
-              <button
-                type="button"
-                title={r.title}
-                aria-pressed={r.pressed}
-                onClick={r.onClick}
-              >
-                {body}
-              </button>
             ) : (
               <div title={r.title}>{body}</div>
             )}
@@ -525,21 +509,17 @@ export function Meter({
   value,
   max,
   tone,
-  label,
 }: {
   value: number;
   max: number;
-  tone?: Tone;
-  label?: string;
+  tone: Tone;
 }) {
-  const ratio = max > 0 ? Math.max(0, Math.min(1, value / max)) : 0;
+  const ratio = max > 0 ? fraction(value / max) : 0;
   return (
     <span
       className="meter"
       data-tone={tone}
-      role={label ? "img" : undefined}
-      aria-label={label}
-      aria-hidden={label ? undefined : true}
+      aria-hidden="true"
     >
       <i style={vars({ "--v": ratio })} />
     </span>
@@ -547,47 +527,54 @@ export function Meter({
 }
 
 /** 一天 24 小时的热度条。 */
-export function HourStrip({
+export function HourlyInsight({
   values,
   label,
   unit,
-  tone = "accent",
+  tone,
+  empty,
+  index,
 }: {
   values: number[];
   label: string;
   unit: string;
-  tone?: Tone;
+  tone: Tone;
+  empty?: string;
+  index?: number;
 }) {
   const peak = Math.max(0, ...values);
   const busiest = values.indexOf(peak);
+  const note = peak ? `高峰 ${busiest}:00–${busiest + 1}:00` : empty;
   return (
-    <div className="hours" data-tone={tone}>
-      <div
-        className="hours-cells"
-        role="img"
-        aria-label={
-          label +
-          "：" +
-          (peak
-            ? `最多在 ${busiest} 时，${formatNumber(peak)}${unit}`
-            : "暂无记录")
-        }
-      >
-        {values.map((v, h) => (
-          <span
-            key={h}
-            title={`${h}:00–${h + 1}:00 · ${formatNumber(v)}${unit}`}
-            data-zero={!v || undefined}
-            style={vars({ "--v": peak ? v / peak : 0, "--i": h })}
-          />
-        ))}
+    <Insight title={label} note={note} icon="history" tone={tone} span={3} index={index}>
+      <div className="hours" data-tone={tone}>
+        <div
+          className="hours-cells"
+          role="img"
+          aria-label={
+            label +
+            "：" +
+            (peak
+              ? `最多在 ${busiest} 时，${formatNumber(peak)}${unit}`
+              : "暂无记录")
+          }
+        >
+          {values.map((v, h) => (
+            <span
+              key={h}
+              title={`${h}:00–${h + 1}:00 · ${formatNumber(v)}${unit}`}
+              data-zero={!v || undefined}
+              style={vars({ "--v": peak ? v / peak : 0, "--i": h })}
+            />
+          ))}
+        </div>
+        <div className="hours-axis" aria-hidden="true">
+          {[0, 6, 12, 18, 24].map((h) => (
+            <span key={h}>{h}</span>
+          ))}
+        </div>
       </div>
-      <div className="hours-axis" aria-hidden="true">
-        {[0, 6, 12, 18, 24].map((h) => (
-          <span key={h}>{h}</span>
-        ))}
-      </div>
-    </div>
+    </Insight>
   );
 }
 
@@ -595,20 +582,28 @@ const DAY = 86400000;
 const iso = (t: number) => new Date(t).toISOString().slice(0, 10);
 
 /** 按周排列的日历热力图，最新的一周在右侧，超出宽度时横向滚动。 */
-export function CalendarHeat({
+export function CalendarInsight({
+  title,
+  span,
+  index,
+  note,
   start,
   end,
   values,
   label,
   unit,
-  tone = "accent",
+  tone,
 }: {
+  title: string;
+  span: 1 | 2 | 3;
+  index: number;
+  note?: string;
   start: string;
   end: string;
   values: Record<string, number>;
   label: string;
   unit: string;
-  tone?: Tone;
+  tone: Tone;
 }) {
   const box = useLatestPeriod(start, end);
   const first = Date.parse(start),
@@ -642,66 +637,57 @@ export function CalendarHeat({
       };
     });
   return (
-    <div className="heat" data-tone={tone} ref={box}>
-      <div className="heat-inner">
-        <div
-          className="heat-months"
-          aria-hidden="true"
-          style={vars({ "--weeks": weeks })}
-        >
-          {months.map((m) => (
-            <span key={m.key} style={{ gridColumn: m.col + 1 }}>
-              {m.text}
-            </span>
-          ))}
-        </div>
-        <div className="heat-days" aria-hidden="true">
-          {["一", "", "三", "", "五", "", ""].map((d, i) => (
-            <span key={i}>{d}</span>
-          ))}
-        </div>
-        <div
-          className="heat-grid"
-          role="img"
-          aria-label={`${label}：${recorded} 天有记录`}
-        >
-          {cells.map((day, i) => {
-            if (!day) return <span key={"x" + i} data-empty />;
-            const v = values[day];
-            const level = v
-              ? Math.max(1, Math.ceil((Math.abs(v) / peak) * 4))
-              : 0;
-            return (
-              <span
-                key={day}
-                data-level={level}
-                data-negative={v < 0 || undefined}
-                title={`${day} · ${v === undefined ? "无记录" : formatNumber(v) + unit}`}
-                style={vars({ "--i": Math.floor(i / 7) })}
-              />
-            );
-          })}
+    <Insight title={title} icon="calendar" tone={tone} span={span} index={index}>
+      <div className="heat" data-tone={tone} ref={box}>
+        <div className="heat-inner">
+          <div
+            className="heat-months"
+            aria-hidden="true"
+            style={vars({ "--weeks": weeks })}
+          >
+            {months.map((m) => (
+              <span key={m.key} style={{ gridColumn: m.col + 1 }}>
+                {m.text}
+              </span>
+            ))}
+          </div>
+          <div className="heat-days" aria-hidden="true">
+            {["一", "", "三", "", "五", "", ""].map((d, i) => (
+              <span key={i}>{d}</span>
+            ))}
+          </div>
+          <div
+            className="heat-grid"
+            role="img"
+            aria-label={`${label}：${recorded} 天有记录`}
+          >
+            {cells.map((day, i) => {
+              if (!day) return <span key={"x" + i} data-empty />;
+              const v = values[day];
+              const level = v
+                ? Math.max(1, Math.ceil((Math.abs(v) / peak) * 4))
+                : 0;
+              return (
+                <span
+                  key={day}
+                  data-level={level}
+                  data-negative={v < 0 || undefined}
+                  title={`${day} · ${v === undefined ? "无记录" : formatNumber(v) + unit}`}
+                  style={vars({ "--i": Math.floor(i / 7) })}
+                />
+              );
+            })}
+          </div>
         </div>
       </div>
-    </div>
-  );
-}
-
-export function HeatLegend({
-  note,
-  tone = "accent",
-}: {
-  note?: ReactNode;
-  tone?: Tone;
-}) {
-  return (
-    <div className="heat-legend" data-tone={tone}>
-      <span aria-hidden="true">少</span>
-      {[0, 1, 2, 3, 4].map((l) => (
-        <i key={l} data-level={l} aria-hidden="true" />
-      ))}
-      <span aria-hidden="true">多</span>
-      {note && <em>{note}</em>}
-    </div>
+      <div className="heat-legend" data-tone={tone}>
+        <span aria-hidden="true">少</span>
+        {[0, 1, 2, 3, 4].map((l) => (
+          <i key={l} data-level={l} aria-hidden="true" />
+        ))}
+        <span aria-hidden="true">多</span>
+        {note && <em>{note}</em>}
+      </div>
+    </Insight>
   );
 }
