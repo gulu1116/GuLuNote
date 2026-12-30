@@ -561,6 +561,49 @@ def test_group_reuses_committed_labels_only_and_keeps_raw_links_out_of_events(cl
     assert sum(q.startswith("SELECT folders.id, folders.section_id, sections.code") for q in statements) == 1
 
 
+def test_group_reads_distinct_tag_names_together_and_keeps_first_successful_spelling(
+    client, db, monkeypatch, sql_calls,
+):
+    from app.modules.catalog.schema import tags
+
+    enable(client)
+    provider = post(client, "/providers", display_name="模拟", kind="mock").json()["data"]
+    existing = post(client, "/tags", name="Base").json()["data"]["id"]
+    names = [["É", "回滚"], [" e\u0301 ", "One", "base"], ["É", "Two"], ["不创建", " "],
+             ["Three", "one", "三"], ["四", "四", "two"], ["五"]]
+    notes = [post(client, "/notes", title=f"记录{i}").json()["data"] for i in range(len(names))]
+    monkeypatch.setattr(service, "invoke", lambda *args: {
+        "summary": "总结", "keywords": [], "tag_suggestions": ["One"], "folder_candidates": [],
+    })
+    batch = send(client, "/ai/organization/batches", provider_id=provider["id"], note_ids=[n["id"] for n in notes])
+    for _ in notes:
+        assert run_once(db)
+    items = client.get("/api/v1/ai/organization/batches/" + batch["id"]).json()["data"]["items"]
+    op = uid()
+    commands = {
+        item["request_id"]: dict(**application(item["result"]), operation_id=op, library_epoch=client.epoch,
+                                 tag_names=labels)
+        for item, labels in zip(items, names, strict=True)
+    }
+    keys = list(commands)
+    commands[keys[0]]["tag_ids"] = [uid()]
+    sql_calls.clear()
+    response = post(client, "/ai/organization/apply", operation_id=op, items=commands).json()["data"]
+    reads = [q for q in sql_calls if q.startswith("SELECT") and "tags.name_key_hash" in q]
+    results = response["items"]
+    assert all(results[keys[i]] == {"error": "INVALID_INPUT"} for i in (0, 3))
+    assert all(results[keys[i]]["applied"] for i in (1, 2, 4, 5, 6))
+    expected = [set(), {"é", "One", "Base"}, {"é", "Two"}, set(), {"Three", "One", "三"}, {"四", "Two"}, {"五"}]
+    for note, labels in zip(notes, expected, strict=True):
+        row = client.get("/api/v1/notes/" + note["id"]).json()["data"]
+        assert set(row["tags"]) == labels
+        assert (existing in row["tag_ids"]) == ("Base" in labels)
+    with db.engine.connect() as conn:
+        assert set(conn.scalars(select(tags.c.name))) == set.union(*expected)
+    assert post(client, "/ai/organization/apply", operation_id=op, items=commands).json()["data"] == response
+    assert len(reads) == 2  # Initial group and the absent name first tried in a rolled-back savepoint.
+
+
 def test_group_checks_original_tree_and_keeps_individual_undo(client, db, monkeypatch, sql_calls):
     from sqlalchemy import event
     from sqlalchemy.exc import SQLAlchemyError

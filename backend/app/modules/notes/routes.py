@@ -395,8 +395,8 @@ def register(app):
     @app.post("/api/v1/tags")
     def create_tag(cmd: Tag, request: Request):
         def action(tx):
-            created = tag_changes.resolve(tx, [cmd.name], create_only=True)
-            return {"id": created[cmd.name], "revision": "1"}
+            tid, = tag_changes.TagNames(tx).resolve([cmd.name], create_only=True).values()
+            return {"id": tid, "revision": "1"}
 
         return write_command(request, cmd, action)
 

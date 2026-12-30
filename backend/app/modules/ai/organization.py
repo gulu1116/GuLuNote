@@ -160,17 +160,18 @@ def apply_group(tx, items):
         except Problem as exc:
             results[rid] = {"error": exc.code}
     links = _tag_links(tx, (n["id"] for _, cmd, _, n in ready if cmd.tag_ids or cmd.tag_names))
-    known = {}
+    labels = tag_changes.TagNames(tx)
     for group in batched(ready, BATCH_LIMIT):
+        labels.prepare(name for _, cmd, _, _ in group for name in cmd.tag_names)
         applied = []
         for rid, cmd, a, note in group:
             try:
                 with tx.savepoint():
                     operation_id = uid()
-                    names = tag_changes.resolve(tx, cmd.tag_names, known)
+                    names = labels.resolve(cmd.tag_names)
                     record = _apply(tx, cmd, a, note, operation_id, folders,
                                     links=links.get(note["id"]), names=names)
-                known.update(names)
+                labels.ids.update(names)
                 applied.append(record)
                 results[rid] = {"applied": True, "operation_id": operation_id}
             except Problem as exc:
@@ -185,7 +186,7 @@ def _apply(tx, cmd, a, n, operation_id, folders, *, links=None, names=None, auto
         links = _tag_links(tx, [n["id"]])[n["id"]]
     existing_tags, visible = links or (set(), [])
     if names is None:
-        names = tag_changes.resolve(tx, cmd.tag_names)
+        names = tag_changes.TagNames(tx).resolve(cmd.tag_names)
     tag_ids = set(cmd.tag_ids).union(names.values())
     target, created_folders = _target(tx, a, cmd, folders)
     added = tag_ids - existing_tags

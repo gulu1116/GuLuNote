@@ -73,7 +73,7 @@ def patch(tx, original, view, cmd, *, undo_of=None, manual=True):
     add -= before
     tag_changes.validate(tx, add, "Missing tags")
     if cmd.new_tag_names:
-        named = set(tag_changes.resolve(tx, cmd.new_tag_names).values())
+        named = set(tag_changes.TagNames(tx).resolve(cmd.new_tag_names).values())
         require(not named & remove, "INVALID_INPUT", "Overlapping tags", 422)
         add.update(named - before)
     values = {k: getattr(cmd, k) for k in NOTE_FIELDS if k in cmd.model_fields_set}
