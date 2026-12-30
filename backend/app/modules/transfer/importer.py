@@ -5,10 +5,11 @@ from app.modules.captures.diary import import_markdown
 import base64
 import hashlib
 import io
+import json
 import mimetypes
 from itertools import batched
 from pathlib import PurePosixPath
-from sqlalchemy import func, select, tuple_, update
+from sqlalchemy import case, func, select, tuple_, update
 from app.core.types import uid, now, name_parts
 from app.core.errors import require
 from app.infrastructure.runtime_gate import durable_write
@@ -124,7 +125,6 @@ def prepare(db, tx, cmd):
     }
     additional = {}
     if project:
-        import json
         from .project_package import validate, can_update
 
         try:
@@ -275,23 +275,24 @@ def recover_imports(db):
         return
     with db.engine.connect() as c:
         lib = db.identity(c)
-        rows = list(
-            c.execute(
-                select(transfers).where(
-                    transfers.c.kind == "import",
-                    transfers.c.library_id == lib["id"],
-                    transfers.c.epoch == lib["epoch"],
-                )
-            ).mappings()
+        t = transfers.c
+        # The supervisor holds the instance lock. Don't read past note bodies or project packages.
+        rows = c.execute(select(
+            func.json_extract(t.payload_json, "$.file"),
+            case((t.state == "preview", func.json_extract(t.payload_json, "$.asset_ids"))),
+        ).where(t.kind == "import", t.library_id == lib["id"], t.epoch == lib["epoch"])).all()
+        if any(name is None for name, _ in rows):
+            raise KeyError("file")
+        known = {json.loads(name) for name, _ in rows}
+        pending = (
+            aid for _, plan in rows if plan is not None
+            for ids in json.loads(plan).values() for aid in ids.values()
         )
-        known = {r["payload_json"]["file"] for r in rows}
-        for row in rows:
-            if row["state"] != "preview":
-                continue
-            for ids in row["payload_json"].get("asset_ids", {}).values():
-                for aid in ids.values():
-                    if not c.scalar(select(assets.c.id).where(assets.c.id == aid)):
-                        (db.asset_root / aid / "original").unlink(missing_ok=True)
+        for batch in batched(pending, 512):
+            found = set(c.scalars(select(assets.c.id).where(assets.c.id.in_(batch))))
+            for aid in batch:
+                if id_key(aid) not in found:
+                    (db.asset_root / aid / "original").unlink(missing_ok=True)
     import time
 
     for file in (db.config.root / "staging").glob("import-*.zip"):

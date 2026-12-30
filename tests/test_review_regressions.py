@@ -204,6 +204,51 @@ def test_restore_interruption_recovers_valid_generation(restore_copy, client, db
         db.gate.active.unlink(missing_ok=True)
 
 
+def test_import_recovery_checks_existing_files_in_batches_and_ignores_other_epochs(client, db, sql_calls):
+    from app.modules.transfer.schema import transfers
+
+    nid = post(client, "/notes", title="已提交").json()["data"]["id"]
+    aid = upload(client, nid, b"keep")
+    abandoned = [uid() for _ in range(4)]
+    committed, previous = uid(), uid()
+    originals = [db.asset_root / key / "original" for key in [*abandoned, committed, previous]]
+    for file in originals:
+        file.parent.mkdir()
+        file.write_bytes(b"pending")
+    staging = db.config.root / "staging"
+    files = [staging / f"import-{uid()}.zip" for _ in range(4)]
+    for file in files:
+        file.write_bytes(b"archive")
+    for file in files[:3]:
+        os.utime(file, (0, 0))
+    with db.engine.begin() as conn:
+        origin = dict(library_id=db.identity(conn)["id"], kind="import", created_at=now())
+        for i, (state, ids) in enumerate([
+            ("preview", [aid, *abandoned]), ("succeeded", [committed]), ("preview", [previous])
+        ]):
+            conn.execute(transfers.insert().values(
+                **origin, id=uid(), epoch=client.epoch if i < 2 else uid(), state=state,
+                payload_json=dict(file=files[i].name, notes=[dict(markdown="正文" * 10000)],
+                                  asset_ids={nid: {str(j): raw for j, raw in enumerate(ids)}})))
+        invalid = uid()
+        conn.execute(transfers.insert().values(
+            **origin, id=invalid, epoch=client.epoch, state="preview", payload_json={}))
+    with pytest.raises(KeyError):
+        recover_imports(db)
+    assert all(file.exists() for file in [*originals, *files])
+    with db.engine.begin() as conn:
+        conn.execute(transfers.delete().where(transfers.c.id == invalid))
+
+    sql_calls.clear()
+    recover_imports(client.app.state.db)
+    assert (db.asset_root / aid / "original").read_bytes() == b"keep"
+    assert [file.exists() for file in originals] == [False] * len(abandoned) + [True, True]
+    assert [file.exists() for file in files] == [True, True, False, True]
+    assert sum("FROM assets " in query for query in sql_calls) == 1
+    assert not any("transfer_requests.payload_json," in query and "JSON_EXTRACT" not in query.upper()
+                   for query in sql_calls)
+
+
 def test_interrupted_import_files_are_compensated_and_retry_keeps_ids(client, db, tmp_path):
     from app.modules.notes import service as notes
 
