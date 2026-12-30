@@ -398,7 +398,7 @@ def test_group_reuses_committed_labels_only_and_keeps_raw_links_out_of_events(cl
 
     enable(client)
     provider = post(client, "/providers", display_name="模拟", kind="mock").json()["data"]
-    notes = [post(client, "/notes", title=f"分组{i}").json()["data"] for i in range(4)]
+    notes = [post(client, "/notes", title=f"分组{i}").json()["data"] for i in range(5)]
     target = next(s["root_folder_id"] for s in client.get("/api/v1/sections").json()["data"]["items"]
                   if s["code"] == "work")
     nid, missing = notes[2]["id"], uid()
@@ -421,14 +421,17 @@ def test_group_reuses_committed_labels_only_and_keeps_raw_links_out_of_events(cl
     keys = list(commands)
     # The first savepoint creates the new tag and then fails explicit tag validation.
     commands[keys[0]]["tag_ids"] = [uid()]
+    commands[keys[-1]]["folder_id"] = "错误目录"
     sql_calls.clear()
     result = post(client, "/ai/organization/apply", operation_id=op, items=commands).json()["data"]["items"]
     statements = list(sql_calls)
     assert result[keys[0]] == {"error": "INVALID_INPUT"}
-    assert all(result[k]["applied"] for k in keys[1:])
+    assert result[keys[-1]] == {"error": "NOT_FOUND"}
+    assert all(result[k]["applied"] for k in keys[1:-1])
     rows = [client.get("/api/v1/notes/" + n["id"]).json()["data"] for n in notes]
-    assert rows[0]["folder_id"] == notes[0]["folder_id"] and rows[0]["tags"] == []
-    assert all(n["folder_id"] == target and n["tags"] == ["公用"] for n in rows[1:])
+    for i in (0, -1):
+        assert rows[i]["folder_id"] == notes[i]["folder_id"] and rows[i]["tags"] == []
+    assert all(n["folder_id"] == target and n["tags"] == ["公用"] for n in rows[1:-1])
     with db.engine.connect() as conn:
         delta = conn.scalar(select(events.c.delta).where(events.c.entity_id == nid, events.c.operation_id == op))
         assert delta["tag_ids"] == [[], rows[2]["tag_ids"]]

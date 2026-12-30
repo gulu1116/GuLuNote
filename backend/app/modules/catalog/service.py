@@ -133,13 +133,7 @@ def location_lookup(tx, ids):
     query = _locations(tx.lid).where(folders.c.id.in_(ids))
     rows = {row.id: row for row in tx.conn.execute(query)} if ids else {}
 
-    def lookup(fid):
-        key = id_key(fid)
-        if isinstance(key, str) and key in ids:
-            return _visible(rows.get(key))
-        return location(tx, fid)
-
-    return lookup
+    return lambda fid: _visible(rows.get(id_key(fid)))
 
 
 def _blocked(c, lid, ids):

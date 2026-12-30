@@ -53,6 +53,8 @@ def _applicable(tx, a, cmd, n, folders):
         422,
     )
     target_id = _target_id(cmd)
+    require(target_id is None or isinstance(target_id, str),
+            "INVALID_INPUT", "请确认有效的新建目录建议", 422)
     snapshots = {f["folder_id"]: f for f in (a["result_json"] or {}).get("folder_context", [])}
     if target_id and (cmd.manual_selection or target_id in snapshots):
         names = folders.names(folders.lookup(target_id).id)

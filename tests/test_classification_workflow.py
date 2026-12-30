@@ -125,6 +125,27 @@ def test_undo_removes_only_empty_suffix_below_later_edits(client, db, monkeypatc
         assert client.get(f"/api/v1/folders/{child}/path").is_success
 
 
+def test_invalid_organization_target_is_isolated_and_preserves_the_original_grant(client, db, monkeypatch):
+    roots, note, result = analysis(client, db, monkeypatch)
+    rid = result["id"]
+    proof = application(result)
+    url = f"/ai/analyses/{rid}/apply"
+    for manual in (True, False):
+        for target in ({"folder_id": "错误目录"}, {"new_folder_proposal": {"parent_id": "错误目录", "segments": ["子"]}}):
+            denied = post(client, url, manual_selection=manual, target_path=["错误"], **target, **proof)
+            assert denied.status_code == 404 and denied.json()["error"]["code"] == "NOT_FOUND"
+    for parent in ({"id": roots["work"]}, [roots["work"]], False, 0):
+        denied = post(client, url, manual_selection=True, target_path=["工作"],
+                      new_folder_proposal={"parent_id": parent, "segments": ["子"]}, **proof)
+        assert denied.status_code == 422 and denied.json()["error"]["code"] == "INVALID_INPUT"
+    item = dict(**proof, operation_id=uid(), library_epoch=client.epoch, folder_id="未知")
+    group = post(client, "/ai/organization/apply", items={rid: item})
+    assert group.json()["data"]["items"] == {rid: {"error": "NOT_FOUND"}}
+    current = client.get("/api/v1/notes/" + note["id"]).json()["data"]
+    assert current["revision"] == note["revision"] and current["folder_id"] == note["folder_id"]
+    assert post(client, url, folder_id=roots["study"], **proof).is_success
+
+
 def test_manual_path_requires_current_snapshot_and_max_three_new_levels(client, db, monkeypatch):
     roots, n, r = analysis(client, db, monkeypatch)
     payload = application(r)
