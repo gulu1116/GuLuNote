@@ -132,6 +132,37 @@ def test_archived_note_edit_proof_matches_reader_for_upload_and_template(client,
     assert current["markdown"] == ("原稿" if operation == "upload" else "原稿\n\n追加")
 
 
+@pytest.mark.parametrize("pad", ["", "   "])
+def test_creation_receipt_matches_stored_note_and_links_even_with_padded_folder_id(
+    client, db, monkeypatch, sql_calls, pad,
+):
+    from app.modules.catalog.schema import note_tags
+    from app.modules.notes import service
+
+    inbox = post(client, "/notes", title="目录").json()["data"]
+    tag = post(client, "/tags", name="保留").json()["data"]["id"]
+    lid, nid = inbox["library_id"], uid()
+    with db.engine.begin() as conn:
+        conn.execute(note_tags.insert(), [
+            dict(library_id=lid, note_id=nid, tag_id=tid) for tid in [tag, uid()]
+        ])
+    monkeypatch.setattr(service, "uid", lambda: nid)
+    args = dict(operation_id=uid(), folder_id=inbox["folder_id"] + pad,
+                title="  标题⭐  ", markdown="行尾 \r\n\r\n- [ ] 任务🌗\n")
+    sql_calls.clear()
+    row = post(client, "/notes", **args).json()["data"]
+    reads = [q for q in sql_calls if q.startswith("SELECT")]
+    later = client.get("/api/v1/notes/" + nid).json()["data"]
+    assert row == later and list(row) == list(later)
+    assert row["folder_id"] == inbox["folder_id"] and row["manual_folder"] == bool(pad)
+    assert row["title"] == "标题⭐" and row["markdown"] == args["markdown"]
+    assert row["event_id"] and row["tag_ids"] == [tag]
+    replay = post(client, "/notes", **args)
+    assert replay.headers["x-operation-replayed"] == "true" and replay.json()["data"] == row
+    assert not any("FROM notes " in " ".join(q.split()) or "FROM business_events " in " ".join(q.split())
+                   for q in reads)
+
+
 def test_save_history_delete(client, db):
     c = client
     n = post(c, "/notes", title="原文", markdown="A\r\n  ").json()["data"]

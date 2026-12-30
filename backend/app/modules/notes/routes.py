@@ -104,10 +104,7 @@ def register(app):
 
     @app.post("/api/v1/notes")
     def create(cmd: New, request: Request):
-        def action(tx):
-            result = service.create(tx, cmd)
-            return editing.detail(tx, result["id"])
-        return write_command(request, cmd, action)
+        return write_command(request, cmd, lambda tx: service.create(tx, cmd, detail=True))
 
     @app.get("/api/v1/notes")
     def listing(

@@ -3,9 +3,10 @@ from contextlib import contextmanager
 from sqlalchemy import bindparam, delete, func, select, update
 from app.core.errors import require
 from app.core.types import uid, now, iso, content_hash
-from app.infrastructure.schema import cursors, tombstones
+from app.infrastructure.schema import cursors, id_key, tombstones
 from app.modules import features
 from app.modules.catalog.schema import note_tags
+from app.modules.catalog.queries import require_folder
 from app.modules.catalog.service import NoteDestinations, delete_folders
 from app.modules.assets.references import clear_links
 from app.modules.search.indexing import clear_blocks, index
@@ -14,6 +15,8 @@ from app.modules.writing.progress import record
 from .commands import NoteDraft
 from . import history
 from .document_parser import Markdown
+from .proofs import edit_view
+from .read import public
 from .schema import notes, versions
 
 
@@ -40,7 +43,7 @@ def run_save_hooks(tx, n, document):
     return document.asset_ids
 
 
-def create(tx, cmd: NoteDraft, id=None, *, destinations=None):
+def create(tx, cmd: NoteDraft, id=None, *, destinations=None, detail=False):
     targets = destinations or NoteDestinations(tx)
     fid = targets.resolve(cmd.folder_id)
     id = id or uid()
@@ -57,6 +60,7 @@ def create(tx, cmd: NoteDraft, id=None, *, destinations=None):
         is_pinned=False,
         manual_folder=fid != targets.inbox,
         state="active",
+        content_inferred=False,
         created_at=now(),
         updated_at=now(),
     )
@@ -64,8 +68,14 @@ def create(tx, cmd: NoteDraft, id=None, *, destinations=None):
     tx.conn.execute(notes.insert().values(**n))
     run_save_hooks(tx, n, _document(tx, id, Markdown(n["markdown"])))
     tx.head["search_revision"] += 1
-    tx.event("note", id, "create", None, 1)
+    event = tx.event("note", id, "create", None, 1)
     tx.change("note", id, 1)
+    if detail:
+        # The destination was checked under this lock. Match CHAR padding and NULL optional fields.
+        n["folder_id"] = id_key(fid)
+        require_folder(n["folder_id"], False)
+        row = {key: n.get(key) for key in notes.c.keys()}
+        return edit_view(tx, id)(public(row), event)
     return {"id": id, "revision": "1"}
 
 
