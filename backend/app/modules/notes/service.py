@@ -22,6 +22,13 @@ version_hooks = []
 delete_hooks = []
 
 
+def _document(tx, nid, text, flags=None):
+    inline = getattr(tx, "imported_notes", {}).get(nid)
+    if inline is None:
+        inline = (flags or features.local(tx.conn, tx.library, "inline_todos_enabled"))["inline_todos_enabled"]
+    return text.document(with_todos=inline is True)
+
+
 def run_save_hooks(tx, n, document):
     for hook in save_hooks:
         hook(tx, n, document)
@@ -50,7 +57,7 @@ def create(tx, cmd: NoteDraft, id=None, *, destinations=None):
     )
     n["content_updated_at"] = n["updated_at"]
     tx.conn.execute(notes.insert().values(**n))
-    run_save_hooks(tx, n, Markdown(n["markdown"]).document(with_todos=True))
+    run_save_hooks(tx, n, _document(tx, id, Markdown(n["markdown"])))
     tx.head["search_revision"] += 1
     tx.event("note", id, "create", None, 1)
     tx.change("note", id, 1)
@@ -95,10 +102,14 @@ def save(tx, original, markdown, *, title=None, writer_id=None, client_seq="1",
         stamp = now()
         values.update(markdown=markdown, updated_at=stamp, content_updated_at=stamp, content_inferred=False)
     n = {**original, **values}
+    flags = None
     if changed:
         if user_edit:
-            record(tx, id, previous, text, edited_at=edited_at, before_parts=before_parts, check_goal=True)
-        document = text.document(with_todos=True)
+            extra = ("version_limit",) if save_kind == "manual" else ()
+            flags = features.local(tx.conn, tx.library, "inline_todos_enabled", "writing_enabled",
+                                   *features.RECORDING, *extra)
+            record(tx, id, previous, text, edited_at=edited_at, before_parts=before_parts, flags=flags)
+        document = _document(tx, id, text, flags)
         del text, before_parts
         asset_ids = run_save_hooks(tx, n, document)
     else:
@@ -115,7 +126,8 @@ def save(tx, original, markdown, *, title=None, writer_id=None, client_seq="1",
         )
         if latest != n["content_hash"]:
             snapshot = snapshot_version(tx, n, tx.operation_id, "manual", asset_ids)
-            rotate(tx, id, features.setting(tx.conn, tx.library, "version_limit"))
+            limit = flags["version_limit"] if flags else features.setting(tx.conn, tx.library, "version_limit")
+            rotate(tx, id, limit)
     if last is None:
         tx.conn.execute(
             cursors.insert().values(

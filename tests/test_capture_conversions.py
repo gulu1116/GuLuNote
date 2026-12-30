@@ -327,6 +327,39 @@ def test_inline_document_groups_and_tool_scope(client):
     assert len(data(client.get(API + "/tasks"))["items"]) == 1
 
 
+def test_disabled_note_index_is_untouched_until_reopened_and_empty_enabled_edit_clears_it(client, db):
+    from unittest.mock import patch
+    from app.modules.captures.schema import inline_todos
+    from app.modules.notes.document_parser import parser
+    from note_commands import edit
+
+    note = data(post(client, "/notes", title="检查", markdown="- [ ] 旧内容"))
+    nid = note["id"]
+
+    def stored():
+        with db.engine.connect() as conn:
+            return conn.execute(select(
+                inline_todos.c.line_id, inline_todos.c.excerpt, inline_todos.c.checked,
+            ).where(inline_todos.c.source_id == nid)).all()
+
+    first, = stored()
+    assert first.excerpt == "旧内容"
+    configure(client, inline_todos_enabled=False)
+    with patch.object(parser, "parse", wraps=parser.parse) as parsed:
+        edit(client, note, "- [x] 新内容", save_kind="manual")
+        parsed.assert_not_called()
+    assert stored() == [first]
+    assert client.get(API + "/inline-todos").status_code == 403
+    configure(client, inline_todos_enabled=True)
+    refreshed, = group(client, nid, "note")["items"]
+    assert refreshed["excerpt"] == "新内容" and refreshed["checked"]
+    assert refreshed["line_id"] != first.line_id
+    assert stored() == [(refreshed["line_id"], "新内容", True)]
+    edit(client, note, "删除复选框")
+    assert not stored()
+    assert not group(client, nid, "note")["items"]
+
+
 def test_inline_rebuild_after_disabled_scanning_preserves_distinct_sources(client):
     configure(client, inline_todos_enabled=False)
     origin = scope(client)

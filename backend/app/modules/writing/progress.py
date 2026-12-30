@@ -27,12 +27,12 @@ def word_count(markdown):
     return Markdown(markdown).words
 
 
-def record(tx, ident, before, after, *, edited_at=None, active=True, before_parts=None, check_goal=False):
+def record(tx, ident, before, after, *, edited_at=None, active=True, before_parts=None, flags=None):
     if before == after.source:
         return
-    keys = (*features.RECORDING, "writing_enabled") if check_goal else features.RECORDING
-    flags = features.local(tx.conn, tx.library, *keys)
-    enabled = {key for key in features.RECORDING if flags[key] is True}
+    if flags is None:
+        flags = features.saved(tx.conn, tx.lid, features.RECORDING)
+    enabled = {key for key in features.RECORDING if flags.get(key) is True}
     if enabled:
         stamp = now()
         if edited_at is not None:

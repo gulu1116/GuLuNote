@@ -85,7 +85,7 @@ def link_urls(block):
 class Document(NamedTuple):
     note_ids: set[str]
     asset_ids: set[str]
-    todos: list[dict]
+    todos: list[dict] | None  # No index update when disabled. An empty list removes old rows.
 
 
 # 连续的中日韩文字按字符计，其他匹配只计一词（包括 API 2 等编号）。
@@ -150,11 +150,13 @@ class Markdown:
         return "asset" in self.source or "&" in self.source
 
     def document(self, *, with_todos=False):
+        todos = [] if with_todos else None
         if not has_link_markup(self.source):
-            return Document(set(), set(), [])
+            return Document(set(), set(), todos)
         notes, assets = self.links if "note" in self.source or self._asset_markup() else (set(), set())
-        boxes = with_todos and has_checkboxes(self.source)
-        return Document(notes, assets, list(checkboxes(self.source, self.tokens)) if boxes else [])
+        if with_todos and has_checkboxes(self.source):
+            todos = list(checkboxes(self.source, self.tokens))
+        return Document(notes, assets, todos)
 
     @property
     def assets(self):
