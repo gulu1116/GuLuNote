@@ -96,28 +96,29 @@ function dateMetrics(dates: NonNullable<TimeData["dates"]>) {
   return cards;
 }
 
-/** 把逐日数据按区间长度汇总为日、周、月或年，返回柱状图的列。 */
-function series(
-  rows: [string, ...number[]][],
-  start: string,
-  end: string,
-  today: string,
-  width = rows[0] ? rows[0].length - 1 : 1,
+type Period = { start: string; end: string; today: string };
+
+/** 直接把每天的各列累加到图上的周期，空区间也保留完整的列数。 */
+function series<T>(
+  { start, end, today }: Period,
+  rows: T[],
+  day: (row: T) => string,
+  ...columns: ((row: T) => number)[]
 ) {
   const { list, unit, unitName } = reportBuckets(start, end, 45);
-  const sums = new Map<string, number[]>();
-  for (const [day, ...values] of rows) {
-    const key = planDate(unit, day);
-    const sum = sums.get(key) ?? values.map(() => 0);
-    values.forEach((v, i) => (sum[i] += v));
-    sums.set(key, sum);
-  }
   const current = planDate(unit, today);
-  const bins: Bin[] = list.map((bucket) => ({
-    ...bucket,
-    values: sums.get(bucket.key) ?? Array.from({ length: width }, () => 0),
-    current: bucket.key === current,
-  }));
+  const sums = new Map<string, number[]>();
+  const bins: Bin[] = list.map((bucket) => {
+    const values = Array<number>(columns.length).fill(0);
+    sums.set(bucket.key, values);
+    return { ...bucket, values, current: bucket.key === current };
+  });
+  for (const row of rows) {
+    const date = day(row);
+    const sum = sums.get(unit === "day" ? date : planDate(unit, date));
+    if (!sum) continue;
+    for (let i = 0; i < columns.length; i++) sum[i] += columns[i](row);
+  }
   return { unit: unitName, bins };
 }
 
@@ -256,17 +257,8 @@ function LifeReport({ profile, today }: { profile: Life; today: string }) {
     </>
   );
 }
-export default function TimeReport({
-  data,
-  today,
-  start,
-  end,
-}: {
-  data: TimeData;
-  today: string;
-  start: string;
-  end: string;
-}) {
+export default function TimeReport(period: Period & { data: TimeData }) {
+  const { data, today, start, end } = period;
   const [params, set] = useSearchParams();
   const library = getLibraryId();
   const scope = libraryScope();
@@ -375,10 +367,10 @@ export default function TimeReport({
           f &&
           (() => {
             const trend = series(
-              f.days.map((d): [string, number] => [d.day, d.seconds / 60]),
-              start,
-              end,
-              today,
+              period,
+              f.days,
+              (d) => d.day,
+              (d) => d.seconds / 60,
             );
             return (
               <>
@@ -494,15 +486,11 @@ export default function TimeReport({
               },
             ];
             const trend = series(
-              h.days.map((d): [string, number, number] => [
-                d.day,
-                d.done,
-                d.due,
-              ]),
-              start,
-              end,
-              today,
-              counts.length,
+              period,
+              h.days,
+              (d) => d.day,
+              (d) => d.done,
+              (d) => d.due,
             );
             return (
               <>
@@ -663,7 +651,12 @@ export default function TimeReport({
         {view === "words" &&
           words &&
           (() => {
-            const trend = series(wordDays, start, end, today);
+            const trend = series(
+              period,
+              wordDays,
+              ([day]) => day,
+              ([, count]) => count,
+            );
             const total = wordDays.reduce((sum, [, n]) => sum + n, 0);
             const wide = length > 120;
             // 两周以内柱状图已经逐日显示，不再重复日历。

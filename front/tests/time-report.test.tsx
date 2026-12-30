@@ -4,12 +4,12 @@ import { MemoryRouter } from "react-router-dom";
 import { expect, it } from "vitest";
 import TimeReport, { type TimeData } from "../src/pages/TimeReport";
 
-function report(view: string, data: TimeData) {
+function report(view: string, data: TimeData, start = "2024-02-25") {
   return renderToStaticMarkup(
     <MemoryRouter initialEntries={["/reports?view=" + view]}>
       <TimeReport
         data={data}
-        start="2024-02-25"
+        start={start}
         end="2024-03-10"
         today="2024-03-10"
       />
@@ -66,6 +66,30 @@ it("keeps negative, zero and unrecorded writing days distinct", () => {
   expect(html).toContain("2024-03-02 · 0 字");
   expect(html).toContain("24年3月");
   expect(report("words", { words: {} })).toContain("本期没有字数变化记录。");
+});
+
+it("keeps both habit columns in empty weeks and adds repeated dates in order", () => {
+  const habits = {
+    done: 4,
+    due: 6,
+    full_days: 1,
+    targets: [],
+    days: [
+      { day: "2024-02-29", done: 1, due: 2 },
+      { day: "2024-03-03", done: 2, due: 2 },
+      { day: "2024-02-29", done: 1, due: 2 },
+    ],
+  };
+  const html = report("habits", { habits }, "2024-01-20");
+  expect(html).toContain("2024-02-26 至 2024-03-03：打卡 4，应打 6");
+  expect(html).toContain("2024-03-04 至 2024-03-10：打卡 0，应打 0");
+  expect(html).toContain("66.7%");
+  const empty = report("habits", {
+    habits: { ...habits, days: [], done: 0, due: 0, full_days: 0 },
+  });
+  expect(empty).toContain("2024-02-29：打卡 0，应打 0");
+  expect(empty).toContain("本期没有打卡记录");
+  expect(empty).toContain("<strong>—</strong>");
 });
 
 it("uses the earliest peak in both the time heading and the accessible chart", () => {
