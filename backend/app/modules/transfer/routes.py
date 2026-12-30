@@ -34,6 +34,17 @@ class CommitImport(Command):
     conflict_policy: Literal["skip", "rename"] = "rename"
 
 
+def _snapshots(transfer, unavailable):
+    payload = transfer["payload_json"]
+    rows = payload.get("notes") if isinstance(payload, dict) else None
+    require(
+        isinstance(rows, list) and (rows or transfer["kind"] == "project_zip")
+        and all(isinstance(row, dict) and "id" in row for row in rows),
+        *unavailable,
+    )
+    return rows
+
+
 def register(app):
     db = app.state.db
     from . import importer
@@ -69,9 +80,11 @@ def register(app):
     def render(id: str, request: Request):
         with db.read_library() as (c, lib):
             t = service.find(c, lib, id)
-            require(t and t["kind"] == "note_pdf", "NOT_FOUND", "渲染任务不存在", 404)
-            service.check_notes(c, t["library_id"], t["payload_json"]["notes"])
-        return response(request, {"notes": t["payload_json"]["notes"]})
+            unavailable = "NOT_FOUND", "渲染任务不存在", 404
+            require(t and t["kind"] == "note_pdf", *unavailable)
+            snapshots = _snapshots(t, unavailable)
+            service.check_notes(c, t["library_id"], snapshots)
+        return response(request, {"notes": snapshots})
 
     @app.get("/api/v1/transfers/{id}/download")
     def download(id: str):
@@ -79,7 +92,8 @@ def register(app):
         with db.read_library() as (c, lib):
             t = service.find(c, lib, id)
             require(t and t["state"] == "succeeded", *unavailable)
-            service.check_notes(c, t["library_id"], t["payload_json"]["notes"])
+            snapshots = _snapshots(t, unavailable)
+            service.check_notes(c, t["library_id"], snapshots)
         # A completed import has no output. Export files can also disappear after completion.
         require(t["result_key"], *unavailable)
         path = db.config.root / "exports" / t["result_key"]

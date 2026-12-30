@@ -4,6 +4,14 @@ from api_client import post
 from project_commands import send, view
 
 
+def test_project_with_no_notes_still_has_a_downloadable_archive(client, db):
+    project = send(client, "create", title="空项目")["id"]
+    tid = post(client, "/exports", kind="project_zip", target_ids=[project]).json()["data"]["transfer_id"]
+    assert run_once(db)
+    result = client.get(f"/api/v1/transfers/{tid}/download")
+    assert result.status_code == 200 and result.content.startswith(b"PK")
+
+
 def test_portable_project_requires_explicit_copy_and_matching_revision(client, db):
     p = send(client, "create", title="季度回顾")["id"]
     send(client, "link", id=p, title="原件")

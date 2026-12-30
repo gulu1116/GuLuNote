@@ -46,6 +46,32 @@ def test_export_and_backup_restore(restore_copy, client, db, tmp_path):
         db.gate.active.unlink(missing_ok=True)
 
 
+@pytest.mark.parametrize("broken", [{}, None, [], [{"title": "missing ID"}], [{"id": None}]])
+@pytest.mark.parametrize("view, problem", [("render", (404, "NOT_FOUND")), ("download", (409, "TRANSFER_NOT_READY"))])
+def test_incomplete_transfer_note_list_cannot_be_used(client, db, view, problem, broken):
+    from sqlalchemy import update
+    from app.modules.transfer.schema import transfers
+
+    nid = post(client, "/notes", markdown="当前笔记").json()["data"]["id"]
+    kind = "note_pdf" if view == "render" else "note_markdown"
+    tid = post(client, "/exports", kind=kind, target_ids=[nid]).json()["data"]["transfer_id"]
+    if view == "download":
+        assert run_once(db)
+    path = f"/api/v1/transfers/{tid}/{view}"
+    assert client.get(path).is_success
+    with db.engine.begin() as conn:
+        query = select(transfers.c.payload_json).where(transfers.c.id == tid)
+        data = conn.scalar(query)
+        data["notes"] = data["notes"] + broken if broken and isinstance(broken, list) else broken
+        conn.execute(update(transfers).where(transfers.c.id == tid).values(payload_json=data))
+    response = client.get(path)
+    if broken == [{"id": None}]:  # An explicit ID still goes through the normal note lookup.
+        problem = (404, "NOT_FOUND")
+    assert response.status_code == problem[0]
+    assert response.json()["error"]["code"] == problem[1]
+    assert client.get(f"/api/v1/notes/{nid}").json()["data"]["markdown"] == "当前笔记"
+
+
 def test_missing_export_output_has_the_same_response_as_a_pending_transfer(client, db):
     note = post(client, "/notes", markdown="保留原笔记").json()["data"]
     task = post(client, "/exports", kind="note_markdown", target_ids=[note["id"]]).json()["data"]
