@@ -24,7 +24,7 @@ def id_key(value):
     return value.rstrip(" ") if isinstance(value, str) else value
 
 
-def table(name, *cols, **kw):
+def table(name, *cols):
     return Table(
         name,
         metadata,
@@ -32,8 +32,20 @@ def table(name, *cols, **kw):
         mysql_engine="InnoDB",
         mysql_charset="utf8mb4",
         mysql_collate="utf8mb4_0900_bin",
-        **kw,
     )
+
+
+def library_entity(name, *columns):
+    return table(
+        name,
+        C("id", ID, primary_key=True),
+        C("library_id", ID, nullable=False),
+        *columns,
+    )
+
+
+def epoch_entity(name, *columns):
+    return library_entity(name, C("epoch", ID, nullable=False), *columns)
 
 
 libraries = table(
@@ -99,11 +111,8 @@ cursors = table(
     C("note_id", ID, primary_key=True),
     C("last_seq", COUNT, nullable=False),
 )
-jobs = table(
+jobs = epoch_entity(
     "jobs",
-    C("id", ID, primary_key=True),
-    C("library_id", ID, nullable=False),
-    C("epoch", ID, nullable=False),
     C("type", String(64), nullable=False),
     C("payload_version", Integer, nullable=False),
     C("payload_json", JSON, nullable=False),

@@ -1,11 +1,11 @@
-from app.infrastructure.schema import C, COUNT, ID, JSON, Date, Index, String, TEXT, TIME, table
+from app.infrastructure.schema import (
+    C, COUNT, ID, JSON, Date, Index, String, TEXT, TIME, library_entity, table,
+)
 
 
 def subject(name, *extra):
-    return table(
+    return library_entity(
         name,
-        C("id", ID, primary_key=True),
-        C("library_id", ID, nullable=False),
         C("title", String(512), nullable=False),
         C("description", TEXT, nullable=False, server_default=None),
         C("next_step", String(512), nullable=False),
@@ -44,10 +44,8 @@ relations = table(
     C("target_id", ID, primary_key=True),
     Index("ix_task_relation_target", "library_id", "kind", "target_id"),
 )
-fields = table(
+fields = library_entity(
     "object_fields",
-    C("id", ID, primary_key=True),
-    C("library_id", ID, nullable=False),
     C("kind", String(16), nullable=False),
     C("title", String(128), nullable=False),
     C("type", String(16), nullable=False),

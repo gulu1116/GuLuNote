@@ -1,9 +1,7 @@
-from app.infrastructure.schema import C, COUNT, Date, ID, Index, String, TEXT, TIME, table
+from app.infrastructure.schema import C, COUNT, Date, ID, Index, String, TEXT, TIME, library_entity
 
-drafts = table(
+drafts = library_entity(
     "writing_drafts",
-    C("id", ID, primary_key=True),
-    C("library_id", ID, nullable=False),
     C("note_id", ID, nullable=False),
     C("title", String(128), nullable=False),
     C("body", TEXT, nullable=False),
@@ -14,10 +12,8 @@ drafts = table(
     Index("ix_writing_drafts", "library_id", "note_id", "created_at"),
 )
 
-goals = table(
+goals = library_entity(
     "writing_goals",
-    C("id", ID, primary_key=True),
-    C("library_id", ID, nullable=False),
     C("note_id", ID, nullable=False),
     C("target", COUNT, nullable=False),
     C("deadline", Date),

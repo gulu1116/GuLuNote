@@ -1,13 +1,12 @@
 from app.infrastructure.schema import (
-    Boolean, C, CHAR, COUNT, Date, ID, Index, JSON, String, TEXT, TIME, UniqueConstraint, table,
+    Boolean, C, CHAR, COUNT, Date, ID, Index, JSON, String, TEXT, TIME, UniqueConstraint,
+    library_entity, table,
 )
 
 
 def resource(name, *columns):
-    return table(
+    return library_entity(
         name,
-        C("id", ID, primary_key=True),
-        C("library_id", ID, nullable=False),
         C("title", String(512), nullable=False),
         C("created_at", TIME, nullable=False),
         C("revision", COUNT, nullable=False),

@@ -9,21 +9,18 @@ from app.infrastructure.schema import (
     TEXT,
     TIME,
     UniqueConstraint,
+    library_entity,
     table,
 )
 
-sections = table(
+sections = library_entity(
     "sections",
-    C("id", ID, primary_key=True),
-    C("library_id", ID, nullable=False),
     C("code", String(16), nullable=False),
     C("root_folder_id", ID, nullable=False),
     UniqueConstraint("library_id", "code"),
 )
-folders = table(
+folders = library_entity(
     "folders",
-    C("id", ID, primary_key=True),
-    C("library_id", ID, nullable=False),
     C("parent_id", ID),
     C("section_id", ID, nullable=False),
     C("name", String(255), nullable=False),
@@ -43,10 +40,8 @@ closure = table(
     C("descendant_id", ID, primary_key=True),
     C("depth", Integer, nullable=False),
 )
-tags = table(
+tags = library_entity(
     "tags",
-    C("id", ID, primary_key=True),
-    C("library_id", ID, nullable=False),
     C("name", String(128), nullable=False),
     C("name_key", TEXT, nullable=False),
     C("name_key_hash", CHAR(64), nullable=False),

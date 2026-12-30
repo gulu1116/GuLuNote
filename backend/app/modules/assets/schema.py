@@ -1,10 +1,9 @@
-from app.infrastructure.schema import C, CHAR, COUNT, ID, String, TIME, table
+from app.infrastructure.schema import (
+    C, CHAR, COUNT, ID, String, TIME, epoch_entity, library_entity, table,
+)
 
-uploads = table(
+uploads = epoch_entity(
     "uploads",
-    C("id", ID, primary_key=True),
-    C("library_id", ID, nullable=False),
-    C("epoch", ID, nullable=False),
     C("note_id", ID),
     C("capture_id", ID),
     C("capture_authorization", COUNT),
@@ -20,10 +19,8 @@ uploads = table(
     C("reserved_asset_id", ID, nullable=False),
     C("final_key", String(255), nullable=False),
 )
-assets = table(
+assets = library_entity(
     "assets",
-    C("id", ID, primary_key=True),
-    C("library_id", ID, nullable=False),
     C("owner_note_id", ID),
     C("capture_id", ID),
     C("upload_id", ID, unique=True),

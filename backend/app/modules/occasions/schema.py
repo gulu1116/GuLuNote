@@ -1,9 +1,7 @@
-from app.infrastructure.schema import C, ID, COUNT, TIME, Boolean, Date, String, JSON, table
+from app.infrastructure.schema import C, COUNT, TIME, Boolean, Date, String, JSON, library_entity
 
-occasions = table(
+occasions = library_entity(
     "occasions",
-    C("id", ID, primary_key=True),
-    C("library_id", ID, nullable=False),
     C("title", String(512), nullable=False),
     C("target_date", Date, nullable=False),
     C("mode", String(16), nullable=False),

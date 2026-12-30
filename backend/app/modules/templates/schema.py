@@ -1,9 +1,7 @@
-from app.infrastructure.schema import C, COUNT, ID, JSON, String, TEXT, TIME, table
+from app.infrastructure.schema import C, COUNT, ID, JSON, String, TEXT, TIME, library_entity
 
-templates = table(
+templates = library_entity(
     "templates",
-    C("id", ID, primary_key=True),
-    C("library_id", ID, nullable=False),
     C("title", String(512), nullable=False),
     C("kind", String(16), nullable=False),
     C("body", TEXT, nullable=False),

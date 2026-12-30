@@ -9,14 +9,13 @@ from app.infrastructure.schema import (
     String,
     TIME,
     UniqueConstraint,
+    library_entity,
     table,
 )
 
 # 进行中和暂停中的行独占库的活动槽。其他行置 NULL，允许保留多轮历史。
-focus_sessions = table(
+focus_sessions = library_entity(
     "focus_sessions",
-    C("id", ID, primary_key=True),
-    C("library_id", ID, nullable=False),
     C("active_library", ID),
     C("status", String(16), nullable=False),
     C("minutes", Integer, nullable=False),
@@ -31,10 +30,8 @@ focus_sessions = table(
     Index("ix_focus_library_end", "library_id", "ended_at"),
 )
 
-habits = table(
+habits = library_entity(
     "habits",
-    C("id", ID, primary_key=True),
-    C("library_id", ID, nullable=False),
     C("title", String(128), nullable=False),
     C("icon", String(12), nullable=False),
     C("remark", String(512), nullable=False),

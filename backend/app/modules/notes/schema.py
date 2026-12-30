@@ -10,13 +10,13 @@ from app.infrastructure.schema import (
     TEXT,
     TIME,
     UniqueConstraint,
+    epoch_entity,
+    library_entity,
     table,
 )
 
-notes = table(
+notes = library_entity(
     "notes",
-    C("id", ID, primary_key=True),
-    C("library_id", ID, nullable=False),
     C("folder_id", ID, nullable=False),
     C("note_type", String(128)),
     C("remark", TEXT),
@@ -51,21 +51,15 @@ versions = table(
     C("created_at", TIME, nullable=False),
     UniqueConstraint("library_id", "operation_id"),
 )
-previews = table(
+previews = epoch_entity(
     "deletion_previews",
-    C("id", ID, primary_key=True),
-    C("library_id", ID, nullable=False),
-    C("epoch", ID, nullable=False),
     C("target_type", String(16), nullable=False),
     C("target_id", ID, nullable=False),
     C("dependency_hash", CHAR(64), nullable=False),
     C("expires_at", TIME, nullable=False),
 )
-batches = table(
+batches = epoch_entity(
     "note_batches",
-    C("id", ID, primary_key=True),
-    C("library_id", ID, nullable=False),
-    C("epoch", ID, nullable=False),
     C("parameters", JSON, nullable=False),
     C("expires_at", TIME, nullable=False),
 )

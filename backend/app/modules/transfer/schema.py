@@ -1,10 +1,7 @@
-from app.infrastructure.schema import C, ID, JSON, String, TIME, table
+from app.infrastructure.schema import C, ID, JSON, String, TIME, epoch_entity
 
-transfers = table(
+transfers = epoch_entity(
     "transfer_requests",
-    C("id", ID, primary_key=True),
-    C("library_id", ID, nullable=False),
-    C("epoch", ID, nullable=False),
     C("kind", String(32), nullable=False),
     C("state", String(32), nullable=False),
     C("payload_json", JSON, nullable=False),

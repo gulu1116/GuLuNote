@@ -10,13 +10,13 @@ from app.infrastructure.schema import (
     Index,
     Boolean,
     UniqueConstraint,
+    epoch_entity,
+    library_entity,
     table,
 )
 
-providers = table(
+providers = library_entity(
     "provider_configs",
-    C("id", ID, primary_key=True),
-    C("library_id", ID, nullable=False),
     C("display_name", String(128), nullable=False),
     C("kind", String(64), nullable=False),
     C("endpoint", String(1024), nullable=False),
@@ -25,11 +25,8 @@ providers = table(
     C("secret_ref", ID),
     C("parameters_json", JSON, nullable=False),
 )
-requests = table(
+requests = epoch_entity(
     "ai_requests",
-    C("id", ID, primary_key=True),
-    C("library_id", ID, nullable=False),
-    C("epoch", ID, nullable=False),
     C("provider_id", ID, nullable=False),
     C("provider_revision", COUNT, nullable=False),
     C("kind", String(32), nullable=False),
@@ -77,21 +74,15 @@ events = table(
     C("payload_json", JSON, nullable=False),
 )
 
-batches = table(
+batches = epoch_entity(
     "ai_organization_batches",
-    C("id", ID, primary_key=True),
-    C("library_id", ID, nullable=False),
-    C("epoch", ID, nullable=False),
     C("provider_id", ID, nullable=False),
     C("items_json", JSON, nullable=False),
     C("created_at", TIME, nullable=False),
     Index("ix_ai_batches_library", "library_id", "epoch", "created_at"),
 )
-operations = table(
+operations = epoch_entity(
     "ai_organization_operations",
-    C("id", ID, primary_key=True),
-    C("library_id", ID, nullable=False),
-    C("epoch", ID, nullable=False),
     C("note_id", ID, nullable=False),
     C("request_id", ID, nullable=False),
     C("state", String(24), nullable=False),
@@ -100,10 +91,8 @@ operations = table(
     Index("ix_ai_operations_note", "library_id", "note_id", "created_at"),
 )
 
-rules = table(
+rules = library_entity(
     "ai_automation_rules",
-    C("id", ID, primary_key=True),
-    C("library_id", ID, nullable=False),
     C("name", String(128), nullable=False),
     C("source_folder_id", ID, nullable=False),
     C("provider_id", ID, nullable=False),
@@ -116,11 +105,8 @@ rules = table(
     C("daily_limit", COUNT, nullable=False),
     C("created_at", TIME, nullable=False),
 )
-artifacts = table(
+artifacts = epoch_entity(
     "ai_created_artifacts",
-    C("id", ID, primary_key=True),
-    C("library_id", ID, nullable=False),
-    C("epoch", ID, nullable=False),
     C("request_id", ID, nullable=False),
     C("action_key", String(64), nullable=False),
     C("entity_kind", String(16), nullable=False),
@@ -129,37 +115,27 @@ artifacts = table(
     C("created_at", TIME, nullable=False),
     UniqueConstraint("library_id", "epoch", "request_id", "action_key"),
 )
-sessions = table(
+sessions = epoch_entity(
     "ai_session_metadata",
-    C("id", ID, primary_key=True),
-    C("library_id", ID, nullable=False),
-    C("epoch", ID, nullable=False),
     C("title", String(128), nullable=False),
     C("updated_at", TIME, nullable=False),
 )
 
-organization_drafts = table(
+organization_drafts = epoch_entity(
     "ai_organization_drafts",
-    C("id", ID, primary_key=True),
-    C("library_id", ID, nullable=False),
-    C("epoch", ID, nullable=False),
     C("selection_json", JSON, nullable=False),
     C("revision", COUNT, nullable=False),
 )
-classification_preferences = table(
+classification_preferences = library_entity(
     "ai_classification_preferences",
-    C("id", ID, primary_key=True),
-    C("library_id", ID, nullable=False),
     C("keyword", String(128), nullable=False),
     C("folder_id", ID, nullable=False),
     C("enabled", Boolean, nullable=False),
     C("revision", COUNT, nullable=False, server_default="1"),
     C("updated_at", TIME),
 )
-legacy_archives = table(
+legacy_archives = library_entity(
     "note_legacy_archives",
-    C("id", ID, primary_key=True),
-    C("library_id", ID, nullable=False),
     C("folder_id", ID, nullable=False),
     C("archived_at", TIME, nullable=False),
 )
@@ -175,20 +151,15 @@ documents = table(
     C("coverage_json", JSON, nullable=False),
 )
 
-collections = table(
+collections = library_entity(
     "knowledge_collections",
-    C("id", ID, primary_key=True),
-    C("library_id", ID, nullable=False),
     C("name", String(128), nullable=False),
     C("filters_json", JSON, nullable=False),
     C("revision", COUNT, nullable=False),
     C("updated_at", TIME, nullable=False),
 )
-knowledge_cards = table(
+knowledge_cards = epoch_entity(
     "knowledge_cards",
-    C("id", ID, primary_key=True),
-    C("library_id", ID, nullable=False),
-    C("epoch", ID, nullable=False),
     C("kind", String(24), nullable=False),
     C("title", String(512), nullable=False),
     C("body", TEXT, nullable=False),

@@ -1,5 +1,5 @@
 from sqlalchemy import Boolean, CHAR, Date, Index, UniqueConstraint
-from app.infrastructure.schema import C, COUNT, ID, String, TEXT, TIME, table
+from app.infrastructure.schema import C, COUNT, ID, String, TEXT, TIME, library_entity, table
 
 
 period_bindings = table(
@@ -57,10 +57,8 @@ inline_todos = table(
     C("excerpt", TEXT, nullable=False),
 )
 
-conversions = table(
+conversions = library_entity(
     "conversions",
-    C("id", ID, primary_key=True),
-    C("library_id", ID, nullable=False),
     C("operation_id", ID, nullable=False),
     C("source_type", String(16), nullable=False),
     C("source_id", ID, nullable=False),

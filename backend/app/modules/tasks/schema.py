@@ -1,10 +1,10 @@
 from sqlalchemy import Date
-from app.infrastructure.schema import Boolean, C, COUNT, ID, String, TEXT, TIME, table
+from app.infrastructure.schema import (
+    Boolean, C, COUNT, ID, String, TEXT, TIME, library_entity, table,
+)
 
-tasks = table(
+tasks = library_entity(
     "tasks",
-    C("id", ID, primary_key=True),
-    C("library_id", ID, nullable=False),
     C("remark", TEXT),
     C("next_step", String(512)),
     C("title", String(512), nullable=False),
