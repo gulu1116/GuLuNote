@@ -8,7 +8,7 @@ import { useLibrary } from "../data/context";
 import { api, libraryScope, capabilities } from "../data/session";
 import { dueToday, readTask, type TaskCommand } from "../data/tasks";
 import { sameScope } from "../data/operations";
-import { type Task, today } from "../data/types";
+import { type Task, today, taskStateLabels as stateLabels } from "../data/types";
 import {
   dayOf,
   endOf,
@@ -53,7 +53,6 @@ type Snapshot = {
   groups: Partial<Record<Group, Page>>;
 };
 const defaults = "Doing,Todo,Done";
-const stateLabels = { Doing: "进行中", Todo: "待处理", Done: "已完成" };
 const cache = new Map<string, Snapshot>();
 const stateKey = () => "gulunote.action-states." + libraryScope();
 function storedStates() {

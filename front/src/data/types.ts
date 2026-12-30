@@ -57,6 +57,7 @@ export type ReminderRule = {
   clock?: string;
   at?: string;
 };
+export const taskStateLabels = { Doing: "进行中", Todo: "待处理", Done: "已完成" };
 export type Task = Properties & {
   reminders?: ReminderRule[];
   reminderIds?: string[];
@@ -64,7 +65,7 @@ export type Task = Properties & {
   editToken?: string;
   links?: NoteLink[];
   completedAt?: string | null;
-  status?: "Todo" | "Doing" | "Done";
+  status?: keyof typeof taskStateLabels;
   taskType?: "todo" | "schedule";
   priority?: "low" | "normal" | "high";
   startAt?: string;

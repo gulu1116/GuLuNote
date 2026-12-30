@@ -1,4 +1,5 @@
 import type { Proof } from "../captures/client";
+import { taskStateLabels } from "../data/types";
 import { groupBy } from "../lib/group-by";
 export type Item = { id: string; title: string };
 export type Task = Item & {
@@ -19,13 +20,13 @@ export type Project = Item & {
   milestones: (Item & { done: boolean; date: string })[];
 };
 export type Kind = "project" | "task" | "note" | "clip" | "delivery" | "card";
-type Edge = {
+export type ProjectLink = {
   owner_type: string;
   owner_id: string;
-  kind: Kind;
+  kind: string;
   target_id: string;
-  role: string;
 };
+type Edge = ProjectLink & { kind: Kind; role: string };
 export type Board = {
   proof: Proof;
   today: string;
@@ -55,10 +56,8 @@ export type Run = (
   done?: (result: { id: string; target_id?: string }) => void,
 ) => void;
 export const states: Record<string, string> = {
-  Doing: "进行中",
-  Todo: "待处理",
+  ...taskStateLabels,
   Paused: "暂停",
-  Done: "已完成",
   Cancelled: "已取消",
   Archived: "已归档",
 };
@@ -124,15 +123,29 @@ export function progress(board: Board, id: string, recursive = false) {
   return summary(board.tasks.filter((t) => ids.has(t.id) && active(t)));
 }
 
-export function matches(board: Board, id: string, kind: Kind) {
+// Inherit links through existing projects only, never through grandchildren.
+export function linkedProjects(
+  { projects, links }: { projects: Item[]; links: ProjectLink[] },
+  id: string,
+  ownerType?: string,
+) {
   const linked = new Set<string>();
-  for (const link of board.links)
-    if (link.owner_id === id && link.kind === "project")
+  for (const link of links)
+    if (
+      link.owner_id === id &&
+      link.kind === "project" &&
+      (!ownerType || link.owner_type === ownerType)
+    )
       linked.add(link.target_id);
   const owners = new Map<string, string>();
   if (linked.size)
-    for (const p of board.projects)
+    for (const p of projects)
       if (linked.has(p.id)) owners.set(p.id, p.title);
+  return owners;
+}
+
+export function matches(board: Board, id: string, kind: Kind) {
+  const owners = linkedProjects(board, id);
   const result = new Map<string, { reasons: string[]; direct?: Edge }>();
   for (const link of board.links) {
     if (

@@ -19,6 +19,7 @@ const media = [
   "文件",
   "其他",
 ];
+const isUnread = (r: Clip) => !r.archived && r.status !== "read";
 const state = (r: Clip) =>
   r.archived
     ? "已归档"
@@ -368,22 +369,18 @@ export function Clippings({ c, id }: { c: Controls; id?: string }) {
     [area, selectArea] = useState("");
   const { clips } = c.data;
   const navigate = useNavigate();
-  const rows = clips
-    .filter(scope(c.data, "clip", project, area))
-    .filter(
-      (r) =>
-        (!type || r.media === type) &&
-        (filter === "全部" ||
-          (filter === "未读"
-            ? !r.archived && r.status !== "read"
-            : state(r) === filter)) &&
-        [r.title, r.url, r.author, ...r.tags]
-          .join(" ")
-          .toLowerCase()
-          .includes(q.toLowerCase()),
-    );
+  const matches = scope(c.data, "clip", project, area);
+  const word = q.toLowerCase();
+  const rows = clips.filter(
+    (r) =>
+      matches(r) &&
+      (!type || r.media === type) &&
+      (filter === "全部" || (filter === "未读" ? isUnread(r) : state(r) === filter)) &&
+      (!word ||
+        [r.title, r.url, r.author, ...r.tags].join(" ").toLowerCase().includes(word)),
+  );
   if (old) rows.reverse();
-  const unread = rows.filter((x) => x.status !== "read" && !x.archived);
+  const unread = advanced ? rows.filter(isUnread) : [];
   const active = clips.find((r) => r.id === id);
   const filters = [project, area, type, old].filter(Boolean).length;
   function reset() {

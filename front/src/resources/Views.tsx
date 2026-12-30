@@ -18,18 +18,13 @@ import {
   scope,
   href,
   kinds,
-  noteHistory,
-  historyKey,
 } from "./model";
+import { historyKey, noteHistory } from "../data/opened";
+import { states as projectStates } from "../projects/model";
 import { Star } from "./Common";
 
 const labels: Record<string, string> = {
-  Doing: "进行中",
-  Todo: "待处理",
-  Done: "已完成",
-  Paused: "暂停",
-  Cancelled: "已取消",
-  Archived: "已归档",
+  ...projectStates,
   reading: "在读",
   unread: "待读",
   read: "已读",
@@ -68,16 +63,11 @@ export function Views({ c, id }: { c: Controls; id?: string }) {
   const saved = d.views.find((v) => v.id === id);
   const ownerProject = params.get("project") || "",
     ownerArea = params.get("area") || "";
-  const [f, change] = useState<Filter>(
-    saved?.filters || {
-      ...all,
-      project: params.get("project") || "",
-      area: params.get("area") || "",
-    },
-  );
+  const owner = { project: ownerProject, area: ownerArea };
+  const [f, change] = useState<Filter>(saved?.filters || { ...all, ...owner });
   const [error, fail] = useState(""),
     [moving, lock] = useState(false),
-    [legacy, setLegacy] = useState<{ key: string; ids: string[] }>(),
+    [legacy, setLegacy] = useState<{ key: string; ids: Set<string> }>(),
     [undo, revert] = useState<{ id: string; revision: number }>();
   const { kind, project, area, query, status, layout, collection } = f;
   const [advanced, expand] = useState(false);
@@ -92,7 +82,7 @@ export function Views({ c, id }: { c: Controls; id?: string }) {
     if (!old) return;
     return observeResult(
       matchNotes(old.filters_json),
-      (result) => setLegacy({ key: condition, ids: result.note_ids }),
+      (result) => setLegacy({ key: condition, ids: new Set(result.note_ids) }),
       () => fail("合集条件已失效，请在知识与回顾核对来源。"),
     );
   }, [condition, d]);
@@ -102,28 +92,31 @@ export function Views({ c, id }: { c: Controls; id?: string }) {
         视图已删除或不可用。<Link to="/resources/views">返回总览</Link>
       </Empty>
     );
-  const ownerScope = scope(d, kind, ownerProject, ownerArea);
   const restricted =
-    (ownerProject && !d.projects.some((x) => x.id === ownerProject)) ||
-    (ownerArea && !d.areas.some((x) => x.id === ownerArea)) ||
     (kind === "clip" && !d.enabled.clips) ||
     (["project", "area"].includes(kind) && !d.enabled.projects) ||
-    (project && !d.projects.some((x) => x.id === project)) ||
-    (area && !d.areas.some((x) => x.id === area)) ||
-    (collection && !old);
-  const source = {
-    note: d.notes,
-    task: d.tasks,
-    project: d.projects,
-    area: d.areas,
-    clip: d.clips.filter((x) => !x.archived),
-  }[kind];
+    (collection && !old) ||
+    [owner, f].some(({ project, area }) =>
+      (project && !d.projects.some((x) => x.id === project)) ||
+      (area && !d.areas.some((x) => x.id === area)),
+    );
+  const ownerScope = scope(
+    d,
+    kind,
+    project === ownerProject ? "" : ownerProject,
+    area === ownerArea ? "" : ownerArea,
+  );
+  const source = kind === "clip" ? d.clips.filter((x) => !x.archived) : d[`${kind}s`];
   const matches = scope(d, kind, project, area);
   const words = query
     .toLowerCase()
     .split("|")
     .map((w) => w.trim())
     .filter(Boolean);
+  const titled = (x: Entry) => {
+    const title = x.title.toLowerCase();
+    return words.some((w) => title.includes(w));
+  };
   const rows = restricted
     ? []
     : source.filter(
@@ -131,11 +124,10 @@ export function Views({ c, id }: { c: Controls; id?: string }) {
           ownerScope(x) &&
           matches(x) &&
           (!collection ||
-            (legacy?.key === condition && legacy.ids.includes(x.id))) &&
+            (legacy?.key === condition && legacy.ids.has(x.id))) &&
           (!status ||
             (status === "open" ? x.status !== "Done" : x.status === status)) &&
-          (!words.length ||
-            words.some((w) => x.title.toLowerCase().includes(w))),
+          (!words.length || titled(x)),
       );
   const columns = states[kind];
   async function move(row: Entry, to: string, undoing = false) {
@@ -464,8 +456,7 @@ export function Views({ c, id }: { c: Controls; id?: string }) {
                 update({
                   collection: "",
                   status: "",
-                  project: ownerProject,
-                  area: ownerArea,
+                  ...owner,
                 })
               }
             >

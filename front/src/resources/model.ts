@@ -1,8 +1,7 @@
 import type { Collection } from "../data/collections";
-import { libraryScope } from "../data/session";
-export type Entry = {
-  id: string;
-  title: string;
+import { linkedProjects, type Item, type ProjectLink } from "../projects/model";
+
+export type Entry = Item & {
   revision: number;
   status?: string;
   note_type?: string;
@@ -61,12 +60,7 @@ export type Snapshot = {
   clips: Clip[];
   outcomes: Outcome[];
   files: FileEntry[];
-  links: {
-    owner_type: string;
-    owner_id: string;
-    kind: string;
-    target_id: string;
-  }[];
+  links: ProjectLink[];
   views: (Entry & { filters: Filter })[];
   groups: Entry[];
   stars: { kind: string; target_id: string; group_id: string | null }[];
@@ -100,44 +94,18 @@ export function scope(
   project: string,
   area: string,
 ) {
-  const includes = (type: string, id: string, target: string, key: string) =>
-    data.links.some(
-      (l) =>
-        l.owner_type === type &&
-        l.owner_id === id &&
-        l.kind === target &&
-        l.target_id === key,
-    );
-  const inArea = data.projects.filter((p) =>
-    includes("area", area, "project", p.id),
-  );
-  return (item: Entry) =>
-    (!project || includes("project", project, kind, item.id)) &&
-    (!area ||
-      includes("area", area, kind, item.id) ||
-      inArea.some((p) => includes("project", p.id, kind, item.id)));
-}
-export function historyKey() {
-  return "gulunote.opened." + libraryScope();
-}
-export function noteHistory(): string[] {
-  try {
-    const ids = JSON.parse(localStorage.getItem(historyKey()) || "[]");
-    return Array.isArray(ids) ? ids : [];
-  } catch {
-    return [];
+  if (!project && !area) return () => true;
+  const owners = area ? linkedProjects(data, area, "area") : undefined;
+  const inProject = new Set<string>();
+  const inArea = new Set<string>();
+  for (const link of data.links) {
+    if (link.kind !== kind) continue;
+    if (link.owner_type === "project") {
+      if (link.owner_id === project) inProject.add(link.target_id);
+      if (owners?.has(link.owner_id)) inArea.add(link.target_id);
+    } else if (link.owner_type === "area" && link.owner_id === area)
+      inArea.add(link.target_id);
   }
-}
-export function rememberNote(id: string) {
-  try {
-    if (localStorage.getItem(historyKey() + ".paused") !== "yes")
-      localStorage.setItem(
-        historyKey(),
-        JSON.stringify(
-          [id, ...noteHistory().filter((i) => i !== id)].slice(0, 60),
-        ),
-      );
-  } catch {
-    /* optional */
-  }
+  return ({ id }: Entry) =>
+    (!project || inProject.has(id)) && (!area || inArea.has(id));
 }

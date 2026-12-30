@@ -5,7 +5,7 @@ import { useMediaState } from "../hooks/media";
 import { useLatest, useLazyRef } from "../hooks/latest";
 import "../styles/note-workspace.css";
 import { WritingPanel, useSprint } from "../writing/Panel";
-import { rememberNote } from "../resources/model";
+import { rememberNote } from "../data/opened";
 import { EditorActions } from "../captures";
 import { PropertiesPanel } from "../components/PropertiesPanel";
 import { rememberTaskSource } from "../data/tasks";

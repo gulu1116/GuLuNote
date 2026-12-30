@@ -3,7 +3,7 @@ import { expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Clippings } from "../src/resources/Clippings";
-import type { Controls } from "../src/resources/model";
+import { scope, type Snapshot, type Controls } from "../src/resources/model";
 import { TaskDetail } from "../src/projects/TaskDetail";
 import { Detail } from "../src/projects/Detail";
 import type { Project, Board } from "../src/projects/model";
@@ -11,6 +11,42 @@ import type { Project, Board } from "../src/projects/model";
 vi.mock("../src/data/session", () => ({
   capabilities: () => ({ clips_enabled: true }),
 }));
+
+it("intersects project and area filters without following deleted, foreign or nested projects", () => {
+  const row = (id: string) => ({ id, title: id, revision: 1 });
+  const data = {
+    projects: ["p", "child", "foreign"].map(row),
+    notes: ["gone", "via", "direct", "nest", "wrong", "via", "both", "other"].map(row),
+    links: [
+      ["project", "p", "note", "via"],
+      ["area", "a", "note", "direct"],
+      ["project", "p", "note", "both"],
+      ["area", "a", "note", "both"],
+      ["project", "deleted", "note", "gone"],
+      ["area", "a", "project", "deleted"],
+      ["project", "p", "project", "child"],
+      ["project", "child", "note", "nest"],
+      ["area", "p", "note", "wrong"],
+      ["area", "a", "clip", "wrong"],
+      ["project", "a", "project", "foreign"],
+      ["project", "foreign", "note", "other"],
+      ["area", "a", "project", "p"],
+      ["area", "a", "project", "p"],
+    ].map(([owner_type, owner_id, kind, target_id]) => ({
+      owner_type, owner_id, kind, target_id,
+    })),
+  } as Snapshot;
+  const ids = (project: string, area: string) =>
+    data.notes.filter(scope(data, "note", project, area)).map((x) => x.id);
+  expect(ids("", "")).toEqual(data.notes.map((x) => x.id));
+  expect(ids("", "a")).toEqual(["via", "direct", "via", "both"]);
+  expect(ids("p", "a")).toEqual(["via", "via", "both"]);
+  expect(ids("deleted", "")).toEqual(["gone"]);
+  expect(ids("child", "a")).toEqual([]);
+  expect(data.projects.filter(scope(data, "project", "", "a"))).toEqual([
+    row("p"), row("child"),
+  ]);
+});
 
 it("keeps unread and reading links directly accessible before opening clip filters", () => {
   const data = {
