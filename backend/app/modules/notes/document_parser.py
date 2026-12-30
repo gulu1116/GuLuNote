@@ -10,6 +10,14 @@ from app.core.types import digest
 parser = MarkdownIt("commonmark", {"html": False})
 
 
+def heading_at(markdown, offset):
+    # Markdown normalizes CR, LF and CRLF before assigning source lines.
+    line = markdown.count("\n", 0, offset)
+    if markdown.find("\r", 0, offset) >= 0:
+        line += markdown.count("\r", 0, offset) - markdown.count("\r\n", 0, offset)
+    return any(t.type == "heading_open" and t.map[0] == line for t in parser.parse(markdown))
+
+
 CHECKBOX = re.compile(r"\[([ xX])\](?:[ \t]+|$)")
 BOX = re.compile(r"^((?:[ \t]*>[ \t]*)*[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+)?)" + CHECKBOX.pattern + "(.*)")
 TEMPLATES = {"模板", "模板示例", "模板示范", "Templates", "Template"}

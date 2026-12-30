@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 
+import pytest
 from sqlalchemy import select
 from app.core.types import uid
 from app.modules.notes.schema import notes
@@ -294,6 +295,52 @@ def test_weekdays_rules_and_undo(client, clock):
     clock("2026-12-02T14:00")
     change(client, "resume")
     assert goal(client)["current"] == 2
+
+
+@pytest.mark.parametrize("weekly", [False, True], ids=["habit", "period"])
+def test_managed_sections_cannot_overwrite_fenced_text_with_mixed_newlines(client, clock, weekly):
+    from note_commands import edit
+
+    day = "2026-11-24"
+    post(client, H, action="create", title="Walk", start_day=day)
+    post(client, H, action="settings", diary="ask")
+    url = "/api/v1/periods/week/" + day if weekly else H + "/diary"
+    boot = get(client, "/api/v1/bootstrap")
+    scope = {k: boot[k] for k in ("library_id", "authorization_version")}
+    if weekly:
+        nid = post(client, url, action="open", **scope)["note_id"]
+    else:
+        nid = post(client, url, day=day, create=True)["id"]
+    path = "/api/v1/notes/" + nid
+    note = get(client, path)
+    body = note["markdown"]
+    block = body[body.index("## 周期汇总" if weekly else "## 今日打卡"):]
+    # The unrelated heading occupies line 1 after Markdown normalizes lone CRs.
+    body = "开头\r# 手写\r\u0060\u0060\u0060\n" + block + "\n\u0060\u0060\u0060\n"
+    edit(client, note, body)
+    saved = get(client, path)
+    assert saved["markdown"] == body
+    change(client, "check", day=day, done=True)
+    if weekly:
+        view = get(client, url)
+        args = dict(scope, action="refresh", edit_token=view["edit_token"], expected_revision=view["revision"])
+    else:
+        args = dict(day=day)
+    result = client.post(url, json=dict(operation_id=uid(), library_epoch=client.epoch, **args))
+    current = get(client, path)
+    assert current["markdown"] == body and current["revision"] == saved["revision"]
+    assert result.status_code == 409 and result.json()["error"]["code"] == "CHECK_SOURCE"
+    if weekly:
+        assert view["state"] == "edited"
+    edit(client, current, "开头\r手写\r\n" + block)
+    if weekly:
+        view = get(client, url)
+        assert view["state"] == "intact"
+        post(client, url, action="refresh", edit_token=view["edit_token"], expected_revision=view["revision"], **scope)
+    else:
+        post(client, url, day=day)
+    changed = get(client, path)["markdown"]
+    assert changed.startswith("开头\r手写\r\n## ") and changed != "开头\r手写\r\n" + block
 
 
 def test_streak_repair_and_diary_consent(client, clock, db, sql_calls):

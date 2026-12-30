@@ -115,10 +115,9 @@ def locate(body, previous_hash):
         return "edited", None
     # The exact first-line ATX heading cannot be inside a fenced block.
     if match.start():
-        from app.modules.notes.document_parser import parser
+        from app.modules.notes.document_parser import heading_at
 
-        line = body.count("\n", 0, match.start())
-        if not any(t.type == "heading_open" and t.map[0] == line for t in parser.parse(body)):
+        if not heading_at(body, match.start()):
             return "edited", None
     return "intact", match
 

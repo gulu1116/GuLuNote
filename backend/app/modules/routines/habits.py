@@ -447,17 +447,14 @@ def journal(tx, cmd, clock, flags):
     match = re.search(r"^## 今日打卡\n\n.*?\n\n---$", body, re.M | re.S)
     if old:
         # 手工改写、移动入代码块、同名重复时不触碰原文。
-        from app.modules.notes.document_parser import parser
+        from app.modules.notes.document_parser import heading_at
 
         require(
             match
             and body.count(title) == 1
             and old["note"] == note["id"]
             and digest(match[0]) == old["hash"]
-            and any(
-                t.type == "heading_open" and t.map[0] == body.count("\n", 0, match.start())
-                for t in parser.parse(body)
-            ),
+            and heading_at(body, match.start()),
             "CHECK_SOURCE",
             "日记中的打卡块已修改，已保留原文。",
         )
