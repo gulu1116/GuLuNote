@@ -15,16 +15,29 @@ export function downloadBlob(blob: Blob, name: string) {
 }
 export const safeName = (s: string) =>
   s.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_").slice(0, 100) || "未命名笔记";
+export function downloadMarkdown(
+  { title, body }: Pick<Note, "title" | "body">,
+  kind: "draft" | "note",
+  type = "",
+) {
+  const suffix = kind === "draft" ? "-草稿.md" : ".md";
+  downloadBlob(new Blob([body], { type }), safeName(title) + suffix);
+}
+
+export const manifestBytes = (value: object) =>
+  strToU8(JSON.stringify(value, null, 2));
+
+export function zipBlob(files: Record<string, Uint8Array>) {
+  return new Blob([zipSync(files) as Uint8Array<ArrayBuffer>], {
+    type: "application/zip",
+  });
+}
+
 export async function exportNote(note: Note, data: LibraryData) {
   const assets = data.assets.filter((a) => a.noteId === note.id);
+  if (!assets.length)
+    return downloadMarkdown(note, "note", "text/markdown;charset=utf-8");
   const title = safeName(note.title);
-  if (!assets.length) {
-    downloadBlob(
-      new Blob([note.body], { type: "text/markdown;charset=utf-8" }),
-      title + ".md",
-    );
-    return;
-  }
   const files: Record<string, Uint8Array> = {};
   const entries = [];
   const paths = new Map<string, string>();
@@ -45,22 +58,11 @@ export async function exportNote(note: Note, data: LibraryData) {
   const { exportAssetLinks } = await import("./asset-copy");
   const body = exportAssetLinks(note.body, paths);
   files[title + ".md"] = strToU8(body);
-  files["manifest.json"] = strToU8(
-    JSON.stringify(
-      {
-        format: "GuLuNote-note",
-        version: 1,
-        noteId: note.id,
-        assets: entries,
-      },
-      null,
-      2,
-    ),
-  );
-  downloadBlob(
-    new Blob([zipSync(files) as Uint8Array<ArrayBuffer>], {
-      type: "application/zip",
-    }),
-    title + ".zip",
-  );
+  files["manifest.json"] = manifestBytes({
+    format: "GuLuNote-note",
+    version: 1,
+    noteId: note.id,
+    assets: entries,
+  });
+  downloadBlob(zipBlob(files), title + ".zip");
 }

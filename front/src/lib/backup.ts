@@ -1,7 +1,7 @@
 import { idSet } from "./group-by";
-import { zipSync, unzipSync, strToU8, strFromU8 } from "fflate";
+import { unzipSync, strFromU8 } from "fflate";
 import { type LibraryData } from "../data/types";
-import { downloadBlob } from "./export";
+import { downloadBlob, manifestBytes, zipBlob } from "./export";
 export async function backupBrowser(data: LibraryData) {
   const files: Record<string, Uint8Array> = {};
   for (const a of data.assets) {
@@ -9,22 +9,14 @@ export async function backupBrowser(data: LibraryData) {
     files[`assets/${a.id}`] = new Uint8Array(await a.blob.arrayBuffer());
   }
   const dto = { ...data, assets: data.assets.map(({ blob, ...a }) => a) };
-  files["manifest.json"] = strToU8(
-    JSON.stringify(
-      {
-        format: "gulunote-browser-backup",
-        version: 1,
-        createdAt: new Date().toISOString(),
-        data: dto,
-      },
-      null,
-      2,
-    ),
-  );
+  files["manifest.json"] = manifestBytes({
+    format: "gulunote-browser-backup",
+    version: 1,
+    createdAt: new Date().toISOString(),
+    data: dto,
+  });
   downloadBlob(
-    new Blob([zipSync(files) as Uint8Array<ArrayBuffer>], {
-      type: "application/zip",
-    }),
+    zipBlob(files),
     `GuLuNote-浏览器备份-${new Date().toISOString().slice(0, 10)}.zip`,
   );
 }

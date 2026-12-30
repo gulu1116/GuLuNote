@@ -4,7 +4,7 @@ import { authorization } from "../data/operations";
 import { ask } from "../lib/confirm";
 import { backlinkURL, type BacklinkHit } from "../lib/backlink";
 import { savePendingEditor } from "../data/pending-editor";
-import { downloadBlob, safeName } from "../lib/export";
+import { downloadMarkdown } from "../lib/export";
 import { api, write } from "../data/session";
 import { canReviewOriginals } from "../data/listing";
 import { reviewDeviceAssets } from "../data/uploads";
@@ -407,7 +407,7 @@ export function History({
           <button
             className="text-button"
             onClick={() =>
-              downloadBlob(new Blob([v.body!]), safeName(v.title) + ".md")
+              downloadMarkdown({ title: v.title, body: v.body! }, "note")
             }
           >
             下载此版本

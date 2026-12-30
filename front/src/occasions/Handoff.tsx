@@ -7,8 +7,8 @@ import { expected, type Proof } from "../captures/client";
 import { savePendingEditor } from "../data/pending-editor";
 import { uid } from "../data/types";
 import { useLibrary } from "../data/context";
-import { downloadBlob, safeName } from "../lib/export";
-import { strToU8, zipSync } from "fflate";
+import { downloadBlob, manifestBytes, safeName, zipBlob } from "../lib/export";
+import { strToU8 } from "fflate";
 import "./tools.css";
 
 type Source = {
@@ -75,15 +75,12 @@ function download(source: Source, body: string) {
     "周报或接续按已完成、阻塞和下一步分组。没有依据的内容留空，不自动应用模板。",
     "提交草稿时保留 manifest.json，原版本发生变化需与线上资料人工比对。",
   ].join("\n");
-  const bytes = zipSync({
+  const archive = zipBlob({
     "source.md": strToU8(body),
-    "manifest.json": strToU8(JSON.stringify(manifest, null, 2)),
+    "manifest.json": manifestBytes(manifest),
     "AGENTS.md": strToU8(instructions),
   });
-  downloadBlob(
-    new Blob([bytes as Uint8Array<ArrayBuffer>], { type: "application/zip" }),
-    safeName(title) + "-只读.zip",
-  );
+  downloadBlob(archive, safeName(title) + "-只读.zip");
 }
 export default function Handoff() {
   const { reload } = useLibrary();

@@ -7,7 +7,7 @@ import { synchronize } from "./server";
 import { pending } from "./outbox";
 import { exportLocalDrafts, listDrafts } from "./drafts";
 import { Modal } from "../components/Primitives";
-import { downloadBlob, safeName } from "../lib/export";
+import { downloadMarkdown } from "../lib/export";
 import {
   createContext,
   useCallback,
@@ -278,10 +278,7 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
               </small>
               <button
                 onClick={() =>
-                  downloadBlob(
-                    new Blob([d.body], { type: "text/markdown;charset=utf-8" }),
-                    safeName(d.title) + "-草稿.md",
-                  )
+                  downloadMarkdown(d, "draft", "text/markdown;charset=utf-8")
                 }
               >
                 下载草稿

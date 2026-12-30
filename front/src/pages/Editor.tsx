@@ -69,7 +69,7 @@ import {
 } from "../data/repository";
 import { type Note } from "../data/types";
 import { folderPath } from "../lib/domain";
-import { exportNote, downloadBlob, safeName } from "../lib/export";
+import { downloadMarkdown, exportNote } from "../lib/export";
 import {
   PageHead,
   ErrorMessage,
@@ -1354,14 +1354,7 @@ function NoteEditor({
             <button onClick={() => void copyText(comparison.body)}>
               复制草稿
             </button>
-            <button
-              onClick={() =>
-                downloadBlob(
-                  new Blob([comparison.body]),
-                  safeName(comparison.title) + "-草稿.md",
-                )
-              }
-            >
+            <button onClick={() => downloadMarkdown(comparison, "draft")}>
               下载草稿
             </button>
             <button
@@ -1537,10 +1530,7 @@ function NoteEditor({
               <button
                 className="text-button"
                 onClick={() =>
-                  downloadBlob(
-                    new Blob([body], { type: "text/markdown" }),
-                    safeName(title) + "-草稿.md",
-                  )
+                  downloadMarkdown({ title, body }, "draft", "text/markdown")
                 }
               >
                 下载草稿
