@@ -13,20 +13,23 @@ class FileFingerprint(NamedTuple):
     sha256: str
 
 
-def file_fingerprint(path, *, size_hint=256 * 1024):
-    """Count and hash the same bytes on one descriptor, including a short final read."""
+def stream_fingerprint(stream, *, size_hint=256 * 1024, write=None):
+    """Hash and optionally copy each chunk before reusing its buffer."""
     size, checksum = 0, sha256()
-    with path.open("rb") as stream:
-        # The hint only sizes the buffer. A truncated or extended file must still be read to EOF.
-        buf = memoryview(bytearray(min(256 * 1024, max(16 * 1024, size_hint))))
-        while n := stream.readinto(buf):
-            size += n
-            checksum.update(buf[:n])
+    # The hint only sizes the buffer. A truncated or extended file must still be read to EOF.
+    buf = memoryview(bytearray(min(256 * 1024, max(16 * 1024, size_hint))))
+    while n := stream.readinto(buf):
+        size += n
+        chunk = buf[:n]
+        checksum.update(chunk)
+        if write is not None:
+            write(chunk)
     return FileFingerprint(size, checksum.hexdigest())
 
 
 def file_sha256(path):
-    return file_fingerprint(path).sha256
+    with path.open("rb") as stream:
+        return stream_fingerprint(stream).sha256
 
 
 def restrict_private_path(path):

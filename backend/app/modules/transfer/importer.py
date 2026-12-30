@@ -18,6 +18,7 @@ from app.modules.notes.commands import NoteDraft
 from app.modules.notes.schema import notes as nt
 from app.modules.catalog import service as catalog
 from app.modules.catalog.queries import folder
+from app.modules.assets.originals import original_key
 from app.modules.assets.references import add_refs
 from app.modules.assets.schema import assets
 from .schema import transfers
@@ -236,7 +237,7 @@ def _write_originals(db, tx, nid, files, originals, digests):
     for batch in batched(originals, 32):
         rows = []
         for aid, path in batch:
-            key = aid + "/original"
+            key = original_key(aid)
             data = files[path]
             durable_write(db.asset_root / key, data)
             if path not in digests:

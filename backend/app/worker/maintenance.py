@@ -9,6 +9,7 @@ from app.infrastructure.runtime_gate import atomic_json
 from app.infrastructure.uow import internal, locked_library
 from app.infrastructure.schema import jobs
 from app.modules.assets.schema import assets, uploads
+from app.modules.assets.originals import intact_original
 from app.modules.assets.jobs import enqueue_assets, pending_images
 from app.modules.ai.schema import providers, requests
 from app.modules.transfer.schema import transfers
@@ -21,8 +22,6 @@ REBUILD_BATCH = 64
 
 
 def _rebuild_thumbnails(db):
-    from app.modules.assets.service import intact_original
-
     # 不在库头锁内读取原件。跳过缺失或损坏项，原件找回后下次再核。
     with db.read_library() as (conn, lib):
         query = pending_images(lib["id"], lib["epoch"])

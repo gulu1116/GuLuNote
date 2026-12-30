@@ -6,7 +6,8 @@ from uuid import UUID
 
 from sqlalchemy import Date, DateTime, select
 from app.core.types import canonical, digest
-from app.platform.files import FileFingerprint, file_fingerprint
+from app.platform.files import FileFingerprint, stream_fingerprint
+from app.modules.assets.originals import original_key, original_path
 from app.infrastructure.schema import CHAR, alembic_version, metadata, row_dicts
 from app.modules.transfer.archive import sha, unpack, verify
 from .backup_compat import upgrade_snapshot, REVISIONS, ACTION_FIELDS, ACTION_TABLES, PROJECT_TABLES, WORKSPACE_TABLES, TOOLS_TABLES
@@ -126,19 +127,15 @@ def capture(conn, root, *, retain_files=True):
     originals, files = {}, {}
     for a in tables["assets"]:
         if a["state"] == "ready":
-            path = root / a["storage_key"]
-            valid(
-                a["storage_key"] == a["id"] + "/original"
-                and path.resolve() == path
-                and path.is_file(),
-                "Missing or unsafe original",
-            )
+            path = original_path(root, a)
+            valid(path, "Missing or unsafe original")
             key = "assets/" + a["storage_key"]
             if retain_files:
                 files[key] = content = path.read_bytes()
                 originals[key] = len(content), sha(content)
             else:
-                originals[key] = file_fingerprint(path, size_hint=a["bytes"])
+                with path.open("rb") as stream:
+                    originals[key] = stream_fingerprint(stream, size_hint=a["bytes"])
     check(tables, originals, revision, fields)
     return revision, tables, files if retain_files else originals
 
@@ -164,7 +161,7 @@ def check(tables, originals, revision, fields):
     owners = {n["id"] for n in tables["notes"]}
     expected = set()
     for asset in tables["assets"]:
-        valid(asset["storage_key"] == asset["id"] + "/original", "Unsafe storage key")
+        valid(asset["storage_key"] == original_key(asset["id"]), "Unsafe storage key")
         if asset["state"] == "ready":
             key = "assets/" + asset["storage_key"]
             valid(

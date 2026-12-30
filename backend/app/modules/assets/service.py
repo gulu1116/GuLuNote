@@ -1,6 +1,5 @@
 from app.platform.processes import runtime_command, limited_run
 from app.platform.files import durable_replace, file_sha256
-import hashlib
 import os
 import tempfile
 from app.platform import locks
@@ -18,6 +17,7 @@ from app.modules.notes.schema import notes as note_table, versions
 from app.worker.jobs import publish
 from .dependencies import dependencies
 from .jobs import enqueue_assets, thumbnail_source
+from .originals import file_stamp, original_key, original_stat, verify_original
 from .references import add_refs, write_links
 from .schema import uploads, assets, refs, links
 
@@ -132,7 +132,7 @@ def create(tx, cmd):
             expected_bytes=cmd.expected_bytes,
             state="created",
             reserved_asset_id=aid,
-            final_key=aid + "/original",
+            final_key=original_key(aid),
         )
     )
     result = {"upload_id": id}
@@ -276,54 +276,6 @@ def deleted(tx, ids):
         ))
 
 
-def _file_stamp(info):
-    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
-
-
-def _original_stat(path: Path):
-    # Windows Python 3.12 的 stat 和 fstat 对 ctime 含义不同。
-    # 重新打开当前路径，既核对是否换件，也与读原件时的句柄使用同一时间来源。
-    if os.name == "nt":
-        with path.open("rb") as current:
-            return os.fstat(current.fileno())
-    return path.stat()
-
-
-def _verify_original(root, asset, snapshot=None):
-    path = root / asset["storage_key"]
-    require(
-        asset["storage_key"] == asset["id"] + "/original"
-        and path.resolve() == path and path.is_file(),
-        "ASSET_CHANGED", "Check the original path",
-    )
-    # 复制和摘要使用同一批字节。原件在核验中发生变化时，不发布本次结果。
-    with path.open("rb") as stream:
-        info = os.fstat(stream.fileno())
-        require(
-            asset.get("bytes", info.st_size) == info.st_size,
-            "ASSET_CHANGED", "Original size changed",
-        )
-        stamp = _file_stamp(info)
-        digest = hashlib.sha256()
-        while chunk := stream.read(1024 * 1024):
-            digest.update(chunk)
-            if snapshot is not None:
-                snapshot.write(chunk)
-        require(
-            digest.hexdigest() == asset["sha256"] and _file_stamp(os.fstat(stream.fileno())) == stamp,
-            "ASSET_CHANGED", "Recheck the original image",
-        )
-    return stamp
-
-
-def intact_original(root, asset):
-    try:
-        _verify_original(root, asset)
-        return True
-    except (OSError, Problem):
-        return False
-
-
 def _decode_thumbnail(snapshot, tmp, rebuilding):
     import subprocess
 
@@ -367,7 +319,7 @@ def thumbnail(db, job):
         )
         check_owner(tx.conn, tx.lid, source)
         require(
-            original.resolve() == original and _file_stamp(_original_stat(original)) == stamp,
+            original.resolve() == original and file_stamp(original_stat(original)) == stamp,
             "ASSET_CHANGED", "Original changed before publication",
         )
         if status == "ready":
@@ -377,9 +329,9 @@ def thumbnail(db, job):
 
     try:
         with tempfile.TemporaryFile(dir=staging) as snapshot:
-            _verify_original(db.asset_root, source, snapshot)
+            verify_original(db.asset_root, source, snapshot.write)
             status = _decode_thumbnail(snapshot, tmp, "sha256" in job["payload_json"])
-        stamp = _verify_original(db.asset_root, source)
+        stamp = verify_original(db.asset_root, source)
         publish(db, job, action)
     finally:
         tmp.unlink(missing_ok=True)

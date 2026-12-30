@@ -12,11 +12,11 @@ from starlette.concurrency import run_in_threadpool
 from pydantic import Field
 from sqlalchemy import select, update
 from app.core.types import Command, Empty, Expected, uid
-from app.core.errors import require, Problem
+from app.core.errors import require
 from app.http import read_response, response, write_command
 from app.infrastructure.uow import internal
 from app.modules.notes import read as notes
-from . import service
+from . import originals, service
 from .queries import public_assets
 from .schema import uploads, assets
 
@@ -40,33 +40,6 @@ class _DownloadResponse(FileResponse):
         extensions = dict(scope.get("extensions", {}))
         extensions.pop("http.response.pathsend", None)
         await super().__call__(dict(scope, extensions=extensions), receive, send)
-
-
-class _BoundedCopy:
-    def __init__(self, snapshot, limit):
-        self.snapshot = snapshot
-        self.limit = limit
-
-    def write(self, chunk):
-        # 即使原件在读取时增长，暂存也不超过登记大小。
-        if self.snapshot.tell() + len(chunk) > self.limit:
-            raise OSError("Original exceeds registered size")
-        if self.snapshot.write(chunk) != len(chunk):
-            raise OSError("Incomplete snapshot")
-
-
-def _copy_download(root, asset, snapshot):
-    try:
-        stamp = service._verify_original(root, asset, _BoundedCopy(snapshot, asset["bytes"]))
-    except Problem as exc:
-        if exc.code != "ASSET_CHANGED":
-            raise
-        raise OSError("Original unavailable") from None
-    info = service._original_stat(root / asset["storage_key"])
-    if service._file_stamp(info) != stamp or snapshot.tell() != asset["bytes"]:
-        raise OSError("Original changed")
-    snapshot.seek(0)
-    return info
 
 
 class Cancel(Command):
@@ -244,7 +217,7 @@ def register(app):
         # 请求级依赖在传输结束或中止后关闭副本。复制与发送期间不持有数据库连接。
         with tempfile.TemporaryFile(dir=db.config.root / "staging") as snapshot:
             try:
-                info = _copy_download(db.asset_root, a, snapshot)
+                info = originals.copy_download(db.asset_root, a, snapshot)
             finally:
                 # 核验失败时也先复核可见性，失权后不返回原件的存储状态。
                 db.gate.check()

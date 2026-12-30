@@ -20,7 +20,7 @@ from app.infrastructure.uow import locked_library
 from app.http import response, write_command
 from app.modules.assets.references import add_refs
 from app.modules.assets.schema import assets, refs
-from app.modules.assets.service import intact_original
+from app.modules.assets.originals import intact_original
 from app.modules.catalog import queries as catalog
 from app.modules.catalog.schema import folders, tags
 from app.modules.notes import editing, impact, lifecycle, service as notes, read as note_read
