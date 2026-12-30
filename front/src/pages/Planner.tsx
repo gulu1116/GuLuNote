@@ -11,7 +11,7 @@ import { InlineTodos } from "../captures";
 import { api, capabilities } from "../data/session";
 import { useLocalTasks } from "../hooks/task-query";
 import { FirstSource, MoreTasks } from "../components/TaskSources";
-import { readTask, taskKey, type TaskCommand } from "../data/tasks";
+import { readTask, taskKey } from "../data/tasks";
 import { sameScope } from "../data/operations";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -96,7 +96,7 @@ export function Planner() {
   const [query, setQuery] = useState(""),
     [editing, setEditing] = useState<Task | null>(null),
     [showDone, setShowDone] = useState(true),
-    [busy, setBusy] = useState("");
+    [busy, setBusy] = useState(false);
   // 写回会按新修订重建整行，弹窗保存的旧按钮可能已不在文档中。
   useEffect(() => {
     if (busy || editing || !returnTo.current) return;
@@ -257,67 +257,41 @@ export function Planner() {
   const todo = rows.filter((t) => !t.done);
   const visible = showDone ? rows : todo;
   const weekGrid = view === "week" && calendar;
-  const save = async (command: TaskCommand) => {
-    if (mutation.current) return;
+  async function save(write: () => Promise<void>) {
+    if (mutation.current) return false;
     mutation.current = true;
-    setBusy(command.task.id);
+    setBusy(true);
     setError("");
     try {
-      await run(command);
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      mutation.current = false;
-      setBusy("");
-    }
-  };
-  const addDay = async (day: string, title: string) => {
-    if (!title.trim() || mutation.current) return false;
-    mutation.current = true;
-    setBusy("new-day");
-    setError("");
-    try {
-      await run({
-        type: "task.create",
-        scope: scope.current,
-        task: {
-          id: uid(),
-          title: title.trim(),
-          description: "",
-          period: "day",
-          date: day,
-          due: "",
-          noteId: "",
-          done: false,
-        },
-      });
-      notify(`已添加到 ${day}`);
+      await write();
       return true;
     } catch (e) {
       setError((e as Error).message);
       return false;
     } finally {
       mutation.current = false;
-      setBusy("");
+      setBusy(false);
     }
-  };
-  const add = async () => {
-    if (!title.trim() || mutation.current) return;
-    mutation.current = true;
-    const task: Task = {
-      id: uid(),
-      title: title.trim(),
-      description: "",
-      period: plannedPeriod,
-      date: planDate(plannedPeriod, plannedDate),
-      due: "",
-      noteId: "",
-      done: false,
-    };
-    setBusy(task.id);
-    setError("");
-    try {
+  }
+  function add(input: string, day?: string) {
+    const title = input.trim();
+    if (!title) return Promise.resolve(false);
+    return save(async () => {
+      const task: Task = {
+        id: uid(),
+        title,
+        description: "",
+        period: day === undefined ? plannedPeriod : "day",
+        date: day ?? planDate(plannedPeriod, plannedDate),
+        due: "",
+        noteId: "",
+        done: false,
+      };
       await run({ type: "task.create", scope: scope.current, task });
+      if (day !== undefined) {
+        notify(`已添加到 ${day}`);
+        return;
+      }
       notify(
         `已添加“${task.title}” · ${displayPlanLabel(task.period, task.date)}`,
       );
@@ -329,13 +303,8 @@ export function Planner() {
         quickInput.current?.form?.contains(document.activeElement)
       )
         quickInput.current?.focus();
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      mutation.current = false;
-      setBusy("");
-    }
-  };
+    });
+  }
   const row = (t: Task) => (
     <div
       className={`planner-item ${t.done ? "done" : ""}`}
@@ -352,10 +321,10 @@ export function Planner() {
         className="check"
         aria-label={`${t.done ? "撤销完成" : "完成"}${t.title}`}
         aria-pressed={t.done}
-        disabled={!!busy}
+        disabled={busy}
         onClick={() => {
           returnTo.current = { task: t, control: "check" };
-          void save({ type: "task.complete", task: t, completed: !t.done });
+          void save(() => run({ type: "task.complete", task: t, completed: !t.done }));
         }}
       >
         {t.done && <Icon name="check" />}
@@ -493,7 +462,7 @@ export function Planner() {
           <button
             className="primary"
             onClick={openCreate}
-            disabled={!!busy}
+            disabled={busy}
             aria-label={
               planned && view === "year" ? "添加年度目标" : "新建事项"
             }
@@ -608,12 +577,12 @@ export function Planner() {
               className="quick-task"
               onSubmit={(e) => {
                 e.preventDefault();
-                void add();
+                void add(title);
               }}
             >
               <input
                 ref={quickInput}
-                readOnly={!!busy}
+                readOnly={busy}
                 onKeyDown={preventComposingEnter}
                 maxLength={512}
                 autoComplete="off"
@@ -629,7 +598,7 @@ export function Planner() {
               <select
                 className="secondary"
                 aria-label="新任务日期快捷选项"
-                disabled={!!busy}
+                disabled={busy}
                 value={
                   showQuickDate
                     ? "custom"
@@ -673,7 +642,7 @@ export function Planner() {
                   type="date"
                   className="secondary"
                   aria-label="新任务安排日期"
-                  disabled={!!busy}
+                  disabled={busy}
                   required
                   value={plannedDate}
                   onChange={(e) => setQuickDate(e.target.value)}
@@ -685,11 +654,11 @@ export function Planner() {
                 title="设置排期、提醒与说明"
                 aria-label="详细设置"
                 onClick={openCreate}
-                disabled={!!busy}
+                disabled={busy}
               >
                 <Icon name="sliders" />
               </button>
-              <button className="primary" disabled={!title.trim() || !!busy}>
+              <button className="primary" disabled={!title.trim() || busy}>
                 添加
               </button>
             </form>
@@ -771,8 +740,8 @@ export function Planner() {
                   date={date}
                   now={now}
                   row={row}
-                  disabled={!!busy}
-                  onAdd={addDay}
+                  disabled={busy}
+                  onAdd={(day, name) => add(name, day)}
                   onMove={(key, day) => {
                     const task = dragged.current;
                     if (
@@ -780,11 +749,13 @@ export function Planner() {
                       taskKey(task) === key &&
                       visible.some((t) => taskKey(t) === key)
                     )
-                      void save({
-                        type: "task.patch",
-                        task,
-                        fields: { period: "day", date: day },
-                      });
+                      void save(() =>
+                        run({
+                          type: "task.patch",
+                          task,
+                          fields: { period: "day", date: day },
+                        }),
+                      );
                   }}
                 />
               ) : (
