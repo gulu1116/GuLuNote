@@ -14,6 +14,25 @@ export const local = openDB("gulunote-server-v1", 3, {
     if (!db.objectStoreNames.contains("bodies")) db.createObjectStore("bodies");
   },
 });
+export type ReadableStore = Pick<IDBPObjectStore, "getAll" | "getAllKeys" | "keyPath">;
+
+// Keep one transaction open across all pages. Legacy drafts may have no key
+// inside the value; the object store's actual primary key defines the next page.
+// Return the first match, or keep visiting when the callback returns nothing.
+export async function scanStore(store: ReadableStore, visit: (row: any) => boolean | void) {
+  const limit = 32;
+  let range: IDBKeyRange | undefined;
+  for (;;) {
+    const rows = await store.getAll(range, limit);
+    for (const row of rows) if (visit(row)) return row;
+    if (rows.length < limit) return;
+    const last = store.keyPath === "operation_id"
+      ? rows[limit - 1].operation_id
+      : (await store.getAllKeys(range, limit))[limit - 1];
+    range = IDBKeyRange.lowerBound(last, true);
+  }
+}
+
 // Drafts and attachment holds share the device assigned in their own transaction.
 export async function deviceId<Stores extends string[]>(
   store: IDBPObjectStore<unknown, Stores, "state", "readwrite">,

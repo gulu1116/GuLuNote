@@ -1,6 +1,6 @@
 import type { IDBPObjectStore } from "idb";
 import type { Draft, Origin } from "./edit-session";
-import { local } from "./note-cache";
+import { scanStore, local } from "./note-cache";
 import { boot, restoreSession } from "./session";
 import { uid } from "./types";
 
@@ -45,7 +45,8 @@ export async function assertSettled(id: string, origin: Origin) {
   const drafts = await noteDrafts(tx.objectStore("drafts"), id, epoch);
   if (
     drafts.some((d) => belongs(d.origin, library_id)) ||
-    (await tx.objectStore("outbox").getAll()).some(
+    await scanStore(
+      tx.objectStore("outbox"),
       (op) => op.note_id === id && op.library_epoch === epoch && belongs(op.body, library_id),
     )
   )

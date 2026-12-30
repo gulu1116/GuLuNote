@@ -85,6 +85,47 @@ it.each(["schedule", "discard", "receipt", "relink", "missing head"])(
   },
 );
 
+it("sorts across all outbox pages and rechecks queued bodies before sending", async () => {
+  const { local } = await import("../src/data/note-cache");
+  const { flush } = await import("../src/data/outbox");
+  const db = await local;
+  const origin = { library_id: "L", library_epoch: "e", authorization_version: "1" };
+  vi.spyOn(await import("../src/data/session"), "connect").mockResolvedValue({
+    ...origin, capabilities: { note_recovery_v1: true },
+  });
+  const rows = Array.from({ length: 99 }, (_, i) => {
+    const id = String(i).padStart(3, "0");
+    return {
+      key: "e:w:" + id, note_id: id, operation_id: id, library_epoch: "e",
+      created_at: i % 3, sent: false,
+      body: {
+        ...origin, operation_id: id, writer_id: "w", client_seq: String(11 - (i % 10)),
+        edit_token: "edit", base_content_hash: "base", markdown: id,
+      },
+    };
+  });
+  const tx = db.transaction("outbox", "readwrite");
+  for (const row of rows.slice().reverse()) await tx.store.put(row);
+  await tx.done;
+  const order = rows.slice().sort((a, b) =>
+    a.created_at - b.created_at || Number(a.body.client_seq) - Number(b.body.client_seq),
+  );
+  const sent: string[] = [];
+  const last = order.at(-1)!;
+  vi.spyOn(await import("../src/data/requests"), "submit")
+    .mockImplementation(async (_path, _method, body) => {
+      sent.push(body.markdown);
+      if (sent.length === 1)
+        await db.put("outbox", { ...last, body: { ...last.body, markdown: "重读" } });
+      throw Object.assign(Error("conflict"), { status: 409 });
+    });
+  const affected = new Set<string>();
+  expect(await flush({ epoch: "e", affected })).toBe(0);
+  expect([...affected]).toEqual(rows.map((row) => row.note_id));
+  expect(sent).toEqual([...order.slice(0, -1).map((row) => row.note_id), "重读"]);
+  expect((await db.getAll("outbox")).every((row) => row.blocked_reason === "conflict")).toBe(true);
+});
+
 it("commits the isolated draft before reporting an unavailable original", async () => {
   const { openEditor, persist } = await import("../src/data/edit-session");
   const db = await (await import("../src/data/note-cache")).local;

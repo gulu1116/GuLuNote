@@ -5,7 +5,7 @@ import {
   type EditSession,
   type Input,
 } from "./edit-session";
-import { local } from "./note-cache";
+import { local, scanStore } from "./note-cache";
 import { checkScope } from "./operations";
 import { submit } from "./requests";
 import { connect } from "./session";
@@ -33,18 +33,12 @@ export async function saveContent(session: EditSession, input: Input, manual: bo
 type SyncWindow = { epoch: string; affected: Set<string> };
 
 async function queuedOperations(sync?: SyncWindow) {
-  const rows = await (await local).getAll("outbox");
-  if (sync) {
-    for (const op of rows)
-      if (op.library_epoch === sync.epoch) sync.affected.add(op.note_id);
-  }
-  return rows
-    .sort(
-      (a, b) =>
-        a.created_at - b.created_at ||
-        Number(a.body?.client_seq) - Number(b.body?.client_seq),
-    )
-    .map((op) => op.operation_id);
+  const order: { id: string; time: number; seq: number }[] = [];
+  await scanStore((await local).transaction("outbox").store, (op) => {
+    if (sync && op.library_epoch === sync.epoch) sync.affected.add(op.note_id);
+    order.push({ id: op.operation_id, time: op.created_at, seq: Number(op.body?.client_seq) });
+  });
+  return order.sort((a, b) => a.time - b.time || a.seq - b.seq).map((op) => op.id);
 }
 
 export function flush(sync?: SyncWindow) {

@@ -2,7 +2,7 @@ import { api, boot, connect, write } from "./session";
 import { readBackNote } from "./server";
 import { submit } from "./requests";
 import { checkScope, editGrant } from "./operations";
-import { local, deviceId } from "./note-cache";
+import { local, deviceId, scanStore } from "./note-cache";
 import { assertSettled } from "./drafts";
 import { originalNote, type EditSession, type Origin } from "./edit-session";
 import { anchor, checksum, describeFile, uploadStatusPath, type UploadAnchor } from "./upload-anchor";
@@ -176,22 +176,17 @@ async function cancelPending(slot: UploadAnchor, valid: () => boolean) {
   if (!slot.mime.startsWith("image/")) return;
   const db = await local;
   const tx = db.transaction(["outbox", "drafts"]);
-  const queued = await tx.objectStore("outbox").getAll();
-  const drafts = await tx.objectStore("drafts").getAll();
   const link = "asset:" + current.asset_id;
-  if (
-    !valid() ||
-    queued.some(
-      (o) =>
-        o.library_epoch === library_epoch &&
-        o.note_id === note_id &&
-        o.body?.markdown?.includes(link),
+  const inUse =
+    await scanStore(tx.objectStore("outbox"), (op) =>
+      op.library_epoch === library_epoch &&
+      op.note_id === note_id &&
+      op.body?.markdown?.includes(link),
     ) ||
-    drafts.some(
-      (d) =>
-        d.origin?.library_epoch === library_epoch && d.body?.includes(link),
-    )
-  )
+    await scanStore(tx.objectStore("drafts"), (d) =>
+      d.origin?.library_epoch === library_epoch && d.body?.includes(link),
+    );
+  if (!valid() || inUse)
     throw Error("插入仍在处理或草稿引用原件，已保留占用");
   const result = await submit(path + "/cancel", "POST", {
     ...scope,

@@ -12,6 +12,54 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("walks legacy and current draft keys in one snapshot while another tab clears them", async () => {
+  const { local, scanStore } = await import("../src/data/note-cache");
+  const db = await local;
+  const tx = db.transaction("drafts", "readwrite");
+  for (let i = 0; i < 260; i++)
+    await tx.store.put({ key: "stale", body: String(i) }, i < 130 ? i : ["e", i]);
+  await tx.done;
+
+  const bodies: string[] = [];
+  let clear: Promise<void> | undefined;
+  await scanStore(db.transaction("drafts").store, (row) => {
+    clear ??= db.clear("drafts");
+    bodies.push(row.body);
+  });
+  expect(bodies).toEqual(Array.from({ length: 260 }, (_, i) => String(i)));
+  await clear;
+  expect(await db.count("drafts")).toBe(0);
+});
+
+it("stops on the first conflict in key order and refuses to discard a late in-flight edit", async () => {
+  const { local, scanStore } = await import("../src/data/note-cache");
+  const { discardDraft } = await import("../src/data/edit-session");
+  const db = await local;
+  const key = "e:w:n";
+  const draft = { key, session: "w", seq: 2, body: "本机新输入" };
+  await db.put("drafts", draft, key);
+  const row = {
+    key, library_epoch: "e", note_id: "n", body: { writer_id: "w", client_seq: "1" },
+  };
+  const tx = db.transaction("outbox", "readwrite");
+  await tx.store.put({ ...row, operation_id: "z", sent: true });
+  for (let i = 0; i < 260; i++)
+    await tx.store.put({ key: "other", operation_id: "b" + i });
+  await tx.store.put({ ...row, operation_id: "a" });
+  await tx.done;
+  const check = vi.fn((op) => op.key === key);
+  const first = await scanStore(db.transaction("outbox").store, check);
+  expect(first.operation_id).toBe("a");
+  expect(check).toHaveBeenCalledOnce();
+  await expect(discardDraft(key, 2)).rejects.toThrow("存在未决请求");
+  expect(await db.get("drafts", key)).toEqual(draft);
+  expect(await db.count("outbox")).toBe(262);
+  await db.delete("outbox", "z");
+  await discardDraft(key, 2);
+  expect(await db.get("drafts", key)).toBeUndefined();
+  expect(await db.count("outbox")).toBe(260);
+});
+
 it("exports drafts and their outbox from one snapshot during a concurrent save", async () => {
   const { exportLocalDrafts } = await import("../src/data/drafts");
   const db = await (await import("../src/data/note-cache")).local;

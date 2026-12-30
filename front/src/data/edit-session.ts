@@ -2,7 +2,7 @@ import type { IDBPTransaction } from "idb";
 import { groupBy } from "../lib/group-by";
 import { sameScope, type EditGrant } from "./operations";
 import { capabilities } from "./session";
-import { local, deviceId } from "./note-cache";
+import { local, deviceId, scanStore, type ReadableStore } from "./note-cache";
 import { uid, type Note } from "./types";
 
 export type Origin = EditGrant & {
@@ -183,6 +183,14 @@ export async function persist(
   return operation;
 }
 
+async function writerOperations(queue: ReadableStore, key: string, accepted?: string) {
+  const pending: any[] = [];
+  await scanStore(queue, (op) => {
+    if (op.key === key && (accepted === undefined || op.operation_id !== accepted)) pending.push(op);
+  });
+  return pending;
+}
+
 export async function acknowledge(op: any, result: any, lease: string) {
   const next = proof(result);
   const { key, body, note_id, operation_id } = op;
@@ -220,11 +228,8 @@ export async function acknowledge(op: any, result: any, lease: string) {
       queue.count(),
     ]);
     // 已核对当前操作。只有这一条时不必再次加载正文。
-    const suffix = count > 1 ? await queue.getAll() : [];
-    const successors = groupBy(
-      suffix.filter((child) => child.key === key && child.operation_id !== operation_id),
-      (child) => child.after,
-    );
+    const suffix = count > 1 ? await writerOperations(queue, key, operation_id) : [];
+    const successors = groupBy(suffix, (child) => child.after);
     const sameBase = (value?: Origin) =>
       !!value &&
       sameScope(value, body) &&
@@ -321,7 +326,7 @@ export async function discardDraft(
       drafts = tx.objectStore("drafts");
     const draft = await drafts.get(key),
       head = await state.get(key);
-    const pending = (await queue.getAll()).filter((op) => op.key === key);
+    const pending = await writerOperations(queue, key);
     if (
       !draft ||
       draft.seq !== seq ||

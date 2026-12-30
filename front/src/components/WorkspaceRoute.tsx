@@ -9,7 +9,7 @@ import {
   useParams,
 } from "react-router-dom";
 import { useLibrary } from "../data/context";
-import { local } from "../data/note-cache";
+import { scanStore, local } from "../data/note-cache";
 import { RecoverNote } from "../pages/Trash";
 import {
   api,
@@ -25,9 +25,11 @@ import { isNetworkError } from "../lib/network-errors";
 
 async function conflict() {
   const epoch = getLibraryEpoch();
-  const queue = await (await local).getAll("outbox");
-  return queue.find((x) => x.library_epoch === epoch && x.blocked_reason)
-    ?.note_id;
+  const entry = await scanStore(
+    (await local).transaction("outbox").store,
+    (op) => op.library_epoch === epoch && op.blocked_reason,
+  );
+  return entry?.note_id;
 }
 
 export function ConflictNotice() {
