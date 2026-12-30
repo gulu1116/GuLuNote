@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { act } from "react";
 import { pageRoot, walk } from "./react-host";
 import { registerConfirm } from "../src/lib/confirm";
+import { ProviderChoice } from "../src/components/ProviderChoice";
 import { ScopePicker } from "../src/components/ScopePicker";
 import { Assistant } from "../src/pages/Assistant";
 import { Knowledge } from "../src/pages/Knowledge";
@@ -59,6 +60,7 @@ vi.mock("../src/lib/providers", async (load) => ({
 }));
 vi.mock("react-router-dom", async (load) => ({
   ...(await load<typeof import("react-router-dom")>()),
+  useLocation: () => ({ pathname: "/assistant", search: "" }),
   useNavigate: () => vi.fn(),
   useSearchParams: () => [new URLSearchParams("tab=" + page.tab), vi.fn()],
 }));
@@ -143,6 +145,60 @@ const open = async (chat = true) => {
 afterEach(async () => {
   if (root) await act(async () => root.unmount());
   vi.unstubAllGlobals();
+});
+
+it("keeps provider choice current across refresh, stale results and an empty list", async () => {
+  setup();
+  const key = "gulunote.provider";
+  const onSelect = vi.fn();
+  const first = { id: "one", kind: "mock" };
+  const preferred = { id: "two", kind: "mock" };
+  const providers = { items: [first, preferred] };
+  const selection = () => slot("select");
+  function Choice({ disabled = false, selectedId = "" }) {
+    nodes = walk(
+      ProviderChoice({
+        onSelect,
+        needsAgent: true,
+        selectedId: selectedId || undefined,
+        disabled,
+      }),
+    );
+    return null;
+  }
+  localStorage.setItem(key, preferred.id);
+  page.api.mockResolvedValue(providers);
+  await act(async () => root.render(<Choice />));
+  expect(selection().value).toBe(preferred.id);
+  expect(onSelect).toHaveBeenLastCalledWith(preferred);
+  let reply!: (value: typeof providers) => void;
+  page.api.mockReturnValueOnce(
+    new Promise((resolve) => {
+      reply = resolve;
+    }),
+  );
+  await focus();
+  page.api.mockResolvedValueOnce({ items: [first] });
+  await act(async () => {
+    window.dispatchEvent(new Event("gulunote:providers"));
+  });
+  expect(localStorage.getItem(key)).toBe(first.id);
+  await act(async () => reply(providers));
+  expect(selection().value).toBe(first.id);
+  expect(onSelect).toHaveBeenCalledTimes(2);
+  await act(async () => selection().onChange({ target: { value: "" } }));
+  expect(onSelect).toHaveBeenLastCalledWith(undefined);
+  expect(localStorage.key(1)).toBe(key);
+  await act(async () => root.render(<Choice disabled selectedId="two" />));
+  await focus();
+  expect(page.api).toHaveBeenCalledTimes(3);
+  page.api.mockResolvedValueOnce({ items: [] });
+  await act(async () => root.render(<Choice />));
+  expect(selection().value).toBe("");
+  expect(localStorage.length).toBe(1);
+  await act(async () => root.render(null));
+  await focus();
+  expect(page.api).toHaveBeenCalledTimes(4);
 });
 
 it("调整问答范围可取消，普通确认保留附件，重新选资料才清除附带选择", async () => {

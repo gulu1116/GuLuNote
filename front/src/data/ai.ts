@@ -1,4 +1,4 @@
-import { aiRunning } from "../lib/providers";
+import { aiRunning, savedProvider } from "../lib/providers";
 import { aiErrorMessage } from "../lib/ai-errors";
 import { ask } from "../lib/confirm";
 import { answerSources, exactScope } from "../lib/question-materials";
@@ -128,7 +128,7 @@ export async function askServer(
             ? { pdf_asset_ids: options.pdfIds, pdf_pages: options.pdfPages }
             : {}),
         };
-  const providerId = options.providerId || localStorage.getItem("gulunote.provider");
+  const providerId = options.providerId || savedProvider();
   if (!providerId) throw Error("请先在当前页面选择服务商；未配置时到设置添加。");
   const provider = (await api("/providers")).items.find(
     (p: any) => p.id === providerId,

@@ -2,7 +2,14 @@ import { useLatest } from "../hooks/latest";
 import { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { api } from "../data/session";
-import { type Provider, providerReady, providerStatus } from "../lib/providers";
+import {
+  type Provider,
+  providerReady,
+  providerStatus,
+  rememberProvider,
+  savedProvider,
+  watchProviders,
+} from "../lib/providers";
 import { ErrorMessage } from "./Primitives";
 export function ProviderChoice({
   onSelect,
@@ -16,9 +23,7 @@ export function ProviderChoice({
   onSelect: (p: Provider | undefined) => void;
 }) {
   const [items, setItems] = useState<Provider[]>([]),
-    [value, setValue] = useState(
-      () => localStorage.getItem("gulunote.provider") || "",
-    ),
+    [value, setValue] = useState(() => savedProvider() || ""),
     [error, setError] = useState("");
   const frozen = useLatest(disabled);
   const latest = useLatest(onSelect);
@@ -35,18 +40,13 @@ export function ProviderChoice({
       if (stale()) return;
       setItems(r.items);
       setError("");
-      const saved = selectedId ?? localStorage.getItem("gulunote.provider");
+      const saved = selectedId ?? savedProvider();
       const chosen =
         r.items.find((p) => p.id === saved) ||
         r.items.find((p) => providerReady(p, needsAgent)) ||
         r.items[0];
-      if (chosen) {
-        setValue(chosen.id);
-        localStorage.setItem("gulunote.provider", chosen.id);
-      } else {
-        setValue("");
-        localStorage.removeItem("gulunote.provider");
-      }
+      setValue(chosen?.id ?? "");
+      rememberProvider(chosen?.id);
       latest.current(chosen);
     } catch (e) {
       if (stale()) return;
@@ -54,16 +54,10 @@ export function ProviderChoice({
       latest.current(undefined);
     }
   };
-  useEffect(() => {
-    void load();
-    window.addEventListener("gulunote:providers", load);
-    window.addEventListener("focus", load);
-    return () => {
-      generation.current++;
-      window.removeEventListener("gulunote:providers", load);
-      window.removeEventListener("focus", load);
-    };
-  }, [needsAgent, selectedId]);
+  useEffect(
+    () => watchProviders(load, generation),
+    [needsAgent, selectedId],
+  );
   return (
     <div className="provider-choice">
       <ErrorMessage message={error} retry={() => void load()} />
@@ -74,7 +68,7 @@ export function ProviderChoice({
         value={selectedId ?? value}
         onChange={(e) => {
           setValue(e.target.value);
-          localStorage.setItem("gulunote.provider", e.target.value);
+          rememberProvider(e.target.value);
           latest.current(items.find((p) => p.id === e.target.value));
         }}
       >

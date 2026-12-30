@@ -8,7 +8,7 @@ import { useLibrary } from "../data/context";
 import type { SectionRoot } from "../data/listing";
 import { sectionNames } from "../data/types";
 import { folderPath } from "../lib/domain";
-import { type Provider } from "../lib/providers";
+import { type Provider, watchProviders } from "../lib/providers";
 import { ErrorMessage, Modal } from "./Primitives";
 
 type Rule = {
@@ -93,16 +93,7 @@ export function AutoRules({
     setRoots(s.items);
   };
   const refresh = () => void load().catch((e) => setError(e.message));
-  useEffect(() => {
-    refresh();
-    window.addEventListener("gulunote:providers", refresh);
-    window.addEventListener("focus", refresh);
-    return () => {
-      generation.current++;
-      window.removeEventListener("gulunote:providers", refresh);
-      window.removeEventListener("focus", refresh);
-    };
-  }, []);
+  useEffect(() => watchProviders(refresh, generation), []);
   const canManage = rules?.can_manage;
   const verified = useMemo(() => new Set(rules?.verified), [rules]);
   const services = useMemo(() => {

@@ -32,7 +32,12 @@ import { folderPath, notesInScope } from "../lib/domain";
 import { findById, idSet, withoutExisting } from "../lib/group-by";
 import { aiErrorMessage } from "../lib/ai-errors";
 import { ScopePicker } from "../components/ScopePicker";
-import { aiRunning, type Provider, providerReady } from "../lib/providers";
+import {
+  aiRunning,
+  type Provider,
+  providerReady,
+  rememberProvider,
+} from "../lib/providers";
 import { Icon, Modal, ErrorMessage } from "../components/Primitives";
 import { PdfSources, TaskSourcesPicker } from "../components/QuestionSources";
 import { Conversations, type Conversation } from "../components/Conversations";
@@ -91,7 +96,7 @@ function savedView(): SavedView | null {
   const workflow = key && key in workflowPrompts ? key : undefined;
   if (hasLink(params) || workflow) {
     const providerId = params.get("account") || undefined;
-    if (providerId) localStorage.setItem("gulunote.provider", providerId);
+    if (providerId) rememberProvider(providerId);
     return {
       id: "",
       providerId,
@@ -430,7 +435,7 @@ export function Assistant() {
                   ? "all"
                   : "selected";
       const p = configured.items.find((p: Provider) => p.id === c.provider_id);
-      if (p) localStorage.setItem("gulunote.provider", p.id);
+      if (p) rememberProvider(p.id);
       invalidateHistoryReads();
       setProvider(p);
       setBinding({
@@ -477,7 +482,7 @@ export function Assistant() {
     } else if (
       provider &&
       p &&
-      (p.id !== provider.id || p?.revision !== provider.revision)
+      (p.id !== provider.id || p.revision !== provider.revision)
     ) {
       newTopic();
       setNotice("账号或模型已切换，已开始新对话。");

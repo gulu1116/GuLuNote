@@ -30,7 +30,7 @@ import { demoMode, restoreDemo } from "../data/repository";
 import { Icon, PageHead, ErrorMessage, Modal } from "../components/Primitives";
 import { DesktopTools } from "../components/DesktopTools";
 import { aiErrorMessage } from "../lib/ai-errors";
-import { aiPhase } from "../lib/providers";
+import { aiPhase, providerEvent } from "../lib/providers";
 import { ReadingSettings } from "../components/ReadingSettings";
 import {
   ResizeHandle,
@@ -249,7 +249,7 @@ function SettingsPanel({ tab }: { tab: string }) {
             [feature === "ai" ? "aiEnabled" : "automationEnabled"]: true,
           },
         });
-        window.dispatchEvent(new Event("gulunote:providers"));
+        window.dispatchEvent(new Event(providerEvent));
       } catch (e) {
         if (!(e instanceof CancelledSettings)) throw e;
       } finally {

@@ -10,6 +10,9 @@ import {
   type Provider,
   providerStatus,
   providerReady,
+  providerEvent,
+  rememberProvider,
+  savedProvider,
   aiPhase,
 } from "../lib/providers";
 import { discard, confirmDanger } from "../lib/confirm";
@@ -65,15 +68,12 @@ export function ProviderSettings({
       connect(),
     ]);
     setItems(r.items);
-    setSelected((old) =>
-      r.items.some((p) => p.id === old)
-        ? old
-        : (
-            r.items.find(
-              (p) => p.id === localStorage.getItem("gulunote.provider"),
-            ) || r.items[0]
-          )?.id || "",
-    );
+    setSelected((old) => {
+      if (!r.items.length) return "";
+      if (r.items.some((p) => p.id === old)) return old;
+      const saved = savedProvider();
+      return (r.items.find((p) => p.id === saved) || r.items[0]).id || "";
+    });
     setLocal(b.capabilities.management);
     setLoaded(true);
   };
@@ -94,7 +94,7 @@ export function ProviderSettings({
       setError((e as Error).message);
     } finally {
       await load().catch((e) => setError(e.message));
-      window.dispatchEvent(new Event("gulunote:providers"));
+      window.dispatchEvent(new Event(providerEvent));
       setBusy(false);
       setJob("");
     }
@@ -156,7 +156,7 @@ export function ProviderSettings({
             ? "知识库能力测试通过：搜索、读取与引用均已完成。"
             : "连接测试通过。",
         );
-        localStorage.setItem("gulunote.provider", p.id);
+        rememberProvider(p.id);
         // A successful basic test changes the list of verified providers.
         await connect();
         return;
@@ -172,7 +172,7 @@ export function ProviderSettings({
   };
   const test = (p: Provider, agent = false) => act(() => runTest(p, agent));
   const openAssistant = (p: Provider) => {
-    localStorage.setItem("gulunote.provider", p.id);
+    rememberProvider(p.id);
     // An explicit start from account settings always starts that account's topic.
     navigate(`/assistant?account=${encodeURIComponent(p.id)}`);
   };
@@ -194,7 +194,7 @@ export function ProviderSettings({
       endpoint: "",
       parameters: { agent_mode: true },
     });
-    localStorage.setItem("gulunote.provider", p.id);
+    rememberProvider(p.id);
     setSelected(p.id);
     return p;
   };
@@ -319,8 +319,7 @@ export function ProviderSettings({
                   await write(`/providers/${p.id}/delete`, {
                     expected_revision: p.revision,
                   });
-                  if (localStorage.getItem("gulunote.provider") === p.id)
-                    localStorage.removeItem("gulunote.provider");
+                  if (savedProvider() === p.id) rememberProvider();
                 });
             }}
           >
@@ -570,7 +569,7 @@ export function ProviderSettings({
                   });
                 setShowForm(false);
                 setForm(empty);
-                localStorage.setItem("gulunote.provider", p.id);
+                rememberProvider(p.id);
                 setSelected(p.id);
                 setMessage("配置已保存");
               });

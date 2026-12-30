@@ -12,6 +12,32 @@ export type Provider = {
   agent_test_status?: string;
   parameters_json: Record<string, unknown>;
 };
+const providerKey = "gulunote.provider";
+export const providerEvent = "gulunote:providers";
+
+export function savedProvider() {
+  return localStorage.getItem(providerKey);
+}
+
+export function rememberProvider(id?: string) {
+  if (id === undefined) localStorage.removeItem(providerKey);
+  else localStorage.setItem(providerKey, id);
+}
+
+export function watchProviders(
+  refresh: () => void,
+  generation: { current: number },
+) {
+  refresh();
+  window.addEventListener(providerEvent, refresh);
+  window.addEventListener("focus", refresh);
+  return () => {
+    generation.current++;
+    window.removeEventListener(providerEvent, refresh);
+    window.removeEventListener("focus", refresh);
+  };
+}
+
 export function providerReady(
   p?: Provider,
   needsAgent = !!p?.parameters_json.agent_mode,
