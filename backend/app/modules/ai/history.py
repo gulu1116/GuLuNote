@@ -15,9 +15,9 @@ from . import ACTIVE_REQUESTS, global_extras, sources, task_history
 from .schema import providers, requests, sessions, knowledge_cards, operations, analyses, citations
 
 
-# Keep frozen review data out of list and snapshot projections.
+# Review plans and handoff logs are used by the worker, never by list or snapshot reads.
 job_summary = func.json_remove(
-    jobs.c.payload_json, "$.frozen", type_=jobs.c.payload_json.type
+    jobs.c.payload_json, "$.frozen", "$.dispatch_log", type_=jobs.c.payload_json.type
 ).label("payload_json")
 
 
