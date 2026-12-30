@@ -3,6 +3,7 @@ import { expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Favorites } from "../src/resources/Views";
+import { Files } from "../src/resources/Deliveries";
 import { Clippings } from "../src/resources/Clippings";
 import { scope, starIndex, type Snapshot, type Controls } from "../src/resources/model";
 import { TaskDetail } from "../src/projects/TaskDetail";
@@ -46,6 +47,38 @@ const resources: Snapshot = {
 function controls(data: Snapshot): Controls {
   return { data, star: starIndex(data.stars), busy: false, save: vi.fn(), refresh: vi.fn() };
 }
+
+it("lists each matching outcome once per file in source order, scanning links once", () => {
+  let scans = 0;
+  const outcome = (id: string, ids: string[]) => ({
+    id, title: id, revision: 1, kind: "fixed", delivered: "2026-12-23",
+    is_primary: false, version_note: "",
+    get asset_ids() {
+      scans++;
+      return ids;
+    },
+  });
+  const data = {
+    ...resources,
+    outcomes: [
+      outcome("later", ["a", "missing", "a", "b"]),
+      outcome("first", ["b", "a"]),
+      outcome("deleted", ["missing"]),
+    ],
+    files: ["b", "free", "a"].map((id) => ({
+      id, title: id, revision: 1, references: [], bytes: 3,
+      mime: "text/plain", sha256: "check", owner_note_id: "source",
+    })),
+  };
+  const html = renderToStaticMarkup(
+    <MemoryRouter><Files data={data} /></MemoryRouter>,
+  );
+  const links = html.split("<details>").slice(1).map((section) =>
+    Array.from(section.matchAll(/href="\/resources\/outcomes\/([^"]+)"/g), (m) => m[1]),
+  );
+  expect(links).toEqual([["later", "first"], [], ["later", "first"]]);
+  expect(scans).toBe(data.outcomes.length);
+});
 
 it("intersects project and area filters without following deleted, foreign or nested projects", () => {
   const row = (id: string) => ({ id, title: id, revision: 1 });

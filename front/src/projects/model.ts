@@ -1,6 +1,6 @@
 import type { Proof } from "../data/operations";
 import { taskStateLabels } from "../data/types";
-import { groupBy } from "../lib/group-by";
+import { ensureGroup, groupBy } from "../lib/group-by";
 export type Item = { id: string; title: string };
 export type Task = Item & {
   status: string;
@@ -19,7 +19,7 @@ export type Project = Item & {
   origin?: { task_id: string };
   milestones: (Item & { done: boolean; date: string })[];
 };
-export type Kind = "project" | "task" | "note" | "clip" | "delivery" | "card";
+type Kind = "project" | "task" | "note" | "clip" | "delivery" | "card";
 export type ProjectLink = {
   owner_type: string;
   owner_id: string;
@@ -93,9 +93,8 @@ export function projectTasks(board: Board) {
     const owners = links.get(task.id);
     if (!owners || !active(task)) continue;
     for (const { owner_id } of owners) {
-      const group = tasks.get(owner_id);
-      if (!group) tasks.set(owner_id, [task]);
-      else if (group.at(-1) !== task) group.push(task);
+      const group = ensureGroup(tasks, owner_id);
+      if (group.at(-1) !== task) group.push(task);
     }
   }
   return tasks;

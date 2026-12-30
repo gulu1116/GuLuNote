@@ -1,6 +1,7 @@
 import { primaryButton } from "../components/buttons";
 import { formSubmit, bindValue, entryOption, titleOption } from "../components/options";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { ensureGroup, findById } from "../lib/group-by";
 import { Link, useNavigate } from "react-router-dom";
 import { Modal, Empty } from "../components/Primitives";
 import { api } from "../data/session";
@@ -196,7 +197,7 @@ export function Deliveries({ c, id }: { c: Controls; id?: string }) {
                 <div style={{ whiteSpace: "pre-wrap" }}>{content}</div>
               ))}
             {r.asset_ids.map((a) => (
-              <Attachment key={a} file={d.files.find((f) => f.id === a)} />
+              <Attachment key={a} file={findById(d.files, a)} />
             ))}
           </div>
         </Modal>
@@ -208,6 +209,13 @@ export function Deliveries({ c, id }: { c: Controls; id?: string }) {
 export function Files({ data }: { data: Snapshot }) {
   const [q, set] = useState(""),
     [unused, filter] = useState(false);
+  const byFile = useMemo(() => {
+    const linked = new Map<string, Snapshot["outcomes"]>();
+    for (const outcome of data.outcomes)
+      for (const id of new Set(outcome.asset_ids))
+        ensureGroup(linked, id).push(outcome);
+    return linked;
+  }, [data.outcomes]);
   const files = data.files.filter(
     (f) => f.title.includes(q) && (!unused || !f.references.length),
   );
@@ -257,13 +265,11 @@ export function Files({ data }: { data: Snapshot }) {
               <p>
                 <Link to={"/notes/" + f.owner_note_id}>查看所属笔记</Link>
               </p>
-              {data.outcomes
-                .filter((x) => x.asset_ids.includes(f.id))
-                .map((x) => (
-                  <p key={x.id}>
-                    <Link to={"/resources/outcomes/" + x.id}>{x.title}</Link>
-                  </p>
-                ))}
+              {byFile.get(f.id)?.map((x) => (
+                <p key={x.id}>
+                  <Link to={"/resources/outcomes/" + x.id}>{x.title}</Link>
+                </p>
+              ))}
             </details>
           </div>
         </div>

@@ -1,12 +1,16 @@
+export function ensureGroup<K, T>(groups: Map<K, T[]>, key: K) {
+  let items = groups.get(key);
+  if (!items) {
+    items = [];
+    groups.set(key, items);
+  }
+  return items;
+}
+
 // Retain both first-seen key order and the original order within each group.
 export function groupBy<T, K>(rows: readonly T[], keyOf: (row: T) => K) {
   const groups = new Map<K, T[]>();
-  for (const row of rows) {
-    const key = keyOf(row);
-    const group = groups.get(key);
-    if (group) group.push(row);
-    else groups.set(key, [row]);
-  }
+  for (const row of rows) ensureGroup(groups, keyOf(row)).push(row);
   return groups;
 }
 
