@@ -25,6 +25,7 @@ const page = vi.hoisted(() => ({
   saveProject: vi.fn(),
   ask: vi.fn(),
   scope: "lib.epoch.1",
+  listeners: new Set<() => void>(),
   data: {
     notes: [{ id: "n", title: "source", section: "work" }],
     folders: [],
@@ -40,7 +41,10 @@ vi.mock("../src/data/session", () => ({
   api: page.api,
   write: page.write,
   recoveryScope: () => page.scope,
-  subscribeSession: () => () => {},
+  subscribeSession: (notify: () => void) => {
+    page.listeners.add(notify);
+    return () => { page.listeners.delete(notify); };
+  },
   getLibraryEpoch: () => page.epoch,
   libraryScope: () => page.library + "." + page.epoch,
   capabilities: () => ({ ai: page.ai }),
@@ -547,6 +551,60 @@ it("ignores a missing page and drops late older entries after a complete empty f
     release({ items: [{ ...turn, id: "old" }], next_before: null }),
   );
   expect(messages().entries).toEqual([]);
+});
+
+it.each(["session", "tab", "denial", "second card", "unmount"])(
+  "never previews an old collection after a change of %s",
+  async (reason) => {
+    await open(false);
+    page.write.mockReset().mockResolvedValue({ note_ids: ["n"] });
+    const old = holdRead();
+    const { onRegenerate } = slot(KnowledgeCardView);
+    await act(async () => {
+      onRegenerate({ ...card, payload: { scope_ref: { collection: "old" } } });
+    });
+    expect(page.api).toHaveBeenLastCalledWith("/ai/collections");
+    if (reason === "session") {
+      const fresh = holdRead();
+      page.epoch = "second";
+      page.scope = "lib.second.1";
+      await act(async () => page.listeners.forEach((notify) => notify()));
+      expect.soft(slot(KnowledgeCardView)).toBeUndefined();
+      await act(async () => fresh.resolve({
+        items: [{ ...card, id: "new library" }],
+        next_offset: null,
+      }));
+      expect.soft(slot(KnowledgeCardView)?.card.id).toBe("new library");
+    } else if (reason === "tab") {
+      page.tab = "review";
+      await act(async () => root.render(<Library />));
+    } else if (reason === "denial") {
+      page.api.mockRejectedValueOnce(denial);
+      await focus();
+    } else if (reason === "second card") {
+      await act(async () => {
+        onRegenerate({ ...card, id: "second", scope_json: { kind: "all" } });
+      });
+    } else await act(async () => root.render(null));
+    await act(async () => old.resolve({ items: [{ id: "old", filters_json: { tag: "private" } }] }));
+    expect.soft(page.write).not.toHaveBeenCalled();
+    expect(slot(ProjectCard)?.card?.id).toBe(reason === "second card" ? "second" : undefined);
+  },
+);
+
+it("never revives a denied project when a preview finishes late", async () => {
+  await open(false);
+  let finish!: (value: unknown) => void;
+  page.api.mockResolvedValueOnce({ items: [{ id: "old", filters_json: {} }] });
+  page.write.mockReset().mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+  await act(async () => {
+    slot(KnowledgeCardView).onRegenerate({ ...card, payload: { scope_ref: { collection: "old" } } });
+  });
+  expect(page.write).toHaveBeenCalledTimes(1);
+  page.api.mockRejectedValueOnce(denial);
+  await focus();
+  await act(async () => finish({ note_ids: ["n"] }));
+  expect(slot(ProjectCard)).toBeUndefined();
 });
 
 it("does not redisplay cards from cache or a delayed response after explicit denial", async () => {

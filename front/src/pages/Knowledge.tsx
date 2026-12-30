@@ -7,10 +7,10 @@ import {
 } from "../data/collections";
 import { withoutExisting } from "../lib/group-by";
 import { readDenied, isNetworkError } from "../lib/network-errors";
-import { useCallback, useEffect, useState, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useLibrary } from "../data/context";
-import { api, getLibraryEpoch, recoveryScope } from "../data/session";
+import { api, getLibraryEpoch, recoveryScope, subscribeSession } from "../data/session";
 import { beginCardRead, cachedCards, saveCards } from "../lib/knowledge-cache";
 import { type KnowledgeCard } from "../lib/knowledge";
 import { SmartCollections } from "../components/SmartCollections";
@@ -33,14 +33,17 @@ export function Knowledge() {
     [updating, setUpdating] = useState<KnowledgeCard>(),
     [scope, setScope] = useState<Record<string, unknown>>();
   const cache = "gulunote.cards." + getLibraryEpoch() + "." + tab + "." + due;
-  const sequence = useRef(0);
-  const access = recoveryScope();
+  const access = useSyncExternalStore(subscribeSession, recoveryScope, recoveryScope);
+  const view = useMemo(
+    () => ({ active: false, read: 0, selection: 0 }),
+    [cache, access],
+  );
+  const currentView = () => view.active && access === recoveryScope();
   const load = useCallback(
     async (offset = 0) => {
-      if (demoMode || tab === "collections") return;
-      const id = ++sequence.current;
-      const current = () =>
-        id === sequence.current && access === recoveryScope();
+      if (demoMode || tab === "collections" || !currentView()) return;
+      const id = ++view.read;
+      const current = () => id === view.read && currentView();
       try {
         const finishRead = beginCardRead(getLibraryEpoch());
         const r = await api(
@@ -69,6 +72,7 @@ export function Knowledge() {
       } catch (e) {
         if (!current()) return;
         if (readDenied(e)) {
+          view.selection++;
           denied.add(cache);
           try {
             localStorage.removeItem(cache);
@@ -94,18 +98,23 @@ export function Knowledge() {
         setError((e as Error).message);
       }
     },
-    [access, tab, due, cache, data],
+    [view, data],
   );
-  useEffect(() => {
+  useLayoutEffect(() => {
+    view.active = true;
     setCards([]);
     setUpdating(undefined);
     setScope(undefined);
     setNext(null);
-  }, [cache, access]);
+    return () => {
+      view.active = false;
+      view.selection++;
+    };
+  }, [view]);
   useEffect(() => {
     void load();
     return () => {
-      sequence.current++;
+      view.read++;
     };
   }, [load]);
   useEffect(() => {
@@ -114,15 +123,21 @@ export function Knowledge() {
     return () => window.removeEventListener("focus", refreshOnFocus);
   }, [load]);
   const regenerate = async (c: KnowledgeCard) => {
+    if (!currentView()) return;
+    const selection = ++view.selection;
+    const current = () => currentView() && selection === view.selection;
     try {
       const ref = c.payload.scope_ref;
       if (ref?.collection) {
+        const all = await listCollections();
+        if (!current()) return;
         const chosen = requireCollection(
-          await listCollections(),
+          all,
           ref.collection,
           "原合集已删除，请重新选择范围",
         );
         const matched = await matchNotes(chosen.filters_json);
+        if (!current()) return;
         if (!matched.note_ids.length) throw Error("合集当前没有匹配笔记");
         setScope({
           kind: "selected_notes",
@@ -133,7 +148,7 @@ export function Knowledge() {
       setUpdating(c);
       setError("");
     } catch (e) {
-      setError((e as Error).message);
+      if (current()) setError((e as Error).message);
     }
   };
   const filtered =
@@ -204,6 +219,7 @@ export function Knowledge() {
                   scopeRef={updating.payload.scope_ref || {}}
                   title={updating.title}
                   onSaved={() => {
+                    if (!currentView()) return;
                     setUpdating(undefined);
                     void load();
                   }}
