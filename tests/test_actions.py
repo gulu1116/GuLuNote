@@ -24,6 +24,24 @@ def actions(client, monkeypatch):
     return send
 
 
+def test_task_creation_reads_the_zone_only_for_set_endpoints_and_keeps_nulls(actions, db, sql_calls):
+    sql_calls.clear()
+    task = actions(title="无时刻", start_at=None, end_at=None, due_date=None)
+    assert not any("FROM app_settings" in s for s in sql_calls)
+    assert task["start_at"] is None and task["end_at"] is None
+    with db.engine.connect() as c:
+        delta = c.scalar(select(events.c.delta).where(events.c.entity_id == task["id"]))
+    assert {"start_date", "start_timezone", "start_utc", "due_date", "end_timezone", "end_utc"} <= set(delta["fields"])
+
+    sql_calls.clear()
+    precise = actions(title="有时间", start_at="2026-12-16T11:00+08:00", end_at="2026-12-16T12:00+08:00")
+    assert sum("FROM app_settings" in s for s in sql_calls) == 1
+    assert precise["start_at"] == "2026-12-16T11:00+08:00"
+    invalid = actions(title="缺时间", task_type="schedule", start_at=None, status_code=422)
+    assert invalid["message"] == "Schedule needs time"
+    assert actions(title="错时差", end_at="2026-12-16T12:00+09:00", status_code=422)["code"] == "INVALID_INPUT"
+
+
 def test_lifecycle_replay_concurrent_and_trash(actions, client, db):
     ids = [
         client.post(

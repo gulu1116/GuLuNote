@@ -55,7 +55,7 @@ def create_tasks(tx, drafts, *, checked_notes=()):
         fields = {k: getattr(cmd, k) for k in EDITABLE if k != "due_date"}
         fields.update(status=cmd.status or "Doing", priority=cmd.priority, task_type=cmd.task_type)
         timing = cmd.model_dump(include={"start_at", "end_at", "due_date"}, exclude_unset=True)
-        zone = dates.Clock.read(tx.conn, tx.library).timezone if timing else None
+        zone = dates.Clock.read(tx.conn, tx.library).timezone if any(timing.values()) else None
         fields.update(dates.apply_endpoints({}, timing, zone))
         dates.validate(fields, zone)
         validate(fields)
