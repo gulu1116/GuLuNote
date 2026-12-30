@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { useSubmission } from "../hooks/submission";
 import { api, write } from "../data/session";
 import { useLibrary } from "../data/context";
 import { ErrorMessage } from "./Primitives";
@@ -21,8 +22,7 @@ type Change = {
 export function OrganizationHistory({ noteId }: { noteId?: string }) {
   const { reload } = useLibrary();
   const [items, setItems] = useState<Change[]>([]);
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState("");
+  const { busy, error, setError, submit } = useSubmission();
   const load = async () =>
     setItems(
       (
@@ -62,21 +62,15 @@ export function OrganizationHistory({ noteId }: { noteId?: string }) {
           {item.can_undo && (
             <button
               className="secondary"
-              disabled={!!busy}
-              onClick={async () => {
-                setBusy(item.id);
-                setError("");
-                try {
+              disabled={busy}
+              onClick={() =>
+                submit(async () => {
                   await write(`/ai/organization/operations/${item.id}/undo`);
                   await reload();
                   await load();
                   window.dispatchEvent(new Event("gulunote:organization"));
-                } catch (e) {
-                  setError((e as Error).message);
-                } finally {
-                  setBusy("");
-                }
-              }}
+                })
+              }
             >
               撤销本次整理
             </button>

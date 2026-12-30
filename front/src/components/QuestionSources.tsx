@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useSubmission } from "../hooks/submission";
 import { api, write } from "../data/session";
 import { type Asset } from "../data/types";
 import { aiErrorMessage } from "../lib/ai-errors";
@@ -98,9 +99,8 @@ export function PdfSources({
   }, [assets]);
   const key = pdfs.map((a) => a.id).join(",");
   const read = () => api(`/ai/documents?asset_ids=${key}`);
-  const [items, setItems] = useState<Document[]>([]),
-    [error, setError] = useState(""),
-    [busy, setBusy] = useState("");
+  const [items, setItems] = useState<Document[]>([]);
+  const { busy, active: reading, error, setError, submit } = useSubmission();
   const polling = items.some((d) => processing.has(d.state));
   useEffect(() => {
     if (!key) {
@@ -117,12 +117,12 @@ export function PdfSources({
           if (active) setError(e.message);
         });
     void load();
-    const timer = polling || busy ? setInterval(load, 2000) : undefined;
+    const timer = polling || reading ? setInterval(load, 2000) : undefined;
     return () => {
       active = false;
       clearInterval(timer);
     };
-  }, [key, polling, busy]);
+  }, [key, polling, reading]);
   if (!pdfs.length) return null;
   return (
     <details className="pdf-sources">
@@ -159,22 +159,18 @@ export function PdfSources({
             ) : (
               <button
                 className="secondary"
-                disabled={disabled || !!busy || waiting}
-                onClick={async () => {
-                  setBusy(a.id);
-                  setError("");
-                  try {
-                    await write(`/assets/${a.id}/ai-text`);
-                    const r = await read();
-                    setItems(r.items);
-                  } catch (e) {
-                    setError((e as Error).message);
-                  } finally {
-                    setBusy("");
-                  }
-                }}
+                disabled={disabled || busy || waiting}
+                onClick={() =>
+                  submit({
+                    key: a.id,
+                    async run() {
+                      await write(`/assets/${a.id}/ai-text`);
+                      setItems((await read()).items);
+                    },
+                  })
+                }
               >
-                {waiting || busy === a.id
+                {waiting || reading === a.id
                   ? "正在读取文字"
                   : "在本机读取 PDF 文字"}
               </button>

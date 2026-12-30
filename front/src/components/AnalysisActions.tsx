@@ -1,6 +1,7 @@
 import { observeResult } from "../lib/observe";
 import { useEffect, useId, useState } from "react";
 import { Link } from "react-router-dom";
+import { useSubmission } from "../hooks/submission";
 import { api, write } from "../data/session";
 import { rootOptions } from "../data/listing";
 import { uid, type Section } from "../data/types";
@@ -47,9 +48,8 @@ export function AnalysisActions({
     [body, setBody] = useState(text);
   const [section, setSection] = useState<Section>("inbox"),
     [folderId, setFolderId] = useState<string | null>(null);
-  const [created, setCreated] = useState<Created[]>(),
-    [busy, setBusy] = useState(""),
-    [error, setError] = useState("");
+  const [created, setCreated] = useState<Created[]>();
+  const { busy, active, error, setError, submit } = useSubmission();
   const saved = created?.find((c) => c.kind === "note");
   const tasks = created?.filter((c) => c.kind === "task") ?? [];
   // 历史问答按需读取，避免打开长对话时每条回答都请求一次。
@@ -75,54 +75,50 @@ export function AnalysisActions({
       },
     );
   }, [requestId, open, created, defer, notify]);
-  const save = async (kind: "note" | "task", index = 0) => {
-    setBusy(`${kind}:${index}`);
-    setError("");
-    try {
-      const value =
-        kind === "note"
-          ? {
-              kind,
-              item_index: 0,
-              title: title.trim(),
-              body,
-              folder_id:
-                folderId || rootOptions().find((s) => s.code === section)?.id,
-            }
-          : {
-              kind,
-              item_index: index,
-              title: drafts[index].title,
-              plan_date: drafts[index].plan || null,
-              due_date: drafts[index].due || null,
-            };
-      const key = `gulunote.action.${requestId}.${JSON.stringify(value)}`;
-      const operation = sessionStorage.getItem(key) || uid();
-      sessionStorage.setItem(key, operation);
-      if (noteId) await savePendingEditor(noteId);
-      const r = await write(`/ai/requests/${requestId}/actions`, {
-        ...value,
-        operation_id: operation,
-      });
-      sessionStorage.removeItem(key);
-      setCreated((old = []) =>
-        old.some((c) => c.id === r.id) ? old : [...old, r],
-      );
-      if (kind === "note") setOpen(false);
-      notify(
-        r.already_created
-          ? "已创建过，已为你找回原结果"
-          : kind === "task"
-            ? "已添加到计划与待办"
-            : "已保存为新笔记",
-      );
-      await reload();
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy("");
-    }
-  };
+  const save = (kind: "note" | "task", index = 0) =>
+    submit({
+      key: `${kind}:${index}`,
+      async run() {
+        const value =
+          kind === "note"
+            ? {
+                kind,
+                item_index: 0,
+                title: title.trim(),
+                body,
+                folder_id:
+                  folderId || rootOptions().find((s) => s.code === section)?.id,
+              }
+            : {
+                kind,
+                item_index: index,
+                title: drafts[index].title,
+                plan_date: drafts[index].plan || null,
+                due_date: drafts[index].due || null,
+              };
+        const key = `gulunote.action.${requestId}.${JSON.stringify(value)}`;
+        const operation = sessionStorage.getItem(key) || uid();
+        sessionStorage.setItem(key, operation);
+        if (noteId) await savePendingEditor(noteId);
+        const r = await write(`/ai/requests/${requestId}/actions`, {
+          ...value,
+          operation_id: operation,
+        });
+        sessionStorage.removeItem(key);
+        setCreated((old = []) =>
+          old.some((c) => c.id === r.id) ? old : [...old, r],
+        );
+        if (kind === "note") setOpen(false);
+        notify(
+          r.already_created
+            ? "已创建过，已为你找回原结果"
+            : kind === "task"
+              ? "已添加到计划与待办"
+              : "已保存为新笔记",
+        );
+        await reload();
+      },
+    });
   const patch = (index: number, value: Partial<(typeof drafts)[number]>) =>
     setDrafts((old) =>
       old.map((d, i) => (i === index ? { ...d, ...value } : d)),
@@ -171,13 +167,13 @@ export function AnalysisActions({
               <button
                 className="secondary"
                 disabled={
-                  !!busy ||
+                  busy ||
                   !item.title.trim() ||
                   tasks.some((c) => c.item_index === i)
                 }
                 onClick={() => void save("task", i)}
               >
-                {busy === `task:${i}`
+                {active === `task:${i}`
                   ? "正在添加"
                   : tasks.some((c) => c.item_index === i)
                     ? "已添加这项待办"
@@ -195,7 +191,7 @@ export function AnalysisActions({
       ) : (
         <button
           className="text-button note-action"
-          disabled={!!busy || open}
+          disabled={busy || open}
           onClick={() => {
             setError("");
             setOpen(true);
@@ -216,7 +212,7 @@ export function AnalysisActions({
               <button
                 type="button"
                 className="secondary"
-                disabled={!!busy}
+                disabled={busy}
                 onClick={() => setOpen(false)}
               >
                 取消
@@ -225,7 +221,7 @@ export function AnalysisActions({
                 className="primary"
                 form={formId}
                 type="submit"
-                disabled={!!busy || !title.trim() || !body.trim()}
+                disabled={busy || !title.trim() || !body.trim()}
               >
                 {busy ? "正在保存…" : "保存笔记"}
               </button>
@@ -240,7 +236,7 @@ export function AnalysisActions({
               if (!busy && title.trim() && body.trim()) void save("note");
             }}
           >
-            <fieldset disabled={!!busy}>
+            <fieldset disabled={busy}>
               <label>
                 笔记标题
                 <input
