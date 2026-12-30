@@ -141,9 +141,9 @@ def transact(db, command, route, action, *, status=200, read_guard=None):
                 "IDEMPOTENCY_PAYLOAD_MISMATCH",
                 "Use a new operation ID for changed input",
             )
-            if row["route"] is None and route.startswith("POST /trash/"):
-                # Only a matching legacy digest establishes the original route.
-                _restored(tx, _parts(route))
+            # Only a matching legacy digest establishes the original route and its object checks.
+            if row["route"] is None and (parts := _parts(route)) is not None:
+                _readable(tx, route, parts, row["response_json"])
             return Ack(row["response_json"], tx.epoch, row["http_status"], True)
         if "authorization_version" in payload:
             require(
