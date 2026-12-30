@@ -1,5 +1,5 @@
 import { secondaryButton, textButton } from "../components/buttons";
-import { formSubmit, bindValue, selectOption } from "../components/options";
+import { formSubmit, bindValue, selectOption, textOption } from "../components/options";
 import type { Frame } from "../lib/body-history";
 import { codePointLength } from "../lib/unicode";
 import { isEnter } from "../lib/keyboard";
@@ -562,9 +562,7 @@ export function WritingPanel({
                     </label>
                   </div>
                   <datalist id="writing-times">
-                    {[30, 60, 120].map((n) => (
-                      <option key={n}>{n}</option>
-                    ))}
+                    {[30, 60, 120].map(textOption)}
                   </datalist>
                   <button className="primary">开始冲刺</button>
                 </form>

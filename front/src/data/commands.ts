@@ -4,7 +4,7 @@ import { mergeDevice } from "./device-settings";
 import { assertSettled } from "./drafts";
 import { originalNote } from "./edit-session";
 import { downloadTransfer } from "./jobs";
-import { folderHeads, publish, state, tagOptions } from "./listing";
+import { folderHeads, publish, state, tagNamed } from "./listing";
 import { sectionByCode } from "./sections";
 import { local, rememberBodies } from "./note-cache";
 import { authorization, checkScope, editGrant, sameScope } from "./operations";
@@ -555,7 +555,7 @@ export function selectNotes(
   archived: boolean,
 ) {
   const section_id = section && sectionByCode(boot.sections, section)?.id;
-  const tag_id = tag ? tagOptions().find((t) => t.name === tag)?.id : undefined;
+  const tag_id = tag ? tagNamed(tag)?.id : undefined;
   if ((section && !section_id) || (tag && !tag_id))
     throw Error("所选范围已变化，请重新选择");
   return noteBatch("batch-preview", {

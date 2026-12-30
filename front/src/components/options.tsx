@@ -18,6 +18,11 @@ export function bindValue(value: string, change: (next: string) => void) {
   };
 }
 
+// Without a value attribute, the browser derives the value from the option text.
+export function textOption(text: string | number) {
+  return <option key={text}>{text}</option>;
+}
+
 export function selectOption(value: string | number, label: ReactNode) {
   return (
     <option key={value} value={value}>

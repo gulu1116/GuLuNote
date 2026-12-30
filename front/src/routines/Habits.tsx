@@ -1,5 +1,5 @@
 import { primaryButton, secondaryButton } from "../components/buttons";
-import { formSubmit, fixedSelect } from "../components/options";
+import { formSubmit, fixedSelect, textOption } from "../components/options";
 import { useSearchParams } from "react-router-dom";
 import { useRef, useState } from "react";
 import { Icon, Modal } from "../components/Primitives";
@@ -653,9 +653,7 @@ export default function Habits() {
               >
                 {(view === "grid" ? data.days : [today])
                   .filter((day) => day <= today && day in record.row.cells)
-                  .map((day) => (
-                    <option key={day}>{day}</option>
-                  ))}
+                  .map(textOption)}
               </select>
             </label>
             <label>

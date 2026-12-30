@@ -1,5 +1,5 @@
 import { primaryButton, textButton } from "../components/buttons";
-import { bindValue, checkbox, toggleOption } from "../components/options";
+import { bindValue, checkbox, toggleOption, textOption } from "../components/options";
 import { useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Modal } from "../components/Primitives";
@@ -452,12 +452,10 @@ function ConversionDialog({
                 笔记类型
                 <select {...bindValue(noteType, setType)}>
                   <option value="">无</option>
-                  {["Log", "Ask", "Exp", "How", "Idea", "Ref"].map((t) => (
-                    <option key={t}>{t}</option>
-                  ))}
+                  {["Log", "Ask", "Exp", "How", "Idea", "Ref"].map(textOption)}
                 </select>
               </label>
-              {tagOptions().map((t) => (
+              {tagOptions.map((t) => (
                 <label key={t.id}>
                   {checkbox(tags.includes(t.id), (on) =>
                     setTags(toggleOption(tags, t.id, on)),

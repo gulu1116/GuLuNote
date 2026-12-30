@@ -1,5 +1,5 @@
 import { secondaryButton, textButton } from "../components/buttons";
-import { formSubmit, fixedSelect, checkbox, entryOption } from "../components/options";
+import { formSubmit, fixedSelect, checkbox, entryOption, textOption } from "../components/options";
 import "../styles/note-workspace.css";
 import { moveNoteFocus } from "./note-list";
 import { demoMode } from "../data/repository";
@@ -345,9 +345,7 @@ export function Search() {
             onChange={(e) => filter("tag", e.target.value)}
           >
             <option value="">全部标签</option>
-            {noteTags(data!.notes).map((t) => (
-              <option key={t}>{t}</option>
-            ))}
+            {noteTags(data!.notes).map(textOption)}
           </select>
           {dateFilter("days", days)}
           {dateFilter("createdDays", createdDays)}

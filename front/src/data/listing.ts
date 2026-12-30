@@ -15,13 +15,26 @@ import {
   type Version,
 } from "./types";
 
-type Tag = { id: string; name: string; revision: string };
+type Tag = Readonly<{ id: string; name: string; revision: string }>;
 type Directory = { roots: SectionRoot[]; folders: Map<string, any> };
 
 export let state: LibraryData;
 export let folderHeads = new Map<string, any>();
-let tags: Tag[] = [];
-export const tagOptions = () => tags;
+export let tagOptions: readonly Tag[] = [];
+
+// Renders and paging repeat the same filter. Keep one lookup for this catalog.
+let filterTag: Tag | undefined;
+export function tagNamed(name: string) {
+  if (filterTag?.name !== name)
+    filterTag = tagOptions.find((t) => t.name === name);
+  return filterTag;
+}
+
+export function requireTag(name: string, message: string) {
+  const tag = tagNamed(name);
+  if (!tag) throw Error(message);
+  return tag;
+}
 
 // Only publish a fresh directory after its matching cache transaction commits.
 export function publish(
@@ -30,7 +43,8 @@ export function publish(
 ) {
   if (catalog) {
     folderHeads = catalog.folders;
-    tags = catalog.tags;
+    tagOptions = catalog.tags;
+    filterTag = undefined;
   }
   state = data;
   return data;
@@ -227,11 +241,8 @@ export async function searchServer(
     params.set("scope_kind", section ? "section" : "folder");
     params.set(section ? "section_id" : "folder_id", section?.id || scope);
   }
-  if (tag) {
-    const t = tags.find((t) => t.name === tag);
-    if (!t) throw Error("所选标签已变化，请重新选择");
-    params.set("tag_ids", t.id);
-  }
+  if (tag)
+    params.set("tag_ids", requireTag(tag, "所选标签已变化，请重新选择").id);
   if (favorite) params.set("favorite", "true");
   if (days !== "all")
     params.set(
@@ -390,11 +401,8 @@ export async function readNotePage(
   }
   if (filter.archived) q.set("archived_only", "true");
   if (cursor) q.set("cursor", cursor);
-  if (filter.tag) {
-    const tag = tags.find((t) => t.name === filter.tag);
-    if (!tag) throw Error("标签已变化，请重新选择");
-    q.set("tag_id", tag.id);
-  }
+  if (filter.tag)
+    q.set("tag_id", requireTag(filter.tag, "标签已变化，请重新选择").id);
   const page = await api("/notes?" + q);
   const index = await bodyIndex(origin.library_epoch);
   checkListing(page, origin);

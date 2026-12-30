@@ -135,7 +135,7 @@ export function NoteBatch({
             <option value="">请选择</option>
             {action === "move"
               ? folderOptions(data!.folders)
-              : tagOptions().map((t) => selectOption(t.id, t.name))}
+              : tagOptions.map((t) => selectOption(t.id, t.name))}
           </select>
         )}
         {(action === "favorite" || action === "archive") && (

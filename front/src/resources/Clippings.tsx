@@ -6,6 +6,7 @@ import {
   fixedSelect,
   selectOption,
   titleOption,
+  textOption,
 } from "../components/options";
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
@@ -135,9 +136,7 @@ export function Collect({ c, close }: { c: Controls; close: () => void }) {
             key={method}
             defaultValue={method === "文件" ? "文件" : "网页"}
           >
-            {media.map((m) => (
-              <option key={m}>{m}</option>
-            ))}
+            {media.map(textOption)}
           </select>
         </label>
         <label>
@@ -417,9 +416,7 @@ export function Clippings({ c, id }: { c: Controls; id?: string }) {
               title="未读包含待读和在读"
               {...bindValue(filter, set)}
             >
-              {["未读", "待读", "在读", "已读", "已归档", "全部"].map((x) => (
-                <option key={x}>{x}</option>
-              ))}
+              {["未读", "待读", "在读", "已读", "已归档", "全部"].map(textOption)}
             </select>
             <small>{rows.length} 条</small>
             <input
@@ -445,9 +442,7 @@ export function Clippings({ c, id }: { c: Controls; id?: string }) {
                 <option value="">全部载体</option>
                 {media
                   .filter((m) => clips.some((x) => x.media === m))
-                  .map((m) => (
-                    <option key={m}>{m}</option>
-                  ))}
+                  .map(textOption)}
               </select>
               {ownerFilters(c.data, owner, pick)}
               {fixedSelect(

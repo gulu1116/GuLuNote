@@ -3043,6 +3043,79 @@ it("rechecks published attachments after waiting for an offline pin", async () =
   }
 });
 
+it("resolves the first exact tag once until a new catalog replaces it", async () => {
+  const listing = await import("../src/data/listing");
+  const first = { name: "T", id: "first", revision: "1" };
+  const next = { ...first, id: "next", revision: "2" };
+  const ids: string[] = [];
+  let scans = 0;
+  const lower = {
+    ...first,
+    id: "lower",
+    get name() {
+      scans++;
+      return "t";
+    },
+  };
+  const publish = (...tags: (typeof first)[]) =>
+    listing.publish(
+      { ...listing.state, listingGeneration: 1 },
+      { folders: new Map(), tags },
+    );
+  const original = fetch;
+  vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+    const u = new URL(url, "http://localhost");
+    if (u.pathname.endsWith("/bootstrap")) return original(url, options);
+    ids.push(
+      u.searchParams.get("tag_id") ||
+        u.searchParams.get("tag_ids") ||
+        JSON.parse(String(options.body)).matching.tag_id,
+    );
+    return Response.json({
+      data: {
+        items: [],
+        library_id: "lib",
+        library_epoch: epoch,
+        tree_revision: "1",
+      },
+    });
+  });
+  const search = () =>
+    server.searchServer(
+      "a",
+      "all",
+      "T",
+      false,
+      "time",
+      new AbortController().signal,
+    );
+  const page = () =>
+    server.readNotePage({
+      folderId: "root",
+      tag: "T",
+      sort: "time",
+      archived: false,
+    });
+  const match = () => server.selectNotes(undefined, "root", "T", false);
+  publish(lower, first, next);
+  await search();
+  listing.publish(listing.state);
+  await page();
+  await match();
+  expect(scans).toBe(1);
+  expect(listing.requireTag("T", "标签已变化，请刷新")).toBe(first);
+  publish(next);
+  await match();
+  expect(listing.tagNamed("T")).toBe(next);
+  expect(ids).toEqual(["first", "first", "first", "next"]);
+  publish();
+  expect(listing.tagNamed("T")).toBeUndefined();
+  await expect(search()).rejects.toThrow("所选标签已变化，请重新选择");
+  await expect(page()).rejects.toThrow("标签已变化，请重新选择");
+  expect(match).toThrow("所选范围已变化，请重新选择");
+  expect(ids).toHaveLength(4);
+});
+
 it("reads one scoped page and only requested branches without pruning unloaded bodies", async () => {
   const { local } = await import("../src/data/note-cache");
   const db = await local;

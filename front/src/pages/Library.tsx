@@ -1,5 +1,5 @@
 import { menuItem, textButton } from "../components/buttons";
-import { fixedSelect } from "../components/options";
+import { fixedSelect, textOption } from "../components/options";
 import { folderRoute } from "../lib/routes";
 import { ask, askText } from "../lib/confirm";
 import "../styles/note-workspace.css";
@@ -7,7 +7,7 @@ import { moveNoteFocus, type NoteSelection, toggleSelection } from "./note-list"
 import { NoteBatch } from "../components/NoteBatch";
 import { DirectoryTransfer } from "../components/DirectoryTransfer";
 import { recoveryScope, write } from "../data/session";
-import { readNotePage, openBranch, tagOptions } from "../data/listing";
+import { readNotePage, openBranch, requireTag, tagNamed, tagOptions } from "../data/listing";
 import { readSections, rootFolderId } from "../data/sections";
 import { selectNotes } from "../data/commands";
 import {
@@ -239,8 +239,7 @@ export function Library() {
           (f) => f.section === section && f.parentId === (current?.id || null),
         );
   async function changeTag(action: string) {
-    const source = tagOptions().find((t) => t.name === tag);
-    if (!source) throw Error("标签已变化，请刷新");
+    const source = requireTag(tag, "标签已变化，请刷新");
     const title =
       action === "merge"
         ? "合并标签"
@@ -565,12 +564,9 @@ export function Library() {
                   }}
                 >
                   <option value="">所有标签</option>
-                  {(d.listingGeneration
-                    ? tagOptions().map((t) => t.name)
-                    : noteTags(d.notes)
-                  ).map((t) => (
-                    <option key={t}>{t}</option>
-                  ))}
+                  {d.listingGeneration
+                    ? tagOptions.map((t) => textOption(t.name))
+                    : noteTags(d.notes).map(textOption)}
                 </select>
                 {tag && (
                   <>
@@ -588,7 +584,7 @@ export function Library() {
                         {label}
                       </button>
                     ))}
-                    {!tagOptions().some((t) => t.name === tag) && (
+                    {!tagNamed(tag) && (
                       <span role="alert">标签已失效，请重新选择筛选条件</span>
                     )}
                   </>
