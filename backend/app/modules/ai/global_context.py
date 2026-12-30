@@ -6,7 +6,6 @@ import re
 from sqlalchemy import select
 
 from app.modules import features
-from app.modules.captures.schema import period_bindings
 from app.modules.projects.schema import project_links, projects
 from app.modules.tasks import dates
 from app.modules.tasks.schema import task_links, tasks
@@ -40,7 +39,7 @@ def task_in_period(task, period, zone, summary, interval=None):
     return (interval or dates.Window(start, end, zone, view)).matches(task, times)
 
 
-def collect(tx, cmd, notes, terms):
+def collect(tx, cmd, note_query, terms):
     settings = features.local(tx.conn, tx.library, "timezone", "projects_enabled")
     clock = dates.Clock(settings["timezone"])
     today, zone = clock.today, clock.timezone
@@ -222,43 +221,29 @@ def collect(tx, cmd, notes, terms):
         tasks_available=stats["total"],
         projects_read=len(project_sources),
         projects_available=project_count,
-        extras_read=len(extras),
+        extras_read=len(extras), notes_available=0,
     )
     if recent and not period:
         context["recent_start"] = str(today - 6 * DAY)
     if pending:
         context["task_filter"] = "未完成且未取消"
+    evidence = task_sources + project_sources + extras
     if tasks_only:
-        context["notes_available"] = 0
-        return [], task_sources + project_sources + extras, context, {}
-    linked_notes = (
-        set(
-            tx.conn.scalars(
-                select(task_links.c.note_id).where(
-                    task_links.c.task_id.in_(task_ids), task_links.c.is_broken.is_(False)
-                )
-            )
+        return sources.member_headers(tx, note_query), [], evidence, context, {}
+    if task_ids:
+        linked_notes = select(task_links.c.note_id).where(
+            task_links.c.task_id.in_(task_ids), task_links.c.is_broken.is_(False)
         )
-        if task_ids
-        else set()
-    )
-    bindings = {
-        b["note_id"]: b
-        for b in tx.conn.execute(
-            select(period_bindings.c.note_id, period_bindings.c.kind, period_bindings.c.day_key)
-            .where(period_bindings.c.library_id == tx.lid)
-        ).mappings()
-    }
-    context["notes_available"] = 0
+        related.update(tx.conn.scalars(linked_notes))
+    members = {}
 
     def ranked_notes():
-        for n in notes:
+        for n in sources.global_notes(tx, note_query, members):
             key = n["id"]
             score = retrieval.rank(n, terms)
-            linked = key in related or key in linked_notes or key in memberships
+            linked = key in related or key in memberships
             todo = pending and bool(re.search(r"(?m)^\s*[-*+] \[ \]", n["markdown"]))
-            binding = bindings.get(key)
-            in_period = period and binding and start <= binding["day_key"] < end
+            in_period = period and n["period_start"] and start <= n["period_start"] < end
             updated = dates.local(n["updated_at"], zone).date() if period or recent else None
             timely = (period and start <= updated < end) or (
                 recent and today - 6 * DAY <= updated <= today
@@ -272,11 +257,11 @@ def collect(tx, cmd, notes, terms):
     metadata = {}
     for n in selected:
         key = n["id"]
-        if binding := bindings.get(key):
-            metadata[key] = dict(period=binding["kind"], period_start=str(binding["day_key"]))
+        if n["period_start"]:
+            metadata[key] = dict(period=n["period"], period_start=str(n["period_start"]))
         if key in memberships:
             metadata.setdefault(key, {})["owner_ids"] = sorted(memberships[key])
-    return selected, task_sources + project_sources + extras, context, metadata
+    return members, selected, evidence, context, metadata
 
 
 def complete_list(question, context, evidence, result):

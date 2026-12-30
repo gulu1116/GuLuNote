@@ -140,6 +140,35 @@ def test_rolling_windows_include_today():
     assert window("去年", today) == ("year", date(2025, 1, 1), date(2026, 1, 1))
 
 
+def test_global_question_reads_live_periods_with_their_notes_only(client, db, sql_calls):
+    from app.core.types import uid
+    from app.modules.captures.schema import period_bindings
+
+    cmd = dict(setup(client), question="银河")
+    rows = [post(client, "/notes", title="银河", markdown=str(i)).json()["data"] for i in range(3)]
+    with db.engine.begin() as conn:
+        conn.execute(period_bindings.insert(), [
+            dict(library_id=row["library_id"] if i == 0 else uid(), kind="month",
+                 day_key=date(2026, 10 + i, 1), note_id=row["id"], block_id=uid(), revision=1)
+            for i, row in enumerate(rows[:2])
+        ])
+    sql_calls.clear()
+    _, view = review(client, scope=GLOBAL, **cmd)
+    sources = {s["note_id"]: s["metadata_json"] for s in view["sources"]}
+    assert set(sources) == {row["id"] for row in rows}
+    first = sources[rows[0]["id"]]
+    assert (first["period"], first["period_start"]) == ("month", "2026-10-01")
+    assert all("period" not in sources[n["id"]] for n in rows[1:])
+    reads = [q for q in sql_calls if "period_bindings" in q]
+    assert len(reads) == 1 and "notes.markdown" in reads[0]
+    assert sum("FROM notes " in q for q in sql_calls) == 1
+
+    sql_calls.clear()
+    _, plain = review(client, scope={"kind": "all"}, **cmd)
+    assert all("period" not in s["metadata_json"] for s in plain["sources"])
+    assert all("period_bindings" not in q for q in sql_calls)
+
+
 def test_task_overview_skips_note_bodies_but_still_checks_excluded_members(client, sql_calls):
     cmd = dict(setup(client), question="总结任务")
     first = post(client, "/notes", title="任务", markdown="仅确认成员").json()["data"]

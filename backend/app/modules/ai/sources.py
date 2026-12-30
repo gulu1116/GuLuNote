@@ -8,6 +8,7 @@ from app.modules.notes.scope import scope_query, validate_scope
 from app.modules.notes.read import get_many
 from app.modules.assets.queries import linked_note_asset
 from app.modules.assets.schema import assets, refs
+from app.modules.captures.schema import period_bindings
 from app.modules.tasks.read import CURRENT_TASK
 from app.modules.tasks.schema import tasks, task_links
 from app.modules.notes.schema import notes
@@ -15,6 +16,7 @@ from . import global_extras, materials
 from .schema import requests, citations
 
 SOURCE_LIMIT = 8
+MEMBER_COLUMNS = (notes.c.id, notes.c.folder_id, notes.c.revision, notes.c.content_hash)
 EXTRA_FIELDS = {"include_global", "pdf_asset_ids", "pdf_pages", "include_tasks", "task_ids", "collection_id"}
 
 
@@ -59,6 +61,26 @@ def eligible(tx, scope):
     return scope_query(tx.conn, tx.lid, selection)
 
 
+def member_headers(tx, query, *extra):
+    summary = query.with_only_columns(*MEMBER_COLUMNS, *extra)
+    return {n["id"]: n for n in tx.conn.execute(summary).mappings()}
+
+
+def global_notes(tx, query, members):
+    """Only retain the fields that bind every member after ranking, including excluded notes."""
+    c, b = notes.c, period_bindings.c
+    query = query.with_only_columns(
+        *MEMBER_COLUMNS, c.title, c.created_at, c.updated_at, c.markdown,
+        b.kind.label("period"), b.day_key.label("period_start"),
+    ).outerjoin(period_bindings, (b.note_id == c.id) & (b.library_id == tx.lid))
+    with tx.conn.execute(query.execution_options(yield_per=32)) as rows:
+        for n in rows.mappings():
+            members[n["id"]] = dict(
+                folder_id=n["folder_id"], revision=n["revision"], content_hash=n["content_hash"]
+            )
+            yield n
+
+
 def question_notes(tx, scope):
     """Freeze every member under the library lock, but stream bodies only if needed."""
     selection = _selection(scope)
@@ -75,8 +97,7 @@ def question_notes(tx, scope):
 
     query = scope_query(tx.conn, tx.lid, selection)
     c = notes.c
-    summary = query.with_only_columns(c.id, c.folder_id, c.revision, c.content_hash, c.title)
-    members = {n["id"]: n for n in tx.conn.execute(summary).mappings()}
+    members = member_headers(tx, query, c.title)
 
     def bodies():
         content = query.with_only_columns(c.id, c.created_at, c.updated_at, c.markdown)

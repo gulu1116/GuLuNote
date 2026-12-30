@@ -64,16 +64,20 @@ def plan(tx, cmd, kind, *, config=None, source=None, paths=None):
         if kind == "question"
         else {"kind": "selected_notes", "note_ids": [cmd.note_id]}
     )
+    global_search = "include_global" in scope
     if kind == "analysis":
         # A single explicit note includes archives. get_many has checked the full folder chain.
         source = source or notes.get(tx.conn, tx.lid, cmd.note_id)
         scoped, candidates = {source["id"]: source}, [source]
     elif cmd.workflow == "collection":
         scoped, candidates = {}, []
+    elif global_search:
+        # Validate here. Global questions forbid explicit sources, so membership can wait for ranking.
+        global_query = sources.eligible(tx, scope)
+        scoped = {}
     else:
         scoped, candidates = sources.question_notes(tx, scope)
     exact = scope["kind"] == "selected_objects"
-    global_search = scope.get("include_global", False)
     if exact or global_search:
         require(cmd.workflow in {"general", "weekly", "compare", "decisions"},
                 "INVALID_INPUT", "请使用问答方式核对所选资料", 422)
@@ -95,7 +99,7 @@ def plan(tx, cmd, kind, *, config=None, source=None, paths=None):
     terms = retrieval.terms(question) if kind == "question" else []
     if paths is None:
         paths = {}
-    if kind == "question":
+    if kind == "question" and not global_search:
         extra_evidence, document_coverage = documents.evidence(tx, scope, scoped, terms, paths)
         task_evidence, task_count = sources.task_evidence(tx, scope, scoped)
         extra_evidence += task_evidence
@@ -113,7 +117,9 @@ def plan(tx, cmd, kind, *, config=None, source=None, paths=None):
                 "STALE_ANALYSIS", "笔记已变化")
     coverage, metadata = {}, {}
     if global_search:
-        candidates, extra_evidence, coverage, metadata = global_context.collect(tx, cmd, candidates, terms)
+        scoped, candidates, extra_evidence, coverage, metadata = global_context.collect(
+            tx, cmd, global_query, terms
+        )
     elif kind == "question":
         if cmd.workflow == "weekly":
             instant = now()
