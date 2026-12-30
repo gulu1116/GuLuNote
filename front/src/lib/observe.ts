@@ -2,17 +2,24 @@
 // including failures thrown while interpreting a successful response.
 export function observeResult<T>(
   request: Promise<T>,
-  apply: (result: T) => void,
+  apply: (result: T) => void | Promise<void>,
   fail: (error: Error) => void,
-  controller?: AbortController,
+  { controller, settled }: {
+    controller?: AbortController;
+    settled?: () => void;
+  } = {},
 ) {
   let active = true;
-  void request
+  const handled = request
     .then((result) => {
-      if (active) apply(result);
+      if (active) return apply(result);
     })
     .catch((error) => {
       if (active) fail(error);
+    });
+  if (settled)
+    void handled.finally(() => {
+      if (active) settled();
     });
   return () => {
     active = false;

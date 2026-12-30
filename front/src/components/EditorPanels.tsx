@@ -312,14 +312,13 @@ export function History({
   const url = "/notes/" + note.id + "/versions";
   useEffect(() => {
     if (demoMode) return;
-    let active = true;
     setLoading(true);
     setConfirm(false);
     setSelected("");
     setVersions([]);
-    void api(url)
-      .then((result) => {
-        if (!active) return;
+    return observeResult(
+      api(url),
+      (result) => {
         const entries = result.items.map((row: any) => {
           if (
             row.library_epoch !== note.libraryEpoch ||
@@ -336,16 +335,10 @@ export function History({
           };
         });
         setVersions(entries);
-      })
-      .catch((e) => {
-        if (active) setError(e.message);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
+      },
+      (e) => setError(e.message),
+      { settled: () => setLoading(false) },
+    );
   }, [url, note.libraryEpoch, note.revision]);
   const v = versions.find((v) => v.id === selected);
   useEffect(() => {

@@ -708,7 +708,7 @@ export default function Reports() {
       }),
       set,
       () => fail("无法读取报表，请检查时间范围和连接。"),
-      controller,
+      { controller },
     );
   }, [start, end, attempt, enabled, time]);
   useEffect(() => {

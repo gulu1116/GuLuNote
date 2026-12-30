@@ -1,3 +1,4 @@
+import { observeResult } from "../lib/observe";
 import { groupBy, withoutExisting } from "../lib/group-by";
 import { today } from "../data/types";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -96,16 +97,15 @@ export function Conversations({
     };
   }, [query, purpose, account, version, current, refresh]);
   useEffect(() => {
-    let active = true;
-    void api<{ items: Provider[] }>("/providers")
-      .then((r) => {
-        if (active) setProviders(r.items);
-      })
-      .catch(() => {});
+    const stop = observeResult(
+      api<{ items: Provider[] }>("/providers"),
+      (r) => setProviders(r.items),
+      () => {},
+    );
     const focus = () => setRefresh((v) => v + 1);
     window.addEventListener("focus", focus);
     return () => {
-      active = false;
+      stop();
       window.removeEventListener("focus", focus);
     };
   }, []);

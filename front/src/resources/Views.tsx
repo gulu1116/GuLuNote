@@ -1,3 +1,4 @@
+import { observeResult } from "../lib/observe";
 import { entryOption, selectOption, titleOption } from "../components/options";
 import { useState, useEffect, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
@@ -84,20 +85,14 @@ export function Views({ c, id }: { c: Controls; id?: string }) {
   const old = d.collections.find((x) => x.id === collection);
   const condition = JSON.stringify([old?.id, old?.filters_json]);
   useEffect(() => {
-    let ok = true;
     fail("");
     setLegacy(undefined);
-    if (old)
-      write("/ai/collections/preview", { filters: old.filters_json })
-        .then((result) => {
-          if (ok) setLegacy({ key: condition, ids: result.note_ids });
-        })
-        .catch(() => {
-          if (ok) fail("合集条件已失效，请在知识与回顾核对来源。");
-        });
-    return () => {
-      ok = false;
-    };
+    if (!old) return;
+    return observeResult(
+      write("/ai/collections/preview", { filters: old.filters_json }),
+      (result) => setLegacy({ key: condition, ids: result.note_ids }),
+      () => fail("合集条件已失效，请在知识与回顾核对来源。"),
+    );
   }, [condition, d]);
   if (id && !saved)
     return (

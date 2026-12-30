@@ -58,13 +58,62 @@ it("aborts the request and ignores an outstanding result even if it settles", as
   const controller = new AbortController();
   const apply = vi.fn();
   const fail = vi.fn();
-  const dispose = observeResult(Promise.resolve(1), apply, fail, controller);
+  const dispose = observeResult(Promise.resolve(1), apply, fail, { controller });
   expect(controller.signal.aborted).toBe(false);
   dispose();
   expect(controller.signal.aborted).toBe(true);
   await Promise.resolve();
   expect(apply).not.toHaveBeenCalled();
   expect(fail).not.toHaveBeenCalled();
+});
+
+it.each(["ok", "failed", "closed"] as const)(
+  "waits for async validation before settling the active view (%s)",
+  async (outcome) => {
+    let finish!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const events: string[] = [];
+    const close = observeResult(
+      Promise.resolve("ready"),
+      async (value) => {
+        events.push(value);
+        await gate;
+        if (outcome !== "ok") throw Error("invalid");
+      },
+      (error) => events.push(error.message),
+      { settled: () => events.push("done") },
+    );
+    await Promise.resolve();
+    expect(events).toEqual(["ready"]);
+    if (outcome === "closed") close();
+    finish();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(events).toEqual(
+      outcome === "closed"
+        ? ["ready"]
+        : outcome === "failed"
+          ? ["ready", "invalid", "done"]
+          : ["ready", "done"],
+    );
+  },
+);
+
+it("ignores the loading reset if failure handling closes the view", async () => {
+  const settled = vi.fn();
+  const controller = new AbortController();
+  const fail = vi.fn(() => close());
+  const close = observeResult(
+    Promise.reject(Error("offline")),
+    vi.fn(),
+    fail,
+    { controller, settled },
+  );
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(fail).toHaveBeenCalledOnce();
+  expect(controller.signal.aborted).toBe(true);
+  expect(settled).not.toHaveBeenCalled();
 });
 
 describe("status polling", () => {

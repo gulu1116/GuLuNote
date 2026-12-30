@@ -504,19 +504,16 @@ function NoteEditor({
       recoveredDraft.body !== note.body
     )
       return;
-    let active = true;
     const key = recoveredDraft.key;
-    void local
-      .then((db) => db.get("drafts", key))
-      .then((remaining) => {
-        if (active && !remaining && !dirty.current) setRecoveredDraft(null);
-      })
-      .catch(() => {
+    return observeResult(
+      local.then((db) => db.get("drafts", key)),
+      (remaining) => {
+        if (!remaining && !dirty.current) setRecoveredDraft(null);
+      },
+      () => {
         // 无法确认本机状态时保留核对入口。
-      });
-    return () => {
-      active = false;
-    };
+      },
+    );
   }, [recoveredDraft, mergeText, note.title, note.body, note.revision]);
   function resetToNote() {
     history.current = new BodyHistory();

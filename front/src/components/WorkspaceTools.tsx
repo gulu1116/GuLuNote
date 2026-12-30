@@ -1,3 +1,4 @@
+import { observeResult } from "../lib/observe";
 import { Icon } from "./Primitives";
 import type { Workspace } from "../data/workspace";
 import "./tools.css";
@@ -79,24 +80,17 @@ function FavoriteNotes({
   }, [cached, data?.listingGeneration, attempt]);
   useEffect(() => {
     if (cached) return;
-    let live = true;
     wait(true);
     fail("");
-    favoritePage(cursor)
-      .then((page) => {
-        if (!live) return;
+    return observeResult(
+      favoritePage(cursor),
+      (page) => {
         setRows((prev) => (cursor ? [...prev, ...page.items] : page.items));
         setNext(page.next);
-      })
-      .catch((e) => {
-        if (live) fail(e.message);
-      })
-      .finally(() => {
-        if (live) wait(false);
-      });
-    return () => {
-      live = false;
-    };
+      },
+      (e) => fail(e.message),
+      { settled: () => wait(false) },
+    );
   }, [cached, data?.listingGeneration, attempt, cursor]);
   const favorites = cached
     ? data!.notes.filter((n) => n.favorite && !n.archivedAt)

@@ -1,7 +1,7 @@
 import { selectOption } from "./options";
 import { ask } from "../lib/confirm";
 import { useEffect, useState } from "react";
-import { pollStatus } from "../lib/observe";
+import { observeResult, pollStatus } from "../lib/observe";
 import { copyText } from "../lib/clipboard";
 import { api, write } from "../data/session";
 import { confirmCodexLogin } from "../data/ai";
@@ -61,27 +61,20 @@ export function CodexAccount({
   const authenticated = !!status?.authenticated;
   useEffect(() => {
     if (!authenticated || !provider) return;
-    let active = true;
     setLoadingModels(true);
-    api<{ items: { model: string; isDefault?: boolean }[] }>(base + "/models")
-      .then(async ({ items }) => {
-        if (!active) return;
+    return observeResult(
+      api<{ items: { model: string; isDefault?: boolean }[] }>(base + "/models"),
+      async ({ items }) => {
         setModels(items.map((m) => m.model));
         if (!items.length) throw Error("此账号暂无可用模型，请检查账号权限。");
         if (!provider.model) {
           const model = (items.find((m) => m.isDefault) || items[0]).model;
           await onModelSelect(provider, model);
         }
-      })
-      .catch((e) => {
-        if (active) setError(e.message);
-      })
-      .finally(() => {
-        if (active) setLoadingModels(false);
-      });
-    return () => {
-      active = false;
-    };
+      },
+      (e) => setError(e.message),
+      { settled: () => setLoadingModels(false) },
+    );
   }, [authenticated, base, refresh]);
 
   const login = async (method: "browser" | "device") => {

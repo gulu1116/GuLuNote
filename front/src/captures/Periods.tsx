@@ -57,7 +57,7 @@ export function Periods({
       api<Period>(url, { signal: controller.signal }),
       update,
       (e) => setError(message(e)),
-      controller,
+      { controller },
     );
   }, [url, retry]);
   async function apply(action: string) {

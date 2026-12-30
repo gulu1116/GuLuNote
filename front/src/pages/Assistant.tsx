@@ -1,3 +1,4 @@
+import { observeResult } from "../lib/observe";
 import { isEnter } from "../lib/keyboard";
 import { useMediaState } from "../hooks/media";
 import { useLatest } from "../hooks/latest";
@@ -337,24 +338,20 @@ export function Assistant() {
     if (!initial?.collectionId || initial.id || initial.selected?.length)
       return;
     const attempt = selection.current;
-    let active = true;
-    api("/ai/collections")
-      .then((r) => {
+    return observeResult(
+      api("/ai/collections").then((r) => {
         const c = r.items.find((c: any) => c.id === initial.collectionId);
         if (!c) throw Error("合集已删除");
         return write("/ai/collections/preview", { filters: c.filters_json });
-      })
-      .then((r) => {
-        if (active && attempt === selection.current) {
+      }),
+      (r) => {
+        if (attempt === selection.current)
           setRange({ scope: "selected", selected: r.note_ids });
-        }
-      })
-      .catch((e) => {
-        if (active && attempt === selection.current) setError(e.message);
-      });
-    return () => {
-      active = false;
-    };
+      },
+      (e) => {
+        if (attempt === selection.current) setError(e.message);
+      },
+    );
   }, [initial?.collectionId]);
   const newTopic = () => {
     selection.current++;

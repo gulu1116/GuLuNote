@@ -1,3 +1,4 @@
+import { observeResult } from "../lib/observe";
 import { entryOption } from "./options";
 import { findById } from "../lib/group-by";
 import { useSubmission } from "../hooks/submission";
@@ -42,31 +43,25 @@ export function SmartCollections({ onCardSaved }: { onCardSaved: () => void }) {
   const [params] = useSearchParams();
   const target = params.get("collection");
   useEffect(() => {
-    let live = true;
+    const controller = new AbortController();
     setLoading(true);
     choose();
     setEditing(false);
-    void api("/ai/collections")
-      .then(async (r) => {
-        if (!live) return;
+    return observeResult(
+      api("/ai/collections"),
+      async (r) => {
         setItems(r.items);
         if (target) {
           const item = r.items.find((c: Collection) => c.id === target);
           if (!item) throw Error("原合集已失效，请重新选择");
           choose(item);
           const result = await matchNotes(item.filters_json);
-          if (live) setMatches(result.items);
+          if (!controller.signal.aborted) setMatches(result.items);
         }
-      })
-      .catch((e) => {
-        if (live) setError(e.message);
-      })
-      .finally(() => {
-        if (live) setLoading(false);
-      });
-    return () => {
-      live = false;
-    };
+      },
+      (e) => setError(e.message),
+      { controller, settled: () => setLoading(false) },
+    );
   }, [target]);
   const choose = (c?: Collection) => {
     setQuery("");

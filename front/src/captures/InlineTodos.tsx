@@ -1,3 +1,4 @@
+import { observeResult } from "../lib/observe";
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { CardIcon, Icon } from "../components/Primitives";
@@ -243,30 +244,24 @@ export function InlineTodos({ compact = false }: { compact?: boolean }) {
   const active = flags().inline_todos_enabled;
   useEffect(() => {
     if (!active) return;
-    let valid = true;
     const params = new URLSearchParams();
     for (const p of exclude.split("\n"))
       if (p.trim())
         params.append("exclude", p.trim().replace(/^\/+|\/+$/g, ""));
-    api("/inline-todos?" + params)
-      .then((result) => {
-        if (valid) {
-          setList((previous) => {
-            const groups = keepGroupOrder(result.items, previous?.items);
-            return {
-              ...result,
-              items: compact ? firstPending(groups, previous?.items) : groups,
-            };
-          });
-          setError("");
-        }
-      })
-      .catch((e) => {
-        if (valid) setError(message(e));
-      });
-    return () => {
-      valid = false;
-    };
+    return observeResult(
+      api("/inline-todos?" + params),
+      (result) => {
+        setList((previous) => {
+          const groups = keepGroupOrder(result.items, previous?.items);
+          return {
+            ...result,
+            items: compact ? firstPending(groups, previous?.items) : groups,
+          };
+        });
+        setError("");
+      },
+      (e) => setError(message(e)),
+    );
   }, [revision, exclude, active, compact]);
   if (!active) return null;
   return (
@@ -366,29 +361,21 @@ export function EditorActions(editor: Editor) {
   const active = flags().inline_todos_enabled;
   const day = note.body.includes("#day-") || note.body.includes("#capture-");
   useEffect(() => {
-    let valid = true;
     setError("");
-    if (day)
-      api("/day-records/by-note/" + note.id)
-        .then((d) => {
-          if (valid) setItems(d.items);
-        })
-        .catch((e) => {
-          if (valid) setError(message(e));
-        });
-    else setItems([]);
-    if (active && !note.archivedAt)
-      api("/inline-todos?source_type=note&source_id=" + note.id)
-        .then((d) => {
-          if (valid) setGroup(d.items[0]);
-        })
-        .catch((e) => {
-          if (valid) setError(message(e));
-        });
-    else setGroup(undefined);
-    return () => {
-      valid = false;
-    };
+    if (!day) return setItems([]);
+    return observeResult(
+      api("/day-records/by-note/" + note.id),
+      (d) => setItems(d.items),
+      (e) => setError(message(e)),
+    );
+  }, [note.id, note.revision, day, revision, active]);
+  useEffect(() => {
+    if (!active || note.archivedAt) return setGroup(undefined);
+    return observeResult(
+      api("/inline-todos?source_type=note&source_id=" + note.id),
+      (d) => setGroup(d.items[0]),
+      (e) => setError(message(e)),
+    );
   }, [note.id, note.revision, day, revision, active]);
   useEffect(() => {
     const target = params.get("capture")
