@@ -12,7 +12,10 @@ from app.modules.notes import read as notes
 from app.modules.notes.schema import notes as note_table
 from app.modules.notes.scope import validate_scope
 from . import ACTIVE_REQUESTS, global_extras, sources, task_history
-from .schema import providers, requests, sessions, knowledge_cards, operations, analyses, citations
+from .commands import BATCH_LIMIT
+from .schema import (
+    analyses, batches, citations, knowledge_cards, operations, organization_drafts, providers, requests, sessions,
+)
 
 
 # Review plans and handoff logs are used by the worker, never by list or snapshot reads.
@@ -267,3 +270,54 @@ def analysis_state(conn, library, note_id):
 def successful_analysis(conn, library, note_id):
     id = conn.scalar(_latest(conn, library, note_id).where(requests.c.state == "completed"))
     return next(snapshots(conn, library, [id])) if id else None
+
+
+def _recent(conn, lib, table, query, offset, limit, *filters):
+    # Page IDs before touching the payload, including on a deep or empty page.
+    c = table.c
+    page = (select(c.id, c.created_at).where(readable(table, lib), *filters)
+            .order_by(c.created_at.desc(), c.id).offset(offset).limit(limit + 1).subquery())
+    query = query.join(page, page.c.id == c.id).order_by(page.c.created_at.desc(), page.c.id)
+    rows = conn.execute(query).mappings().all()
+    return rows[:limit], offset + limit if len(rows) > limit else None
+
+
+def batch_history(conn, lib, offset, limit):
+    c = batches.c
+    query = select(c.id, func.json_length(c.items_json).label("size"), c.items_json[0].label("first"), c.created_at)
+    rows, next_offset = _recent(conn, lib, batches, query, offset, limit)
+    items = [dict(id=r["id"], count=r["size"], first_title=r["first"]["title"] if r["size"] else "",
+                  created_at=iso(r["created_at"])) for r in rows]
+    return {"batch_limit": BATCH_LIMIT, "items": items, "next_offset": next_offset}
+
+
+def operation_history(conn, lib, note_id, offset, limit):
+    filters = [operations.c.note_id == note_id] if note_id else []
+    rows, next_offset = _recent(conn, lib, operations, select(operations), offset, limit, *filters)
+    items = [dict(r, created_at=iso(r["created_at"]),
+                  can_undo=r["epoch"] == lib["epoch"] and r["state"] == "applied") for r in rows]
+    return {"items": items, "next_offset": next_offset}
+
+
+def batch_detail(conn, lib, id):
+    c = batches.c
+    batch = conn.execute(select(c.items_json, c.provider_id, c.epoch, c.created_at).where(
+        c.id == id, readable(batches, lib))).mappings().first()
+    require(batch, "NOT_FOUND", "整理批次不存在或知识库已恢复", 404)
+    # Read saved choices for this page in one query, scoped like the single-note endpoint.
+    ids = [i["request_id"] for i in batch["items_json"]]
+    d = organization_drafts.c
+    query = select(d.id, d.selection_json, d.revision).where(
+        d.library_id == lib["id"], d.epoch == lib["epoch"], d.id.in_(ids))
+    drafts = {r.id: {"selection": r.selection_json, "revision": str(r.revision)} for r in conn.execute(query)}
+    items = []
+    results = snapshots(conn, lib, ids, include_evidence=False)
+    for item, result in zip(batch["items_json"], results, strict=True):
+        selected = result["scope_json"].get("note_ids")
+        require(result["epoch"] == batch["epoch"] and result["kind"] == "analysis"
+                and result["provider_id"] == batch["provider_id"]
+                and isinstance(selected, list) and len(selected) == 1
+                and id_key(selected[0]) == id_key(item["note_id"]),
+                "NOT_FOUND", "无法核对原批次", 404)
+        items.append({**item, "result": result, "draft": drafts.get(item["request_id"])})
+    return {"id": id, "items": items, "created_at": iso(batch["created_at"])}

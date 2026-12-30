@@ -1,14 +1,10 @@
 """Batch creation and reversible organization endpoints."""
 
 from fastapi import Request, Query
-from sqlalchemy import select
-from app.core.types import Empty, iso
-from app.core.errors import require
-from app.infrastructure.schema import id_key
-from .commands import BATCH_LIMIT, BatchSelection, Confirmed
-from .history import readable, snapshots
+from app.core.types import Empty
 from app.http import response, write_command
-from .schema import batches, operations, organization_drafts
+from .commands import BatchSelection, Confirmed
+from .history import batch_detail, batch_history, operation_history
 from . import organization
 
 
@@ -27,97 +23,21 @@ def register(app, submit):
     @app.get("/api/v1/ai/organization/batches")
     def history(request: Request, offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=100)):
         with db.read_library() as (conn, lib):
-            items = [
-                dict(row)
-                for row in conn.execute(
-                    select(batches)
-                    .where(batches.c.library_id == lib["id"], readable(batches, lib))
-                    .order_by(batches.c.created_at.desc(), batches.c.id).offset(offset).limit(limit + 1)
-                ).mappings()
-            ]
-        return response(
-            request,
-            {
-                "batch_limit": BATCH_LIMIT,
-                "items": [
-                    {
-                        "id": row["id"],
-                        "count": len(row["items_json"]),
-                        "first_title": row["items_json"][0]["title"] if row["items_json"] else "",
-                        "created_at": iso(row["created_at"]),
-                    }
-                    for row in items[:limit]
-                ],
-                "next_offset": offset + limit if len(items) > limit else None
-            },
-        )
+            page = batch_history(conn, lib, offset, limit)
+        return response(request, page)
 
     @app.get("/api/v1/ai/organization/batches/{id}")
     def get(id: str, request: Request):
         with db.read_library(snapshot=True) as (conn, lib):
-            batch = (
-                conn.execute(
-                    select(batches).where(
-                        batches.c.id == id,
-                        batches.c.library_id == lib["id"],
-                        readable(batches, lib),
-                    )
-                )
-                .mappings()
-                .first()
-            )
-            require(batch, "NOT_FOUND", "整理批次不存在或知识库已恢复", 404)
-            # Read saved choices for this page in one query, scoped like the single-note endpoint.
-            ids = [i["request_id"] for i in batch["items_json"]]
-            drafts = {
-                row.id: {"selection": row.selection_json, "revision": str(row.revision)}
-                for row in conn.execute(
-                    select(organization_drafts).where(
-                        organization_drafts.c.library_id == lib["id"],
-                        organization_drafts.c.epoch == lib["epoch"],
-                        organization_drafts.c.id.in_(ids),
-                    )
-                )
-            }
-            items = []
-            results = snapshots(conn, lib, ids, include_evidence=False)
-            for item, result in zip(batch["items_json"], results, strict=True):
-                selected = result["scope_json"].get("note_ids")
-                require(result["epoch"] == batch["epoch"] and result["kind"] == "analysis"
-                        and result["provider_id"] == batch["provider_id"]
-                        and isinstance(selected, list) and len(selected) == 1
-                        and id_key(selected[0]) == id_key(item["note_id"]),
-                        "NOT_FOUND", "无法核对原批次", 404)
-                items.append({**item, "result": result, "draft": drafts.get(item["request_id"])})
-        return response(request, {"id": id, "items": items, "created_at": iso(batch["created_at"])})
+            data = batch_detail(conn, lib, id)
+        return response(request, data)
 
     @app.get("/api/v1/ai/organization/operations")
     def changes(request: Request, note_id: str | None = None, offset: int = Query(0, ge=0),
                 limit: int = Query(100, ge=1, le=100)):
         with db.read_library() as (conn, lib):
-            query = select(operations).where(readable(operations, lib))
-            if note_id:
-                query = query.where(operations.c.note_id == note_id)
-            rows = [
-                dict(row)
-                for row in conn.execute(
-                    query.order_by(operations.c.created_at.desc(), operations.c.id).offset(offset).limit(limit + 1)
-                ).mappings()
-            ]
-        return response(
-            request,
-            {
-                "items": [
-                    {
-                        **row,
-                        "created_at": iso(row["created_at"]),
-                        "can_undo": row["epoch"] == lib["epoch"] and row["state"] == "applied",
-                    }
-                    for row in rows[:limit]
-                ],
-                "next_offset": offset + limit if len(rows) > limit else None
-            },
-        )
+            page = operation_history(conn, lib, note_id, offset, limit)
+        return response(request, page)
 
     @app.post("/api/v1/ai/organization/operations/{id}/undo")
     def undo(id: str, cmd: Empty, request: Request):

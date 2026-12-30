@@ -52,6 +52,53 @@ def prepare(client, db, monkeypatch):
     return note, target, applied
 
 
+def test_organization_history_pages_keep_ties_scope_empty_groups_and_undo(client, db, monkeypatch, sql_calls):
+    from datetime import timedelta
+    from app.core.types import iso, now
+    from app.modules.ai.schema import batches
+
+    note, _, applied = prepare(client, db, monkeypatch)
+    stamp = now() + timedelta(days=1)
+    keys = sorted(uid() for _ in range(3))
+    items = [[{"title": '表格 "甲" 𠮷'}, {"title": "第二篇"}], [], [{"title": ""}]]
+    with db.engine.begin() as conn:
+        batch = conn.execute(select(batches)).mappings().one()
+        op = conn.execute(select(operations)).mappings().one()
+        for i, key in enumerate(keys):
+            conn.execute(batches.insert().values(dict(batch, id=key, created_at=stamp, items_json=items[i])))
+            conn.execute(operations.insert().values(dict(op, id=key, created_at=stamp,
+                                                         state="undone" if i == 1 else "applied")))
+        for invalid in (dict(library_id=uid()), dict(epoch=uid())):
+            for table, row in ((batches, batch), (operations, op)):
+                conn.execute(table.insert().values(dict(row, **invalid, id=uid(), created_at=stamp + timedelta(days=1))))
+
+    def page(path, start, **params):
+        return client.get("/api/v1/ai/organization/" + path,
+                          params=dict(limit=2, offset=start, **params)).json()["data"]
+
+    sql_calls.clear()
+    first = page("batches", 0)
+    assert first["next_offset"] == 2
+    assert first["items"] == [
+        dict(id=keys[0], created_at=iso(stamp), count=2, first_title=items[0][0]["title"]),
+        dict(id=keys[1], created_at=iso(stamp), count=0, first_title=""),
+    ]
+    reads = [q for q in sql_calls if "FROM ai_organization_batches" in q]
+    second = page("batches", 2)
+    assert second["next_offset"] is None
+    assert [r["id"] for r in second["items"]] == [keys[2], batch["id"]]
+    assert page("batches", 4)["items"] == []
+    assert page("operations", 0, note_id=uid()) == {"items": [], "next_offset": None}
+    first = page("operations", 0, note_id=note["id"])
+    assert first["next_offset"] == 2
+    assert [(r["id"], r["can_undo"]) for r in first["items"]] == [(keys[0], True), (keys[1], False)]
+    last = page("operations", 2)
+    assert last["next_offset"] is None
+    assert [r["id"] for r in last["items"]] == [keys[2], applied["operation_id"]]
+    assert last["items"][1] == dict(op, can_undo=True, created_at=iso(op["created_at"]))
+    assert len(reads) == 1 and "json_length(" in reads[0].lower()
+
+
 def test_undo_preserves_later_content_and_other_added_tags(client, db, monkeypatch):
     note, target, applied = prepare(client, db, monkeypatch)
     current = client.get("/api/v1/notes/" + note["id"]).json()["data"]
