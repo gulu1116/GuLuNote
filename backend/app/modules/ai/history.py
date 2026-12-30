@@ -70,9 +70,8 @@ def summarize_jobs(conn, library, rows):
         analysis = any(r["type"] == "ai_analysis" for r in rows)
         note = requests.c.scope_json["note_ids", 0] if analysis else None
         for job_id, question, note_id in conn.execute(
-            select(requests.c.job_id, func.left(requests.c.question, 100), note).where(
-                requests.c.library_id == library["id"], requests.c.epoch == library["epoch"],
-                requests.c.job_id.in_(ids),
+            readable_requests(library, requests.c.job_id, func.left(requests.c.question, 100), note).where(
+                jobs.c.id.in_(ids), jobs.c.epoch == library["epoch"],
             )
         ):
             questions.setdefault(job_id, (question, note_id))

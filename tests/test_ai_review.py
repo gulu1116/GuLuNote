@@ -102,6 +102,42 @@ def test_provider_checks_match_operation_and_keep_error_order(client):
     assert client.get("/api/v1/jobs").json()["data"]["items"] == []
 
 
+@pytest.mark.parametrize("broken", ["request_id", "library", "epoch", "session"])
+def test_job_summary_cannot_reveal_an_unreadable_request(client, db, broken):
+    from sqlalchemy import func
+    from app.infrastructure.schema import jobs
+    from app.modules.ai.schema import requests, sessions
+
+    enable(client)
+    pid = post(client, "/providers", display_name="测试", kind="mock").json()["data"]["id"]
+    nid = post(client, "/notes", title="独立记录", markdown="只供本人阅读").json()["data"]["id"]
+    if broken == "session":
+        created = confirmed_post(
+            client, "/ai/questions", provider_id=pid,
+            scope={"kind": "all"}, question="不可见的对话",
+        ).json()["data"]
+        prefix = "问答："
+    else:
+        created = confirmed_post(
+            client, "/ai/analyses", provider_id=pid, note_id=nid, source_revision="1",
+        ).json()["data"]
+        prefix = "笔记分析："
+    jid, rid = created["job_id"], created["request_id"]
+    with db.engine.begin() as conn:
+        if broken == "request_id":
+            payload = func.json_set(jobs.c.payload_json, "$.request_id", uid())
+            conn.execute(jobs.update().where(jobs.c.id == jid).values(payload_json=payload))
+        elif broken == "session":
+            conn.execute(sessions.update().where(sessions.c.id == created["session_id"]).values(library_id=uid()))
+        else:
+            fields = {"library_id" if broken == "library" else "epoch": uid()}
+            conn.execute(requests.update().where(requests.c.id == rid).values(**fields))
+    assert client.get("/api/v1/ai/requests/" + rid).status_code == 404
+    items = client.get("/api/v1/jobs").json()["data"]["items"]
+    job = next(item for item in items if item["id"] == jid)
+    assert (job["summary"], job.get("result_url")) == (prefix + "已失效的资料", None)
+
+
 def test_provider_edit_test_delete_and_job_listing(client, db):
     enable(client)
     p = post(client, "/providers", display_name="测试", kind="mock").json()["data"]
