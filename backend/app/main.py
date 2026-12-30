@@ -1,8 +1,4 @@
 from app import __version__
-import hashlib
-import hmac
-import secrets
-import time
 import os
 from contextlib import asynccontextmanager
 from importlib import import_module
@@ -14,11 +10,10 @@ from app.core.config import Config
 from app.core.errors import require
 from app.core.types import Empty, iso
 from app.infrastructure.db import Database
-from app.infrastructure import lan_scope
 from app.infrastructure.runtime_gate import session_secret
 from app.infrastructure.schema import alembic_version, heads, jobs
 from app.infrastructure.uow import locked_library
-from app.http import response, valid_session, write_command
+from app.http import SESSION_COOKIE, response, session_token, write_command
 from app.operations import lookup
 from app.worker import queue
 
@@ -76,11 +71,7 @@ def _build_app(db, management, lan):
             ).one()
             config_values, feature_state = features.read(c, lib)
             sections = list_sections(c, lib["id"])
-        secret = lan_scope.scoped(session_secret(config.root), lan_scope.opening.get())
-        token = request.cookies.get("gulunote_session", "")
-        if not valid_session(token, secret, lib, management):
-            raw = f"{int(time.time())}:{lib['id']}:{lib['epoch']}:{int(management)}:{secrets.token_hex(16)}"
-            token = raw + "." + hmac.new(secret, raw.encode(), hashlib.sha256).hexdigest()
+        token = session_token(request, lib, management, issue=True)
         out = response(
             request,
             {
@@ -114,7 +105,7 @@ def _build_app(db, management, lan):
             lib["epoch"],
         )
         out.set_cookie(
-            "gulunote_session",
+            SESSION_COOKIE,
             token,
             httponly=True,
             samesite="strict",

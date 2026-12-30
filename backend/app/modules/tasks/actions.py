@@ -14,7 +14,6 @@ from sqlalchemy import select, or_
 from app.core.errors import require
 from app.core.types import canonical, digest
 from app.infrastructure import lan_scope
-from app.infrastructure.runtime_gate import session_secret
 from app.http import response
 from . import dates, links, listing
 from .read import AVAILABLE_TASK, OPEN_TASK
@@ -160,7 +159,7 @@ def today(db, conn, states="Doing,Todo", group=None, cursor=None, limit=10, summ
     current = dates.Clock.read(conn, lib)
     lid = lib["id"]
     revision = listing.revision(conn, lid)
-    secret = lan_scope.scoped(session_secret(db.config.root), lan_scope.opening.get())
+    secret = lan_scope.session_key(db.config.root)
     binding = [
         "actions/v1",
         lid,

@@ -4,9 +4,7 @@ from fastapi import Request
 from sqlalchemy import select, func
 from app.core.types import Command, Expected, Counter, iso
 from app.core.errors import require
-from app.http import response, response_rows, valid_session, write_command
-from app.infrastructure import lan_scope
-from app.infrastructure.runtime_gate import session_secret
+from app.http import response, response_rows, session_token, write_command
 from app.infrastructure.edit import check
 from app.infrastructure.uow import SignedSnapshot
 from app.modules.notes.proofs import note_proof, note_signer
@@ -226,9 +224,7 @@ def register(app):
         with db.gate.shared(), db.read_library(snapshot=True) as (conn, library):
             if not note_id or (library_id, library_epoch) != (library["id"], library["epoch"]):
                 return None
-            secret = lan_scope.scoped(session_secret(db.config.root), lan_scope.opening.get())
-            if not valid_session(request.cookies.get("gulunote_session", ""), secret, library,
-                                 app.state.management):
+            if not session_token(request, library, app.state.management):
                 return None
             member = conn.execute(select(notes.c.id, notes.c.folder_id, notes.c.trash_group_id).where(
                 notes.c.library_id == library_id, notes.c.id == note_id, notes.c.state == "trashed")).first()

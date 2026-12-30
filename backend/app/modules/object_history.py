@@ -4,7 +4,6 @@ from sqlalchemy import select
 from app.core.types import iso
 from app.infrastructure import lan_scope
 from app.infrastructure.pagination import query_page
-from app.infrastructure.runtime_gate import session_secret
 from app.infrastructure.schema import events, heads
 from app.http import response
 from app.modules.ai.history import readable
@@ -49,7 +48,7 @@ def register(app):
             row = (get if kind == "note" else find)(conn, lib["id"], id)
             auth = conn.scalar(select(heads.c.authorization_version).where(
                 heads.c.library_id == lib["id"]))
-            key = lan_scope.scoped(session_secret(db.config.root), lan_scope.opening.get())
+            key = lan_scope.session_key(db.config.root)
             binding = ["events", lib["id"], lib["epoch"], auth, kind, id, row["revision"]]
             query = select(events).where(readable(events, lib), events.c.entity_type == kind,
                                          events.c.entity_id == id)

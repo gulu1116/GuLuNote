@@ -81,6 +81,12 @@ def test_trash_lookup(client, db):
     assert client.get("/api/v1/trash", params={"note_id":nid}).json()["data"] == {"group":None}
     with TestClient(create_app(db.config, management=True)) as anonymous:
         assert lookup(anonymous, row) is None
+        assert "gulunote_session" not in anonymous.cookies
+        boot = "/api/v1/bootstrap"
+        token = anonymous.get(boot).json()["data"]["csrf_token"]
+        assert token == anonymous.cookies.get("gulunote_session")
+        assert anonymous.get(boot).json()["data"]["csrf_token"] == token
+        assert lookup(anonymous, row) == {"kind": "note", "id": nid}
     assert restore_group(client, "note", nid, "2").status_code == 200
     assert lookup(client, row) is None
     assert recycle(client, "folder", parent, "1").status_code == 200

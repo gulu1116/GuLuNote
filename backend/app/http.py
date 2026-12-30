@@ -2,14 +2,18 @@
 
 import hashlib
 import hmac
+import secrets
 import time
 
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 
 from app.core.types import iso
+from app.infrastructure import lan_scope
 from app.infrastructure.uow import access
 from app.operations import transact
+
+SESSION_COOKIE = "gulunote_session"
 
 
 def response(request, data, epoch=None, status=200, replayed=False):
@@ -59,6 +63,20 @@ def write_command(request, command, action, *, status=200, read_guard=None, lega
     return response(request, ack.data, ack.epoch, ack.status, ack.replayed)
 
 
+def session_token(request, lib, management, *, issue=False):
+    secret = lan_scope.session_key(request.app.state.db.config.root)
+    token = request.cookies.get(SESSION_COOKIE, "")
+    if valid_session(token, secret, lib, management):
+        return token
+    if issue:
+        raw = f"{int(time.time())}:{lib['id']}:{lib['epoch']}:{int(management)}:{secrets.token_hex(16)}"
+        return raw + "." + _signature(secret, raw)
+
+
+def _signature(secret, raw):
+    return hmac.new(secret, raw.encode(), hashlib.sha256).hexdigest()
+
+
 def valid_session(token, secret, lib, management):
     try:
         raw, signature = token.rsplit(".", 1)
@@ -66,9 +84,7 @@ def valid_session(token, secret, lib, management):
         return (
             (lid, epoch, scope) == (lib["id"], lib["epoch"], str(int(management)))
             and 0 <= time.time() - int(stamp) < 86400
-            and hmac.compare_digest(
-                signature, hmac.new(secret, raw.encode(), hashlib.sha256).hexdigest()
-            )
+            and hmac.compare_digest(signature, _signature(secret, raw))
         )
     except (ValueError, TypeError):
         return False

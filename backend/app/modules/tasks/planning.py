@@ -8,7 +8,6 @@ from fastapi import Request
 
 from app.core.errors import require
 from app.infrastructure import lan_scope
-from app.infrastructure.runtime_gate import session_secret
 from app.http import response
 
 from . import actions, dates
@@ -76,7 +75,7 @@ def plan(db, conn, view, anchor, limit, page, cursor, query, include_done=False)
     )
     days = calendar_cells(view, dates_in_view, current.timezone)
     revision = list_revision(conn, lid)
-    secret = lan_scope.scoped(session_secret(db.config.root), lan_scope.opening.get())
+    secret = lan_scope.session_key(db.config.root)
     query = query.strip()
     key = [
         "plan/v1",

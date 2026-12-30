@@ -13,7 +13,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.errors import Problem, require
 from app.core.types import uid
-from app.http import valid_session
+from app.http import SESSION_COOKIE, valid_session
 from app.infrastructure import lan_scope
 from app.infrastructure.runtime_gate import session_secret
 from app.infrastructure.uow import access
@@ -88,7 +88,7 @@ def install_boundary(app, *, lan):
                 )
                 require(not local or management, "LOCAL_ONLY", "Use the management endpoint", 403)
                 lib = db.current_library()
-                cookie = request.cookies.get("gulunote_session", "")
+                cookie = request.cookies.get(SESSION_COOKIE, "")
                 require(
                     valid_session(
                         cookie,

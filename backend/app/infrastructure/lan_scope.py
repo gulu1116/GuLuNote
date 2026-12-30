@@ -4,6 +4,7 @@ from contextvars import ContextVar
 import hmac
 import json
 from app.core.errors import require
+from .runtime_gate import session_secret
 
 opening = ContextVar("lan_opening", default=None)
 
@@ -29,3 +30,7 @@ def scoped(key, scope):
     if scope is None:
         return key
     return hmac.digest(key, ("gulunote/lan/v1/" + scope).encode(), "sha256")
+
+
+def session_key(root):
+    return scoped(session_secret(root), opening.get())
