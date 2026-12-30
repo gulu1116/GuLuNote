@@ -14,8 +14,8 @@ type Change = {
     title: string;
     added_tag_ids: string[];
     automatic?: boolean;
-    before: { folder_id: string; path?: string[] };
-    after: { folder_id: string; path?: string[] };
+    before: { path?: string[] };
+    after: { path?: string[] };
   };
 };
 export function OrganizationHistory({ noteId }: { noteId?: string }) {

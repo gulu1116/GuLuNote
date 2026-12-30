@@ -6,7 +6,6 @@ export type Task = Item & {
   trashed_at?: string;
   cancelled_at?: string;
   promoted_project_id?: string;
-  due_date?: string;
 };
 export type Project = Item & {
   status: string;
@@ -43,8 +42,6 @@ export type Board = {
   task?: Task & {
     description: string;
     note_ids: string[];
-    start_at?: string;
-    end_at?: string;
   };
   fields: (Item & { kind: string; type: string })[];
   values: {

@@ -14,7 +14,6 @@ export type OrganizationItem = {
 export type Batch = {
   id: string;
   items: OrganizationItem[];
-  created_at: string;
 };
 export type BatchHistory = {
   batch_limit: number;

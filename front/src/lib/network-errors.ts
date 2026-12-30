@@ -1,7 +1,5 @@
-type CodedError = Error & { code?: string; retryable?: boolean };
-
 export function isNetworkError(error: unknown): boolean {
-  const code = (error as CodedError | null)?.code;
+  const code = (error as { code?: string } | null)?.code;
   return code === "NETWORK_UNAVAILABLE" || code === "REQUEST_TIMEOUT";
 }
 

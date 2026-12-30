@@ -9,7 +9,6 @@ export const percent = (count: number, total: number) =>
 
 export type Clock = {
   today: string;
-  as_of: string;
   timezone: string;
   received: number;
 };

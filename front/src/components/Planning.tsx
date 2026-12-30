@@ -43,12 +43,10 @@ type Snapshot = {
   visible: number;
   done: number;
   start: string;
-  stop: string;
   today: string;
   timezone: string;
   reschedule: number;
   conflicts: number;
-  as_of: string;
 };
 type Intent = "arrange" | "shift" | "deadline";
 type Move = {

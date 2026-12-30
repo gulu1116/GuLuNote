@@ -46,14 +46,12 @@ export type Capture = Source & {
   processed: boolean;
   source?: string;
   note_id?: string;
-  block_id?: string;
   trashed_at?: string;
 };
 export type Timeline = {
   items: Capture[];
   next_before?: string;
   today: string;
-  timezone: string;
 };
 export const flags = () => capabilities() || {};
 export function scope(): Authorization {

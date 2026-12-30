@@ -43,7 +43,6 @@ export type Note = Properties & {
   updatedAt: string;
   createdAt: string;
   revision: string | number;
-  summary?: string;
   archivedAt?: string | null;
 };
 export type NoteLink = {
@@ -188,7 +187,7 @@ export type QuestionOptions = {
   collectionId?: string;
 };
 export type Evidence = {
-  metadata?: { created_at?: string; updated_at?: string; partial?: boolean };
+  metadata?: { updated_at?: string; partial?: boolean };
   sourceKind?:
     | "note"
     | "pdf"
