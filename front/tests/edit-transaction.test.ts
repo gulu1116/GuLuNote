@@ -90,9 +90,8 @@ it("sorts across all outbox pages and rechecks queued bodies before sending", as
   const { flush } = await import("../src/data/outbox");
   const db = await local;
   const origin = { library_id: "L", library_epoch: "e", authorization_version: "1" };
-  vi.spyOn(await import("../src/data/session"), "connect").mockResolvedValue({
-    ...origin, capabilities: { note_recovery_v1: true },
-  });
+  const boot = { ...origin, capabilities: { note_recovery_v1: true } };
+  const connect = vi.spyOn(await import("../src/data/session"), "connect").mockResolvedValue(boot);
   const rows = Array.from({ length: 99 }, (_, i) => {
     const id = String(i).padStart(3, "0");
     return {
@@ -115,7 +114,7 @@ it("sorts across all outbox pages and rechecks queued bodies before sending", as
   vi.spyOn(await import("../src/data/requests"), "submit")
     .mockImplementation(async (_path, _method, body) => {
       sent.push(body.markdown);
-      if (sent.length === 1)
+      if (sent.length === 1 && body.operation_id === order[0].operation_id)
         await db.put("outbox", { ...last, body: { ...last.body, markdown: "重读" } });
       throw Object.assign(Error("conflict"), { status: 409 });
     });
@@ -124,6 +123,25 @@ it("sorts across all outbox pages and rechecks queued bodies before sending", as
   expect([...affected]).toEqual(rows.map((row) => row.note_id));
   expect(sent).toEqual([...order.slice(0, -1).map((row) => row.note_id), "重读"]);
   expect((await db.getAll("outbox")).every((row) => row.blocked_reason === "conflict")).toBe(true);
+
+  expect(connect).toHaveBeenCalledTimes(rows.length);
+  // Another tab makes one middle row eligible while the initial refresh is pending.
+  sent.length = 0;
+  const middle = order[50];
+  connect.mockClear().mockImplementationOnce(async () => {
+    await db.put("outbox", middle);
+    return boot;
+  });
+  await flush();
+  expect(sent).toEqual([middle.body.markdown]);
+  expect(connect).toHaveBeenCalledTimes(3);
+  expect((await db.get("outbox", middle.operation_id)).blocked_reason).toBe("conflict");
+  const before = await db.getAll("outbox");
+  connect.mockClear().mockResolvedValueOnce(boot).mockRejectedValueOnce(Error("offline"));
+  await expect(flush()).rejects.toThrow("offline");
+  expect(connect).toHaveBeenCalledTimes(2);
+  expect(await db.getAll("outbox")).toEqual(before);
+  expect(await db.get("state", "sender")).toBeUndefined();
 });
 
 it("commits the isolated draft before reporting an unavailable original", async () => {

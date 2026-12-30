@@ -29,38 +29,52 @@ export async function saveContent(session: EditSession, input: Input, manual: bo
   return noteId;
 }
 
-// 排序和刷新范围来自同一批操作。仅保留操作号，发送前在租约事务中重新取原文。
+// 排序和刷新范围来自同一批操作。发送前在租约事务中重新取原文。
 type SyncWindow = { epoch: string; affected: Set<string> };
+type QueueEntry = { id: string; time: number; seq: number; blocked: boolean };
 
 async function queuedOperations(sync?: SyncWindow) {
-  const order: { id: string; time: number; seq: number }[] = [];
+  const order: QueueEntry[] = [];
   await scanStore((await local).transaction("outbox").store, (op) => {
     if (sync && op.library_epoch === sync.epoch) sync.affected.add(op.note_id);
-    order.push({ id: op.operation_id, time: op.created_at, seq: Number(op.body?.client_seq) });
+    order.push({
+      id: op.operation_id,
+      time: op.created_at,
+      seq: Number(op.body?.client_seq),
+      blocked: !!op.blocked_reason,
+    });
   });
-  return order.sort((a, b) => a.time - b.time || a.seq - b.seq).map((op) => op.id);
+  return order.sort((a, b) => a.time - b.time || a.seq - b.seq);
 }
 
 export function flush(sync?: SyncWindow) {
   return sync ? queuedOperations(sync).then(sendQueued) : sendQueued();
 }
 
-function sendQueued(keys?: string[]) {
+function sendQueued(entries?: QueueEntry[]) {
   if (sending) return sending;
-  sending = sendAll(keys).finally(() => {
+  sending = sendAll(entries).finally(() => {
     sending = undefined;
   });
   return sending;
 }
 
-async function sendAll(ordered?: string[]) {
-  const keys = ordered ?? (await queuedOperations());
-  if (!keys.length) return 0;
+async function sendAll(ordered?: QueueEntry[]) {
+  const entries = ordered ?? (await queuedOperations());
+  if (!entries.length) return 0;
   const db = await local;
   const token = uid();
   let sent = 0;
   try {
-    for (const id of keys) {
+    for (const entry of entries) {
+      const { id } = entry;
+      // Refresh at both ends and before every possible write. A different tab
+      // may have changed an isolated operation since we read the queue.
+      if (
+        entry.blocked && entry !== entries[0] && entry !== entries.at(-1) &&
+        (await db.get("outbox", id))?.blocked_reason
+      )
+        continue;
       const boot = await connect();
       const tx = db.transaction(["state", "outbox"], "readwrite");
       const state = tx.objectStore("state"),
