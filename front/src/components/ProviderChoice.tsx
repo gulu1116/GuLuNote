@@ -1,8 +1,8 @@
 import { textButton } from "./buttons";
 import { useLatest } from "../hooks/latest";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { api } from "../data/session";
+import { api, libraryScope, subscribeSession } from "../data/session";
 import {
   type Provider,
   providerReady,
@@ -31,11 +31,22 @@ export function ProviderChoice({
   const navigate = useNavigate();
   const location = useLocation();
   const generation = useRef(0);
+  const library = useSyncExternalStore(subscribeSession, libraryScope, libraryScope);
+  const previous = useRef(library);
+  useLayoutEffect(() => {
+    if (previous.current === library) return;
+    previous.current = library;
+    generation.current++;
+    setItems([]);
+    setValue("");
+    setError("");
+    latest.current(undefined);
+  }, [library]);
   const load = async () => {
-    if (frozen.current && selectedId) return;
+    if (library !== libraryScope() || (frozen.current && selectedId)) return;
     const run = ++generation.current;
     const stale = () =>
-      run !== generation.current || (frozen.current && selectedId);
+      run !== generation.current || library !== libraryScope() || (frozen.current && selectedId);
     try {
       const r = await api<{ items: Provider[] }>("/providers");
       if (stale()) return;
@@ -57,7 +68,7 @@ export function ProviderChoice({
   };
   useEffect(
     () => watchProviders(load, generation),
-    [needsAgent, selectedId],
+    [library, needsAgent, selectedId],
   );
   return (
     <div className="provider-choice">

@@ -607,6 +607,37 @@ it("never revives a denied project when a preview finishes late", async () => {
   expect(slot(ProjectCard)).toBeUndefined();
 });
 
+it.each(["library", "epoch"] as const)(
+  "clears the previous provider while waiting for another %s and ignores late choices",
+  async (field) => {
+    setup();
+    const onSelect = vi.fn();
+    function Choice() {
+      nodes = walk(ProviderChoice({ onSelect, needsAgent: false }));
+      return null;
+    }
+    const before = { id: "old", kind: "mock", display_name: "private" };
+    const after = { id: "new", kind: "mock", display_name: "current" };
+    page.api.mockResolvedValue({ items: [before] });
+    await act(async () => root.render(<Choice />));
+    expect(onSelect).toHaveBeenLastCalledWith(before);
+    const late = holdRead();
+    await focus();
+    const fresh = holdRead();
+    page[field] = "second";
+    page.scope = page.library + "." + page.epoch + ".1";
+    await act(async () => page.listeners.forEach((notify) => notify()));
+    expect.soft(onSelect).toHaveBeenLastCalledWith(undefined);
+    expect.soft(slot("select").value).toBe("");
+    expect.soft(nodes.join(" ")).not.toContain("private");
+    await act(async () => fresh.resolve({ items: [after] }));
+    await act(async () => late.resolve({ items: [before] }));
+    expect.soft(slot("select").value).toBe(after.id);
+    expect.soft(onSelect).toHaveBeenLastCalledWith(after);
+    expect(localStorage.getItem("gulunote.provider")).toBe(after.id);
+  },
+);
+
 it("does not redisplay cards from cache or a delayed response after explicit denial", async () => {
   await open(false);
   expect(slot(KnowledgeCardView).card.sources[0].excerpt).toBe("private quote");
