@@ -1,3 +1,4 @@
+import { toggleOption } from "./options";
 import { isEnter } from "../lib/keyboard";
 import { Link } from "react-router-dom";
 import { Timing, confirmSchedule, previewTiming } from "./Timing";
@@ -565,9 +566,7 @@ function TaskEditor({ task, onClose, onUndo }: Props) {
             remove={remove}
             toggle={(id, exists) => {
               const set = exists ? setRemove : setAdd;
-              set((ids) =>
-                ids.includes(id) ? ids.filter((i) => i !== id) : [...ids, id],
-              );
+              set((ids) => toggleOption(ids, id));
             }}
           />
         )}

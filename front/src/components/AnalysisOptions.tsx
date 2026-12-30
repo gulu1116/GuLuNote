@@ -1,3 +1,4 @@
+import { checkbox, toggleOption } from "./options";
 import { useState } from "react";
 import { useLibrary } from "../data/context";
 import { rootOptions } from "../data/listing";
@@ -268,25 +269,20 @@ export function AnalysisOptions({
       {!output.tag_suggestions.length && (
         <p className="inline-note">没有标签建议。</p>
       )}
-      {output.tag_suggestions.map((tag) => (
-        <label className="checkline" key={tag}>
-          <input
-            type="checkbox"
-            disabled={disabled || note.tags.includes(tag)}
-            checked={note.tags.includes(tag) || value.tags.includes(tag)}
-            onChange={(e) =>
-              change({
-                ...value,
-                tags: e.target.checked
-                  ? [...value.tags, tag]
-                  : value.tags.filter((t) => t !== tag),
-              })
-            }
-          />
-          {tag}
-          {note.tags.includes(tag) && "（已有）"}
-        </label>
-      ))}
+      {output.tag_suggestions.map((tag) => {
+        const existing = note.tags.includes(tag);
+        return (
+          <label className="checkline" key={tag}>
+            {checkbox(
+              existing || value.tags.includes(tag),
+              (on) => change({ ...value, tags: toggleOption(value.tags, tag, on) }),
+              disabled || existing,
+            )}
+            {tag}
+            {existing && "（已有）"}
+          </label>
+        );
+      })}
       <p className="inline-note" role="status">
         {saving ? "正在保存选择…" : "选择会保存，可稍后继续。"}
       </p>

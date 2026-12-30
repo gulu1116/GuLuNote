@@ -1,3 +1,4 @@
+import { checkbox, toggleOption } from "../components/options";
 import { useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Modal } from "../components/Primitives";
@@ -419,11 +420,7 @@ function ConversionDialog({
               </small>
               {source && (
                 <label>
-                  <input
-                    type="checkbox"
-                    checked={keep}
-                    onChange={(e) => setKeep(e.target.checked)}
-                  />
+                  {checkbox(keep, setKeep)}
                   关联来源 · {(selected && selected.title) || "原笔记"}
                 </label>
               )}
@@ -473,17 +470,9 @@ function ConversionDialog({
               </label>
               {tagOptions().map((t) => (
                 <label key={t.id}>
-                  <input
-                    type="checkbox"
-                    checked={tags.includes(t.id)}
-                    onChange={(e) =>
-                      setTags(
-                        e.target.checked
-                          ? [...tags, t.id]
-                          : tags.filter((id) => id !== t.id),
-                      )
-                    }
-                  />
+                  {checkbox(tags.includes(t.id), (on) =>
+                    setTags(toggleOption(tags, t.id, on)),
+                  )}
                   {t.name}
                 </label>
               ))}
@@ -491,11 +480,7 @@ function ConversionDialog({
           )}
           {line && (
             <label>
-              <input
-                type="checkbox"
-                checked={check}
-                onChange={(e) => setCheck(e.target.checked)}
-              />
+              {checkbox(check, setCheck)}
               同步勾选原复选框 · 第 {line.position + 1} 行
             </label>
           )}

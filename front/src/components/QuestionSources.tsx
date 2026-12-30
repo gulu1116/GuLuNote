@@ -1,3 +1,4 @@
+import { checkbox, toggleOption } from "./options";
 import { useEffect, useMemo, useState } from "react";
 import { useSubmission } from "../hooks/submission";
 import { api, write } from "../data/session";
@@ -18,19 +19,10 @@ function sourceCheckbox(
   locked = false,
 ) {
   const checked = selected.includes(id);
-  return (
-    <input
-      type="checkbox"
-      checked={checked}
-      disabled={locked || (!checked && selected.length >= 4)}
-      onChange={(e) =>
-        onChange(
-          e.target.checked
-            ? [...selected, id]
-            : selected.filter((i) => i !== id),
-        )
-      }
-    />
+  return checkbox(
+    checked,
+    (on) => onChange(toggleOption(selected, id, on)),
+    locked || (!checked && selected.length >= 4),
   );
 }
 

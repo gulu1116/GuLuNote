@@ -1,3 +1,4 @@
+import { checkbox, toggleOption } from "./options";
 import { useMemo, useState } from "react";
 import { useLibrary } from "../data/context";
 import { sectionNames, type Section } from "../data/types";
@@ -43,17 +44,9 @@ export function ScopePicker({
             key={n.id}
             title={`${path} / ${n.title}`}
           >
-            <input
-              type="checkbox"
-              checked={checked.has(n.id)}
-              onChange={(e) =>
-                onSelect(
-                  e.target.checked
-                    ? [...selected, n.id]
-                    : selected.filter((id) => id !== n.id),
-                )
-              }
-            />
+            {checkbox(checked.has(n.id), (on) =>
+              onSelect(toggleOption(selected, n.id, on)),
+            )}
             {label}
           </label>
         ) : (

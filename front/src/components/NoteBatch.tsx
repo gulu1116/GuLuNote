@@ -1,4 +1,4 @@
-import { entryOption, selectOption } from "./options";
+import { checkbox, toggleOption, entryOption, selectOption } from "./options";
 import { useSubmission } from "../hooks/submission";
 import { useState } from "react";
 import { useLibrary } from "../data/context";
@@ -138,11 +138,7 @@ export function NoteBatch({
         )}
         {(action === "favorite" || action === "archive") && (
           <label>
-            <input
-              type="checkbox"
-              checked={value}
-              onChange={(e) => setValue(e.target.checked)}
-            />
+            {checkbox(value, setValue)}
             设定，取消勾选将解除
           </label>
         )}
@@ -157,18 +153,11 @@ export function NoteBatch({
             {Object.keys(selection).map((id) => (
               <div key={id}>
                 <label>
-                  <input
-                    type="checkbox"
-                    disabled={!ready.has(id) || !!failures[id] || busy}
-                    checked={checked.has(id)}
-                    onChange={(e) =>
-                      setIds(
-                        e.target.checked
-                          ? [...ids, id]
-                          : ids.filter((x) => x !== id),
-                      )
-                    }
-                  />
+                  {checkbox(
+                    checked.has(id),
+                    (on) => setIds(toggleOption(ids, id, on)),
+                    !ready.has(id) || !!failures[id] || busy,
+                  )}
                   {findNote(data!.notes, id)?.title || id} · r
                   {selection[id]}{" "}
                   {actions[failures[id] || preview.reasons[id]] || failures[id]}

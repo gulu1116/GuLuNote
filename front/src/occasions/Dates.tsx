@@ -1,3 +1,4 @@
+import { checkbox, toggleOption } from "../components/options";
 import { confirmDanger } from "../lib/confirm";
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -422,11 +423,7 @@ export default function Dates() {
                   next >= b.today &&
                   !editing.entries.some((x) => x.day === next) ? (
                     <label key={e.id}>
-                      <input
-                        type="checkbox"
-                        checked={sync}
-                        onChange={(ev) => move(ev.target.checked)}
-                      />{" "}
+                      {checkbox(sync, move)}{" "}
                       同步改期 {editing.day} 的日程
                     </label>
                   ) : (
@@ -486,18 +483,11 @@ export default function Dates() {
                   const missed = day === b.today && clock <= hour;
                   return (
                     <label key={n}>
-                      <input
-                        type="checkbox"
-                        checked={offsets.includes(n)}
-                        disabled={missed}
-                        onChange={(e) =>
-                          choose(
-                            e.target.checked
-                              ? [...offsets, n]
-                              : offsets.filter((x) => x !== n),
-                          )
-                        }
-                      />{" "}
+                      {checkbox(
+                        offsets.includes(n),
+                        (on) => choose(toggleOption(offsets, n, on)),
+                        missed,
+                      )}{" "}
                       {n ? "提前 " + n + " 天" : "当天"} ·{" "}
                       {missed ? "请选择稍晚时间" : day}
                     </label>

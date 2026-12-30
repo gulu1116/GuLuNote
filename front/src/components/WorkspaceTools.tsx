@@ -1,3 +1,4 @@
+import { toggleOption } from "./options";
 import { findNote } from "../lib/domain";
 import { observeResult } from "../lib/observe";
 import { Icon } from "./Primitives";
@@ -239,7 +240,7 @@ export function WorkspaceTools({
           aria-pressed={pin}
           onClick={() =>
             save({
-              actions: pin ? saved.filter((p) => p !== path) : [...saved, path],
+              actions: toggleOption(saved, path, !pin),
               foldedTools: pin ? folded : folded.filter((k) => k !== "常用"),
             })
           }
@@ -258,9 +259,7 @@ export function WorkspaceTools({
             aria-expanded={open}
             onClick={() =>
               save({
-                foldedTools: open
-                  ? [...folded, title]
-                  : folded.filter((f) => f !== title),
+                foldedTools: toggleOption(folded, title, open),
               })
             }
           >

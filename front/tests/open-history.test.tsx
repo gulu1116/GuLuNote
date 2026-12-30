@@ -316,6 +316,13 @@ it("retains source order, limits, and removal of unloaded choices", async () => 
   expect(remove).toHaveLength(2);
   remove[1].props.onClick();
   expect(onChange).toHaveBeenLastCalledWith(["a0", "a2", "a3"]);
+  const previous = ["a4", "a0", "a0"];
+  nodes = walk(TaskSourcesPicker({ selected: previous, onChange }));
+  inputs()[1].onChange({ target: { checked: true } });
+  expect(onChange).toHaveBeenLastCalledWith(["a4", "a0", "a0", "a2"]);
+  inputs()[0].onChange({ target: { checked: false } });
+  expect(onChange).toHaveBeenLastCalledWith(["a4"]);
+  expect(previous).toEqual(["a4", "a0", "a0"]);
 });
 
 it.each([

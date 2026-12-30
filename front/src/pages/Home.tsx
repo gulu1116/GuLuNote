@@ -1,3 +1,4 @@
+import { checkbox, toggleOption } from "../components/options";
 import { observeResult } from "../lib/observe";
 import { WeekStrip } from "../components/WeekStrip";
 import { Actions, type ActionSummary } from "../components/Actions";
@@ -442,17 +443,9 @@ export function HomeContent({
             ].map((id) => (
               <div key={id}>
                 <label className="checkline">
-                  <input
-                    type="checkbox"
-                    checked={checked.includes(id)}
-                    onChange={(e) =>
-                      adjust(
-                        e.target.checked
-                          ? [...draft, id]
-                          : draft.filter((k) => k !== id),
-                      )
-                    }
-                  />
+                  {checkbox(checked.includes(id), (on) =>
+                    adjust(toggleOption(draft, id, on)),
+                  )}
                   {cards[id]}
                 </label>
                 {checked.includes(id) && (

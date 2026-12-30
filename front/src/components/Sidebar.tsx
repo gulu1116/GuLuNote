@@ -1,3 +1,4 @@
+import { checkbox, toggleOption } from "./options";
 import { sectionRoute } from "../lib/routes";
 import { observeResult } from "../lib/observe";
 import { useEffect, useState } from "react";
@@ -169,17 +170,9 @@ export function Sidebar({
               <label key={to}>
                 <Icon name={icon} />
                 <span>{label}</span>
-                <input
-                  type="checkbox"
-                  checked={!draft.includes(to)}
-                  onChange={(e) =>
-                    setDraft(
-                      e.target.checked
-                        ? draft.filter((x) => x !== to)
-                        : [...draft, to],
-                    )
-                  }
-                />
+                {checkbox(!draft.includes(to), (shown) =>
+                  setDraft(toggleOption(draft, to, !shown)),
+                )}
               </label>
             ))}
           </div>
