@@ -9,9 +9,9 @@ from app.http import response, write_command
 from app.infrastructure.uow import SignedSnapshot
 from app.worker import ACTIVE_JOBS
 from app.infrastructure.schema import jobs
-from app.modules.catalog.service import folder
+from app.modules.catalog.service import folder, location
 from . import configuration
-from .organization import destination
+from .organization import require_destination
 from .schema import rules
 from . import automation, rule_access
 
@@ -122,7 +122,7 @@ def register(app):
                     422,
                 )
                 if not pausing:
-                    destination(tx, cmd.target_folder_id)
+                    require_destination(location(tx, cmd.target_folder_id))
             else:
                 require(
                     not cmd.target_folder_id, "INVALID_INPUT", "建议模式不设置自动移动目标", 422

@@ -59,22 +59,22 @@ def _folder_query(lid, *columns):
     )
 
 
-def _visible(c, query, id):
-    row = c.execute(query.where(folders.c.id == id)).first()
+def _visible(row):
     require_folder(row, row and row.blocked)
     return row
 
 
 def folder(c, lid, id, *columns):
     """With no requested fields, only check visibility."""
-    return _visible(c, _folder_query(lid, *columns), id)._mapping
+    query = _folder_query(lid, *columns).where(folders.c.id == id)
+    return _visible(c.execute(query).first())._mapping
 
 
 def tree_revision(c, lid, id):
     query = _folder_query(lid, heads.c.tree_revision).outerjoin(
         heads, heads.c.library_id == folders.c.library_id
     )
-    return str(_visible(c, query, id).tree_revision)
+    return str(_visible(c.execute(query.where(folders.c.id == id)).first()).tree_revision)
 
 
 class NoteDestinations:
@@ -116,12 +116,30 @@ class NoteDestinations:
         return parent
 
 
-def location(tx, id, *fields):
-    """Return a verified folder and its section in the same read."""
-    query = _folder_query(tx.lid, folders.c.id, folders.c.section_id, sections.c.code, *fields).outerjoin(
+def _locations(lid, *fields):
+    return _folder_query(lid, folders.c.id, folders.c.section_id, sections.c.code, *fields).outerjoin(
         sections, sections.c.id == folders.c.section_id
     )
-    return _visible(tx.conn, query, id)
+
+
+def location(tx, id, *fields):
+    """Return a verified folder and its section in the same read."""
+    query = _locations(tx.lid, *fields).where(folders.c.id == id)
+    return _visible(tx.conn.execute(query).first())
+
+
+def location_lookup(tx, ids):
+    """Read existing targets once, checking visibility in caller order."""
+    query = _locations(tx.lid).where(folders.c.id.in_(ids))
+    rows = {row.id: row for row in tx.conn.execute(query)} if ids else {}
+
+    def lookup(fid):
+        key = id_key(fid)
+        if isinstance(key, str) and key in ids:
+            return _visible(rows.get(key))
+        return location(tx, fid)
+
+    return lookup
 
 
 def _blocked(c, lid, ids):

@@ -7,8 +7,9 @@ from app.core.errors import require
 from app.core.types import Expected, Command, Counter, uid, now, iso
 from app.http import response, write_command
 from app.modules.catalog.queries import blocked_folders
+from app.modules.catalog.service import location
 from app.modules.notes.schema import notes
-from .organization import destination
+from .organization import require_destination
 from .schema import (
     organization_drafts as drafts,
     classification_preferences as preferences,
@@ -138,7 +139,7 @@ def register(app):
     @app.post("/api/v1/ai/classification/preferences")
     def create(cmd: Preference, request: Request):
         def action(tx):
-            destination(tx, cmd.folder_id)
+            require_destination(location(tx, cmd.folder_id))
             word = cmd.keyword.strip()
             require(word, "INVALID_INPUT", "请输入分类关键词", 422)
             id = uid()
@@ -161,7 +162,7 @@ def register(app):
     def edit(id: str, cmd: PreferenceEdit, request: Request):
         def action(tx):
             row = preference(tx, id, cmd.expected_revision)
-            destination(tx, cmd.folder_id)
+            require_destination(location(tx, cmd.folder_id))
             require(cmd.keyword.strip(), "INVALID_INPUT", "请输入分类关键词", 422)
             tx.conn.execute(
                 update(preferences)
@@ -194,7 +195,7 @@ def register(app):
         def action(tx):
             row = preference(tx, id, cmd.expected_revision)
             if cmd.enabled:
-                destination(tx, row["folder_id"])
+                require_destination(location(tx, row["folder_id"]))
             tx.conn.execute(
                 update(preferences)
                 .where(preferences.c.id == id)

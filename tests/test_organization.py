@@ -437,6 +437,8 @@ def test_group_reuses_committed_labels_only_and_keeps_raw_links_out_of_events(cl
         }
     assert sum(q.startswith("SELECT") and "tags.name_key_hash =" in q for q in statements) == 2
     assert sum(q.startswith("SELECT") and "note_tags." in q for q in statements) == 2
+    assert sum(q.startswith("SELECT folder_closure.descendant_id, folders.id") for q in statements) == 1
+    assert sum(q.startswith("SELECT folders.id, folders.section_id, sections.code") for q in statements) == 1
 
 
 def test_group_checks_original_tree_and_keeps_individual_undo(client, db, monkeypatch, sql_calls):
@@ -479,7 +481,8 @@ def test_group_checks_original_tree_and_keeps_individual_undo(client, db, monkey
     path = "/api/v1/notes/" + notes[1]["id"]
     current = client.get(path).json()["data"]
     assert client.patch(path + "/metadata", json=command(current, title="保留新标题")).is_success
-    payload[keys[2]]["edit_token"] = ""
+    # A malformed target on an unauthorized item must never poison its siblings' directory lookup.
+    payload[keys[2]].update(edit_token="", folder_id="错误目录")
     payload[keys[3]]["new_folder_proposal"] = {**proposal, "segments": ["未确认"]}
     payload[keys[3]]["tag_names"] = ["不应写入"]
     body = dict(operation_id=op, library_epoch=client.epoch, items=payload)

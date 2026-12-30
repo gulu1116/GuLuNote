@@ -209,7 +209,7 @@ def preview(tx, rule, state, zone):
 
 
 def apply_rule(tx, job, state):
-    from .organization import apply_automatic
+    from .organization import apply_one
 
     rule = validate_job(tx, job["payload_json"], state).rule
     a = (
@@ -237,7 +237,7 @@ def apply_rule(tx, job, state):
         folder_id=rule["target_folder_id"],
         tag_names=rule["tag_names_json"],
     )
-    return apply_automatic(tx, a, cmd, note, operation.operation_id)
+    return apply_one(tx, a, cmd, note, operation.operation_id, automatic=True)
 
 
 def run_apply(db, job):

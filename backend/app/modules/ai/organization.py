@@ -3,13 +3,41 @@
 from sqlalchemy import select, update
 from app.core.errors import Problem, require
 from app.core.types import uid, now
+from app.infrastructure.schema import id_key
 from app.modules.notes import editing, service as notes
 from app.modules.catalog.schema import note_tags, tags
-from app.modules.catalog.service import NoteDestinations, location, path, paths_for, undo_created
+from app.modules.catalog.service import NoteDestinations, location, location_lookup, paths_for, undo_created
 from .schema import analyses, operations
 
 
-def _applicable(tx, a, cmd, n):
+def _target_id(cmd):
+    return cmd.folder_id or (cmd.new_folder_proposal or {}).get("parent_id")
+
+
+class _Folders:
+    """Under the head lock, applying suggestions can add but cannot move existing folders."""
+
+    def __init__(self, tx, commands, originals):
+        self.tx = tx
+        # MySQL ASCII keys cannot be compared with arbitrary input before item checks.
+        targets = {id_key(fid) for fid in map(_target_id, commands) if isinstance(fid, str) and fid.isascii()}
+        self.lookup = location_lookup(tx, targets)
+        ids = targets.union(n["folder_id"] for n in originals)
+        self.paths = paths_for(tx.conn, tx.lid, ids)
+
+    def names(self, fid):
+        # A newly created target belongs to the current savepoint only.
+        path = self.paths.get(fid)
+        if path is None:
+            path = paths_for(self.tx.conn, self.tx.lid, [fid])[fid]
+        return [f["name"] for f in path]
+
+    def describe(self, row):
+        fid = row["folder_id"]
+        return dict(folder_id=fid, favorite=row["is_favorite"], path=self.names(fid))
+
+
+def _applicable(tx, a, cmd, n, folders):
     require(a and a["state"] == "completed", "STALE_ANALYSIS", "分析不可应用")
     require(
         n["id"] == a["note_id"] and int(n["revision"]) == int(cmd.source_revision) == a["source_revision"]
@@ -24,10 +52,10 @@ def _applicable(tx, a, cmd, n):
         "请先选择要应用的目录或标签",
         422,
     )
-    target_id = cmd.folder_id or (cmd.new_folder_proposal or {}).get("parent_id")
+    target_id = _target_id(cmd)
     snapshots = {f["folder_id"]: f for f in (a["result_json"] or {}).get("folder_context", [])}
     if target_id and (cmd.manual_selection or target_id in snapshots):
-        names = [f["name"] for f in path(tx.conn, tx.lid, target_id)]
+        names = folders.names(folders.lookup(target_id).id)
         if cmd.manual_selection:
             require(cmd.target_path == names, "STALE_ANALYSIS", "所选路径已变化，请重新选择")
         if target_id in snapshots:
@@ -59,8 +87,7 @@ def _named_tags(tx, cmd, known):
     return {name: known.get(name) or editing.tag_id(tx, name) for name in dict.fromkeys(cmd.tag_names)}
 
 
-def destination(tx, id):
-    folder = location(tx, id)
+def require_destination(folder):
     require(
         folder.code in {"work", "study", "life"},
         "INVALID_INPUT",
@@ -70,10 +97,12 @@ def destination(tx, id):
     return folder
 
 
-def _target(tx, a, cmd):
+def _target(tx, a, cmd, folders):
+    if not (cmd.folder_id or cmd.new_folder_proposal):
+        return None, []
+    parent = require_destination(folders.lookup(_target_id(cmd)))
     if not cmd.new_folder_proposal:
-        return destination(tx, cmd.folder_id) if cmd.folder_id else None, []
-    parent = destination(tx, cmd.folder_id or cmd.new_folder_proposal.get("parent_id"))
+        return parent, []
     created_folders = []
     proposal = cmd.new_folder_proposal
     require(
@@ -96,9 +125,10 @@ def _target(tx, a, cmd):
     return location(tx, target), created_folders
 
 
-def apply_automatic(tx, analysis, cmd, note, operation_id):
-    _applicable(tx, analysis, cmd, note)
-    return _apply(tx, cmd, analysis, note, operation_id, automatic=True)
+def apply_one(tx, analysis, cmd, note, operation_id, *, automatic=False):
+    folders = _Folders(tx, [cmd], [note])
+    _applicable(tx, analysis, cmd, note, folders)
+    return _apply(tx, cmd, analysis, note, operation_id, folders, automatic=automatic)
 
 
 def apply_analysis(tx, id, cmd):
@@ -106,8 +136,7 @@ def apply_analysis(tx, id, cmd):
 
     note = check_apply(tx, id, cmd)
     analysis = tx.conn.execute(select(analyses).where(analyses.c.id == id)).mappings().first()
-    _applicable(tx, analysis, cmd, note)
-    return _apply(tx, cmd, analysis, note, cmd.operation_id)
+    return apply_one(tx, analysis, cmd, note, cmd.operation_id)
 
 
 def apply_group(tx, items):
@@ -118,6 +147,8 @@ def apply_group(tx, items):
     analyses_by_id = {a["id"]: a for a in tx.conn.execute(
         select(analyses).where(analyses.c.id.in_(items))
     ).mappings()}
+    _, _, originals = inputs
+    folders = _Folders(tx, items.values(), originals.values())
     ready, results, notes_seen = [], {}, set()
     for rid, cmd in items.items():
         try:
@@ -126,7 +157,7 @@ def apply_group(tx, items):
                     "AUTHORIZATION_CHANGED", "资料库或权限已变化，请重新核对")
             note = check_apply(tx, rid, cmd, inputs)
             a = analyses_by_id.get(rid)
-            _applicable(tx, a, cmd, note)
+            _applicable(tx, a, cmd, note, folders)
             require(note["id"] not in notes_seen, "DUPLICATE_NOTE", "同一篇只能应用一次")
             notes_seen.add(note["id"])
             ready.append((rid, cmd, a, note))
@@ -140,21 +171,22 @@ def apply_group(tx, items):
                 # 外层命令统一去重，每篇保留独立的可撤销记录。
                 operation_id = uid()
                 names = _named_tags(tx, cmd, known)
-                results[rid] = _apply(tx, cmd, a, note, operation_id, links=links.get(note["id"]), names=names)
+                results[rid] = _apply(tx, cmd, a, note, operation_id, folders,
+                                      links=links.get(note["id"]), names=names)
             known.update(names)
         except Problem as exc:
             results[rid] = {"error": exc.code}
     return {"items": results}
 
 
-def _apply(tx, cmd, a, n, operation_id, *, links=None, names=None, automatic=False):
+def _apply(tx, cmd, a, n, operation_id, folders, *, links=None, names=None, automatic=False):
     if links is None and (cmd.tag_names or cmd.tag_ids):
         links = _tag_links(tx, [n["id"]])[n["id"]]
     existing_tags, visible = links or (set(), [])
     if names is None:
         names = _named_tags(tx, cmd, {})
     tag_ids = set(cmd.tag_ids).union(names.values())
-    target, created_folders = _target(tx, a, cmd)
+    target, created_folders = _target(tx, a, cmd, folders)
     added = tag_ids - existing_tags
     moving = target and target.id != n["folder_id"]
     require(
@@ -178,12 +210,6 @@ def _apply(tx, cmd, a, n, operation_id, *, links=None, names=None, automatic=Fal
             n["tag_ids"] = visible
         after = {**n, **editing.amend(tx, n, move, tag_ids.difference(visible), set())}
     tx.conn.execute(update(analyses).where(analyses.c.id == a["id"]).values(state="applied"))
-    paths = paths_for(tx.conn, tx.lid, [n["folder_id"], after["folder_id"]])
-
-    def location(row):
-        return dict(folder_id=row["folder_id"], favorite=row["is_favorite"],
-                    path=[f["name"] for f in paths[row["folder_id"]]])
-
     tx.conn.execute(
         operations.insert().values(
             id=operation_id,
@@ -196,8 +222,8 @@ def _apply(tx, cmd, a, n, operation_id, *, links=None, names=None, automatic=Fal
             payload_json={
                 "title": n["title"],
                 "automatic": automatic,
-                "before": location(n),
-                "after": location(after),
+                "before": folders.describe(n),
+                "after": folders.describe(after),
                 "added_tag_ids": sorted(added),
                 "created_folders": created_folders,
             },
