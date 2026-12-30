@@ -2,7 +2,7 @@ import { noteFolderRoute } from "../lib/routes";
 import { isEnter } from "../lib/keyboard";
 import { observeResult } from "../lib/observe";
 import { useMediaState } from "../hooks/media";
-import { useLatest } from "../hooks/latest";
+import { useLatest, useLazyRef } from "../hooks/latest";
 import "../styles/note-workspace.css";
 import { WritingPanel, useSprint } from "../writing/Panel";
 import { rememberNote } from "../resources/model";
@@ -41,6 +41,7 @@ import {
   cancelledInput,
   discardDraft,
   type Draft,
+  type Input,
 } from "../data/edit-session";
 import { patchNote, previewRestore, resolveCreated } from "../data/commands";
 import { useBlocker, useLocation } from "react-router-dom";
@@ -58,7 +59,9 @@ import { exportServer } from "../data/exports";
 import { readAssetInfo } from "../data/listing";
 import { findById } from "../lib/group-by";
 import { copyPastedAssets } from "../lib/asset-copy";
-import { useCallback, useEffect, useMemo, useRef, useState, lazy, Suspense } from "react";
+import {
+  lazy, Suspense, useCallback, useEffect, useMemo, useReducer, useRef, useState,
+} from "react";
 import { useParams, useSearchParams, useNavigate } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import {
@@ -215,10 +218,11 @@ function NoteEditor({
   const [params] = useSearchParams();
   const [rewriteSelection, setRewriteSelection] =
     useState<EditorSelection | null>(null);
-  const [title, setTitle] = useState(note.title),
-    [body, setBody] = useState(note.body),
-    // 只在打开笔记时决定初始模式。定位链接依赖 Markdown 原文的字符位置。
-    [mode, setMode] = useState<"source" | "read" | "split" | "rich">(() =>
+  const [input, setInput] = useState<Input>(() => ({ title: note.title, body: note.body }));
+  const { title, body } = input;
+  const [richKey, resetRich] = useReducer((key: number) => key + 1, 0);
+  // 只在打开笔记时决定初始模式。定位链接依赖 Markdown 原文的字符位置。
+  const [mode, setMode] = useState<"source" | "read" | "split" | "rich">(() =>
       note.body.trim() &&
       !params.get("highlight") &&
       !params.has("line") &&
@@ -234,7 +238,6 @@ function NoteEditor({
     [error, setError] = useState(""),
     [composing, updateComposing] = useState(false),
     [busy, setBusy] = useState(false),
-    [richKey, setRichKey] = useState(0),
     [compact, setCompact] = useState(false);
   const locationKey = useLocation().key;
   const request = params.has("column")
@@ -304,7 +307,7 @@ function NoteEditor({
   const onReady = useCallback((fn: typeof activeInsert.current) => {
     activeInsert.current = fn;
   }, [activeInsert]);
-  const history = useRef(new BodyHistory());
+  const history = useLazyRef(() => new BodyHistory());
   const range = useRef<Range | undefined>(undefined);
   function rememberRange(from: number, to: number) {
     if (selectionLocked.current) return false;
@@ -328,16 +331,21 @@ function NoteEditor({
   const dirty = useRef(false),
     seq = useRef(0),
     timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined),
-    queue = useRef<Promise<unknown>>(Promise.resolve()),
+    queue = useLazyRef<Promise<unknown>>(() => Promise.resolve()),
     mounted = useRef(true),
-    current = useLatest({ title, body });
-  const [initial] = useState(() => openEditor(note));
-  const session = useRef(initial);
-  const durable = useRef(Promise.resolve(true));
+    current = useLatest(input);
+  const session = useLazyRef(() => openEditor(note));
+  const durable = useLazyRef(() => Promise.resolve(true));
   const [unsafe, setUnsafe] = useState(false);
   const [conflict, setConflict] = useState(false);
-  const pinQueue = useRef(Promise.resolve());
+  const pinQueue = useLazyRef(() => Promise.resolve());
   const lastPins = useRef("");
+  function showInput({ title, body }: Input) {
+    // Commands in the same event must see the new text before React renders it.
+    current.current = { title, body };
+    setInput(current.current);
+  }
+  const reportError = (error: unknown) => setError((error as Error).message);
   const holdOriginals = (text: string) => {
     if (demoMode) return;
     const active = session.current;
@@ -395,7 +403,7 @@ function NoteEditor({
       setStatus("附件尚未完成，草稿仅在本机");
       return;
     }
-    const payload = { ...current.current };
+    const payload = current.current;
     const activeSession = session.current;
     const version = seq.current;
     setBusy(true);
@@ -447,7 +455,7 @@ function NoteEditor({
       if (mounted.current && currentSave()) {
         setStatus(safe ? "有本机修改，等待核对" : "此设备未保存草稿");
         setUnsafe(!safe);
-        setError((e as Error).message);
+        reportError(e);
         if (!demoMode && safe && !isNetworkError(e)) {
           void ensureServerNote(note.id, true)
             .then((next) => {
@@ -484,9 +492,7 @@ function NoteEditor({
             setRecoveredDraft(draft);
             return;
           }
-          setTitle(draft.title);
-          setBody(draft.body);
-          current.current = { title: draft.title, body: draft.body };
+          showInput(draft);
           dirty.current = true;
           setStatus("已恢复此浏览器中的草稿");
           scheduleSave();
@@ -532,9 +538,7 @@ function NoteEditor({
     history.current = new BodyHistory();
     range.current = undefined;
     setRewriteSelection(null);
-    setTitle(note.title);
-    setBody(note.body);
-    current.current = { title: note.title, body: note.body };
+    showInput(note);
   }
   useEffect(() => {
     if (dirty.current) {
@@ -579,7 +583,7 @@ function NoteEditor({
       current.current.body !== note.body
     ) {
       resetToNote();
-      setRichKey((k) => k + 1);
+      resetRich();
       setStatus("已接收服务端更新");
     }
   }, [note.revision, note.title, note.body, note.origin?.edit_token, busy]);
@@ -594,17 +598,15 @@ function NoteEditor({
     range.current = { from: target.from, to: target.to };
     setRewriteSelection(null);
     edit({ ...current.current, body: target.body }, true);
-    setRichKey((k) => k + 1);
+    resetRich();
   };
-  const edit = (next: { title: string; body: string }, replay = false) => {
+  const edit = (next: Input, replay = false) => {
     if (replay && next.body === current.current.body) return;
     if (!replay && next.body !== current.current.body)
       history.current.record(frame(), leaveState.current.composing);
     if (!replay && !leaveState.current.composing)
       sprint.edit(current.current.body, next.body);
-    current.current = next;
-    setTitle(next.title);
-    setBody(next.body);
+    showInput(next);
     dirty.current = true;
     holdOriginals(next.body);
     seq.current++;
@@ -690,7 +692,7 @@ function NoteEditor({
         ...current.current,
         body: body.slice(0, from) + text + body.slice(to),
       });
-      setRichKey((k) => k + 1);
+      resetRich();
     }
   };
   const processSlot = async (
@@ -738,7 +740,7 @@ function NoteEditor({
       );
       if (next) replace(next);
       edit({ ...current.current, body });
-      setRichKey((k) => k + 1);
+      resetRich();
       return durable.current;
     });
   };
@@ -814,7 +816,7 @@ function NoteEditor({
     if (m === mode) return;
     if ((await prepareLeave("mode")).some((r) => r.status === "needs-action"))
       return;
-    if (m === "rich") setRichKey((k) => k + 1);
+    if (m === "rich") resetRich();
     setMode(m);
   };
   const paste = async (text: string) =>
@@ -853,7 +855,7 @@ function NoteEditor({
         if (dirty.current) throw Error("请先保存正文，再进行分析");
         setPanel("analysis");
       })
-      .catch((e) => setError(e.message));
+      .catch(reportError);
   const editorRegion = useAvailableWidth(".note-editor-with-assistant");
   const [assistantWidth, assistantHandle] = usePanelWidth(
     "note.assistant",
@@ -932,7 +934,7 @@ function NoteEditor({
           return null;
         return {
           target: live.location.key,
-          instance: initial,
+          instance: session,
           noteId: note.id,
           seq: seq.current,
           composing: leaveState.current.composing,
@@ -952,13 +954,13 @@ function NoteEditor({
         )
           await run({ type: "note.delete", id: note.id });
       },
-      (error) => setError((error as Error).message),
+      reportError,
     );
     return () => {
       active = false;
     };
-  }, [blocker, note.id, initial]);
-  const comparison: Partial<Draft> & { title: string; body: string } =
+  }, [blocker, note.id, session]);
+  const comparison: Partial<Draft> & Input =
     recoveredDraft || {
       ...current.current,
       key: session.current.key,
@@ -999,7 +1001,11 @@ function NoteEditor({
     const active = session.current,
       version = seq.current;
     if (
-      !(await confirmDanger("处理本机草稿", "确认处理本机草稿并采用所选内容？", "采用所选内容"))
+      !(await confirmDanger(
+        "处理本机草稿",
+        "确认处理本机草稿并采用所选内容？",
+        "采用所选内容",
+      ))
     )
       return;
     if (session.current !== active || version !== seq.current)
@@ -1021,7 +1027,7 @@ function NoteEditor({
       resetToNote();
       setStatus("已使用服务版本");
     }
-    setRichKey((k) => k + 1);
+    resetRich();
   }
   return (
     <div
@@ -1119,7 +1125,7 @@ function NoteEditor({
                         note.favorite ? "已取消收藏" : "已加入本分区收藏夹",
                       );
                     } catch (e) {
-                      setError((e as Error).message);
+                      reportError(e);
                     } finally {
                       setFavoriteBusy(false);
                     }
@@ -1260,7 +1266,7 @@ function NoteEditor({
                   demoMode
                     ? exportNote({ ...note, title, body }, data!)
                     : exportSaved("note_markdown")
-                ).catch((e) => setError(e.message))
+                ).catch(reportError)
               }
             >
               导出 Markdown
@@ -1269,7 +1275,7 @@ function NoteEditor({
               role="menuitem"
               onClick={() => {
                 if (!demoMode) {
-                  void exportSaved("note_pdf").catch((e) => setError(e.message));
+                  void exportSaved("note_pdf").catch(reportError);
                   return;
                 }
                 setMode("read");
@@ -1300,15 +1306,13 @@ function NoteEditor({
             待上传 {i + 1}
             <button
               disabled={!!uploadProgress}
-              onClick={() => void repair(id).catch((e) => setError(e.message))}
+              onClick={() => void repair(id).catch(reportError)}
             >
               重试原件
             </button>
             <button
               disabled={!!uploadProgress}
-              onClick={() =>
-                void repair(id, true).catch((e) => setError(e.message))
-              }
+              onClick={() => void repair(id, true).catch(reportError)}
             >
               取消占位
             </button>
@@ -1348,9 +1352,7 @@ function NoteEditor({
               下载草稿
             </button>
             <button
-              onClick={() =>
-                void resolve("copy").catch((e) => setError(e.message))
-              }
+              onClick={() => void resolve("copy").catch(reportError)}
             >
               另存新笔记
             </button>
@@ -1364,17 +1366,13 @@ function NoteEditor({
             )}
             {sameScope && (
               <button
-                onClick={() =>
-                  void resolve("merge").catch((e) => setError(e.message))
-                }
+                onClick={() => void resolve("merge").catch(reportError)}
               >
                 {mergeText === null ? "核对并手工合并" : "采用合并正文"}
               </button>
             )}
             <button
-              onClick={() =>
-                void resolve("remote").catch((e) => setError(e.message))
-              }
+              onClick={() => void resolve("remote").catch(reportError)}
             >
               放弃草稿，使用服务版本
             </button>
@@ -1499,7 +1497,7 @@ function NoteEditor({
               )
                 throw Error("正文已变化，请核对原文。");
               edit({ ...current.current, body: next });
-              setRichKey((k) => k + 1);
+              resetRich();
               await saveRef.current(false);
               if (dirty.current || current.current.body !== next)
                 throw Error("正文尚未确认，已保留草稿。");
@@ -1571,17 +1569,12 @@ function NoteEditor({
               });
               if (dirty.current || !mounted.current || !demoMode) return;
               seq.current++;
-              dirty.current = false;
-              setTitle(v.title);
-              setBody(v.body);
-              current.current = { title: v.title, body: v.body };
-              if (demoMode) await clearDemoDraft(note.id, note);
+              showInput(v);
+              await clearDemoDraft(note.id, note);
               setUnsafe(false);
               setConflict(false);
-              setStatus(
-                demoMode ? "已在此浏览器恢复所选版本" : "已恢复所选版本",
-              );
-              setRichKey((k) => k + 1);
+              setStatus("已在此浏览器恢复所选版本");
+              resetRich();
               setMode("source");
             }}
           />

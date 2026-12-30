@@ -1,5 +1,5 @@
 import { observeResult } from "../lib/observe";
-import { useLatest } from "./latest";
+import { useLatest, useLazyRef } from "./latest";
 import { useEffect, useRef, useState } from "react";
 import { api, write } from "../data/session";
 import { uid } from "../data/types";
@@ -43,7 +43,7 @@ export function useAnalysisSelection(
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const revision = useRef("0"),
-    queue = useRef(Promise.resolve());
+    queue = useLazyRef(() => Promise.resolve());
   const latest = useLatest(onChange);
   const key = `gulunote.selection.${result.id}`;
   const path = `/ai/analyses/${result.id}/selection`;

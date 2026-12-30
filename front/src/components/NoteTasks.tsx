@@ -1,3 +1,4 @@
+import { useLazyRef } from "../hooks/latest";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useLibrary } from "../data/context";
@@ -44,7 +45,7 @@ export function NoteTasks({
   }>();
   const [selected, setSelected] = useState<Task[]>([]),
     [undo, setUndo] = useState<Task[]>([]);
-  const revisions = useRef(new Map<string, bigint>());
+  const revisions = useLazyRef(() => new Map<string, bigint>());
   const [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
   const invalid =

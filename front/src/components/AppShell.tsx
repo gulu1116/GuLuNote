@@ -1,3 +1,4 @@
+import { useLazyRef } from "../hooks/latest";
 import { Sidebar, useSectionCounts } from "./Sidebar";
 import { ReminderCenter } from "./Reminders";
 import { CaptureButton, useCaptureSync } from "../captures";
@@ -126,7 +127,7 @@ export function AppShell() {
       window.removeEventListener("storage", refresh);
     };
   }, []);
-  const scroll = useRef(new Map<string, WorkspacePosition>());
+  const scroll = useLazyRef(() => new Map<string, WorkspacePosition>());
   const position = useMemo<WorkspacePosition>(
     () => scroll.current.get(location.key) ?? { top: 0 },
     [location.key],

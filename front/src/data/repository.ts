@@ -1,5 +1,6 @@
 import { applyDemoTask } from "./tasks";
 import { loadServer } from "./server";
+import type { Input } from "./edit-session";
 import { draftPut, draftGet } from "./drafts";
 import { executeServer, type Command } from "./commands";
 import { uploadServer } from "./uploads";
@@ -167,14 +168,11 @@ export async function putDraft(
 export async function getDraft(
   id: string,
   epoch?: string,
-): Promise<{ title: string; body: string; updatedAt: number } | undefined> {
+): Promise<(Input & { updatedAt: number }) | undefined> {
   if (!demoMode) return draftGet(id, epoch);
   return (await demoDB()).get("drafts", id);
 }
-export async function clearDemoDraft(
-  id: string,
-  expected: { title: string; body: string },
-) {
+export async function clearDemoDraft(id: string, expected: Input) {
   // A peer may already have written newer input under this note ID.
   const tx = (await demoDB()).transaction("drafts", "readwrite");
   const draft = await tx.store.get(id);
