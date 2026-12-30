@@ -58,6 +58,55 @@ def test_maintenance_verifies_the_captured_library_once(db, mode):
     assert len([s for s in calls if "FROM libraries" in s]) == 1
 
 
+def test_candidate_changes_only_touch_supplied_keys_in_bounded_batches(db):
+    from sqlalchemy import event, select
+    from app.core.types import now
+    from app.infrastructure.schema import changes, receipts
+    from app.supervisor.candidate import apply_changes
+    from app.supervisor.inventory import encode
+
+    with db.engine.begin() as conn:
+        lib = db.identity(conn)
+        lid, item, stamp = lib["id"], uid(), now()
+        rows = [
+            dict(library_id=lid, entity_id=item, entity_type="note", action="create",
+                 seq=i, revision=1, created_at=stamp)
+            for i in range(1, 1006)
+        ]
+        conn.execute(changes.insert(), rows)
+        keys = [dict(library_id=lid, epoch=lib["epoch"], operation_id=uid()) for _ in range(2)]
+        conn.execute(receipts.insert(), [
+            dict(**key, request_hash="1" * 64, http_status=200, response_json={}) for key in keys
+        ])
+        before = {
+            "changes": [dict(r, created_at=encode(stamp)) for r in rows[:-1]],
+            "operation_receipts": [dict(**k, response_json={}) for k in keys],
+        }
+        after = {
+            "changes": [dict(r, revision=2) for r in before["changes"][502:]],
+            "operation_receipts": [dict(**k, response_json={"x": x}) for x, k in zip((True, 1), keys)],
+        }
+        after["changes"].extend(dict(before["changes"][0], seq=i) for i in (1006, 1007))
+        original = digest([before, after])
+        calls = []
+        event.listen(conn, "before_cursor_execute", lambda *args: calls.append(args[2]))
+        save = conn.begin_nested()
+        calls.clear()
+        apply_changes(conn, before, after)
+        writes = len(calls)
+        assert digest([before, after]) == original
+        assert conn.execute(select(changes.c.seq, changes.c.revision).order_by(changes.c.seq)).all() == [
+            *[(i, 2) for i in range(503, 1005)], (1005, 1), (1006, 1), (1007, 1)
+        ]
+        values = dict(conn.execute(select(receipts.c.operation_id, receipts.c.response_json)).all())
+        assert values[keys[0]["operation_id"]]["x"] is True
+        assert type(values[keys[1]["operation_id"]]["x"]) is int
+        save.rollback()
+        assert conn.execute(select(changes).order_by(changes.c.seq)).mappings().all() == rows
+        assert all(v == {} for v in conn.scalars(select(receipts.c.response_json)))
+        assert writes <= 7
+
+
 def test_legacy_heads_and_receipts():
     lid, epoch, operation = uid(), uid(), uid()
     head = dict(library_id=lid, last_change_seq=12, tree_revision=3, search_revision=4)

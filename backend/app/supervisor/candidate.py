@@ -1,11 +1,12 @@
 """离线维护只写预分配的空 schema 和本次新建的原件根。"""
 
 from contextlib import contextmanager
+from itertools import batched, chain, groupby
 from pathlib import Path
 import re
 
-from sqlalchemy import and_, create_engine, inspect, select
-from app.core.types import digest
+from sqlalchemy import create_engine, inspect, select, tuple_
+from app.core.types import canonical, digest
 from app.infrastructure.schema import metadata
 from app.modules.ai import ACTIVE_REQUESTS
 from app.infrastructure.runtime_gate import atomic_json
@@ -204,23 +205,27 @@ def build(db, snapshot, target, directory, *, at, resume=False):
             return result, hits
 
 
+def _edits(table, rows, pending):
+    for row in rows:
+        key = primary_key(table, row)
+        target = pending.pop(key, None)
+        if target != row:
+            yield key, None if target is None else {k: v for k, v in target.items() if v != row[k]}
+
+
 def apply_changes(conn, before, after):
-    # 只更新差异，避免重写正文、原件引用和业务历史。
+    # Only apply the diff. An empty target must never remove rows outside the snapshot.
     for name, rows in before.items():
+        if rows == after[name]:
+            continue
         table = metadata.tables[name]
-
-        def keyed(items):
-            return {primary_key(table, r): r for r in items}
-
-        old, new = keyed(rows), keyed(after[name])
-        for key, row in old.items():
-            if new.get(key) == row:
-                continue
-            where = and_(*(c == value for c, value in zip(table.primary_key, key)))
-            if key not in new:
-                conn.execute(table.delete().where(where))
-            else:
-                changes = {k: v for k, v in new[key].items() if v != row[k]}
-                conn.execute(table.update().where(where).values(**decode(table, changes)))
-        for key in new.keys() - old.keys():
-            conn.execute(table.insert().values(**decode(table, new[key])))
+        pending = {primary_key(table, r): r for r in after[name]}
+        # Preserve edit order. JSON true and 1 compare equal in Python but are distinct writes.
+        for _, edits in groupby(_edits(table, rows, pending), key=lambda edit: canonical(edit[1])):
+            first, values = next(edits)
+            stmt = table.delete() if values is None else table.update().values(**decode(table, values))
+            keys = chain((first,), (key for key, _ in edits))
+            for batch in batched(keys, 256):
+                conn.execute(stmt.where(tuple_(*table.primary_key).in_(batch)))
+        for batch in batched(pending.values(), 500):
+            conn.execute(table.insert(), [decode(table, row) for row in batch])
