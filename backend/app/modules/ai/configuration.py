@@ -54,6 +54,14 @@ def check_revision(row, expected, message="模型配置已变化"):
     require(row["revision"] == int(expected), "REVISION_CONFLICT", message)
 
 
+def revise(tx, provider, **changes):
+    revision = provider["revision"] + 1
+    tx.conn.execute(update(providers).where(providers.c.id == provider["id"]).values(
+        revision=revision, **changes
+    ))
+    return str(revision)
+
+
 def cancel_requests(tx, id, *scope):
     active = list(tx.conn.scalars(select(requests.c.job_id).where(
         requests.c.provider_id == id, requests.c.state.in_(ACTIVE_REQUESTS), *scope

@@ -37,19 +37,21 @@ class EditProvider(Provider):
     expected_revision: Counter
 
 
-def validate_provider(cmd, mode):
+def provider_values(cmd, mode):
+    """Normalize before hashing the command. Creation and editing persist the same fields."""
     cmd.display_name = cmd.display_name.strip()
     cmd.model = cmd.model.strip()
     require(bool(cmd.display_name), "INVALID_INPUT", "请输入服务名称", 422)
     if cmd.kind == "openai_compatible_chat_completions":
         cmd.endpoint = normalize_endpoint(cmd.endpoint)
         validate_endpoint(cmd.endpoint, mode)
-    if cmd.kind == "codex":
+        allowed = {"temperature", "max_tokens", "agent_mode"}
+    elif cmd.kind == "codex":
         require(not cmd.endpoint, "INVALID_INPUT", "Codex 官方账号不使用自定义 API 地址", 422)
-    allowed = {"scenario"} if cmd.kind == "mock" else {"temperature", "max_tokens", "agent_mode"}
-    if cmd.kind == "codex":
         allowed = {"agent_mode"}
-    require(set(cmd.parameters) <= allowed, "INVALID_INPUT", "模型参数未登记", 422)
+    else:
+        allowed = {"scenario"}
+    require(cmd.parameters.keys() <= allowed, "INVALID_INPUT", "模型参数未登记", 422)
     for key, value in cmd.parameters.items():
         valid = {
             "agent_mode": isinstance(value, bool),
@@ -58,6 +60,10 @@ def validate_provider(cmd, mode):
             "scenario": isinstance(value, str),
         }[key]
         require(valid, "INVALID_INPUT", "模型参数格式或范围不正确", 422)
+    return dict(
+        display_name=cmd.display_name, kind=cmd.kind, endpoint=cmd.endpoint,
+        model=cmd.model, parameters_json=cmd.parameters,
+    )
 
 
 class ProviderTest(Expected):
@@ -106,22 +112,11 @@ def register(app):
     @app.post("/api/v1/providers")
     def create(cmd: Provider, request: Request):
         require(app.state.management, "LOCAL_ONLY", "请在本机管理模型配置", 403)
-        validate_provider(cmd, db.config.mode)
+        values = provider_values(cmd, db.config.mode)
 
         def action(tx):
             id = uid()
-            tx.conn.execute(
-                providers.insert().values(
-                    id=id,
-                    library_id=tx.lid,
-                    display_name=cmd.display_name,
-                    kind=cmd.kind,
-                    endpoint=cmd.endpoint,
-                    model=cmd.model,
-                    parameters_json=cmd.parameters,
-                    revision=1,
-                )
-            )
+            tx.conn.execute(providers.insert().values(id=id, library_id=tx.lid, revision=1, **values))
             return {"id": id, "revision": "1"}
 
         return write_command(request, cmd, action)
@@ -155,12 +150,8 @@ def register(app):
                     f.write(secret)
                     f.flush()
                     os.fsync(f.fileno())
-            tx.conn.execute(
-                update(providers)
-                .where(providers.c.id == id)
-                .values(secret_ref=ref, revision=p["revision"] + 1)
-            )
-            return {"key_configured": bool(ref), "revision": str(p["revision"] + 1)}
+            revision = configuration.revise(tx, p, secret_ref=ref)
+            return {"key_configured": bool(ref), "revision": revision}
 
         # Do not persist a plaintext credential in the operation payload hash or receipt.
         return write_command(request, cmd, action)
@@ -168,28 +159,15 @@ def register(app):
     @app.put("/api/v1/providers/{id}")
     def edit_provider(id: str, cmd: EditProvider, request: Request):
         require(app.state.management, "LOCAL_ONLY", "请在本机管理模型配置", 403)
-        validate_provider(cmd, db.config.mode)
+        values = provider_values(cmd, db.config.mode)
 
         def action(tx):
             p = configuration.provider(tx, id)
             require(p["kind"] == cmd.kind, "INVALID_INPUT", "切换接入方式请新建配置", 422)
             configuration.check_revision(p, cmd.expected_revision)
-            tx.conn.execute(
-                update(providers)
-                .where(providers.c.id == id)
-                .values(
-                    display_name=cmd.display_name,
-                    kind=cmd.kind,
-                    endpoint=cmd.endpoint,
-                    model=cmd.model,
-                    parameters_json=cmd.parameters,
-                    secret_ref=p["secret_ref"]
-                    if p["endpoint"] == cmd.endpoint and p["kind"] == cmd.kind
-                    else None,
-                    revision=p["revision"] + 1,
-                )
-            )
-            return {"id": id, "revision": str(p["revision"] + 1)}
+            secret = p["secret_ref"] if p["endpoint"] == cmd.endpoint else None
+            revision = configuration.revise(tx, p, secret_ref=secret, **values)
+            return {"id": id, "revision": revision}
 
         return write_command(request, cmd, action)
 

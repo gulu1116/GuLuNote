@@ -3,14 +3,13 @@
 from fastapi import Request
 from typing import Literal
 from app.modules import features
-from sqlalchemy import update
 from app.core.errors import require
 from app.core.types import Expected
 from app.operations import transact
 from app.http import response
 from . import configuration
 from . import codex
-from .schema import providers, requests
+from .schema import requests
 
 
 class Login(Expected):
@@ -54,10 +53,7 @@ def register(app):
             require(p["kind"] == "codex", "NOT_FOUND", "Codex 配置不存在", 404)
             configuration.check_revision(p, cmd.expected_revision, "配置已改变，请刷新")
             configuration.cancel_requests(tx, id, requests.c.library_id == tx.lid)
-            tx.conn.execute(
-                update(providers).where(providers.c.id == id).values(revision=p["revision"] + 1)
-            )
-            return {"library_id": tx.lid, "revision": str(p["revision"] + 1)}
+            return {"library_id": tx.lid, "revision": configuration.revise(tx, p)}
 
         ack = transact(db, cmd, f"POST /providers/{id}/codex/{action}", reserve)
         if ack.replayed:
