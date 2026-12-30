@@ -1,8 +1,9 @@
 """Build note edit proofs from one read snapshot, including every in-scope tag link."""
 
-from sqlalchemy import select
+from sqlalchemy import bindparam, select
 
-from app.modules.catalog.schema import note_tags
+from app.modules.catalog.queries import tag_links
+from app.modules.catalog.schema import note_tags, tags
 from app.modules.properties import NOTE_FIELDS
 
 
@@ -27,6 +28,30 @@ def sign_note(sign, row, tags):
         "property_fields": NOTE_FIELDS,
         "content_hash": row["content_hash"],
     }
+
+
+_LABELS = tag_links(
+    bindparam("lid"), bindparam("ids", expanding=True), tags.c.name, note_tags.c.library_id == bindparam("lid")
+)
+
+
+def edit_view(tx, nid):
+    """Sign this library's raw links. Display the tags that belong here, in ID order."""
+    raw, ids, names = [], [], []
+    for _, tid, visible, name, owned in tx.conn.execute(_LABELS, {"lid": tx.lid, "ids": [nid]}):
+        if owned:
+            raw.append(tid)
+        if visible is not None:
+            ids.append(visible)
+            names.append(name)
+
+    def describe(row, event_id=None):
+        return {
+            **row, **sign_note(tx.sign, row, raw), "event_id": event_id,
+            "tags": names, "tag_ids": ids, "tree_revision": str(tx.head["tree_revision"]),
+        }
+
+    return describe
 
 
 def note_signer(tx, ids):

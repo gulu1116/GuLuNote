@@ -9,7 +9,6 @@ from app.infrastructure.edit import check
 from app.infrastructure.schema import events
 from app.modules.assets.schema import assets
 from app.modules.assets.references import write_links
-from app.modules.catalog.queries import tag_details
 from app.modules.catalog.schema import note_tags, tags
 from app.modules.catalog.service import location
 from app.modules.search.indexing import index
@@ -17,7 +16,7 @@ from app.modules.properties import NOTE_FIELDS
 from . import service
 from .document_parser import linked_assets, parse
 from .previews import issue, matches
-from .proofs import note_proof, note_signer
+from .proofs import edit_view, note_proof, note_signer
 from .schema import notes
 
 
@@ -25,23 +24,14 @@ def detail(tx, nid):
     return describe(tx, service.get(tx.conn, tx.lid, nid))
 
 
-def describe(tx, note):
-    row = service.public(note)
-    proof = note_proof(tx, row)
-    event_id = tx.conn.scalar(select(events.c.id).where(
-        events.c.library_id == tx.lid, events.c.epoch == tx.epoch,
-        events.c.entity_type == "note", events.c.entity_id == note["id"],
-        events.c.after_revision == int(row["revision"])))
-    return with_details(tx, row, proof, event_id)
-
-
-def with_details(tx, row, proof, event_id=None):
-    nid = row["id"]
-    return {
-        **row, **proof, "event_id": event_id,
-        **tag_details(tx.conn, [nid], tag_library=row["library_id"])[nid],
-        "tree_revision": str(tx.head["tree_revision"]),
-    }
+def describe(tx, note, *, with_event=True):
+    row = edit_view(tx, note["id"])(service.public(note))
+    if with_event:
+        row["event_id"] = tx.conn.scalar(select(events.c.id).where(
+            events.c.library_id == tx.lid, events.c.epoch == tx.epoch,
+            events.c.entity_type == "note", events.c.entity_id == note["id"],
+            events.c.after_revision == int(row["revision"])))
+    return row
 
 
 def tag_id(tx, name, *, create_only=False):
@@ -126,7 +116,7 @@ def patch(tx, original, cmd, *, undo_of=None, manual=True):
         return original
     result = {**original, **changes}
     if "tag_ids" in changes:
-        result.update(tag_details(tx.conn, [original["id"]], tag_library=tx.lid)[original["id"]])
+        return edit_view(tx, result["id"])(result, changes["event_id"])
     result.update(note_proof(tx, result))
     return result
 
@@ -166,7 +156,7 @@ def amend(tx, original, values, add, remove, *, batch_id=None, undo_of=None):
 
 def recovery(db, tx, note, cmd, confirm=False):
     nid = note["id"]
-    sign = note_signer(tx, [nid])
+    sign = edit_view(tx, nid) if confirm else note_signer(tx, [nid])
     current = sign(service.public(note))
     check(cmd, current, cmd.current_revision)
     version = service.version_rows(tx.conn, tx.lid, nid, cmd.version_id).mappings().first()
@@ -210,4 +200,4 @@ def recovery(db, tx, note, cmd, confirm=False):
                         delta={"version_id": version["id"], "snapshot_id": snapshot})
     row = service.public(restored)
     result = dict(id=nid, revision=row["revision"], snapshot_id=snapshot, event_id=event_id)
-    return {**result, **with_details(tx, row, sign(row), event_id)}
+    return {**result, **sign(row, event_id)}

@@ -11,7 +11,6 @@ from app.http import response
 from app.modules.properties import NOTE_FIELDS
 from .commands import Metadata
 from . import editing, lifecycle, service
-from .proofs import note_proof
 
 
 class Undo(Expected):
@@ -111,8 +110,7 @@ def register(app, write):
         with db.snapshot() as conn:
             library = db.identity(conn)
             tx = SignedSnapshot(db, conn, library)
-            note = service.public(service.get(conn, tx.lid, id, body=False))
-            row = editing.with_details(tx, note, note_proof(tx, note))
+            row = editing.describe(tx, service.get(conn, tx.lid, id, body=False), with_event=False)
             return response(request, dict(items=[item for item, _ in history(tx, row)],
                                          revision=row["revision"], library_epoch=tx.epoch,
                                          tree_revision=row["tree_revision"], library_id=tx.lid))

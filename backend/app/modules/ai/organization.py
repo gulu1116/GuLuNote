@@ -5,7 +5,8 @@ from app.core.errors import Problem, require
 from app.core.types import uid, now
 from app.infrastructure.schema import id_key
 from app.modules.notes import editing, service as notes
-from app.modules.catalog.schema import note_tags, tags
+from app.modules.catalog.queries import tag_links
+from app.modules.catalog.schema import note_tags
 from app.modules.catalog.service import NoteDestinations, location, location_lookup, paths_for, undo_created
 from .schema import analyses, operations
 
@@ -74,10 +75,7 @@ def _tag_links(tx, ids):
     # Undo records compare raw links. Metadata events include only visible library tags.
     grouped = {id: (set(), []) for id in ids}
     if grouped:
-        query = select(note_tags.c.note_id, note_tags.c.tag_id, tags.c.id).outerjoin(
-            tags, (tags.c.id == note_tags.c.tag_id) & (tags.c.library_id == tx.lid)
-        ).where(note_tags.c.note_id.in_(grouped)).order_by(note_tags.c.tag_id)
-        for nid, tid, visible in tx.conn.execute(query):
+        for nid, tid, visible in tx.conn.execute(tag_links(tx.lid, grouped)):
             linked, displayed = grouped[nid]
             linked.add(tid)
             if visible is not None:

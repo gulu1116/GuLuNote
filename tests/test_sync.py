@@ -52,7 +52,7 @@ def test_entity_page_preserves_client_keys_and_reports_deleted_sources(client, s
     assert not any("notes.markdown" in query for query in sql_calls)
 
 
-def test_visible_tag_names_keep_display_order_and_raw_links_stay_in_the_edit_proof(client, db):
+def test_visible_tag_names_keep_display_order_and_raw_links_stay_in_the_edit_proof(client, db, sql_calls):
     from app.core.types import name_parts, uid
     from app.modules.catalog.schema import note_tags, tags
 
@@ -82,6 +82,27 @@ def test_visible_tag_names_keep_display_order_and_raw_links_stay_in_the_edit_pro
     assert client.get("/api/v1/notes?home=true").json()["data"]["recent"][0]["tags"] == ["Alpha", "Zulu"]
     assert client.get("/api/v1/search?q=TagOrdering").json()["data"]["items"][0]["tags"] == ["Alpha", "Zulu"]
     assert set(client.get("/api/v1/notes").json()["data"]["items"][0]["tags"]) == {"Alpha", "Zulu"}
+    with db.engine.begin() as conn:
+        conn.execute(note_tags.update().where(note_tags.c.tag_id == first).values(library_id=uid()))
+        conn.execute(tags.update().where(tags.c.id == last).values(library_id=uid()))
+    sql_calls.clear()
+    current = client.get(path).json()["data"]
+    assert current["tags"] == ["Zulu"] and current["tag_ids"] == [first]
+    assert current["state_hash"] != after["state_hash"]
+    assert sum("FROM note_tags" in sql for sql in sql_calls) == 1
+    synced, = client.get("/api/v1/sync/note-bundles", params={"note_ids": nid}).json()["data"]["notes"]
+    assert current["edit_token"] == synced["edit_token"]
+    sql_calls.clear()
+    assert client.get(path + "/structure").is_success
+    assert sum("FROM note_tags" in sql for sql in sql_calls) == 1
+    sql_calls.clear()
+    changed = client.patch(path + "/metadata", json=dict(
+        **scope(current), operation_id=uid(), expected_revision=current["revision"], new_tag_names=["甲"],
+    )).json()["data"]
+    assert sum("FROM note_tags" in sql for sql in sql_calls) == 2
+    assert set(changed["tags"]) == {"Zulu", "甲"}
+    assert changed == client.get(path).json()["data"]
+
 
 
 def test_empty_note_pages_do_not_fetch_related_rows(client, sql_calls):

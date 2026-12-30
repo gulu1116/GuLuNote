@@ -20,6 +20,13 @@ def blocked_folders(lid):
     return blocked_descendants().where(closure.c.library_id == lid)
 
 
+def tag_links(lid, ids, *columns):
+    """Include every link, even when its tag cannot be displayed in this library."""
+    return select(note_tags.c.note_id, note_tags.c.tag_id, tags.c.id, *columns).outerjoin(
+        tags, (tags.c.id == note_tags.c.tag_id) & (tags.c.library_id == lid)
+    ).where(note_tags.c.note_id.in_(ids)).order_by(note_tags.c.tag_id)
+
+
 def _note_tags(ids, *columns):
     return select(note_tags.c.note_id, *columns).join(
         tags, tags.c.id == note_tags.c.tag_id

@@ -317,7 +317,7 @@ def test_tree_cycle_and_inbox(client):
     )
 
 
-def test_deep_tree_and_history_restore_preserves_location(client):
+def test_deep_tree_and_history_restore_preserves_location(client, sql_calls):
     c = client
     roots = c.get("/api/v1/sections").json()["data"]["items"]
     root = next(r["root_folder_id"] for r in roots if r["code"] == "work")
@@ -381,7 +381,11 @@ def test_deep_tree_and_history_restore_preserves_location(client):
     body = dict(library_id=current["library_id"], edit_token=current["edit_token"],
                 version_id=version["id"], current_revision=current["revision"])
     token = post(c, f"/notes/{id}/restore-preview", **body).json()["data"]["preview_token"]
-    assert post(c, f"/notes/{id}/restore", preview_token=token, **body).status_code == 200
+    sql_calls.clear()
+    reply = post(c, f"/notes/{id}/restore", preview_token=token, **body)
+    assert reply.status_code == 200
+    assert sum("FROM note_tags" in sql for sql in sql_calls) == 1
     restored = c.get(f"/api/v1/notes/{id}").json()["data"]
+    assert reply.json()["data"] == {**restored, "snapshot_id": reply.json()["data"]["snapshot_id"]}
     assert restored["folder_id"] == root and restored["is_favorite"]
     assert restored["title"] == "检查点" and restored["markdown"] == "保留原文\r\n"
