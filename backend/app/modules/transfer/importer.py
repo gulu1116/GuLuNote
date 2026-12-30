@@ -169,7 +169,8 @@ def prepare(db, tx, cmd):
 
 
 def commit(db, tx, id, cmd):
-    t = find(tx.conn, tx.library, id)
+    fields = transfers.c
+    t = find(tx.conn, tx.library, id, fields.kind, fields.state, fields.payload_json)
     require(t and t["kind"] == "import", "NOT_FOUND", "导入预览不存在", 404)
     p = t["payload_json"]
     require(

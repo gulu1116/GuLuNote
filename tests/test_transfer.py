@@ -282,7 +282,7 @@ def test_pdf_render_uses_the_export_snapshot(client):
     assert len(render) == 1 and render[0]["id"] == note["id"] and render[0]["title"] == "导出前"
 
 
-def test_transfer_read_guards_and_epoch(client, db):
+def test_transfer_read_guards_and_epoch(client, db, sql_calls):
     from sqlalchemy import update
     from app.core.types import uid
     from app.modules.transfer.schema import transfers
@@ -297,6 +297,10 @@ def test_transfer_read_guards_and_epoch(client, db):
     rejected(url + "/render", 404, "NOT_FOUND")
     rejected(url + "/download", 409, "TRANSFER_NOT_READY")
     assert run_once(db)
+    sql_calls.clear()
+    assert client.get(url + "/download").is_success
+    reads = [sql.lower() for sql in sql_calls if "from transfer_requests" in sql.lower()]
+    assert len(reads) == 1 and "json_extract" in reads[0] and "json_length" in reads[0]
     pdf = post(client, "/exports", kind="note_pdf", target_ids=[note["id"]]).json()["data"]
     render = "/api/v1/transfers/" + pdf["transfer_id"] + "/render"
     assert recycle(client, "note", note["id"], note["revision"]).is_success
@@ -306,6 +310,17 @@ def test_transfer_read_guards_and_epoch(client, db):
         "id": archive["transfer_id"], "job_id": archive["job_id"],
         "kind": "note_markdown", "state": "succeeded",
     }
+    deleted = {"id": note["id"]}
+    missing = {"id": uid()}
+    for snapshots, status, code in (
+        ([deleted, deleted, missing], 410, "NOTE_DELETED"),
+        ([missing, deleted], 404, "NOT_FOUND"),
+    ):
+        with db.engine.begin() as conn:
+            conn.execute(update(transfers).where(
+                transfers.c.id == archive["transfer_id"]
+            ).values(payload_json={"notes": snapshots}))
+        rejected(url + "/download", status, code)
     with db.engine.begin() as conn:
         conn.execute(update(transfers).values(epoch=uid()))
     rejected(url, 404, "NOT_FOUND")

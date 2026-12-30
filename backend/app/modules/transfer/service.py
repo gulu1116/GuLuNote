@@ -1,3 +1,4 @@
+import stat
 from collections import defaultdict
 from itertools import batched
 
@@ -6,7 +7,7 @@ from app.platform.files import durable_replace
 import re
 import posixpath
 import os
-from sqlalchemy import select, update, delete
+from sqlalchemy import func, select, update, delete
 from app.core.types import uid, now, iso
 from app.core.errors import require
 from app.infrastructure.db import library_row, library_rows
@@ -28,6 +29,36 @@ def find(conn, library, id, *columns):
     return library_row(
         conn, library["id"], transfers, id, transfers.c.epoch == library["epoch"], columns=columns
     )
+
+
+_payload = transfers.c.payload_json
+_DOWNLOAD = (
+    transfers.c.state, transfers.c.kind, transfers.c.result_key,
+    func.json_extract(_payload, "$.notes[*].id", type_=_payload.type).label("ids"),
+    func.json_length(_payload, "$.notes").label("count"),
+    func.json_type(_payload["notes"]).label("shape"),
+)
+
+
+def download_file(db, id):
+    unavailable = "TRANSFER_NOT_READY", "文件未就绪", 409
+    with db.read_library() as (conn, lib):
+        result = find(conn, lib, id, *_DOWNLOAD)
+        require(result and result["state"] == "succeeded", *unavailable)
+        # JSON_EXTRACT omits missing IDs. Never authorize a partial snapshot.
+        ids = result["ids"] or []
+        require(result["shape"] == "ARRAY" and len(ids) == result["count"]
+                and (ids or result["kind"] == "project_zip"), *unavailable)
+        notes.require_notes(conn, lib["id"], *ids)
+    # A completed import has no output. Export files can also disappear after completion.
+    require(result["result_key"], *unavailable)
+    path = db.config.root / "exports" / result["result_key"]
+    try:
+        info = path.stat()
+    except (FileNotFoundError, NotADirectoryError):
+        info = None
+    require(info and stat.S_ISREG(info.st_mode), *unavailable)
+    return result["kind"], path, info
 
 
 def create_export(tx, cmd, db=None):
@@ -164,9 +195,9 @@ def write_archive(db, out, payload, originals, schema):
 def export(db, job):
     tid = job["payload_json"]["transfer_id"]
     with db.engine.connect() as c:
-        t = dict(c.execute(select(transfers).where(transfers.c.id == tid)).mappings().one())
-        pdf = t["kind"] == "note_pdf"
-        payload = t["payload_json"]
+        t = transfers.c
+        kind, payload = c.execute(select(t.kind, t.payload_json).where(t.id == tid)).one()
+        pdf = kind == "note_pdf"
         schema = None if pdf else c.scalar(alembic_version.select())
         originals = payload.get("assets")
         if originals is None:

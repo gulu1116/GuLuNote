@@ -1,4 +1,3 @@
-import stat
 from typing import Literal
 from fastapi import Request
 from fastapi.responses import FileResponse
@@ -32,17 +31,6 @@ class CommitImport(Command):
     project_mode: Literal["notes", "copy", "update"] = "notes"
     preview_token: str
     conflict_policy: Literal["skip", "rename"] = "rename"
-
-
-def _snapshots(transfer, unavailable):
-    payload = transfer["payload_json"]
-    rows = payload.get("notes") if isinstance(payload, dict) else None
-    require(
-        isinstance(rows, list) and (rows or transfer["kind"] == "project_zip")
-        and all(isinstance(row, dict) and "id" in row for row in rows),
-        *unavailable,
-    )
-    return rows
 
 
 def register(app):
@@ -79,33 +67,23 @@ def register(app):
     @app.get("/api/v1/transfers/{id}/render")
     def render(id: str, request: Request):
         with db.read_library() as (c, lib):
-            t = service.find(c, lib, id)
-            unavailable = "NOT_FOUND", "渲染任务不存在", 404
-            require(t and t["kind"] == "note_pdf", *unavailable)
-            snapshots = _snapshots(t, unavailable)
-            service.check_notes(c, t["library_id"], snapshots)
+            fields = transfers.c
+            row = service.find(c, lib, id, fields.kind, fields.payload_json["notes"].label("notes"))
+            snapshots = row["notes"] if row and row["kind"] == "note_pdf" else None
+            require(isinstance(snapshots, list) and snapshots
+                    and all(isinstance(n, dict) and "id" in n for n in snapshots),
+                    "NOT_FOUND", "渲染任务不存在", 404)
+            service.check_notes(c, lib["id"], snapshots)
         return response(request, {"notes": snapshots})
 
     @app.get("/api/v1/transfers/{id}/download")
     def download(id: str):
-        unavailable = "TRANSFER_NOT_READY", "文件未就绪", 409
-        with db.read_library() as (c, lib):
-            t = service.find(c, lib, id)
-            require(t and t["state"] == "succeeded", *unavailable)
-            snapshots = _snapshots(t, unavailable)
-            service.check_notes(c, t["library_id"], snapshots)
-        # A completed import has no output. Export files can also disappear after completion.
-        require(t["result_key"], *unavailable)
-        path = db.config.root / "exports" / t["result_key"]
-        try:
-            info = path.stat()
-        except (FileNotFoundError, NotADirectoryError):
-            info = None
-        require(info and stat.S_ISREG(info.st_mode), *unavailable)
+        kind, path, info = service.download_file(db, id)
+        pdf = kind == "note_pdf"
         return FileResponse(
             path, stat_result=info,
-            filename="GuLuNote-export.pdf" if t["kind"] == "note_pdf" else "GuLuNote-export.zip",
-            media_type="application/pdf" if t["kind"] == "note_pdf" else "application/zip",
+            filename="GuLuNote-export.pdf" if pdf else "GuLuNote-export.zip",
+            media_type="application/pdf" if pdf else "application/zip",
         )
 
     @app.post("/api/v1/imports/markdown")
