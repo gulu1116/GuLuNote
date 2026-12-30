@@ -13,7 +13,7 @@ import webbrowser
 from app.desktop.database import PrivateMySQL
 from app.infrastructure.runtime_gate import atomic_json
 from app.platform import locks
-from app.platform.processes import ProcessTree, runtime_command
+from app.platform.processes import NO_WINDOW, ProcessTree, runtime_command
 from app.platform.presence import installed_runtime
 
 
@@ -86,11 +86,11 @@ class Lifecycle:
             allowed = {"SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "USERPROFILE", "PATH", "TEMP", "TMP", "LOCALAPPDATA", "PYTHONPATH", "PYTHONUTF8", "PYTHONIOENCODING"}
             environment = {key: value for key, value in self.env.items() if key.upper() in allowed or key.upper().startswith("GULUNOTE_CODEX_")}
         return self.processes.popen(runtime_command(role), env=environment, stdout=log, stderr=log,
-                                creationflags=0x08000000 if os.name == "nt" else 0)
+                                creationflags=NO_WINDOW)
 
     def child_command(self, role, *args, timeout=180):
         result = self.processes.run(runtime_command(role, *args), env=self.env, capture_output=True,
-                                timeout=timeout, creationflags=0x08000000 if os.name == "nt" else 0)
+                                timeout=timeout, creationflags=NO_WINDOW)
         if result.returncode:
             # Child logs can include connection URLs; keep diagnostics private.
             log = self.config.root / "logs" / f"{role}-failure.log"

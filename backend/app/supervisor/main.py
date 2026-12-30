@@ -9,7 +9,7 @@ import time
 import json
 from app.infrastructure.runtime_gate import atomic_json
 from app.core.config import Config
-from app.platform.processes import reap, runtime_command, wait_for_exit
+from app.platform.processes import NO_WINDOW, reap, runtime_command, wait_for_exit
 
 
 def _terminate(process):
@@ -17,7 +17,7 @@ def _terminate(process):
         process.terminate()
 
 
-def _stop_children(cfg, children):
+def _stop_children(runtime, children):
     # Register in reverse: ask for a graceful stop, terminate, then reap all.
     # A failed IPC write or a broken child must not skip the remaining processes.
     with ExitStack() as stop:
@@ -29,16 +29,17 @@ def _stop_children(cfg, children):
             try:
                 if len(children) > 1:
                     stop.callback(wait_for_exit, children[1], 25)
-                    atomic_json(cfg.root / "runtime/worker-stop.json", {"action": "stop"})
+                    atomic_json(runtime / "worker-stop.json", {"action": "stop"})
             finally:
-                atomic_json(cfg.root / "runtime/api-stop.json", {"action": "stop"})
+                atomic_json(runtime / "api-stop.json", {"action": "stop"})
 
 
 def main():
     cfg = Config.load()
     cfg.prepare()
+    runtime = cfg.root / "runtime"
     with ExitStack() as cleanup:
-        if not cleanup.enter_context(locks.try_exclusive(cfg.root / "runtime/instance.lock")):
+        if not cleanup.enter_context(locks.try_exclusive(runtime / "instance.lock")):
             raise SystemExit("此数据目录已有运行实例")
         from app.supervisor.backup import recover_maintenance
 
@@ -53,17 +54,18 @@ def main():
             recover_imports(recovery_db)
         finally:
             recovery_db.engine.dispose()
-        pid = cfg.root / "runtime/supervisor.pid"
+        pid = runtime / "supervisor.pid"
         cleanup.callback(pid.unlink, missing_ok=True)
         pid.write_text(str(os.getpid()))
         children = []
         from app.supervisor.lan import LANListeners
 
         lan = LANListeners(cfg.root)
-        cleanup.callback(_stop_children, cfg, children)
+        cleanup.callback(_stop_children, runtime, children)
         cleanup.callback(lan.stop)
-        (cfg.root / "runtime/lan-command.json").unlink(missing_ok=True)
-        shutdown = cfg.root / "runtime/stop-request.json"
+        command = runtime / "lan-command.json"
+        command.unlink(missing_ok=True)
+        shutdown = runtime / "stop-request.json"
         shutdown.unlink(missing_ok=True)
 
         def stop(*args):
@@ -72,22 +74,11 @@ def main():
         for signum in (signal.SIGTERM, signal.SIGINT):
             previous = signal.signal(signum, stop)
             cleanup.callback(signal.signal, signum, previous)
-        (cfg.root / "runtime/api-stop.json").unlink(missing_ok=True)
-        children.append(
-            subprocess.Popen(
-                runtime_command("api-admin"),
-                creationflags=0x08000000 if os.name == "nt" else 0,
-            )
-        )
-        (cfg.root / "runtime/worker-stop.json").unlink(missing_ok=True)
-        children.append(
-            subprocess.Popen(
-                runtime_command("worker"), creationflags=0x08000000 if os.name == "nt" else 0
-            )
-        )
+        for role, name in (("api-admin", "api"), ("worker", "worker")):
+            (runtime / f"{name}-stop.json").unlink(missing_ok=True)
+            children.append(subprocess.Popen(runtime_command(role), creationflags=NO_WINDOW))
         print("GuLuNote API: http://127.0.0.1:" + os.getenv("GULUNOTE_PORT", "8000"), flush=True)
-        command = cfg.root / "runtime/lan-command.json"
-        while all(p.poll() is None for p in children[:2]):
+        while all(p.poll() is None for p in children):
             if shutdown.exists():
                 shutdown.unlink()
                 stop()

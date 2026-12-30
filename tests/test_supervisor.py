@@ -127,7 +127,13 @@ def test_api_stop_file_uses_the_library_root(tmp_path, monkeypatch, role, custom
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(sys, "argv", [])
-    monkeypatch.setenv("GULUNOTE_LAN_BIND", "127.0.0.1")
+    monkeypatch.setenv("GULUNOTE_LAN_BIND", "127.0.0.2")
+    monkeypatch.delenv("GULUNOTE_BIND", raising=False)
+    monkeypatch.setenv("GULUNOTE_PORT", "8430")
+    if custom:
+        monkeypatch.setenv("GULUNOTE_LAN_PORT", "8431")
+    else:
+        monkeypatch.delenv("GULUNOTE_LAN_PORT", raising=False)
     if custom:
         monkeypatch.setenv("GULUNOTE_DATA_ROOT", "有空 格的目录")
     else:
@@ -141,3 +147,10 @@ def test_api_stop_file_uses_the_library_root(tmp_path, monkeypatch, role, custom
     with patch.object(Thread, "start", Thread.run), patch("time.sleep", side_effect=AssertionError):
         roles.main([role])
     assert server.should_exit is True
+    admin = role == "api-admin"
+    sys.modules["uvicorn"].Config.assert_called_once_with(
+        "app.main:admin" if admin else "app.main:lan",
+        factory=True, access_log=False, proxy_headers=False,
+        host="127.0.0.1" if admin else "127.0.0.2",
+        port=8430 if admin or not custom else 8431,
+    )

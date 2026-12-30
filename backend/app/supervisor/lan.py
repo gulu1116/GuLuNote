@@ -12,7 +12,7 @@ import time
 from app.core.types import uid
 from app.infrastructure.runtime_gate import atomic_json
 from app.platform.lan import addresses, network_status, public_port
-from app.platform.processes import reap, runtime_command
+from app.platform.processes import NO_WINDOW, reap, runtime_command
 
 RETRY_DELAY = 10
 
@@ -127,7 +127,7 @@ class LANListeners:
             try:
                 worker = subprocess.Popen(
                     runtime_command("api-lan"), env=env,
-                    creationflags=0x08000000 if os.name == "nt" else 0,
+                    creationflags=NO_WINDOW,
                 )
             except OSError:
                 self.retry_at[bind] = now + RETRY_DELAY

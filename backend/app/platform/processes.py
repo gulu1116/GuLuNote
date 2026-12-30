@@ -5,6 +5,8 @@ from pathlib import Path
 import subprocess
 import sys
 
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
 MODULES = {
     "supervisor": "app.supervisor.main",
     "worker": "app.worker.main",
@@ -48,7 +50,7 @@ def resource_root():
 
 
 def runtime_command(role, *args):
-    if role not in {*MODULES, "api-admin", "api-lan", "migrate", "alembic"}:
+    if role not in MODULES and role not in {"api-admin", "api-lan", "migrate", "alembic"}:
         raise ValueError("Unknown runtime role")
     if getattr(sys, "frozen", False):
         binary = Path(sys.executable).with_name("GuLuNote.Cli.exe")

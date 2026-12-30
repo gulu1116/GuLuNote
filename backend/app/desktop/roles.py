@@ -4,7 +4,7 @@ import os
 import runpy
 import sys
 
-from app.core.config import data_root
+from app.core.config import Config, data_root
 from app.platform.processes import MODULES
 from app.supervisor.migrations import alembic_config, upgrade
 
@@ -14,7 +14,6 @@ def migrate(*, initialize_empty=False, cfg=None):
     from app.supervisor.inventory import HEAD, schema
     from app.supervisor.validation import valid
     from app.modules import models
-    from app.core.config import Config
     from app.infrastructure.db import Database
     from app.modules.catalog.service import initialize
     from app.platform import locks
@@ -49,19 +48,20 @@ def main(argv=None):
     if not args:
         raise ValueError("Runtime role required")
     role, *values = args
-    sys.argv = [role, *values]
+    sys.argv = args
     if role in {"api-admin", "api-lan"}:
         import uvicorn
         import threading
         import time
 
+        admin = role == "api-admin"
+        port = os.getenv("GULUNOTE_PORT", "8000")
         config = uvicorn.Config(
-            "app.main:admin" if role == "api-admin" else "app.main:lan",
+            "app.main:admin" if admin else "app.main:lan",
             factory=True, access_log=False,
-            host=os.getenv("GULUNOTE_BIND", "127.0.0.1") if role == "api-admin" else os.environ["GULUNOTE_LAN_BIND"],
-            port=int(os.getenv("GULUNOTE_PORT", "8000") if role == "api-admin" else os.getenv("GULUNOTE_LAN_PORT", os.getenv("GULUNOTE_PORT", "8000"))),
+            host=os.getenv("GULUNOTE_BIND", "127.0.0.1") if admin else os.environ["GULUNOTE_LAN_BIND"],
+            port=int(port if admin else os.getenv("GULUNOTE_LAN_PORT", port)),
             proxy_headers=False,
-
         )
         server = uvicorn.Server(config)
         stop = data_root() / "runtime/api-stop.json"
@@ -77,7 +77,6 @@ def main(argv=None):
         server.run()
     elif role == "trial-schema" and not values:
         from sqlalchemy import inspect
-        from app.core.config import Config
         from app.infrastructure.db import Database
         from app.supervisor.inventory import HEAD
         from app.supervisor.validation import valid
