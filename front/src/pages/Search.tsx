@@ -54,7 +54,10 @@ export function Search() {
     [composing, setComposing] = useState(false),
     [recent, setRecent] = useState<string[]>(() => {
       try {
-        return JSON.parse(localStorage.getItem("gulunote.searches") || "[]");
+        const terms = JSON.parse(localStorage.getItem("gulunote.searches") || "[]");
+        return Array.isArray(terms)
+          ? terms.filter((term) => typeof term === "string")
+          : [];
       } catch {
         return [];
       }
