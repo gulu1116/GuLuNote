@@ -2,12 +2,13 @@
 
 from collections import defaultdict
 from datetime import date
+from functools import lru_cache
 from heapq import nsmallest
 from itertools import zip_longest
 from operator import itemgetter
 from urllib.parse import urlsplit
 
-from sqlalchemy import func, select
+from sqlalchemy import bindparam, func, select
 
 from app.core.types import digest
 from app.modules import features
@@ -86,78 +87,57 @@ def _habits(tx, rows, start, end, today):
     return result
 
 
-def _query(tx, kind, ids, question, limit, start, end, zone):
+@lru_cache(maxsize=16)
+def _query(kind, lookup, dated, unread):
+    """Only the statement shape is shared. Bind the library and all user data at execution."""
+    first, last = bindparam("first"), bindparam("last")
     if kind == "occasion":
-        table = occasions
-        query = select(
-            table.c.id,
-            table.c.revision,
-            table.c.title,
-            table.c.target_date,
-            table.c.mode,
-            table.c.recurrence,
-        ).where(table.c.state == "active")
-    elif kind == "habit":
-        table = goals
-        c = table.c
-        query = habits.schedules(start, end - DAY, c.title, c.revision, c.status).where(
-            c.status != "archived"
+        c = occasions.c
+        query = select(c.id, c.revision, c.title, c.target_date, c.mode, c.recurrence).where(
+            c.state == "active"
         )
+        order = None
+    elif kind == "habit":
+        c = goals.c
+        query = habits.schedules(first, last, c.title, c.revision, c.status).where(c.status != "archived")
+        order = c.position
     elif kind == "area":
-        table = areas
-        c = table.c
-        query = select(c.id, c.title, c.revision, c.next_step,
-                       func.left(c.description, 1501).label("description")).where(c.status == "Doing")
-    elif kind == "clip":
-        table = clips
+        c = areas.c
         query = select(
-            table.c.id,
-            table.c.title,
-            table.c.revision,
-            table.c.url,
-            table.c.media,
-            table.c.author,
-            table.c.progress,
-            table.c.status,
-            func.left(table.c.excerpt, 1501).label("body"),
-        ).where(table.c.archived.is_(False), table.c.note_id.is_(None), table.c.asset_id.is_(None))
-        if start:
-            query = query.where(
-                table.c.created_at >= midnight(start, zone),
-                table.c.created_at < midnight(end, zone),
-            )
-        if "待读" in question or "未读" in question:
-            query = query.where(table.c.status == "unread")
+            c.id, c.title, c.revision, c.next_step, func.left(c.description, 1501).label("description"),
+        ).where(c.status == "Doing")
+        order = c.updated_at.desc()
+    elif kind == "clip":
+        c = clips.c
+        query = select(
+            c.id, c.title, c.revision, c.url, c.media, c.author, c.progress, c.status,
+            func.left(c.excerpt, 1501).label("body"),
+        ).where(c.archived.is_(False), c.note_id.is_(None), c.asset_id.is_(None))
+        if dated:
+            query = query.where(c.created_at >= first, c.created_at < last)
+        if unread:
+            query = query.where(c.status == "unread")
+        order = c.created_at.desc()
     else:
         # Only independent, user-entered text. A fixed delivery can duplicate a deleted note.
-        table = outcomes
+        c = outcomes.c
         query = select(
-            table.c.id,
-            table.c.title,
-            table.c.revision,
-            table.c.delivered,
-            func.left(table.c.content, 1501).label("body"),
-        ).where(table.c.kind == "text")
-        if start:
-            query = query.where(table.c.delivered >= start, table.c.delivered < end)
-    query = query.where(table.c.library_id == tx.lid)
-    if ids:
-        query = query.where(table.c.id.in_(ids))
+            c.id, c.title, c.revision, c.delivered, func.left(c.content, 1501).label("body"),
+        ).where(c.kind == "text")
+        if dated:
+            query = query.where(c.delivered >= first, c.delivered < last)
+        order = c.delivered.desc()
+    query = query.where(c.library_id == bindparam("lid"))
+    if lookup:
+        query = query.where(c.id.in_(bindparam("ids", expanding=True)))
     else:
-        title = func.lower(table.c.title)
-        # Prefer an explicitly named area, habit or clipping over a more recent one.
-        query = query.order_by(
-            func.if_(func.locate(title, question) > 0, func.char_length(title), 0).desc()
-        )
-        if kind != "occasion":
-            order = {
-                "clip": clips.c.created_at.desc(),
-                "outcome": outcomes.c.delivered.desc(),
-                "habit": goals.c.position,
-                "area": areas.c.updated_at.desc(),
-            }
-            query = query.order_by(order[kind]).limit(limit)
-    return query.order_by(table.c.id)
+        title = func.lower(c.title)
+        # Prefer explicit names. Occasions need the complete set for recurrence ranking.
+        named = func.locate(title, bindparam("question")) > 0
+        query = query.order_by(func.if_(named, func.char_length(title), 0).desc())
+        if order is not None:
+            query = query.order_by(order).limit(bindparam("take"))
+    return query.order_by(c.id)
 
 
 def _matching(tx, kind, question, limit, today, start, end, ids=None, *, zone=None):
@@ -165,13 +145,23 @@ def _matching(tx, kind, question, limit, today, start, end, ids=None, *, zone=No
         zone = features.setting(tx.conn, tx.library, "timezone")
     if kind == "focus":
         return _focus(tx, start, end, zone)
-    query = _query(tx, kind, ids, question, limit, start, end, zone)
+    dated = bool(start and kind in ("clip", "outcome"))
+    unread = kind == "clip" and ("待读" in question or "未读" in question)
+    query = _query(kind, bool(ids), dated, unread)
+    args = dict(ids=list(ids)) if ids else dict(question=question, take=limit)
+    args["lid"] = tx.lid
+    if kind == "habit":
+        args.update(first=start, last=end - DAY)
+    elif dated and kind == "clip":
+        args.update(first=midnight(start, zone), last=midnight(end, zone))
+    elif dated:
+        args.update(first=start, last=end)
     if kind == "occasion":
-        with tx.conn.execute(query.execution_options(yield_per=64)) as rows:
+        with tx.conn.execute(query.execution_options(yield_per=64), args) as rows:
             return _nearest(rows.mappings(), None if ids else question, limit, today, start, end)
     if ids and kind in ("area", "clip", "outcome"):
-        return _read_text(tx, query, kind)
-    rows = tx.conn.execute(query).mappings().all()
+        return _read_text(tx, query, kind, args)
+    rows = tx.conn.execute(query, args).mappings().all()
     if not rows:
         return []
     if not ids:
@@ -227,8 +217,8 @@ def _nearest(rows, question, limit, today, start, end):
     return result
 
 
-def _read_text(tx, query, kind):
-    with tx.conn.execute(query.execution_options(yield_per=1)) as rows:
+def _read_text(tx, query, kind, args):
+    with tx.conn.execute(query.execution_options(yield_per=1), args) as rows:
         for row in rows.mappings():
             yield _text(kind, row)
 

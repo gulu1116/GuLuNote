@@ -169,6 +169,38 @@ def test_named_occasion_does_not_depend_on_an_unreadable_unrelated_record(client
             local_evidence(tx, "纪念日")
 
 
+def test_extra_reads_bind_each_question_library_range_and_id_list(client, db):
+    from app.modules.resources.schema import clips
+
+    old, new = [
+        submit(client, "clips", title=title, excerpt=title)["id"] for title in ("春分", "冬至")
+    ]
+    with db.engine.begin() as conn:
+        tx = locked_tx(db, conn)
+        conn.execute(clips.update().where(clips.c.id == old).values(
+            created_at=datetime(2026, 11, 23, 17), status="read",
+        ))
+        conn.execute(clips.update().where(clips.c.id == new).values(created_at=datetime(2026, 11, 24, 2)))
+
+        def read(question="", limit=1, ids=None, zone="Asia/Shanghai", ctx=tx):
+            rows = extras._matching(
+                ctx, "clip", question, limit, TODAY, TODAY, date(2026, 11, 25), ids, zone=zone,
+            )
+            return [e["source_id"] for e in rows]
+
+        assert read() == [new]
+        assert read("春分") == [old]
+        assert read("春分", zone="UTC") == [new]
+        assert read("未读", 2) == [new]
+        assert read(limit=2) == [new, old]
+        assert read(ids=[new]) == [new]
+        assert read(ids=[old, new]) == sorted([old, new])
+        assert not read(ids=[old], ctx=SimpleNamespace(conn=conn, lid=uid()))
+        conn.execute(clips.update().where(clips.c.id == old).values(archived=True))
+        assert not read(ids=[old])
+        assert read("春分") == [new]
+
+
 def test_clippings_and_text_only_outcomes(client, db):
     note = post(client, "/api/v1/notes", title="独立笔记", markdown="内部原文")
     task = post(client, "/api/v1/tasks", title="交付")
