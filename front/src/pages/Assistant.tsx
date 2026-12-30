@@ -572,7 +572,7 @@ export function Assistant() {
   const changesSession = !!sessionId && includeGlobal !== globalSession;
   const submit = async (retry?: string) => {
     const text = retry || trimmedQuestion;
-    if (!text || locked || !ready || empty) return;
+    if (!text || locked || !ready || empty || access !== recoveryScope()) return;
     const id = "draft-" + uid();
     const previous = changesSession ? undefined : sessionId || undefined;
     const run = begin(id, previous);
@@ -1198,11 +1198,14 @@ export function Assistant() {
                 type="button"
                 className="secondary"
                 onClick={() => {
+                  const current = () =>
+                    sessionId === activeSession.current && access === recoveryScope();
+                  if (!current()) return;
                   if (pending) pending.controller.abort();
                   else if (unanswered)
                     void write(`/ai/requests/${unanswered.id}/cancel`)
                       .then(() => {
-                        if (sessionId !== activeSession.current) return;
+                        if (!current()) return;
                         setEntries((old) =>
                           old.map((e) =>
                             e.id === unanswered.id ? { ...e, status: "cancelled" } : e,
@@ -1210,7 +1213,7 @@ export function Assistant() {
                         );
                       })
                       .catch((e) => {
-                        if (sessionId === activeSession.current) setError(e.message);
+                        if (current()) setError(e.message);
                       });
                 }}
               >

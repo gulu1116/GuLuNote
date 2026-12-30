@@ -387,6 +387,44 @@ it("stops the first outstanding reply in a restored transcript and keeps the res
   expect(stop()).toBeDefined();
 });
 
+it("does not submit an old question from controls rendered for another library", async () => {
+  await open();
+  page.ask.mockReset().mockResolvedValue({ text: "stale" });
+  page.scope = "other.epoch.1";
+  await act(async () => messages().submit("old input"));
+  expect(page.ask).not.toHaveBeenCalled();
+  expect(slot("textarea").value).toBe("local input");
+});
+
+it.each(["start", "done", "failure"])(
+  "ignores stale stop %s across a change of access",
+  async (phase) => {
+    setup();
+    page.api.mockResolvedValue({ items: [{ ...turn, state: "queued" }], next_before: null });
+    let finish!: () => void;
+    page.write.mockReset().mockImplementation(() =>
+      new Promise((resolve, reject) => {
+        finish = () => phase === "failure" ? reject(Error("stale stop")) : resolve({});
+      }),
+    );
+    await act(async () => root.render(<Chat />));
+    page.api.mockReturnValue(new Promise(() => {}));
+    if (phase === "start") page.scope = "lib.epoch.2";
+    await act(async () => {
+      nodes.find((e) => e.props?.children === "停止回答").props.onClick();
+    });
+    if (phase === "start") {
+      expect(page.write).not.toHaveBeenCalled();
+      return;
+    }
+    expect(page.write).toHaveBeenCalledExactlyOnceWith("/ai/requests/one/cancel");
+    page.scope = "lib.epoch.2";
+    await act(async () => finish());
+    expect(messages().entries[0].status).toBe("queued");
+    expect(nodes.some((e) => e.props?.message === "stale stop")).toBe(false);
+  },
+);
+
 it.each(["denied", "empty"])(
   "masks the current transcript and open source on %s while keeping local input",
   async (reason) => {

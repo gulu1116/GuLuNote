@@ -63,16 +63,24 @@ export async function confirmCodexLogin(method: "browser" | "device") {
   };
 }
 
+function checkQuestionAccess(access: string, featuresChanged = false) {
+  if (featuresChanged || access !== recoveryScope())
+    throw Error("权限已变化，请刷新并重新确认");
+}
+
 export async function waitAI(
   id: string,
   signal?: AbortSignal,
   onProgress?: (r: any) => void,
+  access = recoveryScope(),
 ) {
   try {
     const deadline = Date.now() + 300000;
     while (Date.now() < deadline) {
       if (signal?.aborted) throw new DOMException("已取消", "AbortError");
+      checkQuestionAccess(access);
       const r = await api("/ai/requests/" + id, { signal });
+      checkQuestionAccess(access);
       onProgress?.(r);
       if (r.state === "completed") return r;
       if (!aiRunning(r.state))
@@ -81,7 +89,7 @@ export async function waitAI(
     }
     throw Error("等待模型结果超时，可稍后在后台任务查看");
   } catch (e) {
-    if (signal?.aborted)
+    if (signal?.aborted && access === recoveryScope())
       await write("/ai/requests/" + id + "/cancel").catch(() => {});
     throw e;
   }
@@ -130,11 +138,15 @@ export async function askServer(
             ? { pdf_asset_ids: options.pdfIds, pdf_pages: options.pdfPages }
             : {}),
         };
+  // The provider lookup can outlive a restore, sign-in or change of grants.
+  const access = recoveryScope();
+  const version = capabilities()?.feature_state?.version;
   const providerId = options.providerId || savedProvider();
   if (!providerId) throw Error("请先在当前页面选择服务商；未配置时到设置添加。");
   const provider = (await api("/providers")).items.find(
     (p: any) => p.id === providerId,
   );
+  checkQuestionAccess(access, version !== capabilities()?.feature_state?.version);
   if (!provider) throw Error("所选服务商已删除，请重新选择");
   if (
     options.providerRevision &&
@@ -167,8 +179,9 @@ export async function askServer(
     { review: !!options.reviewBeforeSend, signal },
   );
   // 立即绑定回执，否则在首次轮询返回前停止回答，刷新后会丢失当前会话。
+  checkQuestionAccess(access);
   onProgress?.({ id: r.request_id, session_id: r.session_id, state: r.state });
-  const result = await waitAI(r.request_id, signal, onProgress);
+  const result = await waitAI(r.request_id, signal, onProgress, access);
   return {
     context: result.context_summary,
     requestId: result.id,

@@ -575,6 +575,110 @@ it("旧服务的完整缓存仍可离线打开，断网时不能谎报已固定�
   expect(result.notes[0].bodyLoaded).toBe(true);
 });
 
+it.each(["library", "epoch", "authorization", "management", "feature", "token"])(
+  "binds the question before provider lookup across a change of %s",
+  async (field) => {
+    const fetch = globalThis.fetch;
+    const sent: string[] = [];
+    vi.stubGlobal("fetch", async (url: string, options?: RequestInit) => {
+      if (url.endsWith("/bootstrap")) {
+        const { data } = await (await fetch(url, options)).json();
+        if (field === "library") data.library_id = "other";
+        if (field === "epoch") data.library_epoch = "restored";
+        if (field === "authorization") data.authorization_version = "2";
+        if (field === "management") data.capabilities.management = false;
+        if (field === "feature") data.capabilities.feature_state.version = "other";
+        data.csrf_token = "renewed";
+        return Response.json({ data });
+      }
+      if (url.endsWith("/providers")) {
+        await server.connect();
+        return Response.json({ data: { items: [{ id: "same", revision: "1" }] } });
+      }
+      sent.push(url.split("/ai/")[1]);
+      if (url.endsWith("/scope-preview"))
+        return Response.json({ data: { confirmation: "proof", expires: 123, previews: [{}] } });
+      if (url.endsWith("/questions"))
+        return Response.json({ data: { request_id: "r", session_id: "s", state: "queued" } });
+      return Response.json({ data: { id: "r", state: "completed", result_json: { answer: "done" } } });
+    });
+    const result = server.askServer(
+      "original", "all", new AbortController().signal, undefined, false, undefined,
+      { providerId: "same", providerRevision: "1" },
+    );
+    if (field === "token") {
+      await expect(result).resolves.toMatchObject({ text: "done" });
+      expect(sent).toEqual(["scope-preview", "questions", "requests/r"]);
+    } else {
+      const response = await result.catch((e) => e);
+      expect(sent).toEqual([]);
+      expect(response).toBeInstanceOf(Error);
+    }
+  },
+);
+
+it.each(["response", "stop"])(
+  "does not apply a late AI %s to a restored library",
+  async (action) => {
+    const fetch = globalThis.fetch;
+    const controller = new AbortController();
+    const progress = vi.fn(), cancelled = vi.fn();
+    vi.stubGlobal("fetch", async (url: string, options?: RequestInit) => {
+      if (url.endsWith("/ai/requests/r")) {
+        epoch = "restored";
+        await server.connect();
+        if (action === "stop") {
+          controller.abort();
+          throw new DOMException("stop", "AbortError");
+        }
+        return Response.json({ data: { id: "r", state: "completed" } });
+      }
+      if (url.endsWith("/cancel")) {
+        cancelled(JSON.parse(String(options?.body)).library_epoch);
+        return Response.json({ data: {} });
+      }
+      return fetch(url, options);
+    });
+    const result = await server.waitAI("r", controller.signal, progress).catch((e) => e);
+    expect(progress).not.toHaveBeenCalled();
+    expect(cancelled).not.toHaveBeenCalled();
+    expect(result).toBeInstanceOf(Error);
+  },
+);
+
+it("keeps a late receipt out of the new authorization's transcript", async () => {
+  const fetch = globalThis.fetch;
+  const progress = vi.fn(), read = vi.fn();
+  let changed = false;
+  vi.stubGlobal("fetch", async (url: string, options?: RequestInit) => {
+    if (url.endsWith("/providers"))
+      return Response.json({ data: { items: [{ id: "same", revision: "1" }] } });
+    if (url.endsWith("/ai/scope-preview"))
+      return Response.json({ data: { confirmation: "proof", expires: 123, previews: [{}] } });
+    if (url.endsWith("/ai/questions")) {
+      changed = true;
+      await server.connect();
+      return Response.json({ data: { request_id: "r", session_id: "s", state: "queued" } });
+    }
+    if (url.endsWith("/ai/requests/r")) {
+      read();
+      return Response.json({ data: { id: "r", state: "completed", result_json: { answer: "old" } } });
+    }
+    if (changed && url.endsWith("/bootstrap")) {
+      const { data } = await (await fetch(url, options)).json();
+      return Response.json({ data: { ...data, authorization_version: "2" } });
+    }
+    return fetch(url, options);
+  });
+  const result = await server.askServer(
+    "original", "all", new AbortController().signal, progress, false, undefined,
+    { providerId: "same" },
+  ).catch((e) => e);
+  expect(progress).not.toHaveBeenCalled();
+  expect(read).not.toHaveBeenCalled();
+  expect(result).toBeInstanceOf(Error);
+});
+
 it("sends with the visible account even if another tab changes the global selection", async () => {
   const baseFetch = globalThis.fetch;
   vi.stubGlobal("window", { confirm: () => true });
