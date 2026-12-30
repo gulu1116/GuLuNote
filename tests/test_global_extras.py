@@ -207,6 +207,36 @@ def test_clippings_and_text_only_outcomes(client, db):
     assert not lookup(db, "2021-02-10 的剪藏")
 
 
+def test_habit_evidence_retains_original_cutoff_and_only_last_31_dates(client, db, clock):
+    from datetime import timedelta
+
+    from app.modules.routines.schema import habit_checks
+
+    clock("2026-11-24T08:00")
+    first = date(2026, 10, 1)
+    goal_id = post(client, H, action="create", title="晨读", start_day=str(first))["id"]
+    post(client, H, action="create", title="次日开始", start_day="2026-11-02")
+    with db.engine.begin() as conn:
+        tx = locked_tx(db, conn)
+        conn.execute(habit_checks.insert(), [
+            dict(library_id=tx.lid, habit_id=goal_id, day=first + timedelta(days=i), remark="不发送")
+            for i in range(33)
+        ])
+        # Rechecking a saved period can see later checks than its original 'today'.
+        today = date(2026, 10, 20)
+        args = (tx, "habit", "打卡", 8, today, first)
+        item, = extras._matching(*args, date(2026, 11, 2))
+        assert "计划 32 天，截至 2026-10-20 应打卡 20 天，已打卡 32 天。" in item["excerpt"]
+        dates = item["excerpt"].split("最近打卡日期：")[1].split("、")
+        assert dates == [str(first + timedelta(days=i)) for i in range(1, 32)]
+        assert item["metadata_json"]["partial"] and "不发送" not in str(item)
+        shorter, = extras._matching(*args, date(2026, 11, 1))
+        assert not shorter["metadata_json"]["partial"]
+        verify = extras.validator(tx, [item, shorter])
+        assert verify(item) and verify(shorter)
+        assert not verify(dict(item, excerpt=shorter["excerpt"]))
+
+
 def test_focus_and_habits_recent_review_and_purge(client, db, clock):  # noqa: F811
     clock("2026-11-23T23:50")
     key = post(client, F, action="start")["id"]

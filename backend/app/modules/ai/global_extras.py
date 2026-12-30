@@ -63,29 +63,26 @@ def _habits(tx, rows, start, end, today):
         tx.conn, tx.lid, habit_checks.c.habit_id.in_([r["id"] for r in rows]),
         habit_checks.c.day >= start, habit_checks.c.day < end,
     )
+    last = end - DAY
+    period = dict(start=str(start), end=str(end), today=str(today))
     result = []
     for row in rows:
-        days = list(habits.planned_days(row, start, end - DAY))
-        hits = [d for d in days if d in checked[row["id"]]]
-        due = sum(d <= today for d in days)
+        dates = checked.get(row["id"], ())
+        hits = []
+        total = due = 0
+        for total, day in enumerate(habits.planned_days(row, start, last), 1):
+            if day <= today:
+                due = total
+            if day in dates:
+                hits.append(day)
         state = "暂停中" if row["status"] == "paused" else "启用"
         text = (
-            f"习惯：{row['title']}（{state}）\n{start} 至 {end - DAY} 计划 {len(days)} 天，"
+            f"习惯：{row['title']}（{state}）\n{start} 至 {last} 计划 {total} 天，"
             f"截至 {today} 应打卡 {due} 天，已打卡 {len(hits)} 天。"
         )
         if hits:
             text += "\n最近打卡日期：" + "、".join(map(str, hits[-31:]))
-        result.append(
-            _item(
-                "habit",
-                row,
-                text,
-                start=str(start),
-                end=str(end),
-                today=str(today),
-                partial=len(hits) > 31,
-            )
-        )
+        result.append(_item("habit", row, text, **period, partial=len(hits) > 31))
     return result
 
 
@@ -103,10 +100,8 @@ def _query(tx, kind, ids, question, limit, start, end, zone):
     elif kind == "habit":
         table = goals
         c = table.c
-        query = select(c.id, c.title, c.revision, c.status, c.start_day, c.end_day, c.rules, c.breaks).where(
-            table.c.status != "archived",
-            table.c.start_day < end,
-            table.c.end_day.is_(None) | (table.c.end_day >= start),
+        query = habits.schedules(start, end - DAY, c.title, c.revision, c.status).where(
+            c.status != "archived"
         )
     elif kind == "area":
         table = areas

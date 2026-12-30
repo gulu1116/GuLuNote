@@ -63,6 +63,13 @@ def _goals(lid, *columns):
     return select(*columns).where(h.c.library_id == lid).order_by(*_ORDER)
 
 
+def schedules(start, end, *details):
+    """Select overlapping schedules, inclusive. Callers add library and visibility filters."""
+    return select(*_SCHEDULE, *details).where(
+        h.c.start_day <= end, h.c.end_day.is_(None) | (h.c.end_day >= start),
+    )
+
+
 def _neighbor_query(up):
     """Read the selected row first, then at most one neighbor in index order."""
     anchor = h.alias()
@@ -192,10 +199,7 @@ def summary(conn, lid, zone, start, end, *, totals_only=False):
     end = min(end, today)
     if totals_only:
         # Period totals have no per-target history or display order.
-        query = select(*_SCHEDULE).where(
-            h.c.library_id == lid, h.c.start_day <= end,
-            h.c.end_day.is_(None) | (h.c.end_day >= start),
-        )
+        query = schedules(start, end).where(h.c.library_id == lid)
         scope = c.c.day.between(start, end)
     else:
         query = _goals(lid, *_SCHEDULE, h.c.title, h.c.area_id)
