@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse
 
 from app.core.types import iso
 from app.infrastructure import lan_scope
+from app.infrastructure.db import row_dicts
 from app.infrastructure.uow import access
 from app.operations import transact
 
@@ -35,10 +36,8 @@ def response(request, data, epoch=None, status=200, replayed=False):
 
 def response_rows(rows, *, utc=(), **extra):
     """Encode each row once. Only the designated UTC fields use fixed microseconds and Z."""
-    keys = tuple(rows.keys())
     data = []
-    for row in rows:
-        item = dict(zip(keys, row, strict=True))
+    for item in row_dicts(rows):
         for key, value in item.items():
             if key in utc:
                 item[key] = iso(value)

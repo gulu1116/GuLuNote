@@ -7,6 +7,7 @@ from sqlalchemy.dialects.mysql import insert
 
 from app.core.errors import require
 from app.core.types import now
+from app.infrastructure.db import row_dicts
 from app.infrastructure.schema import id_key
 from app.modules.reminders import service as reminders
 from app.modules.tasks.graph import task_event
@@ -114,7 +115,7 @@ def move_children(tx, pid, rows, history, *, undo=None):
         query = select(projects.c.revision, *reminders.schedule_fields(projects)).where(
             projects.c.library_id == tx.lid, projects.c.id.in_(ids)
         )
-        owners = {p["id"]: dict(p) for p in tx.conn.execute(query).mappings()}
+        owners = {p["id"]: p for p in row_dicts(tx.conn.execute(query))}
         if undo:
             owners[pid] = dict(undo)
     scheduled = reminders.rows(tx.conn, tx.library, "project", owners) if owners else {}

@@ -5,7 +5,7 @@ from trash_commands import recycle
 from asset_commands import upload
 
 
-def test_upload_hash_replay_and_history(client, db):
+def test_upload_hash_replay_and_history(client, db, sql_calls):
     c = client
     nid = post(c, "/notes").json()["data"]["id"]
     u = post(
@@ -28,9 +28,11 @@ def test_upload_hash_replay_and_history(client, db):
     assert c.get(f"/api/v1/assets/{aid}/download").content == b"picture"
 
     def check_lists(visible):
+        sql_calls.clear()
         listed = c.get(f"/api/v1/notes/{nid}/assets").json()["data"]["items"]
         catalog = c.get("/api/v1/sync/catalog").json()["data"]["assets"]
         bundle = c.get("/api/v1/sync/note-bundles", params={"note_ids": nid}).json()["data"]
+        assert all("assets.storage_key" not in sql for sql in sql_calls)
         assert catalog == bundle["assets"] == listed
         assert [item["id"] for item in listed] == ([aid] if visible else [])
         assert all("storage_key" not in item and isinstance(item["created_at"], str) for item in listed)

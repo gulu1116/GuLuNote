@@ -9,6 +9,7 @@ import os
 from sqlalchemy import select, update, delete
 from app.core.types import uid, now, iso
 from app.core.errors import require
+from app.infrastructure.db import library_rows, row_dicts
 from app.infrastructure.schema import alembic_version, id_key
 from app.modules.notes import read as notes
 from app.modules.notes.schema import notes as nt
@@ -64,19 +65,12 @@ def create_export(tx, cmd, db=None):
         note["path"] = [f["name"] for f in paths.get(note["folder_id"], ())[base_depth:]]
     expand_diaries(tx.conn, tx.lid, snapshots)
     tid = uid()
-    aa = [
-        dict(a)
-        for a in tx.conn.execute(
-            select(assets).where(
-                assets.c.library_id == tx.lid,
-                assets.c.owner_note_id.in_(ids),
-                assets.c.state == "ready",
-            )
-        ).mappings()
-    ]
-    for a in aa:
-        a["created_at"] = iso(a["created_at"])
-    add_refs(tx, "export", tid, (a["id"] for a in aa))
+    originals = library_rows(
+        tx.conn, tx.lid, assets, assets.c.owner_note_id.in_(ids), assets.c.state == "ready",
+    )
+    for asset in originals:
+        asset["created_at"] = iso(asset["created_at"])
+    add_refs(tx, "export", tid, (a["id"] for a in originals))
     jid = enqueue(tx, "export", {"transfer_id": tid}, "export:" + cmd.operation_id)
     tx.conn.execute(
         transfers.insert().values(
@@ -88,7 +82,7 @@ def create_export(tx, cmd, db=None):
             payload_json={
                 "project": project,
                 "notes": snapshots,
-                "assets": aa,
+                "assets": originals,
                 "include_assets": cmd.include_assets,
             },
             job_id=jid,
@@ -172,29 +166,25 @@ def export(db, job):
         pdf = t["kind"] == "note_pdf"
         payload = t["payload_json"]
         schema = None if pdf else c.scalar(alembic_version.select())
-        aa = payload.get("assets")
-        if aa is None:
-            aa = [
-                dict(a)
-                for a in c.execute(
-                    select(assets).where(
-                        assets.c.owner_note_id.in_([n["id"] for n in payload["notes"]]),
-                        assets.c.state == "ready",
-                    )
-                ).mappings()
-            ]
+        originals = payload.get("assets")
+        if originals is None:
+            query = select(assets).where(
+                assets.c.owner_note_id.in_([n["id"] for n in payload["notes"]]),
+                assets.c.state == "ready",
+            )
+            originals = list(row_dicts(c.execute(query)))
 
     suffix = ".pdf" if pdf else ".zip"
     key = tid + suffix
     out = db.config.root / "exports" / (tid + "-" + job["lease_token"] + ".staging" + suffix)
     if pdf:
         if payload["include_assets"]:
-            for asset in aa:
+            for asset in originals:
                 require(file_sha256(db.asset_root / asset["storage_key"]) == asset["sha256"],
                         "FILE_CORRUPT", "附件完整性校验失败", 422)
         render_pdf(tid, out)
     else:
-        write_archive(db, out, payload, aa, schema)
+        write_archive(db, out, payload, originals, schema)
 
     def finish(tx, _permissions):
         check_notes(tx.conn, tx.lid, payload["notes"])

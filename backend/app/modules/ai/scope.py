@@ -12,6 +12,7 @@ from app.platform.files import file_sha256
 from app.core.types import digest, digest_items
 from app.core.errors import Problem, require
 from app.infrastructure import lan_scope
+from app.infrastructure.db import row_dicts
 from app.infrastructure.schema import id_key, jobs
 from app.infrastructure.uow import internal, access
 from app.modules import features
@@ -248,8 +249,8 @@ def _review_sources(tx, db, job_id, payload, state, split, *, row=None):
         meta.update(rule_id=rule["id"], rule_revision=rule["revision"])
     view, prompt, folders = describe(tx, prepared, payload["feature_version"], split=split)
     originals(db, ev)
-    stored = [dict(e) for e in tx.conn.execute(select(citations).where(
-        citations.c.request_id == row["id"]).order_by(citations.c.evidence_id)).mappings()]
+    query = select(citations).where(citations.c.request_id == row["id"]).order_by(citations.c.evidence_id)
+    stored = list(row_dicts(tx.conn.execute(query)))
     if row["scope_json"].get("include_global"):
         stored.sort(key=lambda e: int(e["evidence_id"][1:]))
     require(frozen["digest"] == digest(view) and frozen["payloads"] == view["payloads"] and ev == stored

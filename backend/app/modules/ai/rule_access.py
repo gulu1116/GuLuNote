@@ -6,6 +6,7 @@ from sqlalchemy import select
 
 from app.core.errors import require
 from app.core.types import digest
+from app.infrastructure.db import row_dicts
 from app.modules import features
 from app.modules.catalog.queries import paths_for
 from .schema import providers, rules
@@ -74,10 +75,8 @@ def approvals(tx, candidates, state=None):
     if not active:
         return
     ids = {r["provider_id"] for r, _ in active}
-    configs = tx.conn.execute(select(providers).where(
-        providers.c.id.in_(ids), providers.c.library_id == tx.lid
-    )).mappings()
-    configs = {p["id"]: dict(p) for p in configs}
+    query = select(providers).where(providers.c.id.in_(ids), providers.c.library_id == tx.lid)
+    configs = {p["id"]: p for p in row_dicts(tx.conn.execute(query))}
     folders = paths_for(tx.conn, tx.lid, (fid for r, _ in active for fid in _folders(r)), unavailable="skip")
     version = (state or features.read(tx.conn, tx.library)[1])["version"]
     for rule, token in active:

@@ -1,6 +1,10 @@
 from sqlalchemy import select
 from app.core.types import iso
+from app.infrastructure.db import row_dicts
 from .schema import assets, refs
+
+
+_PUBLIC_COLUMNS = tuple(col for col in assets.c if col is not assets.c.storage_key)
 
 
 def linked_note_asset(*conditions):
@@ -11,11 +15,8 @@ def linked_note_asset(*conditions):
 
 
 def public_assets(conn, query):
-    rows = conn.execute(query.where(linked_note_asset())).mappings()
-    result = []
-    for row in rows:
-        item = dict(row)
-        item.pop("storage_key")
+    rows = conn.execute(query.with_only_columns(*_PUBLIC_COLUMNS).where(linked_note_asset()))
+    result = list(row_dicts(rows))
+    for item in result:
         item["created_at"] = iso(item["created_at"])
-        result.append(item)
     return result

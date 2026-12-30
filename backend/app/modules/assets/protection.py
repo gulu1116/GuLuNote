@@ -7,6 +7,7 @@ from sqlalchemy import delete, func, literal, select, update
 from app.core.types import Command, digest
 from app.core.errors import require
 from app.http import response, write_command
+from app.infrastructure.db import row_dicts
 from app.modules.notes import read as notes
 from app.modules.notes.previews import issue, matches
 from app.modules.notes.proofs import note_proof
@@ -196,10 +197,12 @@ def register(app):
         with db.read_library() as (conn, lib):
             lid = lib["id"]
             notes.require_notes(conn, lid, id)
-            rows = conn.execute(select(assets.c.id, assets.c.original_name).where(
+            query = select(assets.c.id, assets.c.original_name).where(
                 assets.c.library_id == lid, assets.c.owner_note_id == id, assets.c.state == "ready",
-                assets.c.id.not_in(select(refs.c.asset_id)))).mappings().all()
-        return response(request, {"items":[dict(r) for r in rows]})
+                assets.c.id.not_in(select(refs.c.asset_id)),
+            )
+            items = list(row_dicts(conn.execute(query)))
+        return response(request, {"items": items})
 
     @app.post("/api/v1/deletion-previews/originals")
     def preview(cmd: Review, request: Request):

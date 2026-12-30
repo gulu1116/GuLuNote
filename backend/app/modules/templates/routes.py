@@ -7,6 +7,7 @@ from pydantic import Field
 from sqlalchemy import select, update
 from app.core.errors import require
 from app.core.types import Input, Expected, now, uid, name_parts
+from app.infrastructure.db import row_dicts
 from app.infrastructure.edit import check, library_proof
 from app.modules.notes.proofs import note_proof
 from app.http import response, write_command
@@ -172,11 +173,11 @@ def register(app):
             items = select(*(col for col in t.c if col.name != "updated_at")).where(
                 t.c.library_id == lid
             ).order_by(t.c.updated_at.desc())
-            folders_list = [dict(row) for row in c.execute(choices).mappings()]
+            folders_list = list(row_dicts(c.execute(choices)))
             return response(
                 request,
                 dict(
-                    items=[dict(row) for row in c.execute(items).mappings()],
+                    items=list(row_dicts(c.execute(items))),
                     folders=folders_list,
                     proof=token,
                     nearest=nearest,

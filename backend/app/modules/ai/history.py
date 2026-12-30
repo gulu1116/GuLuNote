@@ -3,6 +3,7 @@
 from collections import defaultdict
 
 from sqlalchemy import and_, case, func, select
+from app.infrastructure.db import row_dicts
 from app.infrastructure.uow import ReadContext
 from app.core.errors import Problem, require
 from app.core.types import canonical, iso
@@ -146,8 +147,9 @@ def grouped_citations(conn, request_ids, *fields, source_kind=None, check_only=F
     query = select(c.request_id, *fields) if fields else select(citations)
     if source_kind:
         query = query.where(citations.c.source_kind == source_kind)
-    for row in conn.execute(query.where(citations.c.request_id.in_(request_ids))).mappings():
-        evidence[row["request_id"]].append(dict(row))
+    rows = conn.execute(query.where(c.request_id.in_(request_ids)))
+    for row in row_dicts(rows):
+        evidence[row["request_id"]].append(row)
     return evidence
 
 
