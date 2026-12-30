@@ -108,7 +108,7 @@ def register(app):
         from app.modules.notes.proofs import note_proofs
         from app.modules.assets.queries import public_assets
         from app.modules.assets.schema import assets
-        from app.modules.catalog.queries import blocked_descendants, tag_details
+        from app.modules.catalog.queries import blocked_descendants, sync_tags
         from app.modules.catalog.schema import folders
 
         ids = sorted(set(note_ids.split(",")))
@@ -134,7 +134,7 @@ def register(app):
                 if not rows:
                     return response(request, {"notes": [], "versions": [], "assets": []})
                 visible = [n["id"] for n in rows]
-                labels = tag_details(c, visible, tag_library=None)
+                labels = sync_tags(c, visible)
                 tx = SignedSnapshot(db, c, library)
                 for n, proof in zip(rows, note_proofs(tx, rows), strict=True):
                     n.update(labels[n["id"]], tree_revision=str(tx.head["tree_revision"]), **proof)

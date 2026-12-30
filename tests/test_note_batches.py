@@ -468,6 +468,35 @@ def test_trash_checks_current_links_once_for_the_whole_selection(client, db, sql
     assert reads[0] == reads[1]
 
 
+def test_batch_records_sorted_visible_tag_ids_and_preserves_unrelated_links(client, db):
+    from app.core.types import name_parts
+    from app.infrastructure.schema import events
+    from app.modules.catalog.schema import tags
+
+    row = post(client, "/notes", title="原文").json()["data"]
+    lid, nid, foreign = row["library_id"], row["id"], uid()
+    a, b, c, other, lost = sorted(uid() for _ in range(5))
+    with db.engine.begin() as conn:
+        for tid, owner in [(a, lid), (b, lid), (c, lid), (other, foreign)]:
+            name, key, hashed = name_parts(tid)
+            conn.execute(tags.insert().values(id=tid, revision=1, library_id=owner,
+                                             name=name, name_key=key, name_key_hash=hashed))
+        conn.execute(note_tags.insert(), [dict(library_id=foreign if tid == c else lid, note_id=nid, tag_id=tid)
+                                          for tid in (lost, other, c, a, b)])
+    preview = post(client, "/notes/batch-preview", library_id=lid, action="remove",
+                   selected={nid: "1"}, target=b).json()["data"]
+    bid, op = preview["batch_id"], uid()
+    assert post(client, "/notes/batch", library_id=lid, batch_id=bid, note_ids=[nid],
+                operation_id=op).json()["data"]["items"] == {nid: "success"}
+    with db.engine.connect() as conn:
+        assert conn.scalar(select(events.c.delta).where(events.c.operation_id == op)) == {
+            "tag_ids": [[a, b, c], [a, c]], "batch_id": bid,
+        }
+        assert dict(conn.execute(select(note_tags.c.tag_id, note_tags.c.library_id)).all()) == {
+            a: lid, c: foreign, other: lid, lost: lid,
+        }
+
+
 def test_existing_tag_batch_keeps_rejected_item_unchanged_across_chunks(client, db, monkeypatch, sql_calls):
     from app.core.errors import Problem
     from app.infrastructure.schema import changes, events
@@ -506,6 +535,7 @@ def test_existing_tag_batch_keeps_rejected_item_unchanged_across_chunks(client, 
     result = post(client, "/notes/batch", **cmd).json()["data"]
     assert result["items"] == {nid: "REVISION_CONFLICT" if nid == rejected else "success" for nid in ids}
     assert sum(stmt.startswith("UPDATE notes SET") for stmt in sql_calls) == 2
+    assert not any("tags.name " in stmt for stmt in sql_calls if "note_tags" in stmt)
     assert post(client, "/notes/batch", **cmd).json()["data"] == result
     assert post(client, "/notes/batch", **dict(cmd, operation_id=uid())).json()["data"] == result
 

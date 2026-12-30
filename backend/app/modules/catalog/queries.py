@@ -143,7 +143,7 @@ def tag_links(lid, ids, *columns):
     ).where(note_tags.c.note_id.in_(ids)).order_by(note_tags.c.tag_id)
 
 
-def _note_tags(ids, *columns):
+def linked_tags(ids, *columns):
     return select(note_tags.c.note_id, *columns).join(
         tags, tags.c.id == note_tags.c.tag_id
     ).where(note_tags.c.note_id.in_(ids))
@@ -152,7 +152,7 @@ def _note_tags(ids, *columns):
 def tag_names(conn, ids, *, link_library, by_name=True):
     names = {nid: [] for nid in ids}
     if names:
-        query = _note_tags(names, tags.c.name)
+        query = linked_tags(names, tags.c.name)
         if link_library is not None:
             query = query.where(note_tags.c.library_id == link_library)
         if by_name:
@@ -162,16 +162,10 @@ def tag_names(conn, ids, *, link_library, by_name=True):
     return names
 
 
-def tag_details(conn, ids, *, tag_library):
-    """Edit views order library tags by ID. Sync keeps the original join order.
-    Both omit dangling links from display. Proofs still cover the raw links.
-    """
+def sync_tags(conn, ids):
+    """Keep the original join order. Proofs separately cover the raw links."""
     labels = {nid: {"tags": [], "tag_ids": []} for nid in ids}
-    if labels:
-        query = _note_tags(labels, tags.c.id, tags.c.name)
-        if tag_library is not None:
-            query = query.where(tags.c.library_id == tag_library).order_by(tags.c.id)
-        for nid, tid, name in conn.execute(query):
-            labels[nid]["tags"].append(name)
-            labels[nid]["tag_ids"].append(tid)
+    for nid, tid, name in conn.execute(linked_tags(labels, tags.c.id, tags.c.name)):
+        labels[nid]["tags"].append(name)
+        labels[nid]["tag_ids"].append(tid)
     return labels
