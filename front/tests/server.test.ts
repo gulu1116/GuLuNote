@@ -1161,6 +1161,23 @@ it("keeps each reverse page authoritative during unlink and concurrent refresh",
   expect(fail).not.toHaveBeenCalled();
 });
 
+it("checks conflicts and grants before reusing a task as its own selection", async () => {
+  const { noteTaskRows, noteTaskVersion } = await import("../src/data/tasks");
+  mockTasks();
+  const task = (await server.loadServer()).tasks[0];
+  const rows = noteTaskRows("A", [task], []);
+  const edges = vi.spyOn(task.links!, "some");
+  expect(rows.available(task)).toBe(true);
+  expect(edges).not.toHaveBeenCalled();
+  edges.mockRestore();
+  expect(rows.available({ ...task })).toBe(true);
+  expect(rows.available({ ...task, links: [] })).toBe(false);
+  const denied = { ...task, editToken: "" };
+  expect(noteTaskRows("A", [denied], []).available(denied)).toBe(false);
+  const known = new Set([noteTaskVersion("A", task)]);
+  expect(noteTaskRows("A", [task], [], false, [], known).available(task)).toBe(false);
+});
+
 it("only enriches a reverse member from a newer linked row in the same scope", async () => {
   const { noteTaskRows } = await import("../src/data/tasks");
   mockTasks();

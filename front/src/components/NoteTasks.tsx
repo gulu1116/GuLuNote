@@ -125,9 +125,16 @@ export function NoteTasks({
   }
   // 已判冲突的选择不能在下一轮首、续页待取时重新生效。
   const [rejected, setRejected] = useState<Task[]>([]);
-  const valid = selected.filter(
-    (task) => usable(task) && !rejected.includes(task),
-  );
+  // 一项只允许勾选一次。保留原对象供提交前核对，null 表示仍勾选但已失效。
+  const blocked = new Set(rejected);
+  const chosen = new Map<string, Task | null>();
+  let removed = 0, unavailable = 0;
+  for (const task of selected) {
+    const valid = usable(task) && !blocked.has(task);
+    chosen.set(task.id, valid ? task : null);
+    if (!valid) unavailable++;
+    else if (linked(task, id)) removed++;
+  }
   // 续页或另一项提交可能在确认期间改变候选。每次写入前再核对原选择。
   const canSubmit = useRef<(task: Task, restoring: boolean) => boolean>(
     () => false,
@@ -136,11 +143,11 @@ export function NoteTasks({
     const stale = selected.filter((task) => {
       const current = rows.get(task.id);
       return (
-        rejected.includes(task) ||
+        blocked.has(task) ||
         conflicts.has(task.id) ||
         (current &&
           BigInt(current.revision ?? 0) >= BigInt(task.revision ?? 0) &&
-          !usable(task))
+          chosen.get(task.id) === null)
       );
     });
     if (
@@ -151,7 +158,7 @@ export function NoteTasks({
     canSubmit.current = (task, restoring) =>
       restoring
         ? !selected.length && undo.includes(task) && usable(task)
-        : valid.includes(task);
+        : chosen.get(task.id) === task;
     return () => {
       canSubmit.current = () => false;
     };
@@ -183,7 +190,7 @@ export function NoteTasks({
     mode === "api" && view === "linked" ? members : [...rows.values()];
   if (view === "recent")
     all.sort((a, b) => recent.indexOf(a.id) - recent.indexOf(b.id));
-  const chosen = (task: Task) => selected.some((s) => s.id === task.id);
+  const term = query.trim().toLowerCase();
   const shown = all.filter(
     (t) =>
       (view === "recent"
@@ -195,21 +202,20 @@ export function NoteTasks({
             : view === "open"
               ? !t.done
               : view === "selected"
-                ? chosen(t)
+                ? chosen.has(t.id)
                 : true) &&
-      t.title.toLowerCase().includes(query.trim().toLowerCase()),
+      t.title.toLowerCase().includes(term),
   );
-  const removed = valid.filter((t) => linked(t, id));
-  const unavailable = selected.length - valid.length;
   const pendingUndo = (task: Task) =>
     mode === "api" && !invalid && pendingLinkUndo(task, id);
   // 其它过期项不能挡住未决项查号，也不能跟着这次核对一起发出。
-  const pending = undo.find(pendingUndo);
+  const waiting = undo.filter(pendingUndo);
+  const pending = waiting[0];
   const undoList = pending ? [pending] : undo;
   const blockedUndo = !pending && !undo.every(usable);
   const feedback = taskUndoFeedback(
     undo,
-    pending ? undo.filter(pendingUndo) : [],
+    waiting,
     usable,
     undoRejected.length,
     result && "checked" in result ? result : undefined,
@@ -404,12 +410,12 @@ export function NoteTasks({
             <div className="file-row" key={taskKey(task)}>
               <label>
                 <input
-                  disabled={busy || (!chosen(task) && !usable(task))}
+                  disabled={busy || (!chosen.has(task.id) && !usable(task))}
                   type="checkbox"
-                  checked={chosen(task)}
+                  checked={chosen.has(task.id)}
                   onChange={() =>
                     setSelected(
-                      chosen(task)
+                      chosen.has(task.id)
                         ? selected.filter((t) => t.id !== task.id)
                         : [...selected, task],
                     )
@@ -425,7 +431,7 @@ export function NoteTasks({
                       : "可关联"}
               </label>
               {(conflicts.has(task.id) ||
-                (chosen(task) && !valid.some((t) => t.id === task.id))) && (
+                chosen.get(task.id) === null) && (
                 <button disabled={busy} onClick={() => refresh(task)}>
                   刷新事项
                 </button>
@@ -452,8 +458,8 @@ export function NoteTasks({
             <MoreTasks />
           )}
           <p>
-            逐项提交 · 新增 {valid.length - removed.length} · 重复项已合并 ·
-            解除 {removed.length} · 不可用 {unavailable}
+            逐项提交 · 新增 {selected.length - unavailable - removed} · 重复项已合并 ·
+            解除 {removed} · 不可用 {unavailable}
           </p>
           {!!unavailable && (
             <p role="alert">
@@ -467,7 +473,7 @@ export function NoteTasks({
               className="text-button"
               onClick={() => setSelected(selected.filter((s) => s.id !== t.id))}
             >
-              {!valid.includes(t) ? "不可用" : linked(t, id) ? "解除" : "新增"}
+              {!chosen.get(t.id) ? "不可用" : linked(t, id) ? "解除" : "新增"}
               「{t.title}」 ×
             </button>
           ))}

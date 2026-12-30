@@ -290,6 +290,7 @@ export async function checkRemoval(
 
 export function pendingLinkUndo(task: Task, noteId: string) {
   if (
+    !pending.size ||
     !task.editToken ||
     !task.revision ||
     !task.scope?.library_id ||
@@ -560,9 +561,10 @@ export function noteTaskRows(
       !!current &&
       !conflicts.has(task.id) &&
       !!task.editToken &&
-      task.editToken === current.editToken &&
-      taskKey(task) === taskKey(current) &&
-      linkedToNote(task, noteId) === linkedToNote(current, noteId)
+      (task === current ||
+        (task.editToken === current.editToken &&
+          taskKey(task) === taskKey(current) &&
+          linkedToNote(task, noteId) === linkedToNote(current, noteId)))
     );
   }
   return {
