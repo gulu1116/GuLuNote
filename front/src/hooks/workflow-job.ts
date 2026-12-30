@@ -1,5 +1,6 @@
-import { useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { api, write, getLibraryEpoch, recoveryScope, subscribeSession } from "../data/session";
+import { useEffect, useLayoutEffect, useState } from "react";
+import { api, write, getLibraryEpoch } from "../data/session";
+import { useAccessView } from "./access-view";
 import { writeRecoverable } from "../data/requests";
 import { useLatest } from "./latest";
 import { useSubmission } from "./submission";
@@ -25,9 +26,7 @@ export type WorkflowJob = AIRequest & {
 
 export function useWorkflowJob(context: string) {
   const key = "gulunote.workflow." + getLibraryEpoch() + "." + context;
-  const access = useSyncExternalStore(subscribeSession, recoveryScope, recoveryScope);
-  const view = useMemo(() => ({ active: false }), [key, access]);
-  const current = () => view.active && access === recoveryScope();
+  const { current } = useAccessView(key);
   const storedId = () => {
     try {
       return localStorage.getItem(key) || "";
@@ -41,13 +40,11 @@ export function useWorkflowJob(context: string) {
   const [request, setRequest] = useState<{ id: string }>();
   const active = useLatest(request);
   useLayoutEffect(() => {
-    view.active = true;
     setRequest({ id: storedId() });
     setJob(undefined);
     setError("");
     setStorageNotice("");
-    return () => { view.active = false; };
-  }, [view]);
+  }, [current]);
   useEffect(() => {
     if (!request?.id) return;
     const { id } = request;

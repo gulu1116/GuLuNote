@@ -1,5 +1,6 @@
-import { useLayoutEffect, useMemo, useSyncExternalStore } from "react";
-import { api, recoveryScope, subscribeSession } from "../data/session";
+import { useLayoutEffect, useMemo } from "react";
+import { api } from "../data/session";
+import { useAccessView } from "./access-view";
 
 // Manual reloads and 2s ticks can overlap. Show an earlier response until a
 // newer one actually arrives, and discard results from a replaced view.
@@ -7,19 +8,9 @@ export function useItemPoll<T>(
   path: string,
   apply: (items: T[] | undefined, error: string) => void,
 ) {
-  const access = useSyncExternalStore(subscribeSession, recoveryScope, recoveryScope);
-  const view = useMemo(
-    () => ({ active: false, issued: 0, shown: 0 }),
-    [path, access],
-  );
-  useLayoutEffect(() => {
-    view.active = true;
-    return () => {
-      view.active = false;
-      view.shown = view.issued;
-    };
-  }, [view]);
-  const current = () => view.active && access === recoveryScope();
+  const { access, current } = useAccessView(path);
+  const view = useMemo(() => ({ issued: 0, shown: 0 }), [current]);
+  useLayoutEffect(() => () => { view.shown = view.issued; }, [view]);
   async function read(active?: () => boolean) {
     if (!current()) return;
     const request = ++view.issued;

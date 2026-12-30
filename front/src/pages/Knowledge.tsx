@@ -7,10 +7,11 @@ import {
 } from "../data/collections";
 import { withoutExisting } from "../lib/group-by";
 import { readDenied, isNetworkError } from "../lib/network-errors";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useLibrary } from "../data/context";
-import { api, getLibraryEpoch, recoveryScope, subscribeSession } from "../data/session";
+import { api, getLibraryEpoch } from "../data/session";
+import { useAccessView } from "../hooks/access-view";
 import { beginCardRead, cachedCards, saveCards } from "../lib/knowledge-cache";
 import { type KnowledgeCard } from "../lib/knowledge";
 import { SmartCollections } from "../components/SmartCollections";
@@ -33,12 +34,8 @@ export function Knowledge() {
     [updating, setUpdating] = useState<KnowledgeCard>(),
     [scope, setScope] = useState<Record<string, unknown>>();
   const cache = "gulunote.cards." + getLibraryEpoch() + "." + tab + "." + due;
-  const access = useSyncExternalStore(subscribeSession, recoveryScope, recoveryScope);
-  const view = useMemo(
-    () => ({ active: false, read: 0, selection: 0 }),
-    [cache, access],
-  );
-  const currentView = () => view.active && access === recoveryScope();
+  const { current: currentView } = useAccessView(cache);
+  const view = useMemo(() => ({ read: 0, selection: 0 }), [currentView]);
   const load = useCallback(
     async (offset = 0) => {
       if (demoMode || tab === "collections" || !currentView()) return;
@@ -101,26 +98,20 @@ export function Knowledge() {
     [view, data],
   );
   useLayoutEffect(() => {
-    view.active = true;
     setCards([]);
     setUpdating(undefined);
     setScope(undefined);
     setNext(null);
-    return () => {
-      view.active = false;
-      view.selection++;
-    };
+    return () => { view.selection++; };
   }, [view]);
   useEffect(() => {
     void load();
-    return () => {
-      view.read++;
-    };
-  }, [load]);
-  useEffect(() => {
     const refreshOnFocus = () => void load();
     window.addEventListener("focus", refreshOnFocus);
-    return () => window.removeEventListener("focus", refreshOnFocus);
+    return () => {
+      view.read++;
+      window.removeEventListener("focus", refreshOnFocus);
+    };
   }, [load]);
   const regenerate = async (c: KnowledgeCard) => {
     if (!currentView()) return;
