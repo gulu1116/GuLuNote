@@ -24,7 +24,7 @@ from app.modules.catalog import service as catalog
 from app.modules.catalog.schema import folders, tags
 from app.modules.notes import editing, impact, lifecycle, service as notes
 from app.modules.notes.document_parser import TEMPLATES, linked_assets
-from app.modules.notes.commands import Metadata, NoteDraft
+from app.modules.notes.commands import NoteDraft
 from app.modules.properties import NoteType
 from app.modules.tasks import service as tasks
 from app.modules.tasks.read import find
@@ -187,7 +187,6 @@ def preview(db, tx, cmd):
 
 
 def new_target(tx, cmd, view):
-    common = dict(operation_id=tx.operation_id, library_id=tx.lid, library_epoch=tx.epoch)
     body = view["markdown"]
     if not cmd.line_id:
         for asset in view["assets"]:
@@ -207,10 +206,9 @@ def new_target(tx, cmd, view):
     result = notes.create(tx, NoteDraft(title=view["title"], markdown=body,
                                       folder_id=f.folder_id))
     if f.note_type or f.tag_ids:
-        state = editing.detail(tx, result["id"])
-        result = editing.patch(tx, state, Metadata(
-            **common, expected_revision=state["revision"], edit_token=state["edit_token"],
-            note_type=f.note_type, add_tag_ids=f.tag_ids))
+        # The locked preview verified these tags. A fresh note has no type or tags yet.
+        initial = {**result, "note_type": None, "tag_ids": []}
+        result.update(editing.amend(tx, initial, {"note_type": f.note_type}, set(f.tag_ids), set()))
     return result
 
 

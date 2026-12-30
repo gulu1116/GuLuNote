@@ -58,7 +58,7 @@ def target(tx, kind, tid):
         from app.modules.projects.relations import subject
         return subject(tx, kind, tid)
     if kind == "note":
-        return notes.get(tx.conn, tx.lid, tid)
+        return notes.get(tx.conn, tx.lid, tid, body=False)
     row = find(tx.conn, tx.lid, tid)
     require(not row.get("trashed_at"), "NOT_FOUND", "Task unavailable", 404)
     return row

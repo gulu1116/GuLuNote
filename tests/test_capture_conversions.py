@@ -177,6 +177,57 @@ def test_conversion_batches_link_checks_and_keeps_the_signed_order(client, sql_c
     assert data(client.post(API + "/conversions", json=cmd)) == created
 
 
+@pytest.mark.parametrize("kind, count", [("Idea", 0), (None, 2), ("Idea", 2)])
+def test_note_conversion_preserves_initial_metadata_event_and_checks_tags_once(client, db, sql_calls, kind, count):
+    from app.infrastructure.schema import events
+
+    source = capture(client, "速记转笔记\n保留正文")
+    ids = [data(post(client, "/tags", name="标记" + str(i)))["id"] for i in range(count)]
+    fields = {"note_type": kind, "tag_ids": ids}
+    cmd = prepare(client, source, target="note", fields=fields)
+    url = API + "/conversions"
+    sql_calls.clear()
+    created = data(client.post(url, json=cmd))
+    assert created["target_revision"] == "2"
+    assert sum("FROM tags" in sql for sql in sql_calls) == bool(count)
+    assert all("period_bindings" in sql for sql in sql_calls if "notes.markdown" in sql)
+    sql_calls.clear()
+    assert data(client.post(url, json=cmd)) == created
+    assert not any("notes.markdown" in sql for sql in sql_calls)
+    nid = created["target_id"]
+    note = data(client.get(API + "/notes/" + nid))
+    assert note["note_type"] == kind and note["markdown"] == source["markdown"]
+    assert note["tag_ids"] == sorted(ids) and note["revision"] == "2"
+    with db.engine.connect() as c:
+        changes = c.execute(select(events.c.action, events.c.delta).where(
+            events.c.entity_type == "note", events.c.entity_id == nid,
+        ).order_by(events.c.after_revision)).all()
+    delta = {"note_type": [None, kind]} if kind else {}
+    if ids:
+        delta["tag_ids"] = [[], sorted(ids)]
+    assert [action for action, _ in changes] == ["create", "metadata"]
+    assert changes[-1].delta == delta
+    assert undo(client, created)["recycled"]
+
+
+def test_note_conversion_rejects_removed_or_duplicate_tag_before_creating_any_note(client, db):
+    from app.modules.notes.schema import notes
+
+    source = capture(client, "标签已移除")
+    tid = data(post(client, "/tags", name="旧标签"))["id"]
+    with db.engine.connect() as c:
+        before = set(c.scalars(select(notes.c.id)))
+    cmd = prepare(client, source, target="note", fields={"tag_ids": [tid]})
+    url = API + "/conversions"
+    duplicate = {**cmd, "fields": {"tag_ids": [tid, tid]}}
+    assert client.post(url, json=duplicate).status_code == 422
+    data(post(client, f"/tags/{tid}/delete", expected_revision="1"))
+    assert client.post(url, json=cmd).status_code == 422
+    with db.engine.connect() as c:
+        assert set(c.scalars(select(notes.c.id))) == before and not c.scalar(select(conversions.c.id))
+    assert not data(client.get(API + "/captures"))["items"][0]["processed"]
+
+
 def test_empty_conversion_tags_are_signed_without_fetching_the_tag_table(client, sql_calls):
     source = capture(client, "笔记")
     sql_calls.clear()
