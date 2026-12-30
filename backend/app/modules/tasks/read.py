@@ -1,6 +1,8 @@
 """Task rows shared by edits, link projections and project relations."""
 
-from sqlalchemy import and_, select
+from datetime import timedelta
+
+from sqlalchemy import and_, func, or_, select
 
 from app.core.errors import require
 from app.infrastructure.db import library_row
@@ -13,9 +15,27 @@ from .schema import task_links, tasks
 CURRENT_TASK = tasks.c.trashed_at.is_(None) & tasks.c.promoted_project_id.is_(None)
 AVAILABLE_TASK = CURRENT_TASK & tasks.c.cancelled_at.is_(None)
 OPEN_TASK = AVAILABLE_TASK & tasks.c.completed_at.is_(None)
-_ENDPOINTS = (tasks.c.start_date, tasks.c.start_utc, tasks.c.due_date, tasks.c.end_utc)
-CALENDAR_FIELDS = (tasks.c.plan_kind, tasks.c.plan_start, *_ENDPOINTS)
-UNPLANNED = and_(tasks.c.plan_kind == "none", *(field.is_(None) for field in _ENDPOINTS))
+_START = (tasks.c.start_date, tasks.c.start_utc)
+_END = (tasks.c.due_date, tasks.c.end_utc)
+CALENDAR_FIELDS = (tasks.c.plan_kind, tasks.c.plan_start, *_START, *_END)
+UNPLANNED = and_(tasks.c.plan_kind == "none", *(field.is_(None) for field in _START + _END))
+
+
+def calendar_candidates(window, view=None):
+    # Goals outside the displayed range still contribute to rescheduling.
+    if view == "schedule":
+        return or_(tasks.c.task_type == "schedule", tasks.c.plan_kind.in_(dates.GOALS))
+    if not window or window.left.year <= 1000 or window.right.year >= 9999:
+        return ~UNPLANNED
+    # A civil midnight is less than one day from UTC. Round outwards for
+    # offsets and inclusive due dates, then use Window.matches for exact bounds.
+    first = func.coalesce(*_START, *_END)
+    last = func.coalesce(*_END, *_START)
+    pad = timedelta(days=1)
+    return or_(
+        tasks.c.plan_kind != "none",
+        and_(first <= window.right.date() + pad, last >= window.left.date() - pad),
+    )
 
 
 def scan(conn, query, size):

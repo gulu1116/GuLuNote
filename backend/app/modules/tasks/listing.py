@@ -12,7 +12,9 @@ from app.core.errors import Problem, require
 from app.core.types import canonical, digest
 from . import dates
 from .links import signed_rows
-from .read import AVAILABLE_TASK, CALENDAR_FIELDS, CURRENT_TASK, UNPLANNED, scan
+from .read import (
+    AVAILABLE_TASK, CALENDAR_FIELDS, CURRENT_TASK, UNPLANNED, calendar_candidates, scan,
+)
 from .schema import task_links, tasks
 
 
@@ -55,7 +57,7 @@ def filtered_page(conn, ordered, q, window, zone, boundary, limit):
     candidates = ordered
     if window:
         fields.extend(CALENDAR_FIELDS)
-        candidates = ordered.where(~UNPLANNED)
+        candidates = ordered.where(calendar_candidates(window))
     if q:
         needle = q.casefold()
         text = func.concat(tasks.c.title, " ", tasks.c.description)

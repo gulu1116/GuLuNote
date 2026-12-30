@@ -12,6 +12,9 @@ from app.modules import features
 from app.modules.captures.calendar import day_key
 
 
+GOALS = ("week", "month", "year")
+
+
 @dataclass(frozen=True)
 class Clock:
     timezone: str
@@ -139,7 +142,7 @@ def facts(t, clock, times=None):
             group = "ending"
         elif not e and point == today:
             group = "starting"
-    goal = t["plan_kind"] in ("week", "month", "year")
+    goal = t["plan_kind"] in GOALS
     landing = next((d for d in (s, a, e) if d and d >= today), None)
     return dict(
         group=group,

@@ -12,6 +12,7 @@ from app.http import response
 
 from . import actions, dates
 from .listing import revision as list_revision
+from .read import calendar_candidates
 
 
 def window(view, anchor, today):
@@ -100,8 +101,9 @@ def plan(db, conn, view, anchor, limit, page, cursor, query, include_done=False)
     total = 0
     conflicts = set()
     reschedule = done = 0
-    scope = dates.Window(start, stop, clock.timezone, view) if view in ("week", "month", "year") else None
-    for task, completed, _ in actions.collect(conn, lid, query, include_done, calendar=True):
+    scope = dates.Window(start, stop, clock.timezone, view) if view in dates.GOALS else None
+    candidates = calendar_candidates(scope, view)
+    for task, completed, _ in actions.collect(conn, lid, query, include_done, calendar=candidates):
         tid = task["id"]
         times = dates.bounds(task, clock.timezone)
         facts = dates.facts(task, clock, times)
@@ -109,7 +111,7 @@ def plan(db, conn, view, anchor, limit, page, cursor, query, include_done=False)
         if scope and not scope.matches(task, times):
             continue
         positions = list(placement(view, task, facts, days, times))
-        if not positions and "goals" in cells and task["plan_kind"] in ("week", "month", "year"):
+        if not positions and "goals" in cells and task["plan_kind"] in dates.GOALS:
             a, b = dates.period(task["plan_kind"], task["plan_start"])
             if view != "future" or (
                 a < stop

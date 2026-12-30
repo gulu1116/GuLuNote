@@ -175,6 +175,31 @@ def test_dates_views_and_preview(actions, client):
     assert not ids("tasks?view=day&anchor_date=2026-12-19")
 
 
+def test_calendar_after_zone_change_across_a_skipped_day(actions, client, monkeypatch):
+    actions(title="跳日零点", start_at="2011-12-30")
+    actions(title="当天截止", end_at="2011-12-31")
+    actions(title="前日截止", end_at="2011-12-30")
+    actions(title="边界前", end_at="2011-12-30T17:59+08:00")
+    actions(title="边界点", end_at="2011-12-30T18:00+08:00")
+    actions(title="跨日", start_at="2011-11-01", end_at="2012-02-01")
+    actions(title="跨年", plan_kind="day", plan_start="2011-12-31", end_at="2012-02-12")
+    actions(title="已过期", plan_kind="month", plan_start="2011-11-01")
+    actions(title="远期", start_at="2014-01-25")
+    # The skipped midnight and the next midnight denote the same instant in Apia.
+    def listing(zone, day):
+        clock = dates.Clock(zone, datetime(2011, 12, 31))
+        monkeypatch.setattr(dates.Clock, "read", lambda *_: clock)
+        response = client.get("/api/v1/tasks", params=dict(view="day", anchor_date=day))
+        assert response.status_code == 200
+        return {t["title"] for t in response.json()["data"]["items"]}
+
+    assert listing("Pacific/Apia", "2011-12-31") == {"跳日零点", "当天截止", "边界点", "跨日", "跨年"}
+    schedule = client.get("/api/v1/actions/plan?view=schedule").json()["data"]
+    assert schedule["visible"] == 0 and schedule["reschedule"] == 1
+    assert not listing("UTC", "0001-01-01")
+    assert not listing("UTC", "9999-12-30")
+
+
 def test_dateless_tasks_stay_in_review_and_skip_calendar_scans(actions, client, monkeypatch):
     monkeypatch.setattr("app.modules.tasks.service.now", dates.now)
     pending = actions(title="待安排", status="Todo")

@@ -16,7 +16,7 @@ from app.core.types import canonical, digest
 from app.infrastructure import lan_scope
 from app.http import response
 from . import dates, links, listing
-from .read import AVAILABLE_TASK, CALENDAR_FIELDS, OPEN_TASK, UNPLANNED, scan
+from .read import AVAILABLE_TASK, CALENDAR_FIELDS, OPEN_TASK, scan
 from .schema import tasks
 
 MAIN = ("overdue", "ending", "starting")
@@ -103,13 +103,14 @@ def sort_key(t, group, times):
     ]
 
 
-def collect(conn, lid, text, include_done, *, calendar=False):
+def collect(conn, lid, text, include_done, *, calendar=None):
     query = select(
-        tasks.c.id, tasks.c.status, tasks.c.previous_status, tasks.c.completed_at,
-        tasks.c.task_type, tasks.c.created_at, *CALENDAR_FIELDS,
+        tasks.c.id, tasks.c.status, tasks.c.created_at, *CALENDAR_FIELDS,
     ).where(tasks.c.library_id == lid, AVAILABLE_TASK if include_done else OPEN_TASK)
-    if calendar:
-        query = query.where(~UNPLANNED)
+    if include_done:
+        query = query.add_columns(tasks.c.completed_at, tasks.c.previous_status)
+    if calendar is not None:
+        query = query.add_columns(tasks.c.task_type).where(calendar)
     if text:
         query = query.where(
             or_(
@@ -120,7 +121,7 @@ def collect(conn, lid, text, include_done, *, calendar=False):
     for task in scan(conn, query, 128):
         # Group and order as before completion. Filter and count by actual state.
         status = task["status"]
-        completed = task.pop("completed_at")
+        completed = task.pop("completed_at", None)
         if completed:
             task["status"] = task["previous_status"]
         yield task, completed, status
